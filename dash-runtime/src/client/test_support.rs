@@ -21,6 +21,11 @@ pub(crate) fn dash_config() -> DashConfig {
         DashBounds {
             rotate_after_failures: 2,
             max_remembered_done: 4096,
+            address: crate::limits::AddressBounds {
+                max_timeline_segments: 1_000_000,
+                max_base_candidates: 64,
+            },
+            utc_max_body_bytes: 4096,
         },
     )
 }

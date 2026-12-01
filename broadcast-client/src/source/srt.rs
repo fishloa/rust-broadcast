@@ -114,12 +114,17 @@ impl SrtCaller {
     /// and §6 cipher), the caller's time bounds, and the payload check that keeps a datagram which
     /// is not whole transport packets out of the demuxer.
     fn params(&self) -> CallerParams {
-        let mut config = HandshakeConfig::default()
-            .with_latency(self.config.latency)
-            .with_stream_id(self.config.stream_id.clone())
-            .with_flags(HandshakeExtensionMessageFlags(
-                srt_runtime::packet::handshake::HS_MSG_FLAG_TLPKTDROP,
-            ));
+        let mut config = HandshakeConfig::new(
+            self.config.latency,
+            self.config.mtu,
+            self.config.max_flow_window_size,
+            self.config.handshake_retransmit_after,
+            self.config.handshake_max_retries,
+        )
+        .with_stream_id(self.config.stream_id.clone())
+        .with_flags(HandshakeExtensionMessageFlags(
+            srt_runtime::packet::handshake::HS_MSG_FLAG_TLPKTDROP,
+        ));
         if let Some(enc) = &self.config.encryption {
             config = config.with_encryption_field(match enc.key_length {
                 SrtKeyLength::Aes128 => EncryptionField::Aes128,
@@ -136,6 +141,7 @@ impl SrtCaller {
                 handshake_timeout: self.config.timeouts.handshake,
                 read_idle: self.config.timeouts.read_idle,
             },
+            self.config.arq,
             self.seed(),
         )
         .with_payload_admits(|payload| is_aligned_ts(payload, SyncCheck::Every));

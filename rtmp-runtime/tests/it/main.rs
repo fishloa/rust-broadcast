@@ -10,3 +10,4 @@ mod io_timeouts;
 mod limits;
 mod secret_hygiene;
 mod send_sync;
+mod support;

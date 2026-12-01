@@ -11,7 +11,6 @@
 
 use core::time::Duration;
 
-use srt_runtime::HandshakeConfig;
 use srt_runtime::caller::{CallerHandshake, CallerHandshakeState};
 use srt_runtime::handshake_sm::{HandshakeOutput, RejectionReason};
 use srt_runtime::listener::{ListenerHandshake, ListenerHandshakeState};
@@ -76,11 +75,11 @@ fn caller_and_listener_converge_on_connected_with_matching_params() {
         weight: 3,
     };
 
-    let caller_config = HandshakeConfig::default()
+    let caller_config = crate::handshake_config()
         .with_latency(Duration::from_millis(180))
         .with_stream_id(Some(stream_id.clone()))
         .with_group(Some(group));
-    let listener_config = HandshakeConfig::default().with_latency(Duration::from_millis(250));
+    let listener_config = crate::handshake_config().with_latency(Duration::from_millis(250));
 
     let mut caller = CallerHandshake::new(CALLER_SOCKET_ID, caller_config);
     let mut listener = ListenerHandshake::new(LISTENER_SOCKET_ID, SYN_COOKIE, listener_config);
@@ -122,9 +121,9 @@ fn caller_and_listener_converge_on_connected_with_matching_params() {
 
 #[test]
 fn caller_and_listener_converge_without_optional_extensions() {
-    let mut caller = CallerHandshake::new(CALLER_SOCKET_ID, HandshakeConfig::default());
+    let mut caller = CallerHandshake::new(CALLER_SOCKET_ID, crate::handshake_config());
     let mut listener =
-        ListenerHandshake::new(LISTENER_SOCKET_ID, SYN_COOKIE, HandshakeConfig::default());
+        ListenerHandshake::new(LISTENER_SOCKET_ID, SYN_COOKIE, crate::handshake_config());
 
     run_handshake(&mut caller, &mut listener);
 
@@ -150,7 +149,7 @@ fn listener_rejects_a_caller_with_the_wrong_cookie() {
     };
 
     let mut listener =
-        ListenerHandshake::new(LISTENER_SOCKET_ID, SYN_COOKIE, HandshakeConfig::default());
+        ListenerHandshake::new(LISTENER_SOCKET_ID, SYN_COOKIE, crate::handshake_config());
 
     let induction = ControlPacket::Handshake(HandshakePacket {
         timestamp: SrtTimestamp::ZERO,
@@ -172,7 +171,7 @@ fn listener_rejects_a_caller_with_the_wrong_cookie() {
 
     let hs_msg = HsExtMessage {
         srt_version: 0x0105_0000,
-        srt_flags: HandshakeConfig::default().flags,
+        srt_flags: crate::handshake_config().flags,
         receiver_tsbpd_delay: Duration::from_millis(120),
         sender_tsbpd_delay: Duration::from_millis(120),
     };
@@ -231,7 +230,7 @@ fn listener_rejects_a_caller_with_the_wrong_cookie() {
 fn caller_handshake_emits_the_configured_isn_exactly() {
     const CONFIGURED_ISN: u32 = 0x1234_5678;
 
-    let config = HandshakeConfig::default().with_initial_seq_number(CONFIGURED_ISN);
+    let config = crate::handshake_config().with_initial_seq_number(CONFIGURED_ISN);
     let mut caller = CallerHandshake::new(CALLER_SOCKET_ID, config);
     let induction = caller.start().expect("caller start");
 
@@ -249,12 +248,12 @@ fn caller_handshake_emits_the_configured_isn_exactly() {
 #[test]
 fn listener_rejects_a_caller_advertising_zero_mtu_or_flow_window() {
     for bad in [
-        HandshakeConfig::default().with_mtu(0),
-        HandshakeConfig::default().with_max_flow_window_size(0),
+        crate::handshake_config().with_mtu(0),
+        crate::handshake_config().with_max_flow_window_size(0),
     ] {
         let mut caller = CallerHandshake::new(CALLER_SOCKET_ID, bad);
         let mut listener =
-            ListenerHandshake::new(LISTENER_SOCKET_ID, SYN_COOKIE, HandshakeConfig::default());
+            ListenerHandshake::new(LISTENER_SOCKET_ID, SYN_COOKIE, crate::handshake_config());
         run_handshake(&mut caller, &mut listener);
         assert_eq!(listener.state(), ListenerHandshakeState::Rejected);
         assert!(listener.negotiated().is_none());
@@ -264,10 +263,10 @@ fn listener_rejects_a_caller_advertising_zero_mtu_or_flow_window() {
 #[test]
 fn caller_rejects_a_listener_advertising_zero_mtu_or_flow_window() {
     for bad in [
-        HandshakeConfig::default().with_mtu(0),
-        HandshakeConfig::default().with_max_flow_window_size(0),
+        crate::handshake_config().with_mtu(0),
+        crate::handshake_config().with_max_flow_window_size(0),
     ] {
-        let mut caller = CallerHandshake::new(CALLER_SOCKET_ID, HandshakeConfig::default());
+        let mut caller = CallerHandshake::new(CALLER_SOCKET_ID, crate::handshake_config());
         let mut listener = ListenerHandshake::new(LISTENER_SOCKET_ID, SYN_COOKIE, bad);
         run_handshake(&mut caller, &mut listener);
         assert_eq!(caller.state(), CallerHandshakeState::Rejected);

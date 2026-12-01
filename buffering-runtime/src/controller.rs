@@ -228,7 +228,7 @@ impl BufferController {
     /// an unregistered track becomes active on its first delivery (join-point
     /// contract: see [`on_media`](Self::on_media), report only from the join
     /// point). At most
-    /// [`MAX_TRACKS`](crate::MAX_TRACKS) distinct tracks are kept.
+    /// [`ControllerConfig::max_tracks`](crate::ControllerConfig::max_tracks) distinct tracks are kept.
     pub fn register_track(&mut self, track: u32) {
         self.tracks.register(track, self.latest);
     }
@@ -744,7 +744,7 @@ mod tests {
                 ..PolicyConfig::DEFAULT
             },
             starve_threshold: ms(1),
-            ..ControllerConfig::DEFAULT
+            ..crate::config::test_config()
         }
     }
 
@@ -759,7 +759,7 @@ mod tests {
                 ..PolicyConfig::DEFAULT
             },
             starve_threshold: ms(1),
-            ..ControllerConfig::DEFAULT
+            ..crate::config::test_config()
         }
     }
 
@@ -777,7 +777,7 @@ mod tests {
             },
             starve_threshold: ms(1),
             track_granularity: false,
-            ..ControllerConfig::DEFAULT
+            ..crate::config::test_config()
         }
     }
 
@@ -853,7 +853,7 @@ mod tests {
                 ..PolicyConfig::DEFAULT
             },
             starve_threshold: ms(1),
-            ..ControllerConfig::DEFAULT
+            ..crate::config::test_config()
         };
         let mut c = BufferController::new(cfg, None).expect("config validates");
         c.after_sample(Duration::ZERO);
@@ -902,7 +902,7 @@ mod tests {
                 ..PolicyConfig::DEFAULT
             },
             starve_threshold: ms(1),
-            ..ControllerConfig::DEFAULT
+            ..crate::config::test_config()
         };
         let mut c = BufferController::new(cfg, None).expect("config validates");
         c.on_chunk(Duration::ZERO, 1, None);

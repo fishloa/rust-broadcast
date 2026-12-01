@@ -16,7 +16,6 @@ use broadcast_dash::xs_datetime::parse_xs_datetime;
 use broadcast_dash::{Mpd, SegmentTimeline, TimelineEntry};
 use dash_runtime::address::timeline::TimelineIndex;
 use dash_runtime::address::{AddressError, PlanError, PlanOptions, plan_representation};
-use dash_runtime::limits::MAX_BASE_CANDIDATES;
 use dash_runtime::mpd::base_url::{ResolveError, ResolvedRef};
 use dash_runtime::mpd::urls::{
     append_query, base_candidates, representation_candidates, segment_url_query,
@@ -75,7 +74,8 @@ fn table10() -> Mpd {
 fn iop_table_10_worked_example() {
     let start = unix("2026-10-26T00:00:00Z");
     let m = table10();
-    let p = plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::default()).unwrap();
+    let p =
+        plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS)).unwrap();
     // k1 = 1, k2 = ceil(43 / 5) = 9.
     assert_eq!(p.plan.len(), Some(9));
     for k in 1..=8i128 {
@@ -125,7 +125,8 @@ fn newest_and_oldest_follow_the_closed_form_on_an_open_ended_plan() {
            <Representation id="v" bandwidth="1"/></AdaptationSet></Period>"#,
     );
     let start = unix("2026-10-26T00:00:00Z");
-    let p = plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::default()).unwrap();
+    let p =
+        plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS)).unwrap();
     assert!(p.plan.len().is_none());
     assert_eq!(newest_complete(&p.plan, utc(start + 4 * S)), None);
     assert_eq!(newest_complete(&p.plan, utc(start + 5 * S)), Some(0));
@@ -184,7 +185,8 @@ fn start_number_zero_and_one() {
                    <Representation id="v" bandwidth="1"/></AdaptationSet></Period>"#
             ),
         );
-        let p = plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::default()).unwrap();
+        let p = plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS))
+            .unwrap();
         assert_eq!(p.plan.len(), Some(5));
         let seg = p.plan.get(0).unwrap().unwrap();
         assert_eq!(seg.number, first);
@@ -203,7 +205,8 @@ fn end_number_max_does_not_overflow_or_empty() {
            <SegmentTemplate timescale="1" duration="2" startNumber="0" endNumber="18446744073709551615" media="$Number$.m4s"/>
            <Representation id="v" bandwidth="1"/></AdaptationSet></Period>"#,
     );
-    let p = plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::default()).unwrap();
+    let p =
+        plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS)).unwrap();
     assert!(p.plan.len().unwrap_or(0) > 0);
 }
 
@@ -215,7 +218,8 @@ fn end_number_caps_and_a_short_last_segment_is_shortened() {
            <SegmentTemplate timescale="1" duration="2" endNumber="4" media="$Number$.m4s"/>
            <Representation id="v" bandwidth="1"/></AdaptationSet></Period>"#,
     );
-    let p = plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::default()).unwrap();
+    let p =
+        plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS)).unwrap();
     assert_eq!(p.plan.len(), Some(4));
     let m = mpd(
         r#"type="static" mediaPresentationDuration="PT11S""#,
@@ -223,7 +227,8 @@ fn end_number_caps_and_a_short_last_segment_is_shortened() {
            <SegmentTemplate timescale="1" duration="2" media="$Number$.m4s"/>
            <Representation id="v" bandwidth="1"/></AdaptationSet></Period>"#,
     );
-    let p = plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::default()).unwrap();
+    let p =
+        plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS)).unwrap();
     assert_eq!(p.plan.len(), Some(6));
     assert_eq!(
         p.plan.get(5).unwrap().unwrap().duration.as_micros() as i128,
@@ -244,7 +249,8 @@ fn single_segment_when_neither_duration_nor_timeline() {
            <SegmentTemplate media="whole-$Number$.m4s" startNumber="3"/>
            <Representation id="v" bandwidth="1"/></AdaptationSet></Period>"#,
     );
-    let p = plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::default()).unwrap();
+    let p =
+        plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS)).unwrap();
     assert_eq!(p.plan.len(), Some(1));
     let seg = p.plan.get(0).unwrap().unwrap();
     assert_eq!(
@@ -329,6 +335,7 @@ fn timeline_numbers_gaps_negative_r_and_n() {
         &timeline(&[(Some(100), None, 10, 2), (Some(200), None, 5, 0)]),
         1,
         None,
+        1_000_000,
     )
     .unwrap();
     let all: Vec<_> = ix.iter().map(|s| (s.number, s.time, s.duration)).collect();
@@ -341,6 +348,7 @@ fn timeline_numbers_gaps_negative_r_and_n() {
         &timeline(&[(Some(100), None, 10, -1), (Some(205), None, 5, 0)]),
         1,
         None,
+        1_000_000,
     )
     .unwrap();
     assert_eq!(ix.len(), 12);
@@ -351,18 +359,32 @@ fn timeline_numbers_gaps_negative_r_and_n() {
         "the next S@t restarts the clock"
     );
     // Trailing negative r runs to the Period end (media timeline).
-    let ix = TimelineIndex::build(&timeline(&[(Some(0), None, 10, -1)]), 1, Some(95)).unwrap();
+    let ix = TimelineIndex::build(
+        &timeline(&[(Some(0), None, 10, -1)]),
+        1,
+        Some(95),
+        1_000_000,
+    )
+    .unwrap();
     assert_eq!(ix.len(), 10, "ceil(95 / 10)");
-    let ix = TimelineIndex::build(&timeline(&[(Some(0), None, 10, -1)]), 1, Some(100)).unwrap();
+    let ix = TimelineIndex::build(
+        &timeline(&[(Some(0), None, 10, -1)]),
+        1,
+        Some(100),
+        1_000_000,
+    )
+    .unwrap();
     assert_eq!(ix.len(), 10);
     // Without an end it is a single occurrence.
-    let ix = TimelineIndex::build(&timeline(&[(Some(0), None, 10, -1)]), 1, None).unwrap();
+    let ix =
+        TimelineIndex::build(&timeline(&[(Some(0), None, 10, -1)]), 1, None, 1_000_000).unwrap();
     assert_eq!(ix.len(), 1);
     // @n restarts the numbering.
     let ix = TimelineIndex::build(
         &timeline(&[(Some(0), None, 10, 1), (None, Some(50), 10, 1)]),
         1,
         None,
+        1_000_000,
     )
     .unwrap();
     let nums: Vec<u64> = ix.iter().map(|s| s.number).collect();
@@ -372,12 +394,14 @@ fn timeline_numbers_gaps_negative_r_and_n() {
         &timeline(&[(None, None, 10, 1), (None, None, 5, 0)]),
         0,
         None,
+        1_000_000,
     )
     .unwrap();
     let times: Vec<u64> = ix.iter().map(|s| s.time).collect();
     assert_eq!(times, vec![0, 10, 20]);
     // index_at_or_before finds the containing segment, and None before the first.
-    let ix = TimelineIndex::build(&timeline(&[(Some(100), None, 10, 2)]), 1, None).unwrap();
+    let ix =
+        TimelineIndex::build(&timeline(&[(Some(100), None, 10, 2)]), 1, None, 1_000_000).unwrap();
     assert_eq!(ix.index_at_or_before(99), None);
     assert_eq!(ix.index_at_or_before(100), Some(0));
     assert_eq!(ix.index_at_or_before(119), Some(1));
@@ -390,6 +414,7 @@ fn timeline_tolerates_one_tick_shortfall() {
         &timeline(&[(Some(0), None, 90_000, 9), (Some(899_999), None, 90_000, 0)]),
         1,
         None,
+        1_000_000,
     )
     .unwrap();
     assert_eq!(ix.len(), 11);
@@ -401,6 +426,7 @@ fn timeline_rejects_going_backwards_and_bounds_the_count() {
         &timeline(&[(Some(100), None, 10, 1), (Some(110), None, 10, 0)]),
         1,
         None,
+        1_000_000,
     );
     assert!(matches!(
         e,
@@ -410,18 +436,35 @@ fn timeline_rejects_going_backwards_and_bounds_the_count() {
         &timeline(&[(Some(0), None, 10, 1), (None, Some(1), 10, 0)]),
         1,
         None,
+        1_000_000,
     );
     assert!(matches!(e, Err(AddressError::NumberNotIncreasing { .. })));
-    let ok = TimelineIndex::build(&timeline(&[(Some(0), None, 1, 999_999)]), 0, None).unwrap();
+    let ok = TimelineIndex::build(
+        &timeline(&[(Some(0), None, 1, 999_999)]),
+        0,
+        None,
+        1_000_000,
+    )
+    .unwrap();
     assert_eq!(ok.len(), 1_000_000);
     assert_eq!(ok.segment(999_999).unwrap().time, 999_999);
     assert!(ok.segment(1_000_000).is_none());
-    let too_long = TimelineIndex::build(&timeline(&[(Some(0), None, 1, 1_000_000)]), 0, None);
+    let too_long = TimelineIndex::build(
+        &timeline(&[(Some(0), None, 1, 1_000_000)]),
+        0,
+        None,
+        1_000_000,
+    );
     assert!(matches!(
         too_long,
         Err(AddressError::TimelineTooLong { .. })
     ));
-    let huge = TimelineIndex::build(&timeline(&[(Some(0), None, 1, i64::MAX)]), 0, None);
+    let huge = TimelineIndex::build(
+        &timeline(&[(Some(0), None, 1, i64::MAX)]),
+        0,
+        None,
+        1_000_000,
+    );
     assert!(matches!(huge, Err(AddressError::TimelineTooLong { .. })));
 }
 
@@ -508,21 +551,23 @@ fn invalid_template_drops_the_representation_not_the_mpd() {
            <Representation id="good" bandwidth="2"><SegmentTemplate duration="2" timescale="1" media="$Number$.m4s"/></Representation>
            </AdaptationSet></Period>"#,
     );
-    let bad = plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::default());
+    let bad = plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS));
     assert!(matches!(
         bad,
         Err(dash_runtime::address::PlanError::Address(
             AddressError::InvalidTemplate { .. }
         ))
     ));
-    assert!(plan_representation(&m, RepRef::at(0, 0, 1), &PlanOptions::default()).is_ok());
+    assert!(
+        plan_representation(&m, RepRef::at(0, 0, 1), &PlanOptions::new(ADDRESS_BOUNDS)).is_ok()
+    );
     let seq = mpd(
         r#"type="static" mediaPresentationDuration="PT4S""#,
         r#"<Period><AdaptationSet mimeType="video/mp4"><Representation id="r" bandwidth="1">
            <SegmentTemplate duration="2" timescale="1" media="$Number$-$SubNumber$.m4s"/></Representation></AdaptationSet></Period>"#,
     );
     assert!(matches!(
-        plan_representation(&seq, RepRef::at(0, 0, 0), &PlanOptions::default()),
+        plan_representation(&seq, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS)),
         Err(dash_runtime::address::PlanError::Address(
             AddressError::Unsupported(broadcast_dash::error::Unsupported::SegmentSequence)
         ))
@@ -539,8 +584,10 @@ fn inheritance_lower_level_wins_attribute_by_attribute() {
            <Representation id="b" bandwidth="2"><SegmentTemplate media="b-$Number$.m4s"/></Representation>
            </AdaptationSet></Period>"#,
     );
-    let a = plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::default()).unwrap();
-    let b = plan_representation(&m, RepRef::at(0, 0, 1), &PlanOptions::default()).unwrap();
+    let a =
+        plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS)).unwrap();
+    let b =
+        plan_representation(&m, RepRef::at(0, 0, 1), &PlanOptions::new(ADDRESS_BOUNDS)).unwrap();
     assert_eq!(a.plan.get(0).unwrap().unwrap().reference, "p-9.m4s");
     assert_eq!(b.plan.get(0).unwrap().unwrap().reference, "b-9.m4s");
     assert_eq!(a.plan.len(), Some(3));
@@ -555,7 +602,8 @@ fn inheritance_lower_level_wins_attribute_by_attribute() {
            </Representation></AdaptationSet></Period>"#,
     );
     assert_eq!(
-        plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::default()).unwrap_err(),
+        plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS))
+            .unwrap_err(),
         PlanError::Inherit(InheritError::DurationAndTimeline)
     );
     // A SegmentList below a SegmentTemplate is a violation.
@@ -567,7 +615,7 @@ fn inheritance_lower_level_wins_attribute_by_attribute() {
            </Representation></AdaptationSet></Period>"#,
     );
     assert!(matches!(
-        plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::default()),
+        plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS)),
         Err(dash_runtime::address::PlanError::Inherit(_))
     ));
 }
@@ -586,21 +634,21 @@ fn base_url_join_override_alternates_and_query() {
     );
     let doc = Url::parse("http://origin.example/live/stream.mpd?token=secret").unwrap();
     let (p, s, r) = RepRef::at(0, 0, 0).resolve(&m).unwrap();
-    let c = representation_candidates(&m, p, s, r);
+    let c = representation_candidates(&m, p, s, r, ADDRESS_BOUNDS.max_base_candidates);
     assert_eq!(
         flat(c[0].resolve(Some(&doc), "1.m4s")),
         "http://cdn.example/root/p1/rep/1.m4s",
         "RFC 3986 join; the MPD URL query is not propagated"
     );
     let (p, s, r) = RepRef::at(0, 0, 1).resolve(&m).unwrap();
-    let c = representation_candidates(&m, p, s, r);
+    let c = representation_candidates(&m, p, s, r, ADDRESS_BOUNDS.max_base_candidates);
     assert_eq!(
         flat(c[0].resolve(Some(&doc), "1.m4s")),
         "http://other.example/z/1.m4s"
     );
     // No BaseURL at all: resolves against the MPD URL (query dropped).
     let m2 = mpd(r#"type="static""#, r#"<Period/>"#);
-    let c = base_candidates(&[&m2.base_urls]);
+    let c = base_candidates(&[&m2.base_urls], ADDRESS_BOUNDS.max_base_candidates);
     assert_eq!(
         flat(c[0].resolve(Some(&doc), "seg.m4s")),
         "http://origin.example/live/seg.m4s"
@@ -621,7 +669,10 @@ fn base_url_alternates_are_ordered_by_priority_then_document_order() {
            <BaseURL serviceLocation="c">http://c.example/</BaseURL>
            <Period><BaseURL serviceLocation="b">pb/</BaseURL><BaseURL serviceLocation="a">pa/</BaseURL></Period>"#,
     );
-    let c = base_candidates(&[&m.base_urls, &m.periods[0].base_urls]);
+    let c = base_candidates(
+        &[&m.base_urls, &m.periods[0].base_urls],
+        ADDRESS_BOUNDS.max_base_candidates,
+    );
     let urls: Vec<String> = c.iter().map(|c| flat(c.resolve(None, "x"))).collect();
     assert_eq!(
         urls,
@@ -631,7 +682,7 @@ fn base_url_alternates_are_ordered_by_priority_then_document_order() {
         ],
         "Period alternates pair with the MPD alternate of the same serviceLocation, sorted by their own priority (default 1, document order)"
     );
-    let top = base_candidates(&[&m.base_urls]);
+    let top = base_candidates(&[&m.base_urls], ADDRESS_BOUNDS.max_base_candidates);
     let order: Vec<_> = top
         .iter()
         .map(|c| c.service_location.clone().unwrap())
@@ -639,21 +690,21 @@ fn base_url_alternates_are_ordered_by_priority_then_document_order() {
     assert_eq!(order, vec!["a", "c", "b"]);
 }
 
-/// Audit 20 finding 52 (#2863): `MAX_BASE_CANDIDATES` bounds the candidate
+/// Audit 20 finding 52 (#2863): `ADDRESS_BOUNDS.max_base_candidates` bounds the candidate
 /// cross-product of hostile `BaseURL` alternates.
 #[test]
 fn base_candidates_are_capped() {
-    let level: Vec<broadcast_dash::BaseUrl> = (0..=MAX_BASE_CANDIDATES)
+    let level: Vec<broadcast_dash::BaseUrl> = (0..=ADDRESS_BOUNDS.max_base_candidates)
         .map(|i| {
             let mut base = broadcast_dash::BaseUrl::default();
             base.url = format!("http://cdn{i}.example/");
             base
         })
         .collect();
-    let candidates = base_candidates(&[&level]);
+    let candidates = base_candidates(&[&level], ADDRESS_BOUNDS.max_base_candidates);
     assert_eq!(
         candidates.len(),
-        MAX_BASE_CANDIDATES,
+        ADDRESS_BOUNDS.max_base_candidates,
         "the (MAX + 1)th alternate is dropped"
     );
     assert_eq!(
@@ -715,7 +766,8 @@ fn time_substitution_is_the_raw_s_at_even_with_a_presentation_time_offset() {
            <SegmentTimeline><S t="5000" d="2000" r="1"/></SegmentTimeline></SegmentTemplate>
            </Representation></AdaptationSet></Period>"#,
     );
-    let p = plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::default()).unwrap();
+    let p =
+        plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS)).unwrap();
     let first = p.plan.get(0).unwrap().unwrap();
     assert_eq!(first.reference, "5000.m4s");
     assert_eq!(first.start.as_micros(), 0);
@@ -732,7 +784,8 @@ fn end_number_truncates_a_timeline() {
            <SegmentTimeline><S t="0" d="1" r="2"/><S d="1" r="5"/></SegmentTimeline></SegmentTemplate>
            </Representation></AdaptationSet></Period>"#,
     );
-    let p = plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::default()).unwrap();
+    let p =
+        plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS)).unwrap();
     assert_eq!(
         p.plan.len(),
         Some(4),
@@ -790,7 +843,8 @@ fn timescale_defaults_to_one_when_no_level_declares_it() {
            <SegmentTemplate duration="2" startNumber="0" media="$RepresentationID$/$Number$.m4s"/>
            <Representation id="V300" bandwidth="300000"/></AdaptationSet></Period>"#,
     );
-    let p = plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::default()).unwrap();
+    let p =
+        plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS)).unwrap();
     assert_eq!(p.plan.timescale(), timescale(1));
     assert_eq!(p.plan.len(), Some(3));
     assert_eq!(p.plan.get(1).unwrap().unwrap().start.as_micros(), 2 * S);
@@ -875,6 +929,7 @@ fn negative_r_cut_by_next_t_does_not_overflow_on_a_huge_duration() {
         ]),
         1,
         None,
+        1_000_000,
     )
     .unwrap();
     assert_eq!(ix.len(), 3);
@@ -883,6 +938,17 @@ fn negative_r_cut_by_next_t_does_not_overflow_on_a_huge_duration() {
 
 #[test]
 fn the_last_run_with_a_huge_duration_does_not_overflow_an_unused_clock() {
-    let ix = TimelineIndex::build(&timeline(&[(Some(0), None, u64::MAX, 1)]), 1, None).unwrap();
+    let ix = TimelineIndex::build(
+        &timeline(&[(Some(0), None, u64::MAX, 1)]),
+        1,
+        None,
+        1_000_000,
+    )
+    .unwrap();
     assert_eq!(ix.len(), 2);
 }
+
+const ADDRESS_BOUNDS: dash_runtime::limits::AddressBounds = dash_runtime::limits::AddressBounds {
+    max_timeline_segments: 1_000_000,
+    max_base_candidates: 64,
+};

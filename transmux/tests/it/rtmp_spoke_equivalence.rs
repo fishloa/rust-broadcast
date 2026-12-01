@@ -31,7 +31,7 @@ const CHUNK_SIZES: &[usize] = &[
     192,
     4096,
     65_536,
-    rtmp_runtime::chunk::MAX_CHUNK_SIZE as usize,
+    test_harness::rtmp_chunk_limits().max_chunk_size as usize,
 ];
 
 fn track_summary(media: &Media) -> Vec<(String, usize, Vec<usize>)> {
@@ -122,7 +122,7 @@ fn the_rtmp_spoke_carries_the_same_media_as_the_flv_spoke() {
 
         for &chunk_size in CHUNK_SIZES {
             let wire = crate::mux_bytes::mux_bytes(
-                &mut RtmpMuxStage::with_chunk_size(chunk_size),
+                &mut RtmpMuxStage::with_chunk_size(chunk_size, test_harness::rtmp_chunk_limits()),
                 &ground_truth,
             );
             assert!(
@@ -130,7 +130,7 @@ fn the_rtmp_spoke_carries_the_same_media_as_the_flv_spoke() {
                 "{rel}: the RTMP wire is non-empty at chunk size {chunk_size}"
             );
             let carried: Vec<(MessageTypeId, u32, Vec<u8>)> = {
-                let mut assembler = ChunkAssembler::new();
+                let mut assembler = ChunkAssembler::new(test_harness::rtmp_chunk_limits());
                 assembler.feed(&wire);
                 let mut out = Vec::new();
                 while let Some(m) = assembler.next_message().unwrap_or_else(|e| {
@@ -174,7 +174,7 @@ fn the_rtmp_spoke_carries_the_same_media_as_the_flv_spoke() {
 #[test]
 fn the_default_chunk_size_is_the_rtmp_runtime_default() {
     assert_eq!(
-        RtmpMuxStage::default().chunk_size,
+        RtmpMuxStage::new(test_harness::rtmp_chunk_limits()).chunk_size,
         usize::try_from(rtmp_runtime::chunk::DEFAULT_CHUNK_SIZE.value())
             .expect("default chunk size fits"),
     );
@@ -182,7 +182,7 @@ fn the_default_chunk_size_is_the_rtmp_runtime_default() {
 /// The first message of a chunk stream, decoded incrementally (a Set Chunk
 /// Size takes effect for the chunks that follow it within the same buffer).
 fn first_message(wire: &[u8]) -> Option<rtmp_runtime::chunk::Message> {
-    let mut assembler = ChunkAssembler::new();
+    let mut assembler = ChunkAssembler::new(test_harness::rtmp_chunk_limits());
     assembler.feed(wire);
     assembler.next_message().expect("chunk stream parses")
 }
@@ -192,7 +192,10 @@ fn a_non_default_chunk_size_is_announced_in_band() {
     let bytes = test_fixtures::read(FIXTURES[0]);
     let media = normalised_media(bytes.as_slice());
 
-    let wire = crate::mux_bytes::mux_bytes(&mut RtmpMuxStage::with_chunk_size(4096), &media);
+    let wire = crate::mux_bytes::mux_bytes(
+        &mut RtmpMuxStage::with_chunk_size(4096, test_harness::rtmp_chunk_limits()),
+        &media,
+    );
     let first = first_message(&wire).expect("a non-empty chunk stream");
     assert_eq!(
         first.message_type_id,
@@ -205,7 +208,10 @@ fn a_non_default_chunk_size_is_announced_in_band() {
         "the announced size is the one the muxer chunks at"
     );
 
-    let default_wire = crate::mux_bytes::mux_bytes(&mut RtmpMuxStage::new(), &media);
+    let default_wire = crate::mux_bytes::mux_bytes(
+        &mut RtmpMuxStage::new(test_harness::rtmp_chunk_limits()),
+        &media,
+    );
     let default_first = first_message(&default_wire).expect("a non-empty chunk stream");
     assert_ne!(
         default_first.message_type_id,
@@ -218,14 +224,17 @@ fn a_non_default_chunk_size_is_announced_in_band() {
 fn the_largest_chunk_size_round_trips_through_the_demuxer() {
     let media = normalised_media(test_fixtures::read(FIXTURES[0]).as_slice());
     let wire = crate::mux_bytes::mux_bytes(
-        &mut RtmpMuxStage::with_chunk_size(rtmp_runtime::chunk::MAX_CHUNK_SIZE as usize),
+        &mut RtmpMuxStage::with_chunk_size(
+            test_harness::rtmp_chunk_limits().max_chunk_size as usize,
+            test_harness::rtmp_chunk_limits(),
+        ),
         &media,
     );
     assert_eq!(
         ProtocolControl::from_message(&first_message(&wire).expect("a non-empty stream"))
             .expect("valid protocol control"),
         Some(ProtocolControl::SetChunkSize(
-            ChunkSize::new(rtmp_runtime::chunk::MAX_CHUNK_SIZE).unwrap()
+            ChunkSize::new(test_harness::rtmp_chunk_limits().max_chunk_size).unwrap()
         )),
         "the announced size is the maximum, not a clamped one"
     );
@@ -237,9 +246,12 @@ fn the_largest_chunk_size_round_trips_through_the_demuxer() {
 #[test]
 fn a_chunk_size_above_the_maximum_is_rejected_not_announced() {
     let media = normalised_media(test_fixtures::read(FIXTURES[0]).as_slice());
-    let too_large = rtmp_runtime::chunk::MAX_CHUNK_SIZE as usize + 1;
-    let err = crate::mux_bytes::mux_result(&mut RtmpMuxStage::with_chunk_size(too_large), &media)
-        .expect_err("a chunk size the writer would clamp must be an error");
+    let too_large = test_harness::rtmp_chunk_limits().max_chunk_size as usize + 1;
+    let err = crate::mux_bytes::mux_result(
+        &mut RtmpMuxStage::with_chunk_size(too_large, test_harness::rtmp_chunk_limits()),
+        &media,
+    )
+    .expect_err("a chunk size the writer would clamp must be an error");
     assert_eq!(
         err,
         transmux::rtmp::RtmpFlvError::ChunkSizeTooLarge { size: too_large }
@@ -249,8 +261,11 @@ fn a_chunk_size_above_the_maximum_is_rejected_not_announced() {
 #[test]
 fn a_zero_chunk_size_is_rejected() {
     let media = normalised_media(test_fixtures::read(FIXTURES[0]).as_slice());
-    let err = crate::mux_bytes::mux_result(&mut RtmpMuxStage::with_chunk_size(0), &media)
-        .expect_err("a chunk size of 0 must be an error");
+    let err = crate::mux_bytes::mux_result(
+        &mut RtmpMuxStage::with_chunk_size(0, test_harness::rtmp_chunk_limits()),
+        &media,
+    )
+    .expect_err("a chunk size of 0 must be an error");
     assert_eq!(
         err,
         transmux::rtmp::RtmpFlvError::ChunkSizeTooLarge { size: 0 }
@@ -317,7 +332,7 @@ fn largest_message_body(media: &Media) -> usize {
 
 #[test]
 fn a_message_the_demuxer_would_reject_is_refused() {
-    let max = rtmp_runtime::chunk::MAX_MESSAGE_LEN as usize;
+    let max = test_harness::rtmp_chunk_limits().max_message_len as usize;
     let probe = longest_message_at_medium_sample();
     let at_max = media_with_video_sample(MEDIUM_SAMPLE_LEN + (max - probe));
     assert_eq!(
@@ -332,8 +347,11 @@ fn a_message_the_demuxer_would_reject_is_refused() {
         "one byte over the limit"
     );
 
-    let err = crate::mux_bytes::mux_result(&mut RtmpMuxStage::new(), &over)
-        .expect_err("a message over MAX_MESSAGE_LEN must not be framed");
+    let err = crate::mux_bytes::mux_result(
+        &mut RtmpMuxStage::new(test_harness::rtmp_chunk_limits()),
+        &over,
+    )
+    .expect_err("a message over MAX_MESSAGE_LEN must not be framed");
     assert_eq!(
         err,
         transmux::rtmp::RtmpFlvError::MessageTooLarge { len: max + 1, max }
@@ -344,7 +362,7 @@ fn a_message_the_demuxer_would_reject_is_refused() {
 /// turn (`(message type id, body length)`): a chunk stream can carry several
 /// messages, so a whole-buffer demux is not how a receiver consumes it.
 fn carried_messages(wire: &[u8]) -> Vec<(MessageTypeId, usize)> {
-    let mut assembler = ChunkAssembler::new();
+    let mut assembler = ChunkAssembler::new(test_harness::rtmp_chunk_limits());
     assembler.feed(wire);
     let mut out = Vec::new();
     while let Some(message) = assembler.next_message().expect("chunk stream parses") {
@@ -364,11 +382,14 @@ fn carried_messages(wire: &[u8]) -> Vec<(MessageTypeId, usize)> {
 
 #[test]
 fn a_message_at_the_maximum_round_trips() {
-    let max = rtmp_runtime::chunk::MAX_MESSAGE_LEN as usize;
+    let max = test_harness::rtmp_chunk_limits().max_message_len as usize;
     let probe = longest_message_at_medium_sample();
     let media = media_with_video_sample(MEDIUM_SAMPLE_LEN + (max - probe));
     let expected = flv_mux_tags(&media);
-    let wire = crate::mux_bytes::mux_bytes(&mut RtmpMuxStage::new(), &media);
+    let wire = crate::mux_bytes::mux_bytes(
+        &mut RtmpMuxStage::new(test_harness::rtmp_chunk_limits()),
+        &media,
+    );
     let video_len = expected
         .iter()
         .map(|(_, body)| body.len())

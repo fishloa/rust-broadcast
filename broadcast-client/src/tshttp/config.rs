@@ -1,7 +1,7 @@
 use alloc::vec;
 use core::time::Duration;
 
-use broadcast_net::backoff::{BackoffSteps, MAX_FLOOR};
+use broadcast_net::backoff::{BackoffSteps, MAX_FLOOR, RetryLimit};
 use broadcast_net::timeouts::Timeouts;
 
 use crate::events::ReadAhead;
@@ -37,8 +37,8 @@ pub struct Config {
     /// Optional read-ahead limit, shared by every pull source (TS-over-HTTP,
     /// HLS, DASH, Smooth, RTSP over interleaved TCP): how far media may run
     /// ahead of the playback position before the session stops pulling it. The
-    /// default is [`ReadAhead::Unlimited`], which never paces; the library
-    /// chooses no numbers. It lives here because this configuration carries the
+    /// caller passes it to [`Config::new`]: [`ReadAhead::Unlimited`] is the caller's explicit
+    /// choice never to pace; the library chooses no numbers. It lives here because this configuration carries the
     /// knobs every pull source shares.
     pub read_ahead: ReadAhead,
     /// The TS demux bounds applied to every TS-carrying source (TS-over-HTTP,
@@ -69,10 +69,11 @@ pub struct Config {
     pub damage_policy: broadcast_core::damage::DamagePolicy,
     /// Failed attempts in a row, with no media played in between, after which the session gives up
     /// with one fatal `Event::Error` (`ErrorKind::ReconnectAttemptsExhausted`) instead of retrying.
-    /// `None` (the default) retries forever, which is what a live stream wants: the backoff bounds
-    /// the rate, never the number of attempts. A connection that played before it ended does not
-    /// count, so a healthy stream that reconnects is never given up on.
-    pub max_reconnect_attempts: Option<u32>,
+    /// [`RetryLimit::Forever`] retries without end, which is what a live stream wants: the backoff
+    /// bounds the rate, never the number of attempts; the caller states the choice. A connection
+    /// that played before it ended does not count, so a healthy stream that reconnects is never
+    /// given up on.
+    pub max_reconnect_attempts: RetryLimit,
     /// Longest wait a `Retry-After` header is honoured for by every pull source; a larger value
     /// is clamped to it.
     pub max_retry_after: Duration,
@@ -100,7 +101,7 @@ const STALL_NOTICE_DIVISOR: u32 = 2;
 
 impl Config {
     /// A configuration from the caller's spans, bounds and read-ahead limit; damage is reported
-    /// and reconnects are never given up on until the public fields say otherwise.
+    /// and reconnects follow the caller's `max_reconnect_attempts` limit.
     #[must_use]
     pub fn new(
         timings: crate::bounds::TsHttpTimings,
@@ -119,7 +120,7 @@ impl Config {
             rtp: bounds.rtp,
             rtp_align_held_samples: bounds.rtp_align_held_samples,
             damage_policy: broadcast_core::damage::DamagePolicy::new(),
-            max_reconnect_attempts: None,
+            max_reconnect_attempts: bounds.max_reconnect_attempts,
             max_retry_after: timings.max_retry_after,
             read_ahead_slice: timings.read_ahead_slice,
             max_read_ahead_slices: bounds.max_read_ahead_slices,
@@ -186,7 +187,7 @@ impl Config {
     }
 
     /// Set the read-ahead limit ([`ReadAhead`]), which every pull source
-    /// honours. `ReadAhead::Unlimited` (the default) never paces a source.
+    /// honours. `ReadAhead::Unlimited`, the caller's explicit choice, never paces a source.
     #[must_use]
     pub fn with_read_ahead(mut self, read_ahead: ReadAhead) -> Self {
         self.read_ahead = read_ahead;
@@ -195,7 +196,7 @@ impl Config {
 
     /// Set the give-up ceiling on failed attempts in a row.
     #[must_use]
-    pub fn with_max_reconnect_attempts(mut self, max_reconnect_attempts: Option<u32>) -> Self {
+    pub fn with_max_reconnect_attempts(mut self, max_reconnect_attempts: RetryLimit) -> Self {
         self.max_reconnect_attempts = max_reconnect_attempts;
         self
     }

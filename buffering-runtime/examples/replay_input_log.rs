@@ -15,8 +15,8 @@
 use core::time::Duration;
 
 use broadcast_common::bounded::{Limit, read_file_bounded_string};
-use buffering_runtime::ControllerConfig;
 use buffering_runtime::input_log::{Input, InputLog};
+use buffering_runtime::{ControllerConfig, JitterConfig, PolicyConfig};
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::ExitCode;
@@ -56,6 +56,18 @@ fn synthetic_log() -> String {
     text
 }
 
+fn controller_config() -> ControllerConfig {
+    ControllerConfig::new(
+        JitterConfig::DEFAULT,
+        PolicyConfig::DEFAULT,
+        Duration::from_millis(20),
+        Duration::from_millis(200),
+        16,
+        16,
+    )
+    .expect("a valid configuration")
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (name, text) = match args.first() {
@@ -73,7 +85,7 @@ fn main() -> ExitCode {
         .position(|a| a == "--initial-ms")
         .and_then(|i| args.get(i + 1))
         .and_then(|v| v.parse().ok());
-    let mut fallback = ControllerConfig::default();
+    let mut fallback = controller_config();
     if let Some(ms) = initial_ms {
         fallback.policy.initial = Duration::from_millis(ms);
     }

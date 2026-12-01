@@ -14,7 +14,6 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
 use broadcast_core::damage::{DamageKind, DamagePolicy, Severity};
-use srt_runtime::HandshakeConfig;
 use srt_runtime::io::{SrtEvent, SrtListener, SrtSocket, SrtSocketConfig};
 use srt_runtime::packet::SrtPacket;
 
@@ -77,7 +76,7 @@ struct Rig {
 async fn connect(policy: DamagePolicy) -> Rig {
     let listener_bind: SocketAddr = "127.0.0.1:0".parse().expect("addr");
     let listener_config = SrtSocketConfig::new(
-        HandshakeConfig::default().with_latency(Duration::from_millis(LATENCY_MS)),
+        crate::handshake_config().with_latency(Duration::from_millis(LATENCY_MS)),
         crate::io_support::io_config(),
     )
     .with_damage_policy(policy);
@@ -103,7 +102,7 @@ async fn connect(policy: DamagePolicy) -> Rig {
 
     let accept = tokio::spawn(async move { listener.accept().await.expect("accept") });
     let caller_config = SrtSocketConfig::new(
-        HandshakeConfig::default().with_latency(Duration::from_millis(LATENCY_MS)),
+        crate::handshake_config().with_latency(Duration::from_millis(LATENCY_MS)),
         crate::io_support::io_config(),
     );
     let caller = SrtSocket::connect(relay_addr, caller_config)
@@ -257,7 +256,7 @@ async fn a_clean_session_reports_nothing() {
 async fn connect_clean() -> Rig {
     let listener_bind: SocketAddr = "127.0.0.1:0".parse().expect("addr");
     let listener_config = SrtSocketConfig::new(
-        HandshakeConfig::default().with_latency(Duration::from_millis(LATENCY_MS)),
+        crate::handshake_config().with_latency(Duration::from_millis(LATENCY_MS)),
         crate::io_support::io_config(),
     );
     let mut listener = SrtListener::bind(listener_bind, listener_config)
@@ -295,7 +294,7 @@ async fn connect_clean() -> Rig {
     let caller = SrtSocket::connect(
         relay_addr,
         SrtSocketConfig::new(
-            HandshakeConfig::default().with_latency(Duration::from_millis(LATENCY_MS)),
+            crate::handshake_config().with_latency(Duration::from_millis(LATENCY_MS)),
             crate::io_support::io_config(),
         ),
     )

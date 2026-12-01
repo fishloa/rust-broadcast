@@ -9,6 +9,7 @@
 use broadcast_core::stage::Instant;
 use core::time::Duration;
 
+use srt_runtime::SrtPacket;
 use srt_runtime::arq::{Receiver, Sender};
 use srt_runtime::caller::CallerHandshake;
 use srt_runtime::listener::ListenerHandshake;
@@ -18,7 +19,17 @@ use srt_runtime::packet::{
 };
 use srt_runtime::rendezvous::RendezvousHandshake;
 use srt_runtime::tsbpd::TsbpdScheduler;
-use srt_runtime::{HandshakeConfig, SrtPacket};
+
+const RECEIVER_BOUNDS: srt_runtime::arq::ReceiverBounds = srt_runtime::arq::ReceiverBounds {
+    max_tracked_window: 1 << 18,
+    max_pending_skips: 1024,
+    max_outstanding_acks: 1024,
+};
+const SENDER_BOUNDS: srt_runtime::arq::SenderBounds = srt_runtime::arq::SenderBounds {
+    max_nak_seqs_per_packet: 1 << 16,
+    min_retransmit_interval: core::time::Duration::from_millis(20),
+};
+const MTU: u32 = 1500;
 
 struct XorShift(u64);
 
@@ -119,22 +130,21 @@ fn no_panic_on_arbitrary_input() {
             // state machines at every state that accepts inbound handshake
             // packets. `Err` (or `Rejected`) is expected and fine; a panic is
             // not — this is the SM-level analogue of the parser fuzz above.
-            let mut caller_awaiting_induction = CallerHandshake::new(1, HandshakeConfig::default());
+            let mut caller_awaiting_induction = CallerHandshake::new(1, crate::handshake_config());
             caller_awaiting_induction.start().unwrap();
             let _ = caller_awaiting_induction.feed(&ctrl);
 
-            let mut caller_awaiting_conclusion =
-                CallerHandshake::new(1, HandshakeConfig::default());
+            let mut caller_awaiting_conclusion = CallerHandshake::new(1, crate::handshake_config());
             caller_awaiting_conclusion.start().unwrap();
             let _ = caller_awaiting_conclusion.feed(&good_induction_response(2));
             let _ = caller_awaiting_conclusion.feed(&ctrl);
 
             let mut listener_idle =
-                ListenerHandshake::new(1, 0xC0FF_EE00, HandshakeConfig::default());
+                ListenerHandshake::new(1, 0xC0FF_EE00, crate::handshake_config());
             let _ = listener_idle.feed(&ctrl);
 
             let mut listener_awaiting_conclusion =
-                ListenerHandshake::new(1, 0xC0FF_EE00, HandshakeConfig::default());
+                ListenerHandshake::new(1, 0xC0FF_EE00, crate::handshake_config());
             let _ = listener_awaiting_conclusion.feed(&good_induction_request(2));
             let _ = listener_awaiting_conclusion.feed(&ctrl);
 
@@ -143,18 +153,18 @@ fn no_panic_on_arbitrary_input() {
             // Attention (after a real WAVEAHAND), and Initiated (after a
             // real WAVEAHAND + a real role-appropriate CONCLUSION).
             let mut rdv_waving =
-                RendezvousHandshake::new(1, 0xC0FF_EE00, HandshakeConfig::default());
+                RendezvousHandshake::new(1, 0xC0FF_EE00, crate::handshake_config());
             rdv_waving.start().unwrap();
             let _ = rdv_waving.feed(&ctrl);
 
             let mut rdv_attention =
-                RendezvousHandshake::new(1, 0xFFFF_FFFF, HandshakeConfig::default());
+                RendezvousHandshake::new(1, 0xFFFF_FFFF, crate::handshake_config());
             rdv_attention.start().unwrap();
             let _ = rdv_attention.feed(&good_peer_wavehand(2, 0));
             let _ = rdv_attention.feed(&ctrl);
 
             let mut rdv_initiated =
-                RendezvousHandshake::new(1, 0xFFFF_FFFF, HandshakeConfig::default());
+                RendezvousHandshake::new(1, 0xFFFF_FFFF, crate::handshake_config());
             rdv_initiated.start().unwrap();
             let _ = rdv_initiated.feed(&good_peer_wavehand(2, 0));
             let _ = rdv_initiated.feed(&good_peer_empty_conclusion(2, 0));
@@ -175,7 +185,7 @@ fn no_panic_and_bounded_state_on_hostile_engine_input() {
     let mut now = Instant::ZERO;
 
     // --- ARQ receiver: any sequence number, any (non-monotonic) clock. ---
-    let mut receiver = Receiver::new(0xAAAA, 77, WINDOW);
+    let mut receiver = Receiver::new(0xAAAA, 77, WINDOW, MTU, RECEIVER_BOUNDS);
     for _ in 0..ITERATIONS {
         now = now.saturating_add(Duration::from_micros(rng.next_u64() % 40_000));
         let seq = match rng.next_u64() % 4 {
@@ -201,7 +211,7 @@ fn no_panic_and_bounded_state_on_hostile_engine_input() {
     }
 
     // --- ARQ sender: random NAK bytes and ACKs for sequence numbers it never sent. ---
-    let mut sender = Sender::new(0xBBBB);
+    let mut sender = Sender::new(0xBBBB, SENDER_BOUNDS);
     const SENT: u32 = 200;
     for seq in 0..SENT {
         sender
@@ -251,8 +261,8 @@ fn no_panic_and_bounded_state_on_hostile_engine_input() {
     }
 
     // --- A finished handshake keeps receiving handshake-shaped garbage. ---
-    let mut connected = ListenerHandshake::new(1, 0xC0FF_EE00, HandshakeConfig::default());
-    let mut caller = CallerHandshake::new(2, HandshakeConfig::default());
+    let mut connected = ListenerHandshake::new(1, 0xC0FF_EE00, crate::handshake_config());
+    let mut caller = CallerHandshake::new(2, crate::handshake_config());
     let send = |outputs: Vec<srt_runtime::HandshakeOutput>| {
         outputs
             .into_iter()

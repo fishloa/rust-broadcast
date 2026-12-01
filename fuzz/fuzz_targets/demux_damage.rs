@@ -102,7 +102,9 @@ fn drive_ps(bytes: &[u8]) {
         256,
         16 << 20,
         1 << 20,
-        mpeg_ps::PsLimits { max_pes_bytes: mpeg_ps::MAX_PES_BYTES },
+        mpeg_ps::PsLimits {
+            max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
+        },
     ));
     for piece in bytes.chunks(4096) {
         let _ = demux.feed(piece, Instant::ZERO);
@@ -112,7 +114,7 @@ fn drive_ps(bytes: &[u8]) {
 }
 
 fn drive_flv(bytes: &[u8]) {
-    let mut demux = transmux::StreamingFlvDemux::new();
+    let mut demux = transmux::StreamingFlvDemux::new(test_harness::amf0_limits());
     let _ = demux.feed(bytes);
     while demux.poll_event().is_some() {}
     let _ = demux.finish();

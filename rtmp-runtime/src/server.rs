@@ -87,8 +87,8 @@ use broadcast_core::Parse;
 use broadcast_core::error::BufferTooShort;
 
 use crate::RtmpError;
-use crate::amf0::{Amf0Limits, Amf0Value, Command, DEFAULT_AMF0_LIMITS};
-use crate::chunk::{ChunkAssembler, ChunkLimits, ChunkWriter, DEFAULT_CHUNK_LIMITS, Message};
+use crate::amf0::{Amf0Limits, Amf0Value, Command};
+use crate::chunk::{ChunkAssembler, ChunkLimits, ChunkWriter, Message};
 use crate::flv::{FlvTagWriter, unpack_aggregate};
 use crate::handshake::Handshake;
 use crate::ids::{ChunkStreamId, MessageStreamId, SequenceNumber, Timestamp};
@@ -103,16 +103,6 @@ type Result<T> = core::result::Result<T, RtmpError>;
 
 // ── Named constants (no magic numbers) ──────────────────────────────────
 
-/// Default outbound chunk size we advertise via Set Chunk Size on `connect`
-/// (§5.4.1). Larger than the §5.3 wire default (128) to reduce chunk-header
-/// overhead for real audio/video payloads.
-pub const DEFAULT_CHUNK_SIZE: u32 = 4096;
-/// Default Window Acknowledgement Size we advertise on `connect` (§5.4.4),
-/// and the default threshold for our own inbound Ack accounting (§5.4.3).
-pub const DEFAULT_WINDOW_ACK_SIZE: u32 = 2_500_000;
-/// Default Set Peer Bandwidth value we advertise on `connect` (§5.4.5).
-pub const DEFAULT_PEER_BANDWIDTH: u32 = 2_500_000;
-
 /// The first message stream id [`ServerSession`] allocates on `createStream`
 /// (§7.2.2). Message stream id 0 is reserved for the `NetConnection`
 /// (control) channel, so allocation starts at 1.
@@ -122,24 +112,6 @@ const FIRST_STREAM_ID: u32 = 1;
 /// replies (`_result`/`onStatus`) — see the module doc's "Reply csid
 /// convention" section.
 const COMMAND_CHUNK_STREAM_ID: u32 = 3;
-
-/// Number of `publish` attempts with a mismatched stream key tolerated on one
-/// connection before the session is closed. `expected_stream_key` is the only
-/// secret in the ingest path, and one TCP connection can otherwise retry
-/// `publish` with a new guess indefinitely; this bounds the guesses.
-const MAX_FAILED_PUBLISH_ATTEMPTS: u32 = 3;
-
-/// Largest inbound Command Message body this session will parse: 64 KiB.
-/// Reassembly already bounds a message at
-/// [`MAX_MESSAGE_LEN`](crate::chunk::MAX_MESSAGE_LEN) (8 MiB), but a command
-/// body is decoded into a full AMF0 value tree before any state-machine
-/// check (including the `connect` stream-key gate), so an 8 MiB body of
-/// one-byte nulls or three-byte empty-key pairs would expand into millions
-/// of allocations from one message on one connection. Real `connect` /
-/// `createStream` / `publish` commands are a few hundred bytes, so this
-/// ceiling does not threaten interoperability. A longer body is rejected
-/// with [`RtmpError::CommandTooLong`] before any AMF0 parsing.
-pub const MAX_COMMAND_LEN: usize = 64 * 1024;
 
 /// `fmsVer` value advertised in the `connect` `_result` Properties object
 /// (§7.2.1). Not spec-mandated — a conventional placeholder value (the
@@ -151,10 +123,31 @@ const FMS_VERSION: &str = "FMS/3,0,1,123";
 /// object (§7.2.1). Not spec-mandated (see [`FMS_VERSION`]).
 const CAPABILITIES: f64 = 31.0;
 
+/// The bounds a [`ServerSession`] holds its peer to. The crate supplies none of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ServerLimits {
+    /// The chunk reassembly bounds (message length, chunk streams, total in-progress bytes,
+    /// announced chunk size; #1108/RTMP-W1).
+    pub chunk: ChunkLimits,
+    /// The AMF0 depth and value-count bounds command parsing is held to.
+    pub amf0: Amf0Limits,
+    /// Largest inbound Command Message body parsed. A command body is decoded into a full AMF0
+    /// value tree before any state-machine check (including the `connect` stream-key gate), so
+    /// without this bound one reassembled message of one-byte nulls or three-byte empty-key
+    /// pairs expands into millions of allocations. A longer body is rejected with
+    /// [`RtmpError::CommandTooLong`] before any AMF0 parsing.
+    pub max_command_len: usize,
+    /// Number of `publish` attempts with a mismatched stream key tolerated on one connection
+    /// before the session is closed: `expected_stream_key` is the only secret in the ingest
+    /// path, and one TCP connection can otherwise retry `publish` with a new guess indefinitely.
+    pub max_failed_publish_attempts: u32,
+}
+
 /// Configuration for a [`ServerSession`].
 ///
 /// `#[non_exhaustive]`: fields may grow (e.g. a future `app` gate alongside
-/// `expected_stream_key`). Construct via [`RtmpServerConfig::default`] plus the
+/// `expected_stream_key`). Construct via [`RtmpServerConfig::new`] plus the
 /// `with_*` builder methods rather than a struct literal.
 #[non_exhaustive]
 #[derive(Clone)]
@@ -177,13 +170,8 @@ pub struct RtmpServerConfig {
     /// from an untrusted network must set a key (or authenticate the
     /// publisher some other way before handing bytes to this session).
     pub expected_stream_key: Option<String>,
-    /// The chunk reassembly bounds this session holds its peer to (message length, chunk
-    /// streams, total in-progress bytes; #1108/RTMP-W1); see
-    /// [`crate::chunk::DEFAULT_CHUNK_LIMITS`] for the defaults.
-    pub chunk_limits: ChunkLimits,
-    /// The AMF0 depth and value-count bounds command parsing is held to; see
-    /// [`crate::amf0::DEFAULT_AMF0_LIMITS`] for the defaults.
-    pub amf0_limits: Amf0Limits,
+    /// The bounds this session holds its peer to.
+    pub limits: ServerLimits,
     /// What each [`ServerEvent::Damage`] report means: `Report` (the default
     /// for everything) publishes it and keeps reading; `Fail` ends the
     /// session with [`RtmpError::Damage`] carrying the same report.
@@ -202,32 +190,36 @@ impl core::fmt::Debug for RtmpServerConfig {
                 "expected_stream_key",
                 &self.expected_stream_key.as_ref().map(|_| "<redacted>"),
             )
-            .field("chunk_limits", &self.chunk_limits)
-            .field("amf0_limits", &self.amf0_limits)
+            .field("limits", &self.limits)
             .field("damage_policy", &self.damage_policy)
             .finish()
     }
 }
 
-impl Default for RtmpServerConfig {
-    fn default() -> Self {
+impl RtmpServerConfig {
+    /// A configuration advertising `chunk_size`, `window_ack_size` and `peer_bandwidth` on
+    /// `connect`, admitting any publisher and holding its peer to `limits`.
+    #[must_use]
+    pub fn new(
+        limits: ServerLimits,
+        chunk_size: u32,
+        window_ack_size: u32,
+        peer_bandwidth: u32,
+    ) -> Self {
         Self {
-            chunk_size: DEFAULT_CHUNK_SIZE,
-            window_ack_size: DEFAULT_WINDOW_ACK_SIZE,
-            peer_bandwidth: DEFAULT_PEER_BANDWIDTH,
+            chunk_size,
+            window_ack_size,
+            peer_bandwidth,
             expected_stream_key: None,
-            chunk_limits: DEFAULT_CHUNK_LIMITS,
-            amf0_limits: DEFAULT_AMF0_LIMITS,
+            limits,
             damage_policy: broadcast_core::damage::DamagePolicy::new(),
         }
     }
-}
 
-impl RtmpServerConfig {
     /// Set [`RtmpServerConfig::expected_stream_key`]. `#[non_exhaustive]` forbids
     /// struct-literal construction of this type from outside the crate, so
     /// this (plus the other `with_*` builders below) is how a caller
-    /// customises a field starting from [`RtmpServerConfig::default`].
+    /// customises a field starting from [`RtmpServerConfig::new`].
     #[must_use]
     pub fn with_expected_stream_key(mut self, expected_stream_key: Option<String>) -> Self {
         self.expected_stream_key = expected_stream_key;
@@ -241,10 +233,10 @@ impl RtmpServerConfig {
         self
     }
 
-    /// Set [`RtmpServerConfig::chunk_limits`].
+    /// Set [`RtmpServerConfig::limits`].
     #[must_use]
-    pub fn with_max_in_progress_bytes(mut self, max_in_progress_bytes: usize) -> Self {
-        self.chunk_limits.max_in_progress_bytes = max_in_progress_bytes;
+    pub fn with_limits(mut self, limits: ServerLimits) -> Self {
+        self.limits = limits;
         self
     }
 
@@ -406,7 +398,7 @@ pub struct ServerSession {
     flv: FlvTagWriter,
     /// Count of `publish` attempts so far on this connection whose stream
     /// key did not match `config.expected_stream_key`. Once this reaches
-    /// [`MAX_FAILED_PUBLISH_ATTEMPTS`], the session is closed.
+    /// `ServerLimits::max_failed_publish_attempts`, the session is closed.
     failed_publish_attempts: u32,
     /// The message stream id the accepted `publish` was invoked on. Media on
     /// any other stream id belongs to no published stream and is reported
@@ -432,12 +424,12 @@ impl ServerSession {
     #[must_use]
     pub fn new(config: RtmpServerConfig) -> Self {
         let ack_threshold = config.window_ack_size;
-        let chunk_limits = config.chunk_limits;
+        let chunk_limits = config.limits.chunk;
         Self {
             config,
             handshake: Handshake::new(),
             handshake_buf: Vec::new(),
-            assembler: ChunkAssembler::with_limits(chunk_limits),
+            assembler: ChunkAssembler::new(chunk_limits),
             writer: ChunkWriter::new(),
             state: State::Init,
             app: None,
@@ -451,12 +443,6 @@ impl ServerSession {
             failed_publish_attempts: 0,
             publish_stream_id: None,
         }
-    }
-
-    /// A new session using [`RtmpServerConfig::default`].
-    #[must_use]
-    pub fn with_defaults() -> Self {
-        Self::new(RtmpServerConfig::default())
     }
 
     /// Feed inbound bytes to the session. Returns `(bytes to write back,
@@ -579,18 +565,18 @@ impl ServerSession {
         events: &mut Vec<ServerEvent>,
     ) -> Result<()> {
         if let Some(pc) = ProtocolControl::from_message(msg)? {
-            self.handle_protocol_control(pc);
+            self.handle_protocol_control(pc)?;
             return Ok(());
         }
 
         if matches!(
             msg.message_type_id,
             MessageTypeId::CommandAmf0 | MessageTypeId::CommandAmf3
-        ) && msg.payload.len() > MAX_COMMAND_LEN
+        ) && msg.payload.len() > self.config.limits.max_command_len
         {
             return Err(RtmpError::CommandTooLong {
                 len: msg.payload.len(),
-                max: MAX_COMMAND_LEN,
+                max: self.config.limits.max_command_len,
             });
         }
 
@@ -619,7 +605,7 @@ impl ServerSession {
             }
             MessageTypeId::CommandAmf0 => {
                 let (command, diagnostics) =
-                    Command::parse_with_diagnostics(&msg.payload, self.config.amf0_limits)?;
+                    Command::parse_with_diagnostics(&msg.payload, self.config.limits.amf0)?;
                 self.publish_amf0_diagnostics(diagnostics, events)?;
                 self.handle_command(&command, msg, out, events)
             }
@@ -639,7 +625,7 @@ impl ServerSession {
                             what: "AMF3 command encoding marker byte",
                         }))?;
                 let (command, diagnostics) =
-                    Command::parse_with_diagnostics(body, self.config.amf0_limits)?;
+                    Command::parse_with_diagnostics(body, self.config.limits.amf0)?;
                 self.publish_amf0_diagnostics(diagnostics, events)?;
                 self.handle_command(&command, msg, out, events)
             }
@@ -710,12 +696,11 @@ impl ServerSession {
         Ok(())
     }
 
-    /// Apply a protocol control message's effect (§5.4). Never errors: a
-    /// malformed payload is rejected earlier, in
-    /// [`ProtocolControl::from_message`].
-    fn handle_protocol_control(&mut self, pc: ProtocolControl) {
+    /// Apply a protocol control message's effect (§5.4). A malformed payload is rejected earlier,
+    /// in [`ProtocolControl::from_message`]; a chunk size above the caller's ceiling is refused.
+    fn handle_protocol_control(&mut self, pc: ProtocolControl) -> Result<()> {
         match pc {
-            ProtocolControl::SetChunkSize(n) => self.assembler.set_chunk_size(n),
+            ProtocolControl::SetChunkSize(n) => self.assembler.adopt_peer_chunk_size(n)?,
             ProtocolControl::WindowAckSize(w) => self.ack_threshold = w,
             // #1108/RTMP-W7: was `self.ack_threshold = ack_window_size` —
             // conflated the peer's outbound-bandwidth limit (§5.4.5) with
@@ -729,6 +714,7 @@ impl ServerSession {
             }
             ProtocolControl::Acknowledgement(_) => {}
         }
+        Ok(())
     }
 
     /// Route a Command Message (§7.1.1) by `command.name` (§7.2).
@@ -908,7 +894,7 @@ impl ServerSession {
     /// (`created_stream_id.is_some()`) — this rejects `publish` before
     /// `connect`, `publish` before `createStream`, and `publish` after
     /// [`State::Closed`]. Also [`RtmpError::UnexpectedState`] once this
-    /// connection has already exhausted [`MAX_FAILED_PUBLISH_ATTEMPTS`]
+    /// connection has already exhausted `ServerLimits::max_failed_publish_attempts`
     /// mismatched-key attempts — the session is closed at that point and the
     /// caller must not keep driving it (see [`ServerSession::handle_data`]).
     fn handle_publish(
@@ -923,7 +909,7 @@ impl ServerSession {
                 what: "publish received before a successful connect+createStream (or after the session was closed)",
             });
         }
-        if self.failed_publish_attempts >= MAX_FAILED_PUBLISH_ATTEMPTS {
+        if self.failed_publish_attempts >= self.config.limits.max_failed_publish_attempts {
             self.state = State::Closed;
             return Err(RtmpError::UnexpectedState {
                 what: "publish rejected too many times on this connection (stream key mismatch); session closed",
@@ -1102,11 +1088,14 @@ impl ServerSession {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chunk::MAX_CHUNK_SIZE;
     use crate::flv::{FLV_HEADER_LEN, FLV_PREV_TAG_SIZE_LEN, FLV_TAG_HEADER_LEN, FlvHeader};
     use crate::handshake::{HANDSHAKE_PACKET_LEN, RTMP_VERSION};
     use crate::ids::MessageStreamId;
     use crate::message::CONTROL_CHUNK_STREAM_ID as CTRL_CSID;
+    use crate::test_support::{
+        DEFAULT_AMF0_LIMITS, MAX_CHUNK_SIZE, MAX_COMMAND_LEN, MAX_FAILED_PUBLISH_ATTEMPTS,
+        TEST_CHUNK_LIMITS,
+    };
     use broadcast_core::Serialize;
 
     // ── Test-only wire builders (this crate's own encoders) ─────────────
@@ -1204,7 +1193,7 @@ mod tests {
     /// single generous assumption reproduces the same framing without
     /// needing to replay `SetChunkSize` mid-decode.
     fn decode_messages(bytes: &[u8]) -> Vec<Message> {
-        let mut assembler = ChunkAssembler::new();
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
         assembler.set_chunk_size(ChunkSize::new(65536).expect("a valid chunk size"));
         assembler.push(bytes).expect("well-formed reply stream")
     }
@@ -1272,7 +1261,7 @@ mod tests {
 
     #[test]
     fn handshake_completes_and_reply_contains_s0_s1_s2() {
-        let mut session = ServerSession::with_defaults();
+        let mut session = ServerSession::new(RtmpServerConfig::default());
         let (out1, events1) = session.handle_data(&build_c0_c1()).unwrap();
         assert_eq!(
             out1.len(),
@@ -1288,7 +1277,7 @@ mod tests {
 
     #[test]
     fn handshake_split_across_calls_still_completes() {
-        let mut session = ServerSession::with_defaults();
+        let mut session = ServerSession::new(RtmpServerConfig::default());
         let c0c1 = build_c0_c1();
         let (out1, _) = session.handle_data(&c0c1[..500]).unwrap();
         assert!(out1.is_empty(), "partial C0+C1 produces no reply yet");
@@ -1305,7 +1294,7 @@ mod tests {
         // post-handshake leftover bytes from that call must be handed to
         // the chunk assembler within the SAME call, not merely buffered
         // for a subsequent one.
-        let mut session = ServerSession::with_defaults();
+        let mut session = ServerSession::new(RtmpServerConfig::default());
         session.handle_data(&build_c0_c1()).unwrap();
 
         let mut pipelined = build_c2();
@@ -1326,7 +1315,7 @@ mod tests {
 
     #[test]
     fn connect_emits_connected_event_and_result_reply() {
-        let mut session = ServerSession::with_defaults();
+        let mut session = ServerSession::new(RtmpServerConfig::default());
         session.handle_data(&build_c0_c1()).unwrap();
         session.handle_data(&build_c2()).unwrap();
 
@@ -1365,7 +1354,7 @@ mod tests {
     /// got no reply at all (the client would hang until its own timeout).
     #[test]
     fn amf3_connect_is_answered_like_amf0() {
-        let mut session = ServerSession::with_defaults();
+        let mut session = ServerSession::new(RtmpServerConfig::default());
         session.handle_data(&build_c0_c1()).unwrap();
         session.handle_data(&build_c2()).unwrap();
 
@@ -1414,7 +1403,7 @@ mod tests {
     /// behaviour.
     #[test]
     fn aggregate_message_surfaces_unsupported_event() {
-        let mut session = ServerSession::with_defaults();
+        let mut session = ServerSession::new(RtmpServerConfig::default());
         session.handle_data(&build_c0_c1()).unwrap();
         session.handle_data(&build_c2()).unwrap();
         session.handle_data(&connect_bytes("live")).unwrap();
@@ -1621,7 +1610,7 @@ mod tests {
 
     #[test]
     fn connect_without_command_object_is_malformed() {
-        let mut session = ServerSession::with_defaults();
+        let mut session = ServerSession::new(RtmpServerConfig::default());
         session.handle_data(&build_c0_c1()).unwrap();
         session.handle_data(&build_c2()).unwrap();
 
@@ -1637,7 +1626,7 @@ mod tests {
     /// but missing the `app` key must be rejected.
     #[test]
     fn connect_with_object_missing_app_key_is_malformed() {
-        let mut session = ServerSession::with_defaults();
+        let mut session = ServerSession::new(RtmpServerConfig::default());
         session.handle_data(&build_c0_c1()).unwrap();
         session.handle_data(&build_c2()).unwrap();
 
@@ -1660,7 +1649,7 @@ mod tests {
     /// but `app` value is not a String must be rejected.
     #[test]
     fn connect_with_app_as_number_is_malformed() {
-        let mut session = ServerSession::with_defaults();
+        let mut session = ServerSession::new(RtmpServerConfig::default());
         session.handle_data(&build_c0_c1()).unwrap();
         session.handle_data(&build_c2()).unwrap();
 
@@ -1686,7 +1675,7 @@ mod tests {
 
     #[test]
     fn create_stream_replies_result_with_stream_id() {
-        let mut session = ServerSession::with_defaults();
+        let mut session = ServerSession::new(RtmpServerConfig::default());
         session.handle_data(&build_c0_c1()).unwrap();
         session.handle_data(&build_c2()).unwrap();
         session.handle_data(&connect_bytes("live")).unwrap();
@@ -1706,7 +1695,7 @@ mod tests {
 
     #[test]
     fn create_stream_before_connect_is_unexpected_state() {
-        let mut session = ServerSession::with_defaults();
+        let mut session = ServerSession::new(RtmpServerConfig::default());
         session.handle_data(&build_c0_c1()).unwrap();
         session.handle_data(&build_c2()).unwrap();
 
@@ -1720,7 +1709,7 @@ mod tests {
     /// bytes fits the request's AMF0 u16 string prefix but, echoed into the
     /// `"<key> is now published."` onStatus description, overflows it. That
     /// used to hit `to_bytes().expect(..)` and panic the server remotely.
-    /// Such a `publish` body is now longer than [`MAX_COMMAND_LEN`] and is
+    /// Such a `publish` body is now longer than `ServerLimits::max_command_len` and is
     /// rejected before parsing (#2813), so the remote path ends in a typed
     /// error even earlier.
     #[test]
@@ -1778,7 +1767,7 @@ mod tests {
 
     #[test]
     fn publish_before_connect_is_unexpected_state() {
-        let mut session = ServerSession::with_defaults();
+        let mut session = ServerSession::new(RtmpServerConfig::default());
         session.handle_data(&build_c0_c1()).unwrap();
         session.handle_data(&build_c2()).unwrap();
 
@@ -1790,7 +1779,7 @@ mod tests {
 
     #[test]
     fn publish_without_create_stream_is_unexpected_state() {
-        let mut session = ServerSession::with_defaults();
+        let mut session = ServerSession::new(RtmpServerConfig::default());
         session.handle_data(&build_c0_c1()).unwrap();
         session.handle_data(&build_c2()).unwrap();
         session.handle_data(&connect_bytes("live")).unwrap();
@@ -1804,7 +1793,7 @@ mod tests {
 
     #[test]
     fn create_stream_after_closed_is_unexpected_state() {
-        let mut session = ServerSession::with_defaults();
+        let mut session = ServerSession::new(RtmpServerConfig::default());
         session.handle_data(&build_c0_c1()).unwrap();
         session.handle_data(&build_c2()).unwrap();
         session.handle_data(&connect_bytes("live")).unwrap();
@@ -2039,7 +2028,7 @@ mod tests {
 
     #[test]
     fn media_before_publishing_is_silently_dropped() {
-        let mut session = ServerSession::with_defaults();
+        let mut session = ServerSession::new(RtmpServerConfig::default());
         session.handle_data(&build_c0_c1()).unwrap();
         session.handle_data(&build_c2()).unwrap();
         session.handle_data(&connect_bytes("live")).unwrap();
@@ -2217,7 +2206,7 @@ mod tests {
 
     #[test]
     fn garbage_command_payload_after_handshake_is_error_not_panic() {
-        let mut session = ServerSession::with_defaults();
+        let mut session = ServerSession::new(RtmpServerConfig::default());
         session.handle_data(&build_c0_c1()).unwrap();
         session.handle_data(&build_c2()).unwrap();
 
@@ -2244,11 +2233,11 @@ mod tests {
     /// #2813: a Command Message body is decoded into a full AMF0 value tree
     /// before any state-machine check (including the `connect` stream-key
     /// gate), on any connection, before authentication. A body over
-    /// [`MAX_COMMAND_LEN`] is now rejected before that parse.
+    /// `ServerLimits::max_command_len` is now rejected before that parse.
     #[test]
     fn command_body_over_the_length_cap_is_rejected_before_amf0_parsing() {
         for message_type_id in [MessageTypeId::CommandAmf0, MessageTypeId::CommandAmf3] {
-            let mut session = ServerSession::with_defaults();
+            let mut session = ServerSession::new(RtmpServerConfig::default());
             session.handle_data(&build_c0_c1()).unwrap();
             session.handle_data(&build_c2()).unwrap();
 
@@ -2271,7 +2260,7 @@ mod tests {
 
     #[test]
     fn truncated_post_handshake_bytes_do_not_panic() {
-        let mut session = ServerSession::with_defaults();
+        let mut session = ServerSession::new(RtmpServerConfig::default());
         session.handle_data(&build_c0_c1()).unwrap();
         session.handle_data(&build_c2()).unwrap();
 
@@ -2384,9 +2373,9 @@ mod tests {
         );
     }
 
-    /// #2741: a peer that announces a chunk size above the engine ceiling
+    /// #2741: a peer that announces a chunk size above the caller's ceiling
     /// used to be accepted with the size silently clamped to
-    /// `MAX_CHUNK_SIZE`; the session then parsed the peer's next chunks at a
+    /// the ceiling; the session then parsed the peer's next chunks at a
     /// size the peer never used, mis-framing the rest of the stream with no
     /// signal. The announcement is now refused, so the session closes with
     /// an error naming the field instead of corrupting what follows.
@@ -2395,8 +2384,8 @@ mod tests {
         let (mut session, _out, _events) = publish_flow(RtmpServerConfig::default(), "testkey");
         let above_ceiling = MAX_CHUNK_SIZE + 1;
         assert!(
-            ChunkSize::new(above_ceiling).is_err(),
-            "the announced value must be a legal wire size the engine cannot adopt"
+            ChunkSize::new(above_ceiling).is_ok(),
+            "the announced value must be a legal wire size the caller's ceiling refuses"
         );
         let payload = above_ceiling.to_be_bytes().to_vec();
         let announcement = Message {
@@ -2471,7 +2460,7 @@ mod tests {
         // bare `+= 1` panics (debug-mode overflow check) or wraps to 0
         // (release mode) — either way, the wrong behaviour. `saturating_add`
         // must instead keep it pinned at `u32::MAX`.
-        let mut session = ServerSession::with_defaults();
+        let mut session = ServerSession::new(RtmpServerConfig::default());
         session.handle_data(&build_c0_c1()).unwrap();
         session.handle_data(&build_c2()).unwrap();
         session.handle_data(&connect_bytes("live")).unwrap();

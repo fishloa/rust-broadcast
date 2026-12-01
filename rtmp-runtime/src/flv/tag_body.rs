@@ -20,7 +20,7 @@ use broadcast_core::wire::{Reader, Writer};
 use broadcast_core::{Parse, Serialize};
 
 use crate::RtmpError;
-use crate::amf0::{Amf0Value, amf0_parse_values};
+use crate::amf0::{Amf0Limits, Amf0Value, amf0_parse_values_with};
 use crate::flv::PublishTrack;
 
 type BodyResult<T> = core::result::Result<T, RtmpError>;
@@ -994,7 +994,8 @@ impl OnMetadata {
 
     /// [`Self::new`] plus the two whole-stream properties a demuxer carries
     /// across from a source it re-reads: the source's script tag
-    /// ([`Self::raw_body`]) and the source's file size in bytes.
+    /// ([`Self::raw_body`], read under the caller's AMF0 limits) and the source's file size in
+    /// bytes.
     ///
     /// A `source` whose handler is not `onMetaData` (an
     /// [`SET_DATA_FRAME`]-wrapped body is unwrapped first) is
@@ -1006,12 +1007,12 @@ impl OnMetadata {
     pub fn with_session(
         tracks: &[PublishTrack],
         duration: Option<f64>,
-        source: Option<&[u8]>,
+        source: Option<(&[u8], Amf0Limits)>,
         file_size: Option<u64>,
     ) -> BodyResult<Self> {
         let metadata = Self::from_tracks(tracks, duration)?;
-        if let Some(source) = source {
-            let mut reference = Self::parse_body(source, true)?;
+        if let Some((source, limits)) = source {
+            let mut reference = Self::parse_body(source, true, limits)?;
             if file_size.is_some() {
                 reference.file_size = file_size;
             }
@@ -1192,8 +1193,8 @@ impl OnMetadata {
     /// array; an [`SET_DATA_FRAME`] wrapper is accepted. Anything else, or a
     /// body that does not parse as AMF0, is not interpretation: `None`.
     #[must_use]
-    pub fn parse(body: &[u8]) -> Option<Self> {
-        Self::parse_body(body, false).ok()
+    pub fn parse(body: &[u8], limits: Amf0Limits) -> Option<Self> {
+        Self::parse_body(body, false, limits).ok()
     }
 
     /// [`Self::parse`], reporting why a body was not interpretation.
@@ -1202,8 +1203,8 @@ impl OnMetadata {
     /// [`RtmpError::Malformed`] when the handler is not `onMetaData` or no
     /// property object follows it, and the AMF0 error when the body does not
     /// decode.
-    pub fn parse_body(body: &[u8], retain_raw: bool) -> BodyResult<Self> {
-        let mut values = amf0_parse_values(body)?.into_iter();
+    pub fn parse_body(body: &[u8], retain_raw: bool, limits: Amf0Limits) -> BodyResult<Self> {
+        let mut values = amf0_parse_values_with(body, limits)?.into_iter();
         let handler = handler_name(values.next())?;
         let handler = if handler == SET_DATA_FRAME {
             handler_name(values.next())?
@@ -1360,14 +1361,6 @@ impl Serialize for OnMetadata {
         let rest = written + array.serialize_into(&mut buf[written..])?;
         debug_assert_eq!(rest, len);
         Ok(rest)
-    }
-}
-
-impl<'a> Parse<'a> for OnMetadata {
-    type Error = RtmpError;
-
-    fn parse(bytes: &'a [u8]) -> BodyResult<Self> {
-        Self::parse_body(bytes, true)
     }
 }
 

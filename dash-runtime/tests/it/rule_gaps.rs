@@ -12,7 +12,7 @@ use dash_runtime::mpd::urls::BaseCandidate;
 use dash_runtime::selection::{DropReason, SetClass, classify, select};
 use dash_runtime::timing::live_edge::{join_time, oldest_in_window};
 use dash_runtime::timing::period::{PeriodKind, period_timings};
-use dash_runtime::timing::utc_timing::{Exchange, UTC_BODY_MAX_BYTES, sample_from_body};
+use dash_runtime::timing::utc_timing::{Exchange, sample_from_body};
 
 const NS: &str = "urn:mpeg:dash:schema:mpd:2011";
 const S: i128 = 1_000_000;
@@ -62,7 +62,7 @@ fn a_segment_whose_availability_ends_now_is_still_in_the_window() {
     let p = dash_runtime::address::plan_representation(
         &m,
         dash_runtime::selection::RepRef::at(0, 0, 0),
-        &dash_runtime::address::PlanOptions::default(),
+        &dash_runtime::address::PlanOptions::new(ADDRESS_BOUNDS),
     )
     .unwrap()
     .plan;
@@ -73,21 +73,33 @@ fn a_segment_whose_availability_ends_now_is_still_in_the_window() {
 }
 
 #[test]
-fn the_utc_body_bound_is_four_kibibytes() {
-    assert_eq!(UTC_BODY_MAX_BYTES, 4096);
+fn the_utc_body_bound_is_the_callers() {
+    const UTC_BODY_MAX_BYTES: usize = 64;
     let ex = Exchange::new(mono(0), mono(10));
     let max_rtt = Duration::from_millis(50);
     let at_limit = vec![b' '; UTC_BODY_MAX_BYTES];
     assert!(
         !matches!(
-            sample_from_body(UtcScheme::HttpXsdate, &at_limit, ex, max_rtt),
+            sample_from_body(
+                UtcScheme::HttpXsdate,
+                &at_limit,
+                ex,
+                max_rtt,
+                UTC_BODY_MAX_BYTES
+            ),
             Err(dash_runtime::timing::TimingError::BodyTooLarge { .. })
         ),
         "exactly the bound is read"
     );
     let over = vec![b' '; UTC_BODY_MAX_BYTES + 1];
     assert!(matches!(
-        sample_from_body(UtcScheme::HttpXsdate, &over, ex, max_rtt),
+        sample_from_body(
+            UtcScheme::HttpXsdate,
+            &over,
+            ex,
+            max_rtt,
+            UTC_BODY_MAX_BYTES
+        ),
         Err(dash_runtime::timing::TimingError::BodyTooLarge { .. })
     ));
 }
@@ -281,6 +293,11 @@ fn base_url_availability_time_offsets_add_along_the_chain() {
            <Representation id="v" bandwidth="1"/></AdaptationSet></Period>"#,
     );
     let c: &BaseCandidate =
-        &dash_runtime::mpd::urls::base_candidates(&[&m.base_urls, &m.periods[0].base_urls])[0];
+        &dash_runtime::mpd::urls::base_candidates(&[&m.base_urls, &m.periods[0].base_urls], 64)[0];
     assert_eq!(c.availability_time_offset_s, 5.0);
 }
+
+const ADDRESS_BOUNDS: dash_runtime::limits::AddressBounds = dash_runtime::limits::AddressBounds {
+    max_timeline_segments: 1_000_000,
+    max_base_candidates: 64,
+};

@@ -43,7 +43,11 @@ impl PushTransport for NeverConnect {
 /// Zero backoff so the retry-wait is skipped and the only parking point in
 /// `drive_push` is the `None` (no free waiter slot) branch.
 fn zero_backoff() -> ReconnectPolicy {
-    ReconnectPolicy::doubling(Duration::ZERO, Duration::ZERO)
+    ReconnectPolicy::doubling(
+        Duration::ZERO,
+        Duration::ZERO,
+        broadcast_net::backoff::RetryLimit::Forever,
+    )
 }
 
 /// With every waiter slot held, `trunk.listen()` returns `None`; cancelling the

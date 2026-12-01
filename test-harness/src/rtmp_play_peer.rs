@@ -76,7 +76,8 @@ pub struct PlayPeer {
 
 impl PlayPeer {
     pub fn new(config: PeerConfig) -> Self {
-        let assembler = ChunkAssembler::new().with_chunk_size(config.client_chunk_size);
+        let assembler = ChunkAssembler::new(crate::rtmp_chunk_limits())
+            .with_chunk_size(config.client_chunk_size);
         Self {
             config,
             handshake: Handshake::new(),
@@ -191,7 +192,7 @@ impl PlayPeer {
             return Ok(());
         }
         if msg.message_type_id == MessageTypeId::CommandAmf0 {
-            let cmd = Command::parse(&msg.payload, rtmp_runtime::amf0::DEFAULT_AMF0_LIMITS)?;
+            let cmd = Command::parse(&msg.payload, crate::amf0_limits())?;
             self.seen.push(Seen::Command {
                 name: cmd.name.clone(),
                 args: cmd.arguments.clone(),

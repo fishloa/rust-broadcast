@@ -590,12 +590,13 @@ impl InputLog {
         Ok(())
     }
 
-    /// Parses a log written by [`InputLog::write`].
+    /// Parses a log written by [`InputLog::write`]; `fallback` is the configuration under any
+    /// key the log's `config` rows do not state (logs recorded before a key existed).
     ///
     /// # Errors
     /// [`InputLogError`] for a bad row, or [`Reason::NoConfig`] when the log has no `config` rows.
-    pub fn parse(text: &str) -> Result<Self, InputLogError> {
-        let (log, had_config) = Self::parse_inner(text, ControllerConfig::DEFAULT)?;
+    pub fn parse(text: &str, fallback: ControllerConfig) -> Result<Self, InputLogError> {
+        let (log, had_config) = Self::parse_inner(text, fallback)?;
         if had_config {
             Ok(log)
         } else {

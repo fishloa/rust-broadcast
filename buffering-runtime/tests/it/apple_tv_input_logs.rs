@@ -74,10 +74,10 @@ fn config() -> ControllerConfig {
 }
 
 fn config_with(f: impl FnOnce(ControllerConfig) -> ControllerConfig) -> ControllerConfig {
-    let d = ControllerConfig::default();
+    let d = crate::support::controller_config();
     let mut p = PolicyConfig::DEFAULT;
     p.initial = INITIAL_US;
-    f(ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after).unwrap())
+    f(ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after, 16, 16).unwrap())
 }
 
 fn replay(name: &str, cfg: ControllerConfig) -> Option<Replay> {
@@ -186,7 +186,7 @@ fn max_audio_gap_us(name: &str, from_us: u64) -> u64 {
     )
     .unwrap();
     let text = std::fs::read_to_string(path).unwrap();
-    let mut log = InputLog::parse_with_config(&text, ControllerConfig::default()).unwrap();
+    let mut log = InputLog::parse_with_config(&text, crate::support::controller_config()).unwrap();
     log.rebase();
     let (mut last, mut max) = (None::<u64>, 0);
     for input in &log.inputs {
@@ -283,7 +283,7 @@ fn rai3_target_lift_comes_from_pdv_and_the_granularity_floor() {
         config_with(|c| {
             let mut p = c.policy;
             p.k1_q8 = 1;
-            ControllerConfig::new(c.jitter, p, c.starve_threshold, c.nodata_after)
+            ControllerConfig::new(c.jitter, p, c.starve_threshold, c.nodata_after, 16, 16)
                 .unwrap()
                 .with_track_granularity(gran)
         })
@@ -425,7 +425,7 @@ fn rai3_perchunk_golden() {
         config_with(|c| {
             let mut p = c.policy;
             p.k1_q8 = 1;
-            ControllerConfig::new(c.jitter, p, c.starve_threshold, c.nodata_after)
+            ControllerConfig::new(c.jitter, p, c.starve_threshold, c.nodata_after, 16, 16)
                 .unwrap()
                 .with_track_granularity(gran)
         })

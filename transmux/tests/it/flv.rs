@@ -809,7 +809,7 @@ fn streaming_aac_channel_count_uses_table_1_19() {
     static FLV_7_1: std::sync::LazyLock<Vec<u8>> =
         std::sync::LazyLock::new(|| test_fixtures::read("flv/aac-7-1.flv"));
 
-    let mut demux = transmux::StreamingFlvDemux::new();
+    let mut demux = transmux::StreamingFlvDemux::new(test_harness::amf0_limits());
     demux.feed(FLV_7_1.as_slice()).expect("feed aac-7-1.flv");
     let mut channels = None;
     while let Some(ev) = demux.poll_event() {
@@ -890,7 +890,7 @@ fn streaming_oversized_avc_dimensions_are_rejected() {
     static OVERSIZE: std::sync::LazyLock<Vec<u8>> =
         std::sync::LazyLock::new(|| test_fixtures::read("flv/oversize-dims.flv"));
 
-    let mut demux = transmux::StreamingFlvDemux::new();
+    let mut demux = transmux::StreamingFlvDemux::new(test_harness::amf0_limits());
     let err = demux
         .feed(OVERSIZE.as_slice())
         .expect_err("a 65 536-wide SPS must be rejected, not truncated");
@@ -978,7 +978,7 @@ fn truncated_tail_is_reported_through_the_public_api() {
     // The flag is a property of the stream end, so one demuxer drives one
     // stream: a fresh instance per input reports each stream correctly.
     let truncated = |bytes: &[u8]| {
-        let mut demux = StreamingFlvDemux::new();
+        let mut demux = StreamingFlvDemux::new(test_harness::amf0_limits());
         demux.feed(bytes).expect("feed the stream");
         demux.finish().expect("the fixture is complete");
         demux.ended_inside_a_tag()
@@ -1020,7 +1020,7 @@ fn tag_missing_only_its_previous_tag_size_is_accepted() {
         (full_video, full_audio + 1),
         "every sample, including the new final tag's, is kept"
     );
-    let mut demux = StreamingFlvDemux::new();
+    let mut demux = StreamingFlvDemux::new(test_harness::amf0_limits());
     demux.feed(body_only).expect("feed the stream");
     demux.finish().expect("the fixture is complete");
     assert!(
@@ -1128,12 +1128,15 @@ fn on_metadata_body_carries_the_flv_e5_audio_properties() {
     };
 
     let body = transmux::on_metadata_body(&specs(&media), None, None, None).expect("live body");
-    let Amf0Value::String(handler) = Amf0Value::parse(&body).expect("handler name") else {
+    let Amf0Value::String(handler) =
+        Amf0Value::parse_with(&body, test_harness::amf0_limits()).expect("handler name")
+    else {
         panic!("the body must start with a handler name");
     };
     assert_eq!(handler, "onMetaData");
     let Amf0Value::EcmaArray(properties) =
-        Amf0Value::parse(&body[3 + "onMetaData".len()..]).expect("property array")
+        Amf0Value::parse_with(&body[3 + "onMetaData".len()..], test_harness::amf0_limits())
+            .expect("property array")
     else {
         panic!("the body must carry an ECMA array");
     };

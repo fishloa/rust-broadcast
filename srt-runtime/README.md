@@ -73,7 +73,13 @@ fn first_send(outputs: Vec<HandshakeOutput>) -> Option<Vec<u8>> {
 
 let mut caller = CallerHandshake::new(
     0x1111_1111,
-    HandshakeConfig::default()
+    HandshakeConfig::new(
+        Duration::from_millis(120),
+        1500,
+        8192,
+        Duration::from_millis(250),
+        12,
+    )
         .with_latency(Duration::from_millis(180))
         .with_stream_id(Some("live/camera-1".into())),
 );
@@ -81,7 +87,13 @@ let mut caller = CallerHandshake::new(
 let mut listener = ListenerHandshake::new(
     0x2222_2222,
     0xC0FF_EE42,
-    HandshakeConfig::default().with_latency(Duration::from_millis(250)),
+    HandshakeConfig::new(
+        Duration::from_millis(120),
+        1500,
+        8192,
+        Duration::from_millis(250),
+        12,
+    ).with_latency(Duration::from_millis(250)),
 );
 
 let mut to_listener = caller.start().unwrap();

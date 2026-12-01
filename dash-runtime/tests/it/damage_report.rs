@@ -221,7 +221,8 @@ fn a_timeline_break_is_reported_by_the_plan() {
         let mpd =
             broadcast_dash::Mpd::parse(mpd.as_bytes(), &test_harness::limits::dash()).expect("MPD");
         let planned =
-            plan_representation(&mpd, RepRef::at(0, 0, 0), &PlanOptions::default()).expect("plan");
+            plan_representation(&mpd, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS))
+                .expect("plan");
         planned.plan.timeline_boundaries()
     }
 
@@ -253,3 +254,8 @@ fn a_timeline_break_is_reported_by_the_plan() {
     // 0,10,20 then 30: the runs meet exactly.
     assert!(boundaries(&mpd(10, 2, 30)).is_empty());
 }
+
+const ADDRESS_BOUNDS: dash_runtime::limits::AddressBounds = dash_runtime::limits::AddressBounds {
+    max_timeline_segments: 1_000_000,
+    max_base_candidates: 64,
+};

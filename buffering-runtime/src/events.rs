@@ -491,7 +491,7 @@ mod tests {
 
     #[test]
     fn clearing_the_queue_discards_every_queued_event() {
-        let mut q = EventQueue::new(crate::DEFAULT_EVENT_QUEUE_CAP);
+        let mut q = EventQueue::new(16);
         q.push(Event::StartPlaying {
             media_27mhz: zero(),
             lead: Duration::ZERO,

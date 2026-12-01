@@ -6,7 +6,7 @@ use std::io::ErrorKind;
 use std::time::Duration;
 
 use broadcast_net::timeouts::Timeouts;
-use rtmp_runtime::client::{ClientSession, RtmpClientConfig};
+use rtmp_runtime::client::ClientSession;
 use rtmp_runtime::io::{RtmpConnection, RtmpServerConfig};
 use rtmp_runtime::server::ServerSession;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
@@ -21,7 +21,10 @@ fn timeouts() -> Timeouts {
 }
 
 fn conn(io: tokio::io::DuplexStream, t: Timeouts) -> RtmpConnection {
-    RtmpConnection::from_stream(io, RtmpServerConfig::new(timeouts()).with_timeouts(t))
+    RtmpConnection::from_stream(
+        io,
+        RtmpServerConfig::new(crate::support::server_config(), timeouts()).with_timeouts(t),
+    )
 }
 
 #[tokio::test(start_paused = true)]
@@ -47,7 +50,7 @@ async fn an_idle_peer_times_out_at_read_idle() {
 async fn a_peer_that_never_completes_connect_times_out_at_handshake() {
     let (mut client, server) = duplex(4096);
     // Client sends C0+C1 and then goes quiet: handshake bytes arrive, `connect` never does.
-    let mut cs = ClientSession::new(RtmpClientConfig::default());
+    let mut cs = ClientSession::new(crate::support::client_config());
     client.write_all(&cs.start()).await.unwrap();
     let mut c = conn(
         server,
@@ -67,7 +70,7 @@ async fn a_peer_that_never_completes_connect_times_out_at_handshake() {
 #[tokio::test(start_paused = true)]
 async fn a_peer_that_stops_reading_times_out_the_write() {
     let (mut client, server) = duplex(2048); // reply (3073 B) cannot fit
-    let mut cs = ClientSession::new(RtmpClientConfig::default());
+    let mut cs = ClientSession::new(crate::support::client_config());
     client.write_all(&cs.start()).await.unwrap(); // 1537 B fits
     let mut c = conn(server, timeouts().with_write(Duration::from_secs(4)));
     let err = c.next_events().await.expect_err("write deadline");
@@ -79,9 +82,9 @@ async fn a_peer_that_stops_reading_times_out_the_write() {
 /// The peer must receive the reply exactly once, byte-identical to an uncancelled run.
 #[tokio::test]
 async fn a_cancelled_next_events_neither_loses_nor_duplicates_the_reply() {
-    let c0c1 = ClientSession::new(RtmpClientConfig::default()).start();
+    let c0c1 = ClientSession::new(crate::support::client_config()).start();
     let expected = {
-        let mut s = ServerSession::with_defaults();
+        let mut s = ServerSession::new(crate::support::server_config());
         s.handle_data(&c0c1).unwrap().0
     };
     assert_eq!(expected.len(), 3073);
@@ -128,11 +131,11 @@ async fn a_cancelled_next_events_neither_loses_nor_duplicates_the_reply() {
 /// restart per chunk, so the connection times out at 5 s, long before the 300 s handshake bound.
 #[tokio::test(start_paused = true)]
 async fn a_peer_dripping_empty_chunks_is_bounded_by_read_idle_across_batches() {
-    let c0c1 = ClientSession::new(RtmpClientConfig::default()).start();
+    let c0c1 = ClientSession::new(crate::support::client_config()).start();
     let (reply, c2) = {
-        let mut s = ServerSession::with_defaults();
+        let mut s = ServerSession::new(crate::support::server_config());
         let reply = s.handle_data(&c0c1).unwrap().0;
-        let mut cs = ClientSession::new(RtmpClientConfig::default());
+        let mut cs = ClientSession::new(crate::support::client_config());
         let _ = cs.start();
         (reply.clone(), cs.handle_data(&reply).unwrap().0)
     };

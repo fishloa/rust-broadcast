@@ -17,7 +17,7 @@ use transmux::{DemuxEvent, TrackId, TrackSpec};
 use mpeg_ts::pid::Pid;
 
 use crate::source::fetch::retry::{RefusedCapture, retry_after};
-use crate::source::ts_http_hold::{DeclaredStreams, HoldLimits, SETTLE_US, StreamKind};
+use crate::source::ts_http_hold::{DeclaredStreams, HoldLimits, StreamKind};
 use crate::{Event, Status};
 use broadcast_core::stage::Instant;
 use broadcast_core::units::MICROS_PER_SEC;
@@ -97,7 +97,7 @@ impl TsHttpSource {
             caller_actions: VecDeque::new(),
             last_pcr_27mhz: None,
             now_us,
-            declared: Some(DeclaredStreams::new()),
+            declared: Some(DeclaredStreams::new(hold_limits.si_gate_capacity)),
             expected: BTreeMap::new(),
             resolved: BTreeSet::new(),
             hold: None,
@@ -137,10 +137,7 @@ impl TsHttpSource {
             if !self.active_resolved() {
                 return wall;
             }
-            match (
-                wall,
-                h.settle_from.checked_add(Duration::from_micros(SETTLE_US)),
-            ) {
+            match (wall, h.settle_from.checked_add(self.hold_limits.settle)) {
                 (Some(wall), Some(settle)) => Some(wall.min(settle)),
                 (one, other) => one.or(other),
             }
@@ -260,8 +257,9 @@ impl TsHttpSource {
         let settled = Instant::from_micros(self.now_us)
             .saturating_sub(h.settle_from)
             .as_micros()
-            >= u128::from(SETTLE_US)
-            || h.span_us.saturating_sub(h.settle_base_span_us) >= SETTLE_US;
+            >= self.hold_limits.settle.as_micros()
+            || u128::from(h.span_us.saturating_sub(h.settle_base_span_us))
+                >= self.hold_limits.settle.as_micros();
         let due = self.hold_limits.reached(
             h.bytes,
             h.quiet_bytes,
@@ -410,7 +408,7 @@ impl TsHttpSource {
             crate::tshttp::Event::Connected => {
                 self.refused = None;
                 self.release_hold();
-                self.declared = Some(DeclaredStreams::new());
+                self.declared = Some(DeclaredStreams::new(self.hold_limits.si_gate_capacity));
                 self.expected.clear();
                 self.resolved.clear();
                 self.tracks.clear();

@@ -318,6 +318,8 @@ where
     /// `first_channel + 2n + 1`; the channel the server answers with is the one
     /// recorded in [`crate::PlayTrack::channel`].
     ///
+    /// At most `max_setups` media sections are set up; the rest are listed as over the limit.
+    ///
     /// # Errors
     ///
     /// [`Error::UnexpectedResponse`] for the first non-2xx answer,
@@ -325,7 +327,12 @@ where
     /// [`Error::InterleavedChannelExhausted`] when the pairs no longer fit in a
     /// `u8`, and [`Error::InterleavedChannelCollision`] when the server
     /// assigns one channel to two tracks.
-    pub async fn start_play(&mut self, url: &url::Url, first_channel: u8) -> Result<PlaySession> {
+    pub async fn start_play(
+        &mut self,
+        url: &url::Url,
+        first_channel: u8,
+        max_setups: usize,
+    ) -> Result<PlaySession> {
         let clean = broadcast_auth::strip_userinfo(url).map_err(Error::from)?;
         let (status, body) = match self.describe(clean.as_str()).await? {
             crate::client::ClientEvent::Response { status, body, .. } => (status, body),
@@ -345,6 +352,7 @@ where
             None,
             &sdp,
             first_channel,
+            max_setups,
         )?;
 
         // A section whose SETUP the server refuses is dropped and the rest

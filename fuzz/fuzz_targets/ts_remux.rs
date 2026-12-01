@@ -54,12 +54,20 @@ fuzz_target!(|data: &[u8]| {
     let Some(rate) = Bitrate::bps(BITRATES[usize::from(mode) % BITRATES.len()]) else {
         return;
     };
-    let pacing = if mode & 0x04 == 0 { Pacing::Free } else { Pacing::Live };
+    let pacing = if mode & 0x04 == 0 {
+        Pacing::Free
+    } else {
+        Pacing::Live
+    };
     let cfg = RemuxConfig::new(u16::from(mode), rate, pacing, alloc, limits());
     let Ok(mut remux) = Remux::new(cfg) else {
         return;
     };
-    let policies = [Overflow::Backpressure, Overflow::DropNewest, Overflow::DisconnectInput];
+    let policies = [
+        Overflow::Backpressure,
+        Overflow::DropNewest,
+        Overflow::DisconnectInput,
+    ];
     for i in 0..INPUTS {
         let select = if (mode >> (3 + i)) & 1 == 0 {
             Selection::All
@@ -85,7 +93,13 @@ fuzz_target!(|data: &[u8]| {
             }
             let chunk = &stream[cursors[i]..cursors[i] + whole];
             if remux
-                .feed(Fed { input: InputId(i as u16), bytes: chunk }, Instant::from_micros(now))
+                .feed(
+                    Fed {
+                        input: InputId(i as u16),
+                        bytes: chunk,
+                    },
+                    Instant::from_micros(now),
+                )
                 .is_ok()
             {
                 cursors[i] += whole;

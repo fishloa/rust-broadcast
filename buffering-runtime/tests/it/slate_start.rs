@@ -66,10 +66,10 @@ impl Replay {
 }
 
 fn config(f: impl FnOnce(ControllerConfig) -> ControllerConfig) -> ControllerConfig {
-    let d = ControllerConfig::default();
+    let d = crate::support::controller_config();
     let mut p = PolicyConfig::DEFAULT;
     p.initial = dur(500_000);
-    f(ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after).unwrap())
+    f(ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after, 16, 16).unwrap())
 }
 
 fn replay(name: &str, cfg: ControllerConfig, unregister_audio_at_hint: bool) -> Option<Replay> {

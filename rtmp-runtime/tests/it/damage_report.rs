@@ -13,7 +13,7 @@ use rtmp_runtime::flv::{FlvHeader, FlvTag, TagType, tags};
 use rtmp_runtime::handshake::{HANDSHAKE_PACKET_LEN, RTMP_VERSION};
 use rtmp_runtime::ids::{ChunkStreamId, MessageStreamId, Timestamp};
 use rtmp_runtime::message::MessageTypeId;
-use rtmp_runtime::server::{RtmpServerConfig, ServerEvent, ServerSession};
+use rtmp_runtime::server::{ServerEvent, ServerSession};
 
 const CLIENT_CSID: u32 = 3;
 const MEDIA_CSID: u32 = 4;
@@ -47,7 +47,8 @@ fn command(name: &str, stream_id: u32, txn: f64, args: Vec<Amf0Value>) -> Vec<u8
 /// Drive the handshake, `connect`, `createStream` and `publish`, exactly as a
 /// publisher does.
 fn publishing(policy: broadcast_core::damage::DamagePolicy) -> ServerSession {
-    let mut session = ServerSession::new(RtmpServerConfig::default().with_damage_policy(policy));
+    let mut session =
+        ServerSession::new(crate::support::server_config().with_damage_policy(policy));
     let (c0_c1, c2) = handshake();
     session.handle_data(&c0_c1).expect("C0+C1");
     session.handle_data(&c2).expect("C2");

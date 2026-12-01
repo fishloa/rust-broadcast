@@ -3,9 +3,14 @@
 
 use alloc::vec::Vec;
 
-use crate::amf0::{Amf0Value, amf0_parse_values};
+use crate::amf0::{Amf0Limits, Amf0Value, amf0_parse_values_with};
 use crate::flv::{OnMetadata, PublishMessage, PublishTrack, publish_open};
 use crate::message::MessageTypeId;
+
+const TEST_AMF0_LIMITS: Amf0Limits = Amf0Limits {
+    max_depth: 32,
+    max_values: 4096,
+};
 
 /// The `avcC` record of the same real file (`flv/av.flv`'s video sequence
 /// header body, after its 5-byte `VideoTagHeader`+`AVCPacketType`+`SI24`).
@@ -56,7 +61,8 @@ fn the_plan_is_metadata_then_video_then_audio() {
 
 /// The properties of an `onMetaData` AMF0 body (`handler`, then an ECMA array).
 fn script_properties(body: &[u8]) -> Vec<(alloc::string::String, Amf0Value)> {
-    let values = amf0_parse_values(body).expect("the FLV script body parses");
+    let values =
+        amf0_parse_values_with(body, TEST_AMF0_LIMITS).expect("the FLV script body parses");
     match values.as_slice() {
         [Amf0Value::String(handler), Amf0Value::EcmaArray(properties)] => {
             assert_eq!(handler, "onMetaData");
@@ -72,7 +78,7 @@ fn the_metadata_message_is_the_publishers_data_message_without_a_duration() {
     let PublishMessage::Metadata(body) = &plan[0] else {
         panic!("the first message is the metadata body");
     };
-    let values = amf0_parse_values(body).expect("the data message parses");
+    let values = amf0_parse_values_with(body, TEST_AMF0_LIMITS).expect("the data message parses");
     let [
         Amf0Value::String(set),
         Amf0Value::String(handler),
@@ -131,7 +137,7 @@ fn both_metadata_forms_state_the_same_properties() {
         file[..AMF0_STRING_ONMETADATA_LEN],
         "stripping @setDataFrame leaves the file form's handler name first"
     );
-    let publish_values = amf0_parse_values(&publish).expect("parses");
+    let publish_values = amf0_parse_values_with(&publish, TEST_AMF0_LIMITS).expect("parses");
     assert_eq!(
         publish_values.last(),
         Some(&Amf0Value::EcmaArray(script_properties(&file)))

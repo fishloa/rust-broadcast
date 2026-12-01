@@ -2,7 +2,6 @@
 //! not a constant 0.
 
 use core::time::Duration;
-use srt_runtime::HandshakeConfig;
 use srt_runtime::caller::CallerHandshake;
 use srt_runtime::handshake_sm::HandshakeOutput;
 use srt_runtime::listener::ListenerHandshake;
@@ -28,8 +27,8 @@ fn sent(outputs: Vec<HandshakeOutput>) -> Vec<u8> {
 
 #[test]
 fn caller_and_listener_stamp_the_elapsed_time_on_every_packet() {
-    let mut caller = CallerHandshake::new(0x1111_1111, HandshakeConfig::default());
-    let mut listener = ListenerHandshake::new(0x2222_2222, 0xC0FF_EE42, HandshakeConfig::default());
+    let mut caller = CallerHandshake::new(0x1111_1111, crate::handshake_config());
+    let mut listener = ListenerHandshake::new(0x2222_2222, 0xC0FF_EE42, crate::handshake_config());
 
     caller.set_elapsed(Duration::from_millis(5));
     let induction = caller.start().unwrap();
@@ -53,7 +52,7 @@ fn caller_and_listener_stamp_the_elapsed_time_on_every_packet() {
 
 #[test]
 fn rendezvous_stamps_the_elapsed_time() {
-    let mut r = RendezvousHandshake::new(0x3333_3333, 0xABCD_0001, HandshakeConfig::default());
+    let mut r = RendezvousHandshake::new(0x3333_3333, 0xABCD_0001, crate::handshake_config());
     r.set_elapsed(Duration::from_millis(40));
     let first = r.start().unwrap();
     assert_eq!(timestamp(&first), 40_000);

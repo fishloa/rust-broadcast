@@ -8,6 +8,7 @@ All notable changes to dash-runtime will be documented in this file.
 
 - The re-exports of `broadcast-dash` and `broadcast-net` items are gone: `mpd::{descriptors, inherit, model, template}` and the root MPD types, `limits::Limits`, `error::{Limit, MpdError, Unsupported}`, `address::template`, `timing::datetime`, `timing::http_date` and `timing::utc_timing::UtcScheme`. Import them from `broadcast_dash` (`xs_datetime` for `datetime`, `utc_timing::UtcScheme`) and `broadcast_net::http_date` (#4560).
 
+- The addressing and ingest numbers are the caller's: `limits::{MAX_TIMELINE_SEGMENTS, MAX_BASE_CANDIDATES}` and `timing::utc_timing::UTC_BODY_MAX_BYTES` are deleted. `limits::AddressBounds` (a plain value struct) is `PlanOptions::new`'s argument (`PlanOptions` no longer has `Default`) and a field of `DashBounds` with `utc_max_body_bytes`; `TimelineIndex::build`, `PlanInput::new`, `base_candidates`, `representation_candidates` and `sample_from_body` take the bound. `DashifIngestLimits` and `DashifIngestConfig` gain `max_buffered_samples` and `max_read_bytes` (the former `BUFFERED_SAMPLE_CAP` 64 and `MAX_TS_READ` 65 536). Refs #4560.
 - `client::Failure` is deleted: the observation is `broadcast_net::failures::Failure`, shared with `hls-runtime`, and is not re-exported here; import it from `broadcast_net` (#4243).
 - `server::render_mpd_at` and `server::render_period_document` take the `&broadcast_dash::limits::Limits` they re-parse the MPD they rendered under; `ingest::ManifestGrouping::from_mpd` takes the limits for the Manifest, and `ingest::DashifIngestConfig::new` takes them as its third argument (field `mpd_limits`) (#4489).
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403). The failure counter is `broadcast_net::failures`; `MonoUtc` is `broadcast_net::mono_utc::MonoUtc`.
@@ -51,6 +52,7 @@ All notable changes to dash-runtime will be documented in this file.
   severity, or "none") for every cell and checks it, including the reports a
   clean run of a source produces.
 - The wire-format contract types now come from `broadcast-core`.
+- `DashClient::{on_mpd, on_mpd_with, on_mpd_failure, on_failure, on_utc_response, retry_mpd, poll, on_init, on_index, on_segment, retry, skip}`, `set_wall_clock`, `utc_at`, `mono_for_utc`, `next_wake`, `on_mpd_unchanged` and `on_utc_failure`, the `received`/`sent`/`mono` fields of the UTC timing and response-metadata types and their constructors take and carry `broadcast_core::stage::Instant` (the type `broadcast_common::stage::Timestamp` became when `Stage` moved to `broadcast-core`) for the host's monotonic clock reading, not a `broadcast_common::stage::Timestamp`. Migration: import `Instant` from `broadcast_core::stage` (the constructors, `ZERO` and arithmetic are the same) (#4485, #4513).
 
 ### Added
 

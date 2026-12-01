@@ -60,7 +60,7 @@ fn closed_form_equals_brute_force_over_segment_formulas() {
         let p = plan_representation(
             &m,
             RepRef::at(0, 0, 0),
-            &PlanOptions::default().with_availability_time_offset(true),
+            &PlanOptions::new(ADDRESS_BOUNDS).with_availability_time_offset(true),
         )
         .unwrap();
         let seg_us = (i128::from(d) * 1_000_000 / i128::from(ts)).max(1);
@@ -109,7 +109,8 @@ fn closed_form_equals_brute_force_over_segment_formulas() {
 fn newest_complete_is_monotone_in_the_clock() {
     let mut rng = Rng(5);
     let m = dynamic_mpd(1_700_000_000, 0, 90_000, 180_000, Some(60), None);
-    let p = plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::default()).unwrap();
+    let p =
+        plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS)).unwrap();
     let base = 1_700_000_000i64 * 1_000_000;
     let mut last: Option<u64> = None;
     let mut now = base;
@@ -137,7 +138,7 @@ fn extreme_inputs_never_panic_or_wrap() {
         let p = plan_representation(
             &m,
             RepRef::at(0, 0, 0),
-            &PlanOptions::default().with_availability_time_offset(true),
+            &PlanOptions::new(ADDRESS_BOUNDS).with_availability_time_offset(true),
         )
         .unwrap();
         for now in [
@@ -165,10 +166,11 @@ fn availability_time_offset_makes_segments_available_earlier_only_when_applied()
     let with = plan_representation(
         &m,
         RepRef::at(0, 0, 0),
-        &PlanOptions::default().with_availability_time_offset(true),
+        &PlanOptions::new(ADDRESS_BOUNDS).with_availability_time_offset(true),
     )
     .unwrap();
-    let without = plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::default()).unwrap();
+    let without =
+        plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS)).unwrap();
     let a = with.plan.get(0).unwrap().unwrap().available_from.unwrap();
     let b = without
         .plan
@@ -194,7 +196,7 @@ fn formulas_on_hand_computed_numbers() {
     let p = plan_representation(
         &m,
         RepRef::at(0, 0, 0),
-        &PlanOptions::default().with_availability_time_offset(true),
+        &PlanOptions::new(ADDRESS_BOUNDS).with_availability_time_offset(true),
     )
     .unwrap();
     let seg = p.plan.get(2).unwrap().unwrap();
@@ -212,7 +214,8 @@ fn formulas_on_hand_computed_numbers() {
     );
     // No time-shift buffer: the segment never leaves the window.
     let m = dynamic_mpd(0, 100, 1, 5, None, None);
-    let p = plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::default()).unwrap();
+    let p =
+        plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS)).unwrap();
     assert_eq!(p.plan.get(2).unwrap().unwrap().available_until, None);
 }
 
@@ -234,7 +237,8 @@ fn availability_past_the_timestamp_range_saturates_instead_of_vanishing() {
         &test_harness::limits::dash(),
     )
     .unwrap();
-    let p = plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::default()).unwrap();
+    let p =
+        plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS)).unwrap();
     let first = p.plan.get(0).unwrap().unwrap();
     let second = p.plan.get(1).unwrap().unwrap();
     assert_eq!(
@@ -262,3 +266,8 @@ fn availability_past_the_timestamp_range_saturates_instead_of_vanishing() {
             > now
     );
 }
+
+const ADDRESS_BOUNDS: dash_runtime::limits::AddressBounds = dash_runtime::limits::AddressBounds {
+    max_timeline_segments: 1_000_000,
+    max_base_candidates: 64,
+};

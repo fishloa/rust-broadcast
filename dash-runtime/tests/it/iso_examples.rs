@@ -116,7 +116,8 @@ fn the_sixth_edition_segment_timeline_pattern_example_is_rejected_not_guessed() 
         let rejected_at_parse = Mpd::parse(xml.as_bytes(), &test_harness::limits::dash()).is_err();
         let rejected_at_plan =
             Mpd::parse(xml.as_bytes(), &test_harness::limits::dash()).is_ok_and(|mpd| {
-                plan_representation(&mpd, RepRef::at(0, 0, 0), &PlanOptions::default()).is_err()
+                plan_representation(&mpd, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS))
+                    .is_err()
             });
         assert!(
             rejected_at_parse || rejected_at_plan,
@@ -124,3 +125,8 @@ fn the_sixth_edition_segment_timeline_pattern_example_is_rejected_not_guessed() 
         );
     }
 }
+
+const ADDRESS_BOUNDS: dash_runtime::limits::AddressBounds = dash_runtime::limits::AddressBounds {
+    max_timeline_segments: 1_000_000,
+    max_base_candidates: 64,
+};

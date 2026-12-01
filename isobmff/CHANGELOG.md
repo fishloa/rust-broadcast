@@ -272,6 +272,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `write_full_box_header`. Wire bytes and parsed results are unchanged.
 - New crate. Nothing was released before this entry, so there is no previous
   path to break.
+- `frag_layout::RunLayout` gained `sample_flags` and `frag_layout::MfraTrackForm` gained `every_sync`, and `writer::Layout` gained `fragments_follow`; a `RunLayout` or `MfraTrackForm` literal needs the new field, and `Layout` is built with `Layout::new` (#4293).
+- `writer::SampleAux` gained `encryption_group` (the `seig` entry that replaces `tenc` for the sample); a literal needs the new field, and the reader fills it on `SampleRef::aux` (#4318).
 
 ### Added
 
@@ -999,6 +1001,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Re-grounded draft-sourced citations on the published editions (#4548): `m4ae` cites ISO/IEC 14496-14:2020 clause 6.7 (the 2003 number 5.6 was stale); the `stpp`/`wvtt` entries cite ISO/IEC 14496-30:2018 clauses 5.5/6.5/6.6 (TTML is clause 5, WebVTT clause 6) instead of working-draft numbers; the CMAF, uncompressed-video, MIAF, V3C and MPEG-H `mhaC` documentation now says which edition is published and that only its publisher preview is held; the 14496-15 conformance syntax is cited at `third_party/mpeg-ff-conformance`. No behaviour change.
 - Documented the slice-parse policy on `Limits::for_slice`: `Parse::parse(&[u8])` derives every byte and entry cap from the slice it was handed, and only the recursion depth and the zero-width `trun` allowance are constants (#4489).
 - Every box body reader reads through one `broadcast_core::wire::Reader` cursor instead of the `take`/`read_u8`/`read_u16`/`read_u32`/`read_u48` helpers over a shared `usize`; the box-internal string and record readers (`take_c_string`, the `*String::read` and `*Record::read` family) take the `Reader`. Behaviour and bytes are unchanged (#4489).
+- Re-grounded draft-sourced citations on the published editions (#4548): `m4ae` cites ISO/IEC 14496-14:2020 clause 6.7 (the 2003 number 5.6 was stale); the `stpp`/`wvtt` entries cite ISO/IEC 14496-30:2018 clauses 5.5/6.5/6.6 (TTML is clause 5, WebVTT clause 6) instead of working-draft numbers; the CMAF, uncompressed-video, MIAF, V3C and MPEG-H `mhaC` documentation now says which edition is published and that only its publisher preview is held; the 14496-15 conformance syntax is cited at `third_party/mpeg-ff-conformance`. No behaviour change.
+- Documented the slice-parse policy on `Limits::for_slice`: `Parse::parse(&[u8])` derives every byte and entry cap from the slice it was handed, and only the recursion depth and the zero-width `trun` allowance are constants (#4489).
+- Every box body reader reads through one `broadcast_core::wire::Reader` cursor instead of the `take`/`read_u8`/`read_u16`/`read_u32`/`read_u48` helpers over a shared `usize`; the box-internal string and record readers (`take_c_string`, the `*String::read` and `*Record::read` family) take the `Reader`. Behaviour and bytes are unchanged (#4489).
 - The reader and the item reader read their wire fields through the checked `broadcast_core::wire::Reader` instead of the panicking `*_at` readers (#4489).
 - The progressive writer tracks which samples were pushed in one bit each, not one byte (#4360).
 - Every wire field is read (and written) through the checked
@@ -1042,6 +1047,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   form.
 
 ### Fixed
+
+- A sample of this file is never yielded past the end of the input: a track that mixes local and external data references is checked per sample, a fragment run beyond the input is cut and reported, a `dref` entry too short to hold its flags is read as this file's (and reported as `unknown-data-reference`) rather than as another file, and a fragment whose `senc` cannot be read is dropped with a report instead of ending the read (#4554).
 
 - The `csgp` flag bits are read from the low byte of the flag field (`index_msb_indicates_fragment_local_description` is bit 7, `grouping_type_parameter_present` bit 6, the size codes bits 5 to 0) as ISO/IEC 14496-12:2026 §8.9.5.1 lists them, not from bit 16 and up; the constructed test uses the transcription's flags (#4318).
 - A fragment without a `tfdt` in a hybrid movie continues the timeline where the `moov` tables end instead of at time zero, so its samples and the `tfra` times built from them state the real decode time (#4293).
@@ -1264,3 +1271,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A `uuid` item reference and a `uuid` entity group are preserved with
   their extended type instead of failing.** Both keep their 16-byte usertype
   and round-trip byte-identically.
+- A `sinf` whose body is shorter than its `frma` reports `BufferTooShort` with `have` the body length (it reported the whole box length, 16 where the body held 8) (#4319).
+

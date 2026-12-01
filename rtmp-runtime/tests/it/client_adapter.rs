@@ -44,7 +44,12 @@ fn flv_tag(flv: &[u8]) -> (u8, u32, &[u8]) {
 }
 
 async fn publish_roundtrip(bind: &str, url_host: &str) {
-    let server = match AsyncRtmpServer::bind(bind, RtmpServerConfig::new(timeouts())).await {
+    let server = match AsyncRtmpServer::bind(
+        bind,
+        RtmpServerConfig::new(crate::support::server_config(), timeouts()),
+    )
+    .await
+    {
         Ok(s) => s,
         // Only a host genuinely without IPv6 loopback may skip; anything else is a failure.
         Err(e) if e.kind() == ErrorKind::AddrNotAvailable || e.raw_os_error() == Some(97) => {
@@ -66,9 +71,13 @@ async fn publish_roundtrip(bind: &str, url_host: &str) {
         seen
     });
     let target = RtmpTarget::parse(&format!("rtmp://{url_host}:{port}/live/testkey")).unwrap();
-    let mut c = AsyncRtmpClient::connect(RtmpClientConfig::new(target, timeouts()))
-        .await
-        .unwrap();
+    let mut c = AsyncRtmpClient::connect(RtmpClientConfig::new(
+        target,
+        crate::support::client_config(),
+        timeouts(),
+    ))
+    .await
+    .unwrap();
     c.publish().await.unwrap();
     c.send_video(
         rtmp_runtime::ids::Timestamp::from_millis(0),
@@ -104,7 +113,7 @@ async fn publishes_over_ipv6_loopback() {
 async fn publish_to_a_peer_that_never_answers_times_out_at_handshake() {
     let (client_io, _server_io) = tokio::io::duplex(8192);
     let target = RtmpTarget::parse("rtmp://h/live/k").unwrap();
-    let config = RtmpClientConfig::new(target, timeouts())
+    let config = RtmpClientConfig::new(target, crate::support::client_config(), timeouts())
         .with_timeouts(timeouts().with_handshake(Duration::from_secs(4)));
     assert_eq!(
         config.timeouts.handshake,
@@ -122,9 +131,8 @@ async fn publish_to_a_peer_that_never_answers_times_out_at_handshake() {
 async fn a_server_that_rejects_publish_surfaces_connection_refused() {
     let server = AsyncRtmpServer::bind(
         "127.0.0.1:0",
-        RtmpServerConfig::new(timeouts()).with_session(
-            rtmp_runtime::server::RtmpServerConfig::default()
-                .with_expected_stream_key(Some("right".into())),
+        RtmpServerConfig::new(crate::support::server_config(), timeouts()).with_session(
+            crate::support::server_config().with_expected_stream_key(Some("right".into())),
         ),
     )
     .await
@@ -135,9 +143,13 @@ async fn a_server_that_rejects_publish_surfaces_connection_refused() {
         while let Ok(Some(_)) = conn.next_events().await {}
     });
     let target = RtmpTarget::parse(&format!("rtmp://127.0.0.1:{port}/live/wrong")).unwrap();
-    let mut c = AsyncRtmpClient::connect(RtmpClientConfig::new(target, timeouts()))
-        .await
-        .unwrap();
+    let mut c = AsyncRtmpClient::connect(RtmpClientConfig::new(
+        target,
+        crate::support::client_config(),
+        timeouts(),
+    ))
+    .await
+    .unwrap();
     let err = c.publish().await.expect_err("BadName");
     assert_eq!(err.kind(), ErrorKind::ConnectionRefused, "{err}");
 }
@@ -149,7 +161,10 @@ async fn a_server_that_rejects_publish_surfaces_connection_refused() {
 async fn send_video_to_a_peer_that_stops_reading_times_out_the_write() {
     let (client_io, server_io) = tokio::io::duplex(4096);
     tokio::spawn(async move {
-        let mut conn = RtmpConnection::from_stream(server_io, RtmpServerConfig::new(timeouts()));
+        let mut conn = RtmpConnection::from_stream(
+            server_io,
+            RtmpServerConfig::new(crate::support::server_config(), timeouts()),
+        );
         while let Ok(Some(batch)) = conn.next_events().await {
             if batch
                 .iter()
@@ -162,7 +177,7 @@ async fn send_video_to_a_peer_that_stops_reading_times_out_the_write() {
     let target = RtmpTarget::parse("rtmp://h/live/k").unwrap();
     let mut c = AsyncRtmpClient::from_stream(
         client_io,
-        RtmpClientConfig::new(target, timeouts())
+        RtmpClientConfig::new(target, crate::support::client_config(), timeouts())
             .with_timeouts(timeouts().with_write(Duration::from_secs(4))),
     );
     c.publish().await.unwrap();
@@ -184,7 +199,10 @@ async fn send_video_to_a_peer_that_stops_reading_times_out_the_write() {
 async fn next_events_on_a_silent_server_times_out_at_read_idle() {
     let (client_io, server_io) = tokio::io::duplex(64 * 1024);
     tokio::spawn(async move {
-        let mut conn = RtmpConnection::from_stream(server_io, RtmpServerConfig::new(timeouts()));
+        let mut conn = RtmpConnection::from_stream(
+            server_io,
+            RtmpServerConfig::new(crate::support::server_config(), timeouts()),
+        );
         while let Ok(Some(batch)) = conn.next_events().await {
             if batch
                 .iter()
@@ -197,7 +215,7 @@ async fn next_events_on_a_silent_server_times_out_at_read_idle() {
     let target = RtmpTarget::parse("rtmp://h/live/k").unwrap();
     let mut c = AsyncRtmpClient::from_stream(
         client_io,
-        RtmpClientConfig::new(target, timeouts())
+        RtmpClientConfig::new(target, crate::support::client_config(), timeouts())
             .with_timeouts(timeouts().with_read_idle(Duration::from_secs(5))),
     );
     c.publish().await.unwrap();
@@ -220,9 +238,12 @@ async fn next_events_on_a_silent_server_times_out_at_read_idle() {
 /// real server with their payload and timestamp intact.
 #[tokio::test]
 async fn audio_and_metadata_traverse_the_adapter() {
-    let server = AsyncRtmpServer::bind("127.0.0.1:0", RtmpServerConfig::new(timeouts()))
-        .await
-        .expect("bind loopback");
+    let server = AsyncRtmpServer::bind(
+        "127.0.0.1:0",
+        RtmpServerConfig::new(crate::support::server_config(), timeouts()),
+    )
+    .await
+    .expect("bind loopback");
     let port = server.local_addr().expect("addr").port();
     let server_task = tokio::spawn(async move {
         let mut conn = server.accept().await.expect("accept").into_connection();
@@ -243,15 +264,19 @@ async fn audio_and_metadata_traverse_the_adapter() {
         events
     });
     let target = RtmpTarget::parse(&format!("rtmp://127.0.0.1:{port}/live/testkey")).unwrap();
-    let mut client = AsyncRtmpClient::connect(RtmpClientConfig::new(target, timeouts()))
-        .await
-        .expect("connect");
+    let mut client = AsyncRtmpClient::connect(RtmpClientConfig::new(
+        target,
+        crate::support::client_config(),
+        timeouts(),
+    ))
+    .await
+    .expect("connect");
     client.publish().await.expect("publish");
 
     let audio = client
         .encode_audio(rtmp_runtime::ids::Timestamp::from_millis(7), &[0xAF, 0x02])
         .expect("encode audio");
-    let mut assembler = ChunkAssembler::new();
+    let mut assembler = ChunkAssembler::new(crate::support::CHUNK_LIMITS);
     assembler.set_chunk_size(ChunkSize::new(4096).unwrap());
     let decoded = assembler.push(&audio).expect("decode audio frame");
     assert_eq!(decoded.len(), 1);
@@ -265,7 +290,7 @@ async fn audio_and_metadata_traverse_the_adapter() {
             ("height".to_string(), Amf0Value::Number(720.0)),
         ])
         .expect("encode metadata");
-    let mut assembler = ChunkAssembler::new();
+    let mut assembler = ChunkAssembler::new(crate::support::CHUNK_LIMITS);
     assembler.set_chunk_size(ChunkSize::new(4096).unwrap());
     let decoded = assembler.push(&metadata).expect("decode metadata frame");
     assert_eq!(decoded.len(), 1);
@@ -323,8 +348,10 @@ async fn audio_and_metadata_traverse_the_adapter() {
 async fn adapter_sends_the_configured_tc_url_in_connect() {
     let (client_io, mut server_io) = tokio::io::duplex(64 * 1024);
     let target = RtmpTarget::parse("rtmp://ingest.example/live/key").unwrap();
-    let mut client =
-        AsyncRtmpClient::from_stream(client_io, RtmpClientConfig::new(target, timeouts()));
+    let mut client = AsyncRtmpClient::from_stream(
+        client_io,
+        RtmpClientConfig::new(target, crate::support::client_config(), timeouts()),
+    );
 
     let server = tokio::spawn(async move {
         let mut c0_c1 = vec![0u8; 1 + rtmp_runtime::handshake::HANDSHAKE_PACKET_LEN];
@@ -338,7 +365,7 @@ async fn adapter_sends_the_configured_tc_url_in_connect() {
         let mut c2 = vec![0u8; rtmp_runtime::handshake::HANDSHAKE_PACKET_LEN];
         server_io.read_exact(&mut c2).await.expect("C2");
 
-        let mut assembler = ChunkAssembler::new();
+        let mut assembler = ChunkAssembler::new(crate::support::CHUNK_LIMITS);
         assembler.set_chunk_size(ChunkSize::new(4096).unwrap());
         let mut buf = [0u8; 4096];
         loop {
@@ -352,8 +379,7 @@ async fn adapter_sends_the_configured_tc_url_in_connect() {
                     continue;
                 }
                 let command =
-                    Command::parse(&message.payload, rtmp_runtime::amf0::DEFAULT_AMF0_LIMITS)
-                        .expect("command");
+                    Command::parse(&message.payload, crate::support::AMF0_LIMITS).expect("command");
                 if command.name == "connect" {
                     return Some(command);
                 }
@@ -389,7 +415,10 @@ async fn adapter_sends_the_configured_tc_url_in_connect() {
 #[test]
 fn accepted_connection_debug_names_the_peer() {
     let (client_io, _server_io) = tokio::io::duplex(64);
-    let conn = RtmpConnection::from_stream(client_io, RtmpServerConfig::new(timeouts()));
+    let conn = RtmpConnection::from_stream(
+        client_io,
+        RtmpServerConfig::new(crate::support::server_config(), timeouts()),
+    );
     let accepted = AcceptedRtmpConnection::new(conn, "127.0.0.1:1935".parse().unwrap());
     let text = format!("{accepted:?}");
     assert!(text.contains("peer"), "{text}");

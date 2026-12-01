@@ -438,4 +438,18 @@ mod tests {
         assert_eq!(DoviVideoStreamDescriptor::find(&es).unwrap().profile, 8);
         assert!(!DoviVideoStreamDescriptor::is_registered(&es[6..]));
     }
+
+    #[test]
+    fn the_dovi_registration_descriptor_is_recognised_by_tag_and_body() {
+        assert!(DoviVideoStreamDescriptor::is_registered(&[
+            0x05, 0x04, b'D', b'O', b'V', b'I'
+        ]));
+        assert!(!DoviVideoStreamDescriptor::is_registered(&[
+            0x05, 0x04, b'H', b'E', b'V', b'C'
+        ]));
+        assert!(!DoviVideoStreamDescriptor::is_registered(&[
+            0x06, 0x04, b'D', b'O', b'V', b'I'
+        ]));
+        assert!(!DoviVideoStreamDescriptor::is_registered(&[]));
+    }
 }

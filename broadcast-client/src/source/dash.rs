@@ -56,7 +56,6 @@ const METHOD_HEAD: &str = "HEAD";
 const HEADER_IF_NONE_MATCH: &str = "If-None-Match";
 const HEADER_IF_MODIFIED_SINCE: &str = "If-Modified-Since";
 
-const UTC_BODY_LIMIT: usize = 4 * 1024;
 const MIN_WAKE_STEP_US: u64 = MICROS_PER_MILLI;
 const MAX_ADVANCE_ROUNDS: usize = 64;
 
@@ -699,7 +698,7 @@ impl DashSource {
     fn body_limit(&self, purpose: Purpose) -> usize {
         match purpose {
             Purpose::Mpd => self.body_limits.manifest,
-            Purpose::Utc(_) => UTC_BODY_LIMIT,
+            Purpose::Utc(_) => self.dash_config.utc_max_body_bytes,
             Purpose::Resource(_) => self.body_limits.segment,
         }
     }

@@ -30,8 +30,6 @@ pub const SCHEME_HTTP_NTP: &str = "urn:mpeg:dash:utc:http-ntp:2014";
 /// 5.8.5.7: `urn:mpeg:dash:utc:direct:2014`.
 pub const SCHEME_DIRECT: &str = "urn:mpeg:dash:utc:direct:2014";
 
-/// Largest UTC response body read (DESIGN risk R3).
-pub const UTC_BODY_MAX_BYTES: usize = 4 * 1024;
 /// `Date` carries whole seconds (RFC 9110 5.6.7): the sample is taken at the
 /// middle of the second and the half second is added to the uncertainty.
 pub const DATE_HEADER_ROUNDING_TOLERANCE: Duration = Duration::from_millis(500);
@@ -118,10 +116,11 @@ pub fn sample_from_body(
     body: &[u8],
     exchange: Exchange,
     max_rtt: Duration,
+    max_body_bytes: usize,
 ) -> Result<UtcSample, TimingError> {
-    if body.len() > UTC_BODY_MAX_BYTES {
+    if body.len() > max_body_bytes {
         return Err(TimingError::BodyTooLarge {
-            max: UTC_BODY_MAX_BYTES,
+            max: max_body_bytes,
         });
     }
     match scheme {

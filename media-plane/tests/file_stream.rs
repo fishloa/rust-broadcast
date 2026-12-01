@@ -55,6 +55,7 @@ fn limits() -> FileStreamLimits {
                 max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
             },
         ),
+        flv: test_harness::amf0_limits(),
     }
 }
 

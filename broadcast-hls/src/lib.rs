@@ -5799,6 +5799,14 @@ pub(crate) fn test_limits() -> crate::limits::Limits {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn render_iv_is_lowercase_zero_padded_hex() {
+        let mut iv = [0u8; KEY_MATERIAL_LEN];
+        iv[0] = 0x0a;
+        iv[KEY_MATERIAL_LEN - 1] = 0xff;
+        assert_eq!(render_iv(&iv), "0x0a0000000000000000000000000000ff");
+    }
+
+    #[test]
     fn parse_iv_decodes_exactly_sixteen_bytes_in_either_case() {
         let want = [
             0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d,

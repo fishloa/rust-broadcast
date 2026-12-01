@@ -712,7 +712,10 @@ fn ps_demux_emits_absolute_time_from_pes_timestamps() {
 fn rtmp_demux_emits_absolute_time_from_message_timestamps() {
     let flv = std::fs::read(test_fixtures::path("flv/av.flv")).expect("fixtures/flv/av.flv");
     let ir = test_harness::collect::media_from_flv(&flv[..]).expect("FLV → IR");
-    let wire = crate::mux_bytes::mux_bytes(&mut RtmpMuxStage::default(), &ir);
+    let wire = crate::mux_bytes::mux_bytes(
+        &mut RtmpMuxStage::new(test_harness::rtmp_chunk_limits()),
+        &ir,
+    );
     let back = test_harness::collect::media_from_rtmp(&wire[..]).expect("RTMP wire → IR");
     assert_absolute_timeline(&back, "RTMP");
 

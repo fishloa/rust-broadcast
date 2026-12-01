@@ -1,10 +1,9 @@
 //! #2741: a peer-announced chunk size above the engine ceiling is refused at
 //! the session boundary, never accepted with the size silently clamped.
 
+use crate::support::MAX_CHUNK_SIZE;
 use rtmp_runtime::RtmpError;
-use rtmp_runtime::chunk::{
-    ChunkAssembler, ChunkWriter, DEFAULT_CHUNK_SIZE, MAX_CHUNK_SIZE, Message,
-};
+use rtmp_runtime::chunk::{ChunkAssembler, ChunkWriter, DEFAULT_CHUNK_SIZE, Message};
 use rtmp_runtime::handshake::{HANDSHAKE_PACKET_LEN, RTMP_VERSION};
 use rtmp_runtime::ids::Timestamp;
 use rtmp_runtime::message::{
@@ -19,7 +18,7 @@ fn c0_c1() -> Vec<u8> {
 }
 
 fn handshaken_session() -> ServerSession {
-    let mut session = ServerSession::with_defaults();
+    let mut session = ServerSession::new(crate::support::server_config());
     session.handle_data(&c0_c1()).expect("C0+C1");
     session
         .handle_data(&vec![0u8; HANDSHAKE_PACKET_LEN])
@@ -61,7 +60,9 @@ fn the_ceiling_itself_is_adopted_verbatim() {
     let ceiling = ChunkSize::new(MAX_CHUNK_SIZE).expect("the ceiling is a legal size");
     assert_eq!(ceiling.value(), MAX_CHUNK_SIZE);
     assert_eq!(
-        ChunkAssembler::new().with_chunk_size(ceiling).pending_len(),
+        ChunkAssembler::new(crate::support::CHUNK_LIMITS)
+            .with_chunk_size(ceiling)
+            .pending_len(),
         0
     );
     assert_eq!(DEFAULT_CHUNK_SIZE.value(), 128);

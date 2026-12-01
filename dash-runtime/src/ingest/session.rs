@@ -49,11 +49,6 @@ use crate::client::demux::{self, SegmentStage, Staged};
 
 use tracing::{debug, warn};
 
-const MAX_TS_READ: usize = 65_536;
-
-/// Cap on samples queued against one representation before ingest errors.
-const BUFFERED_SAMPLE_CAP: usize = 64;
-
 /// `styp` body offset of the first compatible brand: major brand plus minor
 /// version (ISO/IEC 14496-12:2026 §8.16.2).
 const STYP_BRANDS_OFFSET: usize = 8;
@@ -124,6 +119,10 @@ pub struct DashifIngestConfig {
     /// Bytes of non-segment objects held buffered at once, summed over
     /// concurrent requests; a request that would exceed it is refused.
     pub buffered_budget_bytes: usize,
+    /// Samples queued against one representation before ingest errors.
+    pub max_buffered_samples: usize,
+    /// Bytes the session asks for in one read.
+    pub max_read_bytes: usize,
     /// The ISO BMFF reader's hostile-input caps for every init and segment.
     pub isobmff_limits: isobmff::Limits,
     /// The MPD parser's hostile-input caps for a published Manifest.
@@ -139,6 +138,10 @@ pub struct DashifIngestLimits {
     pub max_buffered_object_bytes: usize,
     /// See [`DashifIngestConfig::buffered_budget_bytes`].
     pub buffered_budget_bytes: usize,
+    /// See [`DashifIngestConfig::max_buffered_samples`].
+    pub max_buffered_samples: usize,
+    /// See [`DashifIngestConfig::max_read_bytes`].
+    pub max_read_bytes: usize,
 }
 
 impl DashifIngestConfig {
@@ -154,6 +157,8 @@ impl DashifIngestConfig {
             max_object_bytes: limits.max_object_bytes,
             max_buffered_object_bytes: limits.max_buffered_object_bytes,
             buffered_budget_bytes: limits.buffered_budget_bytes,
+            max_buffered_samples: limits.max_buffered_samples,
+            max_read_bytes: limits.max_read_bytes,
             isobmff_limits,
             mpd_limits,
         }
@@ -535,7 +540,7 @@ impl DashifIngestSession {
                     .reps
                     .get_mut(&handle.rep_id)
                     .ok_or(SessionError::Ingest(IngestError::Internal))?;
-                if rep.buffered.len() + new_count > BUFFERED_SAMPLE_CAP {
+                if rep.buffered.len() + new_count > self.config.max_buffered_samples {
                     return Err(SessionError::Ingest(IngestError::Internal));
                 }
                 for (local, samples) in staged.tracks {
@@ -675,7 +680,7 @@ impl Stage for DashifIngestSession {
     }
 
     fn demand(&self) -> Demand {
-        Demand::new(MAX_TS_READ)
+        Demand::new(self.config.max_read_bytes)
     }
 }
 
@@ -704,6 +709,8 @@ mod tests {
                 max_object_bytes: 64 << 20,
                 max_buffered_object_bytes: 8 << 20,
                 buffered_budget_bytes: 64 << 20,
+                max_buffered_samples: 64,
+                max_read_bytes: 65_536,
             },
             crate::client::test_support::pull_limits().isobmff_limits,
             crate::client::test_support::pull_limits().limits,

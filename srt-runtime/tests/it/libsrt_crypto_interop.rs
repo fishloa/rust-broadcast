@@ -75,7 +75,7 @@ fn is_timeout(e: &std::io::Error) -> bool {
 }
 
 fn crypto_config(passphrase: &str) -> HandshakeConfig {
-    HandshakeConfig::default()
+    crate::handshake_config()
         .with_encryption_field(EncryptionField::Aes128)
         .with_retransmit_after(Duration::from_millis(250))
         .with_max_retries(1_000)
@@ -235,7 +235,7 @@ fn our_listener_recovers_libsrts_sek_and_decrypts_its_data() {
     let mut hs = ListenerHandshake::new(
         0x0C0F_FEE0,
         0x1357_9BDF,
-        HandshakeConfig::default()
+        crate::handshake_config()
             .with_crypto(Some(CryptoConfig::new(
                 PASSPHRASE.as_bytes().to_vec(),
                 [0; SALT_LEN],

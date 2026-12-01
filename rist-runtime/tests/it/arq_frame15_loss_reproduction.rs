@@ -190,7 +190,7 @@ fn engine_reproduces_frame15_range_nack_from_the_verified_loss_shape() {
     let lost: Vec<u16> = real.ranges.iter().map(|r| r.start).collect();
     assert_eq!(lost, vec![1349, 1538, 1542]);
 
-    let mut cfg = ArqConfig::default();
+    let mut cfg = ArqConfig::appendix_b_defaults();
     cfg.reorder_section = Duration::ZERO; // isolate NACK-content from timing
     let mut receiver = Receiver::new(cfg);
 

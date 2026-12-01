@@ -190,7 +190,11 @@ fn start_push(
             state: Arc::clone(state),
         },
         PushFormat::Ts,
-        ReconnectPolicy::doubling(Duration::ZERO, Duration::ZERO),
+        ReconnectPolicy::doubling(
+            Duration::ZERO,
+            Duration::ZERO,
+            broadcast_net::backoff::RetryLimit::Forever,
+        ),
         cancel.clone(),
     ))
 }

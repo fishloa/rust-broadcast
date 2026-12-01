@@ -378,7 +378,7 @@ fn huge_timeline_repeat_is_bounded_lazily() {
     );
     let mpd = parse(&xml).unwrap();
     assert!(matches!(
-        plan_representation(&mpd, RepRef::at(0, 0, 0), &PlanOptions::default()),
+        plan_representation(&mpd, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS)),
         Err(dash_runtime::address::representation::PlanError::Address(
             ..
         ))
@@ -457,7 +457,7 @@ fn mutated_fixtures_never_panic() {
                         if let Ok(pl) = plan_representation(
                             &mpd,
                             RepRef::at(pi, si, ri),
-                            &PlanOptions::default(),
+                            &PlanOptions::new(ADDRESS_BOUNDS),
                         ) {
                             planned += 1;
                             let _ = pl.plan.get(0);
@@ -487,3 +487,8 @@ fn walkdir(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     out.sort();
     out
 }
+
+const ADDRESS_BOUNDS: dash_runtime::limits::AddressBounds = dash_runtime::limits::AddressBounds {
+    max_timeline_segments: 1_000_000,
+    max_base_candidates: 64,
+};

@@ -62,8 +62,14 @@ where
             .with_event_capacity(nz(1))
             .with_part_capacity(nz(1)),
     );
-    let reconnect = ReconnectPolicy::doubling(Duration::from_millis(1), Duration::from_millis(1))
-        .with_max_attempts(std::num::NonZeroU32::new(2).unwrap());
+    let reconnect = ReconnectPolicy::doubling(
+        Duration::from_millis(1),
+        Duration::from_millis(1),
+        broadcast_net::backoff::RetryLimit::Forever,
+    )
+    .with_limit(broadcast_net::backoff::RetryLimit::AtMost(
+        std::num::NonZeroU32::new(2).unwrap(),
+    ));
     let url = url.to_string();
     async move {
         tokio::time::timeout(

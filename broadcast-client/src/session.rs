@@ -281,7 +281,12 @@ impl Session {
             None
         };
         let rtmp = if is_rtmp_scheme {
-            Some(Box::new(RtmpSource::new(&parsed, &config.ts_http, now_us)?))
+            Some(Box::new(RtmpSource::new(
+                &parsed,
+                &config.ts_http,
+                config.rtmp_play,
+                now_us,
+            )?))
         } else {
             None
         };

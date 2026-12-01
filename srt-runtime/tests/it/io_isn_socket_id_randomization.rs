@@ -62,8 +62,8 @@ async fn capture_induction(config: HandshakeConfig) -> (u32, u32) {
 
 #[tokio::test]
 async fn two_connects_use_different_socket_ids_and_isns() {
-    let (socket_id_a, isn_a) = capture_induction(HandshakeConfig::default()).await;
-    let (socket_id_b, isn_b) = capture_induction(HandshakeConfig::default()).await;
+    let (socket_id_a, isn_a) = capture_induction(crate::handshake_config()).await;
+    let (socket_id_b, isn_b) = capture_induction(crate::handshake_config()).await;
 
     assert_ne!(
         socket_id_a, socket_id_b,

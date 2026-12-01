@@ -142,7 +142,7 @@ use parking_lot::Mutex;
 
 use broadcast_core::stage::{self, Demand, Stage};
 use rtmp_runtime::io::{AcceptedRtmpConnection, AsyncRtmpServer, RtmpConnection, RtmpServerConfig};
-use rtmp_runtime::server::{RtmpServerConfig as SessionServerConfig, ServerEvent};
+use rtmp_runtime::server::ServerEvent;
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
 use tokio::task::JoinSet;
 #[cfg(test)]
@@ -372,7 +372,7 @@ impl RtmpRoute {
 
     /// Requires the publisher's `publish` stream key to match exactly, if
     /// set — passed straight through as
-    /// [`SessionServerConfig::expected_stream_key`], so a mismatched key is
+    /// [`rtmp_runtime::server::RtmpServerConfig::expected_stream_key`], so a mismatched key is
     /// rejected by the sans-IO session itself (`NetStream.Publish.BadName`)
     /// before this source ever sees a `Publish`/`Media` event.
     #[must_use]
@@ -413,8 +413,13 @@ impl RtmpRoute {
         {
             return Ok(infra);
         }
-        let config = RtmpServerConfig::new(crate::source::default_timeouts()).with_session(
-            SessionServerConfig::default().with_expected_stream_key(self.stream_key.clone()),
+        let config = RtmpServerConfig::new(
+            crate::client_defaults::rtmp_server_session_config(),
+            crate::source::default_timeouts(),
+        )
+        .with_session(
+            crate::client_defaults::rtmp_server_session_config()
+                .with_expected_stream_key(self.stream_key.clone()),
         );
         let prebound = self.prebound.lock().take();
         let acceptor = match prebound {
@@ -614,7 +619,7 @@ impl RtmpIngestSession {
         RtmpIngestSession {
             conn: Mutex::new(Some(conn)),
             app,
-            demux: StreamingFlvDemux::new(),
+            demux: StreamingFlvDemux::new(crate::client_defaults::RTMP_AMF0_LIMITS),
             events: FlvEvents::default(),
         }
     }
@@ -1062,7 +1067,7 @@ mod tests {
     /// empirically (not hand-picked) so this stays correct if the fixture is
     /// ever swapped for a different capture.
     fn fixture_offset_after_publish_before_any_media(fixture: &[u8]) -> usize {
-        let mut session = ServerSession::new(SessionServerConfig::default());
+        let mut session = ServerSession::new(crate::client_defaults::rtmp_server_session_config());
         for (i, byte) in fixture.iter().enumerate() {
             let (_, events) = session
                 .handle_data(std::slice::from_ref(byte))
@@ -1083,8 +1088,8 @@ mod tests {
     /// and then stays connected has published real media and is still live —
     /// it never reaches the capture's own close.
     fn fixture_offset_after_first_sample_with_both_tracks(fixture: &[u8]) -> usize {
-        let mut session = ServerSession::new(SessionServerConfig::default());
-        let mut demux = StreamingFlvDemux::new();
+        let mut session = ServerSession::new(crate::client_defaults::rtmp_server_session_config());
+        let mut demux = StreamingFlvDemux::new(crate::client_defaults::RTMP_AMF0_LIMITS);
         let mut tracks = 0usize;
         for (i, byte) in fixture.iter().enumerate() {
             let (_, events) = session
@@ -1587,8 +1592,9 @@ mod tests {
         // Find the fixture byte offset at which the FIRST track's
         // `DemuxEvent::TrackAdded` fires, and the offset for the SECOND.
         let (first_track_offset, _second_track_offset) = {
-            let mut session = ServerSession::new(SessionServerConfig::default());
-            let mut demux = StreamingFlvDemux::new();
+            let mut session =
+                ServerSession::new(crate::client_defaults::rtmp_server_session_config());
+            let mut demux = StreamingFlvDemux::new(crate::client_defaults::RTMP_AMF0_LIMITS);
             let mut offsets = Vec::new();
             for (i, byte) in fixture.iter().enumerate() {
                 let (_, events) = session
@@ -1793,7 +1799,10 @@ mod tests {
             let (client, server) = tokio::io::duplex(4 * HANDSHAKE_REPLY_LEN);
             let conn = RtmpConnection::from_stream(
                 server,
-                RtmpServerConfig::new(crate::source::default_timeouts()),
+                RtmpServerConfig::new(
+                    crate::client_defaults::rtmp_server_session_config(),
+                    crate::source::default_timeouts(),
+                ),
             );
             readers.spawn(read_session(
                 SessionId(id),
@@ -1920,7 +1929,10 @@ mod tests {
         let (_client, server) = tokio::io::duplex(65_536);
         let conn = RtmpConnection::from_stream(
             server,
-            RtmpServerConfig::new(crate::source::default_timeouts()),
+            RtmpServerConfig::new(
+                crate::client_defaults::rtmp_server_session_config(),
+                crate::source::default_timeouts(),
+            ),
         );
         let route = std::sync::Arc::new(
             RouteHandle::new(
@@ -1964,7 +1976,10 @@ mod tests {
         let (mut client, server) = tokio::io::duplex(fixture.len() + 65_536);
         let conn = RtmpConnection::from_stream(
             server,
-            RtmpServerConfig::new(crate::source::default_timeouts()),
+            RtmpServerConfig::new(
+                crate::client_defaults::rtmp_server_session_config(),
+                crate::source::default_timeouts(),
+            ),
         );
         let mut session = RtmpIngestSession::new(conn, None);
         client
@@ -1987,7 +2002,7 @@ mod tests {
     /// Every demux event a committed real FLV publish produces.
     fn real_demux_events() -> Vec<DemuxEvent> {
         let flv = test_fixtures::read("flv/av.flv");
-        let mut demux = StreamingFlvDemux::new();
+        let mut demux = StreamingFlvDemux::new(crate::client_defaults::RTMP_AMF0_LIMITS);
         demux.feed(&flv).expect("feed the FLV fixture");
         std::iter::from_fn(|| demux.poll_event()).collect()
     }
@@ -2052,7 +2067,10 @@ mod tests {
         let (_client, server) = tokio::io::duplex(64);
         let conn = RtmpConnection::from_stream(
             server,
-            RtmpServerConfig::new(crate::source::default_timeouts()),
+            RtmpServerConfig::new(
+                crate::client_defaults::rtmp_server_session_config(),
+                crate::source::default_timeouts(),
+            ),
         );
         let mut session = RtmpIngestSession::new(conn, Some("live".to_string()));
         let err = session
@@ -2081,7 +2099,10 @@ mod tests {
         let (client, server) = tokio::io::duplex(64);
         let conn = RtmpConnection::from_stream(
             server,
-            RtmpServerConfig::new(crate::source::default_timeouts()),
+            RtmpServerConfig::new(
+                crate::client_defaults::rtmp_server_session_config(),
+                crate::source::default_timeouts(),
+            ),
         );
         drop(client);
         let (tx, mut rx) = mpsc::channel(8);

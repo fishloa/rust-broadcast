@@ -36,9 +36,7 @@
 use alloc::collections::VecDeque;
 
 use broadcast_core::stage::{Instant, Stage};
-use rtmp_runtime::chunk::{
-    ChunkWriter, DEFAULT_CHUNK_SIZE_VALUE, MAX_CHUNK_SIZE, MAX_MESSAGE_LEN, Message,
-};
+use rtmp_runtime::chunk::{ChunkLimits, ChunkWriter, DEFAULT_CHUNK_SIZE_VALUE, Message};
 use rtmp_runtime::flv::TagType;
 use rtmp_runtime::message::{ChunkSize, MessageTypeId, ProtocolControl};
 
@@ -85,15 +83,15 @@ pub enum RtmpFlvError {
     /// FLV routing of the reassembled A/V bodies failed.
     #[error("RTMP FLV routing: {0}")]
     Flv(FlvError),
-    /// A [`RtmpMuxStage::chunk_size`] was 0 or above `rtmp_runtime::chunk::MAX_CHUNK_SIZE`:
-    /// the muxer would otherwise announce a size it does not frame at (the
-    /// chunk writer clamps it).
-    #[error("RTMP chunk size {size} is not in 1..={MAX_CHUNK_SIZE}")]
+    /// A [`RtmpMuxStage::chunk_size`] was 0 or above the caller's
+    /// `ChunkLimits::max_chunk_size`: the muxer would otherwise announce a size the peer
+    /// refuses.
+    #[error("RTMP chunk size {size} is outside the allowed range")]
     ChunkSizeTooLarge {
         /// The requested chunk size.
         size: usize,
     },
-    /// A tag body exceeded `rtmp_runtime::chunk::MAX_MESSAGE_LEN`; the message
+    /// A tag body exceeded the caller's `ChunkLimits::max_message_len`; the message
     /// would be rejected by a peer on the other end.
     #[error("RTMP message body {len} bytes exceeds the {max}-byte message limit")]
     MessageTooLarge {
@@ -159,6 +157,7 @@ pub struct RtmpMuxStage {
     pub chunk_size: usize,
     /// Message stream id assigned to the A/V messages.
     pub message_stream_id: u32,
+    limits: ChunkLimits,
     stream: FlvTagStream,
     writer: ChunkWriter,
     opened: bool,
@@ -170,37 +169,28 @@ pub struct RtmpMuxStage {
     out: VecDeque<MuxOutput>,
 }
 
-impl Default for RtmpMuxStage {
-    fn default() -> Self {
-        Self {
-            chunk_size: usize::try_from(DEFAULT_CHUNK_SIZE_VALUE).unwrap_or(usize::MAX),
-            message_stream_id: 1,
-            stream: FlvTagStream::default(),
-            writer: ChunkWriter::new(),
-            opened: false,
-            opening: true,
-            out: VecDeque::new(),
-        }
-    }
-}
-
 impl RtmpMuxStage {
-    /// Create a muxer with the default chunk size (128).
-    pub fn new() -> Self {
-        Self::default()
+    /// Create a muxer at the default chunk size (128) whose messages must stay within the
+    /// peer's `limits`.
+    pub fn new(limits: ChunkLimits) -> Self {
+        Self::with_chunk_size(
+            usize::try_from(DEFAULT_CHUNK_SIZE_VALUE).unwrap_or(usize::MAX),
+            limits,
+        )
     }
 
     /// Create a muxer with an explicit chunk size.
     ///
     /// The size is announced to the peer verbatim, so it must be exactly the
     /// size the chunk writer frames at: a size of 0 or above
-    /// `rtmp_runtime::chunk::MAX_CHUNK_SIZE` is rejected with
+    /// `limits.max_chunk_size` is rejected with
     /// [`RtmpFlvError::ChunkSizeTooLarge`] rather than announced and then
     /// framed at a clamped one.
-    pub fn with_chunk_size(chunk_size: usize) -> Self {
+    pub fn with_chunk_size(chunk_size: usize, limits: ChunkLimits) -> Self {
         Self {
             chunk_size,
             message_stream_id: 1,
+            limits,
             stream: FlvTagStream::default(),
             writer: ChunkWriter::new(),
             opened: false,
@@ -224,7 +214,7 @@ impl RtmpMuxStage {
     fn wire_chunk_size(&self) -> Result<u32, RtmpFlvError> {
         let size = u32::try_from(self.chunk_size)
             .ok()
-            .filter(|size| (1..=MAX_CHUNK_SIZE).contains(size));
+            .filter(|size| (1..=self.limits.max_chunk_size).contains(size));
         size.ok_or(RtmpFlvError::ChunkSizeTooLarge {
             size: self.chunk_size,
         })
@@ -270,7 +260,7 @@ impl RtmpMuxStage {
     /// Frame one FLV tag body as the RTMP message that carries it (§5.3,
     /// §7.1.4/§7.1.5).
     fn message_for(&self, tag: &OutTag) -> Result<Message, RtmpFlvError> {
-        let max_message_len = usize::try_from(MAX_MESSAGE_LEN).unwrap_or(usize::MAX);
+        let max_message_len = usize::try_from(self.limits.max_message_len).unwrap_or(usize::MAX);
         if tag.body().len() > max_message_len {
             return Err(RtmpFlvError::MessageTooLarge {
                 len: tag.body().len(),

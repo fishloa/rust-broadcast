@@ -24,6 +24,8 @@ pub mod server;
 #[cfg(feature = "target")]
 #[cfg_attr(docsrs, doc(cfg(feature = "target")))]
 pub mod target;
+#[cfg(test)]
+mod test_support;
 
 pub use error::RtmpError;
 pub use message::ChunkSize;

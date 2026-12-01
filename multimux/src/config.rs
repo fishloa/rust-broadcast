@@ -603,7 +603,11 @@ const DEFAULT_PUSH_BACKOFF_CAP: Duration = Duration::from_secs(30);
 /// doubling from 1 s up to a 30 s cap, retried for ever.
 #[must_use]
 pub fn default_push_reconnect() -> ReconnectPolicy {
-    ReconnectPolicy::doubling(DEFAULT_PUSH_BACKOFF_INITIAL, DEFAULT_PUSH_BACKOFF_CAP)
+    ReconnectPolicy::doubling(
+        DEFAULT_PUSH_BACKOFF_INITIAL,
+        DEFAULT_PUSH_BACKOFF_CAP,
+        broadcast_net::backoff::RetryLimit::Forever,
+    )
 }
 
 /// Validate a push output's [`ReconnectPolicy`] (audit run 7, W19): a zero step
@@ -4407,13 +4411,16 @@ mod tests {
         // A reconnect schedule is a step table then a cap; a zero step or cap
         // means a reconnect with no delay, a storm against the destination.
         fn rp(steps: &[u64], cap_ms: u64) -> ReconnectPolicy {
-            ReconnectPolicy::new(broadcast_net::backoff::BackoffSteps {
-                steps: steps
-                    .iter()
-                    .map(|&ms| std::time::Duration::from_millis(ms))
-                    .collect(),
-                cap: std::time::Duration::from_millis(cap_ms),
-            })
+            ReconnectPolicy::new(
+                broadcast_net::backoff::BackoffSteps {
+                    steps: steps
+                        .iter()
+                        .map(|&ms| std::time::Duration::from_millis(ms))
+                        .collect(),
+                    cap: std::time::Duration::from_millis(cap_ms),
+                },
+                broadcast_net::backoff::RetryLimit::Forever,
+            )
         }
         assert!(route_with(rp(&[0, 1_000], 30_000)).validate().is_err());
         assert!(route_with(rp(&[1_000], 0)).validate().is_err());
@@ -7079,7 +7086,11 @@ mod pinned_limits {
     #[test]
     fn reconnect_backoff_cap_boundary() {
         let policy = |cap_secs| {
-            ReconnectPolicy::doubling(Duration::from_secs(1), Duration::from_secs(cap_secs))
+            ReconnectPolicy::doubling(
+                Duration::from_secs(1),
+                Duration::from_secs(cap_secs),
+                broadcast_net::backoff::RetryLimit::Forever,
+            )
         };
         validate_push_reconnect(&policy(86_400)).expect("24 h");
         assert!(is_invalid(

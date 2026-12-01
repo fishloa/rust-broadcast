@@ -9,6 +9,7 @@ use rtmp_runtime::ids::{ChunkStreamId, MessageStreamId, Timestamp};
 use rtmp_runtime::message::MessageTypeId;
 
 const ROOMY: ChunkLimits = ChunkLimits {
+    max_chunk_size: 1 << 20,
     max_message_len: 1 << 20,
     max_csids: 64,
     max_in_progress_bytes: 1 << 24,
@@ -34,12 +35,12 @@ fn the_message_length_limit_is_the_callers() {
         max_message_len: 100,
         ..ROOMY
     };
-    let mut at = ChunkAssembler::with_limits(limits);
+    let mut at = ChunkAssembler::new(limits);
     assert_eq!(
         at.push(&wire(&message(4, 100))).expect("at the cap").len(),
         1
     );
-    let mut over = ChunkAssembler::with_limits(limits);
+    let mut over = ChunkAssembler::new(limits);
     assert!(
         over.push(&wire(&message(4, 101)))
             .expect("skipped")
@@ -50,7 +51,7 @@ fn the_message_length_limit_is_the_callers() {
 
 #[test]
 fn the_chunk_stream_limit_is_the_callers() {
-    let mut a = ChunkAssembler::with_limits(ChunkLimits {
+    let mut a = ChunkAssembler::new(ChunkLimits {
         max_csids: 2,
         ..ROOMY
     });
@@ -65,7 +66,7 @@ fn the_chunk_stream_limit_is_the_callers() {
 
 #[test]
 fn the_in_progress_byte_limit_is_the_callers() {
-    let mut a = ChunkAssembler::with_limits(ChunkLimits {
+    let mut a = ChunkAssembler::new(ChunkLimits {
         max_in_progress_bytes: 64,
         ..ROOMY
     });

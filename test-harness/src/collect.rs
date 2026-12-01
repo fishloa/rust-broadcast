@@ -738,7 +738,7 @@ pub fn media_from_flv_with_policy(
     chunk: usize,
     policy: broadcast_core::damage::DamagePolicy,
 ) -> Result<Collected, transmux::flv::FlvError> {
-    let mut demux = StreamingFlvDemux::new().with_damage_policy(policy);
+    let mut demux = StreamingFlvDemux::new(amf0_limits()).with_damage_policy(policy);
     for piece in bytes.chunks(chunk.max(1)) {
         demux.feed(piece)?;
     }
@@ -784,7 +784,7 @@ pub fn media_from_rtmp_chunked(
     use rtmp_runtime::flv::{FlvHeader, FlvTag, TagType};
     use rtmp_runtime::message::{MessageTypeId, ProtocolControl};
 
-    let mut assembler = ChunkAssembler::new();
+    let mut assembler = ChunkAssembler::new(rtmp_chunk_limits());
     let mut tags: Vec<(TagType, u32, Vec<u8>)> = Vec::new();
     let mut has_video = false;
     let mut has_audio = false;
@@ -1637,6 +1637,61 @@ pub fn pending_limits_with_samples(samples: usize) -> transmux::segmenter::Pendi
             .unwrap_or(core::num::NonZeroUsize::MIN),
     }
 }
+
+pub const fn amf0_limits() -> rtmp_runtime::amf0::Amf0Limits {
+    rtmp_runtime::amf0::Amf0Limits {
+        max_depth: AMF0_MAX_DEPTH,
+        max_values: AMF0_MAX_VALUES,
+    }
+}
+
+pub const fn rtmp_chunk_limits() -> rtmp_runtime::chunk::ChunkLimits {
+    rtmp_runtime::chunk::ChunkLimits {
+        max_chunk_size: RTMP_MAX_CHUNK_SIZE,
+        max_message_len: RTMP_MAX_MESSAGE_LEN,
+        max_csids: RTMP_MAX_CSIDS,
+        max_in_progress_bytes: RTMP_MAX_IN_PROGRESS_BYTES,
+    }
+}
+
+pub fn rtmp_server_config() -> rtmp_runtime::server::RtmpServerConfig {
+    rtmp_runtime::server::RtmpServerConfig::new(
+        rtmp_runtime::server::ServerLimits {
+            chunk: rtmp_chunk_limits(),
+            amf0: amf0_limits(),
+            max_command_len: RTMP_MAX_COMMAND_LEN,
+            max_failed_publish_attempts: RTMP_MAX_FAILED_PUBLISH_ATTEMPTS,
+        },
+        RTMP_CHUNK_SIZE,
+        RTMP_WINDOW_ACK_SIZE,
+        RTMP_PEER_BANDWIDTH,
+    )
+}
+
+pub fn rtmp_client_config() -> rtmp_runtime::client::RtmpClientConfig {
+    rtmp_runtime::client::RtmpClientConfig::new(
+        rtmp_runtime::client::ClientLimits {
+            chunk: rtmp_chunk_limits(),
+            amf0: amf0_limits(),
+        },
+        RTMP_CHUNK_SIZE,
+        RTMP_WINDOW_ACK_SIZE,
+        RTMP_PLAY_BUFFER,
+    )
+}
+
+const RTMP_MAX_COMMAND_LEN: usize = 64 * 1024;
+const RTMP_MAX_FAILED_PUBLISH_ATTEMPTS: u32 = 3;
+const RTMP_CHUNK_SIZE: u32 = 4096;
+const RTMP_WINDOW_ACK_SIZE: u32 = 2_500_000;
+const RTMP_PEER_BANDWIDTH: u32 = 2_500_000;
+const RTMP_PLAY_BUFFER: core::time::Duration = core::time::Duration::from_secs(3);
+const AMF0_MAX_DEPTH: usize = 32;
+const AMF0_MAX_VALUES: usize = 4096;
+const RTMP_MAX_CHUNK_SIZE: u32 = 16 * 1024 * 1024;
+const RTMP_MAX_MESSAGE_LEN: u32 = 8 * 1024 * 1024;
+const RTMP_MAX_CSIDS: usize = 64;
+const RTMP_MAX_IN_PROGRESS_BYTES: usize = 16 * 1024 * 1024;
 
 pub fn isobmff_limits() -> isobmff::Limits {
     isobmff::Limits {

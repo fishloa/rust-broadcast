@@ -14,7 +14,8 @@ use core::time::Duration;
 
 use broadcast_common::clock33::PCR_WRAP_27MHZ;
 use buffering_runtime::{
-    BufferController, Clock27, ControllerConfig, Event, micros_as_duration, pts90k_to_clock27,
+    BufferController, Clock27, ControllerConfig, Event, JitterConfig, PolicyConfig,
+    micros_as_duration, pts90k_to_clock27,
 };
 
 const TICK: Duration = Duration::from_millis(50); // recommended tick period
@@ -61,8 +62,20 @@ impl MockRenderer {
     }
 }
 
+fn controller_config() -> ControllerConfig {
+    ControllerConfig::new(
+        JitterConfig::DEFAULT,
+        PolicyConfig::DEFAULT,
+        Duration::from_millis(20),
+        Duration::from_millis(200),
+        16,
+        16,
+    )
+    .expect("a valid configuration")
+}
+
 fn main() {
-    let mut cfg = ControllerConfig::default();
+    let mut cfg = controller_config();
     cfg.policy.initial = Duration::from_millis(500);
     let mut c = BufferController::new(cfg, None).expect("default config is valid");
     let mut r = MockRenderer {

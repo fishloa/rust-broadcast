@@ -25,7 +25,6 @@
 
 use core::time::Duration;
 
-use srt_runtime::handshake_sm::HandshakeConfig;
 use srt_runtime::io::{SrtListener, SrtSocket};
 use tokio::net::UdpSocket as TokioUdpSocket;
 
@@ -72,7 +71,7 @@ async fn two_concurrent_callers_do_not_cross_talk() {
                 sock_a,
                 bound_addr,
                 srt_runtime::io::SrtSocketConfig::new(
-                    HandshakeConfig::default(),
+                    crate::handshake_config(),
                     crate::io_support::io_config()
                 )
                 .with_io(crate::io_support::io_config())
@@ -81,7 +80,7 @@ async fn two_concurrent_callers_do_not_cross_talk() {
                 sock_b,
                 bound_addr,
                 srt_runtime::io::SrtSocketConfig::new(
-                    HandshakeConfig::default(),
+                    crate::handshake_config(),
                     crate::io_support::io_config()
                 )
                 .with_io(crate::io_support::io_config())
