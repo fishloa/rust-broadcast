@@ -119,8 +119,7 @@ def manifests() -> list[Path]:
     """Every workspace-member manifest plus the fuzz/ and demo/ manifests that
     sit beside or under a member (they carry dependency requirements too).
 
-    Deliberately NOT covered, both harmless: `spikes/trunk-bench` (no sibling
-    dependency at all) and `tools/differential-sweep` (every sibling dependency
+    Deliberately NOT covered, harmless: `tools/differential-sweep` (every sibling dependency
     is `path`-only with NO `version`, so there is no requirement to bump and
     nothing to drift; `tests/test_release_tooling.py` pins both facts, so the day
     one gains a versioned sibling requirement the test fails and this list must

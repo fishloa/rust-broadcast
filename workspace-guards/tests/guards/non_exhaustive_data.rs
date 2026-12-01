@@ -58,7 +58,6 @@ pub const TABLE: &[Crate] = &[
         struct_extra: &[],
     },
     plain("atsc3-route"),
-    plain("atsc3"),
     // `RequestContext` is the sole non-suffix config/value struct; `Error` and
     // the challenge/method enums are covered by the enum rule.
     runtime("broadcast-auth", &[], &["RequestContext"]),

@@ -613,14 +613,6 @@ what = "Reads and writes the `MulticastServerConfiguration` and `MulticastGatewa
 crates_io = true
 lifecycle = "active"
 
-[crate.atsc3]
-domain = "delivery"
-summary = "ARCHIVED, never published: ATSC 3.0 LLS envelope + Service List Table parser."
-standards = "ATSC A/331 §6.2-§6.3"
-what = "ATSC 3.0 work is abandoned: the market is closed and real fixtures are unobtainable. The crate still compiles and its tests run against the one real LLS/SLT fixture, but it receives no development and will not be published."
-crates_io = false
-lifecycle = "archived"
-
 [crate.atsc3-route]
 domain = "delivery"
 summary = "ARCHIVED (maintenance only): ATSC 3.0 ROUTE header-extension constants, FEC payload IDs, codepoint table."

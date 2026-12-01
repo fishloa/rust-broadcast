@@ -229,19 +229,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
-name = "atsc3"
-version = "0.1.0"
-dependencies = [
- "broadcast-common",
- "broadcast-core",
- "flate2",
- "roxmltree",
- "serde",
- "test-fixtures",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "atsc3-route"
 version = "0.7.0"
 dependencies = [
@@ -3344,15 +3331,6 @@ dependencies = [
  "serde",
  "test-fixtures",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "roxmltree"
-version = "0.21.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9da7f59328b09405b181fee1018925fad50f157afb43c0c0f5c522c256dd5907"
-dependencies = [
- "memchr",
 ]
 
 [[package]]

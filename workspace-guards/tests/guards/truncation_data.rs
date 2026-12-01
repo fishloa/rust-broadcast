@@ -30,7 +30,6 @@ pub const EXEMPT: &[&str] = &[
     "broadcast-client",
     "dvb-csa",
     "dvb-mabr",
-    "atsc3",
     "webrtc-runtime",
     "caption-convert",
     "compliance-probe",

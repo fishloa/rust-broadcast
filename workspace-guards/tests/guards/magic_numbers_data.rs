@@ -923,10 +923,6 @@ pub const TABLE: &[Crate] = &[
         allow: &[],
     },
     Crate {
-        name: "atsc3",
-        allow: &[],
-    },
-    Crate {
         name: "atsc3-route",
         allow: &[],
     },

@@ -19,7 +19,6 @@ WF = REPO / ".github" / "workflows"
 PAIRS_FILE = REPO / "docs" / "release-plan-2026-10.pairs"
 LANES = sorted(WF.glob("release-*.yml"))
 LOCKSTEP = ("dvb-si", "dvb-t2mi", "dvb-bbframe", "dvb-conformance", "dvb-tools")
-ABANDONED = {"atsc3"}  # lane fails safe by design; never in the pair list
 # absorbed crate -> absorbing crate: the 2026-10 wave records still plan these, but the crate
 # directories are gone (merged into the absorbing crate), so they have no lane, tag or manifest today.
 ABSORBED: dict[str, str] = {
@@ -55,7 +54,7 @@ def test_side_workspaces_cover_every_committed_side_lock():
     """A side workspace's committed lock records the path members' versions, so a bump
     leaves it stale. The sweep lane builds its lock with --locked, so a stale one fails
     the release outright (issue #2809). Every committed side lock that path-depends on
-    members must be driven by SIDE_WORKSPACES; bindings/ and spikes/ consume published
+    members must be driven by SIDE_WORKSPACES; bindings/ consumes published
     crates and have nothing to bump."""
     tracked = subprocess.run(
         ["git", "ls-files", "*Cargo.lock"], cwd=REPO, capture_output=True, text=True, check=True
@@ -63,9 +62,9 @@ def test_side_workspaces_cover_every_committed_side_lock():
     side = {
         path.rsplit("/", 1)[0]
         for path in tracked
-        if path != "Cargo.lock" and not path.startswith(("bindings/", "spikes/"))
+        if path != "Cargo.lock" and not path.startswith("bindings/")
     }
-    assert side, "no side lock found outside bindings/ and spikes/ - the filter is wrong"
+    assert side, "no side lock found outside bindings/ - the filter is wrong"
     assert {d for d, _ in _pr().SIDE_WORKSPACES} == side
 
 
@@ -229,9 +228,8 @@ def test_every_plan_crate_has_exactly_one_lane_and_the_lockstep_has_none_of_its_
     assert set(ABSORBED.values()) - UNLANED_ABSORBERS <= lane_crates, "an absorbing crate must keep its own lane"
     assert planned - set(LOCKSTEP) <= lane_crates, f"no lane for: {sorted(planned - set(LOCKSTEP) - lane_crates)}"
     assert not (lane_crates & set(LOCKSTEP)), "a lockstep crate has its own lane: it would publish twice"
-    assert lane_crates - planned == ABANDONED | UNRELEASED, f"unplanned lanes: {sorted(lane_crates - planned - ABANDONED - UNRELEASED)}"
+    assert lane_crates - planned == UNRELEASED, f"unplanned lanes: {sorted(lane_crates - planned - UNRELEASED)}"
     assert set(LOCKSTEP) <= planned
-    assert not (planned & ABANDONED)
     assert not (planned & UNRELEASED), "an unreleased crate must not be in the pair list"
 
 

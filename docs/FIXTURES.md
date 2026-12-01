@@ -32,7 +32,7 @@ The only directories permitted directly under either tier (the guard
 | `scte35` | SCTE 35 splice data and SCTE 214 carriage |
 | `simulcrypt` | DVB SimulCrypt messages |
 | `mabr` | DVB multicast ABR configuration |
-| `atsc3` | ATSC 3.0 signalling |
+| `atsc3` | ATSC 3.0 ROUTE captures |
 | `cpix` | CPIX key-exchange documents |
 | `rtp` | RTP/RTCP packets and captures |
 | `rtsp` | RTSP session transcripts |

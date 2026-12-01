@@ -25,7 +25,6 @@ const fn plain(name: &'static str) -> Crate {
 }
 
 pub const TABLE: &[Crate] = &[
-    plain("atsc3"),
     plain("atsc3-route"),
     plain("broadcast-auth"),
     plain("broadcast-matroska"),

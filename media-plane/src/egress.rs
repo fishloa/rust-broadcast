@@ -112,7 +112,7 @@
 //! from `IngestSession`
 //!
 //! [`crate::Trunk::subscribe`]'s own docs are the load-bearing citation here:
-//! writer cost is **O(N) in cursor count** (`spikes/trunk-bench`), so a
+//! writer cost is **O(N) in cursor count** (the original trunk benchmark), so a
 //! `PushEgress` serving many peers (WHEP, any future RTP multicast/SSM
 //! egress) must take **exactly one** [`crate::trunk::SampleCursor`] and fan
 //! out to its peers itself, at the layer that already holds per-peer state
