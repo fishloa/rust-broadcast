@@ -13,6 +13,8 @@ mod client_decisions;
 mod client_state;
 #[cfg(feature = "server")]
 mod closed_captions;
+#[cfg(feature = "server")]
+mod continuation;
 mod damage_report;
 #[path = "support/dummy_avc_config.rs"]
 mod dummy_avc_config;

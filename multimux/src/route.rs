@@ -323,32 +323,6 @@ fn program_number_of(trunk: &Trunk) -> Option<u16> {
         .map(|program_number| program_number.value())
 }
 
-/// What a replacement program continues from its predecessor on the same
-/// route: the public segment numbering ([`HlsOrigin`]'s media sequence
-/// offset, the DVR archive's index, DASH `startNumber`, Smooth fragment
-/// names) and the program timeline (`DashState`'s window and the DVR's
-/// `start_pts_ns`), which a fresh `Trunk` would otherwise restart from
-/// segment 1 and position 0. One value per published program, computed once
-/// in [`RouteHandle::publish_program`] so no output keeps its own copy.
-#[derive(Debug, Clone, Copy)]
-pub struct ProgramEpoch {
-    pub(crate) seq_offset: u64,
-    /// Where this program's media timeline starts: the time the DASH
-    /// manifest derives for its first number, `(first public number -
-    /// startNumber)` nominal segments, so the segment bytes, the manifests
-    /// and the DVR agree. `0` for the first program.
-    pub media_start_ns: u64,
-    /// The previous origin's Discontinuity Sequence Number, so
-    /// `EXT-X-DISCONTINUITY-SEQUENCE` never decreases across a reconnect.
-    pub(crate) discontinuity_sequence: u64,
-    /// The first public number the route ever served: DASH `startNumber`.
-    pub(crate) first_number: u64,
-    /// The route's first presentation start: DASH `availabilityStartTime`,
-    /// which an update of a dynamic MPD must not change
-    /// (`private/specs-verified/dash/etsi-ts-103-285/ch04-dash-constraints-http-sync.md` 4.8.3).
-    pub(crate) presentation_origin: jiff::Timestamp,
-}
-
 /// What a program's successor needs of it to continue its numbering and timeline: the next media
 /// sequence number, the discontinuity sequence of its newest segment, its epoch, its init segment
 /// and where its DASH Periods stand. Taken from
@@ -356,9 +330,8 @@ pub struct ProgramEpoch {
 /// ([`RouteHandle::continue_from`]).
 #[derive(Clone)]
 pub(crate) struct ProgramContinuation {
-    next_media_sequence: u64,
-    discontinuity_sequence_after: u64,
-    epoch: ProgramEpoch,
+    tail: hls_runtime::server::OriginTail,
+    epoch: dash_runtime::server::PresentationEpoch,
     /// The predecessor's current init segment.
     init: Option<Bytes>,
     /// The predecessor's DASH Period position after its last segment.
@@ -509,8 +482,7 @@ struct SiblingParams {
     target_duration: Duration,
     part_target: Duration,
     window_segments: NonZeroUsize,
-    media_sequence_offset: u64,
-    discontinuity_sequence: u64,
+    continuation: hls_runtime::server::HlsContinuation,
     program_date_time: crate::config::ProgramDateTimeSource,
     hold_cold_playlist: bool,
 }
@@ -614,7 +586,8 @@ impl ProgramServing {
         archive: Option<crate::dvr::ProgramArchive>,
         trunk: Arc<Trunk>,
         route: &RouteHandle,
-        epoch: ProgramEpoch,
+        epoch: dash_runtime::server::PresentationEpoch,
+        hls_continuation: hls_runtime::server::HlsContinuation,
         previous: Option<&ProgramContinuation>,
     ) -> Result<Arc<Self>, hls_runtime::server::HlsOriginBuildError> {
         let target_duration = route.target_duration;
@@ -630,7 +603,6 @@ impl ProgramServing {
         let split_audio = !route.audio_rendition_sources.is_empty();
         let hold_cold_playlist = route.hold_cold_playlist;
         let warms = Arc::clone(&route.warms);
-        let media_sequence_offset = epoch.seq_offset;
         let mut builder = HlsOriginConfig::new(
             Arc::clone(&trunk),
             target_duration,
@@ -641,8 +613,7 @@ impl ProgramServing {
             HLS_INIT_HISTORY,
         )
         .with_container(container)
-        .with_media_sequence_offset(media_sequence_offset)
-        .with_discontinuity_sequence(epoch.discontinuity_sequence)
+        .with_continuation(hls_continuation)
         .with_hold_cold_playlist(hold_cold_playlist);
         if program_date_time == crate::config::ProgramDateTimeSource::Arrival {
             builder = builder.with_program_date_time_arrival(Arc::new(|| {
@@ -686,8 +657,7 @@ impl ProgramServing {
                 HLS_INIT_HISTORY,
             )
             .with_container(Container::Fmp4)
-            .with_media_sequence_offset(media_sequence_offset)
-            .with_discontinuity_sequence(epoch.discontinuity_sequence)
+            .with_continuation(hls_continuation)
             .with_hold_cold_playlist(hold_cold_playlist);
             if program_date_time == crate::config::ProgramDateTimeSource::Arrival {
                 ab = ab.with_program_date_time_arrival(Arc::new(|| {
@@ -727,15 +697,9 @@ impl ProgramServing {
             p.period.continued(epoch.seq_offset.saturating_add(1))
         });
         let dash_cursor = trunk.subscribe_segments();
-        let dash_epoch = dash_runtime::server::PresentationEpoch::of(
-            epoch.seq_offset,
-            epoch.media_start_ns,
-            epoch.first_number,
-            epoch.presentation_origin,
-        );
         let dash = dash_runtime::server::DashState::new(
             window_segments,
-            dash_epoch,
+            epoch,
             period,
             ll_hls.instance(),
             previous.map_or(&[][..], |p| p.window.as_slice()),
@@ -756,7 +720,7 @@ impl ProgramServing {
                 archive,
                 container,
                 target_duration,
-                media_sequence_offset,
+                hls_continuation.media_sequence_offset(),
             )
             .map(|(name, config)| (cfg.archive_root.clone(), name, config, cfg.lock_retry()))
         });
@@ -826,8 +790,7 @@ impl ProgramServing {
                 target_duration,
                 part_target,
                 window_segments,
-                media_sequence_offset,
-                discontinuity_sequence: epoch.discontinuity_sequence,
+                continuation: hls_continuation,
                 program_date_time,
                 hold_cold_playlist,
             },
@@ -1131,8 +1094,7 @@ impl ProgramServing {
                 HLS_INIT_HISTORY,
             )
             .with_container(Container::WebVtt)
-            .with_media_sequence_offset(params.media_sequence_offset)
-            .with_discontinuity_sequence(params.discontinuity_sequence)
+            .with_continuation(params.continuation)
             .with_hold_cold_playlist(params.hold_cold_playlist)
             .with_low_latency(params.part_target)
             .with_playlist_uri(decl.uri.clone());
@@ -1288,15 +1250,8 @@ impl ProgramServing {
         self.dash.presentation_origin()
     }
 
-    fn epoch(&self) -> ProgramEpoch {
-        let epoch = self.dash.epoch();
-        ProgramEpoch {
-            seq_offset: epoch.seq_offset,
-            media_start_ns: epoch.media_start_ns,
-            discontinuity_sequence: self.ll_hls.discontinuity_sequence_after(),
-            first_number: epoch.first_number,
-            presentation_origin: epoch.presentation_origin,
-        }
+    fn epoch(&self) -> dash_runtime::server::PresentationEpoch {
+        self.dash.epoch()
     }
 
     fn continuation(self: &Arc<Self>) -> ProgramContinuation {
@@ -1306,17 +1261,7 @@ impl ProgramServing {
         ProgramContinuation {
             window,
             servings,
-            // `next_media_sequence()`, not `- 1`: the number the old origin's *open* segment was
-            // shown with is skipped too — its parts were already served and must not be
-            // reissued for different media.
-            next_media_sequence: self
-                .ll_hls
-                .next_media_sequence()
-                .value()
-                // Keep room for the `u32` sequence range `HlsOrigin` validates (unreachable in
-                // practice: 2^64 segments).
-                .min(u64::MAX - u64::from(u32::MAX)),
-            discontinuity_sequence_after: self.ll_hls.discontinuity_sequence_after(),
+            tail: hls_runtime::server::OriginTail::of(&self.ll_hls),
             epoch: self.epoch(),
             init: self.init_bytes(),
             period: self.dash.period_cursor(),
@@ -2703,38 +2648,47 @@ impl RouteHandle {
         let archive =
             crate::dvr::program_archive(program, program_number, dvb_service_id, multi_program);
         let archive_predecessor = self.take_archive_predecessor(&programs, program, archive);
-        let seq_offset = previous
+        let archive_floors = [
+            u64::from(self.archive_floor(archive)),
+            u64::from(self.archive_floor(program_number.map(crate::dvr::ProgramArchive::Program))),
+        ];
+        let archive_predecessor_next = archive_predecessor
             .as_ref()
-            .map_or(0, |previous| previous.next_media_sequence)
-            // ...above what the program that recorded into the same archive
-            // showed (the program at this id may have been another service)...
-            .max(
-                archive_predecessor
-                    .as_ref()
-                    .map_or(0, |p| p.ll_hls.next_media_sequence().value()),
+            .map(|p| p.ll_hls.next_media_sequence().value());
+        let lower_bounds: Vec<u64> = archive_predecessor_next
+            .into_iter()
+            .chain(archive_floors)
+            .collect();
+        let continued = hls_runtime::server::HlsContinuation::after(
+            previous.as_ref().map(|p| p.tail),
+            &lower_bounds,
+        )
+        .map_err(|e| e.to_string())
+        .and_then(|hls| {
+            dash_runtime::server::PresentationEpoch::successor(
+                previous.as_ref().map(|p| p.epoch),
+                hls.media_sequence_offset(),
+                self.target_duration,
+                jiff::Timestamp::now(),
             )
-            // ...and never at or below what the DVR archive already holds
-            // (a previous process's numbers), nor what the program's own
-            // `<route>@<program_number>` archive holds, which a program in
-            // the default archive may move to.
-            .max(u64::from(self.archive_floor(archive)))
-            .max(u64::from(self.archive_floor(
-                program_number.map(crate::dvr::ProgramArchive::Program),
-            )));
-        let previous_epoch = previous.as_ref().map(|previous| previous.epoch);
-        let epoch = ProgramEpoch {
-            seq_offset,
-            media_start_ns: previous_epoch.map_or(0, |e| {
-                let slots = seq_offset.saturating_add(1).saturating_sub(e.first_number);
-                u64::try_from(u128::from(slots).saturating_mul(self.target_duration.as_nanos()))
-                    .unwrap_or(u64::MAX)
-            }),
-            discontinuity_sequence: previous
-                .as_ref()
-                .map_or(0, |p| p.discontinuity_sequence_after),
-            first_number: previous_epoch.map_or(seq_offset.saturating_add(1), |e| e.first_number),
-            presentation_origin: previous_epoch
-                .map_or_else(jiff::Timestamp::now, |e| e.presentation_origin),
+            .map(|epoch| (hls, epoch))
+            .map_err(|e| e.to_string())
+        });
+        let (hls_continuation, epoch) = match continued {
+            Ok(continued) => continued,
+            Err(error) => {
+                tracing::error!(
+                    route = %self.name,
+                    ?program,
+                    %error,
+                    "cannot continue this program's numbering; program not published"
+                );
+                let mut active = self.active_publisher.write();
+                if active.get(&program).is_some_and(|o| Arc::ptr_eq(o, &trunk)) {
+                    active.remove(&program);
+                }
+                return;
+            }
         };
         let serving = match ProgramServing::new(
             program,
@@ -2743,6 +2697,7 @@ impl RouteHandle {
             Arc::clone(&trunk),
             self,
             epoch,
+            hls_continuation,
             previous.as_ref(),
         ) {
             Ok(serving) => serving,
@@ -3283,7 +3238,7 @@ impl RouteHandle {
         self.serving(program).map(|s| s.presentation_origin())
     }
 
-    pub fn epoch(&self, program: ProgramId) -> Option<ProgramEpoch> {
+    pub fn epoch(&self, program: ProgramId) -> Option<dash_runtime::server::PresentationEpoch> {
         self.serving(program).map(|s| s.epoch())
     }
 

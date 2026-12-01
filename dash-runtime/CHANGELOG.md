@@ -4,6 +4,10 @@ All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `server::PresentationEpoch::successor` and `EpochError`: `startNumber`, the presentation start and the media timeline start of a programme that continues another, moved out of multimux; overflow or a regressing numbering is a typed error, never a saturation (#4441).
+
 ### Breaking
 
 - `DashConfig` and `PullLimits` have no `Default` and are no longer `#[non_exhaustive]`: build them as struct literals so every field is the caller's. `DashClientConfig::new(mpd_url, max_queued_output_bytes, dash, limits)` takes both. `DashConfig` gains `early_retry_cap`, `missing_tail_max`, `rotate_after_failures`, `max_remembered_done` and `forced_resync_min_gap` (the numbers the engine fixed), validated where zero is meaningless; the `DEFAULT_*` constants, `DEFAULT_ISOBMFF_LIMITS` and `DashifIngestConfig`'s `Default` and `DEFAULT_MAX_*_BYTES` are deleted (#4388, #4489).

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- `ProgramEpoch` is deleted: `RouteHandle::epoch` returns `dash_runtime::server::PresentationEpoch`. The continuation arithmetic is `hls_runtime::server::HlsContinuation` and `PresentationEpoch::successor`; a numbering either cannot continue is logged and the program is not published, where it was clamped (#4441).
+
 ### Added
 
 - Config fields `signalling_max_pending_requests` (256), `signalling_max_body_bytes` (64 KiB) and `signalling_read_timeout_secs` (10) bound every WHIP and WHEP signalling listener (`Config::signalling_limits`, `webrtc_session::SignallingLimits`, `WhipRoute::with_signalling_limits`, `WhepRoute::with_signalling_limits`); a config without them behaves as before (#4381).
