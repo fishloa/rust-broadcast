@@ -1,7 +1,7 @@
 //! Counting / capping `GlobalAlloc` wrappers for allocation-bound tests.
 //!
 //! Eight test files used to each carry a hand-copied `unsafe impl GlobalAlloc`
-//! (RUST_AUDIT_REPORT U7). This crate is the single audited copy. Every impl
+//! (docs/history/RUST_AUDIT_REPORT.md U7). This crate is the single audited copy. Every impl
 //! forwards each call unchanged to [`System`] and only does safe bookkeeping
 //! around it, so the whole `unsafe` surface is the delegating calls below.
 //!

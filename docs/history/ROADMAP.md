@@ -1,3 +1,5 @@
+> Historical, superseded (moved to docs/history on 2026-12-01): kept as a record of its wave, not a current plan or report.
+
 # rust-broadcast roadmap — media-server expansion
 
 Sequenced plan for the backlog filed 2026-07-24 (#736–#760). Ordered **reuse-first / spec-in-hand** before new-spec crates. Almost every spec is free (ETSI, SMPTE-now-free, IETF, Microsoft, ATSC, AMWA, W3C, DASH-IF); only ISO/IEC is paid and already vendored.
