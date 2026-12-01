@@ -664,9 +664,10 @@ const META_DURATION_PLACEHOLDER_SECONDS: f64 = 0.0;
 /// written; the FLV header (its `TypeFlags` (§E.2)), the minimal `onMetaData`
 /// script tag (duration / width / height / codec ids) and the AVC
 /// sequence-header (`avcC`) and AAC sequence-header (ASC) tags all go out
-/// before the first frame tag. Frame tags leave in DTS order across tracks;
-/// the stage holds at most one pending sample per announced track to order
-/// them, and [`MuxInput::Flush`] drains what it holds.
+/// before the first frame tag. Frame tags leave in the order the samples
+/// arrive, so the input must already be in decode order across tracks: put an
+/// [`InterleaveStage`](crate::mux_stage::InterleaveStage) in front of it. The
+/// stage holds no sample.
 ///
 /// Only [`CodecConfig::Avc`] video and [`CodecConfig::Aac`] audio are carried;
 /// any other codec is rejected with [`FlvError::UnsupportedCodec`] when it is
@@ -767,13 +768,10 @@ impl Stage for FlvMuxStage {
                 self.push_tags(tags)
             }
             MuxInput::Discontinuity { .. } => {
-                let tags = self.stream.discontinuity()?;
-                self.push_tags(tags)
+                self.stream.discontinuity();
+                Ok(())
             }
-            MuxInput::Flush => {
-                let tags = self.stream.flush()?;
-                self.push_tags(tags)
-            }
+            MuxInput::Flush => Ok(()),
         }
     }
 
@@ -782,8 +780,6 @@ impl Stage for FlvMuxStage {
     }
 
     fn finish(&mut self) -> core::result::Result<(), FlvError> {
-        let tags = self.stream.flush()?;
-        self.push_tags(tags)?;
         if let Some(offset) = self.meta_patch.take() {
             let seconds = self.stream.duration_seconds();
             let body = self.stream.meta_body(Some(seconds))?;
@@ -805,11 +801,10 @@ struct FlvTrack {
 
 /// The FLV tag pipeline [`FlvMuxStage`] drives and [`crate::rtmp::RtmpMuxStage`]
 /// reuses: track announcements, the opening tags (metadata and sequence
-/// headers), and the DTS-ordered interleave of per-track frame tags.
+/// headers), and the frame tags of already-ordered samples.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct FlvTagStream {
     tracks: Vec<FlvTrack>,
-    pending: Vec<Option<Sample>>,
     durations: Vec<u64>,
     /// The last emitted frame tag's timestamp, if any.
     last_written_ms: Option<u32>,
@@ -838,7 +833,6 @@ impl FlvTagStream {
             codec: spec.config.name(),
         })?;
         self.tracks.push(FlvTrack { spec, kind });
-        self.pending.push(None);
         self.durations.push(0);
         self.last_duration_ms.push(0);
         Ok(())
@@ -909,28 +903,17 @@ impl FlvTagStream {
             u32::try_from(ticks_to_ms(duration_ticks, self.tracks[index].spec.timescale)?.max(0))
                 .unwrap_or(u32::MAX);
         self.rebase_if_pending(index, &sample)?;
-        // One pending sample per track orders the interleave; a second sample
-        // of the same track before the others catch up (a backward timestamp
-        // step, or one track simply running ahead) must not overwrite the
-        // first, which would drop it from the stream.
-        let mut tags = Vec::new();
-        if let Some(previous) = self.pending[index].take() {
-            tags.push(self.frame_tag(index, &previous)?);
-        }
-        self.pending[index] = Some(sample);
-        tags.extend(self.take_ready()?);
+        let tag = self.frame_tag(index, &sample)?;
+        let tags = vec![tag];
         self.note_written(&tags);
         Ok(tags)
     }
 
     /// Express a timeline break on the one non-decreasing FLV millisecond
-    /// timeline: emit what is already held (it belongs before the break), then
-    /// rebase the first tag after it so it continues from the last written
-    /// timestamp plus the triggering track's last duration.
-    pub(crate) fn discontinuity(&mut self) -> core::result::Result<Vec<OutTag>, FlvError> {
-        let tags = self.flush()?;
+    /// timeline: rebase the first tag after it so it continues from the last
+    /// written timestamp plus the triggering track's last duration.
+    pub(crate) fn discontinuity(&mut self) {
         self.pending_discontinuity = true;
-        Ok(tags)
     }
 
     /// Compute the new [`Self::rebase_ms`] for the first sample after a break.
@@ -962,59 +945,6 @@ impl FlvTagStream {
                     .map_or(last.timestamp, |previous| previous.max(last.timestamp)),
             );
         }
-    }
-
-    /// Emit the earliest pending sample once every announced track holds one.
-    fn take_ready(&mut self) -> core::result::Result<Vec<OutTag>, FlvError> {
-        let mut tags = Vec::new();
-        while !self.pending.iter().any(Option::is_none) {
-            let Some(index) = self.earliest()? else {
-                break;
-            };
-            if let Some(sample) = self.pending[index].take() {
-                tags.push(self.frame_tag(index, &sample)?);
-            }
-        }
-        Ok(tags)
-    }
-
-    /// Emit every pending sample, in ordering-key order.
-    pub(crate) fn flush(&mut self) -> core::result::Result<Vec<OutTag>, FlvError> {
-        let mut held: Vec<(u32, usize, Sample)> = Vec::new();
-        for index in 0..self.pending.len() {
-            let Some(sample) = self.pending[index].take() else {
-                continue;
-            };
-            let Some(ms) = self.sample_ms(index, &sample)? else {
-                continue;
-            };
-            held.push((ms, index, sample));
-        }
-        held.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
-        let mut tags = Vec::with_capacity(held.len());
-        for (_, index, sample) in held {
-            tags.push(self.frame_tag(index, &sample)?);
-        }
-        self.note_written(&tags);
-        Ok(tags)
-    }
-
-    /// The index of the pending sample with the smallest `(ms, track index)`
-    /// key.
-    fn earliest(&self) -> core::result::Result<Option<usize>, FlvError> {
-        let mut best: Option<(u32, usize)> = None;
-        for (index, pending) in self.pending.iter().enumerate() {
-            let Some(sample) = pending else {
-                continue;
-            };
-            let Some(ms) = self.sample_ms(index, sample)? else {
-                continue;
-            };
-            if best.is_none_or(|(best_ms, best_index)| (ms, index) < (best_ms, best_index)) {
-                best = Some((ms, index));
-            }
-        }
-        Ok(best.map(|(_, index)| index))
     }
 
     /// A sample's FLV tag `Instant` in milliseconds (§E.4.1).
@@ -2002,37 +1932,31 @@ mod tests {
         stream.announce(avc_track(1)).expect("track 1");
         stream.announce(avc_track(2)).expect("track 2");
         let first = stream.push(TrackId::new(1), timed(0, 40)).expect("push");
-        assert!(first.is_empty(), "one track cannot interleave yet");
+        assert_eq!(first.len(), 1, "an ordered sample is written at once");
         let opened = stream.push(TrackId::new(2), timed(0, 100)).expect("push");
-        assert_eq!(opened.len(), 1, "the first sample of the pair is released");
+        assert_eq!(opened.len(), 1);
         assert_eq!(
             stream.last_duration_ms,
             alloc::vec![40, 100],
             "the test's two tracks must have different last durations"
         );
         let next = stream.push(TrackId::new(1), timed(40, 40)).expect("push");
-        assert_eq!(next.len(), 1, "the other track's held sample is released");
-        assert_eq!(stream.last_written_ms, Some(0));
-
-        let held = stream.discontinuity().expect("a break is expressible");
-        assert_eq!(held.len(), 1, "the held pre-break sample is written first");
-        assert_eq!(held[0].timestamp(), 40);
+        assert_eq!(next.len(), 1);
         assert_eq!(stream.last_written_ms, Some(40));
 
-        let _ = stream
+        stream.discontinuity();
+
+        let after = stream
             .push(TrackId::new(1), timed(10_000, 40))
             .expect("push");
-        let after = stream
-            .push(TrackId::new(2), timed(10_100, 100))
-            .expect("push");
-        assert_eq!(after.len(), 1, "the first post-break tag is released");
         assert_eq!(
             after[0].timestamp(),
             80,
             "the run continues from the last written timestamp (40) plus track 1's 40 ms"
         );
-        let rest = stream.flush().expect("flush");
-        assert_eq!(rest.len(), 1, "the held post-break tag follows");
+        let rest = stream
+            .push(TrackId::new(2), timed(10_100, 100))
+            .expect("push");
         assert_eq!(
             rest[0].timestamp(),
             180,

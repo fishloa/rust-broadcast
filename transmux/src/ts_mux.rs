@@ -587,9 +587,13 @@ const PSI_SECTIONS_PER_REPEAT: usize = 2;
 ///   `version_number` incremented modulo 32 (§2.4.4.9) at the next repetition,
 ///   and the stream continues.
 ///
-/// The stage holds at most one interleave window of built packets: packets
-/// may only be released once no further PCR-only packet can be inserted before
-/// them, so it retains one PCR-PID interval of media time.
+/// The stage holds at most one window of built packets: packets may only be
+/// released once no further PCR-only packet can be inserted before them, so it
+/// retains one PCR-PID interval of media time. That window is packet
+/// scheduling under the PCR interval rule, not a sample interleave: the samples
+/// must already be in decode order across tracks, which is what an
+/// [`InterleaveStage`](crate::mux_stage::InterleaveStage) in front of the stage
+/// provides.
 #[derive(Debug, Clone)]
 pub struct TsMuxStage {
     psi_interval: Option<Duration>,

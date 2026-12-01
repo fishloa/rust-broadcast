@@ -314,13 +314,10 @@ impl Stage for RtmpMuxStage {
                 self.push_tags(&tags)
             }
             MuxInput::Discontinuity { .. } => {
-                let tags = self.stream.discontinuity().map_err(RtmpFlvError::Flv)?;
-                self.push_tags(&tags)
+                self.stream.discontinuity();
+                Ok(())
             }
-            MuxInput::Flush => {
-                let tags = self.stream.flush().map_err(RtmpFlvError::Flv)?;
-                self.push_tags(&tags)
-            }
+            MuxInput::Flush => Ok(()),
         }
     }
 
@@ -333,11 +330,7 @@ impl Stage for RtmpMuxStage {
         // would clamp: the size is this muxer's own configuration, not
         // something a downstream failure could justify.
         self.wire_chunk_size()?;
-        if !self.opened {
-            return Ok(());
-        }
-        let tags = self.stream.flush().map_err(RtmpFlvError::Flv)?;
-        self.push_tags(&tags)
+        Ok(())
     }
 }
 

@@ -12,8 +12,10 @@
 //! whole file. Other containers are not demuxed by `media-doctor` today, so
 //! they yield no payload output.
 //!
-//! The one plug-in is [`crate::st0601::St0601Decoder`], MISB ST 0601 (feature
-//! `motion-imagery-metadata`).
+//! No plug-in is compiled in at present: the MISB ST 0601 one returns after the
+//! release (#4266). The registry, the claim rule and the reporter stay, and a
+//! caller registers its own [`transmux::payload::PayloadDecoder`] with
+//! [`PayloadRegistry::register`].
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -26,10 +28,7 @@ pub use transmux::payload::PayloadValue;
 use transmux::{StreamingTsDemux, TsDemuxLimits};
 
 /// The payload plug-ins compiled into this build.
-pub const PLUGINS: &[&str] = &[
-    #[cfg(feature = "motion-imagery-metadata")]
-    crate::st0601::NAME,
-];
+pub const PLUGINS: &[&str] = &[];
 
 /// Build a registry holding the plug-ins named in `names`.
 ///
@@ -47,12 +46,8 @@ pub fn registry(names: &[String]) -> Result<PayloadRegistry, String> {
 }
 
 /// The decoder a compiled-in plug-in name selects.
-fn decoder_for(name: &str) -> Option<Box<dyn transmux::payload::PayloadDecoder>> {
-    match name {
-        #[cfg(feature = "motion-imagery-metadata")]
-        crate::st0601::NAME => Some(Box::new(crate::st0601::St0601Decoder)),
-        _ => None,
-    }
+fn decoder_for(_name: &str) -> Option<Box<dyn transmux::payload::PayloadDecoder>> {
+    None
 }
 
 /// The message an unknown `--plugin` value reports.
@@ -60,7 +55,7 @@ fn unknown_plugin(name: &str) -> String {
     if PLUGINS.is_empty() {
         format!(
             "unknown payload plug-in `{name}`: no plug-ins are compiled into this build \
-             (enable a plug-in feature, e.g. `motion-imagery-metadata`)"
+             (a plug-in is a cargo feature of this crate)"
         )
     } else {
         format!(
