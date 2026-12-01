@@ -18,7 +18,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use dvb_si::mux::{SectionInterval, SiMux};
 use mpeg_ts::mux::SectionPacketiser;
 use mpeg_ts::pid::{Pid, PidOutOfRange, well_known};
@@ -192,13 +192,13 @@ fn si_mux_upsert_takes_typed_pids() {
         SectionInterval::from_const(Duration::from_millis(100)),
     )
     .expect("section is schedulable");
-    let pkts = mux.poll(Timestamp::ZERO);
+    let pkts = mux.poll(Instant::ZERO);
     assert!(!pkts.is_empty());
     assert!(pkts.iter().all(|p| raw_pid(p) == 0x0123));
     // PMT PID goes through the same typed path.
     let mut mux = SiMux::new();
     mux.upsert_pmt(Pid::try_new(0x1000).unwrap(), pmt_section())
         .expect("PMT is schedulable");
-    let pkts = mux.poll(Timestamp::ZERO);
+    let pkts = mux.poll(Instant::ZERO);
     assert!(pkts.iter().all(|p| raw_pid(p) == 0x1000));
 }

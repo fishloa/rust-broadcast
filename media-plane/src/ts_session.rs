@@ -55,7 +55,7 @@ use transmux::{ProgramNumber, TrackId};
 
 use crate::ingress::{IngestSession, ProgramId, SessionEvent};
 use crate::trunk::RetentionClass;
-use broadcast_common::{Demand, Stage, Timestamp};
+use broadcast_core::stage::{Demand, Instant, Stage};
 
 use transmux::pipeline::{Sample, TrackSpec};
 use transmux::{DemuxEvent, StreamingTsDemux, TsDemuxLimits};
@@ -466,7 +466,7 @@ impl ProgramTracker {
 pub struct TsIngestSession {
     demux: StreamingTsDemux,
     tracker: ProgramTracker,
-    first_fed_at: Option<Timestamp>,
+    first_fed_at: Option<Instant>,
     silent_heads_released: bool,
     silent_pid_settle: std::time::Duration,
     read_bytes: std::num::NonZeroUsize,
@@ -536,7 +536,7 @@ impl Stage for TsIngestSession {
     /// module, outside this sans-IO session entirely.
     type Error = Infallible;
 
-    fn feed(&mut self, input: &[u8], now: Timestamp) -> Result<(), Infallible> {
+    fn feed(&mut self, input: &[u8], now: Instant) -> Result<(), Infallible> {
         let outcome = (|| {
             self.demux.feed(input)?;
             self.drain_demux();
@@ -599,7 +599,7 @@ pub mod test_support {
     use crate::trunk::TrunkConfig;
     use transmux::TrackId;
 
-    use broadcast_common::Timestamp;
+    use broadcast_core::stage::Instant;
     #[cfg(test)]
     use broadcast_core::timescale::Timescale;
     use std::num::NonZeroUsize;
@@ -644,12 +644,9 @@ pub mod test_support {
     #[cfg(test)]
     pub fn mux_ts(media: &test_harness::collect::Collected) -> Vec<u8> {
         let mut stage = TsMuxStage::new(Some(transmux::DEFAULT_PSI_INTERVAL), u64::MAX);
-        let outputs = test_harness::collect::drive(
-            &mut stage,
-            media,
-            broadcast_common::stage::Timestamp::ZERO,
-        )
-        .expect("mux to TS");
+        let outputs =
+            test_harness::collect::drive(&mut stage, media, broadcast_core::stage::Instant::ZERO)
+                .expect("mux to TS");
         let mut bytes = Vec::new();
         for output in outputs {
             if let transmux::mux_stage::MuxOutput::Bytes(chunk) = output {
@@ -703,7 +700,7 @@ pub mod test_support {
     /// transports' `Established` is queued at construction.
     /// A handshake deadline that never fires.
     pub fn handshake() -> HandshakePolicy {
-        HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX))
+        HandshakePolicy::establish_by(Instant::from_nanos(u64::MAX))
     }
 
     /// An AVC track spec.
@@ -722,7 +719,7 @@ pub mod test_support {
     }
 
     fn drain_ts(stage: &mut TsMuxStage, bytes: &mut Vec<u8>) {
-        use broadcast_common::stage::Stage;
+        use broadcast_core::stage::Stage;
         use transmux::mux_stage::MuxOutput;
 
         while let Some(output) = stage.poll() {
@@ -753,12 +750,12 @@ pub mod test_support {
         let frame_dur =
             u32::try_from(broadcast_common::clock33::PTS_HZ / u64::from(FRAME_RATE_FPS))
                 .unwrap_or(u32::MAX);
-        use broadcast_common::stage::Stage;
+        use broadcast_core::stage::Stage;
         use transmux::mux_stage::MuxInput;
 
         let mut stage = TsMuxStage::new(Some(transmux::DEFAULT_PSI_INTERVAL), u64::MAX);
         stage
-            .feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)
+            .feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)
             .expect("announce track");
         let mut bytes = Vec::new();
         drain_ts(&mut stage, &mut bytes);
@@ -780,7 +777,7 @@ pub mod test_support {
                         track: spec.track_id,
                         sample,
                     },
-                    Timestamp::ZERO,
+                    Instant::ZERO,
                 )
                 .expect("mux sample");
             drain_ts(&mut stage, &mut bytes);
@@ -1041,7 +1038,7 @@ mod tests {
         use super::test_support::{build_ts_bytes, handshake, track_spec, trunk_config};
         use crate::ingress::{IngestDriver, ProgramId};
         use crate::trunk::{PartEntry, SampleCursorItem, SegmentEntry};
-        use broadcast_common::Timestamp;
+        use broadcast_core::stage::Instant;
         use transmux::ll_hls::LlHlsSegmenter;
 
         let mut driver = IngestDriver::new(
@@ -1054,7 +1051,7 @@ mod tests {
         // Feed a real muxed TS stream; the driver mints program 0's Trunk
         // and takes its TrunkWriter internally.
         let ts_bytes = build_ts_bytes(TrackId::new(1), 0xAB, 90);
-        driver.feed(&ts_bytes, Timestamp::ZERO);
+        driver.feed(&ts_bytes, Instant::ZERO);
         let trunk = driver
             .trunk(ProgramId(0))
             .cloned()
@@ -1095,7 +1092,7 @@ mod tests {
         // Drive more media through so the cursor (which starts from *now*)
         // actually observes samples.
         let more = build_ts_bytes(TrackId::new(1), 0xCD, 90);
-        driver.feed(&more, Timestamp::from_nanos(1));
+        driver.feed(&more, Instant::from_nanos(1));
 
         let mut pushed = 0usize;
         while let Some(item) = cursor.poll() {
@@ -1126,7 +1123,7 @@ mod tests {
                     segment.bytes,
                     crate::ids::SegmentSeq::new(segment.segment_seq),
                     segment.duration,
-                    Timestamp::ZERO,
+                    Instant::ZERO,
                     false,
                 ))
                 .unwrap();
@@ -1217,7 +1214,7 @@ mod tests {
             test_harness::collect::ts_limits(),
         ));
         session
-            .feed(&ts, Timestamp::ZERO)
+            .feed(&ts, Instant::ZERO)
             .expect("TS feed is infallible");
         let mut programs = Vec::new();
         let mut samples = std::collections::BTreeSet::new();
@@ -1247,7 +1244,7 @@ mod tests {
             )),
             crate::IngestConfig::for_test(handshake()).with_trunk(trunk_config()),
         );
-        driver.feed(&ts, Timestamp::ZERO);
+        driver.feed(&ts, Instant::ZERO);
         assert!(
             driver.trunk(ProgramId(0)).is_some(),
             "the driver minted the programme's Trunk"
@@ -1297,7 +1294,7 @@ mod tests {
         let mut session = TsIngestSession::new(crate::ts_session::test_support::session_limits(
             test_harness::collect::ts_limits(),
         ));
-        session.feed(ts, Timestamp::ZERO).expect("infallible");
+        session.feed(ts, Instant::ZERO).expect("infallible");
         if finish {
             session.finish().expect("infallible");
         }
@@ -1420,7 +1417,7 @@ mod tests {
         let mut session = TsIngestSession::new(crate::ts_session::test_support::session_limits(
             test_harness::collect::ts_limits(),
         ));
-        session.feed(&damaged, Timestamp::ZERO).expect("infallible");
+        session.feed(&damaged, Instant::ZERO).expect("infallible");
         session.finish().expect("infallible");
         let mut events = Vec::new();
         while let Some(event) = session.poll() {
@@ -1480,7 +1477,7 @@ mod tests {
         let mut session = TsIngestSession::new(crate::ts_session::test_support::session_limits(
             test_harness::collect::ts_limits(),
         ));
-        session.feed(&ts, Timestamp::ZERO).expect("infallible");
+        session.feed(&ts, Instant::ZERO).expect("infallible");
         let mut announced_before = false;
         while let Some(ev) = session.poll() {
             announced_before |= matches!(ev, SessionEvent::NewProgram { .. });
@@ -1501,7 +1498,7 @@ mod tests {
         let mut session = TsIngestSession::new(crate::ts_session::test_support::session_limits(
             test_harness::collect::ts_limits(),
         ));
-        session.feed(&ts, Timestamp::ZERO).expect("infallible");
+        session.feed(&ts, Instant::ZERO).expect("infallible");
         session.finish().expect("infallible");
         let mut first = 0usize;
         while session.poll().is_some() {
@@ -2135,20 +2132,20 @@ mod tests {
         let mut session = TsIngestSession::new(crate::ts_session::test_support::session_limits(
             test_harness::collect::ts_limits(),
         ));
-        session.feed(&ts, Timestamp::ZERO).expect("infallible");
+        session.feed(&ts, Instant::ZERO).expect("infallible");
         assert!(
             !session.silent_heads_released,
             "nothing is released on the first feed"
         );
         session
-            .feed(&ts, Timestamp::from_millis(999))
+            .feed(&ts, Instant::from_millis(999))
             .expect("infallible");
         assert!(
             !session.silent_heads_released,
             "still before the one-second settle bound"
         );
         session
-            .feed(&ts, Timestamp::from_millis(1000))
+            .feed(&ts, Instant::from_millis(1000))
             .expect("infallible");
         assert!(
             session.silent_heads_released,

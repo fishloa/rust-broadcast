@@ -9,8 +9,8 @@ use url::Url;
 
 use broadcast_auth::Scheme as AuthScheme;
 use broadcast_common::backoff::BackoffSteps;
-use broadcast_common::stage::Timestamp;
 use broadcast_common::timeouts::Timeouts;
+use broadcast_core::stage::Instant;
 
 use transmux::{DisplayInfo, JoinDecision, Sample, TrackId, TrackSpec};
 
@@ -952,7 +952,7 @@ pub enum Action {
     /// Call [`crate::Session::poll`] at or after the given host clock instant (`now`); the
     /// session drops a `WakeAt` whose time is not after the `now` of the poll that would
     /// return it, so a past value is never delivered.
-    WakeAt(Timestamp),
+    WakeAt(Instant),
 }
 
 impl core::fmt::Debug for Action {

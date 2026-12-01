@@ -4,7 +4,7 @@
 //! is `MuxOutput`; a CENC stage's output is another `MuxInput` stream, so this
 //! is the test-side twin that rebuilds the transformed `Media`.
 
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::stage::{Instant, Stage};
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
 use transmux::TrackId;
 use transmux::mux_stage::MuxInput;
@@ -16,10 +16,7 @@ where
     S: for<'a> Stage<In<'a> = MuxInput, Out = MuxInput, Error = transmux::Error>,
 {
     for track in &media.tracks {
-        stage.feed(
-            MuxInput::Track(Box::new(track.spec.clone())),
-            Timestamp::ZERO,
-        )?;
+        stage.feed(MuxInput::Track(Box::new(track.spec.clone())), Instant::ZERO)?;
     }
     let mut order: Vec<(usize, TrackId)> = media
         .tracks
@@ -36,7 +33,7 @@ where
                     track: track.spec.track_id,
                     sample: sample.clone(),
                 },
-                Timestamp::ZERO,
+                Instant::ZERO,
             )?;
         }
     }

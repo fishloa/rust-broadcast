@@ -8,8 +8,8 @@
 //! (a backward jump). [`drive`] feeds first source, break, second source, so a
 //! stage sees the exact order a live origin produces when it switches sources.
 
-use broadcast_common::stage::{Stage, Timestamp};
 use broadcast_core::ParsePrefix;
+use broadcast_core::stage::{Instant, Stage};
 use test_harness::collect::{Collected, CollectedTrack};
 use transmux::ir::SampleTiming;
 use transmux::mux_stage::MuxInput;
@@ -153,15 +153,12 @@ where
     let mut out = Vec::new();
     if announce {
         for track in &input.media.tracks {
-            stage.feed(
-                MuxInput::Track(Box::new(track.spec.clone())),
-                Timestamp::ZERO,
-            )?;
+            stage.feed(MuxInput::Track(Box::new(track.spec.clone())), Instant::ZERO)?;
             drain(stage, &mut out);
         }
     }
     drive_range(stage, &input.media, &input.split, true, &mut out)?;
-    stage.feed(MuxInput::Discontinuity { track }, Timestamp::ZERO)?;
+    stage.feed(MuxInput::Discontinuity { track }, Instant::ZERO)?;
     drain(stage, &mut out);
     drive_range(stage, &input.media, &input.split, false, &mut out)?;
     stage.finish()?;
@@ -218,7 +215,7 @@ where
             let Some(dts) = track.samples[next[index]].timing.and_then(|t| t.dts()) else {
                 continue;
             };
-            let nanos = i128::from(dts) * i128::from(broadcast_common::units::NANOS_PER_SEC)
+            let nanos = i128::from(dts) * i128::from(broadcast_core::units::NANOS_PER_SEC)
                 / i128::from(track.spec.timescale.get());
             if chosen.is_none_or(|(best, _)| nanos < best) {
                 chosen = Some((nanos, index));
@@ -234,7 +231,7 @@ where
                 track: media.tracks[index].spec.track_id,
                 sample,
             },
-            Timestamp::ZERO,
+            Instant::ZERO,
         )?;
         drain(stage, out);
     }
@@ -249,7 +246,7 @@ where
     }
 }
 
-/// Every `Cluster`'s absolute `Timestamp`, oldest first, read from the
+/// Every `Cluster`'s absolute `Instant`, oldest first, read from the
 /// muxer's bytes by the EBML syntax walker (not the muxer's own state).
 ///
 /// # Panics
@@ -287,7 +284,7 @@ pub fn cluster_timestamps(bytes: &[u8]) -> Vec<i64> {
                 timestamp = Some(value);
             }
         }
-        clusters.push(timestamp.expect("a Cluster states its Timestamp"));
+        clusters.push(timestamp.expect("a Cluster states its Instant"));
     }
     clusters
 }
@@ -298,7 +295,7 @@ pub fn cluster_timestamps(bytes: &[u8]) -> Vec<i64> {
 /// # Panics
 /// When a track's second source is empty in this fixture.
 pub fn seam_matroska_ticks(input: &TwoSource) -> i64 {
-    use broadcast_common::units::NANOS_PER_SEC;
+    use broadcast_core::units::NANOS_PER_SEC;
     const MATROSKA_TICK_NS: i128 = 1_000_000;
 
     input

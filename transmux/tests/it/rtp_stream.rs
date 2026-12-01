@@ -23,7 +23,7 @@ fn timescale(value: u32) -> Timescale {
     Timescale::try_new(value).expect("a non-zero timescale")
 }
 
-use broadcast_common::{Demand, Stage};
+use broadcast_core::stage::{Demand, Stage};
 #[cfg(feature = "std")]
 use broadcast_core::timescale::Timescale;
 use std::collections::HashSet;

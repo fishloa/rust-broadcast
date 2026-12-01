@@ -62,7 +62,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use dvr_runtime::PeriodNum;
 use dvr_runtime::fs::FsArchive;
 use dvr_runtime::read::{
@@ -314,7 +314,7 @@ async fn catchup_playlist(
                 LiveSegment::from_trunk(
                     offset,
                     s.sequence_number,
-                    Timestamp::from_nanos(s.start.0),
+                    Instant::from_nanos(s.start.0),
                     s.duration,
                     s.init_generation,
                 )
@@ -805,7 +805,7 @@ fn live_resource(route: &RouteHandle, program: ProgramArchive, live_name: String
         Err(resp) => return *resp,
     };
     let ll_hls = serving.ll_hls();
-    let now = Timestamp::from_nanos(0);
+    let now = Instant::from_nanos(0);
     let policy = AwaitPolicy::new(now);
     let request = HlsRequest::Resource {
         name: live_name.clone(),
@@ -980,7 +980,7 @@ mod tests {
                     test_harness::collect::ts_limits(),
                 )),
                 crate::source::base_ingest_config(HandshakePolicy::establish_by(
-                    broadcast_common::Timestamp::from_nanos(u64::MAX),
+                    broadcast_core::stage::Instant::from_nanos(u64::MAX),
                 ))
                 .with_trunk(
                     crate::source::base_trunk_config()
@@ -994,7 +994,7 @@ mod tests {
             let mut progress = DriverProgress::new();
             driver.feed(
                 &build_ts_bytes(TrackId::new(1), 0xAB, 90),
-                broadcast_common::Timestamp::ZERO,
+                broadcast_core::stage::Instant::ZERO,
             );
 
             crate::source::advance_route(&mut driver, &route, &mut progress).await;
@@ -2673,7 +2673,7 @@ mod tests {
         let origin = route.ll_hls(SPTS_PROGRAM_ID).expect("origin");
         let init = origin.init_name(TrackId::new(1), hls_runtime::server::Generation::new(2));
         assert_eq!(live_init, init);
-        let now = Timestamp::from_nanos(0);
+        let now = Instant::from_nanos(0);
         match origin.resolve(
             HlsRequest::Resource {
                 name: live_init.to_string(),

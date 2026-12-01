@@ -102,7 +102,6 @@ dependencies = [
 name = "broadcast-matroska"
 version = "0.1.0"
 dependencies = [
- "broadcast-common",
  "broadcast-core",
  "serde",
  "thiserror",

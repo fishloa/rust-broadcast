@@ -6,7 +6,7 @@
 use core::time::Duration;
 
 use crate::support;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use url::Url;
 
 /// The wall clock reading the host reports, `None` for a microsecond count
@@ -17,8 +17,8 @@ fn wall(unix_us: u64) -> Option<jiff::Timestamp> {
 }
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 use broadcast_client::{
@@ -76,7 +76,7 @@ fn gap_with_anchor(anchors: &[(u64, u64)], reply: Reply) -> u64 {
     let mut h = hls_host_with_first_segment_reply(reply);
     for (mono, unix) in anchors {
         h.session.set_wall_clock(
-            Timestamp::from_micros(*mono),
+            Instant::from_micros(*mono),
             wall(*unix).unwrap_or(jiff::Timestamp::UNIX_EPOCH),
         );
     }
@@ -225,7 +225,7 @@ fn set_wall_clock_after_close_is_harmless() {
     s.close(ts(0));
     s.set_wall_clock(ts(1), wall(2).unwrap());
     assert_eq!(wall(u64::MAX), None, "a date past 9999 has no reading");
-    s.set_wall_clock(Timestamp::from_nanos(u64::MAX), wall(2).unwrap());
+    s.set_wall_clock(Instant::from_nanos(u64::MAX), wall(2).unwrap());
     assert!(s.next_event().is_none());
 }
 

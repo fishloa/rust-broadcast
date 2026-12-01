@@ -2,7 +2,7 @@
 //! [`drive`](test_harness::collect::drive) and concatenates what it emits — the test-side bridge for a
 //! caller that still holds a whole `Media`.
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use test_harness::collect::Collected as Media;
 use test_harness::collect::drive;
 use transmux::media::{CmafMuxStage, FragmentCut};
@@ -22,7 +22,7 @@ pub fn package_seq(media: &Media, sequence_number: u32) -> transmux::Result<Vec<
         sequence_number,
         test_harness::isobmff_limits(),
     );
-    let outputs = drive(&mut stage, media, Timestamp::ZERO)?;
+    let outputs = drive(&mut stage, media, Instant::ZERO)?;
     let mut bytes = Vec::new();
     for output in outputs {
         match output {

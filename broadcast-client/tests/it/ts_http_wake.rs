@@ -1,11 +1,11 @@
 use crate::support;
 use broadcast_client::{Action, ConnId, Session, TransportError};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use support::ts_probe::{TS_URL, open};
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 /// The TS policy's default first backoff step (`Config::default().backoff.steps[0]`).
@@ -29,7 +29,7 @@ fn drain(session: &mut Session, now: u64) -> Vec<Action> {
     out
 }
 
-fn wakes(actions: &[Action]) -> Vec<Timestamp> {
+fn wakes(actions: &[Action]) -> Vec<Instant> {
     actions
         .iter()
         .filter_map(|a| match a {

@@ -93,8 +93,8 @@ use std::time::{Duration, Instant};
 use transmux::TrackId;
 
 use broadcast_auth::Verifier;
-use broadcast_common::stage::Timestamp;
 use broadcast_core::Parse;
+use broadcast_core::stage;
 use media_plane::trunk::{SampleCursorItem, Trunk};
 use tokio::net::{TcpListener, UdpSocket};
 use tokio::sync::mpsc;
@@ -682,7 +682,7 @@ async fn whep_post_inner(
             setup_role,
             parsed.remote_fingerprint.clone(),
         ),
-        Timestamp::ZERO,
+        stage::Instant::ZERO,
         crate::webrtc_session::transport_bounds(),
     )
     .map_err(|e| MultimuxError::Connect {
@@ -1272,7 +1272,8 @@ async fn run_whep_session_with_silence_timeout(
             tracing::info!("whep: session ended by DELETE");
             break;
         }
-        let applied = crate::webrtc_session::apply_ice_ops(&mut media, ctl.ops, Timestamp::ZERO);
+        let applied =
+            crate::webrtc_session::apply_ice_ops(&mut media, ctl.ops, stage::Instant::ZERO);
         ice.candidates
             .fetch_add(applied.candidates, Ordering::Relaxed);
         ice.restarts.fetch_add(applied.restarts, Ordering::Relaxed);
@@ -1283,7 +1284,7 @@ async fn run_whep_session_with_silence_timeout(
         // it directly instead of only on the fixed poll tick so retransmits
         // fire at the transport's scheduled instant.
         // The transport's own clock: the next deadline is re-localised before it is awaited and
-        // every instant handed back to the transport is `Timestamp::ZERO` on its epoch.
+        // every instant handed back to the transport is `stage::Instant::ZERO` on its epoch.
         let poll_deadline = media.poll_timeout().map(|at| {
             Instant::now()
                 + media
@@ -2009,7 +2010,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
                 SetupRole::Passive,
                 OFFER_FINGERPRINT.into(),
             ),
-            Timestamp::ZERO,
+            stage::Instant::ZERO,
             crate::webrtc_session::transport_bounds(),
         )
         .unwrap();
@@ -2339,7 +2340,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
                 SetupRole::Passive,
                 OFFER_FINGERPRINT.into(),
             ),
-            Timestamp::ZERO,
+            stage::Instant::ZERO,
             crate::webrtc_session::transport_bounds(),
         )
         .unwrap();
@@ -2349,7 +2350,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
         assert!(
             matches!(
                 media.handle_datagram(
-                    Timestamp::ZERO,
+                    stage::Instant::ZERO,
                     from,
                     &stun_binding_request(username, false)
                 ),
@@ -2359,7 +2360,11 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
         );
         assert!(
             matches!(
-                media.handle_datagram(Timestamp::ZERO, from, &stun_binding_request(username, true)),
+                media.handle_datagram(
+                    stage::Instant::ZERO,
+                    from,
+                    &stun_binding_request(username, true)
+                ),
                 Err(webrtc_runtime::error::Error::Media(..))
             ),
             "a Binding Request with a wrong MESSAGE-INTEGRITY must be Err"

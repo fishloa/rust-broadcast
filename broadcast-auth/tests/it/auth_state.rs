@@ -6,7 +6,7 @@
 use broadcast_auth::{
     AuthDecision, AuthEvent, AuthState, Credentials, Scheme, carries_credentials,
 };
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use http::{HeaderMap, HeaderValue, StatusCode};
 use url::Url;
 
@@ -164,7 +164,7 @@ fn proxy_status_answers_on_the_proxy_header() {
         ),
         AuthDecision::Replay
     ));
-    let sent = state.request_headers(&origin(), Timestamp::from_micros(0));
+    let sent = state.request_headers(&origin(), Instant::from_micros(0));
     assert!(
         sent.iter()
             .any(|(k, v)| k.eq_ignore_ascii_case("proxy-authorization") && v.starts_with("Basic ")),
@@ -184,7 +184,7 @@ fn origin_status_answers_on_the_authorization_header() {
         state.handle_unauthorized(StatusCode::UNAUTHORIZED, &headers, false, false),
         AuthDecision::Replay
     ));
-    let sent = state.request_headers(&origin(), Timestamp::from_micros(0));
+    let sent = state.request_headers(&origin(), Instant::from_micros(0));
     assert!(
         sent.iter()
             .any(|(k, v)| k.eq_ignore_ascii_case("authorization") && v.starts_with("Basic ")),
@@ -238,7 +238,7 @@ fn carries_credentials_sees_either_header() {
 
 #[test]
 fn accessors_return_the_seeded_session() {
-    let now = Timestamp::from_micros(1_700_000_000_000_000);
+    let now = Instant::from_micros(1_700_000_000_000_000);
     let creds = Credentials::bearer("tok");
     let mut state = AuthState::new(origin(), Vec::new(), crate::support::LIMITS);
     state.seed_cookies(&[

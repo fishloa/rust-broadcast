@@ -376,6 +376,7 @@ name = "broadcast-auth"
 version = "0.9.0"
 dependencies = [
  "broadcast-common",
+ "broadcast-core",
  "cookie",
  "cookie_store",
  "getrandom 0.4.3",

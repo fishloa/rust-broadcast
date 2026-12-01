@@ -8,11 +8,11 @@ use crate::support::read_ahead_pace::{Media, clock};
 use crate::support::rtsp_host::{BASE_URL, Host, MediaFixture, Server, quiet_config, samples_of};
 use broadcast_client::{Action, Config, ConnId, ReadAhead};
 use broadcast_common::clock33::PCR_HZ;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 const FRAME_STEP_US: u64 = 10_000;

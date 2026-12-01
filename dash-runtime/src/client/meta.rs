@@ -1,7 +1,7 @@
 //! What the caller reports about a response beyond its body: the instants it
 //! measured on its own monotonic clock and the headers the client reads.
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use headers::{Date, ETag, LastModified};
 
 /// An MPD response as the caller observed it.
@@ -15,9 +15,9 @@ use headers::{Date, ETag, LastModified};
 #[non_exhaustive]
 pub struct ResponseMeta<'a> {
     /// Monotonic instant the request was sent.
-    pub sent: Timestamp,
+    pub sent: Instant,
     /// Monotonic instant the first response byte arrived.
-    pub received: Timestamp,
+    pub received: Instant,
     /// The `Date` header.
     pub date: Option<Date>,
     /// The `ETag` header.
@@ -32,7 +32,7 @@ pub struct ResponseMeta<'a> {
 impl<'a> ResponseMeta<'a> {
     /// A response exchanged between `sent` and `received`, no headers.
     #[must_use]
-    pub fn new(sent: Timestamp, received: Timestamp) -> Self {
+    pub fn new(sent: Instant, received: Instant) -> Self {
         Self {
             sent,
             received,
@@ -45,7 +45,7 @@ impl<'a> ResponseMeta<'a> {
 
     /// A response with no round trip of its own: sent and received at `now`.
     #[must_use]
-    pub fn at(now: Timestamp) -> Self {
+    pub fn at(now: Instant) -> Self {
         Self::new(now, now)
     }
 
@@ -83,9 +83,9 @@ impl<'a> ResponseMeta<'a> {
 #[non_exhaustive]
 pub struct UtcResponse<'a> {
     /// Monotonic instant the request was sent.
-    pub sent: Timestamp,
+    pub sent: Instant,
     /// Monotonic instant the first response byte arrived.
-    pub received: Timestamp,
+    pub received: Instant,
     /// The `Date` header (the time of an `http-head` exchange).
     pub date: Option<Date>,
     /// The body, empty for a `HEAD`.
@@ -95,7 +95,7 @@ pub struct UtcResponse<'a> {
 impl<'a> UtcResponse<'a> {
     /// A response with a body and no `Date`.
     #[must_use]
-    pub fn new(sent: Timestamp, received: Timestamp, body: &'a [u8]) -> Self {
+    pub fn new(sent: Instant, received: Instant, body: &'a [u8]) -> Self {
         Self {
             sent,
             received,

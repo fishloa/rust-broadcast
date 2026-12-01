@@ -24,7 +24,7 @@ fn bytes_allocated<R>(f: impl FnOnce() -> R) -> (R, usize) {
 /// Mux `media` through `stage` and collect its byte stream, applying every
 /// `MuxOutput::BytesAt` patch in place.
 fn mux_bytes(
-    stage: &mut impl for<'a> broadcast_common::stage::Stage<
+    stage: &mut impl for<'a> broadcast_core::stage::Stage<
         In<'a> = transmux::mux_stage::MuxInput,
         Out = transmux::mux_stage::MuxOutput,
         Error = transmux::Error,
@@ -34,7 +34,7 @@ fn mux_bytes(
     use test_harness::collect::drive;
     use transmux::mux_stage::MuxOutput;
     let outputs =
-        drive(stage, media, broadcast_common::stage::Timestamp::ZERO).expect("mux stage drive");
+        drive(stage, media, broadcast_core::stage::Instant::ZERO).expect("mux stage drive");
     let mut bytes: Vec<u8> = Vec::new();
     for output in outputs {
         match output {
@@ -63,15 +63,12 @@ fn packetise(
     stage: &mut transmux::RtpPacketiserStage,
     media: &test_harness::collect::Collected,
 ) -> Vec<Vec<Vec<u8>>> {
-    use broadcast_common::stage::{Stage, Timestamp};
+    use broadcast_core::stage::{Instant, Stage};
     use transmux::mux_stage::{MuxInput, MuxOutput};
     let mut streams = Vec::new();
     for track in &media.tracks {
         stage
-            .feed(
-                MuxInput::Track(Box::new(track.spec.clone())),
-                Timestamp::ZERO,
-            )
+            .feed(MuxInput::Track(Box::new(track.spec.clone())), Instant::ZERO)
             .expect("announce track");
         let mut packets: Vec<Vec<u8>> = Vec::new();
         let drain = |stage: &mut transmux::RtpPacketiserStage, packets: &mut Vec<Vec<u8>>| {
@@ -87,7 +84,7 @@ fn packetise(
                         track: track.spec.track_id,
                         sample: sample.clone(),
                     },
-                    Timestamp::ZERO,
+                    Instant::ZERO,
                 )
                 .expect("feed sample");
             drain(stage, &mut packets);
@@ -100,8 +97,8 @@ fn packetise(
 mod ps_demux_copies {
 
     use super::bytes_allocated;
-    use broadcast_common::Stage;
-    use broadcast_common::stage::Timestamp;
+    use broadcast_core::stage::Instant;
+    use broadcast_core::stage::Stage;
     use transmux::StreamingPsDemux;
 
     /// r04-O6: the PS demuxer copied every video byte three times (ES concat, the
@@ -131,7 +128,7 @@ mod ps_demux_copies {
                     }
                 };
                 for chunk in bytes.chunks(4096) {
-                    demux.feed(chunk, Timestamp::ZERO).unwrap();
+                    demux.feed(chunk, Instant::ZERO).unwrap();
                     drain(&mut demux, &mut samples);
                 }
                 demux.finish().unwrap();
@@ -248,7 +245,7 @@ mod rtp_stream_copies {
 #[cfg(feature = "cenc")]
 mod cenc_decrypt_copies {
     use super::bytes_allocated;
-    use broadcast_common::stage::{Stage, Timestamp};
+    use broadcast_core::stage::{Instant, Stage};
     use transmux::DemuxEvent;
     use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 
@@ -278,7 +275,7 @@ mod cenc_decrypt_copies {
                         offset,
                         bytes: slice,
                     },
-                    Timestamp::ZERO,
+                    Instant::ZERO,
                 )
                 .expect("feed demux");
         }
@@ -330,7 +327,7 @@ mod muxer_buffering {
     fn mux_ts(media: &test_harness::collect::Collected) -> Vec<u8> {
         let mut stage = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX);
         let outputs =
-            drive(&mut stage, media, broadcast_common::stage::Timestamp::ZERO).expect("mux to TS");
+            drive(&mut stage, media, broadcast_core::stage::Instant::ZERO).expect("mux to TS");
         let total: usize = outputs
             .iter()
             .map(|output| match output {
@@ -383,7 +380,7 @@ mod muxer_buffering {
 
 mod segmenter_cuts {
     use super::measure;
-    use broadcast_common::{Stage, Timestamp};
+    use broadcast_core::stage::{Instant, Stage};
     use broadcast_core::timescale::Timescale;
     use core::time::Duration;
     use isobmff::{AVCConfigurationBox, AVCDecoderConfigurationRecord, AvcPps, AvcSps};
@@ -446,7 +443,7 @@ mod segmenter_cuts {
                         track: TrackId::new(1),
                         sample,
                     },
-                    Timestamp::ZERO,
+                    Instant::ZERO,
                 )
                 .unwrap();
             }

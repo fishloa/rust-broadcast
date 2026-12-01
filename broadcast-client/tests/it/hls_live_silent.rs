@@ -2,11 +2,11 @@ use std::collections::VecDeque;
 use url::Url;
 
 use broadcast_client::{Action, ConnId, Event, Session, Status};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 const INDEX: &str = "http://h/index.m3u8";

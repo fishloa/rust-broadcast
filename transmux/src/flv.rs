@@ -22,7 +22,7 @@
 //!   `"FLV"` signature, version, `TypeFlags` (bit0 audio, bit2 video), and the
 //!   `DataOffset`. All fields are **big-endian**.
 //! - **Tags** (§E.4.1): repeated `[Tag][PreviousTagSize]`. A tag is an 11-byte
-//!   header (`TagType` UI8, `DataSize` UI24, `Timestamp` UI24 ms +
+//!   header (`TagType` UI8, `DataSize` UI24, `Instant` UI24 ms +
 //!   `TimestampExtended` UI8 high byte, `StreamID` UI24 = 0) then `DataSize`
 //!   body bytes; the trailing `PreviousTagSize` UI32 is the whole tag size
 //!   (11 + `DataSize`).
@@ -30,7 +30,7 @@
 //!   `CodecID` (`UB[4]`). For `CodecID == 7` (AVC) the body is an
 //!   **AVCVIDEOPACKET** (§E.4.3.2): `AVCPacketType` UI8 (0 = sequence header /
 //!   `avcC`, 1 = NALU, 2 = end of sequence) + `CompositionTime` SI24 +
-//!   payload. Tag `Timestamp` is the **DTS**; `PTS = DTS + CompositionTime`.
+//!   payload. Tag `Instant` is the **DTS**; `PTS = DTS + CompositionTime`.
 //! - **Audio tag** (§E.4.2): `AudioTagHeader` = `SoundFormat` (`UB[4]`) +
 //!   `SoundRate` (`UB[2]`) + `SoundSize` (`UB[1]`) + `SoundType` (`UB[1]`). For
 //!   `SoundFormat == 10` (AAC) the body is **AACAUDIODATA** (§E.4.2.2):
@@ -47,7 +47,7 @@
 //!
 //! # Timeline discontinuity
 //!
-//! FLV has one monotonic millisecond `Timestamp` per tag (§E.4.1) and no
+//! FLV has one monotonic millisecond `Instant` per tag (§E.4.1) and no
 //! discontinuity marker. [`MuxInput::Discontinuity`] is therefore expressed by
 //! rebasing: the tags already held are written at their own times, and the
 //! first tag after the break continues from the last written timestamp plus
@@ -75,8 +75,8 @@ use rtmp_runtime::flv::{
     PublishTrack, SoundFormat, SoundRate, SoundSize, SoundType, TagType, VideoTagHeader,
 };
 
-use broadcast_common::stage::{Stage, Timestamp};
 use broadcast_core::Serialize;
+use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::{Rounding, Timescale, rescale_i64};
 
 use crate::error::{Error, Result};
@@ -752,7 +752,7 @@ impl Stage for FlvMuxStage {
     type Out = MuxOutput;
     type Error = FlvError;
 
-    fn feed(&mut self, input: MuxInput, _now: Timestamp) -> core::result::Result<(), FlvError> {
+    fn feed(&mut self, input: MuxInput, _now: Instant) -> core::result::Result<(), FlvError> {
         match input {
             MuxInput::Track(spec) => {
                 if self.started {
@@ -1017,7 +1017,7 @@ impl FlvTagStream {
         Ok(best.map(|(_, index)| index))
     }
 
-    /// A sample's FLV tag `Timestamp` in milliseconds (§E.4.1).
+    /// A sample's FLV tag `Instant` in milliseconds (§E.4.1).
     fn sample_ms(
         &self,
         index: usize,
@@ -1108,7 +1108,7 @@ impl OutTag {
         self.tag_type
     }
 
-    /// The tag's `Timestamp` in milliseconds (§E.4.1).
+    /// The tag's `Instant` in milliseconds (§E.4.1).
     pub(crate) fn timestamp(&self) -> u32 {
         self.timestamp
     }
@@ -1306,7 +1306,7 @@ fn composition_time_ms(offset: i64, timescale: Timescale) -> core::result::Resul
 
 /// One track's FLV tag *body* — the bytes an RTMP `send_video`/`send_audio`
 /// message must carry (Adobe RTMP 1.0 §7.1.4/§7.1.5) — **without** FLV tag or
-/// file framing (issue #934): no `TagType`/`DataSize`/`Timestamp` tag header,
+/// file framing (issue #934): no `TagType`/`DataSize`/`Instant` tag header,
 /// no trailing `PreviousTagSize`. An RTMP message already carries its own
 /// type + timestamp framing, so only the tag *body* belongs on the wire.
 ///
@@ -1318,7 +1318,7 @@ fn composition_time_ms(offset: i64, timescale: Timescale) -> core::result::Resul
 pub struct FlvPayload {
     /// Video or audio.
     pub kind: FlvPayloadKind,
-    /// This payload's FLV tag `Timestamp` equivalent, in milliseconds — the
+    /// This payload's FLV tag `Instant` equivalent, in milliseconds — the
     /// DTS an RTMP message carries in its message header.
     pub timestamp_ms: u32,
     /// The tag body: `VideoTagHeader`+`AVCVIDEOPACKET` (§E.4.3) or
@@ -1357,7 +1357,7 @@ broadcast_core::impl_spec_display!(FlvPayloadKind);
 /// and `AudioSpecificConfig` bodies a downstream RTMP consumer needs **once**,
 /// before any frame payload, to initialise its decoder. Only
 /// [`TrackSpec::config`](crate::pipeline::TrackSpec::config) is read.
-/// Timestamp is always 0, matching the sequence-header tags
+/// Instant is always 0, matching the sequence-header tags
 /// [`FlvMuxStage`] writes before its interleaved frame tags.
 pub fn flv_sequence_header_payloads(
     tracks: &[TrackSpec],

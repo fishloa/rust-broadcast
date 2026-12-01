@@ -13,8 +13,8 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use crate::ts_mux_stage;
-use broadcast_common::Stage;
 use broadcast_core::Parse;
+use broadcast_core::stage::Stage;
 use dvb_si::tables::pmt::PmtSection;
 use isobmff::ObjectTypeIndication;
 use isobmff::mpegh::MHADecoderConfigurationRecord;
@@ -439,7 +439,7 @@ fn streaming_schedule_carries_across_calls() {
     Stage::feed(
         &mut mux,
         transmux::mux_stage::MuxInput::Track(Box::new(spec)),
-        broadcast_common::stage::Timestamp::ZERO,
+        broadcast_core::stage::Instant::ZERO,
     )
     .expect("announce");
     for s in samples {
@@ -449,7 +449,7 @@ fn streaming_schedule_carries_across_calls() {
                 track: TrackId::new(1),
                 sample: s,
             },
-            broadcast_common::stage::Timestamp::ZERO,
+            broadcast_core::stage::Instant::ZERO,
         )
         .expect("mux chunk");
         while let Some(transmux::mux_stage::MuxOutput::Bytes(chunk)) = Stage::poll(&mut mux) {

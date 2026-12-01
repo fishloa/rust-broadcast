@@ -30,7 +30,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-use broadcast_common::{Stage, Timestamp};
+use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::{Timescale, cmp_ticks};
 
 use crate::dash::DashPackager;
@@ -141,7 +141,7 @@ fn availability_start_time_now() -> String {
 /// outside `jiff`'s range falls back to the epoch rather than panicking.
 fn availability_start_time(unix_secs: i64) -> String {
     let ts = jiff::Timestamp::from_second(unix_secs).unwrap_or(jiff::Timestamp::UNIX_EPOCH);
-    // `Timestamp`'s Display is RFC 3339 UTC with a `Z` and, for a whole-second
+    // `Instant`'s Display is RFC 3339 UTC with a `Z` and, for a whole-second
     // instant, no fractional digits.
     format!("{ts}")
 }
@@ -1058,7 +1058,7 @@ impl CliStream {
                     ISOBMFF_LIMITS.max_need_bytes(),
                 );
                 for spec in &specs {
-                    stage.feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)?;
+                    stage.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
                 }
                 let clear = specs
                     .into_iter()
@@ -1087,7 +1087,7 @@ impl CliStream {
                 };
                 let mut stage = CmafMuxStage::new(movie_timescale, cut, 1, ISOBMFF_LIMITS);
                 for spec in &specs {
-                    stage.feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)?;
+                    stage.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
                 }
                 Kind::Cmaf(Box::new(stage))
             }
@@ -1095,7 +1095,7 @@ impl CliStream {
                 let mut stage =
                     TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), TS_MUX_HELD_LIMIT_BYTES);
                 for spec in &specs {
-                    stage.feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)?;
+                    stage.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
                 }
                 Kind::Ts(stage)
             }
@@ -1132,7 +1132,7 @@ impl CliStream {
                 let movie = isobmff::writer::MovieHeader::new(movie_timescale);
                 let mut stage = ProgressiveMuxStage::new(plan, layout, movie, ISOBMFF_LIMITS);
                 for spec in &specs {
-                    stage.feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)?;
+                    stage.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
                 }
                 Kind::Progressive(Box::new(stage))
             }
@@ -1188,7 +1188,7 @@ impl CliStream {
         if !self.specs.iter().any(|kept| kept.track_id == spec.track_id) {
             return Ok(());
         }
-        stage.feed(MuxInput::Track(Box::new(spec)), Timestamp::ZERO)?;
+        stage.feed(MuxInput::Track(Box::new(spec)), Instant::ZERO)?;
         self.drain_decrypt(None)
     }
 
@@ -1203,7 +1203,7 @@ impl CliStream {
             if !self.specs.iter().any(|kept| kept.track_id == track) {
                 return Ok(());
             }
-            stage.feed(MuxInput::Sample { track, sample }, Timestamp::ZERO)?;
+            stage.feed(MuxInput::Sample { track, sample }, Instant::ZERO)?;
             return self.drain_decrypt(Some(emit));
         }
         self.reorder.push(track, sample)?;
@@ -1264,11 +1264,11 @@ impl CliStream {
 
     fn input(&mut self, input: MuxInput) -> CliResult<()> {
         match &mut self.kind {
-            Kind::Cmaf(stage) => stage.feed(input, Timestamp::ZERO)?,
-            Kind::Ts(stage) => stage.feed(input, Timestamp::ZERO)?,
-            Kind::Hls { segmenter, .. } => segmenter.feed(input, Timestamp::ZERO)?,
-            Kind::TsHls(stage) => stage.feed(input, Timestamp::ZERO)?,
-            Kind::Progressive(stage) => stage.feed(input, Timestamp::ZERO)?,
+            Kind::Cmaf(stage) => stage.feed(input, Instant::ZERO)?,
+            Kind::Ts(stage) => stage.feed(input, Instant::ZERO)?,
+            Kind::Hls { segmenter, .. } => segmenter.feed(input, Instant::ZERO)?,
+            Kind::TsHls(stage) => stage.feed(input, Instant::ZERO)?,
+            Kind::Progressive(stage) => stage.feed(input, Instant::ZERO)?,
             Kind::Dash(stage) => stage.feed(input)?,
         }
         Ok(())
@@ -1469,7 +1469,7 @@ impl DashStream {
                         track,
                         sample: sample.clone(),
                     },
-                    Timestamp::ZERO,
+                    Instant::ZERO,
                 )?;
                 self.process_segments()?;
                 if let Some(state) = self
@@ -1486,7 +1486,7 @@ impl DashStream {
             }
             MuxInput::Discontinuity { track } => {
                 self.segmenter
-                    .feed(MuxInput::Discontinuity { track }, Timestamp::ZERO)?;
+                    .feed(MuxInput::Discontinuity { track }, Instant::ZERO)?;
                 self.process_segments()
             }
             MuxInput::Flush => {
@@ -1870,7 +1870,7 @@ fn drive_seekable<R: Read + Seek>(
                 if read == 0 {
                     break;
                 }
-                demux.feed(&buf[..read], Timestamp::ZERO)?;
+                demux.feed(&buf[..read], Instant::ZERO)?;
                 while let Some(event) = demux.poll() {
                     sink(event, Some(crate::rtp::VIDEO_CLOCK_TIMESCALE))?;
                 }
@@ -1904,7 +1904,7 @@ fn drive_seekable<R: Read + Seek>(
                         offset,
                         bytes: read,
                     },
-                    Timestamp::ZERO,
+                    Instant::ZERO,
                 )?;
             }
             demux.finish()?;
@@ -1973,12 +1973,12 @@ fn drive_forward<R: Read>(
                 if read == 0 {
                     break;
                 }
-                demux.feed(Mp4Input::Next(&buf[..read]), Timestamp::ZERO)?;
+                demux.feed(Mp4Input::Next(&buf[..read]), Instant::ZERO)?;
                 while let Some(event) = demux.poll() {
                     sink(event, demux.movie_timescale())?;
                 }
             }
-            demux.feed(Mp4Input::Eof, Timestamp::ZERO)?;
+            demux.feed(Mp4Input::Eof, Instant::ZERO)?;
             demux.finish()?;
             while let Some(event) = demux.poll() {
                 sink(event, demux.movie_timescale())?;
@@ -1992,7 +1992,7 @@ fn drive_forward<R: Read>(
                 if read == 0 {
                     break;
                 }
-                demux.feed(&buf[..read], Timestamp::ZERO)?;
+                demux.feed(&buf[..read], Instant::ZERO)?;
                 while let Some(event) = demux.poll() {
                     sink(event, Some(crate::rtp::VIDEO_CLOCK_TIMESCALE))?;
                 }
@@ -2014,12 +2014,12 @@ fn drive_forward<R: Read>(
                 if read == 0 {
                     break;
                 }
-                demux.feed(MatroskaInput::Next(&buf[..read]), Timestamp::ZERO)?;
+                demux.feed(MatroskaInput::Next(&buf[..read]), Instant::ZERO)?;
                 while let Some(event) = demux.poll() {
                     sink(event, Some(IR_TIMESCALE))?;
                 }
             }
-            demux.feed(MatroskaInput::Eof, Timestamp::ZERO)?;
+            demux.feed(MatroskaInput::Eof, Instant::ZERO)?;
             demux.finish()?;
             while let Some(event) = demux.poll() {
                 sink(event, Some(IR_TIMESCALE))?;
@@ -2143,7 +2143,7 @@ fn apply_identity(specs: &[TrackSpec], map: &DataIdentityMap) -> CliResult<Vec<T
     let mut stage = DataIdentityStage::new(map.clone());
     let mut out = Vec::with_capacity(specs.len());
     for spec in specs {
-        stage.feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)?;
+        stage.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
         match stage.poll() {
             Some(MuxInput::Track(spec)) => out.push(*spec),
             _ => {
@@ -2549,7 +2549,7 @@ fn progressive_plan<R: Read + Seek>(
         collector.movie(movie);
         if let Some(pass) = plan_pass.as_mut() {
             if let Some(input) = plan_input(&kept, event)
-                && let Err(error) = pass.feed(input, Timestamp::ZERO)
+                && let Err(error) = pass.feed(input, Instant::ZERO)
                 && failure.is_none()
             {
                 failure = Some(error.into());
@@ -2570,12 +2570,12 @@ fn progressive_plan<R: Read + Seek>(
             let movie = movie_timescale(container, collector.movie);
             let mut pass = PlanPass::new(movie, ISOBMFF_LIMITS);
             for spec in &specs {
-                pass.feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)?;
+                pass.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
             }
             kept = specs.iter().map(|spec| spec.track_id).collect();
             for event in buffered.drain(..) {
                 if let Some(input) = plan_input(&kept, event) {
-                    pass.feed(input, Timestamp::ZERO)?;
+                    pass.feed(input, Instant::ZERO)?;
                 }
             }
             plan_pass = Some(pass);
@@ -2587,12 +2587,12 @@ fn progressive_plan<R: Read + Seek>(
         let movie = movie_timescale(container, collector.movie);
         let mut pass = PlanPass::new(movie, ISOBMFF_LIMITS);
         for spec in &specs {
-            pass.feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)?;
+            pass.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
         }
         kept = specs.iter().map(|spec| spec.track_id).collect();
         for event in buffered.drain(..) {
             if let Some(input) = plan_input(&kept, event) {
-                pass.feed(input, Timestamp::ZERO)?;
+                pass.feed(input, Instant::ZERO)?;
             }
         }
         plan_pass = Some(pass);

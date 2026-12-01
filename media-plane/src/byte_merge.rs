@@ -68,7 +68,7 @@
 use alloc::collections::VecDeque;
 use alloc::vec;
 use alloc::vec::Vec;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use bytes::Bytes;
 use core::time::Duration;
 use thiserror::Error;
@@ -206,15 +206,15 @@ pub struct ByteMerge {
     num_sources: usize,
     /// Last arrival time seen from each source, indexed by `SourceId.0`.
     /// Fixed-size at construction — bounded per-source state (module docs).
-    last_seen: Vec<Option<Timestamp>>,
+    last_seen: Vec<Option<Instant>>,
     /// Arrival time of the first message from a source *named by the
     /// `Failover` policy* (`primary` or `secondary`; accepted or not). The `Failover` silence clock's origin
     /// while `primary` has not yet been heard from.
-    first_seen: Option<Timestamp>,
+    first_seen: Option<Instant>,
     /// Which source `Failover` currently forwards; meaningless (unused)
     /// under `FirstArrival`.
     active: usize,
-    queue: VecDeque<(Bytes, Timestamp)>,
+    queue: VecDeque<(Bytes, Instant)>,
     max_queued: usize,
 }
 
@@ -299,7 +299,7 @@ impl ByteMerge {
     /// clock or reclaim the active source (otherwise a primary whose traffic
     /// is being discarded under back-pressure would keep the merge from ever
     /// failing over).
-    pub fn feed(&mut self, source: SourceId, msg: Bytes, at: Timestamp) -> Result<(), MergeError> {
+    pub fn feed(&mut self, source: SourceId, msg: Bytes, at: Instant) -> Result<(), MergeError> {
         if source.0 >= self.num_sources {
             return Err(MergeError::UnknownSource {
                 source_id: source,
@@ -354,7 +354,7 @@ impl ByteMerge {
 
     /// Pull the next merged message, in the order it was forwarded by
     /// [`ByteMerge::feed`].
-    pub fn poll(&mut self) -> Option<(Bytes, Timestamp)> {
+    pub fn poll(&mut self) -> Option<(Bytes, Instant)> {
         self.queue.pop_front()
     }
 
@@ -364,7 +364,7 @@ impl ByteMerge {
     /// `None` under [`MergePolicy::FirstArrival`] (arrival-driven, no clock
     /// needed) and under `Failover` before any source has produced a first
     /// message (see that variant's docs).
-    pub fn next_deadline(&self) -> Option<Timestamp> {
+    pub fn next_deadline(&self) -> Option<Instant> {
         match &self.policy {
             MergePolicy::FirstArrival => None,
             MergePolicy::Failover {
@@ -379,14 +379,14 @@ impl ByteMerge {
 
     /// Where `primary`'s silence clock starts: its last message, or, if it
     /// has never spoken, the first message any source delivered.
-    fn primary_clock_origin(&self, primary: usize) -> Option<Timestamp> {
+    fn primary_clock_origin(&self, primary: usize) -> Option<Instant> {
         self.last_seen[primary].or(self.first_seen)
     }
 
     /// Drive time-based transitions: under [`MergePolicy::Failover`], switch
     /// to `secondary` if `primary` has been silent for at least
     /// `silence_timeout` as of `now`. A no-op under [`MergePolicy::FirstArrival`].
-    pub fn on_deadline(&mut self, now: Timestamp) {
+    pub fn on_deadline(&mut self, now: Instant) {
         if let MergePolicy::Failover {
             primary,
             secondary,
@@ -414,33 +414,33 @@ mod tests {
         let b = SourceId(1);
 
         merge
-            .feed(a, Bytes::from_static(b"a0"), Timestamp::from_nanos(0))
+            .feed(a, Bytes::from_static(b"a0"), Instant::from_nanos(0))
             .unwrap();
         merge
-            .feed(b, Bytes::from_static(b"b0"), Timestamp::from_nanos(1))
+            .feed(b, Bytes::from_static(b"b0"), Instant::from_nanos(1))
             .unwrap();
         merge
-            .feed(a, Bytes::from_static(b"a1"), Timestamp::from_nanos(2))
+            .feed(a, Bytes::from_static(b"a1"), Instant::from_nanos(2))
             .unwrap();
         merge
-            .feed(b, Bytes::from_static(b"b1"), Timestamp::from_nanos(3))
+            .feed(b, Bytes::from_static(b"b1"), Instant::from_nanos(3))
             .unwrap();
 
         assert_eq!(
             merge.poll(),
-            Some((Bytes::from_static(b"a0"), Timestamp::from_nanos(0)))
+            Some((Bytes::from_static(b"a0"), Instant::from_nanos(0)))
         );
         assert_eq!(
             merge.poll(),
-            Some((Bytes::from_static(b"b0"), Timestamp::from_nanos(1)))
+            Some((Bytes::from_static(b"b0"), Instant::from_nanos(1)))
         );
         assert_eq!(
             merge.poll(),
-            Some((Bytes::from_static(b"a1"), Timestamp::from_nanos(2)))
+            Some((Bytes::from_static(b"a1"), Instant::from_nanos(2)))
         );
         assert_eq!(
             merge.poll(),
-            Some((Bytes::from_static(b"b1"), Timestamp::from_nanos(3)))
+            Some((Bytes::from_static(b"b1"), Instant::from_nanos(3)))
         );
         assert_eq!(merge.poll(), None);
     }
@@ -467,11 +467,11 @@ mod tests {
 
         // t=0: primary speaks. Active is primary; forwarded.
         merge
-            .feed(primary, Bytes::from_static(b"p0"), Timestamp::from_nanos(0))
+            .feed(primary, Bytes::from_static(b"p0"), Instant::from_nanos(0))
             .unwrap();
         assert_eq!(
             merge.poll(),
-            Some((Bytes::from_static(b"p0"), Timestamp::from_nanos(0)))
+            Some((Bytes::from_static(b"p0"), Instant::from_nanos(0)))
         );
 
         // While primary is active, secondary's traffic is dropped, not queued.
@@ -479,13 +479,13 @@ mod tests {
             .feed(
                 secondary,
                 Bytes::from_static(b"s-dropped"),
-                Timestamp::from_nanos(10),
+                Instant::from_nanos(10),
             )
             .unwrap();
         assert_eq!(merge.poll(), None);
 
         // t=50ms: well within the 100ms timeout — must not switch.
-        merge.on_deadline(Timestamp::from_nanos(50_000_000));
+        merge.on_deadline(Instant::from_nanos(50_000_000));
 
         // t=90ms: primary speaks again — "a single late message" arriving
         // close to (but before) the timeout. This MUST reset the silence
@@ -496,24 +496,24 @@ mod tests {
             .feed(
                 primary,
                 Bytes::from_static(b"p-late"),
-                Timestamp::from_nanos(90_000_000),
+                Instant::from_nanos(90_000_000),
             )
             .unwrap();
         assert_eq!(
             merge.poll(),
             Some((
                 Bytes::from_static(b"p-late"),
-                Timestamp::from_nanos(90_000_000)
+                Instant::from_nanos(90_000_000)
             ))
         );
 
         // t=150ms: only 60ms since the t=90ms reset — must NOT have switched.
-        merge.on_deadline(Timestamp::from_nanos(150_000_000));
+        merge.on_deadline(Instant::from_nanos(150_000_000));
         merge
             .feed(
                 secondary,
                 Bytes::from_static(b"s-still-dropped"),
-                Timestamp::from_nanos(150_000_000),
+                Instant::from_nanos(150_000_000),
             )
             .unwrap();
         assert_eq!(
@@ -523,20 +523,17 @@ mod tests {
         );
 
         // t=200ms: 110ms since t=90ms — genuinely silent past the timeout.
-        merge.on_deadline(Timestamp::from_nanos(200_000_000));
+        merge.on_deadline(Instant::from_nanos(200_000_000));
         merge
             .feed(
                 secondary,
                 Bytes::from_static(b"s0"),
-                Timestamp::from_nanos(200_000_000),
+                Instant::from_nanos(200_000_000),
             )
             .unwrap();
         assert_eq!(
             merge.poll(),
-            Some((
-                Bytes::from_static(b"s0"),
-                Timestamp::from_nanos(200_000_000)
-            )),
+            Some((Bytes::from_static(b"s0"), Instant::from_nanos(200_000_000))),
             "must have switched to secondary once genuinely silent past the timeout"
         );
 
@@ -546,21 +543,21 @@ mod tests {
             .feed(
                 primary,
                 Bytes::from_static(b"p-back"),
-                Timestamp::from_nanos(210_000_000),
+                Instant::from_nanos(210_000_000),
             )
             .unwrap();
         assert_eq!(
             merge.poll(),
             Some((
                 Bytes::from_static(b"p-back"),
-                Timestamp::from_nanos(210_000_000)
+                Instant::from_nanos(210_000_000)
             ))
         );
         merge
             .feed(
                 secondary,
                 Bytes::from_static(b"s-dropped-again"),
-                Timestamp::from_nanos(220_000_000),
+                Instant::from_nanos(220_000_000),
             )
             .unwrap();
         assert_eq!(merge.poll(), None);
@@ -579,7 +576,7 @@ mod tests {
             match merge.feed(
                 SourceId(0),
                 Bytes::from_static(b"x"),
-                Timestamp::from_nanos(i),
+                Instant::from_nanos(i),
             ) {
                 Ok(()) => {}
                 Err(MergeError::QueueFull { max_queued: cap }) => {
@@ -630,28 +627,25 @@ mod tests {
             .feed(
                 secondary,
                 Bytes::from_static(b"s0"),
-                Timestamp::from_nanos(1_000_000),
+                Instant::from_nanos(1_000_000),
             )
             .unwrap();
         assert_eq!(merge.poll(), None, "inside the initial window: dropped");
         assert_eq!(
             merge.next_deadline(),
-            Some(Timestamp::from_nanos(101_000_000))
+            Some(Instant::from_nanos(101_000_000))
         );
-        merge.on_deadline(Timestamp::from_nanos(101_000_000));
+        merge.on_deadline(Instant::from_nanos(101_000_000));
         merge
             .feed(
                 secondary,
                 Bytes::from_static(b"s1"),
-                Timestamp::from_nanos(102_000_000),
+                Instant::from_nanos(102_000_000),
             )
             .unwrap();
         assert_eq!(
             merge.poll(),
-            Some((
-                Bytes::from_static(b"s1"),
-                Timestamp::from_nanos(102_000_000)
-            ))
+            Some((Bytes::from_static(b"s1"), Instant::from_nanos(102_000_000)))
         );
     }
 
@@ -672,20 +666,20 @@ mod tests {
         )
         .unwrap();
         merge
-            .feed(primary, Bytes::from_static(b"p0"), Timestamp::from_nanos(0))
+            .feed(primary, Bytes::from_static(b"p0"), Instant::from_nanos(0))
             .unwrap();
         // Queue (cap 1) is now full; every further primary message is rejected.
         let err = merge
             .feed(
                 primary,
                 Bytes::from_static(b"p1"),
-                Timestamp::from_nanos(90_000_000),
+                Instant::from_nanos(90_000_000),
             )
             .unwrap_err();
         assert_eq!(err, MergeError::QueueFull { max_queued: 1 });
         assert_eq!(
             merge.next_deadline(),
-            Some(Timestamp::from_nanos(100_000_000)),
+            Some(Instant::from_nanos(100_000_000)),
             "rejected message must not have moved the silence clock"
         );
         // Drain; at t=100ms primary (last accepted at 0) is silent -> secondary.
@@ -693,34 +687,31 @@ mod tests {
             merge.poll().map(|(b, _)| b),
             Some(Bytes::from_static(b"p0"))
         );
-        merge.on_deadline(Timestamp::from_nanos(100_000_000));
+        merge.on_deadline(Instant::from_nanos(100_000_000));
         merge
             .feed(
                 secondary,
                 Bytes::from_static(b"s0"),
-                Timestamp::from_nanos(100_000_001),
+                Instant::from_nanos(100_000_001),
             )
             .unwrap();
         assert_eq!(
             merge.poll(),
-            Some((
-                Bytes::from_static(b"s0"),
-                Timestamp::from_nanos(100_000_001)
-            ))
+            Some((Bytes::from_static(b"s0"), Instant::from_nanos(100_000_001)))
         );
         // Rejected primary return must not reclaim active either.
         merge
             .feed(
                 secondary,
                 Bytes::from_static(b"s1"),
-                Timestamp::from_nanos(100_000_002),
+                Instant::from_nanos(100_000_002),
             )
             .unwrap();
         let err = merge
             .feed(
                 primary,
                 Bytes::from_static(b"p-back"),
-                Timestamp::from_nanos(100_000_003),
+                Instant::from_nanos(100_000_003),
             )
             .unwrap_err();
         assert_eq!(err, MergeError::QueueFull { max_queued: 1 });
@@ -732,15 +723,12 @@ mod tests {
             .feed(
                 secondary,
                 Bytes::from_static(b"s2"),
-                Timestamp::from_nanos(100_000_004),
+                Instant::from_nanos(100_000_004),
             )
             .unwrap();
         assert_eq!(
             merge.poll(),
-            Some((
-                Bytes::from_static(b"s2"),
-                Timestamp::from_nanos(100_000_004)
-            )),
+            Some((Bytes::from_static(b"s2"), Instant::from_nanos(100_000_004))),
             "rejected primary message must not have reclaimed active"
         );
     }
@@ -762,7 +750,7 @@ mod tests {
         m.feed(
             SourceId(src),
             Bytes::from_static(tag),
-            Timestamp::from_nanos(ns),
+            Instant::from_nanos(ns),
         )
         .unwrap();
     }
@@ -786,8 +774,8 @@ mod tests {
         feed_at(&mut m, 1, b"s0", 0); // dropped, arms first_seen = 0
         feed_at(&mut m, 0, b"p0", 90_000_000);
         assert_eq!(polled(&mut m), Some(&b"p0"[..]));
-        assert_eq!(m.next_deadline(), Some(Timestamp::from_nanos(190_000_000)));
-        m.on_deadline(Timestamp::from_nanos(150_000_000));
+        assert_eq!(m.next_deadline(), Some(Instant::from_nanos(190_000_000)));
+        m.on_deadline(Instant::from_nanos(150_000_000));
         feed_at(&mut m, 1, b"s1", 150_000_000);
         assert_eq!(
             polled(&mut m),
@@ -804,7 +792,7 @@ mod tests {
         assert_eq!(polled(&mut m), None);
         feed_at(&mut m, 0, b"p0", 50_000_000);
         assert_eq!(polled(&mut m), Some(&b"p0"[..]));
-        m.on_deadline(Timestamp::from_nanos(120_000_000));
+        m.on_deadline(Instant::from_nanos(120_000_000));
         feed_at(&mut m, 1, b"s1", 120_000_000);
         assert_eq!(polled(&mut m), None, "clock restarted at primary's 50ms");
     }
@@ -814,7 +802,7 @@ mod tests {
     fn primary_reclaims_after_failover_from_never_spoken() {
         let mut m = failover_merge();
         feed_at(&mut m, 1, b"s0", 0);
-        m.on_deadline(Timestamp::from_nanos(100_000_000));
+        m.on_deadline(Instant::from_nanos(100_000_000));
         feed_at(&mut m, 1, b"s1", 100_000_000);
         assert_eq!(polled(&mut m), Some(&b"s1"[..]));
         feed_at(&mut m, 0, b"p0", 110_000_000);
@@ -829,12 +817,12 @@ mod tests {
         let mut m = failover_merge();
         feed_at(&mut m, 2, b"x", 0);
         assert_eq!(m.next_deadline(), None);
-        m.on_deadline(Timestamp::from_nanos(1_000_000_000));
+        m.on_deadline(Instant::from_nanos(1_000_000_000));
         feed_at(&mut m, 1, b"s0", 1_000_000_000);
         assert_eq!(polled(&mut m), None, "never failed over: nothing armed");
         assert_eq!(
             m.next_deadline(),
-            Some(Timestamp::from_nanos(1_100_000_000)),
+            Some(Instant::from_nanos(1_100_000_000)),
             "clock armed by the secondary's first message, not the third's"
         );
     }
@@ -843,7 +831,7 @@ mod tests {
     fn unknown_source_is_rejected() {
         let mut merge = ByteMerge::new(MergePolicy::FirstArrival, 2, 4).unwrap();
         let err = merge
-            .feed(SourceId(5), Bytes::from_static(b"x"), Timestamp::ZERO)
+            .feed(SourceId(5), Bytes::from_static(b"x"), Instant::ZERO)
             .unwrap_err();
         assert_eq!(
             err,
@@ -895,12 +883,12 @@ mod tests {
         let mut merge = ByteMerge::new(MergePolicy::FirstArrival, 2, 4).unwrap();
         assert!(merge.is_empty(), "a fresh merge holds nothing");
         merge
-            .feed(SourceId(0), Bytes::from_static(b"x"), Timestamp::ZERO)
+            .feed(SourceId(0), Bytes::from_static(b"x"), Instant::ZERO)
             .unwrap();
         assert!(!merge.is_empty(), "a forwarded message is queued");
         assert_eq!(
             merge.poll(),
-            Some((Bytes::from_static(b"x"), Timestamp::ZERO))
+            Some((Bytes::from_static(b"x"), Instant::ZERO))
         );
         assert!(merge.is_empty(), "a drained merge holds nothing again");
     }

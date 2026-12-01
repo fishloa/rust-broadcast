@@ -27,7 +27,7 @@
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use broadcast_common::stage::{Demand, Stage, Timestamp};
+use broadcast_core::stage::{Demand, Instant, Stage};
 use broadcast_core::timescale::Timescale;
 use bytes::{Buf, Bytes, BytesMut};
 use core::num::NonZeroUsize;
@@ -1255,7 +1255,7 @@ pub fn drive<E>(
             break;
         };
         let bytes = read(offset, demand.want_bytes)?;
-        if let Err(error) = demux.feed(Mp4Input::At { offset, bytes }, Timestamp::ZERO) {
+        if let Err(error) = demux.feed(Mp4Input::At { offset, bytes }, Instant::ZERO) {
             while let Some(event) = demux.poll() {
                 sink(demux, event)?;
             }
@@ -1321,7 +1321,7 @@ impl Stage for Mp4Demux {
     type Out = DemuxEvent;
     type Error = Error;
 
-    fn feed(&mut self, input: Self::In<'_>, _now: Timestamp) -> Result<()> {
+    fn feed(&mut self, input: Self::In<'_>, _now: Instant) -> Result<()> {
         if let Some(err) = &self.poisoned {
             return Err(err.clone());
         }
@@ -1430,7 +1430,7 @@ fn zero_timescale_demux(fourcc: &[u8; 4], mode: isobmff::Mode) -> Result<Mp4Demu
     let bytes = zero_timescale_init(fourcc);
     let mut demux =
         Mp4Demux::sequential(Mp4DemuxConfig::new(test_harness::isobmff_limits()).with_mode(mode));
-    demux.feed(Mp4Input::Next(&bytes), Timestamp::ZERO)?;
+    demux.feed(Mp4Input::Next(&bytes), Instant::ZERO)?;
     Ok(demux)
 }
 
@@ -1465,12 +1465,12 @@ mod tests {
         let mut reference =
             Mp4Demux::sequential(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
         reference
-            .feed(Mp4Input::Next(&good), Timestamp::ZERO)
+            .feed(Mp4Input::Next(&good), Instant::ZERO)
             .expect("feed init");
         let expected: Vec<TrackSpec> = reference.init_tracks().cloned().collect();
         let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
         demux
-            .feed(Mp4Input::Next(&bytes), Timestamp::ZERO)
+            .feed(Mp4Input::Next(&bytes), Instant::ZERO)
             .expect("a zero movie timescale is read best effort");
         demux.finish().expect("finish");
         let mut announced = Vec::new();
@@ -1491,7 +1491,7 @@ mod tests {
         let bytes = test_fixtures::read(INIT);
         let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
         demux
-            .feed(Mp4Input::Next(&bytes), Timestamp::ZERO)
+            .feed(Mp4Input::Next(&bytes), Instant::ZERO)
             .expect("feed init");
         let before: Vec<TrackSpec> = demux.init_tracks().cloned().collect();
         assert!(!before.is_empty(), "the moov announces its tracks");
@@ -1534,7 +1534,7 @@ mod tests {
                 Mp4Demux::sequential(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
             let bytes = test_fixtures::read(INIT);
             whole
-                .feed(Mp4Input::Next(&bytes), Timestamp::ZERO)
+                .feed(Mp4Input::Next(&bytes), Instant::ZERO)
                 .expect("feed");
             whole.init_tracks().count()
         };
@@ -1546,12 +1546,12 @@ mod tests {
         let bytes = test_fixtures::read(INIT);
         let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
         demux
-            .feed(Mp4Input::Next(&bytes), Timestamp::ZERO)
+            .feed(Mp4Input::Next(&bytes), Instant::ZERO)
             .expect("feed init");
         let (len, capacity) = demux.buffered();
         assert!(capacity >= len);
         demux
-            .feed(Mp4Input::SegmentEnd, Timestamp::ZERO)
+            .feed(Mp4Input::SegmentEnd, Instant::ZERO)
             .expect("segment end");
         assert_eq!(demux.buffered(), (0, 0), "the buffer is released");
     }

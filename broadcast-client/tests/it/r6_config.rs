@@ -1,11 +1,11 @@
 use broadcast_client::{Config, Error, Session, TimelineJumpConfig};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use buffering_runtime::micros_as_duration;
 use url::Url;
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 const URL: &str = "http://h/live.ts";

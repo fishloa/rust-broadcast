@@ -30,7 +30,7 @@ use crate::source::fetch::retry::{Backoff, RefusedCapture, RetryGate, retry_afte
 use crate::source::fetch::wall::WallClock;
 use crate::source::fetch::window::{Lane, Lanes, Window};
 use broadcast_auth::AuthState;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 
 const STATUS_FORBIDDEN: StatusCode = StatusCode::FORBIDDEN;
 const STATUS_NOT_FOUND: StatusCode = StatusCode::NOT_FOUND;
@@ -334,7 +334,7 @@ impl HlsSource {
         let Some(req) = self.flight.reqs.remove(&conn) else {
             return;
         };
-        auth.receive_cookies(&req.url, headers, Timestamp::from_micros(now));
+        auth.receive_cookies(&req.url, headers, Instant::from_micros(now));
         let head = ResponseHead {
             conn,
             status,
@@ -430,7 +430,7 @@ impl HlsSource {
             let ra = retry_after(
                 status,
                 headers,
-                Timestamp::from_micros(now),
+                Instant::from_micros(now),
                 wall,
                 self.max_retry_after,
             );
@@ -830,7 +830,7 @@ impl HlsSource {
             .delay(attempt)
             .max(self.retry_after.unwrap_or_default());
         // A deadline past the end of the clock can never be reached: the retry never fires.
-        let Some(at) = deadline(Timestamp::from_micros(now), wait) else {
+        let Some(at) = deadline(Instant::from_micros(now), wait) else {
             return;
         };
         let at = at.as_micros();
@@ -838,7 +838,7 @@ impl HlsSource {
             .push_back(Event::Status(Status::Reconnecting { attempt }));
         // A zero delay is no hold: the retry lands on this pass, which the
         // loop's pass bound lets happen once.
-        self.gate.hold_from(Timestamp::from_micros(at));
+        self.gate.hold_from(Instant::from_micros(at));
         if let Some(url) = refetch
             && self.retry_refetch.is_none()
             && let Ok(url) = Url::parse(&url)
@@ -846,7 +846,7 @@ impl HlsSource {
             self.retry_refetch = Some((at, url));
         }
         self.actions
-            .push_back(Action::WakeAt(Timestamp::from_micros(at)));
+            .push_back(Action::WakeAt(Instant::from_micros(at)));
     }
 
     fn expire(&mut self, now: u64) {
@@ -892,10 +892,10 @@ impl HlsSource {
         // A zero retry delay is no hold, so the request it armed lands in this
         // very pass; the loop must still come back to the caller before a
         // second one does, which is what the pass count bounds.
-        self.gate.lift_at(Timestamp::from_micros(now));
+        self.gate.lift_at(Instant::from_micros(now));
         let mut passes = 0u32;
         loop {
-            if !self.gate.lifted(Timestamp::from_micros(now)) || passes >= self.max_passes {
+            if !self.gate.lifted(Instant::from_micros(now)) || passes >= self.max_passes {
                 return;
             }
             passes = passes.saturating_add(1);
@@ -928,7 +928,7 @@ impl HlsSource {
                 }
                 HlsAction::Wait(wait) => {
                     // A wait past the end of the clock can never end: no wake is armed for it.
-                    let Some(at) = deadline(Timestamp::from_micros(now), wait) else {
+                    let Some(at) = deadline(Instant::from_micros(now), wait) else {
                         return;
                     };
                     self.gate.hold_from(at);
@@ -976,7 +976,7 @@ impl HlsSource {
 
     fn send(&mut self, mut req: Req, auth: &mut AuthState, now: u64) {
         self.flush_refused();
-        let headers = auth.request_headers(&req.url, Timestamp::from_micros(now));
+        let headers = auth.request_headers(&req.url, Instant::from_micros(now));
         req.authed = broadcast_auth::carries_credentials(&crate::headers::to_header_map(&headers));
         self.flight
             .start(req, headers, METHOD_GET, now, &mut self.actions);

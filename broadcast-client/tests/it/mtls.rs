@@ -4,11 +4,11 @@ use url::Url;
 use crate::support::replay::{SampleRec, replay_paced};
 use crate::support::tls_pki::{Ca, TlsServer, https_get};
 use crate::support::udp_host::TS_PACKET;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 use broadcast_client::{
     Action, ClientIdentity, ClientIdentityScope, Config, ConnId, Error, Event, Session, Status,

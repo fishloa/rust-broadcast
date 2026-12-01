@@ -3,8 +3,8 @@
 //! from either gives the same record and the same RFC 6381 codec string
 //! (#4416). The PS path used to drop the chroma format and bit depths.
 
-use broadcast_common::stage::Timestamp;
 use broadcast_core::Serialize;
+use broadcast_core::stage::Instant;
 use test_harness::collect::{Collected, CollectedTrack, drive, media_from_ps, media_from_ts};
 use transmux::TrackId;
 use transmux::pipeline::{CodecConfig, Sample, TrackSpec};
@@ -110,7 +110,7 @@ fn a_high_422_10_bit_sps_gives_the_same_avcc_from_ts_and_ps() {
     );
     let mut mux = transmux::TsMuxStage::new(Some(transmux::DEFAULT_PSI_INTERVAL), HELD_LIMIT);
     let mut ts = Vec::new();
-    for output in drive(&mut mux, &source, Timestamp::ZERO).expect("mux TS") {
+    for output in drive(&mut mux, &source, Instant::ZERO).expect("mux TS") {
         if let transmux::mux_stage::MuxOutput::Bytes(bytes) = output {
             ts.extend_from_slice(&bytes);
         }

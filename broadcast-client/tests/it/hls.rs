@@ -8,13 +8,13 @@ use broadcast_client::{
     TransportError,
 };
 use broadcast_common::clock33::Clock27;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use support::hls_host::*;
 use url::Url;
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 const MASTER_URL: &str = "http://origin.test/m/master.m3u8";

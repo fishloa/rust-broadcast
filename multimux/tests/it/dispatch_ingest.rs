@@ -418,7 +418,7 @@ mod custom_dispatch_driver_backed {
     use std::convert::Infallible;
     use std::num::NonZeroUsize;
 
-    use broadcast_common::{Demand, Stage, Timestamp};
+    use broadcast_core::stage::{self, Demand, Stage};
     use media_plane::ingress::{
         Dialer, HandshakePolicy, IngestDriver, IngestSession, ProgramId, SessionEvent,
     };
@@ -480,7 +480,7 @@ mod custom_dispatch_driver_backed {
             Demand::new(1)
         }
 
-        fn feed(&mut self, _input: &[u8], _now: Timestamp) -> Result<(), Infallible> {
+        fn feed(&mut self, _input: &[u8], _now: stage::Instant) -> Result<(), Infallible> {
             if !self.sent {
                 self.sent = true;
                 self.pending.push_back(SessionEvent::NewProgram {
@@ -557,7 +557,7 @@ mod custom_dispatch_driver_backed {
             .with_segment_capacity(nz(8))
             .with_event_capacity(nz(64))
             .with_part_capacity(nz(64));
-        let handshake = HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX));
+        let handshake = HandshakePolicy::establish_by(stage::Instant::from_nanos(u64::MAX));
         let mut driver: IngestDriver<RealTsSession> = IngestDriver::new(
             session,
             test_harness::plane::ingest_config(handshake).with_trunk(trunk_config),
@@ -571,7 +571,7 @@ mod custom_dispatch_driver_backed {
         // which replays whatever backlog is already resident in the ring
         // rather than starting from "now" -- so this single feed's samples
         // are not lost.
-        driver.feed(&[], Timestamp::from_nanos(0));
+        driver.feed(&[], stage::Instant::from_nanos(0));
         advance_route(&mut driver, &route_handle, &mut progress).await;
 
         driver.finish();
@@ -710,7 +710,7 @@ mod custom_dispatch_driver_backed {
                 Demand::new(1)
             }
 
-            fn feed(&mut self, _input: &[u8], _now: Timestamp) -> Result<(), Infallible> {
+            fn feed(&mut self, _input: &[u8], _now: stage::Instant) -> Result<(), Infallible> {
                 if !self.announced {
                     self.announced = true;
                     let track_1 = TrackSpec::new(
@@ -789,13 +789,13 @@ mod custom_dispatch_driver_backed {
                 .with_segment_capacity(nz(8))
                 .with_event_capacity(nz(64))
                 .with_part_capacity(nz(64));
-            let handshake = HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX));
+            let handshake = HandshakePolicy::establish_by(stage::Instant::from_nanos(u64::MAX));
             let mut driver: IngestDriver<TwoProgSession> = IngestDriver::new(
                 session,
                 test_harness::plane::ingest_config(handshake).with_trunk(trunk_config),
             );
             let mut progress = DriverProgress::new();
-            driver.feed(&[], Timestamp::from_nanos(0));
+            driver.feed(&[], stage::Instant::from_nanos(0));
             advance_route(&mut driver, &route_handle, &mut progress).await;
             driver.finish();
             advance_route(&mut driver, &route_handle, &mut progress).await;

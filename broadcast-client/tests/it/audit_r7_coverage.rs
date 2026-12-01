@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use broadcast_client::{Action, BufferEvent, Config, ConnId, ErrorKind, Event, Session};
 use broadcast_common::clock33::Clock27;
-use broadcast_common::stage::Timestamp;
 use broadcast_core::cenc::CencScheme;
+use broadcast_core::stage::Instant;
 use buffering_runtime::instant_micros;
 use support::fmp4_split::{group, split};
 use support::hls_host::{Host, Reply, hls_config, is_ended};
@@ -22,8 +22,8 @@ use test_harness::client::{
 };
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 const BASE: &str = "http://origin.test/v";

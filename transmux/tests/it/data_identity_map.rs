@@ -8,8 +8,8 @@
 //! MP4 identity and muxed to CMAF: the sample bytes and the raw sample entry
 //! are unchanged.
 
-use broadcast_common::stage::{Stage, Timestamp};
 use broadcast_core::Serialize;
+use broadcast_core::stage::{Instant, Stage};
 use bytes::Bytes;
 use dvb_si::descriptors::registration::RegistrationDescriptor;
 use dvb_si::tables::pmt::StreamType;
@@ -39,9 +39,9 @@ where
 {
     let track = spec.track_id;
     let mut identities = DataIdentityStage::new(map);
-    identities.feed(MuxInput::Track(Box::new(spec)), Timestamp::ZERO)?;
+    identities.feed(MuxInput::Track(Box::new(spec)), Instant::ZERO)?;
     while let Some(input) = identities.poll() {
-        stage.feed(input, Timestamp::ZERO)?;
+        stage.feed(input, Instant::ZERO)?;
     }
     for sample in samples {
         identities.feed(
@@ -49,10 +49,10 @@ where
                 track,
                 sample: sample.clone(),
             },
-            Timestamp::ZERO,
+            Instant::ZERO,
         )?;
         while let Some(input) = identities.poll() {
-            stage.feed(input, Timestamp::ZERO)?;
+            stage.feed(input, Instant::ZERO)?;
         }
     }
     identities.finish()?;
@@ -141,7 +141,7 @@ fn data_identity_stage_rewrites_only_mapped_data_tracks() {
     assert!(!map.is_empty());
     let mut stage = DataIdentityStage::new(map);
     stage
-        .feed(MuxInput::Track(Box::new(data_spec)), Timestamp::ZERO)
+        .feed(MuxInput::Track(Box::new(data_spec)), Instant::ZERO)
         .expect("announce");
     stage
         .feed(
@@ -149,11 +149,11 @@ fn data_identity_stage_rewrites_only_mapped_data_tracks() {
                 track: TrackId::new(1),
                 sample: sample(0),
             },
-            Timestamp::ZERO,
+            Instant::ZERO,
         )
         .expect("sample");
     stage
-        .feed(MuxInput::Track(Box::new(typed_spec)), Timestamp::ZERO)
+        .feed(MuxInput::Track(Box::new(typed_spec)), Instant::ZERO)
         .expect("announce");
     stage.finish().expect("finish");
 

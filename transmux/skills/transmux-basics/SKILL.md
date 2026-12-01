@@ -30,7 +30,7 @@ entry here, so they cannot enter the fMP4/CMAF/TS/DASH/HLS/Smooth path
 
 ## The core loop: demux to the IR, drive a mux stage
 
-Streaming demux stages implement `broadcast_common::Stage` and emit `DemuxEvent`s. Every
+Streaming demux stages implement `broadcast_core::stage::Stage` and emit `DemuxEvent`s. Every
 muxer, segmenter and protection pass is a
 `Stage<In<'a> = MuxInput, Out = MuxOutput>` over `transmux::mux_stage`:
 `MuxInput::{Track, Sample, Discontinuity, Flush}` in,
@@ -42,7 +42,7 @@ bridge for a caller that still holds a whole `Media`.
      `#[doc = include_str!("../README.md")]`. -->
 
 ```rust
-use broadcast_common::Stage;
+use broadcast_core::stage::Stage;
 use transmux::{CmafMuxStage, DashPackager, FragmentCut, Media, TsDemux, TsMuxStage};
 
 let ts = std::fs::read("../fixtures/ts/h264-aac.ts").unwrap();
@@ -51,7 +51,7 @@ assert!(media.tracks.len() >= 2, "an H.264 video and an AAC audio track");
 
 let mut stage = CmafMuxStage::new(media.movie_timescale, FragmentCut::OnFlush, 1, limits);
 let outputs =
-    transmux::mux_stage::drive_media(&mut stage, &media, broadcast_common::Timestamp::ZERO)
+    transmux::mux_stage::drive_media(&mut stage, &media, broadcast_core::stage::Instant::ZERO)
         .unwrap();
 let cmaf: usize = outputs
     .iter()
@@ -78,7 +78,7 @@ let mut stage = transmux::TsMuxStage::new(Some(transmux::DEFAULT_PSI_INTERVAL), 
 let out = transmux::mux_stage::drive_media(
     &mut stage,
     &media,
-    broadcast_common::stage::Timestamp::ZERO,
+    broadcast_core::stage::Instant::ZERO,
 )
 .unwrap();
 let mut ts_again = Vec::new();
@@ -169,10 +169,10 @@ let mut seg = Segmenter::new(vec![spec()], broadcast_core::timescale::Timescale:
 let init = seg.init_segment().unwrap();      // ftyp + moov
 assert_eq!(&init[4..8], b"ftyp");
 let sample = |sync| MuxInput::Sample { track: transmux::TrackId::new(1), sample: au(sync) };
-seg.feed(sample(true), Timestamp::ZERO).unwrap();      // keyframe
-seg.feed(sample(false), Timestamp::ZERO).unwrap();
+seg.feed(sample(true), Instant::ZERO).unwrap();      // keyframe
+seg.feed(sample(false), Instant::ZERO).unwrap();
 assert!(seg.poll().is_none());               // still buffering: no cut yet
-seg.feed(MuxInput::Flush, Timestamp::ZERO).unwrap();   // trailing segment
+seg.feed(MuxInput::Flush, Instant::ZERO).unwrap();   // trailing segment
 assert!(seg.poll().is_some());
 ```
 

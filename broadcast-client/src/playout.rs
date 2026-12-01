@@ -13,8 +13,8 @@ use crate::events::{BufferEvent, Event, PauseReason};
 use broadcast_common::clock33::{
     Clock27, PCR_WRAP_27MHZ, pcr_forward_distance, pcr_ticks_from_duration,
 };
-use broadcast_common::units::MICROS_PER_SEC;
 use broadcast_core::timescale::Timescale;
+use broadcast_core::units::MICROS_PER_SEC;
 
 /// Largest forward 27 MHz distance that is unambiguous: beyond half the wrap
 /// the nearer direction is backwards.

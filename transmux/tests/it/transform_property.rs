@@ -21,7 +21,7 @@
 use core::time::Duration;
 use std::collections::VecDeque;
 
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::{Rounding, Timescale, rescale_i64};
 use test_harness::collect::{CollectMode, Collected as Media, media_from_mp4};
 use transmux::ir::SampleTiming;
@@ -181,7 +181,7 @@ impl Stage for ReTiming {
     type Out = MuxInput;
     type Error = transmux::Error;
 
-    fn feed(&mut self, input: MuxInput, _now: Timestamp) -> transmux::Result<()> {
+    fn feed(&mut self, input: MuxInput, _now: Instant) -> transmux::Result<()> {
         match input {
             MuxInput::Track(spec) => {
                 if spec.track_id != self.target {
@@ -306,7 +306,7 @@ fn a_description_that_changes_after_resegmenting_started_is_refused() {
         type Out = MuxInput;
         type Error = transmux::Error;
 
-        fn feed(&mut self, input: MuxInput, _now: Timestamp) -> transmux::Result<()> {
+        fn feed(&mut self, input: MuxInput, _now: Instant) -> transmux::Result<()> {
             if let MuxInput::Sample { track, .. } = &input
                 && *track == self.target
             {
@@ -394,7 +394,7 @@ fn a_chain_that_never_settles_is_bounded_by_its_callers_cap() {
         type Out = MuxInput;
         type Error = transmux::Error;
 
-        fn feed(&mut self, input: MuxInput, _now: Timestamp) -> transmux::Result<()> {
+        fn feed(&mut self, input: MuxInput, _now: Instant) -> transmux::Result<()> {
             match input {
                 MuxInput::Track(spec) if spec.track_id == self.0 => {}
                 other => self.1.push_back(other),
@@ -546,7 +546,7 @@ fn a_hold_counts_non_sample_items_against_the_callers_limit() {
         type Out = MuxInput;
         type Error = transmux::Error;
 
-        fn feed(&mut self, input: MuxInput, _now: Timestamp) -> transmux::Result<()> {
+        fn feed(&mut self, input: MuxInput, _now: Instant) -> transmux::Result<()> {
             if !matches!(input, MuxInput::Track(_)) {
                 self.0.push_back(input);
             }

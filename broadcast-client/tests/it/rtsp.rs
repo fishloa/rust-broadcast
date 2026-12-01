@@ -7,7 +7,7 @@ use broadcast_auth::{Credentials as AuthCredentials, Scheme as AuthScheme, Verif
 use broadcast_client::{
     Action, Config, ConnId, Credentials, Error, Event, Session, SourceKind, Status, TransportError,
 };
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use rtsp_runtime::transport::{LowerTransport, Transport};
 use sdp_types::{Media, MediaType, Origin, TransportProto};
 use support::rtsp_host::{
@@ -18,8 +18,8 @@ use support::rtsp_host::{
 use url::Url;
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 const USER: &str = "admin";

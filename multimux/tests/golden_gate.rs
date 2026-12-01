@@ -715,7 +715,7 @@ fn dvr_period_file_from_real_samples_replays_decodably() {
                 segment.bytes,
                 media_plane::ids::SegmentSeq::new(segment.segment_seq),
                 segment.duration,
-                broadcast_common::Timestamp::from_nanos(0),
+                broadcast_core::stage::Instant::from_nanos(0),
                 false,
             ))
             .expect("publish segment");
@@ -724,7 +724,7 @@ fn dvr_period_file_from_real_samples_replays_decodably() {
         .feed()
         .on_init(media_plane::ids::SegmentSeq::new(0), init.into());
     recorder
-        .poll(broadcast_common::Timestamp::ZERO, None)
+        .poll(broadcast_core::stage::Instant::ZERO, None)
         .expect("persist to disk");
 
     // The on-disk period file (init prelude + segment) must decode.

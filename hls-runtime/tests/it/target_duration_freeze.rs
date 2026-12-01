@@ -4,7 +4,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use bytes::Bytes;
 use hls_runtime::server::{DEFAULT_TRACK_ID, HlsBody, HlsOrigin, HlsOriginConfig, HlsRequest};
 use media_plane::ServedEgress;
@@ -47,7 +47,7 @@ fn publish(w: &SegmentWriter, seq: u32, secs: u64) {
         Bytes::from(vec![seq as u8; 8]),
         SegmentSeq::new(seq),
         Duration::from_secs(secs),
-        Timestamp::from_nanos(0),
+        Instant::from_nanos(0),
         false,
     ))
     .expect("monotonic sequence number");
@@ -55,8 +55,8 @@ fn publish(w: &SegmentWriter, seq: u32, secs: u64) {
 
 fn playlist(origin: &HlsOrigin) -> String {
     let (now, policy) = (
-        Timestamp::from_nanos(1),
-        AwaitPolicy::new(Timestamp::from_nanos(60_000_000_000)),
+        Instant::from_nanos(1),
+        AwaitPolicy::new(Instant::from_nanos(60_000_000_000)),
     );
     match origin.resolve(
         HlsRequest::Playlist {

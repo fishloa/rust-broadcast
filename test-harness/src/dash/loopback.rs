@@ -5,8 +5,8 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use broadcast_common::Stage;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
+use broadcast_core::stage::Stage;
 use dash_runtime::client::{
     Action, DashClient, DashConfig, Error, Failure, FailureClass, FatalKind, Output, PullLimits,
     ResourceId,
@@ -291,7 +291,7 @@ pub fn drive(url: &str, cfg: PullLimits, origin: &mut Origin, opts: &mut Drive) 
         if let Some(h) = opts.hook.as_mut() {
             h(&mut client, step);
         }
-        while let Some(a) = client.poll(Timestamp::from_micros(now)) {
+        while let Some(a) = client.poll(Instant::from_micros(now)) {
             pending.push_back(a);
         }
         let segs = pending
@@ -354,7 +354,7 @@ fn deliver(
     now: u64,
     opts: &Drive,
 ) {
-    let now = Timestamp::from_micros(now);
+    let now = Instant::from_micros(now);
     let Some(id) = action.id() else {
         match answer {
             Ok(r) if failure_of(&r).is_none() => {
@@ -458,10 +458,10 @@ pub fn oracle(files: &[&str]) -> Vec<Vec<Sig>> {
     for f in files {
         let bytes = test_fixtures::read(&format!("dash/{f}"));
         demux
-            .feed(Mp4Input::Next(&bytes), Timestamp::ZERO)
+            .feed(Mp4Input::Next(&bytes), Instant::ZERO)
             .expect("oracle feed");
         demux
-            .feed(Mp4Input::SegmentEnd, Timestamp::ZERO)
+            .feed(Mp4Input::SegmentEnd, Instant::ZERO)
             .expect("oracle segment end");
         while let Some(event) = demux.poll() {
             events.push(event);

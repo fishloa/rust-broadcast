@@ -49,7 +49,7 @@ use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::stage::{Instant, Stage};
 use isobmff::cenc::{KEY_LEN, TrackEncryptionBox};
 
 use crate::cenc_crypto::{self, CbcsOp};
@@ -339,7 +339,7 @@ impl Stage for CencDecryptStage {
     type Out = MuxInput;
     type Error = Error;
 
-    fn feed(&mut self, input: Self::In<'_>, _now: Timestamp) -> Result<()> {
+    fn feed(&mut self, input: Self::In<'_>, _now: Instant) -> Result<()> {
         match input {
             MuxInput::Track(spec) => self.on_track(*spec),
             MuxInput::Sample { track, sample } => self.on_sample(track, sample),
@@ -459,13 +459,13 @@ mod tests {
         stage
             .feed(
                 MuxInput::Track(Box::new(protected_track(1, tenc(8)).spec)),
-                Timestamp::ZERO,
+                Instant::ZERO,
             )
             .expect("track");
         let sample = encrypted_cenc_sample();
         let data = sample.data.clone();
         stage
-            .feed(sample_of(TrackId::new(1), sample), Timestamp::ZERO)
+            .feed(sample_of(TrackId::new(1), sample), Instant::ZERO)
             .expect("sample");
         let _ = data;
         let out = poll_all(&mut stage);
@@ -482,12 +482,12 @@ mod tests {
         let mut spec = protected_track(1, tenc(8)).spec;
         spec.protection = None;
         stage
-            .feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)
+            .feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)
             .expect("initial track");
         let sample = encrypted_cenc_sample();
         let want = sample.data.clone();
         stage
-            .feed(sample_of(TrackId::new(1), sample), Timestamp::ZERO)
+            .feed(sample_of(TrackId::new(1), sample), Instant::ZERO)
             .expect("held sample");
         let early = poll_all(&mut stage);
         assert!(
@@ -503,7 +503,7 @@ mod tests {
             crate::ir::ConstantIvSenc::default(),
         ));
         stage
-            .feed(MuxInput::Track(Box::new(spec)), Timestamp::ZERO)
+            .feed(MuxInput::Track(Box::new(spec)), Instant::ZERO)
             .expect("late track update");
         let out = poll_all(&mut stage);
         let decrypted = out.iter().find_map(|item| match item {
@@ -522,7 +522,7 @@ mod tests {
         stage
             .feed(
                 MuxInput::Track(Box::new(protected_track(7, tenc(8)).spec)),
-                Timestamp::ZERO,
+                Instant::ZERO,
             )
             .expect("track");
         let mut sample = encrypted_cenc_sample();
@@ -531,7 +531,7 @@ mod tests {
             subsamples: Vec::new(),
         }));
         let err = stage
-            .feed(sample_of(TrackId::new(7), sample), Timestamp::ZERO)
+            .feed(sample_of(TrackId::new(7), sample), Instant::ZERO)
             .expect_err("16-byte IV against an 8-byte tenc");
         assert!(
             matches!(
@@ -555,7 +555,7 @@ mod tests {
         let err = stage
             .feed(
                 MuxInput::Track(Box::new(protected_track(1, tenc(8)).spec)),
-                Timestamp::ZERO,
+                Instant::ZERO,
             )
             .expect_err("no key");
         assert!(matches!(err, Error::InvalidInput(_)));
@@ -568,12 +568,12 @@ mod tests {
         let mut spec = protected_track(1, tenc(8)).spec;
         spec.protection = None;
         stage
-            .feed(MuxInput::Track(Box::new(spec)), Timestamp::ZERO)
+            .feed(MuxInput::Track(Box::new(spec)), Instant::ZERO)
             .expect("track");
         stage
             .feed(
                 sample_of(TrackId::new(1), encrypted_cenc_sample()),
-                Timestamp::ZERO,
+                Instant::ZERO,
             )
             .expect("held");
         let err = stage.finish().expect_err("still pending");
@@ -586,12 +586,12 @@ mod tests {
         let mut spec = protected_track(1, tenc(8)).spec;
         spec.protection = None;
         stage
-            .feed(MuxInput::Track(Box::new(spec)), Timestamp::ZERO)
+            .feed(MuxInput::Track(Box::new(spec)), Instant::ZERO)
             .expect("track");
         let err = stage
             .feed(
                 sample_of(TrackId::new(1), encrypted_cenc_sample()),
-                Timestamp::ZERO,
+                Instant::ZERO,
             )
             .expect_err("cap");
         assert!(matches!(err, Error::LimitExceeded { .. }));
@@ -612,11 +612,11 @@ mod tests {
             },
         );
         stage
-            .feed(MuxInput::Track(Box::new(spec)), Timestamp::ZERO)
+            .feed(MuxInput::Track(Box::new(spec)), Instant::ZERO)
             .expect("track");
         let sample = encrypted_cenc_sample();
         stage
-            .feed(sample_of(TrackId::new(1), sample), Timestamp::ZERO)
+            .feed(sample_of(TrackId::new(1), sample), Instant::ZERO)
             .expect("held");
         assert!(stage.finish().is_err());
     }

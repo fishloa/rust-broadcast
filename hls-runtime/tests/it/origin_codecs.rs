@@ -12,7 +12,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use broadcast_hls::MasterPlaylist;
 use bytes::Bytes;
 use hls_runtime::server::{
@@ -74,7 +74,7 @@ fn publish(writer: &SegmentWriter, seq: u32, bytes: &[u8]) {
             Bytes::copy_from_slice(bytes),
             SegmentSeq::new(seq),
             Duration::from_secs(1),
-            Timestamp::from_nanos(0),
+            Instant::from_nanos(0),
             false,
         ))
         .expect("monotonic sequence");
@@ -257,8 +257,8 @@ fn a_segment_named_with_another_instance_token_is_not_found() {
     let origin = origin(&trunk, 8);
     publish(&writer, 1, &[1; 8]);
     let (now, policy) = (
-        Timestamp::from_nanos(0),
-        AwaitPolicy::new(Timestamp::from_nanos(60_000_000_000)),
+        Instant::from_nanos(0),
+        AwaitPolicy::new(Instant::from_nanos(60_000_000_000)),
     );
     let get = |name: &str| {
         origin.resolve(
@@ -313,8 +313,8 @@ fn the_rendition_report_uri_is_relative_to_a_nested_playlist() {
     }]);
     publish(&own_writer, 1, &[1; 8]);
     let (now, policy) = (
-        Timestamp::from_nanos(0),
-        AwaitPolicy::new(Timestamp::from_nanos(60_000_000_000)),
+        Instant::from_nanos(0),
+        AwaitPolicy::new(Instant::from_nanos(60_000_000_000)),
     );
     let body = match own.resolve(
         HlsRequest::Playlist {
@@ -376,8 +376,8 @@ fn the_rendition_report_uri_climbs_out_of_an_absolute_directory() {
     }]);
     publish(&own_writer, 1, &[1; 8]);
     let (now, policy) = (
-        Timestamp::from_nanos(0),
-        AwaitPolicy::new(Timestamp::from_nanos(60_000_000_000)),
+        Instant::from_nanos(0),
+        AwaitPolicy::new(Instant::from_nanos(60_000_000_000)),
     );
     let body = match own.resolve(
         HlsRequest::Playlist {
@@ -539,8 +539,8 @@ fn a_rendition_report_uri_stops_when_the_target_runs_out_of_segments() {
     }]);
     publish(&own_writer, 1, &[1; 8]);
     let (now, policy) = (
-        Timestamp::from_nanos(0),
-        AwaitPolicy::new(Timestamp::from_nanos(60_000_000_000)),
+        Instant::from_nanos(0),
+        AwaitPolicy::new(Instant::from_nanos(60_000_000_000)),
     );
     let body = match own.resolve(
         HlsRequest::Playlist {

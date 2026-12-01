@@ -1,8 +1,8 @@
-//! Timestamp-Based Packet Delivery (TSBPD) + Too-Late Packet Drop — SRT
+//! Instant-Based Packet Delivery (TSBPD) + Too-Late Packet Drop — SRT
 //! receiver-side delivery scheduling.
 //!
 //! Spec grounding: [`draft-sharabayko-srt-01`](https://datatracker.ietf.org/doc/html/draft-sharabayko-srt-01)
-//! §4.5 "Timestamp-Based Packet Delivery", §4.5.1 "Packet Delivery Time",
+//! §4.5 "Instant-Based Packet Delivery", §4.5.1 "Packet Delivery Time",
 //! §4.5.1.1 "TSBPD Time Base Calculation", §4.6 "Too-Late Packet Drop", and
 //! §4.7 "Drift Management" (for the `Drift` term in the `PktTsbpdTime`
 //! formula). Curated behavioral rules: `private/specs-verified/rules/srt-tsbpd.md`.
@@ -59,7 +59,7 @@
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use core::time::Duration;
 
 use crate::arq::seq;
@@ -419,12 +419,7 @@ impl TsbpdScheduler {
     /// * `pkt_timestamp` — the data packet's 32-bit timestamp (§3.1).
     /// * `now` — current receiver time since the fixed epoch (the `T_NOW`
     ///   used to decide whether `PktTsbpdTime ≤ now`).
-    pub fn feed_data(
-        &mut self,
-        seq_number: u32,
-        pkt_timestamp: u32,
-        now: Timestamp,
-    ) -> TickOutcome {
+    pub fn feed_data(&mut self, seq_number: u32, pkt_timestamp: u32, now: Instant) -> TickOutcome {
         let now_us = now.as_micros();
         let unwrapped_ts = self.unwrap_timestamp(pkt_timestamp);
 
@@ -494,7 +489,7 @@ impl TsbpdScheduler {
     /// Packets whose `PktTsbpdTime ≤ now` are released in sequence order.
     /// If too-late drop is enabled, packets whose play time has already
     /// passed the threshold are dropped instead.
-    pub fn tick(&mut self, now: Timestamp) -> TickOutcome {
+    pub fn tick(&mut self, now: Instant) -> TickOutcome {
         let now_us = now.as_micros();
         let (delivered, dropped) = self.release_ready(now_us);
         TickOutcome { delivered, dropped }
@@ -505,7 +500,7 @@ impl TsbpdScheduler {
     /// A buffered packet whose time has passed but that cannot be released
     /// (waiting for a gap with TLPKTDROP off) yields no wake-up: it is
     /// re-examined on the next event, never by a busy timer.
-    pub fn next_release_after(&self, now: Timestamp) -> Option<Duration> {
+    pub fn next_release_after(&self, now: Instant) -> Option<Duration> {
         let now_us = now.as_micros();
         self.buffer
             .values()
@@ -747,9 +742,9 @@ mod tests {
     use alloc::vec;
     use core::time::Duration;
 
-    /// A `Timestamp` at `d` microseconds since the test epoch.
-    fn ts(d: Duration) -> Timestamp {
-        Timestamp::from_micros(u64::try_from(d.as_micros()).expect("in range"))
+    /// A `Instant` at `d` microseconds since the test epoch.
+    fn ts(d: Duration) -> Instant {
+        Instant::from_micros(u64::try_from(d.as_micros()).expect("in range"))
     }
 
     const TIME_BASE: u64 = 1_000_000; // arbitrary TsbpdTimeBase
@@ -773,19 +768,19 @@ mod tests {
     fn next_release_after_is_the_earliest_future_play_time() {
         let mut s = TsbpdScheduler::new(0, 0, Duration::from_millis(DELAY_MS), 0, true, None);
         assert_eq!(
-            s.next_release_after(Timestamp::ZERO),
+            s.next_release_after(Instant::ZERO),
             None,
             "nothing buffered"
         );
-        let _ = s.feed_data(0, 0, Timestamp::ZERO);
+        let _ = s.feed_data(0, 0, Instant::ZERO);
         let t = s
-            .next_release_after(Timestamp::ZERO)
+            .next_release_after(Instant::ZERO)
             .expect("one packet buffered");
         assert_eq!(t, Duration::from_millis(DELAY_MS));
         assert_eq!(s.next_release_after(ts(t)), None, "strictly after");
         let _ = s.tick(ts(t));
         assert_eq!(
-            s.next_release_after(Timestamp::ZERO),
+            s.next_release_after(Instant::ZERO),
             None,
             "released packets leave the buffer"
         );
@@ -794,8 +789,8 @@ mod tests {
     #[test]
     fn a_stuck_gap_without_tlpktdrop_produces_no_busy_wakeup() {
         let mut s = TsbpdScheduler::new(0, 0, Duration::from_millis(DELAY_MS), 0, false, None);
-        let _ = s.feed_data(2, 0, Timestamp::ZERO); // 0 and 1 missing, drop disabled
-        let late = Timestamp::from_millis(DELAY_MS * 10);
+        let _ = s.feed_data(2, 0, Instant::ZERO); // 0 and 1 missing, drop disabled
+        let late = Instant::from_millis(DELAY_MS * 10);
         let _ = s.tick(late);
         assert_eq!(
             s.next_release_after(late),
@@ -821,23 +816,23 @@ mod tests {
 
         // Feed at now=0 — neither is deliverable yet (PktTsbpdTime is
         // in the future).
-        let outcome = s.feed_data(0, ts_a, Timestamp::ZERO);
+        let outcome = s.feed_data(0, ts_a, Instant::ZERO);
         assert!(outcome.delivered.is_empty());
         assert!(outcome.dropped.is_empty());
         assert_eq!(s.buffered_count(), 1);
 
-        let outcome = s.feed_data(1, ts_b, Timestamp::ZERO);
+        let outcome = s.feed_data(1, ts_b, Instant::ZERO);
         assert!(outcome.delivered.is_empty());
         assert!(outcome.dropped.is_empty());
         assert_eq!(s.buffered_count(), 2);
 
         // Advance clock past packet 1's PktTsbpdTime but not packet 2's.
         let pkt1_tsbpd = TIME_BASE + u64::from(ts_a) + DELAY_MS * 1000;
-        let outcome = s.tick(Timestamp::from_micros(pkt1_tsbpd));
+        let outcome = s.tick(Instant::from_micros(pkt1_tsbpd));
         assert_eq!(outcome.delivered, vec![0]);
 
         let pkt2_tsbpd = TIME_BASE + u64::from(ts_b) + DELAY_MS * 1000;
-        let outcome = s.tick(Timestamp::from_micros(pkt2_tsbpd));
+        let outcome = s.tick(Instant::from_micros(pkt2_tsbpd));
         assert_eq!(outcome.delivered, vec![1]);
         assert!(s.buffer.is_empty());
     }
@@ -851,13 +846,13 @@ mod tests {
         // `gap_skip_delivers_successor_at_its_play_time`).
         let ts = 10_000u32;
         let pkt1_tsbpd = TIME_BASE + 10_000 + DELAY_MS * 1000;
-        let outcome = s.feed_data(1, ts, Timestamp::ZERO);
+        let outcome = s.feed_data(1, ts, Instant::ZERO);
         assert!(outcome.delivered.is_empty());
         assert_eq!(s.buffered_count(), 1);
 
         // Now packet 0 arrives — tick at the same time so that both are
         // past their play time and can be delivered together.
-        let outcome = s.feed_data(0, 0, Timestamp::from_micros(pkt1_tsbpd));
+        let outcome = s.feed_data(0, 0, Instant::from_micros(pkt1_tsbpd));
         // Both should be delivered in order.
         assert_eq!(outcome.delivered, vec![0, 1]);
         assert!(s.buffer.is_empty());
@@ -873,7 +868,7 @@ mod tests {
         // Arrive now at PktTsbpdTime + threshold + 1 µs — just past the
         // drop window.
         let threshold_us = (DELAY_MS * 5).div_ceil(4) * 1000;
-        let very_late_now = Timestamp::from_micros(pkt_tsbpd + threshold_us + 1);
+        let very_late_now = Instant::from_micros(pkt_tsbpd + threshold_us + 1);
         let outcome = s.feed_data(0, 0, very_late_now);
         assert!(
             outcome.delivered.is_empty(),
@@ -899,27 +894,27 @@ mod tests {
         );
 
         // Feed packets 1 and 2 well before their play times — they buffer.
-        s.feed_data(1, 10_000, Timestamp::ZERO);
-        s.feed_data(2, 20_000, Timestamp::ZERO);
+        s.feed_data(1, 10_000, Instant::ZERO);
+        s.feed_data(2, 20_000, Instant::ZERO);
         assert_eq!(s.buffered_count(), 2);
 
         // At packet 1's play time the missing packet 0 is reported dropped
         // and packet 1 delivered — not thrown away with the gap.
         let pkt1_tsbpd = TIME_BASE + 10_000 + DELAY_MS * 1000;
-        let outcome = s.tick(Timestamp::from_micros(pkt1_tsbpd));
+        let outcome = s.tick(Instant::from_micros(pkt1_tsbpd));
         assert_eq!(outcome.delivered, vec![1]);
         assert_eq!(dropped_seqs(&outcome), vec![0]);
 
         // Packet 2 is now left sitting past its too-late threshold.
         let pkt2_tsbpd = TIME_BASE + 20_000 + DELAY_MS * 1000;
         let threshold = (DELAY_MS * 5).div_ceil(4) * 1000;
-        let outcome = s.tick(Timestamp::from_micros(pkt2_tsbpd + threshold + 1));
+        let outcome = s.tick(Instant::from_micros(pkt2_tsbpd + threshold + 1));
         assert!(outcome.delivered.is_empty());
         assert_eq!(dropped_seqs(&outcome), vec![2]);
 
         // A late duplicate of the skipped packet 0 is a no-op — the cursor
         // has already advanced past it.
-        let outcome = s.feed_data(0, 0, Timestamp::from_micros(pkt2_tsbpd + threshold * 10));
+        let outcome = s.feed_data(0, 0, Instant::from_micros(pkt2_tsbpd + threshold * 10));
         assert!(outcome.delivered.is_empty());
         assert_eq!(s.next_release(), 3);
         assert_eq!(s.buffered_count(), 0);
@@ -932,7 +927,7 @@ mod tests {
         let ts_step = 10_000u32;
         let num_packets = 5;
         for i in 0..num_packets {
-            s.feed_data(i, ts_step * i, Timestamp::ZERO);
+            s.feed_data(i, ts_step * i, Instant::ZERO);
         }
         // All are buffered.
         assert_eq!(s.buffered_count(), num_packets as usize);
@@ -940,7 +935,7 @@ mod tests {
         // Tick past the last packet's play time.
         let last_tsbpd =
             TIME_BASE + u64::from(ts_step) * (num_packets - 1) as u64 + DELAY_MS * 1000;
-        let outcome = s.tick(Timestamp::from_micros(last_tsbpd));
+        let outcome = s.tick(Instant::from_micros(last_tsbpd));
         assert_eq!(outcome.delivered, (0..num_packets).collect::<Vec<_>>());
     }
 
@@ -968,10 +963,10 @@ mod tests {
         // (`0x1_0000_0000 - 0xFFFF_FF00 + 500 = 256 + 500 = 756`).
         let past_wrap: u32 = 500;
 
-        let outcome = s.feed_data(0, near_wrap, Timestamp::ZERO);
+        let outcome = s.feed_data(0, near_wrap, Instant::ZERO);
         assert!(outcome.delivered.is_empty());
 
-        let outcome = s.feed_data(1, past_wrap, Timestamp::ZERO);
+        let outcome = s.feed_data(1, past_wrap, Instant::ZERO);
         assert!(outcome.delivered.is_empty());
         assert_eq!(s.buffered_count(), 2);
 
@@ -980,15 +975,15 @@ mod tests {
         // play time ~71 minutes BEFORE pkt0's, so it would be released the
         // instant pkt0 is — that is what the checkpoints below pin down.
         let pkt0_tsbpd = TIME_BASE + u64::from(near_wrap) + DELAY_MS * 1000;
-        let outcome = s.tick(Timestamp::from_micros(pkt0_tsbpd));
+        let outcome = s.tick(Instant::from_micros(pkt0_tsbpd));
         assert_eq!(
             outcome.delivered,
             vec![0],
             "at pkt0's play time only pkt0 is due"
         );
-        let outcome = s.tick(Timestamp::from_micros(pkt0_tsbpd + 755));
+        let outcome = s.tick(Instant::from_micros(pkt0_tsbpd + 755));
         assert!(outcome.delivered.is_empty(), "pkt1 is 756 µs later");
-        let outcome = s.tick(Timestamp::from_micros(pkt0_tsbpd + 756));
+        let outcome = s.tick(Instant::from_micros(pkt0_tsbpd + 756));
         assert_eq!(outcome.delivered, vec![1]);
     }
 
@@ -1055,10 +1050,10 @@ mod tests {
     #[test]
     fn a_reordered_pre_wrap_packet_keeps_its_play_time_before_the_first_post_wrap_one() {
         let mut s = TsbpdScheduler::new(0, 0, Duration::from_millis(DELAY_MS), 0, false, None);
-        let _ = s.feed_data(1, 5, Timestamp::ZERO);
-        let _ = s.feed_data(0, u32::MAX - 15, Timestamp::ZERO);
+        let _ = s.feed_data(1, 5, Instant::ZERO);
+        let _ = s.feed_data(0, u32::MAX - 15, Instant::ZERO);
         assert_eq!(
-            s.next_release_after(Timestamp::ZERO),
+            s.next_release_after(Instant::ZERO),
             Some(Duration::from_micros(DELAY_MS * 1000 - 16)),
             "16 us before the wrap point, so before the epoch the post-wrap packet seeded"
         );
@@ -1087,7 +1082,7 @@ mod tests {
         // Feed a packet very late but with tlpktdrop disabled.
         let ts = 0u32;
         let very_late_now =
-            Timestamp::from_micros(TIME_BASE + u64::from(ts) + DELAY_MS * 1000 + 1_000_000);
+            Instant::from_micros(TIME_BASE + u64::from(ts) + DELAY_MS * 1000 + 1_000_000);
         let outcome = s.feed_data(0, ts, very_late_now);
         // Should be delivered (not dropped) because tlpktdrop is disabled.
         assert_eq!(outcome.delivered, vec![0]);
@@ -1113,20 +1108,18 @@ mod tests {
         s.feed_data(
             1,
             10_000,
-            Timestamp::from_micros(TIME_BASE + 10_000 + DELAY_MS * 1000),
+            Instant::from_micros(TIME_BASE + 10_000 + DELAY_MS * 1000),
         );
         s.feed_data(
             2,
             20_000,
-            Timestamp::from_micros(TIME_BASE + 20_000 + DELAY_MS * 1000),
+            Instant::from_micros(TIME_BASE + 20_000 + DELAY_MS * 1000),
         );
         assert!(s.has_gap());
         assert_eq!(s.buffered_count(), 2);
 
         // Even ticking far in the future should not deliver without packet 0.
-        let outcome = s.tick(Timestamp::from_micros(
-            TIME_BASE + 100_000 + DELAY_MS * 1000,
-        ));
+        let outcome = s.tick(Instant::from_micros(TIME_BASE + 100_000 + DELAY_MS * 1000));
         assert!(outcome.delivered.is_empty());
         assert!(s.has_gap());
     }
@@ -1137,12 +1130,12 @@ mod tests {
         // its play time, the missing positions before it are dropped and IT
         // is delivered — not thrown away with the gap.
         let mut s = sched(); // too-late drop enabled
-        s.feed_data(1, 10_000, Timestamp::ZERO);
-        s.feed_data(2, 20_000, Timestamp::ZERO);
+        s.feed_data(1, 10_000, Instant::ZERO);
+        s.feed_data(2, 20_000, Instant::ZERO);
         assert_eq!(s.buffered_count(), 2);
 
         let pkt1_tsbpd = TIME_BASE + 10_000 + DELAY_MS * 1000;
-        let outcome = s.tick(Timestamp::from_micros(pkt1_tsbpd));
+        let outcome = s.tick(Instant::from_micros(pkt1_tsbpd));
         assert_eq!(
             outcome.delivered,
             vec![1],
@@ -1155,7 +1148,7 @@ mod tests {
         );
 
         let pkt2_tsbpd = TIME_BASE + 20_000 + DELAY_MS * 1000;
-        let outcome = s.tick(Timestamp::from_micros(pkt2_tsbpd));
+        let outcome = s.tick(Instant::from_micros(pkt2_tsbpd));
         assert_eq!(outcome.delivered, vec![2]);
     }
 
@@ -1163,7 +1156,7 @@ mod tests {
     fn duplicate_arrival_does_not_advance_clock() {
         let mut s = sched();
         let ts = 0u32;
-        let now = Timestamp::from_micros(TIME_BASE + DELAY_MS * 1000);
+        let now = Instant::from_micros(TIME_BASE + DELAY_MS * 1000);
         s.feed_data(0, ts, now);
         assert_eq!(s.buffered_count(), 0); // delivered immediately
 
@@ -1185,7 +1178,7 @@ mod tests {
             s.feed_data(
                 first_seq + i,
                 i * 1000,
-                Timestamp::from_micros(u64::try_from(arrival).unwrap()),
+                Instant::from_micros(u64::try_from(arrival).unwrap()),
             );
         }
     }
@@ -1255,7 +1248,7 @@ mod tests {
         s.feed_data(
             DRIFT_SAMPLE_COUNT - 1,
             999 * 1000,
-            Timestamp::from_micros(u64::try_from(predicted + 999 * 2).unwrap()),
+            Instant::from_micros(u64::try_from(predicted + 999 * 2).unwrap()),
         );
         assert_eq!(s.drift_us(), 999);
         assert_eq!(
@@ -1278,7 +1271,7 @@ mod tests {
             false,
             None,
         );
-        let t = Timestamp::from_micros(u64::try_from(TIME_BASE_I64).unwrap());
+        let t = Instant::from_micros(u64::try_from(TIME_BASE_I64).unwrap());
         s.feed_data(0, 0, t);
         assert_eq!(s.drift_sample_count, 1, "the first packet is a sample");
         s.feed_data(5, 5_000, t); // jumps a gap
@@ -1332,10 +1325,10 @@ mod tests {
             // The wire field is the true value modulo 2^32.
             let raw = u32::try_from(true_ts & 0xFFFF_FFFF).unwrap();
             last_now = true_ts + 10_000;
-            let out = s.feed_data(i, raw, Timestamp::from_micros(last_now));
+            let out = s.feed_data(i, raw, Instant::from_micros(last_now));
             dropped.extend(out.dropped.iter().map(|d| d.seq_number));
         }
-        let out = s.tick(Timestamp::from_micros(last_now + DELAY_MS * 1000));
+        let out = s.tick(Instant::from_micros(last_now + DELAY_MS * 1000));
         dropped.extend(out.dropped.iter().map(|d| d.seq_number));
         assert!(dropped.is_empty(), "dropped across the wrap: {dropped:?}");
         assert_eq!(s.next_release(), PACKETS, "every packet was released");
@@ -1367,13 +1360,13 @@ mod tests {
         let pkt_tsbpd = TIME_BASE + DELAY_MS * 1000;
 
         let mut s = sched();
-        let out = s.feed_data(0, 0, Timestamp::from_micros(pkt_tsbpd + threshold_us));
+        let out = s.feed_data(0, 0, Instant::from_micros(pkt_tsbpd + threshold_us));
         assert!(out.dropped.is_empty(), "the boundary packet is kept");
         assert_eq!(out.delivered, vec![0], "the boundary packet is delivered");
         assert_eq!(s.buffered_count(), 0);
 
         let mut s = sched();
-        let out = s.feed_data(0, 0, Timestamp::from_micros(pkt_tsbpd + threshold_us + 1));
+        let out = s.feed_data(0, 0, Instant::from_micros(pkt_tsbpd + threshold_us + 1));
         assert_eq!(dropped_seqs(&out), vec![0]);
         assert_eq!(s.buffered_count(), 0);
     }
@@ -1386,14 +1379,14 @@ mod tests {
         let pkt_tsbpd = TIME_BASE + DELAY_MS * 1000;
 
         let mut s = sched();
-        let _ = s.feed_data(0, 0, Timestamp::ZERO);
-        let out = s.tick(Timestamp::from_micros(pkt_tsbpd + threshold_us));
+        let _ = s.feed_data(0, 0, Instant::ZERO);
+        let out = s.tick(Instant::from_micros(pkt_tsbpd + threshold_us));
         assert_eq!(out.delivered, vec![0]);
         assert!(out.dropped.is_empty());
 
         let mut s = sched();
-        let _ = s.feed_data(0, 0, Timestamp::ZERO);
-        let out = s.tick(Timestamp::from_micros(pkt_tsbpd + threshold_us + 1));
+        let _ = s.feed_data(0, 0, Instant::ZERO);
+        let out = s.tick(Instant::from_micros(pkt_tsbpd + threshold_us + 1));
         assert_eq!(dropped_seqs(&out), vec![0]);
         assert!(out.delivered.is_empty());
     }

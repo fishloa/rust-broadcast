@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use broadcast_common::{Demand, Stage};
+use broadcast_core::stage::{self, Demand, Stage};
 use broadcast_core::timescale::Timescale;
 use container_probe::{Format, Probe};
 use media_plane::file_source::*;
@@ -94,13 +94,13 @@ fn loop_refill_keeps_dts_monotonic_across_loop_point() {
         .expect("fixture must have playable samples");
 
     // Pass the one-time setup gate, then collect pass 0's samples.
-    let _ = sess.feed((), broadcast_common::Timestamp::from_nanos(0));
+    let _ = sess.feed((), stage::Instant::from_nanos(0));
     let _setup = drain_dts(&mut sess);
     let pass0 = drain_dts(&mut sess);
     assert!(!pass0.is_empty(), "pass 0 must emit samples");
 
     // Trigger the loop refill (pass 1, offset advanced) and collect it.
-    let _ = sess.feed((), broadcast_common::Timestamp::from_nanos(0));
+    let _ = sess.feed((), stage::Instant::from_nanos(0));
     let pass1 = drain_dts(&mut sess);
     assert_eq!(
         pass0.len(),
@@ -133,12 +133,12 @@ fn no_loop_drains_once_then_stops() {
     let parsed = demux_fixture();
     let mut sess = FileIngestSession::new(parsed, ProgramId(0), false, false)
         .expect("fixture must have playable samples");
-    let _ = sess.feed((), broadcast_common::Timestamp::from_nanos(0));
+    let _ = sess.feed((), stage::Instant::from_nanos(0));
     let _setup = drain_dts(&mut sess);
     let pass0 = drain_dts(&mut sess);
     assert!(!pass0.is_empty());
     // A further feed must not refill (loop is off); poll stays empty.
-    let _ = sess.feed((), broadcast_common::Timestamp::from_nanos(0));
+    let _ = sess.feed((), stage::Instant::from_nanos(0));
     assert_eq!(drain_dts(&mut sess).len(), 0, "loop:false must not refill");
 }
 
@@ -155,14 +155,14 @@ fn queue_length_stays_bounded_across_passes() {
     assert!(first > 0, "pass 0 fills the queue");
 
     // Pass the setup gate once.
-    let _ = sess.feed((), broadcast_common::Timestamp::from_nanos(0));
+    let _ = sess.feed((), stage::Instant::from_nanos(0));
     let _ = drain_dts(&mut sess);
     let _ = drain_dts(&mut sess);
 
     // Run several passes; after each refill the queue is the same size.
     for _ in 0..5 {
         let _ = drain_dts(&mut sess); // drain the current pass
-        let _ = sess.feed((), broadcast_common::Timestamp::from_nanos(0)); // refill for next
+        let _ = sess.feed((), stage::Instant::from_nanos(0)); // refill for next
         let after = sess.queue_len();
         assert_eq!(
             after, first,
@@ -324,12 +324,12 @@ fn second_loop_pass_continues_at_span_plus_one_frame() {
 
     let mut sess = FileIngestSession::new(parsed, ProgramId(0), true, false)
         .expect("fixture must have playable samples");
-    let _ = sess.feed((), broadcast_common::Timestamp::from_nanos(0));
+    let _ = sess.feed((), stage::Instant::from_nanos(0));
     let _setup = drain_dts(&mut sess);
     let pass0: Vec<i64> = drain_dts(&mut sess).into_iter().map(|(_, d)| d).collect();
     assert_eq!(pass0, vec![0, 1024]);
 
-    let _ = sess.feed((), broadcast_common::Timestamp::from_nanos(0));
+    let _ = sess.feed((), stage::Instant::from_nanos(0));
     let pass1: Vec<i64> = drain_dts(&mut sess).into_iter().map(|(_, d)| d).collect();
     assert_eq!(
         pass1,
@@ -431,7 +431,7 @@ fn a_due_burst_is_drained_in_bounded_steps_without_overflowing_the_ring() {
     let mut driver = media_plane::ingress::IngestDriver::new(
         session,
         test_harness::plane::ingest_config(media_plane::ingress::HandshakePolicy::establish_by(
-            broadcast_common::Timestamp::from_nanos(u64::MAX),
+            stage::Instant::from_nanos(u64::MAX),
         ))
         .with_trunk(
             test_harness::plane::trunk_config()
@@ -439,7 +439,7 @@ fn a_due_burst_is_drained_in_bounded_steps_without_overflowing_the_ring() {
         )
         .with_max_programs(std::num::NonZeroUsize::MIN),
     );
-    driver.feed((), broadcast_common::Timestamp::ZERO);
+    driver.feed((), stage::Instant::ZERO);
     let trunk = driver
         .trunk(ProgramId(0))
         .cloned()
@@ -476,7 +476,7 @@ fn a_due_burst_is_drained_in_bounded_steps_without_overflowing_the_ring() {
     while delivered < burst {
         feeds += 1;
         assert!(feeds <= burst, "no progress draining the burst");
-        driver.feed((), broadcast_common::Timestamp::ZERO);
+        driver.feed((), stage::Instant::ZERO);
         let mut this_feed = 0usize;
         while let Some(item) = cursor.poll() {
             match item {
@@ -722,7 +722,7 @@ fn drained_requires_a_started_finite_emptied_file() {
     let mut sess = FileIngestSession::new(one_track_file(&[0, 3000]), ProgramId(0), false, false)
         .expect("playable samples");
     assert!(!sess.drained(), "a fresh session has not started");
-    let _ = sess.feed((), broadcast_common::Timestamp::ZERO);
+    let _ = sess.feed((), stage::Instant::ZERO);
     assert!(matches!(sess.poll(), Some(SessionEvent::Established)));
     assert!(matches!(sess.poll(), Some(SessionEvent::NewProgram { .. })));
     assert!(!sess.drained(), "announced but not yet started");
@@ -733,7 +733,7 @@ fn drained_requires_a_started_finite_emptied_file() {
 
     let mut looped = FileIngestSession::new(one_track_file(&[0, 3000]), ProgramId(0), true, false)
         .expect("playable samples");
-    let _ = looped.feed((), broadcast_common::Timestamp::ZERO);
+    let _ = looped.feed((), stage::Instant::ZERO);
     while looped.poll().is_some() {}
     assert!(
         !looped.drained(),
@@ -755,7 +755,7 @@ fn paced_poll_holds_samples_until_their_instant() {
     )
     .expect("playable samples");
     assert_eq!(sess.next_due(), None, "no pass baseline before start");
-    let _ = sess.feed((), broadcast_common::Timestamp::ZERO);
+    let _ = sess.feed((), stage::Instant::ZERO);
     assert!(matches!(sess.poll(), Some(SessionEvent::Established)));
     assert!(matches!(sess.poll(), Some(SessionEvent::NewProgram { .. })));
     assert!(sess.poll().is_none(), "the start gate ends this drain");
@@ -790,7 +790,7 @@ fn paced_poll_holds_samples_until_their_instant() {
 fn unpaced_session_has_no_due_instant() {
     let mut sess = FileIngestSession::new(one_track_file(&[0, 3000]), ProgramId(0), false, false)
         .expect("playable samples");
-    let _ = sess.feed((), broadcast_common::Timestamp::ZERO);
+    let _ = sess.feed((), stage::Instant::ZERO);
     assert!(matches!(sess.poll(), Some(SessionEvent::Established)));
     assert!(matches!(sess.poll(), Some(SessionEvent::NewProgram { .. })));
     assert!(sess.poll().is_none());
@@ -807,7 +807,7 @@ fn paced_sample_times_are_measured_from_the_file_start() {
     let mut sess =
         FileIngestSession::new(one_track_file(&[9000, 12000]), ProgramId(0), false, true)
             .expect("playable samples");
-    let _ = sess.feed((), broadcast_common::Timestamp::ZERO);
+    let _ = sess.feed((), stage::Instant::ZERO);
     assert!(matches!(sess.poll(), Some(SessionEvent::Established)));
     assert!(matches!(sess.poll(), Some(SessionEvent::NewProgram { .. })));
     assert!(sess.poll().is_none());
@@ -838,13 +838,13 @@ fn loop_refill_advances_the_wall_clock_baseline_by_one_pass() {
         true,
     )
     .expect("playable samples");
-    let _ = sess.feed((), broadcast_common::Timestamp::ZERO);
+    let _ = sess.feed((), stage::Instant::ZERO);
     assert!(matches!(sess.poll(), Some(SessionEvent::Established)));
     assert!(matches!(sess.poll(), Some(SessionEvent::NewProgram { .. })));
     assert!(sess.poll().is_none());
     let first = sess.pass_wall_start.expect("a paced pass has a baseline");
     sess.queue.clear();
-    let _ = sess.feed((), broadcast_common::Timestamp::ZERO);
+    let _ = sess.feed((), stage::Instant::ZERO);
     let second = sess.pass_wall_start.expect("a paced pass has a baseline");
     assert_eq!(
         second.duration_since(first),

@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use broadcast_common::{Stage, Timestamp};
+use broadcast_core::stage::{self, Stage};
 use broadcast_core::timescale::Timescale;
 use media_plane::file_source::{FileReaderError, PassRange, advance_offsets};
 use media_plane::file_stream::{
@@ -76,8 +76,7 @@ struct Emitted {
 fn mux_ts(media: &Media) -> Vec<u8> {
     let mut stage = transmux::TsMuxStage::new(Some(transmux::DEFAULT_PSI_INTERVAL), u64::MAX);
     let out =
-        test_harness::collect::drive(&mut stage, media, broadcast_common::stage::Timestamp::ZERO)
-            .expect("mux to TS");
+        test_harness::collect::drive(&mut stage, media, stage::Instant::ZERO).expect("mux to TS");
     let mut bytes = Vec::new();
     for output in out {
         if let transmux::mux_stage::MuxOutput::Bytes(chunk) = output {
@@ -114,7 +113,7 @@ fn old_path(bytes: &[u8]) -> Vec<Emitted> {
     let mut out = Vec::new();
     for _pass in 0..PASSES {
         session
-            .feed((), Timestamp::ZERO)
+            .feed((), stage::Instant::ZERO)
             .expect("whole-file session feed");
         // The first poll call ends after `NewProgram` (the driver's
         // `advance_route` step sits between it and the first sample), so the
@@ -162,7 +161,7 @@ fn drive(session: &mut StreamingFileSession, bytes: &[u8], chunk: usize) -> Vec<
             FileDemand::Bytes => {
                 if offset >= bytes.len() {
                     session
-                        .feed(FileInput::Eof, Timestamp::ZERO)
+                        .feed(FileInput::Eof, stage::Instant::ZERO)
                         .expect("end of input");
                 } else {
                     offset = feed_chunk(session, bytes, offset, chunk);
@@ -177,7 +176,7 @@ fn drive(session: &mut StreamingFileSession, bytes: &[u8], chunk: usize) -> Vec<
                             offset: at,
                             bytes: bytes[start..end].to_vec().into(),
                         },
-                        Timestamp::ZERO,
+                        stage::Instant::ZERO,
                     )
                     .expect("byte range");
             }
@@ -186,7 +185,7 @@ fn drive(session: &mut StreamingFileSession, bytes: &[u8], chunk: usize) -> Vec<
             }
             FileDemand::Eof => {
                 session
-                    .feed(FileInput::Eof, Timestamp::ZERO)
+                    .feed(FileInput::Eof, stage::Instant::ZERO)
                     .expect("end of input");
             }
             FileDemand::Wait => {
@@ -229,7 +228,7 @@ fn eof_when_exhausted(
 ) -> bool {
     if offset >= len && !sent {
         session
-            .feed(FileInput::Eof, Timestamp::ZERO)
+            .feed(FileInput::Eof, stage::Instant::ZERO)
             .expect("end of input");
         return true;
     }
@@ -244,7 +243,7 @@ fn feed_chunk(
 ) -> usize {
     let end = offset.saturating_add(chunk).min(bytes.len());
     session
-        .feed(FileInput::Bytes(&bytes[offset..end]), Timestamp::ZERO)
+        .feed(FileInput::Bytes(&bytes[offset..end]), stage::Instant::ZERO)
         .expect("session feed");
     end
 }
@@ -595,7 +594,7 @@ fn events_start_established_then_new_program_then_samples() {
             FileDemand::Bytes => {
                 if offset >= bytes.len() {
                     session
-                        .feed(FileInput::Eof, Timestamp::ZERO)
+                        .feed(FileInput::Eof, stage::Instant::ZERO)
                         .expect("end of input");
                 } else {
                     offset = feed_chunk(&mut session, &bytes, offset, CHUNK);
@@ -695,7 +694,7 @@ fn an_untimed_data_track_is_released_in_arrival_order_and_does_not_stall() {
             FileDemand::Bytes => {
                 if offset >= bytes.len() {
                     session
-                        .feed(FileInput::Eof, Timestamp::ZERO)
+                        .feed(FileInput::Eof, stage::Instant::ZERO)
                         .expect("end of input");
                 } else {
                     offset = feed_chunk(&mut session, &bytes, offset, chunk);
@@ -771,11 +770,11 @@ fn no_playable_samples_is_a_typed_error_after_the_first_pass() {
         limits(),
     );
     session
-        .feed(FileInput::Bytes(&bytes), Timestamp::ZERO)
+        .feed(FileInput::Bytes(&bytes), stage::Instant::ZERO)
         .expect("feed PSI-only TS");
     while session.poll().is_some() {}
     let err = session
-        .feed(FileInput::Eof, Timestamp::ZERO)
+        .feed(FileInput::Eof, stage::Instant::ZERO)
         .expect_err("a file with no timed samples fails");
     assert!(matches!(err, FileReaderError::NoPlayableSamples));
     assert_ne!(session.file_demand(), FileDemand::Rewind);
@@ -811,7 +810,7 @@ fn truncated_tail_plays_whole_samples_and_loops_cleanly() {
             FileDemand::Bytes => {
                 if offset >= cut {
                     session
-                        .feed(FileInput::Eof, Timestamp::ZERO)
+                        .feed(FileInput::Eof, stage::Instant::ZERO)
                         .expect("end of input");
                 } else {
                     offset = feed_chunk(&mut session, &bytes[..cut], offset, 4096);
@@ -967,7 +966,7 @@ fn a_track_set_change_between_passes_is_reannounced() {
             FileDemand::Bytes => {
                 if offset >= bytes.len() {
                     session
-                        .feed(FileInput::Eof, Timestamp::ZERO)
+                        .feed(FileInput::Eof, stage::Instant::ZERO)
                         .expect("end of input");
                 } else {
                     offset = feed_chunk(&mut session, bytes, offset, CHUNK);
@@ -1055,7 +1054,7 @@ fn paced_sample_is_not_released_before_it_is_due() {
             FileDemand::Bytes => {
                 if offset >= bytes.len() {
                     session
-                        .feed(FileInput::Eof, Timestamp::ZERO)
+                        .feed(FileInput::Eof, stage::Instant::ZERO)
                         .expect("end of input");
                 } else {
                     offset = feed_chunk(&mut session, &bytes, offset, CHUNK);
@@ -1115,13 +1114,13 @@ fn drive_mp4(bytes: &[u8], limits: FileStreamLimits) -> Vec<Emitted> {
                             offset,
                             bytes: bytes::Bytes::copy_from_slice(slice),
                         },
-                        Timestamp::ZERO,
+                        stage::Instant::ZERO,
                     )
                     .expect("MP4 range feed");
             }
             FileDemand::Eof => {
                 session
-                    .feed(FileInput::Eof, Timestamp::ZERO)
+                    .feed(FileInput::Eof, stage::Instant::ZERO)
                     .expect("MP4 end of input");
             }
             FileDemand::Wait => {}

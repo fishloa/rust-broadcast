@@ -12,12 +12,12 @@
 use std::path::PathBuf;
 
 use broadcast_common::bounded::{Limit, read_file_bounded, read_file_bounded_string};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use smooth_runtime::{Action, FetchFailure, Output, SmoothClient, SmoothClientConfig};
 
 /// The example's microsecond clock as the client's `now`.
-fn now(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn now(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 const FIXTURE_DIR: &str = "../fixtures/smooth/av";

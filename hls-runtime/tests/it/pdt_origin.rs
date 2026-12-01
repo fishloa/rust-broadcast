@@ -4,7 +4,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use broadcast_hls::MediaPlaylist;
 use bytes::Bytes;
 use hls_runtime::server::{
@@ -54,7 +54,7 @@ fn seg(writer: &SegmentWriter, seq: u32, secs: f64, discontinuous: bool) {
             Bytes::from(vec![seq as u8; 8]),
             SegmentSeq::new(seq),
             Duration::from_secs_f64(secs),
-            Timestamp::from_nanos(0),
+            Instant::from_nanos(0),
             discontinuous,
         ))
         .expect("publish");
@@ -70,10 +70,10 @@ fn part(writer: &SegmentWriter, seg_no: u32, idx: u32) {
     ));
 }
 
-fn patient() -> (Timestamp, AwaitPolicy) {
+fn patient() -> (Instant, AwaitPolicy) {
     (
-        Timestamp::from_nanos(1),
-        AwaitPolicy::new(Timestamp::from_nanos(60_000_000_000)),
+        Instant::from_nanos(1),
+        AwaitPolicy::new(Instant::from_nanos(60_000_000_000)),
     )
 }
 
@@ -240,7 +240,7 @@ fn discontinuity_sequence_zero_on_iframe_playlist() {
                 Bytes::from(bytes),
                 SegmentSeq::new(i + 1),
                 Duration::from_secs(1),
-                Timestamp::from_nanos(0),
+                Instant::from_nanos(0),
                 false,
             ))
             .expect("publish");

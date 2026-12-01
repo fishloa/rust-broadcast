@@ -9,7 +9,7 @@ use core::time::Duration;
 
 use crate::config::{PolicyConfig, Q8_SHIFT, mul_q};
 use crate::time::{instant_micros, micros_as_duration, window_micros};
-use broadcast_common::units::MICROS_PER_SEC;
+use broadcast_core::units::MICROS_PER_SEC;
 
 /// Target follower and threshold calculator.
 #[derive(Clone, Copy, Debug)]

@@ -19,7 +19,7 @@ use axum::extract::{Path as AxumPath, State};
 use axum::http::{HeaderMap, Method, StatusCode as AxumStatus, header};
 use axum::response::{IntoResponse, Response as AxumResponse};
 use axum::routing::get;
-use broadcast_common::Timestamp;
+use broadcast_core::stage;
 use headers::HeaderMapExt;
 use media_plane::ingress::HandshakePolicy;
 use media_plane::trunk::{SampleCursorItem, TrunkConfig};
@@ -50,7 +50,7 @@ fn trunk_config() -> TrunkConfig {
 }
 
 fn handshake() -> HandshakePolicy {
-    HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX))
+    HandshakePolicy::establish_by(stage::Instant::from_nanos(u64::MAX))
 }
 
 fn fixture(rel: &str) -> PathBuf {

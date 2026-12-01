@@ -26,7 +26,7 @@ pub const PTS_MAX: u64 = PTS_MODULUS - 1;
 pub const DURATION_40_MAX: u64 = (1 << 40) - 1;
 
 /// Nanoseconds per second.
-const NANOS_PER_SECOND: u128 = broadcast_common::units::NANOS_PER_SEC as u128;
+const NANOS_PER_SECOND: u128 = broadcast_core::units::NANOS_PER_SEC as u128;
 const PTS_FLAG_MASK: u8 = 0x80;
 /// The 6 reserved bits set to 1 after the pts_time flag.
 const PTS_RESERVED_BITS: u8 = 0x7E;

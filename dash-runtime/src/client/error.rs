@@ -2,8 +2,8 @@
 //! core classifies it ([`FailureClass`]) and the errors the `on_*` calls
 //! return ([`Error`]).
 
-use broadcast_common::stage::Timestamp;
 use broadcast_core::impl_spec_display;
+use broadcast_core::stage::Instant;
 use thiserror::Error;
 
 use super::action::{ResourceId, UtcId};
@@ -78,7 +78,7 @@ pub enum FailureClass {
     /// does nothing.
     NotYetAvailable {
         /// Monotonic instant at which the segment is requested again.
-        retry_at: Timestamp,
+        retry_at: Instant,
     },
     /// A live segment that left the time-shift window before it was fetched:
     /// not counted and not retried. The client continues at the oldest

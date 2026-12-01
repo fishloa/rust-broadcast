@@ -85,8 +85,8 @@ use mpeg_ts::pid::Pid;
 use broadcast_common::clock33::Clock33;
 #[cfg(test)]
 use broadcast_common::crc32_mpeg2;
-use broadcast_common::stage::{Stage, Timestamp};
 use broadcast_core::Serialize;
+use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::{Rounding, Timescale, rescale_i64, rescale_u64};
 use mpeg_pes::{Dts, PesHeader, PesPacket, Pts, StreamId};
 use mpeg_ts::mux::SectionPacketiser;
@@ -1094,7 +1094,7 @@ impl Stage for TsMuxStage {
     type Out = MuxOutput;
     type Error = Error;
 
-    fn feed(&mut self, input: MuxInput, _now: Timestamp) -> Result<()> {
+    fn feed(&mut self, input: MuxInput, _now: Instant) -> Result<()> {
         match input {
             MuxInput::Track(spec) => self.announce(*spec),
             MuxInput::Sample { track, sample } => self.push_sample(track, sample),
@@ -1135,7 +1135,7 @@ impl Stage for TsMuxStage {
 #[cfg(test)]
 pub(crate) fn mux_media_with(media: &Media, psi_interval: Option<Duration>) -> Result<Vec<u8>> {
     let mut stage = TsMuxStage::new(psi_interval, u64::MAX);
-    let outputs = crate::collect::drive(&mut stage, media, Timestamp::ZERO)?;
+    let outputs = crate::collect::drive(&mut stage, media, Instant::ZERO)?;
     let mut bytes = Vec::new();
     for output in outputs {
         if let MuxOutput::Bytes(chunk) = output {
@@ -3169,17 +3169,14 @@ mod tests {
             let mut stage = TsMuxStage::new(None, u64::MAX);
             for track in &tracks {
                 stage
-                    .feed(
-                        MuxInput::Track(Box::new(track.spec.clone())),
-                        Timestamp::ZERO,
-                    )
+                    .feed(MuxInput::Track(Box::new(track.spec.clone())), Instant::ZERO)
                     .expect("announce");
             }
             let mut bytes = Vec::new();
             for index in 0..SAMPLES {
                 if index == SAMPLES_BEFORE_BREAK {
                     stage
-                        .feed(MuxInput::Discontinuity { track: break_on }, Timestamp::ZERO)
+                        .feed(MuxInput::Discontinuity { track: break_on }, Instant::ZERO)
                         .expect("mark the break");
                 }
                 for track in &tracks {
@@ -3189,7 +3186,7 @@ mod tests {
                                 track: track.spec.track_id,
                                 sample: track.samples[index].clone(),
                             },
-                            Timestamp::ZERO,
+                            Instant::ZERO,
                         )
                         .expect("sample");
                 }

@@ -1,7 +1,7 @@
 use std::time::Duration;
 use url::Url;
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 
 use broadcast_client::{Config, ConfigField, Error, Session, SourceKind};
 use broadcast_common::timeouts::Timeouts;
@@ -127,7 +127,7 @@ fn a_zero_bound_is_floored_for_every_protocol() {
         Session::open(
             Url::parse("srt://127.0.0.1:9000").unwrap(),
             srt,
-            Timestamp::from_micros(0)
+            Instant::from_micros(0)
         )
         .is_err(),
         "a zero SRT bound is rejected when the session opens"
@@ -170,7 +170,7 @@ fn tracks_hold_accepts_a_max_equal_to_quiet_and_rejects_one_below_it() {
         Session::open(
             Url::parse("http://h/live.ts").unwrap(),
             config,
-            Timestamp::from_micros(0),
+            Instant::from_micros(0),
         )
         .map(|_| ())
     };

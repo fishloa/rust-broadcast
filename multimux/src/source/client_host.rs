@@ -21,7 +21,7 @@ use broadcast_client::{
     Action, AttemptFailure, Config, ConnId, Error, Event, RequestPhase, Session, Status,
     TransportError,
 };
-use broadcast_common::{Demand, Stage, Timestamp};
+use broadcast_core::stage::{self, Demand, Stage};
 use futures_util::StreamExt;
 use media_plane::ingress::{IngestDriver, IngestSession, SessionEvent};
 use rustls_platform_verifier::BuilderVerifierExt;
@@ -118,7 +118,7 @@ impl Stage for EventIngest {
     type Out = SessionEvent;
     type Error = Infallible;
 
-    fn feed(&mut self, input: Event, _now: Timestamp) -> Result<(), Infallible> {
+    fn feed(&mut self, input: Event, _now: stage::Instant) -> Result<(), Infallible> {
         match input {
             Event::Tracks(specs) => {
                 if let Some(stitch) = self.stitch.as_mut() {
@@ -254,13 +254,13 @@ impl SessionStep {
     ) -> Result<Self, MultimuxError> {
         config.preemptive_basic = true;
         let start = Instant::now();
-        let now = Timestamp::from_micros(0);
+        let now = stage::Instant::from_micros(0);
         let mut session = Session::open(
             Url::parse(url).map_err(|e| MultimuxError::Connect {
                 reason: format!("{}: {e}", labels.what),
             })?,
             config,
-            Timestamp::from_micros(0),
+            stage::Instant::from_micros(0),
         )
         .map_err(|e| match e {
             Error::InvalidConfig(field) => MultimuxError::ConfigInvalid {
@@ -318,8 +318,8 @@ impl SessionStep {
     }
 
     /// The host clock as the session's `now`.
-    fn now(&self) -> Timestamp {
-        Timestamp::from_micros(self.now_us())
+    fn now(&self) -> stage::Instant {
+        stage::Instant::from_micros(self.now_us())
     }
 
     /// Takes the session's instants from `clock` (monotonic microseconds since the source opened,
@@ -335,9 +335,9 @@ impl SessionStep {
     pub(crate) fn with_clock_resync(mut self, resync: Option<Duration>) -> Self {
         self.resync = resync;
         self.next_anchor_us = match resync {
-            Some(span) => Timestamp::from_micros(self.now_us())
+            Some(span) => stage::Instant::from_micros(self.now_us())
                 .checked_add(span)
-                .map_or(u64::MAX, Timestamp::as_micros),
+                .map_or(u64::MAX, stage::Instant::as_micros),
             None => u64::MAX,
         };
         self
@@ -349,12 +349,12 @@ impl SessionStep {
         if let Ok(read) = jiff::Timestamp::from_microsecond(i64::try_from(unix).unwrap_or(i64::MAX))
         {
             self.session
-                .set_wall_clock(Timestamp::from_micros(now), read);
+                .set_wall_clock(stage::Instant::from_micros(now), read);
         }
         self.next_anchor_us = match self.resync {
-            Some(span) => Timestamp::from_micros(now)
+            Some(span) => stage::Instant::from_micros(now)
                 .checked_add(span)
-                .map_or(u64::MAX, Timestamp::as_micros),
+                .map_or(u64::MAX, stage::Instant::as_micros),
             None => u64::MAX,
         };
     }
@@ -1068,7 +1068,7 @@ mod tests {
         )
         .expect("open");
         let conn = loop {
-            match step.session.poll(Timestamp::from_micros(0)) {
+            match step.session.poll(stage::Instant::from_micros(0)) {
                 Some(Action::HttpRequest { conn, .. }) => break conn,
                 Some(_) => {}
                 None => panic!("the session issued no request"),
@@ -1079,12 +1079,12 @@ mod tests {
             conn,
             http::StatusCode::OK,
             &http::HeaderMap::new(),
-            Timestamp::from_micros(1),
+            stage::Instant::from_micros(1),
         );
         step.session.on_data(
             conn,
             &build_ts_bytes(TrackId::new(1), 0xAB, frames),
-            Timestamp::from_micros(2),
+            stage::Instant::from_micros(2),
         );
         let mut driver = IngestDriver::new(
             EventIngest::new(),
@@ -1126,7 +1126,7 @@ mod tests {
         ingest
             .feed(
                 Event::Tracks(vec![spec(1, false), spec(2, false)]),
-                Timestamp::ZERO,
+                stage::Instant::ZERO,
             )
             .expect("feed");
         let first = events(&mut ingest);
@@ -1138,7 +1138,7 @@ mod tests {
         ));
 
         ingest
-            .feed(Event::Tracks(vec![spec(1, false)]), Timestamp::ZERO)
+            .feed(Event::Tracks(vec![spec(1, false)]), stage::Instant::ZERO)
             .expect("feed");
         let removed = events(&mut ingest);
         assert_eq!(removed.len(), 1, "a removed track changes the set");
@@ -1151,7 +1151,7 @@ mod tests {
         }
 
         ingest
-            .feed(Event::Tracks(vec![spec(1, false)]), Timestamp::ZERO)
+            .feed(Event::Tracks(vec![spec(1, false)]), stage::Instant::ZERO)
             .expect("feed");
         assert!(
             events(&mut ingest).is_empty(),
@@ -1159,7 +1159,7 @@ mod tests {
         );
 
         ingest
-            .feed(Event::Tracks(vec![spec(1, true)]), Timestamp::ZERO)
+            .feed(Event::Tracks(vec![spec(1, true)]), stage::Instant::ZERO)
             .expect("feed");
         let updated = events(&mut ingest);
         assert_eq!(updated.len(), 1, "a changed spec is announced once");
@@ -1182,7 +1182,7 @@ mod tests {
         ingest
             .feed(
                 Event::Tracks(vec![spec(1, false), spec(2, false)]),
-                Timestamp::ZERO,
+                stage::Instant::ZERO,
             )
             .expect("feed");
         let _ = events(&mut ingest);
@@ -1193,7 +1193,7 @@ mod tests {
         )
         .for_track(2);
         ingest
-            .feed(Event::Damage(report.clone()), Timestamp::ZERO)
+            .feed(Event::Damage(report.clone()), stage::Instant::ZERO)
             .expect("feed");
         let reported = events(&mut ingest);
         assert_eq!(reported.len(), 1, "one report in, one report out");
@@ -1486,7 +1486,7 @@ mod tests {
     async fn apply_reports_whether_the_payload_advanced() {
         let mut step = open_step(false);
         let conn = loop {
-            match step.session.poll(Timestamp::ZERO) {
+            match step.session.poll(stage::Instant::ZERO) {
                 Some(Action::HttpRequest { conn, .. }) => break conn,
                 Some(_) => {}
                 None => panic!("the session issued no request"),

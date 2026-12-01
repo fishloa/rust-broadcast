@@ -5,7 +5,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use bytes::Bytes;
 use dvr_runtime::fs::{FsArchive, FsError, FsRecorder};
 use dvr_runtime::read::ReadError;
@@ -49,7 +49,7 @@ fn record_run(
     let mut recorder = recorder_of(root, name, config, &trunk);
     crate::support::poll_fed(
         &mut recorder,
-        Timestamp::ZERO,
+        Instant::ZERO,
         None,
         &[InitGeneration::new(SegmentSeq::new(0), init())],
     )
@@ -59,12 +59,12 @@ fn record_run(
             Bytes::from(vec![fill; 100]),
             SegmentSeq::new(seq),
             Duration::from_secs(2),
-            Timestamp::from_nanos(u64::from(seq) * 2_000_000_000),
+            Instant::from_nanos(u64::from(seq) * 2_000_000_000),
             false,
         );
         writer.publish_segment(entry).expect("publish");
     }
-    recorder.poll(Timestamp::ZERO, None).expect("record");
+    recorder.poll(Instant::ZERO, None).expect("record");
 }
 
 #[test]
@@ -274,7 +274,7 @@ fn the_cache_is_invalidated_when_a_playlist_changes() {
     .expect("recorder");
     crate::support::poll_fed(
         &mut recorder,
-        Timestamp::ZERO,
+        Instant::ZERO,
         None,
         &[InitGeneration::new(SegmentSeq::new(0), init())],
     )
@@ -286,11 +286,11 @@ fn the_cache_is_invalidated_when_a_playlist_changes() {
                 Bytes::from(vec![0x11u8; 100]),
                 SegmentSeq::new(seq),
                 Duration::from_secs(2),
-                Timestamp::from_nanos(u64::from(seq) * 2_000_000_000),
+                Instant::from_nanos(u64::from(seq) * 2_000_000_000),
                 false,
             ))
             .expect("publish");
-        recorder.poll(Timestamp::ZERO, None).expect("record");
+        recorder.poll(Instant::ZERO, None).expect("record");
         assert_eq!(
             archive.scan().expect("scan").segments.len(),
             seq as usize + 1
@@ -317,7 +317,7 @@ fn the_cache_invalidates_a_same_length_rewrite_with_a_new_inode() {
     .expect("recorder");
     crate::support::poll_fed(
         &mut recorder,
-        Timestamp::ZERO,
+        Instant::ZERO,
         None,
         &[InitGeneration::new(SegmentSeq::new(0), init())],
     )
@@ -327,17 +327,17 @@ fn the_cache_invalidates_a_same_length_rewrite_with_a_new_inode() {
             Bytes::from(vec![0x11u8; 100]),
             SegmentSeq::new(0),
             Duration::from_secs(2),
-            Timestamp::from_nanos(2_000_000_000),
+            Instant::from_nanos(2_000_000_000),
             false,
         ))
         .expect("publish");
-    recorder.poll(Timestamp::ZERO, None).expect("record");
+    recorder.poll(Instant::ZERO, None).expect("record");
 
     let playlist = root.join("cache").join("p0.m3u8");
     let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4, crate::support::CACHE);
     assert_eq!(
         archive.scan().expect("scan").segments[0].start,
-        Timestamp::from_nanos(2_000_000_000)
+        Instant::from_nanos(2_000_000_000)
     );
     let before = std::fs::read_to_string(&playlist).expect("playlist");
     let after = before.replace("DTS=2000000000", "DTS=2000001000");
@@ -361,7 +361,7 @@ fn the_cache_invalidates_a_same_length_rewrite_with_a_new_inode() {
     drop(file);
     assert_eq!(
         archive.scan().expect("scan").segments[0].start,
-        Timestamp::from_nanos(2_000_001_000),
+        Instant::from_nanos(2_000_001_000),
         "a same-length rewrite with the same mtime is caught by the inode"
     );
     cleanup(&root);
@@ -454,7 +454,7 @@ fn recover_spans_walks_a_recorded_period() {
     let init: Vec<u8> = [ftyp.clone(), moov.clone()].concat();
     crate::support::poll_fed(
         &mut recorder,
-        Timestamp::ZERO,
+        Instant::ZERO,
         None,
         &[InitGeneration::new(
             SegmentSeq::new(0),
@@ -469,12 +469,12 @@ fn recover_spans_walks_a_recorded_period() {
                 Bytes::from(pair.clone()),
                 SegmentSeq::new(seq),
                 Duration::from_secs(2),
-                Timestamp::from_nanos(u64::from(seq) * 2_000_000_000),
+                Instant::from_nanos(u64::from(seq) * 2_000_000_000),
                 false,
             ))
             .expect("publish");
     }
-    recorder.poll(Timestamp::ZERO, None).expect("record");
+    recorder.poll(Instant::ZERO, None).expect("record");
 
     let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4, crate::support::CACHE);
     let recovered = archive
@@ -549,11 +549,11 @@ fn a_restart_counts_each_seeded_periods_real_size() {
                 Bytes::from(vec![fill; 1500]),
                 SegmentSeq::new(0),
                 Duration::from_secs(2),
-                Timestamp::ZERO,
+                Instant::ZERO,
                 false,
             ))
             .expect("publish");
-        recorder.poll(Timestamp::ZERO, None).expect("record");
+        recorder.poll(Instant::ZERO, None).expect("record");
     }
     let dir = root.join("sized");
     assert!(

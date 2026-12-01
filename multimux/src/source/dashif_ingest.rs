@@ -9,7 +9,7 @@ use axum::Router;
 use axum::extract::State;
 use axum::http::{Method, Request, StatusCode};
 use axum::response::IntoResponse;
-use broadcast_common::{Demand, Stage, Timestamp};
+use broadcast_core::stage::{self, Demand, Stage};
 use bytes::{Buf as _, Bytes};
 use media_plane::ingress::{HandshakePolicy, IngestSession, SessionEvent};
 use media_plane::trunk::TrunkConfig;
@@ -277,7 +277,7 @@ impl Stage for TolerantSession {
     type Out = SessionEvent;
     type Error = Infallible;
 
-    fn feed(&mut self, input: IngestObject<'_>, now: Timestamp) -> Result<(), Infallible> {
+    fn feed(&mut self, input: IngestObject<'_>, now: stage::Instant) -> Result<(), Infallible> {
         self.last_error = self.inner.feed(input, now).err();
         Ok(())
     }
@@ -293,11 +293,11 @@ impl Stage for TolerantSession {
         Ok(())
     }
 
-    fn next_deadline(&self) -> Option<Timestamp> {
+    fn next_deadline(&self) -> Option<stage::Instant> {
         self.inner.next_deadline()
     }
 
-    fn on_deadline(&mut self, now: Timestamp) {
+    fn on_deadline(&mut self, now: stage::Instant) {
         self.inner.on_deadline(now);
     }
 
@@ -469,7 +469,7 @@ pub async fn run_dashif_ingest(
                         kind,
                         bytes: &bytes,
                     };
-                    driver.feed(obj, Timestamp::ZERO);
+                    driver.feed(obj, stage::Instant::ZERO);
                     if let Some(g) = driver.session().inner.grouping() {
                         *grouping_pump.lock() = Some(g);
                     }
@@ -524,7 +524,7 @@ pub async fn run_dashif_ingest(
                                     kind: dash_runtime::ingest::ObjectKind::Probe,
                                     bytes: &[],
                                 },
-                                Timestamp::ZERO,
+                                stage::Instant::ZERO,
                             );
                             crate::source::advance_route(
                                 &mut driver,
@@ -562,7 +562,7 @@ pub async fn run_dashif_ingest(
                             kind: dash_runtime::ingest::ObjectKind::Probe,
                             bytes: &[],
                         },
-                        Timestamp::ZERO,
+                        stage::Instant::ZERO,
                     );
                     crate::source::advance_route(&mut driver, &route_handle_pump, &mut progress)
                         .await;
@@ -584,7 +584,7 @@ pub async fn run_dashif_ingest(
                             kind: dash_runtime::ingest::ObjectKind::Probe,
                             bytes: &[],
                         },
-                        Timestamp::ZERO,
+                        stage::Instant::ZERO,
                     );
                     crate::source::advance_route(&mut driver, &route_handle_pump, &mut progress)
                         .await;
@@ -1172,7 +1172,7 @@ mod tests {
             run_dashif_ingest(
                 &route,
                 ingest_trunk_config(),
-                HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX)),
+                HandshakePolicy::establish_by(stage::Instant::from_nanos(u64::MAX)),
                 &route_handle,
             )
             .await

@@ -15,7 +15,7 @@
 use std::num::NonZeroUsize;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use hls_runtime::client::{Action, HlsClient};
 use hls_runtime::server::{
     BlockingQuery, DEFAULT_TRACK_ID, HlsBody, HlsOrigin, HlsOriginConfig, HlsRequest,
@@ -88,7 +88,7 @@ fn canned_playlist() -> String {
             vec![0x02; 32],
             SegmentSeq::new(1),
             Duration::from_secs(1),
-            Timestamp::from_nanos(0),
+            Instant::from_nanos(0),
             false,
         ))
         .unwrap();
@@ -105,8 +105,8 @@ fn canned_playlist() -> String {
             track_id: DEFAULT_TRACK_ID,
             query: BlockingQuery::default(),
         },
-        Timestamp::from_nanos(0),
-        AwaitPolicy::new(Timestamp::from_nanos(0)),
+        Instant::from_nanos(0),
+        AwaitPolicy::new(Instant::from_nanos(0)),
     ) {
         EgressResponse::Ready {
             body: HlsBody::Playlist(m),

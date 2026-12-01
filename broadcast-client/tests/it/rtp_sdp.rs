@@ -1,13 +1,13 @@
 use crate::support::udp_host::UdpHost;
 use broadcast_client::{Config, Error, Event, Session, SourceKind};
-use broadcast_common::stage::Timestamp;
 use broadcast_core::Serialize;
+use broadcast_core::stage::Instant;
 use rtp_packet::{RtpPacket, Ssrc};
 use url::Url;
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 const URL: &str = "rtp://127.0.0.1:5004";

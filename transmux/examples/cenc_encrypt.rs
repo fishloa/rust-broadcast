@@ -37,7 +37,7 @@
 const READ_BUF: usize = 64 * 1024;
 
 #[cfg(feature = "cenc")]
-use broadcast_common::stage::Stage;
+use broadcast_core::stage::Stage;
 
 /// This program's Transport Stream bounds: no PES ceiling, 4 MiB of probe
 /// backlog per PID, 64 MiB across PIDs, 4 MiB for PIDs no PMT has claimed.
@@ -193,7 +193,7 @@ impl Pipeline {
         &mut self,
         demux: &mut transmux::StreamingTsDemux,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        use broadcast_common::Timestamp;
+        use broadcast_core::stage::Instant;
         use transmux::DemuxEvent;
         use transmux::mux_stage::MuxInput;
         use transmux::pipeline::CodecConfig;
@@ -204,7 +204,7 @@ impl Pipeline {
                     if matches!(spec.config, CodecConfig::Avc { .. }) {
                         self.video = Some(spec.track_id);
                         self.encrypt
-                            .feed(MuxInput::Track(Box::new(spec)), Timestamp::ZERO)?;
+                            .feed(MuxInput::Track(Box::new(spec)), Instant::ZERO)?;
                     }
                 }
                 DemuxEvent::Sample {
@@ -216,7 +216,7 @@ impl Pipeline {
                             track: track_id,
                             sample,
                         },
-                        Timestamp::ZERO,
+                        Instant::ZERO,
                     )?;
                 }
                 _ => {}
@@ -228,7 +228,7 @@ impl Pipeline {
     }
 
     fn drain_encrypt(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        use broadcast_common::Timestamp;
+        use broadcast_core::stage::Instant;
         use transmux::mux_stage::MuxInput;
 
         while let Some(item) = self.encrypt.poll() {
@@ -239,7 +239,7 @@ impl Pipeline {
                 self.protection_track = Some(spec.track_id);
                 self.specs.push((**spec).clone());
             }
-            self.mux.feed(item, Timestamp::ZERO)?;
+            self.mux.feed(item, Instant::ZERO)?;
             self.drain_mux()?;
         }
         Ok(())
@@ -277,7 +277,7 @@ impl Pipeline {
     }
 
     fn finish(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        use broadcast_common::stage::Stage;
+        use broadcast_core::stage::Stage;
         use std::io::Write;
 
         self.encrypt.finish()?;

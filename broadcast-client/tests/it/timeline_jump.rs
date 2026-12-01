@@ -9,7 +9,7 @@ use broadcast_client::{
     TimelineJumpConfig, TrackId,
 };
 use broadcast_common::clock33::Clock27;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use support::hls_host::{self as hls, Reply};
 use support::rtsp_host::{
     self, BASE_URL, MediaFixture, Server, channel_of, interleaved, quiet_config,
@@ -22,8 +22,8 @@ use transmux::JoinDecision;
 use transmux::rtp::RtpMediaKind;
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 const CHUNK: usize = 1316;

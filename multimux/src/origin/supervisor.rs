@@ -51,7 +51,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use broadcast_common::backoff::{ConnectionState, InvalidBackoff, RetrySchedule, mix_seed};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage;
 
 use crate::MultimuxError;
 use crate::error::{Phase, ProtocolFailure};
@@ -265,8 +265,8 @@ impl Backoff {
     /// The state's own microsecond clock position for `at`: measured from the
     /// instant this backoff was built, which every `Instant` it is given is
     /// ordered against.
-    fn stamp(&self, at: Instant) -> Timestamp {
-        Timestamp::from_micros(Self::micros_since(self.epoch, at))
+    fn stamp(&self, at: Instant) -> stage::Instant {
+        stage::Instant::from_micros(Self::micros_since(self.epoch, at))
     }
 
     /// The delay for attempt number `attempt` (0-based) without touching the

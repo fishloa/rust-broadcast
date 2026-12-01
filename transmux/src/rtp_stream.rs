@@ -190,9 +190,9 @@ use crate::rtp_dts::DtsDeriver;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 use broadcast_bitstream::slice_header::{AvcParamSets, AvcPicture};
-use broadcast_common::{Demand, Stage, Timestamp};
 use broadcast_core::Parse;
 use broadcast_core::Serialize;
+use broadcast_core::stage::{Demand, Instant, Stage};
 use broadcast_core::timescale::Timescale;
 use core::num::NonZeroUsize;
 use rtp_packet::{MIN_SEQUENTIAL, RTP_SEQ_MOD_PLUS_ONE, ReorderBuffer, SeqValidity, SeqVerdict};
@@ -1967,7 +1967,7 @@ impl Stage for RtpStreamDepacketiser {
     type Out = Sample;
     type Error = Error;
 
-    fn feed(&mut self, input: &[u8], _now: Timestamp) -> Result<()> {
+    fn feed(&mut self, input: &[u8], _now: Instant) -> Result<()> {
         let [(track_id, _)] = self.tracks.as_slice() else {
             return Err(Error::InvalidInput(
                 "Stage::feed requires RtpStreamDepacketiser to be constructed with exactly one track",
@@ -2394,7 +2394,7 @@ mod tests {
         );
         let mut staged_samples: Vec<Sample> = Vec::new();
         for pkt in &packets {
-            Stage::feed(&mut staged, pkt, Timestamp::ZERO).unwrap();
+            Stage::feed(&mut staged, pkt, Instant::ZERO).unwrap();
             while let Some(s) = Stage::poll(&mut staged) {
                 staged_samples.push(s);
             }
@@ -2445,7 +2445,7 @@ mod tests {
             ],
             crate::rtp_stream::test_rtp_limits(),
         );
-        let err = Stage::feed(&mut d, &vpkt(1, 1000, true, &[0x65]), Timestamp::ZERO).unwrap_err();
+        let err = Stage::feed(&mut d, &vpkt(1, 1000, true, &[0x65]), Instant::ZERO).unwrap_err();
         assert!(matches!(err, Error::InvalidInput(_)));
         let err2 = Stage::finish(&mut d).unwrap_err();
         assert!(matches!(err2, Error::InvalidInput(_)));

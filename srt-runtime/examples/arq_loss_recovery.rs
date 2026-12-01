@@ -10,7 +10,7 @@
 //! cargo run -p srt-runtime --example arq_loss_recovery
 //! ```
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use core::time::Duration;
 
 use srt_runtime::arq::{FULL_ACK_PERIOD, Receiver, Sender};
@@ -27,7 +27,7 @@ const DROPPED: [u32; 2] = [3, 7];
 fn main() {
     let mut sender = Sender::new(RECEIVER_ID);
     let mut receiver = Receiver::new(SENDER_ID, 0, MAX_FLOW_WINDOW);
-    let mut now = Timestamp::ZERO;
+    let mut now = Instant::ZERO;
 
     // Send everything; the network drops two packets.
     let mut in_flight = Vec::new();

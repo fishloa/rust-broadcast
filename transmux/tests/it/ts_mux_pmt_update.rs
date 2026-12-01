@@ -8,8 +8,8 @@
 //! the audio samples from the announcement on, and every video sample.
 
 use crate::ts_psi::{parse_pmt, payload_offset, pid_of, pusi_of};
-use broadcast_common::Stage;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
+use broadcast_core::stage::Stage;
 use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::{DEFAULT_PSI_INTERVAL, DemuxEvent, StreamingTsDemux, TsMuxStage};
 
@@ -94,7 +94,7 @@ fn a_mid_stream_track_addition_emits_a_new_pmt_and_continues() {
         Stage::feed(
             stage,
             MuxInput::Track(Box::new(media.tracks[index].spec.clone())),
-            Timestamp::ZERO,
+            Instant::ZERO,
         )
         .expect("announce track");
     };
@@ -125,7 +125,7 @@ fn a_mid_stream_track_addition_emits_a_new_pmt_and_continues() {
                 track: media.tracks[index].spec.track_id,
                 sample,
             },
-            Timestamp::ZERO,
+            Instant::ZERO,
         )
         .expect("mux sample");
     }

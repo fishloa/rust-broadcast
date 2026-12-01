@@ -35,7 +35,7 @@
 
 use alloc::collections::VecDeque;
 
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::stage::{Instant, Stage};
 use rtmp_runtime::chunk::{
     ChunkWriter, DEFAULT_CHUNK_SIZE_VALUE, MAX_CHUNK_SIZE, MAX_MESSAGE_LEN, Message,
 };
@@ -297,7 +297,7 @@ impl Stage for RtmpMuxStage {
     type Out = MuxOutput;
     type Error = RtmpFlvError;
 
-    fn feed(&mut self, input: MuxInput, _now: Timestamp) -> Result<(), RtmpFlvError> {
+    fn feed(&mut self, input: MuxInput, _now: Instant) -> Result<(), RtmpFlvError> {
         match input {
             MuxInput::Track(spec) => {
                 if self.opened {

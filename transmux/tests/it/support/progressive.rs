@@ -3,7 +3,7 @@
 //!
 //! The chunk length is the one the CLI uses, so an output here is the CLI's.
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use isobmff::writer::{Interleave, Layout, MovieHeader, Sink};
 use test_harness::collect::Collected as Media;
 use test_harness::collect::drive;
@@ -30,7 +30,7 @@ pub fn package_with_sink(media: &Media, faststart: bool, sink: Sink) -> Vec<u8> 
     );
     let movie = MovieHeader::new(media.movie_timescale);
     let mut stage = ProgressiveMuxStage::new(plan, layout, movie, test_harness::isobmff_limits());
-    let out = drive(&mut stage, media, Timestamp::ZERO).expect("package progressive");
+    let out = drive(&mut stage, media, Instant::ZERO).expect("package progressive");
     place(&out)
 }
 

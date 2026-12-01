@@ -59,12 +59,12 @@
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
-use broadcast_common::Stage;
-use broadcast_common::stage::{Demand, Timestamp};
 use broadcast_core::Parse;
 use broadcast_core::damage::{Damage, DamageKind, DamagePolicy, Severity};
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::len::need_in;
+use broadcast_core::stage::Stage;
+use broadcast_core::stage::{Demand, Instant};
 use broadcast_core::timescale::{Rounding, Timescale, rescale_i64, rescale_u64};
 use broadcast_core::wire::be_u64;
 use broadcast_matroska::Limits;
@@ -1142,7 +1142,7 @@ impl Stage for MatroskaDemux {
     type Out = DemuxEvent;
     type Error = Error;
 
-    fn feed(&mut self, input: Self::In<'_>, _now: Timestamp) -> Result<()> {
+    fn feed(&mut self, input: Self::In<'_>, _now: Instant) -> Result<()> {
         if let Some(err) = &self.poisoned {
             return Err(err.clone());
         }
@@ -1699,7 +1699,7 @@ mod tests {
                         offset,
                         bytes: Bytes::copy_from_slice(slice),
                     },
-                    Timestamp::ZERO,
+                    Instant::ZERO,
                 )
                 .expect("feed");
         }

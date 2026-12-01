@@ -6,7 +6,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use broadcast_hls::MediaPlaylist;
 use bytes::Bytes;
 use dvb_si::demux::{SiDemux, SiDemuxConfig};
@@ -92,12 +92,12 @@ pub fn record_into(root: std::path::PathBuf) -> Recording {
             silent_pid_settle: Duration::from_secs(1),
             read_bytes: std::num::NonZeroUsize::MIN.saturating_add(65_535),
         }),
-        test_harness::plane::ingest_config(HandshakePolicy::establish_by(Timestamp::from_nanos(
+        test_harness::plane::ingest_config(HandshakePolicy::establish_by(Instant::from_nanos(
             u64::MAX,
         )))
         .with_trunk(trunk_config()),
     );
-    let mut now = Timestamp::ZERO;
+    let mut now = Instant::ZERO;
     let mut offset = 0usize;
     while offset < bytes.len() {
         let end = (offset + TS_PACKET * 64).min(bytes.len());
@@ -127,7 +127,7 @@ pub fn record_into(root: std::path::PathBuf) -> Recording {
                 Bytes::copy_from_slice(chunk),
                 media_plane::ids::SegmentSeq::new(seq),
                 Duration::from_secs(2),
-                Timestamp::from_nanos(u64::from(seq) * 2_000_000_000),
+                Instant::from_nanos(u64::from(seq) * 2_000_000_000),
                 index == 0,
             ))
             .expect("publish a capture slice");
@@ -316,7 +316,7 @@ fn the_eit_transition_closes_p0_and_opens_p1_with_the_new_event() {
     .expect("recorder");
     recorder.feed().feed_ts(&ts_bytes);
     recorder
-        .poll(Timestamp::ZERO, Some(crate::support::ts_at(1)))
+        .poll(Instant::ZERO, Some(crate::support::ts_at(1)))
         .expect("baseline");
     assert_eq!(
         recorder.writer().programme().map(|p| p.event.event_id),
@@ -329,21 +329,21 @@ fn the_eit_transition_closes_p0_and_opens_p1_with_the_new_event() {
                 Bytes::copy_from_slice(chunk),
                 media_plane::ids::SegmentSeq::new(seq),
                 Duration::from_secs(2),
-                Timestamp::from_nanos(at),
+                Instant::from_nanos(at),
                 seq == 1,
             ))
             .expect("publish");
     };
     publish(1, &ts_bytes[..slice], 0);
     recorder
-        .poll(Timestamp::ZERO, Some(crate::support::ts_at(1)))
+        .poll(Instant::ZERO, Some(crate::support::ts_at(1)))
         .expect("p0");
     let p0 = std::fs::read_to_string(root.join("tf1").join("p0.m3u8")).expect("p0");
     assert!(p0.contains("X-DVB-EVENT-ID=30807"), "{p0}");
 
     recorder.feed().feed_ts(&packets);
     recorder
-        .poll(Timestamp::ZERO, Some(crate::support::ts_at(1)))
+        .poll(Instant::ZERO, Some(crate::support::ts_at(1)))
         .expect("the transition");
     assert_eq!(
         recorder.writer().programme().map(|p| p.event.event_id),
@@ -367,7 +367,7 @@ fn the_eit_transition_closes_p0_and_opens_p1_with_the_new_event() {
     publish(2, &ts_bytes[slice..2 * slice], 2_000_000_000);
     recorder
         .poll(
-            Timestamp::from_nanos(2_000_000_000),
+            Instant::from_nanos(2_000_000_000),
             Some(crate::support::ts_at(61)),
         )
         .expect("p1");

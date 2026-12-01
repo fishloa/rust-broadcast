@@ -140,7 +140,7 @@ use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 
-use broadcast_common::{Demand, Stage, Timestamp};
+use broadcast_core::stage::{self, Demand, Stage};
 use rtmp_runtime::io::{AcceptedRtmpConnection, AsyncRtmpServer, RtmpConnection, RtmpServerConfig};
 use rtmp_runtime::server::{RtmpServerConfig as SessionServerConfig, ServerEvent};
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
@@ -687,7 +687,7 @@ impl Stage for RtmpIngestSession {
     type Out = SessionEvent;
     type Error = MultimuxError;
 
-    fn feed(&mut self, events: &[ServerEvent], _now: Timestamp) -> Result<()> {
+    fn feed(&mut self, events: &[ServerEvent], _now: stage::Instant) -> Result<()> {
         for event in events {
             match event {
                 ServerEvent::Connected { app }
@@ -903,7 +903,7 @@ fn trunk_config_for_test() -> TrunkConfig {
 
 #[cfg(feature = "test-seams")]
 fn handshake_for_test() -> HandshakePolicy {
-    HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX))
+    HandshakePolicy::establish_by(stage::Instant::from_nanos(u64::MAX))
 }
 
 /// Binds `route` (once ever — see the module doc), then admits and drives up
@@ -1937,7 +1937,7 @@ mod tests {
         );
         driver.feed(
             &[ServerEvent::Damage(Box::new(report))],
-            broadcast_common::Timestamp::ZERO,
+            stage::Instant::ZERO,
         );
         let mut progress = crate::source::DriverProgress::new();
         crate::source::advance_route(&mut driver, &route, &mut progress).await;
@@ -2048,7 +2048,7 @@ mod tests {
                 &[ServerEvent::Connected {
                     app: "studio".to_string(),
                 }],
-                Timestamp::ZERO,
+                stage::Instant::ZERO,
             )
             .expect_err("a mismatched app must fail the session");
         assert!(err.to_string().contains("does not match"), "{err}");
@@ -2057,7 +2057,7 @@ mod tests {
                 &[ServerEvent::Connected {
                     app: "live".to_string(),
                 }],
-                Timestamp::ZERO,
+                stage::Instant::ZERO,
             )
             .expect("the configured app is accepted");
     }

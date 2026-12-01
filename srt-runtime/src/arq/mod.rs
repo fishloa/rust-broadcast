@@ -9,7 +9,7 @@
 //!
 //! Sans-IO, like the rest of this crate: [`Sender`] and [`Receiver`] never
 //! read a wall clock. All timing is driven by a caller-supplied
-//! `now: broadcast_common::stage::Timestamp` (monotonic time since a fixed
+//! `now: broadcast_core::stage::Instant` (monotonic time since a fixed
 //! epoch the caller owns) passed to `tick`/`feed_data`/`on_data`/`on_ack`/`on_ackack`.
 //!
 //! # Module map
@@ -44,7 +44,7 @@ pub use rtt::RttEstimator;
 pub use sender::Sender;
 
 use crate::packet::number::SrtTimestamp;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use core::time::Duration;
 
 /// Full ACK timer period — 10 milliseconds (`private/specs-verified/rules/srt-arq.md` rule
@@ -61,7 +61,7 @@ pub const LIGHT_ACK_THRESHOLD: u32 = 64;
 /// L2953-2960 / L3276): `NAKInterval = max((RTT + 4*RTTVar) / 2, 20ms)`.
 pub const NAK_INTERVAL_FLOOR: Duration = Duration::from_millis(20);
 
-/// Convert a [`Duration`] to the wire `Timestamp` field's microsecond
+/// Convert a [`Duration`] to the wire `Instant` field's microsecond
 /// `u32` (`draft-sharabayko-srt-01` §3: "microseconds elapsed since the SRT
 /// connection was established"), **wrapping** modulo `2^32` once `d` exceeds
 /// `u32::MAX` microseconds (about 71.58 minutes) since the caller's epoch —
@@ -86,13 +86,13 @@ pub(crate) fn duration_to_wire_us(d: Duration) -> u32 {
     u32::try_from(d.as_micros() & u128::from(u32::MAX)).unwrap_or(0)
 }
 
-/// Convert a [`Timestamp`] to the wire `Timestamp` field's microsecond `u32`
+/// Convert a [`Instant`] to the wire `Instant` field's microsecond `u32`
 /// (`draft-sharabayko-srt-01` §3), wrapping modulo `2^32` once the
 /// microsecond count exceeds `u32::MAX` (about 71.58 minutes) since the
 /// caller's epoch — not clamping to `u32::MAX`. See
 /// [`duration_to_wire_us`] for why a clamp (instead of a wrap) stalls a real
 /// peer's Too-Late-Packet-Drop.
-pub(crate) fn timestamp_to_wire_us(ts: Timestamp) -> SrtTimestamp {
+pub(crate) fn timestamp_to_wire_us(ts: Instant) -> SrtTimestamp {
     // Keep exactly the low 32 bits: the wire field is "microseconds mod 2^32".
     SrtTimestamp::from_wire(u32::try_from(ts.as_micros() & u64::from(u32::MAX)).unwrap_or(0))
 }
@@ -118,26 +118,26 @@ pub(crate) fn nak_interval(rtt: Duration, rtt_var: Duration) -> Duration {
 mod tests {
     use super::*;
 
-    /// `timestamp_to_wire_us` keeps exactly the low 32 bits, so a `Timestamp`
+    /// `timestamp_to_wire_us` keeps exactly the low 32 bits, so a `Instant`
     /// past `u32::MAX` microseconds (about 71.58 minutes) wraps the way the
     /// §3 wire field defines — it never clamps (a clamp would freeze every
     /// later packet's timestamp and Too-Late-Packet-Drop a real peer).
     #[test]
     fn timestamp_to_wire_us_wraps_mod_2_32() {
         assert_eq!(
-            timestamp_to_wire_us(Timestamp::from_micros(0)),
+            timestamp_to_wire_us(Instant::from_micros(0)),
             SrtTimestamp::ZERO
         );
         assert_eq!(
-            timestamp_to_wire_us(Timestamp::from_micros(1_000)),
+            timestamp_to_wire_us(Instant::from_micros(1_000)),
             SrtTimestamp::from_wire(1_000)
         );
         assert_eq!(
-            timestamp_to_wire_us(Timestamp::from_micros(u64::from(u32::MAX))),
+            timestamp_to_wire_us(Instant::from_micros(u64::from(u32::MAX))),
             SrtTimestamp::from_wire(u32::MAX)
         );
         assert_eq!(
-            timestamp_to_wire_us(Timestamp::from_micros(u64::from(u32::MAX) + 1)),
+            timestamp_to_wire_us(Instant::from_micros(u64::from(u32::MAX) + 1)),
             SrtTimestamp::ZERO,
             "the wrap is modulo 2^32, not a clamp"
         );

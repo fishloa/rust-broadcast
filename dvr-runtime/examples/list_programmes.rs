@@ -10,8 +10,8 @@ use std::fs::File;
 use std::io::{self, BufReader, Read};
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
 use broadcast_common::bounded::{Limit, read_file_bounded_string};
+use broadcast_core::stage::Instant;
 use bytes::Bytes;
 use dvr_runtime::fs::FsRecorder;
 use dvr_runtime::read::parse_period_playlist;
@@ -97,18 +97,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Bytes::copy_from_slice(chunk),
             SegmentSeq::new(seq),
             Duration::from_secs(2),
-            Timestamp::from_nanos(u64::from(seq) * 2_000_000_000),
+            Instant::from_nanos(u64::from(seq) * 2_000_000_000),
             index == 0,
         ))?;
         let wall = jiff::Timestamp::from_second(1_716_055_200 + i64::try_from(index * 2)?)?;
         recorder.poll(
-            Timestamp::from_nanos(u64::from(seq) * 2_000_000_000),
+            Instant::from_nanos(u64::from(seq) * 2_000_000_000),
             Some(wall),
         )?;
         index += 1;
     }
     recorder.poll(
-        Timestamp::from_nanos(10_000_000_000),
+        Instant::from_nanos(10_000_000_000),
         jiff::Timestamp::from_second(1_716_055_210).ok(),
     )?;
 

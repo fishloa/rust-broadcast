@@ -5,8 +5,8 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
 use broadcast_core::Parse;
+use broadcast_core::stage::Instant;
 use broadcast_hls::MediaPlaylist;
 use bytes::Bytes;
 use hls_runtime::server::{
@@ -63,10 +63,10 @@ fn fixture_bytes(name: &str) -> Vec<u8> {
     test_fixtures::read(&format!("hls/cmaf-fmp4/{name}"))
 }
 
-fn patient() -> (Timestamp, AwaitPolicy) {
+fn patient() -> (Instant, AwaitPolicy) {
     (
-        Timestamp::from_nanos(1),
-        AwaitPolicy::new(Timestamp::from_nanos(60_000_000_000)),
+        Instant::from_nanos(1),
+        AwaitPolicy::new(Instant::from_nanos(60_000_000_000)),
     )
 }
 
@@ -128,7 +128,7 @@ fn iframe_geometry_oracle() {
                 Bytes::from(bytes),
                 SegmentSeq::new(i + 1),
                 Duration::from_secs(1),
-                Timestamp::from_nanos(0),
+                Instant::from_nanos(0),
                 false,
             ))
             .expect("publish");
@@ -219,7 +219,7 @@ fn iframe_playlist_text_shape() {
                 Bytes::from(bytes),
                 SegmentSeq::new(i + 1),
                 Duration::from_secs(1),
-                Timestamp::from_nanos(0),
+                Instant::from_nanos(0),
                 discontinuous,
             ))
             .expect("publish");
@@ -298,7 +298,7 @@ fn iframe_audio_first_leading_skipped() {
             Bytes::from(seg_bytes.clone()),
             SegmentSeq::new(1),
             Duration::from_secs(1),
-            Timestamp::from_nanos(0),
+            Instant::from_nanos(0),
             false,
         ))
         .expect("publish");
@@ -309,7 +309,7 @@ fn iframe_audio_first_leading_skipped() {
             Bytes::from(normal),
             SegmentSeq::new(2),
             Duration::from_secs(1),
-            Timestamp::from_nanos(0),
+            Instant::from_nanos(0),
             false,
         ))
         .expect("publish");
@@ -377,7 +377,7 @@ fn iframe_audio_first_after_entry_not_found() {
             Bytes::from(normal),
             SegmentSeq::new(1),
             Duration::from_secs(1),
-            Timestamp::from_nanos(0),
+            Instant::from_nanos(0),
             false,
         ))
         .expect("publish");
@@ -387,7 +387,7 @@ fn iframe_audio_first_after_entry_not_found() {
             Bytes::from(seg_bytes),
             SegmentSeq::new(2),
             Duration::from_secs(1),
-            Timestamp::from_nanos(0),
+            Instant::from_nanos(0),
             false,
         ))
         .expect("publish");
@@ -441,7 +441,7 @@ fn iframe_nonsync_first_video_leading_skipped() {
             Bytes::from(seg_bytes),
             SegmentSeq::new(1),
             Duration::from_secs(1),
-            Timestamp::from_nanos(0),
+            Instant::from_nanos(0),
             false,
         ))
         .expect("publish");
@@ -451,7 +451,7 @@ fn iframe_nonsync_first_video_leading_skipped() {
             Bytes::from(normal),
             SegmentSeq::new(2),
             Duration::from_secs(1),
-            Timestamp::from_nanos(0),
+            Instant::from_nanos(0),
             false,
         ))
         .expect("publish");
@@ -513,7 +513,7 @@ fn iframe_nonsync_first_video_after_entry_not_found() {
             Bytes::from(normal),
             SegmentSeq::new(1),
             Duration::from_secs(1),
-            Timestamp::from_nanos(0),
+            Instant::from_nanos(0),
             false,
         ))
         .expect("publish");
@@ -522,7 +522,7 @@ fn iframe_nonsync_first_video_after_entry_not_found() {
             Bytes::from(seg_bytes),
             SegmentSeq::new(2),
             Duration::from_secs(1),
-            Timestamp::from_nanos(0),
+            Instant::from_nanos(0),
             false,
         ))
         .expect("publish");
@@ -538,7 +538,7 @@ fn iframe_part_without_msn_is_bad_request() {
             Bytes::from(bytes),
             SegmentSeq::new(1),
             Duration::from_secs(1),
-            Timestamp::from_nanos(0),
+            Instant::from_nanos(0),
             false,
         ))
         .expect("publish");
@@ -569,7 +569,7 @@ fn iframe_msn_with_part_is_served() {
             Bytes::from(bytes),
             SegmentSeq::new(1),
             Duration::from_secs(1),
-            Timestamp::from_nanos(0),
+            Instant::from_nanos(0),
             false,
         ))
         .expect("publish");
@@ -621,7 +621,7 @@ fn iframe_ts_origin_not_found() {
             Bytes::from(bytes),
             SegmentSeq::new(1),
             Duration::from_secs(1),
-            Timestamp::from_nanos(0),
+            Instant::from_nanos(0),
             false,
         ))
         .expect("publish");
@@ -652,7 +652,7 @@ fn iframe_audio_only_not_found() {
             Bytes::from(bytes),
             SegmentSeq::new(1),
             Duration::from_secs(1),
-            Timestamp::from_nanos(0),
+            Instant::from_nanos(0),
             false,
         ))
         .expect("publish");
@@ -669,7 +669,7 @@ fn iframe_rendition_report_uses_configured_media_playlist_name() {
                 Bytes::from(bytes),
                 SegmentSeq::new(i + 1),
                 Duration::from_secs(1),
-                Timestamp::from_nanos(0),
+                Instant::from_nanos(0),
                 false,
             ))
             .expect("publish");
@@ -707,7 +707,7 @@ fn iframe_rendition_report_defaults_to_media_m3u8() {
                 Bytes::from(bytes),
                 SegmentSeq::new(i + 1),
                 Duration::from_secs(1),
-                Timestamp::from_nanos(0),
+                Instant::from_nanos(0),
                 false,
             ))
             .expect("publish");
@@ -744,7 +744,7 @@ fn a_bare_msn_iframe_reload_waits_for_a_segment_the_window_holds() {
                 Bytes::from(fixture_bytes("index0.m4s")),
                 SegmentSeq::new(seq),
                 Duration::from_secs(1),
-                Timestamp::from_nanos(0),
+                Instant::from_nanos(0),
                 false,
             ))
             .expect("publish");

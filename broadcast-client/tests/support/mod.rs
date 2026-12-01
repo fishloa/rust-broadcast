@@ -50,11 +50,11 @@ pub mod video_run;
 pub mod wire_host;
 
 use broadcast_client::{Action, Event, Session};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 
-/// The harnesses' own microsecond clock as a [`Timestamp`] for the session's `now` boundary.
-pub fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+/// The harnesses' own microsecond clock as a [`Instant`] for the session's `now` boundary.
+pub fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 pub fn read_tf1_headers() -> Option<(http::StatusCode, http::HeaderMap)> {

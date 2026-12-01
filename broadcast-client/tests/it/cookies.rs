@@ -2,13 +2,13 @@ use crate::support;
 use url::Url;
 
 use broadcast_client::{Credentials, Event, Session, TransportError};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use support::hls_host::*;
 use support::ts_probe::{self, *};
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 const CDN_SEG_URL: &str = "http://cdn.test/seg/index1.ts";

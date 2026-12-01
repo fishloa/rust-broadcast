@@ -66,7 +66,7 @@ Zero-copy (`PayloadHeader<'a>` borrows the extension), symmetric `Parse`/`Serial
 
 ## Related crates
 
-Depends on `broadcast-common` only. Use `rtp-packet` for the RTP header, and `media-plane` for the future ST 2022-7 merge. Spec transcriptions are in this crate's `docs/`.
+Depends on `broadcast-core` only. Use `rtp-packet` for the RTP header, and `media-plane` for the future ST 2022-7 merge. Spec transcriptions are in this crate's `docs/`.
 
 ## MSRV and licence
 

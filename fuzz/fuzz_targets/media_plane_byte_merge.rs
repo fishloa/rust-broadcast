@@ -1,6 +1,6 @@
 #![no_main]
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use bytes::Bytes;
 use libfuzzer_sys::fuzz_target;
 use media_plane::{ByteMerge, MergePolicy, SourceId};
@@ -49,13 +49,13 @@ fuzz_target!(|data: &[u8]| {
                 let _ = merge.feed(
                     source,
                     Bytes::copy_from_slice(payload),
-                    Timestamp::from_nanos(ts),
+                    Instant::from_nanos(ts),
                 );
             }
             1 => {
                 let _ = merge.poll();
             }
-            _ => merge.on_deadline(Timestamp::from_nanos(ts)),
+            _ => merge.on_deadline(Instant::from_nanos(ts)),
         }
         assert!(
             merge.len() <= max_queued,

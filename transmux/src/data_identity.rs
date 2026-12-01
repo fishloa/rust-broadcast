@@ -19,7 +19,7 @@
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
 
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::stage::{Instant, Stage};
 
 use crate::error::Result;
 use crate::ir::{CodecConfig, DataIdentity, TrackId, TrackSpec};
@@ -111,7 +111,7 @@ impl Stage for DataIdentityStage {
     type Out = MuxInput;
     type Error = crate::error::Error;
 
-    fn feed(&mut self, input: MuxInput, _now: Timestamp) -> Result<()> {
+    fn feed(&mut self, input: MuxInput, _now: Instant) -> Result<()> {
         match input {
             MuxInput::Track(spec) => self.ready.push_back(self.rewrite(*spec)),
             other => self.ready.push_back(other),

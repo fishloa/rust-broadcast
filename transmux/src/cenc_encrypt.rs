@@ -59,7 +59,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::stage::{Instant, Stage};
 
 use crate::cenc_crypto::{self, CbcsOp};
 use crate::error::{Error, Result};
@@ -541,7 +541,7 @@ impl Stage for CencEncryptStage {
     type Out = MuxInput;
     type Error = Error;
 
-    fn feed(&mut self, input: Self::In<'_>, _now: Timestamp) -> Result<()> {
+    fn feed(&mut self, input: Self::In<'_>, _now: Instant) -> Result<()> {
         match input {
             MuxInput::Track(mut spec) => {
                 let nal = nal_codec_for(&spec.config);
@@ -807,10 +807,7 @@ mod tests {
     /// Drive `stage` over `media`, rebuilding the `Media` from its output.
     fn drive(stage: &mut CencEncryptStage, media: &Media) -> Result<Media> {
         for track in &media.tracks {
-            stage.feed(
-                MuxInput::Track(Box::new(track.spec.clone())),
-                Timestamp::ZERO,
-            )?;
+            stage.feed(MuxInput::Track(Box::new(track.spec.clone())), Instant::ZERO)?;
         }
         let mut order: Vec<(usize, TrackId)> = media
             .tracks
@@ -827,7 +824,7 @@ mod tests {
                         track: track.spec.track_id,
                         sample: sample.clone(),
                     },
-                    Timestamp::ZERO,
+                    Instant::ZERO,
                 )?;
             }
         }
@@ -1065,10 +1062,7 @@ mod tests {
         cfg.subsample = SubsamplePolicy::WholeSample;
         let mut stage = CencEncryptStage::new(KEY, cfg).expect("config");
         stage
-            .feed(
-                MuxInput::Track(Box::new(track.spec.clone())),
-                Timestamp::ZERO,
-            )
+            .feed(MuxInput::Track(Box::new(track.spec.clone())), Instant::ZERO)
             .expect("track");
         for _ in 0..LONG_RUN_SAMPLES {
             stage
@@ -1077,7 +1071,7 @@ mod tests {
                         track: id,
                         sample: template.clone(),
                     },
-                    Timestamp::ZERO,
+                    Instant::ZERO,
                 )
                 .expect("sample");
             while stage.poll().is_some() {}
@@ -1101,10 +1095,7 @@ mod tests {
         cfg.iv = IvGen::Explicit(ivs);
         let mut stage = CencEncryptStage::new(KEY, cfg).expect("config");
         stage
-            .feed(
-                MuxInput::Track(Box::new(track.spec.clone())),
-                Timestamp::ZERO,
-            )
+            .feed(MuxInput::Track(Box::new(track.spec.clone())), Instant::ZERO)
             .expect("track");
         let template = crate::Sample::timed(alloc::vec![0u8; 16], 0, 0, None);
         for _ in 0..LIST {
@@ -1114,7 +1105,7 @@ mod tests {
                         track: id,
                         sample: template.clone(),
                     },
-                    Timestamp::ZERO,
+                    Instant::ZERO,
                 )
                 .expect("sample");
         }
@@ -1124,7 +1115,7 @@ mod tests {
                 track: id,
                 sample: template,
             },
-            Timestamp::ZERO,
+            Instant::ZERO,
         );
         assert!(
             matches!(beyond, Err(Error::CencIvList { .. })),
@@ -1251,7 +1242,7 @@ mod tests {
                     track: media.tracks[0].spec.track_id,
                     sample,
                 },
-                Timestamp::ZERO,
+                Instant::ZERO,
             )
             .expect_err("track not announced");
         assert!(matches!(err, Error::CencUnannouncedTrack { .. }));

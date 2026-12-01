@@ -3,9 +3,9 @@ mod support;
 use broadcast_client::{Credentials, Session};
 use url::Url;
 
-/// The examples' single clock instant as a [`Timestamp`] for the session boundary.
-fn now(us: u64) -> broadcast_common::stage::Timestamp {
-    broadcast_common::stage::Timestamp::from_micros(us)
+/// The examples' single clock instant as a [`Instant`] for the session boundary.
+fn now(us: u64) -> broadcast_core::stage::Instant {
+    broadcast_core::stage::Instant::from_micros(us)
 }
 
 fn main() {

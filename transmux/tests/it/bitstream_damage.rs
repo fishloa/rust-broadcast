@@ -3,8 +3,8 @@
 //! reading): the bytes are real committed fixtures, mutated only enough to
 //! trigger the skip, and the media after it is still delivered.
 
-use broadcast_common::stage::{Stage, Timestamp};
 use broadcast_core::damage::{Damage, DamageKind, DamagePolicy, Disposition, Severity};
+use broadcast_core::stage::{Instant, Stage};
 use transmux::StreamingPsDemux;
 use transmux::ts_demux::{DemuxEvent, StreamingTsDemux};
 
@@ -51,7 +51,7 @@ fn ps_events(
     };
     let mut events = Vec::new();
     for chunk in bytes.chunks(TS_PACKET_LEN) {
-        demux.feed(chunk, Timestamp::ZERO)?;
+        demux.feed(chunk, Instant::ZERO)?;
         while let Some(event) = demux.poll() {
             events.push(event);
         }

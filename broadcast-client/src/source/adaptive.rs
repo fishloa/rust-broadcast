@@ -15,7 +15,7 @@ use crate::source::fetch::wall::WallClock;
 use crate::source::hls_session::HlsSession;
 use crate::source::smooth::SmoothSource;
 use broadcast_auth::AuthState;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 
 pub(crate) enum Adaptive {
     Hls(Box<HlsSession>),
@@ -166,7 +166,7 @@ impl Adaptive {
         matches!(self, Self::Hls(_))
     }
 
-    pub(crate) fn set_wall_clock(&mut self, now: Timestamp, unix: jiff::Timestamp) {
+    pub(crate) fn set_wall_clock(&mut self, now: Instant, unix: jiff::Timestamp) {
         match self {
             Self::Dash(s) => s.set_wall_clock(now, unix),
             Self::Smooth(s) => s.set_wall_clock(

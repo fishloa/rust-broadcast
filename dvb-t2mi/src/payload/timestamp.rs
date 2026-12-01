@@ -35,9 +35,9 @@
 //! - **Null timestamp**: all 80 data bits (seconds + subseconds + utco) are 1.
 //! - **Relative timestamp**: `seconds_since_2000 == 0` (and not null).
 
-use broadcast_common::units::{MICROS_PER_SEC, NANOS_PER_SEC};
 use broadcast_common::wire_enum;
 use broadcast_core::len::{need_in, need_out};
+use broadcast_core::units::{MICROS_PER_SEC, NANOS_PER_SEC};
 
 use broadcast_core::{Parse, Serialize};
 

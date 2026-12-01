@@ -121,9 +121,9 @@ fn pump(
         dtls_b_to_a: 0,
         errors: Vec::new(),
     };
-    let t0 = a.now_at(broadcast_common::stage::Timestamp::ZERO);
-    let mut now = broadcast_common::stage::Timestamp::ZERO;
-    while now.saturating_sub(broadcast_common::stage::Timestamp::ZERO) <= budget {
+    let t0 = a.now_at(broadcast_core::stage::Instant::ZERO);
+    let mut now = broadcast_core::stage::Instant::ZERO;
+    while now.saturating_sub(broadcast_core::stage::Instant::ZERO) <= budget {
         assert!(
             t0.elapsed() < WALL_DEADLINE,
             "pump made no virtual-time progress for {WALL_DEADLINE:?} of wall time: \
@@ -192,7 +192,7 @@ fn dtls_rejects_peer_with_wrong_fingerprint() {
             true,
             SetupRole::Active,
         ),
-        broadcast_common::stage::Timestamp::from_micros(1),
+        broadcast_core::stage::Instant::from_micros(1),
         crate::support::bounds(),
     )
     .expect("build A");
@@ -206,7 +206,7 @@ fn dtls_rejects_peer_with_wrong_fingerprint() {
             false,
             SetupRole::Passive,
         ),
-        broadcast_common::stage::Timestamp::from_micros(1),
+        broadcast_core::stage::Instant::from_micros(1),
         crate::support::bounds(),
     )
     .expect("build B");
@@ -246,7 +246,7 @@ fn dtls_rejects_peer_with_wrong_fingerprint() {
     // datagram produces no event (and `encrypt_rtp` still errors).
     let events = a
         .handle_datagram(
-            broadcast_common::stage::Timestamp::from_micros(1),
+            broadcast_core::stage::Instant::from_micros(1),
             b_addr,
             &[0x80, 96, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3],
         )
@@ -272,7 +272,7 @@ fn new_rejects_malformed_fingerprint() {
         cfg.remote_fingerprint = bad.to_string();
         match MediaTransport::new(
             cfg,
-            broadcast_common::stage::Timestamp::from_micros(1),
+            broadcast_core::stage::Instant::from_micros(1),
             crate::support::bounds(),
         ) {
             Err(webrtc_runtime::Error::Media(_)) => {}

@@ -77,7 +77,7 @@ use crate::TrackId;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
-use broadcast_common::{Demand, Stage, Timestamp};
+use broadcast_core::stage::{Demand, Instant, Stage};
 
 use crate::error::{Error, Result};
 use crate::mux_stage::{MuxInput, MuxOutput};
@@ -120,7 +120,7 @@ struct TrackState {
 /// [`crate::build_media_segment`] coded-sample stream (see the module docs).
 ///
 /// ```
-/// use broadcast_common::Stage;
+/// use broadcast_core::stage::Stage;
 /// use transmux::mux_stage::MuxOutput;
 /// use transmux::{CodecConfig, LlSegmenter, Sample, TrackSpec};
 /// # use isobmff::{AVCConfigurationBox, AVCDecoderConfigurationRecord, AvcPps, AvcSps};
@@ -569,7 +569,7 @@ impl Stage for LlSegmenter {
     type Out = MuxOutput;
     type Error = Error;
 
-    fn feed(&mut self, input: MuxInput, _now: Timestamp) -> Result<()> {
+    fn feed(&mut self, input: MuxInput, _now: Instant) -> Result<()> {
         match input {
             MuxInput::Sample { track, sample } => self.push(track, sample),
             // A chunk carries its own `tfdt`, but the break is a new `Period`

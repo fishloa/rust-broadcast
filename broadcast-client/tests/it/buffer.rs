@@ -14,7 +14,7 @@ use broadcast_client::{
     Action, BufferEvent, BufferHint, BufferInput, ConnId, Event, PauseReason, Session, Status,
     TrackId, TransportError,
 };
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use buffering_runtime::{
     BufferController, Clock27, ControllerConfig, Event as RtEvent, Reason as RtReason,
     StallMemorySnapshot, instant_micros, micros_as_duration,
@@ -22,8 +22,8 @@ use buffering_runtime::{
 use transmux::{DemuxEvent, JoinDecision, LiveJoin, StreamingTsDemux, TrackSpec};
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 const CHUNK: usize = 1316;

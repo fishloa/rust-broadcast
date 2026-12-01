@@ -1422,7 +1422,7 @@ fn track_slices(summary: &TrackSummary<'_>) -> Vec<SegmentSlice> {
 
 /// `ticks` in `timescale` as a [`Duration`], rounded down.
 fn duration_from_ticks(ticks: u64, timescale: Timescale) -> Duration {
-    let nanos = u128::from(ticks).saturating_mul(broadcast_common::units::NANOS_PER_SEC as u128)
+    let nanos = u128::from(ticks).saturating_mul(broadcast_core::units::NANOS_PER_SEC as u128)
         / u128::from(timescale.as_u64());
     Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))
 }

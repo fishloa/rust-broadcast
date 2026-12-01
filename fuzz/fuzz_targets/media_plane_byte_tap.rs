@@ -1,6 +1,6 @@
 #![no_main]
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use bytes::Bytes;
 use libfuzzer_sys::fuzz_target;
 use media_plane::{ByteTap, TapItem, TapPoint};
@@ -37,7 +37,7 @@ fuzz_target!(|data: &[u8]| {
             let payload = rec.get(1..).unwrap_or(&[]);
             tap.record(
                 Bytes::copy_from_slice(payload),
-                Timestamp::from_nanos(recorded),
+                Instant::from_nanos(recorded),
             );
             recorded += 1;
             assert!(

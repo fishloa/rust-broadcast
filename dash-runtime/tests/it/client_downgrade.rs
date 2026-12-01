@@ -1,6 +1,6 @@
 //! An `https` MPD never makes the client fetch an `http` URL unless the caller opts in.
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use dash_runtime::client::{Action, DashClient, DashClientConfig};
 use url::Url;
 
@@ -36,7 +36,7 @@ fn fetched(allow_downgrade: bool, text: &str) -> Vec<String> {
         dash,
         test_harness::dash::pull_limits(),
     ));
-    let at = Timestamp::from_micros(0);
+    let at = Instant::from_micros(0);
     let unix =
         jiff::Timestamp::from_microsecond(i64::try_from((AST_UNIX_S + 60) * SECOND).expect("fits"))
             .expect("timestamp");
@@ -45,7 +45,7 @@ fn fetched(allow_downgrade: bool, text: &str) -> Vec<String> {
     client.on_mpd(at, text.as_bytes()).expect("mpd");
     let mut urls = Vec::new();
     for round in 0..8u64 {
-        let now = Timestamp::from_micros(round * 3 * SECOND);
+        let now = Instant::from_micros(round * 3 * SECOND);
         while let Some(action) = client.poll(now) {
             urls.push(action.url().to_string());
         }

@@ -9,8 +9,8 @@ use std::fs::File;
 use std::io::{self, BufReader, Read};
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
 use broadcast_common::bounded::{Limit, read_file_bounded_string};
+use broadcast_core::stage::Instant;
 use bytes::Bytes;
 use dvr_runtime::fs::FsRecorder;
 use dvr_runtime::{ArchiveConfig, ArchiveContainer, ArchiveName, RetentionLimits, layout};
@@ -63,7 +63,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         * TS_PACKET_SIZE;
     let mut reader = BufReader::with_capacity(slice.max(1), File::open(&input)?);
     let mut chunk = vec![0u8; slice.max(1)];
-    let mut now = Timestamp::ZERO;
+    let mut now = Instant::ZERO;
     let mut index = 0usize;
     while let Some(chunk) = read_chunk(&mut reader, &mut chunk)? {
         let seq = u32::try_from(index)? + 1;
@@ -71,7 +71,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Bytes::copy_from_slice(chunk),
             SegmentSeq::new(seq),
             Duration::from_secs(2),
-            Timestamp::from_nanos(u64::from(seq) * 2_000_000_000),
+            Instant::from_nanos(u64::from(seq) * 2_000_000_000),
             index == 0,
         ))?;
         now = now.saturating_add(Duration::from_secs(2));

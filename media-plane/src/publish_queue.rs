@@ -151,7 +151,7 @@ pub(crate) fn test_publish_limits() -> PublishQueueLimits {
 mod tests {
     use super::*;
     use crate::trunk::{ArchiveOverrun, Trunk, TrunkConfig};
-    use broadcast_common::Timestamp;
+    use broadcast_core::stage;
     use core::num::NonZeroUsize;
 
     fn nz(n: usize) -> NonZeroUsize {
@@ -163,7 +163,7 @@ mod tests {
             vec![0u8; 4],
             SegmentSeq::new(seq),
             Duration::from_secs(1),
-            Timestamp::from_nanos(0),
+            stage::Instant::from_nanos(0),
             false,
         )
     }

@@ -33,7 +33,7 @@ const TAP_CAPACITY: usize = 32;
 /// again -- larger than `TAP_CAPACITY` so eviction is guaranteed to happen.
 const CONSUMER_POLL_STRIDE: usize = 64;
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 
 fn main() {
     let path = test_fixtures::path(FIXTURE);
@@ -71,7 +71,7 @@ fn main() {
         let i = packet_count;
         tap.record(
             Bytes::copy_from_slice(&packet),
-            Timestamp::from_nanos(i as u64),
+            Instant::from_nanos(i as u64),
         );
 
         // The simulated consumer only checks in every `CONSUMER_POLL_STRIDE`

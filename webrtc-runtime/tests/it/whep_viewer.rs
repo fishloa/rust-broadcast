@@ -5,8 +5,8 @@
 
 use std::time::Duration;
 
-use broadcast_common::stage::Timestamp;
 use broadcast_core::Parse;
+use broadcast_core::stage::Instant;
 use webrtc_runtime::media::{MediaTransport, MediaTransportConfig, SetupRole};
 use webrtc_runtime::whep::viewer::{VIDEO_CLOCK_RATE, ViewerIdentity, WhepSession};
 
@@ -25,7 +25,7 @@ fn viewer_transport() -> MediaTransport {
             DUMMY_REMOTE_FINGERPRINT.to_string(),
         )
         .with_is_controlling(true),
-        Timestamp::ZERO,
+        Instant::ZERO,
         crate::support::bounds(),
     )
     .expect("a transport")
@@ -46,7 +46,7 @@ fn packet_header() -> (Vec<u8>, Vec<u8>) {
     (header, payload)
 }
 
-/// One second in the caller's clock unit (`Timestamp` counts microseconds).
+/// One second in the caller's clock unit (`Instant` counts microseconds).
 const ONE_SECOND_US: u64 = 1_000_000;
 
 /// Ten seconds in the same unit.
@@ -102,7 +102,7 @@ fn a_stamped_packet_reaches_the_peer_as_this_viewers_stream() {
 #[test]
 fn the_timer_floor_is_measured_from_the_previous_fire() {
     let viewer = viewer_transport();
-    let epoch = viewer.now_at(Timestamp::ZERO);
+    let epoch = viewer.now_at(Instant::ZERO);
     let later = epoch + Duration::from_secs(10);
     let overdue = later - Duration::from_secs(1);
     assert_eq!(viewer.timer_fire_at(None, None), None, "nothing to fire");
@@ -111,10 +111,10 @@ fn the_timer_floor_is_measured_from_the_previous_fire() {
         Some(later),
         "a future deadline is not moved"
     );
-    // The previous fire, as a driver carries it — a `Timestamp` on the
+    // The previous fire, as a driver carries it — a `Instant` on the
     // transport's own clock, floored from that instant, never from "now".
-    let now = Timestamp::from_micros(viewer.stamp_of(epoch).as_micros() + TEN_SECONDS_US);
-    let fired_at = Timestamp::from_micros(now.as_micros() - ONE_SECOND_US);
+    let now = Instant::from_micros(viewer.stamp_of(epoch).as_micros() + TEN_SECONDS_US);
+    let fired_at = Instant::from_micros(now.as_micros() - ONE_SECOND_US);
     assert_eq!(
         viewer.timer_fire_at(Some(overdue), Some(fired_at)),
         Some(viewer.now_at(fired_at) + viewer.timer_floor()),

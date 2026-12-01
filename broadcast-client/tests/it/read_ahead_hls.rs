@@ -12,11 +12,11 @@ use crate::support::read_ahead_pace::{
 };
 use broadcast_client::{Config, ReadAhead, SourceKind};
 use broadcast_common::clock33::PCR_HZ;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 const ORIGIN: &str = "http://origin.test/vod";

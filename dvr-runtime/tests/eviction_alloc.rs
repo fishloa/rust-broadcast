@@ -4,7 +4,7 @@
 use std::num::NonZeroUsize;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use bytes::Bytes;
 use dvr_runtime::writer::{PlanOutcome, Step};
 use dvr_runtime::{ArchiveConfig, ArchiveContainer, ArchiveWriter, RetentionLimits};
@@ -27,13 +27,13 @@ fn entry(seq: u32) -> SegmentCursorItem {
         Bytes::from(vec![0x47u8; SEGMENT_BYTES]),
         SegmentSeq::new(seq),
         Duration::from_secs(SEGMENT_SECS),
-        Timestamp::from_nanos(u64::from(seq) * SEGMENT_SECS * 1_000_000_000),
+        Instant::from_nanos(u64::from(seq) * SEGMENT_SECS * 1_000_000_000),
         false,
     ))
 }
 
 fn step(writer: &mut ArchiveWriter, seq: u32) {
-    let Ok(Step::Execute(plan)) = writer.on_item(Timestamp::ZERO, None, &entry(seq)) else {
+    let Ok(Step::Execute(plan)) = writer.on_item(Instant::ZERO, None, &entry(seq)) else {
         panic!("a segment plans a write");
     };
     writer

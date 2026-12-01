@@ -65,8 +65,8 @@ use egress::FlushOutcome;
 pub use egress::PushTransportEgress;
 
 use crate::config::PushFormat;
-use broadcast_common::Stage;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage;
+use broadcast_core::stage::Stage;
 use transmux::ir::{Sample, TrackSpec};
 use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::{DEFAULT_PSI_INTERVAL, TrackId, TsMuxStage};
@@ -214,7 +214,10 @@ impl MediaMuxer for TsPushMux {
         }
         for spec in tracks {
             self.stage
-                .feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)
+                .feed(
+                    MuxInput::Track(Box::new(spec.clone())),
+                    stage::Instant::ZERO,
+                )
                 .map_err(MuxError::Package)?;
         }
         self.announced = tracks.to_vec();
@@ -233,7 +236,7 @@ impl MediaMuxer for TsPushMux {
                     track,
                     sample: sample.clone(),
                 },
-                Timestamp::ZERO,
+                stage::Instant::ZERO,
             )
             .map_err(MuxError::Package)?;
         Ok(self.take_ready())
@@ -244,7 +247,7 @@ impl MediaMuxer for TsPushMux {
     /// idle stream would otherwise leave the last few frames queued).
     fn flush(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError> {
         self.stage
-            .feed(MuxInput::Flush, Timestamp::ZERO)
+            .feed(MuxInput::Flush, stage::Instant::ZERO)
             .map_err(MuxError::Package)?;
         Ok(self.take_ready())
     }
@@ -253,7 +256,10 @@ impl MediaMuxer for TsPushMux {
     /// `discontinuity_indicator` (ISO/IEC 13818-1 §2.4.3.5).
     fn discontinuity(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError> {
         self.stage
-            .feed(MuxInput::Discontinuity { track: None }, Timestamp::ZERO)
+            .feed(
+                MuxInput::Discontinuity { track: None },
+                stage::Instant::ZERO,
+            )
             .map_err(MuxError::Package)?;
         Ok(self.take_ready())
     }
@@ -432,7 +438,7 @@ impl ReconnectEngine {
 
     fn on_connect_at(&mut self, now: Instant) {
         let since = now.saturating_duration_since(self.epoch);
-        self.connection.connected(Timestamp::from_micros(
+        self.connection.connected(stage::Instant::from_micros(
             u64::try_from(since.as_micros()).unwrap_or(u64::MAX),
         ));
         self.state = ReconnectState::Ready;
@@ -453,7 +459,7 @@ impl ReconnectEngine {
 
     fn on_disconnect_at(&mut self, now: Instant) {
         let since = now.saturating_duration_since(self.epoch);
-        let retry = self.connection.disconnected(Timestamp::from_micros(
+        let retry = self.connection.disconnected(stage::Instant::from_micros(
             u64::try_from(since.as_micros()).unwrap_or(u64::MAX),
         ));
         let wait = if self.backoff_disabled {
@@ -1137,7 +1143,7 @@ mod tests {
                             bytes::Bytes::from(vec![0u8; 8]),
                             media_plane::ids::SegmentSeq::new(seq),
                             Duration::from_millis(5),
-                            broadcast_common::Timestamp::from_nanos(u64::from(seq) * 5_000_000),
+                            stage::Instant::from_nanos(u64::from(seq) * 5_000_000),
                             false,
                         ))
                         .is_err()

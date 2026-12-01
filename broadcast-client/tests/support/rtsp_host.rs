@@ -3,8 +3,8 @@ use url::Url;
 
 use broadcast_auth::{AuthResult, RequestContext, Verifier};
 use broadcast_client::{Action, Config, ConnId, Event, Session};
-use broadcast_common::stage::Timestamp;
 use broadcast_core::Serialize;
+use broadcast_core::stage::Instant;
 use rtsp_runtime::transport::{Transport, TransportSpec};
 use rtsp_types::{Message, StatusCode, Version, headers};
 use transmux::pipeline::CodecConfig;
@@ -12,8 +12,8 @@ use transmux::rtp::RtpMediaKind;
 use transmux::{RtpPacketiserStage, Sample, SenderReport};
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 pub const SEC: u64 = 1_000_000;
@@ -53,7 +53,7 @@ pub struct MediaFixture {
 fn packetise(
     media: &test_harness::collect::Collected,
 ) -> (Vec<RtpRunStream>, Vec<sdp_types::Media>) {
-    use broadcast_common::stage::{Stage, Timestamp};
+    use broadcast_core::stage::{Instant, Stage};
     use transmux::mux_stage::{MuxInput, MuxOutput};
     let mut streams: Vec<RtpRunStream> = Vec::new();
     let mut medias: Vec<sdp_types::Media> = Vec::new();
@@ -67,10 +67,7 @@ fn packetise(
             .with_ssrc(SSRC)
             .with_stap_a_parameter_sets(false);
         stage
-            .feed(
-                MuxInput::Track(Box::new(track.spec.clone())),
-                Timestamp::ZERO,
-            )
+            .feed(MuxInput::Track(Box::new(track.spec.clone())), Instant::ZERO)
             .expect("announce track");
         let mut packets: Vec<Vec<u8>> = Vec::new();
         let drain = |stage: &mut RtpPacketiserStage, packets: &mut Vec<Vec<u8>>| {
@@ -86,7 +83,7 @@ fn packetise(
                         track: track.spec.track_id,
                         sample: sample.clone(),
                     },
-                    Timestamp::ZERO,
+                    Instant::ZERO,
                 )
                 .expect("feed sample");
             drain(&mut stage, &mut packets);

@@ -18,7 +18,7 @@
 //! # `IngestSession` is a `Stage`, matching `ByteStage`'s precedent
 //!
 //! Like [`crate::ByteStage`], `IngestSession` builds on
-//! [`broadcast_common::Stage`] — but, unlike `ByteStage`, it is not a bare
+//! [`broadcast_core::stage::Stage`] — but, unlike `ByteStage`, it is not a bare
 //! blanket alias over it. Only the output is pinned:
 //!
 //! ```text
@@ -250,7 +250,7 @@
 //!
 //! A peer that opens a connection and then goes quiet must not pin a session
 //! forever. [`HandshakePolicy::establish_by`] is an **absolute
-//! [`Timestamp`]** by which [`SessionEvent::Established`] must have arrived;
+//! [`stage::Instant`]** by which [`SessionEvent::Established`] must have arrived;
 //! past it, a still-establishing session terminates as
 //! [`HealthState::HandshakeTimedOut`] — and in a [`ListenDriver`] is reaped,
 //! freeing its `max_sessions` slot, so a flood of half-open connections
@@ -266,7 +266,7 @@
 //! SDP and is not knowable when the cap would have to be chosen**, so any
 //! fixed number is either too small for an 8-track presentation (breaking a
 //! legitimate handshake) or too large to bound a stalled one usefully. The
-//! deadline also costs no new parameter — [`Timestamp`] is already threaded
+//! deadline also costs no new parameter — [`stage::Instant`] is already threaded
 //! through [`Stage::feed`]/[`Stage::on_deadline`] — and [`IngestDriver::next_deadline`]
 //! surfaces it, so a real driver knows when to fire the check without
 //! polling. Per this crate's sans-IO rule there is no internal timer: the
@@ -357,7 +357,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use transmux::TrackId;
 
-use broadcast_common::{Stage, Timestamp};
+use broadcast_core::stage::{self, Stage};
 // Only the test-only `Bytes`-`Request` sessions below reference this type
 // directly now: since round 3, `IngestSession::Request` is generic, so
 // production code in this module no longer names `Bytes` itself.
@@ -697,7 +697,7 @@ pub enum HealthState<E> {
     /// type to grow a timeout variant it cannot itself raise.
     HandshakeTimedOut {
         /// The deadline that passed.
-        deadline: Timestamp,
+        deadline: stage::Instant,
     },
 }
 
@@ -733,16 +733,16 @@ impl<E> HealthState<E> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct HandshakePolicy {
-    /// Absolute [`Timestamp`], on the same driver-chosen epoch as
+    /// Absolute [`stage::Instant`], on the same driver-chosen epoch as
     /// [`Stage::feed`]'s `now`, by which [`SessionEvent::Established`] must
     /// have arrived.
-    pub establish_by: Timestamp,
+    pub establish_by: stage::Instant,
 }
 
 impl HandshakePolicy {
     /// Require the handshake to complete by the absolute timestamp
     /// `establish_by`.
-    pub fn establish_by(establish_by: Timestamp) -> Self {
+    pub fn establish_by(establish_by: stage::Instant) -> Self {
         HandshakePolicy { establish_by }
     }
 }
@@ -913,7 +913,7 @@ impl<S: IngestSession> IngestDriver<S> {
     /// [the module docs](self#pull-sources-need-a-typed-requestresponse-identity-round-3).
     /// A no-op once the session has reached a terminal state — it is never
     /// fed again.
-    pub fn feed(&mut self, input: S::In<'_>, now: Timestamp) {
+    pub fn feed(&mut self, input: S::In<'_>, now: stage::Instant) {
         self.touched = false;
         if !self.health.is_running() {
             return;
@@ -942,7 +942,7 @@ impl<S: IngestSession> IngestDriver<S> {
     /// [`HandshakePolicy::establish_by`] is observed for a peer that has gone
     /// silent mid-handshake and so is producing no `feed` calls at all. A
     /// no-op once terminated, matching [`Self::feed`].
-    pub fn on_deadline(&mut self, now: Timestamp) {
+    pub fn on_deadline(&mut self, now: stage::Instant) {
         if !self.health.is_running() {
             return;
         }
@@ -988,7 +988,7 @@ impl<S: IngestSession> IngestDriver<S> {
     /// [`HealthState::Establishing`] — [`HandshakePolicy::establish_by`], so a
     /// caller driving off this value alone still learns about a stalled
     /// handshake at the right moment rather than never.
-    pub fn next_deadline(&self) -> Option<Timestamp> {
+    pub fn next_deadline(&self) -> Option<stage::Instant> {
         let session = self.session.next_deadline();
         let handshake =
             matches!(self.health, HealthState::Establishing).then_some(self.handshake.establish_by);
@@ -1047,7 +1047,7 @@ impl<S: IngestSession> IngestDriver<S> {
     /// handshake response that arrives exactly at the deadline and completes
     /// the handshake still establishes rather than being rejected by a
     /// millisecond.
-    fn check_handshake_deadline(&mut self, now: Timestamp) {
+    fn check_handshake_deadline(&mut self, now: stage::Instant) {
         if matches!(self.health, HealthState::Establishing) && now >= self.handshake.establish_by {
             self.health = HealthState::HandshakeTimedOut {
                 deadline: self.handshake.establish_by,
@@ -1483,7 +1483,7 @@ impl<L: Listener> ListenDriver<L> {
         &mut self,
         id: SessionId,
         input: &[u8],
-        now: Timestamp,
+        now: stage::Instant,
     ) -> Option<HealthState<<L::Session as Stage>::Error>>
     where
         L::Session: for<'a> Stage<In<'a> = &'a [u8]>,
@@ -1497,7 +1497,7 @@ impl<L: Listener> ListenDriver<L> {
     pub fn on_deadline(
         &mut self,
         id: SessionId,
-        now: Timestamp,
+        now: stage::Instant,
     ) -> Option<HealthState<<L::Session as Stage>::Error>> {
         self.drive(id, |d| d.on_deadline(now))
     }
@@ -1633,8 +1633,8 @@ impl SessionClocks {
     }
 
     /// The timestamp to feed session `id` at wall-clock instant `at`.
-    pub(crate) fn now(&self, id: SessionId, at: Instant) -> Timestamp {
-        Timestamp::from_instant(
+    pub(crate) fn now(&self, id: SessionId, at: Instant) -> stage::Instant {
+        stage::Instant::from_instant(
             self.admitted.get(&id).copied().unwrap_or(self.route_start),
             at,
         )
@@ -1831,7 +1831,7 @@ impl<L: Listener, P: Default> AdmittedDriver<L, P> {
     /// The instant to feed session `id` with: `clock` measured from that
     /// session's own admission (a caller-supplied wall clock, so a test can
     /// move time deterministically).
-    pub fn now(&self, id: SessionId, clock: Instant) -> Timestamp {
+    pub fn now(&self, id: SessionId, clock: Instant) -> stage::Instant {
         self.clocks.now(id, clock)
     }
 
@@ -1841,7 +1841,12 @@ impl<L: Listener, P: Default> AdmittedDriver<L, P> {
     ///
     /// `advance` runs BEFORE the reap, never after: a session's last programs
     /// and segments must reach the route while it still owns them.
-    pub fn feed(&mut self, id: SessionId, input: <L::Session as Stage>::In<'_>, now: Timestamp) {
+    pub fn feed(
+        &mut self,
+        id: SessionId,
+        input: <L::Session as Stage>::In<'_>,
+        now: stage::Instant,
+    ) {
         if let Some(driver) = self.driver.driver_mut(id) {
             driver.feed(input, now);
         }
@@ -1900,7 +1905,7 @@ mod tests {
     }
 
     use super::*;
-    use broadcast_common::Demand;
+    use broadcast_core::stage::Demand;
     use broadcast_core::timescale::Timescale;
     use std::collections::VecDeque;
     use transmux::pipeline::{CodecConfig, DataCarriage, DataIdentity};
@@ -1926,7 +1931,7 @@ mod tests {
     /// tests that are not about the handshake bound. The two that *are* about
     /// it set their own tight deadline explicitly.
     fn handshake() -> HandshakePolicy {
-        HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX))
+        HandshakePolicy::establish_by(stage::Instant::from_nanos(u64::MAX))
     }
 
     /// An ambient `max_programs` bound for tests that are not about the
@@ -2020,7 +2025,7 @@ mod tests {
         type Out = SessionEvent;
         type Error = FakeError;
 
-        fn feed(&mut self, _input: &[u8], _now: Timestamp) -> Result<(), FakeError> {
+        fn feed(&mut self, _input: &[u8], _now: stage::Instant) -> Result<(), FakeError> {
             match self.script.pop_front() {
                 Some(FeedOutcome::Events(evs)) => {
                     self.pending.extend(evs);
@@ -2101,14 +2106,14 @@ mod tests {
             "no Trunk before NewProgram is announced"
         );
 
-        driver.feed(b"pat", Timestamp::ZERO);
+        driver.feed(b"pat", stage::Instant::ZERO);
         let trunk = driver
             .trunk(ProgramId(1))
             .cloned()
             .expect("NewProgram announced a Trunk for program 1");
         let mut cursor = trunk.subscribe();
 
-        driver.feed(b"pes", Timestamp::from_nanos(1));
+        driver.feed(b"pes", stage::Instant::from_nanos(1));
 
         let item = cursor.poll().expect("the published sample is on the ring");
         match item {
@@ -2148,7 +2153,7 @@ mod tests {
         let mut driver = run_dial(&mut dialer, trunk_config(), handshake(), max_programs())
             .expect("fake dial succeeds");
 
-        driver.feed(b"pat", Timestamp::ZERO);
+        driver.feed(b"pat", stage::Instant::ZERO);
 
         let trunk = driver
             .trunk(ProgramId(1))
@@ -2202,7 +2207,7 @@ mod tests {
         };
         let mut driver = run_dial(&mut dialer, trunk_config(), handshake(), max_programs())
             .expect("fake dial succeeds");
-        driver.feed(b"x", Timestamp::from_nanos(0));
+        driver.feed(b"x", stage::Instant::from_nanos(0));
         assert_eq!(driver.damage_report_count(), 1);
         let kept = driver.take_damage();
         assert_eq!(kept.len(), 1, "the report itself, not only its count");
@@ -2245,7 +2250,7 @@ mod tests {
         };
         let mut driver = run_dial(&mut dialer, trunk_config(), handshake(), max_programs())
             .expect("fake dial succeeds");
-        driver.feed(b"x", Timestamp::from_nanos(0));
+        driver.feed(b"x", stage::Instant::from_nanos(0));
         let kept = driver.take_damage();
         assert_eq!(kept.len(), 1, "coalesced by (program, track)");
         match &kept[0] {
@@ -2280,7 +2285,7 @@ mod tests {
         let mut driver = run_dial(&mut dialer, trunk_config(), handshake(), max_programs())
             .expect("fake dial succeeds");
 
-        driver.feed(b"pat", Timestamp::from_nanos(0));
+        driver.feed(b"pat", stage::Instant::from_nanos(0));
         let trunk = driver.trunk(ProgramId(1)).cloned().unwrap();
         assert_eq!(
             trunk.track_generation(),
@@ -2288,7 +2293,7 @@ mod tests {
             "NewProgram's seed counts as the first set_tracks call"
         );
 
-        driver.feed(b"pmt-bump", Timestamp::from_nanos(1));
+        driver.feed(b"pmt-bump", stage::Instant::from_nanos(1));
         let track_ids: Vec<TrackId> = trunk.tracks().iter().map(|t| t.track_id).collect();
         assert_eq!(
             track_ids,
@@ -2328,7 +2333,7 @@ mod tests {
         );
 
         // Must not panic.
-        driver.feed(b"stray", Timestamp::ZERO);
+        driver.feed(b"stray", stage::Instant::ZERO);
 
         assert!(
             driver.trunk(ProgramId(1)).is_none(),
@@ -2374,12 +2379,12 @@ mod tests {
                 .with_max_programs(max_programs()),
         );
 
-        driver.feed(b"1", Timestamp::from_nanos(0));
+        driver.feed(b"1", stage::Instant::from_nanos(0));
         let trunk = driver.trunk(ProgramId(1)).cloned().unwrap();
         assert_eq!(trunk.track_generation(), 1);
 
-        driver.feed(b"2", Timestamp::from_nanos(1));
-        driver.feed(b"3", Timestamp::from_nanos(2));
+        driver.feed(b"2", stage::Instant::from_nanos(1));
+        driver.feed(b"3", stage::Instant::from_nanos(2));
 
         assert_eq!(
             trunk.track_generation(),
@@ -2441,14 +2446,14 @@ mod tests {
         let mut driver = run_dial(&mut dialer, trunk_config(), handshake(), max_programs())
             .expect("fake dial succeeds");
 
-        driver.feed(b"pat", Timestamp::ZERO);
+        driver.feed(b"pat", stage::Instant::ZERO);
         let trunk = driver
             .trunk(ProgramId(1))
             .cloned()
             .expect("NewProgram announced a Trunk for program 1");
         let mut cursor = trunk.subscribe();
 
-        driver.feed(b"pat-again", Timestamp::from_nanos(1));
+        driver.feed(b"pat-again", stage::Instant::from_nanos(1));
 
         // The re-announcement is an update, not a new program.
         assert_eq!(
@@ -2464,7 +2469,7 @@ mod tests {
              subscriber already holds"
         );
 
-        driver.feed(b"pes", Timestamp::from_nanos(2));
+        driver.feed(b"pes", stage::Instant::from_nanos(2));
 
         let announced = cursor
             .poll()
@@ -2526,7 +2531,7 @@ mod tests {
                 .with_max_programs(max_programs()),
         );
 
-        driver.feed(b"garbage", Timestamp::ZERO);
+        driver.feed(b"garbage", stage::Instant::ZERO);
 
         match driver.health() {
             HealthState::Failed(FakeError(reason)) => assert_eq!(*reason, "bad continuity"),
@@ -2576,7 +2581,7 @@ mod tests {
                 .with_max_programs(max_programs()),
         );
 
-        driver.feed(b"garbage", Timestamp::ZERO);
+        driver.feed(b"garbage", stage::Instant::ZERO);
 
         match driver.health() {
             HealthState::Failed(FakeError(reason)) => assert_eq!(*reason, "bad continuity"),
@@ -2632,7 +2637,7 @@ mod tests {
                 .with_trunk(trunk_config())
                 .with_max_programs(max_programs()),
         );
-        driver.feed(b"x", Timestamp::ZERO);
+        driver.feed(b"x", stage::Instant::ZERO);
         assert!(matches!(driver.health(), HealthState::Failed(_)));
 
         // Once Failed, feed/finish must be no-ops: no panic, and health does
@@ -2684,20 +2689,20 @@ mod tests {
         let mut driver =
             run_dial(&mut dialer, trunk_config(), handshake(), max_programs()).unwrap();
 
-        driver.feed(b"1", Timestamp::from_nanos(0));
+        driver.feed(b"1", stage::Instant::from_nanos(0));
         assert!(driver.trunk(ProgramId(1)).is_some());
         assert!(
             driver.trunk(ProgramId(2)).is_none(),
             "program 2 must not exist before it is announced"
         );
 
-        driver.feed(b"2", Timestamp::from_nanos(1));
+        driver.feed(b"2", stage::Instant::from_nanos(1));
         assert!(
             driver.trunk(ProgramId(2)).is_none(),
             "a no-op feed must not fabricate a program"
         );
 
-        driver.feed(b"3", Timestamp::from_nanos(2));
+        driver.feed(b"3", stage::Instant::from_nanos(2));
         let trunk1 = driver.trunk(ProgramId(1)).cloned().unwrap();
         let trunk2 = driver
             .trunk(ProgramId(2))
@@ -2746,7 +2751,7 @@ mod tests {
                 .with_max_programs(nz(cap)),
         );
 
-        driver.feed(b"pat", Timestamp::ZERO);
+        driver.feed(b"pat", stage::Instant::ZERO);
 
         assert!(driver.trunk(ProgramId(1)).is_some(), "program 1 admitted");
         assert!(driver.trunk(ProgramId(2)).is_some(), "program 2 admitted");
@@ -2792,7 +2797,7 @@ mod tests {
                 .with_max_programs(nz(cap)),
         );
 
-        driver.feed(b"pat", Timestamp::ZERO);
+        driver.feed(b"pat", stage::Instant::ZERO);
 
         assert_eq!(driver.program_count(), 1);
         assert_eq!(
@@ -2835,11 +2840,11 @@ mod tests {
                 .with_max_programs(nz(cap)),
         );
 
-        driver.feed(b"1", Timestamp::from_nanos(0));
+        driver.feed(b"1", stage::Instant::from_nanos(0));
         let trunk1 = driver.trunk(ProgramId(1)).cloned().unwrap();
         let mut cursor = trunk1.subscribe();
 
-        driver.feed(b"2", Timestamp::from_nanos(1));
+        driver.feed(b"2", stage::Instant::from_nanos(1));
 
         assert!(
             driver.trunk(ProgramId(2)).is_none(),
@@ -2887,7 +2892,7 @@ mod tests {
                 .with_max_programs(nz(cap)),
         );
 
-        driver.feed(b"flood", Timestamp::ZERO);
+        driver.feed(b"flood", stage::Instant::ZERO);
 
         // The count, not merely the outcome: exactly `cap` Trunks exist no
         // matter how many thousands of distinct ProgramIds were announced —
@@ -2990,17 +2995,17 @@ mod tests {
         assert_eq!(active.load(std::sync::atomic::Ordering::SeqCst), 2);
         assert_eq!(
             admitted.now(first[0], at(150)),
-            Timestamp::from_nanos(150_000_000_000)
+            stage::Instant::from_nanos(150_000_000_000)
         );
         assert_eq!(
             admitted.now(second[0], at(155)),
-            Timestamp::from_nanos(5_000_000_000)
+            stage::Instant::from_nanos(5_000_000_000)
         );
 
         // An unrecognised session falls back to the route's start.
         assert_eq!(
             admitted.now(SessionId(99), at(7)),
-            Timestamp::from_nanos(7_000_000_000)
+            stage::Instant::from_nanos(7_000_000_000)
         );
 
         // Ending a session frees its slot; its books go with it.
@@ -3046,7 +3051,10 @@ mod tests {
         admitted.reap(id);
         // A reaped session keeps no clock: it falls back to the route start.
         admitted.prune_clocks();
-        assert_eq!(admitted.now(id, at), Timestamp::from_nanos(1_000_000_000));
+        assert_eq!(
+            admitted.now(id, at),
+            stage::Instant::from_nanos(1_000_000_000)
+        );
     }
 
     #[test]
@@ -3174,7 +3182,7 @@ mod tests {
         driver
             .driver_mut(id)
             .expect("session just admitted")
-            .feed(b"reply", Timestamp::from_nanos(1));
+            .feed(b"reply", stage::Instant::from_nanos(1));
         assert!(
             matches!(
                 driver.driver(id).map(IngestDriver::health),
@@ -3344,7 +3352,7 @@ mod tests {
         type Out = SessionEvent;
         type Error = FakeError;
 
-        fn feed(&mut self, input: &[u8], _now: Timestamp) -> Result<(), FakeError> {
+        fn feed(&mut self, input: &[u8], _now: stage::Instant) -> Result<(), FakeError> {
             if self.step >= HANDSHAKE_REQUESTS.len() {
                 // Post-handshake media.
                 self.pending.push_back(SessionEvent::Sample {
@@ -3451,7 +3459,7 @@ mod tests {
 
             let reply = format!("200 {}", String::from_utf8_lossy(&req));
             now += 1;
-            driver.feed(reply.as_bytes(), Timestamp::from_nanos(now));
+            driver.feed(reply.as_bytes(), stage::Instant::from_nanos(now));
         }
 
         // The exact request sequence went out, in order, through
@@ -3474,7 +3482,7 @@ mod tests {
             .cloned()
             .expect("the handshake announced program 1");
         let mut cursor = trunk.subscribe();
-        driver.feed(b"media", Timestamp::from_nanos(now + 1));
+        driver.feed(b"media", stage::Instant::from_nanos(now + 1));
         match cursor.poll().expect("post-handshake sample on the ring") {
             crate::SampleCursorItem::Timed { track_id, .. } => {
                 assert_eq!(track_id, TrackId::new(7))
@@ -3494,7 +3502,7 @@ mod tests {
         type Out = SessionEvent;
         type Error = FakeError;
 
-        fn feed(&mut self, _input: &[u8], _now: Timestamp) -> Result<(), FakeError> {
+        fn feed(&mut self, _input: &[u8], _now: stage::Instant) -> Result<(), FakeError> {
             Ok(()) // never errors, never establishes — just silence
         }
 
@@ -3543,9 +3551,9 @@ mod tests {
 
     #[test]
     fn never_completing_handshake_is_bounded_and_reported_not_leaked() {
-        // `Timestamp` counts microseconds: 1 s, with a full microsecond to the
+        // `stage::Instant` counts microseconds: 1 s, with a full microsecond to the
         // deadline for the "strictly before" feed below.
-        const DEADLINE: Timestamp = Timestamp::from_millis(1_000);
+        const DEADLINE: stage::Instant = stage::Instant::from_millis(1_000);
         let mut driver = run_listen(
             StallingListener { max_sessions: 1 },
             trunk_config(),
@@ -3565,7 +3573,7 @@ mod tests {
         // a slow-but-progressing handshake is legitimate.
         assert!(
             driver
-                .feed(id, b"...", Timestamp::from_micros(999_999))
+                .feed(id, b"...", stage::Instant::from_micros(999_999))
                 .is_none(),
             "must not time out before the deadline"
         );
@@ -3597,7 +3605,7 @@ mod tests {
 
     #[test]
     fn handshake_completing_exactly_at_the_deadline_still_establishes() {
-        const DEADLINE: Timestamp = Timestamp::from_nanos(500);
+        const DEADLINE: stage::Instant = stage::Instant::from_nanos(500);
         // A locally-established session (Established already queued), fed at
         // exactly the deadline: the deadline check runs *after* the feed is
         // drained, so this must be Live, not HandshakeTimedOut.
@@ -3619,7 +3627,7 @@ mod tests {
 
     #[test]
     fn next_deadline_surfaces_the_handshake_bound_while_establishing() {
-        const DEADLINE: Timestamp = Timestamp::from_nanos(9_000);
+        const DEADLINE: stage::Instant = stage::Instant::from_nanos(9_000);
         let mut dialer = HandshakeDialer;
         let mut driver = run_dial(
             &mut dialer,
@@ -3642,7 +3650,7 @@ mod tests {
         for _ in 0..HANDSHAKE_REQUESTS.len() {
             let req = driver.poll_transmit().expect("handshake request");
             let reply = format!("200 {}", String::from_utf8_lossy(&req));
-            driver.feed(reply.as_bytes(), Timestamp::ZERO);
+            driver.feed(reply.as_bytes(), stage::Instant::ZERO);
         }
         assert!(matches!(driver.health(), HealthState::Live));
         assert_eq!(
@@ -3664,13 +3672,13 @@ mod tests {
         let failed_a2: HealthState<FakeError> = HealthState::Failed(FakeError("a"));
         let failed_b: HealthState<FakeError> = HealthState::Failed(FakeError("b"));
         let timed_out_5: HealthState<FakeError> = HealthState::HandshakeTimedOut {
-            deadline: Timestamp::from_micros(5),
+            deadline: stage::Instant::from_micros(5),
         };
         let timed_out_5b: HealthState<FakeError> = HealthState::HandshakeTimedOut {
-            deadline: Timestamp::from_micros(5),
+            deadline: stage::Instant::from_micros(5),
         };
         let timed_out_6: HealthState<FakeError> = HealthState::HandshakeTimedOut {
-            deadline: Timestamp::from_micros(6),
+            deadline: stage::Instant::from_micros(6),
         };
 
         assert_eq!(establishing_a, establishing_b);
@@ -3748,7 +3756,7 @@ mod tests {
             "an unknown session has no refusal count"
         );
 
-        driver.feed(id, b"pat", Timestamp::ZERO);
+        driver.feed(id, b"pat", stage::Instant::ZERO);
         assert_eq!(
             driver.refused_program_count(id),
             Some(1),
@@ -3782,12 +3790,12 @@ mod tests {
             panic!("expected admission");
         };
         let health = driver
-            .feed(id, b"bad", Timestamp::ZERO)
+            .feed(id, b"bad", stage::Instant::ZERO)
             .expect("a failed session is reported, not swallowed");
         assert_eq!(health, HealthState::Failed(FakeError("boom")));
         assert_eq!(driver.session_count(), 0, "the terminal session was reaped");
         assert!(
-            driver.feed(id, b"again", Timestamp::ZERO).is_none(),
+            driver.feed(id, b"again", stage::Instant::ZERO).is_none(),
             "feeding an unknown id reports nothing"
         );
     }
@@ -3870,7 +3878,7 @@ mod tests {
         assert!(!admitted.took_input(SessionId(9999)));
 
         // `feed` delivers the session's input (the NewProgram reaches the driver).
-        admitted.feed(a, b"pat", Timestamp::ZERO);
+        admitted.feed(a, b"pat", stage::Instant::ZERO);
         assert!(
             admitted
                 .driver(a)
@@ -3897,11 +3905,11 @@ mod tests {
         );
         assert_eq!(
             admitted.now(b, at(160)),
-            Timestamp::from_nanos(10_000_000_000)
+            stage::Instant::from_nanos(10_000_000_000)
         );
         assert_eq!(
             admitted.now(a, at(160)),
-            Timestamp::from_nanos(160_000_000_000)
+            stage::Instant::from_nanos(160_000_000_000)
         );
 
         // prune_clocks drops only ids that are no longer live.
@@ -3909,7 +3917,7 @@ mod tests {
         admitted.prune_clocks();
         assert_eq!(
             admitted.now(SessionId(99), at(7)),
-            Timestamp::from_nanos(7_000_000_000),
+            stage::Instant::from_nanos(7_000_000_000),
             "a non-live id's clock is dropped, falling back to the route start"
         );
         assert_eq!(

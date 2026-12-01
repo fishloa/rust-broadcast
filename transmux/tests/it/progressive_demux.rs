@@ -350,22 +350,22 @@ fn sidx_byte_exact_round_trip_and_mutation_bites() {
 /// buffer.
 #[test]
 fn sequential_demux_stays_poisoned_after_a_parse_error() {
-    use broadcast_common::Stage;
-    use broadcast_common::stage::Timestamp;
+    use broadcast_core::stage::Instant;
+    use broadcast_core::stage::Stage;
     use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 
     let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
 
     // A `moov` header with no body can never parse.
     let broken = [0u8, 0, 0, 8, b'm', b'o', b'o', b'v'];
-    Stage::feed(&mut demux, Mp4Input::Next(&broken), Timestamp::ZERO)
+    Stage::feed(&mut demux, Mp4Input::Next(&broken), Instant::ZERO)
         .expect_err("an empty moov must be refused");
     assert!(
         demux.demand().saturated,
         "a poisoned demuxer must report saturated"
     );
 
-    let follow_up = Stage::feed(&mut demux, Mp4Input::Next(&broken[..4]), Timestamp::ZERO)
+    let follow_up = Stage::feed(&mut demux, Mp4Input::Next(&broken[..4]), Instant::ZERO)
         .expect_err("a poisoned demuxer must refuse every further feed");
     assert!(follow_up.to_string().contains("moov") || follow_up.to_string().contains("short"));
 
@@ -381,13 +381,13 @@ fn sequential_demux_stays_poisoned_after_a_parse_error() {
 /// while `demand()` still advertised headroom inviting more of them.
 #[test]
 fn sequential_demux_refuses_feed_after_finish() {
-    use broadcast_common::Stage;
-    use broadcast_common::stage::Timestamp;
+    use broadcast_core::stage::Instant;
+    use broadcast_core::stage::Stage;
     use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 
     let file = prog_fixture();
     let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
-    Stage::feed(&mut demux, Mp4Input::Next(&file), Timestamp::ZERO).expect("whole file fits");
+    Stage::feed(&mut demux, Mp4Input::Next(&file), Instant::ZERO).expect("whole file fits");
     Stage::finish(&mut demux).expect("parse");
     assert!(
         Stage::poll(&mut demux).is_some(),
@@ -398,7 +398,7 @@ fn sequential_demux_refuses_feed_after_finish() {
         Stage::demand(&demux).saturated,
         "a finished demuxer must not advertise headroom"
     );
-    let err = Stage::feed(&mut demux, Mp4Input::Next(&file[..64]), Timestamp::ZERO)
+    let err = Stage::feed(&mut demux, Mp4Input::Next(&file[..64]), Instant::ZERO)
         .expect_err("feed after finish must be refused, not silently appended");
     assert!(
         matches!(err, transmux::Error::InvalidInput(_)),
@@ -410,7 +410,7 @@ fn sequential_demux_refuses_feed_after_finish() {
 /// or fabricate a track.
 #[test]
 fn sequential_demux_on_an_empty_input_yields_nothing() {
-    use broadcast_common::Stage;
+    use broadcast_core::stage::Stage;
     use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig};
 
     let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::new(test_harness::isobmff_limits()));

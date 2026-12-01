@@ -6,8 +6,8 @@ use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
 use broadcast_codec::{CodecError, CodecParameters, ConfigurationRecord, Decoder, Encoder, Packet};
-use broadcast_common::Demand;
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::stage::Demand;
+use broadcast_core::stage::{Instant, Stage};
 
 use crate::error::{Error, Result};
 use crate::ir::{Sample, SampleTrim, TrackId, TrackSpec};
@@ -300,7 +300,7 @@ impl Stage for TranscodeStage {
     type Out = MuxInput;
     type Error = Error;
 
-    fn feed(&mut self, input: MuxInput, _now: Timestamp) -> Result<()> {
+    fn feed(&mut self, input: MuxInput, _now: Instant) -> Result<()> {
         match input {
             MuxInput::Track(spec) => {
                 if spec.track_id == self.track {

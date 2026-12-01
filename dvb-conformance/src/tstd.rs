@@ -72,7 +72,7 @@
 //!
 //! - **No arrival-time validation**: the model trusts the caller's timestamps.
 
-use broadcast_common::units::MICROS_PER_SEC;
+use broadcast_core::units::MICROS_PER_SEC;
 use core::time::Duration;
 
 // ── T-STD buffer constants ──────────────────────────────────────────────────

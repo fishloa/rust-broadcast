@@ -433,7 +433,7 @@ pub fn encode_seconds_since_2000_utc(ts: jiff::Timestamp, utco: u16) -> Option<(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MonoUtc {
     /// Monotonic instant at the anchor.
-    pub mono: crate::stage::Timestamp,
+    pub mono: broadcast_core::stage::Instant,
     /// UTC instant at the anchor.
     pub utc: jiff::Timestamp,
 }
@@ -441,13 +441,13 @@ pub struct MonoUtc {
 #[cfg(feature = "jiff")]
 impl MonoUtc {
     /// Build an anchor from a sampled pair.
-    pub fn new(mono: crate::stage::Timestamp, utc: jiff::Timestamp) -> Self {
+    pub fn new(mono: broadcast_core::stage::Instant, utc: jiff::Timestamp) -> Self {
         Self { mono, utc }
     }
 
     /// UTC at monotonic instant `now`, saturating at the wall-clock range.
     #[must_use]
-    pub fn utc_at(&self, now: crate::stage::Timestamp) -> jiff::Timestamp {
+    pub fn utc_at(&self, now: broadcast_core::stage::Instant) -> jiff::Timestamp {
         let delta = i128::from(now.as_micros()) - i128::from(self.mono.as_micros());
         let us = i128::from(self.utc.as_microsecond()) + delta;
         let us = us.clamp(i128::from(i64::MIN), i128::from(i64::MAX));
@@ -462,11 +462,11 @@ impl MonoUtc {
     /// Monotonic instant at which UTC reaches `utc`, saturating at the
     /// monotonic range.
     #[must_use]
-    pub fn mono_for_utc(&self, utc: jiff::Timestamp) -> crate::stage::Timestamp {
+    pub fn mono_for_utc(&self, utc: jiff::Timestamp) -> broadcast_core::stage::Instant {
         let delta = i128::from(utc.as_microsecond()) - i128::from(self.utc.as_microsecond());
         let mono = i128::from(self.mono.as_micros()) + delta;
         let mono = mono.clamp(0, i128::from(u64::MAX));
-        crate::stage::Timestamp::from_micros(u64::try_from(mono).unwrap_or(u64::MAX))
+        broadcast_core::stage::Instant::from_micros(u64::try_from(mono).unwrap_or(u64::MAX))
     }
 }
 
@@ -717,32 +717,35 @@ mod tests {
     #[cfg(feature = "jiff")]
     #[test]
     fn mono_utc_maps_both_directions() {
-        let mono = crate::stage::Timestamp::from_micros(1_000);
+        let mono = broadcast_core::stage::Instant::from_micros(1_000);
         let utc = jiff::Timestamp::from_microsecond(5).unwrap();
         let m = MonoUtc::new(mono, utc);
-        assert_eq!(m.utc_at(crate::stage::Timestamp::from_micros(1_000)), utc);
         assert_eq!(
-            m.utc_at(crate::stage::Timestamp::from_micros(1_005)),
+            m.utc_at(broadcast_core::stage::Instant::from_micros(1_000)),
+            utc
+        );
+        assert_eq!(
+            m.utc_at(broadcast_core::stage::Instant::from_micros(1_005)),
             jiff::Timestamp::from_microsecond(10).unwrap()
         );
         assert_eq!(m.mono_for_utc(utc), mono);
         assert_eq!(
             m.mono_for_utc(jiff::Timestamp::from_microsecond(10).unwrap()),
-            crate::stage::Timestamp::from_micros(1_005)
+            broadcast_core::stage::Instant::from_micros(1_005)
         );
     }
 
     #[cfg(feature = "jiff")]
     #[test]
     fn mono_utc_before_anchor_is_negative() {
-        let mono = crate::stage::Timestamp::from_micros(1_000);
+        let mono = broadcast_core::stage::Instant::from_micros(1_000);
         let utc = jiff::Timestamp::from_microsecond(5).unwrap();
         let m = MonoUtc::new(mono, utc);
         assert_eq!(
-            m.utc_at(crate::stage::Timestamp::from_micros(995)),
+            m.utc_at(broadcast_core::stage::Instant::from_micros(995)),
             jiff::Timestamp::from_microsecond(0).unwrap()
         );
-        assert!(m.utc_at(crate::stage::Timestamp::from_micros(995)) < m.utc);
+        assert!(m.utc_at(broadcast_core::stage::Instant::from_micros(995)) < m.utc);
     }
 
     #[cfg(feature = "jiff")]

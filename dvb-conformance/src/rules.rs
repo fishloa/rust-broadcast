@@ -16,7 +16,7 @@
 use core::time::Duration;
 
 use broadcast_common::clock33::{Clock27, PCR_HZ, WRAP_33BIT, pcr_signed_distance};
-use broadcast_common::units::MICROS_PER_SEC;
+use broadcast_core::units::MICROS_PER_SEC;
 
 /// The `sync_byte` every TS packet starts with (ISO/IEC 13818-1 §2.4.3.3).
 pub const SYNC_BYTE: u8 = 0x47;

@@ -3,8 +3,8 @@
 use std::num::NonZeroU64;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
 use broadcast_common::range::ByteSpan;
+use broadcast_core::stage::Instant;
 use broadcast_hls::{CustomTagName, MediaPlaylist, ParseOptions};
 use dvr_runtime::read::{
     ArchiveScan, InitRef, LiveSegment, PlaylistError, UnsupportedTag, checked_range, merge,
@@ -25,7 +25,7 @@ fn archived(
 ) -> dvr_runtime::read::ArchivedSegment {
     dvr_runtime::read::ArchivedSegment::new(
         SegmentSeq::new(seq),
-        Timestamp::from_nanos(start_ns),
+        Instant::from_nanos(start_ns),
         Duration::from_secs(secs),
         PeriodNum::new(period),
         ByteSpan::new(u64::from(seq) * 10, NonZeroU64::new(10).expect("nonzero")),
@@ -42,7 +42,7 @@ fn catchup(
 ) -> dvr_runtime::read::CatchupSegment<u8> {
     dvr_runtime::read::CatchupSegment::new(
         SegmentSeq::new(seq),
-        Timestamp::from_nanos(start_ns),
+        Instant::from_nanos(start_ns),
         Duration::from_secs(secs),
     )
     .with_discontinuous(discontinuous)
@@ -51,7 +51,7 @@ fn catchup(
 fn live(seq: u32, start_ns: u64, secs: u64, discontinuous: bool) -> LiveSegment<u8> {
     LiveSegment::new(
         SegmentSeq::new(seq),
-        Timestamp::from_nanos(start_ns),
+        Instant::from_nanos(start_ns),
         Duration::from_secs(secs),
         1,
     )
@@ -510,10 +510,10 @@ fn an_untimed_segment_between_timed_ones_is_read_and_reported() {
         panic!("three segments, got {:?}", parsed.segments);
     };
     assert!(first.timed && !middle.timed && last.timed);
-    assert_eq!(first.start, Timestamp::from_nanos(240_000_000_000));
-    assert_eq!(middle.start, Timestamp::from_nanos(242_000_000_000));
+    assert_eq!(first.start, Instant::from_nanos(240_000_000_000));
+    assert_eq!(middle.start, Instant::from_nanos(242_000_000_000));
     assert_eq!(middle.duration, Duration::from_secs(2));
-    assert_eq!(last.start, Timestamp::from_nanos(250_000_000_000));
+    assert_eq!(last.start, Instant::from_nanos(250_000_000_000));
     assert_eq!(
         middle.seq,
         SegmentSeq::new(121),

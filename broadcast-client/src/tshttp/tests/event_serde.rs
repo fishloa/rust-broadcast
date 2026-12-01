@@ -5,13 +5,13 @@ use core::marker::PhantomData;
 use super::TsHttpClient;
 use crate::tshttp::TsHttpConfig as Config;
 use crate::tshttp::{Event, StarveKind};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use serde::de::DeserializeOwned;
 use transmux::StreamingTsDemux;
 
 /// `ms` on the tshttp policy's millisecond clock, as the session's `now`.
-fn ts(ms: u64) -> Timestamp {
-    Timestamp::from_millis(ms)
+fn ts(ms: u64) -> Instant {
+    Instant::from_millis(ms)
 }
 
 struct Probe<T>(PhantomData<T>);

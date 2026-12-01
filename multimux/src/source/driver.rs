@@ -20,7 +20,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage;
 use media_plane::ingress::{HealthState, IngestDriver, IngestSession};
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::time::Instant;
@@ -70,9 +70,9 @@ pub(crate) trait IngestStep<S: IngestSession>: Send {
     }
 }
 
-/// A [`Timestamp`] on the scaffold's clock origin.
-pub(crate) fn ts(start: Instant, now: Instant) -> Timestamp {
-    Timestamp::from_instant(start.into_std(), now.into_std())
+/// A [`stage::Instant`] on the scaffold's clock origin.
+pub(crate) fn ts(start: Instant, now: Instant) -> stage::Instant {
+    stage::Instant::from_instant(start.into_std(), now.into_std())
 }
 
 /// Default bound on one outbound write (defect 4: the pre-migration
@@ -258,7 +258,7 @@ where
 mod tests {
     use super::*;
     use crate::route::RouteConfig;
-    use broadcast_common::{Demand, Stage};
+    use broadcast_core::stage::{Demand, Stage};
     use bytes::Bytes;
     use media_plane::ingress::{HandshakePolicy, SessionEvent};
 
@@ -343,7 +343,7 @@ mod tests {
         fn demand(&self) -> Demand {
             Demand::new(crate::source::INGEST_DEMAND_BYTES)
         }
-        fn feed(&mut self, _i: &[u8], _n: Timestamp) -> Result<(), Infallible> {
+        fn feed(&mut self, _i: &[u8], _n: stage::Instant) -> Result<(), Infallible> {
             Ok(())
         }
         fn poll(&mut self) -> Option<SessionEvent> {
@@ -356,10 +356,10 @@ mod tests {
             }
             None
         }
-        fn next_deadline(&self) -> Option<Timestamp> {
-            self.deadline.map(Timestamp::from_nanos)
+        fn next_deadline(&self) -> Option<stage::Instant> {
+            self.deadline.map(stage::Instant::from_nanos)
         }
-        fn on_deadline(&mut self, now: Timestamp) {
+        fn on_deadline(&mut self, now: stage::Instant) {
             self.deadline = Some(now.as_nanos() + self.every);
             self.tx = Some(self.tx_per_deadline.clone());
         }
@@ -382,7 +382,7 @@ mod tests {
         IngestDriver::new(
             session,
             crate::source::base_ingest_config(HandshakePolicy::establish_by(
-                Timestamp::from_nanos(u64::MAX),
+                stage::Instant::from_nanos(u64::MAX),
             ))
             .with_trunk(
                 crate::source::base_trunk_config()
@@ -452,7 +452,7 @@ mod tests {
             driver: &mut IngestDriver<QuietSession>,
             _window: Duration,
         ) -> StepOutcome {
-            driver.feed(&[], Timestamp::ZERO);
+            driver.feed(&[], stage::Instant::ZERO);
             std::future::pending().await
         }
     }
@@ -472,7 +472,7 @@ mod tests {
         ) -> StepOutcome {
             if !self.announced {
                 self.announced = true;
-                driver.feed(&[], Timestamp::ZERO);
+                driver.feed(&[], stage::Instant::ZERO);
                 return StepOutcome::Received;
             }
             tokio::time::sleep(window).await;
@@ -770,7 +770,7 @@ mod tests {
         ) -> StepOutcome {
             // Every call re-feeds to keep the program bound, then returns the
             // scripted outcome (Eof/Failed end the loop immediately after).
-            driver.feed(&[], Timestamp::ZERO);
+            driver.feed(&[], stage::Instant::ZERO);
             let _ = window;
             (self.0)()
         }
@@ -873,7 +873,7 @@ mod tests {
         let start = tokio::time::Instant::now();
         assert_eq!(
             ts(start, start + Duration::from_millis(250)),
-            Timestamp::from_millis(250)
+            stage::Instant::from_millis(250)
         );
     }
 
@@ -883,7 +883,7 @@ mod tests {
         type In<'a> = &'a [u8];
         type Out = SessionEvent;
         type Error = Infallible;
-        fn feed(&mut self, _i: &[u8], _n: Timestamp) -> Result<(), Infallible> {
+        fn feed(&mut self, _i: &[u8], _n: stage::Instant) -> Result<(), Infallible> {
             Ok(())
         }
         fn poll(&mut self) -> Option<SessionEvent> {
@@ -911,7 +911,7 @@ mod tests {
                 Bytes::from_static(b"TEARDOWN"),
             ])),
             crate::source::base_ingest_config(HandshakePolicy::establish_by(
-                Timestamp::from_nanos(u64::MAX),
+                stage::Instant::from_nanos(u64::MAX),
             ))
             .with_trunk(
                 crate::source::base_trunk_config()

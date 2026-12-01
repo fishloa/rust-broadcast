@@ -1,11 +1,11 @@
 //! A segment-address error after the initial plan drops the track with its
 //! typed cause instead of stalling.
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 
 /// The test's microsecond clock as the client's `now`.
-fn now(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn now(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 /// Unix microseconds as a wall-clock reading.

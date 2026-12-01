@@ -8,7 +8,7 @@ use broadcast_client::{
     UdpMode,
 };
 use broadcast_common::net::{MulticastInterface, MulticastJoin, UdpOptions};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use buffering_runtime::instant_micros;
 use std::net::{IpAddr, Ipv4Addr};
 use std::num::NonZeroU32;
@@ -16,8 +16,8 @@ use std::time::Duration;
 use url::Url;
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 const SMALL: &str = "ts/h264-aac.ts";

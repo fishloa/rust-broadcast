@@ -566,31 +566,14 @@ fn isobmff_depends_on_broadcast_core_not_broadcast_common() {
     );
 }
 
-/// The temporary bridge left when `stage` and `units` moved into
-/// broadcast-core, so the existing imports keep compiling until the import
-/// sweep of #4485 deletes it. Each entry is `(file, line)`; the list may only
-/// shrink.
-const BRIDGE_REEXPORTS: &[(&str, &str)] = &[
-    (
-        "src/stage.rs",
-        "pub use broadcast_core::stage::Instant as Timestamp;",
-    ),
-    ("src/stage.rs", "pub use broadcast_core::stage::*;"),
-    ("src/units.rs", "pub use broadcast_core::units::*;"),
-];
-
 #[test]
 fn broadcast_common_does_not_reexport_broadcast_core() {
     let mut problems = Vec::new();
     for (path, text) in src_files("broadcast-common") {
         for (line_no, line) in text.lines().enumerate() {
             let t = line.trim_start();
-            let bridged = BRIDGE_REEXPORTS
-                .iter()
-                .any(|(file, bridge)| path.ends_with(file) && t == *bridge);
-            if !bridged
-                && (t.starts_with("pub use broadcast_core")
-                    || t.starts_with("pub(crate) use broadcast_core"))
+            if t.starts_with("pub use broadcast_core")
+                || t.starts_with("pub(crate) use broadcast_core")
             {
                 problems.push(format!("{}:{}: {t}", path, line_no + 1));
             }
@@ -600,22 +583,5 @@ fn broadcast_common_does_not_reexport_broadcast_core() {
         problems.is_empty(),
         "broadcast-common must not re-export anything from broadcast-core:\n{}",
         problems.join("\n")
-    );
-}
-
-#[test]
-fn every_bridge_reexport_is_still_present() {
-    let files = src_files("broadcast-common");
-    let stale: Vec<_> = BRIDGE_REEXPORTS
-        .iter()
-        .filter(|(file, bridge)| {
-            !files.iter().any(|(path, text)| {
-                path.ends_with(file) && text.lines().any(|l| l.trim() == *bridge)
-            })
-        })
-        .collect();
-    assert!(
-        stale.is_empty(),
-        "the #4485 bridge line is gone; drop it from BRIDGE_REEXPORTS: {stale:?}"
     );
 }

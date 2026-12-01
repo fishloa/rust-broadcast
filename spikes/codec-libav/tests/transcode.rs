@@ -29,7 +29,7 @@ use broadcast_codec::{
     AudioSamples, CodecId, CodecParameters, Direction, EncoderConfig, Frame, Registry,
     SampleLayout, Timescale, VideoParameters,
 };
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::stage::{Instant, Stage};
 use broadcast_loudness::LoudnessMeter;
 use codec_libav::LibavProvider;
 use test_harness::collect::{CollectMode, media_from_mp4, media_from_ts};
@@ -120,7 +120,7 @@ fn drive(
 ) -> transmux::Result<Vec<MuxInput>> {
     let mut outputs = Vec::new();
     for spec in specs {
-        stage.feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)?;
+        stage.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
         while let Some(output) = stage.poll() {
             outputs.push(output);
         }
@@ -131,7 +131,7 @@ fn drive(
                 track: *track,
                 sample: sample.clone(),
             },
-            Timestamp::ZERO,
+            Instant::ZERO,
         )?;
         while let Some(output) = stage.poll() {
             outputs.push(output);
@@ -302,10 +302,10 @@ fn mux_cmaf(inputs: Vec<MuxInput>, anchor: TrackId) -> Vec<u8> {
     );
     let mut bytes = Vec::new();
     for track in tracks {
-        mux.feed(track, Timestamp::ZERO).expect("announce");
+        mux.feed(track, Instant::ZERO).expect("announce");
     }
     for input in rest {
-        mux.feed(input, Timestamp::ZERO).expect("mux");
+        mux.feed(input, Instant::ZERO).expect("mux");
         drain_cmaf(&mut mux, &mut bytes);
     }
     mux.finish().expect("finish");
@@ -329,10 +329,10 @@ fn mux_ts(inputs: Vec<MuxInput>) -> Vec<u8> {
     let mut mux = TsMuxStage::new(None, u64::MAX);
     let mut bytes = Vec::new();
     for track in tracks {
-        mux.feed(track, Timestamp::ZERO).expect("announce");
+        mux.feed(track, Instant::ZERO).expect("announce");
     }
     for input in rest {
-        mux.feed(input, Timestamp::ZERO).expect("mux");
+        mux.feed(input, Instant::ZERO).expect("mux");
         while let Some(output) = mux.poll() {
             if let MuxOutput::Bytes(data) = output {
                 bytes.extend_from_slice(&data);

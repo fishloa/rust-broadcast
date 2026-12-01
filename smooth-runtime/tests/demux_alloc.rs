@@ -10,7 +10,7 @@
 //! One `#[test]` in this binary: [`ProcessCounting`] is process-global, so a
 //! sibling test would pollute the measurement.
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use broadcast_smooth::SmoothManifest;
 use isobmff::smooth::fragment_track_id;
 use smooth_runtime::{Action, SmoothClient, SmoothClientConfig};
@@ -120,15 +120,15 @@ fn a_fragment_is_never_concatenated_with_the_init_segment() {
     let mut served = 0usize;
     let mut largest = 0usize;
     for _ in 0..STEP_LIMIT {
-        while let Some(action) = client.poll(Timestamp::from_micros(now)) {
+        while let Some(action) = client.poll(Instant::from_micros(now)) {
             match action {
                 Action::FetchManifest { id, .. } => {
-                    client.on_manifest(Timestamp::from_micros(now), id, text.as_bytes());
+                    client.on_manifest(Instant::from_micros(now), id, text.as_bytes());
                 }
                 Action::FetchFragment { id, .. } => {
                     served += 1;
                     ALLOC.reset_largest();
-                    client.on_fragment(Timestamp::from_micros(now), id, &large);
+                    client.on_fragment(Instant::from_micros(now), id, &large);
                     largest = ALLOC.largest();
                 }
                 _ => {}

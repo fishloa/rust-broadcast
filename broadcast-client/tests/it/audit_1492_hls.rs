@@ -196,7 +196,7 @@ fn cmaf_with_track_ids(first_id: u32) -> (Vec<u8>, Vec<u8>) {
         test_harness::isobmff_limits(),
     );
     let outputs =
-        test_harness::collect::drive(&mut stage, &media, broadcast_common::Timestamp::ZERO)
+        test_harness::collect::drive(&mut stage, &media, broadcast_core::stage::Instant::ZERO)
             .expect("cmaf");
     let mut combined = Vec::new();
     for output in outputs {

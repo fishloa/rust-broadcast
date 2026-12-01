@@ -65,7 +65,7 @@ use broadcast_bitstream::annexb;
 use broadcast_bitstream::nalu_ext::AvcSpsCodecInfo;
 use broadcast_core::error::InvalidValue;
 
-use broadcast_common::{Demand, Stage, Timestamp};
+use broadcast_core::stage::{Demand, Instant, Stage};
 use broadcast_core::timescale::{Rounding, Timescale, rescale_i64, rescale_u64};
 use broadcast_core::{Parse, Serialize};
 
@@ -986,7 +986,7 @@ impl Stage for SmoothSegmenter {
     type Out = MuxOutput;
     type Error = Error;
 
-    fn feed(&mut self, input: MuxInput, _now: Timestamp) -> Result<()> {
+    fn feed(&mut self, input: MuxInput, _now: Instant) -> Result<()> {
         match input {
             MuxInput::Track(spec) => {
                 if let Some(state) = self
@@ -1029,7 +1029,7 @@ impl Stage for SmoothSegmenter {
     }
 
     fn finish(&mut self) -> Result<()> {
-        self.feed(MuxInput::Flush, Timestamp::ZERO)
+        self.feed(MuxInput::Flush, Instant::ZERO)
     }
 
     fn demand(&self) -> Demand {

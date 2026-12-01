@@ -7,11 +7,11 @@ use std::sync::LazyLock;
 
 use super::{TsHttpClient, TsHttpPolicy};
 use crate::tshttp::{Action, Event};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 
 /// `ms` on the tshttp policy's millisecond clock, as the session's `now`.
-fn ts(ms: u64) -> Timestamp {
-    Timestamp::from_millis(ms)
+fn ts(ms: u64) -> Instant {
+    Instant::from_millis(ms)
 }
 
 static D: LazyLock<Vec<u8>> = LazyLock::new(|| test_fixtures::read("ts/h264-aac.ts"));

@@ -6,8 +6,8 @@
 
 use std::collections::BTreeMap;
 
-use broadcast_common::Stage;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
+use broadcast_core::stage::Stage;
 use test_harness::collect::Collected as Media;
 use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::{DEFAULT_PSI_INTERVAL, Sample, TsMuxStage};
@@ -58,7 +58,7 @@ fn run(mux: &mut TsMuxStage, m: &Media) -> (Vec<u8>, usize) {
         Stage::feed(
             mux,
             MuxInput::Track(Box::new(track.spec.clone())),
-            Timestamp::ZERO,
+            Instant::ZERO,
         )
         .expect("announce");
     }
@@ -70,7 +70,7 @@ fn run(mux: &mut TsMuxStage, m: &Media) -> (Vec<u8>, usize) {
                 track: m.tracks[*ti].spec.track_id,
                 sample: sample.clone(),
             },
-            Timestamp::ZERO,
+            Instant::ZERO,
         )
         .expect("feed");
         while let Some(output) = Stage::poll(mux) {
@@ -150,7 +150,7 @@ fn a_silent_pcr_track_does_not_grow_the_held_packets_past_the_callers_limit() {
         Stage::feed(
             &mut mux,
             MuxInput::Track(Box::new(track.spec.clone())),
-            Timestamp::ZERO,
+            Instant::ZERO,
         )
         .expect("track");
     }
@@ -167,7 +167,7 @@ fn a_silent_pcr_track_does_not_grow_the_held_packets_past_the_callers_limit() {
                 track: m.tracks[ti].spec.track_id,
                 sample,
             },
-            Timestamp::ZERO,
+            Instant::ZERO,
         )
         .expect("sample");
         while let Some(output) = Stage::poll(&mut mux) {

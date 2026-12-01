@@ -4,7 +4,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use bytes::Bytes;
 use dvr_runtime::fs::{FsArchive, FsError, FsRecorder, LockRetry, RecorderSlot};
 use dvr_runtime::{ArchiveContainer, ArchiveName, RecorderFeed, WriterEvent};
@@ -31,8 +31,8 @@ fn retry() -> LockRetry {
     LockRetry::new(Duration::from_secs(1), Duration::from_secs(3), 2)
 }
 
-fn at(secs: u64) -> Timestamp {
-    Timestamp::from_nanos(secs * 1_000_000_000)
+fn at(secs: u64) -> Instant {
+    Instant::from_nanos(secs * 1_000_000_000)
 }
 
 fn segment(seq: u32) -> SegmentEntry {
@@ -40,7 +40,7 @@ fn segment(seq: u32) -> SegmentEntry {
         Bytes::from(vec![u8::try_from(seq).expect("byte"); 188]),
         SegmentSeq::new(seq),
         Duration::from_secs(2),
-        Timestamp::from_nanos(u64::from(seq) * 2_000_000_000),
+        Instant::from_nanos(u64::from(seq) * 2_000_000_000),
         false,
     )
 }

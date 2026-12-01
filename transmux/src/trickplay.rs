@@ -28,7 +28,7 @@
 //! # Example
 //!
 //! ```rust
-//! use broadcast_common::{Stage, Timestamp};
+//! use broadcast_core::stage::{Stage, Instant};
 //! use transmux::trickplay::TrickPlayStage;
 //! use transmux::mux_stage::MuxInput;
 //! use transmux::{CodecConfig, Sample, TrackId, TrackSpec};
@@ -64,7 +64,7 @@
 //!     let dts = i as i64 * 100;
 //!     let sample = Sample::new(vec![i], Some(dts), Some(dts), Some(100), i == 0 || i == 4)
 //!         .expect("valid timing");
-//!     stage.feed((TrackId::new(1), sample), Timestamp::ZERO).expect("feed");
+//!     stage.feed((TrackId::new(1), sample), Instant::ZERO).expect("feed");
 //! }
 //! stage.finish().expect("finish");
 //!
@@ -87,7 +87,7 @@ use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use core::num::NonZeroU32;
 
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::stage::{Instant, Stage};
 
 use crate::TrackId;
 use crate::error::{Error, Result};
@@ -174,7 +174,7 @@ impl Stage for TrickPlayStage {
     type Out = MuxInput;
     type Error = Error;
 
-    fn feed(&mut self, (track, sample): Self::In<'_>, _now: Timestamp) -> Result<()> {
+    fn feed(&mut self, (track, sample): Self::In<'_>, _now: Instant) -> Result<()> {
         if track != self.source {
             return Ok(());
         }

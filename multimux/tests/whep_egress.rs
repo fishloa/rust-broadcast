@@ -422,7 +422,7 @@ mod instant {
     use std::sync::Arc;
     use transmux::TrackId;
 
-    use broadcast_common::{Demand, Stage, Timestamp};
+    use broadcast_core::stage::{self, Demand, Stage};
     use media_plane::ingress::{
         Dialer, HandshakePolicy, IngestDriver, IngestSession, ProgramId, SessionEvent,
     };
@@ -467,7 +467,7 @@ mod instant {
             Demand::new(1)
         }
 
-        fn feed(&mut self, _input: &[u8], _now: Timestamp) -> Result<(), Infallible> {
+        fn feed(&mut self, _input: &[u8], _now: stage::Instant) -> Result<(), Infallible> {
             if !self.sent {
                 self.sent = true;
                 self.pending.push_back(SessionEvent::NewProgram {
@@ -531,13 +531,13 @@ mod instant {
             .with_segment_capacity(std::num::NonZeroUsize::new(8).unwrap())
             .with_event_capacity(std::num::NonZeroUsize::new(64).unwrap())
             .with_part_capacity(std::num::NonZeroUsize::new(64).unwrap());
-        let handshake = HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX));
+        let handshake = HandshakePolicy::establish_by(stage::Instant::from_nanos(u64::MAX));
         let mut driver: IngestDriver<Session> = IngestDriver::new(
             session,
             test_harness::plane::ingest_config(handshake).with_trunk(trunk_config),
         );
         let mut progress = DriverProgress::new();
-        driver.feed(&[], Timestamp::from_nanos(0));
+        driver.feed(&[], stage::Instant::from_nanos(0));
         advance_route(&mut driver, &route_handle, &mut progress).await;
         driver.finish();
         advance_route(&mut driver, &route_handle, &mut progress).await;

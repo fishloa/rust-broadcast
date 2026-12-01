@@ -1,12 +1,12 @@
 use crate::support;
 
 use broadcast_client::{Action, ConnId, Credentials, Event, Session};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use support::ts_probe::{Req, TS_URL, location, one, open, respond, set_cookies};
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 const SEC: u64 = 1_000_000;

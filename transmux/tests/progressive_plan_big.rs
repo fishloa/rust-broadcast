@@ -14,7 +14,7 @@
 //! hands it over as one `Bytes`. The cap is therefore a fixed number of
 //! plan-sized tables, not a fraction of the 4 GiB file.
 
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::Timescale;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -179,7 +179,7 @@ fn a_generated_gibibyte_streams_into_a_progressive_file() {
     let plan = {
         let mut pass =
             transmux::plan_pass::PlanPass::new(movie_timescale, test_harness::isobmff_limits());
-        drive(&path, &kept, &mut |input| pass.feed(input, Timestamp::ZERO)).expect("plan pass");
+        drive(&path, &kept, &mut |input| pass.feed(input, Instant::ZERO)).expect("plan pass");
         pass.finish().expect("finish the plan pass");
         let plan = pass.poll().expect("a plan");
         let samples = plan.sample_count();
@@ -235,7 +235,7 @@ fn a_generated_gibibyte_streams_into_a_progressive_file() {
     let mut end = 0u64;
     {
         let mut feed = |input| {
-            stage.feed(input, Timestamp::ZERO)?;
+            stage.feed(input, Instant::ZERO)?;
             write_output(&mut file, &mut end, &mut stage)
         };
         drive(&path, &kept, &mut feed).expect("mux the planning stream");

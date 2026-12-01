@@ -74,7 +74,7 @@ impl TimeAnchor {
         // ticks / 90_000 * 1000 == ticks / 90 ; done in i128 so nothing overflows.
         let ms = i128::from(self.utc_epoch_ms)
             + delta_ticks
-                .saturating_mul(i128::from(broadcast_common::units::MILLIS_PER_SEC))
+                .saturating_mul(i128::from(broadcast_core::units::MILLIS_PER_SEC))
                 .div_euclid(i128::from(crate::PTS_HZ));
         ms.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
     }

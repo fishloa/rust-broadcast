@@ -153,7 +153,7 @@ transmux = { version = "0.33", features = ["serde"] }
 Demux a real H.264 plus AAC broadcast capture once, then mux the same IR to CMAF, a DASH manifest and back to TS:
 
 ```rust
-use broadcast_common::{Stage, Timestamp};
+use broadcast_core::stage::{Stage, Instant};
 use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::{
     CmafMuxStage, DashPackager, DemuxEvent, FragmentCut, StreamingTsDemux, TrackSpec, TsMuxStage,
@@ -191,7 +191,7 @@ where
     let mut out = Vec::new();
     for spec in specs.iter() {
         stage
-            .feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)
+            .feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)
             .unwrap();
     }
     while let Some(output) = stage.poll() {
@@ -202,7 +202,7 @@ where
             stage
                 .feed(
                     MuxInput::Sample { track: *track_id, sample: sample.clone() },
-                    Timestamp::ZERO,
+                    Instant::ZERO,
                 )
                 .unwrap();
             while let Some(output) = stage.poll() {

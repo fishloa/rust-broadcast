@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage;
 use broadcast_core::timescale::cmp_ticks;
 use transmux::TrackId;
 use transmux::audio_profile::AudioTrackSelector;
@@ -33,7 +33,7 @@ use transmux::pipeline::{Sample, TrackSpec};
 use crate::ids::SegmentSeq;
 use crate::publish_queue::{PendingPublish, drain_publish_queue, part_entry};
 use crate::trunk::{SegmentEntry, SegmentWriter, Trunk};
-use broadcast_common::units::MILLIS_PER_SEC;
+use broadcast_core::units::MILLIS_PER_SEC;
 
 /// The caller's bounds of one [`AudioFollower`].
 ///
@@ -418,7 +418,7 @@ impl AudioFollower {
                 bytes,
                 SegmentSeq::new(seq),
                 duration,
-                Timestamp::from_nanos(start_ns),
+                stage::Instant::from_nanos(start_ns),
                 std::mem::take(&mut self.first_discontinuous),
             )));
     }

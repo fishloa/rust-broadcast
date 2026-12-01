@@ -267,8 +267,8 @@ fn transmux_progressive(media: &test_harness::collect::Collected, faststart: boo
         movie,
         test_harness::isobmff_limits(),
     );
-    let out =
-        drive(&mut stage, media, broadcast_common::Timestamp::ZERO).expect("package progressive");
+    let out = drive(&mut stage, media, broadcast_core::stage::Instant::ZERO)
+        .expect("package progressive");
     let mut bytes = Vec::new();
     for item in out {
         match item {

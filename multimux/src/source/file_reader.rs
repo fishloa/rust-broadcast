@@ -116,8 +116,8 @@ const FILE_READ_CHUNK: usize = 64 << 10;
 /// samples, so the id never reaches an output.
 const STANDALONE_PROGRAM: media_plane::ingress::ProgramId = media_plane::ingress::ProgramId(0);
 
-use broadcast_common::Stage as _;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage;
+use broadcast_core::stage::Stage as _;
 use container_probe::DEFAULT_BUDGET;
 use media_plane::file_source::{DemuxerKind, FileReaderError, ProbeStep, probe_prefix};
 use media_plane::file_stream::{
@@ -266,7 +266,7 @@ impl FileReader {
                 Err(FileReaderError::Read { .. }) => {
                     let now = tokio::time::Instant::now();
                     let since = now.saturating_duration_since(epoch);
-                    let retry = connection.disconnected(Timestamp::from_micros(
+                    let retry = connection.disconnected(stage::Instant::from_micros(
                         u64::try_from(since.as_micros()).unwrap_or(u64::MAX),
                     ));
                     tokio::time::sleep(retry.delay).await;
@@ -361,11 +361,11 @@ impl FileReader {
                             offset,
                             bytes: bytes.into(),
                         },
-                        broadcast_common::Timestamp::ZERO,
+                        stage::Instant::ZERO,
                     )?;
                 }
                 FileDemand::Eof => {
-                    session.feed(FileInput::Eof, broadcast_common::Timestamp::ZERO)?;
+                    session.feed(FileInput::Eof, stage::Instant::ZERO)?;
                 }
                 FileDemand::Rewind => {
                     let next = reprobe_stream_file(&self.config.path, container).await?;
@@ -697,9 +697,9 @@ async fn read_at(
 /// Feed a read: the bytes just read, or end of input for a zero-length read.
 fn feed_read(session: &mut StreamingFileSession, bytes: &[u8]) -> Result<(), FileReaderError> {
     if bytes.is_empty() {
-        session.feed(FileInput::Eof, broadcast_common::Timestamp::ZERO)
+        session.feed(FileInput::Eof, stage::Instant::ZERO)
     } else {
-        session.feed(FileInput::Bytes(bytes), broadcast_common::Timestamp::ZERO)
+        session.feed(FileInput::Bytes(bytes), stage::Instant::ZERO)
     }
 }
 
@@ -851,7 +851,7 @@ async fn run_streaming_file_route(
     let mut buffer = vec![0u8; FILE_READ_CHUNK];
 
     loop {
-        let now = broadcast_common::Timestamp::from_instant(start, std::time::Instant::now());
+        let now = stage::Instant::from_instant(start, std::time::Instant::now());
         match driver.session().file_demand() {
             FileDemand::Bytes => {
                 let read = match read_chunk(path, &mut file, &mut buffer).await {
@@ -929,11 +929,7 @@ async fn run_streaming_file_route(
 
 /// Feed one read into the route's session: the bytes, or end of input for a
 /// zero-length read.
-fn feed_route(
-    driver: &mut IngestDriver<StreamingFileIngest>,
-    bytes: &[u8],
-    now: broadcast_common::Timestamp,
-) {
+fn feed_route(driver: &mut IngestDriver<StreamingFileIngest>, bytes: &[u8], now: stage::Instant) {
     let input = if bytes.is_empty() {
         FileInput::Eof
     } else {
@@ -942,8 +938,8 @@ fn feed_route(
     driver.feed(input, now);
 }
 
-fn now_timestamp(start: std::time::Instant) -> broadcast_common::Timestamp {
-    broadcast_common::Timestamp::from_instant(start, std::time::Instant::now())
+fn now_timestamp(start: std::time::Instant) -> stage::Instant {
+    stage::Instant::from_instant(start, std::time::Instant::now())
 }
 
 /// Surface a driver's terminal failure as the route's typed error.
@@ -994,16 +990,12 @@ impl StreamingFileIngest {
     }
 }
 
-impl broadcast_common::Stage for StreamingFileIngest {
+impl broadcast_core::stage::Stage for StreamingFileIngest {
     type In<'a> = FileInput<'a>;
     type Out = SessionEvent;
     type Error = FileReaderError;
 
-    fn feed(
-        &mut self,
-        input: Self::In<'_>,
-        now: broadcast_common::Timestamp,
-    ) -> Result<(), Self::Error> {
+    fn feed(&mut self, input: Self::In<'_>, now: stage::Instant) -> Result<(), Self::Error> {
         self.session.feed(input, now)
     }
 
@@ -1015,7 +1007,7 @@ impl broadcast_common::Stage for StreamingFileIngest {
         self.session.finish()
     }
 
-    fn demand(&self) -> broadcast_common::Demand {
+    fn demand(&self) -> broadcast_core::stage::Demand {
         self.session.demand()
     }
 }
@@ -1175,19 +1167,16 @@ mod playout_tests {
                             offset: at,
                             bytes: bytes[start..end].to_vec().into(),
                         },
-                        broadcast_common::Timestamp::ZERO,
+                        stage::Instant::ZERO,
                     )?;
                 }
                 FileDemand::Bytes if offset < bytes.len() => {
                     let end = (offset + (64 << 10)).min(bytes.len());
-                    session.feed(
-                        FileInput::Bytes(&bytes[offset..end]),
-                        broadcast_common::Timestamp::ZERO,
-                    )?;
+                    session.feed(FileInput::Bytes(&bytes[offset..end]), stage::Instant::ZERO)?;
                     offset = end;
                 }
                 FileDemand::Eof if !eof => {
-                    session.feed(FileInput::Eof, broadcast_common::Timestamp::ZERO)?;
+                    session.feed(FileInput::Eof, stage::Instant::ZERO)?;
                     eof = true;
                 }
                 FileDemand::Done => return Ok(released),

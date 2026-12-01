@@ -288,7 +288,7 @@ fn real_fixture_pat_pmt_schedule_round_trips_through_simux() {
         }
     }
     assert!(registered > 0, "fixture must carry a PSI section");
-    let packets = mux.poll(broadcast_common::Timestamp::ZERO);
+    let packets = mux.poll(broadcast_core::stage::Instant::ZERO);
     let mut out = Vec::new();
     let mut reasm = SectionReassembler::default();
     for raw in &packets {

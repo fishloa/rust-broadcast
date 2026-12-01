@@ -8,7 +8,7 @@
 //! muxer would refuse the first sample with [`Error::PlanMismatch`]; feeding the
 //! same `Media` to both passes is what makes the two agree, so every test here
 //! drives both from one demux.
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::stage::{Instant, Stage};
 use bytes::Bytes;
 use isobmff::writer::{Interleave, Layout, MovieHeader, Sink};
 use test_harness::collect::Collected as Media;
@@ -165,7 +165,7 @@ fn a_larger_sample_is_refused_naming_track_and_index() {
     longer.push(0);
     sample.data = Bytes::from(longer);
     let mut stage = stage(plan, &media, true, Sink::Seekable);
-    let error = drive(&mut stage, &mutated, Timestamp::ZERO).expect_err("a size mismatch");
+    let error = drive(&mut stage, &mutated, Instant::ZERO).expect_err("a size mismatch");
     match error {
         Error::PlanMismatch {
             track: mismatch,
@@ -194,7 +194,7 @@ fn a_caller_side_short_sample_is_refused_naming_track_and_index() {
     let shorter = sample.data.slice(0..sample.data.len().saturating_sub(1));
     sample.data = shorter;
     let mut stage = stage(plan, &media, true, Sink::Seekable);
-    let error = drive(&mut stage, &mutated, Timestamp::ZERO).expect_err("a size mismatch");
+    let error = drive(&mut stage, &mutated, Instant::ZERO).expect_err("a size mismatch");
     match error {
         Error::PlanMismatch {
             track: mismatch,
@@ -220,10 +220,7 @@ fn a_missing_sample_is_refused_at_finish() {
     let mut stage = stage(plan, &media, true, Sink::Seekable);
     for track in &media.tracks {
         stage
-            .feed(
-                MuxInput::Track(Box::new(track.spec.clone())),
-                Timestamp::ZERO,
-            )
+            .feed(MuxInput::Track(Box::new(track.spec.clone())), Instant::ZERO)
             .expect("announce");
     }
     for (index, track) in media.tracks.iter().enumerate() {
@@ -242,7 +239,7 @@ fn a_missing_sample_is_refused_at_finish() {
                         track: track.spec.track_id,
                         sample: sample.clone(),
                     },
-                    Timestamp::ZERO,
+                    Instant::ZERO,
                 )
                 .expect("push");
         }
@@ -269,10 +266,7 @@ fn a_sample_past_the_plan_is_refused() {
     let mut stage = stage(plan, &media, true, Sink::Seekable);
     for track in &media.tracks {
         stage
-            .feed(
-                MuxInput::Track(Box::new(track.spec.clone())),
-                Timestamp::ZERO,
-            )
+            .feed(MuxInput::Track(Box::new(track.spec.clone())), Instant::ZERO)
             .expect("announce");
     }
     for track in &media.tracks {
@@ -283,7 +277,7 @@ fn a_sample_past_the_plan_is_refused() {
                         track: track.spec.track_id,
                         sample: sample.clone(),
                     },
-                    Timestamp::ZERO,
+                    Instant::ZERO,
                 )
                 .expect("push");
         }
@@ -295,7 +289,7 @@ fn a_sample_past_the_plan_is_refused() {
                 track: first.spec.track_id,
                 sample: duplicate,
             },
-            Timestamp::ZERO,
+            Instant::ZERO,
         )
         .expect_err("a sample past the plan");
     match error {
@@ -325,7 +319,7 @@ fn an_unplanned_track_is_refused() {
                 track: TrackId::new(999),
                 sample,
             },
-            Timestamp::ZERO,
+            Instant::ZERO,
         )
         .expect_err("an unplanned track");
     assert!(

@@ -145,7 +145,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 
 use crate::ids::SegmentSeq;
 use crate::trunk::{ArchiveOverrun, SegmentCursor, SegmentCursorItem, SegmentEntry, Trunk};
@@ -263,7 +263,7 @@ pub enum SegmentLocation {
 /// [Bounding the cold tier](self#bounding-the-cold-tier-by-time-not-by-a-second-count-knob).
 struct ColdEntry {
     sequence_number: SegmentSeq,
-    handed_off_at: Timestamp,
+    handed_off_at: Instant,
 }
 
 /// Why a [`Retention`] cannot be driven.
@@ -291,7 +291,7 @@ impl RetentionConfigError {
 }
 
 /// Drains a pinning [`SegmentCursor`] into a [`SegmentSink`] — the
-/// `Retention::Tiered` engine. Sans-IO, `Timestamp`-driven, no sleeping:
+/// `Retention::Tiered` engine. Sans-IO, `Instant`-driven, no sleeping:
 /// [`RetentionDriver::drive`] is a plain synchronous call a caller invokes
 /// on its own schedule (a timer tick, a poll loop alongside `Stage::poll`),
 /// exactly like every other pump in this crate.
@@ -379,7 +379,7 @@ impl<S: SegmentSink> RetentionDriver<S> {
     /// does finite work even under a sustained publish flood. Stops early,
     /// without polling further, the moment [`SinkOutcome::Busy`] fires —
     /// see [`RetentionDriver::pending_len`].
-    pub fn drive(&mut self, now: Timestamp) {
+    pub fn drive(&mut self, now: Instant) {
         self.expire_cold(now);
         loop {
             if let Some(entry) = self.in_flight.take() {
@@ -476,7 +476,7 @@ impl<S: SegmentSink> RetentionDriver<S> {
     ///    pin-protected in the hot ring — using that field here previously
     ///    fabricated `Evicted` for a segment this driver had not yet made
     ///    any decision about at all).
-    pub fn locate(&mut self, sequence_number: SegmentSeq, now: Timestamp) -> SegmentLocation {
+    pub fn locate(&mut self, sequence_number: SegmentSeq, now: Instant) -> SegmentLocation {
         self.expire_cold(now);
         if self
             .cold
@@ -509,7 +509,7 @@ impl<S: SegmentSink> RetentionDriver<S> {
     /// is correct and this is the only place ledger entries are ever
     /// removed (no unbounded accumulation across any number of `drive`/
     /// `locate` calls).
-    fn expire_cold(&mut self, now: Timestamp) {
+    fn expire_cold(&mut self, now: Instant) {
         while let Some(front) = self.cold.front() {
             let expired = front
                 .handed_off_at
@@ -560,7 +560,7 @@ mod tests {
             bytes::Bytes::from(vec![seq as u8; 4]),
             SegmentSeq::new(seq),
             Duration::from_secs(2),
-            Timestamp::from_nanos(u64::from(seq) * 2_000_000_000),
+            Instant::from_nanos(u64::from(seq) * 2_000_000_000),
             false,
         )
     }
@@ -630,7 +630,7 @@ mod tests {
         .expect("Tiered must build a driver")
         .expect("Tiered has a driver");
 
-        let handed_off_at = Timestamp::from_nanos(1_000_000_000);
+        let handed_off_at = Instant::from_nanos(1_000_000_000);
         writer.publish_segment(segment_entry(1)).unwrap();
         driver.drive(handed_off_at);
 
@@ -700,7 +700,7 @@ mod tests {
         }
         assert_eq!(trunk.segment_len(), 4, "hot ring still obeys its own cap");
 
-        driver.drive(Timestamp::from_nanos(0));
+        driver.drive(Instant::from_nanos(0));
         // Only the oldest surviving segment was ever offered — the driver
         // stopped polling further the instant it saw `Busy`.
         assert_eq!(driver.sink.offered, seqs(&[5]));
@@ -751,7 +751,7 @@ mod tests {
         for seq in 1..=10u32 {
             writer.publish_segment(segment_entry(seq)).unwrap();
         }
-        driver.drive(Timestamp::from_nanos(0));
+        driver.drive(Instant::from_nanos(0));
 
         assert_eq!(
             driver.pending_len(),
@@ -769,8 +769,8 @@ mod tests {
         // caller) retry the same stuck entry — `offered` grows with each
         // retry attempt — but never move on to a different sequence
         // number, and the in-flight slot never exceeds one.
-        driver.drive(Timestamp::from_nanos(1));
-        driver.drive(Timestamp::from_nanos(2));
+        driver.drive(Instant::from_nanos(1));
+        driver.drive(Instant::from_nanos(2));
         assert_eq!(driver.pending_len(), 1);
         assert!(
             driver
@@ -827,17 +827,17 @@ mod tests {
         writer.publish_segment(segment_entry(2)).unwrap();
         writer.publish_segment(segment_entry(3)).unwrap();
 
-        driver.drive(Timestamp::from_nanos(0));
+        driver.drive(Instant::from_nanos(0));
 
         // seq 1 was gapped, never offered; seq 2 and 3 made it to cold.
         assert_eq!(driver.sink.taken, seqs(&[2, 3]));
         assert_eq!(
-            driver.locate(SegmentSeq::new(1), Timestamp::from_nanos(0)),
+            driver.locate(SegmentSeq::new(1), Instant::from_nanos(0)),
             SegmentLocation::Evicted,
             "gapped before hand-off: genuinely gone, not Cold"
         );
         assert_eq!(
-            driver.locate(SegmentSeq::new(2), Timestamp::from_nanos(0)),
+            driver.locate(SegmentSeq::new(2), Instant::from_nanos(0)),
             SegmentLocation::Cold
         );
     }
@@ -908,7 +908,7 @@ mod tests {
         // and hands the entry to the sink) releases the pin exactly like an
         // ordinary `SegmentCursor::poll` does in `trunk.rs`'s own
         // `archive_overrun_stall_ingest_actually_blocks_the_writer`.
-        driver.drive(Timestamp::from_nanos(0));
+        driver.drive(Instant::from_nanos(0));
 
         // Generous on purpose: the claim is "the writer unblocks once the pin
         // is drained", not "within N seconds". The unblock is observed across
@@ -943,7 +943,7 @@ mod tests {
         // asserts something the old exact-equality never did: that seq 2
         // genuinely made it through after the stall, rather than being lost
         // when the writer unblocked.
-        driver.drive(Timestamp::from_nanos(1));
+        driver.drive(Instant::from_nanos(1));
         assert_eq!(
             driver.sink.taken,
             seqs(&[1, 2]),
@@ -991,7 +991,7 @@ mod tests {
 
         writer.publish_segment(segment_entry(1)).unwrap();
         writer.publish_segment(segment_entry(2)).unwrap(); // evicts seq 1's pin -> Terminate fires
-        driver.drive(Timestamp::from_nanos(0));
+        driver.drive(Instant::from_nanos(0));
         assert!(driver.terminated, "Terminate must have fired");
 
         // Query a sequence number that has *not yet been produced*
@@ -1002,7 +1002,7 @@ mod tests {
         // that into an honest `Evicted`, since this driver's pin is no
         // longer protecting *anything*, produced or not.
         assert_eq!(
-            driver.locate(SegmentSeq::new(3), Timestamp::from_nanos(0)),
+            driver.locate(SegmentSeq::new(3), Instant::from_nanos(0)),
             SegmentLocation::Evicted,
             "once terminated, this driver cannot honestly claim Hot for \
              anything it is no longer protecting, produced or not"
@@ -1050,16 +1050,16 @@ mod tests {
 
         // Produced, but this driver's `drive` has not run yet: still Hot.
         assert_eq!(
-            driver.locate(SegmentSeq::new(1), Timestamp::from_nanos(0)),
+            driver.locate(SegmentSeq::new(1), Instant::from_nanos(0)),
             SegmentLocation::Hot,
             "produced but not yet drained by this driver: still Hot, not Evicted"
         );
 
-        driver.drive(Timestamp::from_nanos(0));
+        driver.drive(Instant::from_nanos(0));
 
         // Now handed off to the sink: Cold.
         assert_eq!(
-            driver.locate(SegmentSeq::new(1), Timestamp::from_nanos(0)),
+            driver.locate(SegmentSeq::new(1), Instant::from_nanos(0)),
             SegmentLocation::Cold
         );
     }
@@ -1095,11 +1095,11 @@ mod tests {
         for seq in 1..=3u32 {
             writer.publish_segment(segment_entry(seq)).unwrap();
         }
-        driver.drive(Timestamp::from_nanos(0));
+        driver.drive(Instant::from_nanos(0));
         assert_eq!(driver.pending_len(), 1);
         for seq in 1..=3u32 {
             assert_eq!(
-                driver.locate(SegmentSeq::new(seq), Timestamp::from_nanos(0)),
+                driver.locate(SegmentSeq::new(seq), Instant::from_nanos(0)),
                 SegmentLocation::Hot,
                 "segment {seq} is stuck/queued behind a Busy sink, not gone"
             );
@@ -1144,11 +1144,11 @@ mod tests {
         writer.publish_segment(segment_entry(1)).unwrap();
         writer.publish_segment(segment_entry(2)).unwrap(); // evicts seq 1's pin -> Gap fires
 
-        driver.drive(Timestamp::from_nanos(0));
+        driver.drive(Instant::from_nanos(0));
 
         assert_eq!(driver.sink.taken, seqs(&[2]));
         assert_eq!(
-            driver.locate(SegmentSeq::new(1), Timestamp::from_nanos(0)),
+            driver.locate(SegmentSeq::new(1), Instant::from_nanos(0)),
             SegmentLocation::Evicted,
             "gapped before hand-off: genuinely gone, not Hot or Cold"
         );
@@ -1200,7 +1200,7 @@ mod tests {
                 w.publish_segment(segment_entry(s)).unwrap();
             }
         } // dropped: re-issuable.
-        driver.drive(Timestamp::from_nanos(0));
+        driver.drive(Instant::from_nanos(0));
 
         let w2 = trunk.segment_writer().unwrap();
 
@@ -1220,7 +1220,7 @@ mod tests {
         assert_eq!(w2.next_sequence_number(), SegmentSeq::new(6));
         w2.publish_segment(segment_entry(6)).unwrap();
 
-        let loc = driver.locate(SegmentSeq::new(6), Timestamp::from_nanos(0));
+        let loc = driver.locate(SegmentSeq::new(6), Instant::from_nanos(0));
         assert_eq!(
             loc,
             SegmentLocation::Hot,
@@ -1255,9 +1255,9 @@ mod tests {
         for seq in 1..=2u32 {
             writer.publish_segment(segment_entry(seq)).unwrap();
         }
-        driver.drive(Timestamp::from_nanos(0));
+        driver.drive(Instant::from_nanos(0));
         assert_eq!(driver.cold_len(), 2);
-        driver.drive(Timestamp::from_nanos(11_000_000_000));
+        driver.drive(Instant::from_nanos(11_000_000_000));
         assert_eq!(driver.cold_len(), 0);
     }
 
@@ -1325,9 +1325,9 @@ mod tests {
         .expect("the cap's own window is accepted")
         .expect("Tiered has a driver");
         writer.publish_segment(segment_entry(1)).unwrap();
-        driver.drive(Timestamp::from_nanos(0));
+        driver.drive(Instant::from_nanos(0));
         assert_eq!(driver.cold_len(), 1);
-        driver.drive(Timestamp::from_nanos(u64::MAX));
+        driver.drive(Instant::from_nanos(u64::MAX));
         assert_eq!(
             driver.cold_len(),
             0,
@@ -1361,7 +1361,7 @@ mod tests {
         for seq in 1..=64u32 {
             writer.publish_segment(segment_entry(seq)).unwrap();
         }
-        let at = Timestamp::from_nanos(0);
+        let at = Instant::from_nanos(0);
         driver.drive(at);
         assert_eq!(driver.cold_len(), 64);
         for seq in 1..=64u32 {

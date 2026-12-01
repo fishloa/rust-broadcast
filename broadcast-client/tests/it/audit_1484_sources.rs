@@ -7,12 +7,12 @@ use broadcast_client::{
     Action, BufferEvent, Config, ConnId, Credentials, ErrorKind, Event, Session, SourceKind,
     Status, TrackId,
 };
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use support::hls_host::*;
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 use support::renditions::{
     AUDIO_DIR, AUDIO_PLAYLIST_URL, MASTER_URL, VIDEO_DIR, VIDEO_PLAYLIST_URL, fixture,
@@ -647,7 +647,7 @@ fn ts_reconnect_past_the_end_of_the_clock_emits_no_wake() {
     );
     while session.next_event().is_some() {}
     let at = u64::MAX / 2;
-    let wakes: Vec<Timestamp> = actions(&mut session, at)
+    let wakes: Vec<Instant> = actions(&mut session, at)
         .into_iter()
         .filter_map(|a| match a {
             Action::WakeAt(t) => Some(t),
@@ -657,7 +657,7 @@ fn ts_reconnect_past_the_end_of_the_clock_emits_no_wake() {
     assert!(
         wakes
             .iter()
-            .all(|w| *w < Timestamp::from_micros(u64::MAX / 2)),
+            .all(|w| *w < Instant::from_micros(u64::MAX / 2)),
         "the backoff deadline saturates to the last instant, which reads as due now forever: {wakes:?}"
     );
 }
@@ -713,7 +713,7 @@ fn rtsp_time_jump_does_not_flood_stall_notices() {
 
 const RUNAWAY_POLLS: usize = 1_000;
 
-fn polls_until_idle(session: &mut Session, now: Timestamp) -> usize {
+fn polls_until_idle(session: &mut Session, now: Instant) -> usize {
     let mut polls = 0usize;
     while session.poll(now).is_some() {
         polls += 1;
@@ -741,7 +741,7 @@ fn ts_poll_at_the_end_of_time_goes_idle() {
     }
     polls_until_idle(&mut session, ts(FIRST_STALL_NOTICE_US));
     while session.next_event().is_some() {}
-    let polls = polls_until_idle(&mut session, Timestamp::from_nanos(u64::MAX));
+    let polls = polls_until_idle(&mut session, Instant::from_nanos(u64::MAX));
     assert!(polls < RUNAWAY_POLLS, "poll never went idle at u64::MAX");
 }
 
@@ -756,7 +756,7 @@ fn rtsp_poll_at_the_end_of_time_goes_idle() {
     host.deliver_all(&fixture.frames()[..30]);
     host.events();
     let mut polls = 0usize;
-    while host.session.poll(Timestamp::from_nanos(u64::MAX)).is_some() {
+    while host.session.poll(Instant::from_nanos(u64::MAX)).is_some() {
         polls += 1;
         if polls >= RUNAWAY_POLLS {
             break;
@@ -772,22 +772,22 @@ fn ts_session_started_at_the_end_of_time_goes_idle() {
     let mut session = Session::open(
         Url::parse(TS_URL).unwrap(),
         test_harness::client::config(),
-        Timestamp::from_nanos(u64::MAX),
+        Instant::from_nanos(u64::MAX),
     )
     .unwrap();
-    let conn = match session.poll(Timestamp::from_nanos(u64::MAX)) {
+    let conn = match session.poll(Instant::from_nanos(u64::MAX)) {
         Some(Action::HttpRequest { conn, .. }) => conn,
         other => panic!("{other:?}"),
     };
-    session.on_response(conn, status, &headers, Timestamp::from_nanos(u64::MAX));
+    session.on_response(conn, status, &headers, Instant::from_nanos(u64::MAX));
     for chunk in bytes.chunks(65_536) {
-        session.on_data(conn, chunk, Timestamp::from_nanos(u64::MAX));
+        session.on_data(conn, chunk, Instant::from_nanos(u64::MAX));
     }
     assert!(
         std::iter::from_fn(|| session.next_event()).any(|e| matches!(e, Event::Sample { .. })),
         "fixture never reached Playing"
     );
-    let polls = polls_until_idle(&mut session, Timestamp::from_nanos(u64::MAX));
+    let polls = polls_until_idle(&mut session, Instant::from_nanos(u64::MAX));
     assert!(polls < RUNAWAY_POLLS, "poll never went idle at u64::MAX");
 }
 
@@ -802,7 +802,7 @@ fn rtsp_session_started_at_the_end_of_time_goes_idle() {
     host.deliver_all(&fixture.frames()[..30]);
     host.events();
     let mut polls = 0usize;
-    while host.session.poll(Timestamp::from_nanos(u64::MAX)).is_some() {
+    while host.session.poll(Instant::from_nanos(u64::MAX)).is_some() {
         polls += 1;
         if polls >= RUNAWAY_POLLS {
             break;
@@ -832,7 +832,7 @@ fn ts_never_emits_a_wake_at_or_before_now() {
         conn,
         support::status(200),
         &support::headers(&[]),
-        Timestamp::from_nanos(u64::MAX),
+        Instant::from_nanos(u64::MAX),
     );
     for now in [1_000_000u64, 2_000_000, u64::MAX] {
         session.reconnect(ts(now));

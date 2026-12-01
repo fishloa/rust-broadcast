@@ -8,7 +8,7 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use broadcast_common::{Demand, Stage, Timestamp};
+use broadcast_core::stage::{self, Demand, Stage};
 use container_probe::{Format, Probe};
 use media_plane::file_source::{
     ADJACENT_PAIR_LEN, DemuxerKind, FileReaderError, PassRange, advance_offsets, secs_to_duration,
@@ -594,7 +594,7 @@ impl Stage for FileIngestSession {
     type Out = SessionEvent;
     type Error = FileReaderError;
 
-    fn feed(&mut self, _input: (), _now: Timestamp) -> Result<(), Self::Error> {
+    fn feed(&mut self, _input: (), _now: stage::Instant) -> Result<(), Self::Error> {
         self.drained_this_feed = 0;
         // With `loop_file`, refill when the previous pass's queue has drained.
         if self.loop_file && self.queue.is_empty() {

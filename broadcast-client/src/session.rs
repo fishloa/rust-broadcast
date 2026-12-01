@@ -38,7 +38,7 @@ use transmux::{JoinDecision, Sample, TrackId, TrackSpec};
 
 use crate::tshttp::Action as TsAction;
 use broadcast_common::clock33::Clock27;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use broadcast_core::timescale::Timescale;
 use core::time::Duration;
 
@@ -108,7 +108,7 @@ pub struct Session {
     known_conns: HashMap<ConnId, Url>,
     refused_conns: HashSet<ConnId>,
     conn_auth: HashMap<ConnId, ConnAuth>,
-    ts_wake: Option<Timestamp>,
+    ts_wake: Option<Instant>,
     actions: VecDeque<Action>,
     events: EventQueue,
     buffer: crate::buffer::Feeder,
@@ -126,7 +126,7 @@ pub struct Session {
 
 impl Session {
     /// Open a session.
-    pub fn open(url: Url, config: Config, now: Timestamp) -> Result<Self, Error> {
+    pub fn open(url: Url, config: Config, now: Instant) -> Result<Self, Error> {
         Self::open_with_memory(url, config, now, None)
     }
 
@@ -143,7 +143,7 @@ impl Session {
     pub fn open_with_memory(
         url: Url,
         config: Config,
-        now: Timestamp,
+        now: Instant,
         seed: Option<buffering_runtime::StallMemorySnapshot>,
     ) -> Result<Self, Error> {
         let now_us = now.as_micros();
@@ -352,7 +352,7 @@ impl Session {
     }
 
     /// Poll next action.
-    pub fn poll(&mut self, now: Timestamp) -> Option<Action> {
+    pub fn poll(&mut self, now: Instant) -> Option<Action> {
         let now_us = now.as_micros();
         if self.closed && self.actions.is_empty() {
             return None;
@@ -409,7 +409,7 @@ impl Session {
         conn: ConnId,
         status: StatusCode,
         headers: &HeaderMap,
-        now: Timestamp,
+        now: Instant,
     ) {
         let now_us = now.as_micros();
         if self.closed || self.rtsp.is_some() || self.datagram.is_some() || self.rtmp.is_some() {
@@ -432,7 +432,7 @@ impl Session {
             return;
         };
         self.auth
-            .receive_cookies(&req_url, headers, Timestamp::from_micros(self.now_us));
+            .receive_cookies(&req_url, headers, Instant::from_micros(self.now_us));
         let lineage = self.conn_auth.get(&conn).copied().unwrap_or_default();
 
         if crate::redirect::REDIRECT_STATUSES.contains(&status.as_u16()) {
@@ -447,13 +447,13 @@ impl Session {
                 let lineage = self.conn_auth.remove(&conn).unwrap_or_default();
                 if self.live_conn == Some(conn) {
                     self.live_conn = None;
-                    self.clear_read_ahead(Timestamp::from_micros(self.now_us));
+                    self.clear_read_ahead(Instant::from_micros(self.now_us));
                 }
                 self.actions.push_back(Action::Close { conn });
                 let new_conn = self.alloc_conn(target.clone());
                 let new_headers = self
                     .auth
-                    .request_headers(&target, Timestamp::from_micros(self.now_us));
+                    .request_headers(&target, Instant::from_micros(self.now_us));
                 let authed = has_authorization(&new_headers);
                 self.conn_auth.insert(
                     new_conn,
@@ -486,7 +486,7 @@ impl Session {
             self.conn_auth.remove(&conn);
             if self.live_conn == Some(conn) {
                 self.live_conn = None;
-                self.clear_read_ahead(Timestamp::from_micros(self.now_us));
+                self.clear_read_ahead(Instant::from_micros(self.now_us));
             }
             self.actions.push_back(Action::Close { conn });
 
@@ -503,7 +503,7 @@ impl Session {
                         || matches!(decision, broadcast_auth::AuthDecision::ReplayStale);
                     let new_headers = self
                         .auth
-                        .request_headers(&req_url, Timestamp::from_micros(self.now_us));
+                        .request_headers(&req_url, Instant::from_micros(self.now_us));
                     let authed = has_authorization(&new_headers);
                     if !replay_allowed(lineage, authed, self.config.max_unauthenticated_replays) {
                         self.signal_connect_failure();
@@ -545,14 +545,14 @@ impl Session {
 
         if status.is_success() {
             self.redirect_count = 0;
-            self.clear_read_ahead(Timestamp::from_micros(self.now_us));
+            self.clear_read_ahead(Instant::from_micros(self.now_us));
             self.live_conn = Some(conn);
         } else {
             self.known_conns.remove(&conn);
             self.conn_auth.remove(&conn);
             if self.live_conn == Some(conn) {
                 self.live_conn = None;
-                self.clear_read_ahead(Timestamp::from_micros(self.now_us));
+                self.clear_read_ahead(Instant::from_micros(self.now_us));
             }
             if status != STATUS_TOO_MANY_REQUESTS && status != STATUS_SERVICE_UNAVAILABLE {
                 self.actions.push_back(Action::Close { conn });
@@ -575,7 +575,7 @@ impl Session {
     /// Bytes are accepted even while [`Self::read_paused`] is true for `conn`
     /// (a pause tells the host to stop reading the socket; it never drops what
     /// the host already read), and they count toward the read-ahead measure.
-    pub fn on_data(&mut self, conn: ConnId, bytes: &[u8], now: Timestamp) {
+    pub fn on_data(&mut self, conn: ConnId, bytes: &[u8], now: Instant) {
         let now_us = now.as_micros();
         if self.closed {
             return;
@@ -594,7 +594,7 @@ impl Session {
                 }
             }
             if lost {
-                self.hint(Timestamp::from_micros(now_us), Hint::SourceError);
+                self.hint(Instant::from_micros(now_us), Hint::SourceError);
             }
             return;
         }
@@ -658,7 +658,7 @@ impl Session {
     }
 
     /// Closed callback.
-    pub fn on_closed(&mut self, conn: ConnId, error: Option<TransportError>, now: Timestamp) {
+    pub fn on_closed(&mut self, conn: ConnId, error: Option<TransportError>, now: Instant) {
         let now_us = now.as_micros();
         if self.closed {
             return;
@@ -724,7 +724,7 @@ impl Session {
             return;
         }
         if let Some(r) = self.rtsp.as_mut() {
-            r.on_connected(conn, Timestamp::from_micros(self.now_us));
+            r.on_connected(conn, Instant::from_micros(self.now_us));
             self.flush_rtsp();
             return;
         }
@@ -815,7 +815,7 @@ impl Session {
         }
     }
 
-    fn refresh_read_ahead(&mut self, now: Timestamp) {
+    fn refresh_read_ahead(&mut self, now: Instant) {
         if !self.read_ahead_applies() {
             return;
         }
@@ -841,7 +841,7 @@ impl Session {
     /// Close or open `gate`: emit the action a host acts on and tell the source,
     /// so the TS-over-HTTP and RTSP timers stop counting a deliberate pause as a
     /// stall and a segment-pull source stops issuing media fetches.
-    fn set_read_gate(&mut self, gate: ReadGate, paused: bool, now: Timestamp) {
+    fn set_read_gate(&mut self, gate: ReadGate, paused: bool, now: Instant) {
         match gate {
             ReadGate::Idle => {}
             ReadGate::Fetch => {
@@ -866,7 +866,7 @@ impl Session {
 
     /// Forget the read-ahead state without a `ResumeRead`: the connection it
     /// named is gone (a close, a reconnect or a new connection).
-    fn clear_read_ahead(&mut self, now: Timestamp) {
+    fn clear_read_ahead(&mut self, now: Instant) {
         let was_paused = self.paused_conn.take().is_some();
         if was_paused {
             self.source.set_read_paused(false, now.as_micros());
@@ -924,7 +924,7 @@ impl Session {
             let error = (!clean).then(|| TransportError::Other {
                 reason: "srt link lost".to_string(),
             });
-            self.on_closed(conn, error, Timestamp::from_micros(now_us));
+            self.on_closed(conn, error, Instant::from_micros(now_us));
         }
     }
 
@@ -961,7 +961,7 @@ impl Session {
         match refused {
             Ok(damage) => self.emit(Event::Damage(damage)),
             Err(error) => {
-                let now = Timestamp::from_micros(self.now_us);
+                let now = Instant::from_micros(self.now_us);
                 // Closing discards whatever the queue still held, so the
                 // session closes first and the two events a host must see are
                 // queued after it: the report, then the stop.
@@ -1008,7 +1008,7 @@ impl Session {
     /// HTTP header; the previous credentials stay in force.
     pub fn set_credentials(
         &mut self,
-        now: Timestamp,
+        now: Instant,
         creds: crate::Credentials,
     ) -> Result<(), Error> {
         if self.closed {
@@ -1057,7 +1057,7 @@ impl Session {
     /// for the DASH source, which needs a clock only for dynamic MPDs (availability and the live
     /// edge) and ranks this one below a measured `UTCTiming` unless
     /// [`crate::DashConfig::clock_policy`] says otherwise.
-    pub fn set_wall_clock(&mut self, now: Timestamp, unix: jiff::Timestamp) {
+    pub fn set_wall_clock(&mut self, now: Instant, unix: jiff::Timestamp) {
         self.wall = Some(WallClock::new(now, unix));
         if self.closed {
             return;
@@ -1071,14 +1071,14 @@ impl Session {
     /// Live cookies as `(name, value)` pairs, for the host to persist and pass back as
     /// `Config::initial_cookies`. The values are secrets.
     pub fn cookies(&self) -> Vec<(String, String)> {
-        self.auth.cookies(Timestamp::from_micros(self.now_us))
+        self.auth.cookies(Instant::from_micros(self.now_us))
     }
 
     /// Caller-initiated reconnect.
     ///
     /// A finite TS source restarts even after [`Status::Ended`]; an HLS session that has reported
     /// `Ended` ignores the call.
-    pub fn reconnect(&mut self, now: Timestamp) {
+    pub fn reconnect(&mut self, now: Instant) {
         let now_us = now.as_micros();
         if self.closed {
             return;
@@ -1115,7 +1115,7 @@ impl Session {
     /// # Errors
     /// [`Error::NotHls`] for a session that is neither HLS nor DASH, [`Error::NoSuchVariant`] for an
     /// unknown index.
-    pub fn select_variant(&mut self, now: Timestamp, index: usize) -> Result<(), Error> {
+    pub fn select_variant(&mut self, now: Instant, index: usize) -> Result<(), Error> {
         self.now_us = now.as_micros();
         let Some(h) = self.adaptive.as_mut() else {
             return Err(Error::NotHls);
@@ -1148,7 +1148,7 @@ impl Session {
     /// an out-of-range index or when no master playlist (or MPD selection) was seen yet.
     pub fn select_audio_rendition(
         &mut self,
-        now: Timestamp,
+        now: Instant,
         index: Option<usize>,
     ) -> Result<(), Error> {
         self.now_us = now.as_micros();
@@ -1165,7 +1165,7 @@ impl Session {
 
     /// Playback position update: the player's current presentation time on
     /// the 27 MHz clock ([`Clock27`]; `None` while it has no position yet).
-    pub fn on_playback_position(&mut self, now: Timestamp, position: Option<Clock27>) {
+    pub fn on_playback_position(&mut self, now: Instant, position: Option<Clock27>) {
         let now_us = now.as_micros();
         if self.closed {
             return;
@@ -1193,7 +1193,7 @@ impl Session {
     /// host that declares `[video]` and then `[video, audio]` a few ms later never gets a `Start`
     /// judged on video alone, and a host that renders video only waits at most that long. After
     /// the first `Start` a dropped track stops counting at once.
-    pub fn set_rendered_tracks(&mut self, now: Timestamp, tracks: &[TrackId]) {
+    pub fn set_rendered_tracks(&mut self, now: Instant, tracks: &[TrackId]) {
         let now_us = now.as_micros();
         if self.closed {
             return;
@@ -1250,7 +1250,7 @@ impl Session {
 
     /// Hint passthrough. `now` is the host clock at the call, which the buffer controller reads
     /// the hint at.
-    pub fn hint(&mut self, now: Timestamp, h: Hint) {
+    pub fn hint(&mut self, now: Instant, h: Hint) {
         self.now_us = now.as_micros();
         if self.closed {
             return;
@@ -1264,7 +1264,7 @@ impl Session {
 
     /// Re-arm join state without PcrDiscontinuity hint or controller reset. `now` is the host
     /// clock at the call, as for every other input.
-    pub fn rejoin(&mut self, now: Timestamp) {
+    pub fn rejoin(&mut self, now: Instant) {
         self.now_us = now.as_micros();
         if self.closed {
             return;
@@ -1343,7 +1343,7 @@ impl Session {
     /// `next_event` keeps returning them, and `poll` keeps returning the queued `Close` actions,
     /// until each queue is empty; after that both return `None`. `now` is the host clock at the
     /// call, which the farewell's own timers are stamped with.
-    pub fn close(&mut self, now: Timestamp) {
+    pub fn close(&mut self, now: Instant) {
         self.now_us = now.as_micros();
         if self.closed {
             return;
@@ -1394,7 +1394,7 @@ impl Session {
 
     fn flush_rtsp(&mut self) {
         if let Some(r) = self.rtsp.as_mut() {
-            r.sync_wake(Timestamp::from_micros(self.now_us));
+            r.sync_wake(Instant::from_micros(self.now_us));
             self.actions.extend(r.take_actions());
             let events = r.take_events();
             for e in events {
@@ -1404,7 +1404,7 @@ impl Session {
             for e in evs {
                 self.events.push_back(e);
             }
-            self.refresh_read_ahead(Timestamp::from_micros(self.now_us));
+            self.refresh_read_ahead(Instant::from_micros(self.now_us));
         }
     }
 
@@ -1493,7 +1493,7 @@ impl Session {
 
     fn flush_adaptive(&mut self) {
         self.drain_adaptive();
-        self.refresh_read_ahead(Timestamp::from_micros(self.now_us));
+        self.refresh_read_ahead(Instant::from_micros(self.now_us));
     }
 
     fn drain_adaptive(&mut self) {
@@ -1644,7 +1644,7 @@ impl Session {
         self.conn_auth.remove(&conn);
         if self.live_conn == Some(conn) {
             self.live_conn = None;
-            self.clear_read_ahead(Timestamp::from_micros(self.now_us));
+            self.clear_read_ahead(Instant::from_micros(self.now_us));
         }
         self.actions.push_back(Action::Close { conn });
         self.signal_connect_failure();
@@ -1677,7 +1677,7 @@ impl Session {
                 Event::Status(Status::Establishing) => {
                     self.buffer.new_connection();
                     self.playout.disengage();
-                    self.clear_read_ahead(Timestamp::from_micros(self.now_us));
+                    self.clear_read_ahead(Instant::from_micros(self.now_us));
                     self.emit(e);
                 }
                 Event::Tracks(specs) => {
@@ -1711,7 +1711,7 @@ impl Session {
             self.map_source_action(ta);
         }
         self.sync_expected();
-        self.refresh_read_ahead(Timestamp::from_micros(self.now_us));
+        self.refresh_read_ahead(Instant::from_micros(self.now_us));
         self.sync_ts_wake();
     }
 
@@ -1732,7 +1732,7 @@ impl Session {
         else {
             return;
         };
-        let now = Timestamp::from_micros(self.now_us);
+        let now = Instant::from_micros(self.now_us);
         // A deadline already passed is due on this poll (which raises the work); re-poll one tick
         // out so the session that fired it re-arms the next one. A deadline that fits no instant
         // is no deadline and arms no wake.
@@ -1745,8 +1745,8 @@ impl Session {
 
     /// Emit [`Action::WakeAt`] for `at` unless a wake this poll already holds fires no later, and
     /// remember it. `None` is a wake the host clock cannot reach: it is never emitted.
-    fn arm_ts_wake(&mut self, at: Option<Timestamp>) {
-        let now = Timestamp::from_micros(self.now_us);
+    fn arm_ts_wake(&mut self, at: Option<Instant>) {
+        let now = Instant::from_micros(self.now_us);
         let outstanding = self.ts_wake == at
             || at.is_some_and(|at| self.ts_wake.is_some_and(|w| w > now && w < at));
         if outstanding {
@@ -1761,7 +1761,7 @@ impl Session {
     /// Wait `after` before reopening a TS source: the policy's own backoff, measured from the
     /// last instant the host gave the session.
     fn schedule_reconnect(&mut self, after: Duration) {
-        let at = Timestamp::from_micros(self.now_us).checked_add(after);
+        let at = Instant::from_micros(self.now_us).checked_add(after);
         self.arm_ts_wake(at);
     }
 
@@ -1783,7 +1783,7 @@ impl Session {
                 let conn = self.alloc_conn(target.clone());
                 let headers = self
                     .auth
-                    .request_headers(&target, Timestamp::from_micros(self.now_us));
+                    .request_headers(&target, Instant::from_micros(self.now_us));
                 let authed = has_authorization(&headers);
                 self.conn_auth.insert(
                     conn,
@@ -1812,7 +1812,7 @@ impl Session {
                 self.known_conns.clear();
                 self.conn_auth.clear();
                 self.live_conn = None;
-                self.clear_read_ahead(Timestamp::from_micros(self.now_us));
+                self.clear_read_ahead(Instant::from_micros(self.now_us));
             }
             TsAction::Reconnect { after } => self.schedule_reconnect(after),
         }
@@ -1909,7 +1909,7 @@ mod tests {
         let mut session = Session::open(
             Url::parse("http://example/live.ts").unwrap(),
             crate::test_support::config(),
-            Timestamp::ZERO,
+            Instant::ZERO,
         )
         .unwrap();
         let url = Url::parse("http://example/live.ts").unwrap();
@@ -1933,11 +1933,11 @@ mod tests {
         let mut session = Session::open(
             Url::parse("http://example/live.m3u8").unwrap(),
             config,
-            Timestamp::ZERO,
+            Instant::ZERO,
         )
         .unwrap();
         assert!(session.adaptive.is_some());
-        session.set_rendered_tracks(Timestamp::from_micros(1), &[TrackId::new(7)]);
+        session.set_rendered_tracks(Instant::from_micros(1), &[TrackId::new(7)]);
         assert!(
             session.buffer.rendered_explicit(),
             "the adaptive branch renders the declared set, not the default"
@@ -1953,11 +1953,11 @@ mod tests {
         let mut session = Session::open(
             Url::parse("rtsp://camera.example/live").unwrap(),
             config,
-            Timestamp::ZERO,
+            Instant::ZERO,
         )
         .unwrap();
         assert!(session.rtsp.is_some());
-        session.set_rendered_tracks(Timestamp::from_micros(1), &[TrackId::new(7)]);
+        session.set_rendered_tracks(Instant::from_micros(1), &[TrackId::new(7)]);
         assert!(
             session.buffer.rendered_explicit(),
             "the RTSP branch renders the declared set, not the default"
@@ -1969,10 +1969,10 @@ mod tests {
         let mut session = Session::open(
             Url::parse("http://example/live.ts").unwrap(),
             crate::test_support::config(),
-            Timestamp::ZERO,
+            Instant::ZERO,
         )
         .unwrap();
-        session.set_rendered_tracks(Timestamp::from_micros(1), &[TrackId::new(999)]);
+        session.set_rendered_tracks(Instant::from_micros(1), &[TrackId::new(999)]);
         assert!(
             !session.buffer.is_expecting(),
             "the source declares no unresolved kind, so nothing is awaited"
@@ -1993,7 +1993,7 @@ mod tests {
         let session = Session::open(
             Url::parse("https://cam.example/live").unwrap(),
             config,
-            Timestamp::ZERO,
+            Instant::ZERO,
         )
         .unwrap();
         let connect = |port| Action::TcpConnect {
@@ -2032,7 +2032,7 @@ mod tests {
         let mut session = Session::open(
             Url::parse("http://example/live.ts").unwrap(),
             crate::test_support::config(),
-            Timestamp::ZERO,
+            Instant::ZERO,
         )
         .unwrap();
         session.source.inject(Some(Event::Tracks(specs.clone())));
@@ -2076,7 +2076,7 @@ mod tests {
         let mut session = Session::open(
             Url::parse("http://example/live.ts").unwrap(),
             crate::test_support::config(),
-            Timestamp::ZERO,
+            Instant::ZERO,
         )
         .unwrap();
         assert_eq!(session.default_rendered_tracks(), (None, None));
@@ -2150,7 +2150,7 @@ mod tests {
         let mut session = Session::open(
             Url::parse("http://example/live.ts").unwrap(),
             config,
-            Timestamp::ZERO,
+            Instant::ZERO,
         )
         .unwrap();
         session

@@ -38,7 +38,7 @@ use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
-use broadcast_common::{Demand, Stage, Timestamp};
+use broadcast_core::stage::{Demand, Instant, Stage};
 use broadcast_core::timescale::{Rounding, Timescale, cmp_ticks, rescale_i64};
 
 #[cfg(test)]
@@ -517,7 +517,7 @@ where
                 chain.feed(input)?;
                 self.drain_chain()
             }
-            None => self.feed(input, Timestamp::ZERO),
+            None => self.feed(input, Instant::ZERO),
         }
     }
 
@@ -527,7 +527,7 @@ where
             let Some(input) = self.chain.as_mut().and_then(MuxChain::poll) else {
                 return Ok(());
             };
-            self.feed(input, Timestamp::ZERO)?;
+            self.feed(input, Instant::ZERO)?;
         }
     }
 
@@ -596,7 +596,7 @@ where
         if let Some(track) = self.pending_discontinuity.take()
             && let Some(segmenter) = self.segmenter.as_mut()
         {
-            segmenter.feed(MuxInput::Discontinuity { track }, Timestamp::ZERO)?;
+            segmenter.feed(MuxInput::Discontinuity { track }, Instant::ZERO)?;
         }
         Ok(())
     }
@@ -635,7 +635,7 @@ where
             segmenter.set_start_decode_time(track, first)?;
             self.started.push(track);
         }
-        segmenter.feed(MuxInput::Sample { track, sample }, Timestamp::ZERO)
+        segmenter.feed(MuxInput::Sample { track, sample }, Instant::ZERO)
     }
 
     /// Feed one kept sample on to the segmenter, anchoring the track's first
@@ -797,7 +797,7 @@ where
     type Out = MuxOutput;
     type Error = Error;
 
-    fn feed(&mut self, input: MuxInput, _now: Timestamp) -> Result<()> {
+    fn feed(&mut self, input: MuxInput, _now: Instant) -> Result<()> {
         match input {
             MuxInput::Track(spec) => {
                 // A track the `moov` already named was announced by
@@ -866,7 +866,7 @@ where
                 }
                 match self.segmenter.as_mut() {
                     Some(segmenter) => {
-                        segmenter.feed(MuxInput::Discontinuity { track }, Timestamp::ZERO)
+                        segmenter.feed(MuxInput::Discontinuity { track }, Instant::ZERO)
                     }
                     None => {
                         self.pending_discontinuity = Some(track);

@@ -28,7 +28,7 @@ pub fn drive_samples<S>(
     media: &Media,
 ) -> Result<Vec<transmux::mux_stage::MuxOutput>, S::Error>
 where
-    S: for<'a> broadcast_common::Stage<
+    S: for<'a> broadcast_core::stage::Stage<
             In<'a> = transmux::mux_stage::MuxInput,
             Out = transmux::mux_stage::MuxOutput,
         >,
@@ -68,7 +68,7 @@ where
                 track: track.spec.track_id,
                 sample,
             },
-            broadcast_common::Timestamp::ZERO,
+            broadcast_core::stage::Instant::ZERO,
         )?;
         while let Some(item) = stage.poll() {
             out.push(item);
@@ -144,7 +144,7 @@ pub fn smooth_parts(
         target,
         test_harness::pending_limits(),
     )?;
-    let outputs = drive(&mut segmenter, media, broadcast_common::Timestamp::ZERO)?;
+    let outputs = drive(&mut segmenter, media, broadcast_core::stage::Instant::ZERO)?;
     let mut log = SegmentSummaryLog::with_capacity(LogCapacity::Unbounded);
     let mut segments = Vec::new();
     for output in outputs {

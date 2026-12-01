@@ -13,7 +13,7 @@
 //! reuses.
 
 use crate::push::{MuxError, PushTransport, SendMediaError};
-use broadcast_common::stage::{Stage, Timestamp as StageTimestamp};
+use broadcast_core::stage::{Instant as StageTimestamp, Stage};
 use rtmp_runtime::flv::{PublishMessage, publish_open};
 use rtmp_runtime::ids::Timestamp;
 use rtmp_runtime::target::RtmpTarget;

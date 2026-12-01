@@ -47,7 +47,7 @@
 //! # Timeline discontinuity
 //!
 //! Matroska has no discontinuity element: a break is a new `Cluster`
-//! (RFC 9559 §11), whose `Timestamp` is absolute while its Blocks are relative
+//! (RFC 9559 §11), whose `Instant` is absolute while its Blocks are relative
 //! to it (§12). [`MuxInput::Discontinuity`] therefore closes the open
 //! `Cluster` with [`Writer::cut_cluster`], so the next Block opens a new one at
 //! the post-break time; a jump that moves time forwards is stated there.
@@ -66,8 +66,8 @@ use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use broadcast_common::stage::{Stage, Timestamp};
 use broadcast_core::Serialize;
+use broadcast_core::stage::{Instant, Stage};
 use broadcast_matroska::writer::{
     BlockFlags, InfoSpec, Layout, TrackSpec, Write, Writer, info_element, tracks_element,
 };
@@ -132,7 +132,7 @@ struct OwnedTrack {
 
 /// Convert a tick value in `timescale` units to Matroska ticks.
 fn to_matroska_ticks(ticks: i64, timescale: broadcast_core::timescale::Timescale) -> i64 {
-    let ns = (ticks as i128) * i128::from(broadcast_common::units::NANOS_PER_SEC)
+    let ns = (ticks as i128) * i128::from(broadcast_core::units::NANOS_PER_SEC)
         / i128::from(timescale.get());
     (ns / i128::from(TIMESTAMP_SCALE_NS)) as i64
 }
@@ -480,7 +480,7 @@ impl Stage for MkvMuxStage {
     type Out = MuxOutput;
     type Error = Error;
 
-    fn feed(&mut self, input: MuxInput, _now: Timestamp) -> Result<()> {
+    fn feed(&mut self, input: MuxInput, _now: Instant) -> Result<()> {
         match input {
             MuxInput::Track(spec) => self.announce(*spec),
             MuxInput::Sample { track, sample } => {
@@ -541,7 +541,7 @@ impl Stage for MkvMuxStage {
 #[cfg(test)]
 pub(crate) fn mux_for_test(media: &crate::collect::Collected) -> Vec<u8> {
     let mut stage = MkvMuxStage::new(core::time::Duration::from_millis(5_000));
-    let outputs = crate::collect::drive(&mut stage, media, Timestamp::ZERO).expect("mux stage");
+    let outputs = crate::collect::drive(&mut stage, media, Instant::ZERO).expect("mux stage");
     let mut bytes = Vec::new();
     for output in outputs {
         match output {
@@ -655,7 +655,7 @@ mod tests {
                         offset,
                         bytes: Bytes::copy_from_slice(slice),
                     },
-                    Timestamp::ZERO,
+                    Instant::ZERO,
                 )
                 .expect("feed");
         }
@@ -695,7 +695,7 @@ mod tests {
             find_element(&out, &CLUSTER_ID).expect("a Cluster");
         let cluster = &out[cluster_at..cluster_at + id_len + size_len + body_len];
         let (ts, rels) = cluster_timestamps(cluster);
-        assert!(ts >= 0, "Cluster Timestamp is unsigned; got {ts}");
+        assert!(ts >= 0, "Cluster Instant is unsigned; got {ts}");
         assert_eq!(rels[0], -30_000, "the first block keeps its real offset");
         let span = rels.iter().max().unwrap() - rels.iter().min().unwrap();
         assert!(span > 0, "the cluster must span real time: {rels:?}");
@@ -1044,7 +1044,7 @@ mod tests {
         let media = Media::new(Vec::new(), timescale(1_000));
         let mut stage = MkvMuxStage::new(core::time::Duration::from_millis(TEST_CLUSTER_SPAN_MS));
         assert!(matches!(
-            crate::collect::drive(&mut stage, &media, Timestamp::ZERO),
+            crate::collect::drive(&mut stage, &media, Instant::ZERO),
             Err(Error::InvalidInput(..))
         ));
     }
@@ -1058,7 +1058,7 @@ mod tests {
 
     /// A `Cluster` element ID (RFC 9559 §11).
     const CLUSTER_ID: [u8; 4] = [0x1F, 0x43, 0xB6, 0x75];
-    /// A `Timestamp` element ID.
+    /// A `Instant` element ID.
     const TIMESTAMP_ID: [u8; 1] = [0xE7];
     /// A `SimpleBlock` element ID.
     const SIMPLE_BLOCK_ID: [u8; 1] = [0xA3];
@@ -1123,6 +1123,6 @@ mod tests {
                 rels.push(rel);
             }
         }
-        (timestamp.expect("Cluster has a Timestamp"), rels)
+        (timestamp.expect("Cluster has a Instant"), rels)
     }
 }

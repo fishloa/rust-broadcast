@@ -14,8 +14,8 @@
 use std::num::NonZeroU64;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
 use broadcast_common::range::ByteSpan;
+use broadcast_core::stage::Instant;
 use broadcast_hls::{MediaPlaylist, ParseDiagnosticKind, ParseOptions};
 use media_plane::ids::SegmentSeq;
 
@@ -36,7 +36,7 @@ pub struct ArchivedSegment {
     /// The archive sequence number (`EXT-X-MEDIA-SEQUENCE + index`).
     pub seq: SegmentSeq,
     /// The segment's start on the Trunk's timeline.
-    pub start: Timestamp,
+    pub start: Instant,
     /// The segment's exact duration.
     pub duration: Duration,
     /// Whether `#EXT-X-DISCONTINUITY` precedes this segment.
@@ -267,7 +267,7 @@ impl ArchivedSegment {
     #[must_use]
     pub fn new(
         seq: SegmentSeq,
-        start: Timestamp,
+        start: Instant,
         duration: Duration,
         period: PeriodNum,
         span: ByteSpan,
@@ -314,7 +314,7 @@ pub struct CatchupSegment<G> {
     /// The segment's sequence number.
     pub seq: SegmentSeq,
     /// Its start on the Trunk's timeline.
-    pub start: Timestamp,
+    pub start: Instant,
     /// Its exact duration.
     pub duration: Duration,
     /// Whether a discontinuity precedes it.
@@ -326,7 +326,7 @@ pub struct CatchupSegment<G> {
 impl<G> CatchupSegment<G> {
     /// A catch-up segment with a continuous timeline and no init.
     #[must_use]
-    pub fn new(seq: SegmentSeq, start: Timestamp, duration: Duration) -> Self {
+    pub fn new(seq: SegmentSeq, start: Instant, duration: Duration) -> Self {
         Self {
             seq,
             start,
@@ -749,7 +749,7 @@ pub struct LiveSegment<G> {
     /// The segment's sequence number.
     pub seq: SegmentSeq,
     /// Its start on the Trunk's timeline.
-    pub start: Timestamp,
+    pub start: Instant,
     /// Its exact duration.
     pub duration: Duration,
     /// Whether a discontinuity precedes it.
@@ -761,7 +761,7 @@ pub struct LiveSegment<G> {
 impl<G> LiveSegment<G> {
     /// A live tail segment with a continuous timeline.
     #[must_use]
-    pub fn new(seq: SegmentSeq, start: Timestamp, duration: Duration, init: G) -> Self {
+    pub fn new(seq: SegmentSeq, start: Instant, duration: Duration, init: G) -> Self {
         Self {
             seq,
             start,
@@ -780,7 +780,7 @@ impl<G> LiveSegment<G> {
     pub fn from_trunk(
         seq_offset: u64,
         trunk_seq: SegmentSeq,
-        start: Timestamp,
+        start: Instant,
         duration: Duration,
         init: G,
     ) -> Option<Self> {
@@ -955,7 +955,7 @@ pub fn parse_period_playlist(
     let mut segments = Vec::with_capacity(playlist.segments.len());
     let mut programmes = Vec::new();
     let mut previous_end = None;
-    let mut previous_timing: Option<(Timestamp, Duration)> = None;
+    let mut previous_timing: Option<(Instant, Duration)> = None;
     let mut untimed_segments = 0usize;
     for (index, segment) in playlist.segments.iter().enumerate() {
         let position = playlist
@@ -1002,7 +1002,7 @@ pub fn parse_period_playlist(
         let (start, duration, timed) = if timing_tags == 0 {
             let duration = Duration::try_from_secs_f64(segment.duration.get())
                 .map_err(|_| PlaylistError::MalformedTiming { index })?;
-            let start = previous_timing.map_or(Timestamp::ZERO, |(start, duration)| {
+            let start = previous_timing.map_or(Instant::ZERO, |(start, duration)| {
                 start.saturating_add(duration)
             });
             (start, duration, false)
@@ -1020,7 +1020,7 @@ pub fn parse_period_playlist(
             let duration = ticks_to_nanos(timing.dur, timing.timescale)
                 .map(Duration::from_nanos)
                 .ok_or(PlaylistError::MalformedTiming { index })?;
-            (Timestamp::from_nanos(nanos), duration, true)
+            (Instant::from_nanos(nanos), duration, true)
         };
         previous_timing = Some((start, duration));
         untimed_segments += usize::from(!timed);
@@ -1145,7 +1145,7 @@ mod stream_tests {
                 let seq = period * PER_PERIOD + i;
                 ArchivedSegment {
                     seq: SegmentSeq::new(seq),
-                    start: Timestamp::ZERO,
+                    start: Instant::ZERO,
                     duration: Duration::from_millis(2000 + u64::from(seq % 7) * 100),
                     discontinuous: i == 0 && period.is_multiple_of(5),
                     period: PeriodNum::new(period),
@@ -1164,7 +1164,7 @@ mod stream_tests {
             .map(|i| {
                 LiveSegment::new(
                     SegmentSeq::new(first + i),
-                    Timestamp::ZERO,
+                    Instant::ZERO,
                     Duration::from_secs(3),
                     9,
                 )

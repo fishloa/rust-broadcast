@@ -5,7 +5,7 @@
 //! bytes, so they apply the units to a buffer the way a seekable output file
 //! would.
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use test_harness::collect::Collected as Media;
 use test_harness::collect::drive;
 use transmux::mux_stage::{MuxInput, MuxOutput};
@@ -14,7 +14,7 @@ use transmux::mux_stage::{MuxInput, MuxOutput};
 /// applied in place.
 pub fn mux_bytes<S>(stage: &mut S, media: &Media) -> Vec<u8>
 where
-    S: for<'a> broadcast_common::stage::Stage<In<'a> = MuxInput, Out = MuxOutput>,
+    S: for<'a> broadcast_core::stage::Stage<In<'a> = MuxInput, Out = MuxOutput>,
     S::Error: core::fmt::Debug,
 {
     mux_result(stage, media).expect("mux stage drive")
@@ -23,9 +23,9 @@ where
 /// [`mux_bytes`] leaving the stage's error to the caller.
 pub fn mux_result<S>(stage: &mut S, media: &Media) -> Result<Vec<u8>, S::Error>
 where
-    S: for<'a> broadcast_common::stage::Stage<In<'a> = MuxInput, Out = MuxOutput>,
+    S: for<'a> broadcast_core::stage::Stage<In<'a> = MuxInput, Out = MuxOutput>,
 {
-    drive(stage, media, Timestamp::ZERO).map(apply)
+    drive(stage, media, Instant::ZERO).map(apply)
 }
 
 /// Apply `outputs` to a byte buffer, in order, as a seekable sink would.

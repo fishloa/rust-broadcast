@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use core::time::Duration;
 
 use broadcast_common::clock33::{PCR_TIMESCALE, pcr_signed_distance};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use broadcast_core::timescale::{Rounding, Timescale, rescale};
 use buffering_runtime::input_log::Input;
 use buffering_runtime::{
@@ -365,10 +365,10 @@ impl Feeder {
     fn sync_pending(&mut self, now_us: u64) {
         self.log.now(now_us);
         let effective = self.effective_wait();
-        let now = Timestamp::from_micros(now_us);
+        let now = Instant::from_micros(now_us);
         let waited = self
             .first_media_us
-            .map(|f| now.saturating_sub(Timestamp::from_micros(f)));
+            .map(|f| now.saturating_sub(Instant::from_micros(f)));
         let want = self.expecting && !self.started && waited.is_some_and(|w| w < effective);
         if want && !self.holding {
             self.pending_events
@@ -588,11 +588,11 @@ impl Feeder {
 
     fn expire_held(&mut self, now_us: u64) {
         let wait = self.start_pending_track_wait;
-        let now = Timestamp::from_micros(now_us);
+        let now = Instant::from_micros(now_us);
         let expired: Vec<TrackId> = self
             .held
             .iter()
-            .filter(|(_, at)| now.saturating_sub(Timestamp::from_micros(**at)) >= wait)
+            .filter(|(_, at)| now.saturating_sub(Instant::from_micros(**at)) >= wait)
             .map(|(t, _)| *t)
             .collect();
         for t in expired {

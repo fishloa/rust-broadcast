@@ -15,7 +15,7 @@ use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
 use broadcast_common::clock33::{WRAP_33BIT, unwrap_delta};
-use broadcast_common::{Demand, Stage, Timestamp};
+use broadcast_core::stage::{self, Demand, Stage};
 use bytes::Bytes;
 use transmux::TsDemuxLimits;
 use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
@@ -221,13 +221,13 @@ impl Demux {
                 demux.feed(bytes).map_err(FileReaderError::Flv)
             }
             (Demux::Ps(demux), FileInput::Bytes(bytes)) => demux
-                .feed(bytes, Timestamp::ZERO)
+                .feed(bytes, stage::Instant::ZERO)
                 .map_err(FileReaderError::Demux),
             (Demux::Mp4(demux), FileInput::At { offset, bytes }) => demux
-                .feed(Mp4Input::At { offset, bytes }, Timestamp::ZERO)
+                .feed(Mp4Input::At { offset, bytes }, stage::Instant::ZERO)
                 .map_err(FileReaderError::Demux),
             (Demux::Matroska(demux), FileInput::At { offset, bytes }) => demux
-                .feed(MatroskaInput::At { offset, bytes }, Timestamp::ZERO)
+                .feed(MatroskaInput::At { offset, bytes }, stage::Instant::ZERO)
                 .map_err(FileReaderError::Demux),
             (demux, input) => Err(FileReaderError::WrongInput {
                 container: demux.container_name(),
@@ -926,7 +926,7 @@ impl Stage for StreamingFileSession {
     type Out = SessionEvent;
     type Error = FileReaderError;
 
-    fn feed(&mut self, input: Self::In<'_>, _now: Timestamp) -> Result<(), Self::Error> {
+    fn feed(&mut self, input: Self::In<'_>, _now: stage::Instant) -> Result<(), Self::Error> {
         self.drained_this_feed = 0;
         if self.phase == Phase::Rewinding {
             self.phase = Phase::Streaming;

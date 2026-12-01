@@ -1,7 +1,7 @@
 use alloc::vec::Vec;
 use core::time::Duration;
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 
 /// When a stalled source repeats its stall notice: the first one at once, then one every `repeat`
 /// that grows by `growth` after each, shared by every source that reports a stall.
@@ -11,7 +11,7 @@ pub(crate) struct StallNotices {
     growth: u32,
     step: Duration,
     armed: bool,
-    next: Option<Timestamp>,
+    next: Option<Instant>,
 }
 
 impl StallNotices {
@@ -35,13 +35,13 @@ impl StallNotices {
         self.armed
     }
 
-    pub(crate) fn next(&self) -> Option<Timestamp> {
+    pub(crate) fn next(&self) -> Option<Instant> {
         self.next
     }
 
     /// The instants of the notices due at `now`, at most `max` of them. The first call after a
     /// reset is due at `now`; each later one at the instant its predecessor armed.
-    pub(crate) fn due(&mut self, now: Timestamp, max: u32) -> Vec<Timestamp> {
+    pub(crate) fn due(&mut self, now: Instant, max: u32) -> Vec<Instant> {
         let mut instants = Vec::new();
         if !self.armed {
             self.armed = true;
@@ -62,7 +62,7 @@ impl StallNotices {
     }
 
     /// Moves a next notice that a burst cut short by its cap left behind `now` to after it.
-    pub(crate) fn rearm_ahead(&mut self, now: Timestamp) {
+    pub(crate) fn rearm_ahead(&mut self, now: Instant) {
         if self.next.is_some_and(|at| now >= at) {
             self.next = now.checked_add(self.step);
         }

@@ -93,8 +93,8 @@ use transmux::{Container, TrackId};
 
 use broadcast_common::bcp47_language;
 use broadcast_common::clock33::PTS_HZ;
-use broadcast_common::units::{MILLIS_PER_SEC, NANOS_PER_SEC};
 use broadcast_core::timescale::Timescale;
+use broadcast_core::units::{MILLIS_PER_SEC, NANOS_PER_SEC};
 
 /// Whole nanoseconds in one [`timed_metadata::MediaTime`] tick (90 kHz).
 const NANOS_PER_PTS_TICK: u128 = (NANOS_PER_SEC / PTS_HZ) as u128;
@@ -102,8 +102,8 @@ use super::resource::{
     IFRAME_SEGMENT_PREFIX, InitFile, PART_PREFIX, PartFile, ResourceFile, SEGMENT_PREFIX,
     SegmentFile,
 };
-use broadcast_common::Timestamp;
-use broadcast_common::stage::Stage;
+use broadcast_core::stage;
+use broadcast_core::stage::Stage;
 use broadcast_hls::{
     ByteRange, ClosedCaptionsRef, DecimalSeconds, FrameRate, LowLatencyConfig, MapTag,
     MasterPlaylist, MediaPlaylist, MediaRendition, MediaSegment, MediaType, OpenSegment, PartSpec,
@@ -890,7 +890,10 @@ fn init_track_specs(plain: &[u8], limits: isobmff::Limits) -> Option<Vec<transmu
     let mut demux =
         transmux::mp4_demux::Mp4Demux::sequential(transmux::mp4_demux::Mp4DemuxConfig::new(limits));
     demux
-        .feed(transmux::mp4_demux::Mp4Input::Next(plain), Timestamp::ZERO)
+        .feed(
+            transmux::mp4_demux::Mp4Input::Next(plain),
+            stage::Instant::ZERO,
+        )
         .ok()?;
     Some(demux.init_tracks().cloned().collect())
 }
@@ -3771,7 +3774,7 @@ impl HlsOrigin {
         &self,
         track_id: TrackId,
         query: BlockingQuery,
-        now: Timestamp,
+        now: stage::Instant,
         await_policy: AwaitPolicy,
     ) -> EgressResponse<HlsBody> {
         if query.hls_part.is_some() && query.hls_msn.is_none() {
@@ -3860,7 +3863,7 @@ impl HlsOrigin {
         track_id: TrackId,
         query: BlockingQuery,
         media_playlist_name: String,
-        now: Timestamp,
+        now: stage::Instant,
         await_policy: AwaitPolicy,
     ) -> EgressResponse<HlsBody> {
         if query.hls_msn.is_none() && self.hold_cold_playlist && !self.has_closed_segment() {
@@ -4076,7 +4079,7 @@ impl HlsOrigin {
     fn resolve_resource(
         &self,
         name: &str,
-        now: Timestamp,
+        now: stage::Instant,
         await_policy: AwaitPolicy,
     ) -> EgressResponse<HlsBody> {
         if let Some(ResourceFile::Part(part)) = ResourceFile::parse(name, self.container) {
@@ -4195,7 +4198,7 @@ impl ServedEgress for HlsOrigin {
     fn resolve(
         &self,
         request: HlsRequest,
-        now: Timestamp,
+        now: stage::Instant,
         await_policy: AwaitPolicy,
     ) -> EgressResponse<HlsBody> {
         match request {
@@ -4440,7 +4443,7 @@ mod tests {
                 Bytes::from(vec![seq as u8; 8]),
                 SegmentSeq::new(seq),
                 duration,
-                Timestamp::from_nanos(0),
+                stage::Instant::from_nanos(0),
                 discontinuous,
             ))
             .unwrap();
@@ -4459,8 +4462,8 @@ mod tests {
     fn resolve_now(origin: &HlsOrigin, request: HlsRequest) -> EgressResponse<HlsBody> {
         origin.resolve(
             request,
-            Timestamp::from_nanos(0),
-            AwaitPolicy::new(Timestamp::from_nanos(0)),
+            stage::Instant::from_nanos(0),
+            AwaitPolicy::new(stage::Instant::from_nanos(0)),
         )
     }
 
@@ -4675,8 +4678,8 @@ mod tests {
     ) -> EgressResponse<HlsBody> {
         origin.resolve(
             request,
-            Timestamp::from_nanos(now_ns),
-            AwaitPolicy::new(Timestamp::from_nanos(deadline_ns)),
+            stage::Instant::from_nanos(now_ns),
+            AwaitPolicy::new(stage::Instant::from_nanos(deadline_ns)),
         )
     }
 
@@ -4829,7 +4832,7 @@ mod tests {
                 Bytes::from(bytes),
                 SegmentSeq::new(1),
                 Duration::from_secs(1),
-                Timestamp::from_nanos(0),
+                stage::Instant::from_nanos(0),
                 false,
             ))
             .expect("publish");
@@ -5166,8 +5169,8 @@ mod tests {
             HlsRequest::Resource {
                 name: "part-1-7-2.0.m4s".to_string(),
             },
-            Timestamp::from_nanos(0),
-            AwaitPolicy::new(Timestamp::from_nanos(5_000_000_000)),
+            stage::Instant::from_nanos(0),
+            AwaitPolicy::new(stage::Instant::from_nanos(5_000_000_000)),
         );
         assert!(
             matches!(first, EgressResponse::Await { .. }),
@@ -5204,13 +5207,13 @@ mod tests {
         let origin = Arc::new(origin);
 
         // Not produced yet: must Await, not NotFound.
-        let deadline = Timestamp::from_nanos(5_000_000_000);
+        let deadline = stage::Instant::from_nanos(5_000_000_000);
         let policy = AwaitPolicy::new(deadline);
         let first = origin.resolve(
             HlsRequest::Resource {
                 name: "part-1-7-1.0.m4s".to_string(),
             },
-            Timestamp::from_nanos(0),
+            stage::Instant::from_nanos(0),
             policy,
         );
         assert!(
@@ -5249,7 +5252,7 @@ mod tests {
             HlsRequest::Resource {
                 name: "part-1-7-1.0.m4s".to_string(),
             },
-            Timestamp::from_nanos(1),
+            stage::Instant::from_nanos(1),
             policy,
         ) {
             EgressResponse::Ready {
@@ -5269,21 +5272,21 @@ mod tests {
     /// the bound: once `now` reaches the caller's own `AwaitPolicy::deadline`,
     /// resolve must stop Awaiting. Changing the deadline comparison in
     /// `resolve_resource`'s `EgressResponse::pending(await_policy, now, now)`
-    /// call to ignore `now` (always pass `Timestamp::from_nanos(0)`) makes
+    /// call to ignore `now` (always pass `stage::Instant::from_nanos(0)`) makes
     /// this test's final assertion fail: `resolve` at `now == deadline`
     /// keeps returning `Await` instead of `NotFound`. Recompiled and re-run
     /// to confirm the failure, then reverted.
     #[test]
     fn awaiting_part_is_bounded_by_await_policy_deadline() {
         let (_trunk, origin, _writer) = make_origin();
-        let deadline = Timestamp::from_millis(1_000);
+        let deadline = stage::Instant::from_millis(1_000);
         let policy = AwaitPolicy::new(deadline);
 
         let still_waiting = origin.resolve(
             HlsRequest::Resource {
                 name: "part-1-7-1.0.m4s".to_string(),
             },
-            Timestamp::from_millis(999),
+            stage::Instant::from_millis(999),
             policy,
         );
         assert!(matches!(still_waiting, EgressResponse::Await { .. }));
@@ -5945,13 +5948,13 @@ mod tests {
         // A blocking request for a `.ts` part not yet produced must Await,
         // then resolve once produced -- the same guarantee the pre-#873
         // fMP4-only test proves, now exercised over the `.ts` URI scheme.
-        let deadline = Timestamp::from_nanos(5_000_000_000);
+        let deadline = stage::Instant::from_nanos(5_000_000_000);
         let policy = AwaitPolicy::new(deadline);
         let pending = origin.resolve(
             HlsRequest::Resource {
                 name: "part-1-7-2.2.ts".to_string(),
             },
-            Timestamp::from_nanos(0),
+            stage::Instant::from_nanos(0),
             policy,
         );
         assert!(
@@ -5977,7 +5980,7 @@ mod tests {
             HlsRequest::Resource {
                 name: "part-1-7-2.2.ts".to_string(),
             },
-            Timestamp::from_nanos(1),
+            stage::Instant::from_nanos(1),
             policy,
         ) {
             EgressResponse::Ready {
@@ -6288,7 +6291,7 @@ mod tests {
                 Bytes::from(vec![1u8; 8]),
                 SegmentSeq::new(1),
                 Duration::from_secs_f64(4.0),
-                Timestamp::from_nanos(0),
+                stage::Instant::from_nanos(0),
                 false,
             ))
             .unwrap();
@@ -6297,7 +6300,7 @@ mod tests {
                 Bytes::from(vec![2u8; 8]),
                 SegmentSeq::new(2),
                 Duration::from_secs_f64(4.0),
-                Timestamp::from_nanos(4_000_000_000),
+                stage::Instant::from_nanos(4_000_000_000),
                 true,
             ))
             .unwrap();
@@ -6336,7 +6339,7 @@ mod tests {
             Bytes::from(vec![tag; 4]),
             SegmentSeq::new(seq),
             Duration::from_secs(4),
-            Timestamp::from_nanos(0),
+            stage::Instant::from_nanos(0),
             discontinuous,
         )
     }
@@ -6467,7 +6470,7 @@ mod tests {
                 Bytes::from(vec![1u8; 8]),
                 SegmentSeq::new(1),
                 Duration::from_nanos(10),
-                Timestamp::from_nanos(0),
+                stage::Instant::from_nanos(0),
                 false,
             ))
             .unwrap();

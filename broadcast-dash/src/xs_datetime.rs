@@ -6,7 +6,7 @@
 //! ISO/IEC 23009-1 5.8.5.7 `DIRECT-VALUE`, and the `http-ntp`/`direct` body).
 //! Calendar arithmetic is jiff's; nothing here reads a clock.
 
-use broadcast_common::units::MICROS_PER_SEC;
+use broadcast_core::units::MICROS_PER_SEC;
 use jiff::Span;
 use jiff::civil::{Date, DateTime};
 use jiff::tz::{Offset, TimeZone};

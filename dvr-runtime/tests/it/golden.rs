@@ -6,7 +6,7 @@
 use crate::support;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use broadcast_hls::MediaPlaylist;
 use dvb_si::epg::PresentEventTracker;
 use dvr_runtime::read::parse_period_playlist;
@@ -75,7 +75,7 @@ fn roll_to_period_four(writer: &mut ArchiveWriter) {
             bytes::Bytes::from(vec![0x49u8; 812]),
         )])
         .expect("inits");
-    let mut now = Timestamp::ZERO;
+    let mut now = Instant::ZERO;
     for seq in 0..4u32 {
         let step = writer
             .on_item(
@@ -110,7 +110,7 @@ fn golden_lines(writer: &mut ArchiveWriter, tracker: &mut PresentEventTracker) -
         writer.on_programme(change).expect("programme"),
         Step::Idle
     ));
-    let now = Timestamp::from_nanos(240_000_000_000);
+    let now = Instant::from_nanos(240_000_000_000);
     let step = writer
         .on_item(
             now,
@@ -128,7 +128,7 @@ fn golden_lines(writer: &mut ArchiveWriter, tracker: &mut PresentEventTracker) -
         .expect("second segment");
     text.push_str(&commit(writer, step));
     let step = writer
-        .on_tick(Timestamp::from_nanos(242_000_000_000))
+        .on_tick(Instant::from_nanos(242_000_000_000))
         .expect("tick");
     text.push_str(&commit(writer, step));
     text
@@ -149,11 +149,11 @@ fn period_playlist_golden() {
     assert_eq!(parsed.segments[1].seq, SegmentSeq::new(121));
     assert_eq!(
         parsed.segments[0].start,
-        Timestamp::from_nanos(240_000_000_000)
+        Instant::from_nanos(240_000_000_000)
     );
     assert_eq!(
         parsed.segments[1].start,
-        Timestamp::from_nanos(242_000_000_000)
+        Instant::from_nanos(242_000_000_000)
     );
     assert_eq!(parsed.segments[0].duration, Duration::from_secs(2));
     assert_eq!(parsed.segments[0].span.offset, 812);

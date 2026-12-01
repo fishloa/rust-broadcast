@@ -28,7 +28,7 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use broadcast_hls::{
     ByteRange, DecimalSeconds, MapTag, MediaPlaylist, MediaSegment, MediaSequence, PlaylistType,
     ProgramDateTime,
@@ -436,7 +436,7 @@ struct OpenPeriod {
     media_len: u64,
     playlist_len: u64,
     target_duration: u32,
-    opened_at: Timestamp,
+    opened_at: Instant,
     init: Option<Bytes>,
     segments: u64,
     daterange_ids: Vec<String>,
@@ -686,7 +686,7 @@ impl ArchiveWriter {
     /// [`ArchiveError::PlanPending`] while a plan is outstanding,
     /// [`ArchiveError::PeriodNumbersExhausted`] at the end of the number
     /// range.
-    pub fn on_tick(&mut self, now: Timestamp) -> Result<Step, ArchiveError> {
+    pub fn on_tick(&mut self, now: Instant) -> Result<Step, ArchiveError> {
         self.guard()?;
         if self.stopped {
             return Ok(Step::Idle);
@@ -719,7 +719,7 @@ impl ArchiveWriter {
     /// [`ArchiveError::Render`], [`ArchiveError::PeriodNumbersExhausted`].
     pub fn on_item(
         &mut self,
-        now: Timestamp,
+        now: Instant,
         wall: Option<jiff::Timestamp>,
         item: &SegmentCursorItem,
     ) -> Result<Step, ArchiveError> {
@@ -1338,7 +1338,7 @@ impl ArchiveWriter {
 
     fn segment_step(
         &mut self,
-        now: Timestamp,
+        now: Instant,
         wall: Option<jiff::Timestamp>,
         entry: &SegmentEntry,
     ) -> Result<Step, ArchiveError> {
@@ -1798,7 +1798,7 @@ mod tests {
             Bytes::from(vec![0xAB; len]),
             SegmentSeq::new(seq),
             Duration::from_secs(2),
-            Timestamp::from_nanos(u64::from(seq) * 2_000_000_000),
+            Instant::from_nanos(u64::from(seq) * 2_000_000_000),
             discontinuous,
         )
     }
@@ -1806,7 +1806,7 @@ mod tests {
     fn open_one(writer: &mut ArchiveWriter) {
         let step = writer
             .on_item(
-                Timestamp::ZERO,
+                Instant::ZERO,
                 None,
                 &SegmentCursorItem::Segment(entry(0, 100, false)),
             )
@@ -1848,7 +1848,7 @@ mod tests {
         writer.open.as_mut().expect("open").playlist_len = boundary;
         let step = writer
             .on_item(
-                Timestamp::ZERO,
+                Instant::ZERO,
                 None,
                 &SegmentCursorItem::Segment(entry(1, 100, true)),
             )
@@ -1918,7 +1918,7 @@ mod tests {
     fn run(writer: &mut ArchiveWriter, entry: SegmentEntry, secs: i64) -> Plan {
         let step = writer
             .on_item(
-                Timestamp::ZERO,
+                Instant::ZERO,
                 Some(wall(secs)),
                 &SegmentCursorItem::Segment(entry),
             )

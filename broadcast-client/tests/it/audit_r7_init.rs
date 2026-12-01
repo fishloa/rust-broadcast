@@ -576,7 +576,7 @@ fn the_first_poll_at_the_retry_wake_refetches_a_failed_init() {
     assert_eq!(h.wakes.iter().next(), Some(&RETRY_AT_US));
     let first = h
         .session
-        .poll(broadcast_common::stage::Timestamp::from_micros(RETRY_AT_US));
+        .poll(broadcast_core::stage::Instant::from_micros(RETRY_AT_US));
     match first {
         Some(broadcast_client::Action::HttpRequest { url, .. }) => {
             assert_eq!(url.as_str(), format!("{BASE}/i1.mp4"));

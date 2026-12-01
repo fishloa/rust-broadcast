@@ -1,22 +1,22 @@
-//! Guard: a host-clock deadline is `Timestamp::checked_add(..)`, never a
+//! Guard: a host-clock deadline is `Instant::checked_add(..)`, never a
 //! saturating one. `docs/API-CONVENTIONS.md` (Time) says `None` means the timer
 //! never fires and a saturated deadline reads as due now forever, so production
-//! code in the crates that compute deadlines from `broadcast_common::stage::Timestamp`
-//! must not combine a `Timestamp` with a span by saturation. Scans every
+//! code in the crates that compute deadlines from `broadcast_core::stage::Instant`
+//! must not combine an `Instant` with a span by saturation. Scans every
 //! `src/**/*.rs` outside `#[cfg(test)]` items and fails on:
 //!
-//! - `saturating_add` / `saturating_add_nanos` with a `Timestamp` operand
-//!   (`now.saturating_add(span)`, `Timestamp::from_micros(at).saturating_add(..)`,
+//! - `saturating_add` / `saturating_add_nanos` with an `Instant` operand
+//!   (`now.saturating_add(span)`, `Instant::from_micros(at).saturating_add(..)`,
 //!   `t.saturating_add(Duration::..)`, `.saturating_add(TS_WAKE_TICK)`), and
 //! - `saturating_duration_since(timestamp)` on a span (a span clamps instead of
 //!   asking whether it already passed).
 //!
 //! Arithmetic on a plain `u64` microsecond reading is out of this guard's reach
 //! (it cannot tell one `u64` from another), which is what the migration of each
-//! crate to `Timestamp` end to end fixes.
+//! crate to `Instant` end to end fixes.
 //!
 //! **This is a lexical tripwire, not a proof.** An operand renamed to something
-//! that does not read as a `Timestamp` evades it; code review is the real
+//! that does not read as an `Instant` evades it; code review is the real
 //! control. Every `ALLOW` entry is line-pinned and states why the hit is not a
 //! deadline; a stale entry (no longer matching) fails.
 
@@ -38,12 +38,12 @@ const NANOS_SUFFIX: &str = "_nanos";
 
 const SATURATING_DURATION_SINCE: &str = "saturating_duration_since";
 
-/// What reads as a `Timestamp`: the shared clock type and the `*_at` names a
+/// What reads as an `Instant`: the shared clock type and the `*_at` names a
 /// host clock instant is bound to (`open_at`, `last_byte_at`, `next_notice_at`).
 /// A bare `now`, `at` or `due` is deliberately absent: a match binding or a
 /// string prefix does not say what type it carries, so pinning those would need
 /// an allowlist line per match arm.
-const CLOCK_OPERANDS: &[&str] = &["Timestamp", "_at"];
+const CLOCK_OPERANDS: &[&str] = &["Instant", "_at"];
 
 /// The production code of a file as `(line number, line)` pairs, from the shared
 /// lexer so a brace or quote inside a string cannot desynchronise it.
@@ -104,7 +104,7 @@ fn carries_a_span(expr: &str) -> bool {
     expr.contains("Duration") || expr.contains("_TICK") || expr.contains("_SPAN")
 }
 
-/// Whether `line` computes a `Timestamp` deadline by saturation.
+/// Whether `line` computes an `Instant` deadline by saturation.
 fn saturates_a_deadline(line: &str) -> bool {
     for (i, _) in line.match_indices(SATURATING_DURATION_SINCE) {
         let elapsed = line.contains("duration.saturating_duration_since")
@@ -120,7 +120,7 @@ fn saturates_a_deadline(line: &str) -> bool {
     }
     line.match_indices(SATURATING_ADD).any(|(i, _)| {
         let after = &line[i + SATURATING_ADD.len()..];
-        // `saturating_add_nanos` exists only on `Timestamp`, so any call is a
+        // `saturating_add_nanos` exists only on `Instant`, so any call is a
         // saturating clock deadline whatever the receiver is named.
         if after.starts_with(NANOS_SUFFIX) {
             return true;
@@ -162,7 +162,7 @@ fn problems_in(c: &Crate, files: &[(String, String)]) -> Vec<String> {
                 used[i] = true;
             } else {
                 hits.push(format!(
-                    "{}: {rel}:{no}: a deadline is Timestamp::checked_add (None = never fires), never a saturating one: {}",
+                    "{}: {rel}:{no}: a deadline is Instant::checked_add (None = never fires), never a saturating one: {}",
                     c.name,
                     line.trim()
                 ));
@@ -187,7 +187,7 @@ fn no_saturated_timestamp_deadline_in_src() {
     }
     assert!(
         hits.is_empty(),
-        "saturated deadline(s) (use Timestamp::checked_add, or add a reasoned line-pinned ALLOW entry in deadlines_data.rs):\n{}",
+        "saturated deadline(s) (use Instant::checked_add, or add a reasoned line-pinned ALLOW entry in deadlines_data.rs):\n{}",
         hits.join("\n")
     );
 }
@@ -220,7 +220,7 @@ fn scanner_catches_deadline_shapes_and_skips_test_code_and_plain_counters() {
         "self.attempts = self.attempts.saturating_add(1);",
         "let micros = span.saturating_add(other_span);",
         "// now.saturating_add(span)",
-        "#[cfg(test)]\nmod tests {\n    fn f(now: Timestamp) { let _ = now.saturating_add(span); }\n}",
+        "#[cfg(test)]\nmod tests {\n    fn f(now: Instant) { let _ = now.saturating_add(span); }\n}",
     ] {
         assert!(!saturates_a_deadline(&code_line(line)), "{line}");
     }
@@ -230,7 +230,7 @@ fn scanner_catches_deadline_shapes_and_skips_test_code_and_plain_counters() {
 fn allow_pin_and_stale_entry_are_enforced() {
     let src = vec![(
         "src/x.rs".to_string(),
-        "fn f(now: Timestamp) { let _ = now.saturating_add(span); }\n".to_string(),
+        "fn f(now: Instant) { let _ = now.saturating_add(span); }\n".to_string(),
     )];
     let pinned = Crate {
         name: "synthetic",

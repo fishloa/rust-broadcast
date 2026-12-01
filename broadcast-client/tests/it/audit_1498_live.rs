@@ -5,13 +5,13 @@ use broadcast_client::{
     Action, BufferEvent, BufferHint, BufferInput, Config, ConnId, Event, Session, Status, TrackId,
 };
 use broadcast_common::clock33::Clock27;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use support::ts_shift::{PACKET, Shift, VIDEO_TIMESCALE, pes_starts, pts27, shift_pes};
 use transmux::JoinDecision;
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 const CHUNK: usize = 1316;

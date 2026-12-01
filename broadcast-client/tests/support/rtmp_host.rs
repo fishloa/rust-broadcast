@@ -2,12 +2,12 @@ use std::collections::BTreeSet;
 use url::Url;
 
 use broadcast_client::{Action, Config, ConnId, Event, Session, SourceKind, TransportError};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use test_harness::collect::Collected as Media;
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 pub use test_harness::rtmp_play_peer as play_peer;

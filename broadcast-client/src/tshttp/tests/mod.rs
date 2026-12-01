@@ -2,7 +2,7 @@ use core::ops::{Deref, DerefMut};
 
 use crate::tshttp::config::Config;
 use crate::tshttp::{client, policy};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 
 mod audit_1485;
 mod audit_1492;
@@ -43,18 +43,13 @@ impl TsHttpClient {
     pub(crate) fn with_seed(
         url: impl Into<String>,
         config: Config,
-        now: Timestamp,
+        now: Instant,
         seed: u64,
     ) -> Self {
         Self(client::TsHttpClient::with_seed(url, config, now, seed))
     }
 
-    pub(crate) fn on_response(
-        &mut self,
-        status: u16,
-        headers: &[(String, String)],
-        now: Timestamp,
-    ) {
+    pub(crate) fn on_response(&mut self, status: u16, headers: &[(String, String)], now: Instant) {
         self.0
             .on_response(status_of(status), &header_map(headers), now);
     }
@@ -77,21 +72,16 @@ impl DerefMut for TsHttpClient {
 pub(crate) struct TsHttpPolicy(policy::TsHttpPolicy);
 
 impl TsHttpPolicy {
-    pub(crate) fn new(url: impl Into<String>, config: Config, now: Timestamp) -> Self {
+    pub(crate) fn new(url: impl Into<String>, config: Config, now: Instant) -> Self {
         Self(policy::TsHttpPolicy::new(url, config, now))
     }
 
-    pub(crate) fn on_response(
-        &mut self,
-        status: u16,
-        headers: &[(String, String)],
-        now: Timestamp,
-    ) {
+    pub(crate) fn on_response(&mut self, status: u16, headers: &[(String, String)], now: Instant) {
         self.0
             .on_response(status_of(status), &header_map(headers), now);
     }
 
-    pub(crate) fn poll_timeout(&mut self, now: Timestamp) {
+    pub(crate) fn poll_timeout(&mut self, now: Instant) {
         self.0.poll_timeout_with(now, |_| false);
     }
 }

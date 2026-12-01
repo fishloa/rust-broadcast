@@ -20,7 +20,7 @@ use webrtc_runtime::ice_fragment::{self, RestartPlan};
 pub(crate) fn sleep_until_timer(
     media: &webrtc_runtime::media::MediaTransport,
     deadline: Option<std::time::Instant>,
-    last_fire: Option<broadcast_common::stage::Timestamp>,
+    last_fire: Option<broadcast_core::stage::Instant>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
     match media.timer_fire_at(deadline, last_fire) {
         None => Box::pin(std::future::pending()),
@@ -443,7 +443,7 @@ pub(crate) fn resource_url(kind: &str, resource_id: &str) -> url::Url {
 pub(crate) fn apply_ice_ops(
     media: &mut webrtc_runtime::media::MediaTransport,
     ops: Vec<IceOp>,
-    now: broadcast_common::stage::Timestamp,
+    now: broadcast_core::stage::Instant,
 ) -> AppliedOps {
     let mut done = AppliedOps::default();
     for op in ops {
@@ -1118,8 +1118,6 @@ mod tests {
 
     use std::time::Duration;
 
-    use broadcast_common::stage::Timestamp;
-
     /// Without a deadline there is nothing to fire; with one, the converter
     /// names exactly that instant.
     #[tokio::test(start_paused = true)]
@@ -1185,7 +1183,7 @@ mod tests {
                 webrtc_runtime::media::SetupRole::Passive,
                 "sha-256 5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A".into(),
             ),
-            Timestamp::from_instant(start, start), transport_bounds()
+            broadcast_core::stage::Instant::from_instant(start, start), transport_bounds()
         )
         .expect("a transport for the timer tests")
     }
@@ -1246,7 +1244,8 @@ mod tests {
         // deadline is already overdue, so the fire must be floored to `last_fire + floor`, which
         // this test reads back through the converter the sleep uses.
         let now = std_now();
-        let fired_at = Timestamp::from_instant(now, now - Duration::from_secs(1));
+        let fired_at =
+            broadcast_core::stage::Instant::from_instant(now, now - Duration::from_secs(1));
         let fire_at = media
             .timer_fire_at(Some(now), Some(fired_at))
             .expect("a deadline");

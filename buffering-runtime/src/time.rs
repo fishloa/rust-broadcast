@@ -26,7 +26,7 @@
 
 use core::time::Duration;
 
-use broadcast_common::units::NANOS_PER_MICRO;
+use broadcast_core::units::NANOS_PER_MICRO;
 
 pub use broadcast_common::clock33::Clock27;
 

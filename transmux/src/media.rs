@@ -33,8 +33,8 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use broadcast_common::{Stage, Timestamp};
 use broadcast_core::Parse;
+use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::{Rounding, Timescale, cmp_ticks, rescale_i64};
 
 use broadcast_bitstream::codec_config_ext::VvcRecordCodecInfo;
@@ -437,7 +437,7 @@ fn duration_ticks(duration: core::time::Duration, timescale: u32) -> u64 {
     let seconds = duration.as_secs();
     let nanos = u64::from(duration.subsec_nanos());
     seconds.saturating_mul(u64::from(timescale)).saturating_add(
-        nanos.saturating_mul(u64::from(timescale)) / broadcast_common::units::NANOS_PER_SEC,
+        nanos.saturating_mul(u64::from(timescale)) / broadcast_core::units::NANOS_PER_SEC,
     )
 }
 
@@ -446,7 +446,7 @@ impl Stage for CmafMuxStage {
     type Out = MuxOutput;
     type Error = Error;
 
-    fn feed(&mut self, input: MuxInput, _now: Timestamp) -> Result<()> {
+    fn feed(&mut self, input: MuxInput, _now: Instant) -> Result<()> {
         match input {
             MuxInput::Track(spec) => self.announce(*spec),
             MuxInput::Sample { track, sample } => self.sample(track, sample),

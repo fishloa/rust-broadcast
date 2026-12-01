@@ -2807,7 +2807,7 @@ fn depacketising_h264_without_config_uses_a_four_byte_length_prefix() {
 /// (RFC 6184 §5.1). Sequence numbers and timestamps are untouched.
 #[test]
 fn a_timeline_break_marks_the_next_audio_talkspurt_and_never_a_video_frame() {
-    use broadcast_common::stage::{Stage, Timestamp};
+    use broadcast_core::stage::{Instant, Stage};
     use transmux::mux_stage::{MuxInput, MuxOutput};
 
     fn packets(stage: &mut RtpPacketiserStage) -> Vec<RtpPacket> {
@@ -2840,10 +2840,7 @@ fn a_timeline_break_marks_the_next_audio_talkspurt_and_never_a_video_frame() {
     // packets, so the *first* packet's marker is observable on its own.
     let mut audio_stage = RtpPacketiserStage::new().with_mtu(60).with_ssrc(SSRC);
     audio_stage
-        .feed(
-            MuxInput::Track(Box::new(audio.spec.clone())),
-            Timestamp::ZERO,
-        )
+        .feed(MuxInput::Track(Box::new(audio.spec.clone())), Instant::ZERO)
         .expect("announce audio");
     packets(&mut audio_stage);
     let mut talkspurt = None;
@@ -2854,7 +2851,7 @@ fn a_timeline_break_marks_the_next_audio_talkspurt_and_never_a_video_frame() {
                     MuxInput::Discontinuity {
                         track: Some(audio.spec.track_id),
                     },
-                    Timestamp::ZERO,
+                    Instant::ZERO,
                 )
                 .expect("a break is expressible");
         }
@@ -2864,7 +2861,7 @@ fn a_timeline_break_marks_the_next_audio_talkspurt_and_never_a_video_frame() {
                     track: audio.spec.track_id,
                     sample: sample.clone(),
                 },
-                Timestamp::ZERO,
+                Instant::ZERO,
             )
             .expect("audio sample");
         let got = packets(&mut audio_stage);
@@ -2892,10 +2889,7 @@ fn a_timeline_break_marks_the_next_audio_talkspurt_and_never_a_video_frame() {
     fn video_markers(video: &test_harness::collect::CollectedTrack, with_break: bool) -> Vec<bool> {
         let mut stage = RtpPacketiserStage::new().with_mtu(MTU).with_ssrc(SSRC);
         stage
-            .feed(
-                MuxInput::Track(Box::new(video.spec.clone())),
-                Timestamp::ZERO,
-            )
+            .feed(MuxInput::Track(Box::new(video.spec.clone())), Instant::ZERO)
             .expect("announce video");
         packets(&mut stage);
         let mut markers = Vec::new();
@@ -2906,7 +2900,7 @@ fn a_timeline_break_marks_the_next_audio_talkspurt_and_never_a_video_frame() {
                         MuxInput::Discontinuity {
                             track: Some(video.spec.track_id),
                         },
-                        Timestamp::ZERO,
+                        Instant::ZERO,
                     )
                     .expect("a break is expressible");
                 markers.extend(packets(&mut stage).iter().map(|p| parse_hdr(p).2));
@@ -2917,7 +2911,7 @@ fn a_timeline_break_marks_the_next_audio_talkspurt_and_never_a_video_frame() {
                         track: video.spec.track_id,
                         sample: sample.clone(),
                     },
-                    Timestamp::ZERO,
+                    Instant::ZERO,
                 )
                 .expect("video sample");
             let got = packets(&mut stage);

@@ -22,8 +22,8 @@
 //! Duration) -> &[ConformanceEvent]` (`dvb-conformance/src/lib.rs:649`) is
 //! the primary intended consumer: already a per-packet streaming API over
 //! exactly `(bytes, arrival time)`, which is what [`ByteTap::poll`] hands
-//! back (`Timestamp` in place of `Duration` — see
-//! [`broadcast_common::stage::Timestamp`]).
+//! back (`Instant` in place of `Duration` — see
+//! [`broadcast_core::stage::Instant`]).
 //!
 //! # The non-blocking trade, stated honestly
 //!
@@ -67,7 +67,7 @@
 //! `Lagged` accounting at all; both variants behave identically.
 
 use alloc::collections::VecDeque;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use bytes::Bytes;
 
 /// Where in the byte pipeline a [`ByteTap`] is observing.
@@ -108,7 +108,7 @@ pub enum TapPoint {
 pub enum TapItem {
     /// One observed byte unit with its arrival time, verbatim — never
     /// validated, never filtered.
-    Data(Bytes, Timestamp),
+    Data(Bytes, Instant),
     /// The consumer fell behind the producer: `skipped` items were evicted
     /// from the ring (oldest first) since the last successful poll, to keep
     /// [`ByteTap::record`] non-blocking. See the [module docs](self) for the
@@ -126,7 +126,7 @@ pub enum TapItem {
 pub struct ByteTap {
     point: TapPoint,
     capacity: usize,
-    ring: VecDeque<(Bytes, Timestamp)>,
+    ring: VecDeque<(Bytes, Instant)>,
     skipped_since_last_poll: u64,
 }
 
@@ -205,7 +205,7 @@ impl ByteTap {
     /// O(1) regardless of whether anything has ever called `poll`. See the
     /// [module docs](self) for why this is the correct trade and what it
     /// costs a slow consumer.
-    pub fn record(&mut self, bytes: Bytes, at: Timestamp) {
+    pub fn record(&mut self, bytes: Bytes, at: Instant) {
         if self.ring.len() >= self.capacity {
             self.ring.pop_front();
             self.skipped_since_last_poll = self.skipped_since_last_poll.saturating_add(1);
@@ -248,11 +248,11 @@ mod tests {
         // 5 bytes long (not the expected 188) — three separate reasons a
         // real TS demuxer / dvb-conformance would flag or drop this packet.
         let malformed = Bytes::from_static(&[0x00, 0x80, 0xFF, 0xFF, 0xFF]);
-        tap.record(malformed.clone(), Timestamp::from_nanos(42));
+        tap.record(malformed.clone(), Instant::from_nanos(42));
 
         assert_eq!(
             tap.poll(),
-            Some(TapItem::Data(malformed, Timestamp::from_nanos(42)))
+            Some(TapItem::Data(malformed, Instant::from_nanos(42)))
         );
         assert_eq!(tap.poll(), None);
     }
@@ -275,7 +275,7 @@ mod tests {
         for i in 0..total_records {
             tap.record(
                 Bytes::copy_from_slice(&i.to_be_bytes()),
-                Timestamp::from_nanos(i),
+                Instant::from_nanos(i),
             );
         }
         // The producer completed regardless of consumer progress: exactly
@@ -306,7 +306,7 @@ mod tests {
                 item,
                 TapItem::Data(
                     Bytes::copy_from_slice(&expected_index.to_be_bytes()),
-                    Timestamp::from_nanos(expected_index)
+                    Instant::from_nanos(expected_index)
                 )
             );
         }
@@ -322,7 +322,7 @@ mod tests {
             return;
         };
         for i in 0..200_000u64 {
-            tap.record(Bytes::from_static(b"x"), Timestamp::from_nanos(i));
+            tap.record(Bytes::from_static(b"x"), Instant::from_nanos(i));
             assert!(tap.len() <= capacity, "ring exceeded capacity mid-flood");
         }
         assert_eq!(tap.len(), capacity);
@@ -363,7 +363,7 @@ mod tests {
     fn a_tap_is_empty_only_while_it_holds_nothing() {
         let mut tap = ByteTap::new(TapPoint::Wire, 2).expect("non-zero capacity");
         assert!(tap.is_empty(), "a fresh tap holds nothing");
-        tap.record(Bytes::from_static(b"x"), Timestamp::from_nanos(1));
+        tap.record(Bytes::from_static(b"x"), Instant::from_nanos(1));
         assert!(!tap.is_empty(), "a recorded item is buffered");
         assert!(
             matches!(tap.poll(), Some(TapItem::Data(..))),

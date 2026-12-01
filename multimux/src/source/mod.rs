@@ -425,7 +425,7 @@ pub(crate) fn pull_trunk_config(window_segments: usize) -> media_plane::trunk::T
 
 /// Builds a production [`media_plane::ingress::HandshakePolicy`] bounding a
 /// fresh session's handshake by `timeout`, expressed as nanoseconds-since-zero
-/// rather than a real wall-clock [`broadcast_common::Timestamp`].
+/// rather than a real wall-clock [`broadcast_core::stage::Instant`].
 ///
 /// Every driver-backed `run_*` entry point measures its own
 /// `Stage::feed`/`Stage::on_deadline` `now` from an internal `Instant` it
@@ -439,7 +439,7 @@ pub(crate) fn pull_trunk_config(window_segments: usize) -> media_plane::trunk::T
 /// it bounds), which is immaterial against a multi-second `timeout`.
 pub(crate) fn handshake_policy(timeout: Duration) -> media_plane::ingress::HandshakePolicy {
     let nanos = u64::try_from(timeout.as_nanos()).unwrap_or(u64::MAX);
-    media_plane::ingress::HandshakePolicy::establish_by(broadcast_common::Timestamp::from_nanos(
+    media_plane::ingress::HandshakePolicy::establish_by(broadcast_core::stage::Instant::from_nanos(
         nanos,
     ))
 }
@@ -651,7 +651,7 @@ mod driver_progress_tests {
     use crate::route::RouteConfig;
 
     use super::*;
-    use broadcast_common::{Demand, Stage, Timestamp};
+    use broadcast_core::stage::{Demand, Stage};
     use media_plane::ingress::{
         Dialer, HandshakePolicy, IngestDriver, IngestSession, ProgramId, SessionEvent,
     };
@@ -692,7 +692,11 @@ mod driver_progress_tests {
             Demand::new(INGEST_DEMAND_BYTES)
         }
 
-        fn feed(&mut self, _input: &[u8], _now: Timestamp) -> Result<(), Self::Error> {
+        fn feed(
+            &mut self,
+            _input: &[u8],
+            _now: broadcast_core::stage::Instant,
+        ) -> Result<(), Self::Error> {
             self.feed_count += 1;
             if self.feed_count == 2 {
                 self.pending.push_back(SessionEvent::NewProgram {
@@ -738,7 +742,7 @@ mod driver_progress_tests {
         IngestDriver::new(
             session,
             crate::source::base_ingest_config(HandshakePolicy::establish_by(
-                Timestamp::from_nanos(u64::MAX),
+                broadcast_core::stage::Instant::from_nanos(u64::MAX),
             ))
             .with_trunk(trunk_config())
             .with_max_programs(nz(4)),
@@ -766,7 +770,7 @@ mod driver_progress_tests {
         let mut published = HashSet::new();
 
         // Establish: driver becomes Live once it drains SessionEvent::Established.
-        driver.feed(&[], Timestamp::from_nanos(1));
+        driver.feed(&[], broadcast_core::stage::Instant::from_nanos(1));
         report_driver_progress(&mut driver, &route, &mut published);
 
         assert_eq!(
@@ -798,9 +802,9 @@ mod driver_progress_tests {
         );
         let mut published = HashSet::new();
 
-        driver.feed(&[], Timestamp::from_nanos(1)); // Established
+        driver.feed(&[], broadcast_core::stage::Instant::from_nanos(1)); // Established
         report_driver_progress(&mut driver, &route, &mut published);
-        driver.feed(&[], Timestamp::from_nanos(2)); // NewProgram(0)
+        driver.feed(&[], broadcast_core::stage::Instant::from_nanos(2)); // NewProgram(0)
         report_driver_progress(&mut driver, &route, &mut published);
 
         let expected = driver.trunk(ProgramId(0)).expect("driver minted a Trunk");
@@ -838,9 +842,9 @@ mod driver_progress_tests {
         );
         let mut published = HashSet::new();
 
-        driver.feed(&[], Timestamp::from_nanos(1));
+        driver.feed(&[], broadcast_core::stage::Instant::from_nanos(1));
         report_driver_progress(&mut driver, &route, &mut published);
-        driver.feed(&[], Timestamp::from_nanos(2));
+        driver.feed(&[], broadcast_core::stage::Instant::from_nanos(2));
         report_driver_progress(&mut driver, &route, &mut published);
         // No new SessionEvents fed; calling again must be a harmless no-op.
         report_driver_progress(&mut driver, &route, &mut published);
@@ -878,7 +882,11 @@ mod driver_progress_tests {
                 Demand::new(INGEST_DEMAND_BYTES)
             }
 
-            fn feed(&mut self, _input: &[u8], _now: Timestamp) -> Result<(), Self::Error> {
+            fn feed(
+                &mut self,
+                _input: &[u8],
+                _now: broadcast_core::stage::Instant,
+            ) -> Result<(), Self::Error> {
                 self.feed_count += 1;
                 if self.feed_count == 2 {
                     self.pending.push_back(SessionEvent::NewProgram {
@@ -917,7 +925,7 @@ mod driver_progress_tests {
         let mut driver = IngestDriver::new(
             session,
             crate::source::base_ingest_config(HandshakePolicy::establish_by(
-                Timestamp::from_nanos(u64::MAX),
+                broadcast_core::stage::Instant::from_nanos(u64::MAX),
             ))
             .with_trunk(trunk_config())
             .with_max_programs(nz(4)),
@@ -932,11 +940,11 @@ mod driver_progress_tests {
         let mut segmenters = std::collections::HashMap::new();
 
         // Feed 1: Established.
-        driver.feed(&[], Timestamp::from_nanos(1));
+        driver.feed(&[], broadcast_core::stage::Instant::from_nanos(1));
         report_driver_progress(&mut driver, &route, &mut published);
         segment::drive_program_segmenters(&driver, &route, &mut segmenters);
         // Feed 2: NewProgram(0, [track_spec(1)]) — populates tracks.
-        driver.feed(&[], Timestamp::from_nanos(2));
+        driver.feed(&[], broadcast_core::stage::Instant::from_nanos(2));
         report_driver_progress(&mut driver, &route, &mut published);
         segment::drive_program_segmenters(&driver, &route, &mut segmenters);
         let specs = route.track_specs(ProgramId(0));
@@ -948,7 +956,7 @@ mod driver_progress_tests {
 
         assert!(route.has_active_tracks(ProgramId(0)));
 
-        driver.feed(&[], Timestamp::from_nanos(3));
+        driver.feed(&[], broadcast_core::stage::Instant::from_nanos(3));
         report_driver_progress(&mut driver, &route, &mut published);
         segment::drive_program_segmenters(&driver, &route, &mut segmenters);
         assert!(
@@ -976,7 +984,6 @@ mod advance_route_tests {
 
     use super::*;
     use crate::route::{ProgramResolution, RouteHandle, SPTS_PROGRAM_ID};
-    use broadcast_common::Timestamp;
     use media_plane::ingress::IngestDriver;
     use media_plane::ts_session::TsIngestSession;
     use media_plane::ts_session::test_support::{build_ts_bytes, handshake, trunk_config};
@@ -1009,10 +1016,10 @@ mod advance_route_tests {
         let mut progress = DriverProgress::new();
 
         let ts_bytes = build_ts_bytes(TrackId::new(1), 0xAB, 90);
-        driver.feed(&ts_bytes, Timestamp::ZERO);
+        driver.feed(&ts_bytes, broadcast_core::stage::Instant::ZERO);
         advance_route(&mut driver, &route, &mut progress).await;
         let more = build_ts_bytes(TrackId::new(1), 0xCD, 90);
-        driver.feed(&more, Timestamp::from_nanos(1));
+        driver.feed(&more, broadcast_core::stage::Instant::from_nanos(1));
         advance_route(&mut driver, &route, &mut progress).await;
 
         assert!(
@@ -1088,7 +1095,7 @@ mod metric_tests {
 
         let config = || {
             crate::source::base_ingest_config(HandshakePolicy::establish_by(
-                broadcast_common::Timestamp::from_nanos(u64::MAX),
+                broadcast_core::stage::Instant::from_nanos(u64::MAX),
             ))
             .with_trunk(pull_trunk_config(8))
         };
@@ -1134,7 +1141,7 @@ mod metric_tests {
             30,
             30,
         );
-        live.feed(&ts_bytes, broadcast_common::Timestamp::ZERO);
+        live.feed(&ts_bytes, broadcast_core::stage::Instant::ZERO);
         assert!(
             matches!(live.health(), media_plane::ingress::HealthState::Live),
             "the fixture establishes the session: {:?}",

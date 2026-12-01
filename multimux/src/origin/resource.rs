@@ -1607,7 +1607,7 @@ mod tests {
                 Bytes::from(seg_bytes.clone()),
                 media_plane::ids::SegmentSeq::new(1),
                 duration,
-                broadcast_common::Timestamp::from_nanos(0),
+                broadcast_core::stage::Instant::from_nanos(0),
                 false,
             ))
             .expect("publish segment");

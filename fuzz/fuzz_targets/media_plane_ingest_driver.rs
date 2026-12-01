@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::num::NonZeroUsize;
 
-use broadcast_common::{Demand, Stage, Timestamp};
+use broadcast_core::stage::{Demand, Stage, Instant};
 use bytes::Bytes;
 use libfuzzer_sys::fuzz_target;
 use media_plane::{
@@ -35,7 +35,7 @@ impl Stage for FuzzSession {
     type Out = SessionEvent;
     type Error = Infallible;
 
-    fn feed(&mut self, input: &[u8], _now: Timestamp) -> Result<(), Infallible> {
+    fn feed(&mut self, input: &[u8], _now: Instant) -> Result<(), Infallible> {
         // One 5-byte record per event: [kind, program_lo, program_hi, track_id, sample_byte].
         for rec in input.chunks(5) {
             if rec.len() < 5 {
@@ -128,7 +128,7 @@ fuzz_target!(|data: &[u8]| {
         track_change_log_capacity: nz(1024),
         stall_ingest_max_wait: std::time::Duration::from_secs(1),
     });
-    let handshake = HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX));
+    let handshake = HandshakePolicy::establish_by(Instant::from_nanos(u64::MAX));
     // `max_programs` (issue #803) bounds how many `Trunk`s one session may
     // mint -- the fifth unbounded-allocation vector this workspace has had.
     // A small ceiling is ample for one fuzz input.
@@ -137,7 +137,7 @@ fuzz_target!(|data: &[u8]| {
         media_plane::IngestConfig::new(handshake, trunk_config, nz(64)),
     );
 
-    driver.feed(capped, Timestamp::ZERO);
-    driver.on_deadline(Timestamp::from_nanos(1));
+    driver.feed(capped, Instant::ZERO);
+    driver.on_deadline(Instant::from_nanos(1));
     driver.finish();
 });

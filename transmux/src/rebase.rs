@@ -48,7 +48,7 @@
 
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::{Rounding, Timescale, cmp_ticks, rescale_i64};
 
 use crate::TrackId;
@@ -128,8 +128,8 @@ pub struct RebaseStage {
     announced: BTreeSet<TrackId>,
     produced: BTreeSet<TrackId>,
     firsts: BTreeMap<TrackId, (i64, Timescale)>,
-    started: Option<Timestamp>,
-    deadline: Option<Timestamp>,
+    started: Option<Instant>,
+    deadline: Option<Instant>,
     released: bool,
     ready: VecDeque<MuxInput>,
 }
@@ -283,7 +283,7 @@ impl RebaseStage {
         !self.announced.is_empty() && self.announced.iter().all(|t| self.produced.contains(t))
     }
 
-    fn maybe_release(&mut self, now: Timestamp) -> Result<()> {
+    fn maybe_release(&mut self, now: Instant) -> Result<()> {
         if self.released {
             return Ok(());
         }
@@ -300,7 +300,7 @@ impl Stage for RebaseStage {
     type Out = MuxInput;
     type Error = Error;
 
-    fn feed(&mut self, input: Self::In<'_>, now: Timestamp) -> Result<()> {
+    fn feed(&mut self, input: Self::In<'_>, now: Instant) -> Result<()> {
         match input {
             MuxInput::Track(spec) => {
                 self.record_track(&spec);
@@ -356,11 +356,11 @@ impl Stage for RebaseStage {
         self.release()
     }
 
-    fn next_deadline(&self) -> Option<Timestamp> {
+    fn next_deadline(&self) -> Option<Instant> {
         if self.released { None } else { self.deadline }
     }
 
-    fn on_deadline(&mut self, now: Timestamp) {
+    fn on_deadline(&mut self, now: Instant) {
         if self.deadline.is_some_and(|deadline| now >= deadline) {
             // `release` only fails on a sample that precedes the origin, which
             // a driver cannot report from `on_deadline`; such a stream is
@@ -411,7 +411,7 @@ impl Stage for OffsetStage {
     type Out = (TrackId, Sample);
     type Error = Error;
 
-    fn feed(&mut self, (track, mut sample): Self::In<'_>, _now: Timestamp) -> Result<()> {
+    fn feed(&mut self, (track, mut sample): Self::In<'_>, _now: Instant) -> Result<()> {
         let delta = self.effective_for(track, &sample);
         if delta != 0
             && let Some(timing) = sample.timing.as_mut()
@@ -462,7 +462,7 @@ impl Stage for GapStage {
     type Out = (TrackId, Sample);
     type Error = Error;
 
-    fn feed(&mut self, (track, mut sample): Self::In<'_>, _now: Timestamp) -> Result<()> {
+    fn feed(&mut self, (track, mut sample): Self::In<'_>, _now: Instant) -> Result<()> {
         let count = self.counts.entry(track).or_insert(0);
         if *count >= self.at_sample_index
             && let Some(timing) = sample.timing.as_mut()
@@ -611,7 +611,7 @@ mod tests {
         let mut out = Vec::new();
         for sample in input {
             stage
-                .feed((track, sample), Timestamp::ZERO)
+                .feed((track, sample), Instant::ZERO)
                 .expect("feed must not fail for valid input");
             while let Some((_, sample)) = stage.poll() {
                 out.push(sample);
@@ -627,7 +627,7 @@ mod tests {
     fn run_rebase(stage: &mut RebaseStage, inputs: Vec<MuxInput>) -> Vec<MuxInput> {
         let mut out = Vec::new();
         for input in inputs {
-            stage.feed(input, Timestamp::ZERO).expect("feed");
+            stage.feed(input, Instant::ZERO).expect("feed");
             while let Some(item) = stage.poll() {
                 out.push(item);
             }
@@ -704,10 +704,10 @@ mod tests {
         let track = TrackId::new(7);
         let mut stage = RebaseStage::with_origin(RebaseOrigin::new());
         stage
-            .feed(announce(track, 90_000), Timestamp::ZERO)
+            .feed(announce(track, 90_000), Instant::ZERO)
             .expect("announce");
         let err = stage
-            .feed(timed(track, 0, 10), Timestamp::ZERO)
+            .feed(timed(track, 0, 10), Instant::ZERO)
             .expect_err("a track with no origin must fail");
         assert_eq!(err, Error::RebaseMissingOrigin { track });
     }
@@ -744,13 +744,13 @@ mod tests {
         let late = TrackId::new(2);
         let mut stage = RebaseStage::start_window(core::time::Duration::from_millis(100), 1 << 20);
         stage
-            .feed(announce(early, 90_000), Timestamp::ZERO)
+            .feed(announce(early, 90_000), Instant::ZERO)
             .expect("announce");
         stage
-            .feed(announce(late, 90_000), Timestamp::ZERO)
+            .feed(announce(late, 90_000), Instant::ZERO)
             .expect("announce");
         stage
-            .feed(timed(early, 5000, 100), Timestamp::ZERO)
+            .feed(timed(early, 5000, 100), Instant::ZERO)
             .expect("feed");
         let deadline = stage.next_deadline().expect("a window has a deadline");
         stage.on_deadline(deadline);
@@ -779,13 +779,13 @@ mod tests {
         let late = TrackId::new(2);
         let mut stage = RebaseStage::start_window(core::time::Duration::from_millis(100), 1 << 20);
         stage
-            .feed(announce(early, 90_000), Timestamp::ZERO)
+            .feed(announce(early, 90_000), Instant::ZERO)
             .expect("announce");
         stage
-            .feed(announce(late, 90_000), Timestamp::ZERO)
+            .feed(announce(late, 90_000), Instant::ZERO)
             .expect("announce");
         stage
-            .feed(timed(early, 5000, 100), Timestamp::ZERO)
+            .feed(timed(early, 5000, 100), Instant::ZERO)
             .expect("feed");
         let deadline = stage.next_deadline().expect("a window has a deadline");
         stage.on_deadline(deadline);
@@ -842,10 +842,10 @@ mod tests {
         let track = TrackId::new(1);
         let mut stage = RebaseStage::start_window(core::time::Duration::from_secs(10), 2);
         stage
-            .feed(announce(track, 90_000), Timestamp::ZERO)
+            .feed(announce(track, 90_000), Instant::ZERO)
             .expect("announce");
         let err = stage
-            .feed(timed(track, 0, 100), Timestamp::ZERO)
+            .feed(timed(track, 0, 100), Instant::ZERO)
             .expect_err("four bytes exceed a two-byte cap");
         assert_eq!(err, Error::RebaseWindowOverflow { cap: 2 });
     }

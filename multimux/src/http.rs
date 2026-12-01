@@ -22,7 +22,7 @@ use tokio::time::Instant;
 use axum::body::Body;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use broadcast_common::Timestamp;
+use broadcast_core::stage;
 use bytes::Bytes;
 use media_plane::Trunk;
 use media_plane::egress::{AwaitPolicy, EgressResponse, ServedEgress};
@@ -270,7 +270,7 @@ where
 {
     let base = Instant::now();
     let deadline_instant = base + timeout;
-    let deadline = Timestamp::from_instant(base.into_std(), deadline_instant.into_std());
+    let deadline = stage::Instant::from_instant(base.into_std(), deadline_instant.into_std());
     let policy = AwaitPolicy::new(deadline);
 
     let mut on_enter_wait = Some(on_enter_wait);
@@ -278,7 +278,7 @@ where
 
     loop {
         ensure_warm(warms, egress, &request).await;
-        let now = Timestamp::from_instant(base.into_std(), Instant::now().into_std());
+        let now = stage::Instant::from_instant(base.into_std(), Instant::now().into_std());
         match egress.resolve(request.clone(), now, policy) {
             EgressResponse::Await { .. } => *waited = true,
             other => return other,
@@ -291,7 +291,7 @@ where
         let listener = trunk.listen();
         if listener.is_some() {
             ensure_warm(warms, egress, &request).await;
-            let now = Timestamp::from_instant(base.into_std(), Instant::now().into_std());
+            let now = stage::Instant::from_instant(base.into_std(), Instant::now().into_std());
             match egress.resolve(request.clone(), now, policy) {
                 EgressResponse::Await { .. } => *waited = true,
                 other => return other,
@@ -304,7 +304,7 @@ where
             // "gave up waiting" answer (`EgressResponse::pending`'s own
             // now-past-deadline path), rather than looping forever.
             ensure_warm(warms, egress, &request).await;
-            let now = Timestamp::from_instant(base.into_std(), Instant::now().into_std());
+            let now = stage::Instant::from_instant(base.into_std(), Instant::now().into_std());
             return egress.resolve(request.clone(), now, policy);
         }
 
@@ -508,7 +508,7 @@ mod tests {
         type Request = ();
         type Body = ();
 
-        fn resolve(&self, (): (), now: Timestamp, policy: AwaitPolicy) -> EgressResponse<()> {
+        fn resolve(&self, (): (), now: stage::Instant, policy: AwaitPolicy) -> EgressResponse<()> {
             self.resolves.fetch_add(1, Ordering::SeqCst);
             if self.ready.load(Ordering::SeqCst) {
                 EgressResponse::Ready {
@@ -534,7 +534,12 @@ mod tests {
         type Request = ();
         type Body = ();
 
-        fn resolve(&self, (): (), _now: Timestamp, _policy: AwaitPolicy) -> EgressResponse<()> {
+        fn resolve(
+            &self,
+            (): (),
+            _now: stage::Instant,
+            _policy: AwaitPolicy,
+        ) -> EgressResponse<()> {
             EgressResponse::Ready {
                 body: (),
                 cache: CachePolicy::NoCache,
@@ -800,7 +805,12 @@ mod tests {
         type Request = ();
         type Body = ();
 
-        fn resolve(&self, (): (), _now: Timestamp, _policy: AwaitPolicy) -> EgressResponse<()> {
+        fn resolve(
+            &self,
+            (): (),
+            _now: stage::Instant,
+            _policy: AwaitPolicy,
+        ) -> EgressResponse<()> {
             EgressResponse::NotFound
         }
     }

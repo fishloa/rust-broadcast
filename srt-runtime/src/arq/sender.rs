@@ -24,7 +24,7 @@
 
 use alloc::collections::{BTreeSet, VecDeque};
 use alloc::vec::Vec;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use core::time::Duration;
 
 use crate::error::Result;
@@ -80,7 +80,7 @@ struct SentPacket {
     /// When this packet was last handed out for retransmission, so one
     /// sequence number cannot be retransmitted faster than
     /// [`MIN_RETRANSMIT_INTERVAL`].
-    last_retransmit_at: Option<Timestamp>,
+    last_retransmit_at: Option<Instant>,
 }
 
 /// ARQ sender-side state (`draft-sharabayko-srt-01` §4.8). See the module
@@ -184,7 +184,7 @@ impl Sender {
         seq: u32,
         message_number: u32,
         payload: &[u8],
-        now: Timestamp,
+        now: Instant,
     ) -> Result<Vec<u8>> {
         // The wire fields are 31 and 26 bits wide (§3.1): a wider value is a
         // caller bug, reported rather than silently wrapped into another
@@ -234,7 +234,7 @@ impl Sender {
         message_number: u32,
         payload: &[u8],
         key_flag: EncryptionKeyField,
-        now: Timestamp,
+        now: Instant,
     ) -> Result<Vec<u8>> {
         broadcast_core::len::fit_bits(u64::from(seq), SEQ_NUMBER_BITS, "Packet Sequence Number")?;
         broadcast_core::len::fit_bits(
@@ -327,7 +327,7 @@ impl Sender {
     /// ([`Self::on_retransmit_sent`] clears it once the datagram leaves) or
     /// retransmitted less than `MIN_RETRANSMIT_INTERVAL` ago stays pending:
     /// a peer re-sending the same NAK cannot queue a second copy (#2819).
-    pub fn tick(&mut self, now: Timestamp) -> Vec<(u32, Vec<u8>)> {
+    pub fn tick(&mut self, now: Instant) -> Vec<(u32, Vec<u8>)> {
         let mut seqs: Vec<u32> = core::mem::take(&mut self.pending_retransmit)
             .into_iter()
             .collect();
@@ -398,7 +398,7 @@ impl Sender {
     /// Process an incoming ACK: free every acknowledged packet (rules 7, 8,
     /// 16, 17), and — for a Full ACK only — update RTT/RTTVar (rule 33) and
     /// return the ACKACK reply (rules 3, 9).
-    pub fn on_ack(&mut self, ack: &AckPacket, now: Timestamp) -> Option<Vec<u8>> {
+    pub fn on_ack(&mut self, ack: &AckPacket, now: Instant) -> Option<Vec<u8>> {
         let last_ack_seq = match ack.cif {
             AckCif::Full { last_ack_seq, .. }
             | AckCif::Small { last_ack_seq, .. }
@@ -479,9 +479,7 @@ mod tests {
     #[test]
     fn on_data_buffers_and_returns_wire_bytes() {
         let mut s = Sender::new(PEER);
-        let bytes = s
-            .on_data(5, 5, b"hello", Timestamp::from_millis(1))
-            .unwrap();
+        let bytes = s.on_data(5, 5, b"hello", Instant::from_millis(1)).unwrap();
         assert_eq!(s.buffered_count(), 1);
         let dp = DataPacket::parse(&bytes).unwrap();
         assert_eq!(dp.seq_number, 5);
@@ -492,8 +490,8 @@ mod tests {
     #[test]
     fn nak_then_tick_retransmits_with_r_flag_set() {
         let mut s = Sender::new(PEER);
-        s.on_data(0, 0, b"a", Timestamp::ZERO).unwrap();
-        s.on_data(1, 1, b"b", Timestamp::ZERO).unwrap();
+        s.on_data(0, 0, b"a", Instant::ZERO).unwrap();
+        s.on_data(1, 1, b"b", Instant::ZERO).unwrap();
 
         let raw = nak_bytes(&[LossListEntry::Single(sn(1))]);
         let ControlPacket::Nak(nak) = ControlPacket::parse(&raw).unwrap() else {
@@ -502,7 +500,7 @@ mod tests {
         s.on_nak(&nak);
         assert_eq!(s.pending_retransmit_count(), 1);
 
-        let out = s.tick(Timestamp::from_millis(5));
+        let out = s.tick(Instant::from_millis(5));
         assert_eq!(out.len(), 1);
         let dp = DataPacket::parse(&out[0].1).unwrap();
         assert_eq!(dp.seq_number, 1);
@@ -517,15 +515,15 @@ mod tests {
     #[test]
     fn a_queued_retransmit_is_not_queued_twice_and_is_rate_limited() {
         let mut s = Sender::new(PEER);
-        s.on_data(0, 1, b"a", Timestamp::ZERO).unwrap();
+        s.on_data(0, 1, b"a", Instant::ZERO).unwrap();
 
         feed_nak(&mut s, &[LossListEntry::Single(sn(0))]);
-        assert_eq!(s.tick(Timestamp::from_millis(1)).len(), 1);
+        assert_eq!(s.tick(Instant::from_millis(1)).len(), 1);
 
         // A second NAK while the first copy is still queued in the driver.
         feed_nak(&mut s, &[LossListEntry::Single(sn(0))]);
         assert_eq!(
-            s.tick(Timestamp::from_millis(2)).len(),
+            s.tick(Instant::from_millis(2)).len(),
             0,
             "a queued retransmission must not be queued again"
         );
@@ -533,10 +531,10 @@ mod tests {
 
         // The datagram left the queue; the interval has not passed yet.
         s.on_retransmit_sent(0);
-        assert_eq!(s.tick(Timestamp::from_millis(3)).len(), 0);
+        assert_eq!(s.tick(Instant::from_millis(3)).len(), 0);
         assert_eq!(s.pending_retransmit_count(), 1);
 
-        let at_interval = Timestamp::from_millis(1)
+        let at_interval = Instant::from_millis(1)
             .checked_add(MIN_RETRANSMIT_INTERVAL)
             .expect("deadline in range");
         let again = s.tick(at_interval);
@@ -548,22 +546,22 @@ mod tests {
     #[test]
     fn nak_for_unbuffered_seq_is_ignored() {
         let mut s = Sender::new(PEER);
-        s.on_data(0, 0, b"a", Timestamp::ZERO).unwrap();
+        s.on_data(0, 0, b"a", Instant::ZERO).unwrap();
         let raw = nak_bytes(&[LossListEntry::Single(sn(99))]);
         let ControlPacket::Nak(nak) = ControlPacket::parse(&raw).unwrap() else {
             panic!("expected NAK");
         };
         s.on_nak(&nak);
         assert_eq!(s.pending_retransmit_count(), 0);
-        assert!(s.tick(Timestamp::ZERO).is_empty());
+        assert!(s.tick(Instant::ZERO).is_empty());
     }
 
     #[test]
     fn full_ack_frees_buffer_and_updates_rtt_and_replies_ackack() {
         let mut s = Sender::new(PEER);
-        s.on_data(0, 0, b"a", Timestamp::ZERO).unwrap();
-        s.on_data(1, 1, b"b", Timestamp::ZERO).unwrap();
-        s.on_data(2, 2, b"c", Timestamp::ZERO).unwrap();
+        s.on_data(0, 0, b"a", Instant::ZERO).unwrap();
+        s.on_data(1, 1, b"b", Instant::ZERO).unwrap();
+        s.on_data(2, 2, b"c", Instant::ZERO).unwrap();
 
         let ack = AckPacket {
             ack_number: AckNumber::from_wire(1),
@@ -579,7 +577,7 @@ mod tests {
                 recv_rate_bps: 0,
             },
         };
-        let reply = s.on_ack(&ack, Timestamp::from_millis(1)).unwrap();
+        let reply = s.on_ack(&ack, Instant::from_millis(1)).unwrap();
         assert_eq!(s.buffered_count(), 1); // seq 2 remains (not < last_ack_seq)
         // rule 29: (7*100 000 + 20 000) / 8 = 90 000 us.
         assert_eq!(s.rtt(), Duration::from_micros(90_000));
@@ -595,7 +593,7 @@ mod tests {
     #[test]
     fn light_ack_does_not_trigger_ackack() {
         let mut s = Sender::new(PEER);
-        s.on_data(0, 0, b"a", Timestamp::ZERO).unwrap();
+        s.on_data(0, 0, b"a", Instant::ZERO).unwrap();
         let ack = AckPacket {
             ack_number: AckNumber::ZERO,
             timestamp: SrtTimestamp::ZERO,
@@ -604,7 +602,7 @@ mod tests {
                 last_ack_seq: sn(1),
             },
         };
-        assert!(s.on_ack(&ack, Timestamp::ZERO).is_none());
+        assert!(s.on_ack(&ack, Instant::ZERO).is_none());
         assert_eq!(s.buffered_count(), 0);
     }
 
@@ -630,7 +628,7 @@ mod tests {
         const RANGES: usize = 180;
         let mut s = Sender::new(PEER);
         for q in 0..BUFFERED {
-            s.on_data(q, q, b"x", Timestamp::ZERO).unwrap();
+            s.on_data(q, q, b"x", Instant::ZERO).unwrap();
         }
         // 180 entries each claiming [5 000, 0x3FFF_FFFF]; 180 x 8 B = 1 440 B
         // fits one datagram.
@@ -651,7 +649,7 @@ mod tests {
     fn single_nak_entry_lookup_is_logarithmic() {
         let mut s = Sender::new(PEER);
         for q in 0..8192u32 {
-            s.on_data(q, q, b"x", Timestamp::ZERO).unwrap();
+            s.on_data(q, q, b"x", Instant::ZERO).unwrap();
         }
         feed_nak(&mut s, &[LossListEntry::Single(sn(8000))]);
         assert_eq!(s.pending_retransmit_count(), 1);
@@ -662,7 +660,7 @@ mod tests {
         );
         // And the retransmit lookup in `tick` is logarithmic too.
         let before = s.lookup_steps;
-        let out = s.tick(Timestamp::ZERO);
+        let out = s.tick(Instant::ZERO);
         assert_eq!(out.len(), 1);
         assert!(s.lookup_steps - before <= 14);
         assert_eq!(DataPacket::parse(&out[0].1).unwrap().seq_number, 8000);
@@ -677,15 +675,11 @@ mod tests {
         const MAX: u32 = crate::packet::SEQ_NUMBER_MASK;
         let mut s = Sender::new(PEER);
         for q in [MAX - 2, MAX - 1, MAX, 0, 1, 2] {
-            s.on_data(q, 1, b"x", Timestamp::ZERO).unwrap();
+            s.on_data(q, 1, b"x", Instant::ZERO).unwrap();
         }
         feed_nak(&mut s, &[LossListEntry::Range(sn(MAX - 1), sn(1))]);
         assert_eq!(s.pending_retransmit_count(), 4);
-        let seqs: Vec<u32> = s
-            .tick(Timestamp::ZERO)
-            .iter()
-            .map(|(seq, _)| *seq)
-            .collect();
+        let seqs: Vec<u32> = s.tick(Instant::ZERO).iter().map(|(seq, _)| *seq).collect();
         assert_eq!(seqs, alloc::vec![MAX - 1, MAX, 0, 1]);
     }
 
@@ -694,7 +688,7 @@ mod tests {
     fn malformed_nak_range_names_nothing() {
         let mut s = Sender::new(PEER);
         for q in 0..20u32 {
-            s.on_data(q, q, b"x", Timestamp::ZERO).unwrap();
+            s.on_data(q, q, b"x", Instant::ZERO).unwrap();
         }
         feed_nak(&mut s, &[LossListEntry::Range(sn(10), sn(5))]);
         assert_eq!(s.pending_retransmit_count(), 0);
@@ -710,7 +704,7 @@ mod tests {
     fn ack_purges_only_freed_seqs_from_the_retransmit_queue() {
         let mut s = Sender::new(PEER);
         for q in 0..6u32 {
-            s.on_data(q, q, b"x", Timestamp::ZERO).unwrap();
+            s.on_data(q, q, b"x", Instant::ZERO).unwrap();
         }
         feed_nak(&mut s, &[LossListEntry::Range(sn(1), sn(4))]);
         assert_eq!(s.pending_retransmit_count(), 4);
@@ -722,14 +716,10 @@ mod tests {
                 last_ack_seq: sn(3),
             },
         };
-        assert!(s.on_ack(&ack, Timestamp::ZERO).is_none());
+        assert!(s.on_ack(&ack, Instant::ZERO).is_none());
         // seqs 1, 2 freed; 3, 4 still pending and still buffered.
         assert_eq!(s.pending_retransmit_count(), 2);
-        let seqs: Vec<u32> = s
-            .tick(Timestamp::ZERO)
-            .iter()
-            .map(|(seq, _)| *seq)
-            .collect();
+        let seqs: Vec<u32> = s.tick(Instant::ZERO).iter().map(|(seq, _)| *seq).collect();
         assert_eq!(seqs, alloc::vec![3, 4]);
     }
 
@@ -741,7 +731,7 @@ mod tests {
         let mut s = Sender::new(PEER);
         let total = MAX_NAK_SEQS_PER_PACKET + 1000;
         for q in 0..u32::try_from(total).expect("fits") {
-            s.on_data(q, q, b"x", Timestamp::ZERO).unwrap();
+            s.on_data(q, q, b"x", Instant::ZERO).unwrap();
         }
         let entries: Vec<LossListEntry> = (0..total)
             .map(|q| LossListEntry::Single(sn(u32::try_from(q).expect("fits"))))
@@ -760,16 +750,16 @@ mod tests {
     fn on_data_rejects_values_wider_than_their_wire_fields() {
         let mut s = Sender::new(PEER);
         assert!(matches!(
-            s.on_data(SEQ_NUMBER_MASK + 1, 0, b"x", Timestamp::ZERO),
+            s.on_data(SEQ_NUMBER_MASK + 1, 0, b"x", Instant::ZERO),
             Err(Error::FieldOverflow(e)) if e.max == u64::from(SEQ_NUMBER_MASK)
         ));
         assert!(matches!(
-            s.on_data(0, MESSAGE_NUMBER_MASK + 1, b"x", Timestamp::ZERO),
+            s.on_data(0, MESSAGE_NUMBER_MASK + 1, b"x", Instant::ZERO),
             Err(Error::FieldOverflow(e)) if e.max == u64::from(MESSAGE_NUMBER_MASK)
         ));
         assert_eq!(s.buffered_count(), 0, "a rejected packet is not buffered");
         let bytes = s
-            .on_data(SEQ_NUMBER_MASK, MESSAGE_NUMBER_MASK, b"x", Timestamp::ZERO)
+            .on_data(SEQ_NUMBER_MASK, MESSAGE_NUMBER_MASK, b"x", Instant::ZERO)
             .unwrap();
         let dp = DataPacket::parse(&bytes).unwrap();
         assert_eq!(dp.seq_number, SEQ_NUMBER_MASK);

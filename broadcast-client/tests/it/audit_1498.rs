@@ -2,12 +2,12 @@ use crate::support;
 
 use broadcast_auth::{AuthResult, RequestContext, Verifier};
 use broadcast_client::{Action, ConnId, Credentials, Session};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use url::Url;
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 const TS_URL: &str = "http://cam.local:8080/stream/live.ts?ch=1&q=hd";

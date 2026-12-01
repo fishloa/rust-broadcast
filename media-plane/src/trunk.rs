@@ -572,8 +572,8 @@
 //! [`Trunk::waiter_slot_freed`] (never a sleep-poll) and treats an expired
 //! [`crate::egress::AwaitPolicy`] as "answer unavailable now". Composing
 //! with [`crate::egress::AwaitPolicy`]'s deadline is the caller's
-//! conversion of `AwaitPolicy::deadline` (a [`Timestamp`]) to the
-//! `std::time::Instant` it already anchors that `Timestamp` to, passed to
+//! conversion of `AwaitPolicy::deadline` (a [`stage::Instant`]) to the
+//! `std::time::Instant` it already anchors that `stage::Instant` to, passed to
 //! [`ProgressListener::wait_deadline`] (or wrapped in the caller's own
 //! executor timeout around the `Future` impl).
 //!
@@ -595,8 +595,8 @@ use transmux::TrackId;
 use parking_lot::{Condvar, Mutex, MutexGuard};
 
 use crate::ids::{PartIndex, SegmentSeq};
-use broadcast_common::stage::Timestamp;
-use broadcast_common::units::MILLIS_PER_SEC;
+use broadcast_core::stage;
+use broadcast_core::units::MILLIS_PER_SEC;
 use bytes::Bytes;
 use event_listener::{Event, EventListener, Listener};
 use thiserror::Error;
@@ -1028,7 +1028,7 @@ pub struct SegmentEntry {
     /// `#EXTINF`/`<S d="...">`.
     pub duration: Duration,
     /// This segment's start position on the trunk's absolute timeline.
-    pub timeline_position: Timestamp,
+    pub timeline_position: stage::Instant,
     /// The discontinuity bit from the segmenter itself — a media-timeline
     /// break before this segment (RFC 8216 §4.3.2.3).
     pub discontinuous: bool,
@@ -1040,7 +1040,7 @@ impl SegmentEntry {
         bytes: impl Into<Bytes>,
         sequence_number: SegmentSeq,
         duration: Duration,
-        timeline_position: Timestamp,
+        timeline_position: stage::Instant,
         discontinuous: bool,
     ) -> Self {
         SegmentEntry {
@@ -2245,7 +2245,7 @@ impl Trunk {
     /// Where the newest closed segment ends on the trunk's timeline (its
     /// [`SegmentEntry::timeline_position`] plus its duration), or `None` if
     /// no segment has closed yet.
-    pub fn last_closed_segment_end(&self) -> Option<Timestamp> {
+    pub fn last_closed_segment_end(&self) -> Option<stage::Instant> {
         self.lock_state()
             .segments
             .entries
@@ -2486,10 +2486,10 @@ impl ProgressListener {
     /// Block the calling thread until woken or `deadline` passes, whichever
     /// comes first — `true` if woken, `false` on timeout. Composes with
     /// [`crate::egress::AwaitPolicy`]'s deadline: convert
-    /// `AwaitPolicy::deadline` (a [`Timestamp`]) to the `std::time::Instant`
-    /// your caller already anchors its `Timestamp`s to (see
-    /// [`Timestamp::from_instant`]'s inverse — the caller holds the base
-    /// `Instant` it built its `Timestamp`s from) and pass that here, so this
+    /// `AwaitPolicy::deadline` (a [`stage::Instant`]) to the `std::time::Instant`
+    /// your caller already anchors its `stage::Instant`s to (see
+    /// [`stage::Instant::from_instant`]'s inverse — the caller holds the base
+    /// `Instant` it built its `stage::Instant`s from) and pass that here, so this
     /// call can never park past the caller's own bound.
     ///
     /// # Blocking
@@ -3873,7 +3873,7 @@ mod tests {
             Bytes::from(vec![byte; 16]),
             SegmentSeq::new(seq),
             Duration::from_secs(2),
-            Timestamp::from_nanos(u64::from(seq) * 2_000_000_000),
+            stage::Instant::from_nanos(u64::from(seq) * 2_000_000_000),
             false,
         )
     }
@@ -5232,7 +5232,7 @@ mod tests {
                 Bytes::from(vec![0xCDu8; 65536]),
                 SegmentSeq::new(1),
                 Duration::from_secs(2),
-                Timestamp::from_nanos(0),
+                stage::Instant::from_nanos(0),
                 false,
             ))
             .unwrap();

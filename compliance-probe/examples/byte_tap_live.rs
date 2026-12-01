@@ -10,7 +10,7 @@
 use std::fs::File;
 use std::io::{self, BufReader, Read};
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use bytes::Bytes;
 use compliance_probe::Probe;
 use compliance_probe::trunk_bridge::TrunkBridge;
@@ -58,9 +58,9 @@ fn main() {
     }) {
         tap.record(
             Bytes::copy_from_slice(bytes),
-            Timestamp::from_nanos(index * 1_000_000),
+            Instant::from_nanos(index * 1_000_000),
         );
-        probe.drain_byte_tap(&mut bridge, &mut tap, Timestamp::ZERO);
+        probe.drain_byte_tap(&mut bridge, &mut tap, Instant::ZERO);
         index += 1;
     }
 

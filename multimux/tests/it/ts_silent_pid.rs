@@ -4,7 +4,8 @@
 
 use std::time::Duration;
 
-use broadcast_common::{Stage, Timestamp, crc32_mpeg2};
+use broadcast_common::crc32_mpeg2;
+use broadcast_core::stage::{Instant, Stage};
 use media_plane::ingress::SessionEvent;
 use media_plane::ts_session::TsIngestSession;
 
@@ -116,7 +117,7 @@ fn drive(ts: &[u8], bytes_per_sec: Option<u64>, until: Option<Duration>) -> Outc
             return outcome;
         }
         session
-            .feed(chunk, Timestamp::from_nanos(at.as_nanos() as u64))
+            .feed(chunk, Instant::from_nanos(at.as_nanos() as u64))
             .expect("feed");
         fed += chunk.len() as u64;
         drain(&mut session, at, &mut outcome);

@@ -10,7 +10,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage;
 use media_plane::ingress::HandshakePolicy;
 use media_plane::trunk::{SampleCursor, SampleCursorItem};
 use multimux::route::{RouteConfig, RouteHandle};
@@ -111,7 +111,7 @@ async fn start_with(
 }
 
 fn never_times_out() -> HandshakePolicy {
-    HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX))
+    HandshakePolicy::establish_by(stage::Instant::from_nanos(u64::MAX))
 }
 
 fn http_request(method: &str, path: &str, body: &[u8]) -> Vec<u8> {
@@ -229,7 +229,7 @@ async fn the_running_health_guard_accepts_a_live_session_and_refuses_a_stopped_o
 
     let stopped = start_with(
         |route| route,
-        HandshakePolicy::establish_by(Timestamp::ZERO),
+        HandshakePolicy::establish_by(stage::Instant::ZERO),
     )
     .await;
     assert_eq!(

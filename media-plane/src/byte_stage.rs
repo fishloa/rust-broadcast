@@ -14,7 +14,7 @@
 //! }
 //! ```
 //!
-//! That predates plan Step 1, which shipped [`broadcast_common::Stage`] with
+//! That predates plan Step 1, which shipped [`broadcast_core::stage::Stage`] with
 //! `type In<'a>` as a GAT for exactly this case — the module doc there reads
 //! *"byte-stream stages use `&'a [u8]`; sample-consuming stages use an owned
 //! typed input"*. Defining a second trait with the same shape would give the
@@ -31,14 +31,14 @@
 //! constraint (`Stage<In<'a> = &'a [u8]>` for *every* `'a`) is not always
 //! accepted by the type system, and says to validate before building on it.
 //! It was validated, standalone, against this workspace's actual
-//! `broadcast_common::Stage` (not a toy trait) — compiled clean on stable and
+//! `broadcast_core::stage::Stage` (not a toy trait) — compiled clean on stable and
 //! on the pinned MSRV toolchain (`cargo +1.86 build`), including a generic
 //! driver function taking `impl ByteStage` and a concrete implementor driven
 //! through it (not just the empty trait/impl pair). **The alias form below is
 //! the one shipped** — no fallback second trait was needed:
 //!
 //! ```
-//! use broadcast_common::stage::{Stage, Timestamp};
+//! use broadcast_core::stage::{self, Stage};
 //! use bytes::Bytes;
 //! use media_plane::ByteStage;
 //!
@@ -49,7 +49,7 @@
 //!
 //! # `finish()` and `demand()` are load-bearing, not decorative
 //!
-//! Both are on [`broadcast_common::Stage`] already, so `ByteStage` inherits
+//! Both are on [`broadcast_core::stage::Stage`] already, so `ByteStage` inherits
 //! them for free — but they are called out here because the rev-2 sketch this
 //! replaces omitted them, and a byte stage consuming remote input needs them
 //! exactly as much as a sample stage: `finish()` flushes whatever a stage
@@ -57,14 +57,14 @@
 //! partial tail still buffered; `demand()` is how a driver learns to stop
 //! feeding a stage that is at its bound *before* it has to reject input.
 
-use broadcast_common::Stage;
+use broadcast_core::stage::Stage;
 use bytes::Bytes;
 
 /// Pre-demux, byte-to-byte, deadline-driven work: CAM descramble, TS
 /// continuity/PCR repair, T2-MI/BBFrame inner-TS recovery, program-PID
 /// filtering.
 ///
-/// A blanket specialisation of [`broadcast_common::Stage`], not a new trait —
+/// A blanket specialisation of [`broadcast_core::stage::Stage`], not a new trait —
 /// see the [module docs](self) for why, and for the exact form validated to
 /// compile. Any `Stage` whose input is `&'a [u8]` for every `'a` and whose
 /// output is [`Bytes`] is automatically a `ByteStage`.
@@ -76,7 +76,7 @@ impl<T> ByteStage for T where T: for<'a> Stage<In<'a> = &'a [u8], Out = Bytes> +
 mod tests {
     use super::*;
     use alloc::vec::Vec;
-    use broadcast_common::stage::{Demand, Timestamp};
+    use broadcast_core::stage::Demand;
 
     /// Drives any [`ByteStage`] through `feed`/`poll`/`finish`, draining
     /// `poll()` after every `feed` (as the `Stage` contract requires) and
@@ -86,7 +86,7 @@ mod tests {
     fn drive<S: ByteStage>(stage: &mut S, inputs: &[&[u8]]) -> Result<Vec<Bytes>, S::Error> {
         let mut out = Vec::new();
         for (i, chunk) in inputs.iter().enumerate() {
-            stage.feed(chunk, Timestamp::from_nanos(i as u64))?;
+            stage.feed(chunk, broadcast_core::stage::Instant::from_nanos(i as u64))?;
             while let Some(b) = stage.poll() {
                 out.push(b);
             }
@@ -117,7 +117,11 @@ mod tests {
         type Out = Bytes;
         type Error = core::convert::Infallible;
 
-        fn feed(&mut self, input: &[u8], _now: Timestamp) -> Result<(), Self::Error> {
+        fn feed(
+            &mut self,
+            input: &[u8],
+            _now: broadcast_core::stage::Instant,
+        ) -> Result<(), Self::Error> {
             self.pending = Some(Bytes::copy_from_slice(input));
             Ok(())
         }
@@ -213,7 +217,11 @@ mod tests {
         type Out = Bytes;
         type Error = FramerError;
 
-        fn feed(&mut self, input: &[u8], _now: Timestamp) -> Result<(), Self::Error> {
+        fn feed(
+            &mut self,
+            input: &[u8],
+            _now: broadcast_core::stage::Instant,
+        ) -> Result<(), Self::Error> {
             if self.finished {
                 return Err(FramerError::FedAfterFinish);
             }
@@ -269,7 +277,9 @@ mod tests {
         // available from `poll` immediately, *before* `finish` is ever
         // called — proving `poll` returning multiple outputs per `feed`,
         // not a tail flush wearing a disguise.
-        stage.feed(b"abcdefgh", Timestamp::ZERO).unwrap();
+        stage
+            .feed(b"abcdefgh", broadcast_core::stage::Instant::ZERO)
+            .unwrap();
         assert_eq!(stage.poll(), Some(Bytes::from_static(b"abcd")));
         assert_eq!(stage.poll(), Some(Bytes::from_static(b"efgh")));
         assert_eq!(stage.poll(), None);
@@ -291,7 +301,9 @@ mod tests {
     #[test]
     fn framer_finish_is_idempotent() {
         let mut stage = FixedFramer::new(4, 8);
-        stage.feed(b"ab", Timestamp::ZERO).unwrap();
+        stage
+            .feed(b"ab", broadcast_core::stage::Instant::ZERO)
+            .unwrap();
         stage.finish().unwrap();
         assert_eq!(stage.poll(), Some(Bytes::from_static(b"ab")));
         assert_eq!(stage.poll(), None);
@@ -303,11 +315,15 @@ mod tests {
     #[test]
     fn framer_feed_after_finish_errors_and_is_deliberate() {
         let mut stage = FixedFramer::new(4, 8);
-        stage.feed(b"ab", Timestamp::ZERO).unwrap();
+        stage
+            .feed(b"ab", broadcast_core::stage::Instant::ZERO)
+            .unwrap();
         stage.finish().unwrap();
         assert_eq!(stage.poll(), Some(Bytes::from_static(b"ab")));
 
-        let err = stage.feed(b"cd", Timestamp::ZERO).unwrap_err();
+        let err = stage
+            .feed(b"cd", broadcast_core::stage::Instant::ZERO)
+            .unwrap_err();
         assert_eq!(err, FramerError::FedAfterFinish);
         // Nothing was buffered from the rejected feed.
         assert_eq!(stage.poll(), None);
@@ -321,7 +337,10 @@ mod tests {
 
         // Fill to capacity in one feed call: exactly `max_queued` chunks.
         stage
-            .feed(&alloc::vec![0u8; chunk_size * max_queued], Timestamp::ZERO)
+            .feed(
+                &alloc::vec![0u8; chunk_size * max_queued],
+                broadcast_core::stage::Instant::ZERO,
+            )
             .unwrap();
         assert_eq!(stage.demand(), Demand::saturated());
 
@@ -329,7 +348,10 @@ mod tests {
         // of which are polled in between. Every one must be rejected.
         for _ in 0..1_000 {
             let err = stage
-                .feed(&alloc::vec![0u8; chunk_size * 64], Timestamp::ZERO)
+                .feed(
+                    &alloc::vec![0u8; chunk_size * 64],
+                    broadcast_core::stage::Instant::ZERO,
+                )
                 .unwrap_err();
             assert_eq!(err, FramerError::QueueFull { max_queued });
         }

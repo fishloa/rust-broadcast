@@ -113,8 +113,8 @@ impl Stitcher {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use broadcast_common::units::MICROS_PER_SEC;
     use broadcast_core::Parse;
+    use broadcast_core::units::MICROS_PER_SEC;
 
     fn spec(id: u32, timescale: u32) -> TrackSpec {
         let init = std::fs::read(test_fixtures::path("dash/init-stream1.m4s")).expect("init");

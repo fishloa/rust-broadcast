@@ -82,7 +82,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::time::Duration;
 
-use broadcast_common::{Demand, Stage, Timestamp};
+use broadcast_core::stage::{Demand, Instant, Stage};
 use broadcast_core::timescale::Timescale;
 use broadcast_hls::{DecimalSeconds, MediaPlaylist, MediaSegment};
 
@@ -176,7 +176,7 @@ fn target_ticks_for(target_secs: u32, ts_scale: u32) -> u64 {
 /// `ts_scale` ticks/second.
 fn segment_duration(anchor_ticks: u64, ts_scale: Timescale) -> (Duration, u32) {
     let denom = u128::from(ts_scale.get());
-    let nanos = (u128::from(anchor_ticks) * u128::from(broadcast_common::units::NANOS_PER_SEC)
+    let nanos = (u128::from(anchor_ticks) * u128::from(broadcast_core::units::NANOS_PER_SEC)
         + denom / u128::from(ROUNDING_DIVISOR))
         / denom;
     let duration = Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX));
@@ -292,7 +292,7 @@ struct StreamTrackState {
 /// #         .expect("valid timing")
 /// # }
 /// // 2 s target segments, keep the last 3 in the rolling playlist.
-/// use broadcast_common::stage::{Stage, Timestamp};
+/// use broadcast_core::stage::{Stage, Instant};
 /// use transmux::mux_stage::{MuxInput, MuxOutput};
 /// # let pending = transmux::segmenter::PendingLimits {
 /// #     max_samples: core::num::NonZeroUsize::MIN.saturating_add(7199),
@@ -302,7 +302,7 @@ struct StreamTrackState {
 /// Stage::feed(
 ///     &mut seg,
 ///     MuxInput::Sample { track: transmux::TrackId::new(1), sample: au(true) },
-///     Timestamp::ZERO,
+///     Instant::ZERO,
 /// )
 /// .unwrap();
 /// Stage::finish(&mut seg).unwrap();
@@ -438,7 +438,7 @@ impl StreamingTsHlsSegmenter {
             let ticks = start
                 .as_nanos()
                 .saturating_mul(u128::from(t.spec.timescale.get()))
-                / u128::from(broadcast_common::units::NANOS_PER_SEC);
+                / u128::from(broadcast_core::units::NANOS_PER_SEC);
             t.base_decode = u64::try_from(ticks).unwrap_or(u64::MAX);
         }
     }
@@ -1138,7 +1138,7 @@ impl Stage for StreamingTsHlsSegmenter {
     type Out = MuxOutput;
     type Error = Error;
 
-    fn feed(&mut self, input: MuxInput, _now: Timestamp) -> Result<()> {
+    fn feed(&mut self, input: MuxInput, _now: Instant) -> Result<()> {
         match input {
             MuxInput::Track(spec) => {
                 let spec = *spec;
@@ -1188,7 +1188,7 @@ mod tests {
     use crate::pipeline::{CodecConfig, DataCarriage, DataIdentity};
 
     fn feed_sample(seg: &mut StreamingTsHlsSegmenter, track: TrackId, sample: Sample) {
-        Stage::feed(seg, MuxInput::Sample { track, sample }, Timestamp::ZERO).expect("feed sample");
+        Stage::feed(seg, MuxInput::Sample { track, sample }, Instant::ZERO).expect("feed sample");
     }
 
     fn drain_segments(seg: &mut StreamingTsHlsSegmenter) -> Vec<SegmentOut> {

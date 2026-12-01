@@ -27,7 +27,7 @@ use crate::source::fetch::duration_us;
 use crate::source::fetch::inflight::{self, HeadRoute, Outbox, ResponseHead, Routed};
 use crate::source::fetch::retry::{Backoff, retry_after};
 use broadcast_auth::AuthState;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 
 const SMOOTH_MANIFEST_REASON: &str = "smooth_manifest";
 
@@ -175,7 +175,7 @@ impl SmoothSource {
     fn arm_inactivity(&mut self, now: u64) {
         // A deadline past the end of the clock can never be reached: no wake for it.
         if let Some(at) = deadline(
-            Timestamp::from_micros(now),
+            Instant::from_micros(now),
             self.config.segment_inactivity_timeout,
         ) {
             self.actions.push_back(HostAction::WakeAt(at));
@@ -213,7 +213,7 @@ impl SmoothSource {
             .backoff
             .delay(retry.attempt())
             .max(self.retry_after.unwrap_or_default());
-        if let Some(at) = deadline(Timestamp::from_micros(self.now_us), wait) {
+        if let Some(at) = deadline(Instant::from_micros(self.now_us), wait) {
             self.retries.push((at.as_micros(), retry));
         }
     }
@@ -228,7 +228,7 @@ impl SmoothSource {
         loop {
             self.run_due_retries(now);
             let backlogged = self.client.output_backlogged();
-            while let Some(action) = self.client.poll(Timestamp::from_micros(now)) {
+            while let Some(action) = self.client.poll(Instant::from_micros(now)) {
                 let (kind, id, url) = match action {
                     Action::FetchManifest { id, url } => (ReqKind::Manifest, id, url),
                     Action::FetchFragment { id, url, .. } => (ReqKind::Fragment, id, url),
@@ -259,7 +259,7 @@ impl SmoothSource {
             self.armed_wake = deadline;
             if let Some(t) = deadline {
                 self.actions
-                    .push_back(HostAction::WakeAt(Timestamp::from_micros(t)));
+                    .push_back(HostAction::WakeAt(Instant::from_micros(t)));
             }
         }
     }
@@ -346,7 +346,7 @@ impl SmoothSource {
     ) {
         self.retry_after = retry_after;
         self.client
-            .on_failure(Timestamp::from_micros(now), req.id, FetchFailure { status });
+            .on_failure(Instant::from_micros(now), req.id, FetchFailure { status });
         self.pump(now);
         self.retry_after = None;
     }
@@ -375,11 +375,8 @@ impl SmoothSource {
                 self.events.push_back(Event::Status(Status::RequestStalled {
                     resume: ResumeMode::Full,
                 }));
-                self.client.on_failure(
-                    Timestamp::from_micros(now),
-                    req.id,
-                    FetchFailure::default(),
-                );
+                self.client
+                    .on_failure(Instant::from_micros(now), req.id, FetchFailure::default());
             }
         }
         self.pump(now);
@@ -397,7 +394,7 @@ impl SmoothSource {
         let Some(req) = self.reqs.remove(&conn) else {
             return;
         };
-        auth.receive_cookies(&req.url, headers, Timestamp::from_micros(now));
+        auth.receive_cookies(&req.url, headers, Instant::from_micros(now));
         let head = ResponseHead {
             conn,
             status,
@@ -418,7 +415,7 @@ impl SmoothSource {
                 if matches!(req.kind, ReqKind::Manifest) {
                     self.client.set_manifest_url(req.url.clone());
                 }
-                let h = auth.request_headers(&req.url, Timestamp::from_micros(now));
+                let h = auth.request_headers(&req.url, Instant::from_micros(now));
                 req.authed =
                     broadcast_auth::carries_credentials(&crate::headers::to_header_map(&h));
                 self.start(req, h, now);
@@ -435,7 +432,7 @@ impl SmoothSource {
             let wait = retry_after(
                 status,
                 headers,
-                Timestamp::from_micros(now),
+                Instant::from_micros(now),
                 wall,
                 self.config.ts_http.max_retry_after,
             );
@@ -472,11 +469,11 @@ impl SmoothSource {
         match req.kind {
             ReqKind::Manifest => {
                 self.client
-                    .on_manifest(Timestamp::from_micros(now), req.id, &req.body)
+                    .on_manifest(Instant::from_micros(now), req.id, &req.body)
             }
             ReqKind::Fragment => {
                 self.client
-                    .on_fragment(Timestamp::from_micros(now), req.id, &req.body)
+                    .on_fragment(Instant::from_micros(now), req.id, &req.body)
             }
         }
         self.pump(now);
@@ -517,7 +514,7 @@ impl SmoothSource {
 
     pub(crate) fn resume(&mut self, now: u64, auth: &mut AuthState) {
         for req in core::mem::take(&mut self.parked) {
-            let h = auth.request_headers(&req.url, Timestamp::from_micros(now));
+            let h = auth.request_headers(&req.url, Instant::from_micros(now));
             self.start(req, h, now);
         }
         self.pump(now);

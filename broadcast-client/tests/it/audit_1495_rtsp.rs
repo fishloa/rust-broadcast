@@ -3,7 +3,7 @@ use crate::support;
 use std::sync::OnceLock;
 
 use broadcast_client::Config;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use sdp_types::Attribute;
 use support::rtsp_host::{
     BASE_URL, Host, MediaFixture, OPTIONS, PLAY, SEC, SETUP, Server, TEARDOWN, quiet_config,
@@ -13,8 +13,8 @@ const AGGREGATE: &str = "rtsp://cam.test/live/agg";
 const KEEPALIVE_SECS: u64 = 30;
 const RTX_PT: &str = "97";
 
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 fn fixture() -> &'static MediaFixture {

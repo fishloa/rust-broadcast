@@ -16,7 +16,7 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::address::plan::SegmentPlan;
 use crate::timing::availability::complete_count_constant;
-use broadcast_common::units::MICROS_PER_SEC;
+use broadcast_core::units::MICROS_PER_SEC;
 
 /// IOP 4.3.3.2.2: the presentation delay is not under four seconds.
 pub const MIN_PRESENTATION_DELAY: Duration = Duration::from_secs(4);

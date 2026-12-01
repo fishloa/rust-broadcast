@@ -15,11 +15,11 @@ use std::time::{Duration, Instant};
 use test_fixtures::process::free_tcp_port;
 use url::Url;
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage;
 
 /// The test's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> stage::Instant {
+    stage::Instant::from_micros(us)
 }
 use broadcast_client::{Action, AvSync, BufferEvent, ConnId, Event, Session, Status};
 use transmux::CodecConfig;

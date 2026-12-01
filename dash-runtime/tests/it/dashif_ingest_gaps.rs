@@ -3,7 +3,7 @@
 //! replaced before the program is live, the per-track state machine's clock,
 //! and the `BaseURL` / template rules of `ManifestGrouping::from_mpd`.
 
-use broadcast_common::{Stage, Timestamp};
+use broadcast_core::stage::{Instant, Stage};
 use dash_runtime::ingest::{
     Addressing, DashifIngestSession, IngestError, IngestObject, IngestState, ManifestFormat,
     ManifestGrouping, ObjectKind, SegmentDisposition,
@@ -43,7 +43,7 @@ fn init_of(media: &test_harness::collect::Collected, track: usize) -> Vec<u8> {
 
 fn fed(session: &mut DashifIngestSession, kind: ObjectKind, bytes: &[u8]) -> Result<(), String> {
     session
-        .feed(IngestObject { kind, bytes }, Timestamp::from_nanos(0))
+        .feed(IngestObject { kind, bytes }, Instant::from_nanos(0))
         .map_err(|e| format!("{e}"))
 }
 

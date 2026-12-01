@@ -3,7 +3,7 @@
 
 use core::time::Duration;
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 
 use crate::common;
 
@@ -21,8 +21,8 @@ use dash_runtime::timing::utc_timing::{
 
 const MAX_RTT: Duration = Duration::from_secs(2);
 
-fn at(micros: u64) -> Timestamp {
-    Timestamp::from_micros(micros)
+fn at(micros: u64) -> Instant {
+    Instant::from_micros(micros)
 }
 
 fn utc(micros: i64) -> jiff::Timestamp {

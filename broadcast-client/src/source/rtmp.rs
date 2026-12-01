@@ -28,7 +28,7 @@ use crate::ConnId;
 use crate::error::{Error, TransportError};
 use crate::events::{Action, ErrorKind, Event, MAX_SERVER_REFUSED_REASON_BYTES, Status};
 use crate::source::fetch::deadline;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 
 pub(crate) const SCHEME_RTMP: &str = "rtmp";
 pub(crate) const SCHEME_RTMPS: &str = "rtmps";
@@ -105,7 +105,7 @@ pub(crate) struct RtmpSource {
 impl RtmpSource {
     pub(crate) fn new(url: &Url, cfg: &TsConfig, now_us: u64) -> Result<Self, Error> {
         let target = parse_target(url)?;
-        let policy = TsHttpPolicy::new(url.as_str(), cfg.clone(), Timestamp::from_micros(now_us));
+        let policy = TsHttpPolicy::new(url.as_str(), cfg.clone(), Instant::from_micros(now_us));
         let mut source = Self {
             target,
             policy,
@@ -152,7 +152,7 @@ impl RtmpSource {
         let demux = &mut self.demux;
         let mut finish_error = None;
         self.policy
-            .poll_timeout_with(Timestamp::from_micros(now_us), |events| {
+            .poll_timeout_with(Instant::from_micros(now_us), |events| {
                 if let Err(error) = demux.finish() {
                     finish_error = Some(error.to_string());
                 }
@@ -182,7 +182,7 @@ impl RtmpSource {
         self.policy.on_response(
             StatusCode::OK,
             &HeaderMap::new(),
-            Timestamp::from_micros(now_us),
+            Instant::from_micros(now_us),
         );
         self.pump_policy(now_us);
     }
@@ -242,7 +242,7 @@ impl RtmpSource {
             }
         }
         self.policy
-            .on_bytes(bytes.len(), Timestamp::from_micros(now_us), sampled);
+            .on_bytes(bytes.len(), Instant::from_micros(now_us), sampled);
         self.pump_policy(now_us);
     }
 
@@ -262,9 +262,9 @@ impl RtmpSource {
         self.client = None;
         self.flush_demux(now_us);
         if error.is_some() {
-            self.policy.on_error(Timestamp::from_micros(now_us));
+            self.policy.on_error(Instant::from_micros(now_us));
         } else {
-            self.policy.on_eof(Timestamp::from_micros(now_us));
+            self.policy.on_eof(Instant::from_micros(now_us));
         }
         self.pump_policy(now_us);
         self.connection_count > 0
@@ -277,7 +277,7 @@ impl RtmpSource {
         self.now_us = now_us;
         self.ended = false;
         self.flush_demux(now_us);
-        self.policy.reconnect(Timestamp::from_micros(now_us));
+        self.policy.reconnect(Instant::from_micros(now_us));
         self.pump_policy(now_us);
     }
 
@@ -301,7 +301,7 @@ impl RtmpSource {
             .is_some_and(|w| w == deadline || (w > now_us && w < deadline));
         if !outstanding {
             self.actions
-                .push_back(Action::WakeAt(Timestamp::from_micros(deadline)));
+                .push_back(Action::WakeAt(Instant::from_micros(deadline)));
             self.wake_pending = Some(deadline);
         }
     }
@@ -340,7 +340,7 @@ impl RtmpSource {
             }));
         }
         if self.drain_demux() {
-            self.policy.on_sample(Timestamp::from_micros(now_us));
+            self.policy.on_sample(Instant::from_micros(now_us));
         }
     }
 
@@ -358,9 +358,9 @@ impl RtmpSource {
         self.drop_connection();
         self.flush_demux(now_us);
         if error {
-            self.policy.on_error(Timestamp::from_micros(now_us));
+            self.policy.on_error(Instant::from_micros(now_us));
         } else {
-            self.policy.on_eof(Timestamp::from_micros(now_us));
+            self.policy.on_eof(Instant::from_micros(now_us));
         }
         self.pump_policy(now_us);
     }
@@ -447,7 +447,7 @@ impl RtmpSource {
                         .push_back(Event::Status(Status::Reconnecting { attempt: 0 }));
                 }
                 // A deadline past the end of the clock can never be reached: no wake for it.
-                if let Some(at) = deadline(Timestamp::from_micros(now_us), after) {
+                if let Some(at) = deadline(Instant::from_micros(now_us), after) {
                     self.actions.push_back(Action::WakeAt(at));
                 }
             }

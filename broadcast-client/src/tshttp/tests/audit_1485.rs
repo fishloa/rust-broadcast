@@ -2,13 +2,13 @@ use super::TsHttpClient;
 use crate::tshttp::TsHttpConfig as Config;
 use crate::tshttp::{Action, Event};
 use broadcast_common::backoff::BackoffSteps;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use std::time::Duration;
 
 /// The harness's millisecond clock as the session's `now`: this module's instants (`now`,
 /// `14_999`, `next_deadline()`) are milliseconds, the policy's own unit.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_millis(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_millis(us)
 }
 
 static D: std::sync::LazyLock<Vec<u8>> =
@@ -112,7 +112,7 @@ fn opening_has_a_deadline_and_it_fires_the_failure_path() {
         ts(0).as_millis(),
     );
     let _ = actions(&mut c);
-    assert_eq!(c.next_deadline(), Some(Timestamp::from_millis(15_000)));
+    assert_eq!(c.next_deadline(), Some(Instant::from_millis(15_000)));
     c.poll_timeout(ts(14_999));
     assert!(actions(&mut c).is_empty());
     c.poll_timeout(ts(15_000));
@@ -129,10 +129,10 @@ fn opening_has_a_deadline_and_it_fires_the_failure_path() {
         events(&mut c).as_slice(),
         [Event::Reconnecting { attempt: 1 }]
     ));
-    assert_eq!(c.next_deadline(), Some(Timestamp::from_millis(17_000)));
+    assert_eq!(c.next_deadline(), Some(Instant::from_millis(17_000)));
     c.poll_timeout(ts(17_000));
     assert_eq!(actions(&mut c), vec![Action::Open { url: "u".into() }]);
-    assert_eq!(c.next_deadline(), Some(Timestamp::from_millis(32_000)));
+    assert_eq!(c.next_deadline(), Some(Instant::from_millis(32_000)));
 }
 
 #[test]
@@ -159,7 +159,7 @@ fn short_played_connection_cannot_spin() {
             after: Duration::from_millis(1000),
         }]
     );
-    assert_eq!(c.next_deadline(), Some(Timestamp::from_millis(1_000)));
+    assert_eq!(c.next_deadline(), Some(Instant::from_millis(1_000)));
     c.poll_timeout(ts(999));
     assert!(actions(&mut c).is_empty());
     c.poll_timeout(ts(1_000));
@@ -204,7 +204,7 @@ fn long_lived_stream_reconnects_with_zero_delay() {
             after: Duration::from_millis(0),
         }]
     );
-    assert_eq!(c.next_deadline(), Some(Timestamp::from_millis(60_000)));
+    assert_eq!(c.next_deadline(), Some(Instant::from_millis(60_000)));
 }
 
 #[test]

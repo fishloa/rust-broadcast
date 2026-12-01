@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
 use std::time::Duration;
 
-use broadcast_common::{Demand, Stage, Timestamp};
+use broadcast_core::stage::{Demand, Instant, Stage};
 use dvb_si::demux::{SiDemux, SiDemuxConfig};
 use hls_runtime::server::{DEFAULT_TRACK_ID, HlsBody, HlsRequest};
 use media_plane::egress::{AwaitPolicy, EgressResponse, ServedEgress};
@@ -41,8 +41,8 @@ fn render_playlist(route: &RouteHandle) -> String {
             track_id: DEFAULT_TRACK_ID,
             query: Default::default(),
         },
-        Timestamp::from_nanos(0),
-        AwaitPolicy::new(Timestamp::from_nanos(0)),
+        Instant::from_nanos(0),
+        AwaitPolicy::new(Instant::from_nanos(0)),
     ) {
         EgressResponse::Ready {
             body: HlsBody::Playlist(m),
@@ -82,7 +82,7 @@ fn driver_backed_route_serves_real_media_through_ll_hls() {
 
     // First feed: resolves the PMT, mints program 0's driver-side Trunk.
     let ts_bytes = build_ts_bytes(TrackId::new(1), 0xAB, 90);
-    driver.feed(&ts_bytes, Timestamp::ZERO);
+    driver.feed(&ts_bytes, Instant::ZERO);
     report_driver_progress(&mut driver, &route, &mut published);
     drive_program_segmenters(&driver, &route, &mut segmenters);
 
@@ -90,7 +90,7 @@ fn driver_backed_route_serves_real_media_through_ll_hls() {
     // observing new samples live in addition to replaying the first feed's
     // backlog.
     let more = build_ts_bytes(TrackId::new(1), 0xCD, 90);
-    driver.feed(&more, Timestamp::from_nanos(1));
+    driver.feed(&more, Instant::from_nanos(1));
     report_driver_progress(&mut driver, &route, &mut published);
     drive_program_segmenters(&driver, &route, &mut segmenters);
 
@@ -129,7 +129,7 @@ fn burst_driver(frames: u32) -> IngestDriver<TsIngestSession> {
     );
     driver.feed(
         &build_ts_bytes(TrackId::new(1), 0xAB, frames),
-        Timestamp::ZERO,
+        Instant::ZERO,
     );
     driver
 }
@@ -242,11 +242,11 @@ fn drive_program_segmenters_bumps_parts_and_segments_produced_counters() {
     );
 
     let ts_bytes = build_ts_bytes(TrackId::new(1), 0xAB, 90);
-    driver.feed(&ts_bytes, Timestamp::ZERO);
+    driver.feed(&ts_bytes, Instant::ZERO);
     report_driver_progress(&mut driver, &route, &mut published);
     drive_program_segmenters(&driver, &route, &mut segmenters);
     let more = build_ts_bytes(TrackId::new(1), 0xCD, 90);
-    driver.feed(&more, Timestamp::from_nanos(1));
+    driver.feed(&more, Instant::from_nanos(1));
     report_driver_progress(&mut driver, &route, &mut published);
     drive_program_segmenters(&driver, &route, &mut segmenters);
 
@@ -290,7 +290,7 @@ fn samples_published_in_the_same_feed_as_new_program_are_still_segmented() {
     // ONE feed: `build_ts_bytes` muxes the PMT (-> NewProgram) and 90 real
     // PES samples (-> Sample events) into the same TS byte stream.
     let ts_bytes = build_ts_bytes(TrackId::new(1), 0xAB, 90);
-    driver.feed(&ts_bytes, Timestamp::ZERO);
+    driver.feed(&ts_bytes, Instant::ZERO);
     report_driver_progress(&mut driver, &route, &mut published);
     drive_program_segmenters(&driver, &route, &mut segmenters);
 
@@ -327,12 +327,12 @@ fn segmenter_feeds_the_same_trunk_the_driver_writes_samples_into() {
     let mut segmenters = HashMap::new();
 
     let ts_bytes = build_ts_bytes(TrackId::new(1), 0xAB, 90);
-    driver.feed(&ts_bytes, Timestamp::ZERO);
+    driver.feed(&ts_bytes, Instant::ZERO);
     report_driver_progress(&mut driver, &route, &mut published);
     drive_program_segmenters(&driver, &route, &mut segmenters);
 
     let more = build_ts_bytes(TrackId::new(1), 0xCD, 90);
-    driver.feed(&more, Timestamp::from_nanos(1));
+    driver.feed(&more, Instant::from_nanos(1));
     report_driver_progress(&mut driver, &route, &mut published);
     drive_program_segmenters(&driver, &route, &mut segmenters);
 
@@ -401,7 +401,7 @@ impl Stage for TwoProgramSession {
         Demand::new(crate::source::INGEST_DEMAND_BYTES)
     }
 
-    fn feed(&mut self, _input: &[u8], _now: Timestamp) -> Result<(), Infallible> {
+    fn feed(&mut self, _input: &[u8], _now: Instant) -> Result<(), Infallible> {
         self.feed_count += 1;
         if self.feed_count == 2 {
             self.pending.push_back(SessionEvent::NewProgram {
@@ -462,17 +462,17 @@ fn two_programs_on_one_route_segment_independently() {
     // Feed 1: Established. Feed 2: both NewProgram announcements (mints both
     // driver-side Trunks and subscribes both `ProgramSegmenter`s *before* any
     // sample exists).
-    driver.feed(&[], Timestamp::from_nanos(0));
+    driver.feed(&[], Instant::from_nanos(0));
     report_driver_progress(&mut driver, &route, &mut published);
     drive_program_segmenters(&driver, &route, &mut segmenters);
-    driver.feed(&[], Timestamp::from_nanos(1));
+    driver.feed(&[], Instant::from_nanos(1));
     report_driver_progress(&mut driver, &route, &mut published);
     drive_program_segmenters(&driver, &route, &mut segmenters);
 
     // 90 samples @ 3000 ticks/30fps = 3s of media per program, comfortably
     // over the 1.0s target duration.
     for _ in 0..90 {
-        let now = Timestamp::from_nanos(driver_feed_nanos());
+        let now = Instant::from_nanos(driver_feed_nanos());
         driver.feed(&[], now);
         drive_program_segmenters(&driver, &route, &mut segmenters);
     }
@@ -510,8 +510,8 @@ fn render_playlist_for(route: &RouteHandle, program: ProgramId) -> String {
             track_id: DEFAULT_TRACK_ID,
             query: Default::default(),
         },
-        Timestamp::from_nanos(0),
-        AwaitPolicy::new(Timestamp::from_nanos(0)),
+        Instant::from_nanos(0),
+        AwaitPolicy::new(Instant::from_nanos(0)),
     ) {
         EgressResponse::Ready {
             body: HlsBody::Playlist(m),
@@ -532,8 +532,8 @@ fn resolve_resource(route: &RouteHandle, program: ProgramId, name: &str) -> byte
         HlsRequest::Resource {
             name: name.to_string(),
         },
-        Timestamp::from_nanos(0),
-        AwaitPolicy::new(Timestamp::from_nanos(0)),
+        Instant::from_nanos(0),
+        AwaitPolicy::new(Instant::from_nanos(0)),
     ) {
         EgressResponse::Ready {
             body: HlsBody::Resource(bytes),
@@ -607,16 +607,16 @@ fn ts_hls_mpts_route_serves_each_program_as_its_own_single_pmt_playlist() {
     let mut segmenters = HashMap::new();
 
     // Feed 1: Established. Feed 2: both NewProgram announcements.
-    driver.feed(&[], Timestamp::from_nanos(0));
+    driver.feed(&[], Instant::from_nanos(0));
     report_driver_progress(&mut driver, &route, &mut published);
     drive_program_segmenters(&driver, &route, &mut segmenters);
-    driver.feed(&[], Timestamp::from_nanos(1));
+    driver.feed(&[], Instant::from_nanos(1));
     report_driver_progress(&mut driver, &route, &mut published);
     drive_program_segmenters(&driver, &route, &mut segmenters);
 
     // Same 90-sample budget as `two_programs_on_one_route_segment_independently`.
     for _ in 0..90 {
-        let now = Timestamp::from_nanos(driver_feed_nanos());
+        let now = Instant::from_nanos(driver_feed_nanos());
         driver.feed(&[], now);
         drive_program_segmenters(&driver, &route, &mut segmenters);
     }
@@ -704,7 +704,7 @@ impl Stage for TrackChangeSession {
         Demand::new(crate::source::INGEST_DEMAND_BYTES)
     }
 
-    fn feed(&mut self, _input: &[u8], _now: Timestamp) -> Result<(), Infallible> {
+    fn feed(&mut self, _input: &[u8], _now: Instant) -> Result<(), Infallible> {
         self.feed_count += 1;
         if self.feed_count == 2 {
             self.pending
@@ -763,7 +763,7 @@ fn feed_until_a_segment_closes(
         if trunk.last_closed_segment().is_some() {
             return trunk;
         }
-        driver.feed(&[], Timestamp::from_nanos(driver_feed_nanos()));
+        driver.feed(&[], Instant::from_nanos(driver_feed_nanos()));
         report_driver_progress(driver, route, published);
         drive_program_segmenters(driver, route, segmenters);
         if i + 1 >= MAX_BOUNDED_FEEDS {
@@ -788,10 +788,10 @@ fn new_tracks_media_appears_in_output_after_mid_stream_addition() {
     let mut published = HashSet::new();
     let mut segmenters = HashMap::new();
 
-    driver.feed(&[], Timestamp::from_nanos(driver_feed_nanos()));
+    driver.feed(&[], Instant::from_nanos(driver_feed_nanos()));
     report_driver_progress(&mut driver, &route, &mut published);
     drive_program_segmenters(&driver, &route, &mut segmenters);
-    driver.feed(&[], Timestamp::from_nanos(driver_feed_nanos()));
+    driver.feed(&[], Instant::from_nanos(driver_feed_nanos()));
     report_driver_progress(&mut driver, &route, &mut published);
     drive_program_segmenters(&driver, &route, &mut segmenters);
 
@@ -809,7 +809,7 @@ fn new_tracks_media_appears_in_output_after_mid_stream_addition() {
 
     driver.session().add_track_9();
     // Feed once to apply the track change.
-    driver.feed(&[], Timestamp::from_nanos(driver_feed_nanos()));
+    driver.feed(&[], Instant::from_nanos(driver_feed_nanos()));
     report_driver_progress(&mut driver, &route, &mut published);
     drive_program_segmenters(&driver, &route, &mut segmenters);
 
@@ -835,7 +835,7 @@ fn new_tracks_media_appears_in_output_after_mid_stream_addition() {
         if trunk.segment_len() > pre_change_seg_len + 1 {
             break;
         }
-        driver.feed(&[], Timestamp::from_nanos(driver_feed_nanos()));
+        driver.feed(&[], Instant::from_nanos(driver_feed_nanos()));
         report_driver_progress(&mut driver, &route, &mut published);
         drive_program_segmenters(&driver, &route, &mut segmenters);
         if i + 1 >= MAX_BOUNDED_FEEDS {
@@ -887,10 +887,10 @@ fn existing_tracks_are_uninterrupted_across_mid_stream_addition() {
     let mut published = HashSet::new();
     let mut segmenters = HashMap::new();
 
-    driver.feed(&[], Timestamp::from_nanos(driver_feed_nanos()));
+    driver.feed(&[], Instant::from_nanos(driver_feed_nanos()));
     report_driver_progress(&mut driver, &route, &mut published);
     drive_program_segmenters(&driver, &route, &mut segmenters);
-    driver.feed(&[], Timestamp::from_nanos(driver_feed_nanos()));
+    driver.feed(&[], Instant::from_nanos(driver_feed_nanos()));
     report_driver_progress(&mut driver, &route, &mut published);
     drive_program_segmenters(&driver, &route, &mut segmenters);
 
@@ -903,7 +903,7 @@ fn existing_tracks_are_uninterrupted_across_mid_stream_addition() {
         if trunk.last_closed_segment().is_some() {
             break;
         }
-        driver.feed(&[], Timestamp::from_nanos(driver_feed_nanos()));
+        driver.feed(&[], Instant::from_nanos(driver_feed_nanos()));
         report_driver_progress(&mut driver, &route, &mut published);
         drive_program_segmenters(&driver, &route, &mut segmenters);
         note_segment_seq(&trunk, &mut observed);
@@ -915,7 +915,7 @@ fn existing_tracks_are_uninterrupted_across_mid_stream_addition() {
     let seqs_before_change = observed.len();
 
     driver.session().add_track_9();
-    driver.feed(&[], Timestamp::from_nanos(driver_feed_nanos()));
+    driver.feed(&[], Instant::from_nanos(driver_feed_nanos()));
     report_driver_progress(&mut driver, &route, &mut published);
     drive_program_segmenters(&driver, &route, &mut segmenters);
     note_segment_seq(&trunk, &mut observed);
@@ -925,7 +925,7 @@ fn existing_tracks_are_uninterrupted_across_mid_stream_addition() {
         if trunk.segment_len() > pre_len + 1 {
             break;
         }
-        driver.feed(&[], Timestamp::from_nanos(driver_feed_nanos()));
+        driver.feed(&[], Instant::from_nanos(driver_feed_nanos()));
         report_driver_progress(&mut driver, &route, &mut published);
         drive_program_segmenters(&driver, &route, &mut segmenters);
         note_segment_seq(&trunk, &mut observed);
@@ -975,10 +975,10 @@ fn track_change_lands_on_segment_boundary() {
     let mut published = HashSet::new();
     let mut segmenters = HashMap::new();
 
-    driver.feed(&[], Timestamp::from_nanos(driver_feed_nanos()));
+    driver.feed(&[], Instant::from_nanos(driver_feed_nanos()));
     report_driver_progress(&mut driver, &route, &mut published);
     drive_program_segmenters(&driver, &route, &mut segmenters);
-    driver.feed(&[], Timestamp::from_nanos(driver_feed_nanos()));
+    driver.feed(&[], Instant::from_nanos(driver_feed_nanos()));
     report_driver_progress(&mut driver, &route, &mut published);
     drive_program_segmenters(&driver, &route, &mut segmenters);
 
@@ -992,7 +992,7 @@ fn track_change_lands_on_segment_boundary() {
     let last_closed_seq = trunk.last_closed_segment().expect("segment closed");
 
     driver.session().add_track_9();
-    driver.feed(&[], Timestamp::from_nanos(driver_feed_nanos()));
+    driver.feed(&[], Instant::from_nanos(driver_feed_nanos()));
     report_driver_progress(&mut driver, &route, &mut published);
     drive_program_segmenters(&driver, &route, &mut segmenters);
 
@@ -1001,7 +1001,7 @@ fn track_change_lands_on_segment_boundary() {
         if trunk.segment_len() > pre_len + 1 {
             break;
         }
-        driver.feed(&[], Timestamp::from_nanos(driver_feed_nanos()));
+        driver.feed(&[], Instant::from_nanos(driver_feed_nanos()));
         report_driver_progress(&mut driver, &route, &mut published);
         drive_program_segmenters(&driver, &route, &mut segmenters);
         if i + 1 >= MAX_BOUNDED_FEEDS {
@@ -1034,10 +1034,10 @@ fn dash_output_logs_and_continues_on_mid_stream_addition() {
     let mut published = HashSet::new();
     let mut segmenters = HashMap::new();
 
-    driver.feed(&[], Timestamp::from_nanos(driver_feed_nanos()));
+    driver.feed(&[], Instant::from_nanos(driver_feed_nanos()));
     report_driver_progress(&mut driver, &route, &mut published);
     drive_program_segmenters(&driver, &route, &mut segmenters);
-    driver.feed(&[], Timestamp::from_nanos(driver_feed_nanos()));
+    driver.feed(&[], Instant::from_nanos(driver_feed_nanos()));
     report_driver_progress(&mut driver, &route, &mut published);
     drive_program_segmenters(&driver, &route, &mut segmenters);
 
@@ -1045,7 +1045,7 @@ fn dash_output_logs_and_continues_on_mid_stream_addition() {
     assert_eq!(specs_before.len(), 1);
 
     driver.session().add_track_9();
-    driver.feed(&[], Timestamp::from_nanos(driver_feed_nanos()));
+    driver.feed(&[], Instant::from_nanos(driver_feed_nanos()));
     report_driver_progress(&mut driver, &route, &mut published);
     drive_program_segmenters(&driver, &route, &mut segmenters);
 
@@ -1187,7 +1187,7 @@ impl Stage for GapSession {
         Demand::new(crate::source::INGEST_DEMAND_BYTES)
     }
 
-    fn feed(&mut self, _input: &[u8], _now: Timestamp) -> Result<(), Infallible> {
+    fn feed(&mut self, _input: &[u8], _now: Instant) -> Result<(), Infallible> {
         if !self.flowing.get() {
             return Ok(());
         }
@@ -1262,7 +1262,7 @@ impl GapRig {
 
     fn feed(&mut self) {
         self.driver
-            .feed(&[], Timestamp::from_nanos(driver_feed_nanos()));
+            .feed(&[], Instant::from_nanos(driver_feed_nanos()));
         report_driver_progress(&mut self.driver, &self.route, &mut self.published);
         drive_program_segmenters(&self.driver, &self.route, &mut self.segmenters);
     }
@@ -1501,7 +1501,7 @@ impl Stage for MptsSession {
         Demand::new(crate::source::INGEST_DEMAND_BYTES)
     }
 
-    fn feed(&mut self, _input: &[u8], _now: Timestamp) -> Result<(), Infallible> {
+    fn feed(&mut self, _input: &[u8], _now: Instant) -> Result<(), Infallible> {
         self.feed_count += 1;
         if self.feed_count == 2 {
             self.pending.push_back(SessionEvent::NewProgram {
@@ -1559,16 +1559,16 @@ fn mpts_programs_segment_independently() {
     let mut published = HashSet::new();
     let mut segmenters = HashMap::new();
 
-    driver.feed(&[], Timestamp::from_nanos(0));
+    driver.feed(&[], Instant::from_nanos(0));
     report_driver_progress(&mut driver, &route, &mut published);
     drive_program_segmenters(&driver, &route, &mut segmenters);
-    driver.feed(&[], Timestamp::from_nanos(1));
+    driver.feed(&[], Instant::from_nanos(1));
     report_driver_progress(&mut driver, &route, &mut published);
     drive_program_segmenters(&driver, &route, &mut segmenters);
     let _: &HashSet<ProgramId> = &published;
 
     for _ in 0..90 {
-        driver.feed(&[], Timestamp::from_nanos(driver_feed_nanos()));
+        driver.feed(&[], Instant::from_nanos(driver_feed_nanos()));
         drive_program_segmenters(&driver, &route, &mut segmenters);
     }
 
@@ -1598,14 +1598,14 @@ fn ts_hls_mpts_serves_one_pmt_per_program() {
     let mut published = HashSet::new();
     let mut segmenters = HashMap::new();
 
-    driver.feed(&[], Timestamp::from_nanos(0));
+    driver.feed(&[], Instant::from_nanos(0));
     report_driver_progress(&mut driver, &route, &mut published);
     drive_program_segmenters(&driver, &route, &mut segmenters);
-    driver.feed(&[], Timestamp::from_nanos(1));
+    driver.feed(&[], Instant::from_nanos(1));
     report_driver_progress(&mut driver, &route, &mut published);
     drive_program_segmenters(&driver, &route, &mut segmenters);
     for _ in 0..90 {
-        driver.feed(&[], Timestamp::from_nanos(driver_feed_nanos()));
+        driver.feed(&[], Instant::from_nanos(driver_feed_nanos()));
         drive_program_segmenters(&driver, &route, &mut segmenters);
     }
 
@@ -1900,7 +1900,7 @@ impl Stage for DamageSession {
     type Out = SessionEvent;
     type Error = Infallible;
 
-    fn feed(&mut self, _input: &[u8], _now: Timestamp) -> Result<(), Infallible> {
+    fn feed(&mut self, _input: &[u8], _now: Instant) -> Result<(), Infallible> {
         Ok(())
     }
 
@@ -1948,7 +1948,7 @@ fn an_input_damage_report_reaches_the_route_metrics() {
         },
         crate::source::base_ingest_config(handshake()).with_trunk(trunk_config()),
     );
-    driver.feed(b"x", Timestamp::from_nanos(0));
+    driver.feed(b"x", Instant::from_nanos(0));
     let mut published = HashSet::new();
     report_driver_progress(&mut driver, &route, &mut published);
     assert_eq!(
@@ -2042,7 +2042,7 @@ fn the_damage_counter_states_the_input_kind() {
             },
             crate::source::base_ingest_config(handshake()).with_trunk(trunk_config()),
         );
-        driver.feed(b"x", Timestamp::from_nanos(0));
+        driver.feed(b"x", Instant::from_nanos(0));
         let mut published = HashSet::new();
         report_driver_progress(&mut driver, &route, &mut published);
         let line = rendered_line(
@@ -2115,7 +2115,7 @@ fn flushing_a_finished_program_counts_its_parts_and_segments() {
     );
     let mut published = HashSet::new();
     let mut segmenters = HashMap::new();
-    driver.feed(&build_ts_bytes(TrackId::new(1), 0xAB, 30), Timestamp::ZERO);
+    driver.feed(&build_ts_bytes(TrackId::new(1), 0xAB, 30), Instant::ZERO);
     report_driver_progress(&mut driver, &route, &mut published);
     while drive_program_segmenters(&driver, &route, &mut segmenters) {}
 

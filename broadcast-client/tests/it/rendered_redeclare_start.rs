@@ -12,11 +12,11 @@ use crate::support::ts_shift::{Shift, shift_pes};
 use buffering_runtime::{instant_micros, micros_as_duration};
 
 use broadcast_client::{BufferEvent, BufferInput, Config, Event, Session, TrackId};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 const TF1: &str = "http/live-channels/tf1-live.ts";

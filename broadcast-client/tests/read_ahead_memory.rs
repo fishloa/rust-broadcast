@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use broadcast_client::{Action, Config, ConnId, Event, ReadAhead, Session, Status};
 use broadcast_common::clock33::Clock27;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use url::Url;
 
 #[global_allocator]
@@ -46,8 +46,8 @@ const QUEUE_BYTES: usize = 1 << 30;
 /// Byte-only case: the read-ahead cap alone must keep the peak under `BUDGET`.
 const BYTE_CAP: usize = 32 << 20;
 
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 fn clock(ticks: u64) -> Clock27 {
@@ -67,7 +67,7 @@ fn headers(len: u64) -> http::HeaderMap {
     map
 }
 
-fn drain_actions(session: &mut Session, now: Timestamp, conn: ConnId, paused: &mut bool) {
+fn drain_actions(session: &mut Session, now: Instant, conn: ConnId, paused: &mut bool) {
     while let Some(action) = session.poll(now) {
         match action {
             Action::PauseRead { conn: named } if named == conn => *paused = true,

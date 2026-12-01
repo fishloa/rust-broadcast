@@ -27,7 +27,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use transmux::TrackId;
 
-use broadcast_common::{Demand, Stage, Timestamp};
+use broadcast_core::stage::{self, Demand, Stage};
 use media_plane::ingress::{
     Dialer, HandshakePolicy, IngestDriver, IngestSession, ProgramId, SessionEvent,
 };
@@ -131,7 +131,7 @@ impl Stage for InstantSession {
         Demand::new(1)
     }
 
-    fn feed(&mut self, _input: &[u8], _now: Timestamp) -> Result<(), Infallible> {
+    fn feed(&mut self, _input: &[u8], _now: stage::Instant) -> Result<(), Infallible> {
         if !self.sent {
             self.sent = true;
             self.pending.push_back(SessionEvent::NewProgram {
@@ -194,13 +194,13 @@ async fn run_instant(route_handle: Arc<RouteHandle>) -> multimux::Result<()> {
         .with_segment_capacity(nz(8))
         .with_event_capacity(nz(64))
         .with_part_capacity(nz(64));
-    let handshake = HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX));
+    let handshake = HandshakePolicy::establish_by(stage::Instant::from_nanos(u64::MAX));
     let mut driver: IngestDriver<InstantSession> = IngestDriver::new(
         session,
         test_harness::plane::ingest_config(handshake).with_trunk(trunk_config),
     );
     let mut progress = DriverProgress::new();
-    driver.feed(&[], Timestamp::from_nanos(0));
+    driver.feed(&[], stage::Instant::from_nanos(0));
     advance_route(&mut driver, &route_handle, &mut progress).await;
     driver.finish();
     advance_route(&mut driver, &route_handle, &mut progress).await;
@@ -218,13 +218,13 @@ async fn run_hold(route_handle: Arc<RouteHandle>) -> multimux::Result<()> {
         .with_segment_capacity(nz(8))
         .with_event_capacity(nz(64))
         .with_part_capacity(nz(64));
-    let handshake = HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX));
+    let handshake = HandshakePolicy::establish_by(stage::Instant::from_nanos(u64::MAX));
     let mut driver: IngestDriver<InstantSession> = IngestDriver::new(
         session,
         test_harness::plane::ingest_config(handshake).with_trunk(trunk_config),
     );
     let mut progress = DriverProgress::new();
-    driver.feed(&[], Timestamp::from_nanos(0));
+    driver.feed(&[], stage::Instant::from_nanos(0));
     advance_route(&mut driver, &route_handle, &mut progress).await;
     std::future::pending::<()>().await;
     Ok(())
@@ -249,7 +249,7 @@ impl Stage for TickerSession {
         Demand::new(1)
     }
 
-    fn feed(&mut self, _input: &[u8], _now: Timestamp) -> Result<(), Infallible> {
+    fn feed(&mut self, _input: &[u8], _now: stage::Instant) -> Result<(), Infallible> {
         if self.frame == 0 {
             self.pending.push_back(SessionEvent::NewProgram {
                 program: ProgramId(0),
@@ -307,7 +307,7 @@ async fn run_ticker_variant(route_handle: Arc<RouteHandle>, variant: u8) -> mult
         .with_segment_capacity(nz(16))
         .with_event_capacity(nz(64))
         .with_part_capacity(nz(256));
-    let handshake = HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX));
+    let handshake = HandshakePolicy::establish_by(stage::Instant::from_nanos(u64::MAX));
     let mut driver: IngestDriver<TickerSession> = IngestDriver::new(
         session,
         test_harness::plane::ingest_config(handshake).with_trunk(trunk_config),
@@ -316,7 +316,7 @@ async fn run_ticker_variant(route_handle: Arc<RouteHandle>, variant: u8) -> mult
     let mut ticker = tokio::time::interval(Duration::from_millis(1000 / 30));
     loop {
         ticker.tick().await;
-        driver.feed(&[], Timestamp::from_nanos(0));
+        driver.feed(&[], stage::Instant::from_nanos(0));
         advance_route(&mut driver, &route_handle, &mut progress).await;
     }
 }

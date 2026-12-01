@@ -12,9 +12,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use broadcast_common::Timestamp;
 use broadcast_common::bounded::{BoundedReadError, Limit, read_file_bounded};
 use broadcast_common::range::ByteSpan;
+use broadcast_core::stage::Instant;
 use bytes::Bytes;
 use media_plane::ids::SegmentSeq;
 use media_plane::trunk::{SegmentCursor, SegmentCursorItem, SegmentEntry, Trunk};
@@ -133,7 +133,7 @@ pub struct FsRecorder {
     programme_retry: Option<dvb_si::epg::PresentEventChange>,
     stalled: bool,
     init_fed: bool,
-    wall_anchor: Option<(Timestamp, jiff::Timestamp)>,
+    wall_anchor: Option<(Instant, jiff::Timestamp)>,
     store_retries: u8,
 }
 
@@ -301,11 +301,7 @@ impl FsRecorder {
     /// [`FsError::Archive`] when the writer rejects an input; [`FsError::Io`]
     /// for a store failure (the input is retained for the next poll);
     /// [`FsError::Programme`] when the programme roll failed.
-    pub fn poll(
-        &mut self,
-        now: Timestamp,
-        now_wall: Option<jiff::Timestamp>,
-    ) -> Result<(), FsError> {
+    pub fn poll(&mut self, now: Instant, now_wall: Option<jiff::Timestamp>) -> Result<(), FsError> {
         self.stalled = false;
         self.writer
             .set_latest_closed(self.trunk.last_closed_segment());
@@ -459,7 +455,7 @@ impl FsRecorder {
         anchor_wall.checked_add(delta).ok()
     }
 
-    fn process(&mut self, item: &SegmentCursorItem, now: Timestamp) -> Result<Execution, FsError> {
+    fn process(&mut self, item: &SegmentCursorItem, now: Instant) -> Result<Execution, FsError> {
         let wall_time = match item {
             SegmentCursorItem::Segment(entry) => self.wall_of(entry),
             _ => None,
@@ -494,7 +490,7 @@ impl FsRecorder {
         &mut self,
         item: SegmentCursorItem,
         attempts: u8,
-        now: Timestamp,
+        now: Instant,
     ) -> Result<(), FsError> {
         if attempts <= self.store_retries {
             self.retry = Some((item, attempts));
@@ -676,7 +672,7 @@ enum Slot {
 
 struct Waiting {
     backlog: SegmentCursor,
-    retry_at: Timestamp,
+    retry_at: Instant,
     backoff: Duration,
     inherited: Option<FsRecorder>,
 }
@@ -725,7 +721,7 @@ impl RecorderSlot {
             retry,
             slot: Slot::Waiting(Box::new(Waiting {
                 backlog,
-                retry_at: Timestamp::ZERO,
+                retry_at: Instant::ZERO,
                 backoff: retry.first,
                 inherited: None,
             })),
@@ -748,7 +744,7 @@ impl RecorderSlot {
     /// poll has run), when its next attempt is due on the caller's monotonic
     /// clock.
     #[must_use]
-    pub fn retry_at(&self) -> Option<Timestamp> {
+    pub fn retry_at(&self) -> Option<Instant> {
         match &self.slot {
             Slot::Waiting(waiting) => Some(waiting.retry_at),
             _ => None,
@@ -773,7 +769,7 @@ impl RecorderSlot {
     /// A cheap "is there anything to do" check: a start attempt that is due
     /// at `now`, or [`FsRecorder::needs_poll`] once started.
     #[must_use]
-    pub fn needs_poll(&self, now: Timestamp, latest_closed: Option<SegmentSeq>) -> bool {
+    pub fn needs_poll(&self, now: Instant, latest_closed: Option<SegmentSeq>) -> bool {
         match &self.slot {
             Slot::Waiting(waiting) => now >= waiting.retry_at,
             Slot::Started(recorder) => recorder.needs_poll(latest_closed),
@@ -791,11 +787,7 @@ impl RecorderSlot {
     /// next one ([`Self::retry_at`] names when). Any other error creating the
     /// recorder fails the slot for good (the feed is closed). Once started,
     /// as [`FsRecorder::poll`].
-    pub fn poll(
-        &mut self,
-        now: Timestamp,
-        now_wall: Option<jiff::Timestamp>,
-    ) -> Result<(), FsError> {
+    pub fn poll(&mut self, now: Instant, now_wall: Option<jiff::Timestamp>) -> Result<(), FsError> {
         if let Slot::Waiting(waiting) = &self.slot
             && now >= waiting.retry_at
         {
@@ -831,7 +823,7 @@ impl RecorderSlot {
         }
         if let Slot::Waiting(waiting) = &mut self.slot {
             waiting.inherited = handover.recorder;
-            waiting.retry_at = Timestamp::ZERO;
+            waiting.retry_at = Instant::ZERO;
         }
         Ok(())
     }
@@ -844,7 +836,7 @@ impl RecorderSlot {
     pub fn finish(
         mut self,
         attempts: u8,
-        now: Timestamp,
+        now: Instant,
         now_wall: Option<jiff::Timestamp>,
     ) -> Handover {
         let mut error = None;
@@ -906,7 +898,7 @@ impl RecorderSlot {
         config: ArchiveConfig,
         cursor: SegmentCursor,
         attempts: u8,
-        now: Timestamp,
+        now: Instant,
         now_wall: Option<jiff::Timestamp>,
     ) -> Handover {
         let backlog = match &mut self.slot {
@@ -946,7 +938,7 @@ impl RecorderSlot {
         }
     }
 
-    fn start(&mut self, now: Timestamp) -> Result<(), FsError> {
+    fn start(&mut self, now: Instant) -> Result<(), FsError> {
         let Slot::Waiting(waiting) = &mut self.slot else {
             return Ok(());
         };
@@ -1845,7 +1837,7 @@ mod tests {
     fn playlist(segments: usize) -> Arc<PeriodPlaylist> {
         let one = ArchivedSegment::new(
             SegmentSeq::new(0),
-            Timestamp::ZERO,
+            Instant::ZERO,
             std::time::Duration::from_secs(2),
             PeriodNum::new(0),
             ByteSpan::new(0, std::num::NonZeroU64::new(1).expect("nonzero")),

@@ -70,7 +70,7 @@ use std::time::Duration;
 #[cfg(test)]
 use transmux::TrackId;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage;
 use media_plane::ingress::{Dialer, HandshakePolicy, IngestDriver};
 use media_plane::trunk::TrunkConfig;
 use srt_runtime::HandshakeConfig;
@@ -345,7 +345,7 @@ impl<F: FnOnce(&IngestDriver<TsIngestSession>) + Send>
             }
             Err(_) => return StepOutcome::Idle,
         };
-        let now = Timestamp::from_instant(
+        let now = stage::Instant::from_instant(
             self.start.into_std(),
             tokio::time::Instant::now().into_std(),
         );

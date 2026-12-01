@@ -6,14 +6,14 @@
 use super::TsHttpClient;
 use crate::tshttp::Event;
 use crate::tshttp::TsHttpConfig as Config;
-use broadcast_common::stage::Timestamp;
 use broadcast_core::damage::{Damage, DamageKind, DamagePolicy, Severity};
+use broadcast_core::stage::Instant;
 
 const TS_PACKET: usize = 188;
 const CHUNK: usize = 1316;
 
-fn ts(ms: u64) -> Timestamp {
-    Timestamp::from_millis(ms)
+fn ts(ms: u64) -> Instant {
+    Instant::from_millis(ms)
 }
 
 fn fixture() -> Vec<u8> {

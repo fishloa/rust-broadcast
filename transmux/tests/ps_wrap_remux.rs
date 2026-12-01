@@ -10,9 +10,9 @@
 
 #![cfg(feature = "std")]
 
-use broadcast_common::Stage;
 use broadcast_common::clock33::WRAP_33BIT;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
+use broadcast_core::stage::Stage;
 use test_harness::big_media::{ps_pass_span_90k, write_ps_from};
 use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::{DEFAULT_PSI_INTERVAL, DemuxEvent, StreamingPsDemux, TsMuxStage};
@@ -53,7 +53,7 @@ fn remux(start_90k: u64, tag: &str) -> Timeline {
 
     let mut demux = StreamingPsDemux::new(test_harness::collect::ps_limits());
     demux
-        .feed(&data, Timestamp::ZERO)
+        .feed(&data, Instant::ZERO)
         .expect("feed the generated PS");
     demux.finish().expect("finish the demuxer");
     let mut mux = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX);
@@ -61,7 +61,7 @@ fn remux(start_90k: u64, tag: &str) -> Timeline {
     while let Some(event) = demux.poll() {
         match event {
             DemuxEvent::TrackAdded(spec) | DemuxEvent::TrackUpdated(spec) => {
-                mux.feed(MuxInput::Track(Box::new(spec)), Timestamp::ZERO)
+                mux.feed(MuxInput::Track(Box::new(spec)), Instant::ZERO)
                     .expect("announce track");
             }
             DemuxEvent::Sample {
@@ -77,7 +77,7 @@ fn remux(start_90k: u64, tag: &str) -> Timeline {
                         track: track_id,
                         sample,
                     },
-                    Timestamp::ZERO,
+                    Instant::ZERO,
                 )
                 .unwrap_or_else(|error| {
                     panic!(

@@ -26,7 +26,7 @@ use broadcast_codec::{
     AudioFrame, AudioParameters, AudioSamples, ChannelLayout, CodecError, CodecId, CodecParameters,
     Decoder, Encoder, Frame, Packet, SampleLayout,
 };
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::stage::{Instant, Stage};
 use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::{
     CmafMuxStage, CodecConfig, FragmentCut, Sample, TrackId, TrackSpec, TranscodeStage,
@@ -81,11 +81,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut announced = Vec::new();
     let mut rest = Vec::new();
     for spec in &specs {
-        stage.feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)?;
+        stage.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
         collect(&mut stage, &mut announced, &mut rest);
     }
     for (track, sample) in samples {
-        stage.feed(MuxInput::Sample { track, sample }, Timestamp::ZERO)?;
+        stage.feed(MuxInput::Sample { track, sample }, Instant::ZERO)?;
         collect(&mut stage, &mut announced, &mut rest);
     }
     stage.finish()?;
@@ -102,10 +102,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let mut bytes = Vec::new();
     for track in announced {
-        mux.feed(track, Timestamp::ZERO)?;
+        mux.feed(track, Instant::ZERO)?;
     }
     for input in rest {
-        mux.feed(input, Timestamp::ZERO)?;
+        mux.feed(input, Instant::ZERO)?;
         drain(&mut mux, &mut bytes);
     }
     mux.finish()?;

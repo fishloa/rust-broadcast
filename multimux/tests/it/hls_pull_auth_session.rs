@@ -25,7 +25,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use broadcast_auth::{AuthResult, Credentials, RequestContext, Verifier};
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use media_plane::ingress::HandshakePolicy;
 use media_plane::trunk::SampleCursorItem;
 use multimux::route::RouteHandle;
@@ -233,7 +233,7 @@ async fn played_samples(
         .with_segment_capacity(nz(RING))
         .with_event_capacity(nz(RING))
         .with_part_capacity(nz(RING));
-    let handshake = HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX));
+    let handshake = HandshakePolicy::establish_by(Instant::from_nanos(u64::MAX));
     let pulled = run_hls_pull(
         &route,
         config,

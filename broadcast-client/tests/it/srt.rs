@@ -2,12 +2,12 @@ use crate::support::replay::{SampleRec, replay_paced};
 use crate::support::srt_peer::{Cipher, PEER_ISN, SrtPeer};
 use crate::support::srt_sim::{Fate, SEED, SrtSim, config_with_seed};
 use crate::support::udp_host::{TS_PACKET, ts_datagrams};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use url::Url;
 
 /// The harness's microsecond clock as the session's `now`.
-fn stamp(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn stamp(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 use broadcast_client::{
     Config, Error, ErrorKind, Event, Session, SourceKind, SrtEncryption, SrtEntropySeed,

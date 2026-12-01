@@ -7,7 +7,7 @@
 
 use std::time::Instant;
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage;
 use webrtc_runtime::error::MediaError;
 use webrtc_runtime::media::{MediaEvent, MediaTransport, MediaTransportConfig, SetupRole};
 
@@ -18,8 +18,8 @@ const DUMMY_REMOTE_FINGERPRINT: &str = "sha-256 \
 99:aa:bb:cc:dd:ee:ff";
 
 /// The test's clock reading, a second past the transport's epoch.
-fn now() -> Timestamp {
-    Timestamp::from_micros(1_000_000)
+fn now() -> stage::Instant {
+    stage::Instant::from_micros(1_000_000)
 }
 
 fn transport() -> MediaTransport {

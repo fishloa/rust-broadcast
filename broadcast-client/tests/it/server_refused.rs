@@ -8,12 +8,12 @@ use crate::support::dash_sim;
 use url::Url;
 
 use broadcast_client::{Action, Event, MAX_SERVER_REFUSED_REASON_BYTES, Session, Status};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use dash_sim::{Answer, DashSim, Logged};
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 use support::hls_host::{
     BASE_DATE, Host, PLUS_1H, PLUS_30S, Reply, SEC, TS_PLAYLIST_URL, TS_SEG0_URL, TS_SEG1_URL,

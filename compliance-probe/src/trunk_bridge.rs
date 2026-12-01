@@ -33,7 +33,7 @@
 
 use core::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use media_plane::{ByteTap, EventAnchor, EventCursor, EventCursorItem, EventEntry, TapItem};
 use mpeg_ts::resync::TsResync;
 use timed_metadata::{MediaTime, SourcePayload};
@@ -83,9 +83,9 @@ impl Probe {
     /// packets via [`TsResync`] and feeding each to
     /// [`Probe::feed_ts_packet`].
     ///
-    /// `epoch` is the [`Timestamp`] this call treats as t=0 for
+    /// `epoch` is the [`Instant`] this call treats as t=0 for
     /// [`dvb_conformance::ConformanceMonitor`]'s wall-clock contract — pass
-    /// the same value on every call (e.g. the `Timestamp` of the first tap
+    /// the same value on every call (e.g. the `Instant` of the first tap
     /// item this probe ever observed) so the monotonic-non-decreasing
     /// contract holds across calls.
     ///
@@ -103,12 +103,7 @@ impl Probe {
     /// Every packet of one [`TapItem::Data`] chunk gets that chunk's arrival
     /// time, so a large chunk makes the PCR drift estimate skip samples and
     /// 2.3a measure chunk gaps rather than packet gaps.
-    pub fn drain_byte_tap(
-        &mut self,
-        bridge: &mut TrunkBridge,
-        tap: &mut ByteTap,
-        epoch: Timestamp,
-    ) {
+    pub fn drain_byte_tap(&mut self, bridge: &mut TrunkBridge, tap: &mut ByteTap, epoch: Instant) {
         while let Some(item) = tap.poll() {
             match item {
                 TapItem::Lagged { skipped } => {
@@ -307,7 +302,7 @@ mod tests {
             .expect("a non-zero tap capacity is built");
         tap.record(
             bytes::Bytes::copy_from_slice(&data[..TS_PACKET_SIZE * 20]),
-            Timestamp::from_nanos(0),
+            Instant::from_nanos(0),
         );
 
         let mut probe = Probe::new(
@@ -315,7 +310,7 @@ mod tests {
             crate::PcrLimits::new(core::time::Duration::from_secs(10), 0.1),
         );
         let mut bridge = TrunkBridge::default();
-        probe.drain_byte_tap(&mut bridge, &mut tap, Timestamp::ZERO);
+        probe.drain_byte_tap(&mut bridge, &mut tap, Instant::ZERO);
 
         assert_eq!(probe.conformance_stats().packets, 20);
     }
@@ -334,11 +329,11 @@ mod tests {
             ByteTap::new(media_plane::TapPoint::Wire, 2).expect("a non-zero tap capacity is built");
         tap.record(
             bytes::Bytes::copy_from_slice(&data[..after_twenty]),
-            Timestamp::ZERO,
+            Instant::ZERO,
         );
         tap.record(
             bytes::Bytes::copy_from_slice(&data[after_twenty..after_twenty + 100]),
-            Timestamp::ZERO,
+            Instant::ZERO,
         );
 
         let mut probe = Probe::new(
@@ -346,17 +341,17 @@ mod tests {
             crate::PcrLimits::new(core::time::Duration::from_secs(10), 0.1),
         );
         let mut bridge = TrunkBridge::default();
-        probe.drain_byte_tap(&mut bridge, &mut tap, Timestamp::ZERO);
+        probe.drain_byte_tap(&mut bridge, &mut tap, Instant::ZERO);
         assert_eq!(probe.conformance_stats().packets, 20);
 
         for _ in 0..3 {
-            tap.record(bytes::Bytes::from_static(b"x"), Timestamp::ZERO);
+            tap.record(bytes::Bytes::from_static(b"x"), Instant::ZERO);
         }
         tap.record(
             bytes::Bytes::copy_from_slice(&data[after_twenty + 100..after_twenty + TS_PACKET_SIZE]),
-            Timestamp::ZERO,
+            Instant::ZERO,
         );
-        probe.drain_byte_tap(&mut bridge, &mut tap, Timestamp::ZERO);
+        probe.drain_byte_tap(&mut bridge, &mut tap, Instant::ZERO);
 
         assert_eq!(
             probe.conformance_stats().packets,
@@ -373,7 +368,7 @@ mod tests {
         let mut tap =
             ByteTap::new(media_plane::TapPoint::Wire, 2).expect("a non-zero tap capacity is built");
         for i in 0..5u64 {
-            tap.record(bytes::Bytes::from_static(b"x"), Timestamp::from_nanos(i));
+            tap.record(bytes::Bytes::from_static(b"x"), Instant::from_nanos(i));
         }
         let mut probe = Probe::new(
             core::num::NonZeroUsize::MAX,
@@ -382,7 +377,7 @@ mod tests {
         let mut bridge = TrunkBridge::default();
         // Draining must not panic on the Lagged report mixed into the
         // stream, and must proceed to drain what remains.
-        probe.drain_byte_tap(&mut bridge, &mut tap, Timestamp::ZERO);
+        probe.drain_byte_tap(&mut bridge, &mut tap, Instant::ZERO);
     }
 
     /// An event-log cue with a `Media`-resolved anchor and a reference "now"

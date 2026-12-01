@@ -18,7 +18,7 @@ use crate::source::fetch::inactivity::{Expired, Inactivity};
 use crate::source::fetch::resume::{Basis, Parked, Stash};
 use crate::source::fetch::retry::RefusedCapture;
 use broadcast_auth::{AuthDecision, AuthState};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use http::{HeaderMap, StatusCode};
 
 #[derive(Debug, Clone, Copy)]
@@ -158,12 +158,12 @@ impl<P: PurposeKind + PartialEq, X> InFlight<P, X> {
         });
         let deadline = now.checked_add(timeout);
         if let Some(deadline) = deadline {
-            actions.push_back(Action::WakeAt(Timestamp::from_micros(deadline)));
+            actions.push_back(Action::WakeAt(Instant::from_micros(deadline)));
         }
         if req.purpose.is_media()
             && let Some(at) = self.inactivity.arm(conn, now)
         {
-            actions.push_back(Action::WakeAt(Timestamp::from_micros(at)));
+            actions.push_back(Action::WakeAt(Instant::from_micros(at)));
         }
         self.reqs.insert(conn, req);
         if let Some(deadline) = deadline {
@@ -253,7 +253,7 @@ impl<P: PurposeKind + PartialEq, X> InFlight<P, X> {
     ) -> Vec<ConnId> {
         let expired = self.inactive(now);
         for at in expired.wakes {
-            actions.push_back(Action::WakeAt(Timestamp::from_micros(at)));
+            actions.push_back(Action::WakeAt(Instant::from_micros(at)));
         }
         expired.stalled
     }

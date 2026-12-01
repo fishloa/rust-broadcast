@@ -140,7 +140,7 @@ mod tests {
     }
 
     fn handshake() -> HandshakePolicy {
-        HandshakePolicy::establish_by(broadcast_common::Timestamp::from_nanos(u64::MAX))
+        HandshakePolicy::establish_by(broadcast_core::stage::Instant::from_nanos(u64::MAX))
     }
 
     #[test]

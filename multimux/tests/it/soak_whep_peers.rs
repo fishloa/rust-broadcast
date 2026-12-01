@@ -30,7 +30,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 /// The transport's clock reading: a driver's own `Instant` placed on the transport's epoch.
-fn transport_now(media: &MediaTransport) -> broadcast_common::stage::Timestamp {
+fn transport_now(media: &MediaTransport) -> broadcast_core::stage::Instant {
     media.stamp_of(Instant::now())
 }
 
@@ -171,7 +171,7 @@ async fn viewer(
         )
         .with_is_controlling(true),
         cert,
-        broadcast_common::stage::Timestamp::ZERO,
+        broadcast_core::stage::Instant::ZERO,
         webrtc_runtime::media::MediaTransportBounds {
             epoch: std::time::Instant::now(),
             max_remote_candidates: webrtc_runtime::media::MAX_REMOTE_CANDIDATES,

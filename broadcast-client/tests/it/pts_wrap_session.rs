@@ -2,14 +2,14 @@ use crate::support::replay::{bitrate_bps, replay_with_host};
 use crate::support::ts_shift::{PTS_WRAP, Shift, shift_pes};
 use broadcast_client::{Action, BufferEvent, Event, Session};
 use broadcast_common::clock33::PCR_WRAP_27MHZ;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use test_harness::collect::Collected as Media;
 use transmux::{DEFAULT_PSI_INTERVAL, TsMuxStage};
 use url::Url;
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 const WRAP: i64 = 1 << 33;
@@ -235,9 +235,8 @@ fn pts_wrap_between_first_audio_and_first_video_keeps_the_join_contract() {
 /// Mux a whole `Media` through one TS muxer stage.
 fn mux_ts(media: &Media) -> Vec<u8> {
     let mut stage = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX);
-    let out =
-        test_harness::collect::drive(&mut stage, media, broadcast_common::stage::Timestamp::ZERO)
-            .expect("mux to TS");
+    let out = test_harness::collect::drive(&mut stage, media, broadcast_core::stage::Instant::ZERO)
+        .expect("mux to TS");
     let mut bytes = Vec::new();
     for output in out {
         if let transmux::mux_stage::MuxOutput::Bytes(chunk) = output {

@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 
 use dash_runtime::client::{
     Action, DashClient, DashClockPolicy, Error, Failure, FailureClass, Output, ResponseMeta,
@@ -127,7 +127,7 @@ pub fn run(data: &[u8], load: &dyn Fn(&str) -> Vec<u8>) -> bool {
             .saturating_add(skew);
         let read = unix.max(0);
         client.set_wall_clock(
-            Timestamp::from_micros(now_us),
+            Instant::from_micros(now_us),
             jiff::Timestamp::from_microsecond(read).unwrap_or(jiff::Timestamp::UNIX_EPOCH),
         );
     };
@@ -139,7 +139,7 @@ pub fn run(data: &[u8], load: &dyn Fn(&str) -> Vec<u8>) -> bool {
     }
 
     for _ in 0..STEP_BUDGET {
-        while let Some(a) = client.poll(broadcast_common::stage::Timestamp::from_micros(now_us)) {
+        while let Some(a) = client.poll(broadcast_core::stage::Instant::from_micros(now_us)) {
             assert!(!terminal, "an action after a terminal output");
             pending.push_back((a, now_us));
             assert!(pending.len() < PENDING_CAP, "unbounded requests");
@@ -193,8 +193,8 @@ pub fn run(data: &[u8], load: &dyn Fn(&str) -> Vec<u8>) -> bool {
             break;
         };
         let received = now_us.max(sent);
-        let sent = Timestamp::from_micros(sent);
-        let received = Timestamp::from_micros(received);
+        let sent = Instant::from_micros(sent);
+        let received = Instant::from_micros(received);
         let alt = world.mpds[usize::from(aux) % world.mpds.len()].as_slice();
         match action {
             Action::FetchMpd { .. } => {

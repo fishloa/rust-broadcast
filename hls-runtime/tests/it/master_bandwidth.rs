@@ -62,7 +62,7 @@ fn publish_seg_bytes(w: &SegmentWriter, seq: u32, secs: u64, bytes: usize) {
         Bytes::from(vec![0u8; bytes]),
         SegmentSeq::new(seq),
         Duration::from_secs(secs),
-        broadcast_common::Timestamp::from_nanos(u64::from(seq) * 1_000_000_000),
+        broadcast_core::stage::Instant::from_nanos(u64::from(seq) * 1_000_000_000),
         false,
     ))
     .expect("monotonic sequence number");

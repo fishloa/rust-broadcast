@@ -2,12 +2,12 @@
 //! case-insensitive), and what the other kinds do with the same URL.
 
 use broadcast_client::{Action, Error, Session, SourceKind};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use url::Url;
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 fn first_request(url: &str, kind: SourceKind) -> Option<(String, String)> {

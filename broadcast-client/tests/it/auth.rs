@@ -1,14 +1,14 @@
 use broadcast_auth::Scheme as AuthScheme;
 use broadcast_client::{Action, ConnId, Credentials, Event, Session, Status};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use url::Url;
 
 /// How many actions one poll-at-a-stale-instant may yield before it counts as never draining.
 const POLL_BOUND: usize = 32;
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 fn www_authenticate(line: &str) -> http::HeaderMap {

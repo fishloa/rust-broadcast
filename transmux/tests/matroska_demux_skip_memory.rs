@@ -5,8 +5,8 @@
 //! [`BUDGET`].
 #![cfg(all(feature = "std", feature = "matroska"))]
 
-use broadcast_common::Stage;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
+use broadcast_core::stage::Stage;
 use test_alloc::ThreadCapped;
 use transmux::DemuxEvent;
 use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
@@ -38,7 +38,7 @@ fn samples_of(chunks: impl Iterator<Item = Vec<u8>>) -> (usize, usize) {
     let base = ThreadCapped::<BUDGET>::live();
     for chunk in chunks {
         demux
-            .feed(MatroskaInput::Next(&chunk), Timestamp::ZERO)
+            .feed(MatroskaInput::Next(&chunk), Instant::ZERO)
             .expect("feed");
         while let Some(event) = demux.poll() {
             if matches!(event, DemuxEvent::Sample { .. }) {

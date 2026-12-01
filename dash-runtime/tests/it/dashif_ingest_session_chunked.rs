@@ -4,7 +4,7 @@
 //! and the result must not depend on where the byte stream is split.
 //! Real data: the committed `h264-aac.ts` packaged by transmux's own writers.
 
-use broadcast_common::{Stage, Timestamp};
+use broadcast_core::stage::{Instant, Stage};
 use dash_runtime::ingest::{
     DashifIngestSession, IngestError, IngestObject, ManifestFormat, ObjectKind, SessionError,
 };
@@ -71,7 +71,7 @@ fn presentation() -> Fixture {
 }
 
 fn feed(s: &mut DashifIngestSession, kind: ObjectKind, bytes: &[u8]) -> Result<(), SessionError> {
-    s.feed(IngestObject { kind, bytes }, Timestamp::from_nanos(0))
+    s.feed(IngestObject { kind, bytes }, Instant::from_nanos(0))
 }
 
 fn drain(s: &mut DashifIngestSession) -> Vec<SessionEvent> {

@@ -15,9 +15,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::collect::{Collected, drive};
-use broadcast_common::Stage as _;
-use broadcast_common::units::NANOS_PER_SEC;
+use broadcast_core::stage::Stage as _;
 use broadcast_core::timescale::{Rounding, Timescale, rescale_u64};
+use broadcast_core::units::NANOS_PER_SEC;
 use broadcast_core::{Parse, Serialize};
 use rtmp_runtime::flv::{FlvHeader, FlvTag, TagType};
 use transmux::mux_stage::MuxOutput;
@@ -183,7 +183,7 @@ impl TsSegmentStream {
 fn mux_pass(stage: &mut TsMuxStage, media: &Collected) -> Vec<u8> {
     let outputs = expect(
         "mux TS pass",
-        drive(stage, media, broadcast_common::stage::Timestamp::ZERO),
+        drive(stage, media, broadcast_core::stage::Instant::ZERO),
     );
     let mut bytes = Vec::new();
     for output in outputs {
@@ -1213,7 +1213,7 @@ const BIG_FMP4_BITS_PER_BYTE: u32 = 8;
 /// sample's variation bytes make it distinct, so a decrypt that applied the
 /// wrong IV cannot pass a hash comparison.
 fn write_big_fmp4_cenc(path: &Path, opts: &BigFmp4Options) -> BigFmp4 {
-    use broadcast_common::stage::{Stage, Timestamp};
+    use broadcast_core::stage::{Instant, Stage};
     use isobmff::cenc::CencScheme;
     use transmux::cenc_encrypt::{CencEncryptStage, EncryptConfig, SubsamplePolicy};
     use transmux::mux_stage::{MuxInput, MuxOutput};
@@ -1270,7 +1270,7 @@ fn write_big_fmp4_cenc(path: &Path, opts: &BigFmp4Options) -> BigFmp4 {
     );
     expect(
         "announce the source track to the encrypt stage",
-        encrypt.feed(MuxInput::Track(Box::new(spec)), Timestamp::ZERO),
+        encrypt.feed(MuxInput::Track(Box::new(spec)), Instant::ZERO),
     );
     let protected = expect(
         "the encrypt stage emits the announced track",
@@ -1291,7 +1291,7 @@ fn write_big_fmp4_cenc(path: &Path, opts: &BigFmp4Options) -> BigFmp4 {
     );
     expect(
         "announce the protected track to the CMAF muxer",
-        mux.feed(MuxInput::Track(Box::new(protected)), Timestamp::ZERO),
+        mux.feed(MuxInput::Track(Box::new(protected)), Instant::ZERO),
     );
 
     let mut file = BufWriter::new(expect("create big CENC fmp4", File::create(path)));
@@ -1318,20 +1318,20 @@ fn write_big_fmp4_cenc(path: &Path, opts: &BigFmp4Options) -> BigFmp4 {
                     track: TrackId::new(BIG_FMP4_CENC_TRACK),
                     sample,
                 },
-                Timestamp::ZERO,
+                Instant::ZERO,
             ),
         );
         while let Some(input) = encrypt.poll() {
             if let MuxInput::Sample { track, sample } = input {
                 expect(
                     "mux one protected sample",
-                    mux.feed(MuxInput::Sample { track, sample }, Timestamp::ZERO),
+                    mux.feed(MuxInput::Sample { track, sample }, Instant::ZERO),
                 );
             }
         }
         expect(
             "close the fragment",
-            mux.feed(MuxInput::Flush, Timestamp::ZERO),
+            mux.feed(MuxInput::Flush, Instant::ZERO),
         );
         while let Some(output) = mux.poll() {
             match output {
@@ -1732,7 +1732,7 @@ pub fn write_big_mkv(path: &Path, source_fixture: &Path, target_bytes: u64) -> B
             "announce Matroska track",
             stage.feed(
                 transmux::mux_stage::MuxInput::Track(Box::new(track.spec.clone())),
-                broadcast_common::Timestamp::ZERO,
+                broadcast_core::stage::Instant::ZERO,
             ),
         );
     }
@@ -1772,7 +1772,7 @@ pub fn write_big_mkv(path: &Path, source_fixture: &Path, target_bytes: u64) -> B
                             track: track.spec.track_id,
                             sample: sample.clone(),
                         },
-                        broadcast_common::Timestamp::ZERO,
+                        broadcast_core::stage::Instant::ZERO,
                     ),
                 );
                 while let Some(output) = stage.poll() {

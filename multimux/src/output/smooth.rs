@@ -55,7 +55,7 @@ use axum::extract::{OriginalUri, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use bytes::Bytes;
 use hls_runtime::server::{DEFAULT_TRACK_ID, HlsBody, HlsOrigin, HlsRequest};
 use media_plane::egress::{AwaitPolicy, EgressResponse, ServedEgress};
@@ -197,8 +197,8 @@ fn segment_bytes(ll_hls: &HlsOrigin, public_seq: u64) -> Option<Bytes> {
                 transmux::Container::Fmp4.segment_extension(),
             ),
         },
-        Timestamp::from_nanos(0),
-        AwaitPolicy::new(Timestamp::from_nanos(u64::MAX)),
+        Instant::from_nanos(0),
+        AwaitPolicy::new(Instant::from_nanos(u64::MAX)),
     ) {
         EgressResponse::Ready {
             body: HlsBody::Resource(bytes),

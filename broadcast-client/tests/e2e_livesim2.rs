@@ -17,11 +17,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use url::Url;
 
 use broadcast_client::{Action, Config, ConnId, DashClockPolicy, Event, Session, TransportError};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage;
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> stage::Instant {
+    stage::Instant::from_micros(us)
 }
 
 const PINNED_VERSION: &str = "v1.15.2";
@@ -356,7 +356,7 @@ fn play(port: u16, shape: &Shape) -> Observed {
     while start.elapsed() < RUN {
         let now = mono();
         let mut pending = Vec::new();
-        let mut wake: Option<Timestamp> = None;
+        let mut wake: Option<stage::Instant> = None;
         while let Some(action) = session.poll(ts(now)) {
             match action {
                 Action::HttpRequest {

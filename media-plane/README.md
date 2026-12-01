@@ -100,12 +100,12 @@ assert!(timed > 0, "real H.264 and AAC samples came out of the trunk");
 The byte layer's multi-input primitive, with two UDP-style sources reduced to one stream:
 
 ```rust
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use bytes::Bytes;
 use media_plane::{ByteMerge, MergePolicy, SourceId};
 
 let mut merge = ByteMerge::new(MergePolicy::FirstArrival, 2, /* max_queued */ 64).unwrap();
-merge.feed(SourceId(0), Bytes::from_static(b"ts-packet"), Timestamp::ZERO).unwrap();
+merge.feed(SourceId(0), Bytes::from_static(b"ts-packet"), Instant::ZERO).unwrap();
 let (msg, _at) = merge.poll().expect("one message queued");
 assert_eq!(&msg[..], b"ts-packet");
 ```
@@ -114,7 +114,7 @@ The full ingress to `Trunk` to cursor pipeline, driven by `IngestDriver` against
 
 ## What is implemented
 
-- **Byte layer:** `ByteStage` (pre-demux byte-to-byte work, a specialisation of `broadcast_common::Stage`), `ByteTap` (non-blocking positional observer for conformance and analysis, with `Lagged`), `ByteMerge` (the single bounded N-to-1 primitive, with `MergePolicy::FirstArrival` and `Failover`; messages, not a byte soup).
+- **Byte layer:** `ByteStage` (pre-demux byte-to-byte work, a specialisation of `broadcast_core::stage::Stage`), `ByteTap` (non-blocking positional observer for conformance and analysis, with `Lagged`), `ByteMerge` (the single bounded N-to-1 primitive, with `MergePolicy::FirstArrival` and `Failover`; messages, not a byte soup).
 - **`Trunk`:** dual-retention sample ring (`Timed`, `Sparse`), segment log with pinning cursors for lossless DVR (`pin_segments`, `ArchiveOverrun` policy instead of writer back-pressure), live part log, 90 kHz event log (`EventCursor`, `EventAnchor`, `events_between`, `events_in_segment`), reader wake through `listen()`, single-writer enforcement with handover across reconnects, `time_anchor()`, `open_segment` (the lowest segment above the last closed one that has resident parts).
 - **Typed ids (`ids`):** `SegmentSeq` and `PartIndex` newtypes with checked arithmetic (`checked_next`, `checked_add`, `checked_sub`, `checked_distance_from`), explicit `wrapping_next` and `saturating_next`, and no overflowing operators. Tracks are `transmux::TrackId`. A swapped segment/part argument is a compile error.
 - **`ingress`:** `Dialer`, `Listener`, `IngestSession`, `IngestDriver`, `ListenDriver`, `DialSupervisor`, `ReconnectPolicy`, `HandshakePolicy`, `HealthState`, with a `max_programs` bound on how many trunks one session may mint.
@@ -151,7 +151,7 @@ would be corrupted) and a program with no admitted tracks.
 
 ## Related crates
 
-Depends on `broadcast-common` (`Stage`, `Timestamp`, `Demand`), `transmux` (the neutral IR and `TrackId`) and `timed-metadata` (event model). Consumed by `hls-runtime` (`HlsOrigin` as a `ServedEgress`) and `multimux` (origins and the DVR recorder), and by `compliance-probe` (a `Trunk`/`ByteTap` consumer). The design document is `docs/superpowers/specs/2026-07-26-media-plane-architecture.md` in the workspace.
+Depends on `broadcast-common` (`Stage`, `Instant`, `Demand`), `transmux` (the neutral IR and `TrackId`) and `timed-metadata` (event model). Consumed by `hls-runtime` (`HlsOrigin` as a `ServedEgress`) and `multimux` (origins and the DVR recorder), and by `compliance-probe` (a `Trunk`/`ByteTap` consumer). The design document is `docs/superpowers/specs/2026-07-26-media-plane-architecture.md` in the workspace.
 
 ## MSRV and licence
 

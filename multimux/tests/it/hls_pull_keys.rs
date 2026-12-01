@@ -18,7 +18,7 @@ use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use broadcast_auth::Credentials;
 use broadcast_client::ErrorKind;
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use futures_util::StreamExt;
 use media_plane::ingress::HandshakePolicy;
 use multimux::MultimuxError;
@@ -301,7 +301,7 @@ async fn assert_key_is_retried_not_stalled_not_ingested(playlist_url: &str, key_
         .with_segment_capacity(nz(RING))
         .with_event_capacity(nz(RING))
         .with_part_capacity(nz(RING));
-    let handshake = HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX));
+    let handshake = HandshakePolicy::establish_by(Instant::from_nanos(u64::MAX));
     let task = {
         let route_handle = Arc::clone(&route_handle);
         tokio::spawn(async move {
@@ -371,7 +371,7 @@ async fn ingest(
         .with_segment_capacity(nz(RING))
         .with_event_capacity(nz(RING))
         .with_part_capacity(nz(RING));
-    let handshake = HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX));
+    let handshake = HandshakePolicy::establish_by(Instant::from_nanos(u64::MAX));
     let result = tokio::time::timeout(
         RUN_CEILING,
         run_hls_pull(

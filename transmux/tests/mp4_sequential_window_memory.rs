@@ -10,7 +10,7 @@ use std::fs::File;
 use std::io::Read;
 use std::num::NonZeroUsize;
 
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::stage::{Instant, Stage};
 use test_alloc::ThreadCapped;
 use test_harness::big_media::{BigMp4Options, write_big_mp4};
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
@@ -72,7 +72,7 @@ fn a_forward_only_progressive_mp4_emits_within_the_read_window() {
         }
         fed += read as u64;
         demux
-            .feed(Mp4Input::Next(&buffer[..read]), Timestamp::ZERO)
+            .feed(Mp4Input::Next(&buffer[..read]), Instant::ZERO)
             .expect("feed");
     }
     demux.finish().expect("finish");

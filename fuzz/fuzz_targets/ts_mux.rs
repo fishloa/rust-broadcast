@@ -1,7 +1,7 @@
 #![no_main]
 
-use broadcast_common::Stage;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Stage;
+use broadcast_core::stage::Instant;
 use libfuzzer_sys::fuzz_target;
 use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::{DEFAULT_PSI_INTERVAL, DemuxEvent, StreamingPsDemux, TsMuxStage};
@@ -46,7 +46,7 @@ fuzz_target!(|data: &[u8]| {
         ) << 15,
     ];
     // A framed unit the demuxer refuses is a typed error, never a panic.
-    let _ = demux.feed(&stream, Timestamp::ZERO);
+    let _ = demux.feed(&stream, Instant::ZERO);
     let mut seen = 0_usize;
     while let Some(event) = demux.poll() {
         let input = match event {
@@ -70,7 +70,7 @@ fuzz_target!(|data: &[u8]| {
             _ => continue,
         };
         seen += 1;
-        if mux.feed(input, Timestamp::ZERO).is_err() {
+        if mux.feed(input, Instant::ZERO).is_err() {
             continue;
         }
         while let Some(output) = Stage::poll(&mut mux) {

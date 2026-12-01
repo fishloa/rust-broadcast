@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage;
 use bytes::Bytes;
 use dvb_si::descriptors::DescriptorLoop;
 use dvb_si::epg::{PresentEventChange, PresentEventTracker};
@@ -116,7 +116,7 @@ pub fn segment_at(seq: u32, len: usize, at_ns: u64, discontinuous: bool) -> Segm
         Bytes::from(vec![0xABu8; len]),
         SegmentSeq::new(seq),
         Duration::from_secs(2),
-        Timestamp::from_nanos(at_ns),
+        stage::Instant::from_nanos(at_ns),
         discontinuous,
     )
 }
@@ -125,7 +125,7 @@ pub fn segment_at(seq: u32, len: usize, at_ns: u64, discontinuous: bool) -> Segm
 #[cfg(feature = "fs")]
 pub fn poll_fed(
     recorder: &mut dvr_runtime::fs::FsRecorder,
-    now: Timestamp,
+    now: stage::Instant,
     wall: Option<jiff::Timestamp>,
     inits: &[dvr_runtime::writer::InitGeneration],
 ) -> Result<(), dvr_runtime::fs::FsError> {
@@ -225,7 +225,7 @@ pub fn evicted(events: &[WriterEvent]) -> Vec<dvr_runtime::PeriodNum> {
 
 pub fn step_item(
     writer: &mut ArchiveWriter,
-    now: Timestamp,
+    now: stage::Instant,
     wall: Option<jiff::Timestamp>,
     item: media_plane::trunk::SegmentCursorItem,
 ) -> (dvr_runtime::writer::Plan, Vec<StoreOp>) {
@@ -240,7 +240,7 @@ pub fn step_item(
 
 pub fn step_item_fail(
     writer: &mut ArchiveWriter,
-    now: Timestamp,
+    now: stage::Instant,
     wall: Option<jiff::Timestamp>,
     item: media_plane::trunk::SegmentCursorItem,
     at_op: usize,
@@ -327,7 +327,7 @@ pub fn write_archive(
         writer
             .publish_segment(segment_at(first_seq + i, 100, at, false))
             .expect("publish");
-        crate::support::poll_fed(&mut recorder, Timestamp::from_nanos(at), None, inits)
+        crate::support::poll_fed(&mut recorder, stage::Instant::from_nanos(at), None, inits)
             .expect("poll");
     }
 }

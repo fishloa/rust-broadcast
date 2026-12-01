@@ -223,11 +223,11 @@ async fn main() {
     );
 
     // ---- 2. Build the media transport (our own crate's public API) --------
-    // The caller's monotonic clock: a `Timestamp` counted in microseconds from this starting
+    // The caller's monotonic clock: a `broadcast_core::stage::Instant` counted in microseconds from this starting
     // instant, exactly what `media-plane` drivers hand a stage.
     let clock_start = std::time::Instant::now();
     let now =
-        || broadcast_common::stage::Timestamp::from_instant(clock_start, std::time::Instant::now());
+        || broadcast_core::stage::Instant::from_instant(clock_start, std::time::Instant::now());
     let local_ice_ufrag = rand_token(8);
     let local_ice_pwd = rand_token(24);
     let mut media = MediaTransport::new(

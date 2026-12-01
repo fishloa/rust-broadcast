@@ -20,8 +20,8 @@
 //! 5. A `None`-timed (section-carried) sample is never given a fabricated
 //!    timestamp by any stage.
 
-use broadcast_common::Stage;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
+use broadcast_core::stage::Stage;
 use broadcast_core::timescale::Timescale;
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 use isobmff::nalu_types::{AvcPps, AvcSps};
@@ -98,7 +98,7 @@ where
     let mut out = Vec::new();
     for sample in &track.samples {
         stage
-            .feed((track.spec.track_id, sample.clone()), Timestamp::ZERO)
+            .feed((track.spec.track_id, sample.clone()), Instant::ZERO)
             .expect("feed");
     }
     stage.finish().expect("finish");
@@ -120,10 +120,7 @@ where
     S: for<'a> Stage<In<'a> = MuxInput, Out = MuxInput, Error = transmux::Error>,
 {
     stage
-        .feed(
-            MuxInput::Track(Box::new(track.spec.clone())),
-            Timestamp::ZERO,
-        )
+        .feed(MuxInput::Track(Box::new(track.spec.clone())), Instant::ZERO)
         .expect("announce");
     for sample in &track.samples {
         stage
@@ -132,7 +129,7 @@ where
                     track: track.spec.track_id,
                     sample: sample.clone(),
                 },
-                Timestamp::ZERO,
+                Instant::ZERO,
             )
             .expect("feed");
     }
