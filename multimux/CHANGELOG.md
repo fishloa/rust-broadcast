@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- Catch-up resolves `?program=N` to the archive the recorder writes through the same `dvr_runtime::layout::ProgramArchive::select`, with the route's multi-program flag, so a one-programme MPTS without a service id is read from the archive it was recorded into (#4442).
+- The archive init file name is parsed by `dvr_runtime::layout::parse_init_file_name` (#4443).
+- `dvr.max_queued_inits` (default 64) bounds the init generations a recorder's feed queues (#4362).
+
 - A range reply slices the source `Bytes` instead of copying the span (#4469).
 - The in-progress segment path no longer prints a request-controlled name to stderr, and a guard bans `eprintln!` in production code (#4468).
 - A program moved to its own archive archives its backlog against the init each segment was closed under (#4455).

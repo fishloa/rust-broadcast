@@ -191,3 +191,50 @@ fn the_layout_names_every_file_and_classifies_it_back() {
         Some(dvr_runtime::PeriodNum::new(2))
     );
 }
+
+#[test]
+fn an_init_file_name_classifies_back_to_its_period_and_nothing_else_does() {
+    use dvr_runtime::layout::{init_file_name, parse_init_file_name};
+    for number in [0, 7, u32::MAX] {
+        let period = dvr_runtime::PeriodNum::new(number);
+        let name = init_file_name(period, ArchiveContainer::Fmp4).expect("fMP4 has an init");
+        assert_eq!(parse_init_file_name(&name), Some(period));
+    }
+    for name in [
+        "init-p01.mp4",
+        "init-p+1.mp4",
+        "init-p-1.mp4",
+        "init-p.mp4",
+        "init-p4294967296.mp4",
+        "init-p7.m4s",
+        "p7.mp4",
+        "init-p7.mp4.tmp",
+    ] {
+        assert_eq!(parse_init_file_name(name), None, "{name}");
+    }
+}
+
+#[test]
+fn the_archive_of_a_program_depends_on_service_and_multi_program_only() {
+    use dvr_runtime::layout::ProgramArchive;
+    const PROGRAM: u16 = 1538;
+    const OTHER: u16 = 1539;
+    for multi_program in [false, true] {
+        assert_eq!(
+            ProgramArchive::select(PROGRAM, Some(PROGRAM), multi_program),
+            ProgramArchive::Default
+        );
+        assert_eq!(
+            ProgramArchive::select(PROGRAM, Some(OTHER), multi_program),
+            ProgramArchive::Program(PROGRAM)
+        );
+    }
+    assert_eq!(
+        ProgramArchive::select(PROGRAM, None, false),
+        ProgramArchive::Default
+    );
+    assert_eq!(
+        ProgramArchive::select(PROGRAM, None, true),
+        ProgramArchive::Program(PROGRAM)
+    );
+}

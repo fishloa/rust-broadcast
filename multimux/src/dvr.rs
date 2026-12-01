@@ -143,15 +143,11 @@ pub(crate) fn program_archive(
     let Some(program_number) = program_number else {
         return (program == crate::route::SPTS_PROGRAM_ID).then_some(ProgramArchive::Default);
     };
-    let default = match dvb_service_id {
-        Some(service) => service == program_number,
-        None => !multi_program,
-    };
-    Some(if default {
-        ProgramArchive::Default
-    } else {
-        ProgramArchive::Program(program_number)
-    })
+    Some(ProgramArchive::select(
+        program_number,
+        dvb_service_id,
+        multi_program,
+    ))
 }
 
 /// The archived sequence floor of each program archive of a route; a program

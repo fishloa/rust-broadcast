@@ -777,7 +777,8 @@ impl ProgramServing {
                 cfg.final_poll_attempts
             });
         let dvr_feed = described.as_ref().map(|(_, _, config, _)| {
-            let feed = dvr_runtime::RecorderFeed::new(config.programme_service, config.max_queued_inits);
+            let feed =
+                dvr_runtime::RecorderFeed::new(config.programme_service, config.max_queued_inits);
             if let Some(init) = previous.and_then(|p| p.init.clone()) {
                 feed.on_init(media_plane::ids::SegmentSeq::new(0), init);
             }
@@ -2559,6 +2560,10 @@ impl RouteHandle {
     /// built once at [`Self::publish_program`] time.
     pub(crate) fn catchup_scans(&self) -> &std::sync::OnceLock<Arc<tokio::sync::Semaphore>> {
         &self.catchup_scans
+    }
+
+    pub(crate) fn multi_program(&self) -> bool {
+        self.multi_program.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     pub(crate) fn dvr_config(&self) -> Option<&crate::dvr::DvrConfig> {

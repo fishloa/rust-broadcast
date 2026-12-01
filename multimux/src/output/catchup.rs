@@ -208,11 +208,10 @@ impl ProgramSelector {
     /// default), `<route>@<program_number>` otherwise.
     fn archive(self, route: &RouteHandle) -> ProgramArchive {
         let service = route.dvr_config().and_then(|config| config.dvb_service_id);
-        match self.program_number() {
-            None => ProgramArchive::Default,
-            Some(program_number) if Some(program_number) == service => ProgramArchive::Default,
-            Some(program_number) => ProgramArchive::Program(program_number),
-        }
+        self.program_number()
+            .map_or(ProgramArchive::Default, |program_number| {
+                ProgramArchive::select(program_number, service, route.multi_program())
+            })
     }
 
     fn is_default(self) -> bool {
@@ -224,18 +223,6 @@ impl ProgramSelector {
         self.program_number()
             .map_or_else(String::new, |n| format!("?program={n}"))
     }
-}
-
-/// The period file `catchup/init-p{N}.mp4` names: an archived period's init.
-fn parse_init_filename(file: &str) -> Option<PeriodNum> {
-    let digits = file.strip_prefix("init-p")?.strip_suffix(".mp4")?;
-    let number: u32 = digits.parse().ok()?;
-    if number.to_string() != digits {
-        return None;
-    }
-    let period = PeriodNum::new(number);
-    let name = dvr_runtime::layout::init_file_name(period, dvr_runtime::ArchiveContainer::Fmp4)?;
-    (name == file).then_some(period)
 }
 
 /// `p{N}.m3u8` -> `N`.
@@ -767,7 +754,7 @@ async fn catchup_resource(
     Query(program): Query<ProgramSelector>,
 ) -> Response {
     let ext = container_ext(route.container());
-    if let Some(period) = parse_init_filename(&file) {
+    if let Some(period) = dvr_runtime::layout::parse_init_file_name(&file) {
         return catchup_init(&route, program.archive(&route), period).await;
     }
     if file.starts_with(LIVE_INIT_PREFIX) {
@@ -1193,6 +1180,18 @@ mod tests {
         Query(ProgramSelector {
             program: Some(program_number),
         })
+    }
+
+    #[test]
+    fn a_program_of_a_one_programme_input_without_a_service_id_reads_the_default_archive() {
+        let tmp = temp_dir();
+        let route = RouteHandle::new(RouteConfig::default())
+            .with_name("single")
+            .with_dvr(dvr_config(&tmp));
+        let selector = ProgramSelector {
+            program: Some(1538),
+        };
+        assert_eq!(selector.archive(&route), ProgramArchive::Default);
     }
 
     fn playlist_query(program_number: u16) -> Query<CatchupPlaylistQuery> {

@@ -10,6 +10,10 @@ All notable changes to this crate are documented here. The format follows
 
 - `ArchiveConfig::new` takes `max_queued_inits` (new field `ArchiveConfig::max_queued_inits`) and `RecorderFeed::new` takes it as its second argument: the init generations a feed holds while the recorder is not polling are capped at the caller's number, the oldest dropped first and reported as `WriterEvent::InitsDropped` (`RecorderFeed::inits_dropped`, `ArchiveWriter::note_inits_dropped`). `RecorderFeed` no longer implements `Default` (#4362).
 
+### Added
+
+- `layout::ProgramArchive::select(program_number, dvb_service_id, multi_program)`: the one rule for which archive a program records into and is read from (#4442); `layout::parse_init_file_name`, the inverse of `init_file_name` (#4443).
+
 ### Fixed
 
 - `ArchiveWriter` evaluates retention on the live closed-period ledger instead of cloning it for every planned segment (#4364).
