@@ -573,7 +573,7 @@ The read side of DASH, kept below the container hub: a bounded, namespace-aware 
 - **Cargo description:** MPEG-DASH (ISO/IEC 23009-1) manifest syntax: the MPD model, its bounded parser, the SegmentTemplate substitution grammar and the xs:duration reader. Parsing only, no client.
 - **Version (in-tree):** 0.3.0 · **Status:** not on crates.io · **`no_std` proven in CI:** no · **Layer:** 2
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core)
-- **Used by (workspace):** [`dash-runtime`](#dash-runtime), [`media-doctor`](#media-doctor), [`multimux`](#multimux), [`transmux`](#transmux)
+- **Used by (workspace):** [`dash-runtime`](#dash-runtime), [`media-doctor`](#media-doctor), [`multimux`](#multimux), [`test-harness`](#test-harness), [`transmux`](#transmux)
 - **Links:** [README](../broadcast-dash/README.md) · [CHANGELOG](../broadcast-dash/CHANGELOG.md)
 
 #### buffering-runtime
@@ -985,7 +985,7 @@ One copy of the DASH loopback simulator (world/synth/capture/loopback), the RTMP
 - **Standards:** n/a
 - **Cargo description:** Shared test harnesses for workspace integration tests (unpublished).
 - **Version (in-tree):** 0.1.0 · **Status:** internal, `publish = false` · **`no_std` proven in CI:** no · **Layer:** 8
-- **Depends on (workspace):** [`broadcast-bitstream`](#broadcast-bitstream), [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`broadcast-matroska`](#broadcast-matroska), [`dash-runtime`](#dash-runtime), [`isobmff`](#isobmff), [`mpeg-pes`](#mpeg-pes), [`mpeg-ps`](#mpeg-ps), [`rtmp-runtime`](#rtmp-runtime), [`test-fixtures`](#test-fixtures), [`transmux`](#transmux)
+- **Depends on (workspace):** [`broadcast-bitstream`](#broadcast-bitstream), [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`broadcast-dash`](#broadcast-dash), [`broadcast-matroska`](#broadcast-matroska), [`dash-runtime`](#dash-runtime), [`isobmff`](#isobmff), [`mpeg-pes`](#mpeg-pes), [`mpeg-ps`](#mpeg-ps), [`rtmp-runtime`](#rtmp-runtime), [`test-fixtures`](#test-fixtures), [`transmux`](#transmux)
 - **Used by (workspace):** none
 
 ### Dependency layers
