@@ -238,6 +238,8 @@ const DSI_FRAME_RATE_INDEX_BITS: usize = 4;
 const FS_INDEX_44100: u8 = 0;
 /// `frame_rate_index` 13: the native 2 048-sample frame — Table E.1.
 const FRAME_RATE_INDEX_NATIVE: u8 = 13;
+/// `sample_delta` of the native 2 048-sample frame — Table E.1.
+const NATIVE_SAMPLE_DELTA: u32 = 2048;
 const BASE_44100: u32 = 44_100;
 const BASE_48000: u32 = 48_000;
 /// Media time scale Table E.1 offers for 29.97, 59.94 and 119.88 frame rates
@@ -263,18 +265,21 @@ impl Ac4FrameTiming {
     pub fn from_dsi(dsi: &[u8]) -> Result<Self> {
         let mut pos = 0usize;
         let _ = read_bits(dsi, &mut pos, DSI_VERSION_BITS, "ac4_dsi_version")?;
-        let bitstream_version =
-            read_bits(dsi, &mut pos, DSI_BITSTREAM_VERSION_BITS, "bitstream_version")? as u8;
+        let bitstream_version = read_bits(
+            dsi,
+            &mut pos,
+            DSI_BITSTREAM_VERSION_BITS,
+            "bitstream_version",
+        )? as u8;
         let fs_index = read_bits(dsi, &mut pos, DSI_FS_INDEX_BITS, "fs_index")? as u8;
         let frame_rate_index =
             read_bits(dsi, &mut pos, DSI_FRAME_RATE_INDEX_BITS, "frame_rate_index")? as u8;
-        let (timescale, sample_delta) = timing_row(fs_index, frame_rate_index).ok_or(
-            Error::InvalidValue(InvalidValue {
+        let (timescale, sample_delta) =
+            timing_row(fs_index, frame_rate_index).ok_or(Error::InvalidValue(InvalidValue {
                 field: "frame_rate_index",
                 value: u64::from(frame_rate_index),
                 reason: "reserved in Table E.1 for this fs_index",
-            }),
-        )?;
+            }))?;
         Ok(Self {
             bitstream_version,
             fs_index,
@@ -327,7 +332,8 @@ impl Ac4FrameTiming {
 
 fn timing_row(fs_index: u8, frame_rate_index: u8) -> Option<(u32, u32)> {
     if fs_index == FS_INDEX_44100 {
-        return (frame_rate_index == FRAME_RATE_INDEX_NATIVE).then_some((BASE_44100, 2048));
+        return (frame_rate_index == FRAME_RATE_INDEX_NATIVE)
+            .then_some((BASE_44100, NATIVE_SAMPLE_DELTA));
     }
     Some(match frame_rate_index {
         0 => (BASE_48000, 2002),
@@ -343,7 +349,7 @@ fn timing_row(fs_index: u8, frame_rate_index: u8) -> Option<(u32, u32)> {
         10 => (BASE_48000, 480),
         11 => (TIMESCALE_240K, 2002),
         12 => (BASE_48000, 400),
-        FRAME_RATE_INDEX_NATIVE => (BASE_48000, 2048),
+        FRAME_RATE_INDEX_NATIVE => (BASE_48000, NATIVE_SAMPLE_DELTA),
         _ => return None,
     })
 }

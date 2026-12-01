@@ -235,7 +235,11 @@ pub fn vvc_config_from_parameter_sets(
             alloc::vec![vps],
         ));
     }
-    arrays.push(VvcNalArray::new(true, VvcNalUnitType::SPS, alloc::vec![sps]));
+    arrays.push(VvcNalArray::new(
+        true,
+        VvcNalUnitType::SPS,
+        alloc::vec![sps],
+    ));
     if let Some(pps) = pps {
         arrays.push(VvcNalArray::new(
             true,
