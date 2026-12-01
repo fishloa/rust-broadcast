@@ -3,8 +3,8 @@
 [![Crates.io](https://img.shields.io/crates/v/caption-convert.svg)](https://crates.io/crates/caption-convert)
 [![docs.rs](https://img.shields.io/docsrs/caption-convert)](https://docs.rs/caption-convert)
 
-Convert CEA-608/708 and EBU Teletext captions to WebVTT and SRT, and convert
-WebVTT <-> SRT. Built on this workspace's already-shipped decoders (`cc-data`,
+Convert CEA-608/708, EBU Teletext and TTML / IMSC 1.1 Text captions to WebVTT and
+SRT, CEA-608/708, Teletext, WebVTT and SRT to IMSC 1.1 Text, and WebVTT <-> SRT. Built on this workspace's already-shipped decoders (`cc-data`,
 `dvb-vbi`) rather than re-implementing them, and it owns the cue side: the
 608/708/Teletext cue extractors, the WebVTT writer and the shared
 WebVTT/SRT timestamp grammar.
@@ -29,12 +29,18 @@ caption-extraction tools.
 - DVB bitmap to IMSC Image Profile is possible in principle (re-encode the pixels)
   but needs an RLE + CLUT + compositing + PNG pipeline that is not built:
   `Not implemented`.
-- **TTML / IMSC is not converted to WebVTT, SRT or Image** (`Not implemented`).
-  The only TTML row answered is TTML/IMSC to IMSC Text, the identity case, served
-  directly by the `ttml-subtitle` crate.
-- 608/708/Teletext to IMSC Text is `Not implemented`; to IMSC Image is `Unsupported`.
-- 608/708/Teletext output is lossy: placement, styling and window geometry are
-  dropped; cue times are the carrying frame / packet PTS.
+- **TTML / IMSC is not converted to IMSC Image** (`Not implemented`); TTML/IMSC to
+  IMSC Text is the identity case, served directly by the `ttml-subtitle` crate.
+- 608/708/Teletext to IMSC Image is `Unsupported`.
+- TTML / IMSC to WebVTT / SRT is lossy: colours, fonts, ruby annotations, span
+  timing, hidden content, justified text, region placement, `tts:textAlign` and
+  `tts:displayAlign` are dropped, each as a typed entry in the returned `ConversionReport`;
+  SRT also drops placement, alignment and identifiers. TTML timing on a `clock`
+  time base or SMPTE drop-frame timecode is refused (no media timeline).
+- 608/708/Teletext output is lossy: styling and window geometry are dropped; only
+  CEA-608 carries its caption-grid row and column through to IMSC regions (708
+  window geometry and Teletext rows are not extracted, reported as
+  `PlacementUnavailable`); cue times are the carrying frame / packet PTS.
 
 ## Standards supported
 
@@ -45,19 +51,19 @@ caption-extraction tools.
 | W3C WebVTT | curated rules `private/specs-verified/rules/webvtt-rules.md` | write and parse cues; cue settings, `NOTE`/`STYLE`/`REGION` flagged lossy on conversion to SRT | Partial | no cue-setting emission |
 | SRT (SubRip) | no formal specification; de facto ffmpeg/VLC-compatible form | index, `hh:mm:ss,ttt --> hh:mm:ss,ttt`, blank-line separated | Full for that form | `.` millisecond separator accepted on parse |
 | ETSI EN 300 743 DVB subtitling | V1.6.1 (`dvb-subtitle`) | bitmap | Not converted | see above |
-| W3C TTML2 / IMSC 1.1 | see `ttml-subtitle` | identity row only | Not implemented as a conversion | |
+| W3C TTML2 / IMSC 1.1 | see `ttml-subtitle` | source: timing, text, bold/italic/underline, WebVTT cue identifier; target: IMSC 1.1 Text with tick times and regions | Partial (lossy) | feature `ttml`; the IMSC Text output is validated with `ttml-subtitle`'s own validator (self-validation, no independent tool) |
 
 ### Conversion matrix
 
 | from \ to | WebVTT | SRT | IMSC Text | IMSC Image |
 |---|---|---|---|---|
-| CEA-608 | Lossy | Lossy | Not implemented | Unsupported |
-| CEA-708 | Lossy | Lossy | Not implemented | Unsupported |
-| Teletext | Lossy | Lossy | Not implemented | Unsupported |
+| CEA-608 | Lossy | Lossy | Lossy (regions from PAC row/column) | Unsupported |
+| CEA-708 | Lossy | Lossy | Lossy (default region) | Unsupported |
+| Teletext | Lossy | Lossy | Lossy (default region) | Unsupported |
 | DVB bitmap subtitle | **Unsupported** | **Unsupported** | **Unsupported** | Not implemented |
-| TTML/IMSC | Not implemented | Not implemented | Lossless (identity) | Not implemented |
-| WebVTT | identity | Lossless unless cue settings / identifiers / `NOTE` / `STYLE` / `REGION` (reported by a `lossy` flag) | n/a | n/a |
-| SRT | Lossless | identity | n/a | n/a |
+| TTML/IMSC | Lossy (`ttml_to_webvtt`) | Lossy (`ttml_to_srt`) | Lossless (identity) | Not implemented |
+| WebVTT | identity | Lossless unless cue settings / identifiers / `NOTE` / `STYLE` / `REGION` (reported by a `lossy` flag) | `imsc_text_from_webvtt`: timing and text; the same constructs dropped, reported | n/a |
+| SRT | Lossless | identity | `imsc_text_from_srt`: Lossless | n/a |
 
 Lossy means implemented (see module docs for what is dropped); Unsupported means
 structurally impossible here; Not implemented means plausible but unbuilt.
@@ -72,6 +78,7 @@ dispatch.
 | `std` | on | Passes `std` through to dependencies; this crate's own logic needs only `alloc`. |
 | `cc-data` | on | `Cea608ToWebVtt` / `Cea708ToWebVtt`, over this crate's `Cea608CueExtractor` / `Cea708CueExtractor`. |
 | `teletext` | on | `TeletextToWebVtt`, over this crate's `TeletextCueExtractor` and `dvb-vbi`'s EN 300 706 page decode. |
+| `ttml` | on | TTML / IMSC 1.1 Text source (`parse_ttml`, `ttml_to_webvtt`, `ttml_to_srt`) and target (`write_imsc_text`, `imsc_text_from_*`, `into_imsc_text`), with `ConversionReport`; over `ttml-subtitle`; `std` only (the XML codec is). |
 | `serde` | off | serde on dependency types. |
 
 ## Quick start
@@ -104,6 +111,12 @@ CEA-608 (feature `cc-data`): `Cea608ToWebVtt::new(Cea608Channel::Cc1)`, then
 - `parse_webvtt` (returns `ParsedWebVtt` with a `lossy` flag), `write_document`,
   `write_segment`, `cue_block`; `parse_srt`, `write_srt`, `format_srt_timestamp`;
   `webvtt_to_srt`, `srt_to_webvtt`.
+- `ttml_to_webvtt` / `ttml_to_srt` / `parse_ttml` (feature `ttml`): TTML / IMSC 1.1
+  Text to cues (`StyledCue`) and to WebVTT / SRT, returning `Converted { text,
+  report }`; the caller supplies the `XmlLimits`. `write_imsc_text`,
+  `imsc_text_from_cues` / `_webvtt` / `_srt` and `into_imsc_text` write IMSC 1.1
+  Text with `ttp:tickRate="90000"` times (exact), a region per CEA-608
+  placement (`PlacedCue`, `Placement`), and a report.
 - `matrix`: `MATRIX`, `MatrixEntry`, `SourceFormat`, `TargetFormat`, `Support`,
   `lookup` (returns `Option`, never panics), `check` (returns `Error::Unsupported`
   with the reason).
@@ -135,4 +148,5 @@ Rust **1.95.0**. MIT OR Apache-2.0.
 ```sh
 cargo run -p caption-convert --example cc_to_webvtt
 cargo run -p caption-convert --example webvtt_to_srt
+cargo run -p caption-convert --example ttml_to_webvtt
 ```

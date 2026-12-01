@@ -798,6 +798,143 @@ fn parse_digits_u8(
     parse_digits::<u8>(s, name, err)
 }
 
+const NANOS_PER_SECOND: u128 = 1_000_000_000;
+const NANOS_PER_MILLISECOND: u128 = 1_000_000;
+const SECONDS_PER_MINUTE: u128 = 60;
+const SECONDS_PER_HOUR: u128 = 3600;
+const FRACTION_DIGITS_KEPT: usize = 9;
+const DECIMAL_BASE: u128 = 10;
+
+fn out_of_range(value: &str) -> crate::error::Error {
+    crate::error::Error::InvalidTimeExpression {
+        value: value.to_string(),
+        reason: "value out of range".into(),
+    }
+}
+
+/// `count.fraction` scaled by `unit_num / unit_den` nanoseconds per unit,
+/// the fraction read to [`FRACTION_DIGITS_KEPT`] digits (a nanosecond is the
+/// finest unit a caller can use, and every unit here is at least that long).
+fn scaled_nanos(
+    count: u128,
+    fraction: Option<&str>,
+    unit_num: u128,
+    unit_den: u128,
+) -> Option<u128> {
+    let digits = fraction.unwrap_or("");
+    let kept = &digits[..digits.len().min(FRACTION_DIGITS_KEPT)];
+    let frac_value: u128 = if kept.is_empty() {
+        0
+    } else {
+        kept.parse().ok()?
+    };
+    let scale = DECIMAL_BASE.checked_pow(u32::try_from(kept.len()).ok()?)?;
+    let whole = count.checked_mul(scale)?.checked_add(frac_value)?;
+    let divisor = unit_den.checked_mul(scale)?;
+    whole.checked_mul(unit_num)?.checked_div(divisor)
+}
+
+impl TimeExpression {
+    /// This expression as nanoseconds on the document's own time scale
+    /// (`ttp:timeBase="media"` offsets, or an SMPTE timecode read as an
+    /// offset), resolving frames against `ttp:frameRate` x
+    /// `ttp:frameRateMultiplier`, sub-frames against `ttp:subFrameRate` and
+    /// ticks against `ttp:tickRate` (TTML2 §12.3.1, §7.2). Exact for every
+    /// unit but a frame or tick that does not divide a nanosecond, which
+    /// rounds down.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidTimeExpression`](crate::error::Error::InvalidTimeExpression)
+    /// for a wallclock-time (it names a point on a real-time clock, not an
+    /// offset), a rate of zero, or a value past `u128`.
+    pub fn to_nanoseconds(&self, ctx: &TimeContext) -> Result<u128, crate::error::Error> {
+        let text = format_time_expression(self);
+        let frame_num = NANOS_PER_SECOND * u128::from(ctx.frame_rate_multiplier_denominator);
+        let frame_den =
+            u128::from(ctx.frame_rate) * u128::from(ctx.frame_rate_multiplier_numerator);
+        let unit_check = |den: u128, what: &'static str| {
+            if den == 0 {
+                Err(crate::error::Error::InvalidTimeExpression {
+                    value: text.clone(),
+                    reason: what.into(),
+                })
+            } else {
+                Ok(())
+            }
+        };
+        match self {
+            TimeExpression::WallclockTime { .. } => {
+                Err(crate::error::Error::InvalidTimeExpression {
+                    value: text,
+                    reason: "wallclock-time is not an offset".into(),
+                })
+            }
+            TimeExpression::OffsetTime {
+                count,
+                fraction,
+                metric,
+            } => {
+                let (num, den) = match metric {
+                    TimeMetric::H => (NANOS_PER_SECOND * SECONDS_PER_HOUR, 1),
+                    TimeMetric::M => (NANOS_PER_SECOND * SECONDS_PER_MINUTE, 1),
+                    TimeMetric::S => (NANOS_PER_SECOND, 1),
+                    TimeMetric::Ms => (NANOS_PER_MILLISECOND, 1),
+                    TimeMetric::F => {
+                        unit_check(frame_den, "frame rate of zero")?;
+                        (frame_num, frame_den)
+                    }
+                    TimeMetric::T => {
+                        let ticks = u128::from(ctx.tick_rate);
+                        unit_check(ticks, "tick rate of zero")?;
+                        (NANOS_PER_SECOND, ticks)
+                    }
+                };
+                scaled_nanos(u128::from(*count), fraction.as_deref(), num, den)
+                    .ok_or_else(|| out_of_range(&text))
+            }
+            TimeExpression::ClockTime {
+                hours,
+                minutes,
+                seconds,
+                fraction,
+                frames,
+                sub_frames,
+            } => {
+                let whole_seconds = u128::from(*hours) * SECONDS_PER_HOUR
+                    + u128::from(*minutes) * SECONDS_PER_MINUTE
+                    + u128::from(*seconds);
+                let mut nanos =
+                    scaled_nanos(whole_seconds, fraction.as_deref(), NANOS_PER_SECOND, 1)
+                        .ok_or_else(|| out_of_range(&text))?;
+                if let Some(frames) = frames {
+                    unit_check(frame_den, "frame rate of zero")?;
+                    let whole = scaled_nanos(u128::from(*frames), None, frame_num, frame_den)
+                        .ok_or_else(|| out_of_range(&text))?;
+                    nanos = nanos
+                        .checked_add(whole)
+                        .ok_or_else(|| out_of_range(&text))?;
+                    if let Some(sub) = sub_frames {
+                        let sub_rate = u128::from(ctx.sub_frame_rate);
+                        unit_check(sub_rate, "sub-frame rate of zero")?;
+                        let part = scaled_nanos(
+                            u128::from(*sub),
+                            None,
+                            frame_num,
+                            frame_den
+                                .checked_mul(sub_rate)
+                                .ok_or_else(|| out_of_range(&text))?,
+                        )
+                        .ok_or_else(|| out_of_range(&text))?;
+                        nanos = nanos.checked_add(part).ok_or_else(|| out_of_range(&text))?;
+                    }
+                }
+                Ok(nanos)
+            }
+        }
+    }
+}
+
 /// Format a parsed time expression back to its string representation.
 ///
 /// This produces a normalized but semantically equivalent string that
