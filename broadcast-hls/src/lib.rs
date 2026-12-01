@@ -2383,16 +2383,13 @@ impl MediaPlaylist {
     /// non-`#EXT` comment line (RFC 8216 §4.1) is silently ignored. A known
     /// tag with a missing required attribute or an unparsable value returns
     /// [`crate::Error::HlsParse`].
-    pub fn parse(input: &str) -> Result<Self> {
-        Self::parse_with(input, &crate::limits::Limits::default())
-    }
-
     /// Parse a Media Playlist under `limits`.
     ///
     /// # Errors
-    /// As [`Self::parse`], plus [`crate::Error::TooLarge`] when the input or
-    /// its segment count exceeds a bound.
-    pub fn parse_with(input: &str, limits: &crate::limits::Limits) -> Result<Self> {
+    /// [`crate::Error::TooLarge`] when the input or its segment count exceeds
+    /// a bound; [`crate::Error::HlsParse`] for a known tag with a missing
+    /// required attribute or an unparsable value.
+    pub fn parse(input: &str, limits: &crate::limits::Limits) -> Result<Self> {
         Self::parse_with_options(input, limits, &ParseOptions::default())
     }
 
@@ -2403,10 +2400,10 @@ impl MediaPlaylist {
     /// following segment's [`MediaSegment::pre_tags`] (the same treatment
     /// `#EXT-X-KEY` and `#EXT-X-DATERANGE` get), so it re-renders in that
     /// segment's position. With default options this is exactly
-    /// [`Self::parse_with`].
+    /// [`Self::parse`].
     ///
     /// # Errors
-    /// As [`Self::parse_with`].
+    /// As [`Self::parse`].
     pub fn parse_with_options(
         input: &str,
         limits: &crate::limits::Limits,
@@ -5088,16 +5085,13 @@ impl MasterPlaylist {
     /// `#EXT-X-STREAM-INF`/`#EXT-X-I-FRAME-STREAM-INF` (missing required
     /// attribute, unparsable value) or a variant URI with no preceding
     /// `#EXT-X-STREAM-INF` returns [`crate::Error::HlsParse`].
-    pub fn parse(input: &str) -> Result<Self> {
-        Self::parse_with(input, &crate::limits::Limits::default())
-    }
-
     /// Parse a Master Playlist under `limits`.
     ///
     /// # Errors
-    /// As [`Self::parse`], plus [`crate::Error::TooLarge`] when the input
-    /// exceeds `limits.max_playlist_bytes`.
-    pub fn parse_with(input: &str, limits: &crate::limits::Limits) -> Result<Self> {
+    /// [`crate::Error::TooLarge`] when the input exceeds
+    /// `limits.max_playlist_bytes`; [`crate::Error::HlsParse`] for a malformed
+    /// tag.
+    pub fn parse(input: &str, limits: &crate::limits::Limits) -> Result<Self> {
         if input.len() > limits.max_playlist_bytes {
             return Err(Error::TooLarge {
                 what: "playlist bytes",
@@ -5830,6 +5824,15 @@ pub fn mark_init_discontinuities(entries: &mut [(&[u8], &mut MediaSegment)]) {
 }
 
 #[cfg(test)]
+pub(crate) fn test_limits() -> crate::limits::Limits {
+    crate::limits::Limits {
+        max_playlist_bytes: 4 << 20,
+        max_segments: 1_000_000,
+        max_segment_bytes: 64 << 20,
+    }
+}
+
+#[cfg(test)]
 mod tests {
     #[test]
     fn parse_iv_decodes_exactly_sixteen_bytes_in_either_case() {
@@ -6101,7 +6104,7 @@ mod tests {
             ),
             "out: {out}"
         );
-        let reparsed = MasterPlaylist::parse(&out).unwrap();
+        let reparsed = MasterPlaylist::parse(&out, &crate::test_limits()).unwrap();
         assert_eq!(reparsed.variants, pl.variants, "render -> parse must equal");
         assert_eq!(reparsed.variants[0].average_bandwidth, Some(2_190_673));
     }
@@ -6124,7 +6127,7 @@ mod tests {
         };
         let out = pl.to_m3u8().unwrap();
         assert!(!out.contains("AVERAGE-BANDWIDTH"), "out: {out}");
-        let reparsed = MasterPlaylist::parse(&out).unwrap();
+        let reparsed = MasterPlaylist::parse(&out, &crate::test_limits()).unwrap();
         assert_eq!(reparsed.variants, pl.variants, "render -> parse must equal");
         assert_eq!(reparsed.variants[0].average_bandwidth, None);
     }
@@ -6135,7 +6138,7 @@ mod tests {
     fn average_bandwidth_must_be_a_decimal_integer() {
         let text =
             "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000,AVERAGE-BANDWIDTH=12x\nv/index.m3u8\n";
-        let err = MasterPlaylist::parse(text).unwrap_err();
+        let err = MasterPlaylist::parse(text, &crate::test_limits()).unwrap_err();
         match err {
             Error::HlsParse { reason, .. } => {
                 assert!(reason.contains("AVERAGE-BANDWIDTH"), "reason: {reason}");
@@ -6165,7 +6168,7 @@ mod tests {
             out.contains("#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=200000,AVERAGE-BANDWIDTH=150000,"),
             "out: {out}"
         );
-        let reparsed = MasterPlaylist::parse(&out).unwrap();
+        let reparsed = MasterPlaylist::parse(&out, &crate::test_limits()).unwrap();
         assert_eq!(reparsed.iframe_variants, pl.iframe_variants);
         assert_eq!(reparsed.iframe_variants[0].average_bandwidth, Some(150_000));
     }
@@ -6187,7 +6190,7 @@ mod tests {
         };
         let out = pl.to_m3u8().unwrap();
         assert!(!out.contains("AVERAGE-BANDWIDTH"), "out: {out}");
-        let reparsed = MasterPlaylist::parse(&out).unwrap();
+        let reparsed = MasterPlaylist::parse(&out, &crate::test_limits()).unwrap();
         assert_eq!(reparsed.iframe_variants, pl.iframe_variants);
         assert_eq!(reparsed.iframe_variants[0].average_bandwidth, None);
     }
@@ -6198,7 +6201,7 @@ mod tests {
     #[test]
     fn iframe_variant_average_bandwidth_not_retained_in_extra_attrs() {
         let text = "#EXTM3U\n#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=1000,AVERAGE-BANDWIDTH=1200,URI=\"i.m3u8\"\n";
-        let pl = MasterPlaylist::parse(text).unwrap();
+        let pl = MasterPlaylist::parse(text, &crate::test_limits()).unwrap();
         assert_eq!(pl.iframe_variants[0].average_bandwidth, Some(1200));
         assert!(
             pl.iframe_variants[0].extra_attrs.is_empty(),
@@ -6218,7 +6221,7 @@ mod tests {
     #[test]
     fn iframe_average_bandwidth_must_be_a_decimal_integer() {
         let text = "#EXTM3U\n#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=1000,AVERAGE-BANDWIDTH=12x,URI=\"i.m3u8\"\n";
-        let err = MasterPlaylist::parse(text).unwrap_err();
+        let err = MasterPlaylist::parse(text, &crate::test_limits()).unwrap_err();
         match err {
             Error::HlsParse { reason, .. } => {
                 assert!(reason.contains("AVERAGE-BANDWIDTH"), "reason: {reason}");
@@ -6249,7 +6252,7 @@ mod tests {
             out.contains("RESOLUTION=1280x720,FRAME-RATE=29.970"),
             "out: {out}"
         );
-        let reparsed = MasterPlaylist::parse(&out).unwrap();
+        let reparsed = MasterPlaylist::parse(&out, &crate::test_limits()).unwrap();
         assert_eq!(reparsed.variants, pl.variants);
         assert_eq!(
             reparsed.variants[0].frame_rate,
@@ -6276,7 +6279,7 @@ mod tests {
         };
         let out = pl.to_m3u8().unwrap();
         assert!(!out.contains("FRAME-RATE"), "out: {out}");
-        let reparsed = MasterPlaylist::parse(&out).unwrap();
+        let reparsed = MasterPlaylist::parse(&out, &crate::test_limits()).unwrap();
         assert_eq!(reparsed.variants[0].frame_rate, None);
     }
 
@@ -6292,7 +6295,7 @@ mod tests {
             let src = format!(
                 "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000,FRAME-RATE={text}\nv/index.m3u8\n"
             );
-            let parsed = MasterPlaylist::parse(&src).unwrap();
+            let parsed = MasterPlaylist::parse(&src, &crate::test_limits()).unwrap();
             assert_eq!(
                 parsed.variants[0].frame_rate,
                 Some(FrameRate::from_millihertz(expected)),
@@ -6309,7 +6312,7 @@ mod tests {
             let src = format!(
                 "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000,FRAME-RATE={value}\nv/index.m3u8\n"
             );
-            let err = MasterPlaylist::parse(&src).unwrap_err();
+            let err = MasterPlaylist::parse(&src, &crate::test_limits()).unwrap_err();
             match err {
                 Error::HlsParse { reason, .. } => {
                     assert!(
@@ -6363,7 +6366,7 @@ mod tests {
         );
         assert!(!out.contains("#EXT-X-VERSION"), "{out}");
         // ...and it still re-parses to the identical f64.
-        let reparsed = MediaPlaylist::parse(&out).expect("round-trip parse");
+        let reparsed = MediaPlaylist::parse(&out, &crate::test_limits()).expect("round-trip parse");
         assert_eq!(
             reparsed.segments[0].duration,
             DecimalSeconds::new(9.0).unwrap()
@@ -6396,7 +6399,8 @@ mod tests {
                 "{duration}: rendered text and §8 row 3 must agree: {out}"
             );
             // Bit-exact round-trip of the duration itself.
-            let reparsed = MediaPlaylist::parse(&out).expect("round-trip parse");
+            let reparsed =
+                MediaPlaylist::parse(&out, &crate::test_limits()).expect("round-trip parse");
             assert_eq!(reparsed.segments[0].duration.get(), duration, "{out}");
         }
     }
@@ -6419,7 +6423,10 @@ mod tests {
             "EXTINF must not be truncated to 3 decimals:\n{out}"
         );
         assert_eq!(
-            MediaPlaylist::parse(&out).unwrap().segments[0].duration,
+            MediaPlaylist::parse(&out, &crate::test_limits())
+                .unwrap()
+                .segments[0]
+                .duration,
             DecimalSeconds::new(9.9766).unwrap(),
             "duration must survive a round trip bit-exactly"
         );
@@ -6457,7 +6464,7 @@ mod tests {
             let pl = format!("#EXTM3U\n#EXTINF:{bad},\nmain.ts\n");
             assert!(
                 matches!(
-                    MediaPlaylist::parse(&pl),
+                    MediaPlaylist::parse(&pl, &crate::test_limits()),
                     Err(crate::error::Error::HlsParse { .. })
                 ),
                 "EXTINF:{bad} must be rejected"
@@ -6468,7 +6475,7 @@ mod tests {
             let pl = format!("#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-START:TIME-OFFSET={bad}\n");
             assert!(
                 matches!(
-                    MediaPlaylist::parse(&pl),
+                    MediaPlaylist::parse(&pl, &crate::test_limits()),
                     Err(crate::error::Error::HlsParse { .. })
                 ),
                 "TIME-OFFSET={bad} must be rejected"
@@ -6477,7 +6484,11 @@ mod tests {
         // A conformant negative TIME-OFFSET is still accepted.
         let pl = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-START:TIME-OFFSET=-12.5\n";
         assert_eq!(
-            MediaPlaylist::parse(pl).unwrap().start.unwrap().time_offset,
+            MediaPlaylist::parse(pl, &crate::test_limits())
+                .unwrap()
+                .start
+                .unwrap()
+                .time_offset,
             SignedDecimalSeconds::new(-12.5).unwrap()
         );
     }
@@ -6559,7 +6570,7 @@ mod tests {
         assert!(text.contains("DURATION=0.50001"), "{text}");
         assert!(text.contains("PART-TARGET=2.00002"), "{text}");
         assert_eq!(
-            MediaPlaylist::parse(&text).expect("must parse"),
+            MediaPlaylist::parse(&text, &crate::test_limits()).expect("must parse"),
             pl,
             "sub-ms LL-HLS durations must round-trip:\n{text}"
         );
@@ -6906,7 +6917,7 @@ seg-0.m4s\n\
 #EXT-X-DATERANGE:ID=\"ad-1\",START-DATE=\"2024-01-01T00:00:00.000Z\",DURATION=15.0\n\
 #EXT-X-DISCONTINUITY\n\
 #EXT-X-PROGRAM-DATE-TIME:2024-01-01T00:00:04.000Z\n";
-        let pl = MediaPlaylist::parse(text).expect("parse must succeed");
+        let pl = MediaPlaylist::parse(text, &crate::test_limits()).expect("parse must succeed");
         assert!(
             pl.open_segment
                 .as_ref()
@@ -6939,7 +6950,7 @@ seg-0.m4s\n\
 #EXT-X-PART:DURATION=1,URI=\"s1.0.m4s\"\n\
 #EXT-X-KEY:METHOD=AES-128,URI=\"b.key\"\n\
 #EXT-X-PART:DURATION=1,URI=\"s1.1.m4s\"\n";
-        let pl = MediaPlaylist::parse(text).expect("parse must succeed");
+        let pl = MediaPlaylist::parse(text, &crate::test_limits()).expect("parse must succeed");
         let open = pl.open_segment.as_ref().expect("open segment expected");
         assert_eq!(open.pre_tags, vec![KEY_A.to_string(), KEY_B.to_string()]);
         assert_eq!(
@@ -7051,7 +7062,7 @@ seg-0.m4s\n\
 #EXT-X-MAP:URI=\"init-1.mp4\"\n\
 #EXT-X-PART:DURATION=0.5,URI=\"part-1-1.0.m4s\",INDEPENDENT=YES\n\
 #EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"part-1-1.1.m4s\"\n";
-        let pl = MediaPlaylist::parse(text).expect("must parse");
+        let pl = MediaPlaylist::parse(text, &crate::test_limits()).expect("must parse");
         assert!(pl.segments.is_empty(), "no segment has closed yet");
         let open = pl.open_segment.as_ref().expect("one open segment");
         assert_eq!(
@@ -7101,7 +7112,8 @@ seg-0.m4s\n\
             text.contains("#EXT-X-MAP:URI=\"init-1.mp4\""),
             "renderer must emit EXT-X-MAP for a bare open segment:\n{text}"
         );
-        let parsed = MediaPlaylist::parse(&text).expect("parse must succeed");
+        let parsed =
+            MediaPlaylist::parse(&text, &crate::test_limits()).expect("parse must succeed");
         assert_eq!(parsed, pl, "round trip must be lossless:\n{text}");
     }
 
@@ -7197,7 +7209,8 @@ seg-0.m4s\n\
             ..Default::default()
         };
         let text = pl.to_m3u8().unwrap();
-        let parsed = MediaPlaylist::parse(&text).expect("parse must succeed");
+        let parsed =
+            MediaPlaylist::parse(&text, &crate::test_limits()).expect("parse must succeed");
         assert_eq!(parsed, pl, "round trip must be lossless:\n{text}");
     }
 
@@ -7262,7 +7275,8 @@ seg-0.m4s\n\
             1,
             "identical map on consecutive segments must render once:\n{text}"
         );
-        let parsed = MediaPlaylist::parse(&text).expect("parse must succeed");
+        let parsed =
+            MediaPlaylist::parse(&text, &crate::test_limits()).expect("parse must succeed");
         assert_eq!(parsed, pl, "round trip must be lossless:\n{text}");
     }
 
@@ -7331,7 +7345,8 @@ seg-0.m4s\n\
         );
         assert!(text.contains("#EXT-X-BITRATE:2000\n"));
         assert!(text.contains("#EXT-X-BITRATE:1800\n"));
-        let parsed = MediaPlaylist::parse(&text).expect("parse must succeed");
+        let parsed =
+            MediaPlaylist::parse(&text, &crate::test_limits()).expect("parse must succeed");
         assert_eq!(parsed, pl, "round trip must be lossless:\n{text}");
     }
 
@@ -7346,7 +7361,8 @@ seg-0.m4s\n\
 #EXT-X-PLAYLIST-TYPE:LIVE\n\
 #EXTINF:6.000,\n\
 s0.m4s\n";
-        let err = MediaPlaylist::parse(text).expect_err("unrecognized PLAYLIST-TYPE must error");
+        let err = MediaPlaylist::parse(text, &crate::test_limits())
+            .expect_err("unrecognized PLAYLIST-TYPE must error");
         assert!(matches!(err, Error::HlsParse { .. }));
     }
 
@@ -7356,13 +7372,15 @@ s0.m4s\n";
     fn parse_rejects_define_with_wrong_attribute_count() {
         let none = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-DEFINE:VALUE=\"x\"\n\
 #EXT-X-TARGETDURATION:6\n#EXTINF:6.000,\ns0.m4s\n";
-        let err = MediaPlaylist::parse(none).expect_err("DEFINE with none of the three must error");
+        let err = MediaPlaylist::parse(none, &crate::test_limits())
+            .expect_err("DEFINE with none of the three must error");
         assert!(matches!(err, Error::HlsParse { .. }));
 
         let both = "#EXTM3U\n#EXT-X-VERSION:3\n\
 #EXT-X-DEFINE:NAME=\"a\",VALUE=\"1\",IMPORT=\"b\"\n\
 #EXT-X-TARGETDURATION:6\n#EXTINF:6.000,\ns0.m4s\n";
-        let err = MediaPlaylist::parse(both).expect_err("DEFINE with two of the three must error");
+        let err = MediaPlaylist::parse(both, &crate::test_limits())
+            .expect_err("DEFINE with two of the three must error");
         assert!(matches!(err, Error::HlsParse { .. }));
     }
 
@@ -7370,12 +7388,12 @@ s0.m4s\n";
     #[test]
     fn parse_rejects_session_data_with_wrong_content_count() {
         let neither = "#EXTM3U\n#EXT-X-SESSION-DATA:DATA-ID=\"x\"\n";
-        let err = MasterPlaylist::parse(neither)
+        let err = MasterPlaylist::parse(neither, &crate::test_limits())
             .expect_err("SESSION-DATA with neither VALUE nor URI must error");
         assert!(matches!(err, Error::HlsParse { .. }));
 
         let both = "#EXTM3U\n#EXT-X-SESSION-DATA:DATA-ID=\"x\",VALUE=\"v\",URI=\"u\"\n";
-        let err = MasterPlaylist::parse(both)
+        let err = MasterPlaylist::parse(both, &crate::test_limits())
             .expect_err("SESSION-DATA with both VALUE and URI must error");
         assert!(matches!(err, Error::HlsParse { .. }));
     }
@@ -7385,7 +7403,8 @@ s0.m4s\n";
     fn parse_rejects_malformed_session_key_iv() {
         let text = "#EXTM3U\n\
 #EXT-X-SESSION-KEY:METHOD=AES-128,URI=\"k\",IV=0xnotahexvalue\n";
-        let err = MasterPlaylist::parse(text).expect_err("malformed IV must error");
+        let err = MasterPlaylist::parse(text, &crate::test_limits())
+            .expect_err("malformed IV must error");
         assert!(matches!(err, Error::InvalidIv { value } if value == "0xnotahexvalue"));
     }
 
@@ -7425,7 +7444,8 @@ s0.m4s\n";
             ..Default::default()
         };
         let text = pl.to_m3u8().unwrap();
-        let parsed = MasterPlaylist::parse(&text).expect("parse must succeed");
+        let parsed =
+            MasterPlaylist::parse(&text, &crate::test_limits()).expect("parse must succeed");
         assert_eq!(parsed, pl, "round trip must be lossless:\n{text}");
     }
 
@@ -7546,7 +7566,8 @@ s0.m4s\n";
         assert!(text.contains(
             "#EXT-X-CONTENT-STEERING:SERVER-URI=\"/steering?video=00012\",PATHWAY-ID=\"CDN-A\"\n"
         ));
-        let parsed = MasterPlaylist::parse(&text).expect("parse must succeed");
+        let parsed =
+            MasterPlaylist::parse(&text, &crate::test_limits()).expect("parse must succeed");
         assert_eq!(parsed, pl, "round trip must be lossless:\n{text}");
     }
 
@@ -7586,7 +7607,8 @@ midRoll273.mp4
 #EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"midRoll274.1.mp4\"
 #EXT-X-RENDITION-REPORT:URI=\"/1M/LL-HLS.m3u8\",LAST-MSN=274,LAST-PART=1
 ";
-        let pl = MediaPlaylist::parse(text).expect("real-world LL sample must parse");
+        let pl = MediaPlaylist::parse(text, &crate::test_limits())
+            .expect("real-world LL sample must parse");
         assert_eq!(pl.version, 9);
         assert_eq!(pl.target_duration, 4);
         assert_eq!(pl.msn, MediaSequence::new(266));
@@ -7634,7 +7656,8 @@ midRoll273.mp4
 fileSequence1996.mp4\n\
 #EXTINF:4.00000,\n\
 fileSequence1997.mp4\n";
-        let pl = MediaPlaylist::parse(text).expect("delta update sample must parse");
+        let pl = MediaPlaylist::parse(text, &crate::test_limits())
+            .expect("delta update sample must parse");
         assert_eq!(pl.msn, MediaSequence::new(1000));
         assert_eq!(pl.segments.len(), 2);
         assert_eq!(pl.segments[0].uri, "fileSequence1996.mp4");
@@ -7654,7 +7677,7 @@ fileSequence1997.mp4\n";
 #EXT-X-SKIP:SKIPPED-SEGMENTS=3,RECENTLY-REMOVED-DATERANGES=\"ad-1\\tad-2\"\n\
 #EXTINF:4,\na.mp4\n"
             .replace("\\t", "\t");
-        let good = MediaPlaylist::parse(&text).unwrap();
+        let good = MediaPlaylist::parse(&text, &crate::test_limits()).unwrap();
         // multi-id list round-trips byte-exact
         assert_eq!(good.to_m3u8().unwrap(), text);
         for bad in ["a\"b", "a\rb", "a\nb", "a\tb"] {
@@ -7681,7 +7704,7 @@ fileSequence1997.mp4\n";
 #EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=NO,PART-HOLD-BACK=1.5\n\
 #EXTINF:4.00000,\n\
 seg0.mp4\n";
-        let pl = MediaPlaylist::parse(text).expect("must parse");
+        let pl = MediaPlaylist::parse(text, &crate::test_limits()).expect("must parse");
         let ll = pl
             .low_latency
             .as_ref()
@@ -7705,7 +7728,7 @@ seg0.mp4\n";
 #EXT-X-PART-INF:PART-TARGET=0.5\n\
 #EXTINF:4.00000,\n\
 seg0.mp4\n";
-        let pl = MediaPlaylist::parse(text).expect("must parse");
+        let pl = MediaPlaylist::parse(text, &crate::test_limits()).expect("must parse");
         let ll = pl
             .low_latency
             .as_ref()
@@ -7743,7 +7766,8 @@ seg0.mp4\n";
             text.contains("CAN-BLOCK-RELOAD=NO"),
             "renderer must emit the actual value:\n{text}"
         );
-        let parsed = MediaPlaylist::parse(&text).expect("parse must succeed");
+        let parsed =
+            MediaPlaylist::parse(&text, &crate::test_limits()).expect("parse must succeed");
         assert_eq!(parsed, pl, "round trip must be lossless:\n{text}");
     }
 
@@ -7757,7 +7781,8 @@ seg0.mp4\n";
 #EXTINF:6.000,\n\
 s0.m4s\n\
 #EXT-X-ENDLIST\n";
-        let pl = MediaPlaylist::parse(text).expect("unrecognized tag must not error");
+        let pl = MediaPlaylist::parse(text, &crate::test_limits())
+            .expect("unrecognized tag must not error");
         // Audit BH-W5: `#EXT-X-PROGRAM-DATE-TIME` is segment-defining, so it
         // is preserved verbatim on the *following* segment's `pre_tags`
         // rather than the playlist-level block.
@@ -7773,7 +7798,8 @@ s0.m4s\n\
     #[test]
     fn parse_rejects_missing_targetduration() {
         let text = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:6.000,\ns0.m4s\n";
-        let err = MediaPlaylist::parse(text).expect_err("missing TARGETDURATION must error");
+        let err = MediaPlaylist::parse(text, &crate::test_limits())
+            .expect_err("missing TARGETDURATION must error");
         assert!(matches!(err, Error::HlsParse { .. }));
     }
 
@@ -7787,7 +7813,8 @@ s0.m4s\n\
 #EXT-X-PART:URI=\"part.m4s\"\n\
 #EXTINF:4.000,\n\
 seg.m4s\n";
-        let err = MediaPlaylist::parse(text).expect_err("EXT-X-PART without DURATION must error");
+        let err = MediaPlaylist::parse(text, &crate::test_limits())
+            .expect_err("EXT-X-PART without DURATION must error");
         let Error::HlsParse { reason, .. } = err else {
             panic!("expected Error::HlsParse, got {err:?}")
         };
@@ -7797,7 +7824,8 @@ seg.m4s\n";
     #[test]
     fn parse_rejects_variant_uri_with_no_preceding_stream_inf() {
         let text = "#EXTM3U\n#EXT-X-VERSION:6\nv300/index.m3u8\n";
-        let err = MasterPlaylist::parse(text).expect_err("orphan variant URI must error");
+        let err = MasterPlaylist::parse(text, &crate::test_limits())
+            .expect_err("orphan variant URI must error");
         assert!(matches!(err, Error::HlsParse { .. }));
     }
 
@@ -7808,7 +7836,8 @@ seg.m4s\n";
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",NAME=\"English\",DEFAULT=YES,AUTOSELECT=YES,URI=\"eng.m3u8\"\n\
 #EXT-X-STREAM-INF:BANDWIDTH=300000,CODECS=\"avc1.64001e,mp4a.40.2\",AUDIO=\"aac\"\n\
 v300/index.m3u8\n";
-        let pl = MasterPlaylist::parse(text).expect("EXT-X-MEDIA must parse");
+        let pl =
+            MasterPlaylist::parse(text, &crate::test_limits()).expect("EXT-X-MEDIA must parse");
         assert_eq!(pl.variants.len(), 1);
         assert_eq!(pl.media.len(), 1);
         assert_eq!(pl.media[0].name, "English");
@@ -8277,7 +8306,7 @@ v300/index.m3u8\n";
 #EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES,PART-HOLD-BACK=1.5,CAN-SKIP-UNTIL=24.0,CAN-SKIP-DATERANGES=YES\n\
 #EXTINF:4.000,\n\
 seg0.m4s\n";
-        let pl = MediaPlaylist::parse(text).expect("parse must succeed");
+        let pl = MediaPlaylist::parse(text, &crate::test_limits()).expect("parse must succeed");
         let ll = pl.low_latency.as_ref().expect("must have low_latency");
         assert!(
             ll.can_skip_dateranges,
@@ -8288,7 +8317,8 @@ seg0.m4s\n";
             round.contains("CAN-SKIP-DATERANGES=YES"),
             "render must emit CAN-SKIP-DATERANGES=YES:\n{round}"
         );
-        let reparse = MediaPlaylist::parse(&round).expect("reparse must succeed");
+        let reparse =
+            MediaPlaylist::parse(&round, &crate::test_limits()).expect("reparse must succeed");
         let re_ll = reparse
             .low_latency
             .as_ref()
@@ -8336,7 +8366,7 @@ seg0.m4s\n";
 #EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES,PART-HOLD-BACK=1.5,HOLD-BACK=12.0\n\
 #EXTINF:4.000,\n\
 seg0.m4s\n";
-        let pl = MediaPlaylist::parse(text).expect("parse must succeed");
+        let pl = MediaPlaylist::parse(text, &crate::test_limits()).expect("parse must succeed");
         let ll = pl.low_latency.as_ref().expect("must have low_latency");
         assert_eq!(
             ll.hold_back,
@@ -8349,7 +8379,8 @@ seg0.m4s\n";
             round.contains("HOLD-BACK=12"),
             "render must emit HOLD-BACK=12:\n{round}"
         );
-        let reparse = MediaPlaylist::parse(&round).expect("reparse must succeed");
+        let reparse =
+            MediaPlaylist::parse(&round, &crate::test_limits()).expect("reparse must succeed");
         let re_ll = reparse
             .low_latency
             .as_ref()
@@ -8400,7 +8431,7 @@ seg0.m4s\n";
 #EXT-X-STREAM-INF:BANDWIDTH=5000000\n\
 v300/index.m3u8\n\
 #EXT-X-SESSION-KEY:METHOD=NONE,URI=\"https://k.example/key\"\n";
-        let err = MasterPlaylist::parse(text)
+        let err = MasterPlaylist::parse(text, &crate::test_limits())
             .expect_err("EXT-X-SESSION-KEY with METHOD=NONE must be rejected");
         let Error::HlsParse { reason, .. } = err else {
             panic!("expected Error::HlsParse, got {err:?}")
@@ -8417,11 +8448,13 @@ v300/index.m3u8\n\
 #EXT-X-STREAM-INF:BANDWIDTH=5000000\n\
 v300/index.m3u8\n\
 #EXT-X-SESSION-KEY:METHOD=AES-128,URI=\"https://k.example/key\"\n";
-        let pl = MasterPlaylist::parse(text).expect("legitimate session key must parse");
+        let pl = MasterPlaylist::parse(text, &crate::test_limits())
+            .expect("legitimate session key must parse");
         assert_eq!(pl.session_keys.len(), 1);
         assert_eq!(pl.session_keys[0].method, EncryptionMethod::Aes128);
         let round = pl.to_m3u8().unwrap();
-        let reparse = MasterPlaylist::parse(&round).expect("reparse must succeed");
+        let reparse =
+            MasterPlaylist::parse(&round, &crate::test_limits()).expect("reparse must succeed");
         assert_eq!(reparse.session_keys.len(), 1);
         assert_eq!(reparse.session_keys[0].method, EncryptionMethod::Aes128);
     }
@@ -8441,7 +8474,7 @@ v300/index.m3u8\n\
 #EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES,PART-HOLD-BACK=1.5,HOLD-BACK=12.0,CAN-SKIP-UNTIL=24.0,CAN-SKIP-DATERANGES=YES,REQ-LATENCY=ultra-low\n\
 #EXTINF:4,\n\
 seg0.m4s\n";
-        let pl = MediaPlaylist::parse(text).expect("parse must succeed");
+        let pl = MediaPlaylist::parse(text, &crate::test_limits()).expect("parse must succeed");
         let ll = pl.low_latency.as_ref().expect("must have low_latency");
 
         // Typed attributes survive.
@@ -8476,7 +8509,8 @@ seg0.m4s\n";
         );
 
         // Round-trip lossless.
-        let reparse = MediaPlaylist::parse(&round).expect("reparse must succeed");
+        let reparse =
+            MediaPlaylist::parse(&round, &crate::test_limits()).expect("reparse must succeed");
         let re_ll = reparse
             .low_latency
             .as_ref()
@@ -8496,7 +8530,7 @@ seg0.m4s\n";
                       #EXTINF:10,\n\
                       #EXT-X-BYTERANGE:1@18446744073709551615\n\
                       seg0.ts\n";
-        let err = MediaPlaylist::parse(input).unwrap_err();
+        let err = MediaPlaylist::parse(input, &crate::test_limits()).unwrap_err();
         assert!(
             matches!(&err, Error::HlsParse { line_no: 4, reason, .. } if reason.contains("overflows")),
             "expected overflow error: {err:?}"
@@ -8510,7 +8544,8 @@ seg0.m4s\n";
                       #EXTINF:10,\n\
                       #EXT-X-BYTERANGE:1@18446744073709551614\n\
                       seg0.ts\n";
-        let pl = MediaPlaylist::parse(input).expect("u64::MAX exactly must parse");
+        let pl = MediaPlaylist::parse(input, &crate::test_limits())
+            .expect("u64::MAX exactly must parse");
         assert_eq!(pl.segments[0].byte_range.as_ref().unwrap().length, 1);
         assert_eq!(
             pl.segments[0].byte_range.as_ref().unwrap().offset,
@@ -8525,7 +8560,8 @@ seg0.m4s\n";
                       #EXTINF:10,\n\
                       #EXT-X-BYTERANGE:18446744073709551615\n\
                       seg0.ts\n";
-        let pl = MediaPlaylist::parse(input).expect("no offset means no overflow check");
+        let pl = MediaPlaylist::parse(input, &crate::test_limits())
+            .expect("no offset means no overflow check");
         assert_eq!(pl.segments[0].byte_range.as_ref().unwrap().length, u64::MAX);
         assert!(pl.segments[0].byte_range.as_ref().unwrap().offset.is_none());
     }
@@ -8537,7 +8573,7 @@ seg0.m4s\n";
                       #EXT-X-MAP:URI=\"init.mp4\",BYTERANGE=\"1@18446744073709551615\"\n\
                       #EXTINF:10,\n\
                       seg0.ts\n";
-        let err = MediaPlaylist::parse(input).unwrap_err();
+        let err = MediaPlaylist::parse(input, &crate::test_limits()).unwrap_err();
         assert!(
             matches!(&err, Error::HlsParse { reason, .. } if reason.contains("overflows")),
             "MAP BYTERANGE overflow: {err:?}"
@@ -8552,7 +8588,7 @@ seg0.m4s\n";
                       #EXT-X-PART:URI=\"p0.m4s\",DURATION=1.0,BYTERANGE=\"1@18446744073709551615\"\n\
                       #EXTINF:10,\n\
                       seg0.ts\n";
-        let err = MediaPlaylist::parse(input).unwrap_err();
+        let err = MediaPlaylist::parse(input, &crate::test_limits()).unwrap_err();
         assert!(
             matches!(&err, Error::HlsParse { reason, .. } if reason.contains("overflows")),
             "PART BYTERANGE overflow: {err:?}"
@@ -8568,7 +8604,7 @@ seg0.m4s\n";
                       BYTERANGE-START=18446744073709551615,BYTERANGE-LENGTH=1\n\
                       #EXTINF:10,\n\
                       seg0.ts\n";
-        let err = MediaPlaylist::parse(input).unwrap_err();
+        let err = MediaPlaylist::parse(input, &crate::test_limits()).unwrap_err();
         assert!(
             matches!(&err, Error::HlsParse { reason, .. } if reason.contains("overflows")),
             "PRELOAD-HINT overflow: {err:?}"

@@ -31,7 +31,7 @@ fn real_fixture_map_carries_the_key_written_before_it() {
 #[test]
 fn real_fixture_segment_states_its_key_tag_verbatim() {
     let input = test_fixtures::read_to_string(TYPED_TAGS);
-    let playlist = MediaPlaylist::parse(&input).unwrap();
+    let playlist = MediaPlaylist::parse(&input, &crate::support::limits()).unwrap();
     let tags: Vec<_> = playlist.segments[0].key_tags().collect();
     assert_eq!(tags.len(), 1);
     assert_eq!(

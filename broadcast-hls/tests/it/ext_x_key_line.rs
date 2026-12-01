@@ -51,9 +51,12 @@ fn rendered_line_is_exact() {
         EncryptionMethod::SampleAesCtr,
         EncryptionMethod::Aes256Gcm,
     ] {
-        let drawn = MediaPlaylist::parse(&wrapped(&format!("#EXT-X-KEY:METHOD={}", method.name())))
-            .unwrap()
-            .segments[0]
+        let drawn = MediaPlaylist::parse(
+            &wrapped(&format!("#EXT-X-KEY:METHOD={}", method.name())),
+            &crate::support::limits(),
+        )
+        .unwrap()
+        .segments[0]
             .pre_tags
             .join("");
         let value = drawn
@@ -93,7 +96,7 @@ fn rendered_line_reparses_through_media_playlist() {
         )
         .unwrap();
         let line = key.to_tag_line().unwrap();
-        let parsed = MediaPlaylist::parse(&wrapped(&line)).unwrap();
+        let parsed = MediaPlaylist::parse(&wrapped(&line), &crate::support::limits()).unwrap();
         let keyformat = key.keyformat.as_deref().unwrap_or(KEYFORMAT_IDENTITY);
         let open = parsed.open_segment_key();
         if keyformat == KEYFORMAT_IDENTITY {

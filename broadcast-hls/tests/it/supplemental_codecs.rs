@@ -26,7 +26,7 @@ fn supplemental_codecs_round_trips_as_a_quoted_string() {
             rendered.contains(&format!("SUPPLEMENTAL-CODECS=\"{value}\"")),
             "{rendered}"
         );
-        let reparsed = MasterPlaylist::parse(&rendered).unwrap();
+        let reparsed = MasterPlaylist::parse(&rendered, &crate::support::limits()).unwrap();
         assert_eq!(reparsed.variants[0].extra_attrs, vec![attr]);
         assert_eq!(reparsed.to_m3u8().unwrap(), rendered);
     }

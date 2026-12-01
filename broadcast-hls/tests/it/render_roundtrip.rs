@@ -31,9 +31,10 @@ fn normalised(mut p: MediaPlaylist) -> MediaPlaylist {
 }
 
 fn round_trip(input: &str) -> (MediaPlaylist, String) {
-    let first = normalised(MediaPlaylist::parse(input).expect("parses"));
+    let first = normalised(MediaPlaylist::parse(input, &crate::support::limits()).expect("parses"));
     let text = first.to_m3u8().expect("renders");
-    let second = normalised(MediaPlaylist::parse(&text).expect("re-parses"));
+    let second =
+        normalised(MediaPlaylist::parse(&text, &crate::support::limits()).expect("re-parses"));
     assert_eq!(first, second, "model changed across render:\n{text}");
     (first, text)
 }
@@ -116,7 +117,7 @@ fn a_hand_built_segment_with_no_tags_renders_and_reads_back_equal() {
         .expect("a segment without tags renders");
     assert_eq!(record, "#EXTINF:4,\ns0.ts\n");
     let text = hand.to_m3u8().expect("renders");
-    let back = MediaPlaylist::parse(&text).expect("re-parses");
+    let back = MediaPlaylist::parse(&text, &crate::support::limits()).expect("re-parses");
     assert_eq!(back.segments, hand.segments);
 }
 
@@ -152,7 +153,7 @@ fn every_committed_playlist_the_parser_accepts_round_trips_to_an_equal_model() {
         let Ok(input) = std::fs::read_to_string(&path) else {
             continue;
         };
-        let Ok(first) = MediaPlaylist::parse(&input) else {
+        let Ok(first) = MediaPlaylist::parse(&input, &crate::support::limits()) else {
             continue;
         };
         let first = normalised(first);
@@ -160,7 +161,7 @@ fn every_committed_playlist_the_parser_accepts_round_trips_to_an_equal_model() {
             .to_m3u8()
             .unwrap_or_else(|e| panic!("{}: render: {e}", path.display()));
         let second = normalised(
-            MediaPlaylist::parse(&text)
+            MediaPlaylist::parse(&text, &crate::support::limits())
                 .unwrap_or_else(|e| panic!("{}: re-parse: {e}", path.display())),
         );
         assert_eq!(first, second, "{}", path.display());
@@ -237,9 +238,11 @@ fn custom_and_unknown_tags_render_once_in_place() {
 fn low_latency_parts_with_extra_attributes_render_once() {
     let body = "#EXT-X-PART-INF:PART-TARGET=1.0\n#EXT-X-SERVER-CONTROL:PART-HOLD-BACK=3.0\n#EXT-X-PART:DURATION=1.0,URI=\"p0.m4s\",INDEPENDENT=YES\n#EXT-X-PART:URI=\"p1.m4s\",DURATION=1.0\n#EXTINF:2.0,\ns0.m4s\n";
     let input = format!("{HEADER}{body}");
-    let first = normalised(MediaPlaylist::parse(&input).expect("parses"));
+    let first =
+        normalised(MediaPlaylist::parse(&input, &crate::support::limits()).expect("parses"));
     let text = first.to_m3u8().expect("renders");
-    let second = normalised(MediaPlaylist::parse(&text).expect("re-parses"));
+    let second =
+        normalised(MediaPlaylist::parse(&text, &crate::support::limits()).expect("re-parses"));
     assert_eq!(first, second, "{text}");
     assert_eq!(count(&text, "#EXT-X-PART:"), 2, "{text}");
 }

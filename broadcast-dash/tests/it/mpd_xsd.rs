@@ -1,6 +1,5 @@
 use broadcast_dash::Mpd;
 use broadcast_dash::error::{MpdError, Unsupported};
-use broadcast_dash::limits::Limits;
 
 use super::corpus;
 
@@ -18,7 +17,7 @@ fn every_valid_corpus_mpd_still_validates_after_parse_and_write() {
         if test_fixtures::process::xsd::validate(&schema, "source", &text).is_err() {
             continue;
         }
-        let Ok(mpd) = Mpd::parse_with(text.as_bytes(), &Limits::default()) else {
+        let Ok(mpd) = Mpd::parse(text.as_bytes(), &crate::support::limits()) else {
             continue;
         };
         let xml = match mpd.to_xml() {

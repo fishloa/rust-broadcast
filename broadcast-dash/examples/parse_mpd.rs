@@ -7,9 +7,12 @@ use std::path::PathBuf;
 
 use broadcast_common::bounded::{Limit, read_file_bounded_string};
 use broadcast_dash::Mpd;
+use broadcast_dash::limits::Limits;
 
-/// A whole MPD, bounded by the ceiling the MPD parser itself accepts.
-const MPD_LIMIT: Limit = Limit::new("MPD", broadcast_dash::limits::MAX_MPD_BYTES as u64);
+const MPD_BYTES: u64 = 4 << 20;
+
+/// A whole MPD, read within the byte ceiling the parser is given below.
+const MPD_LIMIT: Limit = Limit::new("MPD", MPD_BYTES);
 
 fn segment_kind(seg: &broadcast_dash::SegmentLayer) -> &'static str {
     if seg.template.is_some() {
@@ -30,7 +33,20 @@ fn main() {
         .unwrap_or_else(|| test_fixtures::path("dash/manifest.mpd"));
     let xml = read_file_bounded_string(&path, MPD_LIMIT).expect("read the committed MPD fixture");
 
-    let mpd = Mpd::parse(xml.as_bytes()).expect("valid MPD");
+    let limits = Limits {
+        max_bytes: MPD_BYTES as usize,
+        max_depth: 32,
+        max_elements: 100_000,
+        max_attribute_bytes: 8 * 1024,
+        max_attributes: 256,
+        max_periods: 1_000,
+        max_adaptation_sets: 1_000,
+        max_representations: 1_000,
+        max_timeline_entries: 100_000,
+        max_base_urls: 64,
+        max_segment_urls: 100_000,
+    };
+    let mpd = Mpd::parse(xml.as_bytes(), &limits).expect("valid MPD");
     println!(
         "MPD id={:?} type={:?} periods={}",
         mpd.id,
@@ -57,5 +73,8 @@ fn main() {
     }
 
     let rendered = mpd.to_xml().expect("render");
-    assert_eq!(Mpd::parse(rendered.as_bytes()).expect("re-parse"), mpd);
+    assert_eq!(
+        Mpd::parse(rendered.as_bytes(), &limits).expect("re-parse"),
+        mpd
+    );
 }

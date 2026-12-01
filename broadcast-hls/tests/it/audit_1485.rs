@@ -44,7 +44,7 @@ fn render_with(id: InstreamId, media_type: &str) -> Result<String, broadcast_hls
     } else {
         format!("#EXT-X-MEDIA:TYPE={media_type},GROUP-ID=\"g\",NAME=\"n\",URI=\"a.m3u8\"")
     };
-    let mut p = MasterPlaylist::parse(&master(&line)).unwrap();
+    let mut p = MasterPlaylist::parse(&master(&line), &crate::support::limits()).unwrap();
     p.media[0].instream_id = Some(id);
     p.to_m3u8()
 }
@@ -96,10 +96,10 @@ fn same_group_id_different_type_is_a_different_group() {
          #EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID=\"a\",NAME=\"1\",DEFAULT=YES,AUTOSELECT=YES\n\
          #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"b\",NAME=\"1\",DEFAULT=YES,AUTOSELECT=YES",
     );
-    let p = MasterPlaylist::parse(&text).unwrap();
+    let p = MasterPlaylist::parse(&text, &crate::support::limits()).unwrap();
     assert_eq!(
         p.to_m3u8().unwrap(),
-        MasterPlaylist::parse(&p.to_m3u8().unwrap())
+        MasterPlaylist::parse(&p.to_m3u8().unwrap(), &crate::support::limits())
             .unwrap()
             .to_m3u8()
             .unwrap()
@@ -112,7 +112,7 @@ fn group_rules_enforced_on_render() {
         "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"1\",DEFAULT=YES,AUTOSELECT=YES\n\
          #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"2\"",
     );
-    let mut p = MasterPlaylist::parse(&base).unwrap();
+    let mut p = MasterPlaylist::parse(&base, &crate::support::limits()).unwrap();
     p.media[1].default = true;
     p.media[1].autoselect = true;
     let r = p.to_m3u8();
@@ -120,7 +120,7 @@ fn group_rules_enforced_on_render() {
         matches!(r, Err(broadcast_hls::Error::DuplicateDefaultInGroup { .. })),
         "two DEFAULT=YES must not render, got {r:?}"
     );
-    let mut p = MasterPlaylist::parse(&base).unwrap();
+    let mut p = MasterPlaylist::parse(&base, &crate::support::limits()).unwrap();
     p.media[1].name = "1".into();
     let r = p.to_m3u8();
     assert!(
@@ -143,7 +143,7 @@ fn boolean_attributes_accept_only_exact_yes_and_no() {
         let text = master(&format!(
             "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"g\",NAME=\"n\",URI=\"s.m3u8\",{attr}"
         ));
-        let r = MasterPlaylist::parse(&text);
+        let r = MasterPlaylist::parse(&text, &crate::support::limits());
         assert!(
             matches!(r, Err(broadcast_hls::Error::InvalidYesNo { .. })),
             "{attr} must be rejected, got {r:?}"
@@ -152,7 +152,7 @@ fn boolean_attributes_accept_only_exact_yes_and_no() {
     let ok = master(
         "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"g\",NAME=\"n\",URI=\"s.m3u8\",DEFAULT=NO,AUTOSELECT=YES,FORCED=YES",
     );
-    let p = MasterPlaylist::parse(&ok).unwrap();
+    let p = MasterPlaylist::parse(&ok, &crate::support::limits()).unwrap();
     assert!(!p.media[0].default && p.media[0].autoselect && p.media[0].forced);
 }
 
@@ -172,29 +172,40 @@ fn segment_key_playlist(iv: &str) -> String {
 
 #[test]
 fn iv_requires_hex_prefix() {
-    let r = MasterPlaylist::parse(&session_key(IV_HEX));
+    let r = MasterPlaylist::parse(&session_key(IV_HEX), &crate::support::limits());
     assert!(
         matches!(r, Err(broadcast_hls::Error::InvalidIv { .. })),
         "session-key IV without 0x must be rejected, got {r:?}"
     );
-    let r = MediaPlaylist::parse(&segment_key_playlist(IV_HEX))
+    let r = MediaPlaylist::parse(&segment_key_playlist(IV_HEX), &crate::support::limits())
         .and_then(|p| p.segment_keys().map(|_| ()));
     assert!(
         matches!(r, Err(broadcast_hls::Error::InvalidIv { .. })),
         "segment-key IV without 0x must be rejected, got {r:?}"
     );
     for prefix in ["0x", "0X"] {
-        assert!(MasterPlaylist::parse(&session_key(&format!("{prefix}{IV_HEX}"))).is_ok());
-        let p = MediaPlaylist::parse(&segment_key_playlist(&format!("{prefix}{IV_HEX}"))).unwrap();
+        assert!(
+            MasterPlaylist::parse(
+                &session_key(&format!("{prefix}{IV_HEX}")),
+                &crate::support::limits()
+            )
+            .is_ok()
+        );
+        let p = MediaPlaylist::parse(
+            &segment_key_playlist(&format!("{prefix}{IV_HEX}")),
+            &crate::support::limits(),
+        )
+        .unwrap();
         assert!(p.segment_keys().is_ok());
     }
 }
 
 #[test]
 fn unterminated_quoted_string_rejected() {
-    let r = MasterPlaylist::parse(&master(
-        "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"g\",NAME=\"n\",LANGUAGE=\"en",
-    ));
+    let r = MasterPlaylist::parse(
+        &master("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"g\",NAME=\"n\",LANGUAGE=\"en"),
+        &crate::support::limits(),
+    );
     assert!(
         matches!(
             r,
@@ -202,7 +213,10 @@ fn unterminated_quoted_string_rejected() {
         ),
         "unterminated quote, got {r:?}"
     );
-    let r = MasterPlaylist::parse(&master("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"g\",NAME=\"n"));
+    let r = MasterPlaylist::parse(
+        &master("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"g\",NAME=\"n"),
+        &crate::support::limits(),
+    );
     assert!(
         matches!(
             r,
@@ -214,9 +228,10 @@ fn unterminated_quoted_string_rejected() {
 
 #[test]
 fn duplicate_attribute_names_rejected() {
-    let r = MasterPlaylist::parse(&master(
-        "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"g\",NAME=\"n\",NAME=\"m\"",
-    ));
+    let r = MasterPlaylist::parse(
+        &master("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"g\",NAME=\"n\",NAME=\"m\""),
+        &crate::support::limits(),
+    );
     assert!(
         matches!(r, Err(broadcast_hls::Error::DuplicateAttribute { .. })),
         "duplicate NAME attribute, got {r:?}"
@@ -246,24 +261,24 @@ fn rejections_carry_their_typed_error() {
         MasterPlaylist::parse(&master(
             "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"1\",DEFAULT=YES,AUTOSELECT=YES\n\
              #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"2\",DEFAULT=YES,AUTOSELECT=YES"
-        )),
+        ), &crate::support::limits()),
         Err(Error::DuplicateDefaultInGroup { media_type: MediaType::Audio, group_id }) if group_id == "a"
     ));
     assert!(matches!(
         MasterPlaylist::parse(&master(
             "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"s\"\n\
              #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"s\""
-        )),
+        ), &crate::support::limits()),
         Err(Error::DuplicateNameInGroup { name, .. }) if name == "s"
     ));
     assert!(matches!(
         MasterPlaylist::parse(&master(
             "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"s\",DEFAULT=yes"
-        )),
+        ), &crate::support::limits()),
         Err(Error::InvalidYesNo { attribute: "DEFAULT", value }) if value == "yes"
     ));
     assert!(matches!(
-        MasterPlaylist::parse(&session_key(IV_HEX)),
+        MasterPlaylist::parse(&session_key(IV_HEX), &crate::support::limits()),
         Err(Error::InvalidIv { .. })
     ));
     assert!(matches!(

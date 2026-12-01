@@ -5,6 +5,7 @@
 //! Run with `cargo run -p broadcast-hls --example parse_playlist`.
 
 use broadcast_hls::MediaPlaylist;
+use broadcast_hls::limits::Limits;
 
 const PLAYLIST: &str = "#EXTM3U\n\
 #EXT-X-VERSION:3\n\
@@ -19,7 +20,12 @@ seg2.m4s\n\
 #EXT-X-ENDLIST\n";
 
 fn main() {
-    let playlist = MediaPlaylist::parse(PLAYLIST).expect("valid playlist");
+    let limits = Limits {
+        max_playlist_bytes: 1 << 20,
+        max_segments: 10_000,
+        max_segment_bytes: 16 << 20,
+    };
+    let playlist = MediaPlaylist::parse(PLAYLIST, &limits).expect("valid playlist");
 
     println!("version: {}", playlist.version);
     println!("target_duration: {}", playlist.target_duration);
