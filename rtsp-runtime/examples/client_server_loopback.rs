@@ -28,6 +28,8 @@ const LIMITS: rtsp_runtime::RtspLimits = rtsp_runtime::RtspLimits {
     min_keepalive_interval: core::time::Duration::from_secs(1),
     max_pending_media_frames: 1024,
     max_drain_items: 64,
+    max_auth_retries: 3,
+    max_auth_challenges: 16,
 };
 
 const URL: &str = "rtsp://127.0.0.1/stream";

@@ -173,6 +173,8 @@ async fn serve(mut sock: tokio::net::TcpStream) -> Vec<Recorded> {
                 min_keepalive_interval: std::time::Duration::from_secs(1),
                 max_pending_media_frames: 1024,
                 max_drain_items: 64,
+                max_auth_retries: 3,
+                max_auth_challenges: 16,
             },
             broadcast_common::timeouts::Timeouts::new(
                 std::time::Duration::from_secs(10),

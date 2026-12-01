@@ -57,6 +57,8 @@ const RTSP_LIMITS: rtsp_runtime::RtspLimits = rtsp_runtime::RtspLimits {
     min_keepalive_interval: std::time::Duration::from_secs(1),
     max_pending_media_frames: 1024,
     max_drain_items: 64,
+    max_auth_retries: 3,
+    max_auth_challenges: 16,
 };
 /// The session name (`s=`) the push's SDP carries.
 const SESSION_NAME: &str = "multimux push";

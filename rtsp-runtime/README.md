@@ -73,6 +73,8 @@ let limits = RtspLimits {
     min_keepalive_interval: Duration::from_secs(1),
     max_pending_media_frames: 1024,
     max_drain_items: 64,
+    max_auth_retries: 3,
+    max_auth_challenges: 16,
 };
 let timeouts = Timeouts::new(Duration::from_secs(10), Duration::from_secs(10), Duration::from_secs(30), Duration::from_secs(10));
 

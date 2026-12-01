@@ -33,7 +33,6 @@ const SCHEME_RTSPS: &str = "rtsps";
 const RTSP_DEFAULT_PORT: u16 = 554;
 const RTSPS_DEFAULT_PORT: u16 = 322;
 const FIRST_CONN_ID: u32 = 1;
-const MAX_AUTH_REPLAYS: u32 = 2;
 
 use http::HeaderMap;
 
@@ -112,7 +111,6 @@ pub(crate) struct RtspSource {
     client: ClientSession,
     challenge: Option<String>,
     stale_replayed: bool,
-    auth_replays: u32,
     tracks: Vec<TrackInit>,
     reported_drops: BTreeSet<(usize, Option<String>)>,
     plan: Option<PlayPlan>,
@@ -226,7 +224,6 @@ impl RtspSource {
             damage_policy: cfg.damage_policy.clone(),
             challenge: None,
             stale_replayed: false,
-            auth_replays: 0,
             tracks: Vec::new(),
             reported_drops: BTreeSet::new(),
             plan: None,
@@ -402,7 +399,6 @@ impl RtspSource {
 
     pub(crate) fn on_credentials(&mut self, now: Timestamp, auth: &AuthState) {
         self.stale_replayed = false;
-        self.auth_replays = 0;
         if let Some(creds) = auth
             .credentials()
             .filter(|_| self.credentials_in_scope)
@@ -559,7 +555,6 @@ impl RtspSource {
         }
         self.client = client;
         self.stale_replayed = false;
-        self.auth_replays = 0;
         self.forget_connection_state();
         self.seen_first_sample = false;
         self.connected_at = now;
@@ -645,11 +640,7 @@ impl RtspSource {
     fn on_client_event(&mut self, event: ClientEvent, now: Timestamp, auth: &mut AuthState) {
         match event {
             ClientEvent::AuthRetry { request, .. } => {
-                self.auth_replays = self.auth_replays.saturating_add(1);
-                if self.auth_replays > MAX_AUTH_REPLAYS {
-                    self.reject_repeated_challenge(auth);
-                    return;
-                }
+                self.stale_replayed = true;
                 if let Some(conn) = self.conn {
                     self.actions.push_back(Action::Send {
                         conn,
@@ -679,7 +670,6 @@ impl RtspSource {
     ) {
         if self.phase == Phase::Playing {
             self.stale_replayed = false;
-            self.auth_replays = 0;
             self.note_written(now);
             return;
         }
@@ -731,7 +721,6 @@ impl RtspSource {
             return;
         }
         self.stale_replayed = false;
-        self.auth_replays = 0;
         self.note_written(now);
         let proceeded = match req {
             Req::Describe => self.on_describe_ok(body),
@@ -809,19 +798,6 @@ impl RtspSource {
             }
             _ => {}
         }
-    }
-
-    fn reject_repeated_challenge(&mut self, auth: &mut AuthState) {
-        let Phase::Awaiting(req) = self.phase else {
-            return;
-        };
-        let headers = challenge_headers(self.client.last_challenge().into_iter());
-        if let AuthDecision::Wait(events) =
-            auth.handle_unauthorized(http::StatusCode::UNAUTHORIZED, &headers, true, true)
-        {
-            self.events.extend(events.into_iter().map(Event::from));
-        }
-        self.phase = Phase::WaitingAuth(req);
     }
 
     fn on_describe_ok(&mut self, body: &[u8]) -> bool {
@@ -1523,29 +1499,59 @@ mod tests {
     }
 
     #[test]
-    fn auth_retries_are_capped_then_rejected() {
+    fn the_engines_auth_retry_cap_is_the_configs_and_its_exhaustion_is_final() {
         let url = Url::parse("rtsp://cam.test/live/").unwrap();
-        let mut source = rtsp_source(&url);
-        source.take_actions();
+        let mut limits = crate::events::DEFAULT_RTSP_LIMITS;
+        limits.max_auth_retries = 1;
+        let mut source = RtspSource::new(
+            &url,
+            &TsConfig::default(),
+            0,
+            Timestamp::ZERO,
+            core::num::NonZeroUsize::MAX,
+            limits,
+            crate::events::DEFAULT_MAX_SDP_TRACKS,
+        )
+        .unwrap_or_else(|_| panic!("the limits are accepted"));
+        source.conn = Some(ConnId::new(1));
+        source
+            .client
+            .set_credentials(broadcast_auth::Credentials::new("admin", "s3cret"));
+        let uri = source.uri.clone();
+        source.client.describe(&uri).expect("DESCRIBE");
         source.phase = Phase::Awaiting(Req::Describe);
+        source.take_actions();
         let mut auth = AuthState::new(url.clone(), Vec::new(), crate::events::DEFAULT_AUTH_LIMITS);
         auth.set_credentials(broadcast_auth::Credentials::new("admin", "s3cret"));
-        let retry = || ClientEvent::AuthRetry {
-            method: Method::Describe,
-            cseq: 2,
-            request: vec![0x44],
+        let stale = |cseq: u32| {
+            format!(
+                "RTSP/1.0 401 Unauthorized\r\nCSeq: {cseq}\r\nWWW-Authenticate: Digest realm=\"cam\", nonce=\"n{cseq}\", qop=\"auth\", stale=true\r\n\r\n"
+            )
         };
-        source.on_client_event(retry(), Timestamp::ZERO, &mut auth);
-        source.on_client_event(retry(), Timestamp::ZERO, &mut auth);
+        let events = source.client.handle_data(stale(1).as_bytes()).events;
+        assert!(
+            matches!(events.as_slice(), [ClientEvent::AuthRetry { cseq: 2, .. }]),
+            "{events:?}"
+        );
+        for event in events {
+            source.on_client_event(event, Timestamp::ZERO, &mut auth);
+        }
         assert_eq!(
             source.take_actions().len(),
-            2,
-            "MAX_AUTH_REPLAYS replays are written"
+            1,
+            "the one configured replay is written"
         );
-        source.on_client_event(retry(), Timestamp::ZERO, &mut auth);
+        let events = source.client.handle_data(stale(2).as_bytes()).events;
+        assert!(
+            matches!(events.as_slice(), [ClientEvent::Response { .. }]),
+            "the engine's cap is spent: {events:?}"
+        );
+        for event in events {
+            source.on_client_event(event, Timestamp::ZERO, &mut auth);
+        }
         assert!(
             source.take_actions().is_empty(),
-            "the next replay is refused, not written"
+            "a spent lineage is not replayed again by the auth state"
         );
         assert!(source.take_events().iter().any(|e| matches!(
             e,

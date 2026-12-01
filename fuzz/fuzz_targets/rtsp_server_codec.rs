@@ -23,6 +23,8 @@ fuzz_target!(|data: &[u8]| {
         min_keepalive_interval: core::time::Duration::from_secs(1),
         max_pending_media_frames: 1024,
         max_drain_items: 64,
+        max_auth_retries: 3,
+        max_auth_challenges: 16,
     });
     let mut fed = 0;
     while fed < TOTAL_BYTES {

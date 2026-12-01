@@ -28,6 +28,12 @@ pub struct RtspLimits {
     pub max_pending_media_frames: usize,
     /// Most items one `drain_inbound` call consumes from the socket.
     pub max_drain_items: usize,
+    /// Most replays of one request a client signs after a `401`: the first answers the
+    /// challenge, each further one a `stale=true` nonce refresh; a server that keeps answering
+    /// stale then has its `401` reach the caller. Zero never replays.
+    pub max_auth_retries: u8,
+    /// Most challenges read from one `WWW-Authenticate` header when looking for `stale=true`.
+    pub max_auth_challenges: usize,
 }
 
 impl RtspLimits {
@@ -50,6 +56,7 @@ impl RtspLimits {
         nonzero(self.max_session_warnings, "max_session_warnings")?;
         nonzero(self.max_pending_media_frames, "max_pending_media_frames")?;
         nonzero(self.max_drain_items, "max_drain_items")?;
+        nonzero(self.max_auth_challenges, "max_auth_challenges")?;
         if self.min_keepalive_interval.is_zero() {
             return Err(Error::InvalidLimits {
                 field: "min_keepalive_interval",

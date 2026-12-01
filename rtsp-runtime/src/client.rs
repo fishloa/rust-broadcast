@@ -46,12 +46,6 @@ const DEFAULT_SESSION_TIMEOUT_SECS: u64 = 60;
 /// activity, so one lost keepalive still leaves time for a retry.
 const KEEPALIVE_FRACTION_DEN: u32 = 2;
 
-/// Most 401 replays of one logical request: a challenge, a `stale=true` nonce
-/// refresh (RFC 2617 §3.2.1) and one more for a rotation racing the refresh.
-/// A server that keeps answering stale gets no further signing and its 401
-/// reaches the caller.
-const MAX_AUTH_RETRIES: u8 = 3;
-
 /// Record of a request the client has sent and is awaiting a response for.
 #[derive(Debug, Clone)]
 struct Pending {
@@ -978,7 +972,7 @@ impl ClientSession {
 
         let challenge = header_value(response.header(&headers::WWW_AUTHENTICATE))
             .ok_or(Error::MissingAuthChallenge)?;
-        let stale = crate::headers_util::challenge_is_stale(challenge);
+        let stale = broadcast_auth::is_stale_challenge(challenge, self.limits.max_auth_challenges);
 
         // Always rebuild the authenticator from THIS challenge. A server can
         // rotate its nonce per session or per time window without setting
@@ -992,7 +986,7 @@ impl ClientSession {
         // (wrong credentials). `stale=true` is the server's explicit signal
         // that the credentials were fine and only the nonce needs refreshing,
         // so it earns one more retry, never an unbounded series.
-        if already >= MAX_AUTH_RETRIES || (already > 0 && !stale) {
+        if already >= self.limits.max_auth_retries || (already > 0 && !stale) {
             return Ok(None);
         }
 

@@ -1358,6 +1358,8 @@ pub const DEFAULT_RTSP_LIMITS: rtsp_runtime::RtspLimits = rtsp_runtime::RtspLimi
     min_keepalive_interval: Duration::from_secs(1),
     max_pending_media_frames: 1024,
     max_drain_items: 64,
+    max_auth_retries: 2,
+    max_auth_challenges: 16,
 };
 /// The most media sections of one SDP [`Config::default`] plays.
 pub const DEFAULT_MAX_SDP_TRACKS: usize = 16;
