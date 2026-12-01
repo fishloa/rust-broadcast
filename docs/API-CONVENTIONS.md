@@ -25,8 +25,9 @@ Binding for every public API in the workspace. New code follows them; a lane tha
 
 ## Construction
 
-- Config: `Config::default()` + `with_*` setters (or `new(required..)` when fields are mandatory); struct `#[non_exhaustive]`.
+- Config: a `#[non_exhaustive]` struct built with `new(required..)` and `with_*` setters. `Default` only where no field is a limit, a timing or a bound; the numbers a configuration needs are passed to `new` as plain value structs (below), never filled in by the library.
 - **Every limit is the caller's.** A hostile-input cap (bytes, counts, depth) and a buffering hold (how much a stage keeps before back-pressure) are both supplied by the caller: a `*Limits` type in a library crate has no `Default`, its constructor takes every limit, and no field uses `Option` to mean "unlimited" by default. Exceeding a limit is `broadcast_core::error::LimitExceeded` (checked with `len::check_limit` before anything is allocated). The application crates (`multimux`, `multimux-cli`, the CLIs in `transmux::cli`, `media-doctor`'s CLI, `dvb-tools`, `ts-fix`, `demo`) keep their own documented numbers and pass them in.
+- The caller's numbers travel in plain value structs named `*Limits` (hostile-input caps), `*Timings` (durations) and `*Bounds` (buffering holds): public fields, no `Default`, not `#[non_exhaustive]`, built by the caller as a literal and passed to `new` (`RemuxLimits`, `PsLimits`, `InterleaveLimits`, `SessionLimits`/`SessionTimings`, `RtspLimits`, `DigestLimits`, `XmlLimits`). A large call-site sweep when one grows a field is the expected cost, not a reason to add a defaulted field. Examples, READMEs and doc snippets spell their own values and never call a `test_harness` or `test_fixtures` helper for them; tests may.
 - One constructor per role (client/server/listener) taking that config.
 - One shared type per concept across crates (timeouts, backoff, UDP options).
 - A caller-owned stage inserted into an existing assembly is a **per-call parameter**, not a builder field (`Repackage::run_transformed(fmp4, transform)`, `cli::run_seekable_with(reader, container, total_len, opts, emit, transform, hold_limit)`), so the configured driver keeps `Clone` and one instance serves several inputs. The bound on what the stage may hold is the caller's (`*_limit`), never a library-chosen number.
@@ -68,6 +69,13 @@ Binding for every public API in the workspace. New code follows them; a lane tha
   structure) is also available as a `Damage`, never *instead* of the in-band signal: the in-band item
   keeps its exact count and the report adds the severity, the location and the caller's policy. One
   loss is one report — a drop that a lower layer already reported is not reported again.
+
+## Sources
+
+- A layout, value or rule is taken from the **final published edition** of its specification (cite `private/specs-verified/...` and the clause). The named exceptions, each with its status recorded in `docs/STANDARDS.md`, are protocols whose normative text is still a draft or has no final edition: RFC 8216bis (HLS), draft-ietf-wish-whep (WHEP), the SRT draft and WebVTT.
+- Code first written from a draft stays, and is re-grounded on the final edition when it is obtained: the citation, the transcription and the tests move to the final text in one change, and a difference is a finding.
+- A **de facto** layout (a widely written tag or box with no published specification) is supported when two independent sources agree and a real file carries it; the module documents that basis and no implementation's source code is named as the source (a tool may serve as an output oracle, a real file as evidence).
+- Never encode a value from memory: no source is a gap, recorded as one.
 
 ## Errors
 

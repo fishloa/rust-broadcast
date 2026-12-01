@@ -63,7 +63,7 @@ paths; every one of them is private-only now.
 | ETSI TS 103 752-1 | DVB targeted advertising (binary SCTE 35 profile) | V1.2.1 | `scte35-splice` | Partial | `private/specs-verified/scte/scte35-splice/dvb_ta/` | |
 | ETSI TS 103 285 | MPEG-DASH profile for DVB | V1.4.1 | `transmux`, `multimux` | Reference | — | |
 | ETSI TS 102 366 | AC-3 / E-AC-3 | V1.4.1 | `transmux`, `dvb-si` | Partial | `private/specs-verified/mpeg/transmux/codec/` | Sync frame, `bsi()`, ISOBMFF Annex F boxes. No audio decoding. |
-| ETSI TS 103 190-1 / -2 | AC-4 | V1.4.1 / V1.3.1 | `dvb-si`, `transmux` | Partial | `private/specs-verified/mpeg/transmux/codec/ac4-dac4.md` | Descriptor and `dac4` box; `ac4_toc` not typed. |
+| ETSI TS 103 190-1 / -2 | AC-4 | V1.4.1 / V1.3.1 | `dvb-si`, `broadcast-bitstream`, `transmux` | Partial | `private/specs-verified/mpeg/transmux/codec/ac4-dac4.md` | Descriptor, `dac4` box, Annex G sync frames and the TS carriage (`stream_type` 0x06 on `private_stream_1`); `ac4_toc` not typed. |
 | ETSI TS 102 114 | DTS Coherent Acoustics | V1.6.1 | `transmux` | Partial | `private/specs-verified/mpeg/transmux/codec/dts-core-frame.md` | Core frame header and ISOBMFF `ddts`. |
 | ETSI TS 102 034 | MPEG-2 TS services over IP | V2.1.1 | — | Reference | — | Vendored for `dvb-stream`/`multimux` context; not cited in code. |
 | NorDig Unified Requirements | Logical channel descriptors | v3.2.2 (2025-11), vendored (`nordig_unified_requirements_ird_v3_2_2_2025-11`; §12.2.9, Table 12.12, tags 0x83 and 0x87) | `dvb-si`, `dvb-tools` | Partial | — | LCD v1 and v2 private descriptors. |
@@ -73,7 +73,7 @@ paths; every one of them is private-only now.
 
 | Standard | Title | Edition implemented | Crate(s) | Status | Transcription | Notes |
 |---|---|---|---|---|---|---|
-| ISO/IEC 13818-1 = ITU-T H.222.0 | MPEG-2 Systems | H.222.0 (08/2023) for `mpeg-ts`; ISO/IEC 13818-1:2021 (06/2021) for `mpeg-pes`/`mpeg-ps` | `mpeg-ts`, `mpeg-pes`, `mpeg-ps`, `dvb-si`, `dvb-conformance`, `ts-fix`, `transmux`, `media-doctor` | Full for TS packet, adaptation field, PSI sections, PES, PS; Partial T-STD model | `mpeg-ts/docs/`, `private/specs-verified/mpeg/mpeg-pes/tables/iso_13818_1/2-21-pes-packet.md/`, `private/specs-verified/mpeg/mpeg-ps/tables/iso_13818_1/`, `private/specs-verified/dvb/dvb-conformance/h222_0-tstd-buffer-model.md` | MPEG-1 PS packs are rejected, not parsed. |
+| ISO/IEC 13818-1 = ITU-T H.222.0 | MPEG-2 Systems | H.222.0 (08/2023) for `mpeg-ts`; ISO/IEC 13818-1:2021 (06/2021) for `mpeg-pes`/`mpeg-ps` | `mpeg-ts`, `mpeg-pes`, `mpeg-ps`, `dvb-si`, `dvb-conformance`, `ts-fix`, `ts-remux`, `transmux`, `media-doctor` | Full for TS packet, adaptation field, PSI sections, PES, PS; Partial T-STD model | `mpeg-ts/docs/`, `private/specs-verified/mpeg/mpeg-pes/tables/iso_13818_1/2-21-pes-packet.md/`, `private/specs-verified/mpeg/mpeg-ps/tables/iso_13818_1/`, `private/specs-verified/dvb/dvb-conformance/h222_0-tstd-buffer-model.md` | MPEG-1 PS packs are rejected, not parsed. |
 | ISO/IEC 13818-6 | DSM-CC | edition unverified | `dvb-si`, `dvb-ci`, `transmux` | Partial | `private/specs-verified/dvb/dvb-si/text/iso_13818_6/` | Data/object carousel (DSI/DII/DDB, BIOP) and module reassembly. |
 | ISO/IEC 14496-12:2026 | ISO Base Media File Format | 2026 (eighth edition), verified | `transmux`, `container-probe`, `media-doctor`, `hls-runtime`, `broadcast-hls` | Partial | `private/specs-verified/mpeg/isobmff/iso-iec-14496-12-2026.md` | The boxes needed for fMP4/CMAF/progressive MP4 mux and demux. Paid text, private repo only. |
 | ISO/IEC 14496-15:2017 | NAL-unit codecs in ISOBMFF | 2017 for `avcC`/`hvcC`/sample entries (transcribed from the page images); 14496-15:2022 for `vvcC` | `transmux`, `media-doctor` | Partial | `private/specs-verified/mpeg/isobmff/iso-iec-14496-15-2017-avc-hevc-config.md`, `private/specs-verified/mpeg/isobmff/iso-iec-14496-15-2017-sample-format.md`, `private/specs-verified/mpeg/transmux/codec/avcC-hvcC-14496-15.md` (ffmpeg byte oracles), `private/specs-verified/mpeg/transmux/codec/vvcC-14496-15.md` | `avcC`, `hvcC`, `vvcC` records. |
@@ -129,7 +129,7 @@ paths; every one of them is private-only now.
 
 | Standard | Title | Edition implemented | Crate(s) | Status | Transcription | Notes |
 |---|---|---|---|---|---|---|
-| RFC 3550 | RTP / RTCP | RFC | `rtp-packet` (§5), `rtcp-packet` (§6), `transmux`, `dvb-stream`, `webrtc-runtime`, `multimux` | Full | `private/specs-verified/rtp/rtp-packet/rtp-header.md`, `private/specs-verified/rtp/rtcp-packet/rtcp.md` | |
+| RFC 3550 | RTP / RTCP | RFC | `rtp-packet` (§5, and §6 in its `rtcp` module), `transmux`, `dvb-stream`, `webrtc-runtime`, `multimux` | Full | `private/specs-verified/rtp/rtp-packet/rtp-header.md`, `private/specs-verified/rtp/rtcp-packet/rtcp.md` | |
 | RFC 8285 | RTP header-extension multiplexing | RFC | `rtp-packet` (`rfc8285`) | Full | `private/specs-verified/rtp/rtp-packet/rfc8285_header_ext.md` | |
 | RFC 4585 | RTCP feedback (Generic NACK) | RFC, §6.2.1 | `rist-runtime` | Partial | — | Generic NACK only. |
 | RFC 6184 / RFC 3640 | RTP payload for H.264 / MPEG-4 AAC | RFC | `transmux`, `multimux` | Partial | `private/specs-verified/mpeg/transmux/rtp/rtp-payload-formats.md` | |
@@ -144,7 +144,7 @@ paths; every one of them is private-only now.
 | RFC 4326 / RFC 5163 | ULE and its extension headers | RFC | `ule` | Full | `ule/docs/` | |
 | RFC 5651 / 5775 / 6726 / 5740 | LCT / ALC / FLUTE / NORM | RFC | `rmt-flute`, `atsc3-route` | Partial | `rmt-flute/docs/` | Header and packet formats; FDT XML is not parsed. |
 | RFC 5052 / RFC 6330 | FEC building block / RaptorQ | RFC | `rmt-flute`, `atsc3-route` | Partial | `private/specs-verified/ietf/rmt-flute/fec.md` | FEC payload IDs and OTI only; no FEC encoding or decoding. |
-| RFC 8794 / RFC 9559 | EBML / Matroska | RFC | `transmux`, `container-probe` | Partial | `private/specs-verified/mpeg/transmux/webm/ebml-matroska.md` | WebM demux/mux. |
+| RFC 8794 / RFC 9559 | EBML / Matroska | RFC | `broadcast-matroska`, `transmux`, `container-probe` | Partial | `private/specs-verified/mpeg/transmux/webm/ebml-matroska.md` | WebM demux/mux. |
 
 ## W3C, Adobe, Microsoft, DASH-IF and Apple
 
