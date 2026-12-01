@@ -300,7 +300,7 @@ impl AuthState {
     /// Request headers for a URL.
     pub fn request_headers(&mut self, url: &Url, now: Instant) -> Vec<(String, String)> {
         let now_us = now.as_micros();
-        let same_origin = broadcast_common::url_ref::same_origin(url, &self.origin);
+        let same_origin = broadcast_net::url_ref::same_origin(url, &self.origin);
         let mut headers: Vec<(String, String)> = if same_origin {
             self.extra_headers
                 .iter()

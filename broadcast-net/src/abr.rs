@@ -7,7 +7,7 @@
 //! [`Variant`] and reads the chosen index back.
 //!
 //! ```
-//! use broadcast_common::abr::{Policy, Variant, choose_variant};
+//! use broadcast_net::abr::{Policy, Variant, choose_variant};
 //!
 //! let variants = [Variant::new(1_000_000), Variant::new(4_000_000), Variant::new(2_000_000)];
 //! assert_eq!(choose_variant(&variants, &Policy::default()), 1);

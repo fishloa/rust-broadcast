@@ -340,8 +340,15 @@ mod tests {
     #[tokio::test]
     async fn the_plain_tcp_adapter_refuses_a_tls_target() {
         let t = RtmpTarget::parse("rtmps://127.0.0.1:1/live/key").unwrap();
+        let timeouts = broadcast_net::timeouts::Timeouts::new(
+            core::time::Duration::from_secs(10),
+            core::time::Duration::from_secs(10),
+            core::time::Duration::from_secs(30),
+            core::time::Duration::from_secs(10),
+        );
         let refused =
-            crate::io::AsyncRtmpClient::connect(crate::io::RtmpClientConfig::new(t)).await;
+            crate::io::AsyncRtmpClient::connect(crate::io::RtmpClientConfig::new(t, timeouts))
+                .await;
         assert!(matches!(refused, Err(e) if e.kind() == std::io::ErrorKind::Unsupported));
     }
 }

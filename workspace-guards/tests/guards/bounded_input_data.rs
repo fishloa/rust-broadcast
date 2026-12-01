@@ -25,6 +25,7 @@ pub const TABLE: &[Crate] = &[
         allow: &[("src/bounded.rs", "the one capped whole-document read")],
     },
     plain("broadcast-core"),
+    plain("broadcast-net"),
     plain("broadcast-codec"),
     plain("broadcast-bitstream"),
     plain("broadcast-matroska"),

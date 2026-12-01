@@ -5,7 +5,7 @@
 
 use core::time::Duration;
 
-use broadcast_common::abr::Policy;
+use broadcast_net::abr::Policy;
 use dash_runtime::mpd::Mpd;
 use dash_runtime::mpd::urls::BaseCandidate;
 use dash_runtime::selection::{DropReason, SetClass, classify, select};

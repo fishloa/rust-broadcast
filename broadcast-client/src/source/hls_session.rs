@@ -17,9 +17,9 @@ use crate::error::{Error, TransportError};
 use crate::events::{Action, Config, Event, Status};
 use crate::playout::Source;
 use crate::source::fetch::conn::ConnAlloc;
-use crate::source::fetch::wall::WallClock;
 use crate::source::hls::{HlsSource, Role};
 use broadcast_auth::AuthState;
+use broadcast_net::mono_utc::MonoUtc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AudioMode {
@@ -139,7 +139,7 @@ impl HlsSession {
         status: StatusCode,
         headers: &HeaderMap,
         now: u64,
-        wall: Option<&WallClock>,
+        wall: Option<&MonoUtc>,
         auth: &mut AuthState,
     ) {
         match self.audio.as_mut().filter(|a| a.source.owns(conn)) {
@@ -334,7 +334,7 @@ impl HlsSession {
                     &self.config,
                     self.alloc.clone(),
                     Role::Audio,
-                    broadcast_common::backoff::mix_seed(self.seed),
+                    broadcast_net::backoff::mix_seed(self.seed),
                 ) else {
                     return;
                 };

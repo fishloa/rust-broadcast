@@ -1,8 +1,8 @@
 //! What the caller must fetch ([`Action`]) and how it names a fetch
 //! ([`ResourceId`]).
 
-use broadcast_common::range::ByteSpan;
 use broadcast_core::impl_spec_display;
+use broadcast_net::range::ByteSpan;
 use url::Url;
 
 use crate::timing::utc_timing::UtcScheme;

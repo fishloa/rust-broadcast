@@ -6,9 +6,9 @@
 
 use core::time::Duration;
 
-use broadcast_common::time::MonoUtc;
 use broadcast_core::impl_spec_display;
 use broadcast_core::stage::Instant;
+use broadcast_net::mono_utc::MonoUtc;
 use jiff::Timestamp as WallTimestamp;
 
 use super::utc_timing::UtcSample;

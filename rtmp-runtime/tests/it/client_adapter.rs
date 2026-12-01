@@ -5,7 +5,7 @@
 use std::io::ErrorKind;
 use std::time::Duration;
 
-use broadcast_common::timeouts::Timeouts;
+use broadcast_net::timeouts::Timeouts;
 use rtmp_runtime::amf0::{Amf0Value, Command};
 use rtmp_runtime::chunk::ChunkAssembler;
 use rtmp_runtime::handshake::Handshake;
@@ -17,6 +17,15 @@ use rtmp_runtime::message::{ChunkSize, MessageTypeId};
 use rtmp_runtime::server::ServerEvent;
 use rtmp_runtime::target::RtmpTarget;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+fn timeouts() -> Timeouts {
+    Timeouts::new(
+        Duration::from_secs(10),
+        Duration::from_secs(10),
+        Duration::from_secs(30),
+        Duration::from_secs(10),
+    )
+}
 
 /// The tag type, timestamp and body of one FLV tag (Adobe FLV v10.1 Annex
 /// E.4.1), skipping the file header when the run starts with one.
@@ -35,7 +44,7 @@ fn flv_tag(flv: &[u8]) -> (u8, u32, &[u8]) {
 }
 
 async fn publish_roundtrip(bind: &str, url_host: &str) {
-    let server = match AsyncRtmpServer::bind(bind, RtmpServerConfig::default()).await {
+    let server = match AsyncRtmpServer::bind(bind, RtmpServerConfig::new(timeouts())).await {
         Ok(s) => s,
         // Only a host genuinely without IPv6 loopback may skip; anything else is a failure.
         Err(e) if e.kind() == ErrorKind::AddrNotAvailable || e.raw_os_error() == Some(97) => {
@@ -57,7 +66,7 @@ async fn publish_roundtrip(bind: &str, url_host: &str) {
         seen
     });
     let target = RtmpTarget::parse(&format!("rtmp://{url_host}:{port}/live/testkey")).unwrap();
-    let mut c = AsyncRtmpClient::connect(RtmpClientConfig::new(target))
+    let mut c = AsyncRtmpClient::connect(RtmpClientConfig::new(target, timeouts()))
         .await
         .unwrap();
     c.publish().await.unwrap();
@@ -95,8 +104,8 @@ async fn publishes_over_ipv6_loopback() {
 async fn publish_to_a_peer_that_never_answers_times_out_at_handshake() {
     let (client_io, _server_io) = tokio::io::duplex(8192);
     let target = RtmpTarget::parse("rtmp://h/live/k").unwrap();
-    let config = RtmpClientConfig::new(target)
-        .with_timeouts(Timeouts::default().with_handshake(Duration::from_secs(4)));
+    let config = RtmpClientConfig::new(target, timeouts())
+        .with_timeouts(timeouts().with_handshake(Duration::from_secs(4)));
     assert_eq!(
         config.timeouts.handshake,
         Duration::from_secs(4),
@@ -113,7 +122,7 @@ async fn publish_to_a_peer_that_never_answers_times_out_at_handshake() {
 async fn a_server_that_rejects_publish_surfaces_connection_refused() {
     let server = AsyncRtmpServer::bind(
         "127.0.0.1:0",
-        RtmpServerConfig::default().with_session(
+        RtmpServerConfig::new(timeouts()).with_session(
             rtmp_runtime::server::RtmpServerConfig::default()
                 .with_expected_stream_key(Some("right".into())),
         ),
@@ -126,7 +135,7 @@ async fn a_server_that_rejects_publish_surfaces_connection_refused() {
         while let Ok(Some(_)) = conn.next_events().await {}
     });
     let target = RtmpTarget::parse(&format!("rtmp://127.0.0.1:{port}/live/wrong")).unwrap();
-    let mut c = AsyncRtmpClient::connect(RtmpClientConfig::new(target))
+    let mut c = AsyncRtmpClient::connect(RtmpClientConfig::new(target, timeouts()))
         .await
         .unwrap();
     let err = c.publish().await.expect_err("BadName");
@@ -140,7 +149,7 @@ async fn a_server_that_rejects_publish_surfaces_connection_refused() {
 async fn send_video_to_a_peer_that_stops_reading_times_out_the_write() {
     let (client_io, server_io) = tokio::io::duplex(4096);
     tokio::spawn(async move {
-        let mut conn = RtmpConnection::from_stream(server_io, RtmpServerConfig::default());
+        let mut conn = RtmpConnection::from_stream(server_io, RtmpServerConfig::new(timeouts()));
         while let Ok(Some(batch)) = conn.next_events().await {
             if batch
                 .iter()
@@ -153,8 +162,8 @@ async fn send_video_to_a_peer_that_stops_reading_times_out_the_write() {
     let target = RtmpTarget::parse("rtmp://h/live/k").unwrap();
     let mut c = AsyncRtmpClient::from_stream(
         client_io,
-        RtmpClientConfig::new(target)
-            .with_timeouts(Timeouts::default().with_write(Duration::from_secs(4))),
+        RtmpClientConfig::new(target, timeouts())
+            .with_timeouts(timeouts().with_write(Duration::from_secs(4))),
     );
     c.publish().await.unwrap();
     let t0 = tokio::time::Instant::now();
@@ -175,7 +184,7 @@ async fn send_video_to_a_peer_that_stops_reading_times_out_the_write() {
 async fn next_events_on_a_silent_server_times_out_at_read_idle() {
     let (client_io, server_io) = tokio::io::duplex(64 * 1024);
     tokio::spawn(async move {
-        let mut conn = RtmpConnection::from_stream(server_io, RtmpServerConfig::default());
+        let mut conn = RtmpConnection::from_stream(server_io, RtmpServerConfig::new(timeouts()));
         while let Ok(Some(batch)) = conn.next_events().await {
             if batch
                 .iter()
@@ -188,8 +197,8 @@ async fn next_events_on_a_silent_server_times_out_at_read_idle() {
     let target = RtmpTarget::parse("rtmp://h/live/k").unwrap();
     let mut c = AsyncRtmpClient::from_stream(
         client_io,
-        RtmpClientConfig::new(target)
-            .with_timeouts(Timeouts::default().with_read_idle(Duration::from_secs(5))),
+        RtmpClientConfig::new(target, timeouts())
+            .with_timeouts(timeouts().with_read_idle(Duration::from_secs(5))),
     );
     c.publish().await.unwrap();
     let t0 = tokio::time::Instant::now();
@@ -211,7 +220,7 @@ async fn next_events_on_a_silent_server_times_out_at_read_idle() {
 /// real server with their payload and timestamp intact.
 #[tokio::test]
 async fn audio_and_metadata_traverse_the_adapter() {
-    let server = AsyncRtmpServer::bind("127.0.0.1:0", RtmpServerConfig::default())
+    let server = AsyncRtmpServer::bind("127.0.0.1:0", RtmpServerConfig::new(timeouts()))
         .await
         .expect("bind loopback");
     let port = server.local_addr().expect("addr").port();
@@ -234,7 +243,7 @@ async fn audio_and_metadata_traverse_the_adapter() {
         events
     });
     let target = RtmpTarget::parse(&format!("rtmp://127.0.0.1:{port}/live/testkey")).unwrap();
-    let mut client = AsyncRtmpClient::connect(RtmpClientConfig::new(target))
+    let mut client = AsyncRtmpClient::connect(RtmpClientConfig::new(target, timeouts()))
         .await
         .expect("connect");
     client.publish().await.expect("publish");
@@ -314,7 +323,8 @@ async fn audio_and_metadata_traverse_the_adapter() {
 async fn adapter_sends_the_configured_tc_url_in_connect() {
     let (client_io, mut server_io) = tokio::io::duplex(64 * 1024);
     let target = RtmpTarget::parse("rtmp://ingest.example/live/key").unwrap();
-    let mut client = AsyncRtmpClient::from_stream(client_io, RtmpClientConfig::new(target));
+    let mut client =
+        AsyncRtmpClient::from_stream(client_io, RtmpClientConfig::new(target, timeouts()));
 
     let server = tokio::spawn(async move {
         let mut c0_c1 = vec![0u8; 1 + rtmp_runtime::handshake::HANDSHAKE_PACKET_LEN];
@@ -379,7 +389,7 @@ async fn adapter_sends_the_configured_tc_url_in_connect() {
 #[test]
 fn accepted_connection_debug_names_the_peer() {
     let (client_io, _server_io) = tokio::io::duplex(64);
-    let conn = RtmpConnection::from_stream(client_io, RtmpServerConfig::default());
+    let conn = RtmpConnection::from_stream(client_io, RtmpServerConfig::new(timeouts()));
     let accepted = AcceptedRtmpConnection::new(conn, "127.0.0.1:1935".parse().unwrap());
     let text = format!("{accepted:?}");
     assert!(text.contains("peer"), "{text}");

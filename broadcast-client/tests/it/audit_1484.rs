@@ -575,7 +575,7 @@ fn secure_cookie_from_an_http_origin_is_rejected() {
 #[test]
 fn reconnect_backoff_past_the_end_of_the_clock_is_no_wake_rather_than_a_saturated_one() {
     let mut config = test_harness::client::config();
-    config.ts_http.backoff = broadcast_common::backoff::BackoffSteps {
+    config.ts_http.backoff = broadcast_net::backoff::BackoffSteps {
         steps: vec![std::time::Duration::from_micros(u64::MAX)],
         cap: std::time::Duration::from_micros(u64::MAX),
     };

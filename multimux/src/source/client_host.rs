@@ -188,7 +188,7 @@ pub(crate) struct SessionLabels {
 }
 
 impl SessionLabels {
-    pub(crate) fn new(what: &'static str, timeouts: broadcast_common::timeouts::Timeouts) -> Self {
+    pub(crate) fn new(what: &'static str, timeouts: broadcast_net::timeouts::Timeouts) -> Self {
         Self {
             what,
             connect: timeouts.connect,
@@ -768,7 +768,7 @@ fn http_request(
     method: &http::Method,
     url: &url::Url,
     headers: &http::HeaderMap,
-    byte_range: Option<broadcast_common::range::ByteSpan>,
+    byte_range: Option<broadcast_net::range::ByteSpan>,
 ) -> Result<reqwest::RequestBuilder, String> {
     let method =
         reqwest::Method::from_bytes(method.as_str().as_bytes()).map_err(|e| e.to_string())?;
@@ -823,14 +823,14 @@ async fn fetch(request: reqwest::RequestBuilder, conn: ConnId, tx: mpsc::Sender<
 #[derive(Default)]
 pub(crate) struct UdpHost {
     pub(crate) prebound: Option<UdpSocket>,
-    pub(crate) options: broadcast_common::net::UdpOptions,
+    pub(crate) options: broadcast_net::net::UdpOptions,
 }
 
 impl UdpHost {
     async fn bind(
         &mut self,
         addr: std::net::SocketAddr,
-        options: broadcast_common::net::UdpOptions,
+        options: broadcast_net::net::UdpOptions,
     ) -> Result<UdpSocket, MultimuxError> {
         if let Some(socket) = self.prebound.take() {
             return Ok(socket);
@@ -1018,7 +1018,7 @@ mod tests {
         let mut config = crate::client_defaults::config().into_relay();
         config.kind = broadcast_client::SourceKind::Udp;
         config.udp.reorder_packets = 0;
-        let labels = SessionLabels::new("ts/udp", broadcast_common::timeouts::Timeouts::default());
+        let labels = SessionLabels::new("ts/udp", crate::source::default_timeouts());
         let route_handle = std::sync::Arc::new(crate::route::RouteHandle::new(
             RouteConfig::default()
                 .with_target_duration(std::time::Duration::from_secs(1))
@@ -1051,7 +1051,7 @@ mod tests {
         use transmux::TrackId;
 
         let ring = |n: usize| std::num::NonZeroUsize::new(n).expect("non-zero ring");
-        let labels = SessionLabels::new("ts/http", broadcast_common::timeouts::Timeouts::default());
+        let labels = SessionLabels::new("ts/http", crate::source::default_timeouts());
         let route_handle = std::sync::Arc::new(crate::route::RouteHandle::new(
             RouteConfig::default()
                 .with_target_duration(std::time::Duration::from_secs(1))
@@ -1232,8 +1232,7 @@ mod tests {
     }
 
     fn open_step(retries: bool) -> SessionStep {
-        let mut labels =
-            SessionLabels::new("test", broadcast_common::timeouts::Timeouts::default());
+        let mut labels = SessionLabels::new("test", crate::source::default_timeouts());
         if retries {
             labels = labels.session_retries();
         }
@@ -1526,14 +1525,14 @@ mod tests {
             "udp://127.0.0.1:58000",
             config,
             None,
-            SessionLabels::new("udp", broadcast_common::timeouts::Timeouts::default()),
+            SessionLabels::new("udp", crate::source::default_timeouts()),
             test_route(),
             false,
         )
         .expect("open");
         let mut step = step.with_udp(UdpHost {
             prebound: None,
-            options: broadcast_common::net::UdpOptions::new()
+            options: broadcast_net::net::UdpOptions::new()
                 .with_reuse_address(true)
                 .with_reuse_port(true),
         });

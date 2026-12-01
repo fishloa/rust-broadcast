@@ -128,7 +128,7 @@ fn os_random_id() -> Result<SessionId> {
 }
 
 /// What an [`AsyncRtspClient`](crate::io::AsyncRtspClient) is configured by:
-/// the session it drives and the [`Timeouts`](broadcast_common::timeouts::Timeouts)
+/// the session it drives and the [`Timeouts`](broadcast_net::timeouts::Timeouts)
 /// on every awaited I/O.
 ///
 /// The `tokio` adapter's config, not the sans-IO
@@ -142,14 +142,14 @@ pub struct RtspClientIoConfig {
     pub session: ClientSession,
     /// Bounds on every awaited I/O; `connect` bounds the TCP connect and
     /// `handshake` the TLS handshake.
-    pub timeouts: broadcast_common::timeouts::Timeouts,
+    pub timeouts: broadcast_net::timeouts::Timeouts,
 }
 
 #[cfg(feature = "tokio")]
 impl RtspClientIoConfig {
     /// A config driving `session` under the caller's `timeouts`.
     #[must_use]
-    pub fn new(session: ClientSession, timeouts: broadcast_common::timeouts::Timeouts) -> Self {
+    pub fn new(session: ClientSession, timeouts: broadcast_net::timeouts::Timeouts) -> Self {
         RtspClientIoConfig { session, timeouts }
     }
 
@@ -162,7 +162,7 @@ impl RtspClientIoConfig {
 
     /// Replace [`RtspClientIoConfig::timeouts`].
     #[must_use]
-    pub fn with_timeouts(mut self, timeouts: broadcast_common::timeouts::Timeouts) -> Self {
+    pub fn with_timeouts(mut self, timeouts: broadcast_net::timeouts::Timeouts) -> Self {
         self.timeouts = timeouts;
         self
     }

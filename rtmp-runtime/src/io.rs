@@ -32,16 +32,16 @@ use crate::codec::{ClientCodec, RtmpSession, ServerCodec, SessionCodec, io_err};
 use crate::ids::Timestamp;
 use crate::server::{ServerEvent, ServerSession};
 use crate::target::RtmpTarget;
-use broadcast_common::timeouts::Timeouts;
+use broadcast_net::timeouts::Timeouts;
 
 fn timed_out(what: &str) -> io::Error {
     io::Error::new(io::ErrorKind::TimedOut, format!("RTMP {what} timed out"))
 }
 
 /// What an [`AsyncRtmpServer`] is configured by: the sans-IO session settings
-/// and the [`Timeouts`] on every awaited I/O. Build it from
-/// [`RtmpServerConfig::default`] with `with_session` and `with_timeouts`.
-#[derive(Debug, Clone, Default)]
+/// and the [`Timeouts`] on every awaited I/O. Build it with
+/// [`RtmpServerConfig::new`], then `with_session`.
+#[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct RtmpServerConfig {
     /// The settings each accepted connection's [`ServerSession`] is built from.
@@ -51,6 +51,15 @@ pub struct RtmpServerConfig {
 }
 
 impl RtmpServerConfig {
+    /// A config with the default session settings and the caller's `timeouts`.
+    #[must_use]
+    pub fn new(timeouts: Timeouts) -> Self {
+        RtmpServerConfig {
+            session: crate::server::RtmpServerConfig::default(),
+            timeouts,
+        }
+    }
+
     /// Replace [`RtmpServerConfig::session`].
     #[must_use]
     pub fn with_session(mut self, session: crate::server::RtmpServerConfig) -> Self {
@@ -254,8 +263,8 @@ impl RtmpConnection<BoxStream> {
     /// Wraps an already-connected stream, erasing its type, and drives the
     /// session `config` carries: the constructor [`AsyncRtmpServer::accept`]
     /// uses, so one `RtmpConnection` names the connection whatever the
-    /// transport. [`RtmpServerConfig::default`] carries a fresh session (a
-    /// [`RtmpServerConfig`]) and the default [`Timeouts`].
+    /// transport. [`RtmpServerConfig::new`] carries a fresh session (a
+    /// [`RtmpServerConfig`]) and the caller's [`Timeouts`].
     pub fn from_stream<S>(stream: S, config: RtmpServerConfig) -> Self
     where
         S: RtmpStream + 'static,
@@ -311,12 +320,9 @@ pub struct RtmpClientConfig {
 }
 
 impl RtmpClientConfig {
-    /// A config publishing to `target`, with the default [`Timeouts`].
-    pub fn new(target: RtmpTarget) -> Self {
-        RtmpClientConfig {
-            target,
-            timeouts: Timeouts::default(),
-        }
+    /// A config publishing to `target`, bounded by the caller's `timeouts`.
+    pub fn new(target: RtmpTarget, timeouts: Timeouts) -> Self {
+        RtmpClientConfig { target, timeouts }
     }
 
     /// Replace [`RtmpClientConfig::timeouts`].
@@ -515,6 +521,15 @@ mod tests {
     use std::time::Duration;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+    fn timeouts() -> Timeouts {
+        Timeouts::new(
+            Duration::from_secs(10),
+            Duration::from_secs(10),
+            Duration::from_secs(30),
+            Duration::from_secs(10),
+        )
+    }
+
     const FIXTURE: &str = "rtmp/obs-publish.bin";
 
     /// Replays the real captured `ffmpeg` publish (T8's `obs-publish.bin`)
@@ -531,7 +546,7 @@ mod tests {
         let fixture = std::fs::read(test_fixtures::path(FIXTURE))
             .expect("read ../fixtures/rtmp/obs-publish.bin");
 
-        let server = AsyncRtmpServer::bind("127.0.0.1:0", RtmpServerConfig::default())
+        let server = AsyncRtmpServer::bind("127.0.0.1:0", RtmpServerConfig::new(timeouts()))
             .await
             .expect("bind ephemeral loopback port");
         let addr = server.local_addr().expect("local_addr");
@@ -616,7 +631,7 @@ mod tests {
     /// reuses the first's chunk-stream basic header via a type-2/3 header).
     #[tokio::test]
     async fn encode_then_write_frames_decode_on_the_server_with_header_compression() {
-        let server = AsyncRtmpServer::bind("127.0.0.1:0", RtmpServerConfig::default())
+        let server = AsyncRtmpServer::bind("127.0.0.1:0", RtmpServerConfig::new(timeouts()))
             .await
             .expect("bind");
         let addr = server.local_addr().expect("addr");
@@ -649,8 +664,8 @@ mod tests {
             medias
         });
 
-        let config = RtmpClientConfig::new(target.clone()).with_timeouts(
-            Timeouts::default()
+        let config = RtmpClientConfig::new(target.clone(), timeouts()).with_timeouts(
+            timeouts()
                 .with_connect(Duration::from_secs(30))
                 .with_handshake(Duration::from_secs(30)),
         );

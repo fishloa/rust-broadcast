@@ -5,14 +5,23 @@
 use std::io::ErrorKind;
 use std::time::Duration;
 
-use broadcast_common::timeouts::Timeouts;
+use broadcast_net::timeouts::Timeouts;
 use rtmp_runtime::client::{ClientSession, RtmpClientConfig};
 use rtmp_runtime::io::{RtmpConnection, RtmpServerConfig};
 use rtmp_runtime::server::ServerSession;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
 
+fn timeouts() -> Timeouts {
+    Timeouts::new(
+        Duration::from_secs(10),
+        Duration::from_secs(10),
+        Duration::from_secs(30),
+        Duration::from_secs(10),
+    )
+}
+
 fn conn(io: tokio::io::DuplexStream, t: Timeouts) -> RtmpConnection {
-    RtmpConnection::from_stream(io, RtmpServerConfig::default().with_timeouts(t))
+    RtmpConnection::from_stream(io, RtmpServerConfig::new(timeouts()).with_timeouts(t))
 }
 
 #[tokio::test(start_paused = true)]
@@ -20,7 +29,7 @@ async fn an_idle_peer_times_out_at_read_idle() {
     let (_client, server) = duplex(4096);
     let mut c = conn(
         server,
-        Timeouts::default()
+        timeouts()
             .with_handshake(Duration::from_secs(300))
             .with_read_idle(Duration::from_secs(5)),
     );
@@ -42,7 +51,7 @@ async fn a_peer_that_never_completes_connect_times_out_at_handshake() {
     client.write_all(&cs.start()).await.unwrap();
     let mut c = conn(
         server,
-        Timeouts::default()
+        timeouts()
             .with_handshake(Duration::from_secs(3))
             .with_read_idle(Duration::from_secs(60)),
     );
@@ -60,10 +69,7 @@ async fn a_peer_that_stops_reading_times_out_the_write() {
     let (mut client, server) = duplex(2048); // reply (3073 B) cannot fit
     let mut cs = ClientSession::new(RtmpClientConfig::default());
     client.write_all(&cs.start()).await.unwrap(); // 1537 B fits
-    let mut c = conn(
-        server,
-        Timeouts::default().with_write(Duration::from_secs(4)),
-    );
+    let mut c = conn(server, timeouts().with_write(Duration::from_secs(4)));
     let err = c.next_events().await.expect_err("write deadline");
     assert_eq!(err.kind(), ErrorKind::TimedOut, "{err}");
 }
@@ -82,7 +88,7 @@ async fn a_cancelled_next_events_neither_loses_nor_duplicates_the_reply() {
 
     let (mut client, server) = duplex(2048);
     client.write_all(&c0c1).await.unwrap();
-    let mut c = conn(server, Timeouts::default());
+    let mut c = conn(server, timeouts());
 
     // First call: decodes C0+C1, starts writing the 3073-byte reply into a 2048-byte pipe, blocks.
     // `biased` + an always-ready arm cancels the call right after its first suspension.
@@ -143,7 +149,7 @@ async fn a_peer_dripping_empty_chunks_is_bounded_by_read_idle_across_batches() {
     });
     let mut c = conn(
         server,
-        Timeouts::default()
+        timeouts()
             .with_handshake(Duration::from_secs(300))
             .with_read_idle(Duration::from_secs(5)),
     );

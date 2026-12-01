@@ -177,7 +177,7 @@ pub enum Error {
         uri: String,
         /// Why it could not be resolved.
         #[source]
-        source: broadcast_common::url_ref::Error,
+        source: broadcast_net::url_ref::Error,
     },
 
     /// More playlist references were refused than the client reports one by

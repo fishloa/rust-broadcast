@@ -9,9 +9,8 @@ use core::time::Duration;
 
 /// Bounds on every awaited I/O of a protocol adapter: no wait is unbounded.
 ///
-/// [`Default`] is the bound a TCP signalling protocol wants (10 s connect and
-/// handshake, 30 s idle read, 10 s write); a protocol with other norms starts
-/// from [`Timeouts::new`] and its own values.
+/// There is no `Default`: every bound is a number the caller chooses and
+/// passes to [`Timeouts::new`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Timeouts {
@@ -74,30 +73,18 @@ impl Timeouts {
     }
 }
 
-/// Default bounds: 10 s connect and handshake, 30 s idle read, 10 s write.
-const DEFAULT_CONNECT_SECS: u64 = 10;
-const DEFAULT_HANDSHAKE_SECS: u64 = 10;
-const DEFAULT_READ_IDLE_SECS: u64 = 30;
-const DEFAULT_WRITE_SECS: u64 = 10;
-
-impl Default for Timeouts {
-    fn default() -> Self {
-        Timeouts::new(
-            Duration::from_secs(DEFAULT_CONNECT_SECS),
-            Duration::from_secs(DEFAULT_HANDSHAKE_SECS),
-            Duration::from_secs(DEFAULT_READ_IDLE_SECS),
-            Duration::from_secs(DEFAULT_WRITE_SECS),
-        )
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn each_with_sets_only_its_own_field() {
-        let base = Timeouts::default();
+        let base = Timeouts::new(
+            Duration::from_secs(10),
+            Duration::from_secs(10),
+            Duration::from_secs(30),
+            Duration::from_secs(10),
+        );
         let one = Duration::from_secs(1);
         assert_eq!(
             base.with_connect(one),

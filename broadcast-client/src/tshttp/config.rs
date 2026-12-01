@@ -1,8 +1,8 @@
 use alloc::vec;
 use core::time::Duration;
 
-use broadcast_common::backoff::{BackoffSteps, MAX_FLOOR};
-use broadcast_common::timeouts::Timeouts;
+use broadcast_net::backoff::{BackoffSteps, MAX_FLOOR};
+use broadcast_net::timeouts::Timeouts;
 
 use crate::events::ReadAhead;
 use transmux::{RtpStreamLimits, TsDemuxLimits};
@@ -27,7 +27,7 @@ pub struct Config {
     /// Backoff schedule (T9); the step table must not be empty.
     pub backoff: BackoffSteps,
     /// How long a connection must stay up before its retry series restarts from its first step
-    /// (see [`broadcast_common::backoff::ConnectionState`]).
+    /// (see [`broadcast_net::backoff::ConnectionState`]).
     pub healthy_connection: Duration,
     /// Minimum spacing between two consecutive `Open`s after a connection
     /// that played and then ended (T8); a floor only when that connection

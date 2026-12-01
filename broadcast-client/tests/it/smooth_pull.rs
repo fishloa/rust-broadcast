@@ -1184,7 +1184,7 @@ const SECOND_US: u64 = 1_000_000;
 
 fn paced_config(step: std::time::Duration) -> Config {
     let mut config = smooth_config();
-    config.backoff = broadcast_common::backoff::BackoffSteps {
+    config.backoff = broadcast_net::backoff::BackoffSteps {
         steps: vec![step],
         cap: step,
     };
@@ -1277,7 +1277,7 @@ fn smooth_manifest_retry_waits_out_the_server_retry_after_over_the_backoff() {
 #[test]
 fn smooth_backoff_beyond_the_ceiling_is_refused_before_any_request() {
     let config =
-        paced_config(broadcast_common::backoff::MAX_FLOOR + std::time::Duration::from_secs(1));
+        paced_config(broadcast_net::backoff::MAX_FLOOR + std::time::Duration::from_secs(1));
     let opened = Session::open(Url::parse(manifest_url()).unwrap(), config, ts(0));
     assert!(matches!(
         opened,

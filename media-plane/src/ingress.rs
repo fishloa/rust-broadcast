@@ -1238,10 +1238,10 @@ pub fn run_dial<D: Dialer>(
 ///
 /// The workspace's one reconnect policy (issue audit 18: the same concept once
 /// lived in multimux and here under the same name); a dial supervisor reads
-/// only [`ReconnectPolicy::max_attempts`](broadcast_common::backoff::ReconnectPolicy::max_attempts),
+/// only [`ReconnectPolicy::max_attempts`](broadcast_net::backoff::ReconnectPolicy::max_attempts),
 /// so its backoff configuration is whatever the caller sets and a bound of
 /// `None` means "never give up".
-pub use broadcast_common::backoff::ReconnectPolicy;
+pub use broadcast_net::backoff::ReconnectPolicy;
 
 /// The result of one [`DialSupervisor::try_dial`] call.
 ///
@@ -1909,6 +1909,13 @@ mod tests {
     use broadcast_core::timescale::Timescale;
     use std::collections::VecDeque;
     use transmux::pipeline::{CodecConfig, DataCarriage, DataIdentity};
+
+    fn test_reconnect_policy() -> ReconnectPolicy {
+        ReconnectPolicy::doubling(
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(30),
+        )
+    }
 
     /// `NonZeroUsize` from a literal capacity — see `trunk`'s identical test
     /// helper.
@@ -3234,7 +3241,7 @@ mod tests {
         };
         let mut supervisor = DialSupervisor::new(
             dialer,
-            ReconnectPolicy::default().with_max_attempts(std::num::NonZeroU32::MIN),
+            test_reconnect_policy().with_max_attempts(std::num::NonZeroU32::MIN),
         );
         assert!(matches!(
             supervisor.try_dial(trunk_config(), handshake(), max_programs()),
@@ -3252,7 +3259,7 @@ mod tests {
         };
         let mut supervisor = DialSupervisor::new(
             dialer,
-            ReconnectPolicy::default().with_max_attempts(std::num::NonZeroU32::new(3).unwrap()),
+            test_reconnect_policy().with_max_attempts(std::num::NonZeroU32::new(3).unwrap()),
         );
 
         assert!(matches!(
@@ -3297,7 +3304,7 @@ mod tests {
         };
         let mut supervisor = DialSupervisor::new(
             dialer,
-            ReconnectPolicy::default().with_max_attempts(std::num::NonZeroU32::new(2).unwrap()),
+            test_reconnect_policy().with_max_attempts(std::num::NonZeroU32::new(2).unwrap()),
         );
 
         // First attempt succeeds immediately (the scripted dialer's one

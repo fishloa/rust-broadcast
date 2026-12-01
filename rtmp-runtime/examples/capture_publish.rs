@@ -16,6 +16,9 @@
 //! `required-features = ["tokio"]` (see `Cargo.toml`) — the sans-IO core
 //! itself needs no socket/runtime; only this example does.
 
+use std::time::Duration;
+
+use broadcast_net::timeouts::Timeouts;
 use rtmp_runtime::io::{AsyncRtmpServer, RtmpServerConfig};
 use rtmp_runtime::server::ServerEvent;
 
@@ -23,7 +26,16 @@ const LISTEN_ADDR: &str = "127.0.0.1:1935";
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> std::io::Result<()> {
-    let server = AsyncRtmpServer::bind(LISTEN_ADDR, RtmpServerConfig::default()).await?;
+    let server = AsyncRtmpServer::bind(
+        LISTEN_ADDR,
+        RtmpServerConfig::new(Timeouts::new(
+            Duration::from_secs(10),
+            Duration::from_secs(10),
+            Duration::from_secs(30),
+            Duration::from_secs(10),
+        )),
+    )
+    .await?;
     eprintln!("capture_publish: listening on {LISTEN_ADDR}, waiting for one RTMP publish...");
 
     let accepted = server.accept().await?;

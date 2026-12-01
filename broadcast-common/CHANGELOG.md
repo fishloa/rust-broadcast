@@ -4,20 +4,17 @@
 
 ### Breaking
 
+- The runtime and HTTP modules move to the new `broadcast-net` crate (#4403); import them from `broadcast_net` (there is no re-export here): `abr`, `backoff`, `net`, `timeouts`, `range`, `range_request`, `content_range`, `failures` (from `broadcast-client`), `weighted_queue`, `http_date` (feature `http-date`), `url_ref` (feature `url`) and `time::MonoUtc` (now `broadcast_net::mono_utc::MonoUtc`; its `WallClock` and `Anchor` aliases are deleted).
+- The `http-date` and `url` features and the `headers`, `http` and `url` dependencies are removed with them. `seq` and `lang` stay: `seq` is a face of `modular`, and `lang` serves `transmux`'s DASH renderer.
 - The `stage` and `units` modules and the root `Stage`/`Demand`/`Timestamp` re-exports are deleted: import `Stage`, `Demand` and `Instant` from `broadcast_core::stage` and the ratios from `broadcast_core::units` (`Timestamp` is now `Instant`) (#4485).
 - `pusi` (`PusiAccumulator`, `DEFAULT_MAX_UNIT_SIZE`) is deleted: its one live user is `mpeg_pes::PesAssembler`, which now owns the rule with a caller-supplied cap (#4383).
 - `xml_chars::LimitExceeded` is deleted: `XmlBudget` and `XmlError::Limit` carry `broadcast_core::error::LimitExceeded` (`what` is the `XmlLimit` name, `limit` the ceiling, `value` the count that tripped it).
 - `seq` (`SeqSpace`, `seq_space!`, `InvalidSeqSpace`, `MAX_SEQ_BITS`) is deleted; sequence-number spaces are `modular::Modulus` values (`Modulus::new::<16>()`, signed distance `signed(from, to)`), with the boundary tests moved to `tests/it/modular_sequences.rs`.
 - The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.
 
-### Fixed
-
-- `range_request::select` matches the `bytes=` range unit without regard to case (RFC 9110 §14.1) (#4469).
 ### Added
 - `crc32_mpeg2::{seal, verify, verify_trailer, TRAILER_LEN}`: the one CRC-32 trailer seal and check that `scte35-splice` and `dvb-t2mi` repeated beside the primitive (#4408).
 - `clock33::PTS_SPACE` is public: the one 33-bit `Modulus` a stateful `modular::Unwrapper` over PTS/DTS is built on (#4417).
-- `url_ref::same_origin`: the one same-origin test (RFC 6454 §4) that `broadcast-auth` and `webrtc-runtime` each defined (#4437).
-- `weighted_queue::WeightedQueue`: a FIFO that tracks the summed weight of its items; `is_full` takes the caller's bound (no default), so an engine can stop issuing work while its output is undrained.
 ### Changed
 - `stage` and `units` are defined in `broadcast-core` (`stage::Timestamp` is
   `broadcast_core::stage::Instant` there). `broadcast_common::stage` and

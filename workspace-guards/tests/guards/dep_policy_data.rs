@@ -258,3 +258,34 @@ pub const EXEMPT: &[Exempt] = &[exempt(
     "roxmltree",
     "atsc3 is abandoned and permanently unpublished (owner decision)",
 )];
+
+/// The one crate no wire or syntax crate may depend on, and the crates that
+/// may: the runtimes, clients, the origin and the applications and test
+/// helpers around them. A crate not listed here that gains a dependency on
+/// `broadcast-net` fails `dep_policy::only_listed_crates_depend_on_broadcast_net`.
+pub const NET_CRATE: &str = "broadcast-net";
+
+pub const NET_DEPENDENTS: &[(&str, &str)] = &[
+    (
+        "broadcast-auth",
+        "client and server auth for the HTTP and RTSP runtimes; resolves URL references",
+    ),
+    ("broadcast-client", "the sans-IO pull client"),
+    ("dash-runtime", "sans-IO MPEG-DASH engine"),
+    ("dvb-stream", "async stream adapters; UDP socket options"),
+    ("dvr-runtime", "sans-IO DVR archive; byte spans"),
+    ("hls-runtime", "sans-IO LL-HLS engine"),
+    (
+        "media-doctor",
+        "diagnostics application; UDP socket options",
+    ),
+    ("media-plane", "ingress/egress spine; reconnect policy"),
+    ("multimux", "the origin application"),
+    ("rtmp-runtime", "sans-IO RTMP engine"),
+    ("rtsp-runtime", "sans-IO RTSP engine"),
+    ("rust-broadcast-fuzz", "fuzz targets over the runtimes"),
+    ("smooth-runtime", "sans-IO Smooth Streaming engine"),
+    ("srt-runtime", "SRT engine"),
+    ("test-harness", "shared test bridges for the runtimes"),
+    ("webrtc-runtime", "sans-IO WHIP/WHEP engine"),
+];

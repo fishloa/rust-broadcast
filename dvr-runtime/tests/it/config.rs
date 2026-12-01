@@ -3,7 +3,7 @@
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::time::Duration;
 
-use broadcast_common::range::ByteSpan;
+use broadcast_net::range::ByteSpan;
 use dvr_runtime::read::ReadError;
 use dvr_runtime::{
     ArchiveConfig, ArchiveContainer, ArchiveName, ConfigError, MAX_ARCHIVE_NAME_LEN,

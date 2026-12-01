@@ -2,7 +2,7 @@
 //! `Session` id source, the `Server` header it answers with, and the options
 //! its replies carry (RFC 2326 §12.37, §12.40).
 
-use broadcast_common::timeouts::Timeouts;
+use broadcast_net::timeouts::Timeouts;
 
 use crate::config::SessionIdSource;
 use crate::error::Result;

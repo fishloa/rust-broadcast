@@ -255,11 +255,7 @@ pub const TABLE: &[Crate] = &[
         // labels.
         // `BerLength`: a serialization-form choice (`Minimal` vs a preserved
         // on-wire `Fixed` width), not a wire field. `Frame`: the XML reader's
-        // own traversal stack, not a label. `MulticastInterface` and
-        // `JoinMismatch`: how a UDP socket's multicast join is chosen and why
-        // one is refused (a config selector and an error), not spec labels.
-        // `InvalidBackoff`: why a retry schedule's bounds are refused (an
-        // error), not a spec label.
+        // own traversal stack, not a label.
         skip: &[
             "BitError",
             "KlvError",
@@ -267,23 +263,38 @@ pub const TABLE: &[Crate] = &[
             "XmlCharError",
             "BerLength",
             "Frame",
-            "HttpDateError",
-            "MulticastInterface",
-            "JoinMismatch",
-            "InvalidBackoff",
-            // `RangeStatus` and `Selection`: how an HTTP adapter answers a
-            // byte-range request (a status class and the span it selects),
-            // not a wire field.
-            "RangeStatus",
-            "Selection",
             // `thiserror` error whose `#[error]` text carries the offending
             // input; `name()` is the reason without it.
-            "InterfaceError",
             "HexDecodeError",
             "Base64DecodeError",
             // Why a whole-document read was refused (too large, an I/O fault,
             // not UTF-8), not a spec label.
             "BoundedReadError",
+        ],
+        expected: None,
+        min_enums: None,
+    },
+    Crate {
+        name: "broadcast-net",
+        scope: Scope::Crate,
+        matcher: Matcher::Strict,
+        // `MulticastInterface` and `JoinMismatch`: how a UDP socket's multicast
+        // join is chosen and why one is refused (a config selector and an
+        // error), not spec labels. `InvalidBackoff`: why a retry schedule's
+        // bounds are refused (an error), not a spec label. `RangeStatus` and
+        // `Selection`: how an HTTP adapter answers a byte-range request (a
+        // status class and the span it selects), not a wire field.
+        // `HttpDateError` and `InterfaceError`: `thiserror` errors whose
+        // `#[error]` text carries the offending input; `name()` is the reason
+        // without it.
+        skip: &[
+            "HttpDateError",
+            "MulticastInterface",
+            "JoinMismatch",
+            "InvalidBackoff",
+            "RangeStatus",
+            "Selection",
+            "InterfaceError",
         ],
         expected: None,
         min_enums: None,

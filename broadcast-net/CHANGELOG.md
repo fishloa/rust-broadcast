@@ -1,0 +1,16 @@
+# Changelog
+
+## [Unreleased]
+
+First release: the runtime foundation split out of `broadcast-common` (#4403). Each module keeps its history in git (moved with `git mv`).
+
+### Added
+
+- Moved from `broadcast-common`: `abr`, `backoff`, `net`, `timeouts`, `range`, `range_request`, `content_range`, `weighted_queue`, `http_date` (feature `http-date`) and `url_ref` (feature `url`), with their tests and docs. The unreleased additions they carried there come with them: `range_request::select` matches the `bytes=` unit without regard to case (RFC 9110 §14.1, #4469), `url_ref::same_origin` (#4437) and `weighted_queue::WeightedQueue`.
+- `mono_utc::MonoUtc` (feature `jiff`): moved from `broadcast_common::time`; the `WallClock` and `Anchor` aliases are not carried over.
+- `failures` (`FailureCounter`, `Attempts`, `Verdict`, `verdict`): moved from `broadcast-client`'s private `source::fetch::failures` and made generic over the resource key and the recorded status, so `broadcast-client`, `dash-runtime` and `smooth-runtime` count consecutive failures and reach a give-up verdict through one implementation. Each caller still supplies its own limit.
+- `span_conv` (features `hls`, `dash`): `ByteSpan` <-> `broadcast_hls::ByteRange` and `broadcast_dash::ByteRange`, moved from those crates so the manifest syntax crates need no dependency on this one; `ZeroLengthRange` moved from `broadcast-hls` with them.
+
+### Changed
+
+- `timeouts::Timeouts` and `backoff::ReconnectPolicy` have no `Default`: the 10 s / 10 s / 30 s / 10 s timeouts and the 1 s to 30 s reconnect schedule were library-chosen numbers. The applications that relied on them (`multimux`) now hold them; every other caller passes its own. `UdpOptions`, `abr::Policy` and `abr::Variant` keep `Default`: they carry no timing or size (`None` leaves the OS default, or no filter).

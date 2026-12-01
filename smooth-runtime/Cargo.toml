@@ -17,7 +17,8 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-broadcast-common  = { path = "../broadcast-common", version = "14.0.0", default-features = false, features = ["std", "xml", "url"] }
+broadcast-common  = { path = "../broadcast-common", version = "14.0.0", default-features = false, features = ["std", "xml"] }
+broadcast-net = { path = "../broadcast-net", version = "0.1.0", default-features = false, features = ["url", "std"] }
 broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-features = false }
 broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.1.0", default-features = false, features = ["aac"] }
 broadcast-smooth   = { path = "../broadcast-smooth", version = "0.3.0" }
@@ -45,7 +46,7 @@ quick-xml        = { workspace = true }
 
 [features]
 default = ["std"]
-std = ["broadcast-common/std", "broadcast-core/std", "broadcast-smooth/std", "transmux/std", "isobmff/std", "thiserror/std", "dep:bytes"]
+std = ["broadcast-common/std", "broadcast-net/std", "broadcast-core/std", "broadcast-smooth/std", "transmux/std", "isobmff/std", "thiserror/std", "dep:bytes"]
 server = ["std", "dep:media-plane", "media-plane/std"]
 
 [lints]

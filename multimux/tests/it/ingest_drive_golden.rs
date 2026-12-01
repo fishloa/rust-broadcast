@@ -379,7 +379,10 @@ async fn rtmp_publish_event_sequence_matches_the_golden() {
         };
         tokio::join!(drain, send);
     });
-    let conn = RtmpConnection::from_stream(server, RtmpServerConfig::default());
+    let conn = RtmpConnection::from_stream(
+        server,
+        RtmpServerConfig::new(multimux::source::default_timeouts()),
+    );
     let session = RtmpIngestSession::from_connection(conn);
     let (mut driver, recorder) =
         recording_driver(vec![session], 1, trunk_config(), handshake(), nz(64));

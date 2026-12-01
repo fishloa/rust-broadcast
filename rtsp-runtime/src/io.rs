@@ -30,8 +30,8 @@ use futures_util::{FutureExt, SinkExt, StreamExt};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::PlaySession;
-use broadcast_common::timeouts::Timeouts;
 use broadcast_core::stage;
+use broadcast_net::timeouts::Timeouts;
 use tokio::net::TcpStream;
 use tokio_util::codec::Framed;
 
@@ -917,9 +917,12 @@ mod tls_timeout_tests {
     use tokio::io::{DuplexStream, duplex};
 
     fn timeouts() -> Timeouts {
-        Timeouts::default()
-            .with_connect(Duration::from_secs(3))
-            .with_handshake(Duration::from_secs(4))
+        Timeouts::new(
+            Duration::from_secs(3),
+            Duration::from_secs(4),
+            Duration::from_secs(30),
+            Duration::from_secs(10),
+        )
     }
 
     /// Virtual-time hang guard: a missing bound fails instead of hanging the run.

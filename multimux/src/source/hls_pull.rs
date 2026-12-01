@@ -71,14 +71,14 @@ impl crate::source::pull_target::PullDrive for HlsPullKind {
     }
 }
 
-fn retry_schedule() -> broadcast_common::backoff::BackoffSteps {
+fn retry_schedule() -> broadcast_net::backoff::BackoffSteps {
     let mut steps = Vec::new();
     let mut delay = RESOURCE_RETRY_BASE_MS;
     for _ in 0..MAX_RESOURCE_ATTEMPTS {
         steps.push(Duration::from_millis(delay.min(RESOURCE_RETRY_CAP_MS)));
         delay = delay.saturating_mul(BACKOFF_EXPANSION);
     }
-    broadcast_common::backoff::BackoffSteps {
+    broadcast_net::backoff::BackoffSteps {
         steps,
         cap: Duration::from_millis(RESOURCE_RETRY_CAP_MS),
     }
@@ -105,7 +105,7 @@ fn session_config(route: &HlsPullRoute) -> Config {
 ///
 /// Returns `Ok(())` when the origin's `#EXT-X-ENDLIST` is fully accounted for (the route is then
 /// marked ended: a finite playlist has nothing more to pull) and `Err` on a failure the session
-/// does not retry. Each fetch is bounded by [`Timeouts::read_idle`](broadcast_common::timeouts::Timeouts::read_idle),
+/// does not retry. Each fetch is bounded by [`Timeouts::read_idle`](broadcast_net::timeouts::Timeouts::read_idle),
 /// and the handshake (until the first track set resolves) by `handshake`.
 ///
 /// `route_handle` is the driver-backed registry side of issue #805 task 2 — see
@@ -172,7 +172,6 @@ mod tests {
     }
     use crate::testutil::MockAuthScheme;
     use broadcast_auth::Credentials;
-    use broadcast_common::timeouts::Timeouts;
     use broadcast_hls::{MediaPlaylist, MediaSegment};
     use isobmff::{AVCConfigurationBox, AVCDecoderConfigurationRecord, AvcPps, AvcSps};
     use media_plane::ingress::{HandshakePolicy, ProgramId};
@@ -1285,8 +1284,8 @@ mod tests {
         .await;
         let wrong_creds = url.replacen("http://", &format!("http://{AUTH_USER}:wrongpass@"), 1);
         let route = HlsPullRoute::new("pulled-wrong", wrong_creds).with_timeouts(
-            broadcast_common::timeouts::Timeouts::default()
-                .with_connect(Timeouts::default().connect)
+            crate::source::default_timeouts()
+                .with_connect(crate::source::default_timeouts().connect)
                 .with_read_idle(Duration::from_secs(2)),
         );
         // HANG GUARD (issue #826): backstop around `drain_via_run_hls_pull`
@@ -1321,8 +1320,8 @@ mod tests {
 
         let route = HlsPullRoute::new("stalled", format!("http://{addr}/media.m3u8"))
             .with_timeouts(
-                broadcast_common::timeouts::Timeouts::default()
-                    .with_connect(Timeouts::default().connect)
+                crate::source::default_timeouts()
+                    .with_connect(crate::source::default_timeouts().connect)
                     .with_read_idle(Duration::from_secs(2)),
             );
         let route_handle = std::sync::Arc::new(crate::route::RouteHandle::new(

@@ -57,6 +57,18 @@ and `hdr::to_hevc_declarative_sei_nal`) are a second recorded exception to the
 no-raw-byte rule, stated in each function's documentation: they convert bytes to
 bytes, and their round trip is asserted byte-identically.
 
+### Recorded exception - `broadcast-net` (no wire format)
+
+`broadcast-net` is a foundation crate for the runtimes, not a wire crate, so the
+symmetric-serializer and byte-exact-round-trip invariant, the real-fixture parse
+gate and the spec-drift tests do not apply: it holds retry and timeout policy,
+UDP socket options as data and HTTP range, `Date` and URL helpers, none of which
+is a coded wire structure. **Not waived:** the six-gate suite, `#[non_exhaustive]`,
+the label convention, the no-magic-number and de-hand-roll guards, the full
+RELEASE-DOCS set, and one rule in the other direction: no wire or syntax crate may
+depend on it (`workspace-guards`, `dep_policy::only_listed_crates_depend_on_broadcast_net`).
+It reads no clock and carries no `Default` that chooses a timeout, schedule or bound.
+
 ### API conventions
 
 The public API follows [`API-CONVENTIONS.md`](API-CONVENTIONS.md); a deviation needs a written reason in the PR.
