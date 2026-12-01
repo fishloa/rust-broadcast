@@ -2436,7 +2436,7 @@ impl Reader {
                 },
                 every_sync: tfra
                     .entries
-                    .windows(2)
+                    .windows(ADJACENT_ENTRIES)
                     .any(|pair| pair[0].moof_offset == pair[1].moof_offset),
             });
         }
@@ -2555,6 +2555,10 @@ fn tolerable_fragment_error(error: &Error) -> bool {
             | Error::ZeroWidthTrunBudgetExceeded { .. }
     )
 }
+
+/// Two neighbouring `tfra` entries: the pair that shares a `moof_offset` when
+/// the table lists every sync sample of a fragment.
+const ADJACENT_ENTRIES: usize = 2;
 
 /// The decode time at which a track's `stts` ends: where a following fragment
 /// without `tfdt` continues the timeline (§8.8.12).
