@@ -81,6 +81,7 @@ dvb-vbi        = { path = "../dvb-vbi" }
 isobmff        = { path = "../isobmff" }
 timed-metadata = { path = "../timed-metadata" }
 ts-fix         = { path = "../ts-fix" }
+ts-remux       = { path = "../ts-remux", default-features = false }
 hls-runtime    = { path = "../hls-runtime" }
 dvb-ci-runtime = { path = "../dvb-ci-runtime" }
 bytes         = "1"
@@ -677,6 +678,12 @@ doc  = false
 [[bin]]
 name = "transmux_matroska_demux"
 path = "fuzz_targets/transmux_matroska_demux.rs"
+test = false
+doc  = false
+
+[[bin]]
+name = "ts_remux"
+path = "fuzz_targets/ts_remux.rs"
 test = false
 doc  = false
 

@@ -189,6 +189,7 @@ impl ProgrammeTable {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::collections::BTreeMap;
 
     fn table() -> PidTable {
         PidTable::new(
@@ -260,5 +261,54 @@ mod tests {
         assert_eq!(t.allocate(InputId(1), 0x0401, None), Some(1));
         assert_eq!(t.release(InputId(1), 0x0401), Some(1));
         assert_eq!(t.allocate(InputId(2), 0x0401, None), Some(1));
+    }
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self, bound: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0 % bound
+        }
+    }
+
+    #[test]
+    fn random_allocation_is_injective_stable_and_keeps_free_pids() {
+        for seed in 1..200_u64 {
+            let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+            let mut t = table();
+            let mut live: BTreeMap<Key, Pid> = BTreeMap::new();
+            for _ in 0..400 {
+                let input = InputId(rng.next(4) as u16);
+                let wanted = Pid::from_wire_masked(rng.next(0x2000) as u16);
+                let key = Key::Es(input, wanted);
+                if rng.next(5) == 0 {
+                    if let Some(old) = live.keys().nth(rng.next(live.len().max(1) as u64) as usize).copied() {
+                        t.release(old);
+                        live.remove(&old);
+                    }
+                    continue;
+                }
+                let was_free = t.free(wanted);
+                let Some(out) = t.allocate(key, wanted, None) else {
+                    continue;
+                };
+                assert!(is_allocatable(out), "seed {seed}: {out:?} is reserved");
+                if was_free && !live.contains_key(&key) {
+                    assert_eq!(out, wanted, "seed {seed}: a free PID is kept");
+                }
+                if let Some(before) = live.insert(key, out) {
+                    assert_eq!(before, out, "seed {seed}: a mapping never moves");
+                }
+                assert!(t.is_injective());
+                let outs: BTreeSet<Pid> = live.values().copied().collect();
+                assert_eq!(outs.len(), live.len(), "seed {seed}: two keys share an output PID");
+                for (k, v) in &live {
+                    assert_eq!(t.get(*k), Some(*v));
+                }
+            }
+        }
     }
 }

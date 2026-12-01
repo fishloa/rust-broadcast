@@ -1411,7 +1411,7 @@ impl Core {
                 let head = i.queue.front()?;
                 let ideal = match head.ideal {
                     Some(x) => x,
-                    None if i.finished || drain => 0,
+                    None if i.finished || drain => i.timeline.last_ideal(),
                     None => return None,
                 };
                 (ideal <= ticks).then_some((ideal, i.id))

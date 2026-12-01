@@ -262,3 +262,82 @@ pub(crate) const NIT_PID: Pid = well_known::NIT;
 pub(crate) const SDT_PID: Pid = well_known::SDT_BAT;
 pub(crate) const EIT_PID: Pid = well_known::EIT;
 pub(crate) const TIME_PID: Pid = well_known::TDT_TOT;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dvb_si::descriptors::ca::CaDescriptor;
+    use dvb_si::tables::pmt::{PmtStream, StreamType};
+
+    fn pmt_with_ca(pcr: u16, es: u16, ecm: u16) -> Vec<u8> {
+        let ca = CaDescriptor::new(0x0B00, Pid::from_const(ecm), &[]).try_to_bytes().expect("ca");
+        let stream = PmtStream::new(StreamType::from_u8(0x1B), Pid::from_const(es), DescriptorLoop::new(&ca));
+        PmtSection::new(
+            0x0401,
+            SectionVersion::new(3, true, 0, 0),
+            Pid::from_const(pcr),
+            DescriptorLoop::new(&ca),
+            alloc::vec![stream],
+        )
+        .try_to_bytes()
+        .expect("pmt")
+    }
+
+    #[test]
+    fn a_pmt_is_rewritten_in_every_pid_field_and_renumbered() {
+        let section = pmt_with_ca(0x0100, 0x0100, 0x0200);
+        let mut map = PidMap::new();
+        map.insert(Pid::from_const(0x0100), Pid::from_const(0x0300));
+        map.insert(Pid::from_const(0x0200), Pid::from_const(0x0301));
+        let out = build_pmt(&section, 7, 9, &map).expect("rebuilt");
+        let parsed = PmtSection::parse(&out).expect("parses");
+        assert_eq!(parsed.program_number, 7);
+        assert_eq!(parsed.version_number, 9);
+        assert_eq!(parsed.pcr_pid, Pid::from_const(0x0300));
+        assert_eq!(parsed.streams[0].elementary_pid, Pid::from_const(0x0300));
+        let named = pmt_pids(&out).expect("pids");
+        assert_eq!(
+            named.pids.iter().map(|p| p.value()).collect::<Vec<_>>(),
+            alloc::vec![0x0301, 0x0300, 0x0301]
+        );
+        assert!(mpeg_ts::section::crc_ok(&out));
+    }
+
+    #[test]
+    fn an_identity_map_changes_only_program_number_and_version() {
+        let section = pmt_with_ca(0x0100, 0x0101, 0x0200);
+        let out = build_pmt(&section, 0x0401, 3, &PidMap::new()).expect("rebuilt");
+        assert_eq!(out, section, "a faithful regeneration is byte-exact");
+    }
+
+    #[test]
+    fn the_pat_names_the_network_pid_only_when_asked() {
+        let programmes = [(1, Pid::from_const(0x0100))];
+        let with = build_pat(5, 0, &programmes, Some(NIT_PID)).expect("pat");
+        let without = build_pat(5, 0, &programmes, None).expect("pat");
+        assert_eq!(PatSection::parse(&with).expect("p").entries.len(), 2);
+        assert_eq!(PatSection::parse(&without).expect("p").entries.len(), 1);
+    }
+
+    #[test]
+    fn the_cat_is_the_union_of_ca_descriptors_each_once_with_pids_mapped() {
+        let ca = |pid: u16| CaDescriptor::new(0x0B00, Pid::from_const(pid), &[]).try_to_bytes().expect("ca");
+        let one = CatSection::new(0, true, 0, 0, DescriptorLoop::new(&ca(0x0A28))).try_to_bytes().expect("cat");
+        let mut map_a = PidMap::new();
+        map_a.insert(Pid::from_const(0x0A28), Pid::from_const(0x0400));
+        let mut map_b = PidMap::new();
+        map_b.insert(Pid::from_const(0x0A28), Pid::from_const(0x0401));
+        let merged = build_cat(&[(&one, &map_a), (&one, &map_b), (&one, &map_a)], 1)
+            .expect("built")
+            .expect("some");
+        let pids: Vec<u16> = CatSection::parse(&merged)
+            .expect("parses")
+            .ca_descriptors()
+            .expect("ca")
+            .iter()
+            .map(|e| e.ca_pid.value())
+            .collect();
+        assert_eq!(pids, alloc::vec![0x0400, 0x0401]);
+        assert_eq!(build_cat(&[], 0), Ok(None));
+    }
+}

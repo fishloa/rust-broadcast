@@ -1,5 +1,7 @@
 mod support;
 
+#[cfg(feature = "cli")]
+mod cli;
 mod continuity;
 mod descriptor_pid_drift;
 mod discontinuity;
@@ -8,4 +10,5 @@ mod overload;
 mod properties;
 mod remux_real;
 mod scrambled;
+mod si_forwarding;
 mod tsduck_oracle;
