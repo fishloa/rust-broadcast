@@ -173,7 +173,11 @@ fn opus_config_from_opus_head() {
         "dOps PreSkip from OpusHead (not defaulted)"
     );
     assert_eq!(*sample_rate, 48_000, "Opus playback rate is always 48 kHz");
-    assert_eq!(config.version, 1, "OpusHead version");
+    assert_eq!(
+        config.version,
+        isobmff::opus::DOPS_VERSION,
+        "the OpusHead's version 1 is not the dOps Version"
+    );
 }
 
 /// Test 5 — output path works: the demuxed IR muxes to fMP4 with a `vp09` video

@@ -445,12 +445,17 @@ fn ps_demux_output_is_unchanged() {
 // `vp8-opus.webm` moves, because `CodecConfig::Vp8` gained its `vpcC` record
 // (`config`) and the hash is of the IR `Debug`; no sample byte, timestamp or
 // flag changed (`fixtures/mkv/golden/vp8-opus.webm.txt` still passes).
+// Re-pinned for #4545 (0xfec110a63d715331 and 0xc16795161aa8e4d4 before): ONLY
+// the Opus `dOps` `Version` moves, 1 -> 0 (it was copied from the `OpusHead`
+// version, which is 1; the Opus-in-ISOBMFF box is `Version` 0). The three
+// fixtures that carry Opus are the three that move; no sample byte, timestamp
+// or flag changed.
 const WEBM_FIXTURES: &[(&str, u64)] = &[
-    ("mkv/vp9-opus.webm", 0xfec110a63d715331),
-    ("mkv/vp8-opus.webm", 0xc16795161aa8e4d4),
+    ("mkv/vp9-opus.webm", 0xaf692e9df0eed1a4),
+    ("mkv/vp8-opus.webm", 0x34aafe8bf142d9db),
     ("mkv/vorbis.webm", 0x67143f51c09cf65e),
     ("mkv/h264-aac.mkv", 0x18e235bb7fa9ae0a),
-    ("mkv/vp9-opus.mkv", 0xfec110a63d715331),
+    ("mkv/vp9-opus.mkv", 0xaf692e9df0eed1a4),
     ("mkv/hevc-aac.mkv", 0x218694e0ed89a90e),
 ];
 

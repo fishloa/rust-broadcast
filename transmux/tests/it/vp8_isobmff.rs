@@ -110,10 +110,14 @@ fn vorbis_stays_refused_with_a_typed_error() {
 }
 
 fn ffprobe_video(path: &std::path::Path, entries: &str) -> Option<String> {
+    ffprobe_stream(path, "v:0", entries)
+}
+
+fn ffprobe_stream(path: &std::path::Path, select: &str, entries: &str) -> Option<String> {
     use std::process::Command;
     use std::time::Duration;
     let mut cmd = Command::new("ffprobe");
-    cmd.args(["-v", "error", "-select_streams", "v:0"])
+    cmd.args(["-v", "error", "-select_streams", select])
         .args(["-show_entries", entries, "-of", "csv=p=0"])
         .arg(path);
     let out = test_fixtures::process::output_bounded(&mut cmd, Duration::from_secs(30)).ok()?;
@@ -128,8 +132,7 @@ fn ffprobe_reads_the_produced_mp4s_vp8_track() {
         eprintln!("SKIPPED: ffprobe not on PATH");
         return;
     }
-    let full = webm(VP8_FIXTURE);
-    let source = Media::new(vec![full.tracks[VP8_TRACK].clone()], full.movie_timescale);
+    let source = webm(VP8_FIXTURE);
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
     for (label, bytes) in [
         (
@@ -156,6 +159,9 @@ fn ffprobe_reads_the_produced_mp4s_vp8_track() {
             .collect();
         let got: Vec<&str> = packets.lines().map(str::trim).collect();
         assert_eq!(got, want, "{label}: ffprobe packet sizes and key flags");
+        let audio = ffprobe_stream(&path, "a:0", "stream=codec_name,sample_rate,channels")
+            .expect("probe the audio stream");
+        assert_eq!(audio.trim(), "opus,48000,1", "{label}: audio track");
     }
 }
 

@@ -27,6 +27,7 @@
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use broadcast_core::damage::{Damage, DamageKind, Severity};
 use broadcast_core::stage::{Demand, Instant, Stage};
 use broadcast_core::timescale::Timescale;
 use bytes::{Buf, Bytes, BytesMut};
@@ -46,6 +47,11 @@ use crate::media::{
     InbandDisplayTagger, nal_length_size, normalise_nal_lengths, normalise_spec_nal_length,
     refine_legacy_config, track_entry_inband_and_extras, track_spec_from_track_info,
 };
+
+/// `what` of the finding for a `dOps` whose `Version` is not the one the
+/// Opus-in-ISOBMFF encapsulation defines; the box is read and written back as
+/// `Version` 0.
+const OPUS_DOPS_VERSION_DAMAGE: &str = "opus-dops-version";
 
 /// The fragment ordinal at which unresolved tracks are declared resolved.
 const FRAGMENTS_BEFORE_RESOLVE: u32 = 2;
@@ -500,6 +506,18 @@ impl Mp4Demux {
                             used: finding.used,
                             ignored: finding.ignored,
                         });
+                    }
+                    if let CodecConfig::Opus { config, .. } = &spec.config
+                        && config.version != isobmff::opus::DOPS_VERSION
+                    {
+                        self.push_damage(
+                            Damage::new(
+                                DamageKind::MetadataUninterpreted,
+                                Severity::Informational,
+                                OPUS_DOPS_VERSION_DAMAGE,
+                            )
+                            .for_track(spec.track_id.value()),
+                        );
                     }
                     let (in_band, extra) = info
                         .entries

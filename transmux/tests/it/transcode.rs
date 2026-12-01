@@ -470,6 +470,38 @@ fn a_vp8_track_round_trips_through_the_seam() {
     assert_eq!(back.config, spec.config);
 }
 
+const VIDEO_BRIDGE_FIXTURES: [&str; 7] = [
+    "mp4/frag/h264-high.frag.mp4",
+    "mp4/frag/hevc-main.frag.mp4",
+    "mp4/frag/vvc.frag.mp4",
+    "mp4/frag/av1.frag.mp4",
+    "mp4/frag/vp9.frag.mp4",
+    "mp4/frag/mpeg2video.frag.mp4",
+    "mp4/codecs-4258/gpac-vp08.mp4",
+];
+
+#[test]
+fn every_video_codec_keeps_its_dimensions_through_the_seam() {
+    for name in VIDEO_BRIDGE_FIXTURES {
+        let bytes = test_fixtures::read(name);
+        let media = media_from_mp4(&bytes, CollectMode::Seekable).expect("demux the fixture");
+        let spec = media
+            .tracks
+            .iter()
+            .map(|track| &track.spec)
+            .find(|spec| spec.config.is_video())
+            .unwrap_or_else(|| panic!("{name} carries a video track"));
+        let parameters = codec_parameters_from_track(spec).expect("the seam names the codec");
+        assert!(
+            parameters.video().is_some(),
+            "{name}: the seam carries the coded dimensions"
+        );
+        let back = track_spec_from_codec_parameters(spec.track_id, &parameters)
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(back.config, spec.config, "{name}: configuration and size");
+    }
+}
+
 #[test]
 fn an_mpeg_audio_layer_cannot_be_announced_from_the_seam() {
     let parameters = CodecParameters::new(CodecId::MpegAudio, timescale(48_000))

@@ -95,8 +95,20 @@ pub fn codec_parameters_from_track(spec: &TrackSpec) -> Result<CodecParameters> 
         } => parameters
             .with_extradata(record_bytes(&config.config)?)
             .with_video(video(*width, *height)?),
-        CodecConfig::Av1 { config, .. } => parameters.with_extradata(record_bytes(config)?),
-        CodecConfig::Vp9 { config, .. } => parameters.with_extradata(record_bytes(config)?),
+        CodecConfig::Av1 {
+            config,
+            width,
+            height,
+        } => parameters
+            .with_extradata(record_bytes(config)?)
+            .with_video(video(*width, *height)?),
+        CodecConfig::Vp9 {
+            config,
+            width,
+            height,
+        } => parameters
+            .with_extradata(record_bytes(config)?)
+            .with_video(video(*width, *height)?),
         CodecConfig::Aac {
             esds,
             channel_count,

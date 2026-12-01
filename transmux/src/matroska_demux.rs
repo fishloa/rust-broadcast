@@ -83,7 +83,7 @@ use crate::rtp_sdp::aac_config_from_asc_bytes;
 use broadcast_bitstream::annexb::{NAL_LENGTH_SIZE_MINUS_ONE, normalise_nal_length_size};
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 use isobmff::hevc_config::{HEVCConfigurationBox, HEVCDecoderConfigurationRecord};
-use isobmff::opus::{ChannelMappingTable, OpusSpecificBox};
+use isobmff::opus::OpusSpecificBox;
 use isobmff::vp9::Vp9ConfigurationBox;
 
 /// The IR timescale (ticks per second) this demuxer emits: milliseconds.
@@ -118,29 +118,6 @@ const TRACK_TYPE_VIDEO: u64 = 1;
 /// `TrackType` value for an audio track.
 const TRACK_TYPE_AUDIO: u64 = 2;
 
-/// OpusHead identification-header magic (RFC 7845 §5.1).
-const OPUS_HEAD_MAGIC: &[u8; 8] = b"OpusHead";
-/// Minimum OpusHead length: magic(8) + version(1) + channels(1) + pre-skip(2)
-/// + input-rate(4) + output-gain(2) + mapping-family(1).
-const OPUS_HEAD_MIN_LEN: usize = 19;
-/// Offset of `OpusHead.version`.
-const OPUS_HEAD_VERSION_OFFSET: usize = OPUS_HEAD_MAGIC.len();
-/// Offset of `OpusHead.channel_count`.
-const OPUS_HEAD_CHANNELS_OFFSET: usize = OPUS_HEAD_VERSION_OFFSET + 1;
-/// Offset of the little-endian `OpusHead.pre_skip`.
-const OPUS_HEAD_PRE_SKIP_OFFSET: usize = OPUS_HEAD_CHANNELS_OFFSET + 1;
-/// Offset of the little-endian `OpusHead.input_sample_rate`.
-const OPUS_HEAD_INPUT_RATE_OFFSET: usize = OPUS_HEAD_PRE_SKIP_OFFSET + 2;
-/// Offset of the little-endian `OpusHead.output_gain`.
-const OPUS_HEAD_OUTPUT_GAIN_OFFSET: usize = OPUS_HEAD_INPUT_RATE_OFFSET + 4;
-/// Offset of `OpusHead.channel_mapping_family`.
-const OPUS_HEAD_MAPPING_FAMILY_OFFSET: usize = OPUS_HEAD_OUTPUT_GAIN_OFFSET + 2;
-/// Offset of the channel-mapping table's `stream_count` (RFC 7845 §5.1.1).
-const OPUS_HEAD_STREAM_COUNT_OFFSET: usize = OPUS_HEAD_MIN_LEN;
-/// Offset of the channel-mapping table's `coupled_count`.
-const OPUS_HEAD_COUPLED_COUNT_OFFSET: usize = OPUS_HEAD_STREAM_COUNT_OFFSET + 1;
-/// Offset of the channel-mapping table's `channel_mapping` array.
-const OPUS_HEAD_CHANNEL_MAPPING_OFFSET: usize = OPUS_HEAD_COUPLED_COUNT_OFFSET + 1;
 /// Opus playback rate is always 48 kHz (RFC 7845 §5.1).
 const OPUS_OUTPUT_SAMPLE_RATE: u32 = 48_000;
 /// Audio sample size in bits carried in the sample entry (convention: 16).
@@ -1462,60 +1439,13 @@ pub fn webm_vpcc() -> Vp9ConfigurationBox {
     }
 }
 
-/// Build a [`CodecConfig::Opus`] by parsing the `OpusHead` identification
-/// header carried in `CodecPrivate` (RFC 7845 §5.1).
+/// Build a [`CodecConfig::Opus`] from the `OpusHead` identification header
+/// carried in `CodecPrivate` (RFC 7845 §5.1).
 fn opus_config(info: &TrackInfo) -> Result<CodecConfig> {
-    let cp = info.codec_private();
-    need_in(cp, OPUS_HEAD_MIN_LEN, "Opus CodecPrivate (OpusHead)")?;
-    if &cp[0..OPUS_HEAD_MAGIC.len()] != OPUS_HEAD_MAGIC {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: "OpusHead magic",
-            value: broadcast_core::wire::Reader::at(cp, 0).u64("Opus CodecPrivate (OpusHead)")?,
-            reason: "Opus CodecPrivate does not start with the \"OpusHead\" signature",
-        }));
-    }
-    let version = cp[OPUS_HEAD_VERSION_OFFSET];
-    let output_channel_count = cp[OPUS_HEAD_CHANNELS_OFFSET];
-    let pre_skip = u16::from_le_bytes([
-        cp[OPUS_HEAD_PRE_SKIP_OFFSET],
-        cp[OPUS_HEAD_PRE_SKIP_OFFSET + 1],
-    ]);
-    let input_sample_rate = u32::from_le_bytes(
-        cp[OPUS_HEAD_INPUT_RATE_OFFSET..OPUS_HEAD_OUTPUT_GAIN_OFFSET]
-            .try_into()
-            .unwrap_or_default(),
-    );
-    let output_gain = i16::from_le_bytes([
-        cp[OPUS_HEAD_OUTPUT_GAIN_OFFSET],
-        cp[OPUS_HEAD_OUTPUT_GAIN_OFFSET + 1],
-    ]);
-    let channel_mapping_family = cp[OPUS_HEAD_MAPPING_FAMILY_OFFSET];
-    let channel_mapping = if channel_mapping_family != 0 {
-        let need = OPUS_HEAD_CHANNEL_MAPPING_OFFSET + usize::from(output_channel_count);
-        need_in(cp, need, "OpusHead channel-mapping table")?;
-        let stream_count = cp[OPUS_HEAD_STREAM_COUNT_OFFSET];
-        let coupled_count = cp[OPUS_HEAD_COUPLED_COUNT_OFFSET];
-        let map_end = OPUS_HEAD_CHANNEL_MAPPING_OFFSET + usize::from(output_channel_count);
-        Some(ChannelMappingTable {
-            stream_count,
-            coupled_count,
-            channel_mapping: cp[OPUS_HEAD_CHANNEL_MAPPING_OFFSET..map_end].to_vec(),
-        })
-    } else {
-        None
-    };
-    let dops = OpusSpecificBox {
-        version,
-        output_channel_count,
-        pre_skip,
-        input_sample_rate,
-        output_gain,
-        channel_mapping_family,
-        channel_mapping,
-    };
+    let dops = OpusSpecificBox::from_opus_head(info.codec_private())?;
     Ok(CodecConfig::Opus {
+        channel_count: u16::from(dops.output_channel_count),
         config: dops,
-        channel_count: u16::from(output_channel_count),
         sample_rate: OPUS_OUTPUT_SAMPLE_RATE,
         sample_size: AUDIO_SAMPLE_SIZE,
     })
