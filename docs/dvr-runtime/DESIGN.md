@@ -705,7 +705,7 @@ impl PresentEventTracker {
     pub fn on_section(&mut self, section: &EitSection<'_>) -> Option<PresentEventChange>;
     #[cfg(feature = "ts")] pub fn feed_ts(&mut self, ts: &[u8]);     // any alignment; carry-over as dvr.rs:964-995
     pub fn poll_change(&mut self) -> Option<PresentEventChange>;
-    pub fn changes_dropped(&self) -> u64;                            // PRESENT_CHANGE_QUEUE_CAP = 16
+    pub fn changes_dropped(&self) -> u64;                            // queue cap is the caller's (ProgrammeService::change_queue_cap)
     pub fn current(&self) -> Option<&PresentEvent>;
 }
 ```
