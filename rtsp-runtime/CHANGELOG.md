@@ -18,6 +18,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `SkippedMedia` gains a public `new(media_index, control)` constructor, and a
   media section dropped from the play plan converts to a `Damage`
   (`SkippedMedia::damage`, `From<&SkippedMedia>`).
+- `Client::{poll_timeout, handle_timeout, mark_activity}` take and return `broadcast_core::stage::Instant` (the type `broadcast_common::stage::Timestamp` became when `Stage` moved to `broadcast-core`) for the host's monotonic clock reading, not a `broadcast_common::stage::Timestamp`. Migration: import `Instant` from `broadcast_core::stage` (the constructors, `ZERO` and arithmetic are the same) (#4485, #4513).
 
 ### Added
 

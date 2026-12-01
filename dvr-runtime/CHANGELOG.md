@@ -56,6 +56,7 @@ All notable changes to this crate are documented here. The format follows
   (`step`/`supply`), which reads box headers only: each `step` names the next
   header to read and `supply` answers it, so a caller seeks over the payloads
   and recovery never holds the period file (#4057).
+- `FsRecorder`/`RecorderSlot::{needs_poll, retry_at}`, `ArchiveWriter::{on_tick, on_item}` and the read-side segment `new`/`start` take and carry `broadcast_core::stage::Instant` (the type `broadcast_common::stage::Timestamp` became when `Stage` moved to `broadcast-core`) for the host's monotonic clock reading, not a `broadcast_common::stage::Timestamp`. Migration: import `Instant` from `broadcast_core::stage` (the constructors, `ZERO` and arithmetic are the same) (#4485, #4513).
 
 ### Added
 

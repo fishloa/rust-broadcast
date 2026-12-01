@@ -371,3 +371,163 @@ impl Serialize for DoviDecoderConfigurationRecord {
         Ok(DOVI_RECORD_LEN)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec::Vec;
+
+    const P81_RECORD: [u8; DOVI_RECORD_LEN] = [
+        0x01, 0x00, 0x10, 0x1D, 0x10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+
+    fn p81() -> DoviDecoderConfigurationRecord {
+        DoviDecoderConfigurationRecord::parse(&P81_RECORD).unwrap()
+    }
+
+    #[test]
+    fn record_round_trips() {
+        let r = p81();
+        assert_eq!(r.profile, 8);
+        assert_eq!(r.level, 3);
+        assert_eq!(r.try_to_bytes().unwrap(), P81_RECORD);
+        assert_eq!(r.box_fourcc(), DVVC_FOURCC);
+        assert_eq!(r.codec_string().as_deref(), Some("dvh1.08.03"));
+    }
+
+    #[test]
+    fn reserved_bits_are_preserved_byte_exact() {
+        let mut bytes = P81_RECORD;
+        bytes[CCID_OFFSET] |= 0x05;
+        bytes[6] = 0xA5;
+        bytes[DOVI_RECORD_LEN - 1] = 0xFF;
+        let r = DoviDecoderConfigurationRecord::parse(&bytes).unwrap();
+        assert_eq!(
+            r.bl_signal_compatibility_id,
+            DoviBlSignalCompatibilityId::Hdr10
+        );
+        assert_eq!(r.try_to_bytes().unwrap(), bytes);
+        assert_eq!(r.reserved[0], 0x05);
+    }
+
+    #[test]
+    fn lengths_are_rejected() {
+        assert!(matches!(
+            DoviDecoderConfigurationRecord::parse(&P81_RECORD[..DOVI_RECORD_LEN - 1]),
+            Err(Error::BufferTooShort(..))
+        ));
+        let mut long = P81_RECORD.to_vec();
+        long.push(0);
+        assert!(matches!(
+            DoviDecoderConfigurationRecord::parse(&long),
+            Err(Error::InvalidValue(..))
+        ));
+    }
+
+    #[test]
+    fn profile_84_is_representable() {
+        let r = DoviDecoderConfigurationRecord {
+            version_major: 1,
+            version_minor: 0,
+            profile: 8,
+            level: 7,
+            rpu_present: true,
+            el_present: false,
+            bl_present: true,
+            bl_signal_compatibility_id: DoviBlSignalCompatibilityId::Hlg,
+            reserved: DOVI_RESERVED_ZERO,
+        };
+        let back = DoviDecoderConfigurationRecord::parse(&r.try_to_bytes().unwrap()).unwrap();
+        assert_eq!(back, r);
+        assert_eq!(back.codec_string().as_deref(), Some("dvh1.08.07"));
+    }
+
+    #[test]
+    fn record_serialize_accepts_the_field_maxima() {
+        let mut r = p81();
+        r.level = LEVEL_MASK as u8;
+        r.bl_signal_compatibility_id = DoviBlSignalCompatibilityId::Reserved(CCID_MASK);
+        let bytes: Vec<u8> = r.try_to_bytes().unwrap();
+        assert_eq!(&bytes[CONFIG_WORD_OFFSET..RESERVED_OFFSET], &[0x11, 0xFD]);
+        assert_eq!(bytes[CCID_OFFSET], 0xF0);
+        let back = DoviDecoderConfigurationRecord::parse(&bytes).unwrap();
+        assert_eq!(back.level, LEVEL_MASK as u8);
+        assert_eq!(back.bl_signal_compatibility_id.code(), CCID_MASK);
+    }
+
+    #[test]
+    fn record_serialize_rejects_a_level_above_six_bits() {
+        let mut r = p81();
+        r.level = LEVEL_MASK as u8 + 1;
+        assert!(matches!(r.try_to_bytes(), Err(Error::InvalidValue(..))));
+    }
+
+    #[test]
+    fn record_serialize_rejects_a_compatibility_id_above_four_bits() {
+        let mut r = p81();
+        r.bl_signal_compatibility_id = DoviBlSignalCompatibilityId::Reserved(CCID_MASK + 1);
+        assert!(matches!(r.try_to_bytes(), Err(Error::InvalidValue(..))));
+    }
+
+    #[test]
+    fn record_serialize_rejects_a_profile_above_seven_bits() {
+        let mut r = p81();
+        r.profile = 1 << PROFILE_BITS;
+        assert!(matches!(r.try_to_bytes(), Err(Error::InvalidValue(..))));
+    }
+
+    #[test]
+    fn compatibility_id_labels() {
+        assert_eq!(DoviBlSignalCompatibilityId::from_code(4).name(), "HLG");
+        assert_eq!(DoviBlSignalCompatibilityId::Reserved(9).code(), 9);
+    }
+
+    #[test]
+    fn sample_entry_kind_labels_are_pinned() {
+        for (kind, label) in [
+            (
+                DoviSampleEntryKind::CompatibleBaseLayer,
+                "compatible base layer",
+            ),
+            (
+                DoviSampleEntryKind::DolbyVisionEntry,
+                "Dolby Vision sample entry",
+            ),
+        ] {
+            assert_eq!(kind.name(), label);
+            assert_eq!(alloc::string::ToString::to_string(&kind), label);
+        }
+    }
+
+    #[test]
+    fn profile_classification_is_table_1_only() {
+        let mut r = p81();
+        for (profile, hevc, avc) in [
+            (4, true, false),
+            (5, true, false),
+            (7, true, false),
+            (8, true, false),
+            (9, false, true),
+            (6, false, false),
+            (10, false, false),
+            (20, false, false),
+        ] {
+            r.profile = profile;
+            assert_eq!(r.is_hevc_profile(), hevc, "profile {profile}");
+            assert_eq!(r.is_avc_profile(), avc, "profile {profile}");
+        }
+    }
+
+    #[test]
+    fn codec_string_follows_profile_family() {
+        let mut r = p81();
+        r.profile = 5;
+        r.level = 3;
+        assert_eq!(r.codec_string().as_deref(), Some("dvh1.05.03"));
+        r.profile = 9;
+        r.level = 4;
+        assert_eq!(r.codec_string().as_deref(), Some("dva1.09.04"));
+        r.profile = 10;
+        assert_eq!(r.codec_string(), None);
+    }
+}

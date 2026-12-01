@@ -50,6 +50,7 @@
 /cam1/manifest.mpd	200	content-type: application/dash+xml
 /cam1/manifest.mpd	200	vary: accept-encoding
 /cam1/manifest.mpd	200	vary: Origin
+/cam1/manifest.mpd	200	body-length-without-wall-clock-times: 897
 /metrics	200
 /metrics	200	content-type: text/plain; version=0.0.4
 /healthz	200

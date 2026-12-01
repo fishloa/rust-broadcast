@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Stage::feed(MuxInput::Sample)`/`Stage::poll` and normalises each
   `SegmentOut` summary instead of the deleted `TsSegment` (#1024, Phase 4).
 - `FileStreamLimits` gained a required `mp4: transmux::mp4_demux::Mp4DemuxConfig` field and a required `matroska: transmux::matroska_demux::MatroskaDemuxConfig` field (each stage's caller policy: hostile-input caps and total length). A struct literal must now name them or spread `..FileStreamLimits::default()`. The read window stays unset by default.
+- `ByteMerge::{feed, poll, next_deadline, on_deadline}`, `ByteTap::record`, the ingest session's `feed`, `next_deadline`, `on_deadline` and `now`, `AwaitPolicy`'s `deadline`/`establish_by` (`new`, `pending`, `expired`), the retention `drive` and `locate` calls, `Trunk::last_closed_segment_end` and the `timeline_position` field take and carry `broadcast_core::stage::Instant` (the type `broadcast_common::stage::Timestamp` became when `Stage` moved to `broadcast-core`) for the host's monotonic clock reading, not a `broadcast_common::stage::Timestamp`. Migration: import `Instant` from `broadcast_core::stage` (the constructors, `ZERO` and arithmetic are the same) (#4485, #4513). Every `Stage` implementation here receives it as the `Stage::feed` clock argument.
 
 ### Added
 

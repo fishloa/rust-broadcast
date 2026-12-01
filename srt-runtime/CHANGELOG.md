@@ -24,6 +24,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `SrtSocket::next_damage`. `SrtSocketConfig` gains `damage_policy`
   (`with_damage_policy`), and `Error` gains `Damage` carrying the report the
   policy refused.
+- `arq::receiver::Receiver::{feed_data, tick, next_timeout, on_ackack}`, `arq::sender::Sender::{on_data, on_data_keyed, on_ack, tick}` and `tsbpd::{tick, next_release_after}` take and return `broadcast_core::stage::Instant` (the type `broadcast_common::stage::Timestamp` became when `Stage` moved to `broadcast-core`) for the host's monotonic clock reading, not a `broadcast_common::stage::Timestamp`. Migration: import `Instant` from `broadcast_core::stage` (the constructors, `ZERO` and arithmetic are the same) (#4485, #4513).
 
 ### Added
 

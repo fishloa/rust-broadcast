@@ -11,6 +11,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403).
 - The verifier's clock is a required argument (#4428): `Verifier::digest(.., limits, clock)` and `Verifier::signed_url(keys, clock)` take it, `Verifier::with_clock` is deleted, and the crate no longer reads `jiff::Timestamp::now` itself; `tests/it/no_clock_guard.rs` pins it.
 - The cookie jar, challenge and nonce limits are the caller's, with no library default (#4392): `AuthState::new` takes an `AuthLimits` (cookie bytes, cookie count, path bytes, `Cookie` header bytes, challenges per response); `parse_challenges` takes `max_challenges` (`challenge::MAX_CHALLENGES` is gone); Digest verifiers are built with `Verifier::digest(username, password, realm, DigestLimits { nonce_lifetime, nc_capacity })`, `Verifier::new` refuses `Credentials::Digest` with `Error::DigestLimitsRequired`, and `DIGEST_NONCE_LIFETIME`, `DIGEST_NC_TRACK_CAP` and `with_digest_nc_capacity` are deleted.
+- `AuthState::{request_headers, receive_cookies, cookies}` and `CookieWatch::cookies` take `broadcast_core::stage::Instant` (the type `broadcast_common::stage::Timestamp` became when `Stage` moved to `broadcast-core`) for the host's monotonic clock reading, not a `broadcast_common::stage::Timestamp`. Migration: import `Instant` from `broadcast_core::stage` (the constructors, `ZERO` and arithmetic are the same) (#4485, #4513).
 
 ### Added
 
@@ -24,7 +25,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - A percent-encoded `sig` key in a request target is redacted like a plain one (#4434).
-- Signed-URL expiry is decided by the `Verifier`'s clock (`with_clock`) instead of a second read of the system clock (#4428).
+- Signed-URL expiry is decided by the clock the caller passes to `Verifier::signed_url` instead of a second read of the system clock (#4428).
 
 ## [0.9.0] - 2026-11-22
 ### Breaking
