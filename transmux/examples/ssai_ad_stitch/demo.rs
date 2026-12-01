@@ -232,7 +232,7 @@ where
 }
 
 /// Rebuild a [`SampleTiming`] from an index sample's planner fields.
-fn timing_of(sample: &SpliceSample) -> Option<SampleTiming> {
+fn timing_of(sample: SpliceSample) -> Option<SampleTiming> {
     match sample.dts {
         Some(dts) => Some(SampleTiming::Timed {
             dts,
@@ -243,27 +243,6 @@ fn timing_of(sample: &SpliceSample) -> Option<SampleTiming> {
             .duration
             .map(|duration| SampleTiming::DurationOnly { duration }),
     }
-}
-
-/// Sum of `samples[..upto]`'s durations, in the track's own timescale ticks.
-fn cumulative_index(samples: &[SpliceSample], upto: usize) -> u64 {
-    samples[..upto]
-        .iter()
-        .map(|s| s.duration.map_or(0, |d| u64::from(d.get())))
-        .sum()
-}
-
-/// First index sample whose cumulative duration (from the track start) is at
-/// or beyond `offset_ticks`.
-fn index_at_offset_index(samples: &[SpliceSample], offset_ticks: u64) -> usize {
-    let mut acc = 0u64;
-    for (i, s) in samples.iter().enumerate() {
-        if acc >= offset_ticks {
-            return i;
-        }
-        acc += s.duration.map_or(0, |d| u64::from(d.get()));
-    }
-    samples.len()
 }
 
 /// Split the source index into the base and insert indexes the planner needs,
@@ -280,13 +259,13 @@ fn split_index(
         let split = content_split
             .get(&track.spec.track_id)
             .copied()
-            .unwrap_or(track.samples.len());
+            .unwrap_or(track.sample_count());
         let bi = base.add_track(track.spec.clone(), track.start_decode_time);
-        for sample in &track.samples[..split] {
+        for sample in track.samples().take(split) {
             base.push_sample(bi, timing_of(sample), sample.is_sync);
         }
         let ai = ad.add_track(track.spec.clone(), 0);
-        for sample in &track.samples[split..] {
+        for sample in track.samples().skip(split) {
             ad.push_sample(ai, timing_of(sample), sample.is_sync);
         }
     }
@@ -376,8 +355,7 @@ pub fn run() -> Result<Demo, Box<dyn Error>> {
     //    clip and a stand-in `ad` clip (see module docs for why).
     // ------------------------------------------------------------------
     let keyframe_indices: Vec<usize> = video
-        .samples
-        .iter()
+        .samples()
         .enumerate()
         .filter(|(_, s)| s.is_sync)
         .map(|(i, _)| i)
@@ -390,19 +368,15 @@ pub fn run() -> Result<Demo, Box<dyn Error>> {
     let splice_sample_index = keyframe_indices[1];
     let content_split = keyframe_indices[2];
 
-    let splice_dts =
-        video.start_decode_time + cumulative_index(&video.samples, splice_sample_index);
+    let splice_dts = video.start_decode_time + video.duration_before(splice_sample_index);
 
-    let content_split_ticks = cumulative_index(&video.samples, content_split);
+    let content_split_ticks = video.duration_before(content_split);
     let content_split_secs = content_split_ticks as f64 / video.spec.timescale.get() as f64;
-    let audio_content_split = index_at_offset_index(
-        &audio.samples,
-        (content_split_secs * audio.spec.timescale.get() as f64).round() as u64,
-    );
+    let audio_content_split = audio
+        .index_at_duration((content_split_secs * audio.spec.timescale.get() as f64).round() as u64);
 
-    let ad_duration_ticks_90k = (content_split..video.samples.len())
-        .map(|i| video.samples[i].duration.map_or(0, |d| u64::from(d.get())))
-        .sum::<u64>();
+    let ad_duration_ticks_90k =
+        video.duration_before(video.sample_count()) - video.duration_before(content_split);
 
     let mut content_split_by_track = BTreeMap::new();
     content_split_by_track.insert(video.spec.track_id, content_split);
