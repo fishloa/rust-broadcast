@@ -1021,6 +1021,7 @@ pub const TYPED_DATA_REFERENCES: &[TypedRow] = &[
 /// The Brand codes a held document defines and this crate types.
 pub const KNOWN_BRANDS: &[TypedRow] = &[
     TypedRow { code: "1pic" },
+    TypedRow { code: "3g2a" },
     TypedRow { code: "3ge6" },
     TypedRow { code: "3ge7" },
     TypedRow { code: "3ge9" },
@@ -1186,7 +1187,9 @@ pub const KNOWN_BRANDS: &[TypedRow] = &[
 /// The Handler codes a held document defines and this crate types.
 pub const KNOWN_HANDLERS: &[TypedRow] = &[
     TypedRow { code: "3gsd" },
+    TypedRow { code: "MPEG" },
     TypedRow { code: "auxv" },
+    TypedRow { code: "clcp" },
     TypedRow { code: "cpad" },
     TypedRow { code: "crsm" },
     TypedRow { code: "dmbd" },
@@ -1203,15 +1206,22 @@ pub const KNOWN_HANDLERS: &[TypedRow] = &[
     TypedRow { code: "mp7t" },
     TypedRow { code: "mpd" },
     TypedRow { code: "mpdl" },
+    TypedRow { code: "musi" },
     TypedRow { code: "null" },
     TypedRow { code: "ocsm" },
     TypedRow { code: "odsm" },
     TypedRow { code: "pict" },
+    TypedRow { code: "qd3d" },
+    TypedRow { code: "sbtl" },
     TypedRow { code: "sdsm" },
     TypedRow { code: "skmm" },
     TypedRow { code: "soun" },
+    TypedRow { code: "sprt" },
+    TypedRow { code: "strm" },
     TypedRow { code: "subt" },
     TypedRow { code: "text" },
+    TypedRow { code: "tmcd" },
+    TypedRow { code: "twen" },
     TypedRow { code: "uri" },
     TypedRow { code: "vide" },
     TypedRow { code: "volv" },
@@ -1673,7 +1683,7 @@ pub const TABLES: &[Table] = &[
         csv: "brands",
         rows: 291,
         typed: &[TypedKind::Brand],
-        untyped_held: &["3g2a", "ifrm", "jpm", "jpsi", "jpx", "jpxb", "v3mt", "v3nt"],
+        untyped_held: &["ifrm", "jpm", "jpsi", "jpx", "jpxb", "v3mt", "v3nt"],
         untyped_unheld: &[
             "3gmA", "3gtv", "3gvr", "3vra", "3vrb", "3vrm", "ARRI", "CAEP", "CDes", "LCAG", "M4A",
             "M4B", "M4P", "M4V", "MFSM", "MGSV", "MPPI", "MSNV", "ROSS", "SAV1", "SEAU", "SEBK",
@@ -1735,9 +1745,7 @@ pub const TABLES: &[Table] = &[
         csv: "handlers",
         rows: 49,
         typed: &[TypedKind::Handler],
-        untyped_held: &[
-            "MPEG", "clcp", "musi", "qd3d", "sbtl", "sprt", "strm", "tmcd", "twen",
-        ],
+        untyped_held: &[],
         untyped_unheld: &[
             "GRAP", "ID32", "avmd", "dvmd", "gesm", "hpix", "mp21", "nnet", "nrtm", "smhr",
         ],

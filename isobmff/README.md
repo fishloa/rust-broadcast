@@ -182,12 +182,12 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `boxes.csv` | 281 | 187 | 5 | 65 | 24 |
 | `boxes-qt.csv` | 16 | 7 | 0 | 2 | 7 |
 | `boxes-udta.csv` | 42 | 24 | 14 | 4 | 0 |
-| `brands.csv` | 291 | 157 | 8 | 126 | 0 |
+| `brands.csv` | 291 | 158 | 7 | 126 | 0 |
 | `checksum-types.csv` | 2 | 0 | 0 | 0 | 2 |
 | `color-types.csv` | 5 | 5 | 0 | 0 | 0 |
 | `data-references.csv` | 4 | 4 | 0 | 0 | 0 |
 | `entity-groups.csv` | 29 | 24 | 2 | 3 | 0 |
-| `handlers.csv` | 49 | 30 | 9 | 10 | 0 |
+| `handlers.csv` | 49 | 39 | 0 | 10 | 0 |
 | `item-properties.csv` | 85 | 60 | 4 | 21 | 0 |
 | `item-references.csv` | 19 | 18 | 0 | 1 | 0 |
 | `item-types.csv` | 27 | 22 | 0 | 5 | 0 |
@@ -208,7 +208,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `track-selection.csv` | 18 | 17 | 0 | 1 | 0 |
 | `uncv-profiles.csv` | 17 | 0 | 0 | 0 | 17 |
 | `unlisted.csv` | 61 | 46 | 0 | 8 | 7 |
-| **Total** | 1566 | 977 | 75 | 359 | 155 |
+| **Total** | 1566 | 987 | 65 | 359 | 155 |
 
 Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown as
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code
@@ -239,10 +239,9 @@ being findable free is not the same as that document defining the code.
 | Specification | Codes |
 |---|---:|
 | V3C-SYS | 32 |
-| Apple | 29 |
+| Apple | 20 |
 | MPEG-H | 4 |
 | NALu Video | 2 |
-| 3GPP2 | 1 |
 | HEIF | 1 |
 | ISO | 1 |
 | JPEG Systems | 1 |
