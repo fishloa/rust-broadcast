@@ -168,11 +168,8 @@ pub const MATRIX: &[MatrixEntry] = &[
     MatrixEntry {
         from: Cea608,
         to: ImscText,
-        support: NotImplemented,
-        reason: "not attempted this cut; would need a Cue -> TTML <p> \
-                 mapping (straightforward) plus a decision on whether to \
-                 preserve PAC placement as TTML region/style (not \
-                 straightforward) -- see issue #931",
+        support: Lossy,
+        reason: "cues are exactly those of Cea608 -> WebVtt (same extractor), written as an IMSC 1.1 Text document with 90 kHz tick times and one region per distinct PAC row/column placement in percent of the 32 x 15 grid (`write_imsc_text`, `Cea608ToWebVtt::into_imsc_text`); mid-row style attributes and colour are not extracted, so they are not written; round trip through `parse_ttml` is exact in time and text",
     },
     MatrixEntry {
         from: Cea608,
@@ -203,9 +200,8 @@ pub const MATRIX: &[MatrixEntry] = &[
     MatrixEntry {
         from: Cea708,
         to: ImscText,
-        support: NotImplemented,
-        reason: "not attempted this cut; same shape of work as \
-                 Cea608 -> ImscText plus 708's richer window model",
+        support: Lossy,
+        reason: "cues are those of Cea708 -> WebVtt, written as IMSC 1.1 Text in the default region (708 window geometry is not extracted, so no region is written and every cue is counted as `PlacementUnavailable` in the report); pen and window styling dropped as for WebVTT",
     },
     MatrixEntry {
         from: Cea708,
@@ -237,9 +233,8 @@ pub const MATRIX: &[MatrixEntry] = &[
     MatrixEntry {
         from: Teletext,
         to: ImscText,
-        support: NotImplemented,
-        reason: "not attempted this cut; same shape of work as \
-                 Cea608 -> ImscText",
+        support: Lossy,
+        reason: "cues are those of Teletext -> WebVtt, written as IMSC 1.1 Text in the default region (page row placement is not extracted: `PlacementUnavailable` in the report); colour, boxing and double-height dropped as for WebVTT",
     },
     MatrixEntry {
         from: Teletext,
@@ -289,16 +284,14 @@ pub const MATRIX: &[MatrixEntry] = &[
     MatrixEntry {
         from: TtmlImsc,
         to: WebVtt,
-        support: NotImplemented,
-        reason: "not attempted this cut; not one of the four conversions \
-                 prioritised for this cut (issue #931)",
+        support: Lossy,
+        reason: "`ttml_to_webvtt` over ttml-subtitle's flatten: begin/end/dur and nested par/seq timing, frame and tick units, one cue per `p`, line breaks, bold/italic/underline as tags, xml:id as cue identifier; colours, fonts, ruby annotations, span timing, hidden content, region placement, textAlign, displayAlign and justified text are dropped and listed in the returned `ConversionReport`",
     },
     MatrixEntry {
         from: TtmlImsc,
         to: Srt,
-        support: NotImplemented,
-        reason: "not attempted this cut; not one of the four conversions \
-                 prioritised for this cut (issue #931)",
+        support: Lossy,
+        reason: "`ttml_to_srt`: the same timing and text as TtmlImsc -> WebVtt with `<b>`/`<i>`/`<u>`; placement, alignment and identifiers are dropped and reported, as are the source findings",
     },
     MatrixEntry {
         from: TtmlImsc,

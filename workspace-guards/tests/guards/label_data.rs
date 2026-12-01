@@ -432,7 +432,7 @@ pub const TABLE: &[Crate] = &[
     // check enforces the whole convention and catches the one thing the compiler
     // cannot: a brand-new `pub enum` that nobody labelled.
     //
-    // `caption-convert` defines three label enums, all in `matrix.rs`:
+    // `caption-convert` defines four label enums, three in `matrix.rs` and `Feature` in `report.rs`:
     // `SourceFormat`, `TargetFormat`, and `Support` (this crate's own
     // conversion-matrix vocabulary, not a wire spec, but labelled the same
     // way per project convention). `Error` is the documented skip (a
@@ -446,7 +446,7 @@ pub const TABLE: &[Crate] = &[
         // Enums that are intentionally **not** spec/field labels: the structured
         // error type and its error-kind payloads have no spec label.
         skip: &["Error", "SrtError", "WebVttError"],
-        expected: Some(&["SourceFormat", "Support", "TargetFormat"]),
+        expected: Some(&["Feature", "SourceFormat", "Support", "TargetFormat"]),
         min_enums: None,
     },
     // Drift-guard for the spec/field-enum label convention (issue #204).

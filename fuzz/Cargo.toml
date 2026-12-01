@@ -598,6 +598,12 @@ test = false
 doc  = false
 
 [[bin]]
+name = "caption_convert_ttml"
+path = "fuzz_targets/caption_convert_ttml.rs"
+test = false
+doc  = false
+
+[[bin]]
 name = "caption_convert_srt"
 path = "fuzz_targets/caption_convert_srt.rs"
 test = false
