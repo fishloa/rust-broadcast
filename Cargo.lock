@@ -1330,7 +1330,6 @@ dependencies = [
 name = "dvb-stream"
 version = "0.11.0"
 dependencies = [
- "broadcast-common",
  "broadcast-core",
  "broadcast-net",
  "bytes",
@@ -2577,6 +2576,7 @@ version = "0.10.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
+ "broadcast-net",
  "bytes",
  "dvb-si",
  "isobmff",
