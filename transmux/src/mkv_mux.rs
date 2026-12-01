@@ -79,7 +79,6 @@ use crate::ir::{DataIdentity, Sample, TrackSpec as IrTrackSpec};
 use crate::mux_stage::{MuxInput, MuxOutput};
 use crate::pipeline::CodecConfig;
 use crate::rebase::BreakRebase;
-use isobmff::opus::OpusSpecificBox;
 
 /// `TimestampScale` this writer emits: 1 ms per Matroska Tick (RFC 9559 §11).
 const TIMESTAMP_SCALE_NS: u64 = 1_000_000;
@@ -113,11 +112,6 @@ const CODEC_A_AC3: &str = "A_AC3";
 /// E-AC-3 audio CodecID.
 const CODEC_A_EAC3: &str = "A_EAC3";
 
-/// OpusHead identification-header magic (RFC 7845 §5.1).
-const OPUS_HEAD_MAGIC: &[u8; 8] = b"OpusHead";
-/// Minimum OpusHead length (RFC 7845 §5.1).
-const OPUS_HEAD_HEADER_LEN: usize = 19;
-
 /// One announced track, owned so the writer's borrow of it ends with `start`.
 struct OwnedTrack {
     track_id: TrackId,
@@ -135,25 +129,6 @@ fn to_matroska_ticks(ticks: i64, timescale: broadcast_core::timescale::Timescale
     let ns = (ticks as i128) * i128::from(broadcast_core::units::NANOS_PER_SEC)
         / i128::from(timescale.get());
     (ns / i128::from(TIMESTAMP_SCALE_NS)) as i64
-}
-
-/// Build the `OpusHead` identification header (RFC 7845 §5.1) a `dOps` box
-/// describes.
-fn build_opus_head(dops: &OpusSpecificBox) -> Vec<u8> {
-    let mut out = Vec::with_capacity(OPUS_HEAD_HEADER_LEN);
-    out.extend_from_slice(OPUS_HEAD_MAGIC);
-    out.push(dops.version);
-    out.push(dops.output_channel_count);
-    out.extend_from_slice(&dops.pre_skip.to_le_bytes());
-    out.extend_from_slice(&dops.input_sample_rate.to_le_bytes());
-    out.extend_from_slice(&dops.output_gain.to_le_bytes());
-    out.push(dops.channel_mapping_family);
-    if let Some(map) = &dops.channel_mapping {
-        out.push(map.stream_count);
-        out.push(map.coupled_count);
-        out.extend_from_slice(&map.channel_mapping);
-    }
-    out
 }
 
 /// Map one IR track to the writer's `TrackEntry` fields, `number` supplying the
@@ -240,7 +215,7 @@ fn map_track(spec: &IrTrackSpec, number: u64) -> Result<OwnedTrack> {
             ..
         } => (
             CODEC_A_OPUS,
-            Some(build_opus_head(config)),
+            Some(config.to_opus_head()),
             None,
             Some((u64::from(*channel_count), f64::from(*sample_rate))),
         ),
@@ -569,6 +544,7 @@ mod tests {
     use super::*;
     use crate::collect::Collected as Media;
     use broadcast_core::timescale::Timescale;
+    use isobmff::opus::OpusSpecificBox;
 
     /// The `Cluster` span the tests give the stage.
     const TEST_CLUSTER_SPAN_MS: u64 = 5_000;
@@ -612,7 +588,7 @@ mod tests {
     #[test]
     fn opus_head_round_trips_via_field_reconstruction() {
         let dops = OpusSpecificBox {
-            version: 1,
+            version: 0,
             output_channel_count: 1,
             pre_skip: 312,
             input_sample_rate: 48_000,
@@ -620,8 +596,8 @@ mod tests {
             channel_mapping_family: 0,
             channel_mapping: None,
         };
-        let head = build_opus_head(&dops);
-        assert_eq!(&head[0..8], OPUS_HEAD_MAGIC);
+        let head = dops.to_opus_head();
+        assert_eq!(&head[0..8], b"OpusHead");
         assert_eq!(head[8], 1);
         assert_eq!(head[9], 1);
         assert_eq!(u16::from_le_bytes([head[10], head[11]]), 312);

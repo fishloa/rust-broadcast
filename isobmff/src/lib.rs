@@ -361,7 +361,7 @@ pub use nalu_types::{
     AvcNalUnit, AvcPps, AvcSps, AvcSpsExt, HEVC_PPS_NUT, HEVC_PREFIX_SEI_NUT, HEVC_SPS_NUT,
     HEVC_SUFFIX_SEI_NUT, HEVC_VPS_NUT, HevcNalArray, HevcNalUnit, VALID_LENGTH_SIZES,
 };
-pub use opus::{ChannelMappingTable, DOPS_FOURCC, OPUS_FOURCC, OpusSpecificBox};
+pub use opus::{ChannelMappingTable, DOPS_FOURCC, DOPS_VERSION, OPUS_FOURCC, OpusSpecificBox};
 pub use plan::{
     DEFAULT_DESCRIPTION_INDEX, DescriptionRun, OwnedPlan, PlanBuilder, PlanSample, PlannedTrack,
     SamplePlan, SampleSizes, SampleTables, SourceChunks,
