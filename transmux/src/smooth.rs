@@ -837,6 +837,7 @@ impl SmoothSegmenter {
     /// keyframe to cut on (send [`MuxInput::Flush`] to close the trailing
     /// fragment).
     fn push_sample(&mut self, track: TrackId, sample: Sample) -> Result<()> {
+        sample.require_no_key_group(track, "the Smooth Streaming segmenter")?;
         let index = self
             .tracks
             .iter()

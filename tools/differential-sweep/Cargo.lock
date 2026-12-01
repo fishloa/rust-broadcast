@@ -470,7 +470,6 @@ dependencies = [
  "broadcast-core",
  "bytes",
  "encoding_rs",
- "isobmff",
  "jiff",
  "mpeg-ts",
  "serde",

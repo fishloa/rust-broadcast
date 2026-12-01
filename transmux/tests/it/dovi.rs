@@ -591,3 +591,34 @@ fn a_non_compatible_base_layer_suppresses_the_companion_set() {
         .count();
     assert_eq!(video_sets, 1, "no separate companion set: {mpd}");
 }
+
+#[test]
+fn the_pmt_descriptor_of_each_real_capture_round_trips_byte_exact_through_the_record() {
+    use dvb_si::descriptors::dovi_video_stream::{DoviVideoStreamDescriptor, TAG};
+    use mpeg_ts::descriptor_loop::RawDescriptorLoop;
+    for fixture in [P81_TS, P84_TS, P5_TS] {
+        let Some(media) = ts_media(fixture) else {
+            continue;
+        };
+        let spec = &video(&media).spec;
+        let es_info = &spec.es_info_descriptors;
+        let raw = RawDescriptorLoop::new(es_info)
+            .entries()
+            .map_while(Result::ok)
+            .find(|e| e.tag == TAG)
+            .expect("the DOVI descriptor")
+            .raw;
+        let descriptor = DoviVideoStreamDescriptor::parse(raw).unwrap();
+        assert_eq!(descriptor.try_to_bytes().unwrap(), raw, "{fixture}");
+        let record = transmux::dovi_config::record_from_descriptor(&descriptor);
+        assert_eq!(Some(record), spec.dovi, "{fixture}");
+        let back =
+            transmux::dovi_config::descriptor_from_record(&record, descriptor.dependency_pid);
+        assert_eq!(back.profile, descriptor.profile);
+        assert_eq!(
+            transmux::dovi_config::record_from_descriptor(&back),
+            record,
+            "{fixture}"
+        );
+    }
+}

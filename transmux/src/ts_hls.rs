@@ -647,6 +647,7 @@ impl StreamingTsHlsSegmenter {
     /// [`Stage::feed`]'s sample body, leaving any cut segment on
     /// [`ready`](Self::ready) rather than returning it.
     fn push_inner(&mut self, track_id: TrackId, sample: Sample) -> Result<()> {
+        sample.require_no_key_group(track_id, "the TS HLS segmenter")?;
         let idx = self
             .tracks
             .iter()
