@@ -1038,14 +1038,12 @@ impl TrackFragmentRandomAccessBox {
             let time = if version == 0 {
                 u64::from(r.u32("tfra entry time")?)
             } else {
-                let value = r.u64("tfra entry time")?;
-                value
+                r.u64("tfra entry time")?
             };
             let moof_offset = if version == 0 {
                 u64::from(r.u32("tfra entry moof_offset")?)
             } else {
-                let value = r.u64("tfra entry moof_offset")?;
-                value
+                r.u64("tfra entry moof_offset")?
             };
             let traf_number = read_uint(&mut r, length_size_of_traf_num, "tfra traf_number")?;
             let trun_number = read_uint(&mut r, length_size_of_trun_num, "tfra trun_number")?;
