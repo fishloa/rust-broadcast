@@ -542,7 +542,9 @@ impl Core {
             self.hold_unrouted(inp, pkt, pid, tally);
             return;
         };
-        self.enqueue(inp, pkt, header, out_pid, tally);
+        let idx = inp.index;
+        inp.index += 1;
+        self.enqueue(inp, pkt, header, out_pid, idx, tally);
     }
 
     fn hold_unrouted(
@@ -552,19 +554,20 @@ impl Core {
         pid: Pid,
         tally: &mut Tally,
     ) {
+        let idx = inp.index;
         inp.index += 1;
-        let limit = self.cfg.limits.pre_resolve_packets;
-        if inp.pending.len() < limit {
-            inp.pending.push_back(pkt);
+        if inp.resolved() {
+            tally.unrouted += 1;
             return;
         }
-        if limit > 0 && !inp.unrouted.contains(&pid) {
-            tally.pre_resolve += 1;
+        if inp.pending.len() < self.cfg.limits.pre_resolve_packets {
+            inp.pending.push_back((idx, pkt));
+            return;
         }
         if inp.unrouted.len() < crate::input::MAX_REPORT_KEYS {
             inp.unrouted.insert(pid);
         }
-        tally.unrouted += 1;
+        tally.pre_resolve += 1;
     }
 
     fn enqueue(
@@ -573,10 +576,9 @@ impl Core {
         mut pkt: [u8; TS_PACKET_SIZE],
         header: &TsHeader,
         out_pid: Pid,
+        idx: u64,
         tally: &mut Tally,
     ) {
-        let idx = inp.index;
-        inp.index += 1;
         let (pcr, flagged) = match TsPacket::parse(&pkt)
             .ok()
             .and_then(|t| t.adaptation_field())
@@ -975,22 +977,30 @@ impl Core {
             .filter_map(|p| self.pids.get(Key::Es(id, *p)).map(|to| (*p, to)))
             .collect();
         inp.pcr_pids = pcrs.iter().copied().collect();
-        inp.master = pcrs.first().copied();
+        if !inp.master.is_some_and(|m| inp.pcr_pids.contains(&m)) {
+            let next = pcrs.first().copied();
+            if inp.master.is_some() {
+                inp.timeline.restart(&inp.pcr_pids);
+            }
+            inp.master = next;
+        }
         self.replay_pending(inp);
         self.regen_tables(inputs);
     }
 
     fn replay_pending(&mut self, inp: &mut Input) {
-        let held: Vec<[u8; TS_PACKET_SIZE]> = inp.pending.drain(..).collect();
+        let held: Vec<(u64, [u8; TS_PACKET_SIZE])> = inp.pending.drain(..).collect();
+        let resolved = inp.resolved();
         let mut tally = Tally::default();
-        for pkt in held {
+        for (idx, pkt) in held {
             let Ok(header) = TsHeader::parse(&pkt[..TsHeader::serialized_len()]) else {
                 continue;
             };
-            let Some(out_pid) = inp.routes.get(&header.pid).copied() else {
-                continue;
-            };
-            self.enqueue(inp, pkt, &header, out_pid, &mut tally);
+            match inp.routes.get(&header.pid).copied() {
+                Some(out_pid) => self.enqueue(inp, pkt, &header, out_pid, idx, &mut tally),
+                None if resolved => tally.unrouted += 1,
+                None => inp.pending.push_back((idx, pkt)),
+            }
         }
         let id = inp.id;
         self.flush_tally(id, &tally);

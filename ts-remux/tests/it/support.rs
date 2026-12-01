@@ -102,14 +102,15 @@ pub fn run_free(cfg: RemuxConfig, inputs: Vec<(InputId, InputConfig, Vec<u8>)>) 
             }
             let end = (*pos + CHUNK_PACKETS * TS_PACKET_SIZE).min(bytes.len());
             let end = end - (end - *pos) % TS_PACKET_SIZE;
-            r.feed(
+            if let Err(e) = r.feed(
                 Fed {
                     input: *id,
                     bytes: &bytes[*pos..end],
                 },
                 Instant::ZERO,
-            )
-            .expect("feed");
+            ) {
+                panic!("{e} queued {:?}/{:?} want {want:?} events {:?}", r.queued(InputId(0)), r.queued(InputId(1)), run.events.iter().rev().take(6).collect::<Vec<_>>());
+            }
             *pos = end;
             progressed = true;
         }
@@ -247,14 +248,116 @@ pub const MUST_BE_ZERO: &[&str] = &[
     "PCR_discontinuity_indicator_error",
 ];
 
-pub fn pcrs(bytes: &[u8]) -> Vec<(usize, u16, u64)> {
+pub fn pcrs(bytes: &[u8]) -> Vec<(usize, u16, u64, bool)> {
     packets(bytes)
         .enumerate()
         .filter_map(|(i, p)| {
             let ts = TsPacket::parse(p).ok()?;
             let af = ts.adaptation_field()?.ok()?;
             let pcr = af.pcr?.to_clock27().ok()?;
-            Some((i, ts.header.pid.value(), pcr.ticks()))
+            Some((i, ts.header.pid.value(), pcr.ticks(), af.discontinuity_indicator))
         })
         .collect()
+}
+
+const PCR_BYTE: u128 = 10;
+
+fn slot_pcr(slot: usize, bitrate: u64) -> u64 {
+    let bits = (slot as u128) * 1504 + PCR_BYTE * 8;
+    (bits * 27_000_000 / u128::from(bitrate)) as u64
+}
+
+pub struct PcrCheck {
+    pub per_pid: BTreeMap<u16, usize>,
+    pub max_interval_ticks: u64,
+}
+
+pub fn check_pcr(bytes: &[u8], bitrate: u64) -> PcrCheck {
+    use broadcast_common::clock33::{PCR_WRAP_27MHZ, pcr_forward_distance};
+    let mut last: BTreeMap<u16, (usize, u64)> = BTreeMap::new();
+    let mut k: BTreeMap<u16, u64> = BTreeMap::new();
+    let mut per_pid: BTreeMap<u16, usize> = BTreeMap::new();
+    let mut max_interval = 0;
+    for (slot, pid, pcr, flagged) in pcrs(bytes) {
+        if flagged {
+            k.remove(&pid);
+            last.remove(&pid);
+        }
+        let constant = pcr_forward_distance(slot_pcr(slot, bitrate) % PCR_WRAP_27MHZ, pcr);
+        assert_eq!(
+            *k.entry(pid).or_insert(constant),
+            constant,
+            "PCR of pid {pid:#x} at slot {slot} is not a function of the slot"
+        );
+        if let Some((prev_slot, prev_pcr)) = last.get(&pid) {
+            let step = pcr_forward_distance(*prev_pcr, pcr);
+            assert!(step > 0 && step < PCR_WRAP_27MHZ / 2, "PCR not monotonic on {pid:#x}");
+            let expected = slot_pcr(slot, bitrate) - slot_pcr(*prev_slot, bitrate);
+            assert_eq!(step, expected, "pid {pid:#x}");
+            max_interval = max_interval.max(step);
+        }
+        *per_pid.entry(pid).or_default() += 1;
+        last.insert(pid, (slot, pcr));
+    }
+    PcrCheck {
+        per_pid,
+        max_interval_ticks: max_interval,
+    }
+}
+
+pub fn assert_clean(bytes: &[u8], bitrate: u64) {
+    let counts = conformance(bytes, bitrate);
+    for name in MUST_BE_ZERO {
+        assert_eq!(counts.get(*name).copied().unwrap_or(0), 0, "{name}: {counts:?}");
+    }
+}
+
+pub fn input_pid_payloads(bytes: &[u8]) -> BTreeMap<u16, u64> {
+    payloads_by_pid(bytes).into_iter().map(|(p, v)| (p, fnv(&v))).collect()
+}
+
+pub fn scrambling_by_pid(bytes: &[u8]) -> BTreeMap<u16, Vec<u8>> {
+    let mut map: BTreeMap<u16, Vec<u8>> = BTreeMap::new();
+    for pkt in packets(bytes) {
+        map.entry(u16::from_be_bytes([pkt[1] & 0x1F, pkt[2]]))
+            .or_default()
+            .push(pkt[3] >> 6);
+    }
+    map
+}
+
+pub fn cc_by_pid(bytes: &[u8]) -> BTreeMap<u16, Vec<u8>> {
+    let mut map: BTreeMap<u16, Vec<u8>> = BTreeMap::new();
+    for pkt in packets(bytes) {
+        map.entry(u16::from_be_bytes([pkt[1] & 0x1F, pkt[2]]))
+            .or_default()
+            .push(pkt[3] & 0x0F);
+    }
+    map
+}
+
+pub fn mapped(run: &Run, input: InputId) -> BTreeMap<u16, u16> {
+    run.events
+        .iter()
+        .filter_map(|e| match e {
+            Event::PidMapped { input: i, from, to } if *i == input => {
+                Some((from.value(), to.value()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+pub fn assert_es_identity(input_bytes: &[u8], run: &Run, input: InputId) {
+    let ins = input_pid_payloads(input_bytes);
+    let outs = input_pid_payloads(&run.bytes);
+    let sc_in = scrambling_by_pid(input_bytes);
+    let sc_out = scrambling_by_pid(&run.bytes);
+    let map = mapped(run, input);
+    assert!(!map.is_empty());
+    for (from, to) in map {
+        let Some(h) = ins.get(&from) else { continue };
+        assert_eq!(Some(h), outs.get(&to), "payload of input pid {from:#x} -> {to:#x}");
+        assert_eq!(sc_in.get(&from), sc_out.get(&to), "scrambling bits of {from:#x} -> {to:#x}");
+    }
 }

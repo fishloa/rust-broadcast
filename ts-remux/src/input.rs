@@ -74,7 +74,7 @@ pub(crate) struct Input {
     pub(crate) pcr_pids: BTreeSet<Pid>,
     pub(crate) master: Option<Pid>,
     pub(crate) queue: VecDeque<Queued>,
-    pub(crate) pending: VecDeque<[u8; TS_PACKET_SIZE]>,
+    pub(crate) pending: VecDeque<(u64, [u8; TS_PACKET_SIZE])>,
     pub(crate) timeline: Timeline,
     pub(crate) cc: BTreeMap<Pid, CcState>,
     pub(crate) detector: PcrDiscDetector,
@@ -149,6 +149,15 @@ impl Input {
             .iter()
             .find(|(from, _)| *from == pid)
             .map(|(_, to)| *to)
+    }
+
+    pub(crate) fn resolved(&self) -> bool {
+        !self.programmes.is_empty()
+            && self
+                .programmes
+                .keys()
+                .filter(|n| self.cfg.select.takes(**n))
+                .all(|n| self.pmts.contains_key(n))
     }
 
     pub(crate) fn needs_data(&self) -> bool {

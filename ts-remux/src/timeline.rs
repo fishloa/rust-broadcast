@@ -4,7 +4,9 @@
 //! leave. Each later master PCR advances the timeline by its own modular distance (read across the
 //! wrap by `broadcast_common::clock33`), and the packets between two PCRs are placed by linear
 //! interpolation over their position in the input. A step that is not forward, or wider than the
-//! caller's limit without a `discontinuity_indicator`, is not adopted.
+//! caller's limit without a `discontinuity_indicator` is not adopted at once: it becomes a candidate,
+//! and the timeline re-anchors only when the next PCR carries on from it (a corrupt single PCR never
+//! gets that confirmation).
 
 use alloc::collections::{BTreeMap, BTreeSet};
 
@@ -18,6 +20,7 @@ pub(crate) struct Timeline {
     last_idx: u64,
     last_pcr: u64,
     last_ideal: u64,
+    candidate: Option<u64>,
     pub(crate) k: BTreeMap<Pid, u64>,
     pub(crate) flag: BTreeSet<Pid>,
 }
@@ -96,8 +99,22 @@ impl Timeline {
         }
         let step = pcr_signed_distance(self.last_pcr, pcr);
         if step <= 0 || step.unsigned_abs() > limit_ticks {
+            let confirms = self.candidate.is_some_and(|c| {
+                let onward = pcr_signed_distance(c, pcr);
+                onward > 0 && onward.unsigned_abs() <= limit_ticks
+            });
+            if confirms {
+                self.candidate = None;
+                let old_ideal = self.last_ideal;
+                return Step::Reanchored {
+                    ideal: self.set_anchor(idx, pcr, anchor_tick),
+                    old_ideal,
+                };
+            }
+            self.candidate = Some(pcr);
             return Step::Ignored;
         }
+        self.candidate = None;
         self.offset = self.offset.saturating_add(step.unsigned_abs());
         let prev_idx = self.last_idx;
         let prev_ideal = self.last_ideal;
@@ -168,21 +185,26 @@ mod tests {
     }
 
     #[test]
-    fn an_unflagged_jump_is_not_adopted_and_a_flagged_one_reanchors() {
-        let mut t = Timeline::default();
-        t.master_pcr(0, 0, false, 0, LIMIT);
-        t.master_pcr(1, 100_000, false, 0, LIMIT);
-        assert_eq!(
-            t.master_pcr(2, 100_000 + LIMIT + 1, false, 0, LIMIT),
-            Step::Ignored
-        );
-        assert_eq!(t.master_pcr(2, 100_000, false, 0, LIMIT), Step::Ignored);
+    fn an_unflagged_jump_waits_for_confirmation_and_a_flagged_one_reanchors() {
+        let fresh = || {
+            let mut t = Timeline::default();
+            t.master_pcr(0, 0, false, 0, LIMIT);
+            t.master_pcr(1, 100_000, false, 0, LIMIT);
+            t
+        };
+        let mut t = fresh();
+        assert_eq!(t.master_pcr(2, 100_000 + LIMIT + 1, false, 0, LIMIT), Step::Ignored);
         assert!(matches!(
-            t.master_pcr(3, 50_000_000, true, 0, LIMIT),
-            Step::Reanchored {
-                old_ideal: 100_000,
-                ..
-            }
+            t.master_pcr(3, 100_000 + LIMIT + 2_000, false, 0, LIMIT),
+            Step::Reanchored { old_ideal: 100_000, .. }
+        ));
+        let mut t = fresh();
+        assert_eq!(t.master_pcr(2, 100_000 + LIMIT + 1, false, 0, LIMIT), Step::Ignored);
+        assert!(matches!(t.master_pcr(3, 200_000, false, 0, LIMIT), Step::Advanced { .. }));
+        let mut t = fresh();
+        assert!(matches!(
+            t.master_pcr(2, 50_000_000, true, 0, LIMIT),
+            Step::Reanchored { old_ideal: 100_000, .. }
         ));
     }
 }
