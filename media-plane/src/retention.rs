@@ -531,7 +531,7 @@ const TEST_MAX_COLD_WINDOW: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 mod tests {
     use super::*;
     use crate::trunk::{NonMonotonicSequenceNumber, TrunkConfig, wait_until_stalled};
-    use std::num::NonZeroUsize;
+
     use std::sync::mpsc;
     use std::thread;
 
@@ -547,10 +547,7 @@ mod tests {
         );
     }
 
-    fn nz(n: usize) -> NonZeroUsize {
-        NonZeroUsize::new(n).expect("test capacity must be non-zero")
-    }
-
+    use test_harness::values::nz;
     fn seqs(raw: &[u32]) -> Vec<SegmentSeq> {
         raw.iter().copied().map(SegmentSeq::new).collect()
     }

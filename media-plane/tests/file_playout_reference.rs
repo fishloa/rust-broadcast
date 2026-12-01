@@ -13,11 +13,8 @@ use test_harness::file_playout::ParsedTrack as Track;
 use test_harness::file_playout::*;
 use transmux::{DemuxEvent, Sample, TrackId, TrackSpec};
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
+use test_harness::values::timescale;
 
 /// Demux a real TS fixture into a `ParsedFile`.
 fn demux_fixture() -> ParsedFile {

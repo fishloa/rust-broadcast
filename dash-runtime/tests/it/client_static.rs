@@ -3,16 +3,12 @@
 //! (the oracle never sees the client).
 
 use crate::common;
-use broadcast_core::timescale::Timescale;
-
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
 
 use common::loopback::{
     Drive, Order, Origin, Run, Sig, assert_matches_oracle, drive, oracle, play,
 };
 use dash_runtime::client::{FatalKind, Output};
+use test_harness::values::timescale;
 
 fn seq(prefix: &str, init: &str, pattern: &str, n: std::ops::RangeInclusive<usize>) -> Vec<String> {
     let mut out = vec![format!("{prefix}{init}")];

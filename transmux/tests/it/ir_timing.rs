@@ -6,7 +6,6 @@
 //! PMT section parsing, or an adaptation-field scan) — never against the
 //! `TsDemux` internals under test.
 
-use broadcast_core::timescale::Timescale;
 use mpeg_pes::PesAssembler;
 use mpeg_ts::pid::Pid;
 use mpeg_ts::ts::{SectionReassembler, TsPacket};
@@ -21,10 +20,7 @@ use transmux::ir::DataIdentity;
 use transmux::pipeline::{CodecConfig, DataCarriage, Sample, TrackSpec};
 use transmux::{Error, PcrSample};
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 // ── Fixture loading ─────────────────────────────────────────────────────────
 
 fn fixtures_dir() -> PathBuf {

@@ -2,7 +2,6 @@
 //! BANDWIDTH ratchet + declared bandwidth for the sans-IO [`HlsOrigin`]'s
 //! master playlist (issue #1426 part A).
 
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,10 +10,7 @@ use hls_runtime::server::{HlsMasterError, HlsOrigin, HlsOriginBuildError, HlsOri
 use media_plane::ids::SegmentSeq;
 use media_plane::trunk::{SegmentEntry, SegmentWriter, Trunk};
 
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("non-zero")
-}
-
+use test_harness::values::nz;
 fn trunk_with(segment_cap: usize, part_cap: usize) -> (Arc<Trunk>, SegmentWriter) {
     let trunk = Trunk::new(
         test_harness::plane::trunk_config()

@@ -18,10 +18,7 @@ use transmux::TrackId;
 use transmux::ll_hls::LlHlsSegmenter;
 use transmux::{CodecConfig, FragmentTrackData, Sample, TrackSpec};
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 // ---------------------------------------------------------------------------
 // Track specs (minimal but structurally-real configs).
 // ---------------------------------------------------------------------------

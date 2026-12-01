@@ -6,7 +6,6 @@
 //! instead of comparing; a run with `CI` set refuses to write.
 #![cfg(feature = "std")]
 
-use broadcast_core::timescale::Timescale;
 use broadcast_smooth::SmoothManifest;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -24,10 +23,7 @@ use transmux::ll_dash::UTCTIMING_HTTP_HEAD_2014;
 use transmux::pipeline::{CodecConfig, SubtitleFormat, SubtitleSampleEntry};
 use transmux::{MediaKind, Sample, SmoothPackager, TrackId, TrackSpec, playready_wrmheader};
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn check(name: &str, actual: &str) {
     if let Ok(dir) = std::env::var("GOLDEN_BLESS") {
         assert!(

@@ -9,7 +9,6 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use broadcast_core::stage::{self, Stage};
-use broadcast_core::timescale::Timescale;
 use media_plane::file_source::{FileReaderError, PassRange, advance_offsets};
 use media_plane::file_stream::{
     FileDemand, FileInput, FileStreamLimits, StreamContainer, StreamingFileSession,
@@ -422,10 +421,7 @@ fn chunk_size_does_not_change_the_output() {
     }
 }
 
-fn timescale(hz: u32) -> Timescale {
-    Timescale::try_new(hz).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 /// A `CodecConfig::Data` track carrying `samples` on a 90 kHz grid.
 fn data_track(id: u32, samples: Vec<Sample>) -> IrTrack {
     Track::new(

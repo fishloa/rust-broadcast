@@ -32,10 +32,7 @@ use isobmff::init_segment::{
 use transmux::TrackSpec;
 use transmux::ir::CodecConfig;
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 // ── Fixture plumbing ────────────────────────────────────────────────────────
 
 fn fixture(rel: &str) -> Vec<u8> {

@@ -1232,15 +1232,12 @@ mod tests {
     // second" picked the SCTE-35 track as the anchor: its buffered duration
     // could never advance, `push` never returned a segment, and every
     // track's `pending` buffer grew without bound.
-    use broadcast_core::timescale::Timescale;
+
     use isobmff::mp4esds::{
         DecoderConfigDescriptor, DecoderSpecificInfo, ESDescriptor, EsdsBox, SLConfigDescriptor,
     };
 
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("a non-zero timescale")
-    }
-
+    use test_harness::values::timescale;
     fn dummy_esds() -> EsdsBox {
         EsdsBox::new(ESDescriptor::new(
             1,

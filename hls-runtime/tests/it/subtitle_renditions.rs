@@ -4,14 +4,9 @@
 //! origin's media playlist. Content-type of served segments is decided in
 //! `multimux`, not here, so there is no `text/vtt` test in this crate.
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
-use broadcast_core::timescale::Timescale;
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
+use test_harness::values::timescale;
 
 use broadcast_core::stage::Instant;
 use broadcast_hls::{MasterPlaylist, MediaType};
@@ -32,10 +27,7 @@ use transmux::{CodecConfig, TrackId, TrackSpec};
 const TARGET_SECS: Duration = Duration::from_secs(4);
 const HEARING_IMPAIRED: &str = "CHARACTERISTICS=\"public.accessibility.transcribes-spoken-dialog,public.accessibility.describes-music-and-sound\"";
 
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("non-zero")
-}
-
+use test_harness::values::nz;
 fn new_trunk() -> Arc<Trunk> {
     Trunk::new(
         test_harness::plane::trunk_config()

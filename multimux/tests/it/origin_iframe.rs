@@ -2,19 +2,15 @@
 //! (issue #1413 P3b). Reuses the `feed_via_segmenter` pattern from
 //! `origin_llhls.rs`.
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
 use crate::support::origin::{body_bytes, body_string, get};
 use crate::support::segmenter_feed::{
     PART_TARGET_MS, TARGET_DURATION, feed_via_segmenter, video_batches_n, video_track_spec,
 };
-use broadcast_core::timescale::Timescale;
 use multimux::route::RouteConfig;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
+use test_harness::values::timescale;
 
 use transmux::TrackId;
 

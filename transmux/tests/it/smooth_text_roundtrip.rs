@@ -3,17 +3,13 @@
 //! parser must read back (real artifact: ffmpeg CMAF `av-subtitle-frag.mp4`,
 //! AVC + `stpp`/TTML).
 
-use broadcast_core::timescale::Timescale;
 use broadcast_smooth::{SmoothManifest, StreamType};
 use transmux::SmoothPackager;
 use transmux::pipeline::CodecConfig;
 
 #[test]
 fn packager_text_stream_parses_back() {
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("a non-zero timescale")
-    }
-
+    use test_harness::values::timescale;
     let path = test_fixtures::path("mp4/cmaf-av-subtitle/av-subtitle-frag.mp4");
     let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
     let media =

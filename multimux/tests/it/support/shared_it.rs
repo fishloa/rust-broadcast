@@ -1,7 +1,6 @@
 //! Helpers shared by more than one integration test file under `tests/it/`.
 //! Each one exists here and nowhere else under `tests/it/`.
 
-use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
@@ -92,10 +91,7 @@ impl tracing::Subscriber for CaptureEvents {
 pub const HANG_GUARD: Duration = Duration::from_secs(20);
 pub const OBSERVE_CEILING: Duration = Duration::from_secs(30);
 
-pub fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("non-zero")
-}
-
+pub use test_harness::values::nz;
 pub fn fixture_path(name: &str) -> PathBuf {
     test_fixtures::path(name)
 }

@@ -22,7 +22,6 @@ use multimux::output::ll_dash::LlDashOutput;
 use multimux::output::smooth::SmoothOutput;
 use multimux::route::{RouteConfig, RouteHandle};
 use std::collections::HashMap;
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 use tower::ServiceExt;
@@ -35,10 +34,7 @@ const PART_TARGET: Duration = Duration::from_millis(300);
 const WINDOW_SEGMENTS: usize = 16;
 const RING: usize = 1 << 16;
 
-fn nz(value: usize) -> NonZeroUsize {
-    NonZeroUsize::new(value).expect("a non-zero test bound")
-}
-
+use test_harness::values::nz;
 /// The committed capture, demuxed once, video track only.
 fn source_video() -> (TrackSpec, Vec<Sample>) {
     source_video_named("ts/h264-aac.ts")

@@ -63,10 +63,7 @@ const ROUTE_TARGET_DURATION: Duration = Duration::from_secs(1);
 const ROUTE_PART_TARGET_MS: u32 = 200;
 const ROUTE_WINDOW_SEGMENTS: usize = 4;
 
-fn nz(n: usize) -> std::num::NonZeroUsize {
-    std::num::NonZeroUsize::new(n).expect("test capacity must be non-zero")
-}
-
+use test_harness::values::nz;
 /// One segment of the `ts-hls` fixture, its leading PSI packets dropped.
 fn seg(index: u8) -> Vec<u8> {
     let name = format!("hls/ts-hls/index{index}.ts");

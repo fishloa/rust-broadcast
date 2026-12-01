@@ -4303,10 +4303,7 @@ mod tests {
     use std::time::{Duration, Instant};
     use timed_metadata::{MediaTime, TimeAnchor};
 
-    fn nz(n: usize) -> NonZeroUsize {
-        NonZeroUsize::new(n).expect("test capacity must be non-zero")
-    }
-
+    use test_harness::values::nz;
     /// A fresh `Trunk` sized generously for these tests, plus the one
     /// `HlsOrigin` under test — `Fmp4` + low-latency, matching every
     /// pre-#873 test in this module (regression guard).

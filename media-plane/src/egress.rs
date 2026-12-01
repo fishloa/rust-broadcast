@@ -526,24 +526,17 @@ pub trait SegmentEgress: Send {
 
 #[cfg(test)]
 mod tests {
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("a non-zero timescale")
-    }
-
     use super::*;
     use crate::trunk::{ArchiveOverrun, SegmentEntry, Trunk, TrunkConfig};
-    use broadcast_core::timescale::Timescale;
-    use std::num::NonZeroUsize;
+
     use std::sync::Mutex;
     use std::time::Duration;
+    use test_harness::values::timescale;
     use transmux::{CodecConfig, Sample};
 
     /// `NonZeroUsize` from a literal capacity — see `trunk`'s identical test
     /// helper.
-    fn nz(n: usize) -> NonZeroUsize {
-        NonZeroUsize::new(n).expect("test capacity must be non-zero")
-    }
-
+    use test_harness::values::nz;
     fn sample(byte: u8) -> Sample {
         Sample::new(
             bytes::Bytes::from(vec![byte; 4]),

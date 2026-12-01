@@ -12,7 +12,6 @@
 //! segment (see `fixtures/hls/cmaf-fmp4/PROVENANCE.md`). A test that needs
 //! the validator skips loudly when it is absent.
 
-use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -34,10 +33,7 @@ const VALIDATOR_TIMEOUT_SECS: u64 = 3;
 /// deadline (a tool that overruns it is killed and the test fails loudly).
 const VALIDATOR_MARGIN: Duration = Duration::from_secs(30);
 
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("non-zero")
-}
-
+use test_harness::values::nz;
 fn trunk_with(segment_cap: usize, part_cap: usize) -> (Arc<Trunk>, SegmentWriter) {
     let trunk = Trunk::new(
         test_harness::plane::trunk_config()

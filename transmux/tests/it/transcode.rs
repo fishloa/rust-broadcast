@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use broadcast_codec::{
     AudioFrame, AudioParameters, AudioSamples, ChannelLayout, CodecError, CodecId, CodecParameters,
-    Decoder, Encoder, Frame, Packet, SampleLayout, Timescale,
+    Decoder, Encoder, Frame, Packet, SampleLayout,
 };
 use broadcast_core::Serialize;
 use broadcast_core::stage::{Instant, Stage};
@@ -46,10 +46,7 @@ const OUTPUT_TIMESCALE: u32 = 1_000;
 /// `AudioSpecificConfig` for AAC LC, 48 kHz, mono (ISO/IEC 14496-3 §1.6.2.1).
 const OUTPUT_ASC: [u8; 2] = [0x11, 0x88];
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn rate(value: u32) -> NonZeroU32 {
     NonZeroU32::new(value).expect("a non-zero rate")
 }

@@ -1617,11 +1617,9 @@ mod tests {
     use super::*;
     use webrtc_runtime::media::MediaEvent;
 
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("a non-zero timescale")
-    }
     use crate::webrtc_session::Resource;
-    use broadcast_core::timescale::Timescale;
+
+    use test_harness::values::timescale;
     use tokio::io::AsyncWriteExt as _;
     use tokio::net::TcpStream;
 
@@ -1823,10 +1821,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
         );
     }
 
-    fn nz(n: usize) -> std::num::NonZeroUsize {
-        std::num::NonZeroUsize::new(n).unwrap()
-    }
-
+    use test_harness::values::nz;
     fn post_offer(uri: &str) -> axum::http::Request<axum::body::Body> {
         axum::http::Request::builder()
             .method("POST")

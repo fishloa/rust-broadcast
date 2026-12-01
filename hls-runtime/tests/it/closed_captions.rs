@@ -2,16 +2,11 @@
 //! `CLOSED-CAPTIONS` declaration in the origin's multivariant playlist
 //! (issue #1428; RFC 8216bis sections 4.4.6.1 and 4.4.6.2).
 
-use std::num::NonZeroUsize;
-
 use broadcast_hls::{ClosedCaptionsRef, InstreamId, MasterPlaylist, MediaType};
 use hls_runtime::server::{ClosedCaptionDecl, HlsOrigin, HlsOriginConfig};
 use media_plane::trunk::Trunk;
 
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("non-zero")
-}
-
+use test_harness::values::nz;
 fn origin(overrides: Vec<ClosedCaptionDecl>, none: bool) -> HlsOrigin {
     let trunk = Trunk::new(
         test_harness::plane::trunk_config()

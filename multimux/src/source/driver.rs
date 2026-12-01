@@ -264,10 +264,7 @@ mod tests {
 
     use std::convert::Infallible;
 
-    fn nz(n: usize) -> std::num::NonZeroUsize {
-        std::num::NonZeroUsize::new(n).unwrap()
-    }
-
+    use test_harness::values::nz;
     /// A session that never establishes and never yields media. Optional
     /// keepalive: `next_deadline` is `Some(t)` and `on_deadline` re-arms it
     /// `every` later; each firing queues `tx` (the bytes `poll_transmit`

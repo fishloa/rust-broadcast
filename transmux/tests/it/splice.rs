@@ -38,10 +38,7 @@ use transmux::ir::DataIdentity;
 use transmux::pipeline::DataCarriage;
 use transmux::{CodecConfig, Sample, Segmenter, TrackSpec, snap_to_preceding_sync};
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 const TIMESCALE: Timescale = broadcast_core::timescale!(90_000);
 
 fn avc_spec(track_id: u32) -> TrackSpec {

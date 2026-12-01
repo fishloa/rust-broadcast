@@ -19,15 +19,10 @@
 #![cfg(feature = "std")]
 
 use crate::sdp_session;
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
 use broadcast_core::stage::{Demand, Stage};
-#[cfg(feature = "std")]
-use broadcast_core::timescale::Timescale;
 use std::collections::HashSet;
 use test_harness::collect::Collected as Media;
+use test_harness::values::timescale;
 use transmux::TrackId;
 use transmux::pipeline::CodecConfig;
 use transmux::rtp::RtpMediaKind;

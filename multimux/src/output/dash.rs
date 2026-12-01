@@ -250,15 +250,12 @@ impl dash_runtime::server::DashServing for RouteDash<'_> {
 mod tests {
     use super::*;
 
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("a non-zero timescale")
-    }
-
     use crate::route::RouteConfig;
     use crate::testutil::video_spec;
-    use broadcast_core::timescale::Timescale;
+
     use hls_runtime::server::DEFAULT_TRACK_ID;
     use std::time::Duration;
+    use test_harness::values::timescale;
     use transmux::CodecConfig;
     use transmux::ir::DataIdentity;
     use transmux::ll_hls::SegmentInfo;

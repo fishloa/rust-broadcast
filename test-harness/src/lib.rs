@@ -12,6 +12,7 @@ pub mod plane;
 pub mod repackage;
 pub mod rtmp_play_peer;
 pub mod still_image;
+pub mod values;
 
 pub use collect::{
     amf0_limits, isobmff_limits, pending_limits, pending_limits_with_samples, rtmp_chunk_limits,

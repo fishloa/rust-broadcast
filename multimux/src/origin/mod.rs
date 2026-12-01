@@ -2419,16 +2419,13 @@ async fn shutdown_signal() {
 mod tests {
     use super::*;
 
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("a non-zero timescale")
-    }
-
     use crate::dvr::DvrConfig;
     use crate::output::hls::HlsOutput;
     use crate::route::HealthState;
     use crate::route::RouteHandle;
     use crate::testutil::body_string;
-    use broadcast_core::timescale::Timescale;
+
+    use test_harness::values::timescale;
     use tower::ServiceExt;
 
     /// #3684: `/healthz` answers `200` with an empty body, without queueing,

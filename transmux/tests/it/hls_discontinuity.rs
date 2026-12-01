@@ -15,7 +15,6 @@
 //!    `EXT-X-MAP`-like prefix), never appears after it.
 
 use crate::hub_fixtures::dummy_avc_config;
-use broadcast_core::timescale::Timescale;
 use broadcast_hls::{DecimalSeconds, MediaPlaylist, MediaSegment, mark_init_discontinuities};
 use core::time::Duration;
 use isobmff::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
@@ -27,10 +26,7 @@ use transmux::{CodecConfig, Sample, Segmenter, TrackSpec};
 // ---------------------------------------------------------------------------
 
 /// A second, distinct AVC config (different profile_indication = 100).
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn dummy_avc_config_b() -> AVCConfigurationBox {
     AVCConfigurationBox::new(AVCDecoderConfigurationRecord {
         configuration_version: 1,

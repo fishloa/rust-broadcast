@@ -9,17 +9,13 @@
 
 use broadcast_bitstream::facts::{AspectRatioIdc, ColourDescription, VideoFormat, VideoSignalType};
 use broadcast_core::Parse;
-use broadcast_core::timescale::Timescale;
 use isobmff::{AVCDecoderConfigurationRecord, HEVCDecoderConfigurationRecord};
 use isobmff::{AVCSampleEntry, HEVCSampleEntry};
 use transmux::ir::{CodecConfig, DisplayGeometry};
 use transmux::pipeline;
 use transmux::{TrackId, TrackSpec};
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn find_box_body<'a>(data: &'a [u8], four_cc: &[u8; 4]) -> &'a [u8] {
     let pos = data
         .windows(4)

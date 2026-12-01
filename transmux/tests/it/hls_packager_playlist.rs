@@ -10,7 +10,6 @@
 //! adds the offset instead of subtracting it, or a duration scaled by the
 //! wrong arithmetic, cannot pass.
 
-use broadcast_core::timescale::Timescale;
 use core::num::NonZeroU32;
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 use isobmff::nalu_types::{AvcPps, AvcSps};
@@ -23,10 +22,7 @@ const TIMESCALE: u32 = 90_000;
 const FRAME_DUR: u32 = 3_000;
 const COMPOSITION_OFFSET: i64 = 3_000;
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn avc_spec() -> TrackSpec {
     let record = AVCDecoderConfigurationRecord {
         configuration_version: 1,

@@ -14,10 +14,7 @@ use isobmff::{Ac3SpecificBox, Ec3SpecificBox};
 use transmux::{CodecConfig, TrackSpec, build_init_segment};
 
 // Oracle bytes from dolby-oracle.md
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 const DAC3_ORACLE: [u8; 3] = [0x50, 0x09, 0x40];
 const DEC3_ORACLE: [u8; 5] = [0x06, 0x00, 0x60, 0x02, 0x00];
 

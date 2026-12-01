@@ -11,7 +11,6 @@
 //! `fixtures/ts/`) in this checkout — `transmux/tests/it/ir_timing.rs`
 //! already reads it from that path.
 
-use broadcast_core::timescale::Timescale;
 use mpeg_ts::pid::Pid;
 use mpeg_ts::ts::Pcr;
 use std::collections::BTreeMap;
@@ -22,10 +21,7 @@ use transmux::media::PcrSample;
 use transmux::pipeline::{CodecConfig, TrackSpec};
 use transmux::ts_demux::{DemuxEvent, StreamingTsDemux};
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 // ── Fixture loading ─────────────────────────────────────────────────────────
 
 fn fixtures_ts_dir() -> PathBuf {

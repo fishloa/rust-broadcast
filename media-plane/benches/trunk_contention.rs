@@ -4,7 +4,6 @@
 //! the worst case; real readers park on `listen()`. Decision rule and
 //! recorded numbers: `benches/RESULTS.md`.
 
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -19,10 +18,7 @@ const READER_COUNTS: [usize; 4] = [1, 4, 16, 64];
 const TRACK: u32 = 1;
 const PAYLOAD: usize = 188 * 7;
 
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("non-zero")
-}
-
+use test_harness::values::nz;
 fn publish_with_readers(readers: usize, iters: u64) -> Duration {
     let trunk = Trunk::new(
         test_harness::plane::trunk_config()

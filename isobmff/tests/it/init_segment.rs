@@ -6,15 +6,11 @@
 //!   mp4a sample entry (assert both found).
 //! EXIT CRITERION 3: A leaf-box unit test (mvhd v0) round-trips (in `init_segment` module).
 
-use broadcast_core::timescale::Timescale;
 use broadcast_core::{Parse, Serialize};
 use isobmff::TrackId;
 use isobmff::{MovieBox, SampleDescriptionBox, SampleEntryVariant};
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 /// Find a top-level box by type and return its full bytes (header + body).
 fn find_top_box<'a>(data: &'a [u8], fourcc: &[u8; 4]) -> &'a [u8] {
     let mut offset = 0usize;

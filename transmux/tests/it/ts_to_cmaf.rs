@@ -35,10 +35,7 @@ use transmux::pipeline::{
 // ---- Helpers -----------------------------------------------------------------
 
 /// Find a top-level box by type and return its full bytes (header + body).
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn find_top_box<'a>(data: &'a [u8], fourcc: &[u8; 4]) -> &'a [u8] {
     let mut offset = 0usize;
     while offset + 8 <= data.len() {

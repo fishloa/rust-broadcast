@@ -492,13 +492,10 @@ mod tests {
     use media_plane::TrunkConfig;
     use media_plane::egress::CachePolicy;
     use media_plane::trunk::PartEntry;
-    use std::num::NonZeroUsize;
+
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-    fn nz(n: usize) -> NonZeroUsize {
-        NonZeroUsize::new(n).expect("test capacity must be non-zero")
-    }
-
+    use test_harness::values::nz;
     struct GatedEgress {
         ready: AtomicBool,
         resolves: AtomicUsize,

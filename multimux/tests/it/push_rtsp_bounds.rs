@@ -1,17 +1,13 @@
 //! RTSP push: every awaited IO is bounded (SP6.1, defect 4).
-use broadcast_core::timescale::Timescale;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use transmux::TrackId;
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
 use broadcast_net::backoff::ReconnectPolicy;
 use multimux::config::PushFormat;
 use multimux::push::{PushTransport, RtspTransport, RtspTransportConfig, drive_push};
+use test_harness::values::timescale;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 

@@ -3702,14 +3702,11 @@ pub(crate) fn wait_until_stalled(trunk: &Trunk, n: usize) {
 
 #[cfg(test)]
 mod tests {
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("a non-zero timescale")
-    }
-
     use super::*;
-    use broadcast_core::timescale::Timescale;
+
     use std::sync::mpsc;
     use std::thread;
+    use test_harness::values::timescale;
     use transmux::pipeline::{CodecConfig, DataCarriage, DataIdentity};
 
     /// An opaque `TrackSpec` for track-set tests — mirrors `ingress`'s own
@@ -3853,10 +3850,7 @@ mod tests {
     /// asserted: this is a test helper rejecting a typo in test source, not
     /// the library accepting then rejecting a zero at run time — the library
     /// can no longer be handed one at all.
-    fn nz(n: usize) -> NonZeroUsize {
-        NonZeroUsize::new(n).expect("test capacity must be non-zero")
-    }
-
+    use test_harness::values::nz;
     fn sample(byte: u8, len: usize) -> Sample {
         Sample::new(Bytes::from(vec![byte; len]), Some(0), Some(0), None, true)
             .expect("valid timing")

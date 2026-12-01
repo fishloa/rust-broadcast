@@ -1079,13 +1079,10 @@ pub const MANIFEST_FILE_NAME: &str = "Manifest";
 
 #[cfg(test)]
 mod tests {
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("a non-zero timescale")
-    }
-
     use broadcast_core::timescale::Timescale;
     use std::num::NonZeroUsize;
     use std::time::Duration;
+    use test_harness::values::timescale;
 
     use broadcast_bitstream::AudioSpecificConfig;
     use broadcast_smooth::StreamType;

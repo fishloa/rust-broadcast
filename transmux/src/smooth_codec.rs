@@ -330,11 +330,8 @@ fn channel_configuration_for(channels: u16) -> CrateResult<u8> {
 
 #[cfg(test)]
 mod tests {
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("a non-zero timescale")
-    }
-
     use super::*;
+    use test_harness::values::timescale;
 
     use crate::pipeline::CodecConfig;
 

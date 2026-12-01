@@ -18,15 +18,11 @@
 //! - ANSI/SCTE 214-3 §8.3.3: SCTE 35 binary scheme for the inband `emsg`
 //!   `urn:scte:scte35:2013:bin`.
 
-use broadcast_core::timescale::Timescale;
 use isobmff::emsg::{EMSG_BOX_TYPE, EmsgBox, EmsgVersion, PresentationTime};
 use transmux::TrackId;
 use transmux::{FragmentTrackData, Sample, build_media_segment, build_media_segment_with_events};
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 /// The SCTE 35 scheme URI for binary `splice_info_section` delivery
 /// (ANSI/SCTE 214-3 §8.3.3).
 const SCTE35_SCHEME: &str = "urn:scte:scte35:2013:bin";

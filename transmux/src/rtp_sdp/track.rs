@@ -213,13 +213,10 @@ pub fn sdp_track(media: &sdp_types::Media) -> Option<SdpTrack> {
 
 #[cfg(test)]
 mod tests {
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("a non-zero timescale")
-    }
-
     use super::*;
     use crate::rtp::RtpMediaKind;
     use sdp_types::Session;
+    use test_harness::values::timescale;
 
     const SPROP: &str = "Z0IAKeKQFAe2AtwEBAaQeJEV,aM48gA==";
     const AAC_FMTP: &str =

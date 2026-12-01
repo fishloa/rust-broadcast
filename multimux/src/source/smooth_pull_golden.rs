@@ -25,10 +25,7 @@ use media_plane::ingress::HandshakePolicy;
 use media_plane::trunk::SampleCursorItem;
 use tokio_util::sync::CancellationToken;
 
-fn nz(n: usize) -> std::num::NonZeroUsize {
-    std::num::NonZeroUsize::new(n).expect("non-zero ring")
-}
-
+use test_harness::values::nz;
 const TIMED_RING: usize = 4096;
 const RING: usize = 16;
 const CLOCK_SPEEDUP: u32 = 20;
