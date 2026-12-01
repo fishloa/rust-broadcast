@@ -149,22 +149,22 @@ const STREAM_TYPE_MPEG1_AUDIO: u8 = 0x03;
 /// MPEG-2 audio (ISO/IEC 13818-3, LSF) — ISO/IEC 13818-1 Table 2-34 (issue
 /// #627).
 const STREAM_TYPE_MPEG2_AUDIO: u8 = 0x04;
+/// PES packets containing private data — ISO/IEC 13818-1 Table 2-34; the
+/// recommended `stream_type` of AC-4 in DVB (ETSI TS 101 154 V2.10.1 §4.1.6.1,
+/// `private/specs-md/etsi_ts_101_154_v02.10.01_av_coding_in_dvb.md`).
+const STREAM_TYPE_PES_PRIVATE: u8 = 0x06;
 /// ISO/IEC 13818-7 AAC in ADTS — ISO/IEC 13818-1 Table 2-34.
 const STREAM_TYPE_AAC_ADTS: u8 = 0x0F;
 /// AVC (H.264) video — ISO/IEC 13818-1 Table 2-34.
 const STREAM_TYPE_AVC: u8 = 0x1B;
 /// HEVC (H.265) video — ISO/IEC 13818-1 Table 2-34 (issue #627).
 const STREAM_TYPE_HEVC: u8 = 0x24;
-/// PES packets containing private data — ISO/IEC 13818-1 Table 2-34; the
-/// recommended `stream_type` of AC-4 in DVB (ETSI TS 101 154 V2.10.1 §4.1.6.1,
-/// `private/specs-md/etsi_ts_101_154_v02.10.01_av_coding_in_dvb.md`).
-const STREAM_TYPE_PES_PRIVATE: u8 = 0x06;
-/// VVC video stream or VVC temporal video sub-bitstream — ISO/IEC 13818-1
-/// Table 2-34, clause 2.23.1 (`private/specs-md/itu_t_h222_0_202308_mpeg2_systems.md`).
-const STREAM_TYPE_VVC: u8 = 0x33;
 /// MPEG-H 3D Audio main stream (MHAS) — ISO/IEC 13818-1 Table 2-34 / ETSI
 /// TS 101 154 §6.8 (issue #579).
 const STREAM_TYPE_MPEGH: u8 = 0x2D;
+/// VVC video stream or VVC temporal video sub-bitstream — ISO/IEC 13818-1
+/// Table 2-34, clause 2.23.1 (`private/specs-md/itu_t_h222_0_202308_mpeg2_systems.md`).
+const STREAM_TYPE_VVC: u8 = 0x33;
 /// AC-3 (ATSC/DVB user-private) — ETSI TS 101 154 §G.
 const STREAM_TYPE_AC3: u8 = 0x81;
 /// DTS (canonical DVB assignment, user-private) — ETSI TS 101 154 §G.

@@ -430,15 +430,15 @@ const STREAM_TYPE_METADATA_PES: u8 = 0x15;
 const STREAM_TYPE_AVC: u8 = 0x1B;
 /// HEVC (H.265) video — ISO/IEC 13818-1 Table 2-34.
 const STREAM_TYPE_HEVC: u8 = 0x24;
-/// VVC video stream or VVC temporal video sub-bitstream — ISO/IEC 13818-1
-/// Table 2-34, clause 2.23.1.
-const STREAM_TYPE_VVC: u8 = 0x33;
 /// MPEG-H 3D Audio main stream (MHAS, ISO/IEC 23008-3) — ISO/IEC 13818-1
 /// Table 2-34 / ETSI TS 101 154 §6.8 (issue #579). §6.8 additionally allows
 /// `0x2E` for an auxiliary (non-main) multi-stream MPEG-H component
 /// (§6.8.7) — out of scope here; only the single/main-stream `0x2D` is
 /// recognised.
 const STREAM_TYPE_MPEGH: u8 = 0x2D;
+/// VVC video stream or VVC temporal video sub-bitstream — ISO/IEC 13818-1
+/// Table 2-34, clause 2.23.1.
+const STREAM_TYPE_VVC: u8 = 0x33;
 /// AC-3 (ATSC/DVB user-private) — ETSI TS 101 154 §G.
 const STREAM_TYPE_AC3: u8 = 0x81;
 /// DTS (user-private) — ETSI TS 101 154 §G.
