@@ -237,7 +237,7 @@ mod tests {
     /// (audit a20-56).
     #[test]
     fn responses_share_the_published_body_allocation() {
-        let state = WatchState::new();
+        let state = WatchState::new(crate::watch::TEST_SI_GATE_CAPACITY);
         let (_publisher, rx) = channel(&state, Duration::from_millis(100));
         let response = respond(rx.borrow().clone());
         assert_eq!(
@@ -508,7 +508,7 @@ mod tests {
     /// Publisher cadence is driven by the caller's clock (deterministic).
     #[test]
     fn publisher_renders_at_most_once_per_interval_and_flushes_on_demand() {
-        let state = WatchState::new();
+        let state = WatchState::new(crate::watch::TEST_SI_GATE_CAPACITY);
         let (mut p, rx) = channel(&state, std::time::Duration::from_millis(250));
         let t = std::time::Duration::from_millis;
         assert!(p.maybe_publish(&state, t(0)), "first call publishes");

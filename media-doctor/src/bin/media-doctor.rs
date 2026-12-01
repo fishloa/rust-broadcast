@@ -64,6 +64,12 @@ const CLI_TS_DEMUX_LIMITS: transmux::TsDemuxLimits = transmux::TsDemuxLimits::ne
 );
 
 /// Pause after a failed `accept()` on the metrics endpoint.
+/// Version gates the SI demultiplexer of `watch` holds.
+const SI_GATE_CAPACITY: core::num::NonZeroUsize = match core::num::NonZeroUsize::new(65_536) {
+    Some(n) => n,
+    None => core::num::NonZeroUsize::MIN,
+};
+
 const METRICS_ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(50);
 
 /// Bytes of one HLS playlist this binary reads.
@@ -584,7 +590,7 @@ fn run_watch(args: &WatchArgs) -> Result<(), Box<dyn std::error::Error>> {
         listener.local_addr()?
     );
 
-    let mut state = WatchState::new();
+    let mut state = WatchState::new(SI_GATE_CAPACITY);
     let (mut publisher, receiver) = metrics_server::channel(&state, PUBLISH_INTERVAL);
     let shutdown = CancellationToken::new();
     let config = MetricsServerConfig::new(

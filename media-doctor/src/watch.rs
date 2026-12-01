@@ -114,11 +114,6 @@ const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::new
     mpeg_ts::resync::Unlocked::KeepWindow,
 );
 
-const SI_GATE_CAPACITY: core::num::NonZeroUsize = match core::num::NonZeroUsize::new(65_536) {
-    Some(n) => n,
-    None => core::num::NonZeroUsize::MIN,
-};
-
 /// Half of the 33-bit PTS/DTS range: the threshold distinguishing a genuine
 /// backward jump from a legal wrap (ISO/IEC 13818-1 §2.4.3.7). The modulus
 /// itself comes from [`broadcast_common::clock33`] — the shared owner of this
@@ -267,20 +262,15 @@ pub struct WatchState {
     last_clock: Duration,
 }
 
-impl Default for WatchState {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl WatchState {
-    /// Create an empty accumulator.
+    /// Create an empty accumulator whose SI demultiplexer holds at most
+    /// `si_gate_capacity` version gates: the caller's bound.
     #[must_use]
-    pub fn new() -> Self {
+    pub fn new(si_gate_capacity: core::num::NonZeroUsize) -> Self {
         Self {
             resync: TsResync::new(RESYNC),
             conformance: ConformanceMonitor::with_config(conformance_config()),
-            demux: SiDemux::new(SiDemuxConfig::new(SI_GATE_CAPACITY)),
+            demux: SiDemux::new(SiDemuxConfig::new(si_gate_capacity)),
             es_tracks: BTreeMap::new(),
             scte35_tracks: BTreeMap::new(),
             pmt_generations: BTreeMap::new(),
@@ -839,7 +829,7 @@ pub(crate) mod tests {
 
     #[test]
     fn empty_state_exposes_every_unlabelled_family_before_any_datagram() {
-        let text = render(&WatchState::new());
+        let text = render(&WatchState::new(TEST_SI_GATE_CAPACITY));
         for name in [
             "media_doctor_packets_total",
             "media_doctor_datagrams_total",
@@ -1101,7 +1091,7 @@ pub(crate) mod tests {
         );
         let expected_packets = bytes.len() / TS_PACKET_SIZE;
 
-        let mut state = WatchState::new();
+        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
         let mut clock = Duration::ZERO;
         for datagram in chunks(&bytes, 7 * TS_PACKET_SIZE) {
             state.feed_datagram(datagram, clock);
@@ -1162,7 +1152,7 @@ pub(crate) mod tests {
         let mut misaligned = alloc::vec![0xAAu8; 37];
         misaligned.extend_from_slice(&bytes[..20 * TS_PACKET_SIZE]);
 
-        let mut state = WatchState::new();
+        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
         state.feed_datagram(&misaligned, Duration::ZERO);
         let text = render(&state);
 
@@ -1184,7 +1174,7 @@ pub(crate) mod tests {
     /// snapshot.
     #[test]
     fn garbage_datagram_never_panics() {
-        let mut state = WatchState::new();
+        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
         state.feed_datagram(&[0u8; 4096], Duration::ZERO);
         let text = render(&state);
         assert_eq!(metric_value(&text, "media_doctor_packets_total"), Some(0.0));
@@ -1316,7 +1306,7 @@ pub(crate) mod tests {
             ))),
         );
 
-        let mut state = WatchState::new();
+        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
         let mut clock = Duration::ZERO;
         // mpeg_ts::resync::TsResync (the same resynchroniser feed_datagram
         // uses) only declares packet-stride lock once it has seen
@@ -1455,7 +1445,7 @@ pub(crate) mod tests {
         let mut pmt_bytes = alloc::vec![0u8; pmt.serialized_len()];
         pmt.serialize_into(&mut pmt_bytes).unwrap();
 
-        let mut state = WatchState::new();
+        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
         let mut clock = Duration::ZERO;
         let mut cc = 0u8;
         let mut feed = |state: &mut WatchState, pid: Pid, sec: &[u8], clock: &mut Duration| {
@@ -1593,7 +1583,7 @@ pub(crate) mod tests {
             pkt
         }
 
-        let mut state = WatchState::new();
+        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
         let mut clock = Duration::ZERO;
         // Reach packet-stride lock first.
         for _ in 0..5 {
@@ -1722,7 +1712,7 @@ pub(crate) mod tests {
             pkt
         }
 
-        let mut state = WatchState::new();
+        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
         let mut clock = Duration::ZERO;
         let mut feed = |state: &mut WatchState, packet: &[u8; TS_PACKET_SIZE]| {
             state.feed_datagram(packet, clock);
@@ -1790,7 +1780,7 @@ pub(crate) mod tests {
     /// event and the decode-timestamp baseline both survive.
     #[test]
     fn pmt_version_bump_with_unchanged_pids_keeps_state() {
-        let mut state = WatchState::new();
+        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
         let mut clock = Duration::ZERO;
         let mut feed = |state: &mut WatchState, packet: &[u8; TS_PACKET_SIZE]| {
             state.feed_datagram(packet, clock);
@@ -1832,7 +1822,7 @@ pub(crate) mod tests {
     /// track.
     #[test]
     fn pid_shared_by_two_programs_survives_one_dropping_it() {
-        let mut state = WatchState::new();
+        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
         let mut clock = Duration::ZERO;
         let mut feed = |state: &mut WatchState, packet: &[u8; TS_PACKET_SIZE]| {
             state.feed_datagram(packet, clock);
@@ -1882,7 +1872,7 @@ pub(crate) mod tests {
     /// match. No video is fed, so nothing else can set `structured`.
     #[test]
     fn stream_type_change_without_version_bump_is_reconciled() {
-        let mut state = WatchState::new();
+        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
         let mut clock = Duration::ZERO;
         let mut feed = |state: &mut WatchState, packet: &[u8; TS_PACKET_SIZE]| {
             state.feed_datagram(packet, clock);
@@ -1919,7 +1909,7 @@ pub(crate) mod tests {
     /// re-appearance is treated as a fresh declaration.
     #[test]
     fn program_leaving_the_pat_releases_its_pids() {
-        let mut state = WatchState::new();
+        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
         state.apply_pmt_declaration(1, 0, &[(SHARED_PID, StreamType::H264)]);
         assert!(
             state.es_tracks.contains_key(&SHARED_PID.value()),
@@ -1951,7 +1941,7 @@ pub(crate) mod tests {
     /// PID is restored to the type the remaining declarer gave it.
     #[test]
     fn shared_pid_type_is_restored_when_a_declarer_leaves() {
-        let mut state = WatchState::new();
+        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
 
         // Program 1 declares AAC; program 2 then declares the same PID as
         // H.264, so H.264 is current.
@@ -1976,7 +1966,7 @@ pub(crate) mod tests {
     /// declare?" from that PID's own entry instead of scanning every program.
     #[test]
     fn pid_declarers_are_indexed_per_program() {
-        let mut state = WatchState::new();
+        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
         state.apply_pmt_declaration(1, 0, &[(SHARED_PID, StreamType::AacAdts)]);
         state.apply_pmt_declaration(2, 0, &[(SHARED_PID, StreamType::H264)]);
         assert_eq!(
@@ -2002,7 +1992,7 @@ pub(crate) mod tests {
     fn many_programs_sharing_one_pid_reconcile_to_exactly_the_survivors() {
         const PROGRAMS: u16 = 253;
 
-        let mut state = WatchState::new();
+        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
         for program in 1..=PROGRAMS {
             state.apply_pmt_declaration(program, 0, &[(SHARED_PID, StreamType::H264)]);
         }
@@ -2032,7 +2022,7 @@ pub(crate) mod tests {
     /// `feed_datagram`, not only via a direct `retain_programs` call.
     #[test]
     fn pat_dropping_a_program_releases_its_pids() {
-        let mut state = WatchState::new();
+        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
         let mut clock = Duration::ZERO;
         let mut feed = |state: &mut WatchState, packet: &[u8; TS_PACKET_SIZE]| {
             state.feed_datagram(packet, clock);
@@ -2120,7 +2110,7 @@ pub(crate) mod tests {
         null_packet[1] = 0x1F;
         null_packet[2] = 0xFF;
         null_packet[3] = 0x10;
-        let mut state = WatchState::new();
+        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
         state.feed_ts_packet(&null_packet, Duration::from_secs(3));
         // A 3 s ingest clock is ~270 000 ticks of the 90 kHz program clock
         // (3 * 90 000). Asserted literally so a wrong NANOS_PER_TICK cannot
@@ -2144,7 +2134,7 @@ pub(crate) mod tests {
 
     /// Build a state holding one video `EsTrack` per `(pid, prev_decode)`.
     fn state_with_prev_decodes(tracks: &[(u16, u64)]) -> WatchState {
-        let mut state = WatchState::new();
+        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
         for &(pid, prev) in tracks {
             state.es_tracks.insert(
                 pid,
@@ -2220,7 +2210,7 @@ pub(crate) mod tests {
 
         /// Decode-timestamp anomalies after the second unit carries `second`.
         fn anomalies_after(second: u64) -> u64 {
-            let mut state = WatchState::new();
+            let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
             state
                 .es_tracks
                 .insert(PID.value(), EsTrack::new(EsKind::Video));
@@ -2272,3 +2262,9 @@ pub(crate) mod tests {
         None
     }
 }
+
+#[cfg(test)]
+pub(crate) const TEST_SI_GATE_CAPACITY: core::num::NonZeroUsize = match core::num::NonZeroUsize::new(65_536) {
+    Some(n) => n,
+    None => core::num::NonZeroUsize::MIN,
+};
