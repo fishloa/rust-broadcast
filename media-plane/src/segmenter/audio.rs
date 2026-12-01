@@ -35,14 +35,17 @@ use crate::publish_queue::{PendingPublish, drain_publish_queue, part_entry};
 use crate::trunk::{SegmentEntry, SegmentWriter, Trunk};
 use broadcast_common::units::MILLIS_PER_SEC;
 
-/// Leader part boundaries a follower may hold back waiting for its audio to
-/// catch up with the boundary before it applies them regardless (an audio
-/// track that went silent must not stall its playlist forever).
-const MAX_QUEUED_CUTS: usize = 16;
-
-/// Audio samples buffered before the first leader cut fixes the shared
-/// origin; older ones are dropped.
-const MAX_HELD_SAMPLES: usize = 8192;
+/// The caller's bounds of one [`AudioFollower`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AudioFollowerLimits {
+    /// Leader part boundaries a follower may hold back waiting for its audio
+    /// to catch up with the boundary before it applies them regardless (an
+    /// audio track that went silent must not stall its playlist forever).
+    pub max_queued_cuts: usize,
+    /// Audio samples buffered before the first leader cut fixes the shared
+    /// origin; older ones are dropped.
+    pub max_held_samples: usize,
+}
 
 /// Leader segment durations remembered to size gap placeholders.
 pub const LEADER_DURATION_HISTORY: usize = 512;
@@ -135,6 +138,7 @@ pub struct AudioFollower {
     init: Option<Vec<u8>>,
     part_target_event: Option<Duration>,
     rendition: Option<usize>,
+    limits: AudioFollowerLimits,
 }
 
 fn part_target_for_frame_ms(
@@ -163,6 +167,7 @@ impl AudioFollower {
         trunk: &Arc<Trunk>,
         target_duration: Duration,
         part_target: Duration,
+        limits: AudioFollowerLimits,
     ) -> Option<Self> {
         let writer = trunk.segment_writer()?;
         let next_seq = writer.next_sequence_number().value();
@@ -207,6 +212,7 @@ impl AudioFollower {
             init: Some(init),
             part_target_event: None,
             rendition: None,
+            limits,
         })
     }
 
@@ -258,7 +264,7 @@ impl AudioFollower {
             return;
         }
         if self.origin.is_none() {
-            if self.held.len() >= MAX_HELD_SAMPLES {
+            if self.held.len() >= self.limits.max_held_samples {
                 self.held.pop_front();
             }
             self.held.push_back(sample);
@@ -305,7 +311,7 @@ impl AudioFollower {
             let ready = force
                 || self.origin.is_none()
                 || self.caught_up(&cut)
-                || self.cuts.len() > MAX_QUEUED_CUTS;
+                || self.cuts.len() > self.limits.max_queued_cuts;
             if !ready {
                 return;
             }
@@ -415,6 +421,19 @@ impl AudioFollower {
 }
 
 #[cfg(test)]
+const TEST_MAX_QUEUED_CUTS: usize = 16;
+#[cfg(test)]
+const TEST_MAX_HELD_SAMPLES: usize = 8192;
+
+#[cfg(test)]
+fn test_limits() -> AudioFollowerLimits {
+    AudioFollowerLimits {
+        max_queued_cuts: TEST_MAX_QUEUED_CUTS,
+        max_held_samples: TEST_MAX_HELD_SAMPLES,
+    }
+}
+
+#[cfg(test)]
 mod part_target_tests {
     fn timescale(value: u32) -> Timescale {
         Timescale::try_new(value).expect("a non-zero timescale")
@@ -477,6 +496,7 @@ mod follower_tests {
             &trunk,
             Duration::from_secs(4),
             Duration::from_millis(500),
+            test_limits(),
         )
         .expect("follower");
         assert!(follower.take_init().is_some_and(|init| !init.is_empty()));
@@ -486,7 +506,8 @@ mod follower_tests {
                 &spec,
                 &trunk,
                 Duration::from_secs(4),
-                Duration::from_millis(500)
+                Duration::from_millis(500),
+                test_limits()
             )
             .is_none()
         );
@@ -520,6 +541,7 @@ mod follower_tests {
             &trunk,
             Duration::from_secs(1),
             Duration::from_millis(250),
+            test_limits(),
         )
         .expect("follower");
         (trunk, follower)
@@ -557,10 +579,10 @@ mod follower_tests {
     fn held_buffer_evicts_the_oldest_at_the_sample_cap() {
         let (_trunk, mut follower) = follower();
         let leaders = LeaderDurations::new();
-        for i in 0..MAX_HELD_SAMPLES {
+        for i in 0..TEST_MAX_HELD_SAMPLES {
             follower.push(frame(i64::try_from(i).unwrap() * 3_000), &leaders);
         }
-        assert_eq!(follower.held.len(), MAX_HELD_SAMPLES);
+        assert_eq!(follower.held.len(), TEST_MAX_HELD_SAMPLES);
         assert_eq!(
             follower
                 .held
@@ -569,10 +591,10 @@ mod follower_tests {
             Some(0)
         );
         follower.push(
-            frame(i64::try_from(MAX_HELD_SAMPLES).unwrap() * 3_000),
+            frame(i64::try_from(TEST_MAX_HELD_SAMPLES).unwrap() * 3_000),
             &leaders,
         );
-        assert_eq!(follower.held.len(), MAX_HELD_SAMPLES);
+        assert_eq!(follower.held.len(), TEST_MAX_HELD_SAMPLES);
         assert_eq!(
             follower
                 .held
@@ -616,21 +638,24 @@ mod follower_tests {
         follower.origin = Some((0, ts_90k()));
         follower.newest_dts = Some(0);
         let leaders = LeaderDurations::new();
-        for msn in 1..=u64::try_from(MAX_QUEUED_CUTS).unwrap() {
+        for msn in 1..=u64::try_from(TEST_MAX_QUEUED_CUTS).unwrap() {
             follower.on_part_cuts(vec![cut(msn, 1_000_000)], &leaders);
         }
         assert_eq!(
             follower.cuts.len(),
-            MAX_QUEUED_CUTS,
+            TEST_MAX_QUEUED_CUTS,
             "at the cap the boundaries are still held"
         );
         follower.on_part_cuts(
-            vec![cut(u64::try_from(MAX_QUEUED_CUTS).unwrap() + 1, 1_000_000)],
+            vec![cut(
+                u64::try_from(TEST_MAX_QUEUED_CUTS).unwrap() + 1,
+                1_000_000,
+            )],
             &leaders,
         );
         assert_eq!(
             follower.cuts.len(),
-            MAX_QUEUED_CUTS,
+            TEST_MAX_QUEUED_CUTS,
             "one past the cap forces one boundary out"
         );
     }
@@ -830,6 +855,7 @@ mod follower_tests {
             &trunk,
             Duration::from_secs(4),
             Duration::from_millis(500),
+            test_limits(),
         );
         assert!(follower.is_some());
         assert_eq!(trunk.segment_len(), 0);

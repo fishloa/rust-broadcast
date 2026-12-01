@@ -103,8 +103,30 @@ use crate::segmenter::audio::{LEADER_DURATION_HISTORY, LeaderDurations, leader_t
 use crate::segmenter::subtitle::{LeaderPart, SubtitleFollower};
 use broadcast_hls::{InstreamId, PartIndex as HlsPartIndex};
 
+/// The caller's bounds of one [`ProgramSegmenter`]; the library holds none of
+/// these numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SegmenterLimits {
+    /// Most sample payload bytes the IDR-fallback hold keeps. Past it the hold
+    /// is discarded and restarts at the next sync sample, so a stream with no
+    /// usable random-access point cannot grow it without bound.
+    pub idr_hold_max_bytes: usize,
+    /// Start-gate safety valve: the gate drops leading video samples until the
+    /// first sync sample; if a video track flags no sync sample at all within
+    /// this many video samples the gate opens anyway (with a warning) instead
+    /// of dropping the program forever.
+    pub start_gate_max_video_dropped: u64,
+    /// Media time of video examined for captions before a route that has found
+    /// none declares `CLOSED-CAPTIONS=NONE`; a later detection replaces it.
+    pub caption_scan_window: Duration,
+    /// Cursor items one [`ProgramSegmenter::pump_batch`] call processes before
+    /// it returns, leaving the rest queued so the caller can yield to the
+    /// runtime between batches.
+    pub pump_batch_items: std::num::NonZeroUsize,
+}
+
 /// Configuration for one [`ProgramSegmenter`], replaceable on route reload:
-/// start from [`SegmenterConfig::default`] and set what differs with the
+/// start from [`SegmenterConfig::new`] and set what differs with the
 /// `with_*` setters.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -120,10 +142,14 @@ pub struct SegmenterConfig {
     pub audio_profiles: Vec<transmux::audio_profile::AudioProfileOverride>,
     pub subtitles_enabled: bool,
     pub trunk_config: crate::trunk::TrunkConfig,
+    pub limits: SegmenterLimits,
 }
 
-impl Default for SegmenterConfig {
-    fn default() -> Self {
+impl SegmenterConfig {
+    /// A configuration bounded by `limits`, with every other field at its
+    /// documented starting value.
+    #[must_use]
+    pub fn new(limits: SegmenterLimits) -> Self {
         Self {
             container: transmux::Container::default(),
             ts_cut_policy: transmux::SegmentCutPolicy::default(),
@@ -137,11 +163,10 @@ impl Default for SegmenterConfig {
             audio_profiles: Vec::new(),
             subtitles_enabled: true,
             trunk_config: crate::trunk::TrunkConfig::default(),
+            limits,
         }
     }
-}
 
-impl SegmenterConfig {
     pub fn with_container(mut self, v: transmux::Container) -> Self {
         self.container = v;
         self
@@ -816,19 +841,13 @@ pub struct ProgramSegmenter {
     pub(crate) captions_unreported: bool,
     /// First DTS seen per track the caption scan covers.
     pub(crate) caption_scan_started: HashMap<TrackId, i64>,
-    /// A full [`CAPTION_SCAN_WINDOW_SECS`] of video has been examined; an
+    /// A full [`SegmenterLimits::caption_scan_window`] of video has been examined; an
     /// empty `captions_seen` then means the route declares no captions.
     pub(crate) captions_scan_complete: bool,
     /// The leader's `PART-TARGET` last handed to the route's origin.
     pub(crate) part_target_published: Option<Duration>,
 }
 
-/// Most sample payload bytes the IDR-fallback hold keeps (32 MiB). Past it the
-/// hold is discarded and restarts at the next sync sample, so a stream with
-/// no usable random-access point cannot grow it without bound.
-/// Media time of video examined for captions before a route that has found
-/// none declares `CLOSED-CAPTIONS=NONE`; a later detection replaces it.
-const CAPTION_SCAN_WINDOW_SECS: i64 = 10;
 /// Default part target duration.
 const DEFAULT_PART_TARGET_MS: u64 = 250;
 /// Window segment cap above `NonZeroUsize::MIN`: eight segments.
@@ -837,7 +856,6 @@ const DEFAULT_WINDOW_SEGMENTS_ABOVE_MIN: usize = 7;
 const MILLIS_PER_SEC_U128: u128 = MILLIS_PER_SEC as u128;
 /// Rounding term of a millisecond-to-second conversion: half a second.
 const MILLIS_ROUNDING: u128 = MILLIS_PER_SEC_U128 / 2;
-const IDR_HOLD_MAX_BYTES: usize = 32 * 1024 * 1024;
 
 /// Maps this segmenter's internal per-segment timeline
 /// ([`SegmentEntry::timeline_position`], which starts at 0 for a fresh
@@ -857,16 +875,6 @@ pub(crate) struct MediaAnchor {
     source_90k: u64,
     timeline_ns: u64,
 }
-
-/// Start-gate safety valve (issue #1425): the gate drops leading video samples
-/// until the first sync sample; if a video track flags no sync sample at all
-/// within this many video samples (about 30 s at 60 fps) the gate opens
-/// anyway (with a warning) instead of dropping the program forever.
-pub(crate) const START_GATE_MAX_VIDEO_DROPPED: u64 = 1800;
-
-/// Cursor items one [`ProgramSegmenter::pump`] call processes before it returns, leaving the rest
-/// queued for the next call, so the caller can yield to the runtime between batches.
-pub const PUMP_BATCH_ITEMS: usize = 512;
 
 /// Rolling-window depth [`StreamingTsHlsSegmenter::new`] is given —
 /// irrelevant to a driver-backed route in practice (its own `.playlist()`
@@ -1239,7 +1247,7 @@ impl ProgramSegmenter {
         }
     }
 
-    /// [`Self::pump`] for at most `PUMP_BATCH_ITEMS` queued items, leaving the rest queued and
+    /// [`Self::pump`] for at most `SegmenterLimits::pump_batch_items` queued items, leaving the rest queued and
     /// setting `backlogged` so the caller can yield to the runtime before the next batch.
     pub fn pump_batch(
         &mut self,
@@ -1251,7 +1259,7 @@ impl ProgramSegmenter {
         let mut drained = 0usize;
         self.backlogged = false;
         loop {
-            if drained == PUMP_BATCH_ITEMS {
+            if drained == self.config.limits.pump_batch_items.get() {
                 self.backlogged = true;
                 break;
             }
@@ -1354,19 +1362,19 @@ impl ProgramSegmenter {
                     // Safety valve: a video track that NEVER flags a sync
                     // sample (a broken or non-keyframe-signalling source)
                     // must not be dropped forever — after
-                    // `START_GATE_MAX_VIDEO_DROPPED` video samples (about 30 s
-                    // at 60 fps) open the gate anyway, loudly, and let the
+                    // `SegmenterLimits::start_gate_max_video_dropped` video samples open the gate anyway, loudly, and let the
                     // segmenter's own cut rules apply as they did before the
                     // gate existed.
                     let valve = is_video_sample
-                        && self.start_gate_video_dropped >= START_GATE_MAX_VIDEO_DROPPED;
+                        && self.start_gate_video_dropped
+                            >= self.config.limits.start_gate_max_video_dropped;
                     if valve {
                         tracing::warn!(
                             program = program.0,
                             dropped = self.start_gate_dropped,
                             "start gate: no video sync sample after {} video samples; \
                              opening the gate on a non-sync sample",
-                            START_GATE_MAX_VIDEO_DROPPED
+                            self.config.limits.start_gate_max_video_dropped
                         );
                     } else if !opens_gate {
                         self.start_gate_dropped += 1;
@@ -1524,7 +1532,11 @@ impl ProgramSegmenter {
             return findings;
         };
         let started = *self.caption_scan_started.entry(track_id).or_insert(dts);
-        let window_ticks = i64::from(timescale.get()) * CAPTION_SCAN_WINDOW_SECS;
+        let window_ticks = i64::try_from(
+            u128::from(timescale.get()) * self.config.limits.caption_scan_window.as_millis()
+                / u128::from(MILLIS_PER_SEC),
+        )
+        .unwrap_or(i64::MAX);
         if dts.saturating_sub(started) >= window_ticks {
             self.captions_scan_complete = true;
             self.captions_unreported = true;
@@ -1621,7 +1633,7 @@ impl ProgramSegmenter {
         }
         self.idr_hold_bytes = self.idr_hold_bytes.saturating_add(sample.data.len());
         self.idr_hold.push_back((track_id, sample));
-        if self.idr_hold_bytes > IDR_HOLD_MAX_BYTES {
+        if self.idr_hold_bytes > self.config.limits.idr_hold_max_bytes {
             self.idr_hold.clear();
             self.idr_hold_bytes = 0;
         }
@@ -2219,6 +2231,24 @@ fn rescale_to_90k(pts: i64, timescale: broadcast_core::timescale::Timescale) -> 
 }
 
 #[cfg(test)]
+const TEST_IDR_HOLD_MAX_BYTES: usize = 32 * 1024 * 1024;
+#[cfg(test)]
+const TEST_START_GATE_MAX_VIDEO_DROPPED: u64 = 1800;
+#[cfg(test)]
+const TEST_PUMP_BATCH_ITEMS: usize = 512;
+
+#[cfg(test)]
+fn test_limits() -> SegmenterLimits {
+    SegmenterLimits {
+        idr_hold_max_bytes: TEST_IDR_HOLD_MAX_BYTES,
+        start_gate_max_video_dropped: TEST_START_GATE_MAX_VIDEO_DROPPED,
+        caption_scan_window: Duration::from_secs(10),
+        pump_batch_items: std::num::NonZeroUsize::new(TEST_PUMP_BATCH_ITEMS)
+            .expect("the test batch size is non-zero"),
+    }
+}
+
+#[cfg(test)]
 mod segmenter_tests {
     /// #4363: a finished TS-HLS segment's bytes reach the trunk entry as the
     /// segmenter's own shared buffer, not a copy of it.
@@ -2315,7 +2345,7 @@ mod segmenter_tests {
                 .expect("valid placeholder TS segmenter"),
         );
         let mut ps = ProgramSegmenter {
-            config: SegmenterConfig::default(),
+            config: SegmenterConfig::new(test_limits()),
             parts_produced: 0,
             segments_produced: 0,
             non_idr_ts_cuts: 0,
@@ -2427,14 +2457,14 @@ mod segmenter_tests {
     }
 
     pub(super) fn fmp4_config() -> SegmenterConfig {
-        SegmenterConfig::default()
+        SegmenterConfig::new(test_limits())
             .with_container(Container::Fmp4)
             .with_target_duration(Duration::from_secs(1))
             .with_part_target(Duration::from_millis(250))
     }
 
     pub(super) fn ts_config() -> SegmenterConfig {
-        SegmenterConfig::default()
+        SegmenterConfig::new(test_limits())
             .with_container(Container::MpegTs)
             .with_target_duration(Duration::from_secs(1))
             .with_part_target(Duration::from_millis(250))
@@ -3536,7 +3566,7 @@ mod segmenter_tests {
     #[test]
     fn segmenter_config_builders_store_their_arguments() {
         use transmux::audio_profile::{AudioProfile, AudioProfileOverride, AudioTrackSelector};
-        let config = SegmenterConfig::default()
+        let config = SegmenterConfig::new(test_limits())
             .with_container(Container::MpegTs)
             .with_ts_cut_policy(transmux::SegmentCutPolicy::IdrOnly)
             .with_ts_idr_fallback(TsHlsIdrFallback::Targets(5))
@@ -3572,7 +3602,7 @@ mod segmenter_tests {
         assert!(!config.subtitles_enabled);
         assert_eq!(config.trunk_config.segment_capacity.get(), 3);
 
-        let defaults = SegmenterConfig::default();
+        let defaults = SegmenterConfig::new(test_limits());
         assert_ne!(config.container, defaults.container);
         assert_ne!(config.ts_cut_policy, defaults.ts_cut_policy);
         assert_ne!(config.ts_idr_fallback, defaults.ts_idr_fallback);
@@ -3593,7 +3623,7 @@ mod segmenter_tests {
             aac_track_spec(TrackId::new(2)),
             aac_track_spec(TrackId::new(3)),
         ];
-        let config = SegmenterConfig::default().with_audio_rendition_sources(vec![
+        let config = SegmenterConfig::new(test_limits()).with_audio_rendition_sources(vec![
             transmux::audio_profile::AudioTrackSelector::Index(0),
             transmux::audio_profile::AudioTrackSelector::Index(1),
         ]);
@@ -3944,7 +3974,7 @@ mod segmenter_tests {
     }
 
     fn gate_config(container: Container, policy: transmux::SegmentCutPolicy) -> SegmenterConfig {
-        SegmenterConfig::default()
+        SegmenterConfig::new(test_limits())
             .with_container(container)
             .with_ts_cut_policy(policy)
     }
@@ -4041,7 +4071,7 @@ mod segmenter_tests {
 
     #[test]
     fn ts_hls_tracks_acceptable_rejects_the_forbidden_codecs() {
-        let config = SegmenterConfig::default();
+        let config = SegmenterConfig::new(test_limits());
         let avc = track_spec(TrackId::new(1)).config;
         let mut events = Vec::new();
         assert!(
@@ -4091,15 +4121,9 @@ mod segmenter_tests {
     #[test]
     fn ts_segmenter_window_is_the_configured_segment_cap() {
         for cap in [3usize, 7] {
-            let config = SegmenterConfig::default().with_window_segments_cap(nz(cap));
+            let config = SegmenterConfig::new(test_limits()).with_window_segments_cap(nz(cap));
             assert_eq!(ts_segmenter_window(&config), cap);
         }
-    }
-
-    #[test]
-    fn caption_and_idr_hold_constants_have_their_documented_values() {
-        assert_eq!(CAPTION_SCAN_WINDOW_SECS, 10);
-        assert_eq!(IDR_HOLD_MAX_BYTES, 33_554_432);
     }
 
     struct TestSiblings {
@@ -4121,9 +4145,18 @@ mod segmenter_tests {
             let Some((_, spec)) = mapped.first() else {
                 return Vec::new();
             };
-            AudioFollower::try_new(spec, sibling, target_duration, part_target)
-                .into_iter()
-                .collect()
+            AudioFollower::try_new(
+                spec,
+                sibling,
+                target_duration,
+                part_target,
+                crate::segmenter::audio::AudioFollowerLimits {
+                    max_queued_cuts: 16,
+                    max_held_samples: 8192,
+                },
+            )
+            .into_iter()
+            .collect()
         }
 
         fn build_subtitle_followers(
@@ -4437,7 +4470,7 @@ mod segmenter_tests {
     fn idr_wait_exhaustion_reports_and_replays_through_pump() {
         let (trunk, writer) = counted_trunk();
         writer.set_tracks(vec![track_spec(TrackId::new(1))]);
-        let config = SegmenterConfig::default()
+        let config = SegmenterConfig::new(test_limits())
             .with_container(Container::MpegTs)
             .with_ts_cut_policy(transmux::SegmentCutPolicy::IdrOnly)
             .with_target_duration(Duration::from_secs(1));
@@ -4561,7 +4594,7 @@ mod segmenter_tests {
         let mut segmenter = segmenter_for(&trunk, ts_config());
 
         let exact = Sample::new(
-            vec![0u8; IDR_HOLD_MAX_BYTES],
+            vec![0u8; TEST_IDR_HOLD_MAX_BYTES],
             Some(0),
             Some(0),
             Some(FRAME_DUR),
@@ -4570,7 +4603,7 @@ mod segmenter_tests {
         .expect("valid timing");
         segmenter.hold_for_fallback(true, TrackId::new(1), exact);
         assert_eq!(segmenter.idr_hold.len(), 1);
-        assert_eq!(segmenter.idr_hold_bytes, IDR_HOLD_MAX_BYTES);
+        assert_eq!(segmenter.idr_hold_bytes, TEST_IDR_HOLD_MAX_BYTES);
 
         let plus_one = Sample::new(
             vec![0u8; 1],
@@ -5408,7 +5441,7 @@ mod segmenter_gate_tests {
     fn start_gate_safety_valve_opens_without_any_sync_sample() {
         let (trunk, writer) = video_trunk();
         let mut segmenter = segmenter_for(&trunk, fmp4_config());
-        let total = u32::try_from(START_GATE_MAX_VIDEO_DROPPED).unwrap() + 3;
+        let total = u32::try_from(TEST_START_GATE_MAX_VIDEO_DROPPED).unwrap() + 3;
         for i in 0..total {
             writer.publish(TrackId::new(1), RetentionClass::Timed, sample_at(i, false));
             if i % 16 == 15 {
@@ -5418,7 +5451,7 @@ mod segmenter_gate_tests {
         segmenter.pump(ProgramId(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
         assert!(segmenter.start_gate_open, "valve must open the gate");
         assert_eq!(
-            segmenter.start_gate_video_dropped, START_GATE_MAX_VIDEO_DROPPED,
+            segmenter.start_gate_video_dropped, TEST_START_GATE_MAX_VIDEO_DROPPED,
             "exactly the valve's worth of video samples were dropped first"
         );
     }

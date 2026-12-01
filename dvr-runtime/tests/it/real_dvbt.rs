@@ -83,7 +83,14 @@ pub struct Recording {
 pub fn record_into(root: std::path::PathBuf) -> Recording {
     let bytes = test_fixtures::read(FIXTURE);
     let mut driver = IngestDriver::new(
-        TsIngestSession::new(test_harness::collect::ts_limits()),
+        TsIngestSession::new(media_plane::ts_session::TsSessionLimits {
+            demux: test_harness::collect::ts_limits(),
+            held: media_plane::ts_session::HeldLimits {
+                samples: std::num::NonZeroUsize::MAX,
+                bytes: usize::MAX,
+            },
+            silent_pid_settle: Duration::from_secs(1),
+        }),
         IngestConfig::new(HandshakePolicy::establish_by(Timestamp::from_nanos(
             u64::MAX,
         )))

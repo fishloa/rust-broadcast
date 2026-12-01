@@ -37,9 +37,35 @@ impl SiblingTrunks for RouteHandle {
     }
 }
 
+/// Sample bytes the IDR-fallback hold keeps before it restarts: 32 MiB.
+const IDR_HOLD_MAX_BYTES: usize = 32 * 1024 * 1024;
+
+/// Video samples the start gate drops while waiting for a sync sample before
+/// it opens anyway: 1800, about 30 s at 60 fps.
+const START_GATE_MAX_VIDEO_DROPPED: u64 = 1800;
+
+/// Media time of video examined for captions before a route that found none
+/// declares `CLOSED-CAPTIONS=NONE`: 10 s.
+const CAPTION_SCAN_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Cursor items one segmenter pump processes before it yields: 512.
+pub(crate) const PUMP_BATCH_ITEMS: usize = 512;
+
+/// The bounds of every program segmenter this server runs.
+pub(crate) const SEGMENTER_LIMITS: media_plane::segmenter::program::SegmenterLimits =
+    media_plane::segmenter::program::SegmenterLimits {
+        idr_hold_max_bytes: IDR_HOLD_MAX_BYTES,
+        start_gate_max_video_dropped: START_GATE_MAX_VIDEO_DROPPED,
+        caption_scan_window: CAPTION_SCAN_WINDOW,
+        pump_batch_items: match std::num::NonZeroUsize::new(PUMP_BATCH_ITEMS) {
+            Some(n) => n,
+            None => std::num::NonZeroUsize::MIN,
+        },
+    };
+
 impl RouteHandle {
     pub fn segmenter_config(&self) -> SegmenterConfig {
-        SegmenterConfig::default()
+        SegmenterConfig::new(SEGMENTER_LIMITS)
             .with_container(self.container())
             .with_ts_cut_policy(self.ts_cut_policy())
             .with_ts_idr_fallback(self.ts_idr_fallback())
