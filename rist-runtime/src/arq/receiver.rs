@@ -29,6 +29,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 use core::time::Duration;
 
+use broadcast_common::modular::Modulus;
 use rtp_packet::RtpPacket;
 
 use crate::PacketRange;
@@ -65,12 +66,12 @@ const BASE_MAX_GAP: u16 = 512;
 /// a confirmation count.
 const RESYNC_CONFIRM_COUNT: u32 = 3;
 
-/// Half the 32-bit RTP timestamp space (RFC 3550 §5.1's `timestamp` is a
-/// wrapping 32-bit counter): a wrapped difference at or above this is a
+/// The 32-bit RTP timestamp space (RFC 3550 §5.1's `timestamp` is a wrapping
+/// 32-bit counter): a wrapped difference at or above half of it is a
 /// backward step, not forward progress. A resync candidate's timestamps must
 /// advance forward, so a run of guessed sequence numbers carrying an
 /// unrelated timestamp is dropped.
-const TIMESTAMP_WRAP_MIDPOINT: u32 = 1 << 31;
+const TIMESTAMP_SPACE: Modulus = Modulus::new::<{ u32::BITS }>();
 
 /// Derive a [`Receiver`]'s [`Receiver::max_gap`] ceiling from its configured
 /// [`ArqConfig::receiver_buffer`]: [`BASE_MAX_GAP`] scaled proportionally to
@@ -114,7 +115,7 @@ struct PendingResync {
     /// The per-packet RTP timestamp step established by the run's first
     /// continuation; every later packet must repeat it, so a burst of
     /// sequence numbers without a consistent time base never confirms.
-    step: Option<u32>,
+    step: Option<u64>,
 }
 
 /// Outcome of one [`Receiver::feed`] call.
@@ -384,8 +385,9 @@ impl Receiver {
         }
         let candidate = match self.pending_resync {
             Some(mut p) if p.next_needed == seq_number && p.ssrc == ssrc => {
-                let step = timestamp.wrapping_sub(p.last_timestamp);
-                let plausible = step < TIMESTAMP_WRAP_MIDPOINT
+                let step =
+                    TIMESTAMP_SPACE.forward(u64::from(p.last_timestamp), u64::from(timestamp));
+                let plausible = step < TIMESTAMP_SPACE.half()
                     && p.step.is_none_or(|established| established == step);
                 if !plausible {
                     self.pending_resync = None;
@@ -1383,12 +1385,13 @@ mod tests {
     /// of exactly that is not forward progress; one byte less is.
     #[test]
     fn a_resync_candidate_rejects_the_ambiguous_half_space_timestamp_step() {
+        const HALF_TIMESTAMP_SPACE: u32 = 1 << 31;
         let mut r = Receiver::new(cfg());
         feed_rtp(&mut r, 40_000, 1_000_000);
 
         let base = 20_000u16;
         feed_rtp(&mut r, base, 500_000);
-        feed_rtp(&mut r, base + 1, 500_000 + TIMESTAMP_WRAP_MIDPOINT);
+        feed_rtp(&mut r, base + 1, 500_000 + HALF_TIMESTAMP_SPACE);
         assert!(
             r.pending_resync.is_none(),
             "a half-space timestamp step is not forward progress"
@@ -1396,7 +1399,7 @@ mod tests {
         assert_eq!(r.next_expected(), Some(40_001));
 
         feed_rtp(&mut r, base + 2, 700_000);
-        feed_rtp(&mut r, base + 3, 700_000 + TIMESTAMP_WRAP_MIDPOINT - 1);
+        feed_rtp(&mut r, base + 3, 700_000 + HALF_TIMESTAMP_SPACE - 1);
         let pending = r
             .pending_resync
             .expect("a sub-half-space step continues the run");
