@@ -43,6 +43,10 @@ fn print_row(row: &ServiceInfo) {
     );
 }
 
+/// Section-set keys the SDT collector retains: this tool's chosen bound, kept
+/// at the value the library used to impose.
+const MAX_PARTIAL_KEYS: usize = 256;
+
 pub fn run(path: &str) -> ExitCode {
     let mut packets = match PacketReader::open(path, "dvb-tools services") {
         Ok(p) => p,
@@ -50,7 +54,7 @@ pub fn run(path: &str) -> ExitCode {
     };
 
     let mut demux = SiDemux::new(SiDemuxConfig::new(crate::util::SI_GATE_CAPACITY));
-    let mut collector = SectionSetCollector::new(crate::util::MAX_PARTIAL_KEYS);
+    let mut collector = SectionSetCollector::new(MAX_PARTIAL_KEYS);
     let mut services = ServiceList::new();
     let lcn_registry = logical_channel_registry();
     let mut sdt_seen = 0u32;

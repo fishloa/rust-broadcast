@@ -22,6 +22,18 @@ const SECONDS_PER_HOUR: u64 = 3_600;
 /// Seconds in one minute, for the `HhMMmSSs` duration rendering.
 const SECONDS_PER_MINUTE: u64 = 60;
 
+/// Section-set keys the SDT collector retains: this tool's chosen bound, kept
+/// at the value the library used to impose.
+const MAX_PARTIAL_KEYS: usize = 256;
+
+/// Limits of the EPG store: this tool's chosen bounds, kept at the values the
+/// library used to impose.
+const EPG_LIMITS: dvb_si::epg::EpgLimits = dvb_si::epg::EpgLimits {
+    max_services: 1024,
+    max_events_per_service: 8192,
+    collector_max_logical_keys: 1024 * dvb_si::epg::EIT_LOGICAL_KEYS_PER_SERVICE,
+};
+
 pub fn run(path: &str, json: bool) -> ExitCode {
     let mut packets = match PacketReader::open(path, "dvb-tools epg") {
         Ok(p) => p,
@@ -29,10 +41,10 @@ pub fn run(path: &str, json: bool) -> ExitCode {
     };
 
     let mut demux = SiDemux::new(SiDemuxConfig::new(crate::util::SI_GATE_CAPACITY));
-    let mut store = EpgStore::new(crate::util::EPG_LIMITS);
+    let mut store = EpgStore::new(EPG_LIMITS);
     // `EpgStore::feed_with_pid` ingests EIT only; SDT must be reassembled
     // separately and handed to `feed_sdt` to attach service names.
-    let mut sdt_collector = SectionSetCollector::new(crate::util::MAX_PARTIAL_KEYS);
+    let mut sdt_collector = SectionSetCollector::new(MAX_PARTIAL_KEYS);
     for packet in packets.by_ref() {
         for event in demux.feed(&packet) {
             let pid = event.pid();

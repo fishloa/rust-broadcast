@@ -34,18 +34,6 @@ pub(crate) const SI_GATE_CAPACITY: core::num::NonZeroUsize =
         None => core::num::NonZeroUsize::MIN,
     };
 
-/// Section-set keys the SDT collector retains: this tool's chosen bound, kept
-/// at the value the library used to impose.
-pub(crate) const MAX_PARTIAL_KEYS: usize = 256;
-
-/// Limits of the EPG store: this tool's chosen bounds, kept at the values the
-/// library used to impose.
-pub(crate) const EPG_LIMITS: dvb_si::epg::EpgLimits = dvb_si::epg::EpgLimits {
-    max_services: 1024,
-    max_events_per_service: 8192,
-    collector_max_logical_keys: 1024 * dvb_si::epg::EIT_LOGICAL_KEYS_PER_SERVICE,
-};
-
 /// Open `path`. On `Err`, prints to stderr and returns `Err`.
 pub(crate) fn open_file(path: &str, tool: &str) -> Result<File, ExitCode> {
     match File::open(path) {
