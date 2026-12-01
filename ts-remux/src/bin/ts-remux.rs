@@ -46,6 +46,8 @@ const SI_QUEUE_PACKETS: usize = 8192;
 const PCR_MAX_INTERVAL_MS: u64 = 100;
 /// Reports held between two polls.
 const PENDING_REPORTS: usize = 4096;
+/// Distinct "reported once" keys one input remembers.
+const MAX_REPORT_KEYS: usize = 256;
 /// Packets read from one input per feed.
 const FEED_PACKETS: usize = 64;
 /// Bytes one read asks a file for.
@@ -245,6 +247,7 @@ fn limits(queue: usize) -> Result<RemuxLimits, String> {
         max_si_queue_packets: positive(SI_QUEUE_PACKETS, "SI queue")?,
         pcr_max_interval: Duration::from_millis(PCR_MAX_INTERVAL_MS),
         max_pending_reports: positive(PENDING_REPORTS, "reports")?,
+        max_report_keys: MAX_REPORT_KEYS,
     })
 }
 

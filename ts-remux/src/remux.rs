@@ -243,7 +243,13 @@ impl Remux {
         self.core.order.push(id);
         self.inputs.insert(
             id,
-            Input::new(id, config, limits.si_gate_capacity, limits.pcr_max_interval),
+            Input::new(
+                id,
+                config,
+                limits.si_gate_capacity,
+                limits.pcr_max_interval,
+                limits.max_report_keys,
+            ),
         );
         Ok(())
     }
@@ -595,7 +601,7 @@ impl Core {
             inp.pending.push_back((idx, pkt));
             return;
         }
-        if inp.unrouted.len() < crate::input::MAX_REPORT_KEYS {
+        if inp.unrouted.len() < inp.max_report_keys {
             inp.unrouted.insert(pid);
         }
         tally.pre_resolve += 1;

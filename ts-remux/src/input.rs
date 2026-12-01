@@ -14,9 +14,6 @@ use mpeg_ts::ts::TS_PACKET_SIZE;
 use crate::config::{InputConfig, InputId};
 use crate::timeline::Timeline;
 
-/// Distinct "reported once" keys one input remembers, so a hostile stream cannot grow the set.
-pub(crate) const MAX_REPORT_KEYS: usize = 256;
-
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PcrMeta {
     pub(crate) value: u64,
@@ -65,6 +62,7 @@ pub(crate) struct Input {
     pub(crate) cfg: InputConfig,
     pub(crate) demux: SiDemux,
     pub(crate) gate: NonZeroUsize,
+    pub(crate) max_report_keys: usize,
     pub(crate) pat: BTreeMap<u8, PatSection>,
     pub(crate) programmes: BTreeMap<u16, Pid>,
     pub(crate) network_pid: Option<Pid>,
@@ -102,6 +100,7 @@ impl Input {
         cfg: InputConfig,
         gate: NonZeroUsize,
         pcr_limit: core::time::Duration,
+        max_report_keys: usize,
     ) -> Self {
         Self {
             id,
@@ -122,6 +121,7 @@ impl Input {
             timeline: Timeline::default(),
             cc: BTreeMap::new(),
             detector: PcrDiscDetector::new(pcr_limit),
+            max_report_keys,
             reported: BTreeSet::new(),
             unrouted: BTreeSet::new(),
             index: 0,
@@ -141,7 +141,7 @@ impl Input {
     }
 
     pub(crate) fn report_once(&mut self, pid: u16, table_id: u8) -> bool {
-        self.reported.len() < MAX_REPORT_KEYS && self.reported.insert((pid, table_id))
+        self.reported.len() < self.max_report_keys && self.reported.insert((pid, table_id))
     }
 
     pub(crate) fn override_for(&self, pid: Pid) -> Option<Pid> {

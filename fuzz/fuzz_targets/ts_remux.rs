@@ -34,6 +34,7 @@ fn limits() -> RemuxLimits {
         max_si_queue_packets: nz(64),
         pcr_max_interval: Duration::from_millis(100),
         max_pending_reports: nz(64),
+        max_report_keys: 256,
     }
 }
 

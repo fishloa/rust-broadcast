@@ -87,6 +87,7 @@ let limits = RemuxLimits {
     max_si_queue_packets: nz(4096),
     pcr_max_interval: Duration::from_millis(100),
     max_pending_reports: nz(1024),
+    max_report_keys: 256,
 };
 let range = PidAllocator::new(Pid::try_new(0x0100)?, Pid::try_new(0x1EFF)?)?;
 let config = RemuxConfig::new(0x0001, Bitrate::bps(38_000_000).expect("rate"), Pacing::Free, range, limits);
