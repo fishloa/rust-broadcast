@@ -18,12 +18,11 @@
 //! phone or a `faststart` remux produces. The demo is handed the whole file
 //! in browser memory, so it drives the seekable stage over that image.
 
-use broadcast_common::{Stage, Timestamp};
 use broadcast_core::Parse;
 use serde::Serialize;
 use broadcast_bitstream::codec_config_ext::{HevcRecordCodecInfo, VvcRecordCodecInfo};
 use transmux::ir::{AbandonReason, CodecConfig, SkippedTrack, TrackSpec};
-use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
+use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig};
 use broadcast_bitstream::rfc6381::rfc6381_avc1;
 use broadcast_bitstream::AudioSpecificConfig;
 use transmux::DemuxEvent;
@@ -314,23 +313,11 @@ fn demux_mp4(bytes: &[u8]) -> Result<Mp4Report, transmux::Error> {
     let total_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
     let config = Mp4DemuxConfig::new(isobmff::Limits::default()).with_total_len(Some(total_len));
     let mut demux = Mp4Demux::seekable(config);
-    loop {
-        let demand = demux.demand();
-        let Some(offset) = demand.offset else {
-            break;
-        };
-        let start = usize::try_from(offset).unwrap_or(usize::MAX);
-        let end = start.saturating_add(demand.want_bytes).min(bytes.len());
-        let slice = bytes.get(start..end).unwrap_or(&[]);
-        demux.feed(
-            Mp4Input::At {
-                offset,
-                bytes: slice.to_vec().into(),
-            },
-            Timestamp::ZERO,
-        )?;
-    }
-    demux.finish()?;
+    let mut events = Vec::new();
+    transmux::mp4_demux::drive_slice(&mut demux, bytes, |_, event| {
+        events.push(event);
+        Ok::<(), transmux::Error>(())
+    })??;
     if demux.is_fragmented().is_none() {
         return Err(transmux::Error::UnexpectedBox { expected: "moov" });
     }
@@ -341,7 +328,7 @@ fn demux_mp4(bytes: &[u8]) -> Result<Mp4Report, transmux::Error> {
     let mut index: std::collections::BTreeMap<transmux::TrackId, usize> =
         std::collections::BTreeMap::new();
     let mut skipped_tracks = Vec::new();
-    while let Some(event) = demux.poll() {
+    for event in events {
         match event {
             DemuxEvent::TrackAdded(spec) => {
                 index.insert(spec.track_id, stats.len());

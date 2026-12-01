@@ -47,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `fragment_duration()` (#4246, #4258).
 
 ### Added
+- `mp4_demux::{drive, drive_slice, drive_read_seek}`: the one driver of a seekable `Mp4Demux` over an in-memory image or a `Read + Seek` source, with one error policy (events already queued are delivered, the outer result is the caller's read or sink error, the inner one the stage's). The CLI, `Repackage`, `media-doctor` (three loops) and the demo call it instead of their own copies (#4450).
 
 - `rtp::RtpClockOrigin`: a per-connection RTP clock (SSRC plus start instant),
   with `timestamp`/`timestamp_after` giving RFC 2250 §2's 90 kHz timestamp

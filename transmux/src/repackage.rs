@@ -45,7 +45,7 @@ use broadcast_core::timescale::{Rounding, Timescale, cmp_ticks, rescale_i64};
 use crate::collect::{Collected as Media, CollectedTrack as Track};
 use crate::error::{Error, Result};
 use crate::ir::{DemuxEvent, Sample, TrackId, TrackSpec};
-use crate::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
+use crate::mp4_demux::{Mp4Demux, Mp4DemuxConfig};
 use crate::mux_stage::{MuxChain, MuxInput, MuxOutput, Passthrough};
 use crate::segmenter::{Segmenter, choose_anchor};
 
@@ -172,43 +172,16 @@ impl Repackage {
         let mut sink = RepackageSink::new(self);
         sink.transform = transform;
         sink.hold_limit = hold_limit;
-        loop {
-            let demand = demux.demand();
-            let Some(offset) = demand.offset else {
-                break;
-            };
-            let start = usize::try_from(offset).unwrap_or(usize::MAX);
-            let end = start.saturating_add(demand.want_bytes).min(fmp4.len());
-            let slice = fmp4.get(start..end).unwrap_or(&[]);
-            demux.feed(
-                Mp4Input::At {
-                    offset,
-                    bytes: slice.to_vec().into(),
-                },
-                Timestamp::ZERO,
-            )?;
+        crate::mp4_demux::drive_slice(&mut demux, fmp4, |demux, event| {
             sink.set_movie_timescale(demux.movie_timescale());
-            sink.announce_init(&demux)?;
-            sink.absorb(&mut demux)?;
-        }
-        demux.finish()?;
+            sink.announce_init(demux)?;
+            sink.event(event)
+        })??;
         sink.set_movie_timescale(demux.movie_timescale());
         sink.announce_init(&demux)?;
-        sink.absorb(&mut demux)?;
         sink.finish()?;
         sink.outputs()
     }
-}
-
-/// Split a demux stage's queued events into the repackaging stage.
-fn drain_demux<T>(demux: &mut Mp4Demux, sink: &mut RepackageSink<T>) -> Result<()>
-where
-    T: for<'a> Stage<In<'a> = MuxInput, Out = MuxInput, Error = Error>,
-{
-    while let Some(event) = demux.poll() {
-        sink.event(event)?;
-    }
-    Ok(())
 }
 
 /// Fold a stage's outputs into the CMAF init segment and its media segments.
@@ -528,11 +501,6 @@ where
         if self.movie_timescale.is_none() {
             self.movie_timescale = timescale;
         }
-    }
-
-    /// Drain the demux stage's queued events into this stage.
-    fn absorb(&mut self, demux: &mut Mp4Demux) -> Result<()> {
-        drain_demux(demux, self)
     }
 
     /// Take what [`Stage::poll`] left queued as a [`RepackageOutput`].

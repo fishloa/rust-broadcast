@@ -1869,21 +1869,11 @@ fn drive_seekable<R: Read + Seek>(
             let mut demux = Mp4Demux::seekable(
                 Mp4DemuxConfig::new(isobmff::Limits::default()).with_total_len(total_len),
             );
-            loop {
-                while let Some(event) = demux.poll() {
-                    sink(event, demux.movie_timescale())?;
-                }
-                let demand = demux.demand();
-                let Some(offset) = demand.offset else {
-                    break;
-                };
-                let bytes = read_at(reader, offset, demand.want_bytes)?;
-                demux.feed(Mp4Input::At { offset, bytes }, Timestamp::ZERO)?;
-            }
-            demux.finish()?;
-            while let Some(event) = demux.poll() {
-                sink(event, demux.movie_timescale())?;
-            }
+            crate::mp4_demux::drive_read_seek::<_, CliError>(
+                &mut demux,
+                reader,
+                |demux, event| sink(event, demux.movie_timescale()),
+            )??;
             Ok(())
         }
         Container::MpegPs => {
