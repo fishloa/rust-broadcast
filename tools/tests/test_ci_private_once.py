@@ -113,24 +113,26 @@ def test_prepare_restores_the_cache_before_a_miss_conditional_checkout():
         with_ = step.get("with") or {}
         assert with_.get("path") == "private-fixtures"
         assert with_.get("key") == f"private-fixtures-v3-{KEY}"
-    miss = str(restore[0]["with"].get("fail-on-cache-miss"))
-    assert miss.startswith("${{") and miss.endswith("}}"), "must be an expression, not a literal string"
-    assert "'use'" in miss, "only `use` fails on a miss; a prepare miss means clone it"
+    assert restore[0]["with"].get("fail-on-cache-miss") is False, (
+        "a miss clones in every mode; the cache can evict an entry mid-run"
+    )
     assert (steps[c].get("with") or {}).get("ref") == KEY
 
 
-def test_use_restore_fails_on_a_cache_miss():
+def test_a_use_cache_miss_falls_back_to_a_checkout_and_never_skips():
     doc = _action()
     steps = doc["runs"]["steps"]
     (restore,) = [s for s in steps if _uses(s, RESTORE)]
     with_ = restore["with"]
     assert "checkout" in str(restore["if"])
-    # actions/cache parses this input as a strict boolean: it MUST be a
-    # `${{ }}` expression (a bare `inputs.mode == 'use'` is the literal string
-    # and the step errors on every run).
-    assert str(with_.get("fail-on-cache-miss")) == "${{ inputs.mode == 'use' }}", (
-        "a `use` cache miss is a job-ordering bug and must fail, never silently skip"
-    )
+    # The repository cache has a size cap and can evict the prepared entry
+    # before a `use` job restores it, so a miss clones the pinned commit
+    # instead of failing the job or skipping the fixtures.
+    assert with_.get("fail-on-cache-miss") is False
+    (clone,) = _private_checkouts(steps)
+    cond = " ".join(str(steps[clone].get("if")).split())
+    assert cond.endswith("(inputs.mode == 'checkout' || steps.cache.outputs.cache-hit != 'true')"), cond
+    assert "'prepare'" not in cond, "a miss clones in `use` as well as in `prepare`"
     assert with_.get("key") == f"private-fixtures-v3-{KEY}"
     assert with_.get("path") == "private-fixtures"
     assert "mode" in doc["inputs"] and doc["inputs"]["mode"].get("default") == "checkout"

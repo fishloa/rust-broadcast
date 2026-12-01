@@ -9,6 +9,8 @@ extern crate alloc;
 pub mod document;
 pub mod error;
 #[cfg(feature = "std")]
+pub mod flatten;
+#[cfg(feature = "std")]
 pub mod foreign;
 #[cfg(feature = "std")]
 mod pull;
