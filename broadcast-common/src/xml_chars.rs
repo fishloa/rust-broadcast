@@ -11,6 +11,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
+use broadcast_core::error::LimitExceeded;
 use quick_xml::NsReader;
 use quick_xml::Writer;
 use quick_xml::XmlVersion;
@@ -280,13 +281,12 @@ impl XmlLimit {
 
 broadcast_core::impl_spec_display!(XmlLimit);
 
-/// A bound that was exceeded and its ceiling.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LimitExceeded {
-    /// The bound that tripped.
-    pub limit: XmlLimit,
-    /// Its ceiling.
-    pub max: usize,
+fn exceeded(limit: XmlLimit, max: usize, value: usize) -> LimitExceeded {
+    LimitExceeded {
+        what: limit.name(),
+        limit: max as u64,
+        value: value as u64,
+    }
 }
 
 /// Running tally of one document against its [`XmlLimits`].
@@ -317,10 +317,7 @@ impl XmlBudget {
     /// Reject a document longer than [`XmlLimits::max_bytes`].
     pub fn check_input(&self, len: usize) -> Result<(), LimitExceeded> {
         if len > self.limits.max_bytes {
-            return Err(LimitExceeded {
-                limit: XmlLimit::InputBytes,
-                max: self.limits.max_bytes,
-            });
+            return Err(exceeded(XmlLimit::InputBytes, self.limits.max_bytes, len));
         }
         Ok(())
     }
@@ -331,17 +328,15 @@ impl XmlBudget {
     pub fn open_element(&mut self) -> Result<(), LimitExceeded> {
         self.elements += 1;
         if self.elements > self.limits.max_elements {
-            return Err(LimitExceeded {
-                limit: XmlLimit::Elements,
-                max: self.limits.max_elements,
-            });
+            return Err(exceeded(
+                XmlLimit::Elements,
+                self.limits.max_elements,
+                self.elements,
+            ));
         }
         self.depth += 1;
         if self.depth > self.limits.max_depth {
-            return Err(LimitExceeded {
-                limit: XmlLimit::Depth,
-                max: self.limits.max_depth,
-            });
+            return Err(exceeded(XmlLimit::Depth, self.limits.max_depth, self.depth));
         }
         Ok(())
     }
@@ -355,16 +350,18 @@ impl XmlBudget {
     /// normalized value is `value`.
     pub fn admit_attribute(&self, count: usize, value: &str) -> Result<(), LimitExceeded> {
         if count > self.limits.max_attributes {
-            return Err(LimitExceeded {
-                limit: XmlLimit::Attributes,
-                max: self.limits.max_attributes,
-            });
+            return Err(exceeded(
+                XmlLimit::Attributes,
+                self.limits.max_attributes,
+                count,
+            ));
         }
         if value.len() > self.limits.max_attribute_bytes {
-            return Err(LimitExceeded {
-                limit: XmlLimit::AttributeBytes,
-                max: self.limits.max_attribute_bytes,
-            });
+            return Err(exceeded(
+                XmlLimit::AttributeBytes,
+                self.limits.max_attribute_bytes,
+                value.len(),
+            ));
         }
         Ok(())
     }
@@ -744,26 +741,33 @@ mod tests {
             max_attributes: 1,
         };
         let mut b = XmlBudget::new(limits);
-        assert_eq!(b.check_input(5).unwrap_err().limit, XmlLimit::InputBytes);
+        assert_eq!(
+            b.check_input(5).unwrap_err().what,
+            XmlLimit::InputBytes.name()
+        );
         b.check_input(4).unwrap();
         b.open_element().unwrap();
         b.open_element().unwrap();
-        assert_eq!(b.open_element().unwrap_err().limit, XmlLimit::Depth);
+        assert_eq!(b.open_element().unwrap_err().what, XmlLimit::Depth.name());
         b.close_element();
         b.close_element();
         b.close_element();
         b.open_element().unwrap();
-        assert_eq!(b.open_element().unwrap_err().limit, XmlLimit::Elements);
+        assert_eq!(
+            b.open_element().unwrap_err().what,
+            XmlLimit::Elements.name()
+        );
         assert_eq!(
             b.admit_attribute(2, "").unwrap_err(),
             LimitExceeded {
-                limit: XmlLimit::Attributes,
-                max: 1
+                what: XmlLimit::Attributes.name(),
+                limit: 1,
+                value: 2
             }
         );
         assert_eq!(
-            b.admit_attribute(1, "abc").unwrap_err().limit,
-            XmlLimit::AttributeBytes
+            b.admit_attribute(1, "abc").unwrap_err().what,
+            XmlLimit::AttributeBytes.name()
         );
         b.admit_attribute(1, "ab").unwrap();
     }

@@ -27,7 +27,7 @@ use broadcast_core::error::{BufferTooShort, InvalidValue, UnsupportedVersion};
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::timescale::Timescale;
 
-use broadcast_core::wire::{Reader, read_u16, read_u32};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 const U32_PAIR_LEN: usize = core::mem::size_of::<u32>() * 2;
@@ -115,16 +115,16 @@ impl TimeToSampleBox {
         let version = body[0];
         let flags = Reader::at(body, 0).u32("stts body")? & FULLBOX_FLAGS_MASK;
         let entry_count = Reader::at(body, FULLBOX_EXTRA_SIZE).u32("stts body")? as usize;
-        let mut c = FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>();
+        let mut r = Reader::at(body, FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>());
         let mut entries = Vec::with_capacity(bounded_entry_count(
-            body.len().saturating_sub(c),
+            body.len().saturating_sub(r.position()),
             U32_PAIR_LEN,
             entry_count,
         ));
         for _ in 0..entry_count {
-            need_in(body, c + U32_PAIR_LEN, "stts entry")?;
-            let sample_count = read_u32(body, &mut c, "stts entry")?;
-            let sample_delta = read_u32(body, &mut c, "stts entry")?;
+            need_in(body, r.position() + U32_PAIR_LEN, "stts entry")?;
+            let sample_count = r.u32("stts entry")?;
+            let sample_delta = r.u32("stts entry")?;
             entries.push(SttsEntry {
                 sample_count,
                 sample_delta,
@@ -228,16 +228,16 @@ impl CompositionOffsetBox {
         let flags = Reader::at(body, 0).u32("ctts body")? & FULLBOX_FLAGS_MASK;
         let entry_count = Reader::at(body, FULLBOX_EXTRA_SIZE).u32("ctts body")? as usize;
         let entry_size: usize = U32_PAIR_LEN;
-        let mut c = FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>();
+        let mut r = Reader::at(body, FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>());
         let mut entries = Vec::with_capacity(bounded_entry_count(
-            body.len().saturating_sub(c),
+            body.len().saturating_sub(r.position()),
             entry_size,
             entry_count,
         ));
         for _ in 0..entry_count {
-            need_in(body, c + entry_size, "ctts entry")?;
-            let sample_count = read_u32(body, &mut c, "ctts entry")?;
-            let raw_offset = read_u32(body, &mut c, "ctts entry")?;
+            need_in(body, r.position() + entry_size, "ctts entry")?;
+            let sample_count = r.u32("ctts entry")?;
+            let raw_offset = r.u32("ctts entry")?;
             let sample_offset = raw_offset as i32; // v0/v1 both stored as u32 on wire; v1 is signed int32
             entries.push(CttsEntry {
                 sample_count,
@@ -484,28 +484,26 @@ impl EditListBox {
         } else {
             ELST_V1_ENTRY_LEN
         };
-        let mut c = FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>();
+        let mut r = Reader::at(body, FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>());
         let mut entries = Vec::with_capacity(bounded_entry_count(
-            body.len().saturating_sub(c),
+            body.len().saturating_sub(r.position()),
             entry_size,
             entry_count,
         ));
         for _ in 0..entry_count {
-            need_in(body, c + entry_size, "elst entry")?;
+            need_in(body, r.position() + entry_size, "elst entry")?;
             let (segment_duration, media_time) = if version == 0 {
-                let sd = u64::from(read_u32(body, &mut c, "elst entry")?);
-                let mt_raw = read_u32(body, &mut c, "elst entry")?;
+                let sd = u64::from(r.u32("elst entry")?);
+                let mt_raw = r.u32("elst entry")?;
                 let mt = i64::from(mt_raw as i32);
                 (sd, mt)
             } else {
-                let sd = Reader::at(body, c).u64("elst entry")?;
-                c += core::mem::size_of::<u64>();
-                let mt = Reader::at(body, c).u64("elst entry")? as i64;
-                c += core::mem::size_of::<u64>();
+                let sd = r.u64("elst entry")?;
+                let mt = r.u64("elst entry")? as i64;
                 (sd, mt)
             };
-            let mr_int = read_u16(body, &mut c, "elst entry")? as i16;
-            let mr_frac = read_u16(body, &mut c, "elst entry")? as i16;
+            let mr_int = r.u16("elst entry")? as i16;
+            let mr_frac = r.u16("elst entry")? as i16;
             entries.push(EditListEntry {
                 segment_duration,
                 media_time,
@@ -704,41 +702,47 @@ impl SegmentIndexBox {
         )?;
         let version = body[0];
         let flags = Reader::at(body, 0).u32("sidx body")? & FULLBOX_FLAGS_MASK;
-        let mut c = FULLBOX_EXTRA_SIZE; // skip past version/flags to payload
-        let reference_id = read_u32(body, &mut c, "sidx body")?;
-        let timescale = Timescale::try_new(read_u32(body, &mut c, "sidx body")?)?;
+        let mut r = Reader::at(body, FULLBOX_EXTRA_SIZE); // skip past version/flags to payload
+        let reference_id = r.u32("sidx body")?;
+        let timescale = Timescale::try_new(r.u32("sidx body")?)?;
         let (ept, first_offset) = if version == 0 {
-            let ept = u64::from(read_u32(body, &mut c, "sidx body")?);
-            let fo = u64::from(read_u32(body, &mut c, "sidx body")?);
+            let ept = u64::from(r.u32("sidx body")?);
+            let fo = u64::from(r.u32("sidx body")?);
             (ept, fo)
         } else {
-            let ept = Reader::at(body, c).u64("sidx body")?;
-            c += core::mem::size_of::<u64>();
-            let fo = Reader::at(body, c).u64("sidx body")?;
-            c += core::mem::size_of::<u64>();
+            let ept = r.u64("sidx body")?;
+            let fo = r.u64("sidx body")?;
             (ept, fo)
         };
-        need_in(body, c + core::mem::size_of::<u32>(), "sidx reserved+count")?;
+        need_in(
+            body,
+            r.position() + core::mem::size_of::<u32>(),
+            "sidx reserved+count",
+        )?;
         // ISO/IEC 14496-12:2026 §8.14.3.2 (Table): `reserved(16) = 0` comes BEFORE
         // `reference_count(16)`, not folded into it — before this fix, parse
         // read `reference_count` from the `reserved` field's own 2 bytes,
         // so every conformant sidx (`reserved == 0`) parsed as
         // `reference_count == 0` (C9, #1010).
-        let reserved = read_u16(body, &mut c, "sidx reserved+count")?;
-        let reference_count = read_u16(body, &mut c, "sidx reserved+count")? as usize;
+        let reserved = r.u16("sidx reserved+count")?;
+        let reference_count = r.u16("sidx reserved+count")? as usize;
 
         let mut references = Vec::with_capacity(bounded_entry_count(
-            body.len().saturating_sub(c),
+            body.len().saturating_sub(r.position()),
             SIDX_REFERENCE_ENTRY_LEN,
             reference_count,
         ));
         for _ in 0..reference_count {
-            need_in(body, c + SIDX_REFERENCE_ENTRY_LEN, "sidx reference entry")?;
-            let raw_ref = read_u32(body, &mut c, "sidx reference entry")?;
+            need_in(
+                body,
+                r.position() + SIDX_REFERENCE_ENTRY_LEN,
+                "sidx reference entry",
+            )?;
+            let raw_ref = r.u32("sidx reference entry")?;
             let reference_type = ((raw_ref >> SIDX_REFERENCE_TYPE_SHIFT) & 1) as u8;
             let referenced_size = raw_ref & SIDX_REFERENCED_SIZE_MASK;
-            let subsegment_duration = read_u32(body, &mut c, "sidx reference entry")?;
-            let raw_sap = read_u32(body, &mut c, "sidx reference entry")?;
+            let subsegment_duration = r.u32("sidx reference entry")?;
+            let raw_sap = r.u32("sidx reference entry")?;
             let starts_with_sap = ((raw_sap >> SIDX_REFERENCE_TYPE_SHIFT) & 1) as u8;
             let sap_type = ((raw_sap >> SIDX_SAP_TYPE_SHIFT) & SIDX_SAP_TYPE_MASK) as u8;
             let sap_delta_time = raw_sap & SIDX_SAP_DELTA_TIME_MASK;
@@ -751,7 +755,7 @@ impl SegmentIndexBox {
                 sap_delta_time,
             });
         }
-        let trailing = body[c..].to_vec();
+        let trailing = body[r.position()..].to_vec();
         Ok(Self {
             version,
             flags,
@@ -1004,9 +1008,9 @@ impl TrackFragmentRandomAccessBox {
             }));
         }
         let flags = Reader::at(body, 0).u32("tfra body")? & FULLBOX_FLAGS_MASK;
-        let mut c = FULLBOX_EXTRA_SIZE;
-        let track_id = TrackId::new(read_u32(body, &mut c, "tfra track_ID")?);
-        let widths = read_u32(body, &mut c, "tfra field widths")?;
+        let mut r = Reader::at(body, FULLBOX_EXTRA_SIZE);
+        let track_id = TrackId::new(r.u32("tfra track_ID")?);
+        let widths = r.u32("tfra field widths")?;
         let reserved_widths = widths
             & !((TFRA_LENGTH_MASK << TFRA_TRAF_NUM_SHIFT)
                 | (TFRA_LENGTH_MASK << TFRA_TRUN_NUM_SHIFT)
@@ -1014,7 +1018,7 @@ impl TrackFragmentRandomAccessBox {
         let length_size_of_traf_num = ((widths >> TFRA_TRAF_NUM_SHIFT) & TFRA_LENGTH_MASK) as u8;
         let length_size_of_trun_num = ((widths >> TFRA_TRUN_NUM_SHIFT) & TFRA_LENGTH_MASK) as u8;
         let length_size_of_sample_num = (widths & TFRA_LENGTH_MASK) as u8;
-        let count = read_u32(body, &mut c, "tfra number_of_entry")? as usize;
+        let count = r.u32("tfra number_of_entry")? as usize;
         let time = if version == 0 {
             TFRA_TIME_V0_LEN
         } else {
@@ -1025,34 +1029,25 @@ impl TrackFragmentRandomAccessBox {
             + Self::field_bytes(length_size_of_trun_num)
             + Self::field_bytes(length_size_of_sample_num);
         let mut entries = Vec::with_capacity(bounded_entry_count(
-            body.len().saturating_sub(c),
+            body.len().saturating_sub(r.position()),
             entry_len,
             count,
         ));
         for _ in 0..count {
-            need_in(body, c + entry_len, "tfra entry")?;
+            need_in(body, r.position() + entry_len, "tfra entry")?;
             let time = if version == 0 {
-                u64::from(read_u32(body, &mut c, "tfra entry time")?)
+                u64::from(r.u32("tfra entry time")?)
             } else {
-                let value = Reader::at(body, c).u64("tfra entry time")?;
-                c += TFRA_TIME_V1_LEN;
-                value
+                r.u64("tfra entry time")?
             };
             let moof_offset = if version == 0 {
-                u64::from(read_u32(body, &mut c, "tfra entry moof_offset")?)
+                u64::from(r.u32("tfra entry moof_offset")?)
             } else {
-                let value = Reader::at(body, c).u64("tfra entry moof_offset")?;
-                c += TFRA_TIME_V1_LEN;
-                value
+                r.u64("tfra entry moof_offset")?
             };
-            let traf_number = read_uint(body, &mut c, length_size_of_traf_num, "tfra traf_number")?;
-            let trun_number = read_uint(body, &mut c, length_size_of_trun_num, "tfra trun_number")?;
-            let sample_number = read_uint(
-                body,
-                &mut c,
-                length_size_of_sample_num,
-                "tfra sample_number",
-            )?;
+            let traf_number = read_uint(&mut r, length_size_of_traf_num, "tfra traf_number")?;
+            let trun_number = read_uint(&mut r, length_size_of_trun_num, "tfra trun_number")?;
+            let sample_number = read_uint(&mut r, length_size_of_sample_num, "tfra sample_number")?;
             entries.push(TrackFragmentRandomAccessEntry {
                 time,
                 moof_offset,
@@ -1061,7 +1056,7 @@ impl TrackFragmentRandomAccessBox {
                 sample_number,
             });
         }
-        let trailing = body[c..].to_vec();
+        let trailing = body[r.position()..].to_vec();
         Ok(Self {
             version,
             flags,
@@ -1078,15 +1073,11 @@ impl TrackFragmentRandomAccessBox {
 
 /// Read a 1-4 byte big-endian unsigned field whose wire width is `wire_value`
 /// (the byte count minus one, §8.8.10.3).
-fn read_uint(body: &[u8], cursor: &mut usize, wire_value: u8, what: &'static str) -> Result<u32> {
+fn read_uint(r: &mut Reader<'_>, wire_value: u8, what: &'static str) -> Result<u32> {
     let width = TrackFragmentRandomAccessBox::field_bytes(wire_value).min(TFRA_MAX_FIELD_BYTES);
-    need_in(body, cursor.saturating_add(width), what)?;
-    let mut value = 0u32;
-    for byte in &body[*cursor..*cursor + width] {
-        value = (value << u8::BITS) | u32::from(*byte);
-    }
-    *cursor += width;
-    Ok(value)
+    Ok(r.bytes(width, what)?
+        .iter()
+        .fold(0u32, |value, byte| (value << u8::BITS) | u32::from(*byte)))
 }
 
 impl<'a> Parse<'a> for TrackFragmentRandomAccessBox {

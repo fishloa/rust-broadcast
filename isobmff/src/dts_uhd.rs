@@ -379,11 +379,13 @@ impl<'a> Parse<'a> for DtsUhdSpecificBox {
             what,
         )?)?);
         let stream_index = narrow(read_field(&mut reader, STREAM_INDEX_BITS, what)?)?;
-        let expansion_box_present = reader.read_bool().map_err(bit_error(what))?;
+        let expansion_box_present = reader
+            .read_bool("expansion_box_present")
+            .map_err(bit_error(what))?;
         let presentations = usize::from(num_presentations_code) + 1;
         let mut id_tag_present = Vec::with_capacity(presentations);
         for _ in 0..presentations {
-            id_tag_present.push(reader.read_bool().map_err(bit_error(what))?);
+            id_tag_present.push(reader.read_bool(what).map_err(bit_error(what))?);
         }
         let pad = u32::try_from(reader.bits_read() % usize::try_from(u8::BITS).unwrap_or(1))
             .map_err(|_| Error::InvalidInput(what))?;
@@ -472,10 +474,10 @@ impl Serialize for DtsUhdSpecificBox {
             write_field(&mut writer, u32::from(value), bits, what)?;
         }
         writer
-            .write_bool(self.expansion_box_present)
+            .write_bool(self.expansion_box_present, "expansion_box_present")
             .map_err(bit_error(what))?;
         for &flag in &self.id_tag_present {
-            writer.write_bool(flag).map_err(bit_error(what))?;
+            writer.write_bool(flag, "flag").map_err(bit_error(what))?;
         }
         let pad = u32::try_from(self.packed_bits() % usize::try_from(u8::BITS).unwrap_or(1))
             .map_err(|_| Error::InvalidInput(what))?;

@@ -22,7 +22,7 @@ pub(crate) fn read_reserved(
     expected: u64,
     field: &'static str,
 ) -> Result<()> {
-    let found = r.read_bits(width).ctx(field)?;
+    let found = r.read_bits(width, "found").ctx(field)?;
     if found != expected {
         return Err(Error::ReservedBits(broadcast_core::error::ReservedBits {
             field,
@@ -40,7 +40,7 @@ pub(crate) fn write_reserved(
     expected: u64,
     field: &'static str,
 ) -> Result<()> {
-    w.write_bits(expected, width).ctx(field)
+    w.write_bits(expected, width, "expected").ctx(field)
 }
 
 /// Read the `AlignBits` byte-alignment padding at the reader's current
@@ -59,7 +59,7 @@ pub(crate) fn read_align_bits(r: &mut BitReader<'_>, field: &'static str) -> Res
     if pad == 0 {
         return Ok(0);
     }
-    Ok(r.read_bits(pad as u32).ctx(field)? as u8)
+    Ok(r.read_bits(pad as u32, field).ctx(field)? as u8)
 }
 
 /// Write `align_bits` as the `AlignBits` byte-alignment padding at the
@@ -94,7 +94,8 @@ pub(crate) fn write_align_bits(
             reason: "does not fit in the number of padding bits needed here",
         }));
     }
-    w.write_bits(u64::from(align_bits), pad as u32).ctx(field)
+    w.write_bits(u64::from(align_bits), pad as u32, field)
+        .ctx(field)
 }
 
 /// Assert a body [`BitReader`] has been fully consumed (no trailing bytes

@@ -27,7 +27,7 @@ pub(crate) fn read_plex(
 ) -> Result<u64> {
     let mut width = start_width;
     loop {
-        let value = r.read_bits(width).ctx(field)?;
+        let value = r.read_bits(width, "value").ctx(field)?;
         let all_ones = all_ones_for_width(width);
         if value != all_ones {
             // A value reached by escalating must not fit the previous
@@ -77,10 +77,10 @@ pub(crate) fn write_plex(
         // as the escape code, so the direct range tops out one below it).
         let max_direct = all_ones - 1;
         if width >= u32::BITS || value <= max_direct {
-            w.write_bits(value, width).ctx(field)?;
+            w.write_bits(value, width, "value").ctx(field)?;
             return Ok(());
         }
-        w.write_bits(all_ones, width).ctx(field)?;
+        w.write_bits(all_ones, width, "all_ones").ctx(field)?;
         width <<= 1;
     }
 }

@@ -61,7 +61,6 @@ pub mod klv;
 pub mod lang;
 pub mod modular;
 pub mod parity;
-pub mod seq;
 pub mod time;
 mod wire_enum;
 #[cfg(feature = "xml")]

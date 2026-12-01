@@ -8,6 +8,9 @@
 - The `http-date` and `url` features and the `headers`, `http` and `url` dependencies are removed with them. `seq` and `lang` stay: `seq` is a face of `modular`, and `lang` serves `transmux`'s DASH renderer.
 - The `stage` and `units` modules and the root `Stage`/`Demand`/`Timestamp` re-exports are deleted: import `Stage`, `Demand` and `Instant` from `broadcast_core::stage` and the ratios from `broadcast_core::units` (`Timestamp` is now `Instant`) (#4485).
 - `pusi` (`PusiAccumulator`, `DEFAULT_MAX_UNIT_SIZE`) is deleted: its one live user is `mpeg_pes::PesAssembler`, which now owns the rule with a caller-supplied cap (#4383).
+- `xml_chars::LimitExceeded` is deleted: `XmlBudget` and `XmlError::Limit` carry `broadcast_core::error::LimitExceeded` (`what` is the `XmlLimit` name, `limit` the ceiling, `value` the count that tripped it).
+- `seq` (`SeqSpace`, `seq_space!`, `InvalidSeqSpace`, `MAX_SEQ_BITS`) is deleted; sequence-number spaces are `modular::Modulus` values (`Modulus::new::<16>()`, signed distance `signed(from, to)`), with the boundary tests moved to `tests/it/modular_sequences.rs`.
+- The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.
 
 ### Added
 - `crc32_mpeg2::{seal, verify, verify_trailer, TRAILER_LEN}`: the one CRC-32 trailer seal and check that `scte35-splice` and `dvb-t2mi` repeated beside the primitive (#4408).

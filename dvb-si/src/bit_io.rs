@@ -9,7 +9,7 @@
 
 use crate::error::{Error, Result};
 use alloc::vec::Vec;
-use broadcast_core::bits::BitBuf;
+use broadcast_core::bits::{BitBuf, BitError};
 use broadcast_core::error::FieldOverflow;
 use broadcast_core::len::fit_bits;
 
@@ -106,7 +106,9 @@ impl<'a> BitReader<'a> {
     pub(crate) fn bits64(&mut self, n: impl Width) -> Result<u64> {
         let n = n.width();
         let width = u32::try_from(n).unwrap_or(u32::MAX);
-        self.inner.read_bits(width).map_err(|_| self.short(n))
+        self.inner
+            .read_bits(width, self.what)
+            .map_err(|_| self.short(n))
     }
 
     /// Read an `n`-bit two's-complement signed field.
@@ -123,13 +125,17 @@ impl<'a> BitReader<'a> {
     /// Move forward to absolute bit position `target_bits`, stopping at the end.
     pub(crate) fn seek_forward(&mut self, target_bits: usize) {
         let target = target_bits.min(self.inner.total_bits());
-        let _ = self.inner.skip_bits(target - self.inner.bits_read());
+        let _ = self
+            .inner
+            .skip_bits(target - self.inner.bits_read(), self.what);
     }
 
     /// Skip `n` bits.
     pub(crate) fn skip(&mut self, n: impl Width) -> Result<()> {
         let n = n.width();
-        self.inner.skip_bits(n).map_err(|_| self.short(n))
+        self.inner
+            .skip_bits(n, self.what)
+            .map_err(|_| self.short(n))
     }
 
     /// Read `n` (1..=8) bits as a `u8`.
@@ -157,7 +163,7 @@ impl<'a> BitReader<'a> {
         }
         let start = self.inner.bits_read() / BITS_PER_BYTE;
         self.inner
-            .skip_bits(n * BITS_PER_BYTE)
+            .skip_bits(n * BITS_PER_BYTE, self.what)
             .map_err(|_| self.short(n * BITS_PER_BYTE))?;
         Ok(&self.data[start..start + n])
     }
@@ -221,10 +227,10 @@ impl<'a> BitWriter<'a> {
             })
         };
         match &mut self.sink {
-            Sink::Growable(buf) => buf.write_bits(v, n32).map_err(|_| overflow()),
+            Sink::Growable(buf) => buf.write_bits(v, n32, field).map_err(|_| overflow()),
             Sink::Fixed(writer) => writer
-                .write_bits(v, n32)
-                .map_err(|e| Error::BufferTooShort(broadcast_core::error::BufferTooShort::from(e))),
+                .write_bits(v, n32, field)
+                .map_err(BitError::into_error),
             Sink::Counting(bits) => {
                 *bits += n;
                 Ok(())
@@ -274,7 +280,7 @@ impl<'a> BitWriter<'a> {
             reason: MISALIGNED_BYTES,
         };
         match &mut self.sink {
-            Sink::Growable(buf) => buf.write_bytes(b).map_err(|_| misaligned()),
+            Sink::Growable(buf) => buf.write_bytes(b, "b").map_err(|_| misaligned()),
             Sink::Fixed(_) | Sink::Counting(_) => Err(misaligned()),
         }
     }

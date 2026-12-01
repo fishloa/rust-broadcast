@@ -704,12 +704,14 @@ impl<'a> Parse<'a> for AuFormatBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "adaf";
         let (version, flags, body) = full_box_body(bytes, &ADAF, what)?;
-        let mut cursor = 0usize;
-        let fields = take(body, &mut cursor, ADAF_FIELDS_LEN, what)?;
+        let mut r = Reader::at(body, 0usize);
+        let fields = r.bytes(ADAF_FIELDS_LEN, what)?;
         let mut bits = BitReader::new(fields);
-        let selective_encryption = bits.read_bool().map_err(bit_error(what))?;
+        let selective_encryption = bits
+            .read_bool("selective_encryption")
+            .map_err(bit_error(what))?;
         let reserved_bits = narrow_u8(
-            bits.read_bits(ADAF_RESERVED_BITS)
+            bits.read_bits(ADAF_RESERVED_BITS, "reserved_bits")
                 .map_err(bit_error(what))?,
             what,
         )?;
@@ -720,7 +722,7 @@ impl<'a> Parse<'a> for AuFormatBox {
             reserved_bits,
             reserved: fields[U8_LEN],
             iv_length: fields[U8_LEN + U8_LEN],
-            trailing: body[cursor..].to_vec(),
+            trailing: body[r.position()..].to_vec(),
         })
     }
 }
@@ -738,8 +740,14 @@ impl Serialize for AuFormatBox {
         let mut cursor = write_full_box_header(buf, &ADAF, need, self.version, self.flags, false)?;
         let mut first = [0u8; U8_LEN];
         let mut bits = BitWriter::new(&mut first);
-        bits.write_bool(self.selective_encryption)
-            .and_then(|()| bits.write_bits(u64::from(self.reserved_bits), ADAF_RESERVED_BITS))
+        bits.write_bool(self.selective_encryption, "selective_encryption")
+            .and_then(|()| {
+                bits.write_bits(
+                    u64::from(self.reserved_bits),
+                    ADAF_RESERVED_BITS,
+                    "reserved_bits",
+                )
+            })
             .map_err(bit_error("adaf reserved bits"))?;
         put(buf, &mut cursor, &first);
         put(buf, &mut cursor, &[self.reserved, self.iv_length]);
@@ -1463,11 +1471,15 @@ impl<'a> Parse<'a> for BootstrapInfoBox {
         let bootstrap_info_version =
             Reader::at(take(body, &mut cursor, U32_LEN, what)?, 0).u32("bootstrap_info_version")?;
         let mut bits = BitReader::new(take(body, &mut cursor, U8_LEN, what)?);
-        let profile = narrow_u8(bits.read_bits(PROFILE_BITS).map_err(bit_error(what))?, what)?;
-        let live = bits.read_bool().map_err(bit_error(what))?;
-        let update = bits.read_bool().map_err(bit_error(what))?;
+        let profile = narrow_u8(
+            bits.read_bits(PROFILE_BITS, "profile")
+                .map_err(bit_error(what))?,
+            what,
+        )?;
+        let live = bits.read_bool("live").map_err(bit_error(what))?;
+        let update = bits.read_bool("update").map_err(bit_error(what))?;
         let reserved = narrow_u8(
-            bits.read_bits(ABST_RESERVED_BITS)
+            bits.read_bits(ABST_RESERVED_BITS, "reserved")
                 .map_err(bit_error(what))?,
             what,
         )?;
@@ -1553,10 +1565,12 @@ impl Serialize for BootstrapInfoBox {
         put(buf, &mut cursor, &self.bootstrap_info_version.to_be_bytes());
         let mut packed = [0u8; U8_LEN];
         let mut bits = BitWriter::new(&mut packed);
-        bits.write_bits(u64::from(self.profile), PROFILE_BITS)
-            .and_then(|()| bits.write_bool(self.live))
-            .and_then(|()| bits.write_bool(self.update))
-            .and_then(|()| bits.write_bits(u64::from(self.reserved), ABST_RESERVED_BITS))
+        bits.write_bits(u64::from(self.profile), PROFILE_BITS, "profile")
+            .and_then(|()| bits.write_bool(self.live, "live"))
+            .and_then(|()| bits.write_bool(self.update, "update"))
+            .and_then(|()| {
+                bits.write_bits(u64::from(self.reserved), ABST_RESERVED_BITS, "reserved")
+            })
             .map_err(bit_error("abst Profile/Live/Update/Reserved"))?;
         put(buf, &mut cursor, &packed);
         put(buf, &mut cursor, &self.time_scale.to_be_bytes());
@@ -1861,11 +1875,13 @@ impl<'a> Parse<'a> for FragmentRandomAccessBox {
         let (version, flags, body) = full_box_body(bytes, &AFRA, what)?;
         let mut cursor = 0usize;
         let mut bits = BitReader::new(take(body, &mut cursor, U8_LEN, what)?);
-        let long_ids = bits.read_bool().map_err(bit_error(what))?;
-        let long_offsets = bits.read_bool().map_err(bit_error(what))?;
-        let global_entries_present = bits.read_bool().map_err(bit_error(what))?;
+        let long_ids = bits.read_bool("long_ids").map_err(bit_error(what))?;
+        let long_offsets = bits.read_bool("long_offsets").map_err(bit_error(what))?;
+        let global_entries_present = bits
+            .read_bool("global_entries_present")
+            .map_err(bit_error(what))?;
         let reserved = narrow_u8(
-            bits.read_bits(AFRA_RESERVED_BITS)
+            bits.read_bits(AFRA_RESERVED_BITS, "reserved")
                 .map_err(bit_error(what))?,
             what,
         )?;
@@ -1963,10 +1979,12 @@ impl Serialize for FragmentRandomAccessBox {
         let mut cursor = write_full_box_header(buf, &AFRA, need, self.version, self.flags, false)?;
         let mut packed = [0u8; U8_LEN];
         let mut bits = BitWriter::new(&mut packed);
-        bits.write_bool(self.long_ids)
-            .and_then(|()| bits.write_bool(self.long_offsets))
-            .and_then(|()| bits.write_bool(self.global_entries_present))
-            .and_then(|()| bits.write_bits(u64::from(self.reserved), AFRA_RESERVED_BITS))
+        bits.write_bool(self.long_ids, "long_ids")
+            .and_then(|()| bits.write_bool(self.long_offsets, "long_offsets"))
+            .and_then(|()| bits.write_bool(self.global_entries_present, "global_entries_present"))
+            .and_then(|()| {
+                bits.write_bits(u64::from(self.reserved), AFRA_RESERVED_BITS, "reserved")
+            })
             .map_err(bit_error("afra LongIDs/LongOffsets/GlobalEntries/Reserved"))?;
         put(buf, &mut cursor, &packed);
         put(buf, &mut cursor, &self.time_scale.to_be_bytes());

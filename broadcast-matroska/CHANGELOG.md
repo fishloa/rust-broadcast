@@ -12,6 +12,7 @@ All notable changes to this crate are documented here. The format follows
 - The typed `Parse` impls that injected default caps are replaced by `parse_with(bytes, &Limits)`: `Document`, `EbmlHeader`, `EbmlHeaderChild`, `DocTypeExtension` and every master type (`Segment`, `Tracks`, `Tags`, ...); `Element`'s is `Element::parse_at`, and `parse_document_start` takes the `Limits`.
 - `Error::LimitExceeded` carries the shared `broadcast_core::error::LimitExceeded { what, limit, value }` (the caller's limit is now in the error) instead of `{ limit: &str, value }`.
 - `driver::Advance::Cues` is a unit variant: the driver borrows the cue table from the reader (`Reader::cues`) instead of holding a second copy (#4343).
+- The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.
 
 ### Fixed
 

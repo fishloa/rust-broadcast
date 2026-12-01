@@ -16,7 +16,7 @@ use crate::tag::{self, ApduTag};
 use crate::traits::ApduDef;
 use alloc::vec::Vec;
 use broadcast_core::len::need_in;
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::{Parse, ParsePrefix, Serialize};
 
 /// `text()` object (Table 46): a run of `text_char` bytes (EN 300 468 Annex A).
 ///
@@ -49,9 +49,27 @@ impl<'a> Text<'a> {
         }
     }
 
+    /// Serialized length of this `TEXT()` component (tag + length + chars).
+    pub(crate) fn component_len(&self) -> usize {
+        super::apdu_len(self.text_chars.len(), self.length_form)
+    }
+
+    /// Serialize this `TEXT()` component into the front of `buf`.
+    pub(crate) fn serialize_component(&self, buf: &mut [u8]) -> Result<usize> {
+        let mut pos =
+            super::write_apdu_header(self.tag(), self.text_chars.len(), self.length_form, buf)?;
+        buf[pos..pos + self.text_chars.len()].copy_from_slice(self.text_chars);
+        pos += self.text_chars.len();
+        Ok(pos)
+    }
+}
+
+impl<'a> ParsePrefix<'a> for Text<'a> {
+    type Error = Error;
+
     /// Parse a nested `TEXT()` component at the front of `bytes`, returning the
     /// object and the number of bytes it consumed (tag + length + chars).
-    pub(crate) fn parse_component(bytes: &'a [u8]) -> Result<(Self, usize)> {
+    fn parse_prefix(bytes: &'a [u8]) -> Result<(Self, usize)> {
         need_in(bytes, crate::objects::APDU_TAG_LEN, "text component tag")?;
         let t = ApduTag::from_bytes(bytes[0], bytes[1], bytes[crate::objects::APDU_TAG_LEN - 1]);
         let more = match t {
@@ -86,26 +104,12 @@ impl<'a> Text<'a> {
             body_end,
         ))
     }
-
-    /// Serialized length of this `TEXT()` component (tag + length + chars).
-    pub(crate) fn component_len(&self) -> usize {
-        super::apdu_len(self.text_chars.len(), self.length_form)
-    }
-
-    /// Serialize this `TEXT()` component into the front of `buf`.
-    pub(crate) fn serialize_component(&self, buf: &mut [u8]) -> Result<usize> {
-        let mut pos =
-            super::write_apdu_header(self.tag(), self.text_chars.len(), self.length_form, buf)?;
-        buf[pos..pos + self.text_chars.len()].copy_from_slice(self.text_chars);
-        pos += self.text_chars.len();
-        Ok(pos)
-    }
 }
 
 impl<'a> Parse<'a> for Text<'a> {
     type Error = Error;
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        let (t, consumed) = Self::parse_component(bytes)?;
+        let (t, consumed) = Self::parse_prefix(bytes)?;
         // The whole APDU must be exactly this component.
         if consumed != bytes.len() {
             return Err(Error::LengthMismatch(
@@ -413,15 +417,15 @@ impl<'a> Menu<'a> {
             },
         ))?;
         let mut pos = 1usize;
-        let (title, n) = Text::parse_component(&body[pos..])?;
+        let (title, n) = Text::parse_prefix(&body[pos..])?;
         pos += n;
-        let (subtitle, n) = Text::parse_component(&body[pos..])?;
+        let (subtitle, n) = Text::parse_prefix(&body[pos..])?;
         pos += n;
-        let (bottom, n) = Text::parse_component(&body[pos..])?;
+        let (bottom, n) = Text::parse_prefix(&body[pos..])?;
         pos += n;
         let mut choices = Vec::new();
         while pos < body.len() {
-            let (c, n) = Text::parse_component(&body[pos..])?;
+            let (c, n) = Text::parse_prefix(&body[pos..])?;
             pos += n;
             choices.push(c);
         }

@@ -189,6 +189,21 @@ impl TryFrom<u32> for Timescale {
     }
 }
 
+impl TryFrom<u64> for Timescale {
+    type Error = InvalidValue;
+
+    /// A `u64` carrier narrowed at its boundary: a value past 32 bits or a
+    /// `0` is a typed error, never a truncation.
+    fn try_from(v: u64) -> Result<Self, Self::Error> {
+        let narrow = u32::try_from(v).map_err(|_| InvalidValue {
+            field: "timescale",
+            value: v,
+            reason: "timescale does not fit 32 bits",
+        })?;
+        Self::try_new(narrow)
+    }
+}
+
 impl From<Timescale> for i128 {
     fn from(t: Timescale) -> Self {
         i128::from(t.0.get())
@@ -249,6 +264,109 @@ pub fn cmp_ticks(a: i64, a_ts: Timescale, b: i64, b_ts: Timescale) -> core::cmp:
     let a_ts = i128::from(a_ts.get());
     let b_ts = i128::from(b_ts.get());
     (i128::from(a) * b_ts).cmp(&(i128::from(b) * a_ts))
+}
+
+/// `ticks` at `timescale` as a [`Duration`](core::time::Duration), saturating at the longest
+/// duration a `u64` of nanoseconds holds.
+#[must_use]
+pub fn to_duration(ticks: u64, timescale: Timescale, rounding: Rounding) -> core::time::Duration {
+    core::time::Duration::from_nanos(rescale_u64(ticks, timescale, Timescale::NANOS, rounding))
+}
+
+/// `duration` as ticks at `timescale`, saturating at `u64::MAX`.
+#[must_use]
+pub fn from_duration(
+    duration: core::time::Duration,
+    timescale: Timescale,
+    rounding: Rounding,
+) -> u64 {
+    let nanos = i128::try_from(duration.as_nanos()).unwrap_or(i128::MAX);
+    u64::try_from(rescale(nanos, Timescale::NANOS, timescale, rounding)).unwrap_or(u64::MAX)
+}
+
+/// A timestamp with the timescale its ticks are in: the one carrier for the
+/// `(i64, Timescale)` pairs that cross crate APIs.
+///
+/// Equality and order compare the instants, not the representation: one
+/// second at 1 Hz equals 90 000 ticks at 90 kHz ([`cmp_ticks`]).
+#[derive(Debug, Clone, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct MediaTime {
+    ticks: i64,
+    timescale: Timescale,
+}
+
+impl MediaTime {
+    /// `ticks` at `timescale`.
+    #[must_use]
+    pub const fn new(ticks: i64, timescale: Timescale) -> Self {
+        Self { ticks, timescale }
+    }
+
+    /// The tick count.
+    #[must_use]
+    pub const fn ticks(self) -> i64 {
+        self.ticks
+    }
+
+    /// The ticks per second the count is in.
+    #[must_use]
+    pub const fn timescale(self) -> Timescale {
+        self.timescale
+    }
+
+    /// The same instant at timescale `to`, rounded as `rounding` says.
+    #[must_use]
+    pub fn rescale(self, to: Timescale, rounding: Rounding) -> Self {
+        Self::new(rescale_i64(self.ticks, self.timescale, to, rounding), to)
+    }
+
+    /// The instant in microseconds.
+    #[must_use]
+    pub fn to_micros(self, rounding: Rounding) -> i64 {
+        rescale_i64(self.ticks, self.timescale, Timescale::MICROS, rounding)
+    }
+
+    /// The instant as a [`Duration`](core::time::Duration), a negative time as zero.
+    #[must_use]
+    pub fn to_duration(self, rounding: Rounding) -> core::time::Duration {
+        to_duration(
+            u64::try_from(self.ticks).unwrap_or(0),
+            self.timescale,
+            rounding,
+        )
+    }
+
+    /// `self + other` in `self`'s timescale (`other` rescaled as `rounding`
+    /// says), or `None` when the sum overflows `i64`.
+    #[must_use]
+    pub fn checked_add(self, other: Self, rounding: Rounding) -> Option<Self> {
+        let other = other.rescale(self.timescale, rounding);
+        Some(Self::new(
+            self.ticks.checked_add(other.ticks)?,
+            self.timescale,
+        ))
+    }
+}
+
+impl PartialEq for MediaTime {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == core::cmp::Ordering::Equal
+    }
+}
+
+impl Eq for MediaTime {}
+
+impl PartialOrd for MediaTime {
+    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for MediaTime {
+    fn cmp(&self, other: &Self) -> core::cmp::Ordering {
+        cmp_ticks(self.ticks, self.timescale, other.ticks, other.timescale)
+    }
 }
 
 /// [`rescale`] on `i64` ticks, saturating to the `i64` range.
@@ -408,5 +526,59 @@ mod tests {
         assert_eq!(Rounding::Ceil.to_string(), "ceil");
         assert_eq!(Rounding::Nearest.name(), "nearest");
         assert_eq!(Rounding::TowardZero.to_string(), "toward zero");
+    }
+
+    #[test]
+    fn a_u64_timescale_narrows_with_a_typed_error() {
+        assert_eq!(Timescale::try_from(90_000u64), Ok(T90K));
+        assert!(Timescale::try_from(0u64).is_err());
+        assert!(Timescale::try_from(u64::from(u32::MAX) + 1).is_err());
+    }
+
+    #[test]
+    fn durations_and_ticks_convert_both_ways() {
+        let one_and_a_half = core::time::Duration::from_millis(1_500);
+        assert_eq!(
+            from_duration(one_and_a_half, T90K, Rounding::Nearest),
+            135_000
+        );
+        assert_eq!(
+            to_duration(135_000, T90K, Rounding::Nearest),
+            one_and_a_half
+        );
+        assert_eq!(
+            from_duration(core::time::Duration::MAX, T90K, Rounding::Floor),
+            u64::MAX
+        );
+    }
+
+    #[test]
+    fn media_time_orders_by_instant_not_representation() {
+        let second = MediaTime::new(1, T1);
+        let same = MediaTime::new(90_000, T90K);
+        assert_eq!(second, same);
+        assert!(MediaTime::new(90_001, T90K) > second);
+        assert_eq!(second.rescale(T90K, Rounding::Floor).ticks(), 90_000);
+        assert_eq!(second.to_micros(Rounding::Floor), 1_000_000);
+        assert_eq!(
+            second.to_duration(Rounding::Floor),
+            core::time::Duration::from_secs(1)
+        );
+        assert_eq!(
+            MediaTime::new(-5, T90K).to_duration(Rounding::Floor),
+            core::time::Duration::ZERO
+        );
+    }
+
+    #[test]
+    fn media_time_addition_is_checked_and_in_the_receivers_timescale() {
+        let sum = MediaTime::new(90_000, T90K)
+            .checked_add(MediaTime::new(2, T1), Rounding::Floor)
+            .expect("fits");
+        assert_eq!((sum.ticks(), sum.timescale()), (270_000, T90K));
+        assert_eq!(
+            MediaTime::new(i64::MAX, T90K).checked_add(MediaTime::new(1, T90K), Rounding::Floor),
+            None
+        );
     }
 }

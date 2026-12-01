@@ -19,7 +19,7 @@ use alloc::vec::Vec;
 
 use broadcast_core::bits::{BitReader, BitWriter};
 use broadcast_core::len::need_out;
-use broadcast_core::wire::take;
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{OpaqueBox, put};
@@ -324,24 +324,22 @@ impl<'a> Parse<'a> for Vc1SpecificBox {
             return Err(Error::UnexpectedBox { expected: what });
         }
         let body = item.body;
-        let mut c = 0usize;
-        let [profile, level, reserved] =
-            read_fields(take(body, &mut c, 1, what)?, &DEC_SPEC_WIDTHS, what)?;
+        let mut r = Reader::at(body, 0usize);
+        let [profile, level, reserved] = read_fields(r.bytes(1, what)?, &DEC_SPEC_WIDTHS, what)?;
         let config = match profile {
             PROFILE_SIMPLE | PROFILE_MAIN => {
                 let struct_c = Vc1SequenceHeaderC::new(read_fields(
-                    take(body, &mut c, STRUCT_C_LEN, what)?,
+                    r.bytes(STRUCT_C_LEN, what)?,
                     &STRUCT_C_WIDTHS,
                     what,
                 )?);
-                let mut reader = BitReader::new(take(body, &mut c, STRUCT_B_PACKED_LEN, what)?);
+                let mut reader = BitReader::new(r.bytes(STRUCT_B_PACKED_LEN, what)?);
                 let mut b = [0u32; STRUCT_B_WIDTHS.len()];
                 for (slot, &width) in b.iter_mut().zip(&STRUCT_B_WIDTHS) {
                     *slot = read_field(&mut reader, width, what)?;
                 }
                 let [level_b, cbr, res1, hrd_buffer] = b;
-                let mut word =
-                    || -> Result<u32> { Ok(broadcast_core::wire::read_u32(body, &mut c, what)?) };
+                let mut word = || -> Result<u32> { Ok(r.u32(what)?) };
                 let struct_b = Vc1SequenceHeaderB {
                     level: narrow(level_b)?,
                     cbr: narrow(cbr)?,
@@ -353,23 +351,23 @@ impl<'a> Parse<'a> for Vc1SpecificBox {
                 Vc1DecoderConfig::SimpleMain {
                     struct_c,
                     struct_b,
-                    trailing: body[c..].to_vec(),
+                    trailing: body[r.position()..].to_vec(),
                 }
             }
             PROFILE_ADVANCED => {
                 let flags = read_fields(
-                    take(body, &mut c, STRUCT_AP_PACKED_LEN, what)?,
+                    r.bytes(STRUCT_AP_PACKED_LEN, what)?,
                     &STRUCT_AP_WIDTHS,
                     what,
                 )?;
-                let framerate = broadcast_core::wire::read_u32(body, &mut c, what)?;
+                let framerate = r.u32(what)?;
                 Vc1DecoderConfig::Advanced(Vc1AdvDecSpecStruc {
                     flags,
                     framerate,
-                    seqhdr_ephdr: body[c..].to_vec(),
+                    seqhdr_ephdr: body[r.position()..].to_vec(),
                 })
             }
-            _ => Vc1DecoderConfig::Reserved(body[c..].to_vec()),
+            _ => Vc1DecoderConfig::Reserved(body[r.position()..].to_vec()),
         };
         Ok(Self {
             profile,

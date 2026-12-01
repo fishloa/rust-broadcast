@@ -279,7 +279,7 @@ pub struct AatfFrame<'a> {
 }
 
 fn rd(r: &mut BitReader<'_>, n: u32, what: &'static str) -> Result<u64> {
-    r.read_bits(n).map_err(|e| e.into_error(what))
+    r.read_bits(n, what).map_err(|e| e.into_error())
 }
 
 impl<'a> AatfFrame<'a> {
@@ -491,7 +491,7 @@ impl<'a> AatfFrame<'a> {
         {
             let mut w = BitWriter::new(&mut buf[..hdr_bytes]);
             let mut put = |v: u64, n: u32, field: &'static str| -> Result<()> {
-                w.write_bits(v, n)
+                w.write_bits(v, n, "v")
                     .map_err(|_| bad(field, v, "exceeds its bit width"))
             };
             put(u64::from(AATF_SYNCWORD), SYNCWORD_BITS, "syncword")?;

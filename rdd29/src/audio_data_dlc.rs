@@ -70,7 +70,9 @@ impl<'a> Parse<'a> for AudioDataDlc<'a> {
         let mut r = BitReader::new(bytes);
         let audio_data_id =
             read_plex(&mut r, AUDIO_DATA_ID_BITS, "AudioDataDLC.AudioDataID")? as u32;
-        let dlc_size = r.read_bits(DLC_SIZE_BITS).ctx("AudioDataDLC.DLCSize")? as usize;
+        let dlc_size = r
+            .read_bits(DLC_SIZE_BITS, "dlc_size")
+            .ctx("AudioDataDLC.DLCSize")? as usize;
         debug_assert!(r.is_byte_aligned());
         let payload_start = r.bits_read() / BITS_PER_BYTE;
         let payload_end = payload_start
@@ -119,7 +121,7 @@ impl Serialize for AudioDataDlc<'_> {
                 AUDIO_DATA_ID_BITS,
                 "AudioDataDLC.AudioDataID",
             )?;
-            w.write_bits(self.payload.len() as u64, DLC_SIZE_BITS)
+            w.write_bits(self.payload.len() as u64, DLC_SIZE_BITS, "payload")
                 .ctx("AudioDataDLC.DLCSize")?;
             debug_assert!(w.is_byte_aligned());
             header_len = w.bits_written() / BITS_PER_BYTE;

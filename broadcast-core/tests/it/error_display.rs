@@ -143,6 +143,7 @@ fn length_mismatch_display() {
 fn bit_error_out_of_bounds_display() {
     assert_eq!(
         BitError::OutOfBounds {
+            what: "field",
             needed_bits: 17,
             remaining_bits: 6
         }
@@ -154,7 +155,11 @@ fn bit_error_out_of_bounds_display() {
 #[test]
 fn bit_error_too_many_bits_display() {
     assert_eq!(
-        BitError::TooManyBits { requested: 65 }.to_string(),
+        BitError::TooManyBits {
+            what: "field",
+            requested: 65
+        }
+        .to_string(),
         "requested 65 bits exceeds the 64-bit carrier"
     );
 }
@@ -163,6 +168,7 @@ fn bit_error_too_many_bits_display() {
 fn bit_error_value_too_wide_display() {
     assert_eq!(
         BitError::ValueTooWide {
+            what: "field",
             value: 0x1FF,
             bits: 8
         }

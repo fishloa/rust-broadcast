@@ -319,23 +319,23 @@ impl ColourFormatEnhancement {
         let mut inputs = Vec::with_capacity(reference_count);
         for _ in 0..reference_count {
             let flag = reader
-                .read_bits(PACKED_FLAG_BITS)
+                .read_bits(PACKED_FLAG_BITS, "flag")
                 .map_err(|_| Error::InvalidInput("cfen packed flag"))?;
             let is_packed = flag & PACKED_FLAG_MASK != 0;
             let reserved = u8::try_from((flag >> PACKED_IS_PACKED_BITS) & PACKED_RESERVED_MASK)
                 .map_err(|_| Error::InvalidInput("cfen packed flag"))?;
             if is_packed {
                 let cols = reader
-                    .read_bits(PACKED_COLS_BITS)
+                    .read_bits(PACKED_COLS_BITS, "cols")
                     .map_err(|_| Error::InvalidInput("cfen num_cols_minus1"))?;
                 let rows = reader
-                    .read_bits(PACKED_ROWS_BITS)
+                    .read_bits(PACKED_ROWS_BITS, "rows")
                     .map_err(|_| Error::InvalidInput("cfen num_rows_minus1"))?;
                 let hor = reader
-                    .read_bits(PACKED_HOR_BAND_BITS)
+                    .read_bits(PACKED_HOR_BAND_BITS, "hor")
                     .map_err(|_| Error::InvalidInput("cfen hor_guard_band_mul2"))?;
                 let ver = reader
-                    .read_bits(PACKED_VER_BAND_BITS)
+                    .read_bits(PACKED_VER_BAND_BITS, "ver")
                     .map_err(|_| Error::InvalidInput("cfen ver_guard_band_mul2"))?;
                 let partitions = (cols as usize + 1)
                     .checked_mul(rows as usize + 1)
@@ -344,7 +344,7 @@ impl ColourFormatEnhancement {
                 for _ in 0..partitions {
                     ids.push(
                         reader
-                            .read_bits(CHANNEL_ID_BITS)
+                            .read_bits(CHANNEL_ID_BITS, "channel_id")
                             .map_err(|_| Error::InvalidInput("cfen packed_channel_id"))?
                             as u8,
                     );
@@ -355,7 +355,7 @@ impl ColourFormatEnhancement {
                 inputs.push(input);
             } else {
                 let channel = reader
-                    .read_bits(CHANNEL_ID_BITS)
+                    .read_bits(CHANNEL_ID_BITS, "channel")
                     .map_err(|_| Error::InvalidInput("cfen channel_id"))?;
                 let mut input = ColourFormatInput::whole(channel as u8);
                 input.reserved = reserved;
@@ -390,7 +390,7 @@ impl broadcast_core::Serialize for ColourFormatEnhancement {
             )?;
             let flag = reserved << PACKED_IS_PACKED_BITS | u64::from(input.is_packed);
             writer
-                .write_bits(flag, PACKED_FLAG_BITS)
+                .write_bits(flag, PACKED_FLAG_BITS, "flag")
                 .map_err(|_| Error::InvalidInput("cfen packed flag"))?;
             if input.is_packed {
                 for (value, bits, mask, what) in [
@@ -420,17 +420,17 @@ impl broadcast_core::Serialize for ColourFormatEnhancement {
                     ),
                 ] {
                     writer
-                        .write_bits(fit_mask(value, mask, what)?, bits)
+                        .write_bits(fit_mask(value, mask, what)?, bits, what)
                         .map_err(|_| Error::InvalidInput(what))?;
                 }
                 for id in &input.packed_channel_ids {
                     writer
-                        .write_bits(u64::from(*id), CHANNEL_ID_BITS)
+                        .write_bits(u64::from(*id), CHANNEL_ID_BITS, "channel_id")
                         .map_err(|_| Error::InvalidInput("cfen packed_channel_id"))?;
                 }
             } else {
                 writer
-                    .write_bits(u64::from(input.channel_id), CHANNEL_ID_BITS)
+                    .write_bits(u64::from(input.channel_id), CHANNEL_ID_BITS, "channel_id")
                     .map_err(|_| Error::InvalidInput("cfen channel_id"))?;
             }
         }

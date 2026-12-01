@@ -17,7 +17,6 @@ use alloc::vec::Vec;
 use broadcast_core::wire::Reader;
 
 use broadcast_core::len::need_out;
-use broadcast_core::wire::read_u32;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{
@@ -597,13 +596,13 @@ impl<'a> Parse<'a> for EquirectangularProjectionBox {
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let (tail, f) = split_full(bytes, &EQUI, EQUI_FIELDS_LEN, "equi")?;
-        let mut c = 0usize;
+        let mut r = Reader::at(f, 0usize);
         Ok(Self {
             tail,
-            projection_bounds_top: read_u32(f, &mut c, "equi")?,
-            projection_bounds_bottom: read_u32(f, &mut c, "equi")?,
-            projection_bounds_left: read_u32(f, &mut c, "equi")?,
-            projection_bounds_right: read_u32(f, &mut c, "equi")?,
+            projection_bounds_top: r.u32("equi")?,
+            projection_bounds_bottom: r.u32("equi")?,
+            projection_bounds_left: r.u32("equi")?,
+            projection_bounds_right: r.u32("equi")?,
         })
     }
 }
@@ -688,11 +687,11 @@ impl<'a> Parse<'a> for CubemapProjectionBox {
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let (tail, f) = split_full(bytes, &CBMP, CBMP_FIELDS_LEN, "cbmp")?;
-        let mut c = 0usize;
+        let mut r = Reader::at(f, 0usize);
         Ok(Self {
             tail,
-            layout: CubemapLayout::from_code(read_u32(f, &mut c, "cbmp")?),
-            padding: read_u32(f, &mut c, "cbmp")?,
+            layout: CubemapLayout::from_code(r.u32("cbmp")?),
+            padding: r.u32("cbmp")?,
         })
     }
 }
@@ -776,12 +775,12 @@ impl<'a> Parse<'a> for MeshProjectionBox {
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let (tail, f) = split_full(bytes, &MSHP, MSHP_FIELDS_LEN, "mshp")?;
-        let mut c = 0usize;
+        let mut r = Reader::at(f, 0usize);
         Ok(Self {
             version: tail.version,
             flags: tail.flags,
-            crc: read_u32(f, &mut c, "mshp")?,
-            encoding: MeshEncoding::from_code(read_u32(f, &mut c, "mshp")?),
+            crc: r.u32("mshp")?,
+            encoding: MeshEncoding::from_code(r.u32("mshp")?),
             payload: tail.trailing,
         })
     }

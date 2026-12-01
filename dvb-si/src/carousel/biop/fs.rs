@@ -12,6 +12,7 @@ use super::message::{BiopMessage, DirectoryMessage};
 use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
+use broadcast_core::ParsePrefix;
 
 // ── CarouselObject ────────────────────────────────────────────────────────────
 
@@ -88,7 +89,7 @@ pub struct CarouselFs {
 impl CarouselFs {
     /// Build a `CarouselFs` from module `(module_id, data)` pairs.
     ///
-    /// Each module's bytes are walked via `BiopMessage::parse_at`.
+    /// Each module's bytes are walked via `BiopMessage::parse_prefix`.
     /// Unknown message kinds are silently skipped.
     pub fn from_modules(modules: &[(u16, &[u8])]) -> Self {
         let mut objects: BTreeMap<ObjectKey, CarouselObject> = BTreeMap::new();
@@ -98,7 +99,7 @@ impl CarouselFs {
             let mut pos = 0;
             while pos < data.len() {
                 let remaining = &data[pos..];
-                match BiopMessage::parse_at(remaining) {
+                match BiopMessage::parse_prefix(remaining) {
                     Ok((msg, consumed)) => {
                         let (obj_key_bytes, obj) = extract_object(module_id, &msg);
                         if let Some(obj) = obj {

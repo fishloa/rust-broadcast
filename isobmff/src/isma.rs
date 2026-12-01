@@ -266,12 +266,14 @@ impl<'a> Parse<'a> for SampleFormatBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "iSFM";
         let (version, flags, body) = full_box_body(bytes, &ISFM, what)?;
-        let mut cursor = 0usize;
-        let fields = take(body, &mut cursor, SAMPLE_FORMAT_LEN, what)?;
+        let mut r = Reader::at(body, 0usize);
+        let fields = r.bytes(SAMPLE_FORMAT_LEN, what)?;
         let mut bits = BitReader::new(fields);
-        let selective_encryption = bits.read_bool().map_err(|_| Error::InvalidInput(what))?;
+        let selective_encryption = bits
+            .read_bool("selective_encryption")
+            .map_err(|_| Error::InvalidInput(what))?;
         let reserved = bits
-            .read_bits(SELECTIVE_RESERVED_BITS)
+            .read_bits(SELECTIVE_RESERVED_BITS, "reserved")
             .ok()
             .and_then(|v| u8::try_from(v).ok())
             .ok_or(Error::InvalidInput(what))?;
@@ -282,7 +284,7 @@ impl<'a> Parse<'a> for SampleFormatBox {
             reserved,
             key_indicator_length: fields[U8_LEN],
             iv_length: fields[U8_LEN + U8_LEN],
-            trailing: body[cursor..].to_vec(),
+            trailing: body[r.position()..].to_vec(),
         })
     }
 }
@@ -300,8 +302,14 @@ impl Serialize for SampleFormatBox {
         let mut cursor = write_full_box_header(buf, &ISFM, need, self.version, self.flags, false)?;
         let mut first = [0u8; U8_LEN];
         let mut bits = BitWriter::new(&mut first);
-        bits.write_bool(self.selective_encryption)
-            .and_then(|()| bits.write_bits(u64::from(self.reserved), SELECTIVE_RESERVED_BITS))
+        bits.write_bool(self.selective_encryption, "selective_encryption")
+            .and_then(|()| {
+                bits.write_bits(
+                    u64::from(self.reserved),
+                    SELECTIVE_RESERVED_BITS,
+                    "reserved",
+                )
+            })
             .map_err(|_| Error::InvalidInput("iSFM reserved"))?;
         put(buf, &mut cursor, &first);
         put(
@@ -355,11 +363,11 @@ impl<'a> Parse<'a> for SaltBox {
         if item.four_cc() != ISLT {
             return Err(Error::InvalidInput(what));
         }
-        let mut cursor = 0usize;
-        let salt = Reader::at(take(item.body, &mut cursor, U64_LEN, what)?, 0).u64("u64 field")?;
+        let mut r = Reader::at(item.body, 0usize);
+        let salt = Reader::at(r.bytes(U64_LEN, what)?, 0).u64("u64 field")?;
         Ok(Self {
             salt,
-            trailing: item.body[cursor..].to_vec(),
+            trailing: item.body[r.position()..].to_vec(),
         })
     }
 }

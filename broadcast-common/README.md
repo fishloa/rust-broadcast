@@ -36,7 +36,7 @@ the specification each primitive follows.
 | ETSI TS 102 773 | V1.4.1 | Annex A CRC-32 for T2-MI packets (same `crc32_mpeg2`) | Full for the CRC | The packet format is in `dvb-t2mi`. |
 | ETSI EN 300 706 | V1.2.1 | §8.1 odd-parity protected byte (`parity`) | Partial: parity primitive only | Also used for CEA-608 line-21 bytes. Detect-only by design. |
 | ISO/IEC 23001-7 (CENC) | not pinned (not vendored; unverified) | §4 `schm.scheme_type` identity: `cenc`, `cbcs` (`cenc::CencScheme`) | Scheme identity only | Crypto boxes live in `transmux`; `#EXT-X-KEY` signalling in `broadcast-hls`. |
-| RFC 1982 serial-number arithmetic | n/a | `seq::SeqSpace` wrap-safe sequence comparison (RTP 16-bit, SRT 31-bit) | Comparable, not spec-cited | Implementation policy, not defined by RTP/SRT. |
+| RFC 1982 serial-number arithmetic | n/a | `modular::Modulus` wrap-safe sequence comparison (RTP 16-bit, SRT 31-bit) | Comparable, not spec-cited | Implementation policy, not defined by RTP/SRT. |
 
 The runtime and HTTP helpers (`backoff`, `timeouts`, `abr`, `net`, `range`, `content_range`, `http_date`, `url_ref`, ...) live in the separate `broadcast-net` crate.
 
@@ -120,9 +120,9 @@ Runnable examples: `cargo run -p broadcast-common --example crc_and_bcd` and
 | `clock33` | `Clock33` (validated 33-bit 90 kHz sample: `try_new`, `ZERO`, `wrapping_add`, `wrapping_add_signed`, `signed_distance_to`) and `Clock27` (`base * 300 + ext` 27 MHz value: strict `from_parts`/`from_27mhz`, lossless `from_wire_parts`, checked `to_clock27`/`is_valid`, `ticks`, `signed_distance_to`), the workspace's one PTS/DTS and PCR/ESCR/SCR representation, with `ClockOutOfRange`; `WRAP_33BIT`, `unwrap_delta`, `wrapping_forward_distance`, `add`, `add_signed`, `signed_distance`; PCR: `PTS_HZ`, `PCR_HZ`, `PCR_EXT_MODULUS`, `PCR_WRAP_27MHZ`, `pcr_from_parts`, `pcr_split`, `pcr_forward_distance`, `pcr_signed_distance`; marker-bit timestamp field: `Marked`, `MARKERS_ALL_SET`, `unpack_marked`, `pack_marked`, `pack_marked_with` |
 | `error` | The shared failure kinds (`BufferTooShort`, `OutputBufferTooSmall`, `FieldOverflow`, `CrcMismatch`, `InvalidSync`, `ReservedBits`, `InvalidValue`, `InvalidField`, `UnsupportedVersion`, `LengthMismatch`) that crate error enums wrap with `#[error(transparent)]` + `#[from]` |
 | `len` | `FieldOverflow`, `fit_bits`, `fit_mask`, `fit_u8`, `fit_u16`, `fit_u24`, `fit_u32`: checked width narrowing for serializers |
+| `modular` | `Modulus` (`new::<BITS>`, `try_new`, `add`, `forward`, `signed`, `lt`/`leq`/`gt`/`geq`, `is_tie`, `in_closed_range`, `extend_near`) and `Unwrapper`: wrap-safe arithmetic on 16/31/32/33-bit counters |
 | `parity` | `has_odd_parity`, `set_odd_parity`, `strip_parity` |
 | `hex` | `hex_encode`, `hex_encode_upper`, `hex_decode` (even-length hex of either case, else `None`), `hex_decode_into` (exactly `2 * out.len()` digits into a fixed slice, typed `HexDecodeError`) |
-| `seq` | `SeqSpace` (`add`, `diff`, `lt`/`leq`/`gt`/`geq`, `in_closed_range`), `MAX_SEQ_BITS` |
 | `cenc` | `CencScheme` (`from_four_cc`, `name`), `SCHEME_CENC`, `SCHEME_CBCS` |
 | `stage` | `Stage` (`feed`/`poll`/`finish`, `next_deadline`/`on_deadline`, `demand`), `Timestamp` (monotonic microseconds, saturating arithmetic), `Demand` |
 | `bounded` | `read_bounded`, `read_file_bounded`, `read_file_bounded_string` under a named `Limit` (`Limit::new`), `BoundedReadError` (`TooLarge { limit_name, limit_bytes }`, `Io`, `NotUtf8`): the one whole-document read, so a wrong or hostile path cannot exhaust memory |

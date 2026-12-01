@@ -16,13 +16,14 @@ use broadcast_core::traits::Serialize;
 fn skipping_the_exact_remaining_bits_lands_on_the_end() {
     let mut reader = BitReader::new(&[0b1010_1100, 0b0011_0101]);
     assert_eq!(reader.bits_remaining(), 16);
-    assert!(reader.skip_bits(16).is_ok());
+    assert!(reader.skip_bits(16, "field").is_ok());
     assert_eq!(reader.bits_remaining(), 0);
 
     let mut reader = BitReader::new(&[0b1010_1100, 0b0011_0101]);
     assert_eq!(
-        reader.skip_bits(17).err(),
+        reader.skip_bits(17, "field").err(),
         Some(BitError::OutOfBounds {
+            what: "field",
             needed_bits: 17,
             remaining_bits: 16,
         })
@@ -30,11 +31,11 @@ fn skipping_the_exact_remaining_bits_lands_on_the_end() {
     assert_eq!(reader.bits_remaining(), 0, "a failed skip leaves the end");
 
     let mut reader = BitReader::new(&[0xAA]);
-    assert!(reader.skip_bits(3).is_ok());
+    assert!(reader.skip_bits(3, "field").is_ok());
     assert_eq!(reader.bits_remaining(), 5);
-    assert!(reader.skip_bits(5).is_ok());
+    assert!(reader.skip_bits(5, "field").is_ok());
     assert_eq!(reader.bits_remaining(), 0);
-    assert!(reader.skip_bits(0).is_ok());
+    assert!(reader.skip_bits(0, "field").is_ok());
 }
 
 #[test]
@@ -42,9 +43,13 @@ fn a_writer_reports_byte_alignment_from_its_cursor() {
     let mut buf = [0u8; 2];
     let mut writer = BitWriter::new(&mut buf);
     assert!(writer.is_byte_aligned());
-    writer.write_bits(0b101, 3).expect("three bits fit");
+    writer
+        .write_bits(0b101, 3, "field")
+        .expect("three bits fit");
     assert!(!writer.is_byte_aligned());
-    writer.write_bits(0b10101, 5).expect("five more bits fit");
+    writer
+        .write_bits(0b10101, 5, "field")
+        .expect("five more bits fit");
     assert!(writer.is_byte_aligned());
     assert_eq!(buf, [0b1011_0101, 0]);
 }

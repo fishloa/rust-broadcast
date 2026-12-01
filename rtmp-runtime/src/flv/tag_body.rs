@@ -413,13 +413,16 @@ impl Serialize for VideoTagHeader<'_> {
             ));
         }
         let mut w = Writer::new(buf);
-        w.u8((self.frame_type.to_code() << FRAME_TYPE_SHIFT)
-            | (self.codec_id.to_code() & CODEC_ID_MASK))?;
+        w.u8(
+            (self.frame_type.to_code() << FRAME_TYPE_SHIFT)
+                | (self.codec_id.to_code() & CODEC_ID_MASK),
+            "FLV video tag frame type",
+        )?;
         if let Some(packet_type) = self.avc_packet_type() {
-            w.u8(packet_type.to_code())?;
+            w.u8(packet_type.to_code(), "FLV video tag packet type")?;
             w.i24::<RtmpError>(self.composition_time(), "FLV CompositionTime")?;
         }
-        w.bytes(self.data)?;
+        w.bytes(self.data, "FLV video tag data")?;
         Ok(len)
     }
 }

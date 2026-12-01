@@ -20,6 +20,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `OnMetadataTrack` is deleted: `OnMetadata::new` and `OnMetadata::with_session` take `&[PublishTrack]`, so one descriptor serves the `onMetaData` body and the publish sequence headers (#4426).
 
 - Chunk and AMF0 bounds are the caller's (#4386): `ChunkLimits` (`ChunkAssembler::with_limits`) and `Amf0Limits` (`Amf0Value::parse_with`, `amf0_parse_values_with`); `Command::parse` and `Command::parse_with_diagnostics` take an `Amf0Limits`; `RtmpServerConfig`/`RtmpClientConfig` replace `max_in_progress_bytes` with `chunk_limits` and add `amf0_limits` (their `Default` keeps the values the crate always used, `DEFAULT_CHUNK_LIMITS` and `DEFAULT_AMF0_LIMITS`). `ChunkAssembler::new`, `Parse for Amf0Value` and `amf0_parse_values` remain, bound to the defaults, until their remaining callers (`transmux`, `flv`) take limits.
+- Serialisers write through `wire::Writer` with a field name, so a short output buffer reports which RTMP or FLV field it was filling in `OutputBufferTooSmall.what`.
 
 ### Breaking
 

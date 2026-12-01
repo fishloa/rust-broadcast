@@ -192,42 +192,45 @@ impl TrackFragmentHeaderBox {
 
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         let (version, flags) = read_ver_flags(body)?;
-        let mut c = FULLBOX_EXTRA_SIZE;
-        need_in(body, c + core::mem::size_of::<u32>(), "tfhd.track_id")?;
-        let tid = read_u32(body, &mut c, "tfhd.track_id")?;
+        let mut r = Reader::at(body, FULLBOX_EXTRA_SIZE);
+        need_in(
+            body,
+            r.position() + core::mem::size_of::<u32>(),
+            "tfhd.track_id",
+        )?;
+        let tid = r.u32("tfhd.track_id")?;
 
         let v_bdo = if flags & TFHD_BASE_DATA_OFFSET_PRESENT != 0 {
-            need_in(body, c + core::mem::size_of::<u64>(), "tfhd.bdo")?;
-            let v = Reader::at(body, c).u64("tfhd.bdo")?;
-            c += core::mem::size_of::<u64>();
+            need_in(body, r.position() + core::mem::size_of::<u64>(), "tfhd.bdo")?;
+            let v = r.u64("tfhd.bdo")?;
             Some(v)
         } else {
             None
         };
         let v_sdi = if flags & TFHD_SAMPLE_DESCRIPTION_INDEX_PRESENT != 0 {
-            need_in(body, c + core::mem::size_of::<u32>(), "tfhd.sdi")?;
-            let v = read_u32(body, &mut c, "tfhd.sdi")?;
+            need_in(body, r.position() + core::mem::size_of::<u32>(), "tfhd.sdi")?;
+            let v = r.u32("tfhd.sdi")?;
             Some(v)
         } else {
             None
         };
         let v_dsd = if flags & TFHD_DEFAULT_SAMPLE_DURATION_PRESENT != 0 {
-            need_in(body, c + core::mem::size_of::<u32>(), "tfhd.dsd")?;
-            let v = read_u32(body, &mut c, "tfhd.dsd")?;
+            need_in(body, r.position() + core::mem::size_of::<u32>(), "tfhd.dsd")?;
+            let v = r.u32("tfhd.dsd")?;
             Some(v)
         } else {
             None
         };
         let v_dss = if flags & TFHD_DEFAULT_SAMPLE_SIZE_PRESENT != 0 {
-            need_in(body, c + core::mem::size_of::<u32>(), "tfhd.dss")?;
-            let v = read_u32(body, &mut c, "tfhd.dss")?;
+            need_in(body, r.position() + core::mem::size_of::<u32>(), "tfhd.dss")?;
+            let v = r.u32("tfhd.dss")?;
             Some(v)
         } else {
             None
         };
         let v_dsf = if flags & TFHD_DEFAULT_SAMPLE_FLAGS_PRESENT != 0 {
-            need_in(body, c + core::mem::size_of::<u32>(), "tfhd.dsf")?;
-            Some(read_u32(body, &mut c, "tfhd.dsf")?)
+            need_in(body, r.position() + core::mem::size_of::<u32>(), "tfhd.dsf")?;
+            Some(r.u32("tfhd.dsf")?)
         } else {
             None
         };
@@ -240,7 +243,7 @@ impl TrackFragmentHeaderBox {
             default_sample_duration: v_dsd,
             default_sample_size: v_dss,
             default_sample_flags: v_dsf,
-            trailing: body[c..].to_vec(),
+            trailing: body[r.position()..].to_vec(),
         })
     }
 }

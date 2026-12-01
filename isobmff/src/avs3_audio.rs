@@ -270,7 +270,7 @@ broadcast_core::impl_spec_display!(Ca3Config);
 
 fn parse_ga(r: &mut BitReader<'_>) -> Result<Avs3AudioGaConfig> {
     let w = "dca3 GA config";
-    let rd = |r: &mut BitReader<'_>, n: u32| r.read_bits(n).map_err(|_| short(w));
+    let rd = |r: &mut BitReader<'_>, n: u32| r.read_bits(n, "rd").map_err(|_| short(w));
     let sampling_frequency_index = rd(r, SAMPLING_FREQUENCY_INDEX_BITS)? as u8;
     let nn_type = rd(r, NN_TYPE_BITS)? as u8;
     let reserved = rd(r, 1)? as u8;
@@ -316,7 +316,7 @@ fn parse_ga(r: &mut BitReader<'_>) -> Result<Avs3AudioGaConfig> {
 
 fn parse_gh(r: &mut BitReader<'_>) -> Result<Avs3AudioGhConfig> {
     let w = "dca3 GH config";
-    let rd = |r: &mut BitReader<'_>, n: u32| r.read_bits(n).map_err(|_| short(w));
+    let rd = |r: &mut BitReader<'_>, n: u32| r.read_bits(n, "rd").map_err(|_| short(w));
     let sampling_frequency_index = rd(r, SAMPLING_FREQUENCY_INDEX_BITS)? as u8;
     let anc_data_index = rd(r, 1)? != 0;
     let coding_profile = rd(r, CODING_PROFILE_BITS)? as u8;
@@ -347,7 +347,7 @@ fn parse_gh(r: &mut BitReader<'_>) -> Result<Avs3AudioGhConfig> {
 
 fn parse_ll(r: &mut BitReader<'_>) -> Result<Avs3AudioLlConfig> {
     let w = "dca3 LL config";
-    let rd = |r: &mut BitReader<'_>, n: u32| r.read_bits(n).map_err(|_| short(w));
+    let rd = |r: &mut BitReader<'_>, n: u32| r.read_bits(n, "rd").map_err(|_| short(w));
     let sampling_frequency_index = rd(r, SAMPLING_FREQUENCY_INDEX_BITS)? as u8;
     let sampling_frequency = if sampling_frequency_index == SAMPLING_FREQUENCY_INDEX_EXPLICIT {
         Some(rd(r, SAMPLING_FREQUENCY_BITS)? as u32)
@@ -386,7 +386,7 @@ impl<'a> Parse<'a> for Ca3SpecificBox {
         }))?;
         let id = first >> AUDIO_CODEC_ID_SHIFT;
         let mut r = BitReader::new(bytes);
-        r.skip_bits(AUDIO_CODEC_ID_BITS as usize)
+        r.skip_bits(AUDIO_CODEC_ID_BITS as usize, "dca3 body")
             .map_err(|_| short("dca3 body"))?;
         let config = match id {
             2 => Ca3Config::GeneralBitrate(parse_ga(&mut r)?),

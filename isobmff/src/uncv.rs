@@ -662,18 +662,18 @@ impl<'a> Parse<'a> for ComponentPaletteBox {
         let what = "cpal";
         let (version, flags, body) = full_box_body(bytes, &CPAL, what)?;
         let count = usize::from(Reader::at(body, 0).u16(what)?);
-        let mut cursor = U16_LEN;
-        let components: Vec<PaletteComponent> =
-            take(body, &mut cursor, count * CPAL_COMPONENT_LEN, what)?
-                .chunks_exact(CPAL_COMPONENT_LEN)
-                .map(|c| {
-                    Ok(PaletteComponent {
-                        component_index: Reader::new(c).u32(what)?,
-                        bit_depth_minus_one: c[U32_LEN],
-                        format: c[U32_LEN + 1],
-                    })
+        let mut r = Reader::at(body, U16_LEN);
+        let components: Vec<PaletteComponent> = r
+            .bytes(count * CPAL_COMPONENT_LEN, what)?
+            .chunks_exact(CPAL_COMPONENT_LEN)
+            .map(|c| {
+                Ok(PaletteComponent {
+                    component_index: Reader::new(c).u32(what)?,
+                    bit_depth_minus_one: c[U32_LEN],
+                    format: c[U32_LEN + 1],
                 })
-                .collect::<Result<_>>()?;
+            })
+            .collect::<Result<_>>()?;
         if components
             .iter()
             .any(|c| c.value_len() > PALETTE_VALUE_MAX_LEN)
@@ -681,18 +681,17 @@ impl<'a> Parse<'a> for ComponentPaletteBox {
             return Err(Error::InvalidInput("cpal value wider than 64 bits"));
         }
         let row_len: usize = components.iter().map(|c| c.value_len()).sum();
-        let values_count = Reader::at(body, cursor).u32(what)? as usize;
-        cursor += U32_LEN;
+        let values_count = r.u32(what)? as usize;
         if row_len == 0 && values_count != 0 {
             return Err(Error::InvalidInput("cpal values with no palette component"));
         }
-        crate::box_support::check_entry_count(body.len() - cursor, row_len, values_count, what)?;
-        let table = take(
-            body,
-            &mut cursor,
-            values_count.saturating_mul(row_len),
+        crate::box_support::check_entry_count(
+            body.len() - r.position(),
+            row_len,
+            values_count,
             what,
         )?;
+        let table = r.bytes(values_count.saturating_mul(row_len), what)?;
         let mut at = 0usize;
         let values = (0..values_count)
             .map(|_| {
@@ -714,7 +713,7 @@ impl<'a> Parse<'a> for ComponentPaletteBox {
             flags,
             components,
             values,
-            trailing: body[cursor..].to_vec(),
+            trailing: body[r.position()..].to_vec(),
         })
     }
 }
@@ -869,9 +868,9 @@ impl<'a> Parse<'a> for ComponentPatternBox {
         let (version, flags, body) = full_box_body(bytes, &CPAT, what)?;
         let width = Reader::at(body, 0).u16(what)?;
         let height = Reader::at(body, U16_LEN).u16(what)?;
-        let mut cursor = U16_LEN + U16_LEN;
+        let mut r = Reader::at(body, U16_LEN + U16_LEN);
         let cells = usize::from(width) * usize::from(height);
-        let table = take(body, &mut cursor, cells * CPAT_CELL_LEN, what)?;
+        let table = r.bytes(cells * CPAT_CELL_LEN, what)?;
         Ok(Self {
             version,
             flags,
@@ -887,7 +886,7 @@ impl<'a> Parse<'a> for ComponentPatternBox {
                     })
                 })
                 .collect::<Result<_>>()?,
-            trailing: body[cursor..].to_vec(),
+            trailing: body[r.position()..].to_vec(),
         })
     }
 }
@@ -1156,13 +1155,13 @@ impl<'a> Parse<'a> for ChromaLocationBox {
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let (version, flags, body) = full_box_body(bytes, &CLOC, "cloc")?;
-        let mut cursor = 0usize;
-        let chroma_location = take(body, &mut cursor, U8_LEN, "cloc")?[0];
+        let mut r = Reader::at(body, 0usize);
+        let chroma_location = r.bytes(U8_LEN, "cloc")?[0];
         Ok(Self {
             version,
             flags,
             chroma_location,
-            trailing: body[cursor..].to_vec(),
+            trailing: body[r.position()..].to_vec(),
         })
     }
 }
@@ -1250,14 +1249,14 @@ impl<'a> Parse<'a> for FramePackingInfoBox {
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let (version, flags, body) = full_box_body(bytes, &FPAC, "fpac")?;
-        let mut cursor = 0usize;
-        let fields = take(body, &mut cursor, U16_LEN, "fpac")?;
+        let mut r = Reader::at(body, 0usize);
+        let fields = r.bytes(U16_LEN, "fpac")?;
         Ok(Self {
             version,
             flags,
             packing: fields[0],
             quincunx: fields[1],
-            trailing: body[cursor..].to_vec(),
+            trailing: body[r.position()..].to_vec(),
         })
     }
 }

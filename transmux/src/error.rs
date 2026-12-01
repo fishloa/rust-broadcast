@@ -341,15 +341,10 @@ pub enum Error {
         limit: u64,
     },
 
-    /// A count or size read from the input exceeded a configured
-    /// [`isobmff::Limits`] cap before anything was allocated from it.
-    #[error("{what} exceeds the configured limit of {limit}")]
-    LimitExceeded {
-        /// Which quantity exceeded its cap.
-        what: &'static str,
-        /// The cap it exceeded.
-        limit: u64,
-    },
+    /// A count or size read from the input exceeded a caller-supplied
+    /// limit before anything was allocated from it.
+    #[error(transparent)]
+    LimitExceeded(#[from] broadcast_core::error::LimitExceeded),
 
     /// A buffered fragment would exceed
     /// [`isobmff::Limits::max_fragment_bytes`], so the writer refused the push
@@ -647,10 +642,7 @@ impl From<isobmff::Error> for Error {
                 Error::ZeroWidthTrunBudgetExceeded { limit }
             }
             I::SampleDataBudgetExceeded { limit } => Error::SampleDataBudgetExceeded { limit },
-            I::LimitExceeded(exceeded) => Error::LimitExceeded {
-                what: exceeded.what,
-                limit: exceeded.limit,
-            },
+            I::LimitExceeded(exceeded) => Error::LimitExceeded(exceeded),
             I::FragmentTooLarge { limit } => Error::FragmentTooLarge { limit },
             I::MoovAfterMdatForwardOnly => {
                 Error::UnsupportedFeature("moov after mdat over a forward-only source")

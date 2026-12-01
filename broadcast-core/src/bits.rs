@@ -16,13 +16,13 @@
 //!
 //! let mut buf = [0u8; 2];
 //! let mut w = BitWriter::new(&mut buf);
-//! w.write_bits(0b101, 3).unwrap();   // 3-bit field
-//! w.write_bits(0x1FF, 9).unwrap();   // 9-bit field — crosses the byte boundary
+//! w.write_bits(0b101, 3, "flags").unwrap();   // 3-bit field
+//! w.write_bits(0x1FF, 9, "size").unwrap();   // 9-bit field — crosses the byte boundary
 //! assert_eq!(w.bits_written(), 12);
 //!
 //! let mut r = BitReader::new(&buf);
-//! assert_eq!(r.read_bits(3).unwrap(), 0b101);
-//! assert_eq!(r.read_bits(9).unwrap(), 0x1FF);
+//! assert_eq!(r.read_bits(3, "flags").unwrap(), 0b101);
+//! assert_eq!(r.read_bits(9, "size").unwrap(), 0x1FF);
 //! ```
 
 use alloc::vec::Vec;
@@ -33,6 +33,11 @@ use crate::error::{BufferTooShort, FieldOverflow, InvalidValue};
 const BITS_PER_BYTE: usize = 8;
 /// Index of the most-significant bit within a byte (MSB-first order).
 const BYTE_MSB_INDEX: usize = BITS_PER_BYTE - 1;
+/// The `what` of a bit-position failure ([`BitReader::starting_at`],
+/// [`BitWriter::starting_at`]).
+const START_POSITION: &str = "bit start position";
+/// The `what` of the zero padding [`BitWriter::align_to_byte`] writes.
+const ALIGN_PADDING: &str = "byte alignment padding";
 /// Largest field a single read/write call accepts (`u64` width).
 const MAX_FIELD_BITS: u32 = u64::BITS;
 
@@ -42,6 +47,8 @@ const MAX_FIELD_BITS: u32 = u64::BITS;
 pub enum BitError {
     /// Asked to read/write past the end of the backing buffer.
     OutOfBounds {
+        /// The field or structure being read or written.
+        what: &'static str,
         /// Bits the operation needed.
         needed_bits: usize,
         /// Bits actually left in the buffer.
@@ -49,11 +56,15 @@ pub enum BitError {
     },
     /// Requested a field wider than the 64-bit carrier.
     TooManyBits {
+        /// The field or structure being read or written.
+        what: &'static str,
         /// The over-wide width requested.
         requested: u32,
     },
     /// A value passed to [`BitWriter::write_bits`] does not fit in `bits` bits.
     ValueTooWide {
+        /// The field or structure being read or written.
+        what: &'static str,
         /// The offending value.
         value: u64,
         /// The field width it was asked to fit in.
@@ -67,16 +78,16 @@ impl core::fmt::Display for BitError {
             BitError::OutOfBounds {
                 needed_bits,
                 remaining_bits,
+                ..
             } => write!(
                 f,
-                "bit buffer out of bounds: need {} bit(s), {} remaining",
-                needed_bits, remaining_bits
+                "bit buffer out of bounds: need {needed_bits} bit(s), {remaining_bits} remaining"
             ),
-            BitError::TooManyBits { requested } => {
-                write!(f, "requested {} bits exceeds the 64-bit carrier", requested)
+            BitError::TooManyBits { requested, .. } => {
+                write!(f, "requested {requested} bits exceeds the 64-bit carrier")
             }
-            BitError::ValueTooWide { value, bits } => {
-                write!(f, "value {:#x} does not fit in {} bit(s)", value, bits)
+            BitError::ValueTooWide { value, bits, .. } => {
+                write!(f, "value {value:#x} does not fit in {bits} bit(s)")
             }
         }
     }
@@ -84,32 +95,37 @@ impl core::fmt::Display for BitError {
 impl core::error::Error for BitError {}
 
 impl BitError {
-    /// Convert into a crate's own error through the shared kinds, naming
-    /// `what` (the field or structure being read or written).
+    /// Convert into a crate's own error through the shared kinds.
     ///
-    /// [`BitError::OutOfBounds`] becomes a [`BufferTooShort`] by the one
-    /// byte-counting conversion (`From<BitError> for BufferTooShort`) with
-    /// `what` filled in; [`BitError::TooManyBits`] and
+    /// [`BitError::OutOfBounds`] becomes a [`BufferTooShort`] counting bytes:
+    /// `need` is the larger of the bits needed and the bits left, rounded up
+    /// to a whole byte, and `have` the smaller, rounded down, so a partial
+    /// byte never counts as a whole one available and a read that needs one
+    /// more bit asks for one more byte. [`BitError::TooManyBits`] and
     /// [`BitError::ValueTooWide`] are not short buffers and become an
     /// [`InvalidValue`] carrying the requested width or the value. A crate
     /// whose `Error` wraps both kinds with `#[from]` gets this with no code of
-    /// its own: `.map_err(|e| e.into_error(what))`.
-    pub fn into_error<E>(self, what: &'static str) -> E
+    /// its own: `.map_err(BitError::into_error)`.
+    pub fn into_error<E>(self) -> E
     where
         E: From<BufferTooShort> + From<InvalidValue>,
     {
         match self {
-            BitError::OutOfBounds { .. } => {
-                let mut short = BufferTooShort::from(self);
-                short.what = what;
-                E::from(short)
-            }
-            BitError::TooManyBits { requested } => E::from(InvalidValue {
+            BitError::OutOfBounds {
+                what,
+                needed_bits,
+                remaining_bits,
+            } => E::from(BufferTooShort {
+                need: needed_bits.max(remaining_bits).div_ceil(BITS_PER_BYTE),
+                have: needed_bits.min(remaining_bits) / BITS_PER_BYTE,
+                what,
+            }),
+            BitError::TooManyBits { what, requested } => E::from(InvalidValue {
                 field: what,
                 value: u64::from(requested),
                 reason: "field wider than 64 bits",
             }),
-            BitError::ValueTooWide { value, .. } => E::from(InvalidValue {
+            BitError::ValueTooWide { what, value, .. } => E::from(InvalidValue {
                 field: what,
                 value,
                 reason: "value does not fit the field width",
@@ -127,41 +143,6 @@ impl BitError {
 #[must_use]
 pub const fn bytes_needed(bit_pos: usize, n: usize) -> usize {
     bit_pos.saturating_add(n).div_ceil(BITS_PER_BYTE)
-}
-
-impl From<BitError> for BufferTooShort {
-    /// The one conversion from a bit-level failure to the workspace's
-    /// [`BufferTooShort`], which counts **bytes** (its `Display` says
-    /// "bytes"), never bits. [`BitError::OutOfBounds`] carries the bits a
-    /// read needed and the bits that were left, and an adapter may report
-    /// either as a width (`need 17 bits, 6 left`) or as a position (`needed
-    /// 17, 8 remaining`), so both are read the same way: `need` is the larger
-    /// rounded up to a whole byte and `have` the smaller rounded down. A
-    /// partial byte therefore never counts as a whole one available, and a
-    /// read that needs one more bit asks for one more byte.
-    ///
-    /// A [`BitError::TooManyBits`] or [`BitError::ValueTooWide`] is not a
-    /// short buffer and becomes `need: 0, have: 0`: a caller with a typed
-    /// "wider than 64 bits" / "value does not fit" error converts that
-    /// itself, and one that does not still gets a `BufferTooShort` naming no
-    /// real shortfall rather than a fabricated byte count.
-    fn from(error: BitError) -> Self {
-        match error {
-            BitError::OutOfBounds {
-                needed_bits,
-                remaining_bits,
-            } => BufferTooShort {
-                need: needed_bits.max(remaining_bits).div_ceil(BITS_PER_BYTE),
-                have: needed_bits.min(remaining_bits) / BITS_PER_BYTE,
-                what: "",
-            },
-            BitError::TooManyBits { .. } | BitError::ValueTooWide { .. } => BufferTooShort {
-                need: 0,
-                have: 0,
-                what: "",
-            },
-        }
-    }
 }
 
 /// Reads fields MSB-first from a borrowed byte slice.
@@ -185,7 +166,7 @@ impl<'a> BitReader<'a> {
     /// [`BitError::OutOfBounds`] if `bit_pos` is past the end of `data`.
     pub fn starting_at(data: &'a [u8], bit_pos: usize) -> Result<Self, BitError> {
         let mut reader = Self::new(data);
-        reader.skip_bits(bit_pos)?;
+        reader.skip_bits(bit_pos, START_POSITION)?;
         Ok(reader)
     }
 
@@ -220,9 +201,9 @@ impl<'a> BitReader<'a> {
     /// # Errors
     /// [`BitError::TooManyBits`] if `n > 64`; [`BitError::OutOfBounds`] if
     /// fewer than `n` bits remain.
-    pub fn read_bits(&mut self, n: u32) -> Result<u64, BitError> {
+    pub fn read_bits(&mut self, n: u32, what: &'static str) -> Result<u64, BitError> {
         if n > MAX_FIELD_BITS {
-            return Err(BitError::TooManyBits { requested: n });
+            return Err(BitError::TooManyBits { what, requested: n });
         }
         if n == 0 {
             return Ok(0);
@@ -231,6 +212,7 @@ impl<'a> BitReader<'a> {
         let remaining = self.bits_remaining();
         if need > remaining {
             return Err(BitError::OutOfBounds {
+                what,
                 needed_bits: need,
                 remaining_bits: remaining,
             });
@@ -250,8 +232,8 @@ impl<'a> BitReader<'a> {
     ///
     /// # Errors
     /// [`BitError::OutOfBounds`] if no bits remain.
-    pub fn read_bool(&mut self) -> Result<bool, BitError> {
-        Ok(self.read_bits(1)? != 0)
+    pub fn read_bool(&mut self, what: &'static str) -> Result<bool, BitError> {
+        Ok(self.read_bits(1, what)? != 0)
     }
 
     /// Skip `n` bits without interpreting them.
@@ -260,11 +242,12 @@ impl<'a> BitReader<'a> {
     /// [`BitError::OutOfBounds`] if fewer than `n` bits remain. The cursor is
     /// then left at the end of the buffer, never past it, so `bits_remaining`
     /// stays a real count after a failed skip.
-    pub fn skip_bits(&mut self, n: usize) -> Result<(), BitError> {
+    pub fn skip_bits(&mut self, n: usize, what: &'static str) -> Result<(), BitError> {
         let remaining = self.bits_remaining();
         if n > remaining {
             self.bit_pos = self.total_bits();
             return Err(BitError::OutOfBounds {
+                what,
                 needed_bits: n,
                 remaining_bits: remaining,
             });
@@ -306,6 +289,7 @@ impl<'a> BitWriter<'a> {
         let capacity = data.len() * BITS_PER_BYTE;
         if bit_pos > capacity {
             return Err(BitError::OutOfBounds {
+                what: START_POSITION,
                 needed_bits: bit_pos,
                 remaining_bits: capacity,
             });
@@ -339,21 +323,26 @@ impl<'a> BitWriter<'a> {
     /// [`BitError::TooManyBits`] if `n > 64`; [`BitError::ValueTooWide`] if
     /// `value` has bits set above bit `n-1`; [`BitError::OutOfBounds`] if the
     /// buffer cannot hold `n` more bits.
-    pub fn write_bits(&mut self, value: u64, n: u32) -> Result<(), BitError> {
+    pub fn write_bits(&mut self, value: u64, n: u32, what: &'static str) -> Result<(), BitError> {
         if n > MAX_FIELD_BITS {
-            return Err(BitError::TooManyBits { requested: n });
+            return Err(BitError::TooManyBits { what, requested: n });
         }
         if n == 0 {
             return Ok(());
         }
         // Reject values that don't fit — catches caller arithmetic bugs.
         if n < MAX_FIELD_BITS && value >= (1u64 << n) {
-            return Err(BitError::ValueTooWide { value, bits: n });
+            return Err(BitError::ValueTooWide {
+                what,
+                value,
+                bits: n,
+            });
         }
         let need = n as usize;
         let remaining = self.capacity_bits() - self.bit_pos;
         if need > remaining {
             return Err(BitError::OutOfBounds {
+                what,
                 needed_bits: need,
                 remaining_bits: remaining,
             });
@@ -376,8 +365,8 @@ impl<'a> BitWriter<'a> {
     ///
     /// # Errors
     /// [`BitError::OutOfBounds`] if the buffer is full.
-    pub fn write_bool(&mut self, value: bool) -> Result<(), BitError> {
-        self.write_bits(u64::from(value), 1)
+    pub fn write_bool(&mut self, value: bool, what: &'static str) -> Result<(), BitError> {
+        self.write_bits(u64::from(value), 1, what)
     }
 
     /// Write `value` into an `n`-bit spec field named `field`, with the
@@ -396,7 +385,8 @@ impl<'a> BitWriter<'a> {
         E: From<FieldOverflow> + From<BufferTooShort> + From<InvalidValue>,
     {
         let value = crate::len::fit_bits(value, n, field)?;
-        self.write_bits(value, n).map_err(|e| e.into_error(field))
+        self.write_bits(value, n, field)
+            .map_err(BitError::into_error)
     }
 
     /// Pad with zero bits up to the next byte boundary (no-op if aligned).
@@ -406,7 +396,7 @@ impl<'a> BitWriter<'a> {
     pub fn align_to_byte(&mut self) -> Result<(), BitError> {
         let rem = self.bit_pos % BITS_PER_BYTE;
         if rem != 0 {
-            self.write_bits(0, (BITS_PER_BYTE - rem) as u32)?;
+            self.write_bits(0, (BITS_PER_BYTE - rem) as u32, ALIGN_PADDING)?;
         }
         Ok(())
     }
@@ -448,15 +438,15 @@ impl BitBuf {
     /// # Errors
     /// [`BitError::TooManyBits`] if `n > 64`; [`BitError::ValueTooWide`] if
     /// `value` has bits set above bit `n-1`. The buffer is unchanged on error.
-    pub fn write_bits(&mut self, value: u64, n: u32) -> Result<(), BitError> {
+    pub fn write_bits(&mut self, value: u64, n: u32, what: &'static str) -> Result<(), BitError> {
         if n > MAX_FIELD_BITS {
-            return Err(BitError::TooManyBits { requested: n });
+            return Err(BitError::TooManyBits { what, requested: n });
         }
         let grown = (self.bit_len + n as usize).div_ceil(BITS_PER_BYTE);
         let previous = self.data.len();
         self.data.resize(grown, 0);
         let written = BitWriter::starting_at(&mut self.data, self.bit_len)
-            .and_then(|mut writer| writer.write_bits(value, n));
+            .and_then(|mut writer| writer.write_bits(value, n, what));
         if written.is_err() {
             self.data.truncate(previous);
             return written;
@@ -469,8 +459,8 @@ impl BitBuf {
     ///
     /// # Errors
     /// Never fails in practice; the signature matches [`BitWriter::write_bool`].
-    pub fn write_bool(&mut self, value: bool) -> Result<(), BitError> {
-        self.write_bits(u64::from(value), 1)
+    pub fn write_bool(&mut self, value: bool, what: &'static str) -> Result<(), BitError> {
+        self.write_bits(u64::from(value), 1, what)
     }
 
     /// Pad with zero bits up to the next byte boundary (no-op if aligned).
@@ -484,9 +474,10 @@ impl BitBuf {
     /// [`BitError::OutOfBounds`] if the cursor is not byte aligned (`needed_bits`
     /// is the bits to the next boundary, `remaining_bits` is `0`); nothing is
     /// written.
-    pub fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), BitError> {
+    pub fn write_bytes(&mut self, bytes: &[u8], what: &'static str) -> Result<(), BitError> {
         if !self.is_byte_aligned() {
             return Err(BitError::OutOfBounds {
+                what,
                 needed_bits: BITS_PER_BYTE - self.bit_len % BITS_PER_BYTE,
                 remaining_bits: 0,
             });
@@ -520,17 +511,17 @@ mod tests {
     fn single_byte_fields_round_trip() {
         let mut buf = [0u8; 1];
         let mut w = BitWriter::new(&mut buf);
-        w.write_bits(0b1, 1).unwrap();
-        w.write_bits(0b01, 2).unwrap();
-        w.write_bits(0b10101, 5).unwrap();
+        w.write_bits(0b1, 1, "field").unwrap();
+        w.write_bits(0b01, 2, "field").unwrap();
+        w.write_bits(0b10101, 5, "field").unwrap();
         assert_eq!(w.bits_written(), 8);
         // 1 01 10101 = 0b1_01_10101 = 0xB5
         assert_eq!(buf[0], 0b10110101);
 
         let mut r = BitReader::new(&buf);
-        assert_eq!(r.read_bits(1).unwrap(), 0b1);
-        assert_eq!(r.read_bits(2).unwrap(), 0b01);
-        assert_eq!(r.read_bits(5).unwrap(), 0b10101);
+        assert_eq!(r.read_bits(1, "field").unwrap(), 0b1);
+        assert_eq!(r.read_bits(2, "field").unwrap(), 0b01);
+        assert_eq!(r.read_bits(5, "field").unwrap(), 0b10101);
         assert_eq!(r.bits_remaining(), 0);
     }
 
@@ -539,20 +530,20 @@ mod tests {
         // An 18-bit field like L1_POST_SIZE, offset so it straddles 3 bytes.
         let mut buf = [0u8; 4];
         let mut w = BitWriter::new(&mut buf);
-        w.write_bits(0b101, 3).unwrap();
-        w.write_bits(0b10_1010_1010_1010_1011, 18).unwrap();
+        w.write_bits(0b101, 3, "field").unwrap();
+        w.write_bits(0b10_1010_1010_1010_1011, 18, "field").unwrap();
         let val18 = 0b10_1010_1010_1010_1011u64;
 
         let mut r = BitReader::new(&buf);
-        assert_eq!(r.read_bits(3).unwrap(), 0b101);
-        assert_eq!(r.read_bits(18).unwrap(), val18);
+        assert_eq!(r.read_bits(3, "field").unwrap(), 0b101);
+        assert_eq!(r.read_bits(18, "field").unwrap(), val18);
     }
 
     #[test]
     fn read_zero_bits_is_noop() {
         let buf = [0xFFu8];
         let mut r = BitReader::new(&buf);
-        assert_eq!(r.read_bits(0).unwrap(), 0);
+        assert_eq!(r.read_bits(0, "field").unwrap(), 0);
         assert_eq!(r.bits_read(), 0);
     }
 
@@ -561,24 +552,32 @@ mod tests {
         let mut buf = [0u8; 8];
         let value = 0xDEAD_BEEF_CAFE_F00Du64;
         let mut w = BitWriter::new(&mut buf);
-        w.write_bits(value, 64).unwrap();
+        w.write_bits(value, 64, "value").unwrap();
         let mut r = BitReader::new(&buf);
-        assert_eq!(r.read_bits(64).unwrap(), value);
+        assert_eq!(r.read_bits(64, "field").unwrap(), value);
     }
 
     #[test]
     fn read_past_end_errs() {
         let buf = [0xFFu8]; // 8 bits
         let mut r = BitReader::new(&buf);
-        r.read_bits(7).unwrap();
-        let err = r.read_bits(2).unwrap_err();
+        r.read_bits(7, "field").unwrap();
+        let err = r.read_bits(2, "err").unwrap_err();
         assert_eq!(
             err,
             BitError::OutOfBounds {
+                what: "err",
                 needed_bits: 2,
                 remaining_bits: 1,
             }
         );
+    }
+
+    fn short_of(error: BitError) -> BufferTooShort {
+        match error.into_error::<Kind>() {
+            Kind::Short(short) => short,
+            other => panic!("not a shortfall: {other:?}"),
+        }
     }
 
     #[test]
@@ -587,26 +586,26 @@ mod tests {
         // the seven bits left is a whole one.
         let buf = [0xFFu8];
         let mut r = BitReader::new(&buf);
-        r.read_bits(1).unwrap();
+        r.read_bits(1, "field").unwrap();
         assert_eq!(
-            BufferTooShort::from(r.read_bits(16).unwrap_err()),
+            short_of(r.read_bits(16, "field").unwrap_err()),
             BufferTooShort {
                 need: 2,
                 have: 0,
-                what: "",
+                what: "field",
             }
         );
 
         // One bit left, one more wanted: a single byte both spans and holds
         // the shortfall, so a partial byte rounds up and down to it.
         let mut r = BitReader::new(&buf);
-        r.read_bits(7).unwrap();
+        r.read_bits(7, "field").unwrap();
         assert_eq!(
-            BufferTooShort::from(r.read_bits(2).unwrap_err()),
+            short_of(r.read_bits(2, "field").unwrap_err()),
             BufferTooShort {
                 need: 1,
                 have: 0,
-                what: "",
+                what: "field",
             }
         );
 
@@ -614,13 +613,13 @@ mod tests {
         // one whole byte, so both counts agree on it.
         let buf = [0u8; 2];
         let mut r = BitReader::new(&buf);
-        r.read_bits(8).unwrap();
+        r.read_bits(8, "field").unwrap();
         assert_eq!(
-            BufferTooShort::from(r.read_bits(12).unwrap_err()),
+            short_of(r.read_bits(12, "field").unwrap_err()),
             BufferTooShort {
                 need: 2,
                 have: 1,
-                what: "",
+                what: "field",
             }
         );
     }
@@ -631,35 +630,34 @@ mod tests {
         // the width (12 bits wanted) both mean two bytes.
         for error in [
             BitError::OutOfBounds {
+                what: "field",
                 needed_bits: 12,
                 remaining_bits: 8,
             },
             BitError::OutOfBounds {
+                what: "field",
                 needed_bits: 12,
                 remaining_bits: 4,
             },
         ] {
-            assert_eq!(BufferTooShort::from(error).need, 2);
+            assert_eq!(short_of(error).need, 2);
         }
     }
 
     #[test]
-    fn a_non_shortage_converts_to_no_shortfall() {
+    fn a_non_shortage_is_never_a_short_buffer() {
         for error in [
-            BitError::TooManyBits { requested: 65 },
+            BitError::TooManyBits {
+                what: "field",
+                requested: 65,
+            },
             BitError::ValueTooWide {
+                what: "field",
                 value: 0b100,
                 bits: 2,
             },
         ] {
-            assert_eq!(
-                BufferTooShort::from(error),
-                BufferTooShort {
-                    need: 0,
-                    have: 0,
-                    what: "",
-                }
-            );
+            assert!(matches!(error.into_error::<Kind>(), Kind::Invalid(_)));
         }
     }
 
@@ -667,10 +665,11 @@ mod tests {
     fn a_failed_skip_leaves_the_cursor_at_the_end() {
         let buf = [0xFFu8];
         let mut r = BitReader::new(&buf);
-        r.skip_bits(3).unwrap();
+        r.skip_bits(3, "field").unwrap();
         assert_eq!(
-            r.skip_bits(9),
+            r.skip_bits(9, "field"),
             Err(BitError::OutOfBounds {
+                what: "field",
                 needed_bits: 9,
                 remaining_bits: 5,
             })
@@ -684,8 +683,11 @@ mod tests {
         let buf = [0u8; 16];
         let mut r = BitReader::new(&buf);
         assert_eq!(
-            r.read_bits(65).unwrap_err(),
-            BitError::TooManyBits { requested: 65 }
+            r.read_bits(65, "field").unwrap_err(),
+            BitError::TooManyBits {
+                what: "field",
+                requested: 65
+            }
         );
     }
 
@@ -695,8 +697,9 @@ mod tests {
         let mut w = BitWriter::new(&mut buf);
         // 0b100 needs 3 bits; asking for 2 must fail.
         assert_eq!(
-            w.write_bits(0b100, 2).unwrap_err(),
+            w.write_bits(0b100, 2, "field").unwrap_err(),
             BitError::ValueTooWide {
+                what: "field",
                 value: 0b100,
                 bits: 2
             }
@@ -707,10 +710,11 @@ mod tests {
     fn write_past_end_errs() {
         let mut buf = [0u8; 1];
         let mut w = BitWriter::new(&mut buf);
-        w.write_bits(0, 7).unwrap();
+        w.write_bits(0, 7, "field").unwrap();
         assert_eq!(
-            w.write_bits(0b11, 2).unwrap_err(),
+            w.write_bits(0b11, 2, "field").unwrap_err(),
             BitError::OutOfBounds {
+                what: "field",
                 needed_bits: 2,
                 remaining_bits: 1,
             }
@@ -722,7 +726,7 @@ mod tests {
         // Pre-fill with 0xFF; writer must clear bits it writes as 0.
         let mut buf = [0xFFu8; 1];
         let mut w = BitWriter::new(&mut buf);
-        w.write_bits(0b0000_0000, 8).unwrap();
+        w.write_bits(0b0000_0000, 8, "field").unwrap();
         assert_eq!(buf[0], 0x00);
     }
 
@@ -730,32 +734,32 @@ mod tests {
     fn bool_round_trips() {
         let mut buf = [0u8; 1];
         let mut w = BitWriter::new(&mut buf);
-        w.write_bool(true).unwrap();
-        w.write_bool(false).unwrap();
-        w.write_bool(true).unwrap();
+        w.write_bool(true, "true").unwrap();
+        w.write_bool(false, "false").unwrap();
+        w.write_bool(true, "true").unwrap();
         let mut r = BitReader::new(&buf);
-        assert!(r.read_bool().unwrap());
-        assert!(!r.read_bool().unwrap());
-        assert!(r.read_bool().unwrap());
+        assert!(r.read_bool("field").unwrap());
+        assert!(!r.read_bool("field").unwrap());
+        assert!(r.read_bool("field").unwrap());
     }
 
     #[test]
     fn skip_and_align() {
         let buf = [0b1010_1100u8, 0b1111_0000];
         let mut r = BitReader::new(&buf);
-        r.read_bits(2).unwrap(); // at bit 2
-        r.skip_bits(3).unwrap(); // at bit 5
+        r.read_bits(2, "field").unwrap(); // at bit 2
+        r.skip_bits(3, "field").unwrap(); // at bit 5
         assert!(!r.is_byte_aligned());
         r.align_to_byte(); // at bit 8
         assert!(r.is_byte_aligned());
-        assert_eq!(r.read_bits(4).unwrap(), 0b1111);
+        assert_eq!(r.read_bits(4, "field").unwrap(), 0b1111);
     }
 
     #[test]
     fn writer_align_pads_with_zero() {
         let mut buf = [0xFFu8; 1];
         let mut w = BitWriter::new(&mut buf);
-        w.write_bits(0b101, 3).unwrap();
+        w.write_bits(0b101, 3, "field").unwrap();
         w.align_to_byte().unwrap();
         assert_eq!(w.bits_written(), 8);
         assert_eq!(buf[0], 0b1010_0000); // 3 data bits + 5 zero pad
@@ -773,10 +777,10 @@ mod tests {
             for value in [0u64, 1, max, max / 2] {
                 let mut buf = [0u8; 8];
                 let mut w = BitWriter::new(&mut buf);
-                w.write_bits(value, bits).unwrap();
+                w.write_bits(value, bits, "value").unwrap();
                 let mut r = BitReader::new(&buf);
                 assert_eq!(
-                    r.read_bits(bits).unwrap(),
+                    r.read_bits(bits, "field").unwrap(),
                     value,
                     "round-trip failed: value={value:#x} bits={bits}"
                 );
@@ -788,7 +792,7 @@ mod tests {
     fn starting_at_resumes_mid_byte() {
         let buf = [0b1010_1100u8, 0b1111_0000];
         let mut r = BitReader::starting_at(&buf, 6).unwrap();
-        assert_eq!(r.read_bits(6).unwrap(), 0b00_1111);
+        assert_eq!(r.read_bits(6, "field").unwrap(), 0b00_1111);
         assert_eq!(
             BitReader::starting_at(&buf, 16).unwrap().bits_remaining(),
             0
@@ -796,6 +800,7 @@ mod tests {
         assert_eq!(
             BitReader::starting_at(&buf, 17).unwrap_err(),
             BitError::OutOfBounds {
+                what: "bit start position",
                 needed_bits: 17,
                 remaining_bits: 16,
             }
@@ -803,12 +808,13 @@ mod tests {
 
         let mut out = [0xFFu8; 2];
         let mut w = BitWriter::starting_at(&mut out, 4).unwrap();
-        w.write_bits(0, 8).unwrap();
+        w.write_bits(0, 8, "field").unwrap();
         assert_eq!(out, [0xF0, 0x0F]);
         let mut out = [0u8; 1];
         assert_eq!(
             BitWriter::starting_at(&mut out, 9).unwrap_err(),
             BitError::OutOfBounds {
+                what: "bit start position",
                 needed_bits: 9,
                 remaining_bits: 8,
             }
@@ -828,8 +834,8 @@ mod tests {
         let mut reference = [0u8; 8];
         let mut w = BitWriter::new(&mut reference);
         for (value, n) in fields {
-            buf.write_bits(value, n).unwrap();
-            w.write_bits(value, n).unwrap();
+            buf.write_bits(value, n, "value").unwrap();
+            w.write_bits(value, n, "value").unwrap();
         }
         assert_eq!(buf.bits_written(), 46);
         assert_eq!(buf.as_bytes(), &reference[..6]);
@@ -840,33 +846,38 @@ mod tests {
     fn bit_buf_edges() {
         let mut buf = BitBuf::new();
         assert_eq!(
-            buf.write_bits(0b100, 2),
+            buf.write_bits(0b100, 2, "field"),
             Err(BitError::ValueTooWide {
+                what: "field",
                 value: 0b100,
                 bits: 2
             })
         );
         assert_eq!(
-            buf.write_bits(0, 65),
-            Err(BitError::TooManyBits { requested: 65 })
+            buf.write_bits(0, 65, "field"),
+            Err(BitError::TooManyBits {
+                what: "field",
+                requested: 65
+            })
         );
         assert_eq!(buf.bits_written(), 0);
         assert!(buf.as_bytes().is_empty());
 
-        buf.write_bits(u64::MAX, 64).unwrap();
+        buf.write_bits(u64::MAX, 64, "field").unwrap();
         assert_eq!(buf.as_bytes(), [0xFF; 8]);
-        buf.write_bool(true).unwrap();
+        buf.write_bool(true, "true").unwrap();
         assert!(!buf.is_byte_aligned());
         assert_eq!(
-            buf.write_bytes(&[1]),
+            buf.write_bytes(&[1], "field"),
             Err(BitError::OutOfBounds {
+                what: "field",
                 needed_bits: 7,
                 remaining_bits: 0,
             })
         );
         buf.align_to_byte();
         assert!(buf.is_byte_aligned());
-        buf.write_bytes(&[0xAA]).unwrap();
+        buf.write_bytes(&[0xAA], "field").unwrap();
         assert_eq!(buf.bits_written(), 80);
         assert_eq!(
             buf.into_vec(),
@@ -912,11 +923,12 @@ mod tests {
     #[test]
     fn into_error_maps_each_variant_to_its_shared_kind() {
         let short = BitError::OutOfBounds {
+            what: "f",
             needed_bits: 17,
             remaining_bits: 6,
         };
         assert_eq!(
-            short.into_error::<Kind>("f"),
+            short.into_error::<Kind>(),
             Kind::Short(BufferTooShort {
                 need: 3,
                 have: 0,
@@ -924,7 +936,11 @@ mod tests {
             })
         );
         assert_eq!(
-            BitError::TooManyBits { requested: 65 }.into_error::<Kind>("f"),
+            BitError::TooManyBits {
+                what: "f",
+                requested: 65
+            }
+            .into_error::<Kind>(),
             Kind::Invalid(InvalidValue {
                 field: "f",
                 value: 65,
@@ -932,7 +948,12 @@ mod tests {
             })
         );
         assert_eq!(
-            BitError::ValueTooWide { value: 8, bits: 3 }.into_error::<Kind>("f"),
+            BitError::ValueTooWide {
+                what: "f",
+                value: 8,
+                bits: 3
+            }
+            .into_error::<Kind>(),
             Kind::Invalid(InvalidValue {
                 field: "f",
                 value: 8,
@@ -944,7 +965,7 @@ mod tests {
     #[test]
     fn into_error_of_a_real_short_read_names_the_field() {
         let mut r = BitReader::new(&[0xFF]);
-        let e = r.read_bits(9).unwrap_err().into_error::<Kind>("len");
+        let e = r.read_bits(9, "len").unwrap_err().into_error::<Kind>();
         assert_eq!(
             e,
             Kind::Short(BufferTooShort {

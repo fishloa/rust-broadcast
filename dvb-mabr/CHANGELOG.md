@@ -7,6 +7,7 @@ All notable changes to dvb-mabr will be documented in this file.
 ### Breaking
 
 - The wire-format contract types now come from `broadcast-core`.
+- `Error::TooLarge` carries `broadcast_core::error::LimitExceeded` (`what` is the bound name) instead of `{ limit: XmlLimit, max }`.
 
 ## [0.7.0] - 2026-11-22
 ### Breaking

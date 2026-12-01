@@ -26,7 +26,7 @@
 use alloc::vec::Vec;
 use broadcast_core::bits::{BitReader, BitWriter};
 use broadcast_core::len::need_out;
-use broadcast_core::wire::{Reader, read_u8, read_u16, read_u32};
+use broadcast_core::wire::{Reader, read_u8, read_u32};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::OpaqueBox;
@@ -767,7 +767,7 @@ impl HevcTileConfigurationBox {
     fn parse_typed(_: [u8; BOX_TYPE_SIZE], body: &[u8]) -> Result<Self> {
         broadcast_core::len::need_in(body, HVTC_RECORD_LEN, "hvtC")?;
         let mut bits = BitReader::new(&body[..HVTC_RECORD_LEN]);
-        let mut read = |n: u32| bits.read_bits(n).map_err(bit_err("hvtC"));
+        let mut read = |n: u32| bits.read_bits(n, "read").map_err(bit_err("hvtC"));
         let configuration_version = narrow8(read(u8::BITS)?);
         let reserved_7 = narrow8(read(HVTC_RESERVED_BITS)?);
         let mcts_tier_flag = read(1)? != 0;
@@ -793,7 +793,7 @@ impl HevcTileConfigurationBox {
             (self.mcts_level_idc, u8::BITS),
             (self.reserved_8, u8::BITS),
         ] {
-            bits.write_bits(u64::from(value), n)
+            bits.write_bits(u64::from(value), n, "hvtC field wider than its syntax")
                 .map_err(bit_err("hvtC field wider than its syntax"))?;
         }
         put(out, HVTC_RECORD_LEN, &self.trailing)
@@ -915,7 +915,7 @@ impl LhevcConfigurationBox {
     fn parse_typed(_: [u8; BOX_TYPE_SIZE], body: &[u8]) -> Result<Self> {
         broadcast_core::len::need_in(body, LHVC_HEAD_LEN, "lhvC")?;
         let mut bits = BitReader::new(&body[..LHVC_HEAD_LEN]);
-        let mut read = |n: u32| bits.read_bits(n).map_err(bit_err("lhvC"));
+        let mut read = |n: u32| bits.read_bits(n, "read").map_err(bit_err("lhvC"));
         let configuration_version = narrow8(read(u8::BITS)?);
         let reserved_4 = narrow8(read(LHVC_RESERVED_4_BITS)?);
         let min_spatial = read(LHVC_MIN_SPATIAL_BITS)?;
@@ -966,7 +966,7 @@ impl LhevcConfigurationBox {
             (u64::from(self.length_size_minus_one), LHVC_LENGTH_SIZE_BITS),
             (u64::from(count), u8::BITS),
         ] {
-            bits.write_bits(value, n)
+            bits.write_bits(value, n, "value")
                 .map_err(bit_err("lhvC field wider than its syntax"))?;
         }
         let mut at = LHVC_HEAD_LEN;
@@ -1056,7 +1056,7 @@ impl VvcNaluConfigBox {
         let (version, flags) = split_full(body, "vvnC")?;
         broadcast_core::len::need_in(body, FULLBOX_EXTRA_SIZE + U8_LEN, "vvnC")?;
         let mut bits = BitReader::new(&body[FULLBOX_EXTRA_SIZE..FULLBOX_EXTRA_SIZE + U8_LEN]);
-        let mut read = |n: u32| bits.read_bits(n).map_err(bit_err("vvnC"));
+        let mut read = |n: u32| bits.read_bits(n, "read").map_err(bit_err("vvnC"));
         let reserved = narrow8(read(VVNC_RESERVED_BITS)?);
         let length_size_minus_one = narrow8(read(VVNC_LENGTH_SIZE_BITS)?);
         Ok(Self {
@@ -1072,10 +1072,14 @@ impl VvcNaluConfigBox {
         need_out(out, self.body_len(), "VvcNaluConfigBox")?;
         let at = write_full(out, self.version, self.flags)?;
         let mut bits = BitWriter::new(&mut out[at..at + U8_LEN]);
-        bits.write_bits(u64::from(self.reserved), VVNC_RESERVED_BITS)
+        bits.write_bits(u64::from(self.reserved), VVNC_RESERVED_BITS, "reserved")
             .map_err(bit_err("vvnC reserved wider than 6 bits"))?;
-        bits.write_bits(u64::from(self.length_size_minus_one), VVNC_LENGTH_SIZE_BITS)
-            .map_err(bit_err("vvnC LengthSizeMinusOne wider than 2 bits"))?;
+        bits.write_bits(
+            u64::from(self.length_size_minus_one),
+            VVNC_LENGTH_SIZE_BITS,
+            "length_size_minus_one",
+        )
+        .map_err(bit_err("vvnC LengthSizeMinusOne wider than 2 bits"))?;
         put(out, at + U8_LEN, &self.trailing)
     }
 }
@@ -1241,11 +1245,15 @@ impl TileRegionGroupEntry {
     /// # Errors
     /// The body is short, or bytes follow the syntax.
     pub fn parse(body: &[u8]) -> Result<Self> {
-        let mut at = 0;
-        let group_id = read_u16(body, &mut at, "trif groupID")?;
-        let flags = read_u8(body, &mut at, "trif flags")?;
+        let mut rd = Reader::at(body, 0);
+        let group_id = rd.u16("trif groupID")?;
+        let flags = rd.u8("trif flags")?;
         let mut bits = BitReader::new(core::slice::from_ref(&flags));
-        let mut read = |n: u32| bits.read_bits(n).map(narrow8).map_err(bit_err("trif"));
+        let mut read = |n: u32| {
+            bits.read_bits(n, "read")
+                .map(narrow8)
+                .map_err(bit_err("trif"))
+        };
         let (region, reserved, has_list) = if read(1)? == 0 {
             (None, read(TRIF_NO_REGION_RESERVED_BITS)?, false)
         } else {
@@ -1258,8 +1266,8 @@ impl TileRegionGroupEntry {
                 None
             } else {
                 Some((
-                    read_u16(body, &mut at, "trif horizontal_offset")?,
-                    read_u16(body, &mut at, "trif vertical_offset")?,
+                    rd.u16("trif horizontal_offset")?,
+                    rd.u16("trif vertical_offset")?,
                 ))
             };
             let region = TileRegion {
@@ -1270,22 +1278,22 @@ impl TileRegionGroupEntry {
             };
             (Some(region), reserved, has_list)
         };
-        let region_width = read_u16(body, &mut at, "trif region_width")?;
-        let region_height = read_u16(body, &mut at, "trif region_height")?;
+        let region_width = rd.u16("trif region_width")?;
+        let region_height = rd.u16("trif region_height")?;
         let mut region = region;
         if has_list && let Some(r) = region.as_mut() {
-            let count = usize::from(read_u16(body, &mut at, "trif dependency_tile_count")?);
+            let count = usize::from(rd.u16("trif dependency_tile_count")?);
             let mut ids = Vec::with_capacity(crate::box_support::bounded_entry_count(
-                body.len().saturating_sub(at),
+                body.len().saturating_sub(rd.position()),
                 U16_LEN,
                 count,
             ));
             for _ in 0..count {
-                ids.push(read_u16(body, &mut at, "trif dependencyTileGroupID")?);
+                ids.push(rd.u16("trif dependencyTileGroupID")?);
             }
             r.dependency_group_ids = Some(ids);
         }
-        if at != body.len() {
+        if rd.position() != body.len() {
             return Err(Error::InvalidInput("trif entry has bytes after its syntax"));
         }
         Ok(Self {
@@ -1318,7 +1326,7 @@ impl TileRegionGroupEntry {
             ],
         };
         for (value, n) in fields {
-            bits.write_bits(u64::from(value), n)
+            bits.write_bits(u64::from(value), n, "trif field wider than its syntax")
                 .map_err(bit_err("trif field wider than its syntax"))?;
         }
         at = put(out, at, &flags)?;

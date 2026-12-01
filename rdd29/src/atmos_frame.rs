@@ -221,15 +221,21 @@ impl<'a> Parse<'a> for AtmosFrame<'a> {
         let body = &bytes[header_len..body_end];
 
         let mut br = BitReader::new(body);
-        let version = br.read_bits(u8::BITS).ctx("ATMOSFrame.ATMOSVersion")? as u8;
+        let version = br
+            .read_bits(u8::BITS, "version")
+            .ctx("ATMOSFrame.ATMOSVersion")? as u8;
         let sample_rate = SampleRate::from_bits(
-            br.read_bits(SMALL_FIELD_BITS)
+            br.read_bits(SMALL_FIELD_BITS, "sample_rate")
                 .ctx("ATMOSFrame.SampleRate")?,
         );
-        let bit_depth =
-            BitDepth::from_bits(br.read_bits(SMALL_FIELD_BITS).ctx("ATMOSFrame.BitDepth")?);
-        let frame_rate =
-            FrameRate::from_bits(br.read_bits(FRAME_RATE_BITS).ctx("ATMOSFrame.FrameRate")?);
+        let bit_depth = BitDepth::from_bits(
+            br.read_bits(SMALL_FIELD_BITS, "bit_depth")
+                .ctx("ATMOSFrame.BitDepth")?,
+        );
+        let frame_rate = FrameRate::from_bits(
+            br.read_bits(FRAME_RATE_BITS, "frame_rate")
+                .ctx("ATMOSFrame.FrameRate")?,
+        );
         let max_rendered = read_plex(&mut br, PLEX_BASE_WIDTH, "ATMOSFrame.MaxRendered")? as u32;
         br.align_to_byte(); // ByteAlign() -- a no-op given the fixed 16-bit
         // header above, kept for parser symmetry with
@@ -303,13 +309,13 @@ impl Serialize for AtmosFrame<'_> {
         let fixed_part_bytes;
         {
             let mut w = BitWriter::new(&mut buf[header_len..need]);
-            w.write_bits(u64::from(self.version), u8::BITS)
+            w.write_bits(u64::from(self.version), u8::BITS, "version")
                 .ctx("ATMOSFrame.ATMOSVersion")?;
-            w.write_bits(self.sample_rate.to_bits(), SMALL_FIELD_BITS)
+            w.write_bits(self.sample_rate.to_bits(), SMALL_FIELD_BITS, "sample_rate")
                 .ctx("ATMOSFrame.SampleRate")?;
-            w.write_bits(self.bit_depth.to_bits(), SMALL_FIELD_BITS)
+            w.write_bits(self.bit_depth.to_bits(), SMALL_FIELD_BITS, "bit_depth")
                 .ctx("ATMOSFrame.BitDepth")?;
-            w.write_bits(self.frame_rate.to_bits(), FRAME_RATE_BITS)
+            w.write_bits(self.frame_rate.to_bits(), FRAME_RATE_BITS, "frame_rate")
                 .ctx("ATMOSFrame.FrameRate")?;
             write_plex(
                 &mut w,
