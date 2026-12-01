@@ -117,6 +117,30 @@ pub struct Challenge {
     pub other_params: Vec<(String, String)>,
 }
 
+impl Challenge {
+    /// Whether this is a Digest challenge saying the credentials were fine and only the nonce
+    /// went stale (`stale=true`, RFC 7616 section 3.3); the value is read unquoted and compared
+    /// without regard to case.
+    #[must_use]
+    pub fn is_stale(&self) -> bool {
+        matches!(self.scheme, Scheme::Digest)
+            && self
+                .other_params
+                .iter()
+                .any(|(k, v)| k.eq_ignore_ascii_case("stale") && v.eq_ignore_ascii_case("true"))
+    }
+}
+
+/// Whether any challenge in the `WWW-Authenticate` (or `Proxy-Authenticate`) `line` is a stale
+/// Digest challenge: the one stale decision every caller of this crate shares.
+#[must_use]
+pub fn is_stale_challenge(line: &str, max_challenges: usize) -> bool {
+    parse_challenges(&[line], max_challenges)
+        .challenges
+        .iter()
+        .any(Challenge::is_stale)
+}
+
 const RESOURCE_METADATA_SCHEME: &str = "https";
 
 /// Outcome of [`parse_challenges`]: every challenge that parsed, plus one

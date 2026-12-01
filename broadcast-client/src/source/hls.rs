@@ -32,11 +32,6 @@ use crate::source::fetch::window::{Lane, Lanes, Window};
 use broadcast_auth::AuthState;
 use broadcast_common::stage::Timestamp;
 
-/// The most times one [`HlsSource::advance`] pass issues work: a zero retry
-/// delay releases its gate at the same instant, so the loop must come back to
-/// the caller between attempts rather than spend the instant on them.
-const MAX_PASSES_PER_INSTANT: u32 = 8;
-
 const STATUS_FORBIDDEN: StatusCode = StatusCode::FORBIDDEN;
 const STATUS_NOT_FOUND: StatusCode = StatusCode::NOT_FOUND;
 const STATUS_GONE: StatusCode = StatusCode::GONE;
@@ -99,6 +94,8 @@ type Req = inflight::Req<Purpose, ()>;
 
 pub(crate) struct HlsSource {
     client: HlsClient,
+    max_retry_after: Duration,
+    max_passes: u32,
     body_limits: BodyLimits,
     max_key_failures: u32,
     key_failures: Attempts,
@@ -150,6 +147,7 @@ impl HlsSource {
                 config.ts_http.ts_demux,
                 config.hls_limits,
                 config.hls_bounds,
+                config.isobmff_limits,
             )
             .with_variant_policy(config.variant_policy.clone())
             .with_damage_policy(config.damage_policy.clone()),
@@ -158,6 +156,8 @@ impl HlsSource {
             .map_err(|_| Error::InvalidConfig(crate::error::ConfigField::Backoff))?;
         let mut source = Self {
             client,
+            max_retry_after: config.ts_http.max_retry_after,
+            max_passes: config.max_passes_per_instant,
             body_limits: BodyLimits {
                 manifest: config.max_manifest_bytes,
                 segment: config.max_segment_bytes,
@@ -189,7 +189,11 @@ impl HlsSource {
                 duration_us(config.segment_inactivity_timeout),
                 conn_alloc,
             ),
-            stash: Stash::with_segment_budget(config.max_segment_bytes),
+            stash: Stash::with_segment_budget(
+                config.max_segment_bytes,
+                config.parked_segments,
+                config.max_parked_prefixes,
+            ),
             parked: Vec::new(),
             lanes: Lanes::new(),
             window: Window::new(config.max_inflight_segments),
@@ -423,7 +427,13 @@ impl HlsSource {
             {
                 self.events.push_back(Event::Status(Status::NotFound));
             }
-            let ra = retry_after(status, headers, Timestamp::from_micros(now), wall);
+            let ra = retry_after(
+                status,
+                headers,
+                Timestamp::from_micros(now),
+                wall,
+                self.max_retry_after,
+            );
             self.retry_after = ra;
             inflight::record_refusal(
                 head,
@@ -885,7 +895,7 @@ impl HlsSource {
         self.gate.lift_at(Timestamp::from_micros(now));
         let mut passes = 0u32;
         loop {
-            if !self.gate.lifted(Timestamp::from_micros(now)) || passes >= MAX_PASSES_PER_INSTANT {
+            if !self.gate.lifted(Timestamp::from_micros(now)) || passes >= self.max_passes {
                 return;
             }
             passes = passes.saturating_add(1);
@@ -1211,10 +1221,14 @@ mod tests {
 
     fn source_with_auth() -> (HlsSource, AuthState, Url) {
         let url = Url::parse("http://o.test/p.m3u8").unwrap();
-        let auth = AuthState::new(url.clone(), Vec::new(), crate::events::DEFAULT_AUTH_LIMITS);
+        let auth = AuthState::new(
+            url.clone(),
+            Vec::new(),
+            crate::test_support::DEFAULT_AUTH_LIMITS,
+        );
         let source = HlsSource::new(
             &url,
-            &Config::default(),
+            &crate::test_support::config(),
             ConnAlloc::new(),
             Role::Main,
             TEST_SEED,

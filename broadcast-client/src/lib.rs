@@ -5,6 +5,7 @@
 
 extern crate alloc;
 
+pub mod bounds;
 mod buffer;
 pub mod error;
 
@@ -22,19 +23,21 @@ mod report_once;
 pub mod session;
 pub mod source;
 pub mod srt;
+#[cfg(test)]
+mod test_support;
 pub(crate) mod tshttp;
 pub mod udp;
 
 pub use broadcast_auth::Credentials;
 pub use buffering_runtime::Hint as BufferHint;
 pub use buffering_runtime::input_log::{Input as BufferInput, InputLog};
-pub use dash_runtime::client::config::{DashClockPolicy, DashConfig};
+pub use dash_runtime::client::config::{DashBounds, DashClockPolicy, DashConfig, DashTimings};
 pub use dash_runtime::timing::clock::ClockSource;
 pub use error::{ConfigField, Error, TransportError};
 pub use events::{
     AUDIO_TRACK_ID_OFFSET, Action, AttemptFailure, AvSync, BufferEvent, BufferStats, Config,
-    DEFAULT_HLS_BOUNDS, ErrorKind, Event, MAX_SERVER_REFUSED_REASON_BYTES, PauseReason, ReadAhead,
-    RequestPhase, ResumeMode, SourceKind, Status, StreamKind,
+    ErrorKind, Event, MAX_SERVER_REFUSED_REASON_BYTES, PauseReason, ReadAhead, RequestPhase,
+    ResumeMode, SourceKind, Status, StreamKind,
 };
 pub use identity::{ClientIdentity, ClientIdentityScope};
 pub use playout::PlayoutConfig;

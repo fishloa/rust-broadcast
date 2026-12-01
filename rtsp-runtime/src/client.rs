@@ -30,7 +30,6 @@ use broadcast_core::damage::Damage;
 use rtsp_types::{Message, Method, Request, StatusCode, Version, headers};
 
 use crate::auth::{Authenticator, Credentials, RequestContext};
-use crate::config::{DEFAULT_USER_AGENT, FIRST_CSEQ};
 use crate::error::{Error, MessageKind, MessageParseError, Result};
 use crate::interleaved::{self, MAGIC};
 use crate::session_id::SessionId;
@@ -46,37 +45,6 @@ const DEFAULT_SESSION_TIMEOUT_SECS: u64 = 60;
 /// The keepalive is sent at `timeout / KEEPALIVE_FRACTION_DEN` after the last
 /// activity, so one lost keepalive still leaves time for a retry.
 const KEEPALIVE_FRACTION_DEN: u32 = 2;
-
-/// Most recent `Session` warnings kept by [`ClientSession::session_warnings`]
-/// (a hostile server cannot grow memory by sending a bad header on every response).
-pub const MAX_SESSION_WARNINGS: usize = 16;
-
-/// Shortest keepalive interval, whatever the session timeout: a hostile or buggy
-/// `timeout=` (the parser already maps 0 to the default) must never turn the
-/// keepalive into a busy loop.
-pub const MIN_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(1);
-
-/// Maximum bytes retained in the client's inbound buffer while waiting for a
-/// complete response or interleaved frame. An unterminated header, or a
-/// `Content-Length` that promises more than the peer ever sends, would
-/// otherwise grow this buffer without bound (multimux pulls from
-/// operator-configured but externally hosted RTSP URLs) — 1 MiB is generous
-/// for RTSP headers plus an SDP body (audit run-09 W6).
-pub const MAX_INBOUND_BYTES: usize = 1024 * 1024;
-
-/// Most 401 replays of one logical request: a challenge, a `stale=true` nonce
-/// refresh (RFC 2617 §3.2.1) and one more for a rotation racing the refresh.
-/// A server that keeps answering stale gets no further signing and its 401
-/// reaches the caller.
-const MAX_AUTH_RETRIES: u8 = 3;
-
-/// Most unanswered requests [`ClientSession`] remembers at once. Every request
-/// sent inserts a `Pending` record (a full copy of the request) and only a
-/// matching response or a 401 replay removes it, so a server that withholds
-/// replies would otherwise leak one entry per keepalive interval and per
-/// abandoned exchange. Once full, the oldest `CSeq` is evicted; a late
-/// response for it is then dropped as the stray it is.
-pub const MAX_PENDING_REQUESTS: usize = 64;
 
 /// Record of a request the client has sent and is awaiting a response for.
 #[derive(Debug, Clone)]
@@ -211,13 +179,22 @@ pub struct ClientSession {
     consumed: u64,
     /// What each damage report means for this session.
     damage_policy: broadcast_core::damage::DamagePolicy,
+    limits: crate::limits::RtspLimits,
 }
 
-impl Default for ClientSession {
-    fn default() -> Self {
-        ClientSession {
+impl ClientSession {
+    /// Creates a fresh client session in the `Init` state, configured by
+    /// `config`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidLimits`] when a field of the config's
+    /// [`RtspLimits`](crate::RtspLimits) is zero.
+    pub fn new(config: crate::config::RtspClientConfig) -> Result<Self> {
+        config.limits.validate()?;
+        Ok(ClientSession {
             state: SessionState::Init,
-            next_cseq: FIRST_CSEQ,
+            next_cseq: config.initial_cseq,
             session_id: None,
             session_timeout: None,
             public_methods: Vec::new(),
@@ -226,7 +203,7 @@ impl Default for ClientSession {
             negotiated_transport: None,
             pending: HashMap::new(),
             inbound: Vec::new(),
-            user_agent: DEFAULT_USER_AGENT.to_string(),
+            user_agent: config.user_agent,
             last_activity: None,
             last_uri: None,
             session_warnings: Vec::new(),
@@ -238,32 +215,20 @@ impl Default for ClientSession {
             redirect_location: None,
             rtp_info: Vec::new(),
             consumed: 0,
-            damage_policy: broadcast_core::damage::DamagePolicy::new(),
-        }
-    }
-}
-
-impl ClientSession {
-    /// Creates a fresh client session in the `Init` state, configured by
-    /// `config`.
-    ///
-    /// # Errors
-    ///
-    /// No config field can fail today, so this is infallible; the [`Result`]
-    /// is the shape every role's constructor shares.
-    pub fn new(config: crate::config::RtspClientConfig) -> Result<Self> {
-        Ok(ClientSession {
-            user_agent: config.user_agent,
-            next_cseq: config.initial_cseq,
             damage_policy: config.damage_policy,
-            ..ClientSession::default()
+            limits: config.limits,
         })
     }
 
     /// Attaches credentials so the engine can answer `401` challenges (§14).
     pub fn with_credentials(mut self, credentials: Credentials) -> Self {
-        self.credentials = Some(credentials);
+        self.set_credentials(credentials);
         self
+    }
+
+    /// Attaches credentials in place, as [`ClientSession::with_credentials`] does.
+    pub fn set_credentials(&mut self, credentials: Credentials) {
+        self.credentials = Some(credentials);
     }
 
     /// The most recent `WWW-Authenticate` (else `Proxy-Authenticate`) header value seen on any
@@ -305,6 +270,11 @@ impl ClientSession {
         Ok(self)
     }
 
+    /// The bounds this session was built with.
+    pub fn limits(&self) -> crate::limits::RtspLimits {
+        self.limits
+    }
+
     /// The current session state.
     pub fn state(&self) -> SessionState {
         self.state
@@ -321,7 +291,7 @@ impl ClientSession {
 
     fn record_session_warning(&mut self, w: String) {
         self.session_warning_total += 1;
-        if self.session_warnings.len() >= MAX_SESSION_WARNINGS {
+        if self.session_warnings.len() >= self.limits.max_session_warnings {
             self.session_warnings.remove(0);
         }
         self.session_warnings.push(w);
@@ -360,11 +330,11 @@ impl ClientSession {
     /// The keepalive interval: half the session timeout (the SETUP response's
     /// `timeout=`, else the RFC 2326 §12.37 default of 60 s), so one lost
     /// keepalive still leaves time for a retry, and never below
-    /// [`MIN_KEEPALIVE_INTERVAL`].
+    /// [`RtspLimits::min_keepalive_interval`](crate::limits::RtspLimits::min_keepalive_interval).
     pub fn keepalive_interval(&self) -> Duration {
         let timeout =
             Duration::from_secs(self.session_timeout.unwrap_or(DEFAULT_SESSION_TIMEOUT_SECS));
-        (timeout / KEEPALIVE_FRACTION_DEN).max(MIN_KEEPALIVE_INTERVAL)
+        (timeout / KEEPALIVE_FRACTION_DEN).max(self.limits.min_keepalive_interval)
     }
 
     /// Next keepalive deadline — `last_activity + keepalive_interval()`, on the
@@ -565,9 +535,9 @@ impl ClientSession {
     }
 
     /// Records an awaited request, evicting the oldest `CSeq` once
-    /// [`MAX_PENDING_REQUESTS`] are already outstanding.
+    /// [`RtspLimits::max_pending_requests`](crate::limits::RtspLimits::max_pending_requests) are already outstanding.
     fn remember_pending(&mut self, cseq: u32, pending: Pending) {
-        if self.pending.len() >= MAX_PENDING_REQUESTS
+        if self.pending.len() >= self.limits.max_pending_requests
             && let Some(oldest) = self.pending.keys().copied().min()
         {
             self.pending.remove(&oldest);
@@ -654,12 +624,12 @@ impl ClientSession {
         self.inbound.drain(..pos);
         self.consumed = self.consumed.saturating_add(pos as u64);
         result?;
-        if self.inbound.len() > MAX_INBOUND_BYTES {
+        if self.inbound.len() > self.limits.max_inbound_bytes {
             return Err(Error::MessageParse {
                 what: MessageKind::Response,
                 source: MessageParseError::Buffered {
                     buffered: self.inbound.len(),
-                    limit: MAX_INBOUND_BYTES,
+                    limit: self.limits.max_inbound_bytes,
                 },
             });
         }
@@ -704,12 +674,12 @@ impl ClientSession {
                     // this is not an interleaved stream with a gap in it: the
                     // framing is gone, which is the one thing a player cannot
                     // scan past.
-                    if skipped >= crate::limits::MAX_HEAD_BYTES {
+                    if skipped >= self.limits.max_head_bytes {
                         return Err(Error::MessageParse {
                             what: MessageKind::Framing,
                             source: MessageParseError::HeaderUnterminated {
                                 at_least: skipped,
-                                limit: crate::limits::MAX_HEAD_BYTES,
+                                limit: self.limits.max_head_bytes,
                             },
                         });
                     }
@@ -736,7 +706,7 @@ impl ClientSession {
             if rest.len() < self.skip_until {
                 break;
             }
-            match crate::framing::head_end(rest, self.scanned, crate::limits::MAX_HEAD_BYTES)? {
+            match crate::framing::head_end(rest, self.scanned, self.limits.max_head_bytes)? {
                 None => {
                     self.scanned = rest.len();
                     break;
@@ -1002,7 +972,7 @@ impl ClientSession {
 
         let challenge = header_value(response.header(&headers::WWW_AUTHENTICATE))
             .ok_or(Error::MissingAuthChallenge)?;
-        let stale = crate::headers_util::challenge_is_stale(challenge);
+        let stale = broadcast_auth::is_stale_challenge(challenge, self.limits.max_auth_challenges);
 
         // Always rebuild the authenticator from THIS challenge. A server can
         // rotate its nonce per session or per time window without setting
@@ -1016,7 +986,7 @@ impl ClientSession {
         // (wrong credentials). `stale=true` is the server's explicit signal
         // that the credentials were fine and only the nonce needs refreshing,
         // so it earns one more retry, never an unbounded series.
-        if already >= MAX_AUTH_RETRIES || (already > 0 && !stale) {
+        if already >= self.limits.max_auth_retries || (already > 0 && !stale) {
             return Ok(None);
         }
 
@@ -1092,7 +1062,7 @@ mod tests {
 
     #[test]
     fn play_in_init_bites() {
-        let mut c = ClientSession::default();
+        let mut c = crate::test_support::session();
         assert!(matches!(
             c.play("rtsp://h/s"),
             Err(crate::error::Error::MethodNotValidInState { .. })
@@ -1101,7 +1071,7 @@ mod tests {
 
     #[test]
     fn setup_allowed_in_init() {
-        let mut c = ClientSession::default();
+        let mut c = crate::test_support::session();
         let t = Transport::single(crate::transport::TransportSpec::rtp_avp_tcp_interleaved(
             0, 1,
         ));
@@ -1110,7 +1080,7 @@ mod tests {
 
     #[test]
     fn cseq_increments() {
-        let mut c = ClientSession::default();
+        let mut c = crate::test_support::session();
         let a = c.options("rtsp://h/s").unwrap();
         let b = c.describe("rtsp://h/s").unwrap();
         assert!(String::from_utf8_lossy(&a).contains("CSeq: 1"));
@@ -1119,7 +1089,7 @@ mod tests {
 
     #[test]
     fn announce_emits_request_with_sdp_content_type() {
-        let mut c = ClientSession::default();
+        let mut c = crate::test_support::session();
         let sdp = "v=0\r\no=- 0 0 IN IP4 0.0.0.0\r\ns=Test\r\n";
         let bytes = c.announce("rtsp://h/s", sdp).unwrap();
         let s = String::from_utf8_lossy(&bytes);
@@ -1130,7 +1100,7 @@ mod tests {
 
     #[test]
     fn redirect_location_is_taken_from_a_3xx_and_cleared_by_the_next_response() {
-        let mut c = ClientSession::default();
+        let mut c = crate::test_support::session();
         c.describe("rtsp://h/s").unwrap();
         assert_eq!(c.redirect_location(), None);
         let _ = c.handle_data(b"RTSP/1.0 302 Found\r\nCSeq: 1\r\nLocation: rtsp://other/s\r\n\r\n");
@@ -1147,7 +1117,7 @@ mod tests {
             &b"RTSP/1.0 302 Found\r\nCSeq: 1\nLocation: rtsp://other/s\r\n\n"[..],
         ] {
             for chunk in [wire.len(), 1, 7] {
-                let mut c = ClientSession::default();
+                let mut c = crate::test_support::session();
                 c.describe("rtsp://h/s").unwrap();
                 let mut events = 0;
                 for piece in wire.chunks(chunk) {
@@ -1173,7 +1143,7 @@ mod tests {
 
     #[test]
     fn challenge_is_recorded_without_credentials() {
-        let mut c = ClientSession::default();
+        let mut c = crate::test_support::session();
         c.describe("rtsp://h/s").unwrap();
         assert_eq!(c.last_challenge(), None);
         let events = c
@@ -1191,7 +1161,7 @@ mod tests {
 
     #[test]
     fn authenticate_with_makes_next_request_authorized() {
-        let mut c = ClientSession::default();
+        let mut c = crate::test_support::session();
         c.describe("rtsp://h/s").unwrap();
         c.handle_data_strict(&wire_401("Basic realm=\"cam\""))
             .unwrap();
@@ -1205,7 +1175,7 @@ mod tests {
 
     #[test]
     fn authenticate_with_explicit_challenge_overrides_recorded_one() {
-        let mut c = ClientSession::default();
+        let mut c = crate::test_support::session();
         c.authenticate_with(Credentials::new("u", "p"), Some("Basic realm=\"x\""))
             .unwrap();
         let req = String::from_utf8_lossy(&c.options("rtsp://h/s").unwrap()).into_owned();
@@ -1214,7 +1184,7 @@ mod tests {
 
     #[test]
     fn a_401_without_a_challenge_cannot_be_answered() {
-        let mut c = ClientSession::default();
+        let mut c = crate::test_support::session();
         c.authenticate_with(Credentials::new("u", "p"), Some("Basic realm=\"x\""))
             .unwrap();
         c.describe("rtsp://h/s").unwrap();
@@ -1247,7 +1217,7 @@ mod tests {
 
     #[test]
     fn content_base_is_taken_from_the_describe_response() {
-        let mut c = ClientSession::default();
+        let mut c = crate::test_support::session();
         assert_eq!(c.content_base(), None);
         c.describe("rtsp://h/s").unwrap();
         feed(
@@ -1268,7 +1238,7 @@ mod tests {
 
     #[test]
     fn take_negotiated_transport_only_returns_the_latest_setup_reply() {
-        let mut c = ClientSession::default();
+        let mut c = crate::test_support::session();
         setup_request(&mut c);
         feed(
             &mut c,
@@ -1289,7 +1259,7 @@ mod tests {
 
     #[test]
     fn a_setup_reply_without_transport_does_not_inherit_the_previous_one() {
-        let mut c = ClientSession::default();
+        let mut c = crate::test_support::session();
         setup_request(&mut c);
         feed(
             &mut c,
@@ -1302,7 +1272,7 @@ mod tests {
 
     #[test]
     fn take_rtp_info_returns_the_play_response_entries_once() {
-        let mut c = ClientSession::default();
+        let mut c = crate::test_support::session();
         setup_request(&mut c);
         feed(
             &mut c,
@@ -1332,7 +1302,7 @@ mod tests {
         fn wire(s: &str) -> Vec<u8> {
             s.replace('\n', "\r\n").into_bytes()
         }
-        let mut c = ClientSession::default();
+        let mut c = crate::test_support::session();
         c.options("rtsp://h/s").unwrap(); // CSeq 1
         c.describe("rtsp://h/s").unwrap(); // CSeq 2
 
@@ -1378,7 +1348,7 @@ mod tests {
             );
         }
         let split = wire.len() - 100; // last frame arrives in two pieces
-        let mut c = ClientSession::default();
+        let mut c = crate::test_support::session();
         let first = c.handle_data(&wire[..split]);
         assert!(first.error.is_none());
         assert_eq!(first.events.len(), FRAMES - 1);
@@ -1403,11 +1373,12 @@ mod tests {
     // `inbound` without bound.
     #[test]
     fn inbound_buffer_is_capped_against_an_unterminated_header() {
-        let mut c = ClientSession::default();
+        let cap = crate::test_support::limits().max_inbound_bytes;
+        let mut c = crate::test_support::session();
         c.options("rtsp://h/s").unwrap();
         let chunk = vec![b'A'; 64 * 1024];
         let mut last = Ok(Vec::new());
-        for _ in 0..(MAX_INBOUND_BYTES / chunk.len() + 2) {
+        for _ in 0..(cap / chunk.len() + 2) {
             last = c.handle_data_strict(&chunk);
             if last.is_err() {
                 break;
@@ -1421,7 +1392,7 @@ mod tests {
 
     #[test]
     fn record_fails_from_init_state() {
-        let mut c = ClientSession::default();
+        let mut c = crate::test_support::session();
         assert!(matches!(
             c.record("rtsp://h/s"),
             Err(crate::error::Error::MethodNotValidInState { .. })
@@ -1434,7 +1405,7 @@ mod tests {
         fn wire(s: &str) -> Vec<u8> {
             s.replace('\n', "\r\n").into_bytes()
         }
-        let mut c = ClientSession::default();
+        let mut c = crate::test_support::session();
         // Drive Init -> Ready via a successful SETUP round-trip.
         let t = Transport::single(crate::transport::TransportSpec::rtp_avp_tcp_interleaved(
             0, 1,
@@ -1464,7 +1435,8 @@ mod tests {
         fn wire(s: &str) -> Vec<u8> {
             s.replace('\n', "\r\n").into_bytes()
         }
-        let mut c = ClientSession::default().with_credentials(Credentials::new("admin", "12345"));
+        let mut c =
+            crate::test_support::session().with_credentials(Credentials::new("admin", "12345"));
         let sdp = "v=0\r\no=- 0 0 IN IP4 0.0.0.0\r\ns=Test\r\n";
         let first = c.announce("rtsp://h/s", sdp).unwrap();
         assert!(String::from_utf8_lossy(&first).contains("CSeq: 1"));
@@ -1513,7 +1485,8 @@ mod tests {
         fn wire(s: &str) -> Vec<u8> {
             s.replace('\n', "\r\n").into_bytes()
         }
-        let mut c = ClientSession::default().with_credentials(Credentials::new("admin", "12345"));
+        let mut c =
+            crate::test_support::session().with_credentials(Credentials::new("admin", "12345"));
 
         // Establish the authenticator via an ordinary first challenge.
         c.options("rtsp://h/s").unwrap(); // CSeq 1
@@ -1570,7 +1543,7 @@ mod tests {
     }
 
     fn established(timeout: Option<u64>) -> ClientSession {
-        let mut c = ClientSession::default();
+        let mut c = crate::test_support::session();
         let _ = c
             .setup(
                 "rtsp://h/s",
@@ -1611,12 +1584,12 @@ mod tests {
     fn a_user_agent_with_a_control_character_is_rejected() {
         // #2859: rtsp-types stores a header value as a bare `String` and the
         // serializer writes it raw, so a CR/LF in config injected a header.
-        let err = ClientSession::default()
+        let err = crate::test_support::session()
             .with_user_agent("cam\r\nX-Injected: 1")
             .expect_err("a control character must be rejected");
         assert!(matches!(err, Error::HeaderSerialize(_)), "got {err:?}");
 
-        let err = crate::config::RtspClientConfig::default()
+        let err = crate::config::RtspClientConfig::new(crate::test_support::limits())
             .with_user_agent("cam\r\nX-Injected: 1")
             .expect_err("a control character must be rejected");
         assert!(matches!(err, Error::HeaderSerialize(_)), "got {err:?}");
@@ -1627,13 +1600,14 @@ mod tests {
         // #2839: a server withholding replies used to leave one full request
         // copy per request sent (each keepalive interval, each abandoned
         // exchange) in `pending`, without bound.
-        let mut c = ClientSession::default();
-        for _ in 0..=MAX_PENDING_REQUESTS {
+        const CAP: usize = 5;
+        let mut c = crate::test_support::session_with(|l| l.max_pending_requests = CAP);
+        for _ in 0..=CAP {
             let _ = c.options("rtsp://h/s").unwrap();
         }
-        assert_eq!(c.pending.len(), MAX_PENDING_REQUESTS);
+        assert_eq!(c.pending.len(), CAP);
         let first = crate::config::FIRST_CSEQ;
-        let newest = first + u32::try_from(MAX_PENDING_REQUESTS).expect("limit fits u32");
+        let newest = first + u32::try_from(CAP).expect("limit fits u32");
         assert!(
             !c.pending.contains_key(&first),
             "the oldest CSeq is evicted"
@@ -1657,7 +1631,12 @@ mod tests {
         );
         // hammer one instant: exactly one keepalive per floor interval
         let mut sent = 0;
-        let tick = u64::try_from(MIN_KEEPALIVE_INTERVAL.as_micros()).unwrap();
+        let tick = u64::try_from(
+            crate::test_support::limits()
+                .min_keepalive_interval
+                .as_micros(),
+        )
+        .unwrap();
         for _ in 0..1000 {
             if c.handle_timeout(Timestamp::from_micros(tick))
                 .unwrap()
@@ -1671,7 +1650,7 @@ mod tests {
 
     #[test]
     fn a_zero_timeout_is_a_warning_and_the_default_not_a_busy_loop() {
-        let mut c = ClientSession::default();
+        let mut c = crate::test_support::session();
         let _ = c
             .setup(
                 "rtsp://h/s",
@@ -1773,7 +1752,7 @@ mod tests {
 
     #[test]
     fn no_keepalive_before_setup_or_after_teardown() {
-        let mut c = ClientSession::default();
+        let mut c = crate::test_support::session();
         c.mark_activity(Timestamp::ZERO);
         assert_eq!(c.poll_timeout(), None);
         assert!(
@@ -1838,8 +1817,9 @@ mod tests {
 
     #[test]
     fn session_warnings_are_capped_but_counted() {
-        let mut c = ClientSession::default();
-        for i in 1..=(MAX_SESSION_WARNINGS as u32 + 10) {
+        const CAP: usize = 3;
+        let mut c = crate::test_support::session_with(|l| l.max_session_warnings = CAP);
+        for i in 1..=(CAP as u32 + 10) {
             let _ = c.options("rtsp://h/s").unwrap();
             c.handle_data_strict(
                 format!("RTSP/1.0 200 OK\r\nCSeq: {i}\r\nSession: abc;timeout=x\r\n\r\n")
@@ -1847,18 +1827,18 @@ mod tests {
             )
             .unwrap();
         }
-        assert_eq!(c.session_warnings().len(), MAX_SESSION_WARNINGS);
-        assert_eq!(c.session_warning_count(), MAX_SESSION_WARNINGS + 10);
+        assert_eq!(c.session_warnings().len(), CAP);
+        assert_eq!(c.session_warning_count(), CAP + 10);
     }
 
     #[test]
     fn head_cap_holds_for_a_70_kib_run_of_a_and_for_9000_header_lines() {
-        let mut c = ClientSession::default();
+        let mut c = crate::test_support::session();
         assert!(matches!(
             c.handle_data_strict(&vec![b'A'; 70 * 1024]),
             Err(Error::MessageParse { .. })
         ));
-        let mut c = ClientSession::default();
+        let mut c = crate::test_support::session();
         let mut junk = b"RTSP/1.0 200 OK\r\n".to_vec();
         junk.extend(b"X-A: b\r\n".repeat(9000));
         assert!(matches!(
@@ -1869,7 +1849,7 @@ mod tests {
 
     #[test]
     fn a_response_fed_one_byte_at_a_time_is_still_decoded() {
-        let mut c = ClientSession::default();
+        let mut c = crate::test_support::session();
         let _ = c.options("rtsp://h/s").unwrap();
         let resp = b"RTSP/1.0 200 OK\r\nCSeq: 1\r\nPublic: OPTIONS\r\n\r\n";
         let mut got = 0;
@@ -1881,7 +1861,7 @@ mod tests {
 
     #[test]
     fn an_unterminated_header_over_the_head_cap_is_rejected() {
-        let mut c = ClientSession::default();
+        let mut c = crate::test_support::session();
         let mut junk = b"RTSP/1.0 200 OK\r\nX-Pad: ".to_vec();
         junk.extend(std::iter::repeat_n(b'a', 70 * 1024)); // no terminator, ever
         let err = c
@@ -1895,7 +1875,8 @@ mod tests {
         fn wire(s: &str) -> Vec<u8> {
             s.replace('\n', "\r\n").into_bytes()
         }
-        let mut c = ClientSession::default().with_credentials(Credentials::new("admin", "12345"));
+        let mut c =
+            crate::test_support::session().with_credentials(Credentials::new("admin", "12345"));
         c.options("rtsp://h/s").unwrap(); // CSeq 1
 
         // First 401 (no stale) -> normal retry at CSeq 2, marked retried.
@@ -1931,7 +1912,7 @@ mod tests {
     // inherit `Credentials`'s redacting `Debug`, never the raw secret.
     #[test]
     fn client_session_debug_does_not_leak_embedded_credentials_secret() {
-        let c = ClientSession::default()
+        let c = crate::test_support::session()
             .with_credentials(Credentials::new("admin", "extremely-secret-password"));
         let debug = format!("{c:?}");
         assert!(
@@ -1939,5 +1920,42 @@ mod tests {
             "leaked via ClientSession Debug: {debug}"
         );
         assert!(debug.contains("***"), "expected redaction marker: {debug}");
+    }
+
+    #[test]
+    fn the_keepalive_floor_is_the_callers() {
+        let floor = Duration::from_secs(5);
+        let mut c = crate::test_support::session_with(|l| l.min_keepalive_interval = floor);
+        c.session_timeout = Some(2);
+        assert_eq!(c.keepalive_interval(), floor);
+    }
+
+    #[test]
+    fn a_zero_limit_is_refused_by_name() {
+        type Zero = fn(&mut crate::limits::RtspLimits);
+        let cases: [(&str, Zero); 8] = [
+            ("max_head_bytes", |l| l.max_head_bytes = 0),
+            ("max_message_bytes", |l| l.max_message_bytes = 0),
+            ("max_inbound_bytes", |l| l.max_inbound_bytes = 0),
+            ("max_pending_requests", |l| l.max_pending_requests = 0),
+            ("max_session_warnings", |l| l.max_session_warnings = 0),
+            ("max_pending_media_frames", |l| {
+                l.max_pending_media_frames = 0
+            }),
+            ("max_drain_items", |l| l.max_drain_items = 0),
+            ("min_keepalive_interval", |l| {
+                l.min_keepalive_interval = Duration::ZERO;
+            }),
+        ];
+        for (field, zero) in cases {
+            let mut limits = crate::test_support::limits();
+            zero(&mut limits);
+            let err =
+                ClientSession::new(crate::config::RtspClientConfig::new(limits)).expect_err(field);
+            assert!(
+                matches!(err, Error::InvalidLimits { field: f } if f == field),
+                "{field}: {err:?}"
+            );
+        }
     }
 }

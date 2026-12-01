@@ -55,6 +55,8 @@ fn origin_for(
         nz(capacity),
         7,
         16,
+        test_harness::isobmff_limits(),
+        8,
     )
     .with_playlist_uri(playlist_uri);
     if low_latency {
@@ -71,6 +73,8 @@ fn fsmp4_origin(trunk: &Arc<Trunk>, capacity: usize) -> HlsOrigin {
             nz(capacity),
             7,
             16,
+            test_harness::isobmff_limits(),
+            8,
         )
         .with_low_latency(Duration::from_millis(500))
         .with_container(transmux::Container::Fmp4),

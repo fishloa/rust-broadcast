@@ -12,7 +12,7 @@ static D: std::sync::LazyLock<Vec<u8>> =
     std::sync::LazyLock::new(|| test_fixtures::read("ts/h264-aac.ts"));
 
 fn cfg() -> Config {
-    Config::default()
+    crate::test_support::ts_http_config()
 }
 
 #[test]

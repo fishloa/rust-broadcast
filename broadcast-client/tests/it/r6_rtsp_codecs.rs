@@ -2,7 +2,7 @@ use crate::support;
 
 use std::sync::OnceLock;
 
-use broadcast_client::{Config, ErrorKind, Event, Status, TrackId};
+use broadcast_client::{ErrorKind, Event, Status, TrackId};
 use broadcast_common::stage::Timestamp;
 use sdp_types::{Media, MediaType, TransportProto};
 use support::rtsp_host::{BASE_URL, Host, MediaFixture, SEC, Server, interleaved, samples_of};
@@ -77,7 +77,11 @@ fn dropped(events: &[Event]) -> Vec<TrackId> {
 fn an_hevc_only_sdp_ends_with_one_fatal_unsupported_codec_and_no_reconnect_loop() {
     let mut session = parsed();
     session.medias = vec![hevc_media()];
-    let mut host = Host::new(BASE_URL, Config::default(), Server::new(&write(&session)));
+    let mut host = Host::new(
+        BASE_URL,
+        test_harness::client::config(),
+        Server::new(&write(&session)),
+    );
     host.connect();
     host.advance(IDLE_SECS * SEC);
     host.advance(IDLE_SECS * SEC);
@@ -113,7 +117,11 @@ fn an_hevc_only_sdp_ends_with_one_fatal_unsupported_codec_and_no_reconnect_loop(
 fn an_unplayable_media_line_beside_a_playable_one_is_reported_once_and_the_rest_plays() {
     let mut session = parsed();
     session.medias.push(pcma_media());
-    let mut host = Host::new(BASE_URL, Config::default(), Server::new(&write(&session)));
+    let mut host = Host::new(
+        BASE_URL,
+        test_harness::client::config(),
+        Server::new(&write(&session)),
+    );
     host.connect();
     host.deliver_all(&fixture().frames());
     host.advance(SEC);
@@ -144,7 +152,11 @@ fn an_unplayable_media_line_beside_a_playable_one_is_reported_once_and_the_rest_
 
 #[test]
 fn a_reconnect_to_a_server_that_dropped_a_track_announces_only_the_new_tracks() {
-    let mut host = Host::new(BASE_URL, Config::default(), Server::new(&fixture().sdp));
+    let mut host = Host::new(
+        BASE_URL,
+        test_harness::client::config(),
+        Server::new(&fixture().sdp),
+    );
     host.connect();
     host.deliver_all(&fixture().frames());
     host.advance(SEC);

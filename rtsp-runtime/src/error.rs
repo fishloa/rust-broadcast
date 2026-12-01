@@ -131,6 +131,14 @@ pub enum Error {
         what: &'static str,
     },
 
+    /// A caller-supplied [`RtspLimits`](crate::RtspLimits) field is zero, so no
+    /// session could run with it.
+    #[error("invalid RTSP limits: {field} must be non-zero")]
+    InvalidLimits {
+        /// The offending field.
+        field: &'static str,
+    },
+
     /// The SDP body returned by `DESCRIBE` could not be parsed.
     #[error("invalid SDP: {0}")]
     InvalidSdp(SdpParseError),

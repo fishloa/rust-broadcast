@@ -64,7 +64,7 @@ fn serve_mpd_with(sim: &mut DashSim, body: &'static [u8]) {
 
 #[test]
 fn an_mpd_that_is_not_xml_is_a_parse_error_reported_once_and_fatal_at_the_key_failure_limit() {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.max_key_failures = 3;
     let mut sim = DashSim::static_origin(&url_of(MANIFEST), config);
     serve_mpd_with(&mut sim, b"<html><body>captive portal</body></html>");
@@ -98,7 +98,7 @@ fn each_mpd_parse_failure_names_its_reason() {
         (b"<Other/>", "not_mpd"),
     ];
     for (body, reason) in cases {
-        let mut config = Config::default();
+        let mut config = test_harness::client::config();
         config.max_key_failures = 1;
         let mut sim = DashSim::static_origin(&url_of(MANIFEST), config);
         serve_mpd_with(&mut sim, body);
@@ -114,7 +114,7 @@ fn each_mpd_parse_failure_names_its_reason() {
 #[test]
 fn a_list_presentation_is_fatal_unsupported_addressing() {
     let text = manifest_text().replacen("type=\"static\"", "type=\"list\"", 1);
-    let sim = finished(text_sim(MANIFEST, text, Config::default()));
+    let sim = finished(text_sim(MANIFEST, text, test_harness::client::config()));
     assert_eq!(
         kinds(&sim),
         vec![(
@@ -130,7 +130,11 @@ fn a_list_presentation_is_fatal_unsupported_addressing() {
 #[test]
 fn an_mpd_nothing_can_play_is_fatal_mpd_invalid() {
     let no_period = "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"static\" mediaPresentationDuration=\"PT3S\"></MPD>";
-    let sim = finished(text_sim(MANIFEST, no_period.to_owned(), Config::default()));
+    let sim = finished(text_sim(
+        MANIFEST,
+        no_period.to_owned(),
+        test_harness::client::config(),
+    ));
     assert_eq!(
         kinds(&sim),
         vec![(
@@ -141,7 +145,11 @@ fn an_mpd_nothing_can_play_is_fatal_mpd_invalid() {
         )]
     );
     let dynamic_without_ast = manifest_text().replacen("type=\"static\"", "type=\"dynamic\"", 1);
-    let sim = finished(text_sim(MANIFEST, dynamic_without_ast, Config::default()));
+    let sim = finished(text_sim(
+        MANIFEST,
+        dynamic_without_ast,
+        test_harness::client::config(),
+    ));
     assert_eq!(
         sim.fatal(),
         Some(ErrorKind::MpdInvalid {
@@ -157,7 +165,7 @@ fn cross_origin_urls_off_refuses_a_base_url_on_another_origin() {
         "<BaseURL>http://cdn.test/media/</BaseURL><Period",
         1,
     );
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.dash.cross_origin_urls = false;
     let sim = finished(text_sim(MANIFEST, text.clone(), config));
     assert_eq!(
@@ -182,7 +190,7 @@ fn cross_origin_urls_off_refuses_a_base_url_on_another_origin() {
         sim.log.iter().all(|l| !l.url.contains("cdn.test")),
         "no request ever reaches the foreign origin"
     );
-    let sim = finished(text_sim(MANIFEST, text, Config::default()));
+    let sim = finished(text_sim(MANIFEST, text, test_harness::client::config()));
     assert!(
         sim.log.iter().any(|l| l.url.contains("cdn.test")),
         "with the default the MPD may name a CDN"
@@ -202,7 +210,7 @@ fn unsupported_features_are_reported_once_each_and_playback_goes_on() {
             "<PatchLocation ttl=\"60\">patch.mpp</PatchLocation><ProgramInformation>",
             1,
         );
-    let sim = finished(text_sim(MANIFEST, text, Config::default()));
+    let sim = finished(text_sim(MANIFEST, text, test_harness::client::config()));
     assert!(sim.ended(), "{:?}", kinds(&sim));
     let features: Vec<&str> = kinds(&sim)
         .iter()
@@ -234,7 +242,7 @@ fn a_low_latency_live_mpd_plays_at_segment_granularity_with_one_notice() {
     synth.mpd_override = Some(Box::new(move |at| Some(ll(at))));
     let mut sim = DashSim::new(
         MPD_URL,
-        Config::default(),
+        test_harness::client::config(),
         World::new(AST_US + 41 * MICROS + 120_000),
         Box::new(WorldBackend(synth)),
     );
@@ -257,7 +265,7 @@ fn protected_content_is_reported_and_all_protected_content_is_fatal_unsupported_
     let protection =
         "<ContentProtection schemeIdUri=\"urn:mpeg:dash:mp4protection:2011\" value=\"cenc\"/>";
     let both = manifest_text().replace("<Representation", &format!("{protection}<Representation"));
-    let sim = finished(text_sim(MANIFEST, both, Config::default()));
+    let sim = finished(text_sim(MANIFEST, both, test_harness::client::config()));
     let method = "content_protection".to_owned();
     assert_eq!(
         kinds(&sim),
@@ -281,7 +289,11 @@ fn protected_content_is_reported_and_all_protected_content_is_fatal_unsupported_
         &format!("{protection}<Representation"),
         1,
     );
-    let sim = finished(text_sim(MANIFEST, video_only, Config::default()));
+    let sim = finished(text_sim(
+        MANIFEST,
+        video_only,
+        test_harness::client::config(),
+    ));
     assert!(sim.ended(), "the clear audio plays: {:?}", kinds(&sim));
     assert_eq!(
         kinds(&sim),
@@ -305,7 +317,7 @@ fn a_subtitle_set_is_dropped_once_with_a_track_dropped_error() {
         "<AdaptationSet id=\"5\" contentType=\"text\" mimeType=\"application/mp4\" codecs=\"stpp\" lang=\"en\"><Representation id=\"t\" bandwidth=\"1000\"><SegmentTemplate timescale=\"1000\" duration=\"1000\" initialization=\"t-init.m4s\" media=\"t-$Number$.m4s\"/></Representation></AdaptationSet></Period>",
         1,
     );
-    let sim = finished(text_sim(MANIFEST, text, Config::default()));
+    let sim = finished(text_sim(MANIFEST, text, test_harness::client::config()));
     assert!(sim.ended());
     assert_eq!(
         kinds(&sim),
@@ -326,7 +338,7 @@ fn progressive() -> Vec<u8> {
 
 #[test]
 fn a_progressive_mp4_served_as_a_segment_is_a_fatal_unsupported_container() {
-    let mut sim = DashSim::static_origin(&url_of(MANIFEST), Config::default());
+    let mut sim = DashSim::static_origin(&url_of(MANIFEST), test_harness::client::config());
     sim.fault = Some(Box::new(|req: &Logged, _| {
         req.url
             .ends_with("chunk-stream0-00001.m4s")
@@ -344,7 +356,7 @@ fn a_progressive_mp4_served_as_a_segment_is_a_fatal_unsupported_container() {
 
 #[test]
 fn a_vod_segment_that_keeps_failing_is_fatal_after_the_configured_count_with_backoff() {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.max_segment_failures = 3;
     let mut sim = DashSim::static_origin(&url_of(MANIFEST), config);
     sim.fault = Some(Box::new(|req: &Logged, _| {
@@ -380,7 +392,7 @@ fn a_vod_segment_that_keeps_failing_is_fatal_after_the_configured_count_with_bac
 
 #[test]
 fn a_live_segment_that_keeps_failing_is_skipped_with_one_error_and_a_discontinuity() {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.max_segment_failures = 2;
     config.backoff = broadcast_common::backoff::BackoffSteps {
         steps: vec![std::time::Duration::from_millis(100)],
@@ -431,7 +443,7 @@ fn a_live_segment_that_keeps_failing_is_skipped_with_one_error_and_a_discontinui
 
 #[test]
 fn an_init_that_keeps_failing_is_fatal_init_fetch_failed_and_retry_after_is_honoured() {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.max_key_failures = 3;
     let mut sim = DashSim::static_origin(&url_of(MANIFEST), config);
     sim.fault = Some(Box::new(|req: &Logged, _| {
@@ -462,7 +474,7 @@ fn an_init_that_keeps_failing_is_fatal_init_fetch_failed_and_retry_after_is_hono
 
 #[test]
 fn an_undecodable_init_is_init_decode_failed_then_fatal_at_the_limit() {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.max_key_failures = 3;
     let mut sim = DashSim::static_origin(&url_of(MANIFEST), config);
     sim.fault = Some(Box::new(|req: &Logged, _| {
@@ -482,7 +494,7 @@ fn an_undecodable_init_is_init_decode_failed_then_fatal_at_the_limit() {
 
 #[test]
 fn an_oversize_segment_body_is_reported_once_and_counted_as_a_failure() {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.max_segment_bytes = 5_000;
     config.max_segment_failures = 2;
     let sim = finished(DashSim::static_origin(&url_of(MANIFEST), config));
@@ -505,7 +517,7 @@ fn an_oversize_segment_body_is_reported_once_and_counted_as_a_failure() {
 
 #[test]
 fn an_oversize_mpd_is_reported_once_and_retried_forever_with_backoff() {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.max_manifest_bytes = 100;
     let mut sim = DashSim::static_origin(&url_of(MANIFEST), config);
     sim.run_for(300 * SEC);
@@ -528,7 +540,7 @@ fn an_oversize_mpd_is_reported_once_and_retried_forever_with_backoff() {
 
 #[test]
 fn errors_are_reported_again_after_a_success_resets_them() {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.max_segment_failures = 2;
     config.backoff = broadcast_common::backoff::BackoffSteps {
         steps: vec![std::time::Duration::from_millis(50)],
@@ -580,16 +592,16 @@ fn the_vod_playout_gate_starts_at_the_vod_lead_and_the_live_gate_at_the_segment_
             .filter(|e| matches!(e, Event::Sample { .. }))
             .count()
     };
-    let mut short = Config::default();
+    let mut short = test_harness::client::config();
     short.playout.vod_start_lead = Duration::from_millis(500);
-    let mut long = Config::default();
+    let mut long = test_harness::client::config();
     long.playout.vod_start_lead = Duration::from_micros(2_500_000);
     let a = finished(DashSim::static_origin(&url_of(MANIFEST), short));
     let b = finished(DashSim::static_origin(&url_of(MANIFEST), long));
     assert!(samples_before_start(&a) < samples_before_start(&b));
 
     let live = |lead: Duration| {
-        let mut config = Config::default();
+        let mut config = test_harness::client::config();
         config.playout.live_start_lead = lead;
         let synth = Synth::new(AST_US, Addressing::Number)
             .with_utc("http-xsdate", "http://utc.test/xsdate");
@@ -615,7 +627,10 @@ fn the_vod_playout_gate_starts_at_the_vod_lead_and_the_live_gate_at_the_segment_
 
 #[test]
 fn a_closed_session_ignores_everything_and_a_dash_session_reports_ended_once() {
-    let sim = finished(DashSim::static_origin(&url_of(MANIFEST), Config::default()));
+    let sim = finished(DashSim::static_origin(
+        &url_of(MANIFEST),
+        test_harness::client::config(),
+    ));
     assert_eq!(
         sim.events
             .iter()
@@ -639,7 +654,7 @@ fn a_closed_session_ignores_everything_and_a_dash_session_reports_ended_once() {
 #[test]
 fn only_the_first_mpd_not_found_or_gone_is_reported_as_not_found() {
     for status in [404u16, 410] {
-        let mut sim = DashSim::static_origin(&url_of(MANIFEST), Config::default());
+        let mut sim = DashSim::static_origin(&url_of(MANIFEST), test_harness::client::config());
         let mut first = true;
         sim.fault = Some(Box::new(move |req: &Logged, _| {
             if is_mpd(req) && first {
@@ -663,7 +678,7 @@ fn only_the_first_mpd_not_found_or_gone_is_reported_as_not_found() {
         Synth::new(AST_US, Addressing::Number).with_utc("http-xsdate", "http://utc.test/xsdate");
     let mut sim = DashSim::new(
         MPD_URL,
-        Config::default(),
+        test_harness::client::config(),
         World::new(AST_US + 41 * MICROS + 120_000),
         Box::new(WorldBackend(synth)),
     );
@@ -686,7 +701,7 @@ fn only_the_first_mpd_not_found_or_gone_is_reported_as_not_found() {
 
 #[test]
 fn a_truncated_mpd_transfer_is_a_transport_failure_not_a_parse_error() {
-    let mut sim = DashSim::static_origin(&url_of(MANIFEST), Config::default());
+    let mut sim = DashSim::static_origin(&url_of(MANIFEST), test_harness::client::config());
     let mut first = true;
     sim.fault = Some(Box::new(move |req: &Logged, _| {
         if is_mpd(req) && first {
@@ -710,7 +725,7 @@ fn a_truncated_mpd_transfer_is_a_transport_failure_not_a_parse_error() {
 
 #[test]
 fn a_good_mpd_between_bad_ones_resets_the_parse_failure_count() {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.max_key_failures = 3;
     let synth =
         Synth::new(AST_US, Addressing::Number).with_utc("http-xsdate", "http://utc.test/xsdate");
@@ -740,7 +755,7 @@ fn utc_timing_notices_name_the_scheme_and_the_foreign_origin() {
     let ntp = Synth::new(AST_US, Addressing::Number).with_utc("ntp", "pool.ntp.org");
     let mut sim = DashSim::new(
         MPD_URL,
-        Config::default(),
+        test_harness::client::config(),
         World::new(AST_US + 41 * MICROS + 120_000),
         Box::new(WorldBackend(ntp)),
     );
@@ -756,7 +771,7 @@ fn utc_timing_notices_name_the_scheme_and_the_foreign_origin() {
         )]
     );
 
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.dash.cross_origin_urls = false;
     let foreign =
         Synth::new(AST_US, Addressing::Number).with_utc("http-xsdate", "http://utc.test/xsdate");
@@ -787,7 +802,7 @@ fn an_unresolved_xlink_set_is_reported_as_the_xlink_feature() {
         "<AdaptationSet id=\"9\" xlink:href=\"http://dash.test/remote.xml\" xlink:actuate=\"onLoad\"/><AdaptationSet id=\"1\"",
         1,
     );
-    let sim = finished(text_sim(MANIFEST, text, Config::default()));
+    let sim = finished(text_sim(MANIFEST, text, test_harness::client::config()));
     assert!(sim.ended(), "{:?}", kinds(&sim));
     assert!(
         kinds(&sim)
@@ -819,7 +834,7 @@ fn a_stream_whose_only_track_is_encrypted_is_fatal_unsupported_encryption() {
     let origin = origin.doc(&url, mpd.into_bytes());
     let mut sim = DashSim::new(
         &url,
-        Config::default(),
+        test_harness::client::config(),
         W::new(AST_US),
         Box::new(StaticBackend(origin)),
     );
@@ -840,7 +855,7 @@ fn a_feature_is_reported_once_per_session_even_across_a_reconnect() {
         "<Period id=\"0\" start=\"PT0.0S\"><EventStream schemeIdUri=\"urn:x:events\"/>",
         1,
     );
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.max_inflight_segments = 1;
     let mut sim = text_sim(MANIFEST, text, config);
     while !sim.events.iter().any(|e| matches!(e, Event::Sample { .. })) {
@@ -866,7 +881,7 @@ fn live_edge_lost_is_reported_again_after_the_session_recovered() {
         Synth::new(AST_US, Addressing::Number).with_utc("http-xsdate", "http://utc.test/xsdate");
     let mut sim = DashSim::new(
         MPD_URL,
-        Config::default(),
+        test_harness::client::config(),
         World::new(AST_US + 41 * MICROS + 120_000),
         Box::new(WorldBackend(synth)),
     );
@@ -888,7 +903,7 @@ fn live_edge_lost_is_reported_again_after_the_session_recovered() {
 
 #[test]
 fn an_mpd_violating_a_schema_rule_is_a_parse_error_naming_its_reason() {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.max_key_failures = 1;
     let text = manifest_text().replacen("timescale=\"90000\"", "timescale=\"0\"", 1);
     let sim = finished(text_sim(MANIFEST, text, config));
@@ -897,7 +912,7 @@ fn an_mpd_violating_a_schema_rule_is_a_parse_error_naming_its_reason() {
 
 #[test]
 fn an_mpd_over_the_period_limit_is_too_large() {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.max_key_failures = 1;
     let mut text = String::from(
         "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"static\" \
@@ -930,7 +945,7 @@ fn a_representation_dropped_at_segment_time_reports_its_addressing_reason() {
          <S t=\"90000\" d=\"90000\"/><S t=\"0\" d=\"90000\"/></SegmentTimeline>\
          </SegmentTemplate></Representation>{PLAN_TAIL}"
     );
-    let sim = finished(text_sim(MANIFEST, body, Config::default()));
+    let sim = finished(text_sim(MANIFEST, body, test_harness::client::config()));
     assert!(
         sim.errors().iter().any(|(kind, fatal)| !*fatal
             && matches!(
@@ -992,7 +1007,7 @@ impl Backend for DamageFirstTwo {
 fn two_damaged_fragments_report_one_unsupported_container() {
     let mut sim = DashSim::new(
         &url_of(MANIFEST),
-        Config::default(),
+        test_harness::client::config(),
         World::new(AST_US),
         Box::new(DamageFirstTwo {
             inner: StaticBackend(Origin::new()),
@@ -1033,7 +1048,7 @@ fn selecting_audio_on_an_mpd_without_audio_is_no_such_rendition() {
         .map(|i| i + start + "</AdaptationSet>".len())
         .expect("audio set end");
     let video_only = format!("{}{}", &text[..start], &text[end..]);
-    let mut sim = text_sim(MANIFEST, video_only, Config::default());
+    let mut sim = text_sim(MANIFEST, video_only, test_harness::client::config());
     sim.run_to_terminal(60 * SEC);
     assert!(matches!(
         sim.session
@@ -1044,7 +1059,7 @@ fn selecting_audio_on_an_mpd_without_audio_is_no_such_rendition() {
 
 #[test]
 fn a_selection_after_the_end_is_accepted_and_ignored() {
-    let mut sim = DashSim::static_origin(&url_of(MANIFEST), Config::default());
+    let mut sim = DashSim::static_origin(&url_of(MANIFEST), test_harness::client::config());
     sim.run_to_terminal(60 * SEC);
     assert!(sim.ended(), "{:?}", sim.errors());
     let now = ts(sim.world.mono());
@@ -1086,7 +1101,7 @@ impl Backend for ResetSegments {
 fn a_transport_error_before_the_body_ends_is_a_failure_not_a_sample() {
     let mut sim = DashSim::new(
         &url_of(MANIFEST),
-        Config::default(),
+        test_harness::client::config(),
         World::new(AST_US),
         Box::new(ResetSegments(StaticBackend(Origin::new()))),
     );

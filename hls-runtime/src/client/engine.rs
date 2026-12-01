@@ -41,28 +41,6 @@ fn output_weight(output: &Output) -> usize {
     }
 }
 
-/// Default for the ISO BMFF reader's hostile-input caps: the values `isobmff`
-/// used to default to, held here until the crate's own defaults are removed.
-pub const DEFAULT_ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {
-    max_depth: 16,
-    max_moov_bytes: 256 << 20,
-    max_samples_per_track: 50_000_000,
-    max_sample_bytes: 64 << 20,
-    max_fragment_bytes: 64 << 20,
-    max_metadata_item_bytes: 16 << 20,
-    max_items: u32::MAX,
-    max_properties: u32::MAX,
-    max_references: u32::MAX,
-    max_fragment_samples: u64::MAX,
-    max_item_ranges: u64::MAX,
-    max_zero_width_trun_samples: 1 << 20,
-    max_remembered_indexes: 16,
-    max_carried_box_bytes: 0,
-    max_resync_scan_bytes: u64::MAX,
-    max_mdat_ranges_per_fragment: 1 << 16,
-    max_top_level_boxes: 1 << 20,
-};
-
 /// Movie timescale of the init segment synthesized for classic TS-segment
 /// HLS: the 90 kHz MPEG-2 system clock the PES PTS/DTS are expressed in
 /// (ISO/IEC 13818-1 §2.4.3.7), the same clock `transmux`'s TS demuxer stamps
@@ -632,19 +610,20 @@ impl HlsClientConfig {
     /// A config following `playlist_url` with the default [`abr::Policy`], the
     /// caller's output bound ([`HlsClientConfig::max_queued_output_bytes`]),
     /// demuxing classic-TS segments within the caller's `ts_demux` bounds, the
-    /// parser `limits` and the [`ClientBounds`].
+    /// parser `limits`, the [`ClientBounds`] and the ISO BMFF reader's `isobmff_limits`.
     pub fn new(
         playlist_url: Url,
         max_queued_output_bytes: NonZeroUsize,
         ts_demux: TsDemuxLimits,
         limits: Limits,
         bounds: ClientBounds,
+        isobmff_limits: isobmff::Limits,
     ) -> Self {
         HlsClientConfig {
             playlist_url,
             variant_policy: abr::Policy::default(),
             playlist_base: None,
-            isobmff_limits: DEFAULT_ISOBMFF_LIMITS,
+            isobmff_limits,
             limits,
             ts_demux,
             damage_policy: broadcast_core::damage::DamagePolicy::new(),
@@ -3415,6 +3394,7 @@ mod tests {
             test_harness::collect::ts_limits(),
             Limits::default(),
             tests_bounds(),
+            test_harness::isobmff_limits(),
         )
     }
 

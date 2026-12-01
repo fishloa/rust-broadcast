@@ -115,9 +115,16 @@ impl core::fmt::Debug for RedactedUri<'_> {
         };
         let redacted = query
             .split('&')
-            .map(|pair| match pair.split_once('=') {
-                Some((SIGNED_URL_SIG_PARAM, _)) => format!("{SIGNED_URL_SIG_PARAM}={REDACTED}"),
-                _ => pair.to_string(),
+            .map(|pair| {
+                let is_signature = pair.contains('=')
+                    && url::form_urlencoded::parse(pair.as_bytes())
+                        .next()
+                        .is_some_and(|(key, _)| key == SIGNED_URL_SIG_PARAM);
+                if is_signature {
+                    format!("{SIGNED_URL_SIG_PARAM}={REDACTED}")
+                } else {
+                    pair.to_string()
+                }
             })
             .collect::<Vec<_>>()
             .join("&");
@@ -197,6 +204,14 @@ mod tests {
             debug.contains("/a?exp=99&kid=k&sig=<redacted>&ip=1.2.3.4"),
             "{debug}"
         );
+    }
+
+    #[test]
+    fn debug_redacts_a_percent_encoded_sig_key() {
+        let ctx = RequestContext::new("GET", "/a?exp=99&%73ig=ZB7C4Csecretsig&s%69g=more");
+        let debug = format!("{ctx:?}");
+        assert!(!debug.contains("ZB7C4Csecretsig"), "sig leaked: {debug}");
+        assert!(!debug.contains("more"), "sig leaked: {debug}");
     }
 
     // Security-blocker regression (pre-release audit): `RequestContext` must

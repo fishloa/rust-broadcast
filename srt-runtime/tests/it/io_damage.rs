@@ -78,6 +78,7 @@ async fn connect(policy: DamagePolicy) -> Rig {
     let listener_bind: SocketAddr = "127.0.0.1:0".parse().expect("addr");
     let listener_config = SrtSocketConfig::new(
         HandshakeConfig::default().with_latency(Duration::from_millis(LATENCY_MS)),
+        crate::io_support::io_config(),
     )
     .with_damage_policy(policy);
     let mut listener = SrtListener::bind(listener_bind, listener_config)
@@ -103,6 +104,7 @@ async fn connect(policy: DamagePolicy) -> Rig {
     let accept = tokio::spawn(async move { listener.accept().await.expect("accept") });
     let caller_config = SrtSocketConfig::new(
         HandshakeConfig::default().with_latency(Duration::from_millis(LATENCY_MS)),
+        crate::io_support::io_config(),
     );
     let caller = SrtSocket::connect(relay_addr, caller_config)
         .await
@@ -256,6 +258,7 @@ async fn connect_clean() -> Rig {
     let listener_bind: SocketAddr = "127.0.0.1:0".parse().expect("addr");
     let listener_config = SrtSocketConfig::new(
         HandshakeConfig::default().with_latency(Duration::from_millis(LATENCY_MS)),
+        crate::io_support::io_config(),
     );
     let mut listener = SrtListener::bind(listener_bind, listener_config)
         .await
@@ -293,6 +296,7 @@ async fn connect_clean() -> Rig {
         relay_addr,
         SrtSocketConfig::new(
             HandshakeConfig::default().with_latency(Duration::from_millis(LATENCY_MS)),
+            crate::io_support::io_config(),
         ),
     )
     .await

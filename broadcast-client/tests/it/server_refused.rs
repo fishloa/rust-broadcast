@@ -7,7 +7,7 @@ use crate::support;
 use crate::support::dash_sim;
 use url::Url;
 
-use broadcast_client::{Action, Config, Event, MAX_SERVER_REFUSED_REASON_BYTES, Session, Status};
+use broadcast_client::{Action, Event, MAX_SERVER_REFUSED_REASON_BYTES, Session, Status};
 use broadcast_common::stage::Timestamp;
 use dash_sim::{Answer, DashSim, Logged};
 
@@ -42,7 +42,7 @@ fn busy(retry_after: &str) -> Reply {
 }
 
 fn ts_host(replies: Vec<Reply>) -> Host {
-    let mut h = Host::new(TS_URL, Config::default());
+    let mut h = Host::new(TS_URL, test_harness::client::config());
     h.route(TS_URL, replies);
     h
 }
@@ -304,7 +304,7 @@ fn hls_reports_server_refused_and_waits_the_retry_after() {
 
 #[test]
 fn dash_reports_server_refused_and_waits_the_retry_after() {
-    let mut sim = DashSim::static_origin(DASH_MANIFEST, Config::default());
+    let mut sim = DashSim::static_origin(DASH_MANIFEST, test_harness::client::config());
     sim.fault = Some(Box::new(|req: &Logged, _| {
         req.url.ends_with("init-stream0.m4s").then(|| Answer::Full {
             status: http::StatusCode::SERVICE_UNAVAILABLE,
@@ -339,7 +339,12 @@ fn dash_reports_server_refused_and_waits_the_retry_after() {
 
 #[test]
 fn ts_http_keeps_the_refused_connection_until_the_retry_when_the_host_never_closes_it() {
-    let mut s = Session::open(Url::parse(TS_URL).unwrap(), Config::default(), ts(0)).unwrap();
+    let mut s = Session::open(
+        Url::parse(TS_URL).unwrap(),
+        test_harness::client::config(),
+        ts(0),
+    )
+    .unwrap();
     let conn = match s.poll(ts(0)) {
         Some(Action::HttpRequest { conn, .. }) => conn,
         other => panic!("expected the first request, got {other:?}"),

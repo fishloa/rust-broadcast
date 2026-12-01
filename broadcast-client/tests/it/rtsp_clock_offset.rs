@@ -1,6 +1,6 @@
 use crate::support;
 
-use broadcast_client::{BufferEvent, Config, Event};
+use broadcast_client::{BufferEvent, Event};
 use broadcast_common::stage::Timestamp;
 use support::rtsp_host::{BASE_URL, Host, MediaFixture, Server, channel_of, interleaved};
 use transmux::rtp::RtpMediaKind;
@@ -48,7 +48,11 @@ fn frames(fixture: &MediaFixture, video_offset: u32, audio_offset: u32) -> Vec<V
 }
 
 fn start_time(fixture: &MediaFixture, video_offset: u32, audio_offset: u32) -> Option<u64> {
-    let mut host = Host::new(BASE_URL, Config::default(), Server::new(&fixture.sdp));
+    let mut host = Host::new(
+        BASE_URL,
+        test_harness::client::config(),
+        Server::new(&fixture.sdp),
+    );
     host.connect();
     let begin = host.now;
     let mut start = None;

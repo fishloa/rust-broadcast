@@ -163,7 +163,7 @@ async fn our_caller_completes_real_handshake_and_data_with_libsrt_listener() {
                 format!("127.0.0.1:{listen_port}")
                     .parse::<SocketAddr>()
                     .unwrap(),
-                SrtSocketConfig::new(HandshakeConfig::default()),
+                SrtSocketConfig::new(HandshakeConfig::default(), crate::io_support::io_config()),
             ),
         )
         .await
@@ -215,7 +215,7 @@ async fn real_libsrt_caller_completes_handshake_and_data_with_our_listener() {
     tokio::time::timeout(TEST_TIMEOUT, async {
         let mut listener = SrtListener::bind(
             "127.0.0.1:0".parse::<SocketAddr>().unwrap(),
-            SrtSocketConfig::new(HandshakeConfig::default()),
+            SrtSocketConfig::new(HandshakeConfig::default(), crate::io_support::io_config()),
         )
         .await
         .expect("listener bind");
@@ -267,7 +267,7 @@ async fn libsrt_refusal_reaches_the_caller_as_a_typed_rejection() {
                 format!("127.0.0.1:{listen_port}")
                     .parse::<SocketAddr>()
                     .unwrap(),
-                SrtSocketConfig::new(HandshakeConfig::default()),
+                SrtSocketConfig::new(HandshakeConfig::default(), crate::io_support::io_config()),
             ),
         )
         .await
@@ -305,7 +305,7 @@ async fn libsrt_closes_promptly_when_our_socket_is_dropped() {
             SrtSocket::connect(
                 format!("127.0.0.1:{listen_port}")
                     .parse::<SocketAddr>()
-                    .unwrap(), SrtSocketConfig::new(HandshakeConfig::default())),
+                    .unwrap(), SrtSocketConfig::new(HandshakeConfig::default(), crate::io_support::io_config())),
         )
         .await
         .expect("connect timed out")
@@ -344,7 +344,7 @@ async fn our_listener_sees_libsrts_shutdown() {
     tokio::time::timeout(TEST_TIMEOUT, async {
         let mut listener = SrtListener::bind(
             "127.0.0.1:0".parse::<SocketAddr>().unwrap(),
-            SrtSocketConfig::new(HandshakeConfig::default()),
+            SrtSocketConfig::new(HandshakeConfig::default(), crate::io_support::io_config()),
         )
         .await
         .expect("listener bind");
@@ -491,7 +491,7 @@ async fn libsrt_caller_survives_a_lost_conclusion_response() {
     tokio::time::timeout(TEST_TIMEOUT, async {
         let mut listener = SrtListener::bind(
             "127.0.0.1:0".parse::<SocketAddr>().unwrap(),
-            SrtSocketConfig::new(HandshakeConfig::default()),
+            SrtSocketConfig::new(HandshakeConfig::default(), crate::io_support::io_config()),
         )
         .await
         .expect("listener bind");

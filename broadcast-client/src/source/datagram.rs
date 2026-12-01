@@ -347,6 +347,7 @@ impl Datagram {
         config: &UdpConfig,
         rtp: bool,
         rtp_limits: transmux::RtpStreamLimits,
+        max_sdp_tracks: usize,
     ) -> Result<Self, Error> {
         let scheme = if rtp { "rtp" } else { "udp" };
         let ip = match url.host() {
@@ -389,7 +390,9 @@ impl Datagram {
         })?;
         let kind = match config.sdp.as_deref() {
             Some(sdp) if rtp => Kind::Sdp(Box::new(crate::source::rtp_sdp::SdpRtp::new(
-                sdp, rtp_limits,
+                sdp,
+                rtp_limits,
+                max_sdp_tracks,
             )?)),
             Some(_) => return Err(Error::InvalidConfig(crate::error::ConfigField::UdpSdp)),
             None => Kind::Udp(Ingest::new(rtp, config)),
@@ -572,7 +575,7 @@ mod tests {
     fn ingest(window: usize) -> Ingest {
         let config = UdpConfig {
             reorder_packets: window,
-            ..UdpConfig::default()
+            ..crate::test_support::udp_config()
         };
         Ingest::new(true, &config)
     }
@@ -588,7 +591,7 @@ mod tests {
 
     #[test]
     fn a_rtp_sequence_restart_releases_the_new_run_without_a_loss() {
-        let mut ingest = ingest(UdpConfig::default().reorder_packets);
+        let mut ingest = ingest(crate::test_support::udp_config().reorder_packets);
         push_run(&mut ingest, 100, 11, SSRC_A);
         let body = payload();
         let armed = ingest.push(&rtp(5_000, SSRC_A, &body), 0);
@@ -619,7 +622,7 @@ mod tests {
 
     #[test]
     fn a_second_ssrc_must_prove_consecutive_sequence_numbers_before_it_is_adopted() {
-        let mut ingest = ingest(UdpConfig::default().reorder_packets);
+        let mut ingest = ingest(crate::test_support::udp_config().reorder_packets);
         push_run(&mut ingest, 100, 11, SSRC_A);
         let body = payload();
         for seq in [10u16, 20, 30] {
@@ -641,7 +644,7 @@ mod tests {
 
     #[test]
     fn reset_forgets_the_source_the_held_packets_and_the_validity_state() {
-        let mut ingest = ingest(UdpConfig::default().reorder_packets);
+        let mut ingest = ingest(crate::test_support::udp_config().reorder_packets);
         push_run(&mut ingest, 100, 11, SSRC_A);
         let body = payload();
         ingest.push(&rtp(112, SSRC_A, &body), 0);
@@ -658,7 +661,7 @@ mod tests {
     fn an_srt_url_with_port_zero_is_refused() {
         let url = Url::parse("srt://example.test:0/").expect("url");
         assert!(matches!(
-            Datagram::srt(&url, &SrtCallerConfig::default()),
+            Datagram::srt(&url, &crate::test_support::srt_caller_config()),
             Err(Error::InvalidUrl(_))
         ));
     }

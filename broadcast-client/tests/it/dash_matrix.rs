@@ -49,7 +49,7 @@ fn limits() -> Limits {
 }
 
 fn matrix_config() -> Config {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.max_manifest_bytes = 256 * 1024;
     config.max_segment_bytes = 1024 * 1024;
     config.request_timeout = std::time::Duration::from_secs(5);

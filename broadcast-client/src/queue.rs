@@ -15,9 +15,6 @@ use alloc::collections::VecDeque;
 use crate::events::{Event, Status};
 
 const MIN_TOMBSTONES_BEFORE_COMPACTION: usize = 64;
-/// Most [`Event::Discontinuity`] and [`Event::AvSync`] values the queue holds at once; past it the
-/// oldest is dropped.
-const KEEP_LANE_CEILING: usize = 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -90,6 +87,7 @@ pub(crate) struct EventQueue {
     last_discontinuity: Option<u64>,
     gap_end: Option<u64>,
     cap: usize,
+    keep_ceiling: usize,
     byte_budget: usize,
     bytes: usize,
     dropped: u64,
@@ -103,7 +101,10 @@ fn payload_len(e: &Event) -> usize {
 }
 
 impl EventQueue {
-    pub(crate) fn new(cap: usize) -> Self {
+    /// A queue holding at most `cap` events and `byte_budget` bytes of sample payload, and at
+    /// most `keep_ceiling` [`Event::Discontinuity`] and [`Event::AvSync`] values at once; past
+    /// it the oldest is dropped.
+    pub(crate) fn new(cap: usize, byte_budget: usize, keep_ceiling: usize) -> Self {
         Self {
             slots: VecDeque::new(),
             base: 0,
@@ -113,15 +114,11 @@ impl EventQueue {
             last_discontinuity: None,
             gap_end: None,
             cap,
-            byte_budget: usize::MAX,
+            keep_ceiling,
+            byte_budget,
             bytes: 0,
             dropped: 0,
         }
-    }
-
-    pub(crate) fn with_byte_budget(mut self, byte_budget: usize) -> Self {
-        self.byte_budget = byte_budget;
-        self
     }
 
     fn next_seq(&self) -> u64 {
@@ -151,7 +148,7 @@ impl EventQueue {
             };
             self.drop_event(victim);
         }
-        while self.lanes.keeps.len() > KEEP_LANE_CEILING {
+        while self.lanes.keeps.len() > self.keep_ceiling {
             let Some(victim) = self.lanes.keeps.pop_front() else {
                 break;
             };
@@ -317,6 +314,7 @@ impl EventQueue {
 
 #[cfg(test)]
 mod tests {
+    const KEEP_LANE_CEILING: usize = 1024;
     use super::*;
     use crate::events::{BufferEvent, ErrorKind, Status};
     use crate::tshttp::StarveKind;
@@ -373,7 +371,7 @@ mod tests {
 
     #[test]
     fn status_events_alone_cannot_grow_the_queue_past_the_cap() {
-        let mut q = EventQueue::new(TINY_CAP);
+        let mut q = EventQueue::new(TINY_CAP, usize::MAX, KEEP_LANE_CEILING);
         for n in 0..10_000u64 {
             q.push_back(Event::Status(Status::Stalled {
                 stalled: StdDuration::from_secs(n),
@@ -392,7 +390,7 @@ mod tests {
 
     #[test]
     fn a_dropped_keyframe_leaves_a_discontinuity_in_its_place() {
-        let mut q = EventQueue::new(3);
+        let mut q = EventQueue::new(3, usize::MAX, KEEP_LANE_CEILING);
         q.push_back(sample_event(0, Some(JoinDecision::JoinPoint(RapKind::Idr))));
         for n in 1..4 {
             q.push_back(sample_event(n, Some(JoinDecision::Keep)));
@@ -406,7 +404,7 @@ mod tests {
 
     #[test]
     fn one_marker_per_burst_of_drops() {
-        let mut q = EventQueue::new(TINY_CAP);
+        let mut q = EventQueue::new(TINY_CAP, usize::MAX, KEEP_LANE_CEILING);
         for n in 0..BURST {
             q.push_back(sample_event(n, None));
         }
@@ -424,7 +422,7 @@ mod tests {
 
     #[test]
     fn a_second_burst_after_the_host_drained_gets_its_own_marker() {
-        let mut q = EventQueue::new(3);
+        let mut q = EventQueue::new(3, usize::MAX, KEEP_LANE_CEILING);
         for n in 0..4 {
             q.push_back(sample_event(n, None));
         }
@@ -440,7 +438,7 @@ mod tests {
 
     #[test]
     fn a_discontinuity_queued_behind_another_coalesces_into_it() {
-        let mut q = EventQueue::new(16);
+        let mut q = EventQueue::new(16, usize::MAX, KEEP_LANE_CEILING);
         q.push_back(Event::Status(Status::Live));
         for _ in 0..5 {
             q.push_back(Event::Discontinuity);
@@ -451,8 +449,23 @@ mod tests {
     }
 
     #[test]
+    fn the_keep_lane_ceiling_is_the_callers() {
+        const SMALL: usize = 3;
+        let mut q = EventQueue::new(1000, usize::MAX, SMALL);
+        for _ in 0..50 {
+            q.push_back(Event::Discontinuity);
+            q.push_back(Event::AvSync(transmux::AvSync::Provisional));
+        }
+        let events = drain(&mut q);
+        assert_eq!(
+            events.iter().filter(|e| is_droppable_keep(e)).count(),
+            SMALL
+        );
+    }
+
+    #[test]
     fn the_keep_lane_stops_at_its_ceiling_dropping_the_oldest() {
-        let mut q = EventQueue::new(4 * KEEP_LANE_CEILING);
+        let mut q = EventQueue::new(4 * KEEP_LANE_CEILING, usize::MAX, KEEP_LANE_CEILING);
         q.push_back(Event::Tracks(Vec::new()));
         q.push_back(Event::Status(Status::Ended));
         for _ in 0..=KEEP_LANE_CEILING {
@@ -474,7 +487,7 @@ mod tests {
 
     #[test]
     fn tracks_errors_and_buffer_events_are_never_dropped() {
-        let mut q = EventQueue::new(2);
+        let mut q = EventQueue::new(2, usize::MAX, KEEP_LANE_CEILING);
         q.push_back(Event::Tracks(Vec::new()));
         q.push_back(Event::Error {
             kind: ErrorKind::BadKey,
@@ -493,7 +506,7 @@ mod tests {
 
     #[test]
     fn terminal_statuses_survive_a_flood() {
-        let mut q = EventQueue::new(2);
+        let mut q = EventQueue::new(2, usize::MAX, KEEP_LANE_CEILING);
         q.push_back(Event::Status(Status::Ended));
         for n in 0..BURST {
             q.push_back(sample_event(n, None));
@@ -504,7 +517,7 @@ mod tests {
 
     #[test]
     fn memory_stays_bounded_behind_a_stuck_undroppable_event() {
-        let mut q = EventQueue::new(TINY_CAP);
+        let mut q = EventQueue::new(TINY_CAP, usize::MAX, KEEP_LANE_CEILING);
         q.push_back(Event::Tracks(Vec::new()));
         for n in 0..100_000 {
             q.push_back(sample_event(n % BURST, None));
@@ -537,7 +550,7 @@ mod tests {
 
     #[test]
     fn the_byte_budget_drops_the_oldest_samples_and_counts_them() {
-        let mut q = EventQueue::new(usize::MAX).with_byte_budget(3 * PAYLOAD);
+        let mut q = EventQueue::new(usize::MAX, 3 * PAYLOAD, KEEP_LANE_CEILING);
         for n in 0..10 {
             q.push_back(sized_sample_event(n, PAYLOAD));
         }
@@ -550,7 +563,7 @@ mod tests {
 
     #[test]
     fn drained_bytes_free_the_budget() {
-        let mut q = EventQueue::new(usize::MAX).with_byte_budget(2 * PAYLOAD);
+        let mut q = EventQueue::new(usize::MAX, 2 * PAYLOAD, KEEP_LANE_CEILING);
         for round in 0..5 {
             q.push_back(sized_sample_event(round, PAYLOAD));
             q.push_back(sized_sample_event(round, PAYLOAD));
@@ -561,7 +574,7 @@ mod tests {
 
     #[test]
     fn a_sample_larger_than_the_whole_budget_is_dropped_and_other_events_survive() {
-        let mut q = EventQueue::new(usize::MAX).with_byte_budget(PAYLOAD);
+        let mut q = EventQueue::new(usize::MAX, PAYLOAD, KEEP_LANE_CEILING);
         q.push_back(Event::Status(Status::Ended));
         q.push_back(sized_sample_event(1, 2 * PAYLOAD));
         let events = drain(&mut q);
@@ -576,7 +589,7 @@ mod tests {
 
     #[test]
     fn starvation_notices_coalesce_to_one_and_stay_bounded() {
-        let mut q = EventQueue::new(TINY_CAP);
+        let mut q = EventQueue::new(TINY_CAP, usize::MAX, KEEP_LANE_CEILING);
         for n in 0..10_000u64 {
             let kind = if n % 2 == 0 {
                 StarveKind::Data
@@ -607,7 +620,7 @@ mod tests {
             Status::WaitingForCredentials,
         ];
         for status in terminal {
-            let mut q = EventQueue::new(TINY_CAP);
+            let mut q = EventQueue::new(TINY_CAP, usize::MAX, KEEP_LANE_CEILING);
             q.push_back(Event::Status(status.clone()));
             for n in 0..BURST {
                 q.push_back(Event::Status(Status::Live));
@@ -625,7 +638,7 @@ mod tests {
 
     #[test]
     fn one_starved_notice_survives_while_samples_are_dropped() {
-        let mut q = EventQueue::new(TINY_CAP);
+        let mut q = EventQueue::new(TINY_CAP, usize::MAX, KEEP_LANE_CEILING);
         q.push_back(Event::Starved(StarveKind::NoData));
         for n in 0..BURST {
             q.push_back(sample_event(n, None));
@@ -640,7 +653,7 @@ mod tests {
 
     #[test]
     fn a_fully_drained_queue_leaves_every_lane_empty() {
-        let mut q = EventQueue::new(8);
+        let mut q = EventQueue::new(8, usize::MAX, KEEP_LANE_CEILING);
         for n in 0..1_000 {
             q.push_back(sample_event(n, None));
             q.push_back(Event::Status(Status::Live));
@@ -661,7 +674,7 @@ mod tests {
 
     #[test]
     fn each_burst_of_adjacent_drops_plants_exactly_one_marker() {
-        let mut q = EventQueue::new(TINY_CAP);
+        let mut q = EventQueue::new(TINY_CAP, usize::MAX, KEEP_LANE_CEILING);
         for n in 0..TINY_CAP as i64 + 1 {
             q.push_back(sample_event(n, None));
         }
@@ -681,7 +694,7 @@ mod tests {
 
     #[test]
     fn tombstones_stay_bounded_when_a_stuck_event_blocks_the_front() {
-        let mut q = EventQueue::new(TINY_CAP);
+        let mut q = EventQueue::new(TINY_CAP, usize::MAX, KEEP_LANE_CEILING);
         q.push_back(Event::Tracks(Vec::new()));
         for n in 0..10_000 {
             q.push_back(sample_event(n % BURST, None));
@@ -696,7 +709,7 @@ mod tests {
 
     #[test]
     fn the_oldest_marker_dropped_by_the_keep_ceiling_is_replaced_by_the_next_gap() {
-        let mut q = EventQueue::new(8);
+        let mut q = EventQueue::new(8, usize::MAX, KEEP_LANE_CEILING);
         q.push_back(Event::Discontinuity);
         for _ in 0..KEEP_LANE_CEILING {
             q.push_back(Event::AvSync(transmux::AvSync::Provisional));
@@ -713,7 +726,7 @@ mod tests {
 
     #[test]
     fn a_younger_live_marker_is_not_duplicated_when_an_older_one_is_dropped() {
-        let mut q = EventQueue::new(8);
+        let mut q = EventQueue::new(8, usize::MAX, KEEP_LANE_CEILING);
         q.push_back(Event::Discontinuity);
         for _ in 0..KEEP_LANE_CEILING {
             q.push_back(Event::AvSync(transmux::AvSync::Provisional));

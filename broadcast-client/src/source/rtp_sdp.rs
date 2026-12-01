@@ -9,7 +9,6 @@ use broadcast_core::Parse;
 use broadcast_core::damage::{Damage, DamageKind, Severity};
 use broadcast_core::timescale::Timescale;
 use rtp_packet::RtpPacket;
-use rtsp_runtime::MAX_TRACKS;
 use sdp_types::Session as SdpSession;
 use transmux::pipeline::CodecConfig;
 use transmux::rtp::RtpMediaKind;
@@ -41,12 +40,12 @@ pub(crate) struct SdpRtp {
     dropped: u64,
 }
 
-fn declared(sdp: &str) -> Result<Vec<Declared>, Error> {
+fn declared(sdp: &str, max_tracks: usize) -> Result<Vec<Declared>, Error> {
     let invalid = Error::InvalidConfig(crate::error::ConfigField::UdpSdp);
     let session = SdpSession::parse(sdp.as_bytes()).map_err(|_| invalid.clone())?;
     let mut out = Vec::new();
     for (media_index, media) in session.medias.iter().enumerate() {
-        if out.len() >= MAX_TRACKS {
+        if out.len() >= max_tracks {
             break;
         }
         let Some(track) = sdp_track(media) else {
@@ -81,8 +80,12 @@ fn depacketiser(tracks: &[Declared], limits: RtpStreamLimits) -> RtpStreamDepack
 }
 
 impl SdpRtp {
-    pub(crate) fn new(sdp: &str, limits: RtpStreamLimits) -> Result<Self, Error> {
-        let tracks = declared(sdp)?;
+    pub(crate) fn new(
+        sdp: &str,
+        limits: RtpStreamLimits,
+        max_tracks: usize,
+    ) -> Result<Self, Error> {
+        let tracks = declared(sdp, max_tracks)?;
         Ok(Self {
             depa: depacketiser(&tracks, limits),
             limits,

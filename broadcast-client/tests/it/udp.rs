@@ -33,7 +33,7 @@ const START_TIMEOUT_US: u64 = 15_000_000;
 const FIRST_BACKOFF_US: u64 = 2_000_000;
 
 fn udp_cfg(f: impl FnOnce(&mut UdpConfig)) -> UdpConfig {
-    let mut c = UdpConfig::default();
+    let mut c = test_harness::client::udp_config();
     f(&mut c);
     c
 }
@@ -43,7 +43,7 @@ fn join_on(interface: MulticastInterface) -> MulticastJoin {
 }
 
 fn config_with(f: impl FnOnce(&mut Config)) -> Config {
-    let mut c = Config::default();
+    let mut c = test_harness::client::config();
     f(&mut c);
     c
 }
@@ -53,11 +53,11 @@ fn small() -> Vec<u8> {
 }
 
 fn baseline(ts: &[u8]) -> Vec<SampleRec> {
-    replay_paced(ts, Config::default(), 7 * TS_PACKET, FAST_BPS).samples()
+    replay_paced(ts, test_harness::client::config(), 7 * TS_PACKET, FAST_BPS).samples()
 }
 
 fn play(url: &str, datagrams: &[Vec<u8>]) -> UdpHost {
-    let mut host = UdpHost::open(url, Config::default());
+    let mut host = UdpHost::open(url, test_harness::client::config());
     for d in datagrams {
         host.datagram(d);
     }
@@ -126,7 +126,12 @@ fn a_unicast_or_at_prefixed_url_binds_without_a_join() {
         "udp://@127.0.0.1:5000",
         "rtp://[::1]:5000",
     ] {
-        let mut s = Session::open(Url::parse(url).unwrap(), Config::default(), ts(0)).unwrap();
+        let mut s = Session::open(
+            Url::parse(url).unwrap(),
+            test_harness::client::config(),
+            ts(0),
+        )
+        .unwrap();
         let Action::UdpBind { addr, options, .. } = bind_of(&mut s) else {
             unreachable!()
         };
@@ -135,7 +140,7 @@ fn a_unicast_or_at_prefixed_url_binds_without_a_join() {
     }
     let mut s = Session::open(
         Url::parse("rtp://[ff02::1]:5000").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -154,7 +159,11 @@ fn a_host_name_in_a_receive_url_is_a_typed_error_not_a_guess() {
         ("udp://camera.example.test:5000", "udp"),
         ("rtp://camera.example.test:5000", "rtp"),
     ] {
-        match Session::open(Url::parse(url).unwrap(), Config::default(), ts(0)) {
+        match Session::open(
+            Url::parse(url).unwrap(),
+            test_harness::client::config(),
+            ts(0),
+        ) {
             Err(Error::DatagramHostNotIp { scheme: got, host }) => {
                 assert_eq!(got, scheme, "{url}");
                 assert_eq!(host, "camera.example.test", "{url}");
@@ -164,7 +173,12 @@ fn a_host_name_in_a_receive_url_is_a_typed_error_not_a_guess() {
     }
     // A literal IP (unicast or multicast) is accepted as a bind.
     for url in ["udp://127.0.0.1:5000", "udp://239.1.1.1:5000"] {
-        let mut s = Session::open(Url::parse(url).unwrap(), Config::default(), ts(0)).unwrap();
+        let mut s = Session::open(
+            Url::parse(url).unwrap(),
+            test_harness::client::config(),
+            ts(0),
+        )
+        .unwrap();
         assert!(matches!(bind_of(&mut s), Action::UdpBind { .. }), "{url}");
     }
 }
@@ -175,15 +189,15 @@ fn bad_udp_urls_and_configs_are_typed_errors() {
         Session::open(Url::parse(url).unwrap(), config, ts(0)).unwrap_err()
     };
     assert!(matches!(
-        open("udp://example.com:5000", Config::default()),
+        open("udp://example.com:5000", test_harness::client::config()),
         Error::DatagramHostNotIp { scheme: "udp", .. }
     ));
     assert!(matches!(
-        open("udp://239.1.1.1", Config::default()),
+        open("udp://239.1.1.1", test_harness::client::config()),
         Error::InvalidUrl(_)
     ));
     assert!(matches!(
-        open("udp://239.1.1.1:0", Config::default()),
+        open("udp://239.1.1.1:0", test_harness::client::config()),
         Error::InvalidUrl(_)
     ));
     let with = |udp: UdpConfig| config_with(|c| c.udp = udp);
@@ -243,7 +257,10 @@ fn bad_udp_urls_and_configs_are_typed_errors() {
 
 #[test]
 fn the_default_reorder_budget_and_the_largest_window_are_pinned() {
-    assert_eq!(UdpConfig::default().reorder_bytes, 4 * 1024 * 1024);
+    assert_eq!(
+        test_harness::client::udp_config().reorder_bytes,
+        4 * 1024 * 1024
+    );
     let with = |udp: UdpConfig| config_with(|c| c.udp = udp);
     assert!(
         Session::open(
@@ -267,7 +284,12 @@ fn the_default_reorder_budget_and_the_largest_window_are_pinned() {
 
 #[test]
 fn a_stray_http_response_on_a_datagram_session_is_ignored() {
-    let mut s = Session::open(Url::parse(GROUP).unwrap(), Config::default(), ts(0)).unwrap();
+    let mut s = Session::open(
+        Url::parse(GROUP).unwrap(),
+        test_harness::client::config(),
+        ts(0),
+    )
+    .unwrap();
     let mut conn = None;
     while let Some(a) = s.poll(ts(0)) {
         if let Action::UdpBind { conn: c, .. } = a {
@@ -296,7 +318,12 @@ fn a_stray_http_response_on_a_datagram_session_is_ignored() {
 
 #[test]
 fn on_connected_for_an_unknown_conn_on_a_datagram_session_does_nothing() {
-    let mut s = Session::open(Url::parse(GROUP).unwrap(), Config::default(), ts(0)).unwrap();
+    let mut s = Session::open(
+        Url::parse(GROUP).unwrap(),
+        test_harness::client::config(),
+        ts(0),
+    )
+    .unwrap();
     let mut conn = None;
     while let Some(a) = s.poll(ts(0)) {
         if let Action::UdpBind { conn: c, .. } = a {
@@ -497,12 +524,12 @@ fn rtp_loss_is_counted_once_the_gap_is_given_up_and_the_stream_continues() {
 fn a_gap_is_held_for_the_reorder_wait_and_the_wake_is_announced() {
     let media = small();
     let rtp = rtp_datagrams(&media, 7, 10, SSRC_A);
-    let mut host = UdpHost::open("rtp://239.1.1.1:5000", Config::default());
+    let mut host = UdpHost::open("rtp://239.1.1.1:5000", test_harness::client::config());
     host.datagram(&rtp[0]);
     host.datagram(&rtp[2]);
     let held_at = host.now;
     assert_eq!(host.session.datagram_stats().lost, 0);
-    let wait = instant_micros(UdpConfig::default().reorder_wait);
+    let wait = instant_micros(test_harness::client::udp_config().reorder_wait);
     assert!(
         host.wake.is_some_and(|w| w <= held_at + wait),
         "a host sleeping on WakeAt must wake when the held packet is due: {:?}",
@@ -526,10 +553,10 @@ fn a_gap_is_held_for_the_reorder_wait_and_the_wake_is_announced() {
 fn a_skipped_rtp_run_reaches_the_player_as_one_report_and_playback_continues() {
     let media = small();
     let rtp = rtp_datagrams(&media, 7, 10, SSRC_A);
-    let mut host = UdpHost::open("rtp://239.1.1.1:5000", Config::default());
+    let mut host = UdpHost::open("rtp://239.1.1.1:5000", test_harness::client::config());
     host.datagram(&rtp[0]);
     host.datagram(&rtp[2]); // seq 1 lost
-    let wait = instant_micros(UdpConfig::default().reorder_wait);
+    let wait = instant_micros(test_harness::client::udp_config().reorder_wait);
     let now = host.now;
     host.advance_to(now + wait);
     host.datagram(&rtp[1]); // too late to be used
@@ -607,7 +634,7 @@ fn the_fail_policy_ends_the_rtp_session_at_the_same_report() {
     let mut host = UdpHost::open("rtp://239.1.1.1:5000", config);
     host.datagram(&rtp[0]);
     host.datagram(&rtp[2]);
-    let wait = instant_micros(UdpConfig::default().reorder_wait);
+    let wait = instant_micros(test_harness::client::udp_config().reorder_wait);
     let now = host.now;
     host.advance_to(now + wait);
     host.settle();
@@ -630,7 +657,7 @@ fn the_fail_policy_ends_the_rtp_session_at_the_same_report() {
 #[test]
 fn a_packet_beyond_the_window_gives_up_everything_held() {
     let media = small();
-    let window = UdpConfig::default().reorder_packets;
+    let window = test_harness::client::udp_config().reorder_packets;
     let rtp = rtp_datagrams(&media, 1, 0, SSRC_A);
     assert!(rtp.len() > window + 5);
     let mut host = UdpHost::open(
@@ -690,7 +717,7 @@ fn a_duplicate_of_a_held_packet_is_counted_and_not_delivered_twice() {
     let media = small();
     let want = baseline(&media);
     let rtp = rtp_datagrams(&media, 7, 7, SSRC_A);
-    let mut host = UdpHost::open("rtp://239.1.1.1:5000", Config::default());
+    let mut host = UdpHost::open("rtp://239.1.1.1:5000", test_harness::client::config());
     host.datagram(&rtp[0]);
     host.datagram(&rtp[2]);
     host.datagram(&rtp[2]);
@@ -724,7 +751,7 @@ fn a_new_ssrc_restarts_the_sequence_space_with_a_discontinuity() {
 fn a_single_datagram_from_another_ssrc_is_not_adopted() {
     let media = small();
     let rtp = rtp_datagrams(&media, 7, 0, SSRC_A);
-    let mut host = UdpHost::open("rtp://239.1.1.1:5000", Config::default());
+    let mut host = UdpHost::open("rtp://239.1.1.1:5000", test_harness::client::config());
     host.datagram(&rtp[0]);
     host.datagram(&rtp[1]);
     let spoof = rtp_datagrams(&media, 7, 0, SSRC_B);
@@ -747,7 +774,7 @@ fn a_new_ssrc_is_adopted_after_its_probation_worth_of_consecutive_packets() {
     let media = small();
     let rtp = rtp_datagrams(&media, 7, 0, SSRC_A);
     let next = rtp_datagrams(&media, 7, 0, SSRC_B);
-    let mut host = UdpHost::open("rtp://239.1.1.1:5000", Config::default());
+    let mut host = UdpHost::open("rtp://239.1.1.1:5000", test_harness::client::config());
     host.datagram(&rtp[0]);
     for d in &next[..usize::from(SSRC_PROBATION) - 1] {
         host.datagram(d);
@@ -769,10 +796,10 @@ fn a_new_ssrc_is_adopted_after_its_probation_worth_of_consecutive_packets() {
 fn a_backward_jump_beyond_the_window_is_a_restart_and_a_forward_jump_is_loss() {
     let media = small();
     let rtp = rtp_datagrams(&media, 7, 0, SSRC_A);
-    let mut host = UdpHost::open("rtp://239.1.1.1:5000", Config::default());
+    let mut host = UdpHost::open("rtp://239.1.1.1:5000", test_harness::client::config());
     host.datagram(&rtp[0]);
     host.datagram(&rtp[1]);
-    let window = UdpConfig::default().reorder_packets as u16;
+    let window = test_harness::client::udp_config().reorder_packets as u16;
     let ahead = rtp_datagram(
         2 + window + 100,
         SSRC_A,
@@ -802,11 +829,11 @@ fn a_backward_jump_beyond_the_window_is_a_restart_and_a_forward_jump_is_loss() {
 fn a_single_far_behind_duplicate_is_not_a_restart() {
     let media = small();
     let rtp = rtp_datagrams(&media, 7, 0, SSRC_A);
-    let mut host = UdpHost::open("rtp://239.1.1.1:5000", Config::default());
+    let mut host = UdpHost::open("rtp://239.1.1.1:5000", test_harness::client::config());
     host.datagram(&rtp[0]);
     host.datagram(&rtp[1]);
     host.datagram(&rtp[2]);
-    host.advance_to(2 * instant_micros(UdpConfig::default().reorder_wait));
+    host.advance_to(2 * instant_micros(test_harness::client::udp_config().reorder_wait));
     let behind = u16::MAX - 200;
     let misordered = rtp_datagram(
         behind,
@@ -824,7 +851,7 @@ fn a_single_far_behind_duplicate_is_not_a_restart() {
 fn payload_bytes_counts_delivered_ts_and_not_dropped_datagrams() {
     let media = small();
     let good = ts_datagrams(&media, 7);
-    let mut host = UdpHost::open(GROUP, Config::default());
+    let mut host = UdpHost::open(GROUP, test_harness::client::config());
     host.datagram(&good[0][..TS_PACKET - 1]);
     assert_eq!(host.session.payload_bytes(), 0);
     host.datagram(&good[0]);
@@ -839,7 +866,7 @@ fn payload_bytes_counts_delivered_ts_and_not_dropped_datagrams() {
 fn datagrams_that_are_not_whole_ts_packets_are_dropped_whole_and_counted() {
     let media = small();
     let good = ts_datagrams(&media, 7);
-    let mut host = UdpHost::open(GROUP, Config::default());
+    let mut host = UdpHost::open(GROUP, test_harness::client::config());
     let mut broken_sync = good[3].clone();
     broken_sync[2 * TS_PACKET] = 0x00;
     let bad: Vec<Vec<u8>> = vec![
@@ -858,7 +885,7 @@ fn datagrams_that_are_not_whole_ts_packets_are_dropped_whole_and_counted() {
         0
     );
 
-    let mut rtp = UdpHost::open("rtp://239.1.1.1:5000", Config::default());
+    let mut rtp = UdpHost::open("rtp://239.1.1.1:5000", test_harness::client::config());
     let payload = &good[0];
     for d in [
         rtp_datagram(1, SSRC_A, 96, payload),
@@ -872,7 +899,7 @@ fn datagrams_that_are_not_whole_ts_packets_are_dropped_whole_and_counted() {
 }
 
 fn warmed(ts: &[u8]) -> (UdpHost, u64) {
-    let mut host = UdpHost::open(GROUP, Config::default());
+    let mut host = UdpHost::open(GROUP, test_harness::client::config());
     for d in ts_datagrams(ts, 7) {
         host.datagram(&d);
     }
@@ -939,7 +966,7 @@ fn a_rebound_stream_starts_a_new_timeline_with_a_discontinuity() {
 
 #[test]
 fn no_datagram_before_the_start_timeout_closes_and_rebinds_with_backoff() {
-    let mut host = UdpHost::open(GROUP, Config::default());
+    let mut host = UdpHost::open(GROUP, test_harness::client::config());
     host.advance_to(START_TIMEOUT_US);
     assert_eq!(host.closes.len(), 1);
     assert_eq!(host.binds.len(), 1, "the retry waits for the backoff");
@@ -950,7 +977,7 @@ fn no_datagram_before_the_start_timeout_closes_and_rebinds_with_backoff() {
 
 #[test]
 fn a_bind_failure_backs_off_and_retries() {
-    let mut host = UdpHost::open(GROUP, Config::default());
+    let mut host = UdpHost::open(GROUP, test_harness::client::config());
     host.auto_connect = false;
     let conn = host.conn.unwrap();
     host.session.on_closed(
@@ -988,7 +1015,7 @@ fn caller_reconnect_and_close_each_end_the_socket_once() {
 #[test]
 fn datagrams_for_an_unknown_socket_are_ignored() {
     let media = small();
-    let mut host = UdpHost::open(GROUP, Config::default());
+    let mut host = UdpHost::open(GROUP, test_harness::client::config());
     let conn = host.conn.unwrap();
     host.session
         .on_data(ConnId::new(conn.0 + 99), &ts_datagrams(&media, 7)[0], ts(1));
@@ -999,7 +1026,7 @@ fn datagrams_for_an_unknown_socket_are_ignored() {
 fn stats_are_zero_for_a_source_with_no_datagrams() {
     let s = Session::open(
         Url::parse("http://h/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();

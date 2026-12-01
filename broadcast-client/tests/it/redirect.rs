@@ -1,4 +1,4 @@
-use broadcast_client::{Action, Config, Session};
+use broadcast_client::{Action, Session};
 use broadcast_common::stage::Timestamp;
 use url::Url;
 
@@ -12,7 +12,7 @@ fn resolve_all_3xx_codes_session() {
     for code in [301u16, 302, 303, 307, 308] {
         let mut session = Session::open(
             Url::parse("http://example/live.ts").unwrap(),
-            Config::default(),
+            test_harness::client::config(),
             ts(0),
         )
         .unwrap();
@@ -41,7 +41,7 @@ fn resolve_all_3xx_codes_session() {
 fn redirect_limit_in_session() {
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -84,7 +84,7 @@ fn redirect_limit_in_session() {
 fn redirect_without_location_is_connect_error() {
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -116,7 +116,7 @@ fn cross_origin_redirect_drops_authorization() {
     use broadcast_client::Credentials;
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();

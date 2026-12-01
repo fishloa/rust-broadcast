@@ -1,5 +1,5 @@
 //! What each RTSP role is configured by (RFC 2326 §A): one config per role,
-//! each built with `Default::default` plus `with_*` setters and handed to that
+//! each built from its required arguments plus `with_*` setters and handed to that
 //! role's [`ClientSession::new`](crate::ClientSession::new) or
 //! [`ServerSession::new`](crate::ServerSession::new).
 
@@ -8,6 +8,7 @@ use core::mem::size_of;
 #[cfg(feature = "tokio")]
 use crate::client::ClientSession;
 use crate::error::{Error, Result};
+use crate::limits::RtspLimits;
 use crate::session_id::SessionId;
 
 /// The `User-Agent` a client announces when its config names none.
@@ -31,9 +32,23 @@ pub struct RtspClientConfig {
     /// and keeps decoding; `Fail` ends the session with
     /// [`Error::Damage`] carrying the same report.
     pub damage_policy: broadcast_core::damage::DamagePolicy,
+    /// The caller's size, queue and keepalive bounds.
+    pub limits: RtspLimits,
 }
 
 impl RtspClientConfig {
+    /// A config with the caller's `limits`, the default `User-Agent` and the
+    /// first `CSeq` [`FIRST_CSEQ`].
+    #[must_use]
+    pub fn new(limits: RtspLimits) -> Self {
+        RtspClientConfig {
+            user_agent: DEFAULT_USER_AGENT.to_string(),
+            initial_cseq: FIRST_CSEQ,
+            damage_policy: broadcast_core::damage::DamagePolicy::new(),
+            limits,
+        }
+    }
+
     /// Set what each damage report means (see [`RtspClientConfig::damage_policy`]).
     #[must_use]
     pub fn with_damage_policy(
@@ -59,16 +74,6 @@ impl RtspClientConfig {
     pub fn with_initial_cseq(mut self, cseq: u32) -> Self {
         self.initial_cseq = cseq;
         self
-    }
-}
-
-impl Default for RtspClientConfig {
-    fn default() -> Self {
-        RtspClientConfig {
-            user_agent: DEFAULT_USER_AGENT.to_string(),
-            initial_cseq: FIRST_CSEQ,
-            damage_policy: broadcast_core::damage::DamagePolicy::new(),
-        }
     }
 }
 
@@ -142,8 +147,13 @@ pub struct RtspClientIoConfig {
 
 #[cfg(feature = "tokio")]
 impl RtspClientIoConfig {
-    /// Replace [`RtspClientIoConfig::session`] (a fresh `ClientSession` by
-    /// default).
+    /// A config driving `session` under the caller's `timeouts`.
+    #[must_use]
+    pub fn new(session: ClientSession, timeouts: broadcast_common::timeouts::Timeouts) -> Self {
+        RtspClientIoConfig { session, timeouts }
+    }
+
+    /// Replace [`RtspClientIoConfig::session`].
     #[must_use]
     pub fn with_session(mut self, session: ClientSession) -> Self {
         self.session = session;
@@ -158,24 +168,13 @@ impl RtspClientIoConfig {
     }
 }
 
-#[cfg(feature = "tokio")]
-impl Default for RtspClientIoConfig {
-    /// A fresh [`ClientSession`] and the default `Timeouts`.
-    fn default() -> Self {
-        RtspClientIoConfig {
-            session: ClientSession::default(),
-            timeouts: broadcast_common::timeouts::Timeouts::default(),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn the_configured_initial_cseq_is_the_first_requests_cseq() {
-        let config = RtspClientConfig::default().with_initial_cseq(100);
+        let config = RtspClientConfig::new(crate::test_support::limits()).with_initial_cseq(100);
         assert_eq!(config.initial_cseq, 100);
         let mut session = crate::client::ClientSession::new(config).expect("a session");
         let request = session.options("rtsp://h/s").expect("OPTIONS from Init");

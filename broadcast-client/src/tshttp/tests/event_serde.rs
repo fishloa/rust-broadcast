@@ -50,7 +50,12 @@ fn demux_event_serializes_as_its_bare_tag() {
 
 #[test]
 fn plain_events_serialize_with_their_fields() {
-    let mut c = TsHttpClient::with_seed("u", Config::default(), ts(0), ts(0).as_millis());
+    let mut c = TsHttpClient::with_seed(
+        "u",
+        crate::test_support::ts_http_config(),
+        ts(0),
+        ts(0).as_millis(),
+    );
     let _ = c.poll();
     c.on_response(404, &[], ts(0));
     let e = c.poll_event().expect("event");

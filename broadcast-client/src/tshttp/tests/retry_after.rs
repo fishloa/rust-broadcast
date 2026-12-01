@@ -1,6 +1,5 @@
 use super::TsHttpClient;
 use crate::tshttp::Action;
-use crate::tshttp::TsHttpConfig as Config;
 use broadcast_common::stage::Timestamp;
 use broadcast_common::units::MICROS_PER_MILLI;
 use std::time::Duration;
@@ -26,7 +25,12 @@ fn reconnect_after(c: &mut TsHttpClient) -> Duration {
 
 #[test]
 fn a_requested_delay_raises_the_next_reconnect_and_is_consumed_by_it() {
-    let mut c = TsHttpClient::with_seed(URL, Config::default(), ts(0), ts(0).as_millis());
+    let mut c = TsHttpClient::with_seed(
+        URL,
+        crate::test_support::ts_http_config(),
+        ts(0),
+        ts(0).as_millis(),
+    );
     c.set_retry_after(Duration::from_millis(REQUESTED_MS));
     c.on_response(503, &[], ts(0));
     assert_eq!(reconnect_after(&mut c), Duration::from_millis(REQUESTED_MS));
@@ -38,7 +42,12 @@ fn a_requested_delay_raises_the_next_reconnect_and_is_consumed_by_it() {
 
 #[test]
 fn a_requested_delay_below_the_backoff_does_not_shorten_it() {
-    let mut c = TsHttpClient::with_seed(URL, Config::default(), ts(0), ts(0).as_millis());
+    let mut c = TsHttpClient::with_seed(
+        URL,
+        crate::test_support::ts_http_config(),
+        ts(0),
+        ts(0).as_millis(),
+    );
     c.set_retry_after(Duration::from_millis(1));
     c.on_response(503, &[], ts(0));
     assert_eq!(

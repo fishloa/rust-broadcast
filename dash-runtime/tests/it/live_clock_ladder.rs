@@ -15,7 +15,7 @@ use dash_runtime::timing::clock::ClockSource;
 const START: i64 = 41 * MICROS + 120_000;
 
 fn quick() -> DashConfig {
-    DashConfig::default()
+    test_harness::dash::dash_config()
 }
 
 fn first_source(sim: &common::world::Sim) -> Option<ClockSource> {

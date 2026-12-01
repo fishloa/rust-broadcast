@@ -22,7 +22,7 @@ const HORIZON_US: u64 = 900 * SEC;
 const MEDIA_RANGE_MIN_LEN: u64 = 1_000;
 
 fn config() -> Config {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.segment_inactivity_timeout = std::time::Duration::from_micros(INACTIVITY_US);
     config.request_timeout = std::time::Duration::from_secs(30);
     config.segment_timeout = std::time::Duration::from_secs(60);

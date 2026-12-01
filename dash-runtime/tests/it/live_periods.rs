@@ -7,7 +7,7 @@ use common::checks::*;
 use common::scenario::*;
 use common::synth::Addressing;
 use common::world::{Kind, MICROS, Sim};
-use dash_runtime::client::{DashConfig, Output};
+use dash_runtime::client::Output;
 
 const PERIOD_STARTS: [i64; 3] = [0, 40 * MICROS, 80 * MICROS];
 
@@ -66,7 +66,11 @@ fn playing_through_two_boundaries_changes_period_twice_with_a_discontinuity_each
         Addressing::TimelineNumber,
         Addressing::TimelineTime,
     ] {
-        let (mut sim, geo) = sim_with(multi(a, 6 * MICROS), 25 * MICROS, DashConfig::default());
+        let (mut sim, geo) = sim_with(
+            multi(a, 6 * MICROS),
+            25 * MICROS,
+            test_harness::dash::dash_config(),
+        );
         sim.run_for(80 * MICROS as u64);
         no_fatal(&sim);
         assert!(sim.errors.is_empty(), "{a:?}: {:?}", sim.errors);
@@ -99,7 +103,7 @@ fn a_period_announced_ahead_gets_its_init_before_its_first_segment() {
     let (mut sim, geo) = sim_with(
         multi(Addressing::Number, 10 * MICROS),
         25 * MICROS,
-        DashConfig::default(),
+        test_harness::dash::dash_config(),
     );
     sim.run_for(30 * MICROS as u64);
     no_fatal(&sim);
@@ -127,7 +131,7 @@ fn expired_periods_dropping_out_of_the_mpd_do_not_disturb_playback() {
     let (mut sim, geo) = sim_with(
         multi(Addressing::TimelineNumber, 6 * MICROS),
         55 * MICROS,
-        DashConfig::default(),
+        test_harness::dash::dash_config(),
     );
     sim.run_for(70 * MICROS as u64);
     no_fatal(&sim);
@@ -146,7 +150,7 @@ fn a_period_that_appears_with_a_refresh_closes_the_previous_open_ended_one() {
     let (mut sim, geo) = sim_with(
         multi(Addressing::Number, 4 * MICROS),
         25 * MICROS,
-        DashConfig::default(),
+        test_harness::dash::dash_config(),
     );
     sim.run_for(40 * MICROS as u64);
     no_fatal(&sim);

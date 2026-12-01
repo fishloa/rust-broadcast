@@ -24,6 +24,7 @@ fn host_after_manifest() -> Host {
     let mut host = Host::new(SmoothClientConfig::new(
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
+        test_harness::isobmff_limits(),
     ));
     host.serve_dir("av");
     let Some(Action::FetchManifest { id, .. }) = host.client.poll(now(0)) else {
@@ -79,6 +80,7 @@ fn announced_host(manifest: &[u8]) -> Host {
     let mut host = Host::new(SmoothClientConfig::new(
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
+        test_harness::isobmff_limits(),
     ));
     host.serve_dir("av");
     host.serve_dir("av-low");
@@ -176,6 +178,7 @@ fn the_offered_levels_index_the_stream_that_select_video_quality_switches() {
     let mut host = Host::new(SmoothClientConfig::new(
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
+        test_harness::isobmff_limits(),
     ));
     host.serve_dir("av");
     let Some(Action::FetchManifest { id, .. }) = host.client.poll(now(0)) else {

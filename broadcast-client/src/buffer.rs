@@ -17,8 +17,6 @@ use transmux::{JoinDecision, Sample, TrackId, TrackSpec};
 use crate::events::{BufferEvent, ErrorKind, Event, Status, StreamKind};
 use crate::join::VideoJoin;
 
-const SILENCE_MARGIN: Duration = Duration::from_millis(500);
-
 /// Divisor giving the half-slot tolerance a reordered picture may leave when
 /// abutting the contiguous run.
 const ABUT_TOLERANCE_DIVISOR: i64 = 2;
@@ -194,16 +192,18 @@ pub(crate) fn effective_controller_config(
     mut cfg: ControllerConfig,
     start_pending_track_wait: Duration,
     start_pending_track_hard_cap: Duration,
+    silence_margin: Duration,
 ) -> ControllerConfig {
     let floor = start_pending_track_wait
         .max(start_pending_track_hard_cap)
-        .checked_add(SILENCE_MARGIN)
+        .checked_add(silence_margin)
         .unwrap_or(Duration::MAX);
     cfg.track_silence_timeout = cfg.track_silence_timeout.max(floor);
     cfg
 }
 
 pub(crate) struct Feeder {
+    silence_margin: Duration,
     config: ControllerConfig,
     replay_seed_value: Option<StallMemorySnapshot>,
     seed: Option<StallMemorySnapshot>,
@@ -247,8 +247,10 @@ impl Feeder {
         start_pending_track_wait: Duration,
         start_pending_track_hard_cap: Duration,
         max_reorder_ahead: usize,
+        silence_margin: Duration,
     ) -> Self {
         Self {
+            silence_margin,
             config,
             replay_seed_value: seed,
             seed,
@@ -751,6 +753,7 @@ impl Feeder {
             self.config,
             self.start_pending_track_wait,
             self.start_pending_track_hard_cap,
+            self.silence_margin,
         )
     }
 
@@ -995,9 +998,10 @@ mod tests {
         Feeder::new(
             ControllerConfig::default(),
             None,
-            crate::events::DEFAULT_START_PENDING_TRACK_WAIT,
-            crate::events::DEFAULT_START_PENDING_TRACK_HARD_CAP,
-            crate::events::DEFAULT_MAX_REORDER_AHEAD,
+            crate::test_support::DEFAULT_START_PENDING_TRACK_WAIT,
+            crate::test_support::DEFAULT_START_PENDING_TRACK_HARD_CAP,
+            crate::test_support::DEFAULT_MAX_REORDER_AHEAD,
+            crate::test_support::DEFAULT_TRACK_SILENCE_MARGIN,
         )
     }
 
@@ -1092,9 +1096,10 @@ mod tests {
                 micros_as_duration(PEAK_US),
                 micros_as_duration(0),
             )),
-            crate::events::DEFAULT_START_PENDING_TRACK_WAIT,
-            crate::events::DEFAULT_START_PENDING_TRACK_HARD_CAP,
-            crate::events::DEFAULT_MAX_REORDER_AHEAD,
+            crate::test_support::DEFAULT_START_PENDING_TRACK_WAIT,
+            crate::test_support::DEFAULT_START_PENDING_TRACK_HARD_CAP,
+            crate::test_support::DEFAULT_MAX_REORDER_AHEAD,
+            crate::test_support::DEFAULT_TRACK_SILENCE_MARGIN,
         );
         f.set_recording(true, usize::MAX);
         f.on_chunk(0, CHUNK, None);
@@ -1130,9 +1135,10 @@ mod tests {
         let mut f = Feeder::new(
             ControllerConfig::default(),
             Some(first),
-            crate::events::DEFAULT_START_PENDING_TRACK_WAIT,
-            crate::events::DEFAULT_START_PENDING_TRACK_HARD_CAP,
-            crate::events::DEFAULT_MAX_REORDER_AHEAD,
+            crate::test_support::DEFAULT_START_PENDING_TRACK_WAIT,
+            crate::test_support::DEFAULT_START_PENDING_TRACK_HARD_CAP,
+            crate::test_support::DEFAULT_MAX_REORDER_AHEAD,
+            crate::test_support::DEFAULT_TRACK_SILENCE_MARGIN,
         );
         f.set_recording(true, usize::MAX);
         f.on_chunk(0, CHUNK, None);
@@ -1633,7 +1639,7 @@ mod tests {
     #[test]
     fn the_pending_track_hold_ends_exactly_at_the_effective_wait() {
         let mut f = feeder();
-        let wait = crate::events::DEFAULT_START_PENDING_TRACK_WAIT;
+        let wait = crate::test_support::DEFAULT_START_PENDING_TRACK_WAIT;
         f.first_media_us = Some(0);
         f.set_expecting(instant_micros(wait) - 1, true, false);
         assert!(f.holding, "one microsecond short still waits");

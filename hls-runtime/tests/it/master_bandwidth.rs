@@ -36,6 +36,8 @@ fn origin_declared(trunk: &Arc<Trunk>, declared: u64) -> HlsOrigin {
             nz(4),
             7,
             16,
+            test_harness::isobmff_limits(),
+            8,
         )
         .with_declared_bandwidth_bps(declared),
     )
@@ -49,6 +51,8 @@ fn origin_undeclared(trunk: &Arc<Trunk>) -> HlsOrigin {
         nz(4),
         7,
         16,
+        test_harness::isobmff_limits(),
+        8,
     ))
     .expect("origin builds")
 }
@@ -143,6 +147,8 @@ fn declared_zero_or_over_u32_rejected_at_build() {
             nz(4),
             7,
             16,
+            test_harness::isobmff_limits(),
+            8,
         )
         .with_declared_bandwidth_bps(0),
     ) {
@@ -156,6 +162,8 @@ fn declared_zero_or_over_u32_rejected_at_build() {
             nz(4),
             7,
             16,
+            test_harness::isobmff_limits(),
+            8,
         )
         .with_declared_bandwidth_bps(u64::from(u32::MAX) + 1),
     ) {

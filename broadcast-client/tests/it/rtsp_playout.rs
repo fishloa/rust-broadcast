@@ -1,6 +1,6 @@
 use crate::support;
 
-use broadcast_client::{BufferEvent, Config, Event};
+use broadcast_client::{BufferEvent, Event};
 use broadcast_common::stage::Timestamp;
 use broadcast_core::Serialize;
 use support::rtsp_host::{BASE_URL, Host, MediaFixture, Server};
@@ -98,7 +98,7 @@ fn strip_video_fmtp(sdp: &str) -> String {
 }
 
 fn play(sdp: &str, frames: &[Vec<u8>]) -> Run {
-    let mut host = Host::new(BASE_URL, Config::default(), Server::new(sdp));
+    let mut host = Host::new(BASE_URL, test_harness::client::config(), Server::new(sdp));
     host.connect();
     let mut events = Vec::new();
     let mut collect = |host: &mut Host| {

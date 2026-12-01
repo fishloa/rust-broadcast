@@ -6,7 +6,7 @@ use crate::common;
 use broadcast_common::stage::Timestamp;
 use common::loopback::{Drive, Fault, FaultKind, Origin, drive, mpd_text};
 use dash_runtime::client::{
-    Action, DashClient, DashConfig, DropCause, FatalKind, Output, PullLimits, ResponseMeta,
+    Action, DashClient, DashConfig, DropCause, FatalKind, Output, ResponseMeta,
 };
 use dash_runtime::error::Unsupported;
 use url::Url;
@@ -28,7 +28,7 @@ const SECOND: u64 = 1_000_000;
 const MALICIOUS: &str = "http://169.254.169.254/latest/";
 
 fn pinned() -> DashConfig {
-    let mut d = DashConfig::default();
+    let mut d = test_harness::dash::dash_config();
     d.cross_origin_urls = false;
     d
 }
@@ -67,14 +67,12 @@ struct Live {
 
 impl Live {
     fn start(dash: DashConfig, mpd: &str, meta: &ResponseMeta<'_>) -> Self {
-        let mut client = DashClient::new(
-            dash_runtime::client::DashClientConfig::new(
-                Url::parse(DOC).expect("URL"),
-                core::num::NonZeroUsize::MAX,
-            )
-            .with_dash(dash)
-            .with_limits(PullLimits::default()),
-        );
+        let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
+            Url::parse(DOC).expect("URL"),
+            core::num::NonZeroUsize::MAX,
+            dash,
+            test_harness::dash::pull_limits(),
+        ));
         let now_us = 0;
         client.set_wall_clock(now(now_us), wall_unix((AST_UNIX_S + 60) * SECOND));
         let Some(Action::FetchMpd { url, .. }) = client.poll(now(now_us)) else {
@@ -128,7 +126,7 @@ fn a_foreign_location_is_not_followed_when_pinned() {
 #[test]
 fn a_foreign_location_is_followed_when_cross_origin_urls_are_on() {
     let mpd = live_mpd("<Location>http://cdn.other.test/live/updates.mpd</Location>");
-    let mut live = Live::start(DashConfig::default(), &mpd, &plain());
+    let mut live = Live::start(test_harness::dash::dash_config(), &mpd, &plain());
     let (_, next) = live.actions_until_next_mpd();
     assert_eq!(
         next.as_deref(),
@@ -180,7 +178,7 @@ fn a_non_http_location_never_becomes_an_action() {
         "ftp://dash.test/live/u.mpd",
         "data:text/plain;base64,AAAA",
     ] {
-        for dash in [pinned(), DashConfig::default()] {
+        for dash in [pinned(), test_harness::dash::dash_config()] {
             let mpd = live_mpd(&format!("<Location>{loc}</Location>"));
             let mut live = Live::start(dash, &mpd, &plain());
             let (seen, next) = live.actions_until_next_mpd();
@@ -226,7 +224,7 @@ fn a_foreign_final_url_on_a_refresh_is_not_adopted_when_pinned() {
 fn a_foreign_final_url_is_adopted_when_cross_origin_urls_are_on() {
     let mpd = live_mpd("");
     let meta = ResponseMeta::at(now(0)).with_final_url("http://cdn.other.test/live/moved.mpd");
-    let mut live = Live::start(DashConfig::default(), &mpd, &meta);
+    let mut live = Live::start(test_harness::dash::dash_config(), &mpd, &meta);
     let (_, next) = live.actions_until_next_mpd();
     assert_eq!(
         next.as_deref(),
@@ -245,7 +243,7 @@ fn a_same_origin_final_url_is_adopted_when_pinned() {
 
 #[test]
 fn a_non_http_final_url_is_never_adopted() {
-    for dash in [pinned(), DashConfig::default()] {
+    for dash in [pinned(), test_harness::dash::dash_config()] {
         let mpd = live_mpd("");
         let meta = ResponseMeta::at(now(0)).with_final_url("file:///etc/passwd");
         let mut live = Live::start(dash, &mpd, &meta);
@@ -257,14 +255,12 @@ fn a_non_http_final_url_is_never_adopted() {
 #[test]
 fn a_foreign_final_url_of_a_static_mpd_is_not_adopted_when_pinned() {
     let mpd = static_mpd("", "seg$Number$.m4s");
-    let mut client = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(
-            Url::parse(DOC).expect("URL"),
-            core::num::NonZeroUsize::MAX,
-        )
-        .with_dash(pinned())
-        .with_limits(PullLimits::default()),
-    );
+    let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
+        Url::parse(DOC).expect("URL"),
+        core::num::NonZeroUsize::MAX,
+        pinned(),
+        test_harness::dash::pull_limits(),
+    ));
     let Some(Action::FetchMpd { .. }) = client.poll(now(0)) else {
         panic!("mpd")
     };
@@ -282,14 +278,12 @@ fn a_foreign_final_url_of_a_static_mpd_is_not_adopted_when_pinned() {
 
 fn static_urls_and_outcome(base: &str, media: &str) -> (Vec<String>, Vec<DropCause>) {
     let mpd = static_mpd(base, media);
-    let mut client = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(
-            Url::parse(DOC).expect("URL"),
-            core::num::NonZeroUsize::MAX,
-        )
-        .with_dash(DashConfig::default())
-        .with_limits(PullLimits::default()),
-    );
+    let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
+        Url::parse(DOC).expect("URL"),
+        core::num::NonZeroUsize::MAX,
+        test_harness::dash::dash_config(),
+        test_harness::dash::pull_limits(),
+    ));
     let Some(Action::FetchMpd { .. }) = client.poll(now(0)) else {
         panic!("mpd")
     };
@@ -336,14 +330,12 @@ fn a_data_url_template_is_never_requested_and_reports_data_url() {
 #[test]
 fn a_data_url_init_is_never_requested() {
     let mpd = static_mpd("", "seg$Number$.m4s").replace("init.mp4", "data:video/mp4;base64,AAAA");
-    let mut client = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(
-            Url::parse(DOC).expect("URL"),
-            core::num::NonZeroUsize::MAX,
-        )
-        .with_dash(DashConfig::default())
-        .with_limits(PullLimits::default()),
-    );
+    let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
+        Url::parse(DOC).expect("URL"),
+        core::num::NonZeroUsize::MAX,
+        test_harness::dash::dash_config(),
+        test_harness::dash::pull_limits(),
+    ));
     let Some(Action::FetchMpd { .. }) = client.poll(now(0)) else {
         panic!("mpd")
     };
@@ -396,7 +388,7 @@ fn pinned_failover_never_rotates_onto_a_foreign_origin() {
     let mut origin = failover_origin();
     let run = drive(
         URL,
-        PullLimits::default(),
+        test_harness::dash::pull_limits(),
         &mut origin,
         &mut Drive {
             dash: pinned(),
@@ -417,7 +409,7 @@ fn unpinned_failover_still_rotates_to_the_secondary() {
     let mut origin = failover_origin();
     let run = drive(
         URL,
-        PullLimits::default(),
+        test_harness::dash::pull_limits(),
         &mut origin,
         &mut Drive::default(),
     );
@@ -434,7 +426,7 @@ fn a_foreign_alternate_ranked_first_is_skipped_when_pinned() {
     let mut origin = failover_origin_of(failover_text_with("2", "1"));
     let run = drive(
         URL,
-        PullLimits::default(),
+        test_harness::dash::pull_limits(),
         &mut origin,
         &mut Drive {
             dash: pinned(),

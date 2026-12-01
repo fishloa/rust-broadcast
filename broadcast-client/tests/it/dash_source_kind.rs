@@ -1,7 +1,7 @@
 //! Source selection for DASH: `SourceKind::Dash`, `Auto` for a `.mpd` path (ASCII
 //! case-insensitive), and what the other kinds do with the same URL.
 
-use broadcast_client::{Action, Config, Error, Session, SourceKind};
+use broadcast_client::{Action, Error, Session, SourceKind};
 use broadcast_common::stage::Timestamp;
 use url::Url;
 
@@ -11,7 +11,7 @@ fn ts(us: u64) -> Timestamp {
 }
 
 fn first_request(url: &str, kind: SourceKind) -> Option<(String, String)> {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.kind = kind;
     let mut session = Session::open(Url::parse(url).unwrap(), config, ts(0)).ok()?;
     std::iter::from_fn(|| session.poll(ts(0))).find_map(|a| match a {
@@ -23,7 +23,7 @@ fn first_request(url: &str, kind: SourceKind) -> Option<(String, String)> {
 }
 
 fn is_adaptive(url: &str, kind: SourceKind) -> bool {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.kind = kind;
     let mut session = Session::open(Url::parse(url).unwrap(), config, ts(0)).unwrap();
     !matches!(session.select_variant(ts(0), 0), Err(Error::NotHls))
@@ -70,13 +70,13 @@ fn an_explicit_kind_wins_over_the_extension() {
 
 #[test]
 fn dash_is_http_only() {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.kind = SourceKind::Dash;
     assert!(matches!(
         Session::open(Url::parse("rtsp://h/stream").unwrap(), config, ts(0)),
         Err(Error::UnsupportedScheme { .. })
     ));
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.kind = SourceKind::Auto;
     assert!(Session::open(Url::parse("rtsp://h/stream.mpd").unwrap(), config, ts(0)).is_ok());
 }
@@ -91,7 +91,7 @@ fn the_kind_has_a_stable_label() {
 fn a_dash_session_asks_for_the_mpd_first_with_get_and_no_other_request() {
     let mut session = Session::open(
         Url::parse("http://h/a/manifest.mpd").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();

@@ -179,7 +179,7 @@ fn samples_of(sim: &DashSim, track: u32) -> usize {
 }
 
 fn one_at_a_time() -> Config {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.max_inflight_segments = 1;
     config
 }
@@ -190,7 +190,7 @@ fn a_dash_representation_above_the_u32_bandwidth_range_keeps_its_bandwidth() {
     let text =
         base_manifest().replacen(r#"bandwidth="58141""#, &format!(r#"bandwidth="{huge}""#), 1);
     assert!(text.contains(&format!(r#"bandwidth="{huge}""#)));
-    let mut sim = sim_for(MANIFEST, text, Config::default(), alias_ffmpeg);
+    let mut sim = sim_for(MANIFEST, text, test_harness::client::config(), alias_ffmpeg);
     sim.run_to_terminal(60 * SEC);
     let m = manifests(&sim);
     assert_eq!(m.len(), 1);
@@ -199,7 +199,10 @@ fn a_dash_representation_above_the_u32_bandwidth_range_keeps_its_bandwidth() {
 
 #[test]
 fn the_variants_event_maps_the_manifest_and_names_the_active_audio() {
-    let mut sim = DashSim::static_origin(&format!("{HOST}/{MANIFEST}"), Config::default());
+    let mut sim = DashSim::static_origin(
+        &format!("{HOST}/{MANIFEST}"),
+        test_harness::client::config(),
+    );
     sim.run_to_terminal(60 * SEC);
     let m = manifests(&sim);
     assert_eq!(m.len(), 1);
@@ -246,7 +249,12 @@ fn the_variants_event_maps_the_manifest_and_names_the_active_audio() {
 
 #[test]
 fn two_video_representations_list_in_mpd_order_and_the_best_is_chosen() {
-    let mut sim = sim_for(MANIFEST, with_two_video(), Config::default(), alias_ffmpeg);
+    let mut sim = sim_for(
+        MANIFEST,
+        with_two_video(),
+        test_harness::client::config(),
+        alias_ffmpeg,
+    );
     sim.run_to_terminal(60 * SEC);
     assert!(sim.ended(), "{:?}", sim.errors());
     let m = manifests(&sim)[0];
@@ -290,7 +298,7 @@ fn select_variant_switches_at_the_next_segment_and_keeps_the_samples_intact() {
 fn an_unknown_variant_is_an_error_and_nothing_is_known_before_the_manifest() {
     let mut early = Session::open(
         format!("{HOST}/{MANIFEST}").parse().unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -302,7 +310,12 @@ fn an_unknown_variant_is_an_error_and_nothing_is_known_before_the_manifest() {
         early.select_audio_rendition(ts(0), Some(0)),
         Err(Error::NoSuchRendition)
     ));
-    let mut sim = sim_for(MANIFEST, with_two_video(), Config::default(), alias_ffmpeg);
+    let mut sim = sim_for(
+        MANIFEST,
+        with_two_video(),
+        test_harness::client::config(),
+        alias_ffmpeg,
+    );
     sim.run_to_terminal(60 * SEC);
     assert!(matches!(
         sim.session.select_variant(ts(sim.world.mono()), 2),
@@ -387,7 +400,12 @@ fn a_manual_variant_choice_survives_a_period_change() {
 #[test]
 fn the_preferred_audio_language_picks_the_matching_set_and_the_main_role_is_default() {
     let text = || with_two_audio("en", "main", "fr-CA", "alternate");
-    let mut sim = sim_for(MANIFEST, text(), Config::default(), alias_ffmpeg);
+    let mut sim = sim_for(
+        MANIFEST,
+        text(),
+        test_harness::client::config(),
+        alias_ffmpeg,
+    );
     sim.run_to_terminal(60 * SEC);
     let m = manifests(&sim)[0];
     assert_eq!(m.renditions.len(), 2);
@@ -400,7 +418,7 @@ fn the_preferred_audio_language_picks_the_matching_set_and_the_main_role_is_defa
         vec![(Some(0), Some("First".to_owned()), Some("en".to_owned()))]
     );
 
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.preferred_audio_language = Some("FR".to_owned());
     let mut sim = sim_for(MANIFEST, text(), config, alias_ffmpeg);
     sim.run_to_terminal(60 * SEC);
@@ -467,7 +485,7 @@ fn audio_can_be_stopped_and_started_again() {
     let mut sim = sim_for(
         MANIFEST,
         with_two_audio("en", "main", "fr", "alternate"),
-        Config::default(),
+        test_harness::client::config(),
         alias_ffmpeg,
     );
     run_until(&mut sim, |s| samples_of(s, 2) > 0);
@@ -536,7 +554,7 @@ fn auto_select_audio_off_plays_video_only_until_a_rendition_is_chosen() {
 fn a_ts_over_http_session_has_no_variants_or_renditions() {
     let mut s = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();

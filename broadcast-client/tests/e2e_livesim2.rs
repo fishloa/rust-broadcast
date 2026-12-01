@@ -254,7 +254,7 @@ fn wall() -> jiff::Timestamp {
 }
 
 fn config_for(shape: &Shape) -> Config {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     if shape.prefer_host {
         config.dash.clock_policy = DashClockPolicy::PreferHost;
         config.dash.host_clock_uncertainty = HOST_CLOCK_UNCERTAINTY;

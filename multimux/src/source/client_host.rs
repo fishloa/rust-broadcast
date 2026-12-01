@@ -1015,7 +1015,7 @@ mod tests {
 
     #[test]
     fn a_config_the_session_refuses_is_the_route_config_error_with_its_field() {
-        let mut config = Config::relay();
+        let mut config = crate::client_defaults::config().into_relay();
         config.kind = broadcast_client::SourceKind::Udp;
         config.udp.reorder_packets = 0;
         let labels = SessionLabels::new("ts/udp", broadcast_common::timeouts::Timeouts::default());
@@ -1060,7 +1060,7 @@ mod tests {
         ));
         let mut step = SessionStep::open(
             "http://127.0.0.1:1/stream.ts",
-            Config::relay(),
+            crate::client_defaults::config().into_relay(),
             None,
             labels,
             route_handle,
@@ -1239,7 +1239,7 @@ mod tests {
         }
         SessionStep::open(
             "http://127.0.0.1:1/test.ts",
-            Config::relay(),
+            crate::client_defaults::config().into_relay(),
             None,
             labels,
             test_route(),
@@ -1518,7 +1518,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_session_socket_options_are_ored_onto_the_route_options() {
-        let mut config = Config::relay();
+        let mut config = crate::client_defaults::config().into_relay();
         config.kind = broadcast_client::SourceKind::Udp;
         config.udp.options.reuse_address = false;
         config.udp.options.reuse_port = false;

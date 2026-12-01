@@ -10,13 +10,17 @@ use common::checks::*;
 use common::scenario::*;
 use common::synth::{Addressing, MPD_URL, Synth, UTC_HOST};
 use common::world::{MICROS, Sim, World};
-use dash_runtime::client::{DashConfig, Output, PullLimits};
+use dash_runtime::client::Output;
 use dash_runtime::timing::clock::ClockSource;
 
 #[test]
 fn host_clock_number_template_joins_near_the_edge_and_plays_without_gaps() {
     let synth = Synth::new(AST_US, Addressing::Number);
-    let (mut sim, geo) = sim_with(synth, 40 * MICROS + 300_000, DashConfig::default());
+    let (mut sim, geo) = sim_with(
+        synth,
+        40 * MICROS + 300_000,
+        test_harness::dash::dash_config(),
+    );
     sim.give_host_clock();
     let start_utc = sim.world.true_utc();
     sim.run_for(40 * MICROS as u64);
@@ -60,8 +64,8 @@ fn every_addressing_joins_at_the_delay_and_plays_on_utc_timing() {
         let world = World::new(AST_US + 41 * MICROS + 120_000);
         let mut sim = Sim::new(
             MPD_URL,
-            DashConfig::default(),
-            PullLimits::default(),
+            test_harness::dash::dash_config(),
+            test_harness::dash::pull_limits(),
             world,
             Box::new(synth),
         );
@@ -98,7 +102,7 @@ fn host_skew_with_utc_timing_never_requests_early() {
         let (mut sim, geo) = sim_with(
             with_utc(Addressing::Number),
             41 * MICROS + 120_000,
-            DashConfig::default(),
+            test_harness::dash::dash_config(),
         );
         sim.world.host_skew_us = skew;
         sim.give_host_clock();
@@ -119,7 +123,11 @@ fn host_skew_without_utc_timing_is_absorbed_as_early_requests() {
     for skew in [500_000i64, 5 * MICROS] {
         let mut synth = Synth::new(AST_US, Addressing::Number);
         synth.early_status = 425;
-        let (mut sim, geo) = sim_with(synth, 41 * MICROS + 120_000, DashConfig::default());
+        let (mut sim, geo) = sim_with(
+            synth,
+            41 * MICROS + 120_000,
+            test_harness::dash::dash_config(),
+        );
         sim.world.host_skew_us = skew;
         sim.give_host_clock();
         sim.run_for(90 * MICROS as u64);
@@ -147,7 +155,11 @@ fn host_skew_without_utc_timing_is_absorbed_as_early_requests() {
 fn a_host_clock_a_minute_ahead_waits_then_catches_up_with_discontinuities() {
     let mut synth = Synth::new(AST_US, Addressing::Number);
     synth.early_status = 425;
-    let (mut sim, geo) = sim_with(synth, 41 * MICROS + 120_000, DashConfig::default());
+    let (mut sim, geo) = sim_with(
+        synth,
+        41 * MICROS + 120_000,
+        test_harness::dash::dash_config(),
+    );
     sim.world.host_skew_us = 60 * MICROS;
     sim.give_host_clock();
     sim.run_for(120 * MICROS as u64);
@@ -164,7 +176,11 @@ fn a_host_clock_a_minute_ahead_waits_then_catches_up_with_discontinuities() {
 fn date_only_clock_is_a_usable_fallback() {
     let mut synth = Synth::new(AST_US, Addressing::Number);
     synth.send_date = true;
-    let (mut sim, geo) = sim_with(synth, 41 * MICROS + 120_000, DashConfig::default());
+    let (mut sim, geo) = sim_with(
+        synth,
+        41 * MICROS + 120_000,
+        test_harness::dash::dash_config(),
+    );
     let reqs = run_checked(&mut sim, geo, 30);
     let sources = clock_sources(&sim);
     assert_eq!(sources.first().map(|s| s.0), Some(ClockSource::MpdDate));
@@ -176,7 +192,11 @@ fn date_only_clock_is_a_usable_fallback() {
 fn a_representation_switch_mid_stream_continues_at_the_next_segment_without_gap() {
     let mut synth = with_utc(Addressing::TimelineNumber);
     synth.second_video = true;
-    let (mut sim, geo) = sim_with(synth, 41 * MICROS + 120_000, DashConfig::default());
+    let (mut sim, geo) = sim_with(
+        synth,
+        41 * MICROS + 120_000,
+        test_harness::dash::dash_config(),
+    );
     sim.run_for(12 * MICROS as u64);
     let variants = sim
         .outputs
@@ -222,7 +242,7 @@ fn a_representation_switch_mid_stream_continues_at_the_next_segment_without_gap(
 
 #[test]
 fn the_availability_margin_delays_every_request_past_availability() {
-    let mut dash = DashConfig::default();
+    let mut dash = test_harness::dash::dash_config();
     dash.availability_margin = Duration::from_micros(300_000);
     let (mut sim, geo) = sim_with(with_utc(Addressing::Number), 41 * MICROS + 120_000, dash);
     let reqs = run_checked(&mut sim, geo, 30);

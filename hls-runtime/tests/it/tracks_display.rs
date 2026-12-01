@@ -19,6 +19,7 @@ fn drive_ts(bytes: &[u8]) -> Vec<Output> {
         test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
+        test_harness::isobmff_limits(),
     ));
     let mut outputs = Vec::new();
     loop {
@@ -49,6 +50,7 @@ fn drive_fmp4(playlist: &str) -> Vec<Output> {
         test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
+        test_harness::isobmff_limits(),
     ));
     let mut outputs = Vec::new();
     loop {
@@ -277,6 +279,7 @@ fn fmp4_new_init_with_changed_specs_re_emits_tracks() {
         test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
+        test_harness::isobmff_limits(),
     ));
     let mut outputs = Vec::new();
 

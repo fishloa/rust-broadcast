@@ -13,7 +13,7 @@ use common::Rng;
 use common::scenario::*;
 use common::synth::{Addressing, MPD_URL, Synth, UtcMode};
 use common::world::{HttpResp, Kind, MICROS, Outcome, Sim, World};
-use dash_runtime::client::{DashConfig, FatalKind, PullLimits};
+use dash_runtime::client::FatalKind;
 
 const SESSIONS: u64 = 160;
 
@@ -63,7 +63,7 @@ fn session(seed: u64) {
     }
     let geo = synth.geo();
     let start = rng.range(30, 90) as i64 * MICROS + rng.below(1_000_000) as i64;
-    let mut dash = DashConfig::default();
+    let mut dash = test_harness::dash::dash_config();
     dash.utc_resync = [
         Some(Duration::from_micros(20 * MICROS as u64)),
         Some(Duration::from_micros(600 * MICROS as u64)),
@@ -73,7 +73,7 @@ fn session(seed: u64) {
         Duration::from_micros([0, MICROS as u64, 3 * MICROS as u64][rng.below(3) as usize]);
     dash.use_availability_time_offset = rng.below(5) == 0;
     dash.availability_margin = Duration::from_micros([0, 0, 100_000][rng.below(3) as usize]);
-    let mut limits = PullLimits::default();
+    let mut limits = test_harness::dash::pull_limits();
     limits.max_inflight_segments = rng.range(1, 6) as usize;
     limits.max_segment_failures = [0, 1, 3, 8][rng.below(4) as usize];
     let handle = Rc::new(RefCell::new(synth));

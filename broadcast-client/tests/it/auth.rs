@@ -1,5 +1,5 @@
 use broadcast_auth::Scheme as AuthScheme;
-use broadcast_client::{Action, Config, ConnId, Credentials, Event, Session, Status};
+use broadcast_client::{Action, ConnId, Credentials, Event, Session, Status};
 use broadcast_common::stage::Timestamp;
 use url::Url;
 
@@ -23,7 +23,7 @@ fn proxy_authenticate(line: &str) -> http::HeaderMap {
 fn bearer_preemptive() {
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -46,7 +46,7 @@ fn bearer_preemptive() {
 #[test]
 fn explicit_basic_is_sent_on_the_first_request_only_when_preemptive_basic_is_on() {
     for (preemptive, expected) in [(false, false), (true, true)] {
-        let mut config = Config::default();
+        let mut config = test_harness::client::config();
         config.preemptive_basic = preemptive;
         let mut session = Session::open(
             Url::parse("http://example/live.m3u8").unwrap(),
@@ -81,7 +81,7 @@ fn explicit_basic_is_sent_on_the_first_request_only_when_preemptive_basic_is_on(
 fn an_empty_username_in_the_url_userinfo_is_credentials() {
     let mut session = Session::open(
         Url::parse("http://:pw@example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -135,7 +135,7 @@ fn error_kinds_report_their_refusal_status_and_permanence() {
 fn basic_401_replay_then_200() {
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -192,7 +192,7 @@ fn basic_401_replay_then_200() {
 fn digest_401_replay_then_200() {
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -235,7 +235,7 @@ fn digest_401_replay_then_200() {
 fn basic_digest_preemptive_after_replay() {
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -287,7 +287,7 @@ fn basic_digest_preemptive_after_replay() {
 fn digest_stale_rechallenge_replays() {
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -344,7 +344,7 @@ fn digest_stale_rechallenge_replays() {
 fn no_credentials_401_waits_no_timers() {
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -400,7 +400,7 @@ fn no_credentials_401_waits_no_timers() {
 fn no_credentials_407_waits() {
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -435,7 +435,7 @@ fn no_credentials_407_waits() {
 fn auth_rejected_after_bad_credentials() {
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -486,7 +486,7 @@ fn auth_rejected_after_bad_credentials() {
 fn set_credentials_while_waiting_reopens() {
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -517,7 +517,7 @@ fn set_credentials_while_waiting_reopens() {
 
 #[test]
 fn set_credentials_while_streaming_stored_not_interrupt() {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.ts_http.min_reconnect_interval = std::time::Duration::ZERO;
     let mut session =
         Session::open(Url::parse("http://example/live.ts").unwrap(), config, ts(0)).unwrap();
@@ -581,7 +581,7 @@ fn set_credentials_while_streaming_stored_not_interrupt() {
 fn forbidden_then_retry_policy() {
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -622,7 +622,7 @@ fn forbidden_then_retry_policy() {
 fn debug_does_not_contain_secret() {
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -658,7 +658,7 @@ fn authorization(headers: &[(String, String)]) -> Option<&str> {
 fn challenged_session(challenge: &str) -> Session {
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -768,7 +768,7 @@ fn set_credentials_after_a_dropped_connection_resumes_from_the_instant_the_call_
     let late = 10_000_000u64;
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -866,7 +866,7 @@ fn set_credentials_refuses_a_bearer_token_with_control_characters() {
     for token in ["a\tb", "a\u{85}b"] {
         let mut session = Session::open(
             Url::parse("http://example/live.ts").unwrap(),
-            Config::default(),
+            test_harness::client::config(),
             ts(0),
         )
         .unwrap();
@@ -885,7 +885,7 @@ fn set_credentials_refuses_a_bearer_token_with_control_characters() {
     }
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();

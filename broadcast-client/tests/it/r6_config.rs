@@ -20,7 +20,7 @@ fn field_of(config: Config) -> Option<&'static str> {
 
 #[test]
 fn the_default_config_opens() {
-    assert_eq!(field_of(Config::default()), None);
+    assert_eq!(field_of(test_harness::client::config()), None);
 }
 
 #[test]
@@ -57,7 +57,7 @@ fn every_numeric_field_that_would_silently_drop_output_is_rejected_by_name() {
         }),
     ];
     for (field, mutate) in cases {
-        let mut config = Config::default();
+        let mut config = test_harness::client::config();
         mutate(&mut config);
         assert_eq!(field_of(config), Some(field), "{field}");
     }
@@ -66,7 +66,7 @@ fn every_numeric_field_that_would_silently_drop_output_is_rejected_by_name() {
 #[test]
 fn the_smallest_valid_values_open() {
     let config = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.max_queued_events = 1;
         new_config.max_queued_bytes = 1;
         new_config.max_manifest_bytes = 1;
@@ -89,13 +89,13 @@ fn the_smallest_valid_values_open() {
 #[test]
 fn a_disabled_detector_and_unbounded_thresholds_open() {
     let disabled = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.timeline_jump = None;
         new_config
     };
     assert_eq!(field_of(disabled), None);
     let unbounded = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.timeline_jump = Some(
             TimelineJumpConfig::default()
                 .with_backward(std::time::Duration::MAX)

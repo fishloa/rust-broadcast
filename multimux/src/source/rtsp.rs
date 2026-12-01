@@ -17,7 +17,7 @@
 
 use std::convert::Infallible;
 
-use broadcast_client::{Config, SourceKind};
+use broadcast_client::SourceKind;
 use media_plane::ingress::{HandshakePolicy, IngestDriver};
 use media_plane::trunk::TrunkConfig;
 
@@ -86,7 +86,7 @@ pub(crate) async fn run_rtsp_with(
     tls: TlsHost,
 ) -> MultimuxError {
     let timeouts = route.target.timeouts;
-    let mut config = Config::relay();
+    let mut config = crate::client_defaults::config().into_relay();
     config.kind = SourceKind::Rtsp;
     config.max_queued_bytes = route.target.limits.live_event_queue_bytes;
     let mut config = config.with_timeouts(timeouts);

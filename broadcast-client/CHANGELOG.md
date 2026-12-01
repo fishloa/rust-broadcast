@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Config` carries the bounds the crate fixed: `isobmff_limits`, `rtsp_limits`, `max_sdp_tracks`, `keep_lane_ceiling`, `wake_tick`, `max_unauthenticated_replays`, `max_passes_per_instant`, the DASH engine settings (`DEFAULT_DASH_CONFIG`) and, on `TsHttpConfig`, `max_retry_after`, `stall_notice_repeat`, `stall_notice_growth` and `max_stall_notices_per_poll` (#4391, #4433, #4489).
 - `Config::max_reorder_ahead` bounds the pictures the video join tracker holds ahead of the decodable run; past it the run's end advances to the oldest held picture (#4372). `Config::max_reported_notices` bounds the HLS and DASH report-once memories of skipped and dropped tracks, cleared when full (#4374). `DEFAULT_MAX_REORDER_AHEAD` and `DEFAULT_MAX_REPORTED_NOTICES` are the values `Config::default` carries.
 - `Config::hls_bounds` (`hls_runtime::client::ClientBounds`), carried through to the HLS engine; `DEFAULT_HLS_BOUNDS` holds the values the engine used to fix.
 
@@ -31,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- TS-over-HTTP, RTMP and RTSP share one stall-notice schedule (`tshttp::notices`): the repeat grows by `stall_notice_growth`, where RTSP used to report every second for ever (#4433). The RTSP engine's replay cap is `RtspLimits::max_auth_retries`; the source keeps no second count (#4427).
 - The HLS, DASH and Smooth sources give their engines `Config::max_queued_bytes` as the required output bound, the RTSP and RTP sources give theirs `Config::max_queued_events` as the loss-event cap, and the sources poll again after draining, so a burst larger than the bound resumes (#4367).
 - the SI demux gate capacity is now this application's own constant (65 536, unchanged behaviour) since dvb-si no longer defaults it (#4384).
 

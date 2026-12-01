@@ -1,7 +1,7 @@
 use crate::support;
 use url::Url;
 
-use broadcast_client::{Config, Credentials, Event, Session, TransportError};
+use broadcast_client::{Credentials, Event, Session, TransportError};
 use broadcast_common::stage::Timestamp;
 use support::hls_host::*;
 use support::ts_probe::{self, *};
@@ -24,7 +24,7 @@ fn cookie_of(url: &str, lines: &[&str], target: &str) -> Option<String> {
 }
 
 fn session_with_cookies(url: &str, lines: &[&str]) -> Session {
-    let mut s = open(url, Config::default());
+    let mut s = open(url, test_harness::client::config());
     let first = one(&mut s, 0);
     ok_with_cookies(&mut s, &first, lines);
     s
@@ -39,7 +39,7 @@ fn pair(n: &str, v: &str) -> (String, String) {
 /// whose bytes were not valid header text and kept no name/value structure to compare against.
 #[test]
 fn every_set_cookie_line_of_one_response_reaches_the_jar_in_wire_order() {
-    let mut s = open(TS_URL, Config::default());
+    let mut s = open(TS_URL, test_harness::client::config());
     let first = one(&mut s, 0);
     let headers = crate::support::headers(&[
         ("Set-Cookie", "a=1; Path=/"),
@@ -56,7 +56,7 @@ fn every_set_cookie_line_of_one_response_reaches_the_jar_in_wire_order() {
 
 #[test]
 fn set_cookie_sent_on_next_request() {
-    let mut s = open(TS_URL, Config::default());
+    let mut s = open(TS_URL, test_harness::client::config());
     let first = one(&mut s, 0);
     assert_eq!(first.cookie(), None);
     ok_with_cookies(&mut s, &first, &["sid=abc; Path=/"]);
@@ -222,7 +222,7 @@ fn max_age_zero_for_unknown_cookie_stores_nothing() {
 #[test]
 fn max_age_expires_relative_to_now_us() {
     let stored_at = 5 * SEC;
-    let mut s = open(TS_URL, Config::default());
+    let mut s = open(TS_URL, test_harness::client::config());
     let first = one(&mut s, stored_at);
     ok_with_cookies(
         &mut s,
@@ -310,7 +310,7 @@ fn not_sent_to_other_origin_redirect() {
 
 #[test]
 fn set_cookie_on_401_response_is_stored() {
-    let mut s = open(TS_URL, Config::default());
+    let mut s = open(TS_URL, test_harness::client::config());
     let first = one(&mut s, 0);
     let mut headers = set_cookies(&["sid=from401; Path=/"]);
     headers.insert(
@@ -333,7 +333,7 @@ fn set_cookie_on_401_response_is_stored() {
 
 #[test]
 fn set_cookie_from_other_origin_response_ignored() {
-    let mut s = open(TS_URL, Config::default());
+    let mut s = open(TS_URL, test_harness::client::config());
     let first = one(&mut s, 0);
     respond(
         &mut s,
@@ -357,7 +357,7 @@ fn set_cookie_from_other_origin_response_ignored() {
 #[test]
 fn initial_cookies_sent_on_first_request() {
     let config = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.initial_cookies = vec![pair("a", "1"), pair("b", "2")];
         new_config
     };
@@ -371,7 +371,7 @@ fn initial_cookies_sent_on_first_request() {
 #[test]
 fn initial_cookies_not_sent_cross_origin() {
     let config = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.initial_cookies = vec![pair("a", "1")];
         new_config
     };
@@ -396,7 +396,7 @@ fn invalid_initial_cookies_rejected_at_open() {
         ("a", "x\r\ny"),
     ] {
         let config = {
-            let mut new_config = Config::default();
+            let mut new_config = test_harness::client::config();
             new_config.initial_cookies = vec![pair(name, value)];
             new_config
         };
@@ -412,7 +412,7 @@ fn invalid_initial_cookies_rejected_at_open() {
 
 #[test]
 fn cookies_export_roundtrip_seeds_new_session() {
-    let mut s1 = open(TS_URL, Config::default());
+    let mut s1 = open(TS_URL, test_harness::client::config());
     let first = one(&mut s1, 0);
     ok_with_cookies(
         &mut s1,
@@ -425,7 +425,7 @@ fn cookies_export_roundtrip_seeds_new_session() {
     assert_eq!(later.cookie(), Some("a=1"));
 
     let config = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.initial_cookies = exported;
         new_config
     };
@@ -438,7 +438,7 @@ fn cookies_export_roundtrip_seeds_new_session() {
     );
     assert_eq!(s2.cookies(), vec![pair("a", "1"), pair("b", "2")]);
     let mut s3 = open("http://example/x/live.ts", {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.initial_cookies = s2.cookies();
         new_config
     });
@@ -530,7 +530,7 @@ fn oversized_cookie_ignored() {
 #[test]
 fn debug_never_prints_cookie_value() {
     let config = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.initial_cookies = vec![pair("sid", "SEEDSECRET")];
         new_config.extra_headers = vec![pair("X-Api-Key", "HEADERSECRET")];
         new_config
@@ -681,7 +681,7 @@ fn hls_cookie_survives_session_reconnect() {
 
 #[test]
 fn cookie_survives_reconnect() {
-    let mut s = open(TS_URL, Config::default());
+    let mut s = open(TS_URL, test_harness::client::config());
     let first = one(&mut s, 0);
     ok_with_cookies(&mut s, &first, &["sid=keep; Path=/"]);
     s.on_closed(
@@ -707,7 +707,7 @@ fn cookie_survives_reconnect() {
 #[test]
 fn cookie_header_does_not_leak_into_auth_decision() {
     let config = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.initial_cookies = vec![pair("sid", "1")];
         new_config
     };
@@ -735,7 +735,7 @@ fn cookie_header_does_not_leak_into_auth_decision() {
         "a Cookie header must not count as a rejected Authorization"
     );
 
-    let mut plain = open(TS_URL, Config::default());
+    let mut plain = open(TS_URL, test_harness::client::config());
     plain
         .set_credentials(ts(0), Credentials::new("user", "pass"))
         .unwrap();
@@ -762,7 +762,7 @@ fn a_set_cookie_value_http_cannot_carry_never_reaches_the_session() {
 
 #[test]
 fn set_cookie_header_name_is_case_insensitive_and_garbage_lines_ignored() {
-    let mut s = open(TS_URL, Config::default());
+    let mut s = open(TS_URL, test_harness::client::config());
     let first = one(&mut s, 0);
     let headers = crate::support::headers(&[
         ("Set-Cookie", "up=1; Path=/"),

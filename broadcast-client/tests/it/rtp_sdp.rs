@@ -24,7 +24,7 @@ fn sdp() -> String {
 }
 
 fn config(sdp: Option<String>) -> Config {
-    let mut c = Config::relay();
+    let mut c = test_harness::client::config().into_relay();
     c.kind = SourceKind::Rtp;
     c.udp.sdp = sdp;
     c

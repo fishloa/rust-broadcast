@@ -290,3 +290,43 @@ fn stale_false_is_not_a_stale_rechallenge() {
     );
     assert!(state.is_waiting());
 }
+
+const CHALLENGE_BOUND: usize = 16;
+
+/// The one table of stale decisions: `AuthState` replays a stale re-challenge and the RTSP
+/// engine reads its own through `is_stale_challenge`, so each row must agree for both.
+#[test]
+fn stale_challenges_are_decided_identically_by_the_shared_reader_and_the_state() {
+    let rows: [(&str, bool); 8] = [
+        (r#"Digest stale=true, realm="cam", nonce="n""#, true),
+        (r#"Digest realm="a,b", nonce="n", stale="TRUE""#, true),
+        (r#"Digest realm="cam",nonce="x",stale="True""#, true),
+        (r#"Digest realm="cam",nonce="n",STALE=true"#, true),
+        (r#"Digest realm="a, stale=true", nonce="n""#, false),
+        (r#"Digest realm="cam",nonce="x""#, false),
+        (r#"Digest realm="cam",nonce="n",stale=false"#, false),
+        (r#"Basic realm="x", stale=true"#, false),
+    ];
+    for (line, expected) in rows {
+        assert_eq!(
+            broadcast_auth::is_stale_challenge(line, CHALLENGE_BOUND),
+            expected,
+            "{line}"
+        );
+        let mut state = AuthState::new(origin(), Vec::new(), crate::support::LIMITS);
+        state.set_credentials(Credentials::new("u", "p"));
+        let decision = state.handle_unauthorized(
+            StatusCode::UNAUTHORIZED,
+            &map(&[("www-authenticate", line)]),
+            true,
+            false,
+        );
+        if line.starts_with("Digest") {
+            assert_eq!(
+                matches!(decision, AuthDecision::ReplayStale),
+                expected,
+                "{line}: {decision:?}"
+            );
+        }
+    }
+}

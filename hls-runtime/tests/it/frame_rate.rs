@@ -30,8 +30,16 @@ fn origin() -> HlsOrigin {
             .with_part_capacity(nz(64)),
     );
     HlsOrigin::new(
-        HlsOriginConfig::new(trunk, core::time::Duration::from_secs(4), nz(4), 7, 16)
-            .with_declared_bandwidth_bps(5_000_000),
+        HlsOriginConfig::new(
+            trunk,
+            core::time::Duration::from_secs(4),
+            nz(4),
+            7,
+            16,
+            test_harness::isobmff_limits(),
+            8,
+        )
+        .with_declared_bandwidth_bps(5_000_000),
     )
     .expect("build")
 }
@@ -113,9 +121,17 @@ fn set_init_reset_clears_frame_rate() {
             .with_part_capacity(nz(64)),
     );
     let origin = HlsOrigin::new(
-        HlsOriginConfig::new(trunk, core::time::Duration::from_secs(4), nz(4), 7, 16)
-            .with_container(Container::Fmp4)
-            .with_declared_bandwidth_bps(5_000_000),
+        HlsOriginConfig::new(
+            trunk,
+            core::time::Duration::from_secs(4),
+            nz(4),
+            7,
+            16,
+            test_harness::isobmff_limits(),
+            8,
+        )
+        .with_container(Container::Fmp4)
+        .with_declared_bandwidth_bps(5_000_000),
     )
     .expect("build");
     let specs = specs_from_fixture("ts/h264-aac.ts").unwrap_or_default();
@@ -185,6 +201,8 @@ fn ts_origin_fed_with(
             nz(64),
             7,
             16,
+            test_harness::isobmff_limits(),
+            8,
         )
         .with_container(Container::MpegTs)
         .with_declared_bandwidth_bps(5_000_000),
@@ -422,9 +440,17 @@ impl Feed {
         );
         let writer = trunk.segment_writer().expect("segment writer");
         let origin = HlsOrigin::new(
-            HlsOriginConfig::new(trunk, core::time::Duration::from_secs(2), nz(3), 7, 16)
-                .with_container(Container::MpegTs)
-                .with_declared_bandwidth_bps(5_000_000),
+            HlsOriginConfig::new(
+                trunk,
+                core::time::Duration::from_secs(2),
+                nz(3),
+                7,
+                16,
+                test_harness::isobmff_limits(),
+                8,
+            )
+            .with_container(Container::MpegTs)
+            .with_declared_bandwidth_bps(5_000_000),
         )
         .expect("build");
         origin.set_track_specs(specs).expect("specs");

@@ -31,6 +31,22 @@ use media_plane::ingress::IngestDriver;
 const CHANNEL_CAPACITY: usize = 64;
 
 /// Default per-object body timeout of a published object.
+/// Hard cap on one ingested object's body unless the route sets one.
+pub(crate) const DEFAULT_MAX_OBJECT_BYTES: usize = 64 * 1024 * 1024;
+const DEFAULT_MAX_BUFFERED_OBJECT_BYTES: usize = 8 * 1024 * 1024;
+const DEFAULT_BUFFERED_BUDGET_BYTES: usize = 64 * 1024 * 1024;
+
+fn default_ingest() -> DashifIngestConfig {
+    DashifIngestConfig::new(
+        dash_runtime::ingest::DashifIngestLimits {
+            max_object_bytes: DEFAULT_MAX_OBJECT_BYTES,
+            max_buffered_object_bytes: DEFAULT_MAX_BUFFERED_OBJECT_BYTES,
+            buffered_budget_bytes: DEFAULT_BUFFERED_BUDGET_BYTES,
+        },
+        crate::source::file_reader::ISOBMFF_LIMITS,
+    )
+}
+
 const DEFAULT_BODY_TIMEOUT: tokio::time::Duration = tokio::time::Duration::from_secs(30);
 
 /// A job handed from an HTTP handler to the pump task.
@@ -158,7 +174,7 @@ impl DashifIngestRoute {
             publishing_point: publishing_point.into(),
             timeouts: broadcast_common::timeouts::Timeouts::default(),
             auth: None,
-            ingest: DashifIngestConfig::default(),
+            ingest: default_ingest(),
             body_timeout: Some(DEFAULT_BODY_TIMEOUT),
         }
     }
@@ -179,7 +195,7 @@ impl DashifIngestRoute {
             publishing_point: publishing_point.into(),
             timeouts: broadcast_common::timeouts::Timeouts::default(),
             auth: None,
-            ingest: DashifIngestConfig::default(),
+            ingest: default_ingest(),
             body_timeout: Some(DEFAULT_BODY_TIMEOUT),
         }
     }
@@ -945,7 +961,7 @@ mod tests {
     /// asking how much input the session wants gets the real answer.
     #[test]
     fn a_tolerant_session_forwards_the_inner_demand() {
-        let session = TolerantSession::new(DashifIngestConfig::default());
+        let session = TolerantSession::new(default_ingest());
         assert_eq!(session.demand(), Demand::new(65_536));
     }
 
@@ -953,7 +969,7 @@ mod tests {
     /// not invent one.
     #[test]
     fn a_tolerant_session_has_no_deadline() {
-        let session = TolerantSession::new(DashifIngestConfig::default());
+        let session = TolerantSession::new(default_ingest());
         assert!(session.next_deadline().is_none());
     }
 

@@ -116,6 +116,7 @@ fn segments_delivered_out_of_order_still_use_their_own_init() {
         test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
+        test_harness::isobmff_limits(),
     ));
     drain(&mut client);
     client
@@ -187,6 +188,7 @@ fn each_init_is_fetched_once_across_reloads() {
         test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
+        test_harness::isobmff_limits(),
     ));
     drain(&mut client);
     let text = two_run_playlist(&first, &second, "").replace("#EXT-X-ENDLIST\n", "");
@@ -221,6 +223,7 @@ fn a_failed_init_fetch_is_asked_for_again_without_losing_the_queue() {
         test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
+        test_harness::isobmff_limits(),
     ));
     drain(&mut client);
     client
@@ -262,6 +265,7 @@ fn a_map_run_with_its_own_key_decrypts_its_own_init() {
         test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
+        test_harness::isobmff_limits(),
     ));
     drain(&mut client);
     client
@@ -327,6 +331,7 @@ fn an_implicit_map_iv_uses_the_maps_first_media_sequence_number() {
         test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
+        test_harness::isobmff_limits(),
     ));
     drain(&mut client);
     client

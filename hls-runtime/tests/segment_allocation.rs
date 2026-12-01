@@ -81,6 +81,7 @@ fn demuxing_a_segment_allocates_nothing_near_its_length() {
         test_harness::collect::ts_limits(),
         broadcast_hls::limits::Limits::default(),
         bounds(),
+        test_harness::isobmff_limits(),
     ));
     COUNTER.set_armed(false);
     let _ = drain(&mut client);

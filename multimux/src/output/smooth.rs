@@ -249,6 +249,7 @@ impl SmoothServing {
                     .map(|tracks| tracks.track_specs())
                     .unwrap_or_default()
             }),
+            crate::source::file_reader::ISOBMFF_LIMITS,
         ));
         Self {
             origin: Arc::new(origin),

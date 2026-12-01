@@ -48,6 +48,8 @@ fn origin_fmp4() -> (Arc<Trunk>, HlsOrigin, SegmentWriter) {
             nz(4),
             7,
             16,
+            test_harness::isobmff_limits(),
+            8,
         )
         .with_low_latency(Duration::from_millis(500)),
     )
@@ -601,8 +603,16 @@ fn iframe_ts_origin_not_found() {
     );
     let writer = trunk.segment_writer().expect("writer");
     let origin = HlsOrigin::new(
-        HlsOriginConfig::new(trunk, core::time::Duration::from_secs(4), nz(4), 7, 16)
-            .with_container(Container::MpegTs),
+        HlsOriginConfig::new(
+            trunk,
+            core::time::Duration::from_secs(4),
+            nz(4),
+            7,
+            16,
+            test_harness::isobmff_limits(),
+            8,
+        )
+        .with_container(Container::MpegTs),
     )
     .expect("origin");
     let bytes = fixture_bytes("index0.m4s");
@@ -622,8 +632,16 @@ fn iframe_ts_origin_not_found() {
 fn iframe_audio_only_not_found() {
     let (trunk, writer) = trunk_with();
     let origin = HlsOrigin::new(
-        HlsOriginConfig::new(trunk, core::time::Duration::from_secs(4), nz(4), 7, 16)
-            .with_low_latency(Duration::from_millis(500)),
+        HlsOriginConfig::new(
+            trunk,
+            core::time::Duration::from_secs(4),
+            nz(4),
+            7,
+            16,
+            test_harness::isobmff_limits(),
+            8,
+        )
+        .with_low_latency(Duration::from_millis(500)),
     )
     .expect("origin");
     // no track specs -> no video track
@@ -738,6 +756,8 @@ fn a_bare_msn_iframe_reload_waits_for_a_segment_the_window_holds() {
         nz(4),
         7,
         16,
+        test_harness::isobmff_limits(),
+        8,
     ))
     .expect("origin");
     origin.set_init(Bytes::from(fixture_bytes("init.mp4")));

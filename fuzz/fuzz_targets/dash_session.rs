@@ -5,7 +5,7 @@ use std::time::Duration;
 use url::Url;
 
 use broadcast_client::{
-    Action, Config, ConnId, Credentials, DashClockPolicy, Event, Session, Status, TransportError,
+    Action, ConnId, Credentials, DashClockPolicy, Event, Session, Status, TransportError,
 };
 use broadcast_common::stage::Timestamp;
 use libfuzzer_sys::fuzz_target;
@@ -404,7 +404,7 @@ fuzz_target!(|data: &[u8]| {
     }
     let world = DashWorld::get_or_load(&test_fixtures::read, &EXTRA_MPDS);
     let (head, mut rest) = data.split_at(HEADER);
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.max_inflight_segments = WINDOWS[usize::from(head[3] & 3)];
     config.max_segment_failures = CAPS[usize::from((head[3] >> 2) & 3)];
     config.max_key_failures = config.max_segment_failures;

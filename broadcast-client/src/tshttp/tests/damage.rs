@@ -87,7 +87,7 @@ fn is_sample(event: &Event) -> bool {
 
 #[test]
 fn a_clean_stream_produces_no_report() {
-    let (events, _) = play(&fixture(), Config::default());
+    let (events, _) = play(&fixture(), crate::test_support::ts_http_config());
     assert!(events.iter().filter(|e| is_sample(e)).count() > 50);
     assert!(
         reports(&events).is_empty(),
@@ -98,7 +98,7 @@ fn a_clean_stream_produces_no_report() {
 
 #[test]
 fn a_damaged_stream_delivers_the_report_between_samples() {
-    let (events, _) = play(&damaged_stream(), Config::default());
+    let (events, _) = play(&damaged_stream(), crate::test_support::ts_http_config());
     let index = events
         .iter()
         .position(|event| matches!(event, Event::Damage(_)))
@@ -123,11 +123,11 @@ fn a_damaged_stream_delivers_the_report_between_samples() {
 #[test]
 fn failing_on_degraded_ends_the_session_with_the_same_report() {
     let damaged = damaged_stream();
-    let (reported, _) = play(&damaged, Config::default());
+    let (reported, _) = play(&damaged, crate::test_support::ts_http_config());
     let expected = reports(&reported)[0].clone();
 
-    let config =
-        Config::default().with_damage_policy(DamagePolicy::new().fail_on(Severity::Degraded));
+    let config = crate::test_support::ts_http_config()
+        .with_damage_policy(DamagePolicy::new().fail_on(Severity::Degraded));
     let (events, mut client) = play(&damaged, config);
 
     let index = events

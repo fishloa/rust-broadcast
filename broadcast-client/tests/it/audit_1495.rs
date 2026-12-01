@@ -165,7 +165,7 @@ fn a_hostile_150k_segment_playlist_completes_in_bounded_steps() {
     let mut session = vod_session(hls_config());
     let n = 150_000;
     let playlist = vod_playlist(n);
-    assert!(playlist.len() < broadcast_client::events::DEFAULT_MAX_MANIFEST_BYTES);
+    assert!(playlist.len() < test_harness::client::DEFAULT_MAX_MANIFEST_BYTES);
     let stats = run_vod(&mut session, VOD_PLAYLIST_URL, &playlist, |_, _| 200, n * 2);
     assert!(!stats.overloaded, "unbounded fan-out: {stats:?}");
     assert!(stats.peak_total <= 5, "{}", stats.peak_total);
@@ -453,7 +453,7 @@ fn finite_ts_reconnect_after_ended_still_restarts() {
     );
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -639,7 +639,7 @@ fn a_request_issued_at_the_end_of_time_is_not_expired_by_the_next_poll() {
 fn close_discards_events_queued_before_it_and_next_event_returns_none() {
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();

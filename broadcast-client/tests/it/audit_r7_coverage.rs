@@ -8,9 +8,6 @@ use url::Url;
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use broadcast_client::events::{
-    DEFAULT_START_PENDING_TRACK_HARD_CAP, DEFAULT_START_PENDING_TRACK_WAIT,
-};
 use broadcast_client::{Action, BufferEvent, Config, ConnId, ErrorKind, Event, Session};
 use broadcast_common::clock33::Clock27;
 use broadcast_common::stage::Timestamp;
@@ -20,6 +17,9 @@ use support::fmp4_split::{group, split};
 use support::hls_host::{Host, Reply, hls_config, is_ended};
 use support::ts_host::Host as TsHost;
 use support::ts_pmt::{Es, find, rewrite};
+use test_harness::client::{
+    DEFAULT_START_PENDING_TRACK_HARD_CAP, DEFAULT_START_PENDING_TRACK_WAIT,
+};
 
 /// The harness's microsecond clock as the session's `now`.
 fn ts(us: u64) -> Timestamp {
@@ -372,7 +372,7 @@ fn run_ts_hls(segs: &[Vec<u8>], disc_at: Option<usize>, starve: bool) -> HeldRun
     let n = segs.len();
     let mut s = Session::open(
         Url::parse("http://h/p/index.m3u8").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -555,7 +555,7 @@ fn forty_stream_pmt(declare_private_audio: bool) -> Vec<u8> {
 }
 
 fn start_of(bytes: &[u8]) -> (Option<u64>, Option<u64>) {
-    start_of_with(bytes, Config::default())
+    start_of_with(bytes, test_harness::client::config())
 }
 
 fn start_of_with(bytes: &[u8], config: Config) -> (Option<u64>, Option<u64>) {
@@ -619,12 +619,12 @@ fn the_never_sent_private_audio_is_what_delays_the_start() {
 fn a_zero_wait_removes_the_delay_from_the_never_sent_private_audio() {
     let bytes = forty_stream_pmt(true);
     let (_, default_start) = start_of_with(&bytes, {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.start_pending_track_hard_cap = Duration::ZERO;
         new_config
     });
     let (_, zero_start) = start_of_with(&bytes, {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.start_pending_track_wait = Duration::ZERO;
         new_config.start_pending_track_hard_cap = Duration::ZERO;
         new_config

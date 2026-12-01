@@ -44,6 +44,7 @@ fn av_plays_every_sample_of_both_tracks_in_the_recorded_order() {
     let mut host = Host::new(SmoothClientConfig::new(
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
+        test_harness::isobmff_limits(),
     ));
     host.serve_dir("av");
     host.run_until(|o| o.iter().any(is_ended));
@@ -58,6 +59,7 @@ fn av_announces_one_track_per_stream_numbered_from_one() {
     let mut host = Host::new(SmoothClientConfig::new(
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
+        test_harness::isobmff_limits(),
     ));
     host.serve_dir("av");
     host.run_until(|o| o.iter().any(is_ended));
@@ -85,6 +87,7 @@ fn timestamps_are_rebased_onto_the_fragment_start_not_restarted_per_fragment() {
     let mut host = Host::new(SmoothClientConfig::new(
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
+        test_harness::isobmff_limits(),
     ));
     host.serve_dir("av-low");
     host.run_until(|o| o.iter().any(is_fatal));
@@ -108,6 +111,7 @@ fn av_low_ends_fatally_when_the_fourth_chunk_has_no_fragment() {
     let mut host = Host::new(SmoothClientConfig::new(
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
+        test_harness::isobmff_limits(),
     ));
     host.serve_dir("av-low");
     host.run_until(|o| o.iter().any(is_fatal));
@@ -131,6 +135,7 @@ fn a_manifest_with_a_protection_element_is_fatal_and_fetches_no_fragment() {
     let mut host = Host::new(SmoothClientConfig::new(
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
+        test_harness::isobmff_limits(),
     ));
     host.route("Manifest", vec![Reply::Body(text.into_bytes())]);
     host.run();
@@ -147,6 +152,7 @@ fn a_piff_encrypted_fragment_is_fatal() {
     let mut host = Host::new(SmoothClientConfig::new(
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
+        test_harness::isobmff_limits(),
     ));
     host.serve_dir("av");
     host.route(
@@ -163,6 +169,7 @@ fn only_the_first_video_quality_is_offered_and_chosen_by_default() {
     let mut host = Host::new(SmoothClientConfig::new(
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
+        test_harness::isobmff_limits(),
     ));
     host.serve_dir("av");
     host.run_until(|o| o.iter().any(is_ended));

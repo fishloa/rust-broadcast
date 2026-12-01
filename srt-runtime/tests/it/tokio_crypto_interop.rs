@@ -6,7 +6,7 @@ use test_fixtures::process::KillOnDrop;
 
 use srt_runtime::Error;
 use srt_runtime::handshake_sm::{CryptoConfig, HandshakeConfig};
-use srt_runtime::io::{IoConfig, SRT_TIMEOUTS, SrtListener, SrtSocket, SrtSocketConfig};
+use srt_runtime::io::{SrtListener, SrtSocket, SrtSocketConfig};
 use srt_runtime::packet::EncryptionField;
 use tokio::net::UdpSocket as TokioUdpSocket;
 
@@ -89,7 +89,10 @@ async fn tokio_caller_to_libsrt_listener_aes128() {
                 format!("127.0.0.1:{listen_port}")
                     .parse::<SocketAddr>()
                     .unwrap(),
-                SrtSocketConfig::new(crypto_config(PASSPHRASE, 16)),
+                SrtSocketConfig::new(
+                    crypto_config(PASSPHRASE, 16),
+                    crate::io_support::io_config(),
+                ),
             ),
         )
         .await
@@ -118,7 +121,10 @@ async fn tokio_caller_to_libsrt_listener_aes192() {
                 format!("127.0.0.1:{listen_port}")
                     .parse::<SocketAddr>()
                     .unwrap(),
-                SrtSocketConfig::new(crypto_config(PASSPHRASE, 24)),
+                SrtSocketConfig::new(
+                    crypto_config(PASSPHRASE, 24),
+                    crate::io_support::io_config(),
+                ),
             ),
         )
         .await
@@ -147,7 +153,10 @@ async fn tokio_caller_to_libsrt_listener_aes256() {
                 format!("127.0.0.1:{listen_port}")
                     .parse::<SocketAddr>()
                     .unwrap(),
-                SrtSocketConfig::new(crypto_config(PASSPHRASE, 32)),
+                SrtSocketConfig::new(
+                    crypto_config(PASSPHRASE, 32),
+                    crate::io_support::io_config(),
+                ),
             ),
         )
         .await
@@ -168,7 +177,10 @@ async fn libsrt_caller_to_tokio_listener(key_len: usize) {
         skip_unless_tools!("srt-live-transmit" => "-version");
         let mut listener = SrtListener::bind(
             "127.0.0.1:0",
-            SrtSocketConfig::new(crypto_config(PASSPHRASE, key_len)),
+            SrtSocketConfig::new(
+                crypto_config(PASSPHRASE, key_len),
+                crate::io_support::io_config(),
+            ),
         )
         .await
         .unwrap();
@@ -242,7 +254,10 @@ async fn tokio_wrong_passphrase_is_refused() {
                 format!("127.0.0.1:{listen_port}")
                     .parse::<SocketAddr>()
                     .unwrap(),
-                SrtSocketConfig::new(crypto_config("wrong-passphrase-xxxxxxxx", 16)),
+                SrtSocketConfig::new(
+                    crypto_config("wrong-passphrase-xxxxxxxx", 16),
+                    crate::io_support::io_config(),
+                ),
             ),
         )
         .await
@@ -255,7 +270,10 @@ async fn tokio_wrong_passphrase_is_refused() {
         // direction 2: libsrt caller wrong passphrase to our listener
         let mut listener = SrtListener::bind(
             "127.0.0.1:0",
-            SrtSocketConfig::new(crypto_config(PASSPHRASE, 16)),
+            SrtSocketConfig::new(
+                crypto_config(PASSPHRASE, 16),
+                crate::io_support::io_config(),
+            ),
         )
         .await
         .unwrap();
@@ -292,10 +310,10 @@ async fn tokio_key_refresh_keeps_delivering() {
             (crypto_config(PASSPHRASE, 16))
                 .with_latency(Duration::from_millis(u64::from(LOADED_HOST_LATENCY_MS)))
         };
-        let io = IoConfig::default().with_km_refresh_thresholds(thresholds);
+        let io = crate::io_support::io_config().with_km_refresh_thresholds(thresholds);
         let mut listener = SrtListener::bind(
             "127.0.0.1:0",
-            SrtSocketConfig::new(loaded_host_config()).with_io(io),
+            SrtSocketConfig::new(loaded_host_config(), crate::io_support::io_config()).with_io(io),
         )
         .await
         .unwrap();
@@ -305,7 +323,7 @@ async fn tokio_key_refresh_keeps_delivering() {
             format!("127.0.0.1:{}", bound.port())
                 .parse::<SocketAddr>()
                 .unwrap(),
-            SrtSocketConfig::new(loaded_host_config()).with_io(io),
+            SrtSocketConfig::new(loaded_host_config(), crate::io_support::io_config()).with_io(io),
         )
         .await
         .unwrap();
@@ -399,11 +417,13 @@ async fn rendezvous_with_libsrt(key_len: usize, seed: u8) {
                 format!("127.0.0.1:{lib_port}")
                     .parse::<SocketAddr>()
                     .unwrap(),
-                srt_runtime::io::SrtSocketConfig::new(crypto_patient_config(PASSPHRASE, key_len))
-                    .with_io(
-                        IoConfig::default()
-                            .with_timeouts(SRT_TIMEOUTS.with_handshake(Duration::from_secs(20))),
-                    ),
+                srt_runtime::io::SrtSocketConfig::new(
+                    crypto_patient_config(PASSPHRASE, key_len),
+                    crate::io_support::io_config(),
+                )
+                .with_io(crate::io_support::io_config().with_timeouts(
+                    crate::io_support::SRT_TIMEOUTS.with_handshake(Duration::from_secs(20)),
+                )),
             ),
         )
         .await
@@ -455,14 +475,13 @@ async fn rendezvous_wrong_passphrase_is_refused() {
                 format!("127.0.0.1:{lib_port}")
                     .parse::<SocketAddr>()
                     .unwrap(),
-                srt_runtime::io::SrtSocketConfig::new(crypto_patient_config(
-                    "wrong-passphrase-xxxxxxxx",
-                    16,
-                ))
-                .with_io(
-                    IoConfig::default()
-                        .with_timeouts(SRT_TIMEOUTS.with_handshake(Duration::from_secs(20))),
-                ),
+                srt_runtime::io::SrtSocketConfig::new(
+                    crypto_patient_config("wrong-passphrase-xxxxxxxx", 16),
+                    crate::io_support::io_config(),
+                )
+                .with_io(crate::io_support::io_config().with_timeouts(
+                    crate::io_support::SRT_TIMEOUTS.with_handshake(Duration::from_secs(20)),
+                )),
             ),
         )
         .await
@@ -485,8 +504,8 @@ async fn tokio_rendezvous_pair_encrypted_round_trip() {
         let sock_b = TokioUdpSocket::bind("127.0.0.1:0").await.unwrap();
         let port_b = sock_b.local_addr().unwrap().port();
         let cfg = crypto_config(PASSPHRASE, 16);
-        let io =
-            IoConfig::default().with_timeouts(SRT_TIMEOUTS.with_handshake(Duration::from_secs(20)));
+        let io = crate::io_support::io_config()
+            .with_timeouts(crate::io_support::SRT_TIMEOUTS.with_handshake(Duration::from_secs(20)));
         let cfg_a = cfg.clone();
         let cfg_b = cfg.clone();
         let io_a = io;
@@ -496,7 +515,8 @@ async fn tokio_rendezvous_pair_encrypted_round_trip() {
             SrtSocket::rendezvous_from_socket(
                 sock_a,
                 format!("127.0.0.1:{port_b}").parse::<SocketAddr>().unwrap(),
-                srt_runtime::io::SrtSocketConfig::new(cfg_a).with_io(io_a),
+                srt_runtime::io::SrtSocketConfig::new(cfg_a, crate::io_support::io_config())
+                    .with_io(io_a),
             )
             .await
         });
@@ -504,7 +524,8 @@ async fn tokio_rendezvous_pair_encrypted_round_trip() {
             SrtSocket::rendezvous_from_socket(
                 sock_b,
                 format!("127.0.0.1:{port_a}").parse::<SocketAddr>().unwrap(),
-                srt_runtime::io::SrtSocketConfig::new(cfg_b).with_io(io_b),
+                srt_runtime::io::SrtSocketConfig::new(cfg_b, crate::io_support::io_config())
+                    .with_io(io_b),
             )
             .await
         });

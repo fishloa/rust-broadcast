@@ -551,7 +551,7 @@ mod tests {
 
     fn rtmp_source() -> RtmpSource {
         let url = Url::parse("rtmp://origin.test/live/cam1").expect("url");
-        RtmpSource::new(&url, &TsConfig::default(), 0).expect("source")
+        RtmpSource::new(&url, &crate::test_support::ts_http_config(), 0).expect("source")
     }
 
     fn trailer_spec() -> TrackSpec {

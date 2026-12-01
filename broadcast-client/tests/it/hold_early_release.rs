@@ -53,7 +53,7 @@ fn garbage(bytes: &[u8], pid: u16) -> Vec<u8> {
 
 fn config(wall: Option<Duration>, media: Option<Duration>) -> Config {
     {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.tracks_hold_max_wall = wall;
         new_config.tracks_hold_max_media = media;
         new_config

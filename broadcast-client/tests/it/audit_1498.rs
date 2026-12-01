@@ -1,7 +1,7 @@
 use crate::support;
 
 use broadcast_auth::{AuthResult, RequestContext, Verifier};
-use broadcast_client::{Action, Config, ConnId, Credentials, Session};
+use broadcast_client::{Action, ConnId, Credentials, Session};
 use broadcast_common::stage::Timestamp;
 use url::Url;
 
@@ -61,7 +61,12 @@ fn digest_uri_is_the_origin_form_request_target_for_http() {
         jiff::Timestamp::now,
     )
     .expect("OS random source");
-    let mut session = Session::open(Url::parse(TS_URL).unwrap(), Config::default(), ts(0)).unwrap();
+    let mut session = Session::open(
+        Url::parse(TS_URL).unwrap(),
+        test_harness::client::config(),
+        ts(0),
+    )
+    .unwrap();
     session
         .set_credentials(ts(0), Credentials::new("user", "pass"))
         .unwrap();
@@ -92,7 +97,7 @@ const SECOND_US: u64 = 1_000_000;
 fn cookie_max_age_counts_from_the_clock_of_the_response() {
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();

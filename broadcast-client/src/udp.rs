@@ -36,14 +36,6 @@ pub struct UdpConfig {
     pub reorder_wait: Duration,
 }
 
-/// Default [`UdpConfig::reorder_packets`]: about 190 ms of a 10 Mbit/s stream (7 TS packets per
-/// RTP packet), more than the reordering ordinary IP paths produce.
-pub const DEFAULT_REORDER_PACKETS: usize = 128;
-/// Default [`UdpConfig::reorder_bytes`]: 4 MiB, about 3 000 whole 1 316-byte RTP payloads, far
-/// past any window a 16-bit sequence space can hold.
-pub const DEFAULT_REORDER_BYTES: usize = 4 * 1024 * 1024;
-/// Default [`UdpConfig::reorder_wait`]: 100 ms.
-pub const DEFAULT_REORDER_WAIT: Duration = Duration::from_millis(100);
 /// Largest [`UdpConfig::reorder_packets`]: the window must stay well inside the signed half of
 /// the 16-bit RTP sequence space so "ahead" and "behind" are never ambiguous.
 pub const MAX_REORDER_PACKETS: usize = 8_192;
@@ -53,19 +45,20 @@ pub const MAX_REORDER_PACKETS: usize = 8_192;
 /// queue an [`crate::Event::Discontinuity`].
 pub const SSRC_PROBATION: u8 = 3;
 
-impl Default for UdpConfig {
-    fn default() -> Self {
+impl UdpConfig {
+    /// A configuration for a bind with the caller's socket `options` and `reorder` bounds and no
+    /// SDP.
+    #[must_use]
+    pub fn new(options: UdpOptions, reorder: crate::bounds::UdpReorderLimits) -> Self {
         Self {
-            options: UdpOptions::default(),
+            options,
             sdp: None,
-            reorder_packets: DEFAULT_REORDER_PACKETS,
-            reorder_bytes: DEFAULT_REORDER_BYTES,
-            reorder_wait: DEFAULT_REORDER_WAIT,
+            reorder_packets: reorder.reorder_packets,
+            reorder_bytes: reorder.reorder_bytes,
+            reorder_wait: reorder.reorder_wait,
         }
     }
-}
 
-impl UdpConfig {
     pub(crate) fn validate(&self) -> Result<(), crate::Error> {
         use crate::error::ConfigField;
         let invalid = |field| Err(crate::Error::InvalidConfig(field));

@@ -11,7 +11,7 @@ use common::loopback::{Sig, oracle, sigs};
 use common::synth::Pool;
 use common::world::{Kind, MICROS, Sim, World};
 use dash_runtime::address::{PlanOptions, plan_representation};
-use dash_runtime::client::{DashConfig, Output, PullLimits};
+use dash_runtime::client::Output;
 use dash_runtime::mpd::Mpd;
 use dash_runtime::selection::RepRef;
 use dash_runtime::timing::datetime::parse_xs_datetime;
@@ -50,8 +50,8 @@ fn the_ffmpeg_number_capture_plays_exactly_the_segments_the_clock_selects() {
     let url = origin.url("live.mpd");
     let mut sim = Sim::new(
         &url,
-        DashConfig::default(),
-        PullLimits::default(),
+        test_harness::dash::dash_config(),
+        test_harness::dash::pull_limits(),
         World::new(ast + 15_300_000),
         Box::new(origin),
     );
@@ -126,8 +126,8 @@ fn the_ffmpeg_timeline_capture_joins_on_s_t_not_on_tfdt() {
     let url = origin.url("live.mpd");
     let mut sim = Sim::new(
         &url,
-        DashConfig::default(),
-        PullLimits::default(),
+        test_harness::dash::dash_config(),
+        test_harness::dash::pull_limits(),
         World::new(publish),
         Box::new(origin),
     );
@@ -210,8 +210,8 @@ fn the_real_livesim2_refresh_pair_plays_across_the_update_without_gap_or_early_r
     let handle = std::rc::Rc::new(std::cell::RefCell::new(origin));
     let mut sim = Sim::new(
         Livesim2Pair::url(),
-        DashConfig::default(),
-        PullLimits::default(),
+        test_harness::dash::dash_config(),
+        test_harness::dash::pull_limits(),
         World::new(publish_a + 100_000),
         Box::new(common::world::Shared(handle.clone())),
     );

@@ -6,6 +6,7 @@ use broadcast_common::timeouts::Timeouts;
 
 use crate::config::SessionIdSource;
 use crate::error::Result;
+use crate::limits::RtspLimits;
 
 /// The `Server` header a server session answers with when its config names
 /// none.
@@ -31,9 +32,26 @@ pub struct RtspServerConfig {
     /// Bounds on every awaited I/O of a session driven by the `tokio`
     /// adapter; the sans-IO engine reads none of them.
     pub timeouts: Timeouts,
+    /// The caller's size and queue bounds.
+    pub limits: RtspLimits,
 }
 
 impl RtspServerConfig {
+    /// A config with the caller's `limits` and `timeouts`, OS-random session
+    /// ids and the default `Server` header.
+    #[must_use]
+    pub fn new(limits: RtspLimits, timeouts: Timeouts) -> Self {
+        RtspServerConfig {
+            session_ids: SessionIdSource::default(),
+            server_header: DEFAULT_SERVER_HEADER.to_string(),
+            describe_sdp: None,
+            server_ports: None,
+            session_timeout: None,
+            timeouts,
+            limits,
+        }
+    }
+
     /// Replace [`RtspServerConfig::session_ids`].
     #[must_use]
     pub fn with_session_ids(mut self, session_ids: SessionIdSource) -> Self {
@@ -82,19 +100,6 @@ impl RtspServerConfig {
     }
 }
 
-impl Default for RtspServerConfig {
-    fn default() -> Self {
-        RtspServerConfig {
-            session_ids: SessionIdSource::default(),
-            server_header: DEFAULT_SERVER_HEADER.to_string(),
-            describe_sdp: None,
-            server_ports: None,
-            session_timeout: None,
-            timeouts: Timeouts::default(),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,17 +108,23 @@ mod tests {
     /// forged the rest of the response's header block.
     #[test]
     fn a_server_header_with_a_control_character_is_rejected() {
-        let err = RtspServerConfig::default()
-            .with_server_header("rtsp\r\nX-Injected: 1")
-            .expect_err("a control character must be rejected");
+        let err = RtspServerConfig::new(
+            crate::test_support::limits(),
+            crate::test_support::timeouts(),
+        )
+        .with_server_header("rtsp\r\nX-Injected: 1")
+        .expect_err("a control character must be rejected");
         assert!(
             matches!(err, crate::Error::HeaderSerialize(_)),
             "got {err:?}"
         );
         assert!(
-            RtspServerConfig::default()
-                .with_server_header("cam/1.0")
-                .is_ok()
+            RtspServerConfig::new(
+                crate::test_support::limits(),
+                crate::test_support::timeouts()
+            )
+            .with_server_header("cam/1.0")
+            .is_ok()
         );
     }
 }

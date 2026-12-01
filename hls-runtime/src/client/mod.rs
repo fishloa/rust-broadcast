@@ -54,6 +54,25 @@
 //!         reload_divisor: core::num::NonZeroU32::MIN.saturating_add(1),
 //!         demux_feed_bytes: core::num::NonZeroUsize::MIN.saturating_add(65_535),
 //!     },
+//!     isobmff::Limits {
+//!         max_depth: 16,
+//!         max_moov_bytes: 1 << 20,
+//!         max_samples_per_track: 1 << 20,
+//!         max_sample_bytes: 1 << 20,
+//!         max_fragment_bytes: 1 << 20,
+//!         max_metadata_item_bytes: 1 << 20,
+//!         max_items: 1 << 12,
+//!         max_properties: 1 << 12,
+//!         max_references: 1 << 12,
+//!         max_fragment_samples: 1 << 20,
+//!         max_item_ranges: 1 << 12,
+//!         max_zero_width_trun_samples: 1 << 16,
+//!         max_remembered_indexes: 16,
+//!         max_carried_box_bytes: 0,
+//!         max_resync_scan_bytes: 1 << 20,
+//!         max_mdat_ranges_per_fragment: 1 << 10,
+//!         max_top_level_boxes: 1 << 16,
+//!     },
 //! ));
 //! // The caller performs this GET; here we just inspect the first action.
 //! match client.poll() {
@@ -74,6 +93,6 @@ mod url;
 pub use action::{Action, BlockingReload, KeyId, PlaylistRequest, ResourceId};
 pub use broadcast_common::abr::Policy as VariantPolicy;
 pub use broadcast_common::abr::choose_variant;
-pub use engine::{ClientBounds, DEFAULT_ISOBMFF_LIMITS, HlsClient, HlsClientConfig, SkipReason};
+pub use engine::{ClientBounds, HlsClient, HlsClientConfig, SkipReason};
 pub use error::{Error, Result};
 pub use output::{MasterSelection, Output, RenditionInfo, VariantInfo};

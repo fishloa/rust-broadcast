@@ -22,7 +22,7 @@ fn seconds(n: u64) -> u64 {
 }
 
 fn config(read_ahead: ReadAhead) -> Config {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.kind = SourceKind::Smooth;
     config.ts_http = config.ts_http.with_read_ahead(read_ahead);
     config

@@ -1,6 +1,6 @@
 use crate::support;
 
-use broadcast_client::{Config, Event, TrackId};
+use broadcast_client::{Event, TrackId};
 use support::ts_host::Host;
 use transmux::JoinDecision;
 
@@ -9,7 +9,7 @@ const CHUNK: usize = 8192;
 #[test]
 fn mpeg2_video_is_the_default_rendered_video_and_gets_a_join() {
     let bytes = test_fixtures::read("ts/legacy/mpeg2-mp2.ts");
-    let mut host = Host::open(Config::default());
+    let mut host = Host::open(test_harness::client::config());
     host.feed(&bytes, CHUNK);
     let announced = host.announced().expect("tracks");
     assert_eq!(announced.len(), 2, "{announced:?}");

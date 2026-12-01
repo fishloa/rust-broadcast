@@ -80,7 +80,7 @@ fn run_host_loop(config: Config, silent_server: bool) -> u32 {
 
 #[test]
 fn next_deadline_is_in_the_future_after_the_first_stall_notice() {
-    let mut c = playing(Config::default());
+    let mut c = playing(crate::test_support::ts_http_config());
     c.poll_timeout(ts(5_000));
     assert_eq!(stall_notices(&events(&mut c)), vec![5]);
     let d = c.next_deadline().expect("playing has a deadline");
@@ -90,13 +90,13 @@ fn next_deadline_is_in_the_future_after_the_first_stall_notice() {
 
 #[test]
 fn host_loop_over_ten_minutes_of_silence_is_bounded() {
-    let n = run_host_loop(Config::default(), true);
+    let n = run_host_loop(crate::test_support::ts_http_config(), true);
     assert!(n < ITERATION_BOUND, "{n}");
 }
 
 #[test]
 fn host_loop_with_reconnect_below_notice_is_bounded() {
-    let config = Config::default()
+    let config = crate::test_support::ts_http_config()
         .with_stall_notice(Duration::from_millis(5_000))
         .with_stall_reconnect(Duration::from_millis(3_000));
     let n = run_host_loop(config, true);
@@ -105,7 +105,12 @@ fn host_loop_with_reconnect_below_notice_is_bounded() {
 
 #[test]
 fn opening_has_a_deadline_and_it_fires_the_failure_path() {
-    let mut c = TsHttpClient::with_seed("u", Config::default(), ts(0), ts(0).as_millis());
+    let mut c = TsHttpClient::with_seed(
+        "u",
+        crate::test_support::ts_http_config(),
+        ts(0),
+        ts(0).as_millis(),
+    );
     let _ = actions(&mut c);
     assert_eq!(c.next_deadline(), Some(Timestamp::from_millis(15_000)));
     c.poll_timeout(ts(14_999));
@@ -132,7 +137,12 @@ fn opening_has_a_deadline_and_it_fires_the_failure_path() {
 
 #[test]
 fn opening_response_in_time_cancels_the_opening_deadline() {
-    let mut c = TsHttpClient::with_seed("u", Config::default(), ts(0), ts(0).as_millis());
+    let mut c = TsHttpClient::with_seed(
+        "u",
+        crate::test_support::ts_http_config(),
+        ts(0),
+        ts(0).as_millis(),
+    );
     let _ = actions(&mut c);
     c.on_response(200, &[], ts(10_000));
     c.poll_timeout(ts(15_000));
@@ -141,7 +151,7 @@ fn opening_response_in_time_cancels_the_opening_deadline() {
 
 #[test]
 fn short_played_connection_cannot_spin() {
-    let mut c = playing(Config::default());
+    let mut c = playing(crate::test_support::ts_http_config());
     c.on_eof(ts(0));
     assert_eq!(
         actions(&mut c),
@@ -158,7 +168,7 @@ fn short_played_connection_cannot_spin() {
 
 #[test]
 fn short_played_connection_floor_is_open_to_open() {
-    let mut c = playing(Config::default());
+    let mut c = playing(crate::test_support::ts_http_config());
     c.on_eof(ts(400));
     assert_eq!(
         actions(&mut c),
@@ -170,7 +180,7 @@ fn short_played_connection_floor_is_open_to_open() {
 
 #[test]
 fn short_played_connection_keeps_attempt_reset() {
-    let mut c = playing(Config::default());
+    let mut c = playing(crate::test_support::ts_http_config());
     c.on_eof(ts(0));
     let _ = actions(&mut c);
     c.poll_timeout(ts(1_000));
@@ -186,7 +196,7 @@ fn short_played_connection_keeps_attempt_reset() {
 
 #[test]
 fn long_lived_stream_reconnects_with_zero_delay() {
-    let mut c = playing(Config::default());
+    let mut c = playing(crate::test_support::ts_http_config());
     c.on_eof(ts(60_000));
     assert_eq!(
         actions(&mut c),
@@ -199,7 +209,7 @@ fn long_lived_stream_reconnects_with_zero_delay() {
 
 #[test]
 fn connection_just_at_the_floor_reconnects_with_zero_delay() {
-    let mut c = playing(Config::default());
+    let mut c = playing(crate::test_support::ts_http_config());
     c.on_eof(ts(1_000));
     assert_eq!(
         actions(&mut c),
@@ -211,7 +221,12 @@ fn connection_just_at_the_floor_reconnects_with_zero_delay() {
 
 #[test]
 fn one_sample_then_close_server_spaces_opens_by_the_floor() {
-    let mut c = TsHttpClient::with_seed("u", Config::default(), ts(0), ts(0).as_millis());
+    let mut c = TsHttpClient::with_seed(
+        "u",
+        crate::test_support::ts_http_config(),
+        ts(0),
+        ts(0).as_millis(),
+    );
     let mut now = 0u64;
     let mut opens = 0u32;
     let mut iterations = 0u32;
@@ -242,7 +257,8 @@ fn one_sample_then_close_server_spaces_opens_by_the_floor() {
 
 #[test]
 fn stall_catch_up_after_one_hour_jump_emits_one_notice() {
-    let config = Config::default().with_stall_reconnect(Duration::from_secs(10_000));
+    let config =
+        crate::test_support::ts_http_config().with_stall_reconnect(Duration::from_secs(10_000));
     let mut c = playing(config);
     c.poll_timeout(ts(5_000));
     assert_eq!(stall_notices(&events(&mut c)), vec![5]);
@@ -267,7 +283,8 @@ fn stall_catch_up_after_one_hour_jump_emits_one_notice() {
 
 #[test]
 fn stall_notice_arithmetic_does_not_overflow_near_u64_max() {
-    let config = Config::default().with_stall_reconnect(Duration::from_nanos(u64::MAX));
+    let config =
+        crate::test_support::ts_http_config().with_stall_reconnect(Duration::from_nanos(u64::MAX));
     let mut c = playing(config);
     c.poll_timeout(ts(u64::MAX - 1));
     assert_eq!(stall_notices(&events(&mut c)).len(), 1);
@@ -284,7 +301,12 @@ fn hdr(k: &str, v: &str) -> Vec<(String, String)> {
 }
 
 fn finite_after(status: u16, headers: &[(String, String)]) -> Option<u64> {
-    let mut c = TsHttpClient::with_seed("u", Config::default(), ts(0), ts(0).as_millis());
+    let mut c = TsHttpClient::with_seed(
+        "u",
+        crate::test_support::ts_http_config(),
+        ts(0),
+        ts(0).as_millis(),
+    );
     let _ = actions(&mut c);
     c.on_response(status, headers, ts(0));
     events(&mut c).into_iter().find_map(|e| match e {
@@ -346,7 +368,7 @@ fn content_encoding_other_than_identity_is_not_finite() {
 
 #[test]
 fn bytes_after_a_stall_notice_restart_the_notice_schedule() {
-    let mut c = playing(Config::default());
+    let mut c = playing(crate::test_support::ts_http_config());
     c.poll_timeout(ts(5_000));
     let _ = events(&mut c);
     c.feed(&[0u8; 188], ts(6_000));
@@ -359,9 +381,9 @@ fn bytes_after_a_stall_notice_restart_the_notice_schedule() {
 #[test]
 fn validate_rejects_each_inconsistent_field() {
     use crate::tshttp::config::ConfigError;
-    assert_eq!(Config::default().validate(), Ok(()));
+    assert_eq!(crate::test_support::ts_http_config().validate(), Ok(()));
     let bad = |f: fn(&mut Config)| {
-        let mut c = Config::default();
+        let mut c = crate::test_support::ts_http_config();
         f(&mut c);
         c.validate()
     };
@@ -415,16 +437,19 @@ fn config_error_names_are_the_literal_strings() {
 
 #[test]
 fn the_reconnect_ceiling_builder_keeps_the_ceiling_it_was_given() {
-    let config = Config::default().with_max_reconnect_attempts(Some(3));
+    let config = crate::test_support::ts_http_config().with_max_reconnect_attempts(Some(3));
     assert_eq!(config.max_reconnect_attempts, Some(3));
-    let unlimited = Config::default().with_max_reconnect_attempts(None);
+    let unlimited = crate::test_support::ts_http_config().with_max_reconnect_attempts(None);
     assert_eq!(unlimited.max_reconnect_attempts, None);
 }
 
 #[test]
 fn clamped_config_always_validates_and_leaves_valid_config_alone() {
-    assert_eq!(Config::default().clamped(), Config::default());
-    let worst = Config::default()
+    assert_eq!(
+        crate::test_support::ts_http_config().clamped(),
+        crate::test_support::ts_http_config()
+    );
+    let worst = crate::test_support::ts_http_config()
         .with_start_timeout(Duration::ZERO)
         .with_stall_notice(Duration::ZERO)
         .with_stall_reconnect(Duration::ZERO)
@@ -448,7 +473,7 @@ fn clamped_config_always_validates_and_leaves_valid_config_alone() {
 
 #[test]
 fn empty_backoff_and_zero_timeouts_do_not_spin_the_client() {
-    let config = Config::default()
+    let config = crate::test_support::ts_http_config()
         .with_start_timeout(Duration::ZERO)
         .with_stall_notice(Duration::ZERO)
         .with_stall_reconnect(Duration::ZERO)

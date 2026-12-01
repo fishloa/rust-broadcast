@@ -345,11 +345,7 @@ impl AuthState {
             self.last_challenge = Some(challenge_lines.join(CHALLENGE_SEPARATOR));
         }
 
-        let stale = challenges.iter().any(|c| {
-            c.other_params
-                .iter()
-                .any(|(k, v)| k.eq_ignore_ascii_case("stale") && v.eq_ignore_ascii_case("true"))
-        });
+        let stale = challenges.iter().any(crate::Challenge::is_stale);
 
         // No credentials configured: ask the host for them.
         if self.credentials.is_none() {

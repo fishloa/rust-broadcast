@@ -3,7 +3,7 @@
 //! the presentation, and a clean presentation reports nothing.
 
 use common::loopback::{Drive, Fault, Origin, Run, drive, play};
-use dash_runtime::client::{FatalKind, Output, PullLimits};
+use dash_runtime::client::{FatalKind, Output};
 
 use crate::common;
 
@@ -22,7 +22,7 @@ fn damage(run: &Run) -> Vec<&broadcast_core::damage::Damage> {
 /// report, not a silent drop.
 #[test]
 fn an_event_stream_the_client_ignores_is_reported() {
-    let run = play("annex-g/example-F4.mpd", PullLimits::default());
+    let run = play("annex-g/example-F4.mpd", test_harness::dash::pull_limits());
     let reported = damage(&run);
     assert!(
         reported
@@ -51,7 +51,7 @@ fn a_failing_policy_stops_at_the_first_report() {
     let mut origin = Origin::new();
     let run = drive(
         "http://dash.test/annex-g/example-F4.mpd",
-        PullLimits::default(),
+        test_harness::dash::pull_limits(),
         &mut origin,
         &mut Drive {
             damage_policy: broadcast_core::damage::DamagePolicy::new()
@@ -78,7 +78,7 @@ fn a_damaged_segment_is_reported_before_the_media_after_it() {
     let mut origin = Origin::new().fault(Fault::times(DAMAGED, FaultKind::Replace(damaged), 1));
     let run = drive(
         format!("http://dash.test/{DIR}/manifest.mpd").as_str(),
-        PullLimits::default(),
+        test_harness::dash::pull_limits(),
         &mut origin,
         &mut Drive::default(),
     );
@@ -138,7 +138,7 @@ fn a_damaged_segment_is_reported_before_the_media_after_it() {
 /// A presentation with nothing to skip reports nothing.
 #[test]
 fn a_clean_presentation_reports_nothing() {
-    let run = play("manifest.mpd", PullLimits::default());
+    let run = play("manifest.mpd", test_harness::dash::pull_limits());
     assert!(
         damage(&run).is_empty(),
         "a clean presentation reports nothing: {:?}",

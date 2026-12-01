@@ -10,8 +10,8 @@ use broadcast_core::damage::DamageKind;
 use rtsp_runtime::client::ClientEvent;
 use rtsp_runtime::server::ServerEvent;
 use rtsp_runtime::{
-    AsyncRtspClient, AsyncRtspServer, Error, Method, RtspClientIoConfig, RtspServerConfig,
-    SessionId, SessionIdSource, SessionState, StatusCode, Transport, TransportSpec,
+    AsyncRtspClient, AsyncRtspServer, Error, Method, SessionId, SessionIdSource, SessionState,
+    StatusCode, Transport, TransportSpec,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
 use url::Url;
@@ -44,7 +44,7 @@ async fn read_request(peer: &mut DuplexStream) -> String {
 fn client(io: DuplexStream) -> AsyncRtspClient<DuplexStream> {
     AsyncRtspClient::from_stream(
         io,
-        RtspClientIoConfig::default()
+        crate::support::io_config()
             .with_timeouts(Timeouts::default().with_read_idle(Duration::from_secs(1))),
     )
 }
@@ -283,7 +283,7 @@ async fn the_server_accessors_report_the_configured_and_allocated_values() {
         .with_handshake(Duration::from_secs(8));
     let mut server = AsyncRtspServer::from_stream(
         server_io,
-        RtspServerConfig::default()
+        crate::support::server_config()
             .with_session_ids(SessionIdSource::counter(0x1234))
             .with_timeouts(timeouts),
     )

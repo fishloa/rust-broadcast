@@ -53,7 +53,7 @@ fn a_track_that_vanishes_across_a_reconnect_is_no_longer_a_default_rendered_phan
 }
 
 fn recording() -> Config {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.record_buffer_inputs = true;
     config
 }

@@ -13,4 +13,5 @@ mod limits;
 mod no_handroll_guard;
 mod send_sync;
 mod session_edge_cases;
+mod support;
 mod transport_session;

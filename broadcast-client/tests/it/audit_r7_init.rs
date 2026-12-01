@@ -3,9 +3,10 @@
 //! one typed fatal error, and a re-signed MAP URI is the same init.
 
 use crate::support;
-use broadcast_client::{ErrorKind, Event, events::DEFAULT_MAX_KEY_FAILURES};
+use broadcast_client::{ErrorKind, Event};
 use support::fmp4_split::{group, split};
 use support::hls_host::{Host, Reply, hls_config, is_ended, status_only};
+use test_harness::client::DEFAULT_MAX_KEY_FAILURES;
 use transmux::sample_aes::aes128_encrypt_segment;
 
 const BASE: &str = "http://origin.test/v";

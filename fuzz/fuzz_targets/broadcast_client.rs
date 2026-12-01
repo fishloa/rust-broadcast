@@ -685,7 +685,7 @@ fn knob<T: Copy>(header: &[u8], field: usize, table: &[T; 4]) -> T {
 }
 
 fn config_from(header: &[u8]) -> Config {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.preferred_audio_language = Some("de".to_string());
     config.initial_cookies = vec![("seed".to_string(), "1".to_string())];
     config.extra_headers = vec![("X-Fuzz".to_string(), "1".to_string())];

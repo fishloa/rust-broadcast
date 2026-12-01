@@ -12,9 +12,13 @@ fn body(stream: usize, start: u64) -> Vec<u8> {
 }
 
 fn start(bound: NonZeroUsize) -> SmoothClient {
-    let config = SmoothClientConfig::new("http://localhost/Manifest", core::num::NonZeroUsize::MAX)
-        .with_manifest_url(manifest_url())
-        .with_max_queued_output_bytes(bound);
+    let config = SmoothClientConfig::new(
+        "http://localhost/Manifest",
+        core::num::NonZeroUsize::MAX,
+        test_harness::isobmff_limits(),
+    )
+    .with_manifest_url(manifest_url())
+    .with_max_queued_output_bytes(bound);
     let mut client = SmoothClient::new(config);
     let Some(Action::FetchManifest { id, .. }) = client.poll(now(0)) else {
         panic!("the first action is the manifest fetch");

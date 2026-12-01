@@ -35,6 +35,7 @@ thiserror         = "2"
 
 [dev-dependencies]
 test-fixtures     = { path = "../test-fixtures" }
+test-harness      = { path = "../test-harness" }
 test-alloc        = { path = "../test-alloc" }
 workspace-guards  = { path = "../workspace-guards" }
 # The golden Manifest test parses both documents with the workspace's one XML

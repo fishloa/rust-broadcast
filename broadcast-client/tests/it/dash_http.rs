@@ -47,7 +47,7 @@ fn with_cdn(rel: &str, config: Config) -> DashSim {
 }
 
 fn secured() -> Config {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.extra_headers = vec![("X-Probe".into(), "1".into())];
     config.initial_cookies = vec![("sid".into(), "7".into())];
     config
@@ -240,7 +240,7 @@ fn a_401_waits_for_credentials_and_replays_the_parked_request() {
     }
     let mut sim = DashSim::new(
         &url_of(MANIFEST),
-        Config::default(),
+        test_harness::client::config(),
         World::new(AST_US),
         Box::new(Gate(StaticBackend(Origin::new()))),
     );
@@ -273,7 +273,7 @@ fn a_401_waits_for_credentials_and_replays_the_parked_request() {
 
 #[test]
 fn a_403_is_reported_and_the_request_is_retried() {
-    let mut sim = DashSim::static_origin(&url_of(MANIFEST), Config::default());
+    let mut sim = DashSim::static_origin(&url_of(MANIFEST), test_harness::client::config());
     let mut first = true;
     sim.fault = Some(Box::new(move |req: &Logged, _| {
         if req.url.ends_with("chunk-stream0-00002.m4s") && first {
@@ -296,7 +296,7 @@ fn an_mpd_redirect_moves_the_base_for_every_relative_reference() {
     let old = url_of("old/manifest.mpd");
     let mut sim = DashSim::new(
         &old,
-        Config::default(),
+        test_harness::client::config(),
         World::new(AST_US),
         Box::new(StaticBackend(Origin::new())),
     );
@@ -349,7 +349,7 @@ fn a_segment_redirect_to_a_cdn_is_followed_without_credentials() {
 
 #[test]
 fn a_redirect_loop_is_bounded_per_attempt_and_ends_as_a_failed_segment() {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.max_redirects = 2;
     config.max_segment_failures = 2;
     let mut sim = DashSim::new(
@@ -378,7 +378,7 @@ fn a_redirect_loop_is_bounded_per_attempt_and_ends_as_a_failed_segment() {
 
 #[test]
 fn no_redirects_allowed_fails_an_mpd_redirect_and_retries_it() {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.max_redirects = 0;
     let mut sim = DashSim::new(
         &url_of("old/manifest.mpd"),
@@ -398,7 +398,7 @@ fn no_redirects_allowed_fails_an_mpd_redirect_and_retries_it() {
 
 #[test]
 fn a_hung_segment_is_closed_at_the_segment_timeout_and_requested_again() {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.segment_timeout = std::time::Duration::from_secs(3);
     let mut sim = DashSim::static_origin(&url_of(MANIFEST), config);
     let mut hung = false;
@@ -426,7 +426,7 @@ fn a_hung_segment_is_closed_at_the_segment_timeout_and_requested_again() {
 
 #[test]
 fn a_whole_file_answer_to_a_ranged_request_is_sliced_and_a_wrong_range_is_a_failure() {
-    let mut sim = DashSim::static_origin(&url_of(SIDX), Config::default());
+    let mut sim = DashSim::static_origin(&url_of(SIDX), test_harness::client::config());
     sim.fault = Some(Box::new(|req: &Logged, _| {
         req.byte_range.map(|_| {
             let file = if req.url.contains("/a_") {
@@ -447,7 +447,7 @@ fn a_whole_file_answer_to_a_ranged_request_is_sliced_and_a_wrong_range_is_a_fail
         ],
     );
 
-    let mut sim = DashSim::static_origin(&url_of(SIDX), Config::default());
+    let mut sim = DashSim::static_origin(&url_of(SIDX), test_harness::client::config());
     let mut once = true;
     sim.fault = Some(Box::new(move |req: &Logged, _| {
         if req.byte_range.is_some() && once {
@@ -471,7 +471,7 @@ fn a_whole_file_answer_to_a_ranged_request_is_sliced_and_a_wrong_range_is_a_fail
 
 #[test]
 fn retry_after_sets_the_wait_for_a_429_and_cookies_from_the_mpd_are_kept() {
-    let mut sim = DashSim::static_origin(&url_of(MANIFEST), Config::default());
+    let mut sim = DashSim::static_origin(&url_of(MANIFEST), test_harness::client::config());
     let mut hits = 0;
     sim.fault = Some(Box::new(move |req: &Logged, _| {
         if req.is_mpd() {
@@ -521,7 +521,7 @@ fn retry_after_sets_the_wait_for_a_429_and_cookies_from_the_mpd_are_kept() {
 
 #[test]
 fn a_whole_file_answer_too_short_for_the_range_is_a_failure_and_data_before_the_head_is_ignored() {
-    let mut sim = DashSim::static_origin(&url_of(SIDX), Config::default());
+    let mut sim = DashSim::static_origin(&url_of(SIDX), test_harness::client::config());
     let mut once = true;
     sim.fault = Some(Box::new(move |req: &Logged, _| {
         if req.byte_range.is_some() && once {
@@ -547,7 +547,7 @@ fn a_whole_file_answer_too_short_for_the_range_is_a_failure_and_data_before_the_
 
     let mut session = broadcast_client::Session::open(
         url_of(MANIFEST).parse().unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -586,7 +586,7 @@ fn a_whole_file_answer_too_short_for_the_range_is_a_failure_and_data_before_the_
 #[test]
 fn a_utc_request_is_abandoned_at_the_utc_timeout_and_an_init_at_the_request_timeout() {
     let synth = Synth::new(AST_US, Addressing::Number).with_utc("http-xsdate", UTC_URL);
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.request_timeout = std::time::Duration::from_secs(4);
     config.segment_timeout = std::time::Duration::from_secs(30);
     config.dash.utc_timeout = std::time::Duration::from_micros(2 * SEC);
@@ -644,7 +644,7 @@ fn a_401_from_another_origin_is_a_failed_request_not_a_credential_prompt() {
     let origin = cdn_origin().doc(&url, text.into_bytes());
     let mut sim = DashSim::new(
         &url,
-        Config::default(),
+        test_harness::client::config(),
         World::new(AST_US),
         Box::new(StaticBackend(origin)),
     );
@@ -672,7 +672,7 @@ fn a_401_from_another_origin_is_a_failed_request_not_a_credential_prompt() {
 
 #[test]
 fn an_endless_body_is_cut_at_the_cap_and_the_connection_closed_at_once() {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.max_manifest_bytes = 100;
     let mut sim = DashSim::static_origin(&url_of(MANIFEST), config);
     sim.fault = Some(Box::new(|req: &Logged, _| {
@@ -691,7 +691,7 @@ fn an_endless_body_is_cut_at_the_cap_and_the_connection_closed_at_once() {
         "closed on arrival of the bytes past the cap, not at the 20 s request timeout"
     );
 
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.max_segment_bytes = 5_000;
     let mut sim = DashSim::static_origin(&url_of(MANIFEST), config);
     sim.fault = Some(Box::new(|req: &Logged, _| {
@@ -715,7 +715,7 @@ fn an_endless_body_is_cut_at_the_cap_and_the_connection_closed_at_once() {
 
 #[test]
 fn an_mpd_retry_waits_for_retry_after() {
-    let mut sim = DashSim::static_origin(&url_of(MANIFEST), Config::default());
+    let mut sim = DashSim::static_origin(&url_of(MANIFEST), test_harness::client::config());
     let mut first = true;
     sim.fault = Some(Box::new(move |req: &Logged, _| {
         if req.is_mpd() && first {
@@ -750,7 +750,7 @@ fn basic_credentials_replay_a_401_at_once() {
     }
     let mut sim = DashSim::new(
         &url_of(MANIFEST),
-        Config::default(),
+        test_harness::client::config(),
         World::new(AST_US),
         Box::new(Gate(StaticBackend(Origin::new()))),
     );
@@ -798,7 +798,7 @@ impl Backend for SegmentsNeedAuth {
 fn waiting_sim(backend: Box<dyn Backend>) -> DashSim {
     let mut sim = DashSim::new(
         &url_of(MANIFEST),
-        Config::default(),
+        test_harness::client::config(),
         World::new(AST_US),
         backend,
     );
@@ -877,7 +877,7 @@ impl Backend for HangSegments {
 fn reconnect_closes_an_in_flight_request_and_its_late_body_is_ignored() {
     let mut sim = DashSim::new(
         &url_of(SIDX),
-        Config::default(),
+        test_harness::client::config(),
         World::new(AST_US),
         Box::new(HangSegments(StaticBackend(Origin::new()))),
     );
@@ -933,7 +933,7 @@ impl Backend for RefuseSegments {
 fn a_captured_refusal_is_flushed_when_the_next_request_is_sent() {
     let mut sim = DashSim::new(
         &url_of(SIDX),
-        Config::default(),
+        test_harness::client::config(),
         World::new(AST_US),
         Box::new(RefuseSegments(StaticBackend(Origin::new()))),
     );
