@@ -8,6 +8,7 @@ All notable changes to dash-runtime will be documented in this file.
 
 - `client::Failure` is deleted: the observation is `broadcast_net::failures::Failure`, shared with `hls-runtime`, and is not re-exported here; import it from `broadcast_net` (#4243).
 - `server::render_mpd_at` and `server::render_period_document` take the `&broadcast_dash::limits::Limits` they re-parse the MPD they rendered under; `ingest::ManifestGrouping::from_mpd` takes the limits for the Manifest, and `ingest::DashifIngestConfig::new` takes them as its third argument (field `mpd_limits`) (#4489).
+- `DashClient::{on_mpd, on_mpd_failure, retry_mpd, poll, on_init, on_index, on_segment, retry, skip}`, `set_wall_clock`, `utc_at`, `mono_for_utc`, `next_wake`, `on_mpd_unchanged` and `on_utc_failure`, the `received`/`sent`/`mono` fields of the UTC timing and response-metadata types and their constructors take and carry `broadcast_core::stage::Instant` (the type `broadcast_common::stage::Timestamp` became when `Stage` moved to `broadcast-core`) for the host's monotonic clock reading, not a `broadcast_common::stage::Timestamp`. Migration: import `Instant` from `broadcast_core::stage` (the constructors, `ZERO` and arithmetic are the same) (#4485, #4513).
 
 ### Added
 - `AddressError::SidxZeroTimescale`: a `sidx` stating `timescale` 0 (which `isobmff` now carries as read) is refused when its segments are addressed (#4318).

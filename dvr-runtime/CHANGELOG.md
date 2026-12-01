@@ -14,6 +14,7 @@ All notable changes to this crate are documented here. The format follows
 
 - `ArchiveConfig::new` takes `max_queued_inits` (new field `ArchiveConfig::max_queued_inits`) and `RecorderFeed::new` takes it as its second argument: the init generations a feed holds while the recorder is not polling are capped at the caller's number, the oldest dropped first and reported as `WriterEvent::InitsDropped` (`RecorderFeed::inits_dropped`, `ArchiveWriter::note_inits_dropped`). `RecorderFeed` no longer implements `Default` (#4362).
 - The shared error kinds changed under this crate's error type: `UnsupportedVersion::found` is `u32`.
+- `FsRecorder`/`RecorderSlot::{needs_poll, retry_at}`, `ArchiveWriter::on_tick` and the read-side segment `new`/`start` take and carry `broadcast_core::stage::Instant` (the type `broadcast_common::stage::Timestamp` became when `Stage` moved to `broadcast-core`) for the host's monotonic clock reading, not a `broadcast_common::stage::Timestamp`. Migration: import `Instant` from `broadcast_core::stage` (the constructors, `ZERO` and arithmetic are the same) (#4485, #4513).
 
 ### Added
 
