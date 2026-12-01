@@ -1373,6 +1373,65 @@ fn a_zero_timescale_sidx_is_carried_reported_and_does_not_stop_the_samples() {
     assert_eq!(lenient.samples.len(), whole.samples.len());
 }
 
+/// #4318 item 3: a fragmented track whose sample entry names a `url ` data
+/// reference without the self-contained flag has its fragment samples yielded
+/// as external, with the run's own offsets, never checked against this file's
+/// `mdat` payloads, and the track reported once. Cutting the file after the
+/// first `moof` (no `mdat` at all) must not turn that fragment into damage.
+#[test]
+fn fragment_samples_of_an_external_data_reference_are_external_and_unchecked() {
+    let bytes = test_fixtures::read("dash/ondemand-sidx/v_dashinit.mp4");
+    let url = bytes
+        .windows(4)
+        .position(|window| window == b"url ")
+        .expect("the fixture's dref holds a url entry");
+    let flags_at = url + 4 + 3;
+    assert_eq!(bytes[flags_at], 1, "self-contained");
+    let mut external = bytes.clone();
+    external[flags_at] = 0;
+
+    let whole = drive(&bytes, config(&bytes, SampleOrder::File)).expect("intact drive");
+    let moved = drive(&external, config(&external, SampleOrder::File)).expect("external drive");
+    assert!(!moved.samples.is_empty());
+    assert_eq!(moved.samples.len(), whole.samples.len());
+    assert!(
+        moved
+            .samples
+            .iter()
+            .all(|sample| sample.location == isobmff::sample_table::SampleLocation::External)
+    );
+    assert!(
+        moved
+            .samples
+            .iter()
+            .zip(&whole.samples)
+            .all(|(a, b)| (a.offset, a.size, a.decode_time) == (b.offset, b.size, b.decode_time))
+    );
+    let reports = moved
+        .damages
+        .iter()
+        .filter(|damage| damage.what() == "external-data-reference")
+        .count();
+    assert_eq!(reports, 1, "reported once: {:?}", moved.damages);
+    assert_eq!(moved.damages.len(), 1, "nothing else: {:?}", moved.damages);
+
+    let first_moof = isobmff::BoxIter::clamped(&external)
+        .filter_map(|b| b.ok())
+        .find(|b| b.header.box_type.is(b"moof"))
+        .expect("a moof");
+    let cut = &external[..first_moof.start + first_moof.bytes.len()];
+    let cut_run = drive(cut, config(cut, SampleOrder::File)).expect("cut drive");
+    assert!(
+        cut_run
+            .damages
+            .iter()
+            .all(|damage| damage.what() == "external-data-reference"),
+        "no fragment damage without an mdat: {:?}",
+        cut_run.damages
+    );
+    assert!(!cut_run.samples.is_empty(), "the first fragment's samples are yielded");
+}
+
 /// Rewrite the first fragment of `bytes` so its `mdat` comes before its
 /// `moof`, every run addressed through an absolute `base_data_offset`
 /// (ISO/IEC 14496-12:2026 §8.8.7), and the file ends with that `moof`.

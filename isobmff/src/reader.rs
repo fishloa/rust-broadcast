@@ -43,7 +43,7 @@ use crate::box_types::{
 };
 use crate::cenc::{SampleEncryptionGroupEntry, TrackEncryptionBox, sinf_of_sample_entry};
 use crate::error::{Error, Result};
-use crate::frag_offsets::{MdatRange, sample_ranges_in_run, sample_ranges_in_run_until};
+use crate::frag_offsets::{DataLocation, MdatRange, sample_ranges_in_run_located};
 use crate::init_segment::{
     MediaBox, MovieBox, SampleEntryVariant, StblChild, TRAK, TrackBox, TrackExtendsBox,
     sample_entry_variant,
@@ -3687,7 +3687,7 @@ impl Reader {
         Ok(())
     }
 
-    /// One fragment's samples, addressed through [`sample_ranges_in_run`]
+    /// One fragment's samples, addressed through [`sample_ranges_in_run_located`]
     /// against the `mdat` payloads located so far, in the configured order.
     ///
     /// A run whose data a later `mdat` may hold is the resolver's own
@@ -3730,32 +3730,6 @@ impl Reader {
             // (a damaged duration upstream, a wrong `tfdt`) is moved forward
             // instead of handing out a sample that goes backwards.
             let base = stated;
-            let (ranges, cut) = if partial {
-                sample_ranges_in_run_until(
-                    state.offset,
-                    moof,
-                    track_id,
-                    &state.mdats,
-                    budget,
-                    &mut copied_bytes,
-                )?
-            } else {
-                (
-                    sample_ranges_in_run(
-                        state.offset,
-                        moof,
-                        track_id,
-                        &state.mdats,
-                        budget,
-                        &mut copied_bytes,
-                    )?,
-                    false,
-                )
-            };
-            if cut {
-                truncated = true;
-            }
-            let auxes = fragment_aux(traf, self.crypto[index].as_ref(), ranges.len())?;
             let description_index = traf
                 .tfhd
                 .sample_description_index
@@ -3766,6 +3740,33 @@ impl Reader {
                         .map(|trex| trex.default_sample_description_index)
                 })
                 .unwrap_or(DEFAULT_DESCRIPTION_INDEX);
+            let location = match data_reference_location(
+                self.sample_references
+                    .get(index)
+                    .map_or(&[][..], alloc::vec::Vec::as_slice),
+                description_index,
+            ) {
+                SampleLocation::External => DataLocation::External,
+                _ => DataLocation::ThisFile,
+            };
+            let (ranges, cut) = sample_ranges_in_run_located(
+                state.offset,
+                moof,
+                track_id,
+                &state.mdats,
+                budget,
+                &mut copied_bytes,
+                location,
+            )?;
+            if cut && !partial {
+                return Err(Error::InvalidInput(
+                    "fragment sample range is outside every mdat payload",
+                ));
+            }
+            if cut {
+                truncated = true;
+            }
+            let auxes = fragment_aux(traf, self.crypto[index].as_ref(), ranges.len())?;
             let mut decode_time = base;
             let mut count = cursors
                 .iter()
