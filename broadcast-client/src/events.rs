@@ -1456,6 +1456,12 @@ pub struct Config {
     /// Live TS-over-HTTP hold: input bytes without any further stream resolving after which the
     /// hold gives up on the streams still unresolved. Must be non-zero.
     pub tracks_hold_quiet_input_bytes: usize,
+    /// Live TS-over-HTTP hold: distinct section-gate keys the PAT/PMT demux retains.
+    pub si_gate_capacity: core::num::NonZeroUsize,
+    /// Live TS-over-HTTP hold: how long, after the last stream resolved (or the hold began), the
+    /// hold still waits for a stream that has not sent a packet yet, in media time and on the
+    /// session clock. Must be non-zero.
+    pub tracks_hold_settle: Duration,
     /// Live TS-over-HTTP hold: most media time held (the largest per-track pts span), at least
     /// one microsecond. `None` disables the hold: tracks are announced as each stream resolves.
     pub tracks_hold_max_media: Option<Duration>,
@@ -1589,6 +1595,8 @@ impl Config {
             tracks_hold_quiet_input_bytes: limits.tracks_hold_quiet_input_bytes,
             tracks_hold_max_media: timings.tracks_hold_max_media,
             tracks_hold_max_wall: timings.tracks_hold_max_wall,
+            si_gate_capacity: limits.si_gate_capacity,
+            tracks_hold_settle: timings.tracks_hold_settle,
             start_pending_track_wait: timings.start_pending_track_wait,
             start_pending_track_hard_cap: timings.start_pending_track_hard_cap,
             max_reorder_ahead: limits.max_reorder_ahead,
@@ -1805,6 +1813,9 @@ impl Config {
                 ConfigField::TracksHoldQuietInputBytes,
             ));
         }
+        if self.tracks_hold_settle.is_zero() {
+            return Err(crate::Error::InvalidConfig(ConfigField::TracksHoldSettle));
+        }
         if self.tracks_hold_max_input_bytes < self.tracks_hold_quiet_input_bytes {
             return Err(crate::Error::InvalidConfig(
                 ConfigField::TracksHoldMaxInputBytes,
@@ -1876,6 +1887,8 @@ impl core::fmt::Debug for Config {
             )
             .field("tracks_hold_max_media", &self.tracks_hold_max_media)
             .field("tracks_hold_max_wall", &self.tracks_hold_max_wall)
+            .field("tracks_hold_settle", &self.tracks_hold_settle)
+            .field("si_gate_capacity", &self.si_gate_capacity)
             .field("start_pending_track_wait", &self.start_pending_track_wait)
             .field("max_reorder_ahead", &self.max_reorder_ahead)
             .field("max_reported_notices", &self.max_reported_notices)

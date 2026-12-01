@@ -24,22 +24,6 @@ const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::new
     mpeg_ts::resync::Unlocked::KeepWindow,
 );
 
-/// Distinct section-gate keys the demux retains: this application's chosen
-/// bound, kept at the value the library used to impose.
-const SI_GATE_CAPACITY: core::num::NonZeroUsize = match core::num::NonZeroUsize::new(65_536) {
-    Some(n) => n,
-    None => core::num::NonZeroUsize::MIN,
-};
-
-/// How long, after the last stream resolved (or the hold began), the hold still waits for a
-/// stream that has not sent a packet yet, in media time and on the session clock. Measured on the
-/// committed captures as the gap between consecutive stream resolutions: audio resolves 0.16 s to
-/// 0.48 s of media after the first video (`ts/h264-aac-40s.ts` 0.48 s, `ts/france2.ts` 0.32 s,
-/// the TF1 capture 0.16 s) and the slowest later stream, a sparse stream_type 6 PID, resolves
-/// 0.44 s after the previous one (`ts/france2.ts`, 0.32 s to 0.76 s); `zenith-live` rai-gulp and
-/// rai-news-24 resolve the audio 0.32 s after the video. Half a second covers every measured gap.
-pub(crate) const SETTLE_US: u64 = 500_000;
-
 /// Limits on the initial-track hold, counted from the first media of a connection. Measured on
 /// the committed captures, every declared stream had resolved within 0.76 s of media and 0.9 MB
 /// for a single programme (`ts/france2.ts`, the TF1 capture) and within 1.76 s and 1.5 MB for a
@@ -57,6 +41,8 @@ pub(crate) struct HoldLimits {
     pub(crate) quiet_input_bytes: usize,
     pub(crate) max_media: Option<Duration>,
     pub(crate) max_wall: Option<Duration>,
+    pub(crate) settle: Duration,
+    pub(crate) si_gate_capacity: core::num::NonZeroUsize,
 }
 
 impl HoldLimits {
@@ -66,6 +52,8 @@ impl HoldLimits {
             quiet_input_bytes: config.tracks_hold_quiet_input_bytes,
             max_media: config.tracks_hold_max_media,
             max_wall: config.tracks_hold_max_wall,
+            settle: config.tracks_hold_settle,
+            si_gate_capacity: config.si_gate_capacity,
         }
     }
 
@@ -124,11 +112,11 @@ pub(crate) struct DeclaredStreams {
 }
 
 impl DeclaredStreams {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(si_gate_capacity: core::num::NonZeroUsize) -> Self {
         Self {
             resync: TsResync::new(RESYNC),
             si: SiDemux::new(
-                SiDemuxConfig::new(SI_GATE_CAPACITY)
+                SiDemuxConfig::new(si_gate_capacity)
                     .with_dvb_si_pids(false)
                     .with_pid(well_known::PAT),
             ),
@@ -218,6 +206,8 @@ mod tests {
         quiet_input_bytes: 512,
         max_media: Some(Duration::from_micros(3_000)),
         max_wall: Some(Duration::from_micros(2_000)),
+        settle: Duration::from_micros(500_000),
+        si_gate_capacity: core::num::NonZeroUsize::MIN,
     };
     const NO_TIME: Duration = Duration::ZERO;
 
@@ -248,7 +238,7 @@ mod tests {
 
     #[test]
     fn every_pat_program_needs_its_pmt_before_the_hold_can_end() {
-        let mut declared = DeclaredStreams::new();
+        let mut declared = DeclaredStreams::new(LIMITS.si_gate_capacity);
         declared.programs = [1u16, 2].into_iter().collect();
         declared.seen_pmts = [1u16].into_iter().collect();
         assert!(!declared.pmts_complete());
@@ -259,7 +249,7 @@ mod tests {
         assert!(declared.all_resolved(&BTreeSet::new()));
         assert!(declared.active_resolved(&BTreeSet::new()));
 
-        let none = DeclaredStreams::new();
+        let none = DeclaredStreams::new(LIMITS.si_gate_capacity);
         assert!(!none.pmts_complete());
         assert!(!none.all_resolved(&BTreeSet::new()));
         assert!(!none.active_resolved(&BTreeSet::new()));

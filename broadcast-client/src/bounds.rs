@@ -43,6 +43,8 @@ pub struct SessionLimits {
     pub tracks_hold_max_input_bytes: usize,
     /// See [`crate::Config::tracks_hold_quiet_input_bytes`].
     pub tracks_hold_quiet_input_bytes: usize,
+    /// See [`crate::Config::si_gate_capacity`].
+    pub si_gate_capacity: core::num::NonZeroUsize,
 }
 
 /// Timeouts, waits and holds of a session ([`crate::Config`]).
@@ -68,6 +70,8 @@ pub struct SessionTimings {
     pub tracks_hold_max_media: Option<Duration>,
     /// See [`crate::Config::tracks_hold_max_wall`].
     pub tracks_hold_max_wall: Option<Duration>,
+    /// See [`crate::Config::tracks_hold_settle`].
+    pub tracks_hold_settle: Duration,
 }
 
 /// Retry and give-up bounds of a session ([`crate::Config`]).

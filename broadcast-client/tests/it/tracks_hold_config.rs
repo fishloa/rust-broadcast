@@ -182,7 +182,10 @@ fn an_inconsistent_hold_input_limit_is_rejected_by_name() {
     let mut max_below_quiet = test_harness::client::config();
     max_below_quiet.tracks_hold_max_input_bytes = 1024;
     max_below_quiet.tracks_hold_quiet_input_bytes = 2048;
+    let mut zero_settle = test_harness::client::config();
+    zero_settle.tracks_hold_settle = Duration::ZERO;
     let cases = [
+        (zero_settle, "tracks_hold_settle"),
         (zero_quiet, "tracks_hold_quiet_input_bytes"),
         (max_below_quiet, "tracks_hold_max_input_bytes"),
     ];

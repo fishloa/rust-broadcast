@@ -87,6 +87,8 @@ pub enum ConfigField {
     TracksHoldMaxInputBytes,
     /// `tracks_hold_quiet_input_bytes` is zero.
     TracksHoldQuietInputBytes,
+    /// `tracks_hold_settle` is zero.
+    TracksHoldSettle,
     /// `udp.options.join` is set on a unicast bind.
     UdpJoin,
     /// `udp.options.join.interface` is unusable.
@@ -164,6 +166,7 @@ impl ConfigField {
             Self::SrtPassphrase => "srt.encryption.passphrase",
             Self::TracksHoldMaxInputBytes => "tracks_hold_max_input_bytes",
             Self::TracksHoldQuietInputBytes => "tracks_hold_quiet_input_bytes",
+            Self::TracksHoldSettle => "tracks_hold_settle",
             Self::UdpJoin => "udp.options.join",
             Self::UdpJoinInterface => "udp.options.join.interface",
             Self::UdpJoinSource => "udp.options.join.source",

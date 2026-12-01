@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- The live TS-over-HTTP hold's 500 ms settle time and the 65 536-key section-gate capacity are the caller's: `SessionTimings::tracks_hold_settle`, `SessionLimits::si_gate_capacity` (and the `Config` fields of the same names; `ConfigField::TracksHoldSettle` rejects zero). Refs #4560.
 - `DashBounds` (re-exported from `dash-runtime`) carries `address` and `utc_max_body_bytes`; the 4 KiB `UTCTiming` body limit the DASH source fixed is the caller's. Refs #4560.
 - `bounds::SrtTimings` (and `srt::SrtCallerConfig`) carry `mtu`, `max_flow_window_size` and the `srt_runtime` `arq` bounds the SRT caller advertises and runs on; `bounds::SessionTimings`-style `buffer` configuration is the caller's `buffering_runtime::ControllerConfig`, built with `ControllerConfig::new` (no `Default`).
 - The HLS source reports what happened and performs the engine's verdict (#4243): segment and playlist failure counting moved into `hls-runtime`'s `HlsClient::on_failure`. `Config::max_segment_failures` still sets the segment limit; the playlist reload is now counted against `hls_bounds.max_playlist_failures` and gives up with the new fatal `ErrorKind::PlaylistFetchFailed { status }` (`"playlist_fetch_failed"`); a caller that wants the old retry-forever passes `u32::MAX`. `hls_bounds` carries the new required `max_segment_failures` and `max_playlist_failures` (the first is overridden by `Config::max_segment_failures`).

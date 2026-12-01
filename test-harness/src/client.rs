@@ -380,6 +380,7 @@ pub fn config() -> Config {
             parked_segments: DEFAULT_PARKED_SEGMENTS,
             tracks_hold_max_input_bytes: DEFAULT_TRACKS_HOLD_MAX_INPUT_BYTES,
             tracks_hold_quiet_input_bytes: DEFAULT_TRACKS_HOLD_QUIET_INPUT_BYTES,
+            si_gate_capacity: core::num::NonZeroUsize::new(65_536).expect("non-zero"),
         },
         broadcast_client::bounds::SessionTimings {
             request_timeout: DEFAULT_REQUEST_TIMEOUT,
@@ -392,6 +393,7 @@ pub fn config() -> Config {
             start_pending_track_hard_cap: DEFAULT_START_PENDING_TRACK_HARD_CAP,
             tracks_hold_max_media: Some(DEFAULT_TRACKS_HOLD_MAX_MEDIA),
             tracks_hold_max_wall: Some(DEFAULT_TRACKS_HOLD_MAX_WALL),
+            tracks_hold_settle: Duration::from_millis(500),
         },
         broadcast_client::bounds::RetryBounds {
             backoff: BackoffSteps {
