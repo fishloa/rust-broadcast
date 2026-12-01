@@ -75,7 +75,7 @@ impl<'a> BitReader<'a> {
 
     /// Read `n` bits (`n <= 64`), MSB first. `None` if fewer than `n` bits remain.
     fn read(&mut self, n: u32) -> Option<u64> {
-        self.inner.read_bits(n).ok()
+        self.inner.read_bits(n, "MHAS field").ok()
     }
 
     /// Jump forward to `byte_offset` (never backward — every call site here
@@ -84,7 +84,9 @@ impl<'a> BitReader<'a> {
         let target_bits = byte_offset * u8::BITS as usize;
         let current_bits = self.inner.bits_read();
         if target_bits > current_bits {
-            let _ = self.inner.skip_bits(target_bits - current_bits);
+            let _ = self
+                .inner
+                .skip_bits(target_bits - current_bits, "MHAS alignment");
         }
     }
 

@@ -169,6 +169,7 @@ fn a_join_mismatch_names_its_reason() {
 fn a_bit_error_renders_each_condition() {
     assert_eq!(
         BitError::OutOfBounds {
+            what: "field",
             needed_bits: 5,
             remaining_bits: 3
         }
@@ -176,11 +177,16 @@ fn a_bit_error_renders_each_condition() {
         "bit buffer out of bounds: need 5 bit(s), 3 remaining"
     );
     assert_eq!(
-        BitError::TooManyBits { requested: 65 }.to_string(),
+        BitError::TooManyBits {
+            what: "field",
+            requested: 65
+        }
+        .to_string(),
         "requested 65 bits exceeds the 64-bit carrier"
     );
     assert_eq!(
         BitError::ValueTooWide {
+            what: "field",
             value: 0x1ff,
             bits: 8
         }

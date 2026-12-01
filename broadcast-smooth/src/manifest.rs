@@ -56,9 +56,8 @@ use core::str::FromStr;
 
 use broadcast_common::xml::{Elem, Namespace, XmlError, read_tree};
 use broadcast_common::xml_chars::{
-    LimitExceeded, NO_ATTRS, WriteRefusal, XmlLimit, XmlLimits, XmlWriter, close_element as close,
-    empty_element as empty, finish_document, new_writer, open_element as open, text_element,
-    write_declaration,
+    NO_ATTRS, WriteRefusal, XmlLimits, XmlWriter, close_element as close, empty_element as empty,
+    finish_document, new_writer, open_element as open, text_element, write_declaration,
 };
 use broadcast_core::timescale::Timescale;
 
@@ -173,13 +172,8 @@ pub enum SmoothParseError {
     /// ([`broadcast_common::xml_chars::XmlLimits`] defaults: 4 MiB, depth 32,
     /// 100 000 elements, 8 KiB per attribute value, 256 attributes per
     /// element).
-    #[error("manifest exceeds the {limit} limit of {max}")]
-    TooLarge {
-        /// The bound that was exceeded.
-        limit: XmlLimit,
-        /// Its ceiling.
-        max: usize,
-    },
+    #[error("manifest exceeds the {} limit of {}", .0.what, .0.limit)]
+    TooLarge(broadcast_core::error::LimitExceeded),
     /// Any other XML well-formedness error reported by `quick-xml` (bad
     /// entity or character reference, mismatched nesting detected by the
     /// reader, invalid encoding, …).
@@ -234,7 +228,7 @@ impl From<XmlError> for SmoothParseError {
                 expected: ELEMENT_ROOT,
                 found,
             },
-            XmlError::Limit(LimitExceeded { limit, max }) => Self::TooLarge { limit, max },
+            XmlError::Limit(exceeded) => Self::TooLarge(exceeded),
             XmlError::InvalidUtf8 { valid_up_to } => Self::Xml {
                 pos: valid_up_to,
                 message: String::from("invalid UTF-8"),
@@ -1231,6 +1225,7 @@ fn write_stream_index(
 mod tests {
     use super::*;
     use alloc::format;
+    use broadcast_common::xml_chars::XmlLimit;
 
     fn timescale(value: u32) -> Timescale {
         Timescale::try_new(value).expect("a non-zero timescale")
@@ -1782,10 +1777,11 @@ mod tests {
                 "invalid CodecPrivateData hex \"zz\"",
             ),
             (
-                SmoothParseError::TooLarge {
-                    limit: XmlLimit::InputBytes,
-                    max: 4_194_304,
-                },
+                SmoothParseError::TooLarge(broadcast_core::error::LimitExceeded {
+                    what: XmlLimit::InputBytes.name(),
+                    limit: 4_194_304,
+                    value: 4_194_305,
+                }),
                 "manifest exceeds the input_bytes limit of 4194304",
             ),
             (

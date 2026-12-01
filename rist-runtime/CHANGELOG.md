@@ -7,6 +7,7 @@ All notable changes to this crate will be documented in this file.
 ### Changed
 
 - The compound builders frame and write their sub-packets through `rtp_packet::rtcp::{CompoundPacket::sub_packets, write_sub_packet}`; the crate's own walk, header parser and header writer are gone. The wire bytes are unchanged. A truncated sub-packet now reports `BufferTooShort` with `what` `"RTCP compound sub-packet"` (#4435).
+- The 16-bit sequence arithmetic is `broadcast_common::modular::Modulus` (the deleted `broadcast_common::seq` was a face over it); public functions and results are unchanged.
 
 ### Breaking
 
@@ -16,6 +17,7 @@ All notable changes to this crate will be documented in this file.
 - The RTCP common header, its masks and padding-count code are `rtp_packet::rtcp::CommonHeader`, which Range NACK, RTT Echo and the compounds are built on.
 
 - The wire-format contract types now come from `broadcast-core`.
+- The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it; `UnsupportedVersion::found` is `u32`.
 
 ## [0.9.0] - 2026-11-22
 ### Breaking

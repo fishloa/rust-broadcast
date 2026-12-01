@@ -14,7 +14,7 @@ use crate::length;
 use crate::tag::{self, ApduTag};
 use crate::traits::ApduDef;
 use broadcast_core::len::need_in;
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::{Parse, ParsePrefix, Serialize};
 
 /// `comms_command_id` values (Table 52, p. 52).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,9 +142,28 @@ pub struct ConnectionDescriptor<'a> {
 }
 
 impl<'a> ConnectionDescriptor<'a> {
+    pub(crate) fn component_len(&self) -> usize {
+        super::apdu_len(1 + self.payload.len(), self.length_form)
+    }
+
+    pub(crate) fn serialize_component(&self, buf: &mut [u8]) -> Result<usize> {
+        let body_len = 1 + self.payload.len();
+        let mut pos =
+            super::write_apdu_header(tag::CONNECTION_DESCRIPTOR, body_len, self.length_form, buf)?;
+        buf[pos] = self.descriptor_type.to_u8();
+        pos += 1;
+        buf[pos..pos + self.payload.len()].copy_from_slice(self.payload);
+        pos += self.payload.len();
+        Ok(pos)
+    }
+}
+
+impl<'a> ParsePrefix<'a> for ConnectionDescriptor<'a> {
+    type Error = Error;
+
     /// Parse a nested `connection_descriptor()` at the front of `bytes`, returning
     /// the object and how many bytes it consumed (tag + length + body).
-    pub(crate) fn parse_component(bytes: &'a [u8]) -> Result<(Self, usize)> {
+    fn parse_prefix(bytes: &'a [u8]) -> Result<(Self, usize)> {
         need_in(
             bytes,
             crate::objects::APDU_TAG_LEN,
@@ -187,27 +206,12 @@ impl<'a> ConnectionDescriptor<'a> {
             body_end,
         ))
     }
-
-    pub(crate) fn component_len(&self) -> usize {
-        super::apdu_len(1 + self.payload.len(), self.length_form)
-    }
-
-    pub(crate) fn serialize_component(&self, buf: &mut [u8]) -> Result<usize> {
-        let body_len = 1 + self.payload.len();
-        let mut pos =
-            super::write_apdu_header(tag::CONNECTION_DESCRIPTOR, body_len, self.length_form, buf)?;
-        buf[pos] = self.descriptor_type.to_u8();
-        pos += 1;
-        buf[pos..pos + self.payload.len()].copy_from_slice(self.payload);
-        pos += self.payload.len();
-        Ok(pos)
-    }
 }
 
 impl<'a> Parse<'a> for ConnectionDescriptor<'a> {
     type Error = Error;
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        let (c, consumed) = Self::parse_component(bytes)?;
+        let (c, consumed) = Self::parse_prefix(bytes)?;
         if consumed != bytes.len() {
             return Err(Error::LengthMismatch(
                 broadcast_core::error::LengthMismatch {
@@ -305,7 +309,7 @@ impl<'a> Parse<'a> for CommsCmd<'a> {
         let rest = &body[1..];
         let params = match command_id {
             CommsCommandId::ConnectOnChannel => {
-                let (cd, consumed) = ConnectionDescriptor::parse_component(rest)?;
+                let (cd, consumed) = ConnectionDescriptor::parse_prefix(rest)?;
                 let tail = &rest[consumed..];
                 need_in(tail, COMMS_CONNECT_TAIL, "comms_cmd connect retry/timeout")?;
                 super::reject_trailing_body(tail, COMMS_CONNECT_TAIL, "comms_cmd connect")?;

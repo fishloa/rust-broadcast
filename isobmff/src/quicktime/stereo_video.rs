@@ -282,16 +282,19 @@ impl<'a> Parse<'a> for StereoViewInformationBox {
         let fixed = FULLBOX_EXTRA_SIZE + STRI_FLAGS_LEN;
         need_in(body, fixed, "stri flag byte")?;
         let mut bits = BitReader::new(&body[FULLBOX_EXTRA_SIZE..fixed]);
-        let reserved = u8::try_from(bits.read_bits(STRI_RESERVED_BITS).map_err(stri_bits)?)
-            .map_err(|_| Error::InvalidInput("stri reserved bits"))?;
+        let reserved = u8::try_from(
+            bits.read_bits(STRI_RESERVED_BITS, "reserved")
+                .map_err(stri_bits)?,
+        )
+        .map_err(|_| Error::InvalidInput("stri reserved bits"))?;
         Ok(Self {
             version,
             flags,
             reserved,
-            eye_views_reversed: bits.read_bool().map_err(stri_bits)?,
-            has_additional_views: bits.read_bool().map_err(stri_bits)?,
-            has_right_eye_view: bits.read_bool().map_err(stri_bits)?,
-            has_left_eye_view: bits.read_bool().map_err(stri_bits)?,
+            eye_views_reversed: bits.read_bool("eye_views_reversed").map_err(stri_bits)?,
+            has_additional_views: bits.read_bool("has_additional_views").map_err(stri_bits)?,
+            has_right_eye_view: bits.read_bool("has_right_eye_view").map_err(stri_bits)?,
+            has_left_eye_view: bits.read_bool("has_left_eye_view").map_err(stri_bits)?,
             trailing: body[fixed..].to_vec(),
         })
     }
@@ -310,15 +313,16 @@ impl Serialize for StereoViewInformationBox {
         write_full_box_fields(buf, self.version, self.flags, "stri.flags")?;
         let fixed = FULLBOX_EXTRA_SIZE + STRI_FLAGS_LEN;
         let mut bits = BitWriter::new(&mut buf[FULLBOX_EXTRA_SIZE..fixed]);
-        bits.write_bits(u64::from(self.reserved), STRI_RESERVED_BITS)
+        bits.write_bits(u64::from(self.reserved), STRI_RESERVED_BITS, "reserved")
             .map_err(stri_bits)?;
-        bits.write_bool(self.eye_views_reversed)
+        bits.write_bool(self.eye_views_reversed, "eye_views_reversed")
             .map_err(stri_bits)?;
-        bits.write_bool(self.has_additional_views)
+        bits.write_bool(self.has_additional_views, "has_additional_views")
             .map_err(stri_bits)?;
-        bits.write_bool(self.has_right_eye_view)
+        bits.write_bool(self.has_right_eye_view, "has_right_eye_view")
             .map_err(stri_bits)?;
-        bits.write_bool(self.has_left_eye_view).map_err(stri_bits)?;
+        bits.write_bool(self.has_left_eye_view, "has_left_eye_view")
+            .map_err(stri_bits)?;
         buf[fixed..need].copy_from_slice(&self.trailing);
         Ok(need)
     }

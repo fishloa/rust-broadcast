@@ -800,7 +800,7 @@ impl<'a> VvcBitReader<'a> {
             }));
         };
         let need = broadcast_core::bits::bytes_needed(self.inner.bits_read(), n);
-        self.inner.read_bits(width).map_err(|_| {
+        self.inner.read_bits(width, what).map_err(|_| {
             Error::BufferTooShort(BufferTooShort {
                 need,
                 have: self.data.len(),
@@ -853,8 +853,8 @@ impl<'a> VvcBitReader<'a> {
             }));
         }
         self.inner
-            .skip_bits(len * u8::BITS as usize)
-            .map_err(|e| e.into_error::<Error>(what))?;
+            .skip_bits(len * u8::BITS as usize, what)
+            .map_err(|e| e.into_error::<Error>())?;
         Ok(self.data[start..end].to_vec())
     }
 }
@@ -907,7 +907,7 @@ impl<'a> VvcBitWriter<'a> {
     fn align(&mut self) -> Result<()> {
         self.inner
             .align_to_byte()
-            .map_err(|e| e.into_error::<Error>("vvcC padding"))
+            .map_err(|e| e.into_error::<Error>())
     }
 
     fn bytes(&mut self, data: &[u8]) -> Result<()> {

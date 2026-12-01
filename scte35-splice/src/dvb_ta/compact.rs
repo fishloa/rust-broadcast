@@ -128,6 +128,7 @@ fn bit_err(e: BitError, have: usize, what: &'static str) -> Error {
         BitError::OutOfBounds {
             needed_bits,
             remaining_bits,
+            ..
         } => Error::BufferTooShort(broadcast_core::error::BufferTooShort {
             need: have
                 + needed_bits
@@ -136,7 +137,7 @@ fn bit_err(e: BitError, have: usize, what: &'static str) -> Error {
             have,
             what,
         }),
-        BitError::ValueTooWide { value, bits } => {
+        BitError::ValueTooWide { value, bits, .. } => {
             Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: what,
                 value,
@@ -145,7 +146,7 @@ fn bit_err(e: BitError, have: usize, what: &'static str) -> Error {
                     .unwrap_or(0),
             })
         }
-        BitError::TooManyBits { requested } => {
+        BitError::TooManyBits { requested, .. } => {
             Error::InvalidValue(broadcast_core::error::InvalidValue {
                 field: what,
                 value: u64::from(requested),
@@ -279,22 +280,32 @@ impl<'a> Parse<'a> for CompactTimeSignal {
         }
         let e = |e| bit_err(e, have, WHAT);
         let mut r = BitReader::new(bytes);
-        let encrypted_packet = r.read_bool().map_err(e)?;
-        let encryption_algorithm = r.read_bits(ENCRYPTION_ALGORITHM_BITS).map_err(e)? as u8;
-        let cw_index = r.read_bits(CW_INDEX_BITS).map_err(e)? as u8;
-        let pts_time = r.read_bits(PTS_TIME_BITS).map_err(e)?;
-        let segmentation_event_id = r.read_bits(SEGMENTATION_EVENT_ID_BITS).map_err(e)? as u32;
-        let segmentation_duration = r.read_bits(SEGMENTATION_DURATION_BITS).map_err(e)?;
-        let segmentation_type_id = r.read_bits(SEGMENTATION_TYPE_ID_BITS).map_err(e)? as u8;
-        let upid_len = r.read_bits(UPID_LENGTH_BITS).map_err(e)? as usize;
+        let encrypted_packet = r.read_bool("encrypted_packet").map_err(e)?;
+        let encryption_algorithm = r
+            .read_bits(ENCRYPTION_ALGORITHM_BITS, "encryption_algorithm")
+            .map_err(e)? as u8;
+        let cw_index = r.read_bits(CW_INDEX_BITS, "cw_index").map_err(e)? as u8;
+        let pts_time = r.read_bits(PTS_TIME_BITS, "pts_time").map_err(e)?;
+        let segmentation_event_id = r
+            .read_bits(SEGMENTATION_EVENT_ID_BITS, "segmentation_event_id")
+            .map_err(e)? as u32;
+        let segmentation_duration = r
+            .read_bits(SEGMENTATION_DURATION_BITS, "segmentation_duration")
+            .map_err(e)?;
+        let segmentation_type_id = r
+            .read_bits(SEGMENTATION_TYPE_ID_BITS, "segmentation_type_id")
+            .map_err(e)? as u8;
+        let upid_len = r.read_bits(UPID_LENGTH_BITS, "upid_len").map_err(e)? as usize;
         let mut segmentation_upid = Vec::new();
         for _ in 0..upid_len {
-            segmentation_upid.push(r.read_bits(UPID_BYTE_BITS).map_err(e)? as u8);
+            segmentation_upid.push(r.read_bits(UPID_BYTE_BITS, "upid_byte").map_err(e)? as u8);
         }
-        let segments_num = r.read_bits(SEGMENTS_NUM_BITS).map_err(e)? as u8;
-        let segments_expected = r.read_bits(SEGMENTS_EXPECTED_BITS).map_err(e)? as u8;
+        let segments_num = r.read_bits(SEGMENTS_NUM_BITS, "segments_num").map_err(e)? as u8;
+        let segments_expected = r
+            .read_bits(SEGMENTS_EXPECTED_BITS, "segments_expected")
+            .map_err(e)? as u8;
         let e_crc_32 = if encrypted_packet {
-            Some(r.read_bits(E_CRC_32_BITS).map_err(e)? as u32)
+            Some(r.read_bits(E_CRC_32_BITS, "e_crc_32").map_err(e)? as u32)
         } else {
             None
         };
@@ -359,39 +370,61 @@ impl Serialize for CompactTimeSignal {
         let e = |e| bit_err(e, have, WHAT);
         check_e_crc(self.encrypted_packet, self.e_crc_32)?;
         let mut w = BitWriter::new(&mut buf[..need]);
-        w.write_bool(self.encrypted_packet).map_err(e)?;
+        w.write_bool(self.encrypted_packet, "encrypted_packet")
+            .map_err(e)?;
         w.write_bits(
             u64::from(self.encryption_algorithm),
             ENCRYPTION_ALGORITHM_BITS,
+            "encryption_algorithm",
         )
         .map_err(e)?;
-        w.write_bits(u64::from(self.cw_index), CW_INDEX_BITS)
+        w.write_bits(u64::from(self.cw_index), CW_INDEX_BITS, "cw_index")
             .map_err(e)?;
-        w.write_bits(self.pts_time, PTS_TIME_BITS).map_err(e)?;
+        w.write_bits(self.pts_time, PTS_TIME_BITS, "pts_time")
+            .map_err(e)?;
         w.write_bits(
             u64::from(self.segmentation_event_id),
             SEGMENTATION_EVENT_ID_BITS,
+            "segmentation_event_id",
         )
         .map_err(e)?;
-        w.write_bits(self.segmentation_duration, SEGMENTATION_DURATION_BITS)
-            .map_err(e)?;
+        w.write_bits(
+            self.segmentation_duration,
+            SEGMENTATION_DURATION_BITS,
+            "segmentation_duration",
+        )
+        .map_err(e)?;
         w.write_bits(
             u64::from(self.segmentation_type_id),
             SEGMENTATION_TYPE_ID_BITS,
+            "segmentation_type_id",
         )
         .map_err(e)?;
-        w.write_bits(u64::from(upid_len), UPID_LENGTH_BITS)
+        w.write_bits(u64::from(upid_len), UPID_LENGTH_BITS, "upid_length")
             .map_err(e)?;
         for &b in &self.segmentation_upid {
-            w.write_bits(u64::from(b), UPID_BYTE_BITS).map_err(e)?;
-        }
-        w.write_bits(u64::from(self.segments_num), SEGMENTS_NUM_BITS)
-            .map_err(e)?;
-        w.write_bits(u64::from(self.segments_expected), SEGMENTS_EXPECTED_BITS)
-            .map_err(e)?;
-        if self.encrypted_packet {
-            w.write_bits(u64::from(self.e_crc_32.unwrap_or(0)), E_CRC_32_BITS)
+            w.write_bits(u64::from(b), UPID_BYTE_BITS, "upid_byte")
                 .map_err(e)?;
+        }
+        w.write_bits(
+            u64::from(self.segments_num),
+            SEGMENTS_NUM_BITS,
+            "segments_num",
+        )
+        .map_err(e)?;
+        w.write_bits(
+            u64::from(self.segments_expected),
+            SEGMENTS_EXPECTED_BITS,
+            "segments_expected",
+        )
+        .map_err(e)?;
+        if self.encrypted_packet {
+            w.write_bits(
+                u64::from(self.e_crc_32.unwrap_or(0)),
+                E_CRC_32_BITS,
+                "e_crc_32",
+            )
+            .map_err(e)?;
         }
         debug_assert_eq!(w.bits_written(), need * BITS_PER_BYTE);
         Ok(need)
@@ -500,19 +533,29 @@ impl CompactSpliceInsert {
         }
         let e = |e| bit_err(e, have, WHAT);
         let mut r = BitReader::new(bytes);
-        let encrypted_packet = r.read_bool().map_err(e)?;
-        let encryption_algorithm = r.read_bits(ENCRYPTION_ALGORITHM_BITS).map_err(e)? as u8;
-        let cw_index = r.read_bits(CW_INDEX_BITS).map_err(e)? as u8;
-        let pts_time = r.read_bits(PTS_TIME_BITS).map_err(e)?;
-        let splice_event_id = r.read_bits(SPLICE_EVENT_ID_BITS).map_err(e)? as u32;
-        let duration = r.read_bits(PTS_TIME_BITS).map_err(e)?;
-        let unique_program_id = r.read_bits(UNIQUE_PROGRAM_ID_BITS).map_err(e)? as u16;
-        let avail_num = r.read_bits(AVAIL_NUM_BITS).map_err(e)? as u8;
-        let avails_expected = r.read_bits(AVAILS_EXPECTED_BITS).map_err(e)? as u8;
-        let das_flag = r.read_bool().map_err(e)?;
-        let reserved = r.read_bits(SI_RESERVED_BITS).map_err(e)? as u8;
+        let encrypted_packet = r.read_bool("encrypted_packet").map_err(e)?;
+        let encryption_algorithm = r
+            .read_bits(ENCRYPTION_ALGORITHM_BITS, "encryption_algorithm")
+            .map_err(e)? as u8;
+        let cw_index = r.read_bits(CW_INDEX_BITS, "cw_index").map_err(e)? as u8;
+        let pts_time = r.read_bits(PTS_TIME_BITS, "pts_time").map_err(e)?;
+        let splice_event_id = r
+            .read_bits(SPLICE_EVENT_ID_BITS, "splice_event_id")
+            .map_err(e)? as u32;
+        let duration = r.read_bits(PTS_TIME_BITS, "duration").map_err(e)?;
+        let unique_program_id = r
+            .read_bits(UNIQUE_PROGRAM_ID_BITS, "unique_program_id")
+            .map_err(e)? as u16;
+        let avail_num = r.read_bits(AVAIL_NUM_BITS, "avail_num").map_err(e)? as u8;
+        let avails_expected = r
+            .read_bits(AVAILS_EXPECTED_BITS, "avails_expected")
+            .map_err(e)? as u8;
+        let das_flag = r.read_bool("das_flag").map_err(e)?;
+        let reserved = r.read_bits(SI_RESERVED_BITS, "reserved").map_err(e)? as u8;
         let das = if das_flag {
-            let desc_len = r.read_bits(DAS_DESCRIPTOR_LENGTH_BITS).map_err(e)? as usize;
+            let desc_len = r
+                .read_bits(DAS_DESCRIPTOR_LENGTH_BITS, "desc_len")
+                .map_err(e)? as usize;
             // descriptor_length (N) counts break_num + breaks_expected + the
             // type/reserved byte (3) plus the upid.
             if desc_len < DAS_DESCRIPTOR_MIN_LEN {
@@ -529,16 +572,18 @@ impl CompactSpliceInsert {
                     what: "compact_splice_insert DAS body",
                 });
             }
-            let break_num = r.read_bits(BREAK_NUM_BITS).map_err(e)? as u8;
-            let breaks_expected = r.read_bits(BREAKS_EXPECTED_BITS).map_err(e)? as u8;
-            let first = r.read_bits(DAS_RESERVED_BITS).map_err(e)? as u8;
-            let second = r.read_bits(DAS_RESERVED_BITS).map_err(e)? as u8;
+            let break_num = r.read_bits(BREAK_NUM_BITS, "break_num").map_err(e)? as u8;
+            let breaks_expected = r
+                .read_bits(BREAKS_EXPECTED_BITS, "breaks_expected")
+                .map_err(e)? as u8;
+            let first = r.read_bits(DAS_RESERVED_BITS, "first").map_err(e)? as u8;
+            let second = r.read_bits(DAS_RESERVED_BITS, "second").map_err(e)? as u8;
             // AMBIGUITY: nibble order per `order` (Table 8 vs Table 1).
             let (type_nibble, das_reserved) = order.split((first << NIBBLE_SHIFT) | second);
             let equivalent_segmentation_type = EquivalentSegmentationType::from_bits(type_nibble);
             let mut upid = Vec::with_capacity(desc_len - DAS_DESCRIPTOR_MIN_LEN);
             for _ in 0..desc_len - DAS_DESCRIPTOR_MIN_LEN {
-                upid.push(r.read_bits(UPID_BYTE_BITS).map_err(e)? as u8);
+                upid.push(r.read_bits(UPID_BYTE_BITS, "upid_byte").map_err(e)? as u8);
             }
             Some(CompactDas {
                 break_num,
@@ -551,7 +596,7 @@ impl CompactSpliceInsert {
             None
         };
         let e_crc_32 = if encrypted_packet {
-            Some(r.read_bits(E_CRC_32_BITS).map_err(e)? as u32)
+            Some(r.read_bits(E_CRC_32_BITS, "e_crc_32").map_err(e)? as u32)
         } else {
             None
         };
@@ -629,34 +674,58 @@ impl CompactSpliceInsert {
         let e = |e| bit_err(e, have, WHAT);
         check_e_crc(self.encrypted_packet, self.e_crc_32)?;
         let mut w = BitWriter::new(&mut buf[..need]);
-        w.write_bool(self.encrypted_packet).map_err(e)?;
+        w.write_bool(self.encrypted_packet, "encrypted_packet")
+            .map_err(e)?;
         w.write_bits(
             u64::from(self.encryption_algorithm),
             ENCRYPTION_ALGORITHM_BITS,
+            "encryption_algorithm",
         )
         .map_err(e)?;
-        w.write_bits(u64::from(self.cw_index), CW_INDEX_BITS)
+        w.write_bits(u64::from(self.cw_index), CW_INDEX_BITS, "cw_index")
             .map_err(e)?;
-        w.write_bits(self.pts_time, PTS_TIME_BITS).map_err(e)?;
-        w.write_bits(u64::from(self.splice_event_id), SPLICE_EVENT_ID_BITS)
+        w.write_bits(self.pts_time, PTS_TIME_BITS, "pts_time")
             .map_err(e)?;
-        w.write_bits(self.duration, PTS_TIME_BITS).map_err(e)?;
-        w.write_bits(u64::from(self.unique_program_id), UNIQUE_PROGRAM_ID_BITS)
+        w.write_bits(
+            u64::from(self.splice_event_id),
+            SPLICE_EVENT_ID_BITS,
+            "splice_event_id",
+        )
+        .map_err(e)?;
+        w.write_bits(self.duration, PTS_TIME_BITS, "duration")
             .map_err(e)?;
-        w.write_bits(u64::from(self.avail_num), AVAIL_NUM_BITS)
+        w.write_bits(
+            u64::from(self.unique_program_id),
+            UNIQUE_PROGRAM_ID_BITS,
+            "unique_program_id",
+        )
+        .map_err(e)?;
+        w.write_bits(u64::from(self.avail_num), AVAIL_NUM_BITS, "avail_num")
             .map_err(e)?;
-        w.write_bits(u64::from(self.avails_expected), AVAILS_EXPECTED_BITS)
-            .map_err(e)?;
-        w.write_bool(self.das.is_some()).map_err(e)?;
-        w.write_bits(u64::from(self.reserved), SI_RESERVED_BITS)
+        w.write_bits(
+            u64::from(self.avails_expected),
+            AVAILS_EXPECTED_BITS,
+            "avails_expected",
+        )
+        .map_err(e)?;
+        w.write_bool(self.das.is_some(), "das").map_err(e)?;
+        w.write_bits(u64::from(self.reserved), SI_RESERVED_BITS, "reserved")
             .map_err(e)?;
         if let (Some(das), Some(desc_len)) = (&self.das, desc_len) {
-            w.write_bits(u64::from(desc_len), DAS_DESCRIPTOR_LENGTH_BITS)
+            w.write_bits(
+                u64::from(desc_len),
+                DAS_DESCRIPTOR_LENGTH_BITS,
+                "descriptor_length",
+            )
+            .map_err(e)?;
+            w.write_bits(u64::from(das.break_num), BREAK_NUM_BITS, "break_num")
                 .map_err(e)?;
-            w.write_bits(u64::from(das.break_num), BREAK_NUM_BITS)
-                .map_err(e)?;
-            w.write_bits(u64::from(das.breaks_expected), BREAKS_EXPECTED_BITS)
-                .map_err(e)?;
+            w.write_bits(
+                u64::from(das.breaks_expected),
+                BREAKS_EXPECTED_BITS,
+                "breaks_expected",
+            )
+            .map_err(e)?;
             // AMBIGUITY: nibble order per `order` (Table 8 vs Table 1).
             // `join` masks to 4 bits; reject an over-range value instead.
             let das_reserved =
@@ -669,17 +738,30 @@ impl CompactSpliceInsert {
                 "equivalent_segmentation_type",
             )?;
             let byte = order.join(das_type, das_reserved);
-            w.write_bits(u64::from(byte >> NIBBLE_SHIFT), DAS_RESERVED_BITS)
-                .map_err(e)?;
-            w.write_bits(u64::from(byte & DAS_RESERVED_DEFAULT), DAS_RESERVED_BITS)
-                .map_err(e)?;
+            w.write_bits(
+                u64::from(byte >> NIBBLE_SHIFT),
+                DAS_RESERVED_BITS,
+                "reserved",
+            )
+            .map_err(e)?;
+            w.write_bits(
+                u64::from(byte & DAS_RESERVED_DEFAULT),
+                DAS_RESERVED_BITS,
+                "field",
+            )
+            .map_err(e)?;
             for &b in &das.upid {
-                w.write_bits(u64::from(b), UPID_BYTE_BITS).map_err(e)?;
+                w.write_bits(u64::from(b), UPID_BYTE_BITS, "upid_byte")
+                    .map_err(e)?;
             }
         }
         if self.encrypted_packet {
-            w.write_bits(u64::from(self.e_crc_32.unwrap_or(0)), E_CRC_32_BITS)
-                .map_err(e)?;
+            w.write_bits(
+                u64::from(self.e_crc_32.unwrap_or(0)),
+                E_CRC_32_BITS,
+                "e_crc_32",
+            )
+            .map_err(e)?;
         }
         debug_assert_eq!(w.bits_written(), need * BITS_PER_BYTE);
         Ok(need)

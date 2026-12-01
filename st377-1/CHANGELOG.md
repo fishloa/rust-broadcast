@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   implementations (bring the trait into scope to call them).
 
 - The wire-format contract types now come from `broadcast-core`.
+- The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.
+
 ### Added
 - `UL_LEN`, `PACKAGE_ID_LEN`, `U16_LEN` and `UID_BATCH_HEADER_LEN`: the fixed wire widths named in this crate's public array-typed fields and functions (§4.2/§4.3).
 

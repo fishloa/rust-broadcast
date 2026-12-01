@@ -9,6 +9,7 @@ versioning.
 ### Breaking
 
 - The wire-format contract types now come from `broadcast-core`.
+- The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.
 
 ### Added
 - Public constants for the reserved-bit widths that appear in the public `reserved*` fields of the APDU objects (`ReservedOnes<…>` / `ReservedZero<…>`), and for the `start_time` / `duration` array lengths of `EitEvent`, so a caller can name the types it sees instead of restating a bare literal.
@@ -16,7 +17,7 @@ versioning.
 ### Changed
 
 - the `ca_pmt` builder reads `CA_system_id` through `dvb_si::descriptors::ca::CaDescriptor`, and `CA_DESCRIPTOR_TAG` re-exports its tag; a `CA_descriptor` body shorter than `CA_system_id` plus `CA_PID` is no longer kept (#4400).
-
+- `ConnectionDescriptor` and `Text` parse a nested component through `broadcast_core::ParsePrefix::parse_prefix` (was the crate-internal `parse_component`).
 
 ## [0.14.0] - 2026-11-22
 ### Breaking

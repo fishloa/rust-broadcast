@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Breaking
 
 - The wire-format contract types now come from `broadcast-core`.
+- `From<XmlLimit> for Limit` is removed; the XML reader reports `broadcast_core::error::LimitExceeded`, which `MpdError::TooLarge` maps to the same `Limit` variants.
 
 ## [0.3.0] - 2026-11-22
 ### Breaking

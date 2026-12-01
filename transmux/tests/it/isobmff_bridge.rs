@@ -112,10 +112,11 @@ fn every_isobmff_error_maps_to_its_transmux_variant() {
             |e| {
                 matches!(
                     e,
-                    T::LimitExceeded {
+                    T::LimitExceeded(broadcast_core::error::LimitExceeded {
                         what: "samples per track",
                         limit: 5,
-                    }
+                        value: 6,
+                    })
                 )
             },
             "samples per track = 6 exceeds the configured limit of 5",

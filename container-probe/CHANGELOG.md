@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unchanged (owner decision Q5).
 
 - The drift guard pins the M2TS (192) and Reed-Solomon (204) strides to `mpeg_ts::resync` as well as the sync byte and 188-byte packet; the constants stay private because `mpeg-ts` would be a new runtime dependency (#4247).
+- The four-character-code width is `broadcast_core::wire::FOURCC_LEN` (the crate-private copy is gone).
 
 ## [0.6.0] - 2026-11-22
 ### Breaking

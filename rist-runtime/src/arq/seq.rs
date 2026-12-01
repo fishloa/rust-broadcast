@@ -11,14 +11,14 @@
 //! spec-cited — needed so the reorder/reassembly buffers behave correctly
 //! once a stream's sequence numbers wrap past `0xFFFF` back to `0`.
 //!
-//! Shares `broadcast_common::seq` with `srt_runtime::arq::seq` (SRT's 31-bit
+//! Shares `broadcast_common::modular` with `srt_runtime::arq::seq` (SRT's 31-bit
 //! space) — one algorithm, two moduli.
 
-use broadcast_common::seq::SeqSpace;
+use broadcast_common::modular::Modulus;
 
 /// The RTP sequence-number space: 16 bits (RFC 3550 §5.1). The arithmetic
-/// itself is `broadcast_common::seq` (shared with `srt-runtime`, #1141).
-const SPACE: SeqSpace = broadcast_common::seq_space!(16);
+/// itself is `broadcast_common::modular` (shared with `srt-runtime`, #1141).
+const SPACE: Modulus = Modulus::new::<16>();
 
 /// Add `n` to a sequence number, wrapping at the 16-bit boundary.
 pub fn seq_add(seq: u16, n: u16) -> u16 {
@@ -33,27 +33,27 @@ pub fn seq_next(seq: u16) -> u16 {
 /// Signed circular distance `a - b` in the 16-bit sequence space, in
 /// `(-32768, 32768]`. Positive means `a` is ahead of `b`.
 pub fn seq_diff(a: u16, b: u16) -> i32 {
-    SPACE.diff(u32::from(a), u32::from(b))
+    SPACE.signed(u64::from(b), u64::from(a)) as i32
 }
 
 /// `a` precedes `b` in circular sequence order.
 pub fn seq_lt(a: u16, b: u16) -> bool {
-    SPACE.lt(u32::from(a), u32::from(b))
+    SPACE.lt(u64::from(a), u64::from(b))
 }
 
 /// `a` precedes or equals `b`.
 pub fn seq_leq(a: u16, b: u16) -> bool {
-    SPACE.leq(u32::from(a), u32::from(b))
+    SPACE.leq(u64::from(a), u64::from(b))
 }
 
 /// `a` follows `b` in circular sequence order.
 pub fn seq_gt(a: u16, b: u16) -> bool {
-    SPACE.gt(u32::from(a), u32::from(b))
+    SPACE.gt(u64::from(a), u64::from(b))
 }
 
 /// `a` follows or equals `b`.
 pub fn seq_geq(a: u16, b: u16) -> bool {
-    SPACE.geq(u32::from(a), u32::from(b))
+    SPACE.geq(u64::from(a), u64::from(b))
 }
 
 #[cfg(test)]

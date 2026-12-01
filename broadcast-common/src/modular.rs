@@ -18,8 +18,8 @@
 //! to a raw counter nearest a reference.
 //!
 //! [`crate::clock33`] is the 33-bit face of this module (plus the 27 MHz PCR
-//! clock, whose modulus is not a power of two), and [`crate::seq`] the
-//! sequence-number face.
+//! clock, whose modulus is not a power of two); the 16-bit RTP and 31-bit SRT
+//! sequence-number spaces are [`Modulus`] values their crates name.
 
 /// Widest supported space: a signed distance must fit an `i64`.
 const MAX_BITS: u32 = i64::BITS - 1;
@@ -51,12 +51,6 @@ impl Modulus {
         } else {
             None
         }
-    }
-
-    /// The `bits`-wide space from a width the caller has already proved in
-    /// `1..=63`.
-    pub(crate) const fn from_proven_bits(bits: u32) -> Self {
-        Self { bits }
     }
 
     /// The width of the space, in bits.

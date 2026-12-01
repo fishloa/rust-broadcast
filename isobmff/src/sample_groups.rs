@@ -2210,7 +2210,7 @@ fn read_csgp_bits(
     what: &'static str,
 ) -> Result<u32> {
     reader
-        .read_bits(width)
+        .read_bits(width, what)
         .map(|value| value as u32)
         .map_err(|_| Error::InvalidInput(what))
 }
@@ -2321,7 +2321,7 @@ fn write_csgp_bits(
     what: &'static str,
 ) -> Result<()> {
     writer
-        .write_bits(value, width)
+        .write_bits(value, width, "value")
         .map_err(|_| Error::InvalidInput(what))
 }
 

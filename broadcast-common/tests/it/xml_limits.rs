@@ -8,7 +8,8 @@
 use core::fmt::Write as _;
 
 use broadcast_common::xml::{Elem, Namespace, XmlError, read_tree};
-use broadcast_common::xml_chars::{LimitExceeded, XmlLimit, XmlLimits};
+use broadcast_common::xml_chars::{XmlLimit, XmlLimits};
+use broadcast_core::error::LimitExceeded;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Ns {
@@ -61,8 +62,9 @@ fn an_element_may_carry_exactly_the_attribute_cap() {
     assert_eq!(
         read_with(&with_attributes(5), &limits).err(),
         Some(XmlError::Limit(LimitExceeded {
-            limit: XmlLimit::Attributes,
-            max: 4,
+            what: XmlLimit::Attributes.name(),
+            limit: 4,
+            value: 5,
         }))
     );
     let mut default_limits = XmlLimits::default();
@@ -71,8 +73,9 @@ fn an_element_may_carry_exactly_the_attribute_cap() {
     assert_eq!(
         read_with(&with_attributes(257), &default_limits).err(),
         Some(XmlError::Limit(LimitExceeded {
-            limit: XmlLimit::Attributes,
-            max: 256,
+            what: XmlLimit::Attributes.name(),
+            limit: 256,
+            value: 257,
         }))
     );
 }
@@ -88,8 +91,9 @@ fn an_attribute_value_may_be_exactly_the_byte_cap() {
     assert_eq!(
         read_with(&with_attribute_value(9), &limits).err(),
         Some(XmlError::Limit(LimitExceeded {
-            limit: XmlLimit::AttributeBytes,
-            max: 8,
+            what: XmlLimit::AttributeBytes.name(),
+            limit: 8,
+            value: 9,
         }))
     );
 }

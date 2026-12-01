@@ -16,7 +16,8 @@ use quick_xml::NsReader;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::ResolveResult;
 
-use crate::xml_chars::{LimitExceeded, XmlBudget, XmlLimits};
+use crate::xml_chars::{XmlBudget, XmlLimits};
+use broadcast_core::error::LimitExceeded;
 
 /// One way an element or attribute name resolves: the caller's target
 /// namespace, no namespace, or a foreign one. An owner classifies each URI it

@@ -100,14 +100,14 @@ pub struct RfFrequency {
 
 impl RfFrequency {
     fn parse(r: &mut BitReader<'_>) -> crate::error::Result<Self> {
-        let rf_idx = r.read_bits(RF_IDX_BITS)? as u8;
-        let frequency = r.read_bits(FREQUENCY_BITS)? as u32;
+        let rf_idx = r.read_bits(RF_IDX_BITS, "rf_idx")? as u8;
+        let frequency = r.read_bits(FREQUENCY_BITS, "frequency")? as u32;
         Ok(Self { rf_idx, frequency })
     }
 
     fn write(&self, w: &mut BitWriter<'_>) -> crate::error::Result<()> {
-        w.write_bits(u64::from(self.rf_idx), RF_IDX_BITS)?;
-        w.write_bits(u64::from(self.frequency), FREQUENCY_BITS)?;
+        w.write_bits(u64::from(self.rf_idx), RF_IDX_BITS, "rf_idx")?;
+        w.write_bits(u64::from(self.frequency), FREQUENCY_BITS, "frequency")?;
         Ok(())
     }
 
@@ -135,9 +135,9 @@ pub struct FefInfo {
 
 impl FefInfo {
     fn parse(r: &mut BitReader<'_>) -> crate::error::Result<Self> {
-        let fef_type = r.read_bits(FEF_TYPE_BITS)? as u8;
-        let fef_length = r.read_bits(FEF_LENGTH_BITS)? as u32;
-        let fef_interval = r.read_bits(FEF_INTERVAL_BITS)? as u8;
+        let fef_type = r.read_bits(FEF_TYPE_BITS, "fef_type")? as u8;
+        let fef_length = r.read_bits(FEF_LENGTH_BITS, "fef_length")? as u32;
+        let fef_interval = r.read_bits(FEF_INTERVAL_BITS, "fef_interval")? as u8;
         Ok(Self {
             fef_type,
             fef_length,
@@ -146,9 +146,13 @@ impl FefInfo {
     }
 
     fn write(&self, w: &mut BitWriter<'_>) -> crate::error::Result<()> {
-        w.write_bits(u64::from(self.fef_type), FEF_TYPE_BITS)?;
-        w.write_bits(u64::from(self.fef_length), FEF_LENGTH_BITS)?;
-        w.write_bits(u64::from(self.fef_interval), FEF_INTERVAL_BITS)?;
+        w.write_bits(u64::from(self.fef_type), FEF_TYPE_BITS, "fef_type")?;
+        w.write_bits(u64::from(self.fef_length), FEF_LENGTH_BITS, "fef_length")?;
+        w.write_bits(
+            u64::from(self.fef_interval),
+            FEF_INTERVAL_BITS,
+            "fef_interval",
+        )?;
         Ok(())
     }
 
@@ -220,27 +224,29 @@ impl PlpConfig {
     }
 
     fn parse(r: &mut BitReader<'_>) -> crate::error::Result<Self> {
-        let plp_id = r.read_bits(PLP_ID_BITS)? as u8;
-        let plp_type = PlpType::from_u8(r.read_bits(PLP_TYPE_BITS)? as u8);
-        let plp_payload_type = PlpPayloadType::from_u8(r.read_bits(PLP_PAYLOAD_TYPE_BITS)? as u8);
-        let ff_flag = r.read_bool()?;
-        let first_rf_idx = r.read_bits(FIRST_RF_IDX_BITS)? as u8;
-        let first_frame_idx = r.read_bits(FIRST_FRAME_IDX_BITS)? as u8;
-        let plp_group_id = r.read_bits(PLP_GROUP_ID_BITS)? as u8;
-        let plp_cod = r.read_bits(PLP_COD_BITS)? as u8;
-        let plp_mod = PlpModulation::from_u8(r.read_bits(PLP_MOD_BITS)? as u8);
-        let plp_rotation = r.read_bool()?;
-        let plp_fec_type = PlpFecType::from_u8(r.read_bits(PLP_FEC_TYPE_BITS)? as u8);
-        let plp_num_blocks_max = r.read_bits(PLP_NUM_BLOCKS_MAX_BITS)? as u16;
-        let frame_interval = r.read_bits(FRAME_INTERVAL_BITS)? as u8;
-        let time_il_length = r.read_bits(TIME_IL_LENGTH_BITS)? as u8;
-        let time_il_type = r.read_bool()?;
-        let in_band_a_flag = r.read_bool()?;
-        let in_band_b_flag = r.read_bool()?;
-        let reserved_1 = r.read_bits(PLP_RESERVED_1_BITS)? as u16;
-        let plp_mode = PlpMode::from_u8(r.read_bits(PLP_MODE_BITS)? as u8);
-        let static_flag = r.read_bool()?;
-        let static_padding_flag = r.read_bool()?;
+        let plp_id = r.read_bits(PLP_ID_BITS, "plp_id")? as u8;
+        let plp_type = PlpType::from_u8(r.read_bits(PLP_TYPE_BITS, "plp_type")? as u8);
+        let plp_payload_type =
+            PlpPayloadType::from_u8(r.read_bits(PLP_PAYLOAD_TYPE_BITS, "plp_payload_type")? as u8);
+        let ff_flag = r.read_bool("ff_flag")?;
+        let first_rf_idx = r.read_bits(FIRST_RF_IDX_BITS, "first_rf_idx")? as u8;
+        let first_frame_idx = r.read_bits(FIRST_FRAME_IDX_BITS, "first_frame_idx")? as u8;
+        let plp_group_id = r.read_bits(PLP_GROUP_ID_BITS, "plp_group_id")? as u8;
+        let plp_cod = r.read_bits(PLP_COD_BITS, "plp_cod")? as u8;
+        let plp_mod = PlpModulation::from_u8(r.read_bits(PLP_MOD_BITS, "plp_mod")? as u8);
+        let plp_rotation = r.read_bool("plp_rotation")?;
+        let plp_fec_type =
+            PlpFecType::from_u8(r.read_bits(PLP_FEC_TYPE_BITS, "plp_fec_type")? as u8);
+        let plp_num_blocks_max = r.read_bits(PLP_NUM_BLOCKS_MAX_BITS, "plp_num_blocks_max")? as u16;
+        let frame_interval = r.read_bits(FRAME_INTERVAL_BITS, "frame_interval")? as u8;
+        let time_il_length = r.read_bits(TIME_IL_LENGTH_BITS, "time_il_length")? as u8;
+        let time_il_type = r.read_bool("time_il_type")?;
+        let in_band_a_flag = r.read_bool("in_band_a_flag")?;
+        let in_band_b_flag = r.read_bool("in_band_b_flag")?;
+        let reserved_1 = r.read_bits(PLP_RESERVED_1_BITS, "reserved_1")? as u16;
+        let plp_mode = PlpMode::from_u8(r.read_bits(PLP_MODE_BITS, "plp_mode")? as u8);
+        let static_flag = r.read_bool("static_flag")?;
+        let static_padding_flag = r.read_bool("static_padding_flag")?;
         Ok(Self {
             plp_id,
             plp_type,
@@ -267,30 +273,63 @@ impl PlpConfig {
     }
 
     fn write(&self, w: &mut BitWriter<'_>) -> crate::error::Result<()> {
-        w.write_bits(u64::from(self.plp_id), PLP_ID_BITS)?;
-        w.write_bits(u64::from(self.plp_type.to_u8()), PLP_TYPE_BITS)?;
+        w.write_bits(u64::from(self.plp_id), PLP_ID_BITS, "plp_id")?;
+        w.write_bits(u64::from(self.plp_type.to_u8()), PLP_TYPE_BITS, "plp_type")?;
         w.write_bits(
             u64::from(self.plp_payload_type.to_u8()),
             PLP_PAYLOAD_TYPE_BITS,
+            "plp_payload_type",
         )?;
-        w.write_bool(self.ff_flag)?;
-        w.write_bits(u64::from(self.first_rf_idx), FIRST_RF_IDX_BITS)?;
-        w.write_bits(u64::from(self.first_frame_idx), FIRST_FRAME_IDX_BITS)?;
-        w.write_bits(u64::from(self.plp_group_id), PLP_GROUP_ID_BITS)?;
-        w.write_bits(u64::from(self.plp_cod), PLP_COD_BITS)?;
-        w.write_bits(u64::from(self.plp_mod.to_u8()), PLP_MOD_BITS)?;
-        w.write_bool(self.plp_rotation)?;
-        w.write_bits(u64::from(self.plp_fec_type.to_u8()), PLP_FEC_TYPE_BITS)?;
-        w.write_bits(u64::from(self.plp_num_blocks_max), PLP_NUM_BLOCKS_MAX_BITS)?;
-        w.write_bits(u64::from(self.frame_interval), FRAME_INTERVAL_BITS)?;
-        w.write_bits(u64::from(self.time_il_length), TIME_IL_LENGTH_BITS)?;
-        w.write_bool(self.time_il_type)?;
-        w.write_bool(self.in_band_a_flag)?;
-        w.write_bool(self.in_band_b_flag)?;
-        w.write_bits(u64::from(self.reserved_1), PLP_RESERVED_1_BITS)?;
-        w.write_bits(u64::from(self.plp_mode.to_u8()), PLP_MODE_BITS)?;
-        w.write_bool(self.static_flag)?;
-        w.write_bool(self.static_padding_flag)?;
+        w.write_bool(self.ff_flag, "ff_flag")?;
+        w.write_bits(
+            u64::from(self.first_rf_idx),
+            FIRST_RF_IDX_BITS,
+            "first_rf_idx",
+        )?;
+        w.write_bits(
+            u64::from(self.first_frame_idx),
+            FIRST_FRAME_IDX_BITS,
+            "first_frame_idx",
+        )?;
+        w.write_bits(
+            u64::from(self.plp_group_id),
+            PLP_GROUP_ID_BITS,
+            "plp_group_id",
+        )?;
+        w.write_bits(u64::from(self.plp_cod), PLP_COD_BITS, "plp_cod")?;
+        w.write_bits(u64::from(self.plp_mod.to_u8()), PLP_MOD_BITS, "plp_mod")?;
+        w.write_bool(self.plp_rotation, "plp_rotation")?;
+        w.write_bits(
+            u64::from(self.plp_fec_type.to_u8()),
+            PLP_FEC_TYPE_BITS,
+            "plp_fec_type",
+        )?;
+        w.write_bits(
+            u64::from(self.plp_num_blocks_max),
+            PLP_NUM_BLOCKS_MAX_BITS,
+            "plp_num_blocks_max",
+        )?;
+        w.write_bits(
+            u64::from(self.frame_interval),
+            FRAME_INTERVAL_BITS,
+            "frame_interval",
+        )?;
+        w.write_bits(
+            u64::from(self.time_il_length),
+            TIME_IL_LENGTH_BITS,
+            "time_il_length",
+        )?;
+        w.write_bool(self.time_il_type, "time_il_type")?;
+        w.write_bool(self.in_band_a_flag, "in_band_a_flag")?;
+        w.write_bool(self.in_band_b_flag, "in_band_b_flag")?;
+        w.write_bits(
+            u64::from(self.reserved_1),
+            PLP_RESERVED_1_BITS,
+            "reserved_1",
+        )?;
+        w.write_bits(u64::from(self.plp_mode.to_u8()), PLP_MODE_BITS, "plp_mode")?;
+        w.write_bool(self.static_flag, "static_flag")?;
+        w.write_bool(self.static_padding_flag, "static_padding_flag")?;
         Ok(())
     }
 
@@ -334,8 +373,9 @@ pub struct AuxConfig {
 
 impl AuxConfig {
     fn parse(r: &mut BitReader<'_>) -> crate::error::Result<Self> {
-        let aux_stream_type = AuxStreamType::from_u8(r.read_bits(AUX_STREAM_TYPE_BITS)? as u8);
-        let aux_private_conf = r.read_bits(AUX_PRIVATE_CONF_BITS)? as u32;
+        let aux_stream_type =
+            AuxStreamType::from_u8(r.read_bits(AUX_STREAM_TYPE_BITS, "aux_stream_type")? as u8);
+        let aux_private_conf = r.read_bits(AUX_PRIVATE_CONF_BITS, "aux_private_conf")? as u32;
         Ok(Self {
             aux_stream_type,
             aux_private_conf,
@@ -346,8 +386,13 @@ impl AuxConfig {
         w.write_bits(
             u64::from(self.aux_stream_type.to_u8()),
             AUX_STREAM_TYPE_BITS,
+            "aux_stream_type",
         )?;
-        w.write_bits(u64::from(self.aux_private_conf), AUX_PRIVATE_CONF_BITS)?;
+        w.write_bits(
+            u64::from(self.aux_private_conf),
+            AUX_PRIVATE_CONF_BITS,
+            "aux_private_conf",
+        )?;
         Ok(())
     }
 
@@ -396,10 +441,11 @@ impl L1PostConfigurable {
     pub fn parse(bytes: &[u8], num_rf: u8, fef_present: bool) -> crate::error::Result<Self> {
         let mut r = BitReader::new(bytes);
 
-        let sub_slices_per_frame = r.read_bits(SUB_SLICES_PER_FRAME_BITS)? as u16;
-        let num_plp = r.read_bits(NUM_PLP_BITS)? as u8;
-        let num_aux = r.read_bits(NUM_AUX_BITS)? as u8;
-        let aux_config_rfu = r.read_bits(AUX_CONFIG_RFU_BITS)? as u8;
+        let sub_slices_per_frame =
+            r.read_bits(SUB_SLICES_PER_FRAME_BITS, "sub_slices_per_frame")? as u16;
+        let num_plp = r.read_bits(NUM_PLP_BITS, "num_plp")? as u8;
+        let num_aux = r.read_bits(NUM_AUX_BITS, "num_aux")? as u8;
+        let aux_config_rfu = r.read_bits(AUX_CONFIG_RFU_BITS, "aux_config_rfu")? as u8;
 
         let mut rf = Vec::with_capacity(num_rf as usize);
         for _ in 0..num_rf {
@@ -417,8 +463,8 @@ impl L1PostConfigurable {
             plps.push(PlpConfig::parse(&mut r)?);
         }
 
-        let fef_length_msb = r.read_bits(FEF_LENGTH_MSB_BITS)? as u8;
-        let reserved_2 = r.read_bits(CONF_RESERVED_2_BITS)? as u32;
+        let fef_length_msb = r.read_bits(FEF_LENGTH_MSB_BITS, "fef_length_msb")? as u8;
+        let reserved_2 = r.read_bits(CONF_RESERVED_2_BITS, "reserved_2")? as u32;
 
         let mut aux = Vec::with_capacity(num_aux as usize);
         for _ in 0..num_aux {
@@ -464,10 +510,15 @@ impl L1PostConfigurable {
         w.write_bits(
             u64::from(self.sub_slices_per_frame),
             SUB_SLICES_PER_FRAME_BITS,
+            "sub_slices_per_frame",
         )?;
-        w.write_bits(u64::from(self.num_plp), NUM_PLP_BITS)?;
-        w.write_bits(u64::from(self.num_aux), NUM_AUX_BITS)?;
-        w.write_bits(u64::from(self.aux_config_rfu), AUX_CONFIG_RFU_BITS)?;
+        w.write_bits(u64::from(self.num_plp), NUM_PLP_BITS, "num_plp")?;
+        w.write_bits(u64::from(self.num_aux), NUM_AUX_BITS, "num_aux")?;
+        w.write_bits(
+            u64::from(self.aux_config_rfu),
+            AUX_CONFIG_RFU_BITS,
+            "aux_config_rfu",
+        )?;
         for rf in &self.rf {
             rf.write(w)?;
         }
@@ -477,8 +528,16 @@ impl L1PostConfigurable {
         for plp in &self.plps {
             plp.write(w)?;
         }
-        w.write_bits(u64::from(self.fef_length_msb), FEF_LENGTH_MSB_BITS)?;
-        w.write_bits(u64::from(self.reserved_2), CONF_RESERVED_2_BITS)?;
+        w.write_bits(
+            u64::from(self.fef_length_msb),
+            FEF_LENGTH_MSB_BITS,
+            "fef_length_msb",
+        )?;
+        w.write_bits(
+            u64::from(self.reserved_2),
+            CONF_RESERVED_2_BITS,
+            "reserved_2",
+        )?;
         for aux in &self.aux {
             aux.write(w)?;
         }
@@ -505,10 +564,10 @@ pub struct PlpDynamic {
 
 impl PlpDynamic {
     fn parse(r: &mut BitReader<'_>) -> crate::error::Result<Self> {
-        let plp_id = r.read_bits(DYN_PLP_ID_BITS)? as u8;
-        let plp_start = r.read_bits(PLP_START_BITS)? as u32;
-        let plp_num_blocks = r.read_bits(PLP_NUM_BLOCKS_BITS)? as u16;
-        let reserved_2 = r.read_bits(DYN_PLP_RESERVED_2_BITS)? as u8;
+        let plp_id = r.read_bits(DYN_PLP_ID_BITS, "plp_id")? as u8;
+        let plp_start = r.read_bits(PLP_START_BITS, "plp_start")? as u32;
+        let plp_num_blocks = r.read_bits(PLP_NUM_BLOCKS_BITS, "plp_num_blocks")? as u16;
+        let reserved_2 = r.read_bits(DYN_PLP_RESERVED_2_BITS, "reserved_2")? as u8;
         Ok(Self {
             plp_id,
             plp_start,
@@ -518,10 +577,18 @@ impl PlpDynamic {
     }
 
     fn write(&self, w: &mut BitWriter<'_>) -> crate::error::Result<()> {
-        w.write_bits(u64::from(self.plp_id), DYN_PLP_ID_BITS)?;
-        w.write_bits(u64::from(self.plp_start), PLP_START_BITS)?;
-        w.write_bits(u64::from(self.plp_num_blocks), PLP_NUM_BLOCKS_BITS)?;
-        w.write_bits(u64::from(self.reserved_2), DYN_PLP_RESERVED_2_BITS)?;
+        w.write_bits(u64::from(self.plp_id), DYN_PLP_ID_BITS, "plp_id")?;
+        w.write_bits(u64::from(self.plp_start), PLP_START_BITS, "plp_start")?;
+        w.write_bits(
+            u64::from(self.plp_num_blocks),
+            PLP_NUM_BLOCKS_BITS,
+            "plp_num_blocks",
+        )?;
+        w.write_bits(
+            u64::from(self.reserved_2),
+            DYN_PLP_RESERVED_2_BITS,
+            "reserved_2",
+        )?;
         Ok(())
     }
 
@@ -543,12 +610,16 @@ pub struct AuxDynamic {
 
 impl AuxDynamic {
     fn parse(r: &mut BitReader<'_>) -> crate::error::Result<Self> {
-        let aux_private_dyn = r.read_bits(AUX_PRIVATE_DYN_BITS)?;
+        let aux_private_dyn = r.read_bits(AUX_PRIVATE_DYN_BITS, "aux_private_dyn")?;
         Ok(Self { aux_private_dyn })
     }
 
     fn write(&self, w: &mut BitWriter<'_>) -> crate::error::Result<()> {
-        w.write_bits(self.aux_private_dyn, AUX_PRIVATE_DYN_BITS)?;
+        w.write_bits(
+            self.aux_private_dyn,
+            AUX_PRIVATE_DYN_BITS,
+            "aux_private_dyn",
+        )?;
         Ok(())
     }
 
@@ -597,19 +668,19 @@ impl L1PostDynamic {
     pub fn parse(bytes: &[u8], num_plp: u8, num_aux: u8) -> crate::error::Result<Self> {
         let mut r = BitReader::new(bytes);
 
-        let frame_idx = r.read_bits(FRAME_IDX_BITS)? as u8;
-        let sub_slice_interval = r.read_bits(SUB_SLICE_INTERVAL_BITS)? as u32;
-        let type_2_start = r.read_bits(TYPE_2_START_BITS)? as u32;
-        let l1_change_counter = r.read_bits(L1_CHANGE_COUNTER_BITS)? as u8;
-        let start_rf_idx = r.read_bits(START_RF_IDX_BITS)? as u8;
-        let reserved_1 = r.read_bits(DYN_RESERVED_1_BITS)? as u8;
+        let frame_idx = r.read_bits(FRAME_IDX_BITS, "frame_idx")? as u8;
+        let sub_slice_interval = r.read_bits(SUB_SLICE_INTERVAL_BITS, "sub_slice_interval")? as u32;
+        let type_2_start = r.read_bits(TYPE_2_START_BITS, "type_2_start")? as u32;
+        let l1_change_counter = r.read_bits(L1_CHANGE_COUNTER_BITS, "l1_change_counter")? as u8;
+        let start_rf_idx = r.read_bits(START_RF_IDX_BITS, "start_rf_idx")? as u8;
+        let reserved_1 = r.read_bits(DYN_RESERVED_1_BITS, "reserved_1")? as u8;
 
         let mut plps = Vec::with_capacity(num_plp as usize);
         for _ in 0..num_plp {
             plps.push(PlpDynamic::parse(&mut r)?);
         }
 
-        let reserved_3 = r.read_bits(DYN_RESERVED_3_BITS)? as u8;
+        let reserved_3 = r.read_bits(DYN_RESERVED_3_BITS, "reserved_3")? as u8;
 
         let mut aux = Vec::with_capacity(num_aux as usize);
         for _ in 0..num_aux {
@@ -649,16 +720,40 @@ impl L1PostDynamic {
     /// # Errors
     /// [`crate::Error::L1Bits`] if the writer's buffer is too small.
     pub fn serialize_bits(&self, w: &mut BitWriter<'_>) -> crate::error::Result<()> {
-        w.write_bits(u64::from(self.frame_idx), FRAME_IDX_BITS)?;
-        w.write_bits(u64::from(self.sub_slice_interval), SUB_SLICE_INTERVAL_BITS)?;
-        w.write_bits(u64::from(self.type_2_start), TYPE_2_START_BITS)?;
-        w.write_bits(u64::from(self.l1_change_counter), L1_CHANGE_COUNTER_BITS)?;
-        w.write_bits(u64::from(self.start_rf_idx), START_RF_IDX_BITS)?;
-        w.write_bits(u64::from(self.reserved_1), DYN_RESERVED_1_BITS)?;
+        w.write_bits(u64::from(self.frame_idx), FRAME_IDX_BITS, "frame_idx")?;
+        w.write_bits(
+            u64::from(self.sub_slice_interval),
+            SUB_SLICE_INTERVAL_BITS,
+            "sub_slice_interval",
+        )?;
+        w.write_bits(
+            u64::from(self.type_2_start),
+            TYPE_2_START_BITS,
+            "type_2_start",
+        )?;
+        w.write_bits(
+            u64::from(self.l1_change_counter),
+            L1_CHANGE_COUNTER_BITS,
+            "l1_change_counter",
+        )?;
+        w.write_bits(
+            u64::from(self.start_rf_idx),
+            START_RF_IDX_BITS,
+            "start_rf_idx",
+        )?;
+        w.write_bits(
+            u64::from(self.reserved_1),
+            DYN_RESERVED_1_BITS,
+            "reserved_1",
+        )?;
         for plp in &self.plps {
             plp.write(w)?;
         }
-        w.write_bits(u64::from(self.reserved_3), DYN_RESERVED_3_BITS)?;
+        w.write_bits(
+            u64::from(self.reserved_3),
+            DYN_RESERVED_3_BITS,
+            "reserved_3",
+        )?;
         for aux in &self.aux {
             aux.write(w)?;
         }
@@ -696,14 +791,14 @@ impl L1ExtBlock {
     }
 
     fn parse(r: &mut BitReader<'_>) -> crate::error::Result<Self> {
-        let block_type = r.read_bits(L1_EXT_BLOCK_TYPE_BITS)? as u8;
-        let data_bit_len = r.read_bits(L1_EXT_DATA_LEN_BITS)? as u16;
+        let block_type = r.read_bits(L1_EXT_BLOCK_TYPE_BITS, "block_type")? as u8;
+        let data_bit_len = r.read_bits(L1_EXT_DATA_LEN_BITS, "data_bit_len")? as u16;
         let n = data_bit_len as usize;
         let mut data = vec![0u8; n.div_ceil(u8::BITS as usize)];
         let mut done = 0usize;
         for byte in data.iter_mut() {
             let take = (n - done).min(u8::BITS as usize) as u32;
-            let v = r.read_bits(take)? as u8;
+            let v = r.read_bits(take, "v")? as u8;
             // MSB-first: a short final field sits in the high bits.
             *byte = if take < u8::BITS {
                 v << (u8::BITS - take)
@@ -737,8 +832,16 @@ impl L1ExtBlock {
             ));
         }
 
-        w.write_bits(u64::from(self.block_type), L1_EXT_BLOCK_TYPE_BITS)?;
-        w.write_bits(u64::from(self.data_bit_len), L1_EXT_DATA_LEN_BITS)?;
+        w.write_bits(
+            u64::from(self.block_type),
+            L1_EXT_BLOCK_TYPE_BITS,
+            "block_type",
+        )?;
+        w.write_bits(
+            u64::from(self.data_bit_len),
+            L1_EXT_DATA_LEN_BITS,
+            "data_bit_len",
+        )?;
         let n = self.data_bit_len as usize;
         let mut done = 0usize;
         for &byte in &self.data {
@@ -748,7 +851,7 @@ impl L1ExtBlock {
             } else {
                 u64::from(byte)
             };
-            w.write_bits(v, take)?;
+            w.write_bits(v, take, "v")?;
             done += take as usize;
         }
         Ok(())

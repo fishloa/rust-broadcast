@@ -421,16 +421,24 @@ impl SceneConfigurationBox {
         let mut writer = BitBuf::new();
         let overflow = |_| Error::InvalidInput("dimC packed field out of range");
         writer
-            .write_bits(u64::from(self.path_components), PATH_COMPONENTS_BITS)
+            .write_bits(
+                u64::from(self.path_components),
+                PATH_COMPONENTS_BITS,
+                "path_components",
+            )
             .map_err(overflow)?;
         writer
-            .write_bool(self.use_full_request_host)
+            .write_bool(self.use_full_request_host, "use_full_request_host")
             .map_err(overflow)?;
         writer
-            .write_bool(self.stream_type.bit())
+            .write_bool(self.stream_type.bit(), "stream_type")
             .map_err(overflow)?;
         writer
-            .write_bits(u64::from(self.contains_redundant), CONTAINS_REDUNDANT_BITS)
+            .write_bits(
+                u64::from(self.contains_redundant),
+                CONTAINS_REDUNDANT_BITS,
+                "contains_redundant",
+            )
             .map_err(overflow)?;
         writer
             .as_bytes()
@@ -442,7 +450,7 @@ impl SceneConfigurationBox {
 
 fn bits(reader: &mut BitReader<'_>, n: u32) -> Result<u8> {
     let value = reader
-        .read_bits(n)
+        .read_bits(n, "value")
         .map_err(|_| Error::InvalidInput("dimC packed field"))?;
     u8::try_from(value).map_err(|_| Error::InvalidInput("dimC packed field"))
 }

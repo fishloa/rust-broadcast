@@ -110,7 +110,7 @@ const BEZIER_ANCHOR_BITS: u32 = 10;
 const COLOR_SATURATION_WEIGHT_BITS: u32 = 6;
 
 fn read(r: &mut BitReader<'_>, bits: u32, what: &'static str) -> Result<u64> {
-    r.read_bits(bits).map_err(|e| e.into_error(what))
+    r.read_bits(bits, what).map_err(|e| e.into_error())
 }
 
 /// `overlap_process_option` (ST 2094-40 clause 6.7): how the rendered pixels

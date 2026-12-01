@@ -735,17 +735,17 @@ impl<'a> Parse<'a> for BaseLocationBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "bloc";
         let (version, flags, body) = full_box_body(bytes, &BLOC, what)?;
-        let mut cursor = 0usize;
-        let base_location = take(body, &mut cursor, LOCATION_LEN, what)?.to_vec();
-        let base_purl_location = take(body, &mut cursor, LOCATION_LEN, what)?.to_vec();
-        let reserved = take(body, &mut cursor, BLOC_RESERVED_LEN, what)?.to_vec();
+        let mut r = Reader::at(body, 0usize);
+        let base_location = r.bytes(LOCATION_LEN, what)?.to_vec();
+        let base_purl_location = r.bytes(LOCATION_LEN, what)?.to_vec();
+        let reserved = r.bytes(BLOC_RESERVED_LEN, what)?.to_vec();
         Ok(Self {
             version,
             flags,
             base_location,
             base_purl_location,
             reserved,
-            trailing: body[cursor..].to_vec(),
+            trailing: body[r.position()..].to_vec(),
         })
     }
 }

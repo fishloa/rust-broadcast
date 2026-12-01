@@ -52,15 +52,20 @@ impl Limit {
 }
 impl_spec_display!(Limit);
 
-impl From<broadcast_common::xml_chars::XmlLimit> for Limit {
-    fn from(limit: broadcast_common::xml_chars::XmlLimit) -> Self {
+impl Limit {
+    fn from_xml(exceeded: &broadcast_core::error::LimitExceeded) -> Self {
         use broadcast_common::xml_chars::XmlLimit;
-        match limit {
-            XmlLimit::Depth => Self::Depth,
-            XmlLimit::Elements => Self::Elements,
-            XmlLimit::AttributeBytes => Self::AttributeBytes,
-            XmlLimit::Attributes => Self::Attributes,
-            _ => Self::InputBytes,
+        let what = exceeded.what;
+        if what == XmlLimit::Depth.name() {
+            Self::Depth
+        } else if what == XmlLimit::Elements.name() {
+            Self::Elements
+        } else if what == XmlLimit::AttributeBytes.name() {
+            Self::AttributeBytes
+        } else if what == XmlLimit::Attributes.name() {
+            Self::Attributes
+        } else {
+            Self::InputBytes
         }
     }
 }
@@ -87,8 +92,8 @@ impl From<broadcast_common::xml::XmlError> for MpdError {
             },
             XmlError::WrongRoot { found } => Self::NotMpd { found },
             XmlError::Limit(exceeded) => Self::TooLarge {
-                limit: exceeded.limit.into(),
-                max: exceeded.max,
+                limit: Limit::from_xml(&exceeded),
+                max: usize::try_from(exceeded.limit).unwrap_or(usize::MAX),
             },
             _ => Self::Invalid {
                 what: "document",

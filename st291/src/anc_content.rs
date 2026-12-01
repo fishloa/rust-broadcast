@@ -331,24 +331,32 @@ impl AncContent {
         if have != need {
             return Err(Error::InconsistentUdwLength { have, need });
         }
-        w.write_bits(check_field_width("DID", u64::from(self.did), W_DID)?, W_DID)?;
+        w.write_bits(
+            check_field_width("DID", u64::from(self.did), W_DID)?,
+            W_DID,
+            "field",
+        )?;
         w.write_bits(
             check_field_width("SDID", u64::from(self.sdid), W_SDID)?,
             W_SDID,
+            "field",
         )?;
         w.write_bits(
             check_field_width("Data_Count", u64::from(self.data_count), W_DATA_COUNT)?,
             W_DATA_COUNT,
+            "field",
         )?;
         for udw in &self.user_data_words {
             w.write_bits(
                 check_field_width("User_Data_Word", u64::from(*udw), W_USER_DATA_WORD)?,
                 W_USER_DATA_WORD,
+                "field",
             )?;
         }
         w.write_bits(
             check_field_width("Checksum_Word", u64::from(self.checksum), W_CHECKSUM)?,
             W_CHECKSUM,
+            "field",
         )?;
         Ok(())
     }
@@ -359,15 +367,15 @@ impl AncContent {
     /// after it.
     #[cfg(any(feature = "ts", feature = "rtp"))]
     pub(crate) fn read_from(r: &mut BitReader<'_>) -> Result<Self> {
-        let did = r.read_bits(W_DID)? as u16;
-        let sdid = r.read_bits(W_SDID)? as u16;
-        let data_count = r.read_bits(W_DATA_COUNT)? as u16;
+        let did = r.read_bits(W_DID, "did")? as u16;
+        let sdid = r.read_bits(W_SDID, "sdid")? as u16;
+        let data_count = r.read_bits(W_DATA_COUNT, "data_count")? as u16;
         let n = usize::from(data_count & PAYLOAD_MASK);
         let mut user_data_words = Vec::with_capacity(n);
         for _ in 0..n {
-            user_data_words.push(r.read_bits(W_USER_DATA_WORD)? as u16);
+            user_data_words.push(r.read_bits(W_USER_DATA_WORD, "user_data_word")? as u16);
         }
-        let checksum = r.read_bits(W_CHECKSUM)? as u16;
+        let checksum = r.read_bits(W_CHECKSUM, "checksum")? as u16;
         Ok(Self {
             did,
             sdid,

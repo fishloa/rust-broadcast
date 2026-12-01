@@ -708,12 +708,14 @@ fn position_len(positions: &[SpeakerPosition]) -> usize {
 }
 
 fn wire_bits(reader: &mut BitReader<'_>, n: u32, what: &'static str) -> Result<u64> {
-    reader.read_bits(n).map_err(|_| Error::InvalidInput(what))
+    reader
+        .read_bits(n, what)
+        .map_err(|_| Error::InvalidInput(what))
 }
 
 fn write_bits(writer: &mut BitBuf, value: u64, n: u32, what: &'static str) -> Result<()> {
     writer
-        .write_bits(value, n)
+        .write_bits(value, n, "value")
         .map_err(|_| Error::InvalidInput(what))
 }
 

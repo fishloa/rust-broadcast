@@ -363,19 +363,19 @@ impl<'a> EmsgBox<'a> {
                 off = write_cstr(out, off, self.scheme_id_uri);
                 off = write_cstr(out, off, self.value);
                 let mut fields = Writer::at(out, off);
-                fields.u32(self.timescale.get())?;
-                fields.u32(delta)?;
-                fields.u32(self.event_duration)?;
-                fields.u32(self.id)?;
+                fields.u32(self.timescale.get(), "emsg timescale")?;
+                fields.u32(delta, "emsg delta")?;
+                fields.u32(self.event_duration, "emsg event duration")?;
+                fields.u32(self.id, "emsg id")?;
                 off = fields.position();
             }
             PresentationTime::Absolute(pt) => {
                 // integers first, strings last.
                 let mut fields = Writer::at(out, off);
-                fields.u32(self.timescale.get())?;
-                fields.u64(pt)?;
-                fields.u32(self.event_duration)?;
-                fields.u32(self.id)?;
+                fields.u32(self.timescale.get(), "emsg timescale")?;
+                fields.u64(pt, "emsg pt")?;
+                fields.u32(self.event_duration, "emsg event duration")?;
+                fields.u32(self.id, "emsg id")?;
                 off = fields.position();
                 off = write_cstr(out, off, self.scheme_id_uri);
                 off = write_cstr(out, off, self.value);

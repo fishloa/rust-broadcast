@@ -563,7 +563,7 @@ impl Serialize for FlvTagHeader {
     fn serialize_into(&self, buf: &mut [u8]) -> FlvResult<usize> {
         need_out(buf, FLV_TAG_HEADER_LEN, "FlvTagHeader")?;
         let mut w = Writer::new(buf);
-        w.u8(self.tag_type.to_byte())?;
+        w.u8(self.tag_type.to_byte(), "FLV tag TagType")?;
         w.u24::<RtmpError>(self.data_size, "FLV tag DataSize")?;
         w.u24::<RtmpError>(self.timestamp & TIMESTAMP_LOW24_MASK, "FLV tag Timestamp")?;
         let extended = self.timestamp >> FLV_TIMESTAMP_EXTENDED_SHIFT;
@@ -572,7 +572,7 @@ impl Serialize for FlvTagHeader {
                 what: "FLV tag TimestampExtended",
             });
         };
-        w.u8(extended)?;
+        w.u8(extended, "FLV tag TimestampExtended")?;
         w.u24::<RtmpError>(self.stream_id, "FLV tag StreamID")?;
         Ok(FLV_TAG_HEADER_LEN)
     }
@@ -592,7 +592,7 @@ impl Serialize for FlvTag<'_> {
         need_out(buf, len, "FlvTag")?;
         let data_size = fit_u24(self.body.len(), "DataSize")?;
         let mut w = Writer::new(buf);
-        w.u8(self.tag_type.to_byte())?;
+        w.u8(self.tag_type.to_byte(), "FLV tag TagType")?;
         w.u24::<RtmpError>(data_size, "FLV tag DataSize")?;
         w.u24::<RtmpError>(self.timestamp & TIMESTAMP_LOW24_MASK, "FLV tag Timestamp")?;
         let timestamp_extended = self.timestamp >> FLV_TIMESTAMP_EXTENDED_SHIFT;
@@ -601,11 +601,11 @@ impl Serialize for FlvTag<'_> {
                 what: "FLV tag TimestampExtended",
             });
         };
-        w.u8(extended)?;
+        w.u8(extended, "FLV tag TimestampExtended")?;
         w.u24::<RtmpError>(self.stream_id, "FLV tag StreamID")?;
         let previous_tag_size = self.previous_tag_size()?;
-        w.bytes(self.body)?;
-        w.u32(previous_tag_size)?;
+        w.bytes(self.body, "FLV tag body")?;
+        w.u32(previous_tag_size, "FLV tag PreviousTagSize")?;
         Ok(len)
     }
 }

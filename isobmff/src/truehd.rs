@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 
 use broadcast_core::bits::{BitReader, BitWriter};
 use broadcast_core::len::need_out;
-use broadcast_core::wire::{read_u32, take};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{OpaqueBox, put};
@@ -107,17 +107,17 @@ impl<'a> Parse<'a> for MlpSpecificBox {
             return Err(Error::UnexpectedBox { expected: what });
         }
         let body = item.body;
-        let mut c = 0usize;
-        let format_info = read_u32(body, &mut c, what)?;
-        let mut reader = BitReader::new(take(body, &mut c, U16_LEN, what)?);
+        let mut r = Reader::at(body, 0usize);
+        let format_info = r.u32(what)?;
+        let mut reader = BitReader::new(r.bytes(U16_LEN, what)?);
         let peak_data_rate = read_field(&mut reader, PEAK_DATA_RATE_BITS, what)?;
         let reserved_bit = read_field(&mut reader, RATE_RESERVED_BITS, what)?;
         Ok(Self {
             format_info,
             peak_data_rate: u16::try_from(peak_data_rate).map_err(|_| Error::InvalidInput(what))?,
             reserved_bit: u8::try_from(reserved_bit).map_err(|_| Error::InvalidInput(what))?,
-            reserved: read_u32(body, &mut c, what)?,
-            trailing: body[c..].to_vec(),
+            reserved: r.u32(what)?,
+            trailing: body[r.position()..].to_vec(),
         })
     }
 }

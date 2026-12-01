@@ -229,10 +229,11 @@ impl RtpAncPacket {
     /// [`Error::FieldOverflow`] if a placement field exceeds its wire width
     /// or the content carries more than 255 user data words.
     fn write_into(&self, w: &mut BitWriter<'_>) -> Result<()> {
-        w.write_bool(self.c)?;
+        w.write_bool(self.c, "c")?;
         w.write_bits(
             check_field_width("Line_Number", u64::from(self.line_number), W_LINE_NUMBER)?,
             W_LINE_NUMBER,
+            "field",
         )?;
         w.write_bits(
             check_field_width(
@@ -241,15 +242,17 @@ impl RtpAncPacket {
                 W_HORIZONTAL_OFFSET,
             )?,
             W_HORIZONTAL_OFFSET,
+            "field",
         )?;
-        w.write_bool(self.s)?;
+        w.write_bool(self.s, "s")?;
         w.write_bits(
             check_field_width("StreamNum", u64::from(self.stream_num), W_STREAM_NUM)?,
             W_STREAM_NUM,
+            "field",
         )?;
         self.content.write_into(w)?;
         let pad = bits_to_word_boundary(w.bits_written());
-        w.write_bits(0, pad)?;
+        w.write_bits(0, pad, "padding")?;
         Ok(())
     }
 
@@ -260,11 +263,11 @@ impl RtpAncPacket {
     /// (RFC 8331 §2.1 states its value is "0" bits); a bit-stream error if
     /// `r` runs out of bits mid-record.
     fn read_from(r: &mut BitReader<'_>) -> Result<Self> {
-        let c = r.read_bool()?;
-        let line_number = r.read_bits(W_LINE_NUMBER)? as u16;
-        let horizontal_offset = r.read_bits(W_HORIZONTAL_OFFSET)? as u16;
-        let s = r.read_bool()?;
-        let stream_num = r.read_bits(W_STREAM_NUM)? as u8;
+        let c = r.read_bool("c")?;
+        let line_number = r.read_bits(W_LINE_NUMBER, "line_number")? as u16;
+        let horizontal_offset = r.read_bits(W_HORIZONTAL_OFFSET, "horizontal_offset")? as u16;
+        let s = r.read_bool("s")?;
+        let stream_num = r.read_bits(W_STREAM_NUM, "stream_num")? as u8;
         let content = AncContent::read_from(r)?;
         if content.data_count != content.derived_data_count()? {
             return Err(Error::DataCountMismatch {
@@ -280,7 +283,7 @@ impl RtpAncPacket {
         }
         let pad = bits_to_word_boundary(r.bits_read());
         if pad > 0 {
-            let pad_value = r.read_bits(pad)?;
+            let pad_value = r.read_bits(pad, "pad_value")?;
             if pad_value != 0 {
                 return Err(Error::ReservedBits(broadcast_core::error::ReservedBits {
                     field: "word_align",

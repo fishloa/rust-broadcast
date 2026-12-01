@@ -2154,8 +2154,8 @@ impl OrientationInformationBox {
         let mut take = |width: usize| -> Result<u64> {
             let width = u32::try_from(width).map_err(|_| Error::InvalidInput("orie"))?;
             packed
-                .read_bits(width)
-                .map_err(|e| e.into_error::<Error>("orie"))
+                .read_bits(width, "orie")
+                .map_err(|e| e.into_error::<Error>())
         };
         Ok(Self {
             version: body[0],
@@ -2196,8 +2196,8 @@ impl Serialize for OrientationInformationBox {
             let width = u32::try_from(width).map_err(|_| Error::InvalidInput(what))?;
             let value = broadcast_core::len::fit_bits(value, width, what)?;
             packed
-                .write_bits(value, width)
-                .map_err(|e| e.into_error::<Error>(what))
+                .write_bits(value, width, "value")
+                .map_err(|e| e.into_error::<Error>())
         };
         put(
             LOWER_U32_BITS,

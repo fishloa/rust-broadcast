@@ -29,9 +29,6 @@ use alloc::vec::Vec;
 
 pub use isobmff::BRAND_LEN;
 
-/// Width of a Four-CC (a box type, a brand), in bytes.
-pub(crate) const FOURCC_LEN: usize = BRAND_LEN;
-
 /// Divisor of the geometric growth a need estimate takes when no structural
 /// need can be named.
 const NEED_GROWTH_DIVISOR: usize = 2;

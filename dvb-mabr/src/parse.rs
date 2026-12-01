@@ -20,9 +20,7 @@ extern crate alloc;
 
 use alloc::string::{String, ToString};
 
-use broadcast_common::xml_chars::{
-    LimitExceeded, TagAttribute, XmlBudget, XmlCharError, XmlLimits,
-};
+use broadcast_common::xml_chars::{TagAttribute, XmlBudget, XmlCharError, XmlLimits};
 use quick_xml::NsReader;
 use quick_xml::events::{BytesStart, Event};
 
@@ -120,11 +118,8 @@ pub(crate) struct Events<'a> {
     budget: XmlBudget,
 }
 
-fn exceeded(e: LimitExceeded) -> Error {
-    Error::TooLarge {
-        limit: e.limit,
-        max: e.max,
-    }
+fn exceeded(e: broadcast_core::error::LimitExceeded) -> Error {
+    Error::TooLarge(e)
 }
 
 impl<'a> Events<'a> {
