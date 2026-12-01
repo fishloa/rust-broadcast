@@ -1516,9 +1516,7 @@ fn descriptor_dedup_key(tag: u8, body: &[u8]) -> (u8, Option<u8>) {
 /// SPS, then PPS (ITU-T H.265 §7.4.2.1) — flattening [`HEVCDecoderConfigurationRecord::arrays`]
 /// (which may list the three types in any order, one array per type). Used to
 /// prepend missing parameter sets to a keyframe TS access unit (issue #627).
-fn vvc_parameter_sets(
-    record: &isobmff::vvc_config::VvcDecoderConfigurationRecord,
-) -> Vec<Vec<u8>> {
+fn vvc_parameter_sets(record: &isobmff::vvc_config::VvcDecoderConfigurationRecord) -> Vec<Vec<u8>> {
     let mut sets: Vec<(u8, &Vec<u8>)> = Vec::new();
     for array in &record.arrays {
         if (VVC_NAL_OPI..=VVC_NAL_PPS).contains(&array.nal_unit_type) {

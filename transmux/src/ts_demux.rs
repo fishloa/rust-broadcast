@@ -275,11 +275,13 @@ use broadcast_bitstream::ac3_syncframe::{
     AC3_SAMPLES_PER_SYNCFRAME, Ac3SyncframeInfo, EAC3_STRMTYP_DEPENDENT, Ec3SyncframeInfo,
     ec3_specific_box_from_syncframes,
 };
+use broadcast_bitstream::ac4_syncframe::Ac4FrameTiming;
 use broadcast_bitstream::annexb::{annexb_to_length_prefixed, iter_annexb_nals};
 use broadcast_bitstream::dts_core::DtsCoreFrameInfo;
 use broadcast_bitstream::frame::split_frames_with_tail;
 use broadcast_bitstream::frame::{
-    Ac3Sync, AdtsSync, DtsSync, Eac3Sync, FrameScan, FrameSync, MpegAudioSync, SyncParse, find_sync,
+    Ac3Sync, Ac4Sync, AdtsSync, DtsSync, Eac3Sync, FrameScan, FrameSync, MpegAudioSync, SyncParse,
+    find_sync,
 };
 use broadcast_bitstream::mhas::find_mpegh3da_config;
 use broadcast_bitstream::nal::HEVC_PREFIX_SEI_NUT;
@@ -428,6 +430,9 @@ const STREAM_TYPE_METADATA_PES: u8 = 0x15;
 const STREAM_TYPE_AVC: u8 = 0x1B;
 /// HEVC (H.265) video — ISO/IEC 13818-1 Table 2-34.
 const STREAM_TYPE_HEVC: u8 = 0x24;
+/// VVC video stream or VVC temporal video sub-bitstream — ISO/IEC 13818-1
+/// Table 2-34, clause 2.23.1.
+const STREAM_TYPE_VVC: u8 = 0x33;
 /// MPEG-H 3D Audio main stream (MHAS, ISO/IEC 23008-3) — ISO/IEC 13818-1
 /// Table 2-34 / ETSI TS 101 154 §6.8 (issue #579). §6.8 additionally allows
 /// `0x2E` for an auxiliary (non-main) multi-stream MPEG-H component
@@ -448,6 +453,21 @@ const STREAM_TYPE_DTS_8A: u8 = 0x8A;
 const DESC_TAG_AC3: u8 = 0x6A;
 /// Enhanced AC-3 (E-AC-3) descriptor tag (ETSI EN 300 468 Annex D).
 const DESC_TAG_ENHANCED_AC3: u8 = 0x7A;
+/// `extension_descriptor` tag (ETSI EN 300 468 §6.2.16) — the AC-4 descriptor is
+/// one of its `descriptor_tag_extension` values.
+const DESC_TAG_DVB_EXTENSION: u8 = 0x7F;
+/// `descriptor_tag_extension` of the AC-4 descriptor (ETSI EN 300 468 Table 109).
+const DESC_EXT_TAG_AC4: u8 = 0x15;
+/// `ChannelCount` written for an AC-4 track: the sample entry's value "shall be
+/// ignored on decoding" (ETSI TS 103 190-1 Table E.2 note 2) and the in-band
+/// configuration does not state it.
+const AC4_CHANNEL_COUNT_UNSPECIFIED: u16 = 2;
+/// VVC `nal_unit_type` of a VPS (ITU-T H.266 Table 5).
+const VVC_NAL_VPS: u8 = 14;
+/// VVC `nal_unit_type` of an SPS.
+const VVC_NAL_SPS: u8 = 15;
+/// VVC `nal_unit_type` of a PPS.
+const VVC_NAL_PPS: u8 = 16;
 /// DTS descriptor tag (ETSI EN 300 468 Annex G, Table G.1).
 const DESC_TAG_DTS: u8 = 0x7B;
 // ── Section-carried stream_types (ISO/IEC 13818-1 Table 2-34) — issue #576 ──
@@ -562,6 +582,8 @@ const MEDIAN_INDEX_DIVISOR: usize = 2;
 enum Codec {
     H264,
     Hevc,
+    /// H.266/VVC (stream_type 0x33, ISO/IEC 13818-1 clause 2.23).
+    Vvc,
     Mpeg2Video,
     /// MPEG-1/2 audio; the bool is `true` for MPEG-2 audio (stream_type 0x04,
     /// OTI 0x69), `false` for MPEG-1 audio (stream_type 0x03, OTI 0x6B).
@@ -573,6 +595,9 @@ enum Codec {
     /// MPEG-H 3D Audio main stream, MHAS-formatted (issue #579) — see
     /// [`isobmff::mpegh`].
     MpegH,
+    /// AC-4 in AC-4 sync frames, `stream_type` 0x06 with an AC-4 descriptor
+    /// that carries the `ac4_dsi` (ETSI TS 101 154 §6.6/§6.7, EN 300 468 §D.7).
+    Ac4,
     /// Opaque data stream (issue #557/#576): any `stream_type` this demuxer
     /// does not decode to a typed codec — carried losslessly instead of
     /// dropped. The field is the PMT `stream_type` itself, carried through
@@ -593,6 +618,7 @@ impl Codec {
             STREAM_TYPE_MPEG2_AUDIO => Codec::MpegAudio(true),
             STREAM_TYPE_AVC => Codec::H264,
             STREAM_TYPE_HEVC => Codec::Hevc,
+            STREAM_TYPE_VVC => Codec::Vvc,
             STREAM_TYPE_AAC_ADTS => Codec::Aac,
             STREAM_TYPE_AC3 => Codec::Ac3,
             STREAM_TYPE_EAC3 => Codec::Eac3,
@@ -632,6 +658,10 @@ impl Codec {
                 Err(mpeg_ts::Error::DescriptorBodyTruncated { tag, .. }) => Some(tag),
                 Err(_) => None,
             });
+        if stream_type == STREAM_TYPE_PES_PRIVATE && ac4_dsi_from_descriptors(descriptors).is_some()
+        {
+            return Codec::Ac4;
+        }
         for tag in tags {
             match tag {
                 DESC_TAG_AC3 => return Codec::Ac3,
@@ -642,6 +672,28 @@ impl Codec {
         }
         self
     }
+}
+
+/// The `ac4_dsi()` an AC-4 descriptor carries as its `ac4_toc` run (ETSI EN 300
+/// 468 §D.7), when the loop holds one whose leading fields give a usable frame
+/// rate (ETSI TS 103 190-1 Table E.1).
+fn ac4_dsi_from_descriptors(descriptors: &[u8]) -> Option<Vec<u8>> {
+    RawDescriptorLoop::new(descriptors)
+        .entries()
+        .filter_map(core::result::Result::ok)
+        .filter(|entry| entry.tag == DESC_TAG_DVB_EXTENSION)
+        .find_map(|entry| {
+            let (&ext, selector) = entry.body.split_first()?;
+            if ext != DESC_EXT_TAG_AC4 {
+                return None;
+            }
+            let body =
+                <dvb_si::descriptors::extension::Ac4 as broadcast_core::Parse>::parse(selector)
+                    .ok()?;
+            let dsi = body.toc?;
+            Ac4FrameTiming::from_dsi(dsi).ok()?;
+            Some(dsi.to_vec())
+        })
 }
 
 /// Classify a [`Codec::Data`] `stream_type` as PES- or section-carried
@@ -843,6 +895,11 @@ enum ConfigProbe {
         pps: Option<Vec<u8>>,
         hdr_sei: Vec<Vec<u8>>,
     },
+    Vvc {
+        vps: Option<Vec<u8>>,
+        sps: Option<Vec<u8>>,
+        pps: Option<Vec<u8>>,
+    },
     Mpeg2Video,
     MpegAudio {
         is_mpeg2: bool,
@@ -857,6 +914,9 @@ enum ConfigProbe {
     /// whose MHAS packets contain a `PACTYP_MPEGH3DACFG` — see
     /// [`broadcast_bitstream::mhas::find_mpegh3da_config`].
     MpegH,
+    /// AC-4: the configuration is the `ac4_dsi` the PMT's AC-4 descriptor
+    /// carries, so it resolves on the first access unit.
+    Ac4,
     /// Opaque PES data (#557): the config (`stream_type` + descriptors) is
     /// already fully known from the PMT, so this probe finalizes on the very
     /// first access unit — no header scan needed.
@@ -875,6 +935,11 @@ fn initial_probe(codec: Codec) -> ConfigProbe {
             pps: None,
             hdr_sei: Vec::new(),
         },
+        Codec::Vvc => ConfigProbe::Vvc {
+            vps: None,
+            sps: None,
+            pps: None,
+        },
         Codec::Mpeg2Video => ConfigProbe::Mpeg2Video,
         Codec::MpegAudio(is_mpeg2) => ConfigProbe::MpegAudio { is_mpeg2 },
         Codec::Aac => ConfigProbe::Aac,
@@ -882,6 +947,7 @@ fn initial_probe(codec: Codec) -> ConfigProbe {
         Codec::Eac3 => ConfigProbe::Eac3,
         Codec::Dts => ConfigProbe::Dts,
         Codec::MpegH => ConfigProbe::MpegH,
+        Codec::Ac4 => ConfigProbe::Ac4,
         Codec::Data(_) => ConfigProbe::Data,
     }
 }
@@ -893,6 +959,7 @@ fn initial_probe(codec: Codec) -> ConfigProbe {
 enum VideoCodec {
     H264,
     Hevc,
+    Vvc,
     Mpeg2,
 }
 
@@ -904,7 +971,14 @@ enum AudioKind {
     Ac3,
     Eac3,
     Dts,
-    MpegAudio { samples_per_frame: u32 },
+    MpegAudio {
+        samples_per_frame: u32,
+    },
+    /// AC-4 sync frames; every frame lasts `sample_delta` ticks of the track
+    /// timescale (ETSI TS 103 190-1 Table E.1).
+    Ac4 {
+        sample_delta: u32,
+    },
 }
 
 /// Frame-exact dts/pts accumulator for a live [`LiveKind::Audio`] track
@@ -2118,6 +2192,15 @@ fn video_sample_bytes(codec: VideoCodec, au_data: &bytes::Bytes) -> (bytes::Byte
             }
             (annexb_to_length_prefixed(au_data).into(), irap)
         }
+        VideoCodec::Vvc => {
+            let mut irap = false;
+            for nal in iter_annexb_nals(au_data) {
+                if is_keyframe_nal(NalCodec::Vvc, nal) {
+                    irap = true;
+                }
+            }
+            (annexb_to_length_prefixed(au_data).into(), irap)
+        }
         VideoCodec::Mpeg2 => (
             au_data.clone(),
             broadcast_bitstream::h262::mpeg2_is_sync(au_data),
@@ -2261,6 +2344,15 @@ fn plan_audio_frames<'a>(
             |h| (0, h.samples_per_frame()),
             findings,
         )),
+        AudioKind::Ac4 { sample_delta } => {
+            let delta = *sample_delta;
+            Some(plan_with::<Ac4Sync>(
+                data,
+                carry_len,
+                move |h| (h.header_len(), delta),
+                findings,
+            ))
+        }
     }
 }
 
@@ -2561,7 +2653,8 @@ fn emit_audio_au(
         | AudioKind::MpegAudio { .. }
         | AudioKind::Ac3
         | AudioKind::Eac3
-        | AudioKind::Dts => {
+        | AudioKind::Dts
+        | AudioKind::Ac4 { .. } => {
             if let Some(plan) = &plan {
                 for (i, f) in plan.frames.iter().enumerate().skip(held_done) {
                     if held_from.is_some() && i + 1 == plan.frames.len() {
@@ -3366,6 +3459,74 @@ fn finalize_probe(
                     last_duration: 0,
                     codec: VideoCodec::Hevc,
                     paff: PaffPairing::default(),
+                },
+            ))
+        }
+        ConfigProbe::Vvc { vps, sps, pps } => {
+            for nal in iter_annexb_nals(latest) {
+                match nal_unit_type(NalCodec::Vvc, nal) {
+                    Some(VVC_NAL_VPS)
+                        if vps.is_none() && parameter_set_is_valid(NalCodec::Vvc, nal) =>
+                    {
+                        *vps = Some(nal.to_vec())
+                    }
+                    Some(VVC_NAL_SPS)
+                        if sps.is_none() && parameter_set_is_valid(NalCodec::Vvc, nal) =>
+                    {
+                        *sps = Some(nal.to_vec())
+                    }
+                    Some(VVC_NAL_PPS)
+                        if pps.is_none() && parameter_set_is_valid(NalCodec::Vvc, nal) =>
+                    {
+                        *pps = Some(nal.to_vec())
+                    }
+                    _ => {}
+                }
+            }
+            let sps_bytes = sps.as_ref()?;
+            let info = broadcast_bitstream::sps::decode_vvc_sps(sps_bytes).ok()?;
+            let width = info.width().min(u16::MAX as u32) as u16;
+            let height = info.height().min(u16::MAX as u32) as u16;
+            let config = broadcast_bitstream::codec_config_ext::vvc_config_from_parameter_sets(
+                vps.clone(),
+                sps_bytes.clone(),
+                pps.clone(),
+            )
+            .ok()?;
+            Some((
+                CodecConfig::Vvc {
+                    config,
+                    width,
+                    height,
+                },
+                VIDEO_TIMESCALE,
+                LiveKind::Video {
+                    pending: None,
+                    last_duration: 0,
+                    codec: VideoCodec::Vvc,
+                    paff: PaffPairing::default(),
+                },
+            ))
+        }
+        ConfigProbe::Ac4 => {
+            let dsi = ac4_dsi_from_descriptors(descriptors)?;
+            let timing = Ac4FrameTiming::from_dsi(&dsi).ok()?;
+            let timescale = Timescale::try_new(timing.timescale()).ok()?;
+            Some((
+                CodecConfig::Ac4 {
+                    config: isobmff::ac4::Ac4SpecificBox::new(dsi),
+                    channel_count: AC4_CHANNEL_COUNT_UNSPECIFIED,
+                    sample_rate: timing.base_sampling_frequency(),
+                    sample_size: AUDIO_SAMPLE_SIZE_BITS,
+                },
+                timescale,
+                LiveKind::Audio {
+                    sample_rate: timescale,
+                    kind: AudioKind::Ac4 {
+                        sample_delta: timing.sample_delta(),
+                    },
+                    anchor: AudioAnchor::default(),
+                    padding: GaplessTrim::NONE,
                 },
             ))
         }
@@ -6378,9 +6539,14 @@ impl StreamingTsDemux {
                     stream.track = Some(other);
                     let never_sent = stream.payload_packets == 0;
                     let aus_stalled = stream.probe_aus >= PROBE_HEAD_BLOCK_AUS
-                        && !matches!(stream.codec, Codec::H264 | Codec::Hevc | Codec::Mpeg2Video);
-                    let is_video =
-                        matches!(stream.codec, Codec::H264 | Codec::Hevc | Codec::Mpeg2Video);
+                        && !matches!(
+                            stream.codec,
+                            Codec::H264 | Codec::Hevc | Codec::Vvc | Codec::Mpeg2Video
+                        );
+                    let is_video = matches!(
+                        stream.codec,
+                        Codec::H264 | Codec::Hevc | Codec::Vvc | Codec::Mpeg2Video
+                    );
                     let no_access_unit = stream.probe_aus == 0
                         && usize::try_from(stream.payload_packets)
                             .map_or(usize::MAX, |n| n.saturating_mul(TS_PACKET_SIZE))
