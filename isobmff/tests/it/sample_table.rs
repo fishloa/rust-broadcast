@@ -880,3 +880,89 @@ fn a_malformed_opaque_stts_surfaces_its_real_parse_error() {
         Err(Error::BufferTooShort(_))
     ));
 }
+
+const SENC_IV_BYTES: usize = 8;
+const SENC_HEADER_BYTES: usize = 16;
+
+fn senc(count: u32, entries: usize) -> StblChild {
+    let mut bytes = Vec::with_capacity(SENC_HEADER_BYTES + entries * SENC_IV_BYTES);
+    bytes.extend_from_slice(&[0, 0, 0, 0]);
+    bytes.extend_from_slice(b"senc");
+    bytes.extend_from_slice(&[0, 0, 0, 0]);
+    bytes.extend_from_slice(&count.to_be_bytes());
+    for entry in 0..entries {
+        bytes.extend_from_slice(&u64::try_from(entry).expect("fits").to_be_bytes());
+    }
+    let len = u32::try_from(bytes.len()).expect("fits");
+    bytes[..4].copy_from_slice(&len.to_be_bytes());
+    StblChild::Opaque(bytes)
+}
+
+fn protected_table(samples: u32, senc_count: u32, senc_entries: usize) -> SampleTableBox {
+    table(vec![
+        stts(&[(samples, 1)]),
+        stsc(&[(1, samples, 1)]),
+        stsz_uniform(1, samples),
+        stco(&[0]),
+        senc(senc_count, senc_entries),
+    ])
+}
+
+fn protected_cursor(stbl: &SampleTableBox) -> Result<TrackCursor<'_>, Error> {
+    TrackCursor::new_with_aux(
+        stbl,
+        TrackId::new(1),
+        &test_harness::isobmff_limits(),
+        Some(1 << 40),
+        Some(u8::try_from(SENC_IV_BYTES).expect("fits")),
+    )
+}
+
+const SENC_SAMPLES: u32 = 1 << 20;
+const SENC_PEAK_ALLOWANCE: usize = 1 << 20;
+
+#[test]
+fn progressive_senc_is_decoded_one_entry_per_cursor_step() {
+    let stbl = protected_table(
+        SENC_SAMPLES,
+        SENC_SAMPLES,
+        usize::try_from(SENC_SAMPLES).expect("fits"),
+    );
+    let base = test_alloc::ThreadCapped::<ALLOC_BUDGET>::live();
+    test_alloc::ThreadCapped::<ALLOC_BUDGET>::reset_peak();
+    let mut cursor = protected_cursor(&stbl).expect("cursor");
+    let mut seen = 0u64;
+    for sample in &mut cursor {
+        let aux = sample.expect("sample").aux.expect("aux");
+        assert_eq!(aux.initialization_vector, seen.to_be_bytes());
+        seen += 1;
+    }
+    assert_eq!(seen, u64::from(SENC_SAMPLES));
+    let peak = test_alloc::ThreadCapped::<ALLOC_BUDGET>::peak();
+    assert!(
+        peak - base < SENC_PEAK_ALLOWANCE,
+        "walking {SENC_SAMPLES} senc entries held {} bytes",
+        peak - base
+    );
+}
+
+#[test]
+fn a_hostile_stsz_count_with_a_short_senc_is_a_typed_error_without_allocating() {
+    let stbl = protected_table(SENC_SAMPLES, 3, 3);
+    let base = test_alloc::ThreadCapped::<ALLOC_BUDGET>::live();
+    test_alloc::ThreadCapped::<ALLOC_BUDGET>::reset_peak();
+    assert!(matches!(
+        protected_cursor(&stbl),
+        Err(Error::InvalidInput(_))
+    ));
+    assert!(test_alloc::ThreadCapped::<ALLOC_BUDGET>::peak() - base < SENC_PEAK_ALLOWANCE);
+}
+
+#[test]
+fn a_senc_cut_short_of_its_declared_count_is_a_typed_error() {
+    let stbl = protected_table(4, 4, 2);
+    assert!(matches!(
+        protected_cursor(&stbl),
+        Err(Error::BufferTooShort(_))
+    ));
+}

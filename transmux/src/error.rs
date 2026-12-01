@@ -109,7 +109,7 @@ pub enum Error {
     /// A streaming [`Repackage::run`](crate::repackage::Repackage::run) window
     /// held more bytes than the caller's cap before its lower edge reached a
     /// random-access point. Raise the cap with
-    /// [`Repackage::window_hold`](crate::repackage::Repackage::window_hold).
+    /// the `max_hold_bytes` of [`Repackage::trim`](crate::repackage::Repackage::trim).
     #[error(
         "repackage: a time window held more than {limit} bytes before its lower edge reached a keyframe"
     )]

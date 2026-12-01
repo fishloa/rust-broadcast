@@ -666,19 +666,19 @@ async fn read_at(
     file.seek(std::io::SeekFrom::Start(offset))
         .await
         .map_err(|source| read_error(path, source))?;
-    let mut buffer = vec![0u8; len];
-    let mut filled = 0usize;
-    while filled < len {
+    let mut buffer = Vec::new();
+    let mut chunk = vec![0u8; FILE_READ_CHUNK];
+    while buffer.len() < len {
+        let want = chunk.len().min(len - buffer.len());
         let read = file
-            .read(&mut buffer[filled..])
+            .read(&mut chunk[..want])
             .await
             .map_err(|source| read_error(path, source))?;
         if read == 0 {
             break;
         }
-        filled += read;
+        buffer.extend_from_slice(&chunk[..read]);
     }
-    buffer.truncate(filled);
     Ok(buffer)
 }
 

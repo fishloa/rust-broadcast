@@ -494,7 +494,6 @@ const AVC_SPS_ID_PREFIX_BYTES: usize = 32;
 const AVC_SLICE_HEADER_PREFIX_BYTES: usize = 64;
 /// RBSP bytes of an H.264 PPS prefix that are unescaped to reach
 /// `seq_parameter_set_id`: two Exp-Golomb codes, at most bit 66.
-#[cfg(feature = "h264")]
 const AVC_PPS_ID_PREFIX_BYTES: usize = 16;
 /// Largest `sps_seq_parameter_set_id` / `pps_pic_parameter_set_id` /
 /// `pps_seq_parameter_set_id` an H.265 stream codes in `ue(v)` (§7.4.3.2.1:
@@ -545,6 +544,23 @@ pub fn avc_sps_id(nal: &[u8]) -> Option<u8> {
         .ok()?;
     r.read_bits(AVC_LEVEL_IDC_BITS, "level_idc").ok()?;
     u8::try_from(r.read_ue("seq_parameter_set_id").ok()?).ok()
+}
+
+/// The whole `pic_parameter_set_id` `ue(v)` of an H.264 or H.265 PPS NAL unit
+/// (header included), widened to `u64` so a damaged stream that codes an id
+/// above the legal range still gets its own key; `None` when it does not
+/// decode, or for a codec whose PPS does not open with it (ITU-T H.264
+/// §7.3.2.2, ITU-T H.265 §7.3.2.3.1).
+pub fn pps_pic_parameter_set_id(codec: NalCodec, nal: &[u8]) -> Option<u64> {
+    let header_len = match codec {
+        NalCodec::Avc => AVC_NAL_HEADER_LEN,
+        NalCodec::Hevc => HEVC_NAL_HEADER_LEN,
+        _ => return None,
+    };
+    let end = nal.len().min(header_len + AVC_PPS_ID_PREFIX_BYTES);
+    let body = nal.get(header_len..end)?;
+    let mut r = BitReader::with_unescape(body, "PPS").ok()?;
+    r.read_ue("pic_parameter_set_id").ok()
 }
 
 /// `(pps_id, sps_id)` — `pic_parameter_set_id` and `seq_parameter_set_id`, the
@@ -1582,6 +1598,35 @@ pub fn parameter_set_is_valid(codec: NalCodec, nal: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pps_id_is_the_whole_ue_for_both_codecs() {
+        let avc_in_range = [0x68, 0x0A, 0x80];
+        assert_eq!(
+            pps_pic_parameter_set_id(NalCodec::Avc, &avc_in_range),
+            Some(20)
+        );
+        let avc_wide = [0x68, 0x00, 0x96, 0x80];
+        assert_eq!(
+            pps_pic_parameter_set_id(NalCodec::Avc, &avc_wide),
+            Some(300)
+        );
+        let hevc_wide = [0x44, 0x01, 0x00, 0x96, 0x80];
+        assert_eq!(
+            pps_pic_parameter_set_id(NalCodec::Hevc, &hevc_wide),
+            Some(300)
+        );
+    }
+
+    #[test]
+    fn pps_id_is_none_when_it_does_not_decode_or_the_codec_has_none() {
+        assert_eq!(pps_pic_parameter_set_id(NalCodec::Avc, &[0x68]), None);
+        assert_eq!(pps_pic_parameter_set_id(NalCodec::Avc, &[0x68, 0x00]), None);
+        assert_eq!(
+            pps_pic_parameter_set_id(NalCodec::Vvc, &[0x00, 0x41, 0x80]),
+            None
+        );
+    }
     use crate::findings::Findings;
     use alloc::string::ToString;
     use alloc::vec;
