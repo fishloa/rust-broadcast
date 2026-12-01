@@ -83,6 +83,7 @@ use broadcast_core::timescale::{Rounding, Timescale, rescale_i64};
 use crate::TrackId;
 use crate::error::{Error, Result};
 use crate::ir::{DemuxEvent, Sample, SampleTiming, TrackSpec};
+use crate::splice_timeline::SampleTimeline;
 
 /// A splice / concatenation join point in a resulting track.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,11 +162,68 @@ pub struct SpliceTrack {
     /// Track identity + codec configuration (used to match tracks and pick the
     /// reference timeline).
     pub spec: TrackSpec,
-    /// The track's samples, decode order, with no coded bytes.
-    pub samples: Vec<SpliceSample>,
     /// Absolute decode time of the track's first sample, in its media
     /// timescale.
     pub start_decode_time: u64,
+    timeline: SampleTimeline,
+}
+
+impl SpliceTrack {
+    /// How many samples the track holds.
+    #[must_use]
+    pub fn sample_count(&self) -> usize {
+        self.timeline.len()
+    }
+
+    /// The sample at `index` (decode order), or `None` past the end. Its
+    /// `pts` is `None` where the index cannot state it exactly (a video
+    /// track keeps a presentation time at the first sample of each run, which
+    /// is every sync sample).
+    #[must_use]
+    pub fn sample(&self, index: usize) -> Option<SpliceSample> {
+        self.timeline.get(index)
+    }
+
+    /// The first sample.
+    #[must_use]
+    pub fn first_sample(&self) -> Option<SpliceSample> {
+        self.timeline.first()
+    }
+
+    /// The last sample.
+    #[must_use]
+    pub fn last_sample(&self) -> Option<SpliceSample> {
+        self.timeline.last()
+    }
+
+    /// Every sample in decode order, regenerated from the index.
+    pub fn samples(&self) -> impl Iterator<Item = SpliceSample> + '_ {
+        self.timeline.iter()
+    }
+
+    /// The sum of the durations of the samples before `index`, in the track's
+    /// media timescale ticks (the whole track's span for an `index` past the
+    /// end).
+    #[must_use]
+    pub fn duration_before(&self, index: usize) -> u64 {
+        self.timeline.duration_before(index)
+    }
+
+    /// The first sample whose cumulative duration from the track start is at
+    /// or beyond `offset_ticks`; the sample count when none is.
+    #[must_use]
+    pub fn index_at_duration(&self, offset_ticks: u64) -> usize {
+        self.timeline.index_at_duration(offset_ticks)
+    }
+
+    /// How many runs the index holds. The index costs memory in proportion to
+    /// this (a run is a stretch of samples with one sync flag, one duration
+    /// and contiguous decode times), never to the sample count: a constant-rate
+    /// track is one run, and a video track is about two runs per sync sample.
+    #[must_use]
+    pub fn run_count(&self) -> usize {
+        self.timeline.run_count()
+    }
 }
 
 /// The per-track index [`SplicePlan::concat`] / [`SplicePlan::insert`] read:
@@ -207,10 +265,11 @@ impl SpliceIndexBuilder {
 
     /// Register a track and return the index its samples attach to.
     pub fn add_track(&mut self, spec: TrackSpec, start_decode_time: u64) -> usize {
+        let timeline = SampleTimeline::new(!spec.config.is_video());
         self.tracks.push(SpliceTrack {
             spec,
-            samples: Vec::new(),
             start_decode_time,
+            timeline,
         });
         self.tracks.len() - 1
     }
@@ -218,7 +277,7 @@ impl SpliceIndexBuilder {
     /// Append one sample's timing and sync flag to the track at `index`.
     pub fn push_sample(&mut self, index: usize, timing: Option<SampleTiming>, is_sync: bool) {
         if let Some(track) = self.tracks.get_mut(index) {
-            track.samples.push(SpliceSample::new(timing, is_sync));
+            track.timeline.push(SpliceSample::new(timing, is_sync));
         }
     }
 
@@ -246,7 +305,7 @@ impl SpliceIndexBuilder {
                     .iter()
                     .position(|t| t.spec.track_id == *track_id)
                 {
-                    if self.tracks[index].samples.is_empty()
+                    if self.tracks[index].timeline.len() == 0
                         && let Some(dts) = sample.timing.and_then(|t| t.dts())
                     {
                         self.tracks[index].start_decode_time = u64::try_from(dts).unwrap_or(0);
@@ -318,18 +377,15 @@ impl SplicePlan {
 /// time**): the last sample's own absolute `dts` plus its `duration` when
 /// known, else the duration-sum from its start.
 fn track_end_decode_time(track: &SpliceTrack) -> u64 {
-    if let Some(last) = track.samples.last()
+    if let Some(last) = track.last_sample()
         && let Some(dts) = last.dts
     {
         let dts = u64::try_from(dts).unwrap_or(0);
         return dts.saturating_add(u64::from(last.duration_ticks()));
     }
-    let span: u64 = track
-        .samples
-        .iter()
-        .map(|s| u64::from(s.duration_ticks()))
-        .sum();
-    track.start_decode_time.saturating_add(span)
+    track
+        .start_decode_time
+        .saturating_add(track.timeline.duration_sum())
 }
 
 /// Match `a.tracks[i]` to an index in `b`: by `track_id` first, else by index.
@@ -377,10 +433,9 @@ fn pick_reference_track(a: &[SpliceTrack], b: &[SpliceTrack], mapping: &[usize])
     if let Some(i) = a.iter().position(|t| t.spec.config.is_video()) {
         return Some(i);
     }
-    a.iter().enumerate().position(|(i, at)| {
-        at.samples.iter().any(|s| s.dts.is_some())
-            || b[mapping[i]].samples.iter().any(|s| s.dts.is_some())
-    })
+    a.iter()
+        .enumerate()
+        .position(|(i, at)| at.timeline.any_dts() || b[mapping[i]].timeline.any_dts())
 }
 
 /// Rescale absolute ticks from one track's media timescale into another's,
@@ -397,25 +452,9 @@ fn rescale_ticks(ticks: i64, from_timescale: Timescale, to_timescale: Timescale)
 /// has nothing to snap to (`None`).
 #[must_use]
 pub fn snap_to_preceding_sync(track: &SpliceTrack, at_ticks: u64) -> Option<(u64, usize)> {
-    if track.samples.is_empty() {
-        return None;
-    }
-    let mut fallback_dts = track.start_decode_time;
-    let mut best: (u64, usize) = (track.start_decode_time, 0);
-    for (i, s) in track.samples.iter().enumerate() {
-        let dts = s
-            .dts
-            .map(|d| u64::try_from(d).unwrap_or(0))
-            .unwrap_or(fallback_dts);
-        if dts > at_ticks {
-            break;
-        }
-        if s.is_sync {
-            best = (dts, i);
-        }
-        fallback_dts = dts.saturating_add(u64::from(s.duration_ticks()));
-    }
-    Some(best)
+    track
+        .timeline
+        .snap_to_preceding_sync(track.start_decode_time, at_ticks)
 }
 
 /// The decode time of `track`'s natural continuation at `split_index`, in its
@@ -423,16 +462,12 @@ pub fn snap_to_preceding_sync(track: &SpliceTrack, at_ticks: u64) -> Option<(u64
 /// the track's end decode time for a past-the-end split, else the duration
 /// sum from the track start.
 fn boundary_decode_time(track: &SpliceTrack, split_index: usize) -> u64 {
-    match track.samples.get(split_index).and_then(|s| s.dts) {
-        Some(dts) => u64::try_from(dts).unwrap_or(0),
-        None if split_index >= track.samples.len() => track_end_decode_time(track),
-        None => {
-            track.start_decode_time
-                + track.samples[..split_index]
-                    .iter()
-                    .map(|s| u64::from(s.duration_ticks()))
-                    .sum::<u64>()
-        }
+    match track.sample(split_index) {
+        Some(SpliceSample { dts: Some(dts), .. }) => u64::try_from(dts).unwrap_or(0),
+        None => track_end_decode_time(track),
+        Some(_) => track
+            .start_decode_time
+            .saturating_add(track.duration_before(split_index)),
     }
 }
 
@@ -440,19 +475,9 @@ fn boundary_decode_time(track: &SpliceTrack, split_index: usize) -> u64 {
 /// `cut_ticks`; clamps to the sample count for a past-the-end cut. Compared in
 /// `i128` so a negative (rebased) absolute time is simply "before the cut".
 fn sample_index_at_absolute_dts(track: &SpliceTrack, cut_ticks: u64) -> usize {
-    let mut acc = track.start_decode_time;
-    let cut = i128::from(cut_ticks);
-    for (i, s) in track.samples.iter().enumerate() {
-        let absolute = match s.dts {
-            Some(dts) => i128::from(dts),
-            None => i128::from(acc),
-        };
-        if absolute >= cut {
-            return i;
-        }
-        acc = acc.saturating_add(u64::from(s.duration_ticks()));
-    }
-    track.samples.len()
+    track
+        .timeline
+        .index_at_absolute_dts(track.start_decode_time, cut_ticks)
 }
 
 impl SplicePlan {
@@ -464,7 +489,7 @@ impl SplicePlan {
     pub fn concat(a: &SpliceIndex, b: &SpliceIndex, movie_timescale: Timescale) -> Result<Self> {
         let mapping = match_tracks(a, b)?;
         for &bj in &mapping {
-            if let Some(first) = b[bj].samples.first()
+            if let Some(first) = b[bj].first_sample()
                 && !first.is_sync
             {
                 return Err(Error::InvalidInput(
@@ -477,8 +502,7 @@ impl SplicePlan {
             let join_dts_ref = track_end_decode_time(&a[ri]) as i64;
             let bt = &b[mapping[ri]];
             let incoming_ref_start = bt
-                .samples
-                .first()
+                .first_sample()
                 .and_then(|s| s.dts)
                 .unwrap_or(bt.start_decode_time as i64);
             (ref_timescale, join_dts_ref, incoming_ref_start)
@@ -496,10 +520,10 @@ impl SplicePlan {
                 }
                 None => 0,
             };
-            let split_index = at.samples.len();
-            let insert_count = bt.samples.len();
+            let split_index = at.sample_count();
+            let insert_count = bt.sample_count();
             if insert_count > 0 {
-                let presentation_time = match bt.samples.first().and_then(|s| s.pts) {
+                let presentation_time = match bt.first_sample().and_then(|s| s.pts) {
                     Some(p) => u64::try_from(p.saturating_add(insert_shift)).unwrap_or(0),
                     None => track_end_decode_time(at),
                 };
@@ -543,7 +567,7 @@ impl SplicePlan {
     ) -> Result<Self> {
         let mapping = match_tracks(base, ad)?;
         for &aj in &mapping {
-            if let Some(first) = ad[aj].samples.first()
+            if let Some(first) = ad[aj].first_sample()
                 && !first.is_sync
             {
                 return Err(Error::InvalidInput(
@@ -568,8 +592,7 @@ impl SplicePlan {
         let join_dts_ref = boundary_decode_time(&base[video_idx], video_split) as i64;
         let ad_video = &ad[mapping[video_idx]];
         let incoming_ref_start = ad_video
-            .samples
-            .first()
+            .first_sample()
             .and_then(|s| s.dts)
             .unwrap_or(ad_video.start_decode_time as i64);
 
@@ -590,21 +613,17 @@ impl SplicePlan {
             let boundary_dts = boundary_decode_time(bt, split_index);
             let insert_shift = rescale_ticks(join_dts_ref, ref_timescale, track_ts)
                 - rescale_ticks(incoming_ref_start, ref_timescale, track_ts);
-            let ad_span: u64 = adt
-                .samples
-                .iter()
-                .map(|s| u64::from(s.duration_ticks()))
-                .sum();
-            let resume_shift: i64 = match adt.samples.first().and_then(|s| s.dts) {
+            let ad_span: u64 = adt.timeline.duration_sum();
+            let resume_shift: i64 = match adt.first_sample().and_then(|s| s.dts) {
                 Some(first) => first
                     .saturating_add(insert_shift)
                     .saturating_add(ad_span as i64)
                     .saturating_sub(boundary_dts as i64),
                 None => ad_span as i64,
             };
-            let insert_count = adt.samples.len();
+            let insert_count = adt.sample_count();
             if insert_count > 0 {
-                let presentation_time = match adt.samples.first().and_then(|s| s.pts) {
+                let presentation_time = match adt.first_sample().and_then(|s| s.pts) {
                     Some(p) => u64::try_from(p.saturating_add(insert_shift)).unwrap_or(0),
                     None => boundary_dts,
                 };
@@ -614,8 +633,8 @@ impl SplicePlan {
                     presentation_time,
                 });
             }
-            if split_index < bt.samples.len() {
-                let presentation_time = match bt.samples[split_index].pts {
+            if split_index < bt.sample_count() {
+                let presentation_time = match bt.sample(split_index).and_then(|s| s.pts) {
                     Some(p) => u64::try_from(p.saturating_add(resume_shift)).unwrap_or(0),
                     None => boundary_dts.saturating_add(ad_span),
                 };

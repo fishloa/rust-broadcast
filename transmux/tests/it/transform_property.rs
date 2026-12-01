@@ -486,7 +486,8 @@ fn a_spec_rewriting_stage_leaves_the_other_track_byte_identical() {
 #[cfg(feature = "cli")]
 #[test]
 fn the_cli_assembly_takes_a_spec_rewriting_stage() {
-    use transmux::cli::{Container, Opts, OutputFormat, run_bytes_with};
+    use test_harness::cli_run::{Output, run_bytes, run_bytes_with};
+    use transmux::cli::{Container, Opts, OutputFormat};
 
     let data = test_fixtures::read("ts/h264-aac.ts");
     let opts = Opts {
@@ -495,8 +496,8 @@ fn the_cli_assembly_takes_a_spec_rewriting_stage() {
         ..Opts::default()
     };
 
-    let plain = match transmux::cli::run_bytes(&data, &opts).expect("plain run") {
-        transmux::cli::Output::Bytes(bytes) => bytes,
+    let plain = match run_bytes(&data, &opts).expect("plain run") {
+        Output::Bytes(bytes) => bytes,
         other => panic!("CMAF output is binary, got {other:?}"),
     };
     let plain = media_from_mp4(&plain, CollectMode::Seekable).expect("re-demux the plain output");
@@ -510,7 +511,7 @@ fn the_cli_assembly_takes_a_spec_rewriting_stage() {
     let transformed = match run_bytes_with(&data, &opts, ReTiming::new(audio), u64::MAX)
         .expect("run with a stage")
     {
-        transmux::cli::Output::Bytes(bytes) => bytes,
+        Output::Bytes(bytes) => bytes,
         other => panic!("CMAF output is binary, got {other:?}"),
     };
     let transformed = media_from_mp4(&transformed, CollectMode::Seekable)

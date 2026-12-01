@@ -12,6 +12,7 @@
 
 ### Changed
 
+- `PesAssembler` sizes its buffer from the `PES_packet_length` the first packet announces (capped at its `max_unit_size`), so a bounded PES is assembled without regrowing the buffer (#4351).
 - Every wire field is read (and written) through the checked
   `broadcast_core::wire` family (`Reader`, `Writer`, `field`) instead of the
   panicking `*_at` readers; accepted input and error values are

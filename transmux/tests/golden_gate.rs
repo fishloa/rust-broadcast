@@ -42,7 +42,8 @@ use std::process::Command;
 use test_fixtures::process::tool_available;
 
 use serde_json::Value;
-use transmux::cli::{Opts, Output, OutputFormat, run_bytes};
+use test_harness::cli_run::{Output, run_bytes};
+use transmux::cli::{Opts, OutputFormat};
 
 // ── Fixture + scratch-dir plumbing ──────────────────────────────────────────
 

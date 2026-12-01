@@ -11,7 +11,8 @@
 //! timeline continues across the break. No byte output refuses it.
 #![cfg(feature = "cli")]
 
-use transmux::cli::{Opts, Output, OutputFormat, run_bytes};
+use test_harness::cli_run::{Output, run_bytes};
+use transmux::cli::{Opts, OutputFormat};
 use transmux::{DemuxEvent, DiscontinuityKind, StreamingTsDemux};
 
 /// One real capture, played twice: the seam is the timeline break under test.

@@ -29,7 +29,8 @@
 
 use std::path::PathBuf;
 
-use transmux::cli::{Args, Container, Opts, Output, OutputFormat, detect_container, run_bytes};
+use test_harness::cli_run::{Output, run_bytes};
+use transmux::cli::{Args, Container, Opts, OutputFormat, detect_container};
 use transmux::{Severity, validate::SegmentOrigin, validate_init_segment, validate_media_segment};
 
 fn fixtures() -> PathBuf {

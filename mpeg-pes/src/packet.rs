@@ -108,6 +108,17 @@ const ES_RATE_TOP_BIT_SHIFT: u32 = 7;
 /// Bit shift of one whole byte within a multi-byte value.
 const BYTE_SHIFT: u32 = 8;
 
+/// The whole length a PES packet announces from the start of `leading` (its
+/// first bytes), or `0` when the header is not yet whole there or the length
+/// is `0` (unbounded, video only). It is a hint for sizing a buffer, never a
+/// bound: a stream is free to send less or more.
+pub(crate) fn announced_len(leading: &[u8]) -> usize {
+    match Reader::at(leading, PES_PACKET_LENGTH_OFFSET).u16("PES_packet_length") {
+        Ok(0) | Err(_) => 0,
+        Ok(length) => MIN_LEN + usize::from(length),
+    }
+}
+
 /// Byte offsets within the fixed PES packet header (Table 2-21).
 const STREAM_ID_OFFSET: usize = crate::PACKET_START_CODE_PREFIX.len();
 const PES_PACKET_LENGTH_OFFSET: usize = STREAM_ID_OFFSET + 1;

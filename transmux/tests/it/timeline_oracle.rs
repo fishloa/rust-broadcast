@@ -531,7 +531,8 @@ fn smooth_trun_durations_are_in_manifest_timescale() {
 #[cfg(feature = "cli")]
 #[test]
 fn cmaf_hls_playlist_covers_input_once() {
-    use transmux::cli::{Opts, Output, OutputFormat, run_bytes};
+    use test_harness::cli_run::{Output, run_bytes};
+    use transmux::cli::{Opts, OutputFormat};
     let bytes = std::fs::read(fixture_path()).unwrap();
     let out = run_bytes(
         &bytes,
