@@ -1,0 +1,70 @@
+//! PCR-step detection (TR 101 290 indicator 2.3b) over a real capture.
+//!
+//! Oracle: `fixtures/ts/france-pcr-discontinuity.ts`, a 2688-packet slice of a
+//! French DTT capture carrying five PCR PIDs. A byte-level walk of every
+//! adaptation field finds exactly one PCR jump: PID 0x0208, packet index 1251,
+//! about 10 s forward, `discontinuity_indicator == 1` (legally flagged). The
+//! other PCR PIDs step by a steady ~35 ms. The unflagged case is real-fixture
+//! fault injection: clear only the `discontinuity_indicator` bit at that
+//! packet, leaving the genuine jump with no indicator (ISO/IEC 13818-1
+//! §2.4.3.5, ETSI TR 101 290 §5.2.2 indicator 2.3b).
+
+use core::time::Duration;
+
+use mpeg_ts::TS_PACKET_SIZE;
+use mpeg_ts::pcr::PcrDiscDetector;
+use mpeg_ts::pid::Pid;
+
+const FIXTURE: &str = "ts/france-pcr-discontinuity.ts";
+const DISC_PACKET_INDEX: usize = 1251;
+const DISC_PID: Pid = Pid::from_const(0x0208);
+const AF_FLAGS_OFFSET: usize = 5;
+const AF_DISCONTINUITY: u8 = 0x80;
+const TR_101_290_LIMIT: Duration = Duration::from_millis(100);
+
+fn load() -> Vec<u8> {
+    std::fs::read(test_fixtures::path(FIXTURE)).expect("fixture")
+}
+
+fn unflag(buf: &mut [u8]) {
+    let flags = &mut buf[DISC_PACKET_INDEX * TS_PACKET_SIZE + AF_FLAGS_OFFSET];
+    assert_eq!(*flags & AF_DISCONTINUITY, AF_DISCONTINUITY);
+    *flags &= !AF_DISCONTINUITY;
+}
+
+fn unflagged_breaks(bytes: &[u8]) -> Vec<(usize, Pid)> {
+    let mut detector = PcrDiscDetector::new(TR_101_290_LIMIT);
+    bytes
+        .chunks_exact(TS_PACKET_SIZE)
+        .enumerate()
+        .filter_map(|(i, p)| detector.feed(p).map(|pid| (i, pid)))
+        .collect()
+}
+
+#[test]
+fn the_untouched_capture_has_only_its_flagged_break_so_nothing_is_reported() {
+    assert_eq!(unflagged_breaks(&load()), Vec::new());
+}
+
+#[test]
+fn the_fault_injected_break_is_reported_once_at_the_known_offset() {
+    let mut input = load();
+    unflag(&mut input);
+    assert_eq!(
+        unflagged_breaks(&input),
+        vec![(DISC_PACKET_INDEX, DISC_PID)]
+    );
+}
+
+#[test]
+fn a_flagged_break_is_excused_by_its_indicator_not_by_its_size() {
+    let mut detector = PcrDiscDetector::new(Duration::from_millis(1));
+    let flagged = load();
+    let reported: Vec<_> = flagged
+        .chunks_exact(TS_PACKET_SIZE)
+        .enumerate()
+        .filter_map(|(i, p)| detector.feed(p).map(|pid| (i, pid)))
+        .filter(|(i, _)| *i == DISC_PACKET_INDEX)
+        .collect();
+    assert_eq!(reported, Vec::new());
+}
