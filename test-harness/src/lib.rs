@@ -12,5 +12,8 @@ pub mod plane;
 pub mod rtmp_play_peer;
 pub mod still_image;
 
-pub use collect::{isobmff_limits, pending_limits, pending_limits_with_samples};
+pub use collect::{
+    amf0_limits, isobmff_limits, pending_limits, pending_limits_with_samples, rtmp_chunk_limits,
+    rtmp_client_config, rtmp_server_config,
+};
 pub use dash::{capture, loopback, synth, world};

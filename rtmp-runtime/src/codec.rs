@@ -167,7 +167,9 @@ mod tests {
     /// there really is a partial message buffered.
     #[test]
     fn eof_inside_a_message_is_reported_once() {
-        let mut codec = SessionCodec::new(ServerSession::with_defaults());
+        let mut codec = SessionCodec::new(ServerSession::new(
+            crate::server::RtmpServerConfig::default(),
+        ));
         let mut c0_c1 = vec![0u8; 1 + HANDSHAKE_PACKET_LEN];
         c0_c1[0] = crate::handshake::RTMP_VERSION;
         codec
@@ -204,7 +206,9 @@ mod tests {
     /// chunk is partly buffered.
     #[test]
     fn eof_at_a_message_boundary_reports_nothing() {
-        let mut codec = SessionCodec::new(ServerSession::with_defaults());
+        let mut codec = SessionCodec::new(ServerSession::new(
+            crate::server::RtmpServerConfig::default(),
+        ));
         let mut c0_c1 = vec![0u8; 1 + HANDSHAKE_PACKET_LEN];
         c0_c1[0] = crate::handshake::RTMP_VERSION;
         codec

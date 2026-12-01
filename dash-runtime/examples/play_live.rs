@@ -120,9 +120,11 @@ fn availability(mpd: &Mpd, base: &Url) -> BTreeMap<String, i64> {
     for (pi, p) in mpd.periods.iter().enumerate() {
         for (si, s) in p.adaptation_sets.iter().enumerate() {
             for ri in 0..s.representations.len() {
-                let Ok(planned) =
-                    plan_representation(mpd, RepRef::at(pi, si, ri), &PlanOptions::default())
-                else {
+                let Ok(planned) = plan_representation(
+                    mpd,
+                    RepRef::at(pi, si, ri),
+                    &PlanOptions::new(ADDRESS_BOUNDS),
+                ) else {
                     continue;
                 };
                 for seg in planned.plan.iter().take(10_000) {
@@ -275,3 +277,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     Ok(())
 }
+
+const ADDRESS_BOUNDS: dash_runtime::limits::AddressBounds = dash_runtime::limits::AddressBounds {
+    max_timeline_segments: 1_000_000,
+    max_base_candidates: 64,
+};

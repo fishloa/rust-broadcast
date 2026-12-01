@@ -43,10 +43,10 @@ const fn us(v: u64) -> Duration {
 }
 
 fn cfg(initial_us: Duration) -> ControllerConfig {
-    let d = ControllerConfig::default();
-    let mut p = PolicyConfig::default();
+    let d = crate::support::controller_config();
+    let mut p = PolicyConfig::DEFAULT;
     p.initial = initial_us;
-    ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after).unwrap()
+    ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after, 16, 16).unwrap()
 }
 
 struct Out {

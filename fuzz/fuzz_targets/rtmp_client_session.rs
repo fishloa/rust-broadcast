@@ -1,7 +1,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use rtmp_runtime::client::{ClientMode, ClientSession, RtmpClientConfig};
+use rtmp_runtime::client::{ClientMode, ClientSession};
 use rtmp_runtime::server::ServerSession;
 
 // RTMP client entry point (#1460): the bytes a remote server sends, fed to
@@ -18,7 +18,7 @@ fuzz_target!(|data: &[u8]| {
     let Some((&flags, stream)) = data.split_first() else {
         return;
     };
-    let mut config = RtmpClientConfig::default();
+    let mut config = test_harness::rtmp_client_config();
     config.mode = if flags & MODE_PUBLISH_BIT == 0 {
         ClientMode::Play
     } else {
@@ -29,7 +29,8 @@ fuzz_target!(|data: &[u8]| {
 
     let mut input = Vec::new();
     if flags & RAW_STREAM_BIT == 0
-        && let Ok((handshake, _)) = ServerSession::with_defaults().handle_data(&c0_c1)
+        && let Ok((handshake, _)) =
+            ServerSession::new(test_harness::rtmp_server_config()).handle_data(&c0_c1)
     {
         input.extend_from_slice(&handshake);
     }

@@ -312,7 +312,9 @@ fn a_connection_that_never_produced_media_is_not_a_discontinuity() {
 fn a_server_that_always_refuses_describe_is_given_up_on_at_the_configured_attempts() {
     const MAX_RECONNECTS: u32 = 2;
     let mut config = quiet_config();
-    config.ts_http.max_reconnect_attempts = Some(MAX_RECONNECTS);
+    config.ts_http.max_reconnect_attempts = broadcast_net::backoff::RetryLimit::AtMost(
+        core::num::NonZeroU32::new(MAX_RECONNECTS).expect("non-zero"),
+    );
     let mut server = Server::new(&fixture().sdp);
     server.describe_status = Some(503);
     let mut host = Host::new(BASE_URL, config, server);

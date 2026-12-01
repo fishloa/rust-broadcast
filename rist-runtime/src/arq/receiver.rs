@@ -672,7 +672,7 @@ mod tests {
     use super::*;
 
     fn cfg() -> ArqConfig {
-        ArqConfig::default()
+        ArqConfig::appendix_b_defaults()
     }
 
     const SSRC: u32 = 0x1234_5678;

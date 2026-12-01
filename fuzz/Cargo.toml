@@ -21,7 +21,7 @@ dvb-si     = { path = "../dvb-si" }
 [dependencies]
 broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.1.0", default-features = false, features = ["h264", "hevc", "vvc", "aac", "ac3", "ac4", "dts", "mpegh", "mpeg2", "mpeg-audio", "isobmff"] }
 broadcast-common   = { path = "../broadcast-common" }
-broadcast-net      = { path = "../broadcast-net" }
+broadcast-net      = { path = "../broadcast-net", features = ["http-date", "url"] }
 broadcast-core = { path = "../broadcast-core" }
 broadcast-matroska = { path = "../broadcast-matroska" }
 http               = "1"
@@ -684,6 +684,12 @@ doc  = false
 [[bin]]
 name = "transmux_matroska_demux"
 path = "fuzz_targets/transmux_matroska_demux.rs"
+test = false
+doc  = false
+
+[[bin]]
+name = "broadcast_net_text"
+path = "fuzz_targets/broadcast_net_text.rs"
 test = false
 doc  = false
 

@@ -92,6 +92,7 @@ use broadcast_core::Parse;
 use broadcast_core::damage::{ByteRange, Damage, DamageKind, DamagePolicy, Severity};
 use broadcast_core::stage::{Demand, Instant, Stage};
 use rtmp_runtime::RtmpError;
+use rtmp_runtime::amf0::Amf0Limits;
 use rtmp_runtime::flv::{
     AacPacketType, AudioTagHeader, AvcPacketType, CodecId, OnMetadata, SoundFormat, TagType,
     VideoTagHeader,
@@ -313,6 +314,8 @@ pub struct StreamingFlvDemux {
     /// stops looking for a tag chain. `None` (the default) examines the bytes
     /// present; a caller bounds its work by supplying a window.
     header_resync_window: Option<NonZeroUsize>,
+    /// The caller's bounds on decoding an `onMetaData` body.
+    amf0_limits: Amf0Limits,
     /// The first `onMetaData` script tag's typed properties, once one has
     /// been read; a later one never replaces it.
     on_metadata: Option<OnMetadata>,
@@ -334,15 +337,10 @@ pub struct StreamingFlvDemux {
     bytes_moved: usize,
 }
 
-impl Default for StreamingFlvDemux {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl StreamingFlvDemux {
-    /// Create a new streaming demuxer with empty state.
-    pub fn new() -> Self {
+    /// Create a new streaming demuxer with empty state; an `onMetaData` body is read under the
+    /// caller's `amf0_limits`.
+    pub fn new(amf0_limits: Amf0Limits) -> Self {
         Self {
             pending: Vec::new(),
             header_seen: false,
@@ -358,6 +356,7 @@ impl StreamingFlvDemux {
             strict: false,
             damage_policy: DamagePolicy::new(),
             header_resync_window: None,
+            amf0_limits,
             on_metadata: None,
             damage_start: None,
             damage_len: 0,
@@ -371,10 +370,10 @@ impl StreamingFlvDemux {
     /// too-large sample span instead of reporting them and carrying on. The
     /// default ([`new`](Self::new)) is best-effort.
     #[must_use]
-    pub fn strict() -> Self {
+    pub fn strict(amf0_limits: Amf0Limits) -> Self {
         Self {
             strict: true,
-            ..Self::new()
+            ..Self::new(amf0_limits)
         }
     }
 
@@ -639,6 +638,7 @@ impl StreamingFlvDemux {
                 tag_offset,
                 total,
                 &mut self.on_metadata,
+                self.amf0_limits,
                 &mut self.events,
                 &mut self.announced,
             )?;
@@ -854,6 +854,7 @@ impl StreamingFlvDemux {
             offset,
             header.total_len(),
             &mut self.on_metadata,
+            self.amf0_limits,
             &mut self.events,
             &mut self.announced,
         )?;
@@ -939,6 +940,7 @@ impl StreamingFlvDemux {
         offset: u64,
         tag_len: usize,
         on_metadata: &mut Option<OnMetadata>,
+        amf0_limits: Amf0Limits,
         events: &mut VecDeque<DemuxEvent>,
         announced: &mut bool,
     ) -> Result<(), FlvError> {
@@ -965,7 +967,7 @@ impl StreamingFlvDemux {
             ),
             tag_type::SCRIPT => {
                 if on_metadata.is_none() {
-                    *on_metadata = OnMetadata::parse_body(body, true).ok();
+                    *on_metadata = OnMetadata::parse_body(body, true, amf0_limits).ok();
                 }
                 Ok(())
             }
@@ -1307,6 +1309,11 @@ mod tests {
     }
 
     use super::*;
+
+    const TEST_AMF0_LIMITS: Amf0Limits = Amf0Limits {
+        max_depth: 32,
+        max_values: 4096,
+    };
     use alloc::vec;
     use broadcast_core::Serialize;
     use bytes::Bytes;
@@ -1503,7 +1510,7 @@ mod tests {
         body.extend_from_slice(&[0x00, 0x02, 0xDD, 0xEE]); // NAL: len 2
         write_tag(&mut out, tag_type::VIDEO, 0, &body);
 
-        let mut demux = StreamingFlvDemux::new();
+        let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         let mut events = feed_and_drain(&mut demux, &out).unwrap();
         events.extend(finish_and_drain(&mut demux));
 
@@ -1552,7 +1559,7 @@ mod tests {
         write_tag(&mut out, tag_type::VIDEO, 0, &body);
         write_tag(&mut out, tag_type::SCRIPT, 1, &[0, 0, 0, 0]);
 
-        let mut demux = StreamingFlvDemux::new();
+        let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         let events = feed_and_drain(&mut demux, &out)
             .expect("a NAL length past the tag is damage, not a fatal error");
         assert!(
@@ -1581,7 +1588,7 @@ mod tests {
     #[test]
     fn whole_buffer_one_feed_call_matches_one_shot_shape() {
         let flv = synthetic_avc_flv(4, 100);
-        let mut demux = StreamingFlvDemux::new();
+        let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         let mut events = feed_and_drain(&mut demux, &flv).unwrap();
         events.extend(finish_and_drain(&mut demux));
 
@@ -1610,13 +1617,13 @@ mod tests {
     fn chunked_feed_matches_whole_buffer_feed() {
         let flv = synthetic_avc_flv(6, 33);
 
-        let mut whole = StreamingFlvDemux::new();
+        let mut whole = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         let mut whole_events = feed_and_drain(&mut whole, &flv).unwrap();
         whole_events.extend(finish_and_drain(&mut whole));
         let whole_samples = video_samples(&whole_events);
 
         // Feed in arbitrary small chunks that don't align to tag boundaries.
-        let mut chunked = StreamingFlvDemux::new();
+        let mut chunked = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         let mut chunked_events = Vec::new();
         for chunk in flv.chunks(7) {
             chunked_events.extend(feed_and_drain(&mut chunked, chunk).unwrap());
@@ -1634,12 +1641,12 @@ mod tests {
     fn byte_at_a_time_feed_matches_whole_buffer_feed() {
         let flv = synthetic_avc_flv(5, 40);
 
-        let mut whole = StreamingFlvDemux::new();
+        let mut whole = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         let mut whole_events = feed_and_drain(&mut whole, &flv).unwrap();
         whole_events.extend(finish_and_drain(&mut whole));
         let whole_samples = video_samples(&whole_events);
 
-        let mut byte_demux = StreamingFlvDemux::new();
+        let mut byte_demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         let mut byte_events = Vec::new();
         for b in &flv {
             byte_events.extend(feed_and_drain(&mut byte_demux, core::slice::from_ref(b)).unwrap());
@@ -1658,7 +1665,7 @@ mod tests {
         // A generously large synthetic stream; if `pending` retained every
         // fed byte instead of draining completed tags, this would fail.
         let flv = synthetic_avc_flv(200, 10);
-        let mut demux = StreamingFlvDemux::new();
+        let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
 
         // Feed everything except the final tag's bytes, so we land exactly
         // on a tag boundary (no partial tag outstanding).
@@ -1691,7 +1698,7 @@ mod tests {
     fn bad_signature_is_an_error_not_a_panic() {
         let mut bad = flv_header();
         bad[0] = b'X'; // corrupt the "FLV" signature
-        let mut demux = StreamingFlvDemux::strict();
+        let mut demux = StreamingFlvDemux::strict(TEST_AMF0_LIMITS);
         let err = demux.feed(&bad).unwrap_err();
         assert!(matches!(err, FlvError::BadSignature(_)));
     }
@@ -1699,7 +1706,7 @@ mod tests {
     #[test]
     fn truncated_header_waits_without_erroring_or_panicking() {
         let flv = synthetic_avc_flv(2, 10);
-        let mut demux = StreamingFlvDemux::new();
+        let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         // Fewer bytes than the header needs: must not error, must not panic.
         demux.feed(&flv[..5]).unwrap();
         assert!(demux.poll_event().is_none());
@@ -1720,7 +1727,7 @@ mod tests {
         write_tag(&mut out, tag_type::VIDEO, 0, &seq_body);
         write_tag(&mut out, tag_type::SCRIPT, 1, &[0, 0, 0, 0]);
 
-        let mut demux = StreamingFlvDemux::new();
+        let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         let events = feed_and_drain(&mut demux, &out).expect("a corrupt avcC is damage");
         assert!(
             events
@@ -1762,7 +1769,7 @@ mod tests {
         write_tag(&mut out, tag_type::VIDEO, 0, &seq_body);
         write_tag(&mut out, tag_type::SCRIPT, 1, &[0, 0, 0, 0]);
 
-        let mut demux = StreamingFlvDemux::new();
+        let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         let events = feed_and_drain(&mut demux, &out).expect("a 0-SPS avcC is damage");
         assert!(
             events
@@ -1786,7 +1793,7 @@ mod tests {
         let fed_len = header.len();
         assert_eq!(fed_len, FLV_HEADER_LEN + PREV_TAG_SIZE_LEN);
 
-        let mut demux = StreamingFlvDemux::strict();
+        let mut demux = StreamingFlvDemux::strict(TEST_AMF0_LIMITS);
         let err = demux.feed(&header).unwrap_err();
         assert!(
             matches!(
@@ -1812,7 +1819,7 @@ mod tests {
         let mut out = header_declaring(0xFFFF_FFFF);
         write_tag(&mut out, tag_type::SCRIPT, 0, &[0, 0, 0, 0]);
 
-        let mut demux = StreamingFlvDemux::new();
+        let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         let events = feed_and_drain(&mut demux, &out).expect("a damaged header is not fatal");
         assert!(
             events.iter().any(|ev| matches!(
@@ -1843,7 +1850,7 @@ mod tests {
         write_tag(&mut out, tag_type::SCRIPT, 0, &[0, 0, 0, 0]);
         write_tag(&mut out, tag_type::SCRIPT, 0, &[0, 0, 0, 0]);
 
-        let mut demux = StreamingFlvDemux::new()
+        let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS)
             .with_max_resync_bytes(Some(NonZeroUsize::new(window).expect("a non-zero window")));
         let events = feed_and_drain(&mut demux, &out[..window]).expect("a damaged header");
         assert!(
@@ -1877,7 +1884,7 @@ mod tests {
             FLV_HEADER_LEN + PREV_TAG_SIZE_LEN + TAG_HEADER_LEN
         );
 
-        let mut demux = StreamingFlvDemux::new();
+        let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         demux.feed(&out).expect("a declared body is not an error");
         assert_eq!(
             demux.pending.len(),
@@ -1892,7 +1899,7 @@ mod tests {
         let mut out = flv_header();
         // An unrecognised tag type (not 8/9/18) with an arbitrary body.
         write_tag(&mut out, TagType::Reserved(0xAA), 0, &[1, 2, 3]);
-        let mut demux = StreamingFlvDemux::new();
+        let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         demux.feed(&out).unwrap();
         assert!(
             demux.poll_event().is_none(),
@@ -1918,7 +1925,7 @@ mod tests {
             body.push(i as u8);
             write_tag(&mut out, tag_type::VIDEO, start.wrapping_add(i * 40), &body);
         }
-        let mut demux = StreamingFlvDemux::new();
+        let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         let mut events = feed_and_drain(&mut demux, &out).unwrap();
         events.extend(finish_and_drain(&mut demux));
         let stamps: Vec<(Option<i64>, Option<u32>)> = events
@@ -1949,7 +1956,7 @@ mod tests {
         // `feed` call instead of latching `header_seen`, this would
         // mis-parse the first tag's bytes as another header attempt.
         let flv = synthetic_avc_flv(2, 25);
-        let mut demux = StreamingFlvDemux::new();
+        let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         let mut events = Vec::new();
         for b in &flv[..FLV_HEADER_LEN + PREV_TAG_SIZE_LEN] {
             events.extend(feed_and_drain(&mut demux, core::slice::from_ref(b)).unwrap());
@@ -1979,7 +1986,7 @@ mod tests {
         assert!(flv.len() > 100_000, "fixture is over 100 KB");
 
         // (a) Everything in one `feed` call.
-        let mut demux = StreamingFlvDemux::new();
+        let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         demux.feed(&flv).unwrap();
         while demux.poll_event().is_some() {}
         let one_shot = demux.bytes_moved;
@@ -1992,7 +1999,7 @@ mod tests {
         );
 
         // (b) One byte at a time — the same linear bound must hold.
-        let mut demux = StreamingFlvDemux::new();
+        let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         for b in &flv {
             demux.feed(core::slice::from_ref(b)).unwrap();
             while demux.poll_event().is_some() {}
@@ -2026,7 +2033,7 @@ mod tests {
     #[test]
     fn feed_bytes_moved_is_not_quadratic_in_the_tag_count() {
         let flv = synthetic_avc_flv(4_000, 1);
-        let mut demux = StreamingFlvDemux::new();
+        let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         demux.feed(&flv).unwrap();
         while demux.poll_event().is_some() {}
         let moved = demux.bytes_moved;
@@ -2046,7 +2053,7 @@ mod tests {
     #[test]
     fn split_tags_still_reassemble_after_the_single_drain_rewrite() {
         let flv = synthetic_avc_flv(30, 25);
-        let mut demux = StreamingFlvDemux::new();
+        let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         let mut events = Vec::new();
         let mut peak_pending = 0usize;
         for chunk in flv.chunks(7) {
@@ -2076,7 +2083,7 @@ mod tests {
         let trailer = flv.len() - 4;
         flv[trailer..trailer + 4].copy_from_slice(&0xDEAD_BEEFu32.to_be_bytes());
         flv.extend_from_slice(&vec![0u8; 1024]);
-        let mut demux = StreamingFlvDemux::new();
+        let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         demux
             .feed(&flv)
             .expect("a bad PreviousTagSize is framing damage, not a fatal error");
@@ -2105,7 +2112,7 @@ mod tests {
     fn a_tag_split_across_feeds_waits_without_error() {
         let mut flv = flv_header();
         write_tag(&mut flv, tag_type::SCRIPT, 0, &[]);
-        let mut demux = StreamingFlvDemux::new();
+        let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         // feed only part of the (single) tag body region: header + a few bytes
         let partial = &flv[..flv.len().min(FLV_HEADER_LEN + 3)];
         assert!(demux.feed(partial).is_ok());
@@ -2135,7 +2142,7 @@ mod tests {
         }
 
         write_tag(&mut out, tag_type::SCRIPT, 2, &[0, 0, 0, 0]);
-        let mut demux = StreamingFlvDemux::new();
+        let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         assert_eq!(
             demux.feed(&out),
             Err(FlvError::TimestampBackwards {
@@ -2192,7 +2199,7 @@ mod tests {
         assert_eq!(partial.len(), 16);
         flv.extend_from_slice(partial);
 
-        let mut demux = StreamingFlvDemux::new();
+        let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         demux.feed(&flv).expect("a trailing partial tag is fine");
         while demux.poll_event().is_some() {}
         assert_eq!(
@@ -2207,7 +2214,7 @@ mod tests {
     fn a_header_at_the_maximum_data_offset_is_accepted() {
         let mut flv = header_with_data_offset(u32::try_from(MAX_FLV_HEADER_LEN).unwrap());
         write_tag(&mut flv, tag_type::SCRIPT, 0, &[]);
-        let mut demux = StreamingFlvDemux::new();
+        let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         demux.feed(&flv).expect("a 1024-byte header is legal");
         assert!(demux.header_seen, "the maximum-size header is consumed");
     }
@@ -2215,7 +2222,7 @@ mod tests {
     #[test]
     fn a_header_past_the_maximum_data_offset_is_refused() {
         let flv = header_with_data_offset(u32::try_from(MAX_FLV_HEADER_LEN + 1).unwrap());
-        let mut demux = StreamingFlvDemux::strict();
+        let mut demux = StreamingFlvDemux::strict(TEST_AMF0_LIMITS);
         let err = demux.feed(&flv).expect_err("1025 bytes is past the bound");
         assert!(
             matches!(
@@ -2236,7 +2243,7 @@ mod tests {
         let flv = flv_header();
         let head = &flv[..FLV_HEADER_LEN + PREV_TAG_SIZE_LEN];
         assert_eq!(head.len(), 13);
-        let mut demux = StreamingFlvDemux::new();
+        let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         demux.feed(head).expect("13 bytes is a whole header");
         assert_eq!(demux.pending.len(), 0, "the header must not stall");
         assert_eq!(Stage::demand(&demux).want_bytes, TAG_HEADER_LEN);
@@ -2253,7 +2260,7 @@ mod tests {
     fn a_non_standard_header_is_consumed_at_its_first_tag_offset() {
         let flv = header_with_data_offset(20);
         assert_eq!(flv.len(), 24, "20-byte header + PreviousTagSize0");
-        let mut demux = StreamingFlvDemux::new();
+        let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         demux.feed(&flv).expect("a conformant 20-byte header");
         assert_eq!(demux.pending.len(), 0);
         assert!(demux.header_seen);
@@ -2264,7 +2271,7 @@ mod tests {
     /// trailing `PreviousTagSize`), and never 0.
     #[test]
     fn bytes_wanted_tracks_the_exact_missing_bytes() {
-        let mut demux = StreamingFlvDemux::new();
+        let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         assert_eq!(Stage::demand(&demux).want_bytes, 13, "fresh header");
 
         demux.feed(&[b'F', b'L', b'V', 1, 0]).expect("5 bytes");
@@ -2299,7 +2306,7 @@ mod tests {
     #[test]
     fn bytes_wanted_for_a_non_standard_header_is_never_zero() {
         let flv = header_with_data_offset(20);
-        let mut demux = StreamingFlvDemux::new();
+        let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         demux.feed(&flv[..13]).expect("13 of 24 header bytes");
         // The declared `DataOffset` cannot be trusted yet, so the demand falls
         // back to the honest minimum: at least one more byte, never 0.
@@ -2321,7 +2328,7 @@ mod tests {
         for len in [0usize, 1, 2, 4] {
             let mut out = flv_header();
             write_tag(&mut out, tag_type::VIDEO, 0, &vec![0x17u8; len]);
-            let mut demux = StreamingFlvDemux::new();
+            let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
             let events = feed_and_drain(&mut demux, &out).expect("a short body is skipped");
             assert!(events.is_empty(), "len {len} must produce no event");
             assert_eq!(demux.pending.len(), 0, "len {len}");
@@ -2333,7 +2340,7 @@ mod tests {
     fn an_empty_avc_sequence_header_is_ignored() {
         let mut out = flv_header();
         write_tag(&mut out, tag_type::VIDEO, 0, &[0x17, 0x00, 0, 0, 0]);
-        let mut demux = StreamingFlvDemux::new();
+        let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         let events = feed_and_drain(&mut demux, &out).expect("ignored, not an error");
         assert!(events.is_empty(), "no TrackAdded from an empty header");
     }
@@ -2348,7 +2355,7 @@ mod tests {
         write_tag(&mut out, tag_type::VIDEO, 0, &seq);
         write_tag(&mut out, tag_type::VIDEO, 0, &[0x17, 0x01, 0, 0, 0]);
 
-        let mut demux = StreamingFlvDemux::new();
+        let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         let mut events = feed_and_drain(&mut demux, &out).expect("a 5-byte body is legal");
         events.extend(finish_and_drain(&mut demux));
         assert_eq!(
@@ -2365,7 +2372,7 @@ mod tests {
         for len in [0usize, 1] {
             let mut out = flv_header();
             write_tag(&mut out, tag_type::AUDIO, 0, &vec![0xAFu8; len]);
-            let mut demux = StreamingFlvDemux::new();
+            let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
             let events = feed_and_drain(&mut demux, &out).expect("a short body is skipped");
             assert!(events.is_empty(), "len {len} must produce no event");
         }
@@ -2382,7 +2389,7 @@ mod tests {
             &[0xAF, aac_packet_type::raw()],
         );
 
-        let mut demux = StreamingFlvDemux::new();
+        let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         let mut events = feed_and_drain(&mut demux, &out).expect("an empty AAC raw tag");
         events.extend(finish_and_drain(&mut demux));
         let samples = events

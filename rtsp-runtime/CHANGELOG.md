@@ -8,6 +8,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- `PlayPlan::from_describe` and `AsyncRtspClient::start_play` take `max_setups` (the number of media sections set up), which `from_describe` used to fill with `usize::MAX`.
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403). The `broadcast-common` dependency is removed; `Timeouts::default()` is gone, so callers pass `Timeouts::new(..)`.
 - The session bounds are the caller's (#4389, #4427): `RtspLimits` (head, message and inbound bytes, pending requests, session warnings, keepalive floor, pending media frames, drain items, auth retries, challenges read) is a required field of `RtspClientConfig::new(limits)`, `RtspServerConfig::new(limits, timeouts)` and, through the session, `RtspClientIoConfig::new(session, timeouts)`. `RtspClientConfig`, `RtspServerConfig`, `RtspClientIoConfig` and `ClientSession` have no `Default`; `MAX_INBOUND_BYTES`, `MAX_PENDING_REQUESTS`, `MAX_SESSION_WARNINGS`, `MIN_KEEPALIVE_INTERVAL` and `MAX_TRACKS` are deleted. `RtspLimits::validate` refuses a zero bound as `Error::InvalidLimits`; `ClientSession::set_credentials` and `ClientSession::limits` are added. The stale-challenge reader is `broadcast_auth::is_stale_challenge`.
 - `ClientEvent` gains `Damage(Box<broadcast_core::damage::Damage>)`: the one

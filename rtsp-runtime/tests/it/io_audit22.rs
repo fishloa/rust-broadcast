@@ -102,9 +102,10 @@ async fn a_play_answered_with_an_error_fails_start_play() {
 
         let mut c = client(client_io);
         let url = Url::parse(URI).expect("a URL");
-        let outcome = tokio::time::timeout(Duration::from_secs(5), c.start_play(&url, 0))
-            .await
-            .expect("start_play hung");
+        let outcome =
+            tokio::time::timeout(Duration::from_secs(5), c.start_play(&url, 0, usize::MAX))
+                .await
+                .expect("start_play hung");
         match outcome {
             Err(Error::UnexpectedResponse {
                 method,

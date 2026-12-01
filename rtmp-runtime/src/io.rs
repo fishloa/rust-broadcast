@@ -51,13 +51,10 @@ pub struct RtmpServerConfig {
 }
 
 impl RtmpServerConfig {
-    /// A config with the default session settings and the caller's `timeouts`.
+    /// A config with the caller's `session` settings and `timeouts`.
     #[must_use]
-    pub fn new(timeouts: Timeouts) -> Self {
-        RtmpServerConfig {
-            session: crate::server::RtmpServerConfig::default(),
-            timeouts,
-        }
+    pub fn new(session: crate::server::RtmpServerConfig, timeouts: Timeouts) -> Self {
+        RtmpServerConfig { session, timeouts }
     }
 
     /// Replace [`RtmpServerConfig::session`].
@@ -307,22 +304,30 @@ impl RtmpConnection<BoxStream> {
 }
 
 /// What an [`AsyncRtmpClient`] is configured by: the publish target and the
-/// [`Timeouts`] on every awaited I/O. Build it with `RtmpClientConfig::new` and
-/// `with_timeouts`.
+/// session settings and the [`Timeouts`] on every awaited I/O. Build it with
+/// `RtmpClientConfig::new` and `with_timeouts`.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct RtmpClientConfig {
     /// The server to publish to (app, stream key, `tcUrl`).
     pub target: RtmpTarget,
+    /// The settings the [`ClientSession`] is built from; `app`, `stream_key` and `tc_url` are
+    /// replaced by the `target`'s.
+    pub session: SessionClientConfig,
     /// Bounds on every awaited I/O; `connect` bounds the DNS lookup and TCP
     /// connect.
     pub timeouts: Timeouts,
 }
 
 impl RtmpClientConfig {
-    /// A config publishing to `target`, bounded by the caller's `timeouts`.
-    pub fn new(target: RtmpTarget, timeouts: Timeouts) -> Self {
-        RtmpClientConfig { target, timeouts }
+    /// A config publishing to `target` with the caller's `session` settings, bounded by the
+    /// caller's `timeouts`.
+    pub fn new(target: RtmpTarget, session: SessionClientConfig, timeouts: Timeouts) -> Self {
+        RtmpClientConfig {
+            target,
+            session,
+            timeouts,
+        }
     }
 
     /// Replace [`RtmpClientConfig::timeouts`].
@@ -370,12 +375,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRtmpClient<S> {
     /// target); the handshake bytes are queued and go out with the first call
     /// that flushes.
     pub fn from_stream(stream: S, config: RtmpClientConfig) -> Self {
-        let cfg = SessionClientConfig {
-            app: config.target.app.clone(),
-            stream_key: config.target.stream_key.clone(),
-            tc_url: Some(config.target.tc_url().to_owned()),
-            ..SessionClientConfig::default()
-        };
+        let mut cfg = config.session;
+        cfg.app = config.target.app.clone();
+        cfg.stream_key = config.target.stream_key.clone();
+        cfg.tc_url = Some(config.target.tc_url().to_owned());
         let mut codec = ClientCodec::new(ClientSession::new(cfg));
         let c0c1 = codec.session_mut().start();
         let mut framed = Framed::new(stream, codec);
@@ -546,9 +549,12 @@ mod tests {
         let fixture = std::fs::read(test_fixtures::path(FIXTURE))
             .expect("read ../fixtures/rtmp/obs-publish.bin");
 
-        let server = AsyncRtmpServer::bind("127.0.0.1:0", RtmpServerConfig::new(timeouts()))
-            .await
-            .expect("bind ephemeral loopback port");
+        let server = AsyncRtmpServer::bind(
+            "127.0.0.1:0",
+            RtmpServerConfig::new(crate::server::RtmpServerConfig::default(), timeouts()),
+        )
+        .await
+        .expect("bind ephemeral loopback port");
         let addr = server.local_addr().expect("local_addr");
 
         // Client task: play back the captured publisher's raw bytes, and
@@ -631,9 +637,12 @@ mod tests {
     /// reuses the first's chunk-stream basic header via a type-2/3 header).
     #[tokio::test]
     async fn encode_then_write_frames_decode_on_the_server_with_header_compression() {
-        let server = AsyncRtmpServer::bind("127.0.0.1:0", RtmpServerConfig::new(timeouts()))
-            .await
-            .expect("bind");
+        let server = AsyncRtmpServer::bind(
+            "127.0.0.1:0",
+            RtmpServerConfig::new(crate::server::RtmpServerConfig::default(), timeouts()),
+        )
+        .await
+        .expect("bind");
         let addr = server.local_addr().expect("addr");
         let target = RtmpTarget::from_parts(&format!("rtmp://{addr}/live"), "live", "testkey")
             .expect("target");
@@ -664,11 +673,13 @@ mod tests {
             medias
         });
 
-        let config = RtmpClientConfig::new(target.clone(), timeouts()).with_timeouts(
-            timeouts()
-                .with_connect(Duration::from_secs(30))
-                .with_handshake(Duration::from_secs(30)),
-        );
+        let config =
+            RtmpClientConfig::new(target.clone(), SessionClientConfig::default(), timeouts())
+                .with_timeouts(
+                    timeouts()
+                        .with_connect(Duration::from_secs(30))
+                        .with_handshake(Duration::from_secs(30)),
+                );
         assert_eq!(config.target.stream_key, "testkey");
         let mut client = AsyncRtmpClient::connect(config).await.expect("connect");
         client.publish().await.expect("publish");

@@ -8,7 +8,6 @@
 use std::time::Duration;
 
 use srt_runtime::Error;
-use srt_runtime::handshake_sm::HandshakeConfig;
 use srt_runtime::io::SrtSocket;
 use tokio::net::UdpSocket;
 
@@ -23,7 +22,7 @@ async fn two_rendezvous_sockets_connect_and_exchange_data() {
             sock_a,
             b_addr,
             srt_runtime::io::SrtSocketConfig::new(
-                HandshakeConfig::default(),
+                crate::handshake_config(),
                 crate::io_support::io_config(),
             )
             .with_io(crate::io_support::io_config()),
@@ -32,7 +31,7 @@ async fn two_rendezvous_sockets_connect_and_exchange_data() {
             sock_b,
             a_addr,
             srt_runtime::io::SrtSocketConfig::new(
-                HandshakeConfig::default(),
+                crate::handshake_config(),
                 crate::io_support::io_config(),
             )
             .with_io(crate::io_support::io_config()),
@@ -72,7 +71,7 @@ async fn rendezvous_without_a_peer_times_out() {
         sock_a,
         b_addr,
         srt_runtime::io::SrtSocketConfig::new(
-            HandshakeConfig::default(),
+            crate::handshake_config(),
             crate::io_support::io_config(),
         )
         .with_io(crate::io_support::io_config().with_timeouts(
@@ -103,7 +102,7 @@ async fn rendezvous_retransmits_the_wavehand_after_the_retransmit_period() {
         local,
         peer_addr,
         srt_runtime::io::SrtSocketConfig::new(
-            HandshakeConfig::default(),
+            crate::handshake_config(),
             crate::io_support::io_config(),
         )
         .with_io(crate::io_support::io_config()),

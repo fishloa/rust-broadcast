@@ -46,10 +46,11 @@ const fn us(v: u64) -> Duration {
 }
 
 fn controller() -> BufferController {
-    let d = ControllerConfig::default();
-    let mut p = PolicyConfig::default();
+    let d = crate::support::controller_config();
+    let mut p = PolicyConfig::DEFAULT;
     p.initial = us(500_000);
-    let cfg = ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after).unwrap();
+    let cfg =
+        ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after, 16, 16).unwrap();
     BufferController::new(cfg, None).unwrap()
 }
 
@@ -126,7 +127,11 @@ fn log(name: &str) -> Option<InputLog> {
         &format!("logs/buffering/tf1-start-2026-11-08-{name}-apple-tv.lb.csv"),
         "buffering-runtime reregistered_track_start",
     )?;
-    let mut log = InputLog::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let mut log = InputLog::parse(
+        &std::fs::read_to_string(path).unwrap(),
+        crate::support::controller_config(),
+    )
+    .unwrap();
     log.rebase();
     Some(log)
 }

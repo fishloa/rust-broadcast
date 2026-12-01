@@ -39,9 +39,18 @@ pub mod rtt;
 mod sender;
 pub mod seq;
 
-pub use receiver::{FeedOutcome, Receiver};
+pub use receiver::{FeedOutcome, Receiver, ReceiverBounds};
 pub use rtt::RttEstimator;
-pub use sender::Sender;
+pub use sender::{Sender, SenderBounds};
+
+/// Both ARQ halves' bounds, as a link takes them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ArqBounds {
+    /// The receiving half's bounds.
+    pub receiver: ReceiverBounds,
+    /// The sending half's bounds.
+    pub sender: SenderBounds,
+}
 
 use crate::packet::number::SrtTimestamp;
 use broadcast_core::stage::Instant;

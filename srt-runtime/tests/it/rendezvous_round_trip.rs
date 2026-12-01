@@ -82,8 +82,8 @@ fn run_rendezvous(a: &mut RendezvousHandshake, b: &mut RendezvousHandshake) {
 
 #[test]
 fn two_rendezvous_peers_converge_on_connected_with_matching_params() {
-    let config_a = HandshakeConfig::default().with_latency(Duration::from_millis(180));
-    let config_b = HandshakeConfig::default().with_latency(Duration::from_millis(250));
+    let config_a = crate::handshake_config().with_latency(Duration::from_millis(180));
+    let config_b = crate::handshake_config().with_latency(Duration::from_millis(250));
 
     let mut a = RendezvousHandshake::new(PEER_A_SOCKET_ID, PEER_A_COOKIE, config_a);
     let mut b = RendezvousHandshake::new(PEER_B_SOCKET_ID, PEER_B_COOKIE, config_b);
@@ -122,8 +122,8 @@ fn two_rendezvous_peers_converge_on_connected_with_matching_params() {
 
 #[test]
 fn cookie_contest_resolves_per_libsrt_signed_semantics() {
-    let mut a = RendezvousHandshake::new(1, PEER_A_COOKIE, HandshakeConfig::default());
-    let mut b = RendezvousHandshake::new(2, PEER_B_COOKIE, HandshakeConfig::default());
+    let mut a = RendezvousHandshake::new(1, PEER_A_COOKIE, crate::handshake_config());
+    let mut b = RendezvousHandshake::new(2, PEER_B_COOKIE, crate::handshake_config());
 
     let wave_a = a.start().unwrap();
     let wave_b = b.start().unwrap();
@@ -142,7 +142,7 @@ fn cookie_contest_resolves_per_libsrt_signed_semantics() {
 
 #[test]
 fn malformed_packet_fed_mid_flow_yields_structured_error_not_panic() {
-    let mut a = RendezvousHandshake::new(1, PEER_A_COOKIE, HandshakeConfig::default());
+    let mut a = RendezvousHandshake::new(1, PEER_A_COOKIE, crate::handshake_config());
     a.start().unwrap();
 
     // Get `a` into Attention (Initiator) first.
@@ -196,7 +196,7 @@ fn malformed_packet_fed_mid_flow_yields_structured_error_not_panic() {
 /// Runs the Rendezvous exchange between a default peer and one built from
 /// `peer_config`, returning `(connected, rejected)` as seen by the default one.
 fn rendezvous_with_peer(peer_config: HandshakeConfig) -> (bool, bool) {
-    let mut a = RendezvousHandshake::new(0x1111, PEER_A_COOKIE, HandshakeConfig::default());
+    let mut a = RendezvousHandshake::new(0x1111, PEER_A_COOKIE, crate::handshake_config());
     let mut b = RendezvousHandshake::new(0x2222, PEER_B_COOKIE, peer_config);
     let _ = a.start().unwrap();
     let wave = b.start().unwrap();
@@ -227,7 +227,7 @@ fn rendezvous_with_peer(peer_config: HandshakeConfig) -> (bool, bool) {
 #[test]
 fn rendezvous_rejects_a_peer_isn_wider_than_31_bits() {
     let (connected, rejected) =
-        rendezvous_with_peer(HandshakeConfig::default().with_initial_seq_number(0xFFFF_FFFF));
+        rendezvous_with_peer(crate::handshake_config().with_initial_seq_number(0xFFFF_FFFF));
     assert!(
         rejected && !connected,
         "peer ISN 0xFFFF_FFFF accepted: connected={connected} rejected={rejected}"
@@ -237,8 +237,8 @@ fn rendezvous_rejects_a_peer_isn_wider_than_31_bits() {
 #[test]
 fn rendezvous_rejects_a_peer_advertising_zero_mtu_or_flow_window() {
     for bad in [
-        HandshakeConfig::default().with_mtu(0),
-        HandshakeConfig::default().with_max_flow_window_size(0),
+        crate::handshake_config().with_mtu(0),
+        crate::handshake_config().with_max_flow_window_size(0),
     ] {
         let (connected, rejected) = rendezvous_with_peer(bad);
         assert!(rejected && !connected, "connected={connected}");

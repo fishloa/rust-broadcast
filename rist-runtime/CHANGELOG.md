@@ -6,6 +6,7 @@ All notable changes to this crate will be documented in this file.
 
 ### Breaking
 
+- `arq::ArqConfig` no longer implements `Default`: name the choice with `ArqConfig::appendix_b_defaults()` (TR-06-1 Appendix B's informative suggestions) or build the value.
 - `RistSenderCompound` and `RistReceiverCompound` are checked layouts over `rtp_packet::rtcp` values, not a model of their own: the public `report`, `report_padding`, `cname`, `nacks`, `range_nacks`, `rtt_echo` and `unknown` fields are gone. Build one with `new(report, cname)` and `with_nack` / `with_range_nack` / `with_rtt_echo` / `with_packet`, read it with `report()`, `cname()`, `nacks()`, `range_nacks()`, `rtt_echo()` and `packets()` (the sub-packets after the report, in wire order, each carrying its own padding), and hand it on with `into_compound()` / `from_compound()` (#4435).
 - `UnknownPacket` and its wire-position side channel are deleted: a sub-packet the crate does not type is `rtp_packet::rtcp::RtcpPacket::Unknown` (a malformed one too) at its index in `packets()`.
 - A non-zero report padding fill is preserved instead of refused with `InvalidPaddingCount`; a padded SDES carries its CNAME instead of being set aside, and a padded Generic NACK is a typed `GenericNack` with its padding.

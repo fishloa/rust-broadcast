@@ -131,12 +131,19 @@ pub struct PlanInput<'a> {
     pub dynamic: Option<DynamicContext>,
     /// The parsed `sidx` and the anchor offset (SegmentBase only).
     pub index: Option<(&'a SegmentIndexBox, u64)>,
+    /// The caller's bound on a `SegmentTimeline`'s expanded segment count.
+    pub max_timeline_segments: u64,
 }
 
 impl<'a> PlanInput<'a> {
     /// A static plan starting at 0 with no known end.
     #[must_use]
-    pub fn new(representation_id: &'a str, bandwidth: u64, info: &'a SegmentInfo) -> Self {
+    pub fn new(
+        representation_id: &'a str,
+        bandwidth: u64,
+        info: &'a SegmentInfo,
+        max_timeline_segments: u64,
+    ) -> Self {
         Self {
             representation_id,
             bandwidth,
@@ -145,6 +152,7 @@ impl<'a> PlanInput<'a> {
             period_end: None,
             dynamic: None,
             index: None,
+            max_timeline_segments,
         }
     }
 }
@@ -346,7 +354,7 @@ impl SegmentPlan {
         let pd_ticks = pd_us.map(|d| us_to_ticks_ceil(d, ts));
         let (kind, len_cap) = if let Some(tl) = &m.timeline {
             let end = period_end_media_ticks(m, input, pd_ticks);
-            let idx = TimelineIndex::build(tl, m.start_number, end)?;
+            let idx = TimelineIndex::build(tl, m.start_number, end, input.max_timeline_segments)?;
             let cap = m.end_number.map(|en| idx.count_up_to_number(en));
             (Kind::Timeline(idx), cap)
         } else if let Some(d) = m.duration {
@@ -415,7 +423,12 @@ impl SegmentPlan {
         let timeline = match &m.timeline {
             Some(tl) => {
                 let end = period_end_media_ticks(m, input, pd_ticks);
-                Some(TimelineIndex::build(tl, m.start_number, end)?)
+                Some(TimelineIndex::build(
+                    tl,
+                    m.start_number,
+                    end,
+                    input.max_timeline_segments,
+                )?)
             }
             None => None,
         };
@@ -831,9 +844,16 @@ mod tests {
         );
         let m = Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
             .unwrap_or_else(|e| panic!("{e}\n{xml}"));
-        plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::default())
-            .unwrap_or_else(|e| panic!("{e}"))
-            .plan
+        plan_representation(
+            &m,
+            RepRef::at(0, 0, 0),
+            &PlanOptions::new(crate::limits::AddressBounds {
+                max_timeline_segments: 1_000_000,
+                max_base_candidates: 64,
+            }),
+        )
+        .unwrap_or_else(|e| panic!("{e}"))
+        .plan
     }
 
     #[test]

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `file_stream::FileStreamLimits` gains `flv: rtmp_runtime::amf0::Amf0Limits` (the FLV stage's AMF0 bounds); `ingress` follows `broadcast-net`'s `RetryLimit` for `ReconnectPolicy`.
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403). `ReconnectPolicy::default()` is gone: pass `ReconnectPolicy::new` or `ReconnectPolicy::doubling`.
 - `SegmenterConfig::new` takes a `SegmenterTargets { target_duration, part_target, window_segments_cap }`; the 1 s, 250 ms and eight-segment starting values are gone. `TsSessionLimits` gains the required `read_bytes`, and `ts_session::MAX_TS_READ` is deleted. `ArchiveOverrun` no longer implements `Default`: the pinning cursor's overrun policy is always chosen. #4489
 - The remaining library-chosen bounds are the caller's (#4380): `TrunkLimits` gains `handover_log_capacity`, `track_change_log_capacity` and `stall_ingest_max_wait`; `SegmenterLimits` gains `leader_duration_history` (`audio::LEADER_DURATION_HISTORY` is deleted); `FileStreamLimits` gains `max_samples_per_drain` (`file_source::MAX_SAMPLES_PER_DRAIN` and `FILE_TIMED_RING` are deleted); `RetentionDriver::new` takes `max_cold_window` and `retention::MAX_COLD_WINDOW` is deleted.

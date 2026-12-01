@@ -93,7 +93,13 @@ fn sidx_of(
         return Err("not a SegmentBase Representation".into());
     };
     let range = base.index_range.ok_or("SegmentBase without indexRange")?;
-    let cands = dash_runtime::mpd::urls::representation_candidates(mpd, period, set, rep);
+    let cands = dash_runtime::mpd::urls::representation_candidates(
+        mpd,
+        period,
+        set,
+        rep,
+        ADDRESS_BOUNDS.max_base_candidates,
+    );
     let resolved = cands[0]
         .resolve(Some(doc), "")
         .map_err(|_| "unresolvable BaseURL")?;
@@ -134,14 +140,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for (si, set) in period.adaptation_sets.iter().enumerate() {
             for (ri, rep) in set.representations.iter().enumerate() {
                 let at = RepRef::at(pi, si, ri);
-                let mut planned = plan_representation(&mpd, at, &PlanOptions::default());
+                let mut planned = plan_representation(&mpd, at, &PlanOptions::new(ADDRESS_BOUNDS));
                 let sidx;
                 if let Err(PlanError::Address(AddressError::IndexRequired)) = &planned {
                     sidx = sidx_of(&mpd, at, &doc)?;
                     planned = plan_representation(
                         &mpd,
                         at,
-                        &PlanOptions::default().with_index(&sidx.0, sidx.1),
+                        &PlanOptions::new(ADDRESS_BOUNDS).with_index(&sidx.0, sidx.1),
                     );
                 }
                 match planned {
@@ -198,3 +204,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     Ok(())
 }
+
+const ADDRESS_BOUNDS: dash_runtime::limits::AddressBounds = dash_runtime::limits::AddressBounds {
+    max_timeline_segments: 1_000_000,
+    max_base_candidates: 64,
+};

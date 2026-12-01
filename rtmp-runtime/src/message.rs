@@ -17,7 +17,7 @@ use broadcast_core::{Parse, Serialize};
 use core::time::Duration;
 
 use crate::RtmpError;
-use crate::chunk::{MAX_CHUNK_SIZE, Message};
+use crate::chunk::Message;
 use crate::ids::{ChunkStreamId, MessageStreamId, SequenceNumber, Timestamp};
 use alloc::vec::Vec;
 
@@ -249,15 +249,10 @@ impl ChunkSize {
     }
 
     /// Construct a validated chunk size: `1..=0x7FFF_FFFF` (the 31-bit wire
-    /// field, §5.4.1) and within this engine's [`MAX_CHUNK_SIZE`] ceiling.
-    ///
-    /// The ceiling is enforced here rather than by clamping later, so the
-    /// engine never adopts a chunk size other than the one announced.
+    /// field, §5.4.1). A caller's own ceiling is enforced where a peer's
+    /// announcement is adopted, [`ChunkAssembler::adopt_peer_chunk_size`](crate::chunk::ChunkAssembler::adopt_peer_chunk_size).
     pub const fn try_new(value: u32) -> Result<Self> {
         if value == 0 || value & SET_CHUNK_SIZE_RESERVED_MASK != 0 {
-            return Err(RtmpError::chunk_size_out_of_range(value));
-        }
-        if value > MAX_CHUNK_SIZE {
             return Err(RtmpError::chunk_size_out_of_range(value));
         }
         Ok(Self(value))
@@ -1229,7 +1224,8 @@ mod tests {
         let wire = ChunkWriter::new().write(&message).expect("write");
         // Basic header (1) + three 24-bit header fields before the type id.
         assert_eq!(wire[7], 99, "the wire carries the raw message type id");
-        let mut assembler = crate::chunk::ChunkAssembler::new();
+        let mut assembler =
+            crate::chunk::ChunkAssembler::new(crate::test_support::TEST_CHUNK_LIMITS);
         assert_eq!(assembler.push(&wire).expect("push"), vec![message]);
     }
 }

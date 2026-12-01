@@ -35,7 +35,8 @@ fuzz_target!(|data: &[u8]| {
         let mut written = vec![0u8; broadcast_core::Serialize::serialized_len(&entry)];
         let _ = broadcast_core::Serialize::serialize_into(&entry, &mut written);
         if entry.is_multi_key() {
-            let _ = isobmff::cenc::MultiKeySampleInfo::parse_at(body, 0, flags & 2 != 0, entry.keys());
+            let _ =
+                isobmff::cenc::MultiKeySampleInfo::parse_at(body, 0, flags & 2 != 0, entry.keys());
         }
     }
     // The full-box entry points too (they re-read version/flags from the bytes).

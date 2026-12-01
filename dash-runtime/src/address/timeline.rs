@@ -3,9 +3,8 @@
 //! A timeline is never expanded into one entry per segment: each `S` becomes
 //! one run `(first time, first number, duration, count)` and a segment is
 //! found by binary search. A `@r` of four billion therefore costs one run;
-//! the total is still bounded by
-//! [`crate::limits::MAX_TIMELINE_SEGMENTS`] so index arithmetic cannot
-//! overflow.
+//! the total is still bounded by the caller's `max_segments` so index
+//! arithmetic cannot overflow.
 //!
 //! Rules (5.3.9.6.1, restated in `private/specs-verified/dash/docs-specs/23009-1/05-3-9-6-segment-timeline.md`):
 //! `@t` is absolute and never smaller than the previous run's end; absent, a
@@ -16,7 +15,6 @@
 //! reading the workspace's former second reader used, pinned by
 //! `vectors::timeline_numbers_gaps_negative_r_and_n`).
 
-use crate::limits::MAX_TIMELINE_SEGMENTS;
 use broadcast_dash::SegmentTimeline;
 
 use super::AddressError;
@@ -92,6 +90,7 @@ impl TimelineIndex {
         timeline: &SegmentTimeline,
         start_number: u64,
         period_end_ticks: Option<u64>,
+        max_segments: u64,
     ) -> Result<Self, AddressError> {
         if let Some(u) = timeline.unsupported {
             return Err(AddressError::Unsupported(u));
@@ -137,8 +136,7 @@ impl TimelineIndex {
                     None => 1,
                 }
             };
-            if count > MAX_TIMELINE_SEGMENTS || total.saturating_add(count) > MAX_TIMELINE_SEGMENTS
-            {
+            if count > max_segments || total.saturating_add(count) > max_segments {
                 return Err(AddressError::TimelineTooLong {
                     count_hint: total.saturating_add(count),
                 });

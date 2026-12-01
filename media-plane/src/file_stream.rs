@@ -113,6 +113,8 @@ pub struct FileStreamLimits {
     pub ts: TsDemuxLimits,
     /// The Program Stream stage's hostile-input bounds.
     pub ps: PsDemuxLimits,
+    /// The AMF0 bounds the FLV stage reads an `onMetaData` body under.
+    pub flv: rtmp_runtime::amf0::Amf0Limits,
 }
 
 /// One input to [`StreamingFileSession`]: the next file bytes, or the end of
@@ -203,7 +205,7 @@ impl Demux {
     fn new(container: StreamContainer, limits: &FileStreamLimits) -> Self {
         match container {
             StreamContainer::MpegTs => Demux::Ts(StreamingTsDemux::new(limits.ts)),
-            StreamContainer::Flv => Demux::Flv(StreamingFlvDemux::new()),
+            StreamContainer::Flv => Demux::Flv(StreamingFlvDemux::new(limits.flv)),
             StreamContainer::Mp4 => Demux::Mp4(Box::new(Mp4Demux::seekable(limits.mp4.clone()))),
             StreamContainer::MpegPs => Demux::Ps(StreamingPsDemux::new(limits.ps)),
             StreamContainer::Matroska => {

@@ -133,6 +133,11 @@ const DASH_TIMINGS: broadcast_client::DashTimings = broadcast_client::DashTiming
 const DASH_BOUNDS: broadcast_client::DashBounds = broadcast_client::DashBounds {
     rotate_after_failures: 2,
     max_remembered_done: 4096,
+    address: dash_runtime::limits::AddressBounds {
+        max_timeline_segments: 1_000_000,
+        max_base_candidates: 64,
+    },
+    utc_max_body_bytes: 4 * 1024,
 };
 
 /// Elements the Smooth manifest may hold.
@@ -183,6 +188,115 @@ pub fn smooth_tuning() -> smooth_runtime::SmoothTuning {
 pub fn dash_config() -> DashConfig {
     DashConfig::new(DASH_TIMINGS, DASH_BOUNDS)
 }
+/// The RTMP chunk bounds every RTMP session of this crate holds its peer to.
+pub const RTMP_CHUNK_LIMITS: rtmp_runtime::chunk::ChunkLimits = rtmp_runtime::chunk::ChunkLimits {
+    max_chunk_size: 16 * 1024 * 1024,
+    max_message_len: 8 * 1024 * 1024,
+    max_csids: 64,
+    max_in_progress_bytes: 16 * 1024 * 1024,
+};
+/// The RTMP AMF0 bounds every RTMP session of this crate decodes under.
+pub const RTMP_AMF0_LIMITS: rtmp_runtime::amf0::Amf0Limits = rtmp_runtime::amf0::Amf0Limits {
+    max_depth: 32,
+    max_values: 4096,
+};
+/// The inbound command body an RTMP ingest parses before refusing it.
+pub const RTMP_MAX_COMMAND_LEN: usize = 64 * 1024;
+/// Publishes with a wrong stream key tolerated on one RTMP ingest connection.
+pub const RTMP_MAX_FAILED_PUBLISH_ATTEMPTS: u32 = 3;
+/// Chunk size an RTMP session announces.
+pub const RTMP_CHUNK_SIZE: u32 = 4096;
+/// Window Acknowledgement Size an RTMP session announces.
+pub const RTMP_WINDOW_ACK_SIZE: u32 = 2_500_000;
+/// Set Peer Bandwidth an RTMP ingest announces.
+pub const RTMP_PEER_BANDWIDTH: u32 = 2_500_000;
+/// Playback buffer an RTMP pull announces before `play`.
+pub const RTMP_PLAY_BUFFER: Duration = Duration::from_secs(3);
+
+/// The sans-IO session settings of an RTMP ingest (server) session.
+pub fn rtmp_server_session_config() -> rtmp_runtime::server::RtmpServerConfig {
+    rtmp_runtime::server::RtmpServerConfig::new(
+        rtmp_runtime::server::ServerLimits {
+            chunk: RTMP_CHUNK_LIMITS,
+            amf0: RTMP_AMF0_LIMITS,
+            max_command_len: RTMP_MAX_COMMAND_LEN,
+            max_failed_publish_attempts: RTMP_MAX_FAILED_PUBLISH_ATTEMPTS,
+        },
+        RTMP_CHUNK_SIZE,
+        RTMP_WINDOW_ACK_SIZE,
+        RTMP_PEER_BANDWIDTH,
+    )
+}
+
+/// The sans-IO session settings of an RTMP publish (client) session.
+pub fn rtmp_client_session_config() -> rtmp_runtime::client::RtmpClientConfig {
+    rtmp_runtime::client::RtmpClientConfig::new(
+        rtmp_runtime::client::ClientLimits {
+            chunk: RTMP_CHUNK_LIMITS,
+            amf0: RTMP_AMF0_LIMITS,
+        },
+        RTMP_CHUNK_SIZE,
+        RTMP_WINDOW_ACK_SIZE,
+        RTMP_PLAY_BUFFER,
+    )
+}
+
+/// The RTMP pull bounds `config` carries.
+pub const RTMP_PLAY_BOUNDS: broadcast_client::bounds::RtmpPlayBounds =
+    broadcast_client::bounds::RtmpPlayBounds {
+        limits: rtmp_runtime::client::ClientLimits {
+            chunk: RTMP_CHUNK_LIMITS,
+            amf0: RTMP_AMF0_LIMITS,
+        },
+        chunk_size: RTMP_CHUNK_SIZE,
+        window_ack_size: RTMP_WINDOW_ACK_SIZE,
+        play_buffer: RTMP_PLAY_BUFFER,
+    };
+
+/// The SRT ARQ bounds every SRT connection of this crate runs on.
+pub const SRT_ARQ_BOUNDS: srt_runtime::arq::ArqBounds = srt_runtime::arq::ArqBounds {
+    receiver: srt_runtime::arq::ReceiverBounds {
+        max_tracked_window: 1 << 18,
+        max_pending_skips: 1024,
+        max_outstanding_acks: 1024,
+    },
+    sender: srt_runtime::arq::SenderBounds {
+        max_nak_seqs_per_packet: 1 << 16,
+        min_retransmit_interval: Duration::from_millis(20),
+    },
+};
+/// Capacity of an SRT connection's inbound-datagram channel.
+pub const SRT_RX_CHANNEL_CAPACITY: usize = 4096;
+/// Capacity of an SRT listener's unrouted-datagram queue.
+pub const SRT_UNROUTED_CHANNEL_CAPACITY: usize = 1024;
+
+const SRT_MTU: u32 = 1500;
+const SRT_FLOW_WINDOW: u32 = 8192;
+const SRT_HANDSHAKE_RETRANSMIT_AFTER: Duration = Duration::from_micros(83_333);
+const SRT_HANDSHAKE_MAX_RETRIES: u32 = 12;
+const SI_GATE_CAPACITY: core::num::NonZeroUsize = match core::num::NonZeroUsize::new(65_536) {
+    Some(n) => n,
+    None => core::num::NonZeroUsize::MIN,
+};
+const TRACKS_HOLD_SETTLE: Duration = Duration::from_millis(500);
+const BUFFERING_STARVE_THRESHOLD: Duration = Duration::from_millis(20);
+const BUFFERING_NODATA_AFTER: Duration = Duration::from_millis(200);
+const BUFFERING_EVENT_QUEUE_CAP: usize = 16;
+const BUFFERING_MAX_TRACKS: usize = 16;
+
+/// The SRT handshake an SRT route of this crate advertises: 120 ms latency, a 1500-byte MTU and an
+/// 8192-packet flow window, with an unanswered handshake packet re-sent every 83.333 ms for up to 12
+/// retransmissions (about a 1 s connect budget).
+pub fn srt_handshake_config() -> srt_runtime::HandshakeConfig {
+    srt_runtime::HandshakeConfig::new(
+        DEFAULT_LATENCY,
+        SRT_MTU,
+        SRT_FLOW_WINDOW,
+        SRT_HANDSHAKE_RETRANSMIT_AFTER,
+        SRT_HANDSHAKE_MAX_RETRIES,
+    )
+}
+
 /// The RTSP session bounds `config` carries.
 pub const DEFAULT_RTSP_LIMITS: rtsp_runtime::RtspLimits = rtsp_runtime::RtspLimits {
     max_head_bytes: 64 * 1024,
@@ -373,6 +487,7 @@ pub fn ts_http_config() -> TsHttpConfig {
             max_read_ahead_slices: DEFAULT_MAX_READ_AHEAD_SLICES,
             stall_notice_growth: DEFAULT_STALL_NOTICE_GROWTH,
             max_stall_notices_per_poll: DEFAULT_MAX_STALL_NOTICES_PER_POLL,
+            max_reconnect_attempts: broadcast_net::backoff::RetryLimit::Forever,
         },
         ReadAhead::Unlimited,
     )
@@ -407,6 +522,11 @@ pub fn srt_caller_config() -> SrtCallerConfig {
             DEFAULT_SRT_WRITE_TIMEOUT,
         ),
         cadence: DEFAULT_CADENCE,
+        mtu: SRT_MTU,
+        max_flow_window_size: SRT_FLOW_WINDOW,
+        handshake_retransmit_after: SRT_HANDSHAKE_RETRANSMIT_AFTER,
+        handshake_max_retries: SRT_HANDSHAKE_MAX_RETRIES,
+        arq: SRT_ARQ_BOUNDS,
     })
 }
 
@@ -429,6 +549,7 @@ pub fn config() -> Config {
             parked_segments: DEFAULT_PARKED_SEGMENTS,
             tracks_hold_max_input_bytes: DEFAULT_TRACKS_HOLD_MAX_INPUT_BYTES,
             tracks_hold_quiet_input_bytes: DEFAULT_TRACKS_HOLD_QUIET_INPUT_BYTES,
+            si_gate_capacity: SI_GATE_CAPACITY,
         },
         broadcast_client::bounds::SessionTimings {
             request_timeout: DEFAULT_REQUEST_TIMEOUT,
@@ -441,6 +562,7 @@ pub fn config() -> Config {
             start_pending_track_hard_cap: DEFAULT_START_PENDING_TRACK_HARD_CAP,
             tracks_hold_max_media: Some(DEFAULT_TRACKS_HOLD_MAX_MEDIA),
             tracks_hold_max_wall: Some(DEFAULT_TRACKS_HOLD_MAX_WALL),
+            tracks_hold_settle: TRACKS_HOLD_SETTLE,
         },
         broadcast_client::bounds::RetryBounds {
             backoff: BackoffSteps {
@@ -461,6 +583,7 @@ pub fn config() -> Config {
             isobmff_limits: DEFAULT_ISOBMFF_LIMITS,
             rtsp_limits: DEFAULT_RTSP_LIMITS,
             timeline_jump: Some(Default::default()),
+            rtmp_play: RTMP_PLAY_BOUNDS,
         },
         broadcast_client::bounds::SourceTuning {
             ts_http: ts_http_config(),
@@ -470,6 +593,18 @@ pub fn config() -> Config {
             srt: srt_caller_config(),
             playout: playout_config(),
         },
-        Default::default(),
+        controller_config(),
     )
+}
+
+fn controller_config() -> buffering_runtime::ControllerConfig {
+    buffering_runtime::ControllerConfig::new(
+        buffering_runtime::JitterConfig::DEFAULT,
+        buffering_runtime::PolicyConfig::DEFAULT,
+        BUFFERING_STARVE_THRESHOLD,
+        BUFFERING_NODATA_AFTER,
+        BUFFERING_EVENT_QUEUE_CAP,
+        BUFFERING_MAX_TRACKS,
+    )
+    .expect("a valid buffering configuration")
 }

@@ -13,9 +13,20 @@ use srt_runtime::packet::{
 };
 use srt_runtime::packet::{SocketId, SrtTimestamp};
 
+const RECEIVER_BOUNDS: srt_runtime::arq::ReceiverBounds = srt_runtime::arq::ReceiverBounds {
+    max_tracked_window: 1 << 18,
+    max_pending_skips: 1024,
+    max_outstanding_acks: 1024,
+};
+const SENDER_BOUNDS: srt_runtime::arq::SenderBounds = srt_runtime::arq::SenderBounds {
+    max_nak_seqs_per_packet: 1 << 16,
+    min_retransmit_interval: core::time::Duration::from_millis(20),
+};
+const MTU: u32 = 1500;
+
 const SENDER_ID: u32 = 0x1111_1111;
 const RECEIVER_ID: u32 = 0x2222_2222;
-/// Matches `HandshakeConfig::default().max_flow_window_size` — this test
+/// Matches `crate::handshake_config().max_flow_window_size` — this test
 /// wires `Receiver` directly (no handshake), so it supplies the same value
 /// by hand.
 const MAX_FLOW_WINDOW: u32 = 8192;
@@ -46,8 +57,8 @@ fn as_nak(bytes: &[u8]) -> Option<NakPacket> {
 /// ACKACK exchange advances the sender's acknowledged sequence.
 #[test]
 fn nak_retransmit_recovers_all_packets_in_order_and_rtt_converges() {
-    let mut sender = Sender::new(RECEIVER_ID);
-    let mut receiver = Receiver::new(SENDER_ID, 0, MAX_FLOW_WINDOW);
+    let mut sender = Sender::new(RECEIVER_ID, SENDER_BOUNDS);
+    let mut receiver = Receiver::new(SENDER_ID, 0, MAX_FLOW_WINDOW, MTU, RECEIVER_BOUNDS);
 
     let mut now = Instant::ZERO;
     const TARGET_RTT: Duration = Duration::from_millis(30);
@@ -189,8 +200,8 @@ fn nak_retransmit_recovers_all_packets_in_order_and_rtt_converges() {
 /// immediate gap-detection path or the periodic-NAK timer.
 #[test]
 fn zero_loss_run_emits_no_spurious_naks() {
-    let mut sender = Sender::new(RECEIVER_ID);
-    let mut receiver = Receiver::new(SENDER_ID, 0, MAX_FLOW_WINDOW);
+    let mut sender = Sender::new(RECEIVER_ID, SENDER_BOUNDS);
+    let mut receiver = Receiver::new(SENDER_ID, 0, MAX_FLOW_WINDOW, MTU, RECEIVER_BOUNDS);
     let mut now = Instant::ZERO;
 
     for seq in 0..50u32 {
@@ -230,7 +241,7 @@ fn alloc_payload(seq: u32) -> Vec<u8> {
 
 #[test]
 fn receiver_ack_point_crosses_a_dropreq_range_announced_ahead_of_it() {
-    let mut r = Receiver::new(RECEIVER_ID, 0, MAX_FLOW_WINDOW);
+    let mut r = Receiver::new(RECEIVER_ID, 0, MAX_FLOW_WINDOW, MTU, RECEIVER_BOUNDS);
     let t = Instant::ZERO;
     r.feed_data(0, t);
     r.feed_data(5, t);
@@ -246,7 +257,7 @@ fn receiver_ack_point_crosses_a_dropreq_range_announced_ahead_of_it() {
 
 #[test]
 fn receiver_ignores_a_dropreq_range_wider_than_the_flow_window() {
-    let mut r = Receiver::new(RECEIVER_ID, 0, MAX_FLOW_WINDOW);
+    let mut r = Receiver::new(RECEIVER_ID, 0, MAX_FLOW_WINDOW, MTU, RECEIVER_BOUNDS);
     r.feed_data(0, Instant::ZERO);
     r.skip_range(1, 0x3FFF_FFFF);
     let out = r.feed_data(1, Instant::ZERO);
@@ -260,7 +271,7 @@ fn receiver_ignores_a_dropreq_range_wider_than_the_flow_window() {
 
 #[test]
 fn sender_ignores_an_ack_beyond_the_highest_sent_sequence() {
-    let mut s = Sender::new(RECEIVER_ID);
+    let mut s = Sender::new(RECEIVER_ID, SENDER_BOUNDS);
     for seq in 0..5u32 {
         s.on_data(seq, seq, b"x", Instant::ZERO).unwrap();
     }

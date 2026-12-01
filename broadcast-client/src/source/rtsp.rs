@@ -1345,7 +1345,7 @@ impl RtspSource {
         if self
             .cfg
             .max_reconnect_attempts
-            .is_some_and(|max| self.attempt > max)
+            .exhausted(self.attempt.saturating_sub(1))
         {
             self.phase = Phase::Closed;
             self.events.push_back(Event::Error {

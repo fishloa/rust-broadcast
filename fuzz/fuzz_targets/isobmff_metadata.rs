@@ -42,7 +42,8 @@ fuzz_target!(|data: &[u8]| {
         && let Ok(atom) = isobmff::metadata::GoProAtom::parse_body(atom_type, &data[4..])
     {
         let mut buf = vec![0u8; atom.serialized_len()];
-        atom.serialize_into(&mut buf).expect("gopro atom serialises");
+        atom.serialize_into(&mut buf)
+            .expect("gopro atom serialises");
         assert_eq!(&buf[8..], &data[4..], "gopro atom round trip");
     }
     if data.len() < 8 || !compact(data) {

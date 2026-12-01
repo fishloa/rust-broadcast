@@ -34,7 +34,7 @@
 //! **Delivery granularity.** Each track also remembers the largest *step* its
 //! end advanced between two distinct delivery instants, as a max-hold with a hold and a
 //! linear decay (the stall-memory max-hold, bounded memory: a few scalars per track,
-//! at most [`MAX_TRACKS`] tracks). A step counts only when it looks like a
+//! at most [`ControllerConfig::max_tracks`](crate::ControllerConfig::max_tracks) tracks). A step counts only when it looks like a
 //! delivery cadence: it advanced forward, the instants are less than the
 //! silence timeout apart, it is no more than the arrival interval plus
 //! `nodata_after_us` (a catch-up burst or a forward jump is not a cadence;
@@ -72,10 +72,6 @@ use crate::time::{
 };
 use alloc::vec::Vec;
 use broadcast_common::clock33::pcr_signed_distance;
-
-/// The default for [`ControllerConfig::max_tracks`](crate::ControllerConfig::max_tracks): deliveries
-/// for tracks beyond the configured count are ignored.
-pub const MAX_TRACKS: usize = crate::config::DEFAULT_MAX_TRACKS;
 
 /// The track `BufferController::on_media` reports as.
 pub const DEFAULT_TRACK: u32 = 0;
@@ -436,11 +432,7 @@ mod tests {
     use core::time::Duration;
 
     fn set() -> TrackSet {
-        TrackSet::new(
-            Duration::from_secs(30),
-            Duration::from_secs(30),
-            crate::MAX_TRACKS,
-        )
+        TrackSet::new(Duration::from_secs(30), Duration::from_secs(30), 16)
     }
 
     fn rules(

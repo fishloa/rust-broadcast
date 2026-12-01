@@ -49,11 +49,11 @@ fn cfg() -> ControllerConfig {
 }
 
 fn cfg_with(f: impl FnOnce(&mut PolicyConfig)) -> ControllerConfig {
-    let d = ControllerConfig::default();
-    let mut p = PolicyConfig::default();
+    let d = crate::support::controller_config();
+    let mut p = PolicyConfig::DEFAULT;
     p.initial = p.min;
     f(&mut p);
-    ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after).unwrap()
+    ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after, 16, 16).unwrap()
 }
 
 struct Sim {
@@ -258,8 +258,11 @@ fn max_us_cap_still_wins() {
 /// Steady fine-grained tracks: identical to the floor switched off.
 #[test]
 fn steady_tracks_are_unchanged_by_the_floor() {
-    let mut on = Sim::new(ControllerConfig::default(), 0);
-    let mut off = Sim::new(ControllerConfig::default().with_track_granularity(false), 0);
+    let mut on = Sim::new(crate::support::controller_config(), 0);
+    let mut off = Sim::new(
+        crate::support::controller_config().with_track_granularity(false),
+        0,
+    );
     on.run(40_000_000);
     off.run(40_000_000);
     assert_eq!(on.log, off.log);
@@ -274,7 +277,7 @@ fn steady_tracks_are_unchanged_by_the_floor() {
 /// target to 1.3 s.
 #[test]
 fn a_global_data_gap_is_not_delivery_granularity() {
-    let mut c = BufferController::new(ControllerConfig::default(), None).unwrap();
+    let mut c = BufferController::new(crate::support::controller_config(), None).unwrap();
     let mut t = 1_000_000u64;
     let mut rel = 0u64;
     c.on_chunk(us(t), 1, Some(at(0)));
@@ -292,7 +295,7 @@ fn a_global_data_gap_is_not_delivery_granularity() {
     c.on_track_media(us(t), AUDIO, at(rel));
     assert!(c.target() < us(1_000_000), "target {:?}", c.target());
 
-    let mut c2 = BufferController::new(ControllerConfig::default(), None).unwrap();
+    let mut c2 = BufferController::new(crate::support::controller_config(), None).unwrap();
     let mut t2 = 1_000_000u64;
     c2.on_chunk(us(t2), 1, Some(at(0)));
     c2.on_track_media(us(t2), AUDIO, at(0));
@@ -310,7 +313,7 @@ fn a_global_data_gap_is_not_delivery_granularity() {
 /// Mutation: dropping the `max_excess` check.
 #[test]
 fn a_forward_jump_is_not_delivery_granularity() {
-    let mut c = BufferController::new(ControllerConfig::default(), None).unwrap();
+    let mut c = BufferController::new(crate::support::controller_config(), None).unwrap();
     let mut t = 1_000_000u64;
     c.on_chunk(us(t), 1, Some(at(0)));
     c.on_track_media(us(t), AUDIO, at(0));
@@ -328,7 +331,7 @@ fn a_forward_jump_is_not_delivery_granularity() {
 /// The config knobs validate.
 #[test]
 fn granularity_config_validates() {
-    let base = ControllerConfig::default();
+    let base = crate::support::controller_config();
     assert!(base.track_granularity);
     assert_eq!(base.granularity_hold, us(30_000_000));
     assert_eq!(base.granularity_decay, us(30_000_000));

@@ -192,7 +192,9 @@ fn a_url_that_never_plays_is_given_up_on_at_the_configured_attempts() {
     const MAX_RECONNECTS: u32 = 2;
     const BACKOFF_STEP_US: u64 = 20_000_000;
     let mut config = test_harness::client::config();
-    config.ts_http.max_reconnect_attempts = Some(MAX_RECONNECTS);
+    config.ts_http.max_reconnect_attempts = broadcast_net::backoff::RetryLimit::AtMost(
+        core::num::NonZeroU32::new(MAX_RECONNECTS).expect("non-zero"),
+    );
     let mut session =
         Session::open(Url::parse("http://example/live.ts").unwrap(), config, ts(0)).unwrap();
     let mut now = 0u64;

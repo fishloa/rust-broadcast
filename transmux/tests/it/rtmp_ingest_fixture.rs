@@ -24,7 +24,7 @@ fn load_fixture() -> Vec<u8> {
 /// (the whole buffer in one call if `chunk_len == 0`), returning every event
 /// produced across all calls in order.
 fn replay(input: &[u8], chunk_len: usize) -> Vec<ServerEvent> {
-    let mut session = ServerSession::with_defaults();
+    let mut session = ServerSession::new(test_harness::rtmp_server_config());
     let mut events = Vec::new();
     if chunk_len == 0 {
         let (_out, evs) = session.handle_data(input).expect("replay must not error");

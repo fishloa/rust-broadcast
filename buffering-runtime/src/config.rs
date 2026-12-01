@@ -137,12 +137,6 @@ impl JitterConfig {
     }
 }
 
-impl Default for JitterConfig {
-    fn default() -> Self {
-        Self::DEFAULT
-    }
-}
-
 /// Target-buffer policy configuration.
 ///
 /// `max` is a **hard cap**: neither the target, nor the start threshold, nor
@@ -207,12 +201,6 @@ impl PolicyConfig {
     }
 }
 
-impl Default for PolicyConfig {
-    fn default() -> Self {
-        Self::DEFAULT
-    }
-}
-
 /// Whole-controller configuration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -243,11 +231,11 @@ pub struct ControllerConfig {
     /// Linear decay of a held delivery step to zero after the hold (30 s).
     #[cfg_attr(feature = "serde", serde(default = "default_granularity_decay"))]
     pub granularity_decay: Duration,
-    /// Events held for the caller before the oldest non-critical one is dropped (16).
-    #[cfg_attr(feature = "serde", serde(default = "default_event_queue_cap"))]
+    /// Events held for the caller before the oldest non-critical one is dropped. The caller's
+    /// number: required, never defaulted.
     pub event_queue_cap: usize,
-    /// Distinct tracks tracked at once; a track beyond it is ignored (16).
-    #[cfg_attr(feature = "serde", serde(default = "default_max_tracks"))]
+    /// Distinct tracks tracked at once; a track beyond it is ignored. The caller's number:
+    /// required, never defaulted.
     pub max_tracks: usize,
 }
 
@@ -259,18 +247,6 @@ pub const DEFAULT_TRACK_GRANULARITY: bool = true;
 pub const DEFAULT_GRANULARITY_HOLD: Duration = Duration::from_secs(30);
 /// Default of [`ControllerConfig::granularity_decay`].
 pub const DEFAULT_GRANULARITY_DECAY: Duration = Duration::from_secs(30);
-/// Default of [`ControllerConfig::event_queue_cap`].
-pub const DEFAULT_EVENT_QUEUE_CAP: usize = 16;
-/// Default of [`ControllerConfig::max_tracks`].
-pub const DEFAULT_MAX_TRACKS: usize = 16;
-#[cfg(feature = "serde")]
-fn default_event_queue_cap() -> usize {
-    DEFAULT_EVENT_QUEUE_CAP
-}
-#[cfg(feature = "serde")]
-fn default_max_tracks() -> usize {
-    DEFAULT_MAX_TRACKS
-}
 
 #[cfg(feature = "serde")]
 fn default_track_silence_timeout() -> Duration {
@@ -290,22 +266,8 @@ fn default_granularity_decay() -> Duration {
 }
 
 impl ControllerConfig {
-    /// The documented defaults.
-    pub const DEFAULT: Self = Self {
-        jitter: JitterConfig::DEFAULT,
-        policy: PolicyConfig::DEFAULT,
-        starve_threshold: Duration::from_millis(20),
-        nodata_after: Duration::from_millis(200),
-        track_silence_timeout: DEFAULT_TRACK_SILENCE_TIMEOUT,
-        track_granularity: DEFAULT_TRACK_GRANULARITY,
-        granularity_hold: DEFAULT_GRANULARITY_HOLD,
-        granularity_decay: DEFAULT_GRANULARITY_DECAY,
-        event_queue_cap: DEFAULT_EVENT_QUEUE_CAP,
-        max_tracks: DEFAULT_MAX_TRACKS,
-    };
-
-    /// Build and validate a configuration (the per-track silence timeout takes
-    /// its default; change it with
+    /// Build and validate a configuration from the caller's `event_queue_cap` and `max_tracks`
+    /// (the per-track silence timeout takes its documented policy value; change it with
     /// [`with_track_silence_timeout`](Self::with_track_silence_timeout)).
     ///
     /// # Errors
@@ -315,6 +277,8 @@ impl ControllerConfig {
         policy: PolicyConfig,
         starve_threshold: Duration,
         nodata_after: Duration,
+        event_queue_cap: usize,
+        max_tracks: usize,
     ) -> Result<Self, Error> {
         let c = Self {
             jitter,
@@ -325,8 +289,8 @@ impl ControllerConfig {
             track_granularity: DEFAULT_TRACK_GRANULARITY,
             granularity_hold: DEFAULT_GRANULARITY_HOLD,
             granularity_decay: DEFAULT_GRANULARITY_DECAY,
-            event_queue_cap: DEFAULT_EVENT_QUEUE_CAP,
-            max_tracks: DEFAULT_MAX_TRACKS,
+            event_queue_cap,
+            max_tracks,
         };
         c.validate()?;
         Ok(c)
@@ -394,9 +358,19 @@ impl ControllerConfig {
     }
 }
 
-impl Default for ControllerConfig {
-    fn default() -> Self {
-        Self::DEFAULT
+#[cfg(test)]
+pub(crate) fn test_config() -> ControllerConfig {
+    ControllerConfig {
+        jitter: JitterConfig::DEFAULT,
+        policy: PolicyConfig::DEFAULT,
+        starve_threshold: Duration::from_millis(20),
+        nodata_after: Duration::from_millis(200),
+        track_silence_timeout: DEFAULT_TRACK_SILENCE_TIMEOUT,
+        track_granularity: DEFAULT_TRACK_GRANULARITY,
+        granularity_hold: DEFAULT_GRANULARITY_HOLD,
+        granularity_decay: DEFAULT_GRANULARITY_DECAY,
+        event_queue_cap: 16,
+        max_tracks: 16,
     }
 }
 
@@ -408,14 +382,12 @@ mod tests {
 
     #[test]
     fn the_defaults_are_spans_and_validate() {
-        ControllerConfig::DEFAULT
-            .validate()
-            .expect("defaults validate");
+        super::test_config().validate().expect("defaults validate");
         assert_eq!(JitterConfig::DEFAULT.min_window, Duration::from_secs(2));
         assert_eq!(JitterConfig::DEFAULT.range(), Duration::from_secs(4));
         assert_eq!(PolicyConfig::DEFAULT.max, Duration::from_secs(3));
         assert_eq!(
-            ControllerConfig::DEFAULT.nodata_after,
+            super::test_config().nodata_after,
             Duration::from_millis(200)
         );
     }
@@ -436,7 +408,7 @@ mod tests {
     /// migration that only changed the type cannot silently move a default.
     #[test]
     fn every_default_span_is_its_documented_size() {
-        let c = ControllerConfig::DEFAULT;
+        let c = super::test_config();
         assert_eq!(c.starve_threshold, Duration::from_millis(20));
         assert_eq!(c.policy.initial, Duration::from_millis(1_800));
         assert_eq!(c.policy.margin, Duration::from_millis(100));
@@ -539,7 +511,7 @@ mod tests {
         let cfg = ControllerConfig {
             jitter,
             policy,
-            ..ControllerConfig::DEFAULT
+            ..super::test_config()
         };
         assert_eq!(cfg.validate(), Ok(()));
         let policy = PolicyConfig {
@@ -549,7 +521,7 @@ mod tests {
         let cfg = ControllerConfig {
             jitter,
             policy,
-            ..ControllerConfig::DEFAULT
+            ..super::test_config()
         };
         assert_eq!(
             cfg.validate(),

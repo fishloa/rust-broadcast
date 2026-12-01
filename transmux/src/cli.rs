@@ -1522,6 +1522,11 @@ fn plan_consume(state: &mut DashTrack, end: u64, last: bool, final_input: bool) 
 const DEFAULT_MOVIE_TIMESCALE_TS: Timescale = broadcast_core::timescale!(DEFAULT_MOVIE_TIMESCALE);
 /// Bytes read from an input to answer one container probe step.
 const PROBE_STEP_BYTES: usize = 4096;
+/// The AMF0 bounds the CLI reads an FLV `onMetaData` body under.
+const CLI_AMF0_LIMITS: rtmp_runtime::amf0::Amf0Limits = rtmp_runtime::amf0::Amf0Limits {
+    max_depth: 32,
+    max_values: 4096,
+};
 
 /// The CLI's PES unit ceiling for a Transport Stream: 64 MiB, the figure the
 /// Program Stream path already holds one access unit to.
@@ -1686,7 +1691,7 @@ fn drive_seekable<R: Read + Seek>(
             Ok(())
         }
         Container::Flv => {
-            let mut demux = StreamingFlvDemux::new();
+            let mut demux = StreamingFlvDemux::new(CLI_AMF0_LIMITS);
             loop {
                 let read = reader.read(&mut buf)?;
                 if read == 0 {
@@ -1796,7 +1801,7 @@ fn drive_forward<R: Read>(
             Ok(())
         }
         Container::Flv => {
-            let mut demux = StreamingFlvDemux::new();
+            let mut demux = StreamingFlvDemux::new(CLI_AMF0_LIMITS);
             loop {
                 let read = reader.read(&mut buf)?;
                 if read == 0 {

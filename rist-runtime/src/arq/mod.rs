@@ -203,19 +203,13 @@ impl ArqConfig {
     }
 }
 
-impl Default for ArqConfig {
-    fn default() -> Self {
-        Self::appendix_b_defaults()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn appendix_b_defaults_derive_the_spec_stated_132ms_fallback_interval() {
-        let cfg = ArqConfig::default();
+        let cfg = ArqConfig::appendix_b_defaults();
         let interval = cfg.fallback_retransmission_interval();
         // Appendix B states the rounded outcome as "132 ms"; the exact
         // division is 930/7 ≈ 132.857ms — assert it lands in that
@@ -227,7 +221,7 @@ mod tests {
 
     #[test]
     fn reassembly_budget_is_the_stated_930ms_remainder() {
-        let cfg = ArqConfig::default();
+        let cfg = ArqConfig::appendix_b_defaults();
         assert_eq!(cfg.reassembly_budget(), Duration::from_millis(930));
     }
 }

@@ -322,7 +322,7 @@ fn the_publish_body_reproduces_a_real_publishers_metadata_message() {
     let Some(capture) = test_fixtures::require_bytes("rtmp/obs-publish.bin", "flv_tags") else {
         return;
     };
-    let mut assembler = ChunkAssembler::new();
+    let mut assembler = ChunkAssembler::new(crate::support::CHUNK_LIMITS);
     let mut rest: &[u8] = &capture[HANDSHAKE_BYTES..];
     assembler.feed(rest);
     let mut data = None;
@@ -348,6 +348,7 @@ fn the_publish_body_reproduces_a_real_publishers_metadata_message() {
         }
     }
     let data = data.expect("a data message");
-    let metadata = OnMetadata::parse(&data.payload).expect("the publisher's onMetaData");
+    let metadata = OnMetadata::parse(&data.payload, crate::support::AMF0_LIMITS)
+        .expect("the publisher's onMetaData");
     assert_eq!(metadata.publish_body().expect("publish form"), data.payload);
 }

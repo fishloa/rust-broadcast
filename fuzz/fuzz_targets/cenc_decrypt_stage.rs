@@ -147,7 +147,10 @@ fuzz_target!(|data: &[u8]| {
         keyed_entry: Some(Arc::new(MultiKeySampleInfo {
             ivs: vec![KeyIv {
                 key_index: keyed(9),
-                initialization_vector: data.get(10..10 + usize::from(iv_size)).unwrap_or(&[]).to_vec(),
+                initialization_vector: data
+                    .get(10..10 + usize::from(iv_size))
+                    .unwrap_or(&[])
+                    .to_vec(),
             }],
             subsamples: vec![
                 KeyedSubSample {

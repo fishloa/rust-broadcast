@@ -16,8 +16,8 @@ use broadcast_client::{
 };
 use broadcast_core::stage::Instant;
 use buffering_runtime::{
-    BufferController, Clock27, ControllerConfig, Event as RtEvent, Reason as RtReason,
-    StallMemorySnapshot, instant_micros, micros_as_duration,
+    BufferController, Clock27, Event as RtEvent, Reason as RtReason, StallMemorySnapshot,
+    instant_micros, micros_as_duration,
 };
 use transmux::{DemuxEvent, JoinDecision, LiveJoin, StreamingTsDemux, TrackSpec};
 
@@ -392,7 +392,7 @@ impl Oracle {
     fn new(declared_tracks: usize) -> Self {
         Self {
             demux: StreamingTsDemux::new(test_harness::collect::ts_limits()),
-            ctl: BufferController::new(ControllerConfig::default(), None).unwrap(),
+            ctl: BufferController::new(test_harness::client::controller_config(), None).unwrap(),
             specs: BTreeMap::new(),
             announced: Vec::new(),
             announce_pending: Vec::new(),

@@ -19,7 +19,7 @@ const STREAM: &str = "cam1";
 const SMALL_WINDOW: u32 = 4_000;
 
 fn play_config(stream: &str) -> RtmpClientConfig {
-    let mut c = RtmpClientConfig::default();
+    let mut c = test_harness::rtmp_client_config();
     c.mode = ClientMode::Play;
     c.app = APP.to_string();
     c.stream_key = stream.to_string();
@@ -104,7 +104,7 @@ fn fixture_tags() -> Vec<(u8, u32, Vec<u8>)> {
 }
 
 fn streaming_media(flv: &[u8]) -> Vec<(u32, Vec<transmux::Sample>)> {
-    let mut demux = StreamingFlvDemux::new();
+    let mut demux = StreamingFlvDemux::new(test_harness::amf0_limits());
     demux.feed(flv).expect("streaming demux");
     demux.finish().expect("the fixture is complete");
     let mut by_track: std::collections::BTreeMap<u32, Vec<transmux::Sample>> = Default::default();
@@ -184,7 +184,7 @@ fn the_command_sequence_is_connect_create_stream_play_without_the_publish_preamb
             .seen
             .contains(&Seen::UserControl(UserControl::SetBufferLength {
                 stream_id: PLAY_STREAM_ID,
-                buffer: rtmp_runtime::client::DEFAULT_PLAY_BUFFER,
+                buffer: core::time::Duration::from_secs(3),
             }))
     );
     let order: Vec<&str> = rig

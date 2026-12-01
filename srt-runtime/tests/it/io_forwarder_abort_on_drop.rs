@@ -11,14 +11,13 @@
 
 #![cfg(feature = "tokio")]
 
-use srt_runtime::handshake_sm::HandshakeConfig;
 use srt_runtime::io::{SrtListener, SrtSocket, SrtSocketConfig};
 
 #[tokio::test]
 async fn caller_drop_releases_its_local_port_for_reuse() {
     let mut listener = SrtListener::bind(
         "127.0.0.1:0",
-        SrtSocketConfig::new(HandshakeConfig::default(), crate::io_support::io_config()),
+        SrtSocketConfig::new(crate::handshake_config(), crate::io_support::io_config()),
     )
     .await
     .expect("bind listener");
@@ -37,7 +36,7 @@ async fn caller_drop_releases_its_local_port_for_reuse() {
         sock,
         listener_addr,
         srt_runtime::io::SrtSocketConfig::new(
-            HandshakeConfig::default(),
+            crate::handshake_config(),
             crate::io_support::io_config(),
         )
         .with_io(crate::io_support::io_config()),

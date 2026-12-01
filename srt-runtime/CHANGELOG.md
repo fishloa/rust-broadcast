@@ -8,6 +8,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- Every limit and period is the caller's (audit 25): `HandshakeConfig::new(latency, mtu, max_flow_window_size, retransmit_after, max_retries)` replaces `Default` and `DEFAULT_MAX_RETRIES`/`DEFAULT_RETRANSMIT_AFTER`. `arq::Receiver::new(dest, isn, window, mtu, ReceiverBounds)` and `arq::Sender::new(dest, SenderBounds)` replace the constants `MAX_TRACKED_WINDOW`, `MAX_PENDING_SKIPS`, `MAX_OUTSTANDING_ACKS`, `MAX_NAK_SEQS_PER_PACKET`, `MIN_RETRANSMIT_INTERVAL` and the receiver's 1500-byte default MTU (`Receiver::with_mtu` remains a setter); `arq::ArqBounds` pairs them, and `link::CallerParams::new` and `io::IoConfig::new` take it, with `IoConfig` also taking the inbound and unrouted channel capacities that were `RX_CHANNEL_CAPACITY` and `UNROUTED_CHANNEL_CAPACITY`. The 20 ms `NAK_INTERVAL_FLOOR` stays: it is the rule-22 value of the specification.
+
+### Breaking
+
 - `tsbpd` timestamp unwrapping uses `broadcast_common::modular::Modulus`: a step of exactly 2^31 microseconds resolves forward (it resolved backward) (#4489).
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403). `Timeouts::default()` is gone.
 - `IoConfig::new(max_datagram, timeouts, cadence, listener)` and `SrtSocketConfig::new(handshake, io)` replace the `Default` impls; `SRT_TIMEOUTS`, `link::DEFAULT_CADENCE`, `DEFAULT_LISTENER_LIMITS` and the four `DEFAULT_*` listener constants are deleted, so every timer and queue size is the caller's (#4390).

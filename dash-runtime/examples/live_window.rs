@@ -85,7 +85,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("audio", sel.chosen_audio),
     ] {
         let Some(at) = rep else { continue };
-        let planned = plan_representation(&mpd, at, &PlanOptions::default())?;
+        let planned = plan_representation(&mpd, at, &PlanOptions::new(ADDRESS_BOUNDS))?;
         let plan = &planned.plan;
         match window(plan, now) {
             None => println!("{label}: no segment obtainable yet"),
@@ -122,3 +122,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     Ok(())
 }
+
+const ADDRESS_BOUNDS: dash_runtime::limits::AddressBounds = dash_runtime::limits::AddressBounds {
+    max_timeline_segments: 1_000_000,
+    max_base_candidates: 64,
+};

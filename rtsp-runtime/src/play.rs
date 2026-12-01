@@ -141,6 +141,7 @@ impl PlayPlan {
         content_location: Option<&str>,
         sdp: &str,
         first_channel: u8,
+        max_setups: usize,
     ) -> Result<Self> {
         Self::from_describe_selecting(
             request_url,
@@ -148,7 +149,7 @@ impl PlayPlan {
             content_location,
             sdp,
             first_channel,
-            usize::MAX,
+            max_setups,
             |_, _| true,
         )
     }
@@ -370,6 +371,7 @@ mod tests {
             None,
             &sdp(session_control, controls),
             first_channel,
+            usize::MAX,
         )
     }
 
@@ -507,6 +509,7 @@ mod tests {
             Some("rtsp://cam.example/loc/"),
             &sdp(None, &["trackID=0"]),
             0,
+            usize::MAX,
         )
         .unwrap();
         assert_eq!(plan.setups()[0].control, "rtsp://cam.example/loc/trackID=0");
@@ -592,7 +595,7 @@ mod tests {
     fn a_body_that_is_not_an_sdp_is_invalid() {
         let request = url::Url::parse(REQUEST).unwrap();
         assert!(matches!(
-            PlayPlan::from_describe(&request, None, None, "not an sdp", 0),
+            PlayPlan::from_describe(&request, None, None, "not an sdp", 0, usize::MAX),
             Err(Error::InvalidSdp(_))
         ));
     }

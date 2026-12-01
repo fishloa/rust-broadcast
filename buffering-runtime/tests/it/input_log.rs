@@ -157,7 +157,7 @@ fn malformed_rows_are_typed_errors_carrying_the_line() {
 }
 
 fn custom_config() -> ControllerConfig {
-    let mut c = ControllerConfig::default();
+    let mut c = crate::support::controller_config();
     let mut p = PolicyConfig::DEFAULT;
     p.initial = us(500_000);
     c.policy = p;
@@ -179,7 +179,7 @@ fn a_log_round_trips_with_config_seed_and_inputs() {
         text.lines().filter(|l| l.starts_with("config,")).count(),
         ConfigKey::ALL.len()
     );
-    let back = InputLog::parse(&text).unwrap();
+    let back = InputLog::parse(&text, crate::support::controller_config()).unwrap();
     assert_eq!(back, log);
     let mut again = String::new();
     back.write(&mut again).unwrap();
@@ -190,7 +190,7 @@ fn a_log_round_trips_with_config_seed_and_inputs() {
 /// same field is read from its old token, so an archived log needs no edit.
 #[test]
 fn a_log_with_the_old_unit_suffixed_tokens_still_parses() {
-    let mut c = ControllerConfig::default();
+    let mut c = crate::support::controller_config();
     c.policy.initial = us(1_000_000);
     let mut text = String::new();
     InputLog::new(c, None, Vec::new()).write(&mut text).unwrap();
@@ -202,7 +202,7 @@ fn a_log_with_the_old_unit_suffixed_tokens_still_parses() {
             "policy.max_step_down_us_per_s,",
         );
     assert_ne!(renamed, text);
-    let back = InputLog::parse(&renamed).unwrap();
+    let back = InputLog::parse(&renamed, crate::support::controller_config()).unwrap();
     assert_eq!(back.config, c);
     assert_eq!(
         ConfigKey::from_name_or_legacy("policy.initial_us"),
@@ -212,7 +212,7 @@ fn a_log_with_the_old_unit_suffixed_tokens_still_parses() {
 
 #[test]
 fn every_config_field_is_covered_by_a_key() {
-    let mut c = ControllerConfig::default();
+    let mut c = crate::support::controller_config();
     c.jitter.min_window += us(1);
     c.jitter.interval += us(1);
     c.jitter.outlier += us(1);
@@ -243,13 +243,23 @@ fn every_config_field_is_covered_by_a_key() {
     c.validate().unwrap();
     let mut text = String::new();
     InputLog::new(c, None, vec![]).write(&mut text).unwrap();
-    assert_eq!(InputLog::parse(&text).unwrap().config, c);
+    assert_eq!(
+        InputLog::parse(&text, crate::support::controller_config())
+            .unwrap()
+            .config,
+        c
+    );
 }
 
 #[test]
 fn a_log_without_config_rows_needs_a_caller_config() {
     let text = "kind,now_us,a,b\nchunk,10,188,\n";
-    assert_eq!(InputLog::parse(text).unwrap_err().reason, Reason::NoConfig);
+    assert_eq!(
+        InputLog::parse(text, crate::support::controller_config())
+            .unwrap_err()
+            .reason,
+        Reason::NoConfig
+    );
     let log = InputLog::parse_with_config(text, custom_config()).unwrap();
     assert_eq!(log.config, custom_config());
     assert_eq!(log.inputs.len(), 1);
@@ -258,17 +268,21 @@ fn a_log_without_config_rows_needs_a_caller_config() {
 #[test]
 fn bad_header_and_bad_config_are_rejected() {
     assert_eq!(
-        InputLog::parse("nope\n").unwrap_err().reason,
+        InputLog::parse("nope\n", crate::support::controller_config())
+            .unwrap_err()
+            .reason,
         Reason::BadHeader
     );
     let unknown = "kind,now_us,a,b\nconfig,0,no.such,1\n";
     assert_eq!(
-        InputLog::parse(unknown).unwrap_err().reason,
+        InputLog::parse(unknown, crate::support::controller_config())
+            .unwrap_err()
+            .reason,
         Reason::UnknownConfigKey
     );
     let invalid = "kind,now_us,a,b\nconfig,0,policy.min,0\n";
     assert!(matches!(
-        InputLog::parse_with_config(invalid, ControllerConfig::default())
+        InputLog::parse_with_config(invalid, crate::support::controller_config())
             .unwrap_err()
             .reason,
         Reason::InvalidConfig(_)
@@ -323,5 +337,11 @@ fn replay_matches_driving_a_controller_directly() {
     );
     let mut text = String::new();
     InputLog::new(cfg, None, inputs).write(&mut text).unwrap();
-    assert_eq!(InputLog::parse(&text).unwrap().replay().unwrap(), expected);
+    assert_eq!(
+        InputLog::parse(&text, crate::support::controller_config())
+            .unwrap()
+            .replay()
+            .unwrap(),
+        expected
+    );
 }
