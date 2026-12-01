@@ -46,14 +46,18 @@ Parse the committed fixture ffmpeg's `smoothstreaming` muxer wrote (`fixtures/sm
 
 ```rust
 use broadcast_common::xml_chars::XmlLimits;
-use broadcast_smooth::{MAX_CODEC_PRIVATE_DATA_HEX_LEN, SmoothManifest};
+use broadcast_smooth::{SmoothLimits, SmoothManifest};
 
-let limits = || XmlLimits {
-    max_bytes: 4 << 20,
-    max_depth: 32,
-    max_elements: 100_000,
-    max_attribute_bytes: 2 * MAX_CODEC_PRIVATE_DATA_HEX_LEN,
-    max_attributes: 256,
+let limits = || SmoothLimits {
+    xml: XmlLimits {
+        max_bytes: 4 << 20,
+        max_depth: 32,
+        max_elements: 100_000,
+        max_attribute_bytes: 2 * 65_536,
+        max_attributes: 256,
+    },
+    max_chunk_run: 100_000,
+    max_codec_private_data_hex_len: 65_536,
 };
 
 // A committed fixture, resolved at run time (here: the workspace path).

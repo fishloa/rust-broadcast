@@ -236,13 +236,13 @@ impl SmoothClient {
         if !self.take_manifest(id) {
             return;
         }
-        if bytes.len() > self.config.manifest_xml.max_bytes {
+        if bytes.len() > self.config.manifest.xml.max_bytes {
             return self.manifest_failed(now, ManifestFault::TooLarge);
         }
         let Ok(text) = std::str::from_utf8(bytes) else {
             return self.manifest_failed(now, ManifestFault::Utf8);
         };
-        match SmoothManifest::parse(text, self.config.manifest_xml.clone()) {
+        match SmoothManifest::parse(text, self.config.manifest.clone()) {
             Ok(manifest) if manifest.protection.is_some() => {
                 return self.fail(SmoothError::ManifestProtected);
             }
@@ -526,7 +526,7 @@ impl SmoothClient {
                 continue;
             };
             let timescale = timescale_of(manifest, index);
-            let chunks = match index.enumerate_chunks() {
+            let chunks = match index.enumerate_chunks(self.config.manifest.max_chunk_run) {
                 Ok(chunks) => chunks,
                 Err(e) => {
                     return Err(SmoothError::Timeline {
@@ -605,7 +605,7 @@ impl SmoothClient {
                 continue;
             };
             self.streams[si].refresh_misses = 0;
-            match found.enumerate_chunks() {
+            match found.enumerate_chunks(self.config.manifest.max_chunk_run) {
                 Ok(chunks) => {
                     discontinuity |=
                         self.streams[si].merge_refresh(chunks, self.config.max_plan_len);
@@ -855,7 +855,7 @@ impl SmoothClient {
     fn refresh_wait_us(&self) -> u64 {
         let last = self.streams.iter().find(|s| !s.abandoned).and_then(|s| {
             s.index
-                .enumerate_chunks()
+                .enumerate_chunks(self.config.manifest.max_chunk_run)
                 .ok()?
                 .last()
                 .map(|c| (c.1, s.timescale))

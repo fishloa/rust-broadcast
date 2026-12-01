@@ -112,7 +112,7 @@ fn demuxed_asc(media: &Media) -> Vec<u8> {
 #[test]
 fn manifest_shape() {
     let out = build_smooth();
-    let manifest = SmoothManifest::parse(&out.manifest, test_harness::limits::smooth_xml())
+    let manifest = SmoothManifest::parse(&out.manifest, test_harness::limits::smooth_limits())
         .expect("parse manifest");
 
     assert_eq!(manifest.major_version, 2, "MajorVersion must be 2");
@@ -151,7 +151,7 @@ fn manifest_shape() {
 fn codec_signalling_correct() {
     let out = build_smooth();
     let media = &out.media;
-    let manifest = SmoothManifest::parse(&out.manifest, test_harness::limits::smooth_xml())
+    let manifest = SmoothManifest::parse(&out.manifest, test_harness::limits::smooth_limits())
         .expect("parse manifest");
 
     let video_si = manifest
@@ -229,7 +229,7 @@ fn codec_signalling_correct() {
 fn fragment_c_timeline() {
     let out = build_smooth();
     let media = &out.media;
-    let manifest = SmoothManifest::parse(&out.manifest, test_harness::limits::smooth_xml())
+    let manifest = SmoothManifest::parse(&out.manifest, test_harness::limits::smooth_limits())
         .expect("parse manifest");
 
     for si in &manifest.streams {
@@ -256,7 +256,7 @@ fn fragment_c_timeline() {
         // Expand the timeline (also exercises the bounded `r`-run expansion
         // path against real, non-adversarial input) and check the sum of
         // durations against the track total duration in TimeScale ticks.
-        let expanded = si.enumerate_chunks().expect("enumerate_chunks");
+        let expanded = si.enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN).expect("enumerate_chunks");
         assert_eq!(expanded.len(), emitted);
         let sum_d: u64 = expanded.iter().map(|(_, d)| *d).sum();
         let media_ticks: u64 = track
@@ -463,7 +463,7 @@ fn lossless_round_trip_video() {
 fn parsed_manifest_codec_glue_builds_working_init_segment() {
     let out = build_smooth();
     let media = &out.media;
-    let manifest = SmoothManifest::parse(&out.manifest, test_harness::limits::smooth_xml())
+    let manifest = SmoothManifest::parse(&out.manifest, test_harness::limits::smooth_limits())
         .expect("parse manifest");
 
     let vid = video_track(media);
@@ -602,7 +602,7 @@ fn same_type_tracks_get_distinct_stream_names_and_urls() {
     second.spec.track_id = transmux::TrackId::new(99);
     media.tracks.push(second);
     let manifest = crate::packagers::smooth(&SmoothPackager, &media).expect("package Smooth");
-    let parsed = SmoothManifest::parse(&manifest, test_harness::limits::smooth_xml())
+    let parsed = SmoothManifest::parse(&manifest, test_harness::limits::smooth_limits())
         .expect("parse manifest");
     assert_eq!(parsed.streams.len(), 3);
     let urls: Vec<&str> = parsed.streams.iter().map(|s| s.url.as_str()).collect();
@@ -694,7 +694,7 @@ fn a_forward_break_states_the_jump_in_tfxd_and_the_manifest() {
     }
 
     let manifest = SmoothPackager.render(&specs, &log).expect("manifest");
-    let parsed = SmoothManifest::parse(&manifest, test_harness::limits::smooth_xml())
+    let parsed = SmoothManifest::parse(&manifest, test_harness::limits::smooth_limits())
         .expect("the manifest parses");
     for segment in &broken {
         let spec = specs
@@ -830,7 +830,7 @@ fn a_backward_break_continues_the_fragment_timeline() {
     );
 
     let manifest = SmoothPackager.render(&specs, &log).expect("manifest");
-    let parsed = SmoothManifest::parse(&manifest, test_harness::limits::smooth_xml())
+    let parsed = SmoothManifest::parse(&manifest, test_harness::limits::smooth_limits())
         .expect("the manifest parses");
     for stream in &parsed.streams {
         let kind = stream.stream_type;
@@ -849,7 +849,7 @@ fn a_backward_break_continues_the_fragment_timeline() {
             .filter(|segment| segment.summary.track == spec.track_id)
             .collect();
         let chunks = stream
-            .enumerate_chunks()
+            .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
             .expect("the manifest's chunk times are monotonic");
         assert_eq!(
             chunks,

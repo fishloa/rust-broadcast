@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `MAX_CHUNK_RUN` and `MAX_CODEC_PRIVATE_DATA_HEX_LEN` are deleted: neither number is protocol-derived (MS-SSTR bounds neither), so the caller supplies both. `SmoothManifest::parse` takes a `SmoothLimits { xml, max_chunk_run, max_codec_private_data_hex_len }`, `StreamIndex::enumerate_chunks(max_chunk_run)` and `hex_decode(s, max_len)` take the bound, and `ChunkRunTooLong`/`CodecPrivateDataTooLong` carry the `max` they breached (#4560).
+
 - `SmoothManifest::parse` takes the caller's `XmlLimits`; `parse_with_limits` and `default_limits` are deleted (#4489).
 - The wire-format contract types now come from `broadcast-core`.
 - `SmoothParseError::TooLarge` carries `broadcast_core::error::LimitExceeded` (`what` is the bound name) instead of `{ limit: XmlLimit, max }`.

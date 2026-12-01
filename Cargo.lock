@@ -425,6 +425,7 @@ dependencies = [
  "broadcast-dash",
  "broadcast-hls",
  "broadcast-net",
+ "broadcast-smooth",
  "buffering-runtime",
  "dash-runtime",
  "dvb-si",

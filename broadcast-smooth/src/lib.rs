@@ -19,7 +19,7 @@ mod manifest;
 pub use fourcc::FourCc;
 
 pub use manifest::{
-    C, DEFAULT_MAJOR_VERSION, DEFAULT_MINOR_VERSION, MAX_CHUNK_RUN, MAX_CODEC_PRIVATE_DATA_HEX_LEN,
+    C, DEFAULT_MAJOR_VERSION, DEFAULT_MINOR_VERSION, SmoothLimits,
     ManifestWriteError, Protection, QualityLevel, SMOOTH_DEFAULT_TIMESCALE, SMOOTH_TIMESCALE,
     SmoothManifest, SmoothParseError, StreamIndex, StreamType, TOKEN_BITRATE, TOKEN_START_TIME,
     hex_decode,

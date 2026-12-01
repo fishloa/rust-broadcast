@@ -28,10 +28,10 @@
 //! could otherwise drive unbounded allocation:
 //! - a `c@r` repeat count — [`StreamIndex::enumerate_chunks`] errors
 //!   ([`SmoothParseError::ChunkRunTooLong`]) rather than expanding past
-//!   [`MAX_CHUNK_RUN`];
+//!   [`SmoothLimits::max_chunk_run`];
 //! - a `QualityLevel@CodecPrivateData` hex string — [`hex_decode`] errors
 //!   ([`SmoothParseError::CodecPrivateDataTooLong`]) rather than allocating
-//!   past [`MAX_CODEC_PRIVATE_DATA_HEX_LEN`], checked *before* any decode
+//!   past [`SmoothLimits::max_codec_private_data_hex_len`], checked *before* any decode
 //!   allocation.
 //!
 //! The document itself is read under [`broadcast_common::xml_chars::XmlLimits`]
@@ -118,10 +118,12 @@ pub enum SmoothParseError {
     /// A `c@r` repeat run would exceed the cap on total expanded chunks
     /// (remote alloc-DoS defense — an untrusted Manifest specifying an
     /// unbounded `<c r="...">`).
-    #[error("c@r repeat run exceeded max chunk count ({count_hint} > {MAX_CHUNK_RUN})")]
+    #[error("c@r repeat run exceeded max chunk count ({count_hint} > {max})")]
     ChunkRunTooLong {
         /// The chunk count (or a hint of it) that breached the cap.
         count_hint: u64,
+        /// The caller's bound it breached.
+        max: usize,
     },
     /// A `c@r` repeat count of zero, which would stand for zero fragments
     /// (MS-SSTR §2.2.2.6: `r` is one-based).
@@ -154,12 +156,14 @@ pub enum SmoothParseError {
         index: usize,
     },
     /// A `QualityLevel@CodecPrivateData` hex string exceeded
-    /// [`MAX_CODEC_PRIVATE_DATA_HEX_LEN`] (remote alloc-DoS defense), checked
+    /// [`SmoothLimits::max_codec_private_data_hex_len`] (remote alloc-DoS defense), checked
     /// before any decode allocation.
-    #[error("CodecPrivateData hex length {len} exceeds max {MAX_CODEC_PRIVATE_DATA_HEX_LEN}")]
+    #[error("CodecPrivateData hex length {len} exceeds max {max}")]
     CodecPrivateDataTooLong {
         /// The hex string's length in bytes.
         len: usize,
+        /// The caller's bound it breached.
+        max: usize,
     },
     /// A `CodecPrivateData` value was not valid hex (odd length, or a
     /// non-hex-digit byte).
@@ -243,18 +247,20 @@ impl From<XmlError> for SmoothParseError {
 // Unbounded-input caps (remote alloc-DoS defense)
 // ---------------------------------------------------------------------------
 
-/// Cap on total chunks expanded from a `StreamIndex`'s `c@r` repeat runs: a
-/// hostile Manifest specifying a huge `<c r="...">` would allocate unboundedly
-/// otherwise. 100,000 chunks is generous while still protecting against
-/// allocation DoS.
-pub const MAX_CHUNK_RUN: usize = 100_000;
-
-/// Cap on a `QualityLevel@CodecPrivateData` hex string's length, checked
-/// before any decode allocation. 65,536 hex characters (32 KiB decoded) is
-/// far beyond any real H.264 SPS+PPS or AAC AudioSpecificConfig (each at most
-/// a few hundred bytes), while still protecting against a hostile Manifest's
-/// unbounded `CodecPrivateData` allocating without limit.
-pub const MAX_CODEC_PRIVATE_DATA_HEX_LEN: usize = 65_536;
+/// The caller's bounds on a Manifest's hostile input: the document bounds
+/// ([`XmlLimits`]) and the two this crate adds. The crate chooses no number.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SmoothLimits {
+    /// The document bounds the XML is read under.
+    pub xml: XmlLimits,
+    /// Most chunks one `StreamIndex`'s `c@r` repeat runs may expand to: a
+    /// hostile Manifest with a huge `<c r="...">` would otherwise allocate
+    /// without bound ([`StreamIndex::enumerate_chunks`]).
+    pub max_chunk_run: usize,
+    /// Longest `QualityLevel@CodecPrivateData` hex string, checked before any
+    /// decode allocation.
+    pub max_codec_private_data_hex_len: usize,
+}
 
 // ---------------------------------------------------------------------------
 // Manifest wire constants
@@ -426,7 +432,7 @@ pub struct QualityLevel {
     /// `QualityLevel@FourCC` (e.g. `H264` for video, `AACL` for AAC-LC audio).
     pub four_cc: String,
     /// `QualityLevel@CodecPrivateData`, hex-decoded to bytes (bounded, see
-    /// [`MAX_CODEC_PRIVATE_DATA_HEX_LEN`]).
+    /// [`SmoothLimits::max_codec_private_data_hex_len`]).
     pub codec_private_data: Vec<u8>,
     /// `QualityLevel@MaxWidth`, video only.
     pub width: Option<u32>,
@@ -720,9 +726,9 @@ impl StreamIndex {
     ///
     /// Returns [`SmoothParseError::ChunkRunTooLong`] if the total chunk count
     /// (summed across every `c`, counting each `r + 1` repetition) would
-    /// exceed [`MAX_CHUNK_RUN`], defending against remote alloc-DoS attacks
+    /// exceed [`SmoothLimits::max_chunk_run`], defending against remote alloc-DoS attacks
     /// via a hostile Manifest with an unbounded `<c r="...">`.
-    pub fn enumerate_chunks(&self) -> Result<Vec<(u64, u64)>> {
+    pub fn enumerate_chunks(&self, max_chunk_run: usize) -> Result<Vec<(u64, u64)>> {
         let mut out = Vec::new();
         let mut t: u64 = 0;
         let mut total: u64 = 0;
@@ -762,14 +768,18 @@ impl StreamIndex {
                     }
                 }
             };
-            if repeats > MAX_CHUNK_RUN as u64 {
+            if repeats > max_chunk_run as u64 {
                 return Err(SmoothParseError::ChunkRunTooLong {
                     count_hint: repeats,
+                    max: max_chunk_run,
                 });
             }
             total = total.saturating_add(repeats);
-            if total as usize > MAX_CHUNK_RUN {
-                return Err(SmoothParseError::ChunkRunTooLong { count_hint: total });
+            if total as usize > max_chunk_run {
+                return Err(SmoothParseError::ChunkRunTooLong {
+                    count_hint: total,
+                    max: max_chunk_run,
+                });
             }
             for _ in 0..repeats {
                 out.push((t, d));
@@ -791,14 +801,17 @@ impl StreamIndex {
 }
 
 /// Hex-decode a `CodecPrivateData` attribute value into bytes, bounded by
-/// [`MAX_CODEC_PRIVATE_DATA_HEX_LEN`] (checked *before* any decode
+/// [`SmoothLimits::max_codec_private_data_hex_len`] (checked *before* any decode
 /// allocation, defending against a hostile Manifest's unbounded
 /// `CodecPrivateData`) and erroring on odd length or a non-hex-digit byte
 /// rather than panicking. `CodecPrivateData` is upper-case hex on the wire;
 /// decoding is case-insensitive.
-pub fn hex_decode(s: &str) -> Result<Vec<u8>> {
-    if s.len() > MAX_CODEC_PRIVATE_DATA_HEX_LEN {
-        return Err(SmoothParseError::CodecPrivateDataTooLong { len: s.len() });
+pub fn hex_decode(s: &str, max_len: usize) -> Result<Vec<u8>> {
+    if s.len() > max_len {
+        return Err(SmoothParseError::CodecPrivateDataTooLong {
+            len: s.len(),
+            max: max_len,
+        });
     }
     broadcast_common::hex::hex_decode(s).ok_or_else(|| SmoothParseError::InvalidHex {
         value: s.to_string(),
@@ -817,9 +830,9 @@ impl SmoothManifest {
     /// Parse a client Manifest document (§2.2.2) into this structural model
     /// under the caller's input bounds; a document past one fails with
     /// [`SmoothParseError::TooLarge`].
-    pub fn parse(xml: &str, limits: XmlLimits) -> Result<SmoothManifest> {
+    pub fn parse(xml: &str, limits: SmoothLimits) -> Result<SmoothManifest> {
         const EL: &str = "SmoothStreamingMedia";
-        let root = read_tree::<Ns>(xml.as_bytes(), ELEMENT_ROOT, &limits)?;
+        let root = read_tree::<Ns>(xml.as_bytes(), ELEMENT_ROOT, &limits.xml)?;
 
         let major_version: u32 =
             parse_attr(&root, "MajorVersion", EL)?.unwrap_or(DEFAULT_MAJOR_VERSION);
@@ -837,7 +850,7 @@ impl SmoothManifest {
         let mut streams = Vec::new();
         for child in root.children.iter().filter(|c| c.ns == Ns::Smooth) {
             if child.name == ELEMENT_STREAM_INDEX {
-                streams.push(parse_stream_index(child)?);
+                streams.push(parse_stream_index(child, &limits)?);
             } else if child.name == ELEMENT_PROTECTION && protection.is_none() {
                 protection = Some(parse_protection(child)?);
             }
@@ -946,7 +959,7 @@ fn parse_protection(element: &Elem<Ns>) -> Result<Protection> {
     Ok(protection)
 }
 
-fn parse_stream_index(element: &Elem<Ns>) -> Result<StreamIndex> {
+fn parse_stream_index(element: &Elem<Ns>, limits: &SmoothLimits) -> Result<StreamIndex> {
     const EL: &str = "StreamIndex";
     let type_str = required_attr_owned(element, "Type", EL)?;
     let stream_type = match type_str.as_str() {
@@ -972,7 +985,7 @@ fn parse_stream_index(element: &Elem<Ns>) -> Result<StreamIndex> {
     let mut chunks_list = Vec::new();
     for child in element.children.iter().filter(|c| c.ns == Ns::Smooth) {
         if child.name == "QualityLevel" {
-            qualities.push(parse_quality_level(child)?);
+            qualities.push(parse_quality_level(child, limits)?);
         } else if child.name == ELEMENT_C {
             let n: Option<u32> = parse_attr(child, ATTR_N, ELEMENT_C)?;
             let t: Option<u64> = parse_attr(child, "t", "c")?;
@@ -995,13 +1008,13 @@ fn parse_stream_index(element: &Elem<Ns>) -> Result<StreamIndex> {
     })
 }
 
-fn parse_quality_level(element: &Elem<Ns>) -> Result<QualityLevel> {
+fn parse_quality_level(element: &Elem<Ns>, limits: &SmoothLimits) -> Result<QualityLevel> {
     const EL: &str = "QualityLevel";
     let index: u32 = parse_attr(element, "Index", EL)?.unwrap_or(0);
     let bitrate: u64 = required_attr_parse(element, "Bitrate", EL)?;
     let four_cc = required_attr_owned(element, "FourCC", EL)?;
     let codec_private_data = match attr(element, "CodecPrivateData") {
-        Some(hex) => hex_decode(hex)?,
+        Some(hex) => hex_decode(hex, limits.max_codec_private_data_hex_len)?,
         None => Vec::new(),
     };
     let width: Option<u32> = parse_attr(element, "MaxWidth", EL)?;
@@ -1199,13 +1212,20 @@ fn write_stream_index(
 
 #[cfg(test)]
 mod tests {
-    fn test_limits() -> XmlLimits {
-        XmlLimits {
-            max_bytes: 4 << 20,
-            max_depth: 32,
-            max_elements: 100_000,
-            max_attribute_bytes: 2 * MAX_CODEC_PRIVATE_DATA_HEX_LEN,
-            max_attributes: 256,
+    const TEST_MAX_CHUNK_RUN: usize = 100_000;
+    const TEST_MAX_HEX_LEN: usize = 65_536;
+
+    fn test_limits() -> SmoothLimits {
+        SmoothLimits {
+            xml: XmlLimits {
+                max_bytes: 4 << 20,
+                max_depth: 32,
+                max_elements: 100_000,
+                max_attribute_bytes: 2 * TEST_MAX_HEX_LEN,
+                max_attributes: 256,
+            },
+            max_chunk_run: TEST_MAX_CHUNK_RUN,
+            max_codec_private_data_hex_len: TEST_MAX_HEX_LEN,
         }
     }
 
@@ -1350,7 +1370,7 @@ mod tests {
                 },
             ],
         };
-        let chunks = si.enumerate_chunks().expect("enumerate");
+        let chunks = si.enumerate_chunks(TEST_MAX_CHUNK_RUN).expect("enumerate");
         assert_eq!(chunks, alloc::vec![(0, 1000), (1000, 1000), (2000, 500)]);
     }
 
@@ -1359,7 +1379,7 @@ mod tests {
         let xml = r#"<SmoothStreamingMedia MajorVersion="2" MinorVersion="0" TimeScale="100"><StreamIndex Type="video" Url="u"><QualityLevel Index="0" Bitrate="1" FourCC="H264"/><c t="0" d="100" r="3"/></StreamIndex></SmoothStreamingMedia>"#;
         let m = SmoothManifest::parse(xml, test_limits()).unwrap();
         assert_eq!(
-            m.streams[0].enumerate_chunks().unwrap(),
+            m.streams[0].enumerate_chunks(TEST_MAX_CHUNK_RUN).unwrap(),
             alloc::vec![(0, 100), (100, 100), (200, 100)]
         );
     }
@@ -1369,7 +1389,7 @@ mod tests {
         let xml = r#"<SmoothStreamingMedia MajorVersion="2" MinorVersion="0" TimeScale="100"><StreamIndex Type="video" Url="u"><QualityLevel Index="0" Bitrate="1" FourCC="H264"/><c t="0" d="100" r="0"/></StreamIndex></SmoothStreamingMedia>"#;
         let m = SmoothManifest::parse(xml, test_limits()).unwrap();
         assert!(matches!(
-            m.streams[0].enumerate_chunks().unwrap_err(),
+            m.streams[0].enumerate_chunks(TEST_MAX_CHUNK_RUN).unwrap_err(),
             SmoothParseError::InvalidRepeatCount { r: 0 }
         ));
     }
@@ -1379,7 +1399,7 @@ mod tests {
         let xml = r#"<SmoothStreamingMedia MajorVersion="2" MinorVersion="0" TimeScale="100"><StreamIndex Type="video" Url="u"><QualityLevel Index="0" Bitrate="1" FourCC="H264"/><c t="0"/><c t="100"/><c t="200" d="100"/></StreamIndex></SmoothStreamingMedia>"#;
         let m = SmoothManifest::parse(xml, test_limits()).unwrap();
         assert_eq!(
-            m.streams[0].enumerate_chunks().unwrap(),
+            m.streams[0].enumerate_chunks(TEST_MAX_CHUNK_RUN).unwrap(),
             alloc::vec![(0, 100), (100, 100), (200, 100)]
         );
     }
@@ -1389,7 +1409,7 @@ mod tests {
         let xml = r#"<SmoothStreamingMedia MajorVersion="2" MinorVersion="0" TimeScale="100"><StreamIndex Type="video" Url="u"><QualityLevel Index="0" Bitrate="1" FourCC="H264"/><c t="0"/></StreamIndex></SmoothStreamingMedia>"#;
         let m = SmoothManifest::parse(xml, test_limits()).unwrap();
         assert!(matches!(
-            m.streams[0].enumerate_chunks().unwrap_err(),
+            m.streams[0].enumerate_chunks(TEST_MAX_CHUNK_RUN).unwrap_err(),
             SmoothParseError::MissingDuration { index: 0 }
         ));
     }
@@ -1399,7 +1419,7 @@ mod tests {
         let xml = r#"<SmoothStreamingMedia MajorVersion="2" MinorVersion="0" TimeScale="100"><StreamIndex Type="video" Url="u"><QualityLevel Index="0" Bitrate="1" FourCC="H264"/><c t="100"/><c t="50" d="10"/></StreamIndex></SmoothStreamingMedia>"#;
         let m = SmoothManifest::parse(xml, test_limits()).unwrap();
         assert!(matches!(
-            m.streams[0].enumerate_chunks().unwrap_err(),
+            m.streams[0].enumerate_chunks(TEST_MAX_CHUNK_RUN).unwrap_err(),
             SmoothParseError::NonMonotonicTime { .. }
         ));
     }
@@ -1422,7 +1442,7 @@ mod tests {
             r#"<c t="200" d="100"/><c t="100" d="100"/>"#,
         ] {
             assert_eq!(
-                single_stream(chunks).enumerate_chunks().unwrap_err(),
+                single_stream(chunks).enumerate_chunks(TEST_MAX_CHUNK_RUN).unwrap_err(),
                 SmoothParseError::NonMonotonicTime { index: 1 },
                 "{chunks}"
             );
@@ -1433,7 +1453,7 @@ mod tests {
     fn explicit_t_after_a_gap_is_accepted() {
         assert_eq!(
             single_stream(r#"<c t="0" d="100"/><c t="300" d="100"/>"#)
-                .enumerate_chunks()
+                .enumerate_chunks(TEST_MAX_CHUNK_RUN)
                 .unwrap(),
             alloc::vec![(0, 100), (300, 100)]
         );
@@ -1443,7 +1463,7 @@ mod tests {
     fn absent_d_with_repeat_divides_the_run_between_explicit_times() {
         assert_eq!(
             single_stream(r#"<c t="0" r="3"/><c t="300" d="100"/>"#)
-                .enumerate_chunks()
+                .enumerate_chunks(TEST_MAX_CHUNK_RUN)
                 .unwrap(),
             alloc::vec![(0, 100), (100, 100), (200, 100), (300, 100)]
         );
@@ -1453,7 +1473,7 @@ mod tests {
     fn absent_d_with_repeat_that_does_not_divide_exactly_is_an_error() {
         assert_eq!(
             single_stream(r#"<c t="0" r="3"/><c t="301" d="100"/>"#)
-                .enumerate_chunks()
+                .enumerate_chunks(TEST_MAX_CHUNK_RUN)
                 .unwrap_err(),
             SmoothParseError::IndivisibleRun { index: 0 }
         );
@@ -1482,7 +1502,7 @@ mod tests {
     #[test]
     fn enumerate_chunks_matches_fixture_timeline() {
         let m = SmoothManifest::parse(SMALL_MANIFEST, test_limits()).unwrap();
-        let chunks = m.streams[0].enumerate_chunks().unwrap();
+        let chunks = m.streams[0].enumerate_chunks(TEST_MAX_CHUNK_RUN).unwrap();
         assert_eq!(
             chunks,
             alloc::vec![(0, 20_000_000), (20_000_000, 10_000_000)]
@@ -1510,7 +1530,7 @@ mod tests {
             </StreamIndex>
         </SmoothStreamingMedia>"#;
         let m = SmoothManifest::parse(xml, test_limits()).expect("XML shape itself parses");
-        let err = m.streams[0].enumerate_chunks().unwrap_err();
+        let err = m.streams[0].enumerate_chunks(TEST_MAX_CHUNK_RUN).unwrap_err();
         assert!(matches!(err, SmoothParseError::ChunkRunTooLong { .. }));
     }
 
@@ -1518,8 +1538,8 @@ mod tests {
     fn codec_private_data_hex_cap_bites() {
         // One character past the cap must be rejected before any decode
         // allocation is attempted.
-        let huge_hex: String = "AB".repeat(MAX_CODEC_PRIVATE_DATA_HEX_LEN / 2 + 1);
-        let err = hex_decode(&huge_hex).unwrap_err();
+        let huge_hex: String = "AB".repeat(TEST_MAX_HEX_LEN / 2 + 1);
+        let err = hex_decode(&huge_hex, TEST_MAX_HEX_LEN).unwrap_err();
         assert!(matches!(
             err,
             SmoothParseError::CodecPrivateDataTooLong { .. }
@@ -1528,7 +1548,7 @@ mod tests {
 
     #[test]
     fn codec_private_data_hex_cap_bites_via_manifest_parse() {
-        let huge_hex: String = "AB".repeat(MAX_CODEC_PRIVATE_DATA_HEX_LEN / 2 + 1);
+        let huge_hex: String = "AB".repeat(TEST_MAX_HEX_LEN / 2 + 1);
         let xml = alloc::format!(
             r#"<SmoothStreamingMedia MajorVersion="2" MinorVersion="0" TimeScale="10000000">
                 <StreamIndex Type="video" Url="Fragments(video={{start time}})">
@@ -1548,7 +1568,7 @@ mod tests {
     #[test]
     fn hex_decode_round_trips() {
         assert_eq!(
-            hex_decode("0001ABff").unwrap(),
+            hex_decode("0001ABff", TEST_MAX_HEX_LEN).unwrap(),
             alloc::vec![0x00, 0x01, 0xAB, 0xFF]
         );
     }
@@ -1556,7 +1576,7 @@ mod tests {
     #[test]
     fn hex_decode_rejects_odd_length() {
         assert!(matches!(
-            hex_decode("ABC"),
+            hex_decode("ABC", TEST_MAX_HEX_LEN),
             Err(SmoothParseError::InvalidHex { .. })
         ));
     }
@@ -1564,14 +1584,14 @@ mod tests {
     #[test]
     fn hex_decode_rejects_non_hex() {
         assert!(matches!(
-            hex_decode("ZZ"),
+            hex_decode("ZZ", TEST_MAX_HEX_LEN),
             Err(SmoothParseError::InvalidHex { .. })
         ));
     }
 
     #[test]
     fn hex_decode_empty_is_empty() {
-        assert_eq!(hex_decode("").unwrap(), Vec::<u8>::new());
+        assert_eq!(hex_decode("", TEST_MAX_HEX_LEN).unwrap(), Vec::<u8>::new());
     }
 
     // -- malformed / truncated input: must error, never panic ----------------
@@ -1754,11 +1774,15 @@ mod tests {
             (
                 SmoothParseError::ChunkRunTooLong {
                     count_hint: 100_001,
+                    max: 100_000,
                 },
                 "c@r repeat run exceeded max chunk count (100001 > 100000)",
             ),
             (
-                SmoothParseError::CodecPrivateDataTooLong { len: 65_538 },
+                SmoothParseError::CodecPrivateDataTooLong {
+                    len: 65_538,
+                    max: 65_536,
+                },
                 "CodecPrivateData hex length 65538 exceeds max 65536",
             ),
             (
