@@ -109,6 +109,7 @@ impl core::fmt::Debug for SrtEntropySeed {
 /// SRT caller settings ([`crate::Config::srt`]): what the sans-IO caller sends
 /// and how long it waits, not the tokio adapter's socket settings (those are
 /// `srt_runtime::io::SrtSocketConfig`).
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SrtCallerConfig {
     /// TSBPD latency this side asks for, sent as whole milliseconds on the wire (the connection
@@ -133,6 +134,19 @@ pub struct SrtCallerConfig {
 }
 
 impl SrtCallerConfig {
+    /// A clear connection with the caller's `timings`, no stream id and no entropy seed.
+    #[must_use]
+    pub fn new(timings: crate::bounds::SrtTimings) -> Self {
+        Self {
+            latency: timings.latency,
+            stream_id: None,
+            encryption: None,
+            entropy_seed: None,
+            timeouts: timings.timeouts,
+            cadence: timings.cadence,
+        }
+    }
+
     /// Replace the handshake and peer-idle bounds with `timeouts`' (`handshake`
     /// and `read_idle`; `connect`/`write` are not used).
     #[must_use]

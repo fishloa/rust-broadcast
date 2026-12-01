@@ -112,6 +112,7 @@ pub struct SegmentHandle {
 /// The limits a DASH-IF ingest host enforces on what a publisher sends. The
 /// session carries them so the host reads one policy from one place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DashifIngestConfig {
     /// Hard cap on one ingested object's body.
     pub max_object_bytes: usize,
@@ -127,7 +128,30 @@ pub struct DashifIngestConfig {
     pub isobmff_limits: isobmff::Limits,
 }
 
+/// The byte caps of a [`DashifIngestConfig`], all the caller's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DashifIngestLimits {
+    /// See [`DashifIngestConfig::max_object_bytes`].
+    pub max_object_bytes: usize,
+    /// See [`DashifIngestConfig::max_buffered_object_bytes`].
+    pub max_buffered_object_bytes: usize,
+    /// See [`DashifIngestConfig::buffered_budget_bytes`].
+    pub buffered_budget_bytes: usize,
+}
+
 impl DashifIngestConfig {
+    /// A configuration enforcing the caller's `limits` and reading ISO BMFF under
+    /// `isobmff_limits`.
+    #[must_use]
+    pub fn new(limits: DashifIngestLimits, isobmff_limits: isobmff::Limits) -> Self {
+        Self {
+            max_object_bytes: limits.max_object_bytes,
+            max_buffered_object_bytes: limits.max_buffered_object_bytes,
+            buffered_budget_bytes: limits.buffered_budget_bytes,
+            isobmff_limits,
+        }
+    }
+
     /// Replace [`DashifIngestConfig::max_object_bytes`].
     #[must_use]
     pub fn with_max_object_bytes(mut self, max_object_bytes: usize) -> Self {
@@ -667,12 +691,14 @@ mod tests {
     use transmux::pipeline::{build_init_segment, build_media_segment};
 
     pub(super) fn ingest_config() -> DashifIngestConfig {
-        DashifIngestConfig {
-            max_object_bytes: 64 << 20,
-            max_buffered_object_bytes: 8 << 20,
-            buffered_budget_bytes: 64 << 20,
-            isobmff_limits: crate::client::test_support::pull_limits().isobmff_limits,
-        }
+        DashifIngestConfig::new(
+            super::DashifIngestLimits {
+                max_object_bytes: 64 << 20,
+                max_buffered_object_bytes: 8 << 20,
+                buffered_budget_bytes: 64 << 20,
+            },
+            crate::client::test_support::pull_limits().isobmff_limits,
+        )
     }
 
     fn styp(brands: &[&[u8; 4]]) -> Vec<u8> {

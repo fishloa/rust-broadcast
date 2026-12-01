@@ -556,5 +556,6 @@ mod tests {
 pub mod session;
 #[cfg(feature = "server")]
 pub use session::{
-    DashifIngestConfig, DashifIngestSession, IngestObject, SegmentHandle, SessionError,
+    DashifIngestConfig, DashifIngestLimits, DashifIngestSession, IngestObject, SegmentHandle,
+    SessionError,
 };

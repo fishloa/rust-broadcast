@@ -78,27 +78,28 @@ pub const DEFAULT_ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {
     max_top_level_boxes: 1 << 20,
 };
 /// The DASH engine settings `config` carries.
-pub const DEFAULT_DASH_CONFIG: DashConfig = DashConfig {
-    clock_policy: broadcast_client::DashClockPolicy::Auto,
-    utc_timeout: Duration::from_secs(2),
-    utc_wait: Duration::from_secs(5),
-    utc_max_rtt: Duration::from_secs(2),
-    utc_resync: Some(Duration::from_secs(600)),
-    host_clock_uncertainty: Duration::from_millis(500),
-    live_delay: None,
-    availability_margin: Duration::ZERO,
-    early_retry: Duration::from_millis(250),
-    early_retry_cap: Duration::from_secs(1),
-    early_grace: Duration::from_secs(1),
-    min_mpd_refresh: Duration::from_secs(1),
-    use_availability_time_offset: false,
-    cross_origin_urls: true,
-    allow_scheme_downgrade: false,
-    missing_tail_max: Duration::from_millis(50),
-    rotate_after_failures: 2,
-    max_remembered_done: 4096,
-    forced_resync_min_gap: Duration::from_secs(30),
-};
+pub fn dash_config() -> DashConfig {
+    DashConfig::new(
+        broadcast_client::DashTimings {
+            utc_timeout: Duration::from_secs(2),
+            utc_wait: Duration::from_secs(5),
+            utc_max_rtt: Duration::from_secs(2),
+            utc_resync: Some(Duration::from_secs(600)),
+            host_clock_uncertainty: Duration::from_millis(500),
+            availability_margin: Duration::ZERO,
+            early_retry: Duration::from_millis(250),
+            early_retry_cap: Duration::from_secs(1),
+            early_grace: Duration::from_secs(1),
+            min_mpd_refresh: Duration::from_secs(1),
+            missing_tail_max: Duration::from_millis(50),
+            forced_resync_min_gap: Duration::from_secs(30),
+        },
+        broadcast_client::DashBounds {
+            rotate_after_failures: 2,
+            max_remembered_done: 4096,
+        },
+    )
+}
 /// The RTSP session bounds `config` carries.
 pub const DEFAULT_RTSP_LIMITS: rtsp_runtime::RtspLimits = rtsp_runtime::RtspLimits {
     max_head_bytes: 64 * 1024,
@@ -261,56 +262,55 @@ pub const DEFAULT_MAX_STALL_NOTICES_PER_POLL: u32 = 64;
 pub const DEFAULT_MIN_RECONNECT_INTERVAL: Duration = Duration::from_millis(1_000);
 
 pub fn ts_http_config() -> TsHttpConfig {
-    TsHttpConfig {
-        start_timeout: DEFAULT_START_TIMEOUT,
-        stall_notice: DEFAULT_STALL_NOTICE,
-        stall_reconnect: DEFAULT_STALL_RECONNECT,
-        backoff: BackoffSteps {
-            steps: DEFAULT_BACKOFF_STEPS.to_vec(),
-            cap: DEFAULT_BACKOFF_CAP,
+    TsHttpConfig::new(
+        broadcast_client::bounds::TsHttpTimings {
+            start_timeout: DEFAULT_START_TIMEOUT,
+            stall_notice: DEFAULT_STALL_NOTICE,
+            stall_reconnect: DEFAULT_STALL_RECONNECT,
+            min_reconnect_interval: DEFAULT_MIN_RECONNECT_INTERVAL,
+            max_retry_after: DEFAULT_MAX_RETRY_AFTER,
+            stall_notice_repeat: DEFAULT_STALL_NOTICE_REPEAT,
+            read_ahead_slice: DEFAULT_READ_AHEAD_SLICE,
         },
-        healthy_connection: DEFAULT_HEALTHY_CONNECTION,
-        min_reconnect_interval: DEFAULT_MIN_RECONNECT_INTERVAL,
-        read_ahead: ReadAhead::Unlimited,
-        read_ahead_slice: DEFAULT_READ_AHEAD_SLICE,
-        max_read_ahead_slices: DEFAULT_MAX_READ_AHEAD_SLICES,
-        ts_demux: DEFAULT_TS_DEMUX,
-        rtp: DEFAULT_RTP,
-        rtp_align_held_samples: DEFAULT_RTP_ALIGN_HELD_SAMPLES,
-        damage_policy: broadcast_core::damage::DamagePolicy::new(),
-        max_reconnect_attempts: None,
-        max_retry_after: DEFAULT_MAX_RETRY_AFTER,
-        stall_notice_repeat: DEFAULT_STALL_NOTICE_REPEAT,
-        stall_notice_growth: DEFAULT_STALL_NOTICE_GROWTH,
-        max_stall_notices_per_poll: DEFAULT_MAX_STALL_NOTICES_PER_POLL,
-    }
+        broadcast_client::bounds::TsHttpBounds {
+            backoff: BackoffSteps {
+                steps: DEFAULT_BACKOFF_STEPS.to_vec(),
+                cap: DEFAULT_BACKOFF_CAP,
+            },
+            healthy_connection: DEFAULT_HEALTHY_CONNECTION,
+            ts_demux: DEFAULT_TS_DEMUX,
+            rtp: DEFAULT_RTP,
+            rtp_align_held_samples: DEFAULT_RTP_ALIGN_HELD_SAMPLES,
+            max_read_ahead_slices: DEFAULT_MAX_READ_AHEAD_SLICES,
+            stall_notice_growth: DEFAULT_STALL_NOTICE_GROWTH,
+            max_stall_notices_per_poll: DEFAULT_MAX_STALL_NOTICES_PER_POLL,
+        },
+        ReadAhead::Unlimited,
+    )
 }
 
 pub fn playout_config() -> PlayoutConfig {
-    PlayoutConfig {
+    PlayoutConfig::new(broadcast_client::bounds::PlayoutLeads {
         vod_start_lead: DEFAULT_VOD_START_LEAD,
         live_start_lead: DEFAULT_LIVE_START_LEAD,
-        resume_lead: None,
         pause_lead: DEFAULT_PAUSE_LEAD,
-    }
+    })
 }
 
 pub fn udp_config() -> UdpConfig {
-    UdpConfig {
-        options: broadcast_common::net::UdpOptions::default(),
-        sdp: None,
-        reorder_packets: DEFAULT_REORDER_PACKETS,
-        reorder_bytes: DEFAULT_REORDER_BYTES,
-        reorder_wait: DEFAULT_REORDER_WAIT,
-    }
+    UdpConfig::new(
+        broadcast_common::net::UdpOptions::default(),
+        broadcast_client::bounds::UdpReorderLimits {
+            reorder_packets: DEFAULT_REORDER_PACKETS,
+            reorder_bytes: DEFAULT_REORDER_BYTES,
+            reorder_wait: DEFAULT_REORDER_WAIT,
+        },
+    )
 }
 
 pub fn srt_caller_config() -> SrtCallerConfig {
-    SrtCallerConfig {
+    SrtCallerConfig::new(broadcast_client::bounds::SrtTimings {
         latency: DEFAULT_LATENCY,
-        stream_id: None,
-        encryption: None,
-        entropy_seed: None,
         timeouts: Timeouts::new(
             Duration::from_secs(10),
             DEFAULT_HANDSHAKE_TIMEOUT,
@@ -318,69 +318,67 @@ pub fn srt_caller_config() -> SrtCallerConfig {
             Duration::from_secs(10),
         ),
         cadence: DEFAULT_CADENCE,
-    }
+    })
 }
 
 pub fn config() -> Config {
-    Config {
-        kind: broadcast_client::events::SourceKind::Auto,
-        damage_policy: broadcast_core::damage::DamagePolicy::new(),
-        ts_http: ts_http_config(),
-        max_redirects: DEFAULT_MAX_REDIRECTS,
-        extra_headers: Vec::new(),
-        initial_cookies: Vec::new(),
-        auth_limits: DEFAULT_AUTH_LIMITS,
-        buffer: Default::default(),
-        playout: playout_config(),
-        variant_policy: hls_runtime::client::VariantPolicy::default(),
-        max_manifest_bytes: DEFAULT_MAX_MANIFEST_BYTES,
-        max_segment_bytes: DEFAULT_MAX_SEGMENT_BYTES,
-        hls_limits: broadcast_hls::limits::Limits::default(),
-        hls_bounds: DEFAULT_HLS_BOUNDS,
-        isobmff_limits: DEFAULT_ISOBMFF_LIMITS,
-        rtsp_limits: DEFAULT_RTSP_LIMITS,
-        keep_lane_ceiling: DEFAULT_KEEP_LANE_CEILING,
-        wake_tick: DEFAULT_WAKE_TICK,
-        max_unauthenticated_replays: DEFAULT_MAX_UNAUTHENTICATED_REPLAYS,
-        max_passes_per_instant: DEFAULT_MAX_PASSES_PER_INSTANT,
-        max_sdp_tracks: DEFAULT_MAX_SDP_TRACKS,
-        request_timeout: DEFAULT_REQUEST_TIMEOUT,
-        segment_timeout: DEFAULT_SEGMENT_TIMEOUT,
-        segment_inactivity_timeout: DEFAULT_SEGMENT_INACTIVITY_TIMEOUT,
-        backoff: BackoffSteps {
-            steps: DEFAULT_BACKOFF_STEPS.to_vec(),
-            cap: DEFAULT_BACKOFF_CAP,
+    Config::new(
+        broadcast_client::bounds::SessionLimits {
+            max_redirects: DEFAULT_MAX_REDIRECTS,
+            max_manifest_bytes: DEFAULT_MAX_MANIFEST_BYTES,
+            max_segment_bytes: DEFAULT_MAX_SEGMENT_BYTES,
+            max_key_bytes: DEFAULT_MAX_KEY_BYTES,
+            max_inflight_segments: DEFAULT_MAX_INFLIGHT_SEGMENTS,
+            max_queued_events: DEFAULT_MAX_QUEUED_EVENTS,
+            max_queued_bytes: DEFAULT_MAX_QUEUED_BYTES,
+            max_recorded_buffer_inputs: DEFAULT_MAX_RECORDED_BUFFER_INPUTS,
+            keep_lane_ceiling: DEFAULT_KEEP_LANE_CEILING,
+            max_reorder_ahead: DEFAULT_MAX_REORDER_AHEAD,
+            max_reported_notices: DEFAULT_MAX_REPORTED_NOTICES,
+            max_sdp_tracks: DEFAULT_MAX_SDP_TRACKS,
+            max_parked_prefixes: DEFAULT_MAX_PARKED_PREFIXES,
+            parked_segments: DEFAULT_PARKED_SEGMENTS,
+            tracks_hold_max_input_bytes: DEFAULT_TRACKS_HOLD_MAX_INPUT_BYTES,
+            tracks_hold_quiet_input_bytes: DEFAULT_TRACKS_HOLD_QUIET_INPUT_BYTES,
         },
-        healthy_connection: DEFAULT_HEALTHY_CONNECTION,
-        max_inflight_segments: DEFAULT_MAX_INFLIGHT_SEGMENTS,
-        hls_key_timeout: DEFAULT_HLS_KEY_TIMEOUT,
-        max_key_bytes: DEFAULT_MAX_KEY_BYTES,
-        max_key_failures: DEFAULT_MAX_KEY_FAILURES,
-        max_segment_failures: DEFAULT_MAX_SEGMENT_FAILURES,
-        preferred_audio_language: None,
-        auto_select_audio: true,
-        max_queued_events: DEFAULT_MAX_QUEUED_EVENTS,
-        max_queued_bytes: DEFAULT_MAX_QUEUED_BYTES,
-        record_buffer_inputs: false,
-        max_recorded_buffer_inputs: DEFAULT_MAX_RECORDED_BUFFER_INPUTS,
-        timeline_jump: Some(Default::default()),
-        tracks_hold_max_input_bytes: DEFAULT_TRACKS_HOLD_MAX_INPUT_BYTES,
-        tracks_hold_quiet_input_bytes: DEFAULT_TRACKS_HOLD_QUIET_INPUT_BYTES,
-        tracks_hold_max_media: Some(DEFAULT_TRACKS_HOLD_MAX_MEDIA),
-        tracks_hold_max_wall: Some(DEFAULT_TRACKS_HOLD_MAX_WALL),
-        start_pending_track_wait: DEFAULT_START_PENDING_TRACK_WAIT,
-        start_pending_track_hard_cap: DEFAULT_START_PENDING_TRACK_HARD_CAP,
-        max_reorder_ahead: DEFAULT_MAX_REORDER_AHEAD,
-        track_silence_margin: DEFAULT_TRACK_SILENCE_MARGIN,
-        max_parked_prefixes: DEFAULT_MAX_PARKED_PREFIXES,
-        parked_segments: DEFAULT_PARKED_SEGMENTS,
-        max_reported_notices: DEFAULT_MAX_REPORTED_NOTICES,
-        dash: DEFAULT_DASH_CONFIG,
-        udp: udp_config(),
-        srt: srt_caller_config(),
-        client_identity: None,
-        client_identity_scope: broadcast_client::ClientIdentityScope::default(),
-        preemptive_basic: false,
-        utc_timing_credentials: true,
-    }
+        broadcast_client::bounds::SessionTimings {
+            request_timeout: DEFAULT_REQUEST_TIMEOUT,
+            segment_timeout: DEFAULT_SEGMENT_TIMEOUT,
+            segment_inactivity_timeout: DEFAULT_SEGMENT_INACTIVITY_TIMEOUT,
+            hls_key_timeout: DEFAULT_HLS_KEY_TIMEOUT,
+            wake_tick: DEFAULT_WAKE_TICK,
+            track_silence_margin: DEFAULT_TRACK_SILENCE_MARGIN,
+            start_pending_track_wait: DEFAULT_START_PENDING_TRACK_WAIT,
+            start_pending_track_hard_cap: DEFAULT_START_PENDING_TRACK_HARD_CAP,
+            tracks_hold_max_media: Some(DEFAULT_TRACKS_HOLD_MAX_MEDIA),
+            tracks_hold_max_wall: Some(DEFAULT_TRACKS_HOLD_MAX_WALL),
+        },
+        broadcast_client::bounds::RetryBounds {
+            backoff: BackoffSteps {
+                steps: DEFAULT_BACKOFF_STEPS.to_vec(),
+                cap: DEFAULT_BACKOFF_CAP,
+            },
+            healthy_connection: DEFAULT_HEALTHY_CONNECTION,
+            max_key_failures: DEFAULT_MAX_KEY_FAILURES,
+            max_segment_failures: DEFAULT_MAX_SEGMENT_FAILURES,
+            max_unauthenticated_replays: DEFAULT_MAX_UNAUTHENTICATED_REPLAYS,
+            max_passes_per_instant: DEFAULT_MAX_PASSES_PER_INSTANT,
+        },
+        broadcast_client::bounds::EngineBounds {
+            auth_limits: DEFAULT_AUTH_LIMITS,
+            hls_limits: broadcast_hls::limits::Limits::default(),
+            hls_bounds: DEFAULT_HLS_BOUNDS,
+            isobmff_limits: DEFAULT_ISOBMFF_LIMITS,
+            rtsp_limits: DEFAULT_RTSP_LIMITS,
+            timeline_jump: Some(Default::default()),
+        },
+        broadcast_client::bounds::SourceTuning {
+            ts_http: ts_http_config(),
+            dash: dash_config(),
+            udp: udp_config(),
+            srt: srt_caller_config(),
+            playout: playout_config(),
+        },
+        Default::default(),
+    )
 }

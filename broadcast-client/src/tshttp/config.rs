@@ -15,6 +15,7 @@ use transmux::{RtpStreamLimits, TsDemuxLimits};
 /// [`Config::clamped`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct Config {
     /// Start timeout, measured from `Open` (T6, T20).
     pub start_timeout: Duration,
@@ -98,6 +99,36 @@ const MIN_STALL_RECONNECT: Duration = Duration::from_millis(2);
 const STALL_NOTICE_DIVISOR: u32 = 2;
 
 impl Config {
+    /// A configuration from the caller's spans, bounds and read-ahead limit; damage is reported
+    /// and reconnects are never given up on until the public fields say otherwise.
+    #[must_use]
+    pub fn new(
+        timings: crate::bounds::TsHttpTimings,
+        bounds: crate::bounds::TsHttpBounds,
+        read_ahead: ReadAhead,
+    ) -> Self {
+        Self {
+            start_timeout: timings.start_timeout,
+            stall_notice: timings.stall_notice,
+            stall_reconnect: timings.stall_reconnect,
+            backoff: bounds.backoff,
+            healthy_connection: bounds.healthy_connection,
+            min_reconnect_interval: timings.min_reconnect_interval,
+            read_ahead,
+            ts_demux: bounds.ts_demux,
+            rtp: bounds.rtp,
+            rtp_align_held_samples: bounds.rtp_align_held_samples,
+            damage_policy: broadcast_core::damage::DamagePolicy::new(),
+            max_reconnect_attempts: None,
+            max_retry_after: timings.max_retry_after,
+            read_ahead_slice: timings.read_ahead_slice,
+            max_read_ahead_slices: bounds.max_read_ahead_slices,
+            stall_notice_repeat: timings.stall_notice_repeat,
+            stall_notice_growth: bounds.stall_notice_growth,
+            max_stall_notices_per_poll: bounds.max_stall_notices_per_poll,
+        }
+    }
+
     /// Take the start timeout from `timeouts.connect` (the whole first-byte
     /// budget, bounding a connection that sends bytes but no media) and the
     /// stall-reconnect threshold from `timeouts.read_idle`, with the notice

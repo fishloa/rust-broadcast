@@ -24,27 +24,26 @@ const MAX_SEGMENT_FAILURES: u32 = 8;
 const MAX_INIT_FAILURES: u32 = 8;
 
 pub fn dash_config() -> dash_runtime::client::DashConfig {
-    dash_runtime::client::DashConfig {
-        clock_policy: dash_runtime::client::DashClockPolicy::Auto,
-        utc_timeout: UTC_TIMEOUT,
-        utc_wait: UTC_WAIT,
-        utc_max_rtt: UTC_MAX_RTT,
-        utc_resync: Some(UTC_RESYNC),
-        host_clock_uncertainty: HOST_CLOCK_UNCERTAINTY,
-        live_delay: None,
-        availability_margin: Duration::ZERO,
-        early_retry: EARLY_RETRY,
-        early_retry_cap: EARLY_RETRY_CAP,
-        early_grace: EARLY_GRACE,
-        min_mpd_refresh: MIN_MPD_REFRESH,
-        use_availability_time_offset: false,
-        cross_origin_urls: true,
-        allow_scheme_downgrade: false,
-        missing_tail_max: MISSING_TAIL_MAX,
-        rotate_after_failures: ROTATE_AFTER_FAILURES,
-        max_remembered_done: MAX_REMEMBERED_DONE,
-        forced_resync_min_gap: FORCED_RESYNC_MIN_GAP,
-    }
+    dash_runtime::client::DashConfig::new(
+        dash_runtime::client::DashTimings {
+            utc_timeout: UTC_TIMEOUT,
+            utc_wait: UTC_WAIT,
+            utc_max_rtt: UTC_MAX_RTT,
+            utc_resync: Some(UTC_RESYNC),
+            host_clock_uncertainty: HOST_CLOCK_UNCERTAINTY,
+            availability_margin: Duration::ZERO,
+            early_retry: EARLY_RETRY,
+            early_retry_cap: EARLY_RETRY_CAP,
+            early_grace: EARLY_GRACE,
+            min_mpd_refresh: MIN_MPD_REFRESH,
+            missing_tail_max: MISSING_TAIL_MAX,
+            forced_resync_min_gap: FORCED_RESYNC_MIN_GAP,
+        },
+        dash_runtime::client::DashBounds {
+            rotate_after_failures: ROTATE_AFTER_FAILURES,
+            max_remembered_done: MAX_REMEMBERED_DONE,
+        },
+    )
 }
 
 pub fn pull_limits() -> dash_runtime::client::PullLimits {

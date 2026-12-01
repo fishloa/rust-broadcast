@@ -80,6 +80,7 @@ impl From<Duration> for LeadTicks {
 /// [`crate::Config::buffer`]. A lead longer than the 27 MHz clock the events carry is reduced
 /// onto it, as [`LeadTicks`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PlayoutConfig {
     /// Media that must be buffered past the origin before `Start`, VOD sources.
     pub vod_start_lead: Duration,
@@ -96,6 +97,18 @@ pub struct PlayoutConfig {
 }
 
 impl PlayoutConfig {
+    /// A configuration from the caller's `leads`; `resume_lead` follows the source kind's start
+    /// lead until [`PlayoutConfig::with_resume_lead`] says otherwise.
+    #[must_use]
+    pub fn new(leads: crate::bounds::PlayoutLeads) -> Self {
+        Self {
+            vod_start_lead: leads.vod_start_lead,
+            live_start_lead: leads.live_start_lead,
+            resume_lead: None,
+            pause_lead: leads.pause_lead,
+        }
+    }
+
     /// Set the VOD start lead (media buffered past the origin before `Start`).
     #[must_use]
     pub fn with_vod_start_lead(mut self, vod_start_lead: Duration) -> Self {

@@ -5,6 +5,7 @@
 
 extern crate alloc;
 
+pub mod bounds;
 mod buffer;
 pub mod error;
 
@@ -30,7 +31,7 @@ pub mod udp;
 pub use broadcast_auth::Credentials;
 pub use buffering_runtime::Hint as BufferHint;
 pub use buffering_runtime::input_log::{Input as BufferInput, InputLog};
-pub use dash_runtime::client::config::{DashClockPolicy, DashConfig};
+pub use dash_runtime::client::config::{DashBounds, DashClockPolicy, DashConfig, DashTimings};
 pub use dash_runtime::timing::clock::ClockSource;
 pub use error::{ConfigField, Error, TransportError};
 pub use events::{

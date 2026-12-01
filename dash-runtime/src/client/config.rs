@@ -47,6 +47,7 @@ pub struct DashConfigError {
 /// source (redirects, headers, cookies, backoff, in-flight window, body caps,
 /// playout, timeline-jump detection) stay on the session's own config.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DashConfig {
     /// Clock ladder order, see [`DashClockPolicy`].
     pub clock_policy: DashClockPolicy,
@@ -109,7 +110,73 @@ pub struct DashConfig {
     pub forced_resync_min_gap: Duration,
 }
 
+/// The spans a [`DashConfig`] runs on, all the caller's: the library supplies none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DashTimings {
+    /// See [`DashConfig::utc_timeout`].
+    pub utc_timeout: Duration,
+    /// See [`DashConfig::utc_wait`].
+    pub utc_wait: Duration,
+    /// See [`DashConfig::utc_max_rtt`].
+    pub utc_max_rtt: Duration,
+    /// See [`DashConfig::utc_resync`].
+    pub utc_resync: Option<Duration>,
+    /// See [`DashConfig::host_clock_uncertainty`].
+    pub host_clock_uncertainty: Duration,
+    /// See [`DashConfig::availability_margin`].
+    pub availability_margin: Duration,
+    /// See [`DashConfig::early_retry`].
+    pub early_retry: Duration,
+    /// See [`DashConfig::early_retry_cap`].
+    pub early_retry_cap: Duration,
+    /// See [`DashConfig::early_grace`].
+    pub early_grace: Duration,
+    /// See [`DashConfig::min_mpd_refresh`].
+    pub min_mpd_refresh: Duration,
+    /// See [`DashConfig::missing_tail_max`].
+    pub missing_tail_max: Duration,
+    /// See [`DashConfig::forced_resync_min_gap`].
+    pub forced_resync_min_gap: Duration,
+}
+
+/// The counts a [`DashConfig`] bounds the engine with, all the caller's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DashBounds {
+    /// See [`DashConfig::rotate_after_failures`].
+    pub rotate_after_failures: u32,
+    /// See [`DashConfig::max_remembered_done`].
+    pub max_remembered_done: usize,
+}
+
 impl DashConfig {
+    /// A configuration running on the caller's `timings` and `bounds`; the clock ladder is
+    /// [`DashClockPolicy::Auto`], the live delay comes from the MPD, URLs may cross origins and
+    /// an `https` MPD never downgrades to `http`. Set a public field to change any of those.
+    #[must_use]
+    pub fn new(timings: DashTimings, bounds: DashBounds) -> Self {
+        Self {
+            clock_policy: DashClockPolicy::Auto,
+            utc_timeout: timings.utc_timeout,
+            utc_wait: timings.utc_wait,
+            utc_max_rtt: timings.utc_max_rtt,
+            utc_resync: timings.utc_resync,
+            host_clock_uncertainty: timings.host_clock_uncertainty,
+            live_delay: None,
+            availability_margin: timings.availability_margin,
+            early_retry: timings.early_retry,
+            early_retry_cap: timings.early_retry_cap,
+            early_grace: timings.early_grace,
+            min_mpd_refresh: timings.min_mpd_refresh,
+            use_availability_time_offset: false,
+            cross_origin_urls: true,
+            allow_scheme_downgrade: false,
+            missing_tail_max: timings.missing_tail_max,
+            rotate_after_failures: bounds.rotate_after_failures,
+            max_remembered_done: bounds.max_remembered_done,
+            forced_resync_min_gap: timings.forced_resync_min_gap,
+        }
+    }
+
     /// Check the configuration.
     ///
     /// # Errors

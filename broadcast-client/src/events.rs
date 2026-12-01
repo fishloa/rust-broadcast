@@ -1266,6 +1266,7 @@ pub const MAX_SERVER_REFUSED_REASON_BYTES: usize = 256;
 
 /// Session configuration.
 #[derive(Clone, PartialEq)]
+#[non_exhaustive]
 pub struct Config {
     /// Source kind.
     pub kind: SourceKind,
@@ -1505,6 +1506,79 @@ pub struct Config {
 }
 
 impl Config {
+    /// A session configuration from the caller's groups: no number is the library's. Everything
+    /// not named here starts neutral (auto-detected source, no extra headers or cookies, no
+    /// preferred language, audio auto-selected, no input recording, no client certificate) and is
+    /// set through the public fields or the `with_*` methods.
+    #[must_use]
+    pub fn new(
+        limits: crate::bounds::SessionLimits,
+        timings: crate::bounds::SessionTimings,
+        retry: crate::bounds::RetryBounds,
+        engines: crate::bounds::EngineBounds,
+        sources: crate::bounds::SourceTuning,
+        buffer: buffering_runtime::ControllerConfig,
+    ) -> Self {
+        Self {
+            kind: SourceKind::Auto,
+            damage_policy: broadcast_core::damage::DamagePolicy::new(),
+            ts_http: sources.ts_http,
+            max_redirects: limits.max_redirects,
+            extra_headers: Vec::new(),
+            initial_cookies: Vec::new(),
+            auth_limits: engines.auth_limits,
+            buffer,
+            playout: sources.playout,
+            variant_policy: hls_runtime::client::VariantPolicy::default(),
+            max_manifest_bytes: limits.max_manifest_bytes,
+            max_segment_bytes: limits.max_segment_bytes,
+            hls_limits: engines.hls_limits,
+            hls_bounds: engines.hls_bounds,
+            isobmff_limits: engines.isobmff_limits,
+            rtsp_limits: engines.rtsp_limits,
+            keep_lane_ceiling: limits.keep_lane_ceiling,
+            wake_tick: timings.wake_tick,
+            max_unauthenticated_replays: retry.max_unauthenticated_replays,
+            max_passes_per_instant: retry.max_passes_per_instant,
+            max_sdp_tracks: limits.max_sdp_tracks,
+            request_timeout: timings.request_timeout,
+            segment_timeout: timings.segment_timeout,
+            segment_inactivity_timeout: timings.segment_inactivity_timeout,
+            backoff: retry.backoff,
+            healthy_connection: retry.healthy_connection,
+            max_inflight_segments: limits.max_inflight_segments,
+            hls_key_timeout: timings.hls_key_timeout,
+            max_key_bytes: limits.max_key_bytes,
+            max_key_failures: retry.max_key_failures,
+            max_segment_failures: retry.max_segment_failures,
+            preferred_audio_language: None,
+            auto_select_audio: true,
+            max_queued_events: limits.max_queued_events,
+            max_queued_bytes: limits.max_queued_bytes,
+            record_buffer_inputs: false,
+            max_recorded_buffer_inputs: limits.max_recorded_buffer_inputs,
+            timeline_jump: engines.timeline_jump,
+            tracks_hold_max_input_bytes: limits.tracks_hold_max_input_bytes,
+            tracks_hold_quiet_input_bytes: limits.tracks_hold_quiet_input_bytes,
+            tracks_hold_max_media: timings.tracks_hold_max_media,
+            tracks_hold_max_wall: timings.tracks_hold_max_wall,
+            start_pending_track_wait: timings.start_pending_track_wait,
+            start_pending_track_hard_cap: timings.start_pending_track_hard_cap,
+            max_reorder_ahead: limits.max_reorder_ahead,
+            track_silence_margin: timings.track_silence_margin,
+            max_parked_prefixes: limits.max_parked_prefixes,
+            parked_segments: limits.parked_segments,
+            max_reported_notices: limits.max_reported_notices,
+            dash: sources.dash,
+            udp: sources.udp,
+            srt: sources.srt,
+            client_identity: None,
+            client_identity_scope: crate::identity::ClientIdentityScope::default(),
+            preemptive_basic: false,
+            utc_timing_credentials: true,
+        }
+    }
+
     /// A relay configuration: the host forwards samples as they are demuxed and never plays
     /// them, so there is no start-pending wait and no timeline-jump screening that would drop
     /// samples. The initial-tracks hold stays: it is what coalesces a live multiplex's first

@@ -12,6 +12,7 @@ use broadcast_common::net::UdpOptions;
 /// interface, the source-specific join) when it executes [`crate::Action::UdpBind`]; the session
 /// only decides them. A live multicast feed of a few Mbit/s overruns the usual 200 KB receive
 /// buffer during a decoder hiccup, so `options.recv_buffer_bytes` is worth setting.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UdpConfig {
     /// The socket options for the bind, the multicast join included. The session fills in the
@@ -45,6 +46,19 @@ pub const MAX_REORDER_PACKETS: usize = 8_192;
 pub const SSRC_PROBATION: u8 = 3;
 
 impl UdpConfig {
+    /// A configuration for a bind with the caller's socket `options` and `reorder` bounds and no
+    /// SDP.
+    #[must_use]
+    pub fn new(options: UdpOptions, reorder: crate::bounds::UdpReorderLimits) -> Self {
+        Self {
+            options,
+            sdp: None,
+            reorder_packets: reorder.reorder_packets,
+            reorder_bytes: reorder.reorder_bytes,
+            reorder_wait: reorder.reorder_wait,
+        }
+    }
+
     pub(crate) fn validate(&self) -> Result<(), crate::Error> {
         use crate::error::ConfigField;
         let invalid = |field| Err(crate::Error::InvalidConfig(field));
