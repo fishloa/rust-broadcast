@@ -19,9 +19,9 @@ use isobmff::timing::SegmentIndexBox;
 use super::AddressError;
 use super::base_index::{self, IndexedSegment};
 use super::list;
-use super::template::{self, TemplateError, TemplateFault, TemplateUse};
+use broadcast_dash::template::{self, TemplateError, TemplateFault, TemplateUse};
 use super::timeline::TimelineIndex;
-use crate::error::Unsupported;
+use broadcast_dash::error::Unsupported;
 use crate::timing::availability::{
     init_available_from, segment_available_from_ticks, segment_available_until_ticks,
     ticks_to_micros,

@@ -19,7 +19,7 @@
 //!
 //! After the structured parse, also run a minimal set of line-based checks
 //! on the original text for rules the structured model doesn't enforce:
-//! DATERANGE well-formedness (via `timed_metadata::DateRange::parse_tag_line`).
+//! DATERANGE well-formedness (via `broadcast_hls::DateRange::parse_tag_line`).
 //!
 //! # Rule IDs
 //!
@@ -295,7 +295,7 @@ fn check_daterange_lines(text: &str, report: &mut Report) {
     for (i, line) in text.lines().enumerate() {
         let trimmed = line.trim();
         if trimmed.starts_with("#EXT-X-DATERANGE:")
-            && timed_metadata::DateRange::parse_tag_line(trimmed).is_err()
+            && broadcast_hls::DateRange::parse_tag_line(trimmed).is_err()
         {
             report.push(Finding::new(
                 Severity::Error,

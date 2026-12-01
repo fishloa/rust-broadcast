@@ -21,7 +21,7 @@ use dash_runtime::client::{
     ManifestSelection, Notice, Output, PullLimits, Rejection, ResourceId, ResponseMeta, UtcId,
     UtcMethod, UtcResponse,
 };
-use dash_runtime::error::MpdError;
+use broadcast_dash::error::MpdError;
 use dash_runtime::selection::DropReason;
 use hls_runtime::client::{MasterSelection, RenditionInfo, VariantInfo};
 use transmux::{TrackId, TrackSpec};

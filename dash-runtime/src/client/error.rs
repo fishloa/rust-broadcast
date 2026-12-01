@@ -7,7 +7,7 @@ use broadcast_core::stage::Instant;
 use thiserror::Error;
 
 use super::action::{ResourceId, UtcId};
-use crate::error::MpdError;
+use broadcast_dash::error::MpdError;
 
 /// The cause the core attributes to a counted failure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,8 +130,8 @@ pub enum FatalKind {
         reason: &'static str,
     },
     /// A feature of the MPD that this client deliberately does not implement,
-    /// with nothing playable left ([`crate::error::Unsupported`]).
-    Unsupported(crate::error::Unsupported),
+    /// with nothing playable left ([`broadcast_dash::error::Unsupported`]).
+    Unsupported(broadcast_dash::error::Unsupported),
     /// A URL derived from the MPD was refused.
     UnsupportedAddressing {
         /// Which rule (`cross_origin`, `unusable_url`).

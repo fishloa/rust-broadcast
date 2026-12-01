@@ -1,4 +1,4 @@
-use dash_runtime::address::template::substitute;
+use broadcast_dash::template::substitute;
 use dash_runtime::ingest::classify;
 use dash_runtime::ingest::{
     Addressing, IngestError, IngestMethod, IngestState, ManifestFormat, ManifestGrouping,

@@ -7,7 +7,7 @@ use transmux::{Sample, TrackId, TrackSpec};
 
 use super::action::ResourceId;
 use super::error::FatalKind;
-use crate::error::Unsupported;
+use broadcast_dash::error::Unsupported;
 use crate::selection::{DropReason, RepRef};
 use crate::timing::clock::ClockSource;
 

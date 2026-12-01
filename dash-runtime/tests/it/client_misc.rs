@@ -12,7 +12,7 @@ use dash_runtime::client::{
     Action, DashClient, DashConfig, DropCause, Error, FatalKind, Notice, Output, PullLimits,
     ResourceId,
 };
-use dash_runtime::error::Unsupported;
+use broadcast_dash::error::Unsupported;
 use dash_runtime::selection::DropReason;
 use url::Url;
 

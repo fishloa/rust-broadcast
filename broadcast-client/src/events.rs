@@ -1321,7 +1321,7 @@ pub struct Config {
     /// DASH: the MPD parse bounds the sans-IO engine enforces
     /// (`broadcast_dash::limits::Limits`); [`Config::max_manifest_bytes`]
     /// replaces its `max_bytes`.
-    pub dash_limits: dash_runtime::limits::Limits,
+    pub dash_limits: broadcast_dash::limits::Limits,
     /// HLS pull: the memory and pacing bounds of the `hls-runtime` engine (pending key and demux
     /// bytes, error queue, init slots and size, diagnostic memory, reload cadence, demux piece).
     pub hls_bounds: hls_runtime::client::ClientBounds,

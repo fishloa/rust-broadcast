@@ -7,8 +7,8 @@ use crate::common;
 use common::{load, oracle_epct, oracle_tfdt};
 use dash_runtime::address::base_index;
 use dash_runtime::address::{AddressError, PlanError, PlanOptions, plan_representation};
-use dash_runtime::mpd::inherit::SegmentInfo;
-use dash_runtime::mpd::inherit::resolve_segment_info;
+use broadcast_dash::inherit::SegmentInfo;
+use broadcast_dash::inherit::resolve_segment_info;
 use dash_runtime::selection::RepRef;
 
 const SECOND_US: i128 = 1_000_000;
@@ -314,7 +314,7 @@ fn multiperiod_continuous_numbers_and_pto() {
 
 #[test]
 fn hierarchical_sidx_is_a_typed_unsupported_error() {
-    use dash_runtime::error::Unsupported;
+    use broadcast_dash::error::Unsupported;
     let l = load("dash/ondemand-sidx/ondemand.mpd");
     let at = RepRef::at(0, 0, 0);
     let (p, s, r) = at.resolve(&l.mpd).unwrap();

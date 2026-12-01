@@ -3,9 +3,9 @@
 //! reader moved to `dash_runtime::mpd`, and the DASH half of that suite came
 //! with it. The Smooth and PlayReady-probe halves stay in `transmux`.
 
-use dash_runtime::error::{Limit, MpdError};
-use dash_runtime::limits::Limits;
-use dash_runtime::mpd::Mpd;
+use broadcast_dash::error::{Limit, MpdError};
+use broadcast_dash::limits::Limits;
+use broadcast_dash::Mpd;
 
 const DASH: &str = "urn:mpeg:dash:schema:mpd:2011";
 

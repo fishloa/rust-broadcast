@@ -45,8 +45,8 @@ fn limits() -> FileStreamLimits {
             4096,
             256 * MIB,
             64 * MIB,
-            transmux::ps_demux::PsLimits {
-                max_pes_bytes: transmux::ps_demux::MAX_PES_BYTES,
+            mpeg_ps::PsLimits {
+                max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
             },
         ),
     }

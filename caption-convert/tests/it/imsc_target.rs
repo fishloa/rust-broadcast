@@ -2,11 +2,12 @@
 
 use broadcast_common::xml_chars::XmlLimits;
 use caption_convert::{
-    Cea608ToWebVtt, Cue, Feature, MediaTime, PlacedCue, Placement, imsc_text_from_srt,
+    Cea608ToWebVtt, Cue, Feature, PlacedCue, Placement, imsc_text_from_srt,
     imsc_text_from_webvtt, parse_ttml, write_imsc_text,
 };
 use cc_data::decode::Cea608Channel;
 use ttml_subtitle::{Document, ImscVersion, Profile, Validator};
+use timed_metadata::MediaTime;
 
 fn limits() -> XmlLimits {
     XmlLimits {

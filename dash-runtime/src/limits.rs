@@ -11,7 +11,3 @@ pub const MAX_TIMELINE_SEGMENTS: u64 = 1_000_000;
 /// Most candidate base locations kept when `BaseURL` alternates are combined
 /// across levels.
 pub const MAX_BASE_CANDIDATES: usize = 64;
-
-/// The manifest reader's hostile-input bounds, re-exported so a player's
-/// configuration names one type.
-pub use broadcast_dash::limits::Limits;

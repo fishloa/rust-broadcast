@@ -95,7 +95,7 @@ pub struct EngineBounds {
     /// See [`crate::Config::hls_limits`].
     pub hls_limits: broadcast_hls::limits::Limits,
     /// See [`crate::Config::dash_limits`].
-    pub dash_limits: dash_runtime::limits::Limits,
+    pub dash_limits: broadcast_dash::limits::Limits,
     /// See [`crate::Config::hls_bounds`].
     pub hls_bounds: hls_runtime::client::ClientBounds,
     /// See [`crate::Config::isobmff_limits`].

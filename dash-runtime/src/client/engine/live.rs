@@ -699,9 +699,9 @@ impl DashClient {
         let unsupported = elements.iter().any(|e| {
             matches!(
                 e.scheme,
-                crate::timing::utc_timing::UtcScheme::Ntp
-                    | crate::timing::utc_timing::UtcScheme::Sntp
-                    | crate::timing::utc_timing::UtcScheme::Unknown
+                broadcast_dash::utc_timing::UtcScheme::Ntp
+                    | broadcast_dash::utc_timing::UtcScheme::Sntp
+                    | broadcast_dash::utc_timing::UtcScheme::Unknown
             )
         });
         let doc = self.doc_url.clone();

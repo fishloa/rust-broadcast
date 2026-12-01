@@ -1,7 +1,7 @@
 #![no_main]
 
 use dash_runtime::address::{PlanOptions, plan_representation};
-use dash_runtime::mpd::Mpd;
+use broadcast_dash::Mpd;
 use dash_runtime::selection::RepRef;
 use dash_runtime::timing::live_edge::{join_index, newest_complete, oldest_in_window, window};
 use libfuzzer_sys::fuzz_target;

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use dash_runtime::address::{PlanOptions, PlannedRepresentation, plan_representation};
-use dash_runtime::mpd::Mpd;
+use broadcast_dash::Mpd;
 use dash_runtime::selection::RepRef;
 use url::Url;
 

@@ -1061,13 +1061,13 @@ fn parse_media(text: &str) -> Result<broadcast_hls::MediaPlaylist, impl std::fmt
 }
 
 #[cfg(feature = "baseline")]
-fn parse_mpd(bytes: &[u8]) -> Result<dash_runtime::mpd::Mpd, impl std::fmt::Debug> {
-    dash_runtime::mpd::Mpd::parse(bytes)
+fn parse_mpd(bytes: &[u8]) -> Result<broadcast_dash::Mpd, impl std::fmt::Debug> {
+    broadcast_dash::Mpd::parse(bytes)
 }
 
 #[cfg(feature = "head")]
-fn parse_mpd(bytes: &[u8]) -> Result<dash_runtime::mpd::Mpd, impl std::fmt::Debug> {
-    dash_runtime::mpd::Mpd::parse(bytes, &mpd_limits())
+fn parse_mpd(bytes: &[u8]) -> Result<broadcast_dash::Mpd, impl std::fmt::Debug> {
+    broadcast_dash::Mpd::parse(bytes, &mpd_limits())
 }
 
 #[cfg(feature = "head")]
@@ -1080,8 +1080,8 @@ fn hls_limits() -> broadcast_hls::limits::Limits {
 }
 
 #[cfg(feature = "head")]
-fn mpd_limits() -> dash_runtime::limits::Limits {
-    dash_runtime::limits::Limits {
+fn mpd_limits() -> broadcast_dash::limits::Limits {
+    broadcast_dash::limits::Limits {
         max_bytes: 4 << 20,
         max_depth: 32,
         max_elements: 100_000,

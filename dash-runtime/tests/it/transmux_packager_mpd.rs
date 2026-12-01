@@ -1,12 +1,12 @@
 //! The MPDs `transmux`'s packagers write, read back with
-//! `dash_runtime::mpd::Mpd::parse` (issue #2340): the writer's output is a
+//! `broadcast_dash::Mpd::parse` (issue #2340): the writer's output is a
 //! document dash-runtime's reader accepts, and it says what the packager was
 //! told to emit.
-use dash_runtime::mpd::Mpd;
-use dash_runtime::mpd::PresentationType;
-use dash_runtime::mpd::inherit::SegmentInfo;
-use dash_runtime::mpd::inherit::TemplateInfo;
-use dash_runtime::mpd::inherit::resolve_segment_info;
+use broadcast_dash::Mpd;
+use broadcast_dash::PresentationType;
+use broadcast_dash::inherit::SegmentInfo;
+use broadcast_dash::inherit::TemplateInfo;
+use broadcast_dash::inherit::resolve_segment_info;
 use transmux::dash::{Addressing, DashPackager, TrackSegments};
 
 fn media() -> test_harness::collect::Collected {

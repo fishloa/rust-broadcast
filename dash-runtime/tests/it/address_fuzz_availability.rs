@@ -1,5 +1,5 @@
 use dash_runtime::address::{PlanOptions, plan_representation};
-use dash_runtime::mpd::Mpd;
+use broadcast_dash::Mpd;
 use dash_runtime::selection::RepRef;
 
 const OVERLAPPING_NEGATIVE_REPEAT: &str = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="dynamic" availabilityStartTime="1984-05-18T22:26:08Z" mediaPresentationDuration="PT5278190S">

@@ -600,7 +600,8 @@ use broadcast_core::units::MILLIS_PER_SEC;
 use bytes::Bytes;
 use event_listener::{Event, EventListener, Listener};
 use thiserror::Error;
-use timed_metadata::{MediaTime, PTS_HZ, TimeAnchor, TimedEvent};
+use broadcast_common::clock33::PTS_HZ;
+use timed_metadata::{MediaTime, TimeAnchor, TimedEvent};
 
 use transmux::{Sample, TrackSpec};
 

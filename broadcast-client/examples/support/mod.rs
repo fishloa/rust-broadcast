@@ -405,7 +405,7 @@ pub fn config() -> Config {
                 max_segments: 1_000_000,
                 max_segment_bytes: DEFAULT_MAX_SEGMENT_BYTES,
             },
-            dash_limits: dash_runtime::limits::Limits {
+            dash_limits: broadcast_dash::limits::Limits {
                 max_bytes: DEFAULT_MAX_MANIFEST_BYTES,
                 max_depth: 32,
                 max_elements: 100_000,

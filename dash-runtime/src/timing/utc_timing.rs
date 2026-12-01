@@ -8,7 +8,7 @@
 
 use core::time::Duration;
 
-pub use broadcast_dash::utc_timing::UtcScheme;
+use broadcast_dash::utc_timing::UtcScheme;
 use broadcast_dash::xs_datetime::{XsDateTime, parse_ntp_timestamp, parse_xs_datetime};
 
 use super::TimingError;

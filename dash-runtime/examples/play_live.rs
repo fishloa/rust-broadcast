@@ -27,7 +27,7 @@ use broadcast_core::stage::Instant;
 use broadcast_net::failures::Failure;
 use dash_runtime::address::{PlanOptions, plan_representation};
 use dash_runtime::client::{Action, DashClient, Error, FailureClass, Output, ResourceId};
-use dash_runtime::mpd::Mpd;
+use broadcast_dash::Mpd;
 use dash_runtime::selection::RepRef;
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use url::Url;

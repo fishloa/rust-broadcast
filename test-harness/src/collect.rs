@@ -545,7 +545,7 @@ pub const fn ps_limits() -> transmux::PsDemuxLimits {
         256 << 20,
         64 << 20,
         mpeg_ps::PsLimits {
-            max_pes_bytes: transmux::ps_demux::MAX_PES_BYTES,
+            max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
         },
     )
 }

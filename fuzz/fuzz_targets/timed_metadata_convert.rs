@@ -3,7 +3,7 @@
 use broadcast_core::timescale::Timescale;
 use isobmff::emsg::EmsgBox;
 use libfuzzer_sys::fuzz_target;
-use timed_metadata::DateRange;
+use broadcast_hls::DateRange;
 use timed_metadata::convert::emsg_to_scte35;
 use timed_metadata::convert::{SegmentTiming, emsg_to_v0, emsg_to_v1};
 

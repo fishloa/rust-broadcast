@@ -24,7 +24,7 @@ use transmux::TrackId;
 
 use crate::support::origin::{body_string, get};
 use axum::http::StatusCode;
-use dash_runtime::mpd::Mpd;
+use broadcast_dash::Mpd;
 use multimux::origin::{AppState, router};
 use multimux::output::Output;
 use multimux::output::dash::DashOutput;
@@ -61,14 +61,14 @@ fn read_mpd(xml: &str) -> Edge {
         .as_ref()
         .or(set.representations[0].segment.template.as_ref())
         .expect("SegmentTemplate");
-    let info = match dash_runtime::mpd::inherit::resolve_segment_info(
+    let info = match broadcast_dash::inherit::resolve_segment_info(
         period,
         set,
         &set.representations[0],
     )
     .expect("resolve")
     {
-        dash_runtime::mpd::inherit::SegmentInfo::Template(info) => info,
+        broadcast_dash::inherit::SegmentInfo::Template(info) => info,
         _ => panic!("expected a SegmentTemplate chain"),
     };
     Edge {

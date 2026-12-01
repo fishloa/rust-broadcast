@@ -6,6 +6,8 @@ All notable changes to dash-runtime will be documented in this file.
 
 ### Breaking
 
+- The re-exports of `broadcast-dash` and `broadcast-net` items are gone: `mpd::{descriptors, inherit, model, template}` and the root MPD types, `limits::Limits`, `error::{Limit, MpdError, Unsupported}`, `address::template`, `timing::datetime`, `timing::http_date` and `timing::utc_timing::UtcScheme`. Import them from `broadcast_dash` (`xs_datetime` for `datetime`, `utc_timing::UtcScheme`) and `broadcast_net::http_date` (#4560).
+
 - `client::Failure` is deleted: the observation is `broadcast_net::failures::Failure`, shared with `hls-runtime`, and is not re-exported here; import it from `broadcast_net` (#4243).
 - `server::render_mpd_at` and `server::render_period_document` take the `&broadcast_dash::limits::Limits` they re-parse the MPD they rendered under; `ingest::ManifestGrouping::from_mpd` takes the limits for the Manifest, and `ingest::DashifIngestConfig::new` takes them as its third argument (field `mpd_limits`) (#4489).
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403). The failure counter is `broadcast_net::failures`; `MonoUtc` is `broadcast_net::mono_utc::MonoUtc`.

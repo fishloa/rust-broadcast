@@ -9,7 +9,7 @@ use broadcast_core::Parse;
 use isobmff::timing::SegmentIndexBox;
 
 use super::AddressError;
-use crate::error::Unsupported;
+use broadcast_dash::error::Unsupported;
 use broadcast_dash::ByteRange;
 
 /// `reference_type` of a reference that points at another `sidx`.

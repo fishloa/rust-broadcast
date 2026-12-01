@@ -25,7 +25,8 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use broadcast_common::xml_chars::XmlLimits;
-use timed_metadata::{MediaTime, PTS_HZ};
+use broadcast_common::clock33::PTS_HZ;
+use timed_metadata::MediaTime;
 use ttml_subtitle::Document;
 use ttml_subtitle::flatten::{Paragraph, RegionGeometry, Run, TextAlign, flatten};
 

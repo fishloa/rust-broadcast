@@ -112,7 +112,7 @@ pub fn write_imsc_text(cues: &[PlacedCue], language: &str) -> Result<Converted, 
     let mut doc = Document::new();
     doc.tt.xml_lang = Some(language.to_string());
     doc.tt.ttp_content_profiles = Some(IMSC11_TEXT_PROFILE.to_string());
-    doc.tt.ttp_tick_rate = Some(timed_metadata::PTS_HZ.to_string());
+    doc.tt.ttp_tick_rate = Some(broadcast_common::clock33::PTS_HZ.to_string());
     if !placements.is_empty() {
         let mut head = HeadElement::default();
         let mut layout = LayoutElement::default();

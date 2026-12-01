@@ -5,9 +5,9 @@
 use crate::common;
 
 use common::load;
-use dash_runtime::mpd::PresentationType;
+use broadcast_dash::PresentationType;
 use dash_runtime::selection::RepRef;
-use dash_runtime::timing::datetime::parse_xs_datetime;
+use broadcast_dash::xs_datetime::parse_xs_datetime;
 use dash_runtime::timing::live_edge::{join_index, newest_complete, oldest_in_window, window};
 use std::time::Duration;
 

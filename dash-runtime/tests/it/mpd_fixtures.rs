@@ -8,7 +8,7 @@ fn timescale(value: u32) -> Timescale {
 }
 use std::path::{Path, PathBuf};
 
-use dash_runtime::mpd::{Mpd, PresentationType};
+use broadcast_dash::{Mpd, PresentationType};
 
 fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).expect("read fixtures dir") {
@@ -145,9 +145,9 @@ fn a_representation_inherits_the_adaptation_sets_timeline() {
                 .is_some_and(|t| t.multi.timeline.is_none())
         })
         .expect("a Representation with a SegmentTemplate of its own");
-    let info = dash_runtime::mpd::inherit::resolve_segment_info(&mpd.periods[0], set, bare)
+    let info = broadcast_dash::inherit::resolve_segment_info(&mpd.periods[0], set, bare)
         .expect("resolve");
-    let dash_runtime::mpd::inherit::SegmentInfo::Template(info) = info else {
+    let broadcast_dash::inherit::SegmentInfo::Template(info) = info else {
         panic!("expected a SegmentTemplate chain");
     };
     assert_eq!(

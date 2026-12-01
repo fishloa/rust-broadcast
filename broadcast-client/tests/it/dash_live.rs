@@ -19,8 +19,8 @@ use dash_common::capture::{CaptureOrigin, Livesim2Pair};
 use dash_common::loopback::{Sig, oracle, sigs};
 use dash_common::synth::{Addressing, MPD_URL, Synth};
 use dash_common::world::{MICROS, Shared, World};
-use dash_runtime::mpd::Mpd;
-use dash_runtime::timing::datetime::parse_xs_datetime;
+use broadcast_dash::Mpd;
+use broadcast_dash::xs_datetime::parse_xs_datetime;
 use dash_sim::{DashSim, SEC, WorldBackend};
 
 /// The harness's microsecond clock as the session's `now`.

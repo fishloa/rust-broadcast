@@ -4,7 +4,7 @@ use crate::common;
 
 use broadcast_net::abr::Policy;
 use common::load;
-use dash_runtime::mpd::Mpd;
+use broadcast_dash::Mpd;
 use dash_runtime::selection::{DropReason, RepRef, SetClass, classify, lang_matches, select};
 
 const NS: &str = "urn:mpeg:dash:schema:mpd:2011";

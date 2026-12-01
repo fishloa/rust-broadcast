@@ -7,15 +7,13 @@
 
 use thiserror::Error;
 
-use crate::error::Unsupported;
+use broadcast_dash::error::Unsupported;
 
 pub mod base_index;
 pub mod list;
 pub mod plan;
 pub mod representation;
 pub mod timeline;
-
-pub use broadcast_dash::template;
 
 pub use plan::{DynamicContext, PlanInput, ResourceRef, SegmentPlan, SegmentRef};
 pub use representation::{PlanError, PlanOptions, PlannedRepresentation, plan_representation};
@@ -31,7 +29,7 @@ pub enum AddressError {
         /// The template text.
         template: String,
         /// What is wrong with it.
-        fault: template::TemplateFault,
+        fault: broadcast_dash::template::TemplateFault,
     },
     /// A template names a `$Number$` or `$Time$` the Representation has no
     /// value for; rendering it would address the wrong segment.

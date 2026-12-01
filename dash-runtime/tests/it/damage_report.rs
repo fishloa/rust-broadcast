@@ -218,7 +218,7 @@ fn a_timeline_break_is_reported_by_the_plan() {
     use dash_runtime::selection::RepRef;
 
     fn boundaries(mpd: &str) -> Vec<dash_runtime::address::timeline::TimelineBoundary> {
-        let mpd = dash_runtime::mpd::Mpd::parse(mpd.as_bytes(), &test_harness::limits::dash())
+        let mpd = broadcast_dash::Mpd::parse(mpd.as_bytes(), &test_harness::limits::dash())
             .expect("MPD");
         let planned =
             plan_representation(&mpd, RepRef::at(0, 0, 0), &PlanOptions::default()).expect("plan");

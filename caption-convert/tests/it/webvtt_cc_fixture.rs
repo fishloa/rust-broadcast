@@ -22,7 +22,8 @@
 #![cfg(feature = "cc-data")]
 
 use broadcast_core::Parse;
-use caption_convert::{Cea608CueExtractor, Cue, MediaTime, write_document, write_segment};
+use caption_convert::{Cea608CueExtractor, Cue, write_document, write_segment};
+use timed_metadata::MediaTime;
 use cc_data::CcData;
 use cc_data::decode::Cea608Channel;
 use std::fs;

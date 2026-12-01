@@ -2,7 +2,7 @@
 //! metric or an event log matches on, pinned to its exact string.
 
 use dash_runtime::client::{DropCause, FailureKind, FatalKind, Notice, Rejection, UtcMethod};
-use dash_runtime::error::Unsupported;
+use broadcast_dash::error::Unsupported;
 use dash_runtime::ingest::{
     Addressing, IngestMethod, ManifestFormat, ObjectKind, SegmentDisposition,
 };

@@ -77,7 +77,8 @@ use scte35_splice::SpliceInfoSection;
 use scte35_splice::commands::{AnyCommand, ProgramSplice, SpliceInsert, SpliceMode};
 use scte35_splice::time::{BreakDuration, SpliceTime};
 use timed_metadata::convert::{EmsgConfig, SCTE35_SCHEME};
-use timed_metadata::{DateRange, TimeAnchor, Timeline};
+use broadcast_hls::DateRange;
+use timed_metadata::{TimeAnchor, Timeline};
 use transmux::ir::SampleTiming;
 use transmux::{
     Addressing, CodecConfig, DashPackager, DemuxEvent, FragmentTrackData, InbandEventStream,
@@ -432,7 +433,7 @@ pub fn run() -> Result<Demo, Box<dyn Error>> {
         .0;
 
     let at_ticks = (at_pts_90k as u128 * video.spec.timescale.get() as u128
-        / timed_metadata::PTS_HZ as u128) as u64;
+        / broadcast_common::clock33::PTS_HZ as u128) as u64;
 
     // ------------------------------------------------------------------
     // 5. The actual splice plan, then pass 2 streams the samples through it.

@@ -108,7 +108,7 @@ fn parse_iso8601_utc(s: &str) -> Option<u64> {
     if !s.trim().ends_with('Z') {
         return None;
     }
-    let parsed = dash_runtime::timing::datetime::parse_xs_datetime(s).ok()?;
+    let parsed = broadcast_dash::xs_datetime::parse_xs_datetime(s).ok()?;
     u64::try_from(parsed.unix.as_second()).ok()
 }
 

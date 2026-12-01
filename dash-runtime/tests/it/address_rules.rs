@@ -5,9 +5,9 @@
 
 use dash_runtime::address::timeline::TimelineIndex;
 use dash_runtime::address::{AddressError, PlanOptions, plan_representation};
-use dash_runtime::mpd::{Mpd, SegmentTimeline, TimelineEntry};
+use broadcast_dash::{Mpd, SegmentTimeline, TimelineEntry};
 use dash_runtime::selection::RepRef;
-use dash_runtime::timing::datetime::parse_xs_datetime;
+use broadcast_dash::xs_datetime::parse_xs_datetime;
 
 const NS: &str = "urn:mpeg:dash:schema:mpd:2011";
 
@@ -502,7 +502,7 @@ fn a_sidx_reference_to_another_sidx_is_refused() {
     assert!(matches!(
         base_index::segments(&sidx, 100),
         Err(AddressError::Unsupported(
-            dash_runtime::error::Unsupported::HierarchicalSidx
+            broadcast_dash::error::Unsupported::HierarchicalSidx
         ))
     ));
 }

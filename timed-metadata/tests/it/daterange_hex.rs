@@ -1,6 +1,6 @@
 //! `SCTE35-*` attribute hex is attacker-reachable (it comes from a remote
 //! playlist): it must never panic and must be strict hex.
-use timed_metadata::DateRange;
+use broadcast_hls::DateRange;
 
 fn line(value: &str) -> String {
     format!("#EXT-X-DATERANGE:ID=\"x\",START-DATE=\"2020-01-01T00:00:00Z\",SCTE35-OUT={value}")

@@ -14,7 +14,8 @@
 //! to end.
 #![cfg(feature = "teletext")]
 
-use caption_convert::{Cue, MediaTime, TeletextCueExtractor, write_document};
+use caption_convert::{Cue, TeletextCueExtractor, write_document};
+use timed_metadata::MediaTime;
 use dvb_vbi::TeletextDataField;
 use std::fs;
 

@@ -11,9 +11,10 @@ use super::action::{Action, UtcId, UtcMethod};
 use super::config::DashConfig;
 use super::meta::UtcResponse;
 use crate::timing::utc_timing::{
-    Exchange, UtcSample, UtcScheme, sample_from_body, sample_from_date_header, sample_from_direct,
+    Exchange, UtcSample, sample_from_body, sample_from_date_header, sample_from_direct,
 };
 use broadcast_dash::UtcTiming;
+use broadcast_dash::utc_timing::UtcScheme;
 use broadcast_net::failures::Failure;
 use url::Url;
 
@@ -269,7 +270,8 @@ mod tests {
     use super::{Step, UtcSampler};
     use crate::client::action::{Action, UtcId, UtcMethod};
 
-    use crate::timing::utc_timing::{Exchange, UtcScheme};
+    use crate::timing::utc_timing::Exchange;
+    use broadcast_dash::utc_timing::UtcScheme;
     use broadcast_core::stage::Instant;
     use broadcast_dash::UtcTiming;
     use broadcast_net::failures::Failure;

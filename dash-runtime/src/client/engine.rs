@@ -21,7 +21,7 @@ use super::meta::ResponseMeta;
 use super::output::{AudioRendition, DropCause, ManifestSelection, Notice, Output, VariantInfo};
 use crate::address::base_index;
 use crate::address::{AddressError, PlanError, PlanOptions, SegmentPlan, plan_representation};
-use crate::error::Unsupported;
+use broadcast_dash::error::Unsupported;
 use crate::mpd::urls::{BaseCandidate, append_query, representation_candidates, segment_url_query};
 use crate::selection::{RepRef, Selection, SetClass, select};
 use crate::timing::clock::UtcClock;
@@ -2649,8 +2649,8 @@ mod fault_label_tests {
     use super::{address_name, plan_error_name, ranges_overlap};
     use crate::address::AddressError;
     use crate::address::PlanError;
-    use crate::address::template::TemplateFault;
-    use crate::error::Unsupported;
+    use broadcast_dash::template::TemplateFault;
+    use broadcast_dash::error::Unsupported;
     use broadcast_dash::inherit::InheritError;
 
     fn transmux_error() -> transmux::Error {

@@ -199,6 +199,7 @@ dvb-si            = { path = "../dvb-si", version = "16.0.0", default-features =
 # TS packet framing: the datagram and packet sizes the push transports and the
 # TS-carrying sources chunk by.
 mpeg-ts           = { path = "../mpeg-ts", version = "0.10.0" }
+mpeg-ps           = { path = "../mpeg-ps", version = "0.10.0" }
 # Canonical timed-metadata event types (issue #969): `source::scte35` /
 # `route` ingest `timed_metadata::TimedEvent` values into the trunk's event
 # log, and `origin::resource::inject_segment_events` pattern-matches on
