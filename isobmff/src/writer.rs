@@ -302,6 +302,40 @@ impl Writer {
         build_init_segment(&tracks, movie_timescale, &FileType::default(), None)
     }
 
+    /// Start the fragmented writer that continues a hybrid file after its
+    /// progressive part: the movie's `moov` carries real sample tables for the
+    /// samples `progressive` writes, and the movie fragments follow them.
+    ///
+    /// `progressive` must have been built with
+    /// [`Layout::with_fragments_following`]. The fragments start at
+    /// [`ProgressiveWriter::file_len`], the plan's
+    /// `mvex` defaults and carried shell apply, and the caller then flushes
+    /// fragments exactly as for a pure fragmented file (the progressive
+    /// writer's samples are those with an index below the plan's sample
+    /// count; a fragment's samples continue after them).
+    pub fn fragments_after(
+        progressive: &ProgressiveWriter,
+        limits: Limits,
+    ) -> Result<FragmentedWriter> {
+        if !progressive.fragments_follow() {
+            return Err(Error::InvalidInput(
+                "fragments follow only a progressive writer laid out for them",
+            ));
+        }
+        let plan = progressive.plan();
+        let setups = plan
+            .tracks()
+            .iter()
+            .map(|track| track.setup.clone())
+            .collect();
+        let mut writer = FragmentedWriter::new(setups, progressive.movie_timescale(), limits)?;
+        if let Some(shell) = plan.shell() {
+            writer.set_movie_shell(shell.clone());
+        }
+        writer.set_position(progressive.file_len());
+        Ok(writer)
+    }
+
     /// Start a progressive (non-fragmented) writer over a whole sample plan.
     ///
     /// The layout — chunk boundaries, `stco` or `co64`, the `mdat` header form

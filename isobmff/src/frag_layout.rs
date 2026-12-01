@@ -108,6 +108,10 @@ pub struct RunLayout {
     /// `first_sample_flags`: the flags of the run's first sample, when the
     /// `tfhd` default does not describe it.
     pub first_sample_flags: Option<u32>,
+    /// The `sample_flags` word each sample of the run states, in order, when
+    /// the run carries them per sample; empty otherwise. The writer repeats
+    /// each word as stated while the sample's sync state agrees with it.
+    pub sample_flags: Vec<u32>,
     /// `sample_count`.
     pub sample_count: usize,
 }
@@ -206,6 +210,11 @@ impl TrackFragmentLayout {
                 fields: RunFields::from_flags(trun.effective_flags()),
                 data_offset: trun.data_offset.is_some(),
                 first_sample_flags: trun.first_sample_flags,
+                sample_flags: trun
+                    .samples
+                    .iter()
+                    .filter_map(|sample| sample.sample_flags)
+                    .collect(),
                 sample_count: trun.samples.len(),
             })
             .collect();
@@ -303,6 +312,9 @@ pub struct MfraTrackForm {
     pub version: u8,
     /// The variable-field widths.
     pub lengths: TfraLengthSizes,
+    /// Whether the `tfra` lists every sync sample of a fragment rather than
+    /// the first only (several entries share one `moof_offset`).
+    pub every_sync: bool,
 }
 
 /// The form of a trailing `mfra`: one [`MfraTrackForm`] per `tfra`, in the
@@ -424,6 +436,7 @@ impl TrackFragmentLayout {
                 fields,
                 data_offset: true,
                 first_sample_flags,
+                sample_flags: Vec::new(),
                 sample_count: samples.len(),
             }],
             children: Vec::new(),
