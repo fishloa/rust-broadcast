@@ -6135,6 +6135,9 @@ mod program_registry_tests {
         let spawner = {
             let stop = Arc::clone(&stop);
             std::thread::spawn(move || {
+                let _alone = crate::testutil::PROCESS_SPAWN_FENCE
+                    .write()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 while !stop.load(Ordering::SeqCst) {
                     let _ = std::process::Command::new("/usr/bin/true").status();
                 }
