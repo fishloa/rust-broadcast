@@ -2793,6 +2793,7 @@ mod tests {
             asc: None,
             avc_sps_pps: Vec::new(),
             hevc_vps_sps_pps: Vec::new(),
+            vvc_param_sets: Vec::new(),
             descriptors: Vec::new(),
         }];
         let pmt = build_pmt_section(ES_PID_BASE, &plans, 0).unwrap();
@@ -2815,6 +2816,7 @@ mod tests {
             asc: None,
             avc_sps_pps: Vec::new(),
             hevc_vps_sps_pps: Vec::new(),
+            vvc_param_sets: Vec::new(),
             descriptors: descriptors.clone(),
         }];
         let pmt = build_pmt_section(ES_PID_BASE, &plans, 0).unwrap();
@@ -3204,6 +3206,7 @@ mod tests {
             asc: None,
             avc_sps_pps: Vec::new(),
             hevc_vps_sps_pps: Vec::new(),
+            vvc_param_sets: Vec::new(),
             descriptors: alloc::vec![0u8; 1004],
         }];
         let err = build_pmt_section(ES_PID_BASE, &plans, 0).unwrap_err();
@@ -3233,6 +3236,7 @@ mod tests {
             asc: None,
             avc_sps_pps: Vec::new(),
             hevc_vps_sps_pps: Vec::new(),
+            vvc_param_sets: Vec::new(),
             descriptors: alloc::vec![0u8; 1003],
         }];
         let pmt = build_pmt_section(ES_PID_BASE, &plans, 0).unwrap();
@@ -3253,6 +3257,7 @@ mod tests {
             asc: None,
             avc_sps_pps: Vec::new(),
             hevc_vps_sps_pps: Vec::new(),
+            vvc_param_sets: Vec::new(),
             descriptors: Vec::new(),
         };
         // Largest payload that still fits: 65535 − (3 fixed + 5 PTS) = 65527.
@@ -3292,6 +3297,7 @@ mod tests {
             asc: None,
             avc_sps_pps: Vec::new(),
             hevc_vps_sps_pps: Vec::new(),
+            vvc_param_sets: Vec::new(),
             descriptors: Vec::new(),
         };
         let big = alloc::vec![0u8; u16::MAX as usize + 1];
