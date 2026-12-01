@@ -3,7 +3,8 @@
 //! Drives the existing streaming demux stages ([`StreamingTsDemux`],
 //! [`Mp4Demux`], [`StreamingFlvDemux`], [`StreamingPsDemux`], [`MatroskaDemux`]) into the
 //! existing mux stages ([`CmafMuxStage`], [`StreamingTsHlsSegmenter`],
-//! [`DashPackager`], [`ProgressiveMuxStage`], [`TsMuxStage`]) as
+//! [`DashPackager`], [`ProgressiveMuxStage`], [`TsMuxStage`], [`MkvMuxStage`],
+//! [`FlvMuxStage`], [`SmoothSegmenter`], [`LlHlsSegmenter`]) as
 //! `MuxOutput` arrives. It writes **no** new demux/mux logic — it is a
 //! front-end that autodetects the input container, streams it through the hub,
 //! and writes the chosen output. Samples are merged by decode time as the
@@ -20,6 +21,10 @@
 //! transmux in.mp4 -o out.m3u8   -f hls   --segment-duration 4
 //! transmux in.ts  -o out.m3u8   -f ts-hls
 //! transmux in.webm -o out.mp4   -f progressive
+//! transmux in.ts  -o out.mkv
+//! transmux in.ts  -o out.flv
+//! transmux in.ts  -o out.ismc   --segment-duration 2
+//! transmux in.ts  -o out.m3u8   -f ll-hls
 //! ```
 //!
 //! Only this module (and `main.rs`) is `std`; the library stays `no_std`.

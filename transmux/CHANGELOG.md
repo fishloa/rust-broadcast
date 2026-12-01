@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The `transmux` binary writes four more outputs: Matroska (`-f mkv`, `.mkv`, through `MkvMuxStage`), FLV (`-f flv`, `.flv`, `FlvMuxStage`), Smooth Streaming (`-f smooth`, `.ismc`: the client manifest plus `<stream>-<start time>.m4s` fragments from `SmoothSegmenter` and `SmoothPackager`) and Low-Latency HLS (`-f ll-hls`: a playlist with `EXT-X-PART` lines, `seg<N>.<P>.m4s` parts and `seg<N>.m4s` segments from `LlHlsSegmenter`). Matroska and FLV stream to standard output (the duration patch is skipped on a pipe); the manifest outputs refuse it with the existing typed error. `cli::OutputFormat` has the variants `Mkv`, `Flv`, `Smooth` and `LlHls`, and `Container::ALL` and `OutputFormat::ALL` list every variant. RTMP stays a library stage (a push is a connection, not a file).
+- `Error::UnsupportedSmoothCodec { codec }` and `CliError::Flv`: Smooth and FLV refusals are typed, where Smooth's was `Error::InvalidInput` with a message.
+- `tests/it/cli_matrix.rs`: every CLI input container against every CLI output on real fixtures, read back through the output's own demuxer and by `ffprobe` (and `mediastreamvalidator` where installed); known defects are marked with their issues (#4569 to #4573).
+
 ### Changed
 
 - The sample-description builder spells its box, sample-entry, handler and brand four-CCs through `isobmff::codes` and `isobmff::registered`, not byte literals (#4560); no output byte changes.

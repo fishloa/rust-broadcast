@@ -32,7 +32,7 @@ symmetric serializer, and is round-trip tested against real captures.
 | **Repair a broken transport stream**: continuity counters, PCR restamp, PAT/PMT regeneration, PID filtering | [`ts-fix`](ts-fix/) | the `ts-fix` binary (feature `cli`) |
 | **Remultiplex transport streams**: several SPTS or MPTS into one constant-bitrate MPTS with PID remap, regenerated PSI/SI and recomputed PCR | [`ts-remux`](ts-remux/) | the `ts-remux` binary (feature `cli`) |
 | **Insert ads with SCTE 35**: parse and build cues, translate them to HLS `EXT-X-DATERANGE` and DASH `emsg`, run server-side ad insertion or a scheduled linear channel | [`scte35-splice`](scte35-splice/), [`scte104`](scte104/), [`timed-metadata`](timed-metadata/), [`isobmff`](isobmff/), [`ssai-runtime`](ssai-runtime/), [`playout-runtime`](playout-runtime/) | |
-| **Extract and convert captions**: CEA-608/708, teletext, DVB bitmap subtitles, TTML/IMSC, to WebVTT or SRT | [`cc-data`](cc-data/), [`dvb-vbi`](dvb-vbi/), [`dvb-subtitle`](dvb-subtitle/), [`ttml-subtitle`](ttml-subtitle/), [`caption-convert`](caption-convert/) | |
+| **Extract and convert captions**: CEA-608/708, teletext and TTML/IMSC Text, to WebVTT or SRT (DVB bitmap subtitles are parsed by `dvb-subtitle` but not converted) | [`cc-data`](cc-data/), [`dvb-vbi`](dvb-vbi/), [`dvb-subtitle`](dvb-subtitle/), [`ttml-subtitle`](ttml-subtitle/), [`caption-convert`](caption-convert/) | |
 | **Talk to a CAM and descramble**: the EN 50221 Common Interface, DVB-CSA, SimulCrypt head-end messages | [`dvb-ci`](dvb-ci/), [`dvb-ci-runtime`](dvb-ci-runtime/), [`dvb-csa`](dvb-csa/), [`dvb-simulcrypt`](dvb-simulcrypt/) | |
 | **Measure loudness** to EBU R 128 / ITU-R BS.1770-5 | [`broadcast-loudness`](broadcast-loudness/) | |
 | **Handle studio formats**: MXF, SDI ancillary data, LTC timecode, AES3 non-PCM bursts, Dolby Atmos, SDI over IP | [`st377-1`](st377-1/), [`st291`](st291/), [`st12-1`](st12-1/), [`st337`](st337/), [`rdd29`](rdd29/), [`st2022`](st2022/) | |
@@ -176,7 +176,7 @@ crates' manifests by [`tools/gen-crate-index.py`](tools/gen-crate-index.py);
 Plus `broadcast-bitstream`, `broadcast-codec`, `broadcast-core`, `isobmff-private-format`, `test-alloc`, `test-fixtures`, `test-harness`, `workspace-guards`: `publish = false` test helpers, see [docs/CRATES.md](docs/CRATES.md).
 <!-- END GENERATED: crate-table -->
 
-Outside the workspace: Python bindings [`dvb-si-py`](bindings/python/), and the docs-only spec directories
+Outside the workspace: Python bindings [`dvb-si-py`](bindings/python/).
 See [docs/CRATES.md](docs/CRATES.md#outside-the-workspace).
 
 ## Getting started
@@ -247,8 +247,12 @@ that crate.
 - **Decoded, not just typed.** Spec-enumerated codes are enums with their
   spec names (`name()` plus `Display`), so consumers do not re-implement lookup
   tables.
-- **Tested on real data.** Fixture tests run against real broadcast captures
-  and reference streams; parsers are fuzzed.
+- **Tested on real data, to a stated depth.** Parsers run against real
+  broadcast captures and reference streams and are fuzzed; the container hub
+  reads every CLI output back and has `ffprobe` read it too
+  ([transmux](transmux/README.md#input-x-output-matrix)). Where a runtime has
+  no outside peer (WHIP/WHEP media, the RTSP server, the Linux CA device
+  path), its crate README says its proof is its own loopback or a mock.
 - **Honest about gaps.** Partial coverage is documented as partial, in each
   crate's README and in [docs/STANDARDS.md](docs/STANDARDS.md).
 
