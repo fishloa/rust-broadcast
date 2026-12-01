@@ -322,6 +322,7 @@ fn address_name(e: &AddressError) -> &'static str {
         AddressError::TimelineTooLong { .. } => "timeline_too_long",
         AddressError::ListTimelineMismatch { .. } => "list_timeline_mismatch",
         AddressError::Sidx(_) => "bad_sidx",
+        AddressError::SidxZeroTimescale => "sidx_zero_timescale",
         AddressError::Overflow => "overflow",
         AddressError::IndexRequired => "index_required",
         AddressError::EmptySegmentUrl => "empty_segment_url",

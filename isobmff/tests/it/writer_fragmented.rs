@@ -1133,7 +1133,7 @@ fn the_regenerated_sidx_indexes_the_written_fragments() {
         .expect("sidx parses");
     assert_eq!(index.references.len(), offsets.len());
     assert_eq!(index.reference_id, 1, "the first track's id");
-    assert_eq!(index.timescale.get(), 1_000, "the first track's timescale");
+    assert_eq!(index.raw_timescale(), 1_000, "the first track's timescale");
     for (position, reference) in index.references.iter().enumerate() {
         let start = offsets[position];
         let end = offsets

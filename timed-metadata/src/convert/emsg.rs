@@ -59,7 +59,7 @@ pub fn scte35_to_emsg(splice_raw: &[u8], cfg: &EmsgConfig) -> Result<Vec<u8>> {
         flags: isobmff::emsg::EMSG_FLAGS,
         scheme_id_uri: SCTE35_SCHEME,
         value: &cfg.value,
-        timescale: cfg.timescale,
+        timescale: Some(cfg.timescale),
         presentation_time: cfg.presentation,
         event_duration: cfg.event_duration,
         id: cfg.id,

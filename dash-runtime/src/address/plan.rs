@@ -461,7 +461,7 @@ impl SegmentPlan {
         if let Some(r) = &b.index_range {
             let (sidx, anchor) = input.index.ok_or(AddressError::IndexRequired)?;
             let _ = base_index::anchor_after(r)?;
-            let ts = sidx.timescale;
+            let ts = sidx.timescale.ok_or(AddressError::SidxZeroTimescale)?;
             let segs: Vec<IndexedSegment> = base_index::segments(sidx, anchor)?;
             let fixed = segs
                 .into_iter()

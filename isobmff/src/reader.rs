@@ -2348,6 +2348,10 @@ impl Reader {
                 return Ok(());
             }
         };
+        let Some(timescale) = index.timescale else {
+            self.skip_faulty(*b"sidx", range, zero_timescale())?;
+            return Ok(());
+        };
         if self.tolerated() && !index.trailing().is_empty() {
             self.warn(Warning::TrailingBytes {
                 box_type: *b"sidx",
@@ -2360,7 +2364,7 @@ impl Reader {
                 version: index.version,
                 flags: index.flags,
                 reference_id: TrackId::new(index.reference_id),
-                timescale: index.timescale,
+                timescale,
                 earliest_presentation_time: index.earliest_presentation_time,
                 reference_type: index.references.first().map_or(0, |r| r.reference_type),
             });

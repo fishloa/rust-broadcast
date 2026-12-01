@@ -1335,6 +1335,44 @@ fn a_sidx_cut_in_its_last_reference_is_reported_and_every_sample_still_plays() {
     );
 }
 
+/// A `sidx` whose `timescale` is 0 (#4318 item 8) parses, carries the 0 and
+/// writes it back; the reader, whose users need a time scale, reports it and
+/// plays every sample the intact file plays; strict refuses it.
+#[test]
+fn a_zero_timescale_sidx_is_carried_reported_and_does_not_stop_the_samples() {
+    const TIMESCALE_OFFSET: usize = 16;
+    let bytes = test_fixtures::read("dash/ondemand-sidx/v_dashinit.mp4");
+    let sidx = isobmff::BoxIter::clamped(&bytes)
+        .filter_map(|b| b.ok())
+        .find(|b| b.header.box_type.is(b"sidx"))
+        .expect("the fixture carries a sidx");
+    let start = sidx.start;
+    let mut zeroed = bytes.clone();
+    zeroed[start + TIMESCALE_OFFSET..start + TIMESCALE_OFFSET + 4].fill(0);
+    let index = SegmentIndexBox::parse(&zeroed[start..start + sidx.bytes.len()])
+        .expect("a zero timescale parses");
+    assert_eq!((index.timescale, index.raw_timescale()), (None, 0));
+    assert_eq!(
+        broadcast_core::Serialize::try_to_bytes(&index).expect("write"),
+        &zeroed[start..start + sidx.bytes.len()]
+    );
+
+    let whole = drive(&bytes, config(&bytes, SampleOrder::File)).expect("intact drive");
+    let strict = config(&zeroed, SampleOrder::File).with_mode(Mode::Strict);
+    assert!(drive(&zeroed, strict).is_err(), "strict refuses it");
+    let lenient =
+        drive(&zeroed, config(&zeroed, SampleOrder::File)).expect("best effort reads past it");
+    assert!(
+        lenient
+            .damages
+            .iter()
+            .any(|damage| damage.fourcc() == Some(*b"sidx")),
+        "the zero-timescale sidx is reported: {:?}",
+        lenient.damages
+    );
+    assert_eq!(lenient.samples.len(), whole.samples.len());
+}
+
 /// Rewrite the first fragment of `bytes` so its `mdat` comes before its
 /// `moof`, every run addressed through an absolute `base_data_offset`
 /// (ISO/IEC 14496-12:2026 §8.8.7), and the file ends with that `moof`.
