@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `read_up_to`: append up to `len` bytes from an `AsyncRead`, growing with the bytes delivered (the async counterpart of `isobmff::driver::read_up_to`); `read_exactly` is built on it (#4450).
 - `DriverStep::Metadata`: `AsyncFileReader::step` stores the movie's and each
   track's typed metadata and returns a borrow, like the track table, instead of
   swallowing the reader's `Step::Metadata`. The async driver has no

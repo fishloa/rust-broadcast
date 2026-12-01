@@ -25,26 +25,39 @@ use isobmff::driver::{Advance, DriverError, DriverStep, advance, need_read_len, 
 use isobmff::{Reader, ReaderConfig, SampleOrder, SampleRef, TrackInfo};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeek, AsyncSeekExt};
 
-/// Append exactly `len` bytes from `reader` to `out`, growing it as bytes
-/// arrive so a source that ends early costs only what it delivered.
-async fn read_exactly<R: AsyncRead + Unpin>(
+/// Append up to `len` bytes from `reader` to `out`, growing it as bytes
+/// arrive: a source that ends early costs only what it delivered, never the
+/// declared `len`. Returns the bytes read, fewer than `len` only at the end of
+/// the source. The async counterpart of [`isobmff::driver::read_up_to`].
+pub async fn read_up_to<R: AsyncRead + Unpin>(
     reader: &mut R,
     out: &mut Vec<u8>,
     len: usize,
-) -> std::io::Result<()> {
+) -> std::io::Result<usize> {
     let mut chunk = [0u8; isobmff::driver::DISCARD_CHUNK_BYTES];
     let mut total = 0usize;
     while total < len {
         let want = core::cmp::min(chunk.len(), len - total);
         let read = reader.read(&mut chunk[..want]).await?;
         if read == 0 {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::UnexpectedEof,
-                "input ended inside the requested range",
-            ));
+            break;
         }
         out.extend_from_slice(&chunk[..read]);
         total += read;
+    }
+    Ok(total)
+}
+
+async fn read_exactly<R: AsyncRead + Unpin>(
+    reader: &mut R,
+    out: &mut Vec<u8>,
+    len: usize,
+) -> std::io::Result<()> {
+    if read_up_to(reader, out, len).await? < len {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            "input ended inside the requested range",
+        ));
     }
     Ok(())
 }

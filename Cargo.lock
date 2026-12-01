@@ -2614,6 +2614,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "isobmff",
+ "isobmff-tokio",
  "jiff",
  "media-doctor",
  "media-plane",

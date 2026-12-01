@@ -207,3 +207,28 @@ async fn the_async_driver_passes_a_warning_through() {
         }
     }
 }
+
+#[tokio::test]
+async fn read_up_to_grows_with_the_bytes_delivered_not_the_declared_length() {
+    let mut source = Cursor::new(vec![7u8; 10]);
+    let mut out = Vec::new();
+    let read = isobmff_tokio::read_up_to(&mut source, &mut out, 200 << 20)
+        .await
+        .expect("read");
+    assert_eq!(read, 10);
+    assert_eq!(out, vec![7u8; 10]);
+    assert!(out.capacity() < 1 << 20, "capacity {}", out.capacity());
+}
+
+#[tokio::test]
+async fn read_up_to_stops_at_the_requested_length() {
+    let mut source = Cursor::new(vec![1u8; 100]);
+    let mut out = Vec::new();
+    assert_eq!(
+        isobmff_tokio::read_up_to(&mut source, &mut out, 40)
+            .await
+            .expect("read"),
+        40
+    );
+    assert_eq!(out.len(), 40);
+}
