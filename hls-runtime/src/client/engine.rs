@@ -88,6 +88,20 @@ pub struct ClientBounds {
     /// holds this piece plus the unit it is resolving, so the client's own
     /// buffer never grows to the body's length.
     pub demux_feed_bytes: NonZeroUsize,
+    /// Most Part/Segment fetches the client has handed out and not yet seen
+    /// answered. A playlist naming more is worked through in playlist order as
+    /// answers come back, so a long VOD or EVENT playlist is never requested
+    /// all at once.
+    pub max_outstanding_resource_fetches: NonZeroUsize,
+}
+
+/// Where a playlist's closed segments stopped being requested for want of a
+/// free fetch slot, and what resuming them needs.
+#[derive(Debug)]
+struct DeferredSegments {
+    next: usize,
+    keys: Vec<broadcast_hls::Result<Option<broadcast_hls::MediaKey>>>,
+    lag_floor: Option<broadcast_hls::MediaSequence>,
 }
 
 const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
@@ -545,6 +559,16 @@ pub struct HlsClient {
     byte_range_cursor: BTreeMap<String, u64>,
 
     outstanding_fetches: u64,
+    /// Part/Segment fetches handed out and not yet answered, at most
+    /// [`ClientBounds::max_outstanding_resource_fetches`].
+    issued: BTreeSet<ResourceId>,
+    /// Failed fetches waiting for a free slot to be asked for again.
+    retry_queue: VecDeque<ResourceId>,
+    /// The closed segments of the last playlist that were not requested
+    /// because every fetch slot was taken, resumed from `next` as slots free.
+    deferred: Option<DeferredSegments>,
+    /// Set by [`Self::request_resource`] when it had no free slot.
+    slots_full: bool,
     saw_endlist: bool,
     end_emitted: bool,
     last_full_playlist: Option<MediaPlaylist>,
@@ -740,6 +764,10 @@ impl HlsClient {
             discontinuity_emitted: BTreeSet::new(),
             byte_range_cursor: BTreeMap::new(),
             outstanding_fetches: 0,
+            issued: BTreeSet::new(),
+            retry_queue: VecDeque::new(),
+            deferred: None,
+            slots_full: false,
             saw_endlist: false,
             end_emitted: false,
             last_full_playlist: None,
@@ -1198,35 +1226,16 @@ impl HlsClient {
 
         self.playlist_maps = self.map_entries(&playlist, text, next_msn);
 
-        for (i, seg) in playlist.segments.iter().enumerate() {
-            let msn = broadcast_hls::MediaSequence::new(playlist.msn.value() + index_u64(i));
-            if lag_floor.is_some_and(|floor| msn < floor) {
-                self.skip_segment(msn, seg)?;
-                continue;
-            }
-            if let Some(e) = seg.map.as_ref().and_then(|m| self.unusable_map(m)) {
-                self.skip_segment(msn, seg)?;
-                first_error.get_or_insert(e);
-                continue;
-            }
-            let key = match segment_keys.get(i) {
-                Some(Ok(key)) => key.as_ref(),
-                Some(Err(e)) => {
-                    self.skip_segment(msn, seg)?;
-                    first_error.get_or_insert(Error::PlaylistParse(e.clone()));
-                    continue;
-                }
-                None => None,
-            };
-            self.segment_durations.insert(msn, seg.duration);
-            match self.process_closed_segment(msn, seg, key, playlist.iframes_only) {
-                Ok(()) => {}
-                Err(e @ Error::UnsupportedEncryption { .. }) => {
-                    self.skip_segment(msn, seg)?;
-                    first_error.get_or_insert(e);
-                }
-                Err(e) => return Err(e),
-            }
+        self.deferred = None;
+        self.retry_queue.clear();
+        if let Some(next) =
+            self.process_segments(&playlist, &segment_keys, lag_floor, 0, &mut first_error)?
+        {
+            self.deferred = Some(DeferredSegments {
+                next,
+                keys: segment_keys,
+                lag_floor,
+            });
         }
 
         if let Some(open) = &playlist.open_segment {
@@ -1428,6 +1437,12 @@ impl HlsClient {
         let Some((url, byte_range)) = self.resource_requests.get(&id).cloned() else {
             return false;
         };
+        if self.issued.len() >= self.bounds.max_outstanding_resource_fetches.get() {
+            if !self.retry_queue.contains(&id) {
+                self.retry_queue.push_back(id);
+            }
+            return true;
+        }
         self.request_resource(id, url, byte_range);
         true
     }
@@ -1488,6 +1503,8 @@ impl HlsClient {
         }
         self.requested.remove(&id);
         self.resource_requests.remove(&id);
+        self.issued.remove(&id);
+        self.pump_fetch_slots();
         // Flushing can only fail to rebuild a track init; the gap is reported either way.
         let _ = self.restart_ts_demux(id);
         self.pending_outputs.push_back(Output::Discontinuity);
@@ -1689,6 +1706,13 @@ impl HlsClient {
     /// [`Error::Demux`] if the streaming MP4 stage refuses `bytes` (a damaged
     /// body is reported through [`Output::FragmentDamaged`], not this error).
     pub fn on_resource(&mut self, id: ResourceId, bytes: &[u8]) -> Result<()> {
+        let outcome = self.accept_resource(id, bytes);
+        self.issued.remove(&id);
+        self.pump_fetch_slots();
+        outcome
+    }
+
+    fn accept_resource(&mut self, id: ResourceId, bytes: &[u8]) -> Result<()> {
         let was_requested = match id {
             ResourceId::Init => self.init_target.is_some(),
             ResourceId::Part { .. } | ResourceId::Segment { .. } => self.requested.contains(&id),
@@ -2201,6 +2225,8 @@ impl HlsClient {
                 }
                 other => {
                     self.requested.remove(&other);
+                    self.issued.remove(&other);
+                    self.pump_fetch_slots();
                 }
             }
         }
@@ -2508,7 +2534,104 @@ impl HlsClient {
         self.pending_errors.pop_front()
     }
 
+    /// Request the closed segments of `playlist` from index `from` in playlist
+    /// order, stopping at the first one that finds every fetch slot taken;
+    /// that index is returned so the work can resume when a slot frees.
+    fn process_segments(
+        &mut self,
+        playlist: &MediaPlaylist,
+        segment_keys: &[broadcast_hls::Result<Option<MediaKey>>],
+        lag_floor: Option<broadcast_hls::MediaSequence>,
+        from: usize,
+        first_error: &mut Option<Error>,
+    ) -> Result<Option<usize>> {
+        for (i, seg) in playlist.segments.iter().enumerate().skip(from) {
+            let msn = broadcast_hls::MediaSequence::new(playlist.msn.value() + index_u64(i));
+            if lag_floor.is_some_and(|floor| msn < floor) {
+                self.skip_segment(msn, seg)?;
+                continue;
+            }
+            if let Some(e) = seg.map.as_ref().and_then(|m| self.unusable_map(m)) {
+                self.skip_segment(msn, seg)?;
+                first_error.get_or_insert(e);
+                continue;
+            }
+            let key = match segment_keys.get(i) {
+                Some(Ok(key)) => key.as_ref(),
+                Some(Err(e)) => {
+                    self.skip_segment(msn, seg)?;
+                    first_error.get_or_insert(Error::PlaylistParse(e.clone()));
+                    continue;
+                }
+                None => None,
+            };
+            if self.issued.len() >= self.bounds.max_outstanding_resource_fetches.get() {
+                return Ok(Some(i));
+            }
+            self.segment_durations.insert(msn, seg.duration);
+            self.slots_full = false;
+            match self.process_closed_segment(msn, seg, key, playlist.iframes_only) {
+                Ok(()) => {}
+                Err(e @ Error::UnsupportedEncryption { .. }) => {
+                    self.skip_segment(msn, seg)?;
+                    first_error.get_or_insert(e);
+                }
+                Err(e) => return Err(e),
+            }
+            if self.slots_full {
+                return Ok(Some(i));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Hand out the fetches that were waiting for a slot: failed ones asked
+    /// for again first, then the playlist's deferred segments in order.
+    fn pump_fetch_slots(&mut self) {
+        while self.issued.len() < self.bounds.max_outstanding_resource_fetches.get() {
+            let Some(id) = self.retry_queue.pop_front() else {
+                break;
+            };
+            if self.requested.contains(&id) {
+                continue;
+            }
+            if let Some((url, byte_range)) = self.resource_requests.get(&id).cloned() {
+                self.request_resource(id, url, byte_range);
+            }
+        }
+        let Some(deferred) = self.deferred.take() else {
+            return;
+        };
+        let Some(playlist) = self.last_full_playlist.take() else {
+            return;
+        };
+        let mut first_error = None;
+        let outcome = self.process_segments(
+            &playlist,
+            &deferred.keys,
+            deferred.lag_floor,
+            deferred.next,
+            &mut first_error,
+        );
+        self.last_full_playlist = Some(playlist);
+        match outcome {
+            Ok(Some(next)) => {
+                self.deferred = Some(DeferredSegments { next, ..deferred });
+            }
+            Ok(None) => {}
+            Err(error) => self.push_pending_error(error),
+        }
+        if let Some(error) = first_error {
+            self.push_pending_error(error);
+        }
+    }
+
     fn request_resource(&mut self, id: ResourceId, url: Url, byte_range: Option<ByteSpan>) {
+        if self.issued.len() >= self.bounds.max_outstanding_resource_fetches.get() {
+            self.slots_full = true;
+            return;
+        }
+        self.issued.insert(id);
         self.requested.insert(id);
         self.resource_requests.insert(id, (url.clone(), byte_range));
         self.outstanding_fetches += 1;
@@ -3318,6 +3441,9 @@ impl HlsClient {
         self.resource_requests.clear();
         self.last_media_sequence = None;
         self.outstanding_fetches = 0;
+        self.issued.clear();
+        self.retry_queue.clear();
+        self.deferred = None;
         self.last_full_playlist = None;
         self.inits.clear();
         self.init_target = None;
@@ -3384,6 +3510,7 @@ mod tests {
             max_reload_wait: Duration::from_millis(MAX_RELOAD_WAIT_MS),
             reload_divisor: core::num::NonZeroU32::MIN.saturating_add(1),
             demux_feed_bytes: NonZeroUsize::MIN.saturating_add(64 * 1024 - 1),
+            max_outstanding_resource_fetches: NonZeroUsize::MAX,
         }
     }
 
@@ -3807,6 +3934,135 @@ mod tests {
             text.push_str(&format!("#EXTINF:2.0,\nseg{msn}.m4s\n"));
         }
         text
+    }
+
+    fn vod_playlist(count: u64) -> String {
+        let mut text = map_playlist(0, count);
+        text.push_str("#EXT-X-ENDLIST\n");
+        text
+    }
+
+    fn limited_client(slots: usize) -> HlsClient {
+        let mut cfg = config("http://example.com/p.m3u8");
+        cfg.bounds.max_outstanding_resource_fetches = NonZeroUsize::new(slots).expect("non-zero");
+        HlsClient::new(cfg)
+    }
+
+    fn queued_resource_fetches(client: &HlsClient) -> usize {
+        client
+            .pending_actions
+            .iter()
+            .filter(|a| matches!(a, Action::FetchResource { id, .. } if *id != ResourceId::Init))
+            .count()
+    }
+
+    fn drive_vod(client: &mut HlsClient, count: u64) -> (Vec<ResourceId>, usize) {
+        client
+            .on_playlist(vod_playlist(count).as_bytes())
+            .expect("playlist parses");
+        let mut order = Vec::new();
+        let mut peak = 0;
+        loop {
+            peak = peak
+                .max(queued_resource_fetches(client))
+                .max(client.issued.len());
+            let Some(action) = client.poll() else {
+                break;
+            };
+            if let Action::FetchResource { id, .. } = action
+                && id != ResourceId::Init
+            {
+                order.push(id);
+                client
+                    .on_resource(id, EMPTY_FRAGMENT)
+                    .expect("held pending the init");
+            }
+        }
+        (order, peak)
+    }
+
+    // Audit 24 (#4368): a long VOD playlist is requested a few segments at a
+    // time, in playlist order, never all at once.
+    #[test]
+    fn a_long_playlist_is_requested_within_the_callers_fetch_slots_in_order() {
+        const SEGMENTS: u64 = 2_000;
+        const SLOTS: usize = 3;
+        let mut limited = limited_client(SLOTS);
+        let (limited_order, peak) = drive_vod(&mut limited, SEGMENTS);
+        assert!(
+            peak <= SLOTS,
+            "peak outstanding fetches {peak} exceeds {SLOTS}"
+        );
+
+        let mut unbounded = HlsClient::new(config("http://example.com/p.m3u8"));
+        let (unbounded_order, unbounded_peak) = drive_vod(&mut unbounded, SEGMENTS);
+        assert_eq!(unbounded_peak, SEGMENTS as usize);
+        assert_eq!(
+            limited_order, unbounded_order,
+            "order is playlist order either way"
+        );
+        assert_eq!(limited_order.len(), SEGMENTS as usize);
+        assert_eq!(limited.requested.len(), unbounded.requested.len());
+        assert!(
+            limited.deferred.is_none(),
+            "every segment was eventually requested"
+        );
+    }
+
+    #[test]
+    fn a_deferred_playlist_holds_back_per_segment_state() {
+        let mut client = limited_client(2);
+        client
+            .on_playlist(vod_playlist(1_000).as_bytes())
+            .expect("playlist parses");
+        assert_eq!(client.requested.len(), 2);
+        assert_eq!(client.segment_durations.len(), 2);
+        assert_eq!(client.resource_requests.len(), 2);
+    }
+
+    #[test]
+    fn a_failed_fetch_is_retried_without_exceeding_the_slots() {
+        let mut client = limited_client(1);
+        client
+            .on_playlist(vod_playlist(3).as_bytes())
+            .expect("playlist parses");
+        let first = ResourceId::Segment {
+            msn: broadcast_hls::MediaSequence::new(0),
+        };
+        while let Some(action) = client.poll() {
+            if matches!(action, Action::FetchResource { id, .. } if id == first) {
+                break;
+            }
+        }
+        client.on_error(Some(first));
+        assert_eq!(
+            queued_resource_fetches(&client),
+            1,
+            "the next segment took the freed slot"
+        );
+        assert!(client.retry_resource(first), "the retry is accepted");
+        assert!(client.issued.len() <= 1);
+        let mut seen = Vec::new();
+        while let Some(action) = client.poll() {
+            if let Action::FetchResource { id, .. } = action
+                && id != ResourceId::Init
+            {
+                seen.push(id);
+                client
+                    .on_resource(id, EMPTY_FRAGMENT)
+                    .expect("held pending the init");
+            }
+            assert!(client.issued.len() <= 1);
+        }
+        assert!(
+            seen.contains(&first),
+            "the failed segment was asked for again: {seen:?}"
+        );
+        assert_eq!(
+            seen.len(),
+            3,
+            "each of the three segments fetched once: {seen:?}"
+        );
     }
 
     fn media_fragment_of_len(len: usize) -> Vec<u8> {

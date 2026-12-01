@@ -10,6 +10,8 @@
 
 ### Changed
 
+- The HLS pull client's `ClientBounds` carries `max_outstanding_resource_fetches` (32, `HLS_MAX_OUTSTANDING_FETCHES`); a live playlist never has that many segments, so live behaviour is unchanged. #4368
+
 - The Smooth origin passes its advertised-bitrate estimate (64 to 320 kbit/s audio, 0.5 to 20 Mbit/s video, 4 bits per pixel, 1280x720 and 48 kHz stereo assumed) as a documented constant, unchanged in effect. #4489
 
 - Adapts to media-plane's caller-supplied `SegmenterTargets`, `TsSessionLimits::read_bytes` and `ArchiveOverrun` without `Default`; the values are the ones in effect before. #4489

@@ -69,10 +69,12 @@ fn a_ts_segment_is_demuxed_in_pieces_of_the_callers_size() {
     };
     let whole = ClientBounds {
         demux_feed_bytes: NonZeroUsize::new(bytes.len()).expect("a fixture"),
+        max_outstanding_resource_fetches: NonZeroUsize::new(32).expect("non-zero"),
         ..crate::client_bounds::bounds()
     };
     let pieces = ClientBounds {
         demux_feed_bytes: NonZeroUsize::new(188 * 16).expect("non-zero"),
+        max_outstanding_resource_fetches: NonZeroUsize::new(32).expect("non-zero"),
         ..crate::client_bounds::bounds()
     };
     let (whole_batches, whole_samples) = sample_counts(&drive_ts(&bytes, whole));
