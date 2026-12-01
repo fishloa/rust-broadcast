@@ -23,7 +23,6 @@ use crate::source::dash::DashSource;
 use crate::source::datagram::Datagram;
 use crate::source::fetch::conn::ConnAlloc;
 use crate::source::fetch::inflight::{STATUS_PROXY_AUTH_REQUIRED, STATUS_UNAUTHORIZED};
-use crate::source::fetch::wall::WallClock;
 use crate::source::hls_session::HlsSession;
 use crate::source::rtmp::{RtmpSource, SCHEME_RTMP, SCHEME_RTMPS};
 use crate::source::rtsp::RtspSource;
@@ -32,6 +31,7 @@ use crate::source::srt::Notice;
 use crate::source::ts_http::TsHttpSource;
 use crate::source::ts_http_hold::{HoldLimits, StreamKind};
 use broadcast_auth::AuthState;
+use broadcast_net::mono_utc::MonoUtc;
 use rtmp_runtime::target::RTMPS_DEFAULT_PORT;
 use transmux::JumpDetector;
 use transmux::{JoinDecision, Sample, TrackId, TrackSpec};
@@ -117,7 +117,7 @@ pub struct Session {
     declaration: crate::rendered::Declaration,
     stale_dropped: u64,
     hls_joins: crate::source::hls_join::HlsJoins,
-    wall: Option<WallClock>,
+    wall: Option<MonoUtc>,
     payload_bytes: u64,
     read_ahead: ReadAheadTracker,
     paused_conn: Option<ConnId>,
@@ -1058,7 +1058,7 @@ impl Session {
     /// edge) and ranks this one below a measured `UTCTiming` unless
     /// [`crate::DashConfig::clock_policy`] says otherwise.
     pub fn set_wall_clock(&mut self, now: Instant, unix: jiff::Timestamp) {
-        self.wall = Some(WallClock::new(now, unix));
+        self.wall = Some(MonoUtc::new(now, unix));
         if self.closed {
             return;
         }

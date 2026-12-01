@@ -3,7 +3,7 @@
 
 use crate::common;
 
-use broadcast_common::abr::Policy;
+use broadcast_net::abr::Policy;
 use common::Rng;
 use dash_runtime::address::{PlanOptions, plan_representation};
 use dash_runtime::error::{Limit, MpdError};

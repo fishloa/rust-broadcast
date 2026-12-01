@@ -763,7 +763,7 @@ mod tests {
 
         let (url, server, _media2) = start_fixture_server(Some(("audio", stall_time))).await;
         let route = SmoothPullRoute::new("smooth-stalled", url).with_timeouts(
-            broadcast_common::timeouts::Timeouts::default()
+            crate::source::default_timeouts()
                 .with_connect(Duration::from_secs(5))
                 .with_read_idle(Duration::from_secs(1)),
         );
@@ -858,7 +858,7 @@ mod tests {
         let route = std::sync::Arc::new(
             PullRoute::<SmoothPullKind>::new("smooth-fail", "http://127.0.0.1:1/Manifest")
                 .with_timeouts(
-                    broadcast_common::timeouts::Timeouts::default()
+                    crate::source::default_timeouts()
                         .with_connect(Duration::from_millis(200))
                         .with_read_idle(Duration::from_millis(300)),
                 ),

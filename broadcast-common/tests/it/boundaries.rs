@@ -6,9 +6,7 @@
 
 use broadcast_common::bcd::{MAX_NIBBLES, bcd_to_decimal, decimal_to_bcd};
 use broadcast_common::ber::{decode_ber_length, encode_ber_length_as};
-use broadcast_common::content_range::ContentRange;
 use broadcast_common::klv::{BerLength, KlvError, KlvItem, collect_klv_items, walk_klv_items};
-use broadcast_common::net::{InterfaceError, JoinMismatch, MulticastInterface};
 use broadcast_core::bits::{BitError, BitReader, BitWriter};
 use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::{Rounding, Timescale, rescale_i64, rescale_u64};
@@ -94,29 +92,6 @@ fn the_ber_short_and_long_forms_meet_at_one_hundred_and_twenty_seven() {
 }
 
 #[test]
-fn a_content_range_may_end_at_the_last_byte_but_not_at_the_length() {
-    let range = ContentRange::parse("bytes 0-9/10").expect("0-9 of 10 is the whole entity");
-    assert_eq!(
-        (range.first, range.last, range.complete_length),
-        (0, 9, Some(10))
-    );
-    assert_eq!(range.len(), Some(10));
-    assert!(!range.is_empty());
-    assert!(ContentRange::parse("bytes 0-10/10").is_none());
-    assert!(ContentRange::parse("bytes 9-0/10").is_none());
-    let one = ContentRange::parse("bytes 5-5/10").expect("a one-byte range is satisfiable");
-    assert_eq!(one.len(), Some(1));
-    let middle = ContentRange::parse("bytes 2-9/10").expect("2-9 of 10");
-    assert_eq!(middle.len(), Some(8));
-    assert_eq!(
-        ContentRange::parse("bytes 0-18446744073709551615/*")
-            .expect("the whole u64 range, length unknown")
-            .len(),
-        None
-    );
-}
-
-#[test]
 fn a_rescale_off_the_end_saturates_on_its_own_side() {
     let one = Timescale::try_new(1).expect("one is non-zero");
     let two = Timescale::try_new(2).expect("two is non-zero");
@@ -180,30 +155,6 @@ fn a_stage_with_no_timer_schedules_nothing() {
         broadcast_core::stage::Demand::default(),
         stage.demand(),
         "an unscheduled stage asks for nothing in particular"
-    );
-}
-
-#[test]
-fn an_interface_index_over_the_u32_range_is_an_index_error_not_an_address() {
-    assert_eq!(
-        MulticastInterface::parse("4294967296"),
-        Err(InterfaceError::Index("4294967296".to_string()))
-    );
-    assert_eq!(
-        MulticastInterface::parse("99999999999"),
-        Err(InterfaceError::Index("99999999999".to_string()))
-    );
-    assert_eq!(
-        MulticastInterface::parse("1.2.3"),
-        Err(InterfaceError::Address("1.2.3".to_string()))
-    );
-    assert_eq!(
-        MulticastInterface::parse("4294967295"),
-        Ok(MulticastInterface::V6Index(u32::MAX))
-    );
-    assert_eq!(
-        MulticastInterface::parse("eth0"),
-        Ok(MulticastInterface::Name("eth0".to_string()))
     );
 }
 
@@ -296,11 +247,4 @@ mod language_tags {
             assert_eq!(bcp47_language(code), Some(code.to_string()), "{code}");
         }
     }
-}
-
-#[test]
-fn a_join_mismatch_names_its_reason() {
-    assert!(JoinMismatch::Group.reason().contains("multicast group"));
-    assert!(JoinMismatch::Family.reason().contains("address family"));
-    assert!(JoinMismatch::SourceFamily.reason().contains("unicast"));
 }

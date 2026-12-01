@@ -1,6 +1,6 @@
 //! UDP/multicast bind for `media-doctor watch`: uses the workspace's one
 //! datagram bind, [`dvb_stream::udp::bind_udp`], over
-//! [`broadcast_common::net::UdpOptions`] (`SO_RCVBUF`, `SO_REUSEADDR`,
+//! [`broadcast_net::net::UdpOptions`] (`SO_RCVBUF`, `SO_REUSEADDR`,
 //! `SO_REUSEPORT` where sharing a multicast port needs it, the multicast
 //! interface).
 
@@ -8,7 +8,7 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::num::NonZeroU32;
 
-use broadcast_common::net::{MulticastInterface, MulticastJoin, UdpOptions};
+use broadcast_net::net::{MulticastInterface, MulticastJoin, UdpOptions};
 use socket2::SockRef;
 
 /// Sharing a multicast port on macOS/BSD needs `SO_REUSEPORT` as well as

@@ -2,7 +2,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use broadcast_common::timeouts::Timeouts;
+use broadcast_net::timeouts::Timeouts;
 use core::time::Duration;
 
 use zeroize::Zeroize;
@@ -210,7 +210,7 @@ mod timeouts_tests {
 
     #[test]
     fn with_timeouts_stores_the_one_timeouts_value_it_is_given() {
-        let timeouts = Timeouts::default()
+        let timeouts = crate::test_support::timeouts()
             .with_handshake(Duration::from_millis(1500))
             .with_read_idle(Duration::from_millis(7000));
         let config = crate::test_support::srt_caller_config().with_timeouts(timeouts);
@@ -222,7 +222,7 @@ mod timeouts_tests {
     #[test]
     fn a_zero_bound_is_rejected_rather_than_widened() {
         let config = crate::test_support::srt_caller_config()
-            .with_timeouts(Timeouts::default().with_handshake(Duration::ZERO));
+            .with_timeouts(crate::test_support::timeouts().with_handshake(Duration::ZERO));
         assert!(matches!(
             config.validate(),
             Err(crate::Error::InvalidConfig(
@@ -230,7 +230,7 @@ mod timeouts_tests {
             ))
         ));
         let config = crate::test_support::srt_caller_config()
-            .with_timeouts(Timeouts::default().with_read_idle(Duration::ZERO));
+            .with_timeouts(crate::test_support::timeouts().with_read_idle(Duration::ZERO));
         assert!(matches!(
             config.validate(),
             Err(crate::Error::InvalidConfig(

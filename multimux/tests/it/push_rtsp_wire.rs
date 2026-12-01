@@ -175,7 +175,7 @@ async fn serve(mut sock: tokio::net::TcpStream) -> Vec<Recorded> {
                 max_auth_retries: 3,
                 max_auth_challenges: 16,
             },
-            broadcast_common::timeouts::Timeouts::new(
+            broadcast_net::timeouts::Timeouts::new(
                 std::time::Duration::from_secs(10),
                 std::time::Duration::from_secs(10),
                 std::time::Duration::from_secs(30),

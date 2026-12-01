@@ -67,6 +67,10 @@ pub const TABLE: &[Crate] = &[
         ],
     },
     Crate {
+        name: "broadcast-net",
+        allow: &[],
+    },
+    Crate {
         name: "broadcast-auth",
         allow: &[],
     },

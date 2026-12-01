@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403). Its manifest and fragment failure counts use `broadcast_net::failures::Attempts` and `verdict`; the limits are unchanged.
 - `server::SmoothOriginConfig::new` takes a `BitrateEstimate`: the advertised `Bitrate` floors, ceilings, bits per pixel and the geometry and audio format assumed when a codec states none are the caller's, not engine constants. #4489
 
 - `SmoothClientConfig::new(manifest_url, max_queued_output_bytes, isobmff_limits)` and `SmoothOriginConfig::new(trunk, segments, tracks, isobmff_limits)` take the ISO BMFF reader's caps from the caller; `client::config::DEFAULT_ISOBMFF_LIMITS` is deleted (#4489).

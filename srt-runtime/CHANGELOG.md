@@ -8,6 +8,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403). `Timeouts::default()` is gone.
 - `IoConfig::new(max_datagram, timeouts, cadence, listener)` and `SrtSocketConfig::new(handshake, io)` replace the `Default` impls; `SRT_TIMEOUTS`, `link::DEFAULT_CADENCE`, `DEFAULT_LISTENER_LIMITS` and the four `DEFAULT_*` listener constants are deleted, so every timer and queue size is the caller's (#4390).
 - The sans-IO link draws no randomness and keeps no timer default (#4429, #4390): `CallerParams::new` takes `LinkTimers` (`LinkCadence` of handshake retransmit, Keep-Alive, key-material resend and KMREQ floor, plus the handshake and peer-idle bounds) and the key-refresh entropy `key_refresh_seed`; `link::kmreq_min_interval`, `HANDSHAKE_RETRANSMIT_PERIOD` and `KEEPALIVE_PERIOD` are deleted (`link::DEFAULT_CADENCE` names libsrt's values for callers that want them); the `link` feature no longer pulls `getrandom`. `IoConfig` gains `cadence` and `listener` (`ListenerLimits`: pending handshakes, pending tick, cookie rotation, accept TTL), defaulting to the values the adapter used to fix.
 - The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.

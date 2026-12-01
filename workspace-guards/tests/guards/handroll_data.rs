@@ -24,6 +24,10 @@ pub const DEHANDROLL: &[Dehandroll] = &[
         allow: &[],
     },
     Dehandroll {
+        name: "broadcast-net",
+        allow: &[],
+    },
+    Dehandroll {
         name: "broadcast-core",
         allow: &[],
     },

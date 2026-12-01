@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use media_plane::trunk::Trunk;
-use multimux::config::{PushFormat, ReconnectPolicy};
+use multimux::config::PushFormat;
 use multimux::push::{PushTransport, drive_push};
 
 #[derive(Debug)]
@@ -116,7 +116,7 @@ async fn cancelling_during_a_push_connect_returns_promptly() {
         "srt://127.0.0.1:9/streamid=x".into(),
         Arc::clone(&connects),
         PushFormat::Ts,
-        ReconnectPolicy::default(),
+        multimux::config::default_push_reconnect(),
         cancel.clone(),
     ));
     advance_until("the hanging connect", || {
@@ -148,7 +148,7 @@ async fn cancelling_during_a_push_backoff_wait_returns_promptly() {
         "srt://127.0.0.1:9/streamid=x".into(),
         Arc::clone(&connects),
         PushFormat::Ts,
-        ReconnectPolicy::default(),
+        multimux::config::default_push_reconnect(),
         cancel.clone(),
     ));
     advance_until("the first failed connect", || {

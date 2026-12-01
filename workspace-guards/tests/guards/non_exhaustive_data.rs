@@ -77,8 +77,15 @@ pub const TABLE: &[Crate] = &[
         // `impl<N: Namespace> Reader` line in the same file.
         skip: &["Frame"],
         variants: false,
-        // `UdpOptions` already carries `#[non_exhaustive]`; no other
-        // suffix-matching pub struct in this crate.
+        structs: true,
+        struct_skip: &[],
+        struct_extra: &[],
+    },
+    Crate {
+        name: "broadcast-net",
+        skip: &[],
+        variants: false,
+        // `UdpOptions` already carries `#[non_exhaustive]`.
         structs: true,
         struct_skip: &[],
         struct_extra: &[],

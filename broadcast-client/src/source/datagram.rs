@@ -20,7 +20,7 @@ use crate::source::srt::{Notice, SrtCaller};
 use crate::srt::SrtCallerConfig;
 use crate::udp::{DatagramStats, SSRC_PROBATION, UdpConfig};
 use crate::{Action, Error};
-use broadcast_common::net::{JoinMismatch, MulticastJoin, UdpOptions};
+use broadcast_net::net::{JoinMismatch, MulticastJoin, UdpOptions};
 
 struct Held {
     arrived: Instant,

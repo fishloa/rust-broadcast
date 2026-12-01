@@ -11,11 +11,11 @@ use crate::error::{Error, TransportError};
 use crate::events::{Action, Event};
 use crate::playout::Source;
 use crate::source::dash::DashSource;
-use crate::source::fetch::wall::WallClock;
 use crate::source::hls_session::HlsSession;
 use crate::source::smooth::SmoothSource;
 use broadcast_auth::AuthState;
 use broadcast_core::stage::Instant;
+use broadcast_net::mono_utc::MonoUtc;
 
 pub(crate) enum Adaptive {
     Hls(Box<HlsSession>),
@@ -70,7 +70,7 @@ impl Adaptive {
         status: StatusCode,
         headers: &HeaderMap,
         now: u64,
-        wall: Option<&WallClock>,
+        wall: Option<&MonoUtc>,
         auth: &mut AuthState,
     ) {
         match self {

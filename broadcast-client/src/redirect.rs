@@ -1,6 +1,6 @@
 //! Redirect handling.
 
-use broadcast_common::url_ref;
+use broadcast_net::url_ref;
 use http::HeaderMap;
 use url::Url;
 

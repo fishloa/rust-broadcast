@@ -410,7 +410,7 @@ pub(crate) fn into_response_with_message<B>(
 /// handler that returns a sized resource body (init/segment/part).
 ///
 /// Which bytes are sent, and with which status, is
-/// [`broadcast_common::range_request::select`]'s decision (the request's
+/// [`broadcast_net::range_request::select`]'s decision (the request's
 /// `Range`/`If-Range` plus the body's length in, the answer out); this renders
 /// that answer for axum:
 ///
@@ -430,7 +430,7 @@ pub(crate) fn range_response(headers: &HeaderMap, bytes: Bytes, content_type: &s
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned)
     };
-    let selection = broadcast_common::range_request::select(
+    let selection = broadcast_net::range_request::select(
         field(axum::http::header::RANGE.as_str()).as_deref(),
         field(axum::http::header::IF_RANGE.as_str()).as_deref(),
         total,
@@ -438,14 +438,14 @@ pub(crate) fn range_response(headers: &HeaderMap, bytes: Bytes, content_type: &s
     .over(&bytes);
 
     match selection {
-        broadcast_common::range_request::Selection::Full => {
+        broadcast_net::range_request::Selection::Full => {
             let mut r = Response::new(Body::from(bytes));
             *r.status_mut() = StatusCode::OK;
             r.headers_mut().insert(axum::http::header::CONTENT_TYPE, ct);
             headers::HeaderMapExt::typed_insert(r.headers_mut(), headers::AcceptRanges::bytes());
             r
         }
-        broadcast_common::range_request::Selection::Partial(span) => {
+        broadcast_net::range_request::Selection::Partial(span) => {
             let first = span.offset;
             let last = span.last();
             let slices = selection.bytes(&bytes).unwrap_or(&bytes);
@@ -464,7 +464,7 @@ pub(crate) fn range_response(headers: &HeaderMap, bytes: Bytes, content_type: &s
             headers::HeaderMapExt::typed_insert(resp.headers_mut(), headers::AcceptRanges::bytes());
             resp
         }
-        broadcast_common::range_request::Selection::Unsatisfiable => {
+        broadcast_net::range_request::Selection::Unsatisfiable => {
             let mut resp = Response::new(Body::empty());
             *resp.status_mut() = StatusCode::RANGE_NOT_SATISFIABLE;
             resp.headers_mut()

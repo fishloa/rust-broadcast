@@ -1,9 +1,9 @@
 //! Audit 21 finding 55 (issue #2950): the scheduling accessors, variant
 //! choice at its bandwidth boundary, origin-restart detection and the
 //! preload-hint prefetch, driven purely through the public API.
-use broadcast_common::abr::Variant;
-use broadcast_common::range::ByteSpan;
 use broadcast_hls::MediaSequence;
+use broadcast_net::abr::Variant;
+use broadcast_net::range::ByteSpan;
 use core::num::NonZeroU64;
 use hls_runtime::client::{
     Action, HlsClient, HlsClientConfig, Output, ResourceId, VariantPolicy, choose_variant,

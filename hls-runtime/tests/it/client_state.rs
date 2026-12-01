@@ -10,7 +10,7 @@ use broadcast_hls::{MediaSequence, PartIndex};
 use hls_runtime::client::{Action, Error, HlsClient, HlsClientConfig, Output, ResourceId};
 use url::Url;
 
-use broadcast_common::range::ByteSpan;
+use broadcast_net::range::ByteSpan;
 use core::num::NonZeroU64;
 
 const URL: &str = "http://origin/live/media.m3u8";

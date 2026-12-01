@@ -125,13 +125,13 @@ impl WatchArgs {
     ///
     /// # Errors
     ///
-    /// [`broadcast_common::net::InterfaceError`] when `--udp-interface` is
+    /// [`broadcast_net::net::InterfaceError`] when `--udp-interface` is
     /// neither an IPv4 address nor an interface index; the binary renders it
     /// next to the flag name.
     pub fn udp_config(
         &self,
-    ) -> Result<broadcast_common::net::UdpOptions, broadcast_common::net::InterfaceError> {
-        use broadcast_common::net::MulticastInterface;
+    ) -> Result<broadcast_net::net::UdpOptions, broadcast_net::net::InterfaceError> {
+        use broadcast_net::net::MulticastInterface;
         let interface = self
             .udp_interface
             .as_deref()

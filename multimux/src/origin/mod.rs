@@ -624,7 +624,7 @@ pub async fn serve_hyper_util_with_task_gauge(
         listener,
         app,
         token,
-        broadcast_common::timeouts::Timeouts::default()
+        crate::source::default_timeouts()
             .with_read_idle(header_read)
             .with_write(drain),
         max_connections,
@@ -668,7 +668,7 @@ where
         listener,
         app,
         token,
-        broadcast_common::timeouts::Timeouts::default()
+        crate::source::default_timeouts()
             .with_read_idle(header_read)
             .with_write(drain),
         max_connections,
@@ -687,7 +687,7 @@ async fn serve_impl_with_task_gauge<A, Fut>(
     listener: tokio::net::TcpListener,
     app: axum::Router,
     token: tokio_util::sync::CancellationToken,
-    timeouts: broadcast_common::timeouts::Timeouts,
+    timeouts: broadcast_net::timeouts::Timeouts,
     max_connections: usize,
     max_connections_per_ip: usize,
     live_tasks: Option<Arc<std::sync::atomic::AtomicUsize>>,
@@ -1708,7 +1708,9 @@ fn spawn_push_outputs(
             } => {
                 let url = url.clone();
                 let format = format.unwrap_or(crate::config::PushFormat::Ts);
-                let reconnect = reconnect.clone().unwrap_or_default();
+                let reconnect = reconnect
+                    .clone()
+                    .unwrap_or_else(crate::config::default_push_reconnect);
                 handles.push(spawn_following(&store, cancel, move |trunk, cancel| {
                     let (url, reconnect) = (url.clone(), reconnect.clone());
                     async move {
@@ -1728,7 +1730,9 @@ fn spawn_push_outputs(
             } => {
                 let url = url.clone();
                 let format = format.unwrap_or(crate::config::PushFormat::Ts);
-                let reconnect = reconnect.clone().unwrap_or_default();
+                let reconnect = reconnect
+                    .clone()
+                    .unwrap_or_else(crate::config::default_push_reconnect);
                 handles.push(spawn_following(&store, cancel, move |trunk, cancel| {
                     let (url, reconnect) = (url.clone(), reconnect.clone());
                     async move {
@@ -1753,7 +1757,9 @@ fn spawn_push_outputs(
             } => {
                 let url = url.clone();
                 let format = format.unwrap_or(crate::config::PushFormat::Ts);
-                let reconnect = reconnect.clone().unwrap_or_default();
+                let reconnect = reconnect
+                    .clone()
+                    .unwrap_or_else(crate::config::default_push_reconnect);
                 handles.push(spawn_following(&store, cancel, move |trunk, cancel| {
                     let (url, reconnect) = (url.clone(), reconnect.clone());
                     async move {
@@ -2240,7 +2246,7 @@ struct IngestSpawn {
     store: Arc<RouteHandle>,
     cancel: tokio_util::sync::CancellationToken,
     window_segments: usize,
-    timeouts: broadcast_common::timeouts::Timeouts,
+    timeouts: broadcast_net::timeouts::Timeouts,
     /// The route's own damage policy, handed to each input that carries one.
     damage_policy: broadcast_core::damage::DamagePolicy,
     /// How long a connection must stay up before its reconnect series restarts.

@@ -306,7 +306,7 @@ impl WhipRoute {
             name: name.into(),
             listen: listen.into(),
             prebound: Mutex::new(None),
-            timeouts: Timeouts::default(),
+            timeouts: crate::source::default_timeouts(),
             max_sessions: DEFAULT_WHIP_MAX_SESSIONS,
             signalling: DEFAULT_SIGNALLING_LIMITS,
             infra: OnceCell::new(),
@@ -329,7 +329,7 @@ impl WhipRoute {
             name: name.into(),
             listen,
             prebound: Mutex::new(Some(listener)),
-            timeouts: Timeouts::default(),
+            timeouts: crate::source::default_timeouts(),
             max_sessions,
             signalling: DEFAULT_SIGNALLING_LIMITS,
             infra: OnceCell::new(),
@@ -536,7 +536,7 @@ pub async fn serve_for_test() -> (
     WhipRouteShared,
     tokio_util::sync::CancellationToken,
 ) {
-    serve_for_test_with_read_timeout(Timeouts::default().read_idle).await
+    serve_for_test_with_read_timeout(crate::source::default_timeouts().read_idle).await
 }
 
 /// [`serve_for_test`] with an explicit session read timeout.
@@ -581,7 +581,7 @@ pub async fn serve_for_test_with_read_load() -> (
     WhipRouteShared,
     tokio_util::sync::CancellationToken,
 ) {
-    serve_for_test_with_read_load_and_timeout(Timeouts::default().read_idle).await
+    serve_for_test_with_read_load_and_timeout(crate::source::default_timeouts().read_idle).await
 }
 
 /// [`serve_for_test_with_read_load`] with an explicit session read timeout
@@ -633,7 +633,7 @@ pub async fn serve_for_test_with_read_load_and_max_sessions(
     tokio_util::sync::CancellationToken,
 ) {
     serve_read_load_inner(
-        Timeouts::default().read_idle,
+        crate::source::default_timeouts().read_idle,
         NEVER_DUE_BUDGET,
         max_sessions,
     )

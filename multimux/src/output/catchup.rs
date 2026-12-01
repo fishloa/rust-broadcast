@@ -2035,10 +2035,8 @@ mod tests {
     /// without an `#EXT-X-MAP`, never with an empty URI.
     #[tokio::test]
     async fn an_archived_init_with_no_file_has_no_map_uri() {
-        let span = broadcast_common::range::ByteSpan::new(
-            0,
-            std::num::NonZeroU64::new(4).expect("nonzero"),
-        );
+        let span =
+            broadcast_net::range::ByteSpan::new(0, std::num::NonZeroU64::new(4).expect("nonzero"));
         let archived = |program: Option<u16>| {
             init_uri_of(
                 None,

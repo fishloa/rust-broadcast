@@ -39,7 +39,7 @@ use crate::ts_codec::TsDecoder;
 #[cfg(feature = "udp")]
 use crate::udp::UdpPackets;
 #[cfg(feature = "udp")]
-use broadcast_common::net::{MulticastInterface, MulticastJoin, UdpOptions};
+use broadcast_net::net::{MulticastInterface, MulticastJoin, UdpOptions};
 
 /// Async [`Stream`] of [`SectionEvent`]s from a raw TS byte source.
 ///

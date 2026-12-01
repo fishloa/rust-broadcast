@@ -14,7 +14,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 #[cfg(feature = "udp")]
-use broadcast_common::net::{MulticastJoin, UdpOptions};
+use broadcast_net::net::{MulticastJoin, UdpOptions};
 #[cfg(feature = "udp")]
 use dvb_stream::UdpSectionStream;
 use dvb_stream::{SectionStream, T2miEventStream};

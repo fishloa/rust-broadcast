@@ -26,13 +26,14 @@ use crate::mpd::urls::{BaseCandidate, append_query, representation_candidates, s
 use crate::selection::{RepRef, Selection, SetClass, select};
 use crate::timing::clock::UtcClock;
 use crate::timing::period::{duration_micros, period_timings};
-use broadcast_common::range::ByteSpan;
-use broadcast_common::url_ref;
-use broadcast_common::weighted_queue::WeightedQueue;
 use broadcast_core::stage::Instant;
 use broadcast_dash::descriptors::SCHEME_PERIOD_CONTINUITY;
 use broadcast_dash::inherit::{SegmentInfo, effective_common, resolve_segment_info};
 use broadcast_dash::{ByteRange, Descriptor, Mpd, PresentationType};
+use broadcast_net::failures::{Attempts, FailureCounter, Verdict, verdict};
+use broadcast_net::range::ByteSpan;
+use broadcast_net::url_ref;
+use broadcast_net::weighted_queue::WeightedQueue;
 
 const START_WITH_SAP_1: u8 = 1;
 const START_WITH_SAP_2: u8 = 2;
@@ -251,7 +252,7 @@ pub struct DashClient {
     queue: VecDeque<ResourceId>,
     inflight: BTreeSet<ResourceId>,
     parked: BTreeSet<ResourceId>,
-    failures: BTreeMap<ResourceId, u32>,
+    failures: FailureCounter<ResourceId, ()>,
     done: BTreeSet<ResourceId>,
     inits: BTreeMap<InitKey, InitEntry>,
     rep_loc: BTreeMap<RepId, (usize, usize, usize)>,
@@ -267,7 +268,7 @@ pub struct DashClient {
     /// Timeline run breaks already reported, by representation and break.
     reported_boundaries: std::collections::BTreeSet<BoundaryKey>,
     clock: UtcClock,
-    mpd_failures: u32,
+    mpd_failures: Attempts,
     live: Option<live::Live>,
     next_utc_id: u32,
     last_was_discontinuity: bool,
@@ -473,7 +474,8 @@ impl DashClient {
             queue: VecDeque::new(),
             inflight: BTreeSet::new(),
             parked: BTreeSet::new(),
-            failures: BTreeMap::new(),
+            failures: FailureCounter::new(),
+            mpd_failures: Attempts::default(),
             done: BTreeSet::new(),
             inits: BTreeMap::new(),
             rep_loc: BTreeMap::new(),
@@ -487,7 +489,6 @@ impl DashClient {
             notices_sent: Vec::new(),
             reported_boundaries: std::collections::BTreeSet::new(),
             clock: UtcClock::new(),
-            mpd_failures: 0,
             live: None,
             next_utc_id: 0,
             last_was_discontinuity: false,
@@ -1532,12 +1533,8 @@ impl DashClient {
     ) -> FailureClass {
         self.inflight.remove(&id);
         let mut rotated = false;
-        let count = {
-            let n = self.failures.entry(id).or_insert(0);
-            *n = n.saturating_add(1);
-            *n
-        };
-        if count >= self.max_failures(id) {
+        let count = self.failures.record(id, ()).count;
+        if verdict(count, self.max_failures(id)) == Verdict::GiveUp {
             if self.is_live_mpd() && matches!(id, ResourceId::Segment { .. }) {
                 return self.give_up_live_segment(id, status);
             }
@@ -1603,7 +1600,7 @@ impl DashClient {
     fn clear_success(&mut self, id: ResourceId) {
         self.inflight.remove(&id);
         self.parked.remove(&id);
-        self.failures.remove(&id);
+        self.failures.clear(&id);
         self.mark_done(id);
     }
 
@@ -1807,7 +1804,7 @@ impl DashClient {
         slot.state = state;
         self.inflight.remove(&id);
         self.parked.remove(&id);
-        self.failures.remove(&id);
+        self.failures.clear(&id);
         self.mark_done(id);
         self.segment_delivered(id);
         self.drain();
@@ -1848,7 +1845,7 @@ impl DashClient {
             && self.is_missing_tail(id)
         {
             self.inflight.remove(&id);
-            self.failures.remove(&id);
+            self.failures.clear(&id);
             if let Some(live) = self.live.as_mut() {
                 live.early.remove(&id);
             }
@@ -1906,7 +1903,7 @@ impl DashClient {
         if self.stopped() || !matches!(id, ResourceId::Segment { .. }) || !self.parked.remove(&id) {
             return false;
         }
-        self.failures.remove(&id);
+        self.failures.clear(&id);
         if let Some(live) = self.live.as_mut() {
             live.early.remove(&id);
         }

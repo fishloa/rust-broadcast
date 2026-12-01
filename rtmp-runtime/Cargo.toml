@@ -17,7 +17,7 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-broadcast-common = { path = "../broadcast-common", version = "14.0.0", default-features = false }
+broadcast-net = { path = "../broadcast-net", version = "0.1.0", default-features = false }
 broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-features = false }
 thiserror = { version = "2", default-features = false }
 # Constant-time stream-key comparison (issue #1142).
@@ -35,7 +35,7 @@ percent-encoding = { version = "2", optional = true }
 [features]
 default = []
 # Derive serde on the public wire/event types.
-serde = ["dep:serde", "broadcast-common/serde", "broadcast-core/serde"]
+serde = ["dep:serde", "broadcast-net/serde", "broadcast-core/serde"]
 # Real-socket server IO over the sans-IO core (pulls tokio).
 tokio = ["dep:tokio", "dep:tokio-util", "dep:futures-util", "dep:bytes", "target"]
 # `target::RtmpTarget`: the `rtmp[s]://` URL grammar (no sockets).

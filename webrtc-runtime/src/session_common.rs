@@ -224,7 +224,7 @@ impl SessionCore {
         if in_flight.replays >= self.max_replays {
             return Err(refuse(AuthFailure::Rejected));
         }
-        if !broadcast_common::url_ref::same_origin(&self.endpoint_url, &request.url) {
+        if !broadcast_net::url_ref::same_origin(&self.endpoint_url, &request.url) {
             return Err(refuse(AuthFailure::CrossOrigin));
         }
         if self.auth.credentials().is_none() {
@@ -264,7 +264,7 @@ impl SessionCore {
         let mut out = req.clone();
         let mut authed = false;
         self.auth.preauthorize_basic();
-        if broadcast_common::url_ref::same_origin(&self.endpoint_url, &out.url)
+        if broadcast_net::url_ref::same_origin(&self.endpoint_url, &out.url)
             && let Some(value) = self.authorization(&out)?
             && (!matches!(self.auth.credentials(), Some(Credentials::Digest { .. }))
                 || is_digest(&value))
