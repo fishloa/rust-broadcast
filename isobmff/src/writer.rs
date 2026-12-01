@@ -306,7 +306,9 @@ impl Writer {
     /// progressive part: the movie's `moov` carries real sample tables for the
     /// samples `progressive` writes, and the movie fragments follow them.
     ///
-    /// The fragments start at [`ProgressiveWriter::file_len`], the plan's
+    /// `progressive` must have been built with
+    /// [`Layout::with_fragments_following`]. The fragments start at
+    /// [`ProgressiveWriter::file_len`], the plan's
     /// `mvex` defaults and carried shell apply, and the caller then flushes
     /// fragments exactly as for a pure fragmented file (the progressive
     /// writer's samples are those with an index below the plan's sample
@@ -315,6 +317,11 @@ impl Writer {
         progressive: &ProgressiveWriter,
         limits: Limits,
     ) -> Result<FragmentedWriter> {
+        if !progressive.fragments_follow() {
+            return Err(Error::InvalidInput(
+                "fragments follow only a progressive writer laid out for them",
+            ));
+        }
         let plan = progressive.plan();
         let setups = plan
             .tracks()

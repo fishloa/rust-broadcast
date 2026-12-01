@@ -402,6 +402,11 @@ fn progressive_part(
         _ => false,
     };
     let layout = Layout::new(faststart, Interleave::AsPlanned, Sink::Seekable);
+    let layout = if is_hybrid(run) {
+        layout.with_fragments_following()
+    } else {
+        layout
+    };
     let header = MovieHeader::with_times(
         shell.mvhd.timescale.expect("a non-zero timescale"),
         shell.mvhd.creation_time,
@@ -1048,4 +1053,49 @@ fn a_fragment_without_tfdt_continues_after_the_moov_tables() {
         .sum();
     assert!(tables_end > 0, "the moov tables hold samples");
     assert_eq!(run.fragments[0].samples[0].decode_time, tables_end);
+}
+
+/// `isobmff_whole_file` input: a hybrid movie (ten `moov`-table samples and a
+/// fragment of ten) with boxes carried after its last `mdat`. The rewrite put
+/// those boxes before the fragment and again after it, and the fuzz target
+/// skipped the file; every sample and the boxes once, after the fragment, is
+/// what it must keep.
+#[test]
+fn a_hybrid_rewrite_keeps_every_sample_and_the_trailing_boxes_once() {
+    let source = fuzz_regression("regress-4280-fragmented-init-edts");
+    let run = drive(&source);
+    assert!(is_hybrid(&run), "the input is a hybrid movie");
+    let written = rebuild(&source, &run);
+    let read_back = drive(&written);
+    assert_eq!(read_back.samples.len(), run.samples.len(), "sample count");
+    assert_eq!(read_back.fragments.len(), run.fragments.len(), "fragments");
+    let shell = run.plan.shell().expect("shell");
+    let trailing = shell
+        .top_level_at(isobmff::plan::BoxPosition::AfterMdat)
+        .count();
+    assert!(trailing > 0, "the input carries boxes after its last mdat");
+    let rewritten_trailing = read_back
+        .plan
+        .shell()
+        .expect("shell")
+        .top_level_at(isobmff::plan::BoxPosition::AfterMdat)
+        .count();
+    assert_eq!(rewritten_trailing, trailing, "trailing boxes");
+    assert!(
+        written.ends_with(&source[source.len() - 64..]),
+        "the carried boxes close the file"
+    );
+}
+
+/// A fragmented writer continues only a progressive writer laid out for it.
+#[test]
+fn fragments_follow_only_a_layout_that_asks_for_them() {
+    let source = test_fixtures::read("mp4/progressive/av-prog.mp4");
+    let run = drive(&source);
+    let (progressive, _) = progressive_part(&source, &run, run.plan.clone());
+    assert!(!progressive.fragments_follow());
+    assert!(matches!(
+        Writer::fragments_after(&progressive, test_harness::isobmff_limits()),
+        Err(isobmff::Error::InvalidInput(_))
+    ));
 }

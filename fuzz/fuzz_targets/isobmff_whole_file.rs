@@ -209,6 +209,11 @@ fn progressive_part(data: &[u8], run: &Run) -> Option<(ProgressiveWriter, Vec<u8
     let plan = typed_plan(run)?;
     let shell = plan.shell()?;
     let layout = Layout::new(true, Interleave::AsPlanned, Sink::Seekable);
+    let layout = if run.fragments.is_empty() {
+        layout
+    } else {
+        layout.with_fragments_following()
+    };
     let header = MovieHeader::with_times(
         shell.mvhd.timescale?,
         shell.mvhd.creation_time,
