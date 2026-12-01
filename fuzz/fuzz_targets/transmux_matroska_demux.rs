@@ -21,6 +21,7 @@ fuzz_target!(|data: &[u8]| {
             max_resync_bytes: 1 << 20,
         }),
         16 << 20,
+        16 << 20,
     ));
     let _ = demux.feed(MatroskaInput::Next(data), Timestamp::ZERO);
     let _ = demux.feed(MatroskaInput::Eof, Timestamp::ZERO);

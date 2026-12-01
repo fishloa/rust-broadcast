@@ -19,14 +19,11 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io;
 
-use broadcast_common::{Stage, Timestamp};
 use transmux::ir::{DemuxEvent, TrackId, TrackSpec};
-use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
+use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig};
 pub use transmux::payload::PayloadRegistry;
 pub use transmux::payload::PayloadValue;
 use transmux::{StreamingTsDemux, TsDemuxLimits};
-
-use crate::mp4_stream::read_range;
 
 /// The payload plug-ins compiled into this build.
 pub const PLUGINS: &[&str] = &[
@@ -215,31 +212,11 @@ pub fn decode_mp4(
         .with_mode(isobmff::Mode::Strict);
     let mut demux = Mp4Demux::seekable(config);
     let mut reporter = Reporter::new(registry, emit);
-    loop {
-        let demand = demux.demand();
-        let Some(offset) = demand.offset else {
-            break;
-        };
-        let bytes = read_range(file, offset, demand.want_bytes)?;
-        if demux
-            .feed(
-                Mp4Input::At {
-                    offset,
-                    bytes: bytes.into(),
-                },
-                Timestamp::ZERO,
-            )
-            .is_err()
-        {
-            break;
-        }
-        while let Some(event) = demux.poll() {
+    let verdict =
+        transmux::mp4_demux::drive_read_seek::<_, io::Error>(&mut demux, file, |_, event| {
             reporter.event(&event);
-        }
-    }
-    let _ = demux.finish();
-    while let Some(event) = demux.poll() {
-        reporter.event(&event);
-    }
+            Ok(())
+        })?;
+    drop(verdict);
     Ok(())
 }

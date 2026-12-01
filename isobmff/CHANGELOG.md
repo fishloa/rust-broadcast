@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `Framed<T>` and `HeaderForm`: the header form a box was read with (32-bit `size`, `size = 1` + `largesize`, or `size = 0`) carried once, at the header level, beside any typed box that parses and serialises whole, so a box read with a 64-bit or to-the-end header is written back byte for byte; round-trip tests across six box families (#4466).
 - `Writer::init_segment(tracks, movie_timescale)`: the fragmented initialization segment without a writer, so nothing is capped that is never buffered (#4377).
+- `smooth::{FragmentState, fragment_state, fragment_track_id, fragment_tfxd}`: the Smooth fragment inspection `transmux::smooth_fragment` carried, walked through `BoxIter` so a `largesize` or to-end `moof` classifies like any other (#4418).
+- `mp4esds::EsdsBox::for_stream` and `mp4esds::AUDIO_ES_ID`: the one builder of a single-stream `esds` (`ES_ID`, `objectTypeIndication`, `streamType`, declared bit rates, optional `DecoderSpecificInfo`, the MP4-storage `SLConfigDescriptor`) that the demuxers each spelled out by hand (#4422).
 - `FragmentedWriter::{unindexed_fragments, indexed_fragments}`: the fragments the index no longer describes, and the records held (#4356).
 ### Breaking
 

@@ -51,7 +51,7 @@ let playlist = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA
 
 // The caller's bounds for classic-TS segments: no PES ceiling, 4 MiB of probe
 // backlog per PID, 64 MiB across PIDs, 4 MiB for PIDs no PMT has claimed.
-let ts_limits = transmux::TsDemuxLimits::new(None, 4 << 20, 64 << 20, 4 << 20);
+let ts_limits = transmux::TsDemuxLimits::new(core::num::NonZeroUsize::MAX, 4 << 20, 64 << 20, 4 << 20);
 let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
     Url::parse("http://origin/live/index.m3u8").unwrap(),
     core::num::NonZeroUsize::MAX,

@@ -161,9 +161,9 @@ use transmux::{
 
 /// Drain the one streaming demuxer into its event vocabulary.
 fn demux(bytes: &[u8]) -> Vec<DemuxEvent> {
-    // The caller's bounds: no PES ceiling, 4 MiB of probe backlog per PID,
+    // The caller's bounds: an unreachable PES ceiling, 4 MiB of probe backlog per PID,
     // 64 MiB across PIDs, 4 MiB for PIDs no PMT has claimed.
-    let limits = transmux::TsDemuxLimits::new(None, 4 << 20, 64 << 20, 4 << 20);
+    let limits = transmux::TsDemuxLimits::new(core::num::NonZeroUsize::MAX, 4 << 20, 64 << 20, 4 << 20);
     let mut demux = StreamingTsDemux::new(limits).with_strict_pmt_order();
     demux.feed(bytes).unwrap();
     demux.finish().unwrap();
@@ -335,7 +335,7 @@ Input detection uses `container-probe`, which scores structural evidence over th
 - **Shared live-pipeline definitions:** `Container` (`Fmp4`, `MpegTs`, `WebVtt`), `audio_profile` (operator-declared HE-AAC profiles and `apply_overrides`), `stitch::Stitcher` (one continuous timeline across reported discontinuities) and the `timeline` jump detector (`JumpDetector`, `TimelineJumpConfig`).
 - **Validation:** `validate_init_segment`, `validate_media_segment`, `validate_cmaf_track` yielding `ConformanceIssue`.
 - **Caption detection:** `CaptionDetector`, `DetectedCaption` (`Cea608(Cea608Channel)` / `Cea708(u8)`), `declared_caption_services` and `DetectedCaption::declared_language` for CEA-608/708 caption discovery from a video track's PMT loop and sample data (issue #1428).
-- **Smooth client helpers:** the `smooth_fragment` module (`manifest_declares_protection`, `fragment_state`, `fragment_track_id`, `fragment_tfxd`) (the client Manifest itself is `broadcast-smooth`'s `SmoothManifest`, including `StreamIndex::same_stream`).
+- **Smooth client helpers:** `isobmff::smooth::{fragment_state, fragment_track_id, fragment_tfxd}` (the client Manifest itself is `broadcast-smooth`'s `SmoothManifest`, including `StreamIndex::same_stream`).
 - **Payload plug-ins:** `payload::PayloadRegistry` holds caller-registered `PayloadDecoder`s and runs the first one that claims a data-track sample, rendering named `PayloadValue`s (`payload::PayloadScalar`). The crate ships no plug-in; `media-doctor` carries the MISB ST 0601 one.
 - **Helpers:** `frag_offsets` (the single `trun`/`tfhd` sample-offset resolver shared by demux, decrypt and validator), NAL conversion Annex B and length-prefixed, `is_keyframe_nal`.
 

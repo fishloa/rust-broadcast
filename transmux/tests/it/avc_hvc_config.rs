@@ -376,3 +376,33 @@ fn hvcc_high_tier_profile_space_and_constraint_bytes_round_trip() {
     let codec = record.rfc6381();
     assert_eq!(codec, "hvc1.B2.6.H120.01.23.45.67.89.AB");
 }
+
+#[test]
+fn the_hevc_owner_rebuilds_the_fixture_record_from_its_parameter_sets() {
+    let data = test_fixtures::read("mp4/hevc-frag.mp4");
+    let hvcc_body = extract_config_body(&data, b"hvc1", b"hvcC");
+    let record = HEVCDecoderConfigurationRecord::parse(&hvcc_body).expect("parse hvcC");
+    let nal_of = |nal_type: u8| {
+        record
+            .arrays
+            .iter()
+            .find(|array| array.nal_unit_type == nal_type)
+            .and_then(|array| array.nalus.first())
+            .map(|nal| nal.0.clone())
+    };
+    let rebuilt = broadcast_bitstream::codec_config_ext::hevc_config_from_sps_pps_vps(
+        nal_of(isobmff::nalu_types::HEVC_VPS_NUT),
+        nal_of(isobmff::nalu_types::HEVC_SPS_NUT).expect("SPS"),
+        nal_of(isobmff::nalu_types::HEVC_PPS_NUT),
+        Vec::new(),
+    )
+    .expect("owner hvcC");
+    let built = &rebuilt.config;
+    assert_eq!(built.general_profile_idc, record.general_profile_idc);
+    assert_eq!(built.general_level_idc, record.general_level_idc);
+    assert_eq!(built.general_tier_flag, record.general_tier_flag);
+    assert_eq!(built.chroma_format_idc, record.chroma_format_idc);
+    assert_eq!(built.bit_depth_luma_minus8, record.bit_depth_luma_minus8);
+    assert_eq!(built.length_size_minus_one, record.length_size_minus_one);
+    assert_eq!(built.arrays.len(), 3, "VPS, SPS and PPS arrays");
+}

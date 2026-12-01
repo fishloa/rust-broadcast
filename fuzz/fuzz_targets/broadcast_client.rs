@@ -358,7 +358,7 @@ fn packetise(tracks: &[SeedTrack]) -> (Vec<sdp_types::Media>, Vec<Vec<Vec<u8>>>)
 /// `packetise` needs (this fuzz crate is outside the workspace test harness).
 fn seed_tracks(bytes: &[u8]) -> Vec<SeedTrack> {
     let mut demux = transmux::StreamingTsDemux::new(transmux::TsDemuxLimits::new(
-        core::num::NonZeroUsize::new(1 << 20),
+        core::num::NonZeroUsize::new(1 << 20).unwrap(),
         256 << 10,
         1 << 20,
         256 << 10,

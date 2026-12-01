@@ -86,10 +86,7 @@ use crate::pipeline::{CodecConfig, Sample, TrackSpec};
 use crate::rebase::BreakRebase;
 use broadcast_bitstream::aac_asc::AudioSpecificConfig;
 use isobmff::avc_config::AVCConfigurationBox;
-use isobmff::mp4esds::{
-    DecoderConfigDescriptor, DecoderSpecificInfo, ESDescriptor, EsdsBox, OTI_MPEG4_AUDIO,
-    SLConfigDescriptor, STREAM_TYPE_AUDIO,
-};
+use isobmff::mp4esds::{AUDIO_ES_ID, EsdsBox, OTI_MPEG4_AUDIO, STREAM_TYPE_AUDIO};
 
 // ---------------------------------------------------------------------------
 // Spec constants (Adobe FLV v10.1 Annex E) — no magic numbers outside tests.
@@ -165,10 +162,6 @@ const SI24_MIN: i32 = rtmp_runtime::flv::COMPOSITION_TIME_MIN;
 /// Largest `CompositionTime` representable as the signed 24-bit field
 /// `SI24` of an `AVCVIDEOPACKET` (§E.4.3.2).
 const SI24_MAX: i32 = rtmp_runtime::flv::COMPOSITION_TIME_MAX;
-
-// `esds` construction constants (mirroring `ts_demux`).
-/// `ES_ID` assigned to the single audio elementary stream.
-const ESDS_AUDIO_ES_ID: u16 = 1;
 
 // ---------------------------------------------------------------------------
 // Error
@@ -604,20 +597,14 @@ mod walk_golden {
 ///
 /// `pub(crate)`: reused by [`crate::flv_stream::StreamingFlvDemux`] (#738).
 pub(crate) fn build_aac_esds(asc_bytes: Vec<u8>) -> EsdsBox {
-    EsdsBox::new(ESDescriptor::new(
-        ESDS_AUDIO_ES_ID,
+    EsdsBox::for_stream(
+        AUDIO_ES_ID,
+        OTI_MPEG4_AUDIO,
+        STREAM_TYPE_AUDIO,
         0,
-        Some(DecoderConfigDescriptor::new(
-            OTI_MPEG4_AUDIO,
-            STREAM_TYPE_AUDIO,
-            false,
-            0,
-            0,
-            0,
-            Some(DecoderSpecificInfo::new(asc_bytes)),
-        )),
-        Some(SLConfigDescriptor::predefined_two()),
-    ))
+        0,
+        Some(asc_bytes),
+    )
 }
 
 /// Sampling rate in Hz from a parsed ASC: the explicit escape rate if present,
@@ -1975,7 +1962,12 @@ mod tests {
 
     #[test]
     fn publish_tracks_refuse_an_aac_esds_without_decoder_specific_info() {
-        let esds = EsdsBox::new(ESDescriptor::new(ESDS_AUDIO_ES_ID, 0, None, None));
+        let esds = EsdsBox::new(isobmff::mp4esds::ESDescriptor::new(
+            isobmff::mp4esds::AUDIO_ES_ID,
+            0,
+            None,
+            None,
+        ));
         assert_eq!(
             publish_tracks(&[aac_track_with(esds)]),
             Err(FlvError::Codec(Error::InvalidInput(

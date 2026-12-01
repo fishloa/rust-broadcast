@@ -54,7 +54,7 @@
 //!
 //! HEVC (H.265) elementary streams are carried into the IR: the in-band
 //! VPS/SPS/PPS NAL units are gathered from the Annex-B access units, decoded
-//! into an `hvcC` [`HEVCConfigurationBox`], and emitted as a `hvc1`
+//! into an `hvcC` (`broadcast_bitstream::codec_config_ext::hevc_config_from_sps_pps_vps`), and emitted as a `hvc1`
 //! [`CodecConfig::Hevc`] track — identical to the config `Mp4Demux` recovers
 //! from an fMP4 `hvcC` (issue #467). DTS elementary streams (stream_type
 //! `0x82`/`0x85`/`0x8A`) are carried: the core-substream frame header
@@ -265,7 +265,6 @@ use mpeg_ts::ts::{
 use crate::demux_damage;
 use crate::error::Result;
 use crate::media::lame_padding;
-use crate::nal_params::{ParamKind, parameter_set_is_valid};
 use crate::pipeline::{CodecConfig, DataCarriage, Provenance, Sample, SampleFlags, TrackSpec};
 use broadcast_bitstream::HdrStaticMetadata;
 use broadcast_bitstream::Mpeg2SeqHeader;
@@ -276,9 +275,7 @@ use broadcast_bitstream::ac3_syncframe::{
     AC3_SAMPLES_PER_SYNCFRAME, Ac3SyncframeInfo, EAC3_STRMTYP_DEPENDENT, Ec3SyncframeInfo,
     ec3_specific_box_from_syncframes,
 };
-use broadcast_bitstream::annexb::{
-    NAL_LENGTH_SIZE_MINUS_ONE, annexb_to_length_prefixed, iter_annexb_nals,
-};
+use broadcast_bitstream::annexb::{annexb_to_length_prefixed, iter_annexb_nals};
 use broadcast_bitstream::dts_core::DtsCoreFrameInfo;
 use broadcast_bitstream::frame::split_frames_with_tail;
 use broadcast_bitstream::frame::{
@@ -288,28 +285,25 @@ use broadcast_bitstream::mhas::find_mpegh3da_config;
 use broadcast_bitstream::nal::HEVC_PREFIX_SEI_NUT;
 use broadcast_bitstream::nal::{
     AVC_NAL_PPS, AVC_NAL_SPS, NAL_TYPE_MASK, NalCodec, access_unit_is_rap, is_keyframe_nal,
-    nal_unit_type,
+    nal_unit_type, parameter_set_is_valid,
 };
 use broadcast_core::wire::be_u16;
 use dvb_si::descriptors::dovi_video_stream::DoviVideoStreamDescriptor;
-use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
-use isobmff::hevc_config::{HEVCConfigurationBox, HEVCDecoderConfigurationRecord};
 use isobmff::mp4esds::{
-    DecoderConfigDescriptor, DecoderSpecificInfo, ESDescriptor, EsdsBox, OTI_MPEG1_AUDIO,
-    OTI_MPEG2_AUDIO, OTI_MPEG4_AUDIO, SLConfigDescriptor, STREAM_TYPE_AUDIO,
+    AUDIO_ES_ID, EsdsBox, OTI_MPEG1_AUDIO, OTI_MPEG2_AUDIO, OTI_MPEG4_AUDIO, STREAM_TYPE_AUDIO,
 };
 use isobmff::mpegh::MHADecoderConfigurationRecord;
-use isobmff::nalu_types::{AvcPps, AvcSps, HevcNalArray, HevcNalUnit};
+use isobmff::nalu_types::{AvcPps, AvcSps};
 
 // ── PSI constants (ISO/IEC 13818-1 §2.4.4) ──────────────────────────────────
 
-/// The bounds the in-crate tests run with: no PES ceiling, the per-PID backlog
+/// The bounds the in-crate tests run with: a PES ceiling no test reaches, the per-PID backlog
 /// and unattributed values the demuxer used before they became the caller's,
 /// and no total.
 #[cfg(test)]
 pub(crate) fn test_limits() -> TsDemuxLimits {
     TsDemuxLimits::new(
-        None,
+        NonZeroUsize::MAX,
         MAX_PROBE_BACKLOG_BYTES,
         usize::MAX,
         MAX_UNATTRIBUTED_BYTES,
@@ -485,18 +479,6 @@ const H265_NAL_VPS: u8 = 32;
 const H265_NAL_SPS: u8 = 33;
 /// H.265 `nal_unit_type` for PPS (`PPS_NUT`) — ITU-T H.265 Table 7-1 (type 34).
 const H265_NAL_PPS: u8 = 34;
-/// `configurationVersion` for an `hvcC` record (ISO/IEC 14496-15:2017 §8.3.3.1.1).
-const HVCC_CONFIGURATION_VERSION: u8 = 1;
-/// `constantFrameRate = 0` (not-constant / unspecified) — §8.3.3.1.2.
-const HVCC_CONSTANT_FRAME_RATE_UNSPEC: u8 = 0;
-/// `numTemporalLayers = 1` when unknown from the ES (single temporal layer).
-const HVCC_NUM_TEMPORAL_LAYERS: u8 = 1;
-/// `parallelismType = 0` (mixed/unknown) — §8.3.3.1.2.
-const HVCC_PARALLELISM_TYPE_UNKNOWN: u8 = 0;
-/// `avgFrameRate = 0` (unspecified) — §8.3.3.1.2.
-const HVCC_AVG_FRAME_RATE_UNSPEC: u16 = 0;
-/// `min_spatial_segmentation_idc = 0` (no constraint) — §8.3.3.1.2.
-const HVCC_MIN_SPATIAL_SEGMENTATION_UNSPEC: u16 = 0;
 
 /// `esds` `objectTypeIndication` for MPEG-2 Main Visual (ISO/IEC 14496-1 Table 5).
 /// `pub(crate)`: also used by `ps_demux` (C6, #1009) to build the same `esds`.
@@ -509,23 +491,15 @@ pub(crate) const STREAM_TYPE_VISUAL: u8 = 0x04;
 /// type (ISO/IEC 14496-1 Table 5) and a VisualStream (Table 6), with the
 /// predefined SL config. One definition shared by the TS and PS demuxers.
 pub(crate) fn mpeg2_video_esds() -> EsdsBox {
-    EsdsBox::new(ESDescriptor::new(
+    EsdsBox::for_stream(
         ESDS_VIDEO_ES_ID,
+        OTI_MPEG2_VIDEO_MAIN,
+        STREAM_TYPE_VISUAL,
         0,
-        Some(DecoderConfigDescriptor::new(
-            OTI_MPEG2_VIDEO_MAIN,
-            STREAM_TYPE_VISUAL,
-            false,
-            0,
-            0,
-            0,
-            None,
-        )),
-        Some(SLConfigDescriptor::predefined_two()),
-    ))
+        0,
+        None,
+    )
 }
-/// `esds` `ES_ID` assigned to the single audio elementary stream.
-const ESDS_ES_ID: u16 = 1;
 /// `esds` `ES_ID` assigned to the single video elementary stream.
 /// `pub(crate)`: also used by `ps_demux` (C6, #1009).
 pub(crate) const ESDS_VIDEO_ES_ID: u16 = 2;
@@ -589,20 +563,6 @@ const FRAME_PERIOD_WINDOW: usize = 5;
 
 /// Divisor that indexes the middle element of a sorted window.
 const MEDIAN_INDEX_DIVISOR: usize = 2;
-
-// ── AVC SPS config offsets (ISO/IEC 14496-15:2017 §5.3.3.1) ────────────────
-
-/// Offset of `constraint_set0..5_flag` + the 2 reserved bits in an SPS NAL
-/// unit, after the 1-byte NAL header and `profile_idc`.
-pub(crate) const AVC_SPS_CONSTRAINT_FLAGS_OFFSET: usize = 2;
-/// Offset of `level_idc` in an SPS NAL unit.
-pub(crate) const AVC_SPS_LEVEL_IDC_OFFSET: usize = 3;
-/// Shortest SPS that carries `profile_idc`, the constraint flags and
-/// `level_idc`: the NAL header plus three bytes.
-pub(crate) const AVC_SPS_CONFIG_MIN_LEN: usize = 4;
-/// `avcC`/`hvcC` store `bit_depth_{luma,chroma}_minus8`; an SPS decode returns
-/// the absolute depth, which is eight more than the wire field.
-const BIT_DEPTH_MINUS8_BASE: u8 = 8;
 
 /// Codec class recovered from a PMT `stream_type` (used to pick the sample /
 /// config-recovery path). Data-carrying dispatch discriminant, not a spec label
@@ -1595,20 +1555,13 @@ enum Carrier {
     Section(SectionReassembler),
 }
 
-/// The [`PesAssembler`] ceiling for a caller-supplied PES unit limit.
-/// `usize::MAX` when unlimited, which the assembler's saturating accounting
-/// never reaches, so it holds the unit without a cap of its own.
-fn assembler_unit_limit(max: Option<NonZeroUsize>) -> usize {
-    max.map_or(usize::MAX, NonZeroUsize::get)
-}
-
 /// The reassembly engine a newly-discovered `codec` should use.
-fn initial_carrier(codec: Codec, max_pes_unit_bytes: Option<NonZeroUsize>) -> Carrier {
+fn initial_carrier(codec: Codec, max_pes_unit_bytes: NonZeroUsize) -> Carrier {
     match codec {
         Codec::Data(stream_type) if data_carriage(stream_type) == DataCarriage::Sections => {
             Carrier::Section(SectionReassembler::default())
         }
-        _ => Carrier::Pes(PesAssembler::new(assembler_unit_limit(max_pes_unit_bytes))),
+        _ => Carrier::Pes(PesAssembler::new(max_pes_unit_bytes.get())),
     }
 }
 
@@ -1740,7 +1693,7 @@ struct StreamState {
     /// (issue G1), so its initial `DisplayChanged` is suppressed.
     damaged_promotion: bool,
     /// [`StreamingTsDemux::packet_index`] when this PID was declared, the age
-    /// base for [`STUCK_HEAD_INPUT_PACKETS`].
+    /// base for [`StreamingTsDemux::stuck_head_input_packets`].
     declared_at_packet: u64,
     /// Set by [`StreamingTsDemux::release_silent_heads`] while this PID had
     /// sent nothing: it no longer blocks the PIDs behind it, even after it
@@ -1912,7 +1865,7 @@ impl StreamState {
 
     /// Forget this PID's old-timeline timing (see
     /// [`StreamingTsDemux::restart_timeline`]); the resolved track stays.
-    fn restart_timeline(&mut self, max_pes_unit_bytes: Option<NonZeroUsize>) {
+    fn restart_timeline(&mut self, max_pes_unit_bytes: NonZeroUsize) {
         self.carrier = initial_carrier(self.codec, max_pes_unit_bytes);
         self.fallback = (0, 0);
         self.frame_period = None;
@@ -2952,23 +2905,21 @@ fn count_invalid_parameter_sets(codec: Codec, data: &[u8]) -> usize {
     match codec {
         Codec::H264 => {
             for nal in iter_annexb_nals(data) {
-                let kind = match nal[0] & NAL_TYPE_MASK {
-                    AVC_NAL_SPS => ParamKind::Sps,
-                    AVC_NAL_PPS => ParamKind::Pps,
-                    _ => continue,
-                };
-                n += usize::from(!parameter_set_is_valid(nal_codec_of(codec), kind, nal));
+                if !matches!(nal[0] & NAL_TYPE_MASK, AVC_NAL_SPS | AVC_NAL_PPS) {
+                    continue;
+                }
+                n += usize::from(!parameter_set_is_valid(nal_codec_of(codec), nal));
             }
         }
         Codec::Hevc => {
             for nal in iter_annexb_nals(data) {
-                let kind = match nal_unit_type(NalCodec::Hevc, nal) {
-                    Some(H265_NAL_VPS) => ParamKind::Vps,
-                    Some(H265_NAL_SPS) => ParamKind::Sps,
-                    Some(H265_NAL_PPS) => ParamKind::Pps,
-                    _ => continue,
-                };
-                n += usize::from(!parameter_set_is_valid(nal_codec_of(codec), kind, nal));
+                if !matches!(
+                    nal_unit_type(NalCodec::Hevc, nal),
+                    Some(H265_NAL_VPS | H265_NAL_SPS | H265_NAL_PPS)
+                ) {
+                    continue;
+                }
+                n += usize::from(!parameter_set_is_valid(nal_codec_of(codec), nal));
             }
         }
         _ => {}
@@ -3075,14 +3026,10 @@ impl ParameterSets {
             Codec::H264 => {
                 for nal in iter_annexb_nals(data) {
                     match nal[0] & NAL_TYPE_MASK {
-                        AVC_NAL_SPS
-                            if parameter_set_is_valid(nal_codec_of(codec), ParamKind::Sps, nal) =>
-                        {
+                        AVC_NAL_SPS if parameter_set_is_valid(nal_codec_of(codec), nal) => {
                             changed |= self.sps.record_current(nal)
                         }
-                        AVC_NAL_PPS
-                            if parameter_set_is_valid(nal_codec_of(codec), ParamKind::Pps, nal) =>
-                        {
+                        AVC_NAL_PPS if parameter_set_is_valid(nal_codec_of(codec), nal) => {
                             changed |= self.pps.record_pps(pps_id(codec, nal), nal)
                         }
                         _ => {}
@@ -3092,19 +3039,13 @@ impl ParameterSets {
             Codec::Hevc => {
                 for nal in iter_annexb_nals(data) {
                     match nal_unit_type(NalCodec::Hevc, nal) {
-                        Some(H265_NAL_VPS)
-                            if parameter_set_is_valid(nal_codec_of(codec), ParamKind::Vps, nal) =>
-                        {
+                        Some(H265_NAL_VPS) if parameter_set_is_valid(nal_codec_of(codec), nal) => {
                             changed |= self.vps.record_current(nal)
                         }
-                        Some(H265_NAL_SPS)
-                            if parameter_set_is_valid(nal_codec_of(codec), ParamKind::Sps, nal) =>
-                        {
+                        Some(H265_NAL_SPS) if parameter_set_is_valid(nal_codec_of(codec), nal) => {
                             changed |= self.sps.record_current(nal)
                         }
-                        Some(H265_NAL_PPS)
-                            if parameter_set_is_valid(nal_codec_of(codec), ParamKind::Pps, nal) =>
-                        {
+                        Some(H265_NAL_PPS) if parameter_set_is_valid(nal_codec_of(codec), nal) => {
                             changed |= self.pps.record_pps(pps_id(codec, nal), nal)
                         }
                         _ => {}
@@ -3294,14 +3235,12 @@ fn finalize_probe(
             for nal in iter_annexb_nals(latest) {
                 match nal[0] & NAL_TYPE_MASK {
                     AVC_NAL_SPS
-                        if sps.is_none()
-                            && parameter_set_is_valid(nal_codec_of(codec), ParamKind::Sps, nal) =>
+                        if sps.is_none() && parameter_set_is_valid(nal_codec_of(codec), nal) =>
                     {
                         *sps = Some(nal.to_vec())
                     }
                     AVC_NAL_PPS
-                        if pps.is_none()
-                            && parameter_set_is_valid(nal_codec_of(codec), ParamKind::Pps, nal) =>
+                        if pps.is_none() && parameter_set_is_valid(nal_codec_of(codec), nal) =>
                     {
                         *pps = Some(nal.to_vec())
                     }
@@ -3309,9 +3248,6 @@ fn finalize_probe(
                 }
             }
             let (sps_bytes, pps_bytes) = (sps.as_ref()?, pps.as_ref()?);
-            if sps_bytes.len() < AVC_SPS_CONFIG_MIN_LEN {
-                return None;
-            }
             // Coded dimensions + high-profile chroma/bit-depth from the SPS
             // (ISO/IEC 14496-10 §7.3.2.1.1) — the TS in-band parameter set
             // carries them (0/None if undecodable).
@@ -3325,36 +3261,14 @@ fn finalize_probe(
                     )
                 })
                 .unwrap_or((0, 0));
-            // The avcC high-profile extension (chroma_format_idc + bit depths)
-            // exists only for the High-family profiles that carry it
-            // (ISO/IEC 14496-15:2017 §5.3.3.1). Populate it from the SPS for those —
-            // previously hardcoded None, so a High 10/4:2:2/4:4:4 TS lost its
-            // chroma/bit-depth in the recovered avcC (#563 flagged; #582 owns
-            // this file). Gate matches the serializer's emission set via the
-            // shared `sps::is_high_profile` source of truth.
-            let ext = info
-                .as_ref()
-                .filter(|i| broadcast_bitstream::sps::is_high_profile(i.profile_idc()));
-            let record = AVCDecoderConfigurationRecord {
-                configuration_version: 1,
-                // profile_idc / constraint_flags / level_idc live at SPS bytes
-                // 1..=3 (after the 1-byte NAL header) — ISO/IEC 14496-15:2017 §5.3.3.1.
-                profile_indication: sps_bytes[1],
-                profile_compatibility: sps_bytes[AVC_SPS_CONSTRAINT_FLAGS_OFFSET],
-                level_indication: sps_bytes[AVC_SPS_LEVEL_IDC_OFFSET],
-                length_size_minus_one: NAL_LENGTH_SIZE_MINUS_ONE,
-                sps: alloc::vec![AvcSps(sps_bytes.clone())],
-                pps: alloc::vec![AvcPps(pps_bytes.clone())],
-                chroma_format: ext.map(|i| i.chroma_format_idc()),
-                bit_depth_luma_minus8: ext
-                    .map(|i| i.bit_depth_luma().saturating_sub(BIT_DEPTH_MINUS8_BASE)),
-                bit_depth_chroma_minus8: ext
-                    .map(|i| i.bit_depth_chroma().saturating_sub(BIT_DEPTH_MINUS8_BASE)),
-                sps_ext: alloc::vec![],
-            };
+            let config = broadcast_bitstream::codec_config_ext::avc_config_from_sps_pps(
+                alloc::vec![AvcSps(sps_bytes.clone())],
+                alloc::vec![AvcPps(pps_bytes.clone())],
+            )
+            .ok()?;
             Some((
                 CodecConfig::Avc {
-                    config: AVCConfigurationBox::new(record),
+                    config,
                     width,
                     height,
                 },
@@ -3378,20 +3292,17 @@ fn finalize_probe(
             for nal in iter_annexb_nals(latest) {
                 match nal_unit_type(NalCodec::Hevc, nal) {
                     Some(H265_NAL_VPS)
-                        if vps.is_none()
-                            && parameter_set_is_valid(nal_codec_of(codec), ParamKind::Vps, nal) =>
+                        if vps.is_none() && parameter_set_is_valid(nal_codec_of(codec), nal) =>
                     {
                         *vps = Some(nal.to_vec())
                     }
                     Some(H265_NAL_SPS)
-                        if sps.is_none()
-                            && parameter_set_is_valid(nal_codec_of(codec), ParamKind::Sps, nal) =>
+                        if sps.is_none() && parameter_set_is_valid(nal_codec_of(codec), nal) =>
                     {
                         *sps = Some(nal.to_vec())
                     }
                     Some(H265_NAL_PPS)
-                        if pps.is_none()
-                            && parameter_set_is_valid(nal_codec_of(codec), ParamKind::Pps, nal) =>
+                        if pps.is_none() && parameter_set_is_valid(nal_codec_of(codec), nal) =>
                     {
                         *pps = Some(nal.to_vec())
                     }
@@ -3422,61 +3333,16 @@ fn finalize_probe(
             let width = info.width().min(u16::MAX as u32) as u16;
             let height = info.height().min(u16::MAX as u32) as u16;
 
-            let mut arrays: Vec<HevcNalArray> = Vec::new();
-            if let Some(vps_nal) = vps.clone() {
-                arrays.push(HevcNalArray::new(
-                    true,
-                    H265_NAL_VPS,
-                    alloc::vec![HevcNalUnit::new(vps_nal)],
-                ));
-            }
-            arrays.push(HevcNalArray::new(
-                true,
-                H265_NAL_SPS,
-                alloc::vec![HevcNalUnit::new(sps_bytes.clone())],
-            ));
-            if let Some(pps_nal) = pps.clone() {
-                arrays.push(HevcNalArray::new(
-                    true,
-                    H265_NAL_PPS,
-                    alloc::vec![HevcNalUnit::new(pps_nal)],
-                ));
-            }
-            if !hdr_sei.is_empty() {
-                arrays.push(HevcNalArray::new(
-                    false,
-                    HEVC_PREFIX_SEI_NUT,
-                    hdr_sei.iter().cloned().map(HevcNalUnit::new).collect(),
-                ));
-            }
-            let record = HEVCDecoderConfigurationRecord {
-                configuration_version: HVCC_CONFIGURATION_VERSION,
-                general_profile_space: info.general_profile_space(),
-                general_tier_flag: info.general_tier_flag(),
-                general_profile_idc: info.general_profile_idc(),
-                general_profile_compatibility_flags: info.general_profile_compatibility_flags(),
-                general_constraint_indicator_flags: info.general_constraint_indicator_flags(),
-                general_level_idc: info.general_level_idc(),
-                min_spatial_segmentation_idc: HVCC_MIN_SPATIAL_SEGMENTATION_UNSPEC,
-                parallelism_type: HVCC_PARALLELISM_TYPE_UNKNOWN,
-                chroma_format_idc: info.chroma_format_idc(),
-                // hvcC stores bit_depth_{luma,chroma}_minus8; the SPS decode
-                // returns the absolute bit depth (minus8 + 8), so subtract 8
-                // back out (saturating — an ES reporting < 8 would be malformed).
-                bit_depth_luma_minus8: info.bit_depth_luma().saturating_sub(BIT_DEPTH_MINUS8_BASE),
-                bit_depth_chroma_minus8: info
-                    .bit_depth_chroma()
-                    .saturating_sub(BIT_DEPTH_MINUS8_BASE),
-                avg_frame_rate: HVCC_AVG_FRAME_RATE_UNSPEC,
-                constant_frame_rate: HVCC_CONSTANT_FRAME_RATE_UNSPEC,
-                num_temporal_layers: HVCC_NUM_TEMPORAL_LAYERS,
-                temporal_id_nested: false,
-                length_size_minus_one: NAL_LENGTH_SIZE_MINUS_ONE,
-                arrays,
-            };
+            let config = broadcast_bitstream::codec_config_ext::hevc_config_from_sps_pps_vps(
+                vps.clone(),
+                sps_bytes.clone(),
+                pps.clone(),
+                hdr_sei.to_vec(),
+            )
+            .ok()?;
             Some((
                 CodecConfig::Hevc {
-                    config: HEVCConfigurationBox::new(record),
+                    config,
                     width,
                     height,
                 },
@@ -3528,24 +3394,18 @@ fn finalize_probe(
             } else {
                 OTI_MPEG1_AUDIO
             };
-            let esds = EsdsBox::new(ESDescriptor::new(
-                ESDS_ES_ID,
-                0,
-                // maxBitrate/avgBitrate (ISO/IEC 14496-1 §7.2.6.6.1) from the
-                // first frame header's `bitrate_index` (constant-bitrate MPEG
-                // audio: both equal the nominal rate), so
-                // `CodecConfig::nominal_bitrate` needs no re-parse (#1162 R2).
-                Some(DecoderConfigDescriptor::new(
-                    oti,
-                    STREAM_TYPE_AUDIO,
-                    false,
-                    0,
-                    first.bitrate_bps(),
-                    first.bitrate_bps(),
-                    None,
-                )),
-                Some(SLConfigDescriptor::predefined_two()),
-            ));
+            // maxBitrate/avgBitrate (ISO/IEC 14496-1 §7.2.6.6.1) from the
+            // first frame header's `bitrate_index` (constant-bitrate MPEG
+            // audio: both equal the nominal rate), so
+            // `CodecConfig::nominal_bitrate` needs no re-parse (#1162 R2).
+            let esds = EsdsBox::for_stream(
+                AUDIO_ES_ID,
+                oti,
+                STREAM_TYPE_AUDIO,
+                first.bitrate_bps(),
+                first.bitrate_bps(),
+                None,
+            );
             Some((
                 CodecConfig::MpegAudio {
                     esds,
@@ -3579,20 +3439,14 @@ fn finalize_probe(
             // count reported 7.1 as 7 channels and a PCE-signalled stream as
             // zero (r04-W51, extending W16).
             let channel_count = broadcast_bitstream::aac_asc::aac_channel_count(&asc);
-            let esds = EsdsBox::new(ESDescriptor::new(
-                ESDS_ES_ID,
+            let esds = EsdsBox::for_stream(
+                AUDIO_ES_ID,
+                OTI_MPEG4_AUDIO,
+                STREAM_TYPE_AUDIO,
                 0,
-                Some(DecoderConfigDescriptor::new(
-                    OTI_MPEG4_AUDIO,
-                    STREAM_TYPE_AUDIO,
-                    false,
-                    0,
-                    0,
-                    0,
-                    Some(DecoderSpecificInfo::new(asc.try_to_bytes().ok()?)),
-                )),
-                Some(SLConfigDescriptor::predefined_two()),
-            ));
+                0,
+                Some(asc.try_to_bytes().ok()?),
+            );
             let config = CodecConfig::Aac {
                 esds,
                 channel_count,
@@ -4149,15 +4003,6 @@ const SILENT_HEAD_PARKED_BYTES: usize = MAX_PROBE_BACKLOG_BYTES / HEAD_STEP_OVER
 #[cfg(test)]
 const STUCK_HEAD_OWN_BYTES: usize = MAX_PROBE_BACKLOG_BYTES / HEAD_STEP_OVER_DIVISOR;
 
-/// Packets of input (4 MiB) after a PID was declared past which a still
-/// `Probing` *non-video* head (audio, data) stops holding back its program.
-/// The backstop for a head too sparse for half the backlog bound (a data PID
-/// with ten packets in 20 MB, an audio PID whose PES trickle). 4 MiB of input
-/// is about 1.6 seconds of a 20 Mbit/s multiplex. Never applied to video: its
-/// legitimate wait for an IDR scales with the video bitrate, and a video that
-/// delivers access units is bounded by the byte cap instead.
-const STUCK_HEAD_INPUT_PACKETS: u64 = 4 * 1024 * 1024 / TS_PACKET_SIZE as u64;
-
 /// Payloads an E-AC-3 probe gets a full window re-walk for before the walk is
 /// gated. Each unresolved payload re-joins the held tail (up to
 /// [`EAC3_PROBE_TAIL_MAX`], ~64 KiB) to itself and re-walks it, so a stream of
@@ -4356,8 +4201,7 @@ fn first_sync_offset<F: FrameSync>(data: &[u8]) -> Option<usize> {
 
 /// Feeds one TS payload to a PID's `Carrier::Pes` assembler with the
 /// caller-supplied `max_pes_unit_bytes` enforced (issue #663 P5.2; the bound
-/// moved from a library constant to a caller field in #4146). `None` is
-/// unlimited. Mirrors [`mpeg_pes::PesAssembler::feed`]'s own bookkeeping
+/// moved from a library constant to a caller field in #4146). Mirrors [`mpeg_pes::PesAssembler::feed`]'s own bookkeeping
 /// (reset the running total on `payload_unit_start`, else add) so the cap can
 /// be checked without a private accessor into the assembler's buffer. On
 /// overflow the in-progress PES is dropped (`assembler.flush()`'s return
@@ -4370,7 +4214,7 @@ fn feed_pes_bounded(
     pid: Pid,
     pusi: bool,
     payload: &[u8],
-    max_pes_unit_bytes: Option<NonZeroUsize>,
+    max_pes_unit_bytes: NonZeroUsize,
     events: &mut VecDeque<DemuxEvent>,
 ) -> Result<Option<Vec<u8>>> {
     let Carrier::Pes(assembler) = &mut stream.carrier else {
@@ -4404,10 +4248,10 @@ fn feed_pes_bounded(
     } else {
         0
     };
-    let overflow = match max_pes_unit_bytes {
-        None => false,
-        Some(max) if pusi => payload.len() > max.get(),
-        Some(max) => was_started && prev_len.saturating_add(payload.len()) > max.get(),
+    let overflow = if pusi {
+        payload.len() > max_pes_unit_bytes.get()
+    } else {
+        was_started && prev_len.saturating_add(payload.len()) > max_pes_unit_bytes.get()
     };
     let completed = assembler.feed(pusi, payload);
     if overflow {
@@ -4947,7 +4791,7 @@ pub struct TsDemuxLimits {
     /// reassembly resyncs at the next PUSI. Section buffering needs no
     /// equivalent: [`mpeg_ts::ts::SectionReassembler`] is bounded by
     /// `section_length`.
-    pub max_pes_unit_bytes: Option<NonZeroUsize>,
+    pub max_pes_unit_bytes: NonZeroUsize,
     /// Bytes of access units one PID may hold while its codec config is
     /// still unknown or its track waits its declaration-order turn. A PID
     /// past it is abandoned ([`DemuxEvent::TrackAbandoned`] with
@@ -4968,7 +4812,7 @@ impl TsDemuxLimits {
     /// The caller's bounds, one argument per field.
     #[must_use]
     pub const fn new(
-        max_pes_unit_bytes: Option<NonZeroUsize>,
+        max_pes_unit_bytes: NonZeroUsize,
         max_probe_backlog_bytes: usize,
         max_probe_backlog_total_bytes: usize,
         max_unattributed_bytes: usize,
@@ -5036,7 +4880,8 @@ impl StreamingTsDemux {
     ///
     /// The default is the live policy: an unresolved head holds back only the
     /// PIDs of its own program, and a head that cannot be a legitimate wait is
-    /// stepped over after `STUCK_HEAD_OWN_BYTES` / `STUCK_HEAD_INPUT_PACKETS`,
+    /// stepped over after `STUCK_HEAD_OWN_BYTES` bytes of its own packets or the number of input packets
+    /// the caller's [`TsDemuxLimits::max_probe_backlog_bytes`] spans,
     /// so a stuck PID never keeps a multi-program capture from delivering
     /// until `finish()`. The cost is that track ids follow resolution order,
     /// not PMT order. A caller that holds the whole input and calls `finish()`
@@ -5078,9 +4923,20 @@ impl StreamingTsDemux {
         self
     }
 
-    /// The caller-supplied PES unit ceiling; `None` when unlimited.
+    /// Packets of input after a PID was declared past which a still
+    /// `Probing` non-video head stops holding back its program: the number
+    /// of packets the caller's [`TsDemuxLimits::max_probe_backlog_bytes`]
+    /// spans. The backstop for a head too sparse for half the backlog bound
+    /// (a data PID with ten packets in 20 MB, an audio PID whose PES
+    /// trickles). Never applied to video: its legitimate wait for an IDR
+    /// scales with the video bitrate.
+    fn stuck_head_input_packets(&self) -> u64 {
+        u64::try_from(self.limits.max_probe_backlog_bytes / TS_PACKET_SIZE).unwrap_or(u64::MAX)
+    }
+
+    /// The caller-supplied PES unit ceiling.
     #[must_use]
-    pub fn max_pes_unit_bytes(&self) -> Option<NonZeroUsize> {
+    pub fn max_pes_unit_bytes(&self) -> NonZeroUsize {
         self.limits.max_pes_unit_bytes
     }
 
@@ -6513,7 +6369,7 @@ impl StreamingTsDemux {
                         && (no_access_unit
                             || (!is_video
                                 && self.packet_index.saturating_sub(declared_at)
-                                    >= STUCK_HEAD_INPUT_PACKETS));
+                                    >= self.stuck_head_input_packets()));
                     let stuck = released || live_stuck;
                     if silent || aus_stalled || stuck {
                         // Stalled: it no longer holds back the PIDs after it
@@ -6982,6 +6838,7 @@ pub(crate) mod tests {
     /// The PES unit bound the former library constant enforced, kept by the
     /// tests that pin the overflow behaviour a caller can still ask for.
     const TEST_PES_CAP: usize = 4 * 1024 * 1024;
+    const TEST_PES_CAP_NZ: NonZeroUsize = NonZeroUsize::new(TEST_PES_CAP).unwrap();
 
     fn timescale(value: u32) -> Timescale {
         Timescale::try_new(value).expect("a non-zero timescale")
@@ -7130,7 +6987,7 @@ pub(crate) mod tests {
             .expect("mux to TS");
 
         let mut demux = StreamingTsDemux::new(TsDemuxLimits {
-            max_pes_unit_bytes: NonZeroUsize::new(TEST_PES_CAP),
+            max_pes_unit_bytes: TEST_PES_CAP_NZ,
             ..test_limits()
         });
         demux.feed(&ts_bytes).expect("valid timing");
@@ -7262,8 +7119,8 @@ pub(crate) mod tests {
         let mut demux = StreamingTsDemux::new(test_limits());
         assert_eq!(
             demux.max_pes_unit_bytes(),
-            None,
-            "the default configuration is unlimited"
+            NonZeroUsize::MAX,
+            "the test configuration sets no reachable ceiling"
         );
         demux.feed(&ts).expect("valid timing");
         demux.finish().expect("valid timing");
@@ -7318,7 +7175,7 @@ pub(crate) mod tests {
 
         let cap = NonZeroUsize::new(CAP).expect("a non-zero cap");
         let mut demux = StreamingTsDemux::new(TsDemuxLimits {
-            max_pes_unit_bytes: Some(cap),
+            max_pes_unit_bytes: cap,
             ..test_limits()
         });
         demux.feed(&ts).expect("valid timing");
@@ -10337,7 +10194,7 @@ pub(crate) mod tests {
         for id in [1u64, 2, 3, 17, 255] {
             let v = pps_with_id(&pps, id);
             assert_eq!(pps_id(Codec::H264, &v), id);
-            assert!(parameter_set_is_valid(NalCodec::Avc, ParamKind::Pps, &v));
+            assert!(parameter_set_is_valid(NalCodec::Avc, &v));
         }
     }
 
@@ -10463,7 +10320,7 @@ pub(crate) mod tests {
         let mut b = pps.clone();
         let mid = b.len() - 2;
         b[mid] ^= 0x04;
-        assert!(parameter_set_is_valid(NalCodec::Avc, ParamKind::Pps, &b));
+        assert!(parameter_set_is_valid(NalCodec::Avc, &b));
         assert_eq!(pps_id(Codec::H264, &a), pps_id(Codec::H264, &b));
         assert_ne!(a, b);
         let idr = [0x65u8, 0x88, 0x84, 0x01];
@@ -14390,7 +14247,7 @@ pub(crate) mod tests {
         const PMT_PID: Pid = Pid::from_const(0x1000);
         const ES_PID: Pid = Pid::from_const(0x1100);
         let mut demux = StreamingTsDemux::new(TsDemuxLimits {
-            max_pes_unit_bytes: NonZeroUsize::new(TEST_PES_CAP),
+            max_pes_unit_bytes: TEST_PES_CAP_NZ,
             ..test_limits()
         });
         let pmt = psi_section_packets(PMT_PID, 0, 0x02, &pmt_body(ES_PID, 0x1B));
@@ -15396,7 +15253,7 @@ pub(crate) mod tests {
         assert_eq!(MAX_UNATTRIBUTED_BYTES, 4_194_304);
         assert_eq!(
             StreamingTsDemux::new(test_limits()).max_pes_unit_bytes(),
-            None
+            NonZeroUsize::MAX
         );
     }
 
@@ -15628,7 +15485,7 @@ pub(crate) mod tests {
         let ts_bytes = crate::ts_mux::mux_media_with(&media, Some(crate::DEFAULT_PSI_INTERVAL))
             .expect("mux to TS");
 
-        let cap = NonZeroUsize::new(TEST_PES_CAP);
+        let cap = TEST_PES_CAP_NZ;
         let mut demux = StreamingTsDemux::new(TsDemuxLimits {
             max_pes_unit_bytes: cap,
             ..test_limits()
@@ -16235,7 +16092,10 @@ pub(crate) mod tests {
     fn probe_limit_constants_are_the_documented_literals() {
         assert_eq!(MAX_PROBE_BACKLOG_BYTES, 4_194_304);
         assert_eq!(STUCK_HEAD_OWN_BYTES, 2_097_152);
-        assert_eq!(STUCK_HEAD_INPUT_PACKETS, 22_310);
+        assert_eq!(
+            StreamingTsDemux::new(test_limits()).stuck_head_input_packets(),
+            22_310
+        );
         assert_eq!(EAC3_PROBE_TAIL_MAX, 65_552);
     }
 
@@ -16629,12 +16489,22 @@ pub(crate) mod tests {
             stream.payload_packets = 1;
             stream.declared_at_packet = 0;
         }
-        demux.packet_index = STUCK_HEAD_INPUT_PACKETS;
+        demux.packet_index = demux.stuck_head_input_packets();
         demux.try_promote_ready().expect("promote");
         assert!(
             demux.skipped.contains(&pid),
             "a sparse non-video head is stepped over after the input bound"
         );
+    }
+
+    #[test]
+    fn the_stuck_head_window_follows_the_callers_backlog_bound() {
+        const PACKETS: usize = 10;
+        let demux = StreamingTsDemux::new(TsDemuxLimits {
+            max_probe_backlog_bytes: PACKETS * TS_PACKET_SIZE,
+            ..test_limits()
+        });
+        assert_eq!(demux.stuck_head_input_packets(), PACKETS as u64);
     }
 
     #[test]

@@ -92,20 +92,19 @@ use crate::ir::{
     SampleFlags, TrackSpec,
 };
 use crate::mpeg2_display::Mpeg2DisplayTracker;
-use crate::nal_params::{ParamKind, parameter_set_is_valid};
 use crate::pipeline::CodecConfig;
-use crate::ts_demux::{
-    AVC_SPS_CONFIG_MIN_LEN, AVC_SPS_CONSTRAINT_FLAGS_OFFSET, AVC_SPS_LEVEL_IDC_OFFSET,
-};
 use broadcast_bitstream::Mpeg2SeqHeader;
 use broadcast_bitstream::ac3_syncframe::{
     AC3_SAMPLES_PER_SYNCFRAME, AC3_SYNCWORD_WIRE_BYTES, Ac3SyncframeInfo,
 };
 use broadcast_bitstream::annexb::iter_annexb_nals;
-use broadcast_bitstream::au::{AccessUnitSplitter, first_nal_start};
-use broadcast_bitstream::h262::{PICTURE_START_CODE_BYTE, mpeg2_is_sync};
-use broadcast_bitstream::nal::{AVC_NAL_IDR, AVC_NAL_PPS, AVC_NAL_SPS, NAL_TYPE_MASK, NalCodec};
-use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
+use broadcast_bitstream::au::AccessUnitSplitter;
+use broadcast_bitstream::h262::mpeg2_is_sync;
+use broadcast_bitstream::nal::{
+    AVC_NAL_PPS, AVC_NAL_SPS, NAL_TYPE_MASK, NalCodec, is_idr_nal, parameter_set_is_valid,
+};
+use broadcast_common::modular::Unwrapper;
+use isobmff::avc_config::AVCConfigurationBox;
 use isobmff::nalu_types::{AvcPps, AvcSps};
 
 // -- stream_id -> codec (ISO/IEC 13818-1 Table 2-22) --------------------------
@@ -144,9 +143,6 @@ const SUBSTREAM_ID_AUDIO_LO: u8 = 0x80;
 /// The `substream_id` value used for a `stream_id` that is not a substream
 /// container.
 const PRIVATE1_SUBSTREAM_ID_NONE: u8 = 0;
-
-/// The three-byte start-code prefix.
-const START_CODE_PREFIX: [u8; 3] = [0x00, 0x00, 0x01];
 
 /// Byte width of a start code: the `00 00 01` prefix plus its type byte.
 const START_CODE_LEN: usize = core::mem::size_of::<u32>();
@@ -791,8 +787,7 @@ struct Stream {
     stamps: VecDeque<Stamp>,
     /// The stream's one unrolled 33-bit timeline: the last raw stamp it saw
     /// (the DTS, or the PTS of a PTS-only PES) and its unrolled value.
-    prev_raw: Option<u64>,
-    prev_uw: i128,
+    clock: Unwrapper,
     track_id: Option<TrackId>,
     announced: bool,
     /// No track will ever be produced for this stream.
@@ -855,8 +850,7 @@ impl Stream {
             body,
             es_len: 0,
             stamps: VecDeque::new(),
-            prev_raw: None,
-            prev_uw: 0,
+            clock: Unwrapper::new(broadcast_common::clock33::PTS_SPACE),
             track_id: None,
             announced: false,
             resolved: false,
@@ -950,13 +944,7 @@ impl Stream {
     }
 
     fn unroll(&mut self, raw: u64) -> i128 {
-        let unrolled = match self.prev_raw {
-            Some(previous) => broadcast_common::clock33::unwrap_delta(self.prev_uw, previous, raw),
-            None => i128::from(raw),
-        };
-        self.prev_raw = Some(raw);
-        self.prev_uw = unrolled;
-        unrolled
+        self.clock.unwrap(raw)
     }
 
     /// The stamp the access unit starting at `offset` carries: the first pending
@@ -1363,16 +1351,10 @@ impl VideoTiming {
                 continue;
             };
             match header & NAL_TYPE_MASK {
-                AVC_NAL_SPS
-                    if self.sps.is_none()
-                        && parameter_set_is_valid(NalCodec::Avc, ParamKind::Sps, nal) =>
-                {
+                AVC_NAL_SPS if self.sps.is_none() && parameter_set_is_valid(NalCodec::Avc, nal) => {
                     self.sps = Some(nal.to_vec());
                 }
-                AVC_NAL_PPS
-                    if self.pps.is_none()
-                        && parameter_set_is_valid(NalCodec::Avc, ParamKind::Pps, nal) =>
-                {
+                AVC_NAL_PPS if self.pps.is_none() && parameter_set_is_valid(NalCodec::Avc, nal) => {
                     self.pps = Some(nal.to_vec());
                 }
                 _ => {}
@@ -1383,23 +1365,11 @@ impl VideoTiming {
     fn avc_config(&self) -> Option<AVCConfigurationBox> {
         let sps = self.sps.as_ref()?;
         let pps = self.pps.as_ref()?;
-        if sps.len() < AVC_SPS_CONFIG_MIN_LEN {
-            return None;
-        }
-        let record = AVCDecoderConfigurationRecord {
-            configuration_version: 1,
-            profile_indication: sps[1],
-            profile_compatibility: sps[AVC_SPS_CONSTRAINT_FLAGS_OFFSET],
-            level_indication: sps[AVC_SPS_LEVEL_IDC_OFFSET],
-            length_size_minus_one: broadcast_bitstream::annexb::NAL_LENGTH_SIZE_MINUS_ONE,
-            sps: alloc::vec![AvcSps(sps.clone())],
-            pps: alloc::vec![AvcPps(pps.clone())],
-            chroma_format: None,
-            bit_depth_luma_minus8: None,
-            bit_depth_chroma_minus8: None,
-            sps_ext: alloc::vec::Vec::new(),
-        };
-        Some(AVCConfigurationBox::new(record))
+        broadcast_bitstream::codec_config_ext::avc_config_from_sps_pps(
+            alloc::vec![AvcSps(sps.clone())],
+            alloc::vec![AvcPps(pps.clone())],
+        )
+        .ok()
     }
 
     /// Derive the constant frame duration from the first two stamped access
@@ -1578,8 +1548,7 @@ fn classify_video(probe: &[u8], cap: usize) -> Option<VideoKind> {
 fn has_valid_avc_sps(data: &[u8]) -> bool {
     iter_annexb_nals(data).any(|nal| {
         nal.first().is_some_and(|header| {
-            header & NAL_TYPE_MASK == AVC_NAL_SPS
-                && parameter_set_is_valid(NalCodec::Avc, ParamKind::Sps, nal)
+            header & NAL_TYPE_MASK == AVC_NAL_SPS && parameter_set_is_valid(NalCodec::Avc, nal)
         })
     })
 }
@@ -1591,8 +1560,6 @@ struct H264State {
     /// The caller's [`PsDemuxLimits::max_unit_bytes`].
     max_unit_bytes: usize,
     cursor: Option<u64>,
-    /// Bytes from the ES start kept until the first start code is found.
-    pre_scan: Vec<u8>,
     /// Access units completed before the splitter was restarted, with their
     /// offsets.
     carried: VecDeque<(u64, Vec<u8>)>,
@@ -1606,7 +1573,6 @@ impl H264State {
             splitter: AccessUnitSplitter::with_max_open_nal_bytes(NalCodec::Avc, max_unit_bytes),
             max_unit_bytes,
             cursor: None,
-            pre_scan: Vec::new(),
             carried: VecDeque::new(),
             findings: broadcast_bitstream::Findings::new(),
         }
@@ -1622,7 +1588,6 @@ impl H264State {
         self.splitter =
             AccessUnitSplitter::with_max_open_nal_bytes(NalCodec::Avc, self.max_unit_bytes);
         self.cursor = Some(offset);
-        self.pre_scan.clear();
     }
 
     /// The splitter refused a unit past the caller's bound: keep the units it
@@ -1641,17 +1606,10 @@ impl H264State {
         let pushed = self.splitter.push(payload);
         self.absorb_findings();
         pushed?;
-        if self.cursor.is_none() {
-            let from = self.pre_scan.len().saturating_sub(START_CODE_PREFIX.len());
-            self.pre_scan.extend_from_slice(payload);
-            if let Some(relative) = first_nal_start(&self.pre_scan[from..]) {
-                let mut offset = from + relative;
-                while offset > 0 && self.pre_scan[offset - 1] == 0 {
-                    offset -= 1;
-                }
-                self.cursor = Some(offset as u64);
-                self.pre_scan.clear();
-            }
+        if self.cursor.is_none()
+            && let Some(first) = self.splitter.first_start_offset()
+        {
+            self.cursor = Some(first as u64);
         }
         Ok(())
     }
@@ -1763,7 +1721,9 @@ impl Mpeg2State {
             return Some((start, data));
         }
         loop {
-            let Some(position) = find_picture_start(&self.buf, self.search_from) else {
+            let Some(position) =
+                broadcast_bitstream::h262::find_picture_start(&self.buf, self.search_from)
+            else {
                 self.search_from = self
                     .search_from
                     .max(self.buf.len().saturating_sub(START_CODE_BYTE_OFFSET));
@@ -1814,17 +1774,6 @@ impl Mpeg2State {
     }
 }
 
-fn find_picture_start(buf: &[u8], from: usize) -> Option<usize> {
-    let start = from.min(buf.len());
-    buf[start..]
-        .windows(START_CODE_LEN)
-        .position(|window| {
-            window[..START_CODE_BYTE_OFFSET] == START_CODE_PREFIX
-                && window[START_CODE_BYTE_OFFSET] == PICTURE_START_CODE_BYTE
-        })
-        .map(|position| start + position)
-}
-
 /// The result of trying to recover an AC-3 substream's configuration.
 enum Decision {
     Decided(Ac3SyncframeInfo),
@@ -1873,7 +1822,7 @@ impl Ac3State {
         if self.checked {
             return self.info.map_or(Decision::Failed, Decision::Decided);
         }
-        let Some(offset) = find_ac3_syncword(&self.buf) else {
+        let Ok(offset) = broadcast_bitstream::ac3_syncframe::find_syncword(&self.buf) else {
             self.skip_to_syncword(0);
             return Decision::Pending;
         };
@@ -1924,9 +1873,9 @@ impl Ac3State {
     /// begin one).
     fn skip_to_syncword(&mut self, from: usize) {
         let from = from.min(self.buf.len());
-        let len = match find_ac3_syncword(&self.buf[from..]) {
-            Some(position) => from + position,
-            None => self
+        let len = match broadcast_bitstream::ac3_syncframe::find_syncword(&self.buf[from..]) {
+            Ok(position) => from + position,
+            Err(_) => self
                 .buf
                 .len()
                 .saturating_sub(AC3_SYNCWORD_WIRE_BYTES.len() - 1),
@@ -1936,11 +1885,6 @@ impl Ac3State {
     }
 }
 
-fn find_ac3_syncword(buf: &[u8]) -> Option<usize> {
-    buf.windows(AC3_SYNCWORD_WIRE_BYTES.len())
-        .position(|window| window == AC3_SYNCWORD_WIRE_BYTES)
-}
-
 /// Clamp an unwrapped 33-bit-derived timestamp into `Sample::timing`'s range.
 fn to_ticks(unwrapped: i128) -> i64 {
     unwrapped.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
@@ -1948,10 +1892,7 @@ fn to_ticks(unwrapped: i128) -> i64 {
 
 /// True if an Annex B access unit contains an IDR slice NAL (type 5).
 fn au_is_idr(access_unit: &[u8]) -> bool {
-    iter_annexb_nals(access_unit).any(|nal| {
-        nal.first()
-            .is_some_and(|header| header & NAL_TYPE_MASK == AVC_NAL_IDR)
-    })
+    iter_annexb_nals(access_unit).any(|nal| is_idr_nal(NalCodec::Avc, nal))
 }
 
 /// The damage a unit past [`PsDemuxLimits::max_unit_bytes`] is reported as.
@@ -2181,16 +2122,8 @@ mod h264_config_tests {
         let mut other_pps = pps.clone();
         let last = other_pps.len() - 1;
         other_pps[last] = if other_pps[last] == 0x7F { 0x7E } else { 0x7F };
-        assert!(parameter_set_is_valid(
-            NalCodec::Avc,
-            ParamKind::Sps,
-            &other_sps
-        ));
-        assert!(parameter_set_is_valid(
-            NalCodec::Avc,
-            ParamKind::Pps,
-            &other_pps
-        ));
+        assert!(parameter_set_is_valid(NalCodec::Avc, &other_sps));
+        assert!(parameter_set_is_valid(NalCodec::Avc, &other_pps));
         assert_ne!(other_sps, sps);
         assert_ne!(other_pps, pps);
 

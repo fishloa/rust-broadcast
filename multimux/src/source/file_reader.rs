@@ -583,7 +583,7 @@ fn file_stream_limits(total_len: u64) -> FileStreamLimits {
         mp4: mp4_config(total_len),
         matroska: matroska_config(total_len),
         ts: transmux::TsDemuxLimits::new(
-            None,
+            FILE_TS_MAX_PES_UNIT_BYTES,
             FILE_TS_PROBE_BYTES,
             FILE_TS_PROBE_TOTAL_BYTES,
             FILE_TS_PROBE_BYTES,
@@ -608,6 +608,13 @@ fn mp4_config(total_len: u64) -> transmux::mp4_demux::Mp4DemuxConfig {
 /// The bound on Matroska Blocks a file source holds behind an earlier track
 /// that has not been announced: 64 MiB.
 const MATROSKA_MAX_HELD_BYTES: usize = 64 << 20;
+
+/// The PES unit ceiling of a Transport Stream file source: 64 MiB.
+const FILE_TS_MAX_PES_UNIT_BYTES: core::num::NonZeroUsize =
+    match core::num::NonZeroUsize::new(64 << 20) {
+        Some(bytes) => bytes,
+        None => core::num::NonZeroUsize::MIN,
+    };
 
 /// The Matroska hostile-input caps stated here (the library supplies none).
 const MKV_MAX_DEPTH: u32 = 32;
@@ -640,8 +647,12 @@ fn matroska_limits() -> broadcast_matroska::Limits {
 
 /// The Matroska stage policy for a file of `total_len` bytes.
 fn matroska_config(total_len: u64) -> transmux::matroska_demux::MatroskaDemuxConfig {
-    transmux::matroska_demux::MatroskaDemuxConfig::new(matroska_limits(), MATROSKA_MAX_HELD_BYTES)
-        .with_total_len(Some(total_len))
+    transmux::matroska_demux::MatroskaDemuxConfig::new(
+        matroska_limits(),
+        MATROSKA_MAX_HELD_BYTES,
+        MATROSKA_MAX_HELD_BYTES,
+    )
+    .with_total_len(Some(total_len))
 }
 
 /// Read exactly `len` bytes at absolute `offset`, or fewer only at end of

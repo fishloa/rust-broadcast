@@ -1312,7 +1312,10 @@ fn skip_eac3_bits(es: &[u8], bit_pos: &mut usize, n: usize) -> Result<()> {
 }
 
 /// Find the byte offset of the `0x0B77` syncword in a buffer.
-fn find_syncword(data: &[u8]) -> Result<usize> {
+///
+/// # Errors
+/// [`Error::InvalidInput`] when the buffer holds no syncword.
+pub fn find_syncword(data: &[u8]) -> Result<usize> {
     for i in 0..data.len().saturating_sub(1) {
         if Reader::at(data, i)
             .u16("AC-3 syncword")
