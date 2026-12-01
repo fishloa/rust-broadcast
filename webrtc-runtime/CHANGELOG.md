@@ -10,6 +10,7 @@ All notable changes to this crate will be documented in this file.
 
 ### Breaking
 
+- `WebRtcClientConfig::new(endpoint_url, auth)` takes an `AuthBounds` (`max_replays`, the shared `broadcast_auth::AuthLimits`); the client's own `replayed` flag, challenge negotiation and Digest-only replay rules are gone and every `401` is decided by `broadcast_auth::AuthState::handle_unauthorized`. A plain (non-`stale`) re-challenge of a request that already carried credentials is now `AuthFailure::Rejected`, as for every other client (#4427).
 - `MediaTransport::new` takes a `MediaTransportBounds { epoch, max_remote_candidates }`: the clock origin the transport's timers count from is the caller's (it no longer reads `Instant::now()` at construction, #4432) and the remote-candidate cap is the caller's (`MediaTransportConfig::max_remote_candidates` and `with_max_remote_candidates` are gone, #4393). `MAX_REMOTE_CANDIDATES` remains as RFC 8445's recommended value.
 
 ### Changed

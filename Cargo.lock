@@ -429,6 +429,7 @@ dependencies = [
  "http",
  "isobmff",
  "jiff",
+ "mime",
  "mpeg-ts",
  "rcgen",
  "reqwest",

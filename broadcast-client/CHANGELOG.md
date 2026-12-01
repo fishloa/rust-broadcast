@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The refused-response `Content-Type` check parses the media type with the `mime` crate (now the workspace's one media-type crate in the dependency policy) instead of a hand-written tokenizer, so a `;` inside a quoted parameter no longer starts a new one (#4434).
+
 ### Added
 
 - `Config` carries the bounds the crate fixed: `isobmff_limits`, `rtsp_limits`, `max_sdp_tracks`, `keep_lane_ceiling`, `wake_tick`, `max_unauthenticated_replays`, `max_passes_per_instant`, the DASH engine settings (`DEFAULT_DASH_CONFIG`) and, on `TsHttpConfig`, `max_retry_after`, `stall_notice_repeat`, `stall_notice_growth` and `max_stall_notices_per_poll` (#4391, #4433, #4489).

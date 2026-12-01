@@ -233,27 +233,13 @@ impl RetryGate {
 
 /// Whether `content_type` names `text/plain` with a UTF-8 (or absent) charset.
 fn is_text_plain_utf8(content_type: &str) -> bool {
-    let mut parts = content_type.split(';');
-    let media = parts.next().unwrap_or("").trim();
-    if !media.eq_ignore_ascii_case("text/plain") {
+    let Ok(media) = content_type.parse::<mime::Mime>() else {
         return false;
-    }
-    for param in parts {
-        let param = param.trim();
-        if param.is_empty() {
-            continue;
-        }
-        let Some((key, value)) = param.split_once('=') else {
-            continue;
-        };
-        if key.trim().eq_ignore_ascii_case("charset") {
-            let charset = value.trim().trim_matches('"').trim();
-            if !charset.eq_ignore_ascii_case("utf-8") {
-                return false;
-            }
-        }
-    }
-    true
+    };
+    media.essence_str() == mime::TEXT_PLAIN.essence_str()
+        && media
+            .get_param(mime::CHARSET)
+            .is_none_or(|charset| charset == mime::UTF_8)
 }
 
 /// A refused (429/503) response being captured so its body can become the reason of the
@@ -349,6 +335,17 @@ mod tests {
     use super::*;
     use crate::test_support::DEFAULT_HEALTHY_CONNECTION;
     use broadcast_common::backoff::MAX_FLOOR;
+
+    #[test]
+    fn a_semicolon_inside_a_quoted_parameter_does_not_start_a_new_parameter() {
+        assert!(is_text_plain_utf8(
+            "text/plain; note=\"x;charset=utf-16\"; charset=\"UTF-8\""
+        ));
+        assert!(is_text_plain_utf8("TEXT/Plain"));
+        assert!(!is_text_plain_utf8("text/plain; charset=utf-16"));
+        assert!(!is_text_plain_utf8("text/html"));
+        assert!(!is_text_plain_utf8("not a media type"));
+    }
 
     fn header(name: &str, value: &str) -> HeaderMap {
         let mut map = HeaderMap::new();

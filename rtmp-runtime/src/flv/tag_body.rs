@@ -21,6 +21,7 @@ use broadcast_core::{Parse, Serialize};
 
 use crate::RtmpError;
 use crate::amf0::{Amf0Value, amf0_parse_values};
+use crate::flv::PublishTrack;
 
 type BodyResult<T> = core::result::Result<T, RtmpError>;
 
@@ -936,28 +937,6 @@ const META_FILE_SIZE: &str = "filesize";
 /// The `encoder` property name.
 const META_ENCODER: &str = "encoder";
 
-/// What one track states to [`OnMetadata::new`]: the handful of values every
-/// FLV writer in the workspace describes its media with.
-#[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum OnMetadataTrack {
-    /// An AVC video track: its coded picture size (0 for unknown).
-    Video {
-        /// Coded picture width in pixels.
-        width: u16,
-        /// Coded picture height in pixels.
-        height: u16,
-    },
-    /// An AAC audio track: its rate and channel count.
-    Audio {
-        /// Sample rate in Hz.
-        sample_rate: u32,
-        /// Channel count; two or more is `stereo`.
-        channel_count: u16,
-    },
-}
-
 /// The informational properties an `onMetaData` script tag states, typed.
 ///
 /// Adobe FLV v10.1 §E.4.1 defines the script-data tag and the `onMetaData`
@@ -1004,7 +983,7 @@ impl OnMetadata {
     /// [`RtmpError::Malformed`] when `tracks` holds neither an AVC video nor
     /// an AAC audio track, and [`RtmpError::FieldOverflow`] when a key exceeds
     /// its AMF0 length prefix.
-    pub fn new(tracks: &[OnMetadataTrack], duration: Option<f64>) -> BodyResult<Self> {
+    pub fn new(tracks: &[PublishTrack], duration: Option<f64>) -> BodyResult<Self> {
         Self::with_session(tracks, duration, None, None)
     }
 
@@ -1020,7 +999,7 @@ impl OnMetadata {
     /// As [`Self::new`], plus [`RtmpError::Malformed`] for an unusable source
     /// body.
     pub fn with_session(
-        tracks: &[OnMetadataTrack],
+        tracks: &[PublishTrack],
         duration: Option<f64>,
         source: Option<&[u8]>,
         file_size: Option<u64>,
@@ -1048,17 +1027,18 @@ impl OnMetadata {
 
     /// The properties `tracks` and `duration` state, read back into the typed
     /// view.
-    fn from_tracks(tracks: &[OnMetadataTrack], duration: Option<f64>) -> BodyResult<Self> {
+    fn from_tracks(tracks: &[PublishTrack], duration: Option<f64>) -> BodyResult<Self> {
         let video = tracks.iter().find_map(|track| match track {
-            OnMetadataTrack::Video { width, height } => Some((*width, *height)),
-            OnMetadataTrack::Audio { .. } => None,
+            PublishTrack::Video { width, height, .. } => Some((*width, *height)),
+            PublishTrack::Audio { .. } => None,
         });
         let audio = tracks.iter().find_map(|track| match track {
-            OnMetadataTrack::Audio {
+            PublishTrack::Audio {
                 sample_rate,
                 channel_count,
+                ..
             } => Some((*sample_rate, *channel_count)),
-            OnMetadataTrack::Video { .. } => None,
+            PublishTrack::Video { .. } => None,
         });
         if video.is_none() && audio.is_none() {
             return Err(RtmpError::Malformed {
