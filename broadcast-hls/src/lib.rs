@@ -18,6 +18,7 @@ mod custom_tag;
 mod daterange;
 mod error;
 pub mod limits;
+mod lines;
 mod options;
 pub mod seq;
 
@@ -30,6 +31,7 @@ pub use daterange::{
 pub use error::{
     AttributeListError, ClientAttrNameError, CustomTagNameError, DateRangeError, Error, Result,
 };
+pub use lines::{ExtinfLine, PlaylistLines, PlaylistSignature};
 pub use options::ParseOptions;
 pub use seq::{MediaSequence, PartIndex};
 
@@ -1733,9 +1735,6 @@ const EXT_X_KEY_PREFIX: &str = "#EXT-X-KEY:";
 
 const EXT_X_MAP_PREFIX: &str = "#EXT-X-MAP:";
 
-/// The tag only a Multivariant Playlist carries (RFC 8216bis §4.4.6.2).
-const EXT_X_STREAM_INF_TAG: &str = "#EXT-X-STREAM-INF";
-
 /// The `#EXT-X-MAP:<attribute-list>` value `rest` of line `line_no`
 /// (RFC 8216bis §4.4.4.5).
 fn parse_map_tag(rest: &str, line_no: usize, line: &str) -> Result<MapTag> {
@@ -1765,18 +1764,16 @@ pub enum PlaylistKind {
 
 impl PlaylistKind {
     /// Which kind `input` is: a Multivariant Playlist when any line carries
-    /// the `#EXT-X-STREAM-INF` tag only a Multivariant Playlist may carry
-    /// (RFC 8216bis §4.4.6.2), otherwise a Media Playlist. It parses nothing
-    /// and applies no [`crate::limits::Limits`], so it answers for input
-    /// either parse would reject.
+    /// a `#EXT-X-STREAM-INF` or `#EXT-X-I-FRAME-STREAM-INF` tag, which only a
+    /// Multivariant Playlist may carry (RFC 8216bis §4.4.6.2, §4.4.6.5),
+    /// otherwise a Media Playlist. It parses nothing and applies no
+    /// [`crate::limits::Limits`], so it answers for input either parse would
+    /// reject; [`PlaylistSignature::of`] says when the text signals neither
+    /// kind.
     pub fn of(input: &str) -> Self {
-        if input
-            .lines()
-            .any(|line| line.trim().starts_with(EXT_X_STREAM_INF_TAG))
-        {
-            Self::Multivariant
-        } else {
-            Self::Media
+        match PlaylistSignature::of(input) {
+            PlaylistSignature::Multivariant | PlaylistSignature::Both => Self::Multivariant,
+            _ => Self::Media,
         }
     }
 

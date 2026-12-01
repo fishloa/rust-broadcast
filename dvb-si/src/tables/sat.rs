@@ -2158,7 +2158,7 @@ impl Serialize for SatSection {
             }
         }
         let body_end = HEADER_LEN + sat_body_serialized_len(&self.body);
-        super::write_crc(buf, body_end);
+        broadcast_common::crc32_mpeg2::seal(buf, body_end)?;
         Ok(len)
     }
 }

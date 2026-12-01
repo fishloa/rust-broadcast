@@ -12,9 +12,10 @@
 //!    duration limits, cross-reference integrity).
 //! 2. If media parse fails, attempt `MasterPlaylist::parse` and apply
 //!    multivariant rules.
-//! 3. If both fail, fall back to the legacy line-based check (the old
-//!    `check_playlist` logic) for the rules that still apply — a parse failure
-//!    *is* a finding.
+//! 3. If both fail, the playlist kind comes from
+//!    [`broadcast_hls::PlaylistSignature`] and the `#EXTM3U`,
+//!    `#EXT-X-TARGETDURATION` and `#EXTINF` rules still apply, read through
+//!    [`broadcast_hls::PlaylistLines`] — a parse failure *is* a finding.
 //!
 //! After the structured parse, also run a minimal set of line-based checks
 //! on the original text for rules the structured model doesn't enforce:
@@ -35,7 +36,7 @@
 //! | `hls-program-date-time-invalid` | Warning | EXT-X-PROGRAM-DATE-TIME is not an ISO 8601 date-time (a bare date is not one): the parser drops the tag and the segment has no program date time | RFC 8216 §4.3.2.6 |
 
 use crate::report::{Finding, Location, Report, Severity};
-use alloc::vec::Vec;
+use broadcast_hls::PlaylistSignature;
 
 /// Rounding term for a seconds value that must land on a whole number.
 const ROUND_TO_NEAREST: f64 = 0.5;
@@ -58,26 +59,28 @@ pub fn check_hls_playlist(text: &str, report: &mut Report) {
     // (e.g. no segments and a missing TARGETDURATION) into the
     // multivariant branch, where `validate_master_playlist` had no rules and
     // reported clean (audit MD-W11).
-    let class = classify_playlist(text);
+    let signature = PlaylistSignature::of(text);
     let media_attempt = broadcast_hls::MediaPlaylist::parse(text);
     let master_attempt = broadcast_hls::MasterPlaylist::parse(text);
 
-    match class {
-        PlaylistClass::Media => match media_attempt {
-            Ok(media) => {
-                validate_media_playlist(&media, report);
-                legacy_line_checks(text, report);
+    match signature {
+        PlaylistSignature::Media | PlaylistSignature::Both => {
+            match media_attempt {
+                Ok(media) => {
+                    validate_media_playlist(&media, report);
+                    check_declared_lines(text, report);
+                }
+                Err(err) => {
+                    // The playlist *is* a Media Playlist (media-only tags are
+                    // present) but does not parse. Report the parse error with its
+                    // own location and reason — "failed to parse" with no line
+                    // number is exactly the case a validator exists for.
+                    report_parse_error(&err, "Media", report);
+                    check_declared_lines(text, report);
+                }
             }
-            Err(err) => {
-                // The playlist *is* a Media Playlist (media-only tags are
-                // present) but does not parse. Report the parse error with its
-                // own location and reason — "failed to parse" with no line
-                // number is exactly the case a validator exists for.
-                report_parse_error(&err, "Media", report);
-                legacy_line_checks(text, report);
-            }
-        },
-        PlaylistClass::Master => match master_attempt {
+        }
+        PlaylistSignature::Multivariant => match master_attempt {
             Ok(master) => validate_master_playlist(&master, report),
             Err(err) => report_parse_error(&err, "Multivariant", report),
         },
@@ -85,10 +88,10 @@ pub fn check_hls_playlist(text: &str, report: &mut Report) {
         // nonetheless succeeds, trust it (the tags may be spelled in a way
         // the classifier does not look for); otherwise report whichever
         // error carries more information.
-        PlaylistClass::Unknown => match (media_attempt, master_attempt) {
+        _ => match (media_attempt, master_attempt) {
             (Ok(media), _) => {
                 validate_media_playlist(&media, report);
-                legacy_line_checks(text, report);
+                check_declared_lines(text, report);
             }
             // A playlist carrying neither a Media nor a Multivariant
             // signature tag is not a Playlist either parser can vouch for,
@@ -107,40 +110,9 @@ pub fn check_hls_playlist(text: &str, report: &mut Report) {
             }
             (Err(media_err), Err(_)) => {
                 report_parse_error(&media_err, "Media or Multivariant", report);
-                legacy_line_checks(text, report);
+                check_declared_lines(text, report);
             }
         },
-    }
-}
-
-/// Which kind of Playlist `text` declares itself to be, from the tags it
-/// carries (RFC 8216bis §4.4.6.1/§4.4.6.5 for a Multivariant Playlist,
-/// §4.4.3.1/§4.4.4.1 for a Media Playlist).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PlaylistClass {
-    Media,
-    Master,
-    Unknown,
-}
-
-fn classify_playlist(text: &str) -> PlaylistClass {
-    let mut media = false;
-    let mut master = false;
-    for line in text.lines() {
-        let tag = line.trim();
-        if tag.starts_with("#EXT-X-STREAM-INF:") || tag.starts_with("#EXT-X-I-FRAME-STREAM-INF:") {
-            master = true;
-        }
-        if tag.starts_with("#EXTINF:") || tag.starts_with("#EXT-X-TARGETDURATION:") {
-            media = true;
-        }
-    }
-    match (media, master) {
-        // A playlist carrying both is malformed; report it as the Media kind
-        // so the media rules still apply.
-        (true, _) => PlaylistClass::Media,
-        (false, true) => PlaylistClass::Master,
-        (false, false) => PlaylistClass::Unknown,
     }
 }
 
@@ -332,55 +304,24 @@ fn check_daterange_lines(text: &str, report: &mut Report) {
 }
 
 // ---------------------------------------------------------------------------
-// Legacy line-based checks (fallback when structured parse fails, and for
-// rules the structured model doesn't fully enforce on the raw text).
+// Checks on the lines a playlist declares, whether or not it parsed
 // ---------------------------------------------------------------------------
 
-fn legacy_line_checks(text: &str, report: &mut Report) {
-    let lines: Vec<&str> = text.lines().collect();
+fn check_declared_lines(text: &str, report: &mut Report) {
+    let lines = broadcast_hls::PlaylistLines::scan(text);
 
     // hls-missing-extm3u — §4.4.1.1
-    let first_non_empty = lines.iter().find(|l| !l.trim().is_empty());
-    match first_non_empty {
-        Some(line) if line.trim() == "#EXTM3U" => { /* ok */ }
-        _ => {
-            report.push(Finding::new(
-                Severity::Error,
-                Location::new(1),
-                "hls-missing-extm3u",
-                "First non-empty line must be exactly '#EXTM3U' — §4.4.1.1",
-            ));
-        }
-    }
-
-    let mut has_targetduration = false;
-    let mut targetduration_val: Option<u64> = None;
-    let mut extinf_line_nums: Vec<usize> = Vec::new();
-    let mut extinf_durations: Vec<Option<f64>> = Vec::new();
-    for (i, line) in lines.iter().enumerate() {
-        let line_num = i + 1;
-        let trimmed = line.trim();
-
-        if trimmed.starts_with("#EXT-X-TARGETDURATION:") {
-            has_targetduration = true;
-            if let Some(val_str) = trimmed.strip_prefix("#EXT-X-TARGETDURATION:") {
-                targetduration_val = val_str.trim().parse::<u64>().ok();
-            }
-        }
-
-        if trimmed.starts_with("#EXTINF:") {
-            extinf_line_nums.push(line_num);
-            if let Some(dur_str) = trimmed.strip_prefix("#EXTINF:") {
-                let dur = dur_str.split(',').next().unwrap_or_default();
-                extinf_durations.push(dur.trim().parse().ok());
-            } else {
-                extinf_durations.push(None);
-            }
-        }
+    if !lines.extm3u_first() {
+        report.push(Finding::new(
+            Severity::Error,
+            Location::new(1),
+            "hls-missing-extm3u",
+            "First non-empty line must be exactly '#EXTM3U' — §4.4.1.1",
+        ));
     }
 
     // hls-missing-targetduration — §4.4.3.1
-    if !extinf_line_nums.is_empty() && !has_targetduration {
+    if !lines.extinf().is_empty() && !lines.target_duration_declared() {
         report.push(Finding::new(
             Severity::Error,
             Location::new(1),
@@ -390,19 +331,19 @@ fn legacy_line_checks(text: &str, report: &mut Report) {
     }
 
     // hls-extinf-exceeds-target — §4.4.3.1
-    if let Some(targetduration_val) = targetduration_val {
-        for (idx, dur) in extinf_durations.iter().enumerate() {
-            let Some(dur) = *dur else {
+    if let Some(target_duration) = lines.target_duration() {
+        for extinf in lines.extinf() {
+            let Some(dur) = extinf.duration() else {
                 continue;
             };
             let rounded = (dur + ROUND_TO_NEAREST) as u64;
-            if rounded > targetduration_val {
+            if rounded > target_duration {
                 report.push(Finding::new(
                     Severity::Error,
-                    Location::new(extinf_line_nums[idx]),
+                    Location::new(extinf.line_no()),
                     "hls-extinf-exceeds-target",
                     alloc::format!(
-                        "EXTINF duration {dur} (rounded to {rounded}) exceeds TARGETDURATION {targetduration_val} — §4.4.3.1",
+                        "EXTINF duration {dur} (rounded to {rounded}) exceeds TARGETDURATION {target_duration} — §4.4.3.1",
                     ),
                 ));
             }

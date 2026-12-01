@@ -344,6 +344,24 @@ fn run_video(
     (out.into_iter().map(|s| s.data).collect(), had_loss)
 }
 
+#[test]
+fn a_packet_of_an_unsupported_h264_type_is_a_reported_loss() {
+    const STAP_B: u8 = 25;
+    const NAL_TYPE_MASK: u8 = 0x1F;
+    const FIRST_VICTIM: usize = 10;
+    let (config, _, packets) = video_fixture();
+    let (_, clean_loss) = run_video(&config, &packets, 4);
+    assert!(!clean_loss, "the unmodified stream has no loss");
+
+    let victim = (FIRST_VICTIM..packets.len())
+        .find(|&i| nal_type_of(&packets[i]) < STAP_B - 1)
+        .expect("a single-NAL packet");
+    let mut tampered = packets.clone();
+    tampered[victim][RTP_HEADER_LEN] = (tampered[victim][RTP_HEADER_LEN] & !NAL_TYPE_MASK) | STAP_B;
+    let (_, had_loss) = run_video(&config, &tampered, 4);
+    assert!(had_loss, "the discarded access unit must be reported");
+}
+
 /// Acceptance 1 — A committed-fixture-derived RTP stream with a dropped packet mid-FU-A
 /// must yield no corrupt sample (issue #779 acceptance #1) — pre-#779 code
 /// silently concatenates the fragments either side of the drop into a

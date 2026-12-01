@@ -292,12 +292,13 @@ pub enum RtpLossEvent {
         /// The sequence number actually adopted as the new baseline.
         got: u16,
     },
-    /// An access unit could not be reassembled after a [`Self::SequenceGap`]
-    /// resync (e.g. the packet resumed on was itself an FU-A continuation
-    /// fragment with no preceding start fragment in this run — RFC 6184
-    /// §5.8) and was dropped. Always preceded, in the same
-    /// [`RtpStreamDepacketiser::push`] call, by the `SequenceGap` that
-    /// triggered the resync.
+    /// An access unit could not be reassembled and was dropped: after a
+    /// [`Self::SequenceGap`] resync (e.g. the packet resumed on was itself an
+    /// FU-A continuation fragment with no preceding start fragment in this
+    /// run — RFC 6184 §5.8), or because it carried a packet type the
+    /// depacketiser does not decode (STAP-B, MTAP, FU-B, RFC 6184 Table 1).
+    /// The first is preceded, in the same [`RtpStreamDepacketiser::push`]
+    /// call, by the `SequenceGap` that triggered the resync.
     DamagedAccessUnit {
         /// The track this occurred on.
         track_id: TrackId,
@@ -1740,7 +1741,13 @@ impl RtpStreamDepacketiser {
         let pkts = core::mem::take(&mut st.cur_pkts);
         st.cur_bytes = 0;
         let aus = match st.kind {
-            RtpMediaKind::H264 => reassemble_video(&pkts)?,
+            RtpMediaKind::H264 => {
+                let reassembly = reassemble_video(&pkts)?;
+                for _ in &reassembly.damage {
+                    loss_events.push_back(RtpLossEvent::DamagedAccessUnit { track_id });
+                }
+                reassembly.units
+            }
             RtpMediaKind::Aac => reassemble_audio(&pkts)?,
         };
         for au in aus {

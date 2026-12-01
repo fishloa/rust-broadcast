@@ -177,14 +177,7 @@ impl<'a> Parse<'a> for ProgramStreamMap<'a> {
         let crc_data_end = crc_end - CRC_LEN;
         let crc_data = &b[0..crc_data_end];
         let stored_crc = broadcast_core::wire::u32_at(b, crc_data_end);
-        let computed_crc = crc32_mpeg2::compute(crc_data);
-        if computed_crc != stored_crc {
-            return Err(Error::CrcMismatch(broadcast_core::error::CrcMismatch {
-                what: "PSM",
-                computed: computed_crc,
-                expected: stored_crc,
-            }));
-        }
+        crc32_mpeg2::verify(crc_data, stored_crc, "PSM")?;
 
         // flags byte: current_next(1) | single_extension(1) | reserved(1) | version(5)
         let flags = b[FLAGS_OFFSET];
@@ -457,8 +450,7 @@ impl Serialize for ProgramStreamMap<'_> {
 
         // CRC-32 over everything before it
         let crc_offset = es_start + es_loop_len;
-        let crc = crc32_mpeg2::compute(&buf[0..crc_offset]);
-        buf[crc_offset..crc_offset + CRC_LEN].copy_from_slice(&crc.to_be_bytes());
+        crc32_mpeg2::seal(buf, crc_offset)?;
 
         Ok(total)
     }

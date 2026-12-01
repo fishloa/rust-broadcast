@@ -89,6 +89,8 @@ const SSI_SHIFT: u32 = 7;
 const PRIVATE_INDICATOR_SHIFT: u32 = 6;
 /// Bit shift of `version_number` within its byte.
 const VERSION_NUMBER_SHIFT: u32 = 1;
+/// What the section CRC_32 protects, named in a mismatch.
+const SECTION_CRC_WHAT: &str = "section";
 /// Bit shift that places a 16-bit field's high byte in position.
 const HIGH_BYTE_SHIFT: u32 = 8;
 
@@ -173,17 +175,7 @@ pub fn validate_crc(raw: &[u8]) -> Result<()> {
     if !section_syntax_indicator || raw.len() < MIN_HEADER_LEN + LONG_FORM_EXTRA + CRC_LEN {
         return Ok(());
     }
-    let computed = crc::compute(&raw[..raw.len() - CRC_LEN]);
-    let tail = &raw[raw.len() - CRC_LEN..];
-    let expected = read_crc32(tail, 0);
-    if computed != expected {
-        return Err(Error::CrcMismatch(broadcast_core::error::CrcMismatch {
-            what: "section",
-            computed,
-            expected,
-        }));
-    }
-    Ok(())
+    crc::verify_trailer(raw, SECTION_CRC_WHAT).map_or(Ok(()), |verdict| Ok(verdict?))
 }
 
 /// Whether `section` is a long-form section whose CRC_32 covers it exactly.
@@ -205,8 +197,10 @@ pub fn crc_ok(section: &[u8]) -> bool {
     {
         return false;
     }
-    let (covered, trailer) = section[..total].split_at(total - CRC_LEN);
-    crc::compute(covered) == read_crc32(trailer, 0)
+    matches!(
+        crc::verify_trailer(&section[..total], SECTION_CRC_WHAT),
+        Some(Ok(()))
+    )
 }
 
 impl<'a> Section<'a> {
@@ -321,15 +315,7 @@ impl<'a> Section<'a> {
         covered.extend_from_slice(&self.header_bytes()?);
         covered.extend_from_slice(&self.extension_header_bytes()?);
         covered.extend_from_slice(self.payload);
-        let computed = crc::compute(&covered);
-        if computed != expected {
-            return Err(Error::CrcMismatch(broadcast_core::error::CrcMismatch {
-                what: "section",
-                computed,
-                expected,
-            }));
-        }
-        Ok(())
+        Ok(crc::verify(&covered, expected, SECTION_CRC_WHAT)?)
     }
 }
 
@@ -468,8 +454,7 @@ impl Serialize for Section<'_> {
         let payload_end = payload_start + self.payload.len();
         buf[payload_start..payload_end].copy_from_slice(self.payload);
 
-        let crc = crc::compute(&buf[..payload_end]);
-        buf[payload_end..need].copy_from_slice(&crc.to_be_bytes());
+        crc::seal(buf, payload_end)?;
         Ok(need)
     }
 }

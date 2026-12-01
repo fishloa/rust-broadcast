@@ -978,16 +978,16 @@ pub(crate) struct ReassembledAu {
 /// H.264 access-unit reassembly (RFC 6184 §5.7/§5.8) from [`rtp_packet::payload::h264`],
 /// each unit's NALs length-prefixed into an IR video sample.
 #[cfg(feature = "rtp")]
-pub(crate) fn reassemble_video(packets: &[Vec<u8>]) -> Result<Vec<ReassembledAu>> {
-    Ok(h264::reassemble(packets)
+pub(crate) fn reassemble_video(
+    packets: &[Vec<u8>],
+) -> Result<rtp_packet::payload::Reassembly<ReassembledAu>> {
+    Ok(h264::reassemble_reporting(packets)
         .map_err(map_rtp_error)?
-        .into_iter()
         .map(|au| ReassembledAu {
             timestamp: au.timestamp,
             is_sync: au.is_sync,
             data: length_prefix_nals(&au.nals),
-        })
-        .collect())
+        }))
 }
 
 /// AAC-hbr access-unit reassembly (RFC 3640 §3.2) from [`rtp_packet::payload::aac`].
@@ -1120,10 +1120,11 @@ pub fn packetise_klv(
 }
 
 /// Reassemble KLV units from a stream of RTP packets (RFC 6597), one `Vec<u8>`
-/// per unit; see [`rtp_packet::payload::klv::reassemble`].
+/// per unit, with a report of every unit a lost packet cost; see
+/// [`rtp_packet::payload::klv::reassemble_reporting`].
 #[cfg(feature = "rtp")]
-pub fn depacketise_klv(packets: &[Vec<u8>]) -> Result<Vec<Vec<u8>>> {
-    klv::reassemble(packets).map_err(map_rtp_error)
+pub fn depacketise_klv(packets: &[Vec<u8>]) -> Result<rtp_packet::payload::Reassembly<Vec<u8>>> {
+    klv::reassemble_reporting(packets).map_err(map_rtp_error)
 }
 
 /// The 32-bit space an RTP timestamp counts in (RFC 3550 §5.1).
@@ -1750,7 +1751,7 @@ mod tests {
         let idr = [0x65u8, 0xAA]; // nal_ref_idc=3, type=5 (IDR)
         let non = [0x41u8, 0xBB]; // nal_ref_idc=2, type=1 (non-IDR)
         let packets = alloc::vec![pkt(1, 1000, true, &idr), pkt(2, 4000, true, &non)];
-        let aus = reassemble_video(&packets).unwrap();
+        let aus = reassemble_video(&packets).unwrap().units;
         assert_eq!(aus.len(), 2);
         assert_eq!(aus[0].timestamp, 1000);
         assert!(aus[0].is_sync, "IDR AU must be sync");
@@ -1898,7 +1899,7 @@ mod tests {
             rtp(0, 1, false, &[0x41, 0x11]),
             rtp(1, 2, true, &[0x41, 0x22]),
         ];
-        let aus = reassemble_video(&packets).expect("reassemble");
+        let aus = reassemble_video(&packets).expect("reassemble").units;
         assert_eq!(aus.len(), 2, "the timestamp change closes the first AU");
         assert_eq!(aus[0].timestamp, 1);
         assert_eq!(aus[1].timestamp, 2);
@@ -1907,7 +1908,8 @@ mod tests {
     #[test]
     fn reassemble_video_accepts_a_zero_size_stap_a_and_bounds_its_prefix() {
         let aus = reassemble_video(&[rtp(0, 1, true, &[0x18, 0x00, 0x00])])
-            .expect("a zero-size aggregate entry is accepted");
+            .expect("a zero-size aggregate entry is accepted")
+            .units;
         assert_eq!(aus.len(), 1);
 
         match reassemble_video(&[rtp(0, 1, true, &[0x18, 0x00])]) {
@@ -1919,7 +1921,8 @@ mod tests {
     #[test]
     fn reassemble_video_bounds_the_fu_a_header() {
         let aus = reassemble_video(&[rtp(0, 1, true, &[0x7C, 0xC5])])
-            .expect("a start+end fragment with an empty body is valid");
+            .expect("a start+end fragment with an empty body is valid")
+            .units;
         assert_eq!(aus.len(), 1);
         assert_eq!(aus[0].data, alloc::vec![0, 0, 0, 1, 0x65]);
 

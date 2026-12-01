@@ -488,7 +488,7 @@ impl Serialize for DownloadableFontInfoSection<'_> {
             }
         }
 
-        super::write_crc(buf, pos);
+        broadcast_common::crc32_mpeg2::seal(buf, pos)?;
         Ok(len)
     }
 }

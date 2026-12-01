@@ -25,8 +25,9 @@ use broadcast_core::len::need_out;
 
 use broadcast_core::{Parse, Serialize};
 use rtp_packet::rtcp::{
-    PT_RECEIVER_REPORT, PT_SENDER_REPORT, PT_SOURCE_DESCRIPTION, ReceiverReport, RtcpPadding,
-    SdesChunk, SdesItem, SdesItemType, SenderReport, SourceDescription,
+    CompoundPacket, GenericNack, PT_RECEIVER_REPORT, PT_SENDER_REPORT, PT_SOURCE_DESCRIPTION,
+    ReceiverReport, RtcpPadding, SdesChunk, SdesItem, SdesItemType, SenderReport,
+    SourceDescription, SubPacket, write_sub_packet,
 };
 
 use crate::error::{Error, Result};
@@ -34,87 +35,12 @@ use crate::nack::RangeNack;
 use crate::rtt_echo::RttEcho;
 use crate::{
     FMT_GENERIC_NACK, PT_APP, PT_RTPFB, RTCP_HEADER_LEN, SUBTYPE_RANGE_NACK,
-    SUBTYPE_RTT_ECHO_REQUEST, SUBTYPE_RTT_ECHO_RESPONSE, WORD_LEN,
+    SUBTYPE_RTT_ECHO_REQUEST, SUBTYPE_RTT_ECHO_RESPONSE,
 };
-use rtp_packet::rtcp::{CommonHeader, GenericNack};
 
 // ---------------------------------------------------------------------------
 // Wire constants
 // ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Common-header helpers (shared by every sub-packet in a compound)
-// ---------------------------------------------------------------------------
-
-/// The parsed view of a sub-packet's common header, with the wire offsets
-/// the padding region lives at.
-#[derive(Debug, Clone, Copy)]
-struct Head {
-    /// The 5-bit count/FMT/subtype value from the low bits of byte 0.
-    count: u8,
-    /// The wire `PT` byte.
-    packet_type: u8,
-    /// Total sub-packet length in bytes (including padding).
-    total: usize,
-    /// Padding count in bytes (0 when the P bit was clear); includes the
-    /// trailing count byte.
-    padding: usize,
-}
-
-impl Head {
-    /// Parse the header of the sub-packet at the front of `bytes`.
-    fn parse(bytes: &[u8]) -> Result<Self> {
-        let hdr = CommonHeader::parse(bytes)?;
-        let total = hdr.total_len();
-        if bytes.len() < total {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: total,
-                have: bytes.len(),
-                what: "RTCP sub-packet",
-            }));
-        }
-        let padding = if hdr.padding {
-            rtp_packet::rtcp::padding_count(&bytes[RTCP_HEADER_LEN..total])?
-        } else {
-            0
-        };
-        Ok(Head {
-            count: hdr.count,
-            packet_type: hdr.packet_type,
-            total,
-            padding,
-        })
-    }
-
-    /// End of the unpadded body (start of the padding region, or the count
-    /// byte when there is none).
-    fn unpadded_end(&self) -> usize {
-        self.total - self.padding
-    }
-}
-
-/// Write a 4-byte common header for a sub-packet of `total` bytes, with
-/// `byte0_low` in the low 5 bits of byte 0. When `padding > 0` the P bit is
-/// set and the padding-count byte is written as the packet's last byte; the
-/// padding region *before* it is left for the caller to copy in.
-fn write_header(
-    buf: &mut [u8],
-    total: usize,
-    byte0_low: u8,
-    packet_type: u8,
-    padding: usize,
-) -> Result<usize> {
-    need_out(buf, total)?;
-    let length_words =
-        broadcast_core::len::fit_u16(total / WORD_LEN - 1, "rtcp common-header length field")?;
-    let mut hdr = CommonHeader::new(byte0_low, packet_type, length_words);
-    hdr.padding = padding > 0;
-    hdr.write(buf);
-    if padding > 0 {
-        buf[total - 1] = broadcast_core::len::fit_u8(padding, "rtcp padding count")?;
-    }
-    Ok(RTCP_HEADER_LEN)
-}
 
 /// Parse one sub-packet body (already isolated from any padding). Works for
 /// any sub-packet type, whether its `Parse::Error` is `rist_runtime::Error`
@@ -179,24 +105,24 @@ impl ReportPart {
         self.unpadded_len() + padding_wire_len(padding)
     }
 
-    /// Parse the report from the sub-packet at the front of `bytes`
-    /// (`head.packet_type` selects SR or RR), returning it together with its
-    /// preserved padding fill (empty when the P bit was clear).
+    /// Parse the report from `sub` (its packet type selects SR or RR),
+    /// returning it together with its preserved padding fill (empty when the P
+    /// bit was clear).
     ///
     /// The report keeps its padding through `rtp_packet::rtcp`'s own
     /// [`RtcpPadding`]; this crate only refuses a non-zero fill, which RFC
     /// 3550 §6.4.1 does not define, rather than silently reproducing it.
-    fn parse(bytes: &[u8], head: Head) -> Result<(Self, Vec<u8>)> {
-        let full = &bytes[..head.total];
-        match head.packet_type {
+    fn parse(sub: SubPacket<'_>) -> Result<(Self, Vec<u8>)> {
+        let full = sub.bytes();
+        match sub.header().packet_type {
             PT_SENDER_REPORT => {
                 let mut sr = parse_body::<SenderReport>(full)?;
-                let fill = zero_fill(sr.padding.take(), head)?;
+                let fill = zero_fill(sr.padding.take(), sub)?;
                 Ok((ReportPart::Sr(sr), fill))
             }
             PT_RECEIVER_REPORT => {
                 let mut rr = parse_body::<ReceiverReport>(full)?;
-                let fill = zero_fill(rr.padding.take(), head)?;
+                let fill = zero_fill(rr.padding.take(), sub)?;
                 Ok((ReportPart::Rr(rr), fill))
             }
             other => Err(Error::UnexpectedPacketType(other)),
@@ -226,14 +152,14 @@ impl ReportPart {
 }
 
 /// The preserved fill of a parsed padding region, refusing a non-zero one.
-fn zero_fill(padding: Option<RtcpPadding>, head: Head) -> Result<Vec<u8>> {
+fn zero_fill(padding: Option<RtcpPadding>, sub: SubPacket<'_>) -> Result<Vec<u8>> {
     let Some(padding) = padding else {
         return Ok(Vec::new());
     };
     if !padding.is_zero_fill() {
         return Err(Error::InvalidPaddingCount {
-            count: head.padding,
-            body: head.unpadded_end() - RTCP_HEADER_LEN,
+            count: sub.padding_len()?,
+            body: sub.body()?.len(),
         });
     }
     Ok(padding.fill().to_vec())
@@ -243,16 +169,6 @@ fn zero_fill(padding: Option<RtcpPadding>, head: Head) -> Result<Vec<u8>> {
 /// nothing when there is no padding.
 fn padding_wire_len(fill: &[u8]) -> usize {
     if fill.is_empty() { 0 } else { fill.len() + 1 }
-}
-
-/// The padding fill of the sub-packet at the front of `bytes`: everything
-/// between the unpadded body end and the count octet.
-fn fill_region(bytes: &[u8], head: Head, unpadded_end: usize) -> Vec<u8> {
-    if head.padding == 0 {
-        Vec::new()
-    } else {
-        bytes[unpadded_end..head.total - 1].to_vec()
-    }
 }
 
 broadcast_core::impl_spec_display!(ReportPart);
@@ -290,10 +206,6 @@ fn extract_cname(sdes: &SourceDescription) -> Result<String> {
 // TrailingSlot — a non-report sub-packet preserved at its wire position
 // ---------------------------------------------------------------------------
 
-/// The common-header count value for the SDES(CNAME) the compound rebuilds:
-/// exactly one source chunk.
-const SDES_SOURCE_COUNT: u8 = 1;
-
 /// A non-report sub-packet: its value and the position (in modelled-sub-packet
 /// order, starting at 0 right after the report) it occupied on the wire, so
 /// serialize reproduces the original interleaving of modelled and unknown
@@ -320,18 +232,17 @@ impl UnknownPacket {
         "reserved"
     }
 
-    /// Wrap the raw wire bytes of the sub-packet at `position`, splitting off
-    /// the padding region named by `head` (everything after the unpadded body
-    /// except the trailing count byte, which is re-derived on serialize).
-    fn from_bytes(bytes: &[u8], head: Head, position: usize) -> Self {
-        let payload_end = head.unpadded_end();
-        UnknownPacket {
-            packet_type: head.packet_type,
-            count: head.count,
-            payload: bytes[RTCP_HEADER_LEN..payload_end].to_vec(),
-            padding: fill_region(bytes, head, payload_end),
+    /// Wrap the sub-packet `sub` found at `position`, keeping its body and its
+    /// padding region verbatim (the count octet is re-derived on serialize).
+    fn from_sub(sub: SubPacket<'_>, position: usize) -> Result<Self> {
+        let header = sub.header();
+        Ok(UnknownPacket {
+            packet_type: header.packet_type,
+            count: header.count,
+            payload: sub.body()?.to_vec(),
+            padding: sub.padding_fill()?.to_vec(),
             position: Some(position),
-        }
+        })
     }
 
     /// Total wire length of this unknown sub-packet: common header + payload
@@ -340,36 +251,24 @@ impl UnknownPacket {
         RTCP_HEADER_LEN + self.payload.len() + padding_wire_len(&self.padding)
     }
 
-    /// Write header (P bit + count byte), payload, then preserved padding.
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        let total = self.wire_len();
-        let count = self.padding.len() + usize::from(!self.padding.is_empty());
-        let off = write_header(buf, total, self.count, self.packet_type, count)?;
-        let body_end = total - count;
-        buf[off..body_end].copy_from_slice(&self.payload);
-        if count > 0 {
-            buf[body_end..total - 1].copy_from_slice(&self.padding);
-        }
-        Ok(total)
+        write_sub_packet(
+            buf,
+            self.count,
+            self.packet_type,
+            &self.payload,
+            &self.padding,
+        )
+        .map_err(Error::from)
     }
 }
 
 /// A trailing sub-packet slot: the typed value (or preserved unknown) at its
-/// wire position (index after the report; `None` = hand-built, appended),
-/// plus the preserved padding region when the modelled type cannot carry the
-/// padding inside its own serialization (the `Unknown` variant keeps its
-/// padding internally instead).
+/// wire position (index after the report; `None` = hand-built, appended).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct TrailingSlot {
     position: Option<usize>,
     value: TrailingValue,
-    padding: Vec<u8>,
-}
-
-impl TrailingSlot {
-    fn padding_len(&self) -> usize {
-        self.padding.len() + usize::from(!self.padding.is_empty())
-    }
 }
 
 /// The value of a trailing sub-packet of a receiver compound.
@@ -383,89 +282,34 @@ enum TrailingValue {
 }
 
 impl TrailingValue {
-    /// Length of this value's own serialization (common header included).
-    /// Padding preserved outside the value (see [`TrailingSlot::padding`])
-    /// is not counted here.
-    fn body_len(&self) -> usize {
+    fn wire_len(&self) -> usize {
         match self {
             TrailingValue::Sdes(sdes) => sdes.serialized_len(),
             TrailingValue::GenericNack(nack) => nack.serialized_len(),
-            TrailingValue::RangeNack(rn) => rn.body_len(),
+            TrailingValue::RangeNack(rn) => rn.serialized_len(),
             TrailingValue::RttEcho(echo) => echo.serialized_len(),
-            TrailingValue::Unknown(unk) => RTCP_HEADER_LEN + unk.payload.len(),
+            TrailingValue::Unknown(unk) => unk.wire_len(),
         }
     }
 
-    fn packet_type(&self) -> u8 {
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         match self {
-            TrailingValue::Sdes(_) => PT_SOURCE_DESCRIPTION,
-            TrailingValue::GenericNack(_) => PT_RTPFB,
-            TrailingValue::RangeNack(_) | TrailingValue::RttEcho(_) => PT_APP,
-            TrailingValue::Unknown(unk) => unk.packet_type,
-        }
-    }
-
-    fn byte0_low(&self) -> u8 {
-        match self {
-            TrailingValue::Sdes(_) => SDES_SOURCE_COUNT,
-            TrailingValue::GenericNack(_) => FMT_GENERIC_NACK,
-            TrailingValue::RangeNack(_) => SUBTYPE_RANGE_NACK,
-            TrailingValue::RttEcho(echo) => echo.kind.subtype(),
-            TrailingValue::Unknown(unk) => unk.count,
+            TrailingValue::Sdes(sdes) => sdes.serialize_into(buf).map_err(Error::Rtcp),
+            TrailingValue::GenericNack(nack) => nack.serialize_into(buf).map_err(Error::Rtcp),
+            TrailingValue::RangeNack(rn) => rn.serialize_into(buf),
+            TrailingValue::RttEcho(echo) => echo.serialize_into(buf),
+            TrailingValue::Unknown(unk) => unk.serialize_into(buf),
         }
     }
 }
 
 impl TrailingSlot {
-    /// Total wire length: value body + preserved padding region + count byte.
-    /// The `Unknown` variant carries its padding internally, so its own wire
-    /// length already includes the padding region and count byte.
     fn wire_len(&self) -> usize {
-        if let TrailingValue::Unknown(unk) = &self.value {
-            debug_assert!(self.padding.is_empty());
-            return unk.wire_len();
-        }
-        self.value.body_len() + self.padding.len() + usize::from(!self.padding.is_empty())
+        self.value.wire_len()
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        if let TrailingValue::Unknown(unk) = &self.value {
-            debug_assert!(self.padding.is_empty());
-            return unk.serialize_into(buf);
-        }
-        match &self.value {
-            TrailingValue::Sdes(sdes) => return sdes.serialize_into(buf).map_err(Error::Rtcp),
-            TrailingValue::GenericNack(nack) => {
-                return nack.serialize_into(buf).map_err(Error::Rtcp);
-            }
-            _ => {}
-        }
-        let total = self.wire_len();
-        let count = self.padding_len();
-        let byte0_low = self.value.byte0_low();
-        let packet_type = self.value.packet_type();
-        // Hand the typed serializer the tail slice starting at the slot:
-        // every value writes its own common header at the slice start, and
-        // its buffer check (`buf.len() >= serialized_len()`) only holds for
-        // such a slice, not for a body-bounded sub-slice (the header is part
-        // of the value's own length). It writes `P = 0` and its own length
-        // word, so `write_header` afterwards restores the real common header
-        // (P bit + padding count byte for the padding case).
-        let written = match &self.value {
-            TrailingValue::RangeNack(rn) => rn.write_body(buf)?,
-            TrailingValue::RttEcho(echo) => echo.serialize_into(buf)?,
-            TrailingValue::Sdes(_) | TrailingValue::GenericNack(_) | TrailingValue::Unknown(_) => {
-                return Err(Error::UnexpectedPacketType(self.value.packet_type()));
-            }
-        };
-        write_header(buf, total, byte0_low, packet_type, count)?;
-        if count > 0 {
-            // `written` is the unpadded body end; the preserved padding
-            // region (minus the count byte) sits between it and the last
-            // byte, which `write_header` already wrote.
-            buf[written..total - 1].copy_from_slice(&self.padding);
-        }
-        Ok(total)
+        self.value.serialize_into(buf)
     }
 
     /// Sort key: parsed slots by their recorded wire position, hand-built
@@ -484,14 +328,6 @@ struct CompoundParts {
     trailing: Vec<TrailingSlot>,
 }
 
-/// Classify the next sub-packet at the front of `rest`, consuming the number
-/// of bytes its own common header claims, and preserve its padding region.
-///
-/// When `receiver` is true the receiver-side RIST types (Generic NACK,
-/// Range/RTT-Echo APP subtypes) are decoded, and an unexpected FMT/subtype
-/// for those PTs is an error. Any other PT — including an SR/RR appearing
-/// after the first position — is preserved verbatim as [`UnknownPacket`] so
-/// the compound still round-trips.
 /// Is this (PT, FMT/subtype) decoded into a modelled type? `receiver` gates
 /// the RIST-side types (NACKs, RTT Echo); the SR/RR PTs are handled as the
 /// compound's leading report, not here.
@@ -511,101 +347,55 @@ fn modelled(packet_type: u8, receiver: bool, count: u8) -> bool {
     }
 }
 
-fn next_sub_packet(
-    rest: &[u8],
-    receiver: bool,
-    position: usize,
-) -> Result<Option<(TrailingSlot, usize)>> {
-    if rest.is_empty() {
-        return Ok(None);
-    }
-    let head = Head::parse(rest)?;
-    // Not a modelled type at this position: preserve the sub-packet verbatim,
-    // padding and all (RIST-W6: unknown sub-packets round-trip unchanged).
-    if !modelled(head.packet_type, receiver, head.count) {
-        return Ok(Some((
-            TrailingSlot {
-                position: Some(position),
-                value: TrailingValue::Unknown(UnknownPacket::from_bytes(rest, head, position)),
-                padding: Vec::new(),
-            },
-            head.total,
-        )));
-    }
-    if head.packet_type == PT_APP && head.count != SUBTYPE_RANGE_NACK {
-        // RTT Echo: unlike every other modelled type, its padding is an
-        // opaque field of its own message (TR-06-1 §5.2.6), not RFC 3550
-        // padding, and `RttEcho::parse` reads the length from the buffer
-        // behind the sub-packet. Pass the same tail `RistReceiverCompound`
-        // passed before the slot rework: `rest` un-truncated.
-        let echo = parse_body::<RttEcho>(rest)?;
-        return Ok(Some((
-            TrailingSlot {
-                position: Some(position),
-                value: TrailingValue::RttEcho(echo),
-                padding: Vec::new(),
-            },
-            head.total,
-        )));
-    }
-
-    let full_sub = &rest[..head.total];
-    // Parse body: the sub-packet minus any P-bit padding, so a modelled
-    // parser never sees padding bytes. RTT Echo is the exception — its
-    // padding is its own opaque TR-06-1 §5.2.6 field, not RFC 3550 padding.
-    // (`GenericNack`/`RangeNack` strip the P-bit padding themselves, and the
-    // underlying SDES parser requires the whole claimed sub-packet, so all
-    // three are handed the full sub-packet.)
-    let value = match head.packet_type {
-        PT_SOURCE_DESCRIPTION => TrailingValue::Sdes(parse_body::<SourceDescription>(full_sub)?),
-        PT_RTPFB => {
-            if head.count != FMT_GENERIC_NACK {
-                return Err(Error::InvalidFmt {
-                    expected: FMT_GENERIC_NACK,
-                    got: head.count,
-                });
+/// Classify one trailing sub-packet and preserve its padding region.
+///
+/// When `receiver` is true the receiver-side RIST types (Generic NACK,
+/// Range/RTT-Echo APP subtypes) are decoded, and an unexpected FMT/subtype
+/// for those PTs is an error. Any other PT — including an SR/RR appearing
+/// after the first position — is preserved verbatim as [`UnknownPacket`] so
+/// the compound still round-trips.
+fn classify(sub: SubPacket<'_>, receiver: bool, position: usize) -> Result<TrailingSlot> {
+    let header = sub.header();
+    let value = if !modelled(header.packet_type, receiver, header.count) {
+        TrailingValue::Unknown(UnknownPacket::from_sub(sub, position)?)
+    } else {
+        let bytes = sub.bytes();
+        match header.packet_type {
+            PT_SOURCE_DESCRIPTION => TrailingValue::Sdes(parse_body::<SourceDescription>(bytes)?),
+            PT_RTPFB => TrailingValue::GenericNack(parse_body::<GenericNack>(bytes)?),
+            PT_APP if header.count == SUBTYPE_RANGE_NACK => {
+                TrailingValue::RangeNack(parse_body::<RangeNack>(bytes)?)
             }
-            TrailingValue::GenericNack(parse_body::<GenericNack>(full_sub)?)
+            _ => TrailingValue::RttEcho(parse_body::<RttEcho>(bytes)?),
         }
-        PT_APP if head.count == SUBTYPE_RANGE_NACK => {
-            TrailingValue::RangeNack(parse_body::<RangeNack>(full_sub)?)
-        }
-        _ => TrailingValue::RttEcho(parse_body::<RttEcho>(full_sub)?),
     };
-    // SDES and Generic NACK keep their own P-bit padding; a Range NACK's is
-    // preserved in the slot and written back verbatim (RIST-W5).
-    let padding_bytes = match value {
-        TrailingValue::RangeNack(_) => fill_region(full_sub, head, value.body_len()),
-        _ => Vec::new(),
-    };
-    Ok(Some((
-        TrailingSlot {
-            position: Some(position),
-            value,
-            padding: padding_bytes,
-        },
-        head.total,
-    )))
+    Ok(TrailingSlot {
+        position: Some(position),
+        value,
+    })
 }
+
 /// Walk a whole compound packet: the first sub-packet must be an SR or RR
 /// (RFC 3550 §6.1), and a duplicate RTT Echo is rejected (TR-06-1:2020
 /// §5.2.6 permits at most one per compound packet).
 fn walk(bytes: &[u8], receiver: bool) -> Result<CompoundParts> {
-    if bytes.len() < RTCP_HEADER_LEN {
-        return Err(Error::BufferTooShort(BufferTooShort {
-            need: RTCP_HEADER_LEN,
-            have: bytes.len(),
-            what: "RTCP common header",
-        }));
-    }
-    let head = Head::parse(bytes)?;
-    let (report, report_padding) = ReportPart::parse(bytes, head)?;
+    let mut subs = CompoundPacket::sub_packets(bytes).map(|sub| {
+        let sub = sub?;
+        sub.padding_len()?;
+        Ok::<_, Error>(sub)
+    });
+    let first = subs.next().transpose()?.ok_or(BufferTooShort {
+        need: RTCP_HEADER_LEN,
+        have: bytes.len(),
+        what: "RTCP common header",
+    })?;
+    let (report, report_padding) = ReportPart::parse(first)?;
 
     let mut trailing = Vec::new();
     let mut rtt_echo_seen = false;
     let mut sdes_seen = false;
-    let mut off = head.total;
-    while let Some((mut slot, total)) = next_sub_packet(&bytes[off..], receiver, trailing.len())? {
+    for sub in subs {
+        let mut slot = classify(sub?, receiver, trailing.len())?;
         if let TrailingValue::RttEcho(_) = slot.value {
             if rtt_echo_seen {
                 return Err(Error::DuplicateRttEcho);
@@ -614,14 +404,11 @@ fn walk(bytes: &[u8], receiver: bool) -> Result<CompoundParts> {
         }
         if let TrailingValue::Sdes(_) = slot.value {
             if sdes_seen {
-                // A second SDES is not modelled; preserve it verbatim.
                 slot.value = TrailingValue::Unknown(unknown_from_slot(&slot)?);
-                slot.padding = Vec::new();
             }
             sdes_seen = true;
         }
         trailing.push(slot);
-        off += total;
     }
     Ok(CompoundParts {
         report,
@@ -645,14 +432,16 @@ fn unknown_from_slot(slot: &TrailingSlot) -> Result<UnknownPacket> {
     }
     let mut buffer = alloc::vec![0u8; slot.wire_len()];
     slot.serialize_into(&mut buffer)?;
-    let head = Head::parse(&buffer)?;
-    let payload_end = head.unpadded_end();
-    Ok(UnknownPacket {
-        packet_type: head.packet_type,
-        count: head.count,
-        payload: buffer[RTCP_HEADER_LEN..payload_end].to_vec(),
-        padding: buffer[payload_end..head.total - 1].to_vec(),
+    let sub = CompoundPacket::sub_packets(&buffer)
+        .next()
+        .ok_or(BufferTooShort {
+            need: RTCP_HEADER_LEN,
+            have: buffer.len(),
+            what: "RTCP common header",
+        })??;
+    UnknownPacket::from_sub(sub, slot.position.unwrap_or_default()).map(|unk| UnknownPacket {
         position: slot.position,
+        ..unk
     })
 }
 
@@ -693,20 +482,17 @@ impl RistSenderCompound {
         let mut slots = alloc::vec![TrailingSlot {
             position: free.next(),
             value: TrailingValue::Sdes(build_sdes(self.report.ssrc(), &self.cname)),
-            padding: Vec::new(),
         }];
         if let Some(ref echo) = self.rtt_echo {
             slots.push(TrailingSlot {
                 position: free.next(),
                 value: TrailingValue::RttEcho(echo.clone()),
-                padding: Vec::new(),
             });
         }
         for unk in &self.unknown {
             slots.push(TrailingSlot {
                 position: unk.position,
                 value: TrailingValue::Unknown(unk.clone()),
-                padding: Vec::new(),
             });
         }
         slots.sort_by_key(TrailingSlot::sort_key);
@@ -828,34 +614,29 @@ impl RistReceiverCompound {
         slots.push(TrailingSlot {
             position: free.next(),
             value: TrailingValue::Sdes(build_sdes(self.report.ssrc(), &self.cname)),
-            padding: Vec::new(),
         });
         for nack in &self.nacks {
             slots.push(TrailingSlot {
                 position: free.next(),
                 value: TrailingValue::GenericNack(nack.clone()),
-                padding: Vec::new(),
             });
         }
         for rn in &self.range_nacks {
             slots.push(TrailingSlot {
                 position: free.next(),
                 value: TrailingValue::RangeNack(rn.clone()),
-                padding: rn.padding.clone(),
             });
         }
         if let Some(ref echo) = self.rtt_echo {
             slots.push(TrailingSlot {
                 position: free.next(),
                 value: TrailingValue::RttEcho(echo.clone()),
-                padding: Vec::new(),
             });
         }
         for unk in &self.unknown {
             slots.push(TrailingSlot {
                 position: unk.position,
                 value: TrailingValue::Unknown(unk.clone()),
-                padding: Vec::new(),
             });
         }
         slots.sort_by_key(TrailingSlot::sort_key);
@@ -918,7 +699,7 @@ impl<'a> Parse<'a> for RistReceiverCompound {
                     }
                 }
                 TrailingValue::RangeNack(rn) => {
-                    if slot.padding.is_empty() {
+                    if rn.padding.is_empty() {
                         range_nacks.push(rn.clone());
                     } else {
                         unknown.push(unknown_from_slot(slot)?);

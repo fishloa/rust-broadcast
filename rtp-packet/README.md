@@ -106,7 +106,7 @@ Runnable programs: `build_packet`, `parse_packet`, `build_sender_report`, `parse
 - `payload`: `h264` (`stap_a`, `fu_a`, `reassemble`), `aac` (`au_headers_section`, `fragments`, `reassemble`), `klv` (`fragments`, `reassemble`), `mp2t` (`Packetiser`, `is_aligned_ts`, `ts_payload`, `SyncCheck`, `rtpmap`); the packet bridge to a container's samples belongs to the adapter (`transmux`).
 - `ReorderBuffer<T>` / `Skipped`: the RTP reorder and gap-skip core; the caller owns every policy (waiting, limits, source adoption).
 - `rtcp::CommonHeader` (the §6.1 header codec) and `rtcp::GenericNack` / `rtcp::NackFci`.
-- `payload::av3a`: `AatfFrame`, `AatfFrameHeader`, `packetize`, `Av3aDepacketizer` (capped at 1 MiB by default, `with_max_frame_bytes` to change), `Av3aFmtp`, `CodecNnId`.
+- `payload::av3a`: `AatfFrame`, `AatfFrameHeader`, `packetize`, `Av3aDepacketizer` (`new(max_frame_bytes)`: the caller supplies the cap), `Av3aFmtp`, `CodecNnId`.
 
 ## Design notes
 
