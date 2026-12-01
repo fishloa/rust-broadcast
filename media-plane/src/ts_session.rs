@@ -660,6 +660,10 @@ pub mod test_support {
     const SEGMENT_RING_CAPACITY: usize = 8;
     const EVENT_RING_CAPACITY: usize = 8;
     const PART_RING_CAPACITY: usize = 8;
+    const WAITER_CAPACITY: usize = 4096;
+    const HANDOVER_LOG_CAPACITY: usize = 32;
+    const TRACK_CHANGE_LOG_CAPACITY: usize = 1024;
+    const STALL_INGEST_MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
     /// Frame rate of the synthetic TS stream.
     const FRAME_RATE_FPS: u32 = 30;
@@ -677,12 +681,17 @@ pub mod test_support {
 
     /// A small `TrunkConfig`.
     pub fn trunk_config() -> TrunkConfig {
-        TrunkConfig::default()
-            .with_timed_capacity(nz(TIMED_RING_CAPACITY))
-            .with_sparse_capacity(nz(SPARSE_RING_CAPACITY))
-            .with_segment_capacity(nz(SEGMENT_RING_CAPACITY))
-            .with_event_capacity(nz(EVENT_RING_CAPACITY))
-            .with_part_capacity(nz(PART_RING_CAPACITY))
+        TrunkConfig::new(crate::trunk::TrunkLimits {
+            timed_capacity: nz(TIMED_RING_CAPACITY),
+            sparse_capacity: nz(SPARSE_RING_CAPACITY),
+            segment_capacity: nz(SEGMENT_RING_CAPACITY),
+            event_capacity: nz(EVENT_RING_CAPACITY),
+            part_capacity: nz(PART_RING_CAPACITY),
+            waiter_capacity: nz(WAITER_CAPACITY),
+            handover_log_capacity: nz(HANDOVER_LOG_CAPACITY),
+            track_change_log_capacity: nz(TRACK_CHANGE_LOG_CAPACITY),
+            stall_ingest_max_wait: STALL_INGEST_MAX_WAIT,
+        })
     }
 
     /// A handshake deadline far enough out that it never fires — these
@@ -1034,7 +1043,7 @@ mod tests {
             TsIngestSession::new(crate::ts_session::test_support::session_limits(
                 test_harness::collect::ts_limits(),
             )),
-            crate::IngestConfig::new(handshake()).with_trunk(trunk_config()),
+            crate::IngestConfig::for_test(handshake()).with_trunk(trunk_config()),
         );
 
         // Feed a real muxed TS stream; the driver mints program 0's Trunk
@@ -1074,6 +1083,7 @@ mod tests {
             transmux::VIDEO_CLOCK_TIMESCALE,
             std::time::Duration::from_secs(1),
             std::time::Duration::from_millis(250),
+            test_harness::pending_limits(),
         )
         .expect("segmenter builds from the resolved track spec");
 
@@ -1230,7 +1240,7 @@ mod tests {
             TsIngestSession::new(crate::ts_session::test_support::session_limits(
                 test_harness::collect::ts_limits(),
             )),
-            crate::IngestConfig::new(handshake()).with_trunk(trunk_config()),
+            crate::IngestConfig::for_test(handshake()).with_trunk(trunk_config()),
         );
         driver.feed(&ts, Timestamp::ZERO);
         assert!(

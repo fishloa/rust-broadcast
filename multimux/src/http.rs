@@ -555,7 +555,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn a_cold_egress_is_prepared_off_the_async_worker() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            crate::source::base_trunk_config()
                 .with_timed_capacity(nz(8))
                 .with_sparse_capacity(nz(8))
                 .with_segment_capacity(nz(4))
@@ -602,7 +602,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn one_routes_slow_prepare_does_not_delay_another_route() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            crate::source::base_trunk_config()
                 .with_timed_capacity(nz(8))
                 .with_sparse_capacity(nz(8))
                 .with_segment_capacity(nz(4))
@@ -704,7 +704,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn more_blocking_requests_than_part_capacity_all_park_and_answer() {
         assert_all_parked_requests_answer_without_polling(
-            TrunkConfig::default()
+            crate::source::base_trunk_config()
                 .with_timed_capacity(nz(8))
                 .with_sparse_capacity(nz(8))
                 .with_segment_capacity(nz(4))
@@ -719,7 +719,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn requests_beyond_the_waiter_cap_park_and_answer() {
         assert_all_parked_requests_answer_without_polling(
-            TrunkConfig::default()
+            crate::source::base_trunk_config()
                 .with_timed_capacity(nz(8))
                 .with_sparse_capacity(nz(8))
                 .with_segment_capacity(nz(4))
@@ -803,7 +803,7 @@ mod tests {
 
     fn small_trunk() -> Arc<Trunk> {
         Trunk::new(
-            TrunkConfig::default()
+            crate::source::base_trunk_config()
                 .with_timed_capacity(nz(8))
                 .with_sparse_capacity(nz(8))
                 .with_segment_capacity(nz(4))

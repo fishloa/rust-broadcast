@@ -109,6 +109,10 @@ const TS_PROBE_BACKLOG_TOTAL_BYTES: usize = 64 * 1024 * 1024;
 /// value the demuxer used before it became the caller's.
 const TS_UNATTRIBUTED_BYTES: usize = 4 * 1024 * 1024;
 
+/// Queued `InputDegraded` events a TS input's demuxer keeps before it counts
+/// and drops the rest: 1,048,576.
+const TS_DEGRADED_EVENTS_MAX: usize = 1024 * 1024;
+
 /// The TS demux bounds of every TS-carrying input: the route's PES ceiling
 /// (`max_ingest_pes_unit_bytes`, where a route that sets none holds a unit
 /// without a ceiling) and this crate's backlog bounds.
@@ -120,6 +124,7 @@ pub(crate) fn ts_demux_limits(
         TS_PROBE_BACKLOG_BYTES,
         TS_PROBE_BACKLOG_TOTAL_BYTES,
         TS_UNATTRIBUTED_BYTES,
+        TS_DEGRADED_EVENTS_MAX,
     )
 }
 
@@ -317,7 +322,21 @@ fn source_nz(n: usize) -> std::num::NonZeroUsize {
 /// headroom for a sample-level consumer (a push tap, a DVR cursor) rather
 /// than for the pipeline itself.
 const LIVE_TIMED_CAPACITY: usize = 64;
+const LIVE_WAITER_CAPACITY: usize = 65_536;
+const MAX_PROGRAMS_PER_SESSION: usize = 64;
+
+/// Source reconnects a cursor may fall behind before it reports the lost
+/// discontinuity as `Lagged`: 32.
+const HANDOVER_LOG_CAPACITY: usize = 32;
+
+/// Track-change markers a trunk keeps before the oldest is evicted: 1024.
+const TRACK_CHANGE_LOG_CAPACITY: usize = 1024;
+
+/// How long a segment publish stalled behind an archive pin waits before it
+/// evicts anyway: 30 s.
+const STALL_INGEST_MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 const LIVE_SPARSE_CAPACITY: usize = 16;
+const BASE_SEGMENT_CAPACITY: usize = 8;
 const LIVE_EVENT_CAPACITY: usize = 64;
 const LIVE_PART_CAPACITY: usize = 64;
 
@@ -329,12 +348,51 @@ const LIVE_PART_CAPACITY: usize = 64;
 pub(crate) fn live_trunk_config(
     window_segments: std::num::NonZeroUsize,
 ) -> media_plane::trunk::TrunkConfig {
-    media_plane::trunk::TrunkConfig::default()
+    crate::source::base_trunk_config()
         .with_timed_capacity(source_nz(LIVE_TIMED_CAPACITY))
         .with_sparse_capacity(source_nz(LIVE_SPARSE_CAPACITY))
         .with_segment_capacity(window_segments)
         .with_event_capacity(source_nz(LIVE_EVENT_CAPACITY))
         .with_part_capacity(source_nz(LIVE_PART_CAPACITY))
+}
+
+/// The ring bounds every trunk starts from before a route sets its own:
+/// 64 timed, 16 sparse, 8 segment, 64 event and 64 part entries, and 65,536
+/// concurrent waiters.
+pub(crate) const BASE_TRUNK_LIMITS: media_plane::trunk::TrunkLimits =
+    media_plane::trunk::TrunkLimits {
+        timed_capacity: const_nz(LIVE_TIMED_CAPACITY),
+        sparse_capacity: const_nz(LIVE_SPARSE_CAPACITY),
+        segment_capacity: const_nz(BASE_SEGMENT_CAPACITY),
+        event_capacity: const_nz(LIVE_EVENT_CAPACITY),
+        part_capacity: const_nz(LIVE_PART_CAPACITY),
+        waiter_capacity: const_nz(LIVE_WAITER_CAPACITY),
+        handover_log_capacity: const_nz(HANDOVER_LOG_CAPACITY),
+        track_change_log_capacity: const_nz(TRACK_CHANGE_LOG_CAPACITY),
+        stall_ingest_max_wait: STALL_INGEST_MAX_WAIT,
+    };
+
+pub(crate) const fn const_nz(n: usize) -> std::num::NonZeroUsize {
+    match std::num::NonZeroUsize::new(n) {
+        Some(n) => n,
+        None => std::num::NonZeroUsize::MIN,
+    }
+}
+
+pub(crate) fn base_trunk_config() -> media_plane::trunk::TrunkConfig {
+    media_plane::trunk::TrunkConfig::new(BASE_TRUNK_LIMITS)
+}
+
+/// An ingest configuration for `handshake` over [`base_trunk_config`], with
+/// 64 programs per session.
+pub(crate) fn base_ingest_config(
+    handshake: media_plane::ingress::HandshakePolicy,
+) -> media_plane::ingress::IngestConfig {
+    media_plane::ingress::IngestConfig::new(
+        handshake,
+        base_trunk_config(),
+        source_nz(MAX_PROGRAMS_PER_SESSION),
+    )
 }
 
 /// [`live_trunk_config`] for a window given as a plain count (at least 1).
@@ -601,7 +659,7 @@ mod driver_progress_tests {
     }
 
     fn trunk_config() -> TrunkConfig {
-        TrunkConfig::default()
+        crate::source::base_trunk_config()
             .with_timed_capacity(nz(4))
             .with_sparse_capacity(nz(4))
             .with_segment_capacity(nz(4))
@@ -674,9 +732,9 @@ mod driver_progress_tests {
         let session = dialer.dial().unwrap();
         IngestDriver::new(
             session,
-            media_plane::IngestConfig::new(HandshakePolicy::establish_by(Timestamp::from_nanos(
-                u64::MAX,
-            )))
+            crate::source::base_ingest_config(HandshakePolicy::establish_by(
+                Timestamp::from_nanos(u64::MAX),
+            ))
             .with_trunk(trunk_config())
             .with_max_programs(nz(4)),
         )
@@ -853,9 +911,9 @@ mod driver_progress_tests {
         };
         let mut driver = IngestDriver::new(
             session,
-            media_plane::IngestConfig::new(HandshakePolicy::establish_by(Timestamp::from_nanos(
-                u64::MAX,
-            )))
+            crate::source::base_ingest_config(HandshakePolicy::establish_by(
+                Timestamp::from_nanos(u64::MAX),
+            ))
             .with_trunk(trunk_config())
             .with_max_programs(nz(4)),
         );
@@ -941,7 +999,7 @@ mod advance_route_tests {
             TsIngestSession::new(media_plane::ts_session::test_support::session_limits(
                 test_harness::collect::ts_limits(),
             )),
-            media_plane::IngestConfig::new(handshake()).with_trunk(trunk_config()),
+            crate::source::base_ingest_config(handshake()).with_trunk(trunk_config()),
         );
         let mut progress = DriverProgress::new();
 
@@ -1024,7 +1082,7 @@ mod metric_tests {
         use media_plane::ts_session::TsIngestSession;
 
         let config = || {
-            media_plane::IngestConfig::new(HandshakePolicy::establish_by(
+            crate::source::base_ingest_config(HandshakePolicy::establish_by(
                 broadcast_common::Timestamp::from_nanos(u64::MAX),
             ))
             .with_trunk(pull_trunk_config(8))

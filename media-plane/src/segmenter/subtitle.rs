@@ -1045,7 +1045,7 @@ mod tests {
 
     fn subtitle_trunk() -> Arc<Trunk> {
         Trunk::new(
-            crate::trunk::TrunkConfig::default()
+            crate::trunk::TrunkConfig::for_test()
                 .with_timed_capacity(std::num::NonZeroUsize::MIN.saturating_add(63))
                 .with_sparse_capacity(std::num::NonZeroUsize::MIN.saturating_add(15))
                 .with_segment_capacity(std::num::NonZeroUsize::MIN.saturating_add(15))

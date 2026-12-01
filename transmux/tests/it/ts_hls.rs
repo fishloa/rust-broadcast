@@ -529,8 +529,14 @@ fn whole_media_segmentation_is_byte_identical_to_the_batch_packager() {
 fn configured_media_sequence_is_rendered() {
     let ir = demux(&load_ts());
     let specs: Vec<transmux::TrackSpec> = ir.tracks.iter().map(|t| t.spec.clone()).collect();
-    let mut seg = transmux::StreamingTsHlsSegmenter::with_start_sequence(specs, 6, usize::MAX, 42)
-        .expect("segmenter");
+    let mut seg = transmux::StreamingTsHlsSegmenter::with_start_sequence(
+        specs,
+        6,
+        usize::MAX,
+        42,
+        test_harness::pending_limits(),
+    )
+    .expect("segmenter");
     let outputs =
         test_harness::collect::drive(&mut seg, &ir, broadcast_common::stage::Timestamp::ZERO)
             .expect("segment media");

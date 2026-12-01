@@ -9,7 +9,7 @@ use bytes::Bytes;
 use dvr_runtime::fs::{FsArchive, FsError, FsRecorder, LockRetry, RecorderSlot};
 use dvr_runtime::{ArchiveContainer, ArchiveName, RecorderFeed, WriterEvent};
 use media_plane::ids::SegmentSeq;
-use media_plane::trunk::{ArchiveOverrun, SegmentEntry, Trunk, TrunkConfig};
+use media_plane::trunk::{ArchiveOverrun, SegmentEntry, Trunk};
 
 use crate::support::{cleanup, config, periods, temp_dir};
 
@@ -18,7 +18,7 @@ const CAPACITY: usize = 4;
 fn trunk() -> Arc<Trunk> {
     let n = NonZeroUsize::new(CAPACITY).expect("nonzero");
     Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_segment_capacity(n)
             .with_timed_capacity(n)
             .with_sparse_capacity(n)
@@ -445,7 +445,7 @@ fn a_moved_archive_keeps_the_init_of_each_backlog_segment() {
     let root = temp_dir("slot-move-init");
     let n = NonZeroUsize::new(CAPACITY).expect("nonzero");
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_segment_capacity(n)
             .with_timed_capacity(n)
             .with_sparse_capacity(n)

@@ -14,7 +14,7 @@ use test_harness::collect::{Collected as Media, CollectedTrack as Track};
 use transmux::TrackId;
 use transmux::ll_hls::{CutPlan, LlHlsSegmenter, PartCut, PartInfo, SegmentInfo};
 use transmux::pipeline::TrackSpec;
-use transmux::segmenter::MAX_PENDING_SAMPLES_PER_TRACK;
+const MAX_PENDING_SAMPLES_PER_TRACK: usize = 7200;
 use transmux::{
     CodecConfig, Error, Sample, Severity, validate::SegmentOrigin, validate_init_segment,
     validate_media_segment,
@@ -124,6 +124,7 @@ fn run_follower(
         movie_ts,
         SEGMENT_TARGET,
         PART_TARGET,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
     )
     .unwrap();
     let init = f.init_segment().unwrap();
@@ -144,6 +145,7 @@ fn leader_plans(video: &Track, movie_ts: Timescale) -> Vec<CutPlan> {
         movie_ts,
         SEGMENT_TARGET,
         PART_TARGET,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
     )
     .unwrap();
     l.record_cuts();
@@ -533,6 +535,7 @@ fn pending_buffer_cap_is_a_typed_error_at_the_exact_limit() {
         movie_ts,
         SEGMENT_TARGET,
         PART_TARGET,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
     )
     .unwrap();
     f.follow(plan(1, 0)).unwrap();
@@ -549,7 +552,7 @@ fn pending_buffer_cap_is_a_typed_error_at_the_exact_limit() {
         err,
         Error::InvalidInput(
             "follower segmenter pending buffer full: no boundary received within \
-             MAX_PENDING_SAMPLES_PER_TRACK samples"
+             the caller's pending limit"
         )
     );
 }
@@ -563,6 +566,7 @@ fn follow_rejects_invalid_plans_with_typed_errors() {
             movie_ts,
             SEGMENT_TARGET,
             PART_TARGET,
+            test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
         )
         .unwrap()
     };
@@ -613,6 +617,7 @@ fn follower_push_rejects_a_sample_without_dts() {
         movie_ts,
         SEGMENT_TARGET,
         PART_TARGET,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
     )
     .unwrap();
     f.follow(plan(1, 0)).unwrap();
@@ -631,6 +636,7 @@ fn flush_with_buffered_samples_and_no_plan_is_an_error() {
         movie_ts,
         SEGMENT_TARGET,
         PART_TARGET,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
     )
     .unwrap();
     f.follow(plan(1, 0)).unwrap();
@@ -669,6 +675,7 @@ fn follower_with_origin(origin_frame: i64) -> LlHlsSegmenter {
         movie_ts,
         SEGMENT_TARGET,
         PART_TARGET,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
     )
     .unwrap();
     f.set_timeline_origin(leader_ticks(origin_frame * AAC_FRAME_TICKS), LEADER_SCALE);
@@ -733,6 +740,7 @@ fn incremental_part_cuts_match_whole_segment() {
             ir.movie_timescale,
             SEGMENT_TARGET,
             PART_TARGET,
+            test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
         )
         .unwrap()
     };
@@ -811,8 +819,14 @@ fn incremental_part_cuts_match_whole_segment() {
 
 fn part_follower() -> LlHlsSegmenter {
     let (audio, movie_ts) = audio_template();
-    LlHlsSegmenter::with_part_target(vec![audio.spec], movie_ts, SEGMENT_TARGET, PART_TARGET)
-        .unwrap()
+    LlHlsSegmenter::with_part_target(
+        vec![audio.spec],
+        movie_ts,
+        SEGMENT_TARGET,
+        PART_TARGET,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
+    )
+    .unwrap()
 }
 
 #[test]
@@ -1053,6 +1067,7 @@ fn follow_part_refuses_whole_segment_followers_and_keeps_incremental_ones() {
                 movie_ts,
                 SEGMENT_TARGET,
                 PART_TARGET,
+                test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
             )
             .unwrap(),
             audio,
@@ -1100,6 +1115,7 @@ fn follower_part_omits_a_track_with_no_sample_before_the_boundary() {
         movie_ts,
         SEGMENT_TARGET,
         PART_TARGET,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
     )
     .unwrap();
     f.follow_part(
@@ -1180,6 +1196,7 @@ fn a_track_with_no_samples_never_enters_the_origin_anchor() {
         movie_ts,
         SEGMENT_TARGET,
         PART_TARGET,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
     )
     .unwrap();
     f.set_timeline_origin(0, LEADER_SCALE);
@@ -1208,6 +1225,7 @@ fn a_silent_segment_reanchors_the_next_tracks_tfdt() {
         movie_ts,
         SEGMENT_TARGET,
         PART_TARGET,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
     )
     .unwrap();
     f.set_timeline_origin(0, LEADER_SCALE);
@@ -1254,6 +1272,7 @@ fn follower_segment_tfdt_accumulates_sample_durations_not_dts_steps() {
         movie_ts,
         SEGMENT_TARGET,
         PART_TARGET,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
     )
     .unwrap();
     f.set_timeline_origin(0, LEADER_SCALE);
@@ -1297,6 +1316,7 @@ fn flush_with_nothing_buffered_and_no_plan_is_ok() {
         movie_ts,
         SEGMENT_TARGET,
         PART_TARGET,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
     )
     .unwrap();
     f.follow(plan(1, 0)).unwrap();
@@ -1312,9 +1332,14 @@ fn flush_with_nothing_buffered_and_no_plan_is_ok() {
     assert!(f.take_ready_segments().is_empty());
 
     let (audio, movie_ts) = audio_template();
-    let mut fresh =
-        LlHlsSegmenter::with_part_target(vec![audio.spec], movie_ts, SEGMENT_TARGET, PART_TARGET)
-            .unwrap();
+    let mut fresh = LlHlsSegmenter::with_part_target(
+        vec![audio.spec],
+        movie_ts,
+        SEGMENT_TARGET,
+        PART_TARGET,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
+    )
+    .unwrap();
     assert!(fresh.flush().is_ok());
 }
 

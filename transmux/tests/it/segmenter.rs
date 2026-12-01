@@ -89,6 +89,7 @@ fn synthetic_cuts_are_exact_and_lossless() {
         vec![video_track(), audio_track()],
         timescale(1000),
         Duration::from_millis(300),
+        test_harness::pending_limits(),
     )
     .unwrap();
 
@@ -226,6 +227,7 @@ fn single_segment_is_byte_identical_to_batch_builder() {
         vec![video_track(), audio_track()],
         timescale(1000),
         Duration::from_secs(1000),
+        test_harness::pending_limits(),
     )
     .unwrap();
     for v in &vid {
@@ -246,24 +248,42 @@ fn single_segment_is_byte_identical_to_batch_builder() {
 #[test]
 fn rejects_bad_construction() {
     assert!(
-        Segmenter::new(vec![], timescale(1000), Duration::from_secs(2)).is_err(),
+        Segmenter::new(
+            vec![],
+            timescale(1000),
+            Duration::from_secs(2),
+            test_harness::pending_limits()
+        )
+        .is_err(),
         "empty tracks"
     );
     assert!(
-        Segmenter::new(vec![video_track()], timescale(1000), Duration::ZERO).is_err(),
+        Segmenter::new(
+            vec![video_track()],
+            timescale(1000),
+            Duration::ZERO,
+            test_harness::pending_limits()
+        )
+        .is_err(),
         "zero duration"
     );
     assert!(
         Segmenter::new(
             vec![video_track(), video_track()],
             timescale(1000),
-            Duration::from_secs(2)
+            Duration::from_secs(2),
+            test_harness::pending_limits()
         )
         .is_err(),
         "duplicate track_id"
     );
-    let mut seg =
-        Segmenter::new(vec![video_track()], timescale(1000), Duration::from_secs(2)).unwrap();
+    let mut seg = Segmenter::new(
+        vec![video_track()],
+        timescale(1000),
+        Duration::from_secs(2),
+        test_harness::pending_limits(),
+    )
+    .unwrap();
     assert!(
         crate::segmenter_stage::feed(
             &mut seg,
@@ -445,6 +465,7 @@ fn real_fixture_remux_is_lossless_and_parseable() {
         vec![vtrack, atrack],
         timescale(1000),
         Duration::from_millis(500),
+        test_harness::pending_limits(),
     )
     .unwrap();
     let init = seg.init_segment().expect("init");

@@ -916,7 +916,7 @@ mod tests {
         use std::num::NonZeroUsize;
         let nz = |n| NonZeroUsize::new(n).unwrap();
         let trunk = media_plane::trunk::Trunk::new(
-            media_plane::trunk::TrunkConfig::default()
+            crate::source::base_trunk_config()
                 .with_timed_capacity(nz(64))
                 .with_sparse_capacity(nz(64))
                 .with_segment_capacity(nz(64))

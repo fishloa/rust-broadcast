@@ -364,19 +364,3 @@ pub fn advance_offsets(offsets: &mut [i64], ranges: &[PassRange]) -> Result<(), 
     }
     Ok(())
 }
-
-/// The most samples one drain of a paced `FileIngestSession` hands out
-/// before the controller loop gets control back (then the next iteration
-/// continues). A stall (a slow disk, a busy blocking pool) makes a whole
-/// stretch of the file due at once; without a bound a single drain could
-/// publish all of it, and any ring sized to absorb that would have to be sized
-/// to the file.
-pub const MAX_SAMPLES_PER_DRAIN: usize = 256;
-
-/// The sample-ring depth a file route's `Trunk` needs: a few drains' worth,
-/// **independent of the file's length** (audit r07-O4, issue #1083). The old
-/// sizing, one entry per sample in the file plus 64, assumed the file was
-/// published all at once, which the paced session stopped doing; it made a
-/// route's memory grow with the file for no reader's benefit, since the
-/// segmenter's cursor drains the ring every iteration.
-pub const FILE_TIMED_RING: usize = MAX_SAMPLES_PER_DRAIN * 4;

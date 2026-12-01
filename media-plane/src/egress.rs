@@ -639,7 +639,7 @@ mod tests {
     #[test]
     fn served_egress_resolves_once_populated_and_awaits_bounded_before_that() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(10))
                 .with_sparse_capacity(nz(10))
                 .with_segment_capacity(nz(4))
@@ -736,7 +736,7 @@ mod tests {
     #[test]
     fn push_egress_streams_every_sample_in_order() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(100))
                 .with_sparse_capacity(nz(10))
                 .with_segment_capacity(nz(4))
@@ -906,7 +906,7 @@ mod tests {
         // Capacity 2: publishing 3 segments while pinned overflows by
         // exactly 1, forcing `ArchiveOverrun::Gap` (the default) to fire.
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(10))
                 .with_sparse_capacity(nz(10))
                 .with_segment_capacity(nz(2))
@@ -953,7 +953,7 @@ mod tests {
         // executor, this whole module would fail to compile as a plain
         // `#[test]` fn (no `async fn` bodies, no `.await` anywhere above).
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))

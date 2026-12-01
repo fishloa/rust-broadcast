@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::support::shared_it::nz;
-use media_plane::trunk::{Trunk, TrunkConfig};
+use media_plane::trunk::Trunk;
 use multimux::config::{PushFormat, ReconnectPolicy};
 use multimux::push::{PushTransport, drive_push};
 
@@ -53,7 +53,7 @@ fn zero_backoff() -> ReconnectPolicy {
 #[tokio::test(start_paused = true)]
 async fn a_push_with_no_free_waiter_slot_returns_promptly_on_cancel() {
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(1))
             .with_sparse_capacity(nz(1))
             .with_segment_capacity(nz(1))
@@ -101,7 +101,7 @@ async fn a_push_with_no_free_waiter_slot_returns_promptly_on_cancel() {
 #[tokio::test(start_paused = true)]
 async fn freeing_a_slot_wakes_a_parked_push() {
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(1))
             .with_sparse_capacity(nz(1))
             .with_segment_capacity(nz(1))

@@ -1,9 +1,9 @@
-//! Opt-in cap on queued `InputDegraded` events (issue #1352).
+//! Caller-supplied cap on queued `InputDegraded` events (issue #1352).
 //!
 //! `StreamingTsDemux`'s event queue is only emptied by `poll_event()`; on a
 //! lossy input a caller that never drains it grows memory linearly. The cap is
-//! opt-in (`with_max_degraded_events`), counts what it drops, never touches any
-//! other event kind, and leaves the default (uncapped) behaviour unchanged.
+//! `TsDemuxLimits::max_degraded_events`, counts what it drops and never touches
+//! any other event kind.
 //!
 //! Real fixture: `fixtures/ts/h264-aac.ts` with every 7th packet's sync byte
 //! broken (about 14% loss), so the demuxer emits a real stream of `SyncLoss`
@@ -13,6 +13,7 @@ use transmux::ts_demux::{DemuxEvent, StreamingTsDemux};
 
 const PACKET: usize = 188;
 const BREAK_EVERY: usize = 7;
+const PROBE_BYTES: usize = 4 << 20;
 
 fn lossy_input() -> Vec<u8> {
     let mut data = test_fixtures::read("ts/h264-aac.ts");
@@ -22,6 +23,16 @@ fn lossy_input() -> Vec<u8> {
         }
     }
     data
+}
+
+fn limits(max_degraded_events: usize) -> transmux::ts_demux::TsDemuxLimits {
+    transmux::ts_demux::TsDemuxLimits::new(
+        core::num::NonZeroUsize::MAX,
+        PROBE_BYTES,
+        usize::MAX,
+        PROBE_BYTES,
+        max_degraded_events,
+    )
 }
 
 fn is_degraded(e: &DemuxEvent) -> bool {
@@ -75,11 +86,7 @@ fn cap_bounds_undrained_queue_and_counts_overflow() {
     let total_degraded = all.iter().filter(|e| is_degraded(e)).count();
     assert!(total_degraded > CAP * 3);
 
-    let (capped, dropped) = run(
-        StreamingTsDemux::new(test_harness::collect::ts_limits()).with_max_degraded_events(CAP),
-        &data,
-        false,
-    );
+    let (capped, dropped) = run(StreamingTsDemux::new(limits(CAP)), &data, false);
     let kept = capped.iter().filter(|e| is_degraded(e)).count();
     assert_eq!(kept, CAP, "queue holds exactly the cap");
     assert_eq!(
@@ -102,11 +109,7 @@ fn drained_caller_is_unaffected_by_a_generous_cap() {
         &data,
         true,
     );
-    let (capped, dropped) = run(
-        StreamingTsDemux::new(test_harness::collect::ts_limits()).with_max_degraded_events(1000),
-        &data,
-        true,
-    );
+    let (capped, dropped) = run(StreamingTsDemux::new(limits(1000)), &data, true);
     // Draining after each feed keeps the queue under the cap, so nothing is
     // lost: same event count, same degradations.
     assert_eq!(

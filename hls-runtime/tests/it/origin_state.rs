@@ -20,7 +20,7 @@ use hls_runtime::server::{
 };
 use media_plane::egress::{AwaitPolicy, EgressResponse, ServedEgress};
 use media_plane::ids::{PartIndex, SegmentSeq};
-use media_plane::trunk::{PartEntry, SegmentEntry, SegmentWriter, Trunk, TrunkConfig};
+use media_plane::trunk::{PartEntry, SegmentEntry, SegmentWriter, Trunk};
 
 fn nz(n: usize) -> NonZeroUsize {
     NonZeroUsize::new(n).expect("non-zero")
@@ -28,7 +28,7 @@ fn nz(n: usize) -> NonZeroUsize {
 
 fn new_trunk(capacity: usize) -> (Arc<Trunk>, SegmentWriter) {
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(8))
             .with_segment_capacity(nz(capacity))

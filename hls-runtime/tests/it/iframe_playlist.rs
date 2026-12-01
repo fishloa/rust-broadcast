@@ -15,7 +15,7 @@ use hls_runtime::server::{
 use isobmff::movie_fragment::MovieFragmentBox;
 use media_plane::egress::{AwaitPolicy, EgressResponse, ServedEgress};
 use media_plane::ids::SegmentSeq;
-use media_plane::trunk::{SegmentEntry, SegmentWriter, Trunk, TrunkConfig};
+use media_plane::trunk::{SegmentEntry, SegmentWriter, Trunk};
 use transmux::Container;
 use transmux::TrackId;
 use transmux::pipeline::{
@@ -28,7 +28,7 @@ fn nz(n: usize) -> NonZeroUsize {
 
 fn trunk_with() -> (Arc<Trunk>, SegmentWriter) {
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(8))
             .with_segment_capacity(nz(64))
@@ -594,7 +594,7 @@ fn iframe_msn_with_part_is_served() {
 #[test]
 fn iframe_ts_origin_not_found() {
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(8))
             .with_segment_capacity(nz(64))

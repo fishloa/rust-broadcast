@@ -173,7 +173,7 @@ mod tests {
     #[test]
     fn a_drained_queue_is_empty_with_no_stall_clock() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(8))
                 .with_sparse_capacity(nz(8))
                 .with_segment_capacity(nz(8))
@@ -195,7 +195,7 @@ mod tests {
     #[test]
     fn a_deep_queue_behind_a_stalled_pin_expires_it_and_drains() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(8))
                 .with_sparse_capacity(nz(8))
                 .with_segment_capacity(nz(1))

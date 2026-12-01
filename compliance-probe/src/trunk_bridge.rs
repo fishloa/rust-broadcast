@@ -218,7 +218,7 @@ fn unrolled_target_is_in_past(target: u64, now: u64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use media_plane::{Trunk, TrunkConfig};
+    use media_plane::Trunk;
     use mpeg_ts::ts::TS_PACKET_SIZE;
     use std::num::NonZeroUsize;
     use std::sync::Arc;
@@ -230,7 +230,7 @@ mod tests {
 
     fn small_trunk() -> Arc<Trunk> {
         Trunk::new(
-            TrunkConfig::default()
+            test_harness::plane::trunk_config()
                 .with_timed_capacity(nz(8))
                 .with_sparse_capacity(nz(8))
                 .with_segment_capacity(nz(8))

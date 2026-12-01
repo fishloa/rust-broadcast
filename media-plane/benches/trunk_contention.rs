@@ -12,7 +12,7 @@ use transmux::TrackId;
 
 use bytes::Bytes;
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use media_plane::{RetentionClass, Trunk, TrunkConfig};
+use media_plane::{RetentionClass, Trunk};
 use transmux::Sample;
 
 const READER_COUNTS: [usize; 4] = [1, 4, 16, 64];
@@ -25,7 +25,7 @@ fn nz(n: usize) -> NonZeroUsize {
 
 fn publish_with_readers(readers: usize, iters: u64) -> Duration {
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(4096))
             .with_sparse_capacity(nz(64))
             .with_segment_capacity(nz(8))

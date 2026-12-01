@@ -1,16 +1,16 @@
-//! #2944: the cold-window cap's numeric value is what bounds the ledger's
-//! lifetime, so it is pinned literally, with both edges of the accept/refuse
-//! boundary and the error's own labels.
+//! #2944: the caller's cold-window cap is what bounds the ledger's lifetime,
+//! so both edges of the accept/refuse boundary and the error's own labels are
+//! pinned.
 
 #![cfg(feature = "std")]
 
 use std::time::Duration;
 
 use media_plane::Retention;
-use media_plane::retention::{
-    MAX_COLD_WINDOW, RetentionConfigError, RetentionDriver, SegmentSink, SinkOutcome,
-};
-use media_plane::trunk::{ArchiveOverrun, SegmentEntry, Trunk, TrunkConfig};
+use media_plane::retention::{RetentionConfigError, RetentionDriver, SegmentSink, SinkOutcome};
+use media_plane::trunk::{ArchiveOverrun, SegmentEntry, Trunk};
+
+const MAX_COLD_WINDOW: Duration = Duration::from_secs(2_592_000);
 
 struct DiscardSink;
 
@@ -28,24 +28,23 @@ fn tiered(cold_window: Duration) -> Retention {
 }
 
 #[test]
-fn the_cold_window_cap_is_thirty_days() {
-    assert_eq!(MAX_COLD_WINDOW, Duration::from_secs(2_592_000));
-    assert_eq!(MAX_COLD_WINDOW, Duration::from_secs(30 * 24 * 60 * 60));
-}
-
-#[test]
 fn a_cold_window_at_the_cap_is_accepted() {
-    let trunk = Trunk::new(TrunkConfig::default());
-    let driver = RetentionDriver::new(&trunk, tiered(MAX_COLD_WINDOW), DiscardSink)
-        .expect("the cap's own window is accepted");
+    let trunk = Trunk::new(test_harness::plane::trunk_config());
+    let driver = RetentionDriver::new(
+        &trunk,
+        tiered(MAX_COLD_WINDOW),
+        DiscardSink,
+        MAX_COLD_WINDOW,
+    )
+    .expect("the cap's own window is accepted");
     assert!(driver.is_some(), "Tiered builds a driver");
 }
 
 #[test]
 fn one_second_past_the_cap_is_refused_with_its_labels() {
-    let trunk = Trunk::new(TrunkConfig::default());
+    let trunk = Trunk::new(test_harness::plane::trunk_config());
     let over = MAX_COLD_WINDOW + Duration::from_secs(1);
-    let err = RetentionDriver::new(&trunk, tiered(over), DiscardSink)
+    let err = RetentionDriver::new(&trunk, tiered(over), DiscardSink, MAX_COLD_WINDOW)
         .err()
         .expect("a window past the cap is refused");
     assert_eq!(
@@ -86,11 +85,12 @@ fn pending_len_tracks_a_stuck_hand_off() {
     }
 
     let busy = Arc::new(AtomicBool::new(true));
-    let trunk = Trunk::new(TrunkConfig::default());
+    let trunk = Trunk::new(test_harness::plane::trunk_config());
     let mut driver = RetentionDriver::new(
         &trunk,
         tiered(Duration::from_secs(10)),
         ToggleSink(busy.clone()),
+        MAX_COLD_WINDOW,
     )
     .expect("an in-range window is accepted")
     .expect("Tiered builds a driver");

@@ -75,7 +75,7 @@ fn driver_backed_route_serves_real_media_through_ll_hls() {
         TsIngestSession::new(media_plane::ts_session::test_support::session_limits(
             test_harness::collect::ts_limits(),
         )),
-        media_plane::IngestConfig::new(handshake()).with_trunk(trunk_config()),
+        crate::source::base_ingest_config(handshake()).with_trunk(trunk_config()),
     );
     let mut published = HashSet::new();
     let mut segmenters = HashMap::new();
@@ -118,8 +118,8 @@ fn burst_driver(frames: u32) -> IngestDriver<TsIngestSession> {
         TsIngestSession::new(media_plane::ts_session::test_support::session_limits(
             test_harness::collect::ts_limits(),
         )),
-        media_plane::IngestConfig::new(handshake()).with_trunk(
-            media_plane::trunk::TrunkConfig::default()
+        crate::source::base_ingest_config(handshake()).with_trunk(
+            crate::source::base_trunk_config()
                 .with_timed_capacity(ring(8192))
                 .with_sparse_capacity(ring(64))
                 .with_segment_capacity(ring(8))
@@ -217,7 +217,7 @@ fn drive_program_segmenters_bumps_parts_and_segments_produced_counters() {
         TsIngestSession::new(media_plane::ts_session::test_support::session_limits(
             test_harness::collect::ts_limits(),
         )),
-        media_plane::IngestConfig::new(handshake()).with_trunk(trunk_config()),
+        crate::source::base_ingest_config(handshake()).with_trunk(trunk_config()),
     );
     let mut published = HashSet::new();
     let mut segmenters = HashMap::new();
@@ -282,7 +282,7 @@ fn samples_published_in_the_same_feed_as_new_program_are_still_segmented() {
         TsIngestSession::new(media_plane::ts_session::test_support::session_limits(
             test_harness::collect::ts_limits(),
         )),
-        media_plane::IngestConfig::new(handshake()).with_trunk(trunk_config()),
+        crate::source::base_ingest_config(handshake()).with_trunk(trunk_config()),
     );
     let mut published = HashSet::new();
     let mut segmenters = HashMap::new();
@@ -321,7 +321,7 @@ fn segmenter_feeds_the_same_trunk_the_driver_writes_samples_into() {
         TsIngestSession::new(media_plane::ts_session::test_support::session_limits(
             test_harness::collect::ts_limits(),
         )),
-        media_plane::IngestConfig::new(handshake()).with_trunk(trunk_config()),
+        crate::source::base_ingest_config(handshake()).with_trunk(trunk_config()),
     );
     let mut published = HashSet::new();
     let mut segmenters = HashMap::new();
@@ -454,7 +454,7 @@ fn two_programs_on_one_route_segment_independently() {
     );
     let mut driver = IngestDriver::new(
         TwoProgramSession::new(),
-        media_plane::IngestConfig::new(handshake()).with_trunk(trunk_config()),
+        crate::source::base_ingest_config(handshake()).with_trunk(trunk_config()),
     );
     let mut published = HashSet::new();
     let mut segmenters = HashMap::new();
@@ -601,7 +601,7 @@ fn ts_hls_mpts_route_serves_each_program_as_its_own_single_pmt_playlist() {
     .with_container(Container::MpegTs);
     let mut driver = IngestDriver::new(
         TwoProgramSession::new(),
-        media_plane::IngestConfig::new(handshake()).with_trunk(trunk_config()),
+        crate::source::base_ingest_config(handshake()).with_trunk(trunk_config()),
     );
     let mut published = HashSet::new();
     let mut segmenters = HashMap::new();
@@ -783,7 +783,7 @@ fn new_tracks_media_appears_in_output_after_mid_stream_addition() {
     );
     let mut driver = IngestDriver::new(
         TrackChangeSession::new(),
-        media_plane::IngestConfig::new(handshake()).with_trunk(trunk_config()),
+        crate::source::base_ingest_config(handshake()).with_trunk(trunk_config()),
     );
     let mut published = HashSet::new();
     let mut segmenters = HashMap::new();
@@ -882,7 +882,7 @@ fn existing_tracks_are_uninterrupted_across_mid_stream_addition() {
     );
     let mut driver = IngestDriver::new(
         TrackChangeSession::new(),
-        media_plane::IngestConfig::new(handshake()).with_trunk(trunk_config()),
+        crate::source::base_ingest_config(handshake()).with_trunk(trunk_config()),
     );
     let mut published = HashSet::new();
     let mut segmenters = HashMap::new();
@@ -970,7 +970,7 @@ fn track_change_lands_on_segment_boundary() {
     );
     let mut driver = IngestDriver::new(
         TrackChangeSession::new(),
-        media_plane::IngestConfig::new(handshake()).with_trunk(trunk_config()),
+        crate::source::base_ingest_config(handshake()).with_trunk(trunk_config()),
     );
     let mut published = HashSet::new();
     let mut segmenters = HashMap::new();
@@ -1029,7 +1029,7 @@ fn dash_output_logs_and_continues_on_mid_stream_addition() {
     );
     let mut driver = IngestDriver::new(
         TrackChangeSession::new(),
-        media_plane::IngestConfig::new(handshake()).with_trunk(trunk_config()),
+        crate::source::base_ingest_config(handshake()).with_trunk(trunk_config()),
     );
     let mut published = HashSet::new();
     let mut segmenters = HashMap::new();
@@ -1253,7 +1253,7 @@ impl GapRig {
             .with_container(container),
             driver: IngestDriver::new(
                 GapSession::new(),
-                media_plane::IngestConfig::new(handshake()).with_trunk(trunk_config()),
+                crate::source::base_ingest_config(handshake()).with_trunk(trunk_config()),
             ),
             published: HashSet::new(),
             segmenters: HashMap::new(),
@@ -1397,14 +1397,14 @@ fn ts_hls_route_through_an_empty_track_set_and_back_shows_gap() {
 #[test]
 fn program_segmenter_notes_each_segments_start_media_time() {
     use media_plane::segmenter::SegmenterEvent;
-    use media_plane::trunk::{EventAnchor, RetentionClass, TrunkConfig};
+    use media_plane::trunk::{EventAnchor, RetentionClass};
     use timed_metadata::MediaTime;
 
     // A bare trunk with the real video track (90000 ticks/s == the event
     // ring's own 90 kHz clock), and a sample ring large enough to retain
     // every frame (the segmenter subscribes from the backlog).
     let trunk = media_plane::trunk::Trunk::new(
-        TrunkConfig::default()
+        crate::source::base_trunk_config()
             .with_timed_capacity(nz(512))
             .with_sparse_capacity(nz(16))
             .with_segment_capacity(nz(8))
@@ -1554,7 +1554,7 @@ fn mpts_programs_segment_independently() {
     );
     let mut driver = IngestDriver::new(
         MptsSession::new(),
-        media_plane::IngestConfig::new(handshake()).with_trunk(trunk_config()),
+        crate::source::base_ingest_config(handshake()).with_trunk(trunk_config()),
     );
     let mut published = HashSet::new();
     let mut segmenters = HashMap::new();
@@ -1593,7 +1593,7 @@ fn ts_hls_mpts_serves_one_pmt_per_program() {
     );
     let mut driver = IngestDriver::new(
         MptsSession::new(),
-        media_plane::IngestConfig::new(handshake()).with_trunk(trunk_config()),
+        crate::source::base_ingest_config(handshake()).with_trunk(trunk_config()),
     );
     let mut published = HashSet::new();
     let mut segmenters = HashMap::new();
@@ -1631,7 +1631,7 @@ fn ts_hls_mpts_serves_one_pmt_per_program() {
 /// that segment's reported start on the source 90 kHz clock.
 fn jump_source_starts(jump: i64) -> Vec<Option<u64>> {
     let trunk = media_plane::trunk::Trunk::new(
-        media_plane::trunk::TrunkConfig::default()
+        crate::source::base_trunk_config()
             .with_timed_capacity(nz(256))
             .with_sparse_capacity(nz(64))
             .with_segment_capacity(nz(16))
@@ -1704,9 +1704,9 @@ fn a_forward_pts_step_reanchors_the_source_clock() {
 /// `TrunkConfig` capacities.
 #[test]
 fn sibling_trunk_built_by_the_host_carries_the_routes_trunk_config() {
-    use media_plane::trunk::{Trunk, TrunkConfig};
+    use media_plane::trunk::Trunk;
 
-    let trunk_config = TrunkConfig::default()
+    let trunk_config = crate::source::base_trunk_config()
         .with_timed_capacity(nz(7))
         .with_sparse_capacity(nz(11))
         .with_segment_capacity(nz(13))
@@ -1946,7 +1946,7 @@ fn an_input_damage_report_reaches_the_route_metrics() {
         DamageSession {
             report: Some(report),
         },
-        media_plane::IngestConfig::new(handshake()).with_trunk(trunk_config()),
+        crate::source::base_ingest_config(handshake()).with_trunk(trunk_config()),
     );
     driver.feed(b"x", Timestamp::from_nanos(0));
     let mut published = HashSet::new();
@@ -2040,7 +2040,7 @@ fn the_damage_counter_states_the_input_kind() {
             DamageSession {
                 report: Some(report),
             },
-            media_plane::IngestConfig::new(handshake()).with_trunk(trunk_config()),
+            crate::source::base_ingest_config(handshake()).with_trunk(trunk_config()),
         );
         driver.feed(b"x", Timestamp::from_nanos(0));
         let mut published = HashSet::new();
@@ -2075,7 +2075,7 @@ fn an_idle_route_creates_no_production_counters() {
         TsIngestSession::new(media_plane::ts_session::test_support::session_limits(
             test_harness::collect::ts_limits(),
         )),
-        media_plane::IngestConfig::new(handshake()).with_trunk(trunk_config()),
+        crate::source::base_ingest_config(handshake()).with_trunk(trunk_config()),
     );
     let mut segmenters = HashMap::new();
     assert!(!drive_program_segmenters(&driver, &route, &mut segmenters));
@@ -2111,7 +2111,7 @@ fn flushing_a_finished_program_counts_its_parts_and_segments() {
         TsIngestSession::new(media_plane::ts_session::test_support::session_limits(
             test_harness::collect::ts_limits(),
         )),
-        media_plane::IngestConfig::new(handshake()).with_trunk(trunk_config()),
+        crate::source::base_ingest_config(handshake()).with_trunk(trunk_config()),
     );
     let mut published = HashSet::new();
     let mut segmenters = HashMap::new();

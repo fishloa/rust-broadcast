@@ -20,7 +20,7 @@ use hls_runtime::server::{
 };
 use media_plane::egress::{AwaitPolicy, EgressResponse, ServedEgress};
 use media_plane::ids::SegmentSeq;
-use media_plane::trunk::{EventAnchor, SegmentEntry, SegmentWriter, Trunk, TrunkConfig};
+use media_plane::trunk::{EventAnchor, SegmentEntry, SegmentWriter, Trunk};
 use timed_metadata::{MediaTime, TimeAnchor};
 
 const UTC_EPOCH_MS: i64 = 1_000_000_000_000;
@@ -32,7 +32,7 @@ fn nz(n: usize) -> NonZeroUsize {
 
 fn trunk_with(capacity: usize) -> (Arc<Trunk>, SegmentWriter) {
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(8))
             .with_segment_capacity(nz(capacity))

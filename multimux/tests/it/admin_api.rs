@@ -31,7 +31,7 @@ use broadcast_common::{Demand, Stage, Timestamp};
 use media_plane::ingress::{
     Dialer, HandshakePolicy, IngestDriver, IngestSession, ProgramId, SessionEvent,
 };
-use media_plane::trunk::{RetentionClass, TrunkConfig};
+use media_plane::trunk::RetentionClass;
 use multimux::config::{
     AdminSpec, Config, DEFAULT_HEALTHY_CONNECTION, InputSpec, OutputAuthSpec, Route,
 };
@@ -188,7 +188,7 @@ impl Dialer for InstantDialer {
 async fn run_instant(route_handle: Arc<RouteHandle>) -> multimux::Result<()> {
     let mut dialer = InstantDialer;
     let session = dialer.dial().unwrap_or_else(|never| match never {});
-    let trunk_config = TrunkConfig::default()
+    let trunk_config = test_harness::plane::trunk_config()
         .with_timed_capacity(nz(64))
         .with_sparse_capacity(nz(16))
         .with_segment_capacity(nz(8))
@@ -197,7 +197,7 @@ async fn run_instant(route_handle: Arc<RouteHandle>) -> multimux::Result<()> {
     let handshake = HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX));
     let mut driver: IngestDriver<InstantSession> = IngestDriver::new(
         session,
-        media_plane::IngestConfig::new(handshake).with_trunk(trunk_config),
+        test_harness::plane::ingest_config(handshake).with_trunk(trunk_config),
     );
     let mut progress = DriverProgress::new();
     driver.feed(&[], Timestamp::from_nanos(0));
@@ -212,7 +212,7 @@ async fn run_instant(route_handle: Arc<RouteHandle>) -> multimux::Result<()> {
 async fn run_hold(route_handle: Arc<RouteHandle>) -> multimux::Result<()> {
     let mut dialer = InstantDialer;
     let session = dialer.dial().unwrap_or_else(|never| match never {});
-    let trunk_config = TrunkConfig::default()
+    let trunk_config = test_harness::plane::trunk_config()
         .with_timed_capacity(nz(64))
         .with_sparse_capacity(nz(16))
         .with_segment_capacity(nz(8))
@@ -221,7 +221,7 @@ async fn run_hold(route_handle: Arc<RouteHandle>) -> multimux::Result<()> {
     let handshake = HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX));
     let mut driver: IngestDriver<InstantSession> = IngestDriver::new(
         session,
-        media_plane::IngestConfig::new(handshake).with_trunk(trunk_config),
+        test_harness::plane::ingest_config(handshake).with_trunk(trunk_config),
     );
     let mut progress = DriverProgress::new();
     driver.feed(&[], Timestamp::from_nanos(0));
@@ -301,7 +301,7 @@ async fn run_ticker_variant(route_handle: Arc<RouteHandle>, variant: u8) -> mult
         frame: 0,
         variant,
     };
-    let trunk_config = TrunkConfig::default()
+    let trunk_config = test_harness::plane::trunk_config()
         .with_timed_capacity(nz(256))
         .with_sparse_capacity(nz(16))
         .with_segment_capacity(nz(16))
@@ -310,7 +310,7 @@ async fn run_ticker_variant(route_handle: Arc<RouteHandle>, variant: u8) -> mult
     let handshake = HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX));
     let mut driver: IngestDriver<TickerSession> = IngestDriver::new(
         session,
-        media_plane::IngestConfig::new(handshake).with_trunk(trunk_config),
+        test_harness::plane::ingest_config(handshake).with_trunk(trunk_config),
     );
     let mut progress = DriverProgress::new();
     let mut ticker = tokio::time::interval(Duration::from_millis(1000 / 30));
@@ -1357,7 +1357,7 @@ fn republishing_the_same_trunk_is_not_a_rival_publisher() {
     let _guard = tracing_lock();
     install_tracing_capture();
     let route = RouteHandle::new(multimux::route::RouteConfig::default());
-    let trunk = Arc::new(Trunk::new(TrunkConfig::default()));
+    let trunk = Arc::new(Trunk::new(test_harness::plane::trunk_config()));
     route.publish_program(ProgramId(0), Arc::clone(&trunk));
     clear_captured_events();
     route.publish_program(ProgramId(0), Arc::clone(&trunk));

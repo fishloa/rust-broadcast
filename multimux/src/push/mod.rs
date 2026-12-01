@@ -852,7 +852,6 @@ pub async fn drive_push<T: PushTransport>(
 mod tests {
     use super::*;
     use crate::config::ReconnectPolicy;
-    use media_plane::trunk::TrunkConfig;
 
     fn policy(max_attempts: Option<std::num::NonZeroU32>) -> ReconnectPolicy {
         let mut policy = ReconnectPolicy::default();
@@ -917,7 +916,7 @@ mod tests {
     #[tokio::test(start_paused = true, flavor = "current_thread")]
     async fn drive_push_yields_when_no_listener_slot_is_free() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            crate::source::base_trunk_config()
                 .with_timed_capacity(nz(1))
                 .with_sparse_capacity(nz(1))
                 .with_segment_capacity(nz(1))
@@ -1130,7 +1129,7 @@ mod tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
         DRIVE_PUSH_TURNS.store(0, Ordering::Relaxed);
-        let trunk = Trunk::new(TrunkConfig::default().with_segment_capacity(nz(64)));
+        let trunk = Trunk::new(crate::source::base_trunk_config().with_segment_capacity(nz(64)));
         // A live sample stream: every `trunk.listen()` resolves at once, so
         // the loop's own 250 ms wake-up cap is not what paces it.
         let publish_cancel = CancellationToken::new();
@@ -1247,7 +1246,7 @@ mod tests {
             }
         }
 
-        let trunk = Trunk::new(TrunkConfig::default());
+        let trunk = Trunk::new(crate::source::base_trunk_config());
         let cancel = CancellationToken::new();
         let reconnect =
             ReconnectPolicy::doubling(Duration::from_millis(10), Duration::from_millis(10));

@@ -177,7 +177,7 @@ pub(crate) async fn ingest_run(
         TsIngestSession::new(media_plane::ts_session::test_support::session_limits(
             test_harness::collect::ts_limits(),
         )),
-        media_plane::IngestConfig::new(HandshakePolicy::establish_by(
+        crate::source::base_ingest_config(HandshakePolicy::establish_by(
             broadcast_common::Timestamp::from_nanos(u64::MAX),
         ))
         .with_trunk(crate::source::pull_trunk_config(8)),
@@ -363,7 +363,7 @@ pub(crate) fn record_archive_run(
     segments: &[(u32, u8)],
 ) {
     use media_plane::ids::SegmentSeq;
-    use media_plane::trunk::{SegmentEntry, Trunk, TrunkConfig};
+    use media_plane::trunk::{SegmentEntry, Trunk};
 
     let config = crate::dvr::DvrConfig::default()
         .with_enabled(true)
@@ -371,7 +371,7 @@ pub(crate) fn record_archive_run(
         .with_retention_periods(16)
         .to_archive_config(container, std::time::Duration::from_secs(3), offset)
         .expect("archive config");
-    let trunk = Arc::new(Trunk::new(TrunkConfig::default()));
+    let trunk = Arc::new(Trunk::new(crate::source::base_trunk_config()));
     let writer = trunk.segment_writer().expect("segment writer");
     let mut recorder = dvr_runtime::fs::FsRecorder::new(
         root,

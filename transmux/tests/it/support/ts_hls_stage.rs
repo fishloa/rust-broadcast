@@ -48,7 +48,13 @@ pub struct HlsOutput {
 /// Segment `media` into classic TS-HLS with a VOD playlist.
 pub fn hls(media: &Media, target_secs: u32) -> HlsOutput {
     let specs: Vec<transmux::TrackSpec> = media.tracks.iter().map(|t| t.spec.clone()).collect();
-    let mut seg = StreamingTsHlsSegmenter::new(specs, target_secs, usize::MAX).expect("segmenter");
+    let mut seg = StreamingTsHlsSegmenter::new(
+        specs,
+        target_secs,
+        usize::MAX,
+        test_harness::pending_limits(),
+    )
+    .expect("segmenter");
     let outputs =
         test_harness::collect::drive(&mut seg, media, Timestamp::ZERO).expect("segment media");
     let mut segments = Vec::new();

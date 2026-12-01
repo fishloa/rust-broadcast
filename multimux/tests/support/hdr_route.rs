@@ -10,7 +10,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use broadcast_hls::MediaPlaylist;
 use media_plane::ProgramId;
-use media_plane::trunk::{RetentionClass, Trunk, TrunkConfig};
+use media_plane::trunk::{RetentionClass, Trunk};
 use test_fixtures::process::msv;
 use tower::ServiceExt;
 use transmux::pipeline::{Sample, TrackSpec};
@@ -63,7 +63,7 @@ pub fn load(fixture: &str) -> Vec<Source> {
 pub fn new_trunk() -> Arc<Trunk> {
     let nz = |n: usize| NonZeroUsize::new(n).expect("non-zero");
     Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(RING))
             .with_sparse_capacity(nz(64))
             .with_segment_capacity(nz(WINDOW_SEGMENTS))

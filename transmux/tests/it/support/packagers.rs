@@ -138,7 +138,12 @@ pub fn smooth_parts(
             .iter()
             .map(|t| (t.spec.timescale, t.samples.as_slice())),
     );
-    let mut segmenter = transmux::SmoothSegmenter::new(specs(media), origin, target)?;
+    let mut segmenter = transmux::SmoothSegmenter::new(
+        specs(media),
+        origin,
+        target,
+        test_harness::pending_limits(),
+    )?;
     let outputs = drive(&mut segmenter, media, broadcast_common::Timestamp::ZERO)?;
     let mut log = SegmentSummaryLog::with_capacity(LogCapacity::Unbounded);
     let mut segments = Vec::new();

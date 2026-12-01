@@ -42,7 +42,7 @@ use transmux::ll_dash::LlSegmenter;
 use transmux::ll_hls::LlHlsSegmenter;
 use transmux::mux_stage::SegmentOut;
 use transmux::pipeline::DataCarriage;
-use transmux::segmenter::MAX_PENDING_SAMPLES_PER_TRACK;
+const MAX_PENDING_SAMPLES_PER_TRACK: usize = 7200;
 use transmux::ts_hls::StreamingTsHlsSegmenter;
 use transmux::{CodecConfig, Sample, Segmenter, TrackSpec};
 
@@ -215,8 +215,13 @@ fn drain(seg: &mut transmux::LlSegmenter) -> Vec<bytes::Bytes> {
 
 #[test]
 fn c1_zero_duration_anchor_still_cuts_segments_in_cmaf_segmenter() {
-    let mut seg = Segmenter::new(vec![avc_track(1)], TS_TIMESCALE, Duration::from_secs(1))
-        .expect("construct");
+    let mut seg = Segmenter::new(
+        vec![avc_track(1)],
+        TS_TIMESCALE,
+        Duration::from_secs(1),
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
+    )
+    .expect("construct");
     for s in zero_duration_stream(C1_FRAMES) {
         crate::segmenter_stage::feed(&mut seg, TrackId::new(1), s).expect("push");
     }
@@ -237,8 +242,13 @@ fn c1_zero_duration_anchor_tfdt_advances_across_segments() {
     // The same stall also pinned every segment's `tfdt` at 0, because
     // `base_decode` was a plain duration sum. Each segment must open later on
     // the media timeline than the one before it.
-    let mut seg = Segmenter::new(vec![avc_track(1)], TS_TIMESCALE, Duration::from_secs(1))
-        .expect("construct");
+    let mut seg = Segmenter::new(
+        vec![avc_track(1)],
+        TS_TIMESCALE,
+        Duration::from_secs(1),
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
+    )
+    .expect("construct");
     let mut bases = Vec::new();
     for s in zero_duration_stream(C1_FRAMES) {
         crate::segmenter_stage::feed(&mut seg, TrackId::new(1), s).expect("push");
@@ -269,6 +279,7 @@ fn c1_zero_duration_anchor_still_cuts_segments_in_ll_dash() {
         Duration::from_secs(1),
         10,
         transmux::segment_log::LogCapacity::Unbounded,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
     )
     .expect("construct");
     for s in zero_duration_stream(C1_FRAMES) {
@@ -295,6 +306,7 @@ fn c1_zero_duration_anchor_still_cuts_parts_and_segments_in_ll_hls() {
         TS_TIMESCALE,
         Duration::from_secs(1),
         Duration::from_millis(250),
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
     )
     .expect("construct");
     for s in zero_duration_stream(C1_FRAMES) {
@@ -317,8 +329,13 @@ fn c1_zero_duration_anchor_still_cuts_parts_and_segments_in_ll_hls() {
 
 #[test]
 fn c1_zero_duration_anchor_still_cuts_segments_in_streaming_ts_hls() {
-    let mut seg = StreamingTsHlsSegmenter::new(vec![avc_track(1)], 1, usize::MAX)
-        .expect("construct: video is anchor-capable");
+    let mut seg = StreamingTsHlsSegmenter::new(
+        vec![avc_track(1)],
+        1,
+        usize::MAX,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
+    )
+    .expect("construct: video is anchor-capable");
     for s in zero_duration_stream(C1_FRAMES) {
         // Pre-fix this call *errored* on the first sample: the streaming
         // TS-HLS path rejected `duration: None` outright and only tolerated
@@ -349,7 +366,12 @@ fn section_only_track_set_is_rejected_by_every_segmenter() {
 
     assert!(
         matches!(
-            Segmenter::new(tracks(), TS_TIMESCALE, Duration::from_secs(1)),
+            Segmenter::new(
+                tracks(),
+                TS_TIMESCALE,
+                Duration::from_secs(1),
+                test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK)
+            ),
             Err(transmux::error::Error::InvalidInput(..))
         ),
         "CMAF Segmenter must refuse a track set with no anchor-capable track"
@@ -361,7 +383,8 @@ fn section_only_track_set_is_rejected_by_every_segmenter() {
                 TS_TIMESCALE,
                 Duration::from_secs(1),
                 1,
-                transmux::segment_log::LogCapacity::Unbounded
+                transmux::segment_log::LogCapacity::Unbounded,
+                test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK)
             ),
             Err(transmux::error::Error::InvalidInput(..))
         ),
@@ -373,7 +396,8 @@ fn section_only_track_set_is_rejected_by_every_segmenter() {
                 tracks(),
                 TS_TIMESCALE,
                 Duration::from_secs(1),
-                Duration::from_millis(250)
+                Duration::from_millis(250),
+                test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK)
             ),
             Err(transmux::error::Error::InvalidInput(..))
         ),
@@ -381,7 +405,12 @@ fn section_only_track_set_is_rejected_by_every_segmenter() {
     );
     assert!(
         matches!(
-            StreamingTsHlsSegmenter::new(tracks(), 1, 4),
+            StreamingTsHlsSegmenter::new(
+                tracks(),
+                1,
+                4,
+                test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK)
+            ),
             Err(transmux::error::Error::InvalidInput(..))
         ),
         "streaming TS-HLS already refused it; it must keep doing so"
@@ -430,8 +459,13 @@ where
 #[test]
 fn c2_infinite_gop_is_bounded_in_cmaf_segmenter() {
     let samples = infinite_gop_stream();
-    let mut seg = Segmenter::new(vec![avc_track(1)], TS_TIMESCALE, Duration::from_secs(1))
-        .expect("construct");
+    let mut seg = Segmenter::new(
+        vec![avc_track(1)],
+        TS_TIMESCALE,
+        Duration::from_secs(1),
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
+    )
+    .expect("construct");
     let (accepted, saw_saturated) = drive_until_rejected(&mut seg, samples.len(), |s, i| {
         crate::segmenter_stage::feed(s, TrackId::new(1), samples[i].clone())
     });
@@ -468,6 +502,7 @@ fn c2_infinite_gop_is_bounded_in_ll_dash() {
         Duration::from_secs(1),
         MAX_PENDING_SAMPLES_PER_TRACK * 2,
         transmux::segment_log::LogCapacity::Unbounded,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
     )
     .expect("construct");
     let (accepted, saw_saturated) = drive_until_rejected(&mut seg, samples.len(), |s, i| {
@@ -485,6 +520,7 @@ fn c2_infinite_gop_is_bounded_in_ll_hls() {
         TS_TIMESCALE,
         Duration::from_secs(1),
         Duration::from_millis(250),
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
     )
     .expect("construct");
     let (accepted, saw_saturated) = drive_until_rejected(&mut seg, samples.len(), |s, i| {
@@ -502,6 +538,7 @@ fn ll_dash_demand_flips_at_the_pending_bound_not_before() {
         Duration::from_secs(3600),
         usize::MAX,
         transmux::segment_log::LogCapacity::Unbounded,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
     )
     .expect("construct");
     for i in 0..MAX_PENDING_SAMPLES_PER_TRACK - 1 {
@@ -534,6 +571,7 @@ fn ll_hls_demand_flips_at_the_pending_bound_not_before() {
         TS_TIMESCALE,
         Duration::from_secs(3600),
         Duration::from_secs(3600),
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
     )
     .expect("construct");
     for i in 0..MAX_PENDING_SAMPLES_PER_TRACK - 1 {
@@ -562,8 +600,13 @@ fn ll_hls_demand_flips_at_the_pending_bound_not_before() {
 #[test]
 fn c2_infinite_gop_is_bounded_in_streaming_ts_hls() {
     let samples = infinite_gop_stream();
-    let mut seg =
-        StreamingTsHlsSegmenter::new(vec![avc_track(1)], 1, usize::MAX).expect("construct");
+    let mut seg = StreamingTsHlsSegmenter::new(
+        vec![avc_track(1)],
+        1,
+        usize::MAX,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
+    )
+    .expect("construct");
     let (accepted, saw_saturated) = drive_until_rejected(&mut seg, samples.len(), |s, i| {
         Stage::feed(
             s,
@@ -611,6 +654,7 @@ fn hevc_video_after_audio_is_still_the_anchor_and_parts_report_real_independence
         TS_TIMESCALE,
         Duration::from_secs(1),
         Duration::from_millis(250),
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
     )
     .expect("construct with an HEVC anchor");
 
@@ -662,6 +706,7 @@ fn hevc_video_after_audio_is_still_the_anchor_and_parts_report_real_independence
         Duration::from_secs(1),
         4,
         transmux::segment_log::LogCapacity::Unbounded,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
     )
     .expect("construct");
     // `part_target_secs`-free check: the anchor is the video track iff pushing
@@ -736,6 +781,7 @@ fn section_sample_lands_in_the_same_segment_batch_and_streaming() {
         vec![avc_track(VIDEO_ID), scte35_track(SCTE_ID)],
         1,
         usize::MAX,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
     )
     .expect("construct");
     let mut streamed: Vec<Vec<u8>> = Vec::new();
@@ -779,4 +825,48 @@ fn section_sample_lands_in_the_same_segment_batch_and_streaming() {
         batch_idx > 0,
         "a cue at {CUE_DTS} ticks belongs well past segment 0, not in it"
     );
+}
+
+const BYTE_BOUND_SAMPLES: usize = 100;
+
+fn byte_bound() -> transmux::segmenter::PendingLimits {
+    let sample_len = nal_payload(false).len();
+    transmux::segmenter::PendingLimits {
+        max_samples: core::num::NonZeroUsize::MAX,
+        max_bytes: core::num::NonZeroUsize::new(sample_len * BYTE_BOUND_SAMPLES)
+            .expect("non-zero byte bound"),
+    }
+}
+
+#[test]
+fn pending_byte_bound_stops_every_segmenter_long_before_the_sample_bound() {
+    let samples = infinite_gop_stream();
+
+    let mut cmaf = Segmenter::new(
+        vec![avc_track(1)],
+        TS_TIMESCALE,
+        Duration::from_secs(1),
+        byte_bound(),
+    )
+    .expect("construct");
+    let (accepted, saturated) = drive_until_rejected(&mut cmaf, samples.len(), |s, i| {
+        crate::segmenter_stage::feed(s, TrackId::new(1), samples[i].clone())
+    });
+    assert_eq!(accepted, BYTE_BOUND_SAMPLES, "Segmenter");
+    assert!(saturated);
+
+    let mut ll_dash = LlSegmenter::new(
+        vec![avc_track(1)],
+        TS_TIMESCALE,
+        Duration::from_secs(1),
+        MAX_PENDING_SAMPLES_PER_TRACK * 2,
+        transmux::segment_log::LogCapacity::Unbounded,
+        byte_bound(),
+    )
+    .expect("construct");
+    let (accepted, saturated) = drive_until_rejected(&mut ll_dash, samples.len(), |s, i| {
+        s.push(TrackId::new(1), samples[i].clone())
+    });
+    assert_eq!(accepted, BYTE_BOUND_SAMPLES, "LlSegmenter");
+    assert!(saturated);
 }

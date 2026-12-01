@@ -59,6 +59,32 @@ pub(crate) const PUBLISH_QUEUE_MAX_SEGMENTS: usize = 8;
 /// force-expires it: 30 s.
 pub(crate) const PUBLISH_QUEUE_MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// Leader segment durations a program segmenter remembers to size gap
+/// placeholders: 512.
+const LEADER_DURATION_HISTORY: usize = 512;
+
+/// Samples one track may hold un-cut while waiting for a sync sample: 7200,
+/// 60 s of an anchor at 120 frames a second.
+const PENDING_MAX_SAMPLES: usize = 7200;
+
+/// Coded bytes one track may hold un-cut while waiting for a sync sample:
+/// 512 MiB.
+const PENDING_MAX_BYTES: usize = 512 * 1024 * 1024;
+
+const fn non_zero(n: usize) -> std::num::NonZeroUsize {
+    match std::num::NonZeroUsize::new(n) {
+        Some(n) => n,
+        None => std::num::NonZeroUsize::MIN,
+    }
+}
+
+/// The un-cut bounds of every segmenter this server builds.
+pub(crate) const PENDING_LIMITS: transmux::segmenter::PendingLimits =
+    transmux::segmenter::PendingLimits {
+        max_samples: non_zero(PENDING_MAX_SAMPLES),
+        max_bytes: non_zero(PENDING_MAX_BYTES),
+    };
+
 /// The pending-publish queue bounds of every segmenter and follower.
 pub(crate) const PUBLISH_QUEUE_LIMITS: media_plane::publish_queue::PublishQueueLimits =
     media_plane::publish_queue::PublishQueueLimits {
@@ -77,6 +103,9 @@ pub(crate) const SEGMENTER_LIMITS: media_plane::segmenter::program::SegmenterLim
             None => std::num::NonZeroUsize::MIN,
         },
         publish: PUBLISH_QUEUE_LIMITS,
+        pending: PENDING_LIMITS,
+        trunk: super::BASE_TRUNK_LIMITS,
+        leader_duration_history: LEADER_DURATION_HISTORY,
     };
 
 impl RouteHandle {

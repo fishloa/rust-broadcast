@@ -3378,7 +3378,7 @@ mod program_registry_tests {
     /// registry.
     fn test_trunk() -> Arc<Trunk> {
         Trunk::new(
-            TrunkConfig::default()
+            crate::source::base_trunk_config()
                 .with_timed_capacity(nz(1))
                 .with_sparse_capacity(nz(1))
                 .with_segment_capacity(nz(1))
@@ -5940,7 +5940,7 @@ mod program_registry_tests {
         let ts_bytes = std::fs::read(test_fixtures::path("ts/tnt-5w-12732v-isi6-10s.ts"))
             .expect("read genuine DVB-T capture");
         let tmp = dvr_test_dir("foreign-lock");
-        let foreign_trunk = Arc::new(Trunk::new(TrunkConfig::default()));
+        let foreign_trunk = Arc::new(Trunk::new(crate::source::base_trunk_config()));
         let foreign = dvr_runtime::fs::FsRecorder::new(
             &tmp,
             crate::dvr::archive_name("held").expect("name"),

@@ -50,9 +50,14 @@ fn stream(bytes: &[u8]) -> Streamed {
 }
 
 fn segments(streamed: &Streamed) -> Vec<Vec<u8>> {
-    let mut seg = StreamingTsHlsSegmenter::new(streamed.specs.clone(), TARGET_SECS, usize::MAX)
-        .expect("segmenter")
-        .with_cut_policy(SegmentCutPolicy::AnyRap);
+    let mut seg = StreamingTsHlsSegmenter::new(
+        streamed.specs.clone(),
+        TARGET_SECS,
+        usize::MAX,
+        test_harness::pending_limits(),
+    )
+    .expect("segmenter")
+    .with_cut_policy(SegmentCutPolicy::AnyRap);
     let known: Vec<TrackId> = streamed.specs.iter().map(|s| s.track_id).collect();
     let mut out = Vec::new();
     for (track_id, sample) in &streamed.events {
@@ -158,8 +163,13 @@ fn catch_up_segmenter() -> (StreamingTsHlsSegmenter, TrackId, TrackId) {
     let video = crate::hub_fixtures::video_track();
     let audio = crate::hub_fixtures::audio_track();
     let (vid, aud) = (video.track_id, audio.track_id);
-    let seg = StreamingTsHlsSegmenter::new(vec![video, audio], TARGET_SECS, usize::MAX)
-        .expect("construct");
+    let seg = StreamingTsHlsSegmenter::new(
+        vec![video, audio],
+        TARGET_SECS,
+        usize::MAX,
+        test_harness::pending_limits(),
+    )
+    .expect("construct");
     (seg, vid, aud)
 }
 
@@ -237,8 +247,13 @@ fn a_track_that_has_delivered_no_media_never_defers_the_cut() {
             },
         },
     );
-    let mut seg = StreamingTsHlsSegmenter::new(vec![video, audio, data], TARGET_SECS, usize::MAX)
-        .expect("construct");
+    let mut seg = StreamingTsHlsSegmenter::new(
+        vec![video, audio, data],
+        TARGET_SECS,
+        usize::MAX,
+        test_harness::pending_limits(),
+    )
+    .expect("construct");
 
     push_video_frames(&mut seg, vid, 11, 0);
     assert!(
@@ -276,8 +291,13 @@ fn a_non_anchor_section_track_with_samples_never_defers_the_cut() {
             },
         },
     );
-    let mut seg = StreamingTsHlsSegmenter::new(vec![audio, data], TARGET_SECS, usize::MAX)
-        .expect("construct");
+    let mut seg = StreamingTsHlsSegmenter::new(
+        vec![audio, data],
+        TARGET_SECS,
+        usize::MAX,
+        test_harness::pending_limits(),
+    )
+    .expect("construct");
 
     // A section sample has no timing and no duration; the track has therefore
     // "delivered media" but can never carry a decode time of its own.

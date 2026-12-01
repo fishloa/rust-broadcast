@@ -166,7 +166,7 @@ pub fn present_segment(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use media_plane::trunk::TrunkConfig;
+
     use std::num::NonZeroUsize;
     use std::sync::Arc;
     use timed_metadata::{MediaDuration, MediaTime};
@@ -181,7 +181,7 @@ mod tests {
 
     fn trunk_with_event_capacity(capacity: usize) -> Arc<Trunk> {
         Trunk::new(
-            TrunkConfig::default()
+            test_harness::plane::trunk_config()
                 .with_timed_capacity(nz(8))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))

@@ -13,7 +13,7 @@ use axum::Router;
 use axum::http::StatusCode;
 use media_plane::ProgramId;
 use media_plane::segmenter::ProgramSegmenter;
-use media_plane::trunk::{RetentionClass, Trunk, TrunkConfig};
+use media_plane::trunk::{RetentionClass, Trunk};
 use multimux::origin::{AppState, router};
 use multimux::output::Output;
 use multimux::output::dash::DashOutput;
@@ -93,7 +93,7 @@ fn rig_from(
     outputs: Vec<Arc<dyn Output>>,
 ) -> Rig {
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(RING))
             .with_sparse_capacity(nz(64))
             .with_segment_capacity(nz(64))

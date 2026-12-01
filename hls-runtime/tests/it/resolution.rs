@@ -11,7 +11,7 @@ use std::num::NonZeroUsize;
 use broadcast_bitstream::facts::AspectRatioIdc;
 use broadcast_hls::MasterPlaylist;
 use hls_runtime::server::{HlsOrigin, HlsOriginConfig};
-use media_plane::trunk::{Trunk, TrunkConfig};
+use media_plane::trunk::Trunk;
 use transmux::Container;
 use transmux::{CodecConfig, TrackSpec};
 
@@ -21,7 +21,7 @@ fn nz(n: usize) -> NonZeroUsize {
 
 fn origin() -> HlsOrigin {
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(8))
             .with_segment_capacity(nz(8))
@@ -160,7 +160,7 @@ fn first_video_track_by_track_id_wins_resolution() {
 #[test]
 fn set_init_reset_clears_resolution() {
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(8))
             .with_segment_capacity(nz(8))

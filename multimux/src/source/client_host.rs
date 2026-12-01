@@ -1088,8 +1088,8 @@ mod tests {
         );
         let mut driver = IngestDriver::new(
             EventIngest::new(),
-            media_plane::IngestConfig::new(handshake()).with_trunk(
-                media_plane::trunk::TrunkConfig::default()
+            crate::source::base_ingest_config(handshake()).with_trunk(
+                crate::source::base_trunk_config()
                     .with_timed_capacity(ring(8192))
                     .with_sparse_capacity(ring(64))
                     .with_segment_capacity(ring(8))
@@ -1226,8 +1226,8 @@ mod tests {
     fn test_driver() -> IngestDriver<EventIngest> {
         IngestDriver::new(
             EventIngest::new(),
-            media_plane::IngestConfig::new(media_plane::ts_session::test_support::handshake())
-                .with_trunk(media_plane::trunk::TrunkConfig::default()),
+            crate::source::base_ingest_config(media_plane::ts_session::test_support::handshake())
+                .with_trunk(crate::source::base_trunk_config()),
         )
     }
 

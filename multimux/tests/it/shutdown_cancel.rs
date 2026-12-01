@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use media_plane::trunk::{Trunk, TrunkConfig};
+use media_plane::trunk::Trunk;
 use multimux::config::{PushFormat, ReconnectPolicy};
 use multimux::push::{PushTransport, drive_push};
 
@@ -74,7 +74,7 @@ impl PushTransport for NeverConnect {
 fn test_trunk() -> Arc<Trunk> {
     let cap = NonZeroUsize::new(8).unwrap();
     Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(cap)
             .with_sparse_capacity(cap)
             .with_segment_capacity(cap)

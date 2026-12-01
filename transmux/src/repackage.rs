@@ -47,7 +47,7 @@ use crate::error::{Error, Result};
 use crate::ir::{DemuxEvent, Sample, TrackId, TrackSpec};
 use crate::mp4_demux::{Mp4Demux, Mp4DemuxConfig};
 use crate::mux_stage::{MuxChain, MuxInput, MuxOutput, Passthrough};
-use crate::segmenter::{Segmenter, choose_anchor};
+use crate::segmenter::{PendingLimits, Segmenter, choose_anchor};
 
 /// A repackaging driver: demux fragmented MP4 → optional track-select → optional
 /// trim → resegment at a new target duration → CMAF segments.
@@ -57,8 +57,8 @@ use crate::segmenter::{Segmenter, choose_anchor};
 ///
 /// ```no_run
 /// use transmux::Repackage;
-/// # fn f(fmp4: &[u8], limits: isobmff::Limits) -> transmux::Result<()> {
-/// let out = Repackage::new(core::time::Duration::from_secs(2), limits) // 2-second target segments
+/// # fn f(fmp4: &[u8], limits: isobmff::Limits, pending: transmux::segmenter::PendingLimits) -> transmux::Result<()> {
+/// let out = Repackage::new(core::time::Duration::from_secs(2), limits, pending) // 2-second target segments
 ///     .select_tracks(&[0])               // keep only track 0 (video)
 ///     .run(fmp4)?;
 /// let _init = out.init_segment;
@@ -69,6 +69,7 @@ use crate::segmenter::{Segmenter, choose_anchor};
 pub struct Repackage {
     target_duration: core::time::Duration,
     limits: isobmff::Limits,
+    pending_limits: PendingLimits,
     select: Option<Vec<usize>>,
     trim: Option<(u64, u64, u64)>,
 }
@@ -76,11 +77,17 @@ pub struct Repackage {
 impl Repackage {
     /// Create a repackager that resegments at `target_duration`, keeping all
     /// tracks and the full timeline unless [`Repackage::select_tracks`] /
-    /// [`Repackage::trim`] are set, reading the input under `limits`.
-    pub fn new(target_duration: core::time::Duration, limits: isobmff::Limits) -> Self {
+    /// [`Repackage::trim`] are set, reading the input under `limits` and
+    /// holding un-cut samples under `pending_limits`.
+    pub fn new(
+        target_duration: core::time::Duration,
+        limits: isobmff::Limits,
+        pending_limits: PendingLimits,
+    ) -> Self {
         Self {
             target_duration,
             limits,
+            pending_limits,
             select: None,
             trim: None,
         }
@@ -425,6 +432,7 @@ fn relative_presentation(
 /// track set and feeds each kept sample on to the segmenter.
 struct RepackageSink<T> {
     target_duration: core::time::Duration,
+    pending_limits: PendingLimits,
     select: Option<Vec<usize>>,
     movie_timescale: Option<Timescale>,
     /// Kept announcements, in announcement order.
@@ -464,6 +472,7 @@ where
     fn new(repackage: &Repackage) -> Self {
         Self {
             target_duration: repackage.target_duration,
+            pending_limits: repackage.pending_limits,
             select: repackage.select.clone(),
             movie_timescale: None,
             announced: Vec::new(),
@@ -578,6 +587,7 @@ where
             self.announced.clone(),
             movie_timescale,
             self.target_duration,
+            self.pending_limits,
         )?;
         let init = segmenter.init_segment()?;
         self.pending

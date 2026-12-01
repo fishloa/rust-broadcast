@@ -246,6 +246,7 @@ async fn run_live_producer(store: Arc<RouteHandle>, spec: TrackSpec, samples: Ve
         movie_timescale,
         TARGET_DURATION,
         Duration::from_millis(u64::from(PART_TARGET_MS)),
+        test_harness::pending_limits(),
     )
     .expect("segmenter builds");
     store.set_init(program, seg.init_segment().expect("init segment builds"));
@@ -502,6 +503,7 @@ async fn non_ll_full_segment_path_also_decodes() {
         spec.timescale,
         Duration::from_secs(3600),
         Duration::from_millis(3_600_000),
+        test_harness::pending_limits(),
     )
     .expect("segmenter builds");
     for sample in fed_samples.clone() {
@@ -657,7 +659,7 @@ async fn non_ll_full_segment_path_also_decodes() {
 fn dvr_period_file_from_real_samples_replays_decodably() {
     skip_unless!(tool_available("ffprobe", "-version"), "ffprobe not on PATH");
 
-    use media_plane::trunk::{SegmentEntry, Trunk, TrunkConfig};
+    use media_plane::trunk::{SegmentEntry, Trunk};
     use multimux::dvr::{ArchiveOverrunSerde, DvrConfig};
 
     let src_probe = ffprobe_json(&fixture_path());
@@ -666,7 +668,7 @@ fn dvr_period_file_from_real_samples_replays_decodably() {
 
     let dir = scratch_dir("dvr-replay");
     let trunk = std::sync::Arc::new(Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(std::num::NonZeroUsize::new(4096).unwrap())
             .with_sparse_capacity(std::num::NonZeroUsize::new(64).unwrap())
             .with_segment_capacity(std::num::NonZeroUsize::new(64).unwrap())
@@ -698,6 +700,7 @@ fn dvr_period_file_from_real_samples_replays_decodably() {
         spec.timescale,
         Duration::from_secs(3600),
         Duration::from_millis(3_600_000),
+        test_harness::pending_limits(),
     )
     .expect("segmenter builds");
     let init = seg.init_segment().expect("init segment builds");

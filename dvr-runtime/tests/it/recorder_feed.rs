@@ -10,7 +10,7 @@ use bytes::Bytes;
 use dvr_runtime::fs::{FsArchive, LockRetry, RecorderSlot};
 use dvr_runtime::{ArchiveContainer, ArchiveName, ProgrammeLatch, RecorderFeed};
 use media_plane::ids::SegmentSeq;
-use media_plane::trunk::{SegmentEntry, Trunk, TrunkConfig};
+use media_plane::trunk::{SegmentEntry, Trunk};
 
 use crate::support::{cleanup, config, periods, temp_dir, ts_at};
 
@@ -19,7 +19,7 @@ const TF1: u16 = 0x0601;
 fn trunk() -> Arc<Trunk> {
     let n = NonZeroUsize::new(16).expect("nonzero");
     Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_segment_capacity(n)
             .with_timed_capacity(n)
             .with_sparse_capacity(n)

@@ -2381,6 +2381,23 @@ pub struct Config {
     /// Defaults to [`crate::source::DEFAULT_LIVE_EVENT_QUEUE_BYTES`] (32 MiB).
     #[serde(default = "default_live_event_queue_bytes")]
     pub live_event_queue_bytes: std::num::NonZeroUsize,
+    /// Concurrent in-flight signalling requests one WHIP or WHEP listener
+    /// accepts. Defaults to 256.
+    #[serde(default = "default_signalling_max_pending_requests")]
+    pub signalling_max_pending_requests: std::num::NonZeroUsize,
+    /// Largest signalling request body (an SDP offer) one WHIP or WHEP
+    /// listener reads, in bytes; a larger body is refused `413`. Defaults to
+    /// 64 KiB.
+    #[serde(default = "default_signalling_max_body_bytes")]
+    pub signalling_max_body_bytes: std::num::NonZeroUsize,
+    /// How long one WHIP or WHEP signalling request may take, in seconds,
+    /// before it is closed `408`. Defaults to 10 s; must be positive.
+    #[serde(
+        default = "default_signalling_read_timeout_secs",
+        rename = "signalling_read_timeout_secs",
+        with = "seconds_duration"
+    )]
+    pub signalling_read_timeout: Duration,
     /// How long a request may wait for a concurrency permit before the origin
     /// sheds it with `503 Service Unavailable` (and `Retry-After`) — see
     /// [`crate::origin::HttpLimits::queue_timeout`] and
@@ -2643,11 +2660,62 @@ fn default_max_inflight_fetches() -> std::num::NonZeroUsize {
     non_zero(crate::source::DEFAULT_MAX_INFLIGHT_FETCHES)
 }
 
+/// The bounds on one WHIP/WHEP signalling listener's HTTP requests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SignallingLimits {
+    /// Concurrent in-flight signalling requests for the listener (a shared
+    /// request-concurrency pool, not a TCP
+    /// connection cap). A flood of requests that never complete cannot spawn
+    /// an unbounded number of concurrent handler tasks.
+    pub max_pending_requests: usize,
+    /// Body cap for a signalling request (SDP offer/answer). A request
+    /// claiming a larger body is rejected `413` before any body byte is read.
+    pub max_body_bytes: usize,
+    /// Bounds an entire signalling request (headers + body): a peer that stops
+    /// sending mid-request is closed rather than held open indefinitely.
+    pub read_timeout: std::time::Duration,
+}
+
+const DEFAULT_MAX_PENDING_REQUESTS: usize = 256;
+const DEFAULT_MAX_BODY_BYTES: usize = 64 * 1024;
+const DEFAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The signalling bounds a route uses unless its configuration sets its own:
+/// 256 pending requests, a 64 KiB body and a 10 s request timeout.
+pub const DEFAULT_SIGNALLING_LIMITS: SignallingLimits = SignallingLimits {
+    max_pending_requests: DEFAULT_MAX_PENDING_REQUESTS,
+    max_body_bytes: DEFAULT_MAX_BODY_BYTES,
+    read_timeout: DEFAULT_READ_TIMEOUT,
+};
+
+fn default_signalling_max_pending_requests() -> std::num::NonZeroUsize {
+    non_zero(DEFAULT_SIGNALLING_LIMITS.max_pending_requests)
+}
+
+fn default_signalling_max_body_bytes() -> std::num::NonZeroUsize {
+    non_zero(DEFAULT_SIGNALLING_LIMITS.max_body_bytes)
+}
+
+fn default_signalling_read_timeout_secs() -> Duration {
+    DEFAULT_SIGNALLING_LIMITS.read_timeout
+}
+
 fn default_live_event_queue_bytes() -> std::num::NonZeroUsize {
     non_zero(crate::source::DEFAULT_LIVE_EVENT_QUEUE_BYTES)
 }
 
 impl Config {
+    /// The request bounds of every WHIP and WHEP signalling listener, from
+    /// this configuration.
+    #[must_use]
+    pub fn signalling_limits(&self) -> SignallingLimits {
+        SignallingLimits {
+            max_pending_requests: self.signalling_max_pending_requests.get(),
+            max_body_bytes: self.signalling_max_body_bytes.get(),
+            read_timeout: self.signalling_read_timeout,
+        }
+    }
+
     /// The memory-bearing bounds of every pull and live input, from this
     /// configuration.
     #[must_use]
@@ -2682,6 +2750,9 @@ impl Default for Config {
             max_http_body_bytes: default_max_http_body_bytes(),
             max_inflight_fetches: default_max_inflight_fetches(),
             live_event_queue_bytes: default_live_event_queue_bytes(),
+            signalling_max_pending_requests: default_signalling_max_pending_requests(),
+            signalling_max_body_bytes: default_signalling_max_body_bytes(),
+            signalling_read_timeout: default_signalling_read_timeout_secs(),
             concurrency_queue: crate::origin::DEFAULT_QUEUE_TIMEOUT,
             ingest_connect_timeout: crate::source::DEFAULT_CONNECT_TIMEOUT,
             ingest_read_timeout: crate::source::DEFAULT_READ_TIMEOUT,
@@ -3116,6 +3187,12 @@ impl Config {
                 reason: "must be a finite, positive number of seconds".into(),
             });
         }
+        if self.signalling_read_timeout.is_zero() || self.signalling_read_timeout > max_timeout() {
+            return Err(MultimuxError::ConfigInvalid {
+                field: ConfigField::SignallingReadTimeoutSecs,
+                reason: "must be a finite, positive number of seconds".into(),
+            });
+        }
         validate_playlist_name(&self.playlist_name)?;
         if let Some(output_auth) = &self.output_auth {
             output_auth.validate()?;
@@ -3281,6 +3358,33 @@ mod tests {
         );
         assert!(
             serde_json::from_str::<Config>(r#"{"routes": [], "max_inflight_fetches": 0}"#).is_err()
+        );
+    }
+
+    /// The signalling bounds default to what the listeners always used, are
+    /// read from their JSON keys, and a zero count or size is a parse error.
+    #[test]
+    fn the_signalling_bounds_default_parse_and_reject_zero() {
+        assert_eq!(
+            Config::default().signalling_limits(),
+            DEFAULT_SIGNALLING_LIMITS
+        );
+        let parsed: Config = serde_json::from_str(
+            r#"{"routes": [], "signalling_max_pending_requests": 3,
+                "signalling_max_body_bytes": 99, "signalling_read_timeout_secs": 2}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            parsed.signalling_limits(),
+            SignallingLimits {
+                max_pending_requests: 3,
+                max_body_bytes: 99,
+                read_timeout: Duration::from_secs(2),
+            }
+        );
+        assert!(
+            serde_json::from_str::<Config>(r#"{"routes": [], "signalling_max_body_bytes": 0}"#)
+                .is_err()
         );
     }
 

@@ -21,7 +21,6 @@ use broadcast_client::ErrorKind;
 use broadcast_common::Timestamp;
 use futures_util::StreamExt;
 use media_plane::ingress::HandshakePolicy;
-use media_plane::trunk::TrunkConfig;
 use multimux::MultimuxError;
 use multimux::RouteHandle;
 use multimux::source::hls_pull::{HlsPullRoute, run_hls_pull};
@@ -296,7 +295,7 @@ async fn assert_key_is_retried_not_stalled_not_ingested(playlist_url: &str, key_
             .with_part_target(std::time::Duration::from_millis(500))
             .with_window_segments(4),
     ));
-    let config = TrunkConfig::default()
+    let config = test_harness::plane::trunk_config()
         .with_timed_capacity(nz(TIMED_RING))
         .with_sparse_capacity(nz(RING))
         .with_segment_capacity(nz(RING))
@@ -366,7 +365,7 @@ async fn ingest(
             .with_part_target(std::time::Duration::from_millis(500))
             .with_window_segments(4),
     ));
-    let config = TrunkConfig::default()
+    let config = test_harness::plane::trunk_config()
         .with_timed_capacity(nz(TIMED_RING))
         .with_sparse_capacity(nz(RING))
         .with_segment_capacity(nz(RING))

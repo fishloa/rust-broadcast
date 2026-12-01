@@ -36,8 +36,13 @@ fn is_video(spec: &TrackSpec) -> bool {
 }
 
 fn restream(spec: &TrackSpec, samples: &[Sample]) -> TrackStream {
-    let mut seg =
-        StreamingTsHlsSegmenter::new(vec![spec.clone()], TARGET_SECS, WINDOW).expect("segmenter");
+    let mut seg = StreamingTsHlsSegmenter::new(
+        vec![spec.clone()],
+        TARGET_SECS,
+        WINDOW,
+        test_harness::pending_limits(),
+    )
+    .expect("segmenter");
     for s in samples {
         feed_sample(&mut seg, spec.track_id, s.clone());
     }

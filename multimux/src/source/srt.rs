@@ -400,7 +400,7 @@ pub async fn drive_socket(
         .unwrap_or_else(|never: Infallible| match never {});
     let driver = IngestDriver::new(
         session,
-        media_plane::IngestConfig::new(handshake).with_trunk(trunk_config),
+        crate::source::base_ingest_config(handshake).with_trunk(trunk_config),
     );
     let mut step = SrtStep {
         sock,
@@ -472,7 +472,7 @@ pub async fn run_srt_caller(
     )?;
     let driver = IngestDriver::new(
         EventIngest::new(),
-        media_plane::IngestConfig::new(handshake).with_trunk(trunk_config),
+        crate::source::base_ingest_config(handshake).with_trunk(trunk_config),
     );
     let mut sink = tokio::io::sink();
     let err = crate::source::driver::run_ingest_scaffold(

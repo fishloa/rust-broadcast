@@ -79,7 +79,13 @@ fn run() -> Run {
     let vscale = u64::from(video_spec.timescale.get());
     let ascale = u64::from(audio_spec.timescale.get());
 
-    let mut seg = StreamingTsHlsSegmenter::new(vec![video_spec], 1, usize::MAX).unwrap();
+    let mut seg = StreamingTsHlsSegmenter::new(
+        vec![video_spec],
+        1,
+        usize::MAX,
+        test_harness::pending_limits(),
+    )
+    .unwrap();
     let mut before = Vec::new();
     let mut split = None;
     for (i, s) in video.iter().enumerate() {

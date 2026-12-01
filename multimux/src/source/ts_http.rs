@@ -80,7 +80,7 @@ pub async fn run_ts_http(
     )?;
     let driver = IngestDriver::new(
         EventIngest::new(),
-        media_plane::IngestConfig::new(handshake).with_trunk(trunk_config),
+        crate::source::base_ingest_config(handshake).with_trunk(trunk_config),
     );
     let mut sink = tokio::io::sink();
     let err = crate::source::driver::run_ingest_scaffold(
