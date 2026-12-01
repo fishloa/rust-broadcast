@@ -32,7 +32,7 @@ impl BitWriter {
     /// silently truncate is a broken fixture).
     pub fn u(&mut self, bits: u32, v: u64) -> &mut Self {
         self.buf
-            .write_bits(v, bits)
+            .write_bits(v, bits, "v")
             .unwrap_or_else(|e| panic!("{v} in {bits} bits: {e}"));
         self
     }

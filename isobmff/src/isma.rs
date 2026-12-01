@@ -269,9 +269,11 @@ impl<'a> Parse<'a> for SampleFormatBox {
         let mut cursor = 0usize;
         let fields = take(body, &mut cursor, SAMPLE_FORMAT_LEN, what)?;
         let mut bits = BitReader::new(fields);
-        let selective_encryption = bits.read_bool().map_err(|_| Error::InvalidInput(what))?;
+        let selective_encryption = bits
+            .read_bool("selective_encryption")
+            .map_err(|_| Error::InvalidInput(what))?;
         let reserved = bits
-            .read_bits(SELECTIVE_RESERVED_BITS)
+            .read_bits(SELECTIVE_RESERVED_BITS, "reserved")
             .ok()
             .and_then(|v| u8::try_from(v).ok())
             .ok_or(Error::InvalidInput(what))?;
@@ -300,8 +302,14 @@ impl Serialize for SampleFormatBox {
         let mut cursor = write_full_box_header(buf, &ISFM, need, self.version, self.flags, false)?;
         let mut first = [0u8; U8_LEN];
         let mut bits = BitWriter::new(&mut first);
-        bits.write_bool(self.selective_encryption)
-            .and_then(|()| bits.write_bits(u64::from(self.reserved), SELECTIVE_RESERVED_BITS))
+        bits.write_bool(self.selective_encryption, "selective_encryption")
+            .and_then(|()| {
+                bits.write_bits(
+                    u64::from(self.reserved),
+                    SELECTIVE_RESERVED_BITS,
+                    "reserved",
+                )
+            })
             .map_err(|_| Error::InvalidInput("iSFM reserved"))?;
         put(buf, &mut cursor, &first);
         put(

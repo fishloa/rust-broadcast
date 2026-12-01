@@ -245,35 +245,37 @@ impl<'a> Parse<'a> for L1Pre {
         need_in(bytes, L1PRE_BYTES, "L1Pre")?;
         let mut r = BitReader::new(&bytes[..L1PRE_BYTES]);
 
-        let type_ = TxInputStreamType::from_u8(r.read_bits(TYPE_BITS)? as u8);
-        let bwt_ext = r.read_bits(BWT_EXT_BITS)? != 0;
-        let s1_raw = r.read_bits(S1_BITS)? as u8;
+        let type_ = TxInputStreamType::from_u8(r.read_bits(TYPE_BITS, "type_")? as u8);
+        let bwt_ext = r.read_bits(BWT_EXT_BITS, "bwt_ext")? != 0;
+        let s1_raw = r.read_bits(S1_BITS, "s1_raw")? as u8;
         // S1Field covers all 8 values; TryFrom never fails on a 3-bit value
         let s1 = S1Field::try_from(s1_raw).unwrap_or(S1Field::V7);
-        let s2 = r.read_bits(S2_BITS)? as u8;
-        let l1_repetition_flag = r.read_bits(L1_REPETITION_FLAG_BITS)? != 0;
-        let guard_interval = GuardInterval::from_u8(r.read_bits(GUARD_INTERVAL_BITS)? as u8);
-        let papr = r.read_bits(PAPR_BITS)? as u8;
-        let l1_mod = L1Modulation::from_u8(r.read_bits(L1_MOD_BITS)? as u8);
-        let l1_cod = L1CodeRate::from_u8(r.read_bits(L1_COD_BITS)? as u8);
-        let l1_fec_type = L1FecType::from_u8(r.read_bits(L1_FEC_TYPE_BITS)? as u8);
-        let l1_post_size = r.read_bits(L1_POST_SIZE_BITS)? as u32;
-        let l1_post_info_size = r.read_bits(L1_POST_INFO_SIZE_BITS)? as u32;
-        let pilot_pattern = PilotPattern::from_u8(r.read_bits(PILOT_PATTERN_BITS)? as u8);
-        let tx_id_availability = r.read_bits(TX_ID_AVAILABILITY_BITS)? as u8;
-        let cell_id = r.read_bits(CELL_ID_BITS)? as u16;
-        let network_id = r.read_bits(NETWORK_ID_BITS)? as u16;
-        let t2_system_id = r.read_bits(T2_SYSTEM_ID_BITS)? as u16;
-        let num_t2_frames = r.read_bits(NUM_T2_FRAMES_BITS)? as u8;
-        let num_data_symbols = r.read_bits(NUM_DATA_SYMBOLS_BITS)? as u16;
-        let regen_flag = r.read_bits(REGEN_FLAG_BITS)? as u8;
-        let l1_post_extension = r.read_bits(L1_POST_EXTENSION_BITS)? != 0;
-        let num_rf = r.read_bits(NUM_RF_BITS)? as u8;
-        let current_rf_idx = r.read_bits(CURRENT_RF_IDX_BITS)? as u8;
-        let t2_version = T2Version::from_u8(r.read_bits(T2_VERSION_BITS)? as u8);
-        let l1_post_scrambled = r.read_bits(L1_POST_SCRAMBLED_BITS)? != 0;
-        let t2_base_lite = r.read_bits(T2_BASE_LITE_BITS)? != 0;
-        let reserved = r.read_bits(RESERVED_BITS)? as u8;
+        let s2 = r.read_bits(S2_BITS, "s2")? as u8;
+        let l1_repetition_flag = r.read_bits(L1_REPETITION_FLAG_BITS, "l1_repetition_flag")? != 0;
+        let guard_interval =
+            GuardInterval::from_u8(r.read_bits(GUARD_INTERVAL_BITS, "guard_interval")? as u8);
+        let papr = r.read_bits(PAPR_BITS, "papr")? as u8;
+        let l1_mod = L1Modulation::from_u8(r.read_bits(L1_MOD_BITS, "l1_mod")? as u8);
+        let l1_cod = L1CodeRate::from_u8(r.read_bits(L1_COD_BITS, "l1_cod")? as u8);
+        let l1_fec_type = L1FecType::from_u8(r.read_bits(L1_FEC_TYPE_BITS, "l1_fec_type")? as u8);
+        let l1_post_size = r.read_bits(L1_POST_SIZE_BITS, "l1_post_size")? as u32;
+        let l1_post_info_size = r.read_bits(L1_POST_INFO_SIZE_BITS, "l1_post_info_size")? as u32;
+        let pilot_pattern =
+            PilotPattern::from_u8(r.read_bits(PILOT_PATTERN_BITS, "pilot_pattern")? as u8);
+        let tx_id_availability = r.read_bits(TX_ID_AVAILABILITY_BITS, "tx_id_availability")? as u8;
+        let cell_id = r.read_bits(CELL_ID_BITS, "cell_id")? as u16;
+        let network_id = r.read_bits(NETWORK_ID_BITS, "network_id")? as u16;
+        let t2_system_id = r.read_bits(T2_SYSTEM_ID_BITS, "t2_system_id")? as u16;
+        let num_t2_frames = r.read_bits(NUM_T2_FRAMES_BITS, "num_t2_frames")? as u8;
+        let num_data_symbols = r.read_bits(NUM_DATA_SYMBOLS_BITS, "num_data_symbols")? as u16;
+        let regen_flag = r.read_bits(REGEN_FLAG_BITS, "regen_flag")? as u8;
+        let l1_post_extension = r.read_bits(L1_POST_EXTENSION_BITS, "l1_post_extension")? != 0;
+        let num_rf = r.read_bits(NUM_RF_BITS, "num_rf")? as u8;
+        let current_rf_idx = r.read_bits(CURRENT_RF_IDX_BITS, "current_rf_idx")? as u8;
+        let t2_version = T2Version::from_u8(r.read_bits(T2_VERSION_BITS, "t2_version")? as u8);
+        let l1_post_scrambled = r.read_bits(L1_POST_SCRAMBLED_BITS, "l1_post_scrambled")? != 0;
+        let t2_base_lite = r.read_bits(T2_BASE_LITE_BITS, "t2_base_lite")? != 0;
+        let reserved = r.read_bits(RESERVED_BITS, "reserved")? as u8;
 
         debug_assert_eq!(r.bits_read(), L1PRE_BITS);
 
@@ -322,33 +324,93 @@ impl Serialize for L1Pre {
         buf[..L1PRE_BYTES].fill(0);
         let mut w = BitWriter::new(&mut buf[..L1PRE_BYTES]);
 
-        w.write_bits(u64::from(self.type_.to_u8()), TYPE_BITS)?;
-        w.write_bits(u64::from(self.bwt_ext), BWT_EXT_BITS)?;
-        w.write_bits(u64::from(u8::from(self.s1)), S1_BITS)?;
-        w.write_bits(u64::from(self.s2), S2_BITS)?;
-        w.write_bits(u64::from(self.l1_repetition_flag), L1_REPETITION_FLAG_BITS)?;
-        w.write_bits(u64::from(self.guard_interval.to_u8()), GUARD_INTERVAL_BITS)?;
-        w.write_bits(u64::from(self.papr), PAPR_BITS)?;
-        w.write_bits(u64::from(self.l1_mod.to_u8()), L1_MOD_BITS)?;
-        w.write_bits(u64::from(self.l1_cod.to_u8()), L1_COD_BITS)?;
-        w.write_bits(u64::from(self.l1_fec_type.to_u8()), L1_FEC_TYPE_BITS)?;
-        w.write_bits(u64::from(self.l1_post_size), L1_POST_SIZE_BITS)?;
-        w.write_bits(u64::from(self.l1_post_info_size), L1_POST_INFO_SIZE_BITS)?;
-        w.write_bits(u64::from(self.pilot_pattern.to_u8()), PILOT_PATTERN_BITS)?;
-        w.write_bits(u64::from(self.tx_id_availability), TX_ID_AVAILABILITY_BITS)?;
-        w.write_bits(u64::from(self.cell_id), CELL_ID_BITS)?;
-        w.write_bits(u64::from(self.network_id), NETWORK_ID_BITS)?;
-        w.write_bits(u64::from(self.t2_system_id), T2_SYSTEM_ID_BITS)?;
-        w.write_bits(u64::from(self.num_t2_frames), NUM_T2_FRAMES_BITS)?;
-        w.write_bits(u64::from(self.num_data_symbols), NUM_DATA_SYMBOLS_BITS)?;
-        w.write_bits(u64::from(self.regen_flag), REGEN_FLAG_BITS)?;
-        w.write_bits(u64::from(self.l1_post_extension), L1_POST_EXTENSION_BITS)?;
-        w.write_bits(u64::from(self.num_rf), NUM_RF_BITS)?;
-        w.write_bits(u64::from(self.current_rf_idx), CURRENT_RF_IDX_BITS)?;
-        w.write_bits(u64::from(self.t2_version.to_u8()), T2_VERSION_BITS)?;
-        w.write_bits(u64::from(self.l1_post_scrambled), L1_POST_SCRAMBLED_BITS)?;
-        w.write_bits(u64::from(self.t2_base_lite), T2_BASE_LITE_BITS)?;
-        w.write_bits(u64::from(self.reserved), RESERVED_BITS)?;
+        w.write_bits(u64::from(self.type_.to_u8()), TYPE_BITS, "type_")?;
+        w.write_bits(u64::from(self.bwt_ext), BWT_EXT_BITS, "bwt_ext")?;
+        w.write_bits(u64::from(u8::from(self.s1)), S1_BITS, "s1")?;
+        w.write_bits(u64::from(self.s2), S2_BITS, "s2")?;
+        w.write_bits(
+            u64::from(self.l1_repetition_flag),
+            L1_REPETITION_FLAG_BITS,
+            "l1_repetition_flag",
+        )?;
+        w.write_bits(
+            u64::from(self.guard_interval.to_u8()),
+            GUARD_INTERVAL_BITS,
+            "guard_interval",
+        )?;
+        w.write_bits(u64::from(self.papr), PAPR_BITS, "papr")?;
+        w.write_bits(u64::from(self.l1_mod.to_u8()), L1_MOD_BITS, "l1_mod")?;
+        w.write_bits(u64::from(self.l1_cod.to_u8()), L1_COD_BITS, "l1_cod")?;
+        w.write_bits(
+            u64::from(self.l1_fec_type.to_u8()),
+            L1_FEC_TYPE_BITS,
+            "l1_fec_type",
+        )?;
+        w.write_bits(
+            u64::from(self.l1_post_size),
+            L1_POST_SIZE_BITS,
+            "l1_post_size",
+        )?;
+        w.write_bits(
+            u64::from(self.l1_post_info_size),
+            L1_POST_INFO_SIZE_BITS,
+            "l1_post_info_size",
+        )?;
+        w.write_bits(
+            u64::from(self.pilot_pattern.to_u8()),
+            PILOT_PATTERN_BITS,
+            "pilot_pattern",
+        )?;
+        w.write_bits(
+            u64::from(self.tx_id_availability),
+            TX_ID_AVAILABILITY_BITS,
+            "tx_id_availability",
+        )?;
+        w.write_bits(u64::from(self.cell_id), CELL_ID_BITS, "cell_id")?;
+        w.write_bits(u64::from(self.network_id), NETWORK_ID_BITS, "network_id")?;
+        w.write_bits(
+            u64::from(self.t2_system_id),
+            T2_SYSTEM_ID_BITS,
+            "t2_system_id",
+        )?;
+        w.write_bits(
+            u64::from(self.num_t2_frames),
+            NUM_T2_FRAMES_BITS,
+            "num_t2_frames",
+        )?;
+        w.write_bits(
+            u64::from(self.num_data_symbols),
+            NUM_DATA_SYMBOLS_BITS,
+            "num_data_symbols",
+        )?;
+        w.write_bits(u64::from(self.regen_flag), REGEN_FLAG_BITS, "regen_flag")?;
+        w.write_bits(
+            u64::from(self.l1_post_extension),
+            L1_POST_EXTENSION_BITS,
+            "l1_post_extension",
+        )?;
+        w.write_bits(u64::from(self.num_rf), NUM_RF_BITS, "num_rf")?;
+        w.write_bits(
+            u64::from(self.current_rf_idx),
+            CURRENT_RF_IDX_BITS,
+            "current_rf_idx",
+        )?;
+        w.write_bits(
+            u64::from(self.t2_version.to_u8()),
+            T2_VERSION_BITS,
+            "t2_version",
+        )?;
+        w.write_bits(
+            u64::from(self.l1_post_scrambled),
+            L1_POST_SCRAMBLED_BITS,
+            "l1_post_scrambled",
+        )?;
+        w.write_bits(
+            u64::from(self.t2_base_lite),
+            T2_BASE_LITE_BITS,
+            "t2_base_lite",
+        )?;
+        w.write_bits(u64::from(self.reserved), RESERVED_BITS, "reserved")?;
 
         debug_assert_eq!(w.bits_written(), L1PRE_BITS);
         Ok(L1PRE_BYTES)
@@ -517,7 +579,11 @@ mod tests {
         assert_eq!(
             pre.to_bytes().err(),
             Some(crate::Error::L1Bits(
-                broadcast_core::bits::BitError::ValueTooWide { value: 8, bits: 3 }
+                broadcast_core::bits::BitError::ValueTooWide {
+                    what: "num_rf",
+                    value: 8,
+                    bits: 3
+                }
             )),
             "an out-of-range field must be rejected, not silently serialised or panic"
         );

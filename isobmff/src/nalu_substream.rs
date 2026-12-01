@@ -403,7 +403,9 @@ impl SvcDependencyRangeBox {
         need_in(body, NARROW_BODY_LEN, "svdr").map_err(invalid_input("svdr"))?;
         let mut reader = BitReader::new(&body[..NARROW_BODY_LEN]);
         let mut bits = |n: u32, what: &'static str| -> Result<u64> {
-            reader.read_bits(n).map_err(|_| Error::InvalidInput(what))
+            reader
+                .read_bits(n, what)
+                .map_err(|_| Error::InvalidInput(what))
         };
         let min_dependency_id = narrow(
             bits(
@@ -469,7 +471,7 @@ impl SvcDependencyRangeBox {
             (self.max_quality_id, SVDR_MAX_QUALITY_BITS),
         ] {
             writer
-                .write_bits(u64::from(value), u32::from(n))
+                .write_bits(u64::from(value), u32::from(n), "svdr field")
                 .map_err(|_| Error::InvalidInput("svdr field"))?;
         }
         out[..NARROW_BODY_LEN].copy_from_slice(&bytes);
@@ -605,7 +607,9 @@ impl PriorityRangeBox {
         need_in(body, NARROW_BODY_LEN, "svpr").map_err(invalid_input("svpr"))?;
         let mut reader = BitReader::new(&body[..NARROW_BODY_LEN]);
         let mut bits = |n: u32, what: &'static str| -> Result<u64> {
-            reader.read_bits(n).map_err(|_| Error::InvalidInput(what))
+            reader
+                .read_bits(n, what)
+                .map_err(|_| Error::InvalidInput(what))
         };
         let first_reserved = narrow(
             bits(u32::from(SVPR_RESERVED_BITS), "svpr reserved")?,
@@ -641,7 +645,7 @@ impl PriorityRangeBox {
             (self.max_priority_id, SVPR_PRIORITY_BITS),
         ] {
             writer
-                .write_bits(u64::from(value), u32::from(n))
+                .write_bits(u64::from(value), u32::from(n), "svpr field")
                 .map_err(|_| Error::InvalidInput("svpr field"))?;
         }
         out[..NARROW_BODY_LEN].copy_from_slice(&bytes);

@@ -455,7 +455,8 @@ impl<'a> ObjectDefinition1<'a> {
             let pan_info_exists = if sb == 0 {
                 true
             } else {
-                r.read_bool().ctx("ObjectDefinition1.PanInfoExists")?
+                r.read_bool("ObjectDefinition1.PanInfoExists")
+                    .ctx("ObjectDefinition1.PanInfoExists")?
             };
             let pan = if pan_info_exists {
                 Some(Self::parse_pan_info(&mut r)?)
@@ -492,10 +493,16 @@ impl<'a> ObjectDefinition1<'a> {
             RESERVED_PAN_INFO,
             "ObjectDefinition1.Reserved(pan-info)",
         )?;
-        let pos_x = r.read_bits(u16::BITS).ctx("ObjectDefinition1.ObjectPosX")? as u16;
-        let pos_y = r.read_bits(u16::BITS).ctx("ObjectDefinition1.ObjectPosY")? as u16;
-        let pos_z = r.read_bits(u16::BITS).ctx("ObjectDefinition1.ObjectPosZ")? as u16;
-        let snap = r.read_bool().ctx("ObjectDefinition1.ObjectSnap")?;
+        let pos_x = r
+            .read_bits(u16::BITS, "pos_x")
+            .ctx("ObjectDefinition1.ObjectPosX")? as u16;
+        let pos_y = r
+            .read_bits(u16::BITS, "pos_y")
+            .ctx("ObjectDefinition1.ObjectPosY")? as u16;
+        let pos_z = r
+            .read_bits(u16::BITS, "pos_z")
+            .ctx("ObjectDefinition1.ObjectPosZ")? as u16;
+        let snap = r.read_bool("snap").ctx("ObjectDefinition1.ObjectSnap")?;
         if snap {
             read_reserved(
                 r,
@@ -504,12 +511,14 @@ impl<'a> ObjectDefinition1<'a> {
                 "ObjectDefinition1.Reserved(snap)",
             )?;
         }
-        let zone_control = r.read_bool().ctx("ObjectDefinition1.ObjectZoneControl")?;
+        let zone_control = r
+            .read_bool("zone_control")
+            .ctx("ObjectDefinition1.ObjectZoneControl")?;
         let zone_gains = if zone_control {
             let mut gains = [ZoneGain::GainZero; MAX_KNOWN_ZONES];
             for g in &mut gains {
                 *g = ZoneGain::from_bits(
-                    r.read_bits(SMALL_FIELD_BITS)
+                    r.read_bits(SMALL_FIELD_BITS, "ObjectDefinition1.ZoneGain")
                         .ctx("ObjectDefinition1.ZoneGain")?,
                 );
             }
@@ -518,11 +527,13 @@ impl<'a> ObjectDefinition1<'a> {
             None
         };
         let spread_mode = ObjectSpreadMode::from_bits(
-            r.read_bits(SMALL_FIELD_BITS)
+            r.read_bits(SMALL_FIELD_BITS, "spread_mode")
                 .ctx("ObjectDefinition1.ObjectSpreadMode")?,
         );
         let spread = match spread_mode.spread_width() {
-            Some(width) => r.read_bits(width).ctx("ObjectDefinition1.ObjectSpread")? as u16,
+            Some(width) => r
+                .read_bits(width, "ObjectDefinition1.ObjectSpread")
+                .ctx("ObjectDefinition1.ObjectSpread")? as u16,
             None => 0,
         };
         read_reserved(
@@ -532,12 +543,12 @@ impl<'a> ObjectDefinition1<'a> {
             "ObjectDefinition1.Reserved(pre-decor)",
         )?;
         let decor_coef_prefix = DecorCoefPrefix::from_bits(
-            r.read_bits(SMALL_FIELD_BITS)
+            r.read_bits(SMALL_FIELD_BITS, "decor_coef_prefix")
                 .ctx("ObjectDefinition1.ObjectDecorCoefPrefix")?,
         );
         let decor_coef = if decor_coef_prefix.reads_coef() {
             Some(
-                r.read_bits(u8::BITS)
+                r.read_bits(u8::BITS, "ObjectDefinition1.ObjectDecorCoef")
                     .ctx("ObjectDefinition1.ObjectDecorCoef")? as u8,
             )
         } else {
@@ -569,7 +580,7 @@ impl<'a> ObjectDefinition1<'a> {
                 what: "ObjectDefinition1.AudioDescription",
             },
         ))?;
-        r.skip_bits(u8::BITS as usize)
+        r.skip_bits(u8::BITS as usize, "ObjectDefinition1.AudioDescription")
             .ctx("ObjectDefinition1.AudioDescription")?;
         let text = if flag_byte & AUDIO_DESCRIPTION_TEXT_FOLLOWS != 0 {
             let text_start = flag_start + 1;
@@ -583,8 +594,11 @@ impl<'a> ObjectDefinition1<'a> {
                 }))?;
             let text_end = text_start + nul_offset;
             let consumed_bytes = (text_end + 1) - text_start; // text + terminator
-            r.skip_bits(consumed_bytes * u8::BITS as usize)
-                .ctx("ObjectDefinition1.AudioDescription(text)")?;
+            r.skip_bits(
+                consumed_bytes * u8::BITS as usize,
+                "ObjectDefinition1.AudioDescription(text)",
+            )
+            .ctx("ObjectDefinition1.AudioDescription(text)")?;
             Some(&bytes[text_start..text_end])
         } else {
             None
@@ -699,7 +713,7 @@ impl Serialize for ObjectDefinition1<'_> {
 
         for (i, sb) in self.pan_sub_blocks.iter().enumerate() {
             if i > 0 {
-                w.write_bool(sb.pan.is_some())
+                w.write_bool(sb.pan.is_some(), "pan")
                     .ctx("ObjectDefinition1.PanInfoExists")?;
             }
             if let Some(info) = &sb.pan {
@@ -708,15 +722,27 @@ impl Serialize for ObjectDefinition1<'_> {
         }
 
         write_align_bits(&mut w, self.align_bits, "ObjectDefinition1.AlignBits")?;
-        w.write_bits(u64::from(self.audio_description.flag_byte), u8::BITS)
-            .ctx("ObjectDefinition1.AudioDescription")?;
+        w.write_bits(
+            u64::from(self.audio_description.flag_byte),
+            u8::BITS,
+            "audio_description",
+        )
+        .ctx("ObjectDefinition1.AudioDescription")?;
         if let Some(text) = self.audio_description.text {
             for &b in text {
-                w.write_bits(u64::from(b), u8::BITS)
-                    .ctx("ObjectDefinition1.AudioDescription(text)")?;
+                w.write_bits(
+                    u64::from(b),
+                    u8::BITS,
+                    "ObjectDefinition1.AudioDescription(text)",
+                )
+                .ctx("ObjectDefinition1.AudioDescription(text)")?;
             }
-            w.write_bits(0, u8::BITS)
-                .ctx("ObjectDefinition1.AudioDescription(terminator)")?;
+            w.write_bits(
+                0,
+                u8::BITS,
+                "ObjectDefinition1.AudioDescription(terminator)",
+            )
+            .ctx("ObjectDefinition1.AudioDescription(terminator)")?;
         }
         write_reserved(
             &mut w,
@@ -735,13 +761,13 @@ fn write_pan_info(w: &mut BitWriter<'_>, info: &PanInfo) -> Result<()> {
         RESERVED_PAN_INFO,
         "ObjectDefinition1.Reserved(pan-info)",
     )?;
-    w.write_bits(u64::from(info.pos_x), u16::BITS)
+    w.write_bits(u64::from(info.pos_x), u16::BITS, "pos_x")
         .ctx("ObjectDefinition1.ObjectPosX")?;
-    w.write_bits(u64::from(info.pos_y), u16::BITS)
+    w.write_bits(u64::from(info.pos_y), u16::BITS, "pos_y")
         .ctx("ObjectDefinition1.ObjectPosY")?;
-    w.write_bits(u64::from(info.pos_z), u16::BITS)
+    w.write_bits(u64::from(info.pos_z), u16::BITS, "pos_z")
         .ctx("ObjectDefinition1.ObjectPosZ")?;
-    w.write_bool(info.snap)
+    w.write_bool(info.snap, "snap")
         .ctx("ObjectDefinition1.ObjectSnap")?;
     if info.snap {
         write_reserved(
@@ -751,18 +777,18 @@ fn write_pan_info(w: &mut BitWriter<'_>, info: &PanInfo) -> Result<()> {
             "ObjectDefinition1.Reserved(snap)",
         )?;
     }
-    w.write_bool(info.zone_gains.is_some())
+    w.write_bool(info.zone_gains.is_some(), "zone_gains")
         .ctx("ObjectDefinition1.ObjectZoneControl")?;
     if let Some(gains) = info.zone_gains {
         for gain in gains {
-            w.write_bits(gain.to_bits(), SMALL_FIELD_BITS)
+            w.write_bits(gain.to_bits(), SMALL_FIELD_BITS, "to_bits")
                 .ctx("ObjectDefinition1.ZoneGain")?;
         }
     }
-    w.write_bits(info.spread_mode.to_bits(), SMALL_FIELD_BITS)
+    w.write_bits(info.spread_mode.to_bits(), SMALL_FIELD_BITS, "spread_mode")
         .ctx("ObjectDefinition1.ObjectSpreadMode")?;
     if let Some(width) = info.spread_mode.spread_width() {
-        w.write_bits(u64::from(info.spread), width)
+        w.write_bits(u64::from(info.spread), width, "spread")
             .ctx("ObjectDefinition1.ObjectSpread")?;
     }
     write_reserved(
@@ -771,11 +797,19 @@ fn write_pan_info(w: &mut BitWriter<'_>, info: &PanInfo) -> Result<()> {
         RESERVED_PRE_DECOR,
         "ObjectDefinition1.Reserved(pre-decor)",
     )?;
-    w.write_bits(info.decor_coef_prefix.to_bits(), SMALL_FIELD_BITS)
-        .ctx("ObjectDefinition1.ObjectDecorCoefPrefix")?;
+    w.write_bits(
+        info.decor_coef_prefix.to_bits(),
+        SMALL_FIELD_BITS,
+        "decor_coef_prefix",
+    )
+    .ctx("ObjectDefinition1.ObjectDecorCoefPrefix")?;
     if let Some(coef) = info.decor_coef {
-        w.write_bits(u64::from(coef), u8::BITS)
-            .ctx("ObjectDefinition1.ObjectDecorCoef")?;
+        w.write_bits(
+            u64::from(coef),
+            u8::BITS,
+            "ObjectDefinition1.ObjectDecorCoef",
+        )
+        .ctx("ObjectDefinition1.ObjectDecorCoef")?;
     }
     Ok(())
 }

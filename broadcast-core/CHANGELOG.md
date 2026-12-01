@@ -16,6 +16,7 @@
   as a last argument, like `wire::Reader`, and reports it as `what`.
 - `damage::DamageCause` is `error::WireError` (renamed and moved; two new
   variants).
+- `bits`: `BitReader::read_bits`/`read_bool`/`skip_bits`, `BitWriter::write_bits`/`write_bool`, `BitBuf::write_bits`/`write_bool`/`write_bytes` take the field name, and every `BitError` variant carries it as `what`. `BitError::into_error` takes no argument (it uses that `what`); the lossy `From<BitError> for BufferTooShort` (`what: ""`, `need: 0` for a non-shortage) is deleted.
 
 ### Added
 

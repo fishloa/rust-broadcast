@@ -26,7 +26,7 @@ const MAX_READ_BITS: usize = u64::BITS as usize;
 pub fn read_bits_at(data: &[u8], bit_pos: &mut usize, n: usize) -> Option<u64> {
     let n_u32 = u32::try_from(n).ok().filter(|&n| n <= u64::BITS)?;
     let mut br = broadcast_core::bits::BitReader::starting_at(data, *bit_pos).ok()?;
-    let val = br.read_bits(n_u32).ok()?;
+    let val = br.read_bits(n_u32, "val").ok()?;
     *bit_pos += n;
     Some(val)
 }
@@ -125,7 +125,7 @@ impl BitReader {
         let mut reader = broadcast_core::bits::BitReader::starting_at(&self.data, self.bit_pos)
             .map_err(|_| self.short(n, what))?;
         let val = reader
-            .read_bits(u32::try_from(n).map_err(|_| self.short(n, what))?)
+            .read_bits(u32::try_from(n).map_err(|_| self.short(n, what))?, "val")
             .map_err(|_| self.short(n, what))?;
         self.bit_pos = reader.bits_read();
         Ok(val)
@@ -264,12 +264,16 @@ mod tests {
     fn bit_error_carries_the_offending_value_and_reason() {
         for (err, value, reason) in [
             (
-                BitError::TooManyBits { requested: 65 },
+                BitError::TooManyBits {
+                    what: "vvcC",
+                    requested: 65,
+                },
                 65,
                 "field wider than 64 bits",
             ),
             (
                 BitError::ValueTooWide {
+                    what: "vvcC",
                     value: 300,
                     bits: 8,
                 },
@@ -277,7 +281,7 @@ mod tests {
                 "value does not fit the field width",
             ),
         ] {
-            let Error::InvalidValue(invalid) = err.into_error::<Error>("vvcC") else {
+            let Error::InvalidValue(invalid) = err.into_error::<Error>() else {
                 panic!("expected InvalidValue");
             };
             assert_eq!(invalid.field, "vvcC");

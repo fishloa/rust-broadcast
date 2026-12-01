@@ -72,11 +72,10 @@ fn read_bits(data: &[u8], bit_pos: &mut usize, n: usize, what: &'static str) -> 
             reason: "bit count > 64",
         })
     })?;
-    let mut reader =
-        BitReader::starting_at(data, *bit_pos).map_err(|e| e.into_error::<Error>(what))?;
+    let mut reader = BitReader::starting_at(data, *bit_pos).map_err(|e| e.into_error::<Error>())?;
     let value = reader
-        .read_bits(n_u32)
-        .map_err(|e| e.into_error::<Error>(what))?;
+        .read_bits(n_u32, "value")
+        .map_err(|e| e.into_error::<Error>())?;
     *bit_pos += n;
     Ok(value)
 }

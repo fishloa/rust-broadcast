@@ -5,6 +5,7 @@
 ### Breaking
 
 - The wire-format contract types now come from `broadcast-core`.
+- `broadcast_core::bits::BitError` variants carry `what` (the field being read or written) and `BitReader`/`BitWriter`/`BitBuf` calls take it; `BitError::into_error` takes no argument and the lossy `From<BitError> for BufferTooShort` is gone.
 
 ### Fixed
 

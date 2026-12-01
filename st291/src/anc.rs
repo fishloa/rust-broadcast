@@ -234,11 +234,16 @@ impl AncPacket {
     /// [`Error::FieldOverflow`] if there are more than 255 user data words
     /// (`Data_Count`'s 8-bit value field).
     fn write_into(&self, w: &mut BitWriter<'_>) -> Result<()> {
-        w.write_bits(0, W_LEADING_ZEROS)?; // '000000'
-        w.write_bits(u64::from(self.c_not_y_channel_flag), W_C_NOT_Y)?;
+        w.write_bits(0, W_LEADING_ZEROS, "leading_zeros")?; // '000000'
+        w.write_bits(
+            u64::from(self.c_not_y_channel_flag),
+            W_C_NOT_Y,
+            "c_not_y_channel_flag",
+        )?;
         w.write_bits(
             check_field_width("line_number", u64::from(self.line_number), W_LINE_NUMBER)?,
             W_LINE_NUMBER,
+            "field",
         )?;
         w.write_bits(
             check_field_width(
@@ -247,13 +252,14 @@ impl AncPacket {
                 W_HORIZONTAL_OFFSET,
             )?,
             W_HORIZONTAL_OFFSET,
+            "field",
         )?;
         // DID/SDID/data_count/user_data_words/checksum (§4.2.1) — shared with
         // the RTP transport, see `crate::anc_content`.
         self.content()?.write_into(w)?;
         // Pad to byte boundary with '1' bits (note: '1', not '0' — §4.2).
         while !w.is_byte_aligned() {
-            w.write_bits(1, 1)?;
+            w.write_bits(1, 1, "alignment")?;
         }
         Ok(())
     }
@@ -269,7 +275,7 @@ impl AncPacket {
     fn read_from(r: &mut BitReader<'_>) -> Result<Self> {
         // '000000' leading bits (Table 2) are fixed, like every other fixed
         // pattern this crate validates.
-        let leading = r.read_bits(W_LEADING_ZEROS)?;
+        let leading = r.read_bits(W_LEADING_ZEROS, "leading_zeros")?;
         if leading != 0 {
             return Err(Error::ReservedBits(broadcast_core::error::ReservedBits {
                 field: "ANC record leading '000000' bits",
@@ -277,9 +283,9 @@ impl AncPacket {
                 found: leading,
             }));
         }
-        let c_not_y_channel_flag = r.read_bool()?;
-        let line_number = r.read_bits(W_LINE_NUMBER)? as u16;
-        let horizontal_offset = r.read_bits(W_HORIZONTAL_OFFSET)? as u16;
+        let c_not_y_channel_flag = r.read_bool("c_not_y_channel_flag")?;
+        let line_number = r.read_bits(W_LINE_NUMBER, "line_number")? as u16;
+        let horizontal_offset = r.read_bits(W_HORIZONTAL_OFFSET, "horizontal_offset")? as u16;
         let content = AncContent::read_from(r)?;
         // ST 291-1 derives both from the other fields (§6.5/§6.7): a packet
         // whose stored `Data_Count`/`Checksum_Word` disagree with its own
@@ -301,7 +307,7 @@ impl AncPacket {
         let pad =
             (crate::BITS_PER_BYTE - r.bits_read() % crate::BITS_PER_BYTE) % crate::BITS_PER_BYTE;
         if pad > 0 {
-            let pad_value = r.read_bits(pad as u32)?;
+            let pad_value = r.read_bits(pad as u32, "pad_value")?;
             let all_ones = (1u64 << pad) - 1;
             if pad_value != all_ones {
                 return Err(Error::ReservedBits(broadcast_core::error::ReservedBits {

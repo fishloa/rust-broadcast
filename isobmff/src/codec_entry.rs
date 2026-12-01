@@ -451,7 +451,7 @@ pub(crate) fn read_field(
     n: u32,
     what: &'static str,
 ) -> Result<u32> {
-    let value = reader.read_bits(n).map_err(bit_error(what))?;
+    let value = reader.read_bits(n, "value").map_err(bit_error(what))?;
     u32::try_from(value).map_err(|_| Error::InvalidInput(what))
 }
 
@@ -463,7 +463,7 @@ pub(crate) fn write_field(
     what: &'static str,
 ) -> Result<()> {
     writer
-        .write_bits(u64::from(value), n)
+        .write_bits(u64::from(value), n, what)
         .map_err(bit_error(what))
 }
 

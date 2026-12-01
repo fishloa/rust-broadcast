@@ -508,11 +508,13 @@ impl IndexCharacteristics {
         let mut reader = BitReader::new(flags);
         let reserved = u8::try_from(
             reader
-                .read_bits(CHARACTERISTICS_RESERVED_BITS)
+                .read_bits(CHARACTERISTICS_RESERVED_BITS, "reserved")
                 .map_err(bit_error(what))?,
         )
         .map_err(|_| Error::InvalidInput(what))?;
-        let any_instance_info = reader.read_bool().map_err(bit_error(what))?;
+        let any_instance_info = reader
+            .read_bool("any_instance_info")
+            .map_err(bit_error(what))?;
         let version = take(bytes, &mut cursor, U8_LEN, what)?[0];
         let event_payload_length = Reader::at(bytes, cursor).u16(what)?;
         cursor += U16_LEN;
@@ -547,10 +549,14 @@ impl IndexCharacteristics {
         let mut flags = [0u8; U8_LEN];
         let mut writer = BitWriter::new(&mut flags);
         writer
-            .write_bits(u64::from(self.reserved), CHARACTERISTICS_RESERVED_BITS)
+            .write_bits(
+                u64::from(self.reserved),
+                CHARACTERISTICS_RESERVED_BITS,
+                "reserved",
+            )
             .map_err(bit_error(what))?;
         writer
-            .write_bool(self.any_instance_info)
+            .write_bool(self.any_instance_info, "any_instance_info")
             .map_err(bit_error(what))?;
         put(buf, cursor, &flags);
         put(buf, cursor, &[self.version]);
@@ -709,13 +715,19 @@ impl IndexConfiguration {
         let mut reader = BitReader::new(word);
         let reserved = u16::try_from(
             reader
-                .read_bits(CONFIG_RESERVED_BITS)
+                .read_bits(CONFIG_RESERVED_BITS, "reserved")
                 .map_err(bit_error(what))?,
         )
         .map_err(|_| Error::InvalidInput(what))?;
-        let instance_info_in_event = reader.read_bool().map_err(bit_error(what))?;
-        let grouping_index_in_event = reader.read_bool().map_err(bit_error(what))?;
-        let multi_element_event = reader.read_bool().map_err(bit_error(what))?;
+        let instance_info_in_event = reader
+            .read_bool("instance_info_in_event")
+            .map_err(bit_error(what))?;
+        let grouping_index_in_event = reader
+            .read_bool("grouping_index_in_event")
+            .map_err(bit_error(what))?;
+        let multi_element_event = reader
+            .read_bool("multi_element_event")
+            .map_err(bit_error(what))?;
         let index_element_length = Reader::at(bytes, cursor).u16(what)?;
         cursor += U16_LEN;
         let count = usize::from(Reader::at(bytes, cursor).u16(what)?);
@@ -760,7 +772,7 @@ impl IndexConfiguration {
         let mut word = [0u8; U16_LEN];
         let mut writer = BitWriter::new(&mut word);
         writer
-            .write_bits(u64::from(self.reserved), CONFIG_RESERVED_BITS)
+            .write_bits(u64::from(self.reserved), CONFIG_RESERVED_BITS, "reserved")
             .map_err(bit_error(what))?;
         for flag in [
             self.instance_info_in_event,
@@ -768,7 +780,7 @@ impl IndexConfiguration {
             self.multi_element_event,
         ] {
             writer
-                .write_bits(u64::from(flag), FLAG_BITS)
+                .write_bits(u64::from(flag), FLAG_BITS, what)
                 .map_err(bit_error(what))?;
         }
         put(buf, cursor, &word);
