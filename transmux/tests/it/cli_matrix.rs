@@ -1434,7 +1434,7 @@ fn cli_matrix_outside_tools_agree() {
         msv: test_fixtures::process::msv::available(),
     };
     if !tools.msv {
-        eprintln!("SKIP cli_matrix mediastreamvalidator: not installed (macOS-only oracle)");
+        eprintln!("NOTE cli_matrix: mediastreamvalidator is not installed (macOS-only), so the HLS validator check is not run");
     }
     let mut failures = Vec::new();
     let mut checked = 0;
