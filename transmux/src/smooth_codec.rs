@@ -64,7 +64,7 @@ const SF_INDEX_HIGH_SHIFT: u8 = 7;
 /// The TTML namespace a synthesised `stpp` sample entry names (W3C TTML2).
 const TTML_NAMESPACE: &str = "http://www.w3.org/ns/ttml";
 /// The bare WebVTT file-header block a synthesised `wvtt` `vttC` carries
-/// (WebVTT §4.1 file signature; ISO/IEC 14496-30 §9.2).
+/// (WebVTT §4.1 file signature; ISO/IEC 14496-30 §6.5).
 const WEBVTT_HEADER: &str = "WEBVTT";
 
 /// Build a [`TrackSpec`] (feed to [`crate::pipeline::build_init_segment`]) from
@@ -182,7 +182,7 @@ pub fn track_spec_from_quality_level(
             // carries no `CodecPrivateData` for it (what `SmoothPackager`
             // writes), so the entry is rebuilt from the format's own identity:
             // the W3C TTML namespace for `stpp`, the bare `WEBVTT` header
-            // block for `wvtt` (ISO/IEC 14496-30 §7.2 / §9.2).
+            // block for `wvtt` (ISO/IEC 14496-30 §5.5 / §6.5).
             use crate::pipeline::SubtitleSampleEntry;
             let (format, entry) = if FourCc::Stpp.matches(&quality.four_cc) {
                 (

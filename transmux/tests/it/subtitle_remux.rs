@@ -104,7 +104,7 @@ fn wvtt_spec_vector_round_trips_with_nmhd() {
             sample_entry: Some(SubtitleSampleEntry::WebVtt(entry.clone())),
         },
     );
-    // ISO/IEC 14496-30 §9: a cue sample is a `vttc` box holding `payl`.
+    // ISO/IEC 14496-30 §6: a cue sample is a `vttc` box holding `payl`.
     let cue: Vec<u8> = {
         let mut payl = Vec::new();
         payl.extend_from_slice(&(8u32 + 2).to_be_bytes());

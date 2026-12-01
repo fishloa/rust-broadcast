@@ -1,6 +1,9 @@
-//! Uncompressed video and images — ISO/IEC 23001-17, draft: Draft
-//! International Standard w22011 (2022-12-05) and its improvement text
-//! WG03 N00802 (2023-01-20).
+//! Uncompressed video and images — ISO/IEC 23001-17:2024 (first edition, 2024-02).
+//!
+//! The published text is not held, only the publisher's preview (cover and table of contents,
+//! `private/specs/publisher-previews/iso_iec_23001-17_2024_ed1_preview.pdf`), whose clause numbering agrees with the
+//! clauses cited below. What the boxes rest on is the Draft International Standard w22011 (2022-12-05) and its
+//! improvement text WG03 N00802 (2023-01-20), which are drafts, cross-checked against real files (below).
 //!
 //! The component definition `cmpd` (5.1), the uncompressed frame
 //! configuration `uncC` (5.2), the component palette `cpal` (6.1.2), the

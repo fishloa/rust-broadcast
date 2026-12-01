@@ -1,4 +1,4 @@
-//! ISO/IEC 23001-17 (draft) uncompressed video and images on GPAC 26.07
+//! ISO/IEC 23001-17 uncompressed video and images on GPAC 26.07
 //! `uncvg` files: an `uncv` track and six `unci` items carrying `cmpd`,
 //! `uncC`, `cpal`, `cpat`, `sbpm`, `cloc` and `fpac`. Each value is the one
 //! `MP4Box -diso` reports, quoted beside it, and every box writes back byte

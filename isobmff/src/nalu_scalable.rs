@@ -10,7 +10,7 @@
 //!   (`private/specs-verified/mpeg/isobmff/iso-iec-14496-15-2010.md`) says the
 //!   parameter-set count byte is one reserved bit and a seven-bit count; the
 //!   SVC and MVC conformance files
-//!   (`private/specs/mp4-registered/mpeg-conformance`, `nalu/svc` and
+//!   (`third_party/mpeg-ff-conformance`, `nalu/svc` and
 //!   `nalu/mvc`) write three reserved bits and a five-bit count, as `avcC`
 //!   does. We read the files' form and preserve the reserved bits.
 //! - `svcP`, `mvcP`: the priority assignment URIs (A.6.3.1.2, F.7.3.3).
@@ -23,7 +23,7 @@
 //!   multiview group relation boxes.
 //! - `sstl`, `mstv`, `stmg`, `stti`, `tstb`: the sub-track definition boxes,
 //!   and `3dpr`, the MVD depth resolution box, from the conformance syntax in
-//!   `private/specs/mp4-registered/mpeg-conformance/sf/14496-15/boxes.json`
+//!   `third_party/mpeg-ff-conformance/data/standard_features/14496-15/boxes.json`
 //!   (`MPEGGroup/FileFormatConformance`, Clear BSD).
 //!
 //! Sources: `private/specs-verified/mpeg/isobmff/iso-iec-14496-15-2010.md` and

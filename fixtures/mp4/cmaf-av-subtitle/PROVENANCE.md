@@ -4,7 +4,7 @@
 
 Media plane step 2d (`CodecConfig::Subtitle` coverage): a real, fragmented
 CMAF file carrying an AVC video track plus a TTML/IMSC (`stpp`, ISO/IEC
-14496-30 §7.2) subtitle track, generated locally with ffmpeg 8.1.2 — not
+14496-30 §5.5) subtitle track, generated locally with ffmpeg 8.1.2 — not
 hand-built/fabricated bytes. Used by `transmux/tests/it/subtitle_manifests.rs`'s ordering-guard
 test (`Mp4Demux` must demux the `stpp` track as `CodecConfig::Subtitle`, not
 drop it).

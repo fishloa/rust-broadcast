@@ -4,6 +4,13 @@
 //! Wall-clock instants are [`jiff::Timestamp`]; spans are [`Duration`]. Elements
 //! the core does not act on (`EventStream`, `Preselection`, ...) are still
 //! modelled so [`Mpd::to_xml`] writes back what [`Mpd::parse`] read.
+//!
+//! The base text is the fifth edition (ISO/IEC 23009-1:2022). The sixth edition (2026-07) is a published
+//! standard whose text is not held: its additions (list MPDs, segment-sequence properties, segment duration
+//! patterns, content steering) are modelled from the schema files published with it
+//! (`private/specs/iso_iec_23009-1_dash_2026_ed6_schema/`), and the publisher's preview
+//! (`private/specs/publisher-previews/iso_iec_23009-1_2026_ed6_preview.pdf`) confirms those additions by name. The
+//! semantics of an element the schema alone describes are not interpreted.
 
 use std::time::Duration;
 

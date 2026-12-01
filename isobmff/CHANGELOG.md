@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Re-grounded draft-sourced citations on the published editions (#4548): `m4ae` cites ISO/IEC 14496-14:2020 clause 6.7 (the 2003 number 5.6 was stale); the `stpp`/`wvtt` entries cite ISO/IEC 14496-30:2018 clauses 5.5/6.5/6.6 (TTML is clause 5, WebVTT clause 6) instead of working-draft numbers; the CMAF, uncompressed-video, MIAF, V3C and MPEG-H `mhaC` documentation now says which edition is published and that only its publisher preview is held; the 14496-15 conformance syntax is cited at `third_party/mpeg-ff-conformance`. No behaviour change.
 - Documented the slice-parse policy on `Limits::for_slice`: `Parse::parse(&[u8])` derives every byte and entry cap from the slice it was handed, and only the recursion depth and the zero-width `trun` allowance are constants (#4489).
 - Every box body reader reads through one `broadcast_core::wire::Reader` cursor instead of the `take`/`read_u8`/`read_u16`/`read_u32`/`read_u48` helpers over a shared `usize`; the box-internal string and record readers (`take_c_string`, the `*String::read` and `*Record::read` family) take the `Reader`. Behaviour and bytes are unchanged (#4489).
 ### Breaking

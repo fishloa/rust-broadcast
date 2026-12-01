@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ## [Unreleased]
 
+### Changed
+
+- MHAS framing cites ETSI TS 101 154 V2.10.1 clauses 6.8.3 and 6.8.4.1 (the RAP packet order was read from the draft of V2.7.1; the published order starts with `PACTYP_SYNC`). No behaviour change (#4548).
+
 ### Breaking
 
 - `annexb::normalise_nal_length_size` returns `Cow<'_, [u8]>`: a 4-byte-length access unit is borrowed after its framing is validated, not copied (#4352).

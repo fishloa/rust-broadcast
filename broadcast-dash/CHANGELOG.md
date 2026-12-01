@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The model documents that the sixth-edition additions are read from the published schema files, with the publisher's preview confirming them by name (#4548).
+
 ### Breaking
 
 - `Limits::xml_limits` builds the `XmlLimits` as a literal (no `XmlLimits::default`) (#4489).
