@@ -299,10 +299,41 @@ fn progressive_senc_is_surfaced_per_sample() {
 /// protected track's `stbl` (the `moov` follows the `mdat`, so no chunk
 /// offset moves).
 fn cenc_with_key_rotation() -> Vec<u8> {
-    use isobmff::cenc::SampleEncryptionGroupEntry;
-    use isobmff::sample_groups::{
-        GROUPING_TYPE_SEIG, SampleGroupDescriptionBox, SampleToGroupBox, SbgpEntry, SgpdEntry,
+    use isobmff::sample_groups::{SampleToGroupBox, SbgpEntry};
+    let sbgp = SampleToGroupBox {
+        version: 0,
+        flags: 0,
+        grouping_type: isobmff::sample_groups::GROUPING_TYPE_SEIG,
+        grouping_type_parameter: None,
+        entries: [(5, 1), (5, 0), (5, 2)]
+            .into_iter()
+            .map(|(sample_count, group_description_index)| SbgpEntry {
+                sample_count,
+                group_description_index,
+            })
+            .collect(),
     };
+    cenc_with_key_rotation_mapping(sbgp.try_to_bytes().expect("sbgp"))
+}
+
+/// The same rotation as [`cenc_with_key_rotation`], mapped through a `csgp`
+/// (ISO/IEC 14496-12:2026 §8.9.5.2, four-bit fields, three one-index
+/// patterns of five samples).
+fn cenc_with_compact_key_rotation() -> Vec<u8> {
+    let mut body = vec![0, 0, 0, 0];
+    body.extend_from_slice(b"seig");
+    body.extend_from_slice(&3u32.to_be_bytes());
+    body.extend_from_slice(&[0x15, 0x15, 0x15, 0x10, 0x20]);
+    let mut csgp = Vec::new();
+    csgp.extend_from_slice(&u32::try_from(body.len() + 8).expect("len").to_be_bytes());
+    csgp.extend_from_slice(b"csgp");
+    csgp.extend_from_slice(&body);
+    cenc_with_key_rotation_mapping(csgp)
+}
+
+fn cenc_with_key_rotation_mapping(mapping: Vec<u8>) -> Vec<u8> {
+    use isobmff::cenc::SampleEncryptionGroupEntry;
+    use isobmff::sample_groups::{GROUPING_TYPE_SEIG, SampleGroupDescriptionBox, SgpdEntry};
     let data = test_fixtures::read("mp4/cenc.mp4");
     let entry = |kid: u8| {
         let entry = SampleEncryptionGroupEntry::new(0, 0, 1, 8, [kid; 16], None);
@@ -318,21 +349,8 @@ fn cenc_with_key_rotation() -> Vec<u8> {
         default_group_description_index: None,
         entries: vec![entry(0xAA), entry(0xBB)],
     };
-    let sbgp = SampleToGroupBox {
-        version: 0,
-        flags: 0,
-        grouping_type: GROUPING_TYPE_SEIG,
-        grouping_type_parameter: None,
-        entries: [(5, 1), (5, 0), (5, 2)]
-            .into_iter()
-            .map(|(sample_count, group_description_index)| SbgpEntry {
-                sample_count,
-                group_description_index,
-            })
-            .collect(),
-    };
     let mut extra = sgpd.try_to_bytes().expect("sgpd");
-    extra.extend_from_slice(&sbgp.try_to_bytes().expect("sbgp"));
+    extra.extend_from_slice(&mapping);
     let mut out = data.clone();
     let mut at = 0usize;
     let mut end = data.len();
@@ -364,10 +382,20 @@ fn cenc_with_key_rotation() -> Vec<u8> {
 /// track lists the keys it rotates through. Nothing is decrypted.
 #[test]
 fn key_rotation_is_carried_per_sample_not_a_dropped_track() {
+    assert_rotation_read(cenc_with_key_rotation());
+}
+
+/// Issue #4318 item 2: the same rotation through a `csgp` delivers the same
+/// per-sample keys.
+#[test]
+fn key_rotation_through_a_compact_sample_to_group_box_is_read() {
+    assert_rotation_read(cenc_with_compact_key_rotation());
+}
+
+fn assert_rotation_read(file: Vec<u8>) {
     use isobmff::driver::{DriverStep, FileReader};
     use isobmff::{ReaderConfig, SampleOrder};
     use std::io::Cursor;
-    let file = cenc_with_key_rotation();
     let config = ReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(file.len() as u64))
         .with_order(SampleOrder::File);
@@ -385,7 +413,11 @@ fn key_rotation_is_carried_per_sample_not_a_dropped_track() {
             }
             DriverStep::Sample(sample) => {
                 assert!(sample.aux.is_some(), "the per-sample IV is still read");
-                kids.push(sample.encryption_group.map(|group| group.kid()[0]));
+                kids.push(
+                    sample
+                        .encryption_group
+                        .map(|group| group.single_key().expect("single key").kid()[0]),
+                );
             }
             DriverStep::Damage(damage) => damages.push(damage),
             DriverStep::Done => break,

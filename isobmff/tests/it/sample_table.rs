@@ -914,7 +914,9 @@ fn protected_cursor(stbl: &SampleTableBox) -> Result<TrackCursor<'_>, Error> {
         TrackId::new(1),
         &test_harness::isobmff_limits(),
         Some(1 << 40),
-        Some(u8::try_from(SENC_IV_BYTES).expect("fits")),
+        Some(isobmff::sample_table::AuxInput::new(
+            u8::try_from(SENC_IV_BYTES).expect("fits"),
+        )),
     )
 }
 

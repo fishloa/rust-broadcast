@@ -29,7 +29,7 @@ serde      = { version = "1", default-features = false, features = ["derive", "a
 isobmff    = { path = "../isobmff", version = "0.1.0", default-features = false, optional = true }
 
 [features]
-default = ["std", "h264", "hevc", "vvc", "aac", "ac3", "dts", "mpegh", "mpeg2", "mpeg-audio"]
+default = ["std", "h264", "hevc", "vvc", "aac", "ac3", "ac4", "dts", "mpegh", "mpeg2", "mpeg-audio"]
 std    = ["broadcast-core/std", "thiserror/std", "serde?/std", "isobmff?/std"]
 # The H.264 parameter-set, slice-header and coded-fact layer, and
 # `annexb_from_nals`. Also turned on by `isobmff`.
@@ -42,6 +42,8 @@ vvc    = []
 aac    = []
 # AC-3 / E-AC-3 syncframe BSI.
 ac3    = []
+# AC-4 sync frame framing and the `ac4_dsi` timing fields.
+ac4    = []
 # DTS core substream frame headers.
 dts    = []
 # MPEG-H Audio Stream (MHAS) packet framing.

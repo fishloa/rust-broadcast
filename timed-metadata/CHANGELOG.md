@@ -12,6 +12,8 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 - `PtsUnroller` is built on `broadcast_common::modular::Unwrapper`; its
   results are unchanged.
 ### Added
+- `Error::EmsgZeroTimescale`: an emsg stating `timescale` 0 (which `isobmff` now carries as read) is refused by the conversions (#4318).
+
 
 - `convert::{event_emsg, unique_id, event_timescale}`: one timed event as the
   `emsg` box that carries it (ANSI/SCTE 214-3 §8.3.3) over the same

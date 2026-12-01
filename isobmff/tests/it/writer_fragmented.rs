@@ -526,6 +526,7 @@ fn cenc_aux_emits_senc_saiz_saio_in_the_traf() {
             bytes_of_protected_data: 32,
         }],
         encryption_group: None,
+        multi_key: None,
     };
     let meta = SampleMeta {
         duration: 1,
@@ -1132,7 +1133,7 @@ fn the_regenerated_sidx_indexes_the_written_fragments() {
         .expect("sidx parses");
     assert_eq!(index.references.len(), offsets.len());
     assert_eq!(index.reference_id, 1, "the first track's id");
-    assert_eq!(index.timescale.get(), 1_000, "the first track's timescale");
+    assert_eq!(index.raw_timescale(), 1_000, "the first track's timescale");
     for (position, reference) in index.references.iter().enumerate() {
         let start = offsets[position];
         let end = offsets
@@ -1343,6 +1344,7 @@ fn key_rotation_groups_emit_sgpd_sbgp_and_per_sample_iv_widths() {
             initialization_vector: vec![0x11; iv],
             subsamples: Vec::new(),
             encryption_group: group.cloned(),
+            multi_key: None,
         })
     };
     let metas: Vec<SampleMeta> = [
@@ -1432,6 +1434,7 @@ fn an_iv_that_disagrees_with_its_group_is_refused() {
             initialization_vector: vec![0; 8],
             subsamples: Vec::new(),
             encryption_group: Some(group),
+            multi_key: None,
         }),
         description_index: 1,
     };

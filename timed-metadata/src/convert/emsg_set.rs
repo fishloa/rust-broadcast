@@ -168,7 +168,7 @@ mod tests {
         let parsed = isobmff::emsg::EmsgBox::parse(&bytes).expect("parses back");
         assert_eq!(parsed.scheme_id_uri, crate::convert::SCTE35_SCHEME);
         assert_eq!(parsed.value, "");
-        assert_eq!(parsed.timescale, event_timescale());
+        assert_eq!(parsed.timescale, Some(event_timescale()));
         assert_eq!(parsed.presentation_time, PresentationTime::Absolute(90_000));
         assert_eq!(parsed.event_duration, 45_000);
         assert_eq!(parsed.id, 2002);

@@ -536,10 +536,10 @@ fn fragmented_with_traf_seig() -> (Vec<u8>, u32) {
 
 /// A `seig` group in a fragment is carried per sample (#4461): the rotating
 /// track demuxes completely with its group on every sample, the other track is
-/// unchanged, and single-key decryption refuses the rotating track instead of
+/// unchanged, and a key set without the group's key is refused, naming it, instead of
 /// decrypting it with the `tenc` key.
 #[test]
-fn a_fragment_seig_group_is_carried_and_single_key_decryption_refuses_it() {
+fn a_fragment_seig_group_is_carried_and_decryption_names_the_missing_group_key() {
     use test_harness::collect::{CollectMode, media_from_mp4};
     let clean = media_from_mp4(
         read("mp4/cenc-layouts/enc-base-moof-none.mp4").as_slice(),
@@ -572,7 +572,7 @@ fn a_fragment_seig_group_is_carried_and_single_key_decryption_refuses_it() {
             .protection
             .as_ref()
             .and_then(|protection| protection.key_group.as_ref())
-            .is_some_and(|group| *group.kid() == [0xAA; 16])
+            .is_some_and(|group| group.keys().iter().all(|key| *key.kid() == [0xAA; 16]))
     }));
     assert!(media.damages.is_empty(), "{:?}", media.damages);
 
@@ -583,9 +583,9 @@ fn a_fragment_seig_group_is_carried_and_single_key_decryption_refuses_it() {
     }
     let mut stage =
         CencDecryptStage::new(tenc_keys, test_harness::isobmff_limits().max_need_bytes());
-    let err = crate::cenc_support::run(&mut stage, &media).expect_err("rotation is refused");
+    let err = crate::cenc_support::run(&mut stage, &media).expect_err("the group key is missing");
     assert!(
-        matches!(err, transmux::Error::KeyRotationNotCarried { .. }),
+        matches!(&err, transmux::Error::CencKeyNotFound { kid, .. } if *kid == [0xAA; 16]),
         "{err:?}"
     );
 }

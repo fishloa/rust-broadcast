@@ -159,8 +159,11 @@ pub struct EmsgBox<'a> {
     /// scheme defines none. Stored without the wire `0x00` terminator.
     pub value: &'a str,
     /// `timescale` (Table 6-2, u32): ticks per second for the time fields;
-    /// equal to the `mdhd` timescale of the Representation.
-    pub timescale: Timescale,
+    /// equal to the `mdhd` timescale of the Representation. `None` when the
+    /// box states 0, which no time in this timescale can mean (the box layer
+    /// carries it; its users decide); [`Self::raw_timescale`] is the wire
+    /// value.
+    pub timescale: Option<Timescale>,
     /// The presentation-time field — selects the box `version` (v0 delta vs v1
     /// absolute).
     pub presentation_time: PresentationTime,
@@ -176,6 +179,12 @@ pub struct EmsgBox<'a> {
 }
 
 impl<'a> EmsgBox<'a> {
+    /// The wire `timescale`, 0 included.
+    #[must_use]
+    pub fn raw_timescale(&self) -> u32 {
+        self.timescale.map_or(0, Timescale::get)
+    }
+
     /// The `version` of this box, derived from [`Self::presentation_time`].
     pub fn version(&self) -> EmsgVersion {
         self.presentation_time.version()
@@ -284,7 +293,7 @@ impl<'a> EmsgBox<'a> {
 
         need_in(rest, V0_INTS_LEN, "emsg v0 integer fields")?;
         let timescale =
-            Timescale::try_new(Reader::at(rest, V0_TIMESCALE_OFFSET).u32("u32 field")?)?;
+            Timescale::try_new(Reader::at(rest, V0_TIMESCALE_OFFSET).u32("u32 field")?).ok();
         let delta = Reader::at(rest, V0_PRESENTATION_TIME_DELTA_OFFSET).u32("u32 field")?;
         let event_duration = Reader::at(rest, V0_EVENT_DURATION_OFFSET).u32("u32 field")?;
         let id = Reader::at(rest, V0_ID_OFFSET).u32("u32 field")?;
@@ -307,7 +316,7 @@ impl<'a> EmsgBox<'a> {
     fn parse_v1(body: &'a [u8]) -> Result<Self> {
         need_in(body, V1_INTS_LEN, "emsg v1 integer fields")?;
         let timescale =
-            Timescale::try_new(Reader::at(body, V1_TIMESCALE_OFFSET).u32("u32 field")?)?;
+            Timescale::try_new(Reader::at(body, V1_TIMESCALE_OFFSET).u32("u32 field")?).ok();
         let presentation_time = Reader::at(body, V1_PRESENTATION_TIME_OFFSET).u64("u64 field")?;
         let event_duration = Reader::at(body, V1_EVENT_DURATION_OFFSET).u32("u32 field")?;
         let id = Reader::at(body, V1_ID_OFFSET).u32("u32 field")?;
@@ -363,7 +372,7 @@ impl<'a> EmsgBox<'a> {
                 off = write_cstr(out, off, self.scheme_id_uri);
                 off = write_cstr(out, off, self.value);
                 let mut fields = Writer::at(out, off);
-                fields.u32(self.timescale.get(), "emsg timescale")?;
+                fields.u32(self.raw_timescale(), "emsg timescale")?;
                 fields.u32(delta, "emsg delta")?;
                 fields.u32(self.event_duration, "emsg event duration")?;
                 fields.u32(self.id, "emsg id")?;
@@ -372,7 +381,7 @@ impl<'a> EmsgBox<'a> {
             PresentationTime::Absolute(pt) => {
                 // integers first, strings last.
                 let mut fields = Writer::at(out, off);
-                fields.u32(self.timescale.get(), "emsg timescale")?;
+                fields.u32(self.raw_timescale(), "emsg timescale")?;
                 fields.u64(pt, "emsg pt")?;
                 fields.u32(self.event_duration, "emsg event duration")?;
                 fields.u32(self.id, "emsg id")?;
@@ -463,13 +472,12 @@ fn write_cstr(out: &mut [u8], off: usize, s: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("a non-zero timescale")
+    fn timescale(value: u32) -> Option<Timescale> {
+        Some(Timescale::try_new(value).expect("a non-zero timescale"))
     }
 
     use super::*;
     use alloc::vec;
-    use broadcast_core::error::InvalidValue;
 
     // v0: construct → serialize → exact wire bytes → reparse → equal.
     #[test]
@@ -825,22 +833,22 @@ mod tests {
         );
     }
 
+    /// #4318 item 8: a `timescale` of 0 is carried by the box layer, in both
+    /// versions, and written back byte for byte; its users decide what it
+    /// means.
     #[test]
-    fn a_present_zero_timescale_is_a_typed_error_in_both_versions() {
-        let mut v0 = emsg_with(PresentationTime::Delta(0)).to_vec().unwrap();
-        let v0_timescale = FULLBOX_HEADER_LEN + "s\0v\0".len();
-        v0[v0_timescale..v0_timescale + U32_LEN].fill(0);
-        let mut v1 = emsg_with(PresentationTime::Absolute(0)).to_vec().unwrap();
-        v1[FULLBOX_HEADER_LEN..FULLBOX_HEADER_LEN + U32_LEN].fill(0);
-        for bytes in [v0, v1] {
-            assert!(matches!(
-                EmsgBox::parse(&bytes),
-                Err(Error::InvalidValue(InvalidValue {
-                    field: "timescale",
-                    value: 0,
-                    ..
-                }))
-            ));
+    fn a_zero_timescale_round_trips_in_both_versions() {
+        for presentation_time in [PresentationTime::Delta(5), PresentationTime::Absolute(90)] {
+            let boxed = emsg_with(presentation_time);
+            let mut bytes = boxed.to_vec().expect("write");
+            let at = match presentation_time {
+                PresentationTime::Delta(_) => FULLBOX_HEADER_LEN + "s\0v\0".len(),
+                PresentationTime::Absolute(_) => FULLBOX_HEADER_LEN,
+            };
+            bytes[at..at + U32_LEN].fill(0);
+            let parsed = EmsgBox::parse(&bytes).expect("a zero timescale parses");
+            assert_eq!((parsed.timescale, parsed.raw_timescale()), (None, 0));
+            assert_eq!(parsed.to_vec().expect("write"), bytes);
         }
     }
 }

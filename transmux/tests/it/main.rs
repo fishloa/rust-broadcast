@@ -24,6 +24,7 @@ mod cenc_encrypt_e2e;
 mod cenc_frag_layouts;
 mod cenc_fragmented_fixture;
 mod cenc_key_rotation;
+mod cenc_multi_key_decrypt;
 mod cenc_mux;
 mod cenc_saiz_stsz_v1_boxes;
 #[path = "support/cenc.rs"]
@@ -319,6 +320,7 @@ mod ts_mux_streaming;
 mod ts_psi;
 mod ts_sync_loss_degraded;
 mod ts_to_cmaf;
+mod ts_vvc_ac4_carriage;
 mod uuid_child_roundtrip;
 mod validate;
 #[cfg(feature = "matroska")]

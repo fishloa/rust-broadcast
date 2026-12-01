@@ -31,6 +31,9 @@ pub enum Error {
     /// emsg ↔ SegmentTiming `timescale` mismatch.
     #[error("emsg timescale ({emsg}) does not match SegmentTiming timescale ({timing})")]
     EmsgTimescaleMismatch { emsg: Timescale, timing: Timescale },
+    /// The emsg states a `timescale` of 0, which no time can be read in.
+    #[error("emsg timescale is 0")]
+    EmsgZeroTimescale,
     /// v0 emsg cannot carry an event starting before the segment EPT.
     #[error("presentation time precedes earliest presentation time; cannot express as v0 delta")]
     EmsgPresentationTimeBeforeEpt,

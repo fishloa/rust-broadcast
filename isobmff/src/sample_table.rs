@@ -558,6 +558,43 @@ impl Layout {
     }
 }
 
+/// A protected progressive track's CENC defaults for a [`CursorState`]: the
+/// IV width of a sample no `seig` group covers (the `tenc`'s, 0 for a track
+/// without one) and, when the file keeps the track's `senc` as a child of the
+/// `trak` rather than of the `stbl`, that box's body.
+#[derive(Debug, Clone, Copy)]
+pub struct AuxInput<'a> {
+    default_iv_size: u8,
+    track_senc: Option<&'a [u8]>,
+}
+
+impl<'a> AuxInput<'a> {
+    /// Defaults for a track whose `senc`, if any, is in its `stbl`.
+    #[must_use]
+    pub const fn new(default_iv_size: u8) -> Self {
+        Self {
+            default_iv_size,
+            track_senc: None,
+        }
+    }
+
+    /// The same defaults with the body of a `senc` kept in the `trak`; an
+    /// `stbl`-level `senc` still takes precedence.
+    #[must_use]
+    pub const fn with_track_senc(mut self, body: Option<&'a [u8]>) -> Self {
+        self.track_senc = body;
+        self
+    }
+}
+
+/// The body of the `senc` a `trak` keeps beside its `mdia`, when it has one.
+pub(crate) fn track_senc(trak: &crate::init_segment::TrackBox) -> Option<&[u8]> {
+    trak.opaque
+        .iter()
+        .find(|opaque| opaque.box_type == crate::cenc::SENC)
+        .map(|opaque| opaque.data.as_slice())
+}
+
 /// One track's position in its sample tables, as plain integers.
 ///
 /// A reader that owns its `moov` bytes keeps one of these per track and lends
@@ -658,8 +695,8 @@ impl CursorState {
     /// [`CursorState::new`] with the track's CENC `senc` (progressive files)
     /// surfaced on each [`SampleRef::aux`].
     ///
-    /// `per_sample_iv_size` is the track's `tenc.default_per_sample_iv_size`;
-    /// pass `None` for a cleartext track. A `senc` in the `stbl` must carry one
+    /// `aux_input` carries the track's `tenc.default_per_sample_iv_size`; pass
+    /// `None` for a cleartext track. A `senc` in the `stbl` must carry one
     /// entry per declared sample — anything else is a malformed table, rejected
     /// before a sample is yielded.
     pub fn new_with_aux(
@@ -667,7 +704,7 @@ impl CursorState {
         track: TrackId,
         limits: &Limits,
         file_len: Option<u64>,
-        per_sample_iv_size: Option<u8>,
+        aux_input: Option<AuxInput<'_>>,
     ) -> Result<Self> {
         let layout = Layout::resolve(&stbl.children)?;
         let stsc = layout.stsc(stbl)?;
@@ -708,12 +745,12 @@ impl CursorState {
                 "stsc/stco sample-to-chunk mapping did not cover all samples",
             ));
         }
-        let keys = match per_sample_iv_size {
+        let keys = match aux_input {
             Some(_) => stbl_key_groups(stbl)?,
             None => None,
         };
-        let aux = match per_sample_iv_size {
-            Some(iv_size) => progressive_aux(stbl, iv_size, keys.as_ref(), total_samples)?,
+        let aux = match aux_input {
+            Some(input) => progressive_aux(stbl, input, keys.as_ref(), total_samples)?,
             None => None,
         };
         let mut state = Self {
@@ -758,7 +795,7 @@ impl CursorState {
         track: TrackId,
         limits: &Limits,
         file_len: Option<u64>,
-        per_sample_iv_size: Option<u8>,
+        aux_input: Option<AuxInput<'_>>,
     ) -> Result<(Option<Self>, Vec<SampleTableDefect>)> {
         let mut defects = Vec::new();
         let Some(layout) = Layout::resolve_lenient(&stbl.children, &mut defects) else {
@@ -827,7 +864,7 @@ impl CursorState {
             });
             total = first;
         }
-        let keys = match per_sample_iv_size.map(|_| stbl_key_groups(stbl)) {
+        let keys = match aux_input.map(|_| stbl_key_groups(stbl)) {
             Some(Ok(keys)) => keys,
             Some(Err(_)) => {
                 defects.push(SampleTableDefect {
@@ -839,8 +876,8 @@ impl CursorState {
             }
             None => None,
         };
-        let aux = match per_sample_iv_size {
-            Some(iv_size) => match progressive_aux(stbl, iv_size, keys.as_ref(), total) {
+        let aux = match aux_input {
+            Some(input) => match progressive_aux(stbl, input, keys.as_ref(), total) {
                 Ok(aux) => aux,
                 Err(_) => {
                     defects.push(SampleTableDefect {
@@ -1119,24 +1156,23 @@ impl CursorState {
         Ok(stss.entries.get(self.pos.stss_pos).copied() == Some(index))
     }
 
-    fn aux_iv_size(&self, aux: ProgressiveAux) -> Result<usize> {
-        Ok(usize::from(
-            crate::seig::entry_for(self.pos.sample, self.keys.as_ref())?
-                .map_or(aux.default_iv_size, |entry| entry.per_sample_iv_size()),
+    fn aux_layout(&self, aux: &ProgressiveAux) -> Result<crate::cenc::SencLayout<'_>> {
+        let group = crate::seig::entry_for(self.pos.sample, self.keys.as_ref())?;
+        Ok(crate::cenc::SencLayout::of(
+            group.map(|entry| &**entry),
+            aux.default_iv_size,
         ))
     }
 
     fn current_aux(&self, stbl: &SampleTableBox) -> Result<Option<crate::writer::SampleAux>> {
-        let Some(aux) = self.aux else {
+        let Some(aux) = self.aux.as_ref() else {
             return Ok(None);
         };
         let senc = aux.senc(stbl)?;
-        let (entry, _) = senc.entry_at(self.pos.senc_offset, self.aux_iv_size(aux)?)?;
-        Ok(Some(crate::writer::SampleAux {
-            initialization_vector: entry.initialization_vector,
-            subsamples: entry.subsamples,
-            encryption_group: crate::seig::entry_for(self.pos.sample, self.keys.as_ref())?.cloned(),
-        }))
+        let (mut entry, _) = senc.entry_at(self.pos.senc_offset, self.aux_layout(aux)?)?;
+        entry.encryption_group =
+            crate::seig::entry_for(self.pos.sample, self.keys.as_ref())?.cloned();
+        Ok(Some(entry))
     }
 
     fn sample_ref(&self, stbl: &SampleTableBox) -> Result<SampleRef> {
@@ -1191,10 +1227,10 @@ impl CursorState {
             .decode_time
             .checked_add(u64::from(duration))
             .ok_or(Error::InvalidInput("decode time overflow"))?;
-        if let Some(aux) = self.aux {
+        if let Some(aux) = self.aux.as_ref() {
             pos.senc_offset = aux
                 .senc(stbl)?
-                .skip(pos.senc_offset, self.aux_iv_size(aux)?)?;
+                .skip(pos.senc_offset, self.aux_layout(aux)?)?;
         }
         pos.sample += 1;
         if pos.stts_left > 0 {
@@ -1288,11 +1324,11 @@ impl<'a> TrackCursor<'a> {
         track: TrackId,
         limits: &Limits,
         file_len: Option<u64>,
-        per_sample_iv_size: Option<u8>,
+        aux_input: Option<AuxInput<'_>>,
     ) -> Result<Self> {
         Ok(Self {
             stbl,
-            state: CursorState::new_with_aux(stbl, track, limits, file_len, per_sample_iv_size)?,
+            state: CursorState::new_with_aux(stbl, track, limits, file_len, aux_input)?,
         })
     }
 
@@ -1574,40 +1610,51 @@ pub fn build_stsc_with_descriptions(
 /// A protected track's `seig` grouping (ISO/IEC 23001-7) from its `stbl`.
 pub(crate) fn stbl_key_groups(stbl: &SampleTableBox) -> Result<Option<crate::seig::KeyGroups>> {
     crate::seig::KeyGroups::from_boxes(stbl.children.iter().filter_map(|child| match child {
-        StblChild::Opaque(bytes) => Some(bytes.as_slice()),
+        StblChild::Opaque(bytes) => Some(crate::seig::StblBox::Bytes(bytes.as_slice())),
+        StblChild::Csgp(csgp) => Some(crate::seig::StblBox::Compact(csgp)),
         _ => None,
     }))
 }
 
-/// Where a progressive protected track's `stbl`-level `senc` sits, read in
-/// place one entry at a time (ISO/IEC 23001-7 §12.3).
-#[derive(Debug, Clone, Copy)]
+/// Where a progressive protected track's `senc` sits (in the `stbl`, or kept
+/// by the `trak`), read in place one entry at a time (ISO/IEC 23001-7 §12.3).
+#[derive(Debug, Clone)]
 struct ProgressiveAux {
-    child: usize,
+    source: AuxSource,
     default_iv_size: u8,
 }
 
+#[derive(Debug, Clone)]
+enum AuxSource {
+    Stbl(usize),
+    Track(alloc::sync::Arc<[u8]>),
+}
+
 impl ProgressiveAux {
-    fn senc<'a>(&self, stbl: &'a SampleTableBox) -> Result<crate::cenc::SencEntries<'a>> {
-        match stbl.children.get(self.child) {
-            Some(StblChild::Opaque(bytes)) => crate::cenc::SencEntries::open(bytes),
-            _ => Err(Error::InvalidInput(
-                "senc box missing from the sample table",
-            )),
+    fn senc<'a>(&'a self, stbl: &'a SampleTableBox) -> Result<crate::cenc::SencEntries<'a>> {
+        match &self.source {
+            AuxSource::Stbl(child) => match stbl.children.get(*child) {
+                Some(StblChild::Opaque(bytes)) => crate::cenc::SencEntries::open(bytes),
+                _ => Err(Error::InvalidInput(
+                    "senc box missing from the sample table",
+                )),
+            },
+            AuxSource::Track(body) => crate::cenc::SencEntries::open_body(body),
         }
     }
 }
 
-/// The `stbl`-level `senc` of a progressive protected track, one entry per
-/// declared sample; a sample in a `seig` group carries that group's IV width.
-/// Every entry is walked once, without building any, so a short or
-/// inconsistent box is refused before a sample is yielded.
+/// The `senc` of a progressive protected track, one entry per declared
+/// sample; a sample in a `seig` group carries that group's layout. Every entry
+/// is walked once, without building any, so a short or inconsistent box is
+/// refused before a sample is yielded.
 fn progressive_aux(
     stbl: &SampleTableBox,
-    per_sample_iv_size: u8,
+    input: AuxInput<'_>,
     keys: Option<&crate::seig::KeyGroups>,
     total_samples: u32,
 ) -> Result<Option<ProgressiveAux>> {
+    let per_sample_iv_size = input.default_iv_size;
     let child = stbl.children.iter().position(|child| match child {
         StblChild::Opaque(bytes) => {
             bytes.len() >= BOX_HEADER_MIN_SIZE
@@ -1615,11 +1662,13 @@ fn progressive_aux(
         }
         _ => false,
     });
-    let Some(child) = child else {
-        return Ok(None);
+    let source = match (child, input.track_senc) {
+        (Some(child), _) => AuxSource::Stbl(child),
+        (None, Some(body)) => AuxSource::Track(body.into()),
+        (None, None) => return Ok(None),
     };
     let aux = ProgressiveAux {
-        child,
+        source,
         default_iv_size: per_sample_iv_size,
     };
     let senc = aux.senc(stbl)?;
@@ -1635,9 +1684,9 @@ fn progressive_aux(
     }
     let mut offset = crate::cenc::SencEntries::FIRST_ENTRY;
     for sample in 0..total_samples {
-        let iv_size = crate::seig::entry_for(sample, keys)?
-            .map_or(per_sample_iv_size, |entry| entry.per_sample_iv_size());
-        offset = senc.skip(offset, usize::from(iv_size))?;
+        let group = crate::seig::entry_for(sample, keys)?;
+        let layout = crate::cenc::SencLayout::of(group.map(|entry| &**entry), per_sample_iv_size);
+        offset = senc.skip(offset, layout)?;
     }
     Ok(Some(aux))
 }
@@ -1751,7 +1800,7 @@ mod tolerant_senc_tests {
             TrackId::new(1),
             &limits,
             Some(1 << 20),
-            Some(IV_SIZE),
+            Some(AuxInput::new(IV_SIZE)),
         )
         .expect("tolerant walk");
         assert!(state.is_some(), "the samples stay addressable");

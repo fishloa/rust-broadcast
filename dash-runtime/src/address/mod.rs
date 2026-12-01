@@ -87,6 +87,9 @@ pub enum AddressError {
     /// The index bytes are not a usable `sidx`.
     #[error("sidx: {0}")]
     Sidx(#[from] transmux::Error),
+    /// The `sidx` states a `timescale` of 0, which no time can be read in.
+    #[error("sidx timescale is 0")]
+    SidxZeroTimescale,
     /// Arithmetic overflow on hostile values.
     #[error("segment arithmetic overflow")]
     Overflow,
