@@ -6,6 +6,13 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 
 ### Added
 
+- Feature `ttml` (default, `std`): TTML / IMSC 1.1 Text as a source. `parse_ttml`, `ttml_to_webvtt` and `ttml_to_srt` read a document through `ttml-subtitle` (nested `par`/`seq` timing, frame and tick units, referential styling, whitespace, `<br/>`) and write one cue per `<p>` on the 90 kHz grid, with bold/italic/underline as tags and, for WebVTT, the `xml:id` as the cue identifier. The caller supplies the `XmlLimits`. Colours, fonts, ruby annotations, span timing, hidden content, justified text, region placement, `textAlign`, `displayAlign` and (SRT) identifiers are listed in the returned `ConversionReport`, never dropped silently. The matrix cells `TtmlImsc -> WebVtt` and `TtmlImsc -> Srt` are `Lossy`.
+- IMSC 1.1 Text as a target: `write_imsc_text`, `imsc_text_from_cues`, `imsc_text_from_webvtt`, `imsc_text_from_srt` and `into_imsc_text` on the 608/708/Teletext converters. Times are exact tick counts (`ttp:tickRate="90000"`); CEA-608 cues carry their caption-grid row and column as one region per placement. The matrix cells `Cea608`/`Cea708`/`Teletext -> ImscText` are `Lossy`. 708 window geometry and Teletext rows are not extracted, so those cues use the default region (`Feature::PlacementUnavailable`).
+- `Placement`, `PlacedCue`, `take_closed_placed_cues` and `into_placed_cues` on the three extractors; `ConversionReport`, `Converted`, `Feature`, `ReportItem`; `Error::Ttml` and `Error::ImscWrite`.
+- Example `ttml_to_webvtt`; goldens under `fixtures/golden/captions/`.
+
+### Added
+
 - `take_closed_cues` and `open_cue` on `Cea608CueExtractor`, `Cea708CueExtractor`, `Cea608ToWebVtt` and `Cea708ToWebVtt`, as the Teletext extractor already had: a live session drains after every frame and holds only the open cue (#4369). `OpenCue` is now available with `cc-data` alone.
 
 ### Added

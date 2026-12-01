@@ -37,6 +37,17 @@ pub enum Error {
     #[cfg_attr(docsrs, doc(cfg(feature = "teletext")))]
     #[error("teletext data field parse error: {0}")]
     DvbVbi(#[from] dvb_vbi::Error),
+    /// The TTML/IMSC input did not parse, or cannot be put on a media
+    /// timeline (feature `ttml`).
+    #[cfg(feature = "ttml")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "ttml")))]
+    #[error("TTML error: {0}")]
+    Ttml(#[from] ttml_subtitle::Error),
+    /// The IMSC document could not be written (feature `ttml`).
+    #[cfg(feature = "ttml")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "ttml")))]
+    #[error("IMSC write refused: {0:?}")]
+    ImscWrite(broadcast_common::xml_chars::WriteRefusal),
     /// The requested `from -> to` conversion is not implemented losslessly
     /// or lossily by this crate. See [`crate::matrix::MATRIX`] (and the
     /// crate root docs) for the full conversion matrix and the reason for
