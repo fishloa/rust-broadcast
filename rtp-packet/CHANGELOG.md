@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `payload::Reassembly`, `h264::reassemble_reporting` and `klv::reassemble_reporting`: the units read back with a `broadcast_core::damage::Damage` for every access unit or KLV unit discarded for an unsupported H.264 packet type or a sequence-number gap, positioned by packet index (#4481, #4482).
 
+- `rtcp::CompoundPacket::sub_packets` (`SubPacket`, `SubPackets`) frames a compound packet by its common headers alone, with the padding region readable, and `rtcp::write_sub_packet` writes one such sub-packet verbatim (#4435).
+
 ### Fixed
 
 - `h264::reassemble`: an empty-payload packet counts as received (no false gap, #4480); STAP-B, MTAP16, MTAP24, FU-B and the unspecified types 30 and 31 are skipped and their access unit discarded instead of being delivered as a corrupt NAL (#4481); a gap keeps an access unit that is already complete (a timestamp other than the arriving packet's, no FU-A run open) instead of clearing it (#4483).

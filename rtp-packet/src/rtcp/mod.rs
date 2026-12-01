@@ -11,5 +11,6 @@ pub use packet::{
     PT_SENDER_REPORT, PT_SOURCE_DESCRIPTION, REPORT_BLOCK_LEN, RTCP_HEADER_LEN, RTCP_VERSION,
     ReceiverReport, ReportBlock, RtcpPacket, RtcpPacketType, RtcpPadding, SDES_CNAME, SDES_EMAIL,
     SDES_LOC, SDES_NAME, SDES_NOTE, SDES_PHONE, SDES_PRIV, SDES_TOOL, SdesChunk, SdesItem,
-    SdesItemType, SenderReport, SourceDescription, WORD_LEN, padding_count,
+    SdesItemType, SenderReport, SourceDescription, SubPacket, SubPackets, WORD_LEN, padding_count,
+    write_sub_packet,
 };
