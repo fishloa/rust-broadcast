@@ -10,7 +10,7 @@ use broadcast_common::clock33::{
 use broadcast_core::damage::{Damage, DamageKind, DamageLocation, Severity};
 use broadcast_core::stage::{Demand, Instant, Stage};
 use dvb_si::demux::SectionEvent;
-use dvb_si::mux::{SectionKey, SiMux};
+use dvb_si::mux::{SectionInterval, SectionKey, SiMux};
 use dvb_si::table_id::TableId;
 use dvb_si::tables::eit::EitKind;
 use dvb_si::tables::pat::PatSection;
@@ -77,6 +77,15 @@ struct Tally {
     pre_resolve: u64,
 }
 
+enum SiOp {
+    Upsert {
+        pid: Pid,
+        section: Vec<u8>,
+        interval: SectionInterval,
+    },
+    Remove(SectionKey),
+}
+
 struct OutProg {
     input: InputId,
     in_prog: u16,
@@ -104,6 +113,9 @@ pub(crate) struct Core {
     progs: ProgrammeTable,
     out_progs: BTreeMap<u16, OutProg>,
     simux: SiMux,
+    si_ops: BTreeMap<(u64, u64), SiOp>,
+    si_seq: u64,
+    si_at: u64,
     pat: TableState,
     cat: TableState,
     sdt: TableState,
@@ -135,8 +147,8 @@ impl Remux {
     /// A remux with no inputs.
     ///
     /// # Errors
-    /// [`ConfigError`] for a NIT section the scheduler refuses or a `max_programmes` above what one
-    /// PAT section carries.
+    /// [`ConfigError`] for a NIT section the scheduler refuses, a `max_programmes` above what one
+    /// PAT section carries, or a `pre_resolve_packets` above the queue bound.
     pub fn new(config: RemuxConfig) -> Result<Self, ConfigError> {
         let mut simux = SiMux::new();
         for (index, section) in config.nit.iter().enumerate() {
@@ -150,6 +162,9 @@ impl Remux {
         if config.limits.max_programmes.get() > MAX_PAT_ENTRIES - 1 {
             return Err(ConfigError::Programmes(config.limits.max_programmes.get()));
         }
+        if config.limits.pre_resolve_packets > config.limits.max_queued_packets_per_input.get() {
+            return Err(ConfigError::PreResolve(config.limits.pre_resolve_packets));
+        }
         let pids = PidTable::new(config.pid_alloc);
         let clock = SlotClock::new(config.output_bitrate.bits_per_second());
         let onid = config.original_network_id;
@@ -161,6 +176,9 @@ impl Remux {
                 progs: ProgrammeTable::new(),
                 out_progs: BTreeMap::new(),
                 simux,
+                si_ops: BTreeMap::new(),
+                si_seq: 0,
+                si_at: 0,
                 pat: TableState::default(),
                 cat: TableState::default(),
                 sdt: TableState::default(),
@@ -247,12 +265,14 @@ impl Remux {
         }
     }
 
-    /// The inputs that must supply more before a free-paced output can continue: those with
-    /// no packet with a time yet, and those whose timeline has not anchored.
+    /// The inputs that must supply more before a free-paced output can continue: those whose last
+    /// PCR does not yet lie beyond the next output slot (or that have no PCR yet). Waiting for
+    /// exactly these makes the output a function of the data, not of how it was chunked.
     pub fn starving(&self) -> impl Iterator<Item = InputId> + '_ {
+        let next = self.core.clock.slot_start(self.core.next_slot);
         self.inputs
             .values()
-            .filter(|i| i.needs_data())
+            .filter(move |i| i.needs_data(next))
             .map(|i| i.id)
     }
 
@@ -382,11 +402,18 @@ impl Stage for Remux {
     }
 
     fn demand(&self) -> Demand {
-        let full = self.inputs.values().any(|i| {
-            i.cfg.overflow == Overflow::Backpressure
-                && i.queue.len() >= self.core.cfg.limits.max_queued_packets_per_input.get()
-        });
-        Demand::saturated_if(full)
+        let cap = self.core.cfg.limits.max_queued_packets_per_input.get();
+        let room = self
+            .inputs
+            .values()
+            .filter(|i| i.cfg.overflow == Overflow::Backpressure)
+            .map(|i| cap.saturating_sub(i.queue.len()))
+            .min();
+        match room {
+            Some(0) => Demand::saturated(),
+            Some(packets) => Demand::new(packets * TS_PACKET_SIZE),
+            None => Demand::default(),
+        }
     }
 }
 
@@ -617,6 +644,7 @@ impl Core {
         let is_master = inp.master == Some(header.pid);
         let limit = pcr_ticks_from_duration(self.cfg.limits.pcr_max_interval);
         let mut ideal = None;
+        let mut reset = pcr.is_some() && (flagged || inp.timeline.reset.remove(&header.pid));
         if inp.master.is_none() {
             ideal = Some(inp.timeline.anchor_free_running(self.anchor_tick()));
         } else if let (Some(value), true) = (pcr, is_master) {
@@ -635,8 +663,9 @@ impl Core {
                     old_ideal,
                 } => {
                     stamp_waiting(&mut inp.queue, |_| old_ideal);
-                    inp.timeline.k.clear();
-                    inp.timeline.flag.extend(inp.pcr_pids.iter().copied());
+                    inp.timeline.reset.extend(inp.pcr_pids.iter().copied());
+                    inp.timeline.reset.remove(&header.pid);
+                    reset = true;
                     self.report(damage(
                         DamageKind::TimelineRepaired,
                         Severity::Informational,
@@ -661,15 +690,13 @@ impl Core {
                 }
                 Step::Ignored => {}
             }
-        } else if pcr.is_some() && flagged {
-            inp.timeline.k.remove(&header.pid);
-            inp.timeline.flag.insert(header.pid);
         }
         inp.queue.push_back(Queued {
             idx,
             pkt,
             ideal,
             pcr: pcr.map(|value| PcrMeta { value }),
+            reset,
             in_pid: header.pid,
         });
     }
@@ -839,6 +866,7 @@ impl Core {
         let Some(inp) = inputs.get_mut(&id) else {
             return;
         };
+        self.si_at = inp.timeline.last_ideal();
         let mut keep: BTreeSet<u16> = BTreeSet::new();
         let mut needed: BTreeSet<Pid> = BTreeSet::new();
         let mut pcrs: Vec<Pid> = Vec::new();
@@ -1010,7 +1038,7 @@ impl Core {
         if let Some(out) = self.progs.release(input, in_prog)
             && let Some(op) = self.out_progs.remove(&out)
         {
-            self.simux.remove(SectionKey::new(op.pmt_pid, PMT_TABLE, 0));
+            self.schedule_si(SiOp::Remove(SectionKey::new(op.pmt_pid, PMT_TABLE, 0)));
             self.event(Event::ProgrammeRemoved {
                 input,
                 input_programme: in_prog,
@@ -1024,6 +1052,7 @@ impl Core {
         let Some(inp) = inputs.remove(&id) else {
             return;
         };
+        self.si_at = self.clock.slot_start(self.next_slot);
         for prog in self.progs.programmes_of(id).collect::<Vec<_>>() {
             self.remove_programme(id, prog);
         }
@@ -1048,13 +1077,34 @@ impl Core {
         self.regen_tables(inputs);
     }
 
-    fn upsert(&mut self, result: Result<(), dvb_si::mux::SectionRejection>) {
-        if result.is_err() {
-            self.report(Damage::new(
-                DamageKind::MetadataSkipped,
-                Severity::Degraded,
-                WHAT_REFUSED,
-            ));
+    fn schedule_si(&mut self, op: SiOp) {
+        self.si_seq += 1;
+        self.si_ops.insert((self.si_at, self.si_seq), op);
+    }
+
+    fn apply_si_ops(&mut self, ticks: u64) {
+        while let Some(entry) = self.si_ops.first_entry() {
+            if entry.key().0 > ticks && !self.draining {
+                break;
+            }
+            match entry.remove() {
+                SiOp::Upsert {
+                    pid,
+                    section,
+                    interval,
+                } => {
+                    if self.simux.upsert(pid, section, interval).is_err() {
+                        self.report(Damage::new(
+                            DamageKind::MetadataSkipped,
+                            Severity::Degraded,
+                            WHAT_REFUSED,
+                        ));
+                    }
+                }
+                SiOp::Remove(key) => {
+                    self.simux.remove(key);
+                }
+            }
         }
     }
 
@@ -1105,8 +1155,11 @@ impl Core {
                 o.last = bytes.clone();
                 o.version = new_version;
             }
-            let result = self.simux.upsert_pmt(pmt_pid, bytes);
-            self.upsert(result);
+            self.schedule_si(SiOp::Upsert {
+                pid: pmt_pid,
+                section: bytes,
+                interval: dvb_si::mux::PMT_MAX_INTERVAL,
+            });
             self.event(Event::TableVersion {
                 table: TableKind::Pmt(*out),
                 version: new_version,
@@ -1134,8 +1187,11 @@ impl Core {
             return;
         };
         if let Some(section) = bytes.into_iter().next() {
-            let result = self.simux.upsert_pat(section);
-            self.upsert(result);
+            self.schedule_si(SiOp::Upsert {
+                pid: PAT_PID,
+                section,
+                interval: dvb_si::mux::PAT_MAX_INTERVAL,
+            });
         }
         self.event(Event::TableVersion {
             table: TableKind::Pat,
@@ -1183,16 +1239,13 @@ impl Core {
             Ok(Some((bytes, version))) => {
                 match bytes.first() {
                     Some(section) => {
-                        let result = self.simux.upsert(
-                            CAT_PID,
-                            section.clone(),
-                            dvb_si::mux::PAT_MAX_INTERVAL,
-                        );
-                        self.upsert(result);
+                        self.schedule_si(SiOp::Upsert {
+                            pid: CAT_PID,
+                            section: section.clone(),
+                            interval: dvb_si::mux::PAT_MAX_INTERVAL,
+                        });
                     }
-                    None => {
-                        self.simux.remove(cat_key);
-                    }
+                    None => self.schedule_si(SiOp::Remove(cat_key)),
                 }
                 self.cat = TableState {
                     bytes,
@@ -1245,21 +1298,16 @@ impl Core {
             Ok(None) => {}
             Ok(Some((bytes, version))) => {
                 for section in &bytes {
-                    let result = self.simux.upsert_sdt_actual(section.clone());
-                    self.upsert(result);
+                    self.schedule_si(SiOp::Upsert {
+                        pid: SDT_PID,
+                        section: section.clone(),
+                        interval: dvb_si::mux::SDT_ACTUAL_MAX_INTERVAL,
+                    });
                 }
-                let live = bytes.len();
-                let stale: Vec<SectionKey> = self
-                    .simux
-                    .keys()
-                    .filter(|k| {
-                        k.pid == SDT_PID
-                            && k.table_id == SDT_ACTUAL
-                            && usize::from(k.section_number) >= live
-                    })
-                    .collect();
-                for key in stale {
-                    self.simux.remove(key);
+                for number in bytes.len()..self.sdt.bytes.len() {
+                    if let Ok(n) = u8::try_from(number) {
+                        self.schedule_si(SiOp::Remove(SectionKey::new(SDT_PID, SDT_ACTUAL, n)));
+                    }
                 }
                 self.sdt = TableState {
                     bytes,
@@ -1287,7 +1335,7 @@ impl Core {
             }
             _ => false,
         };
-        if any && (required_ready || waited || self.draining) {
+        if (any && (required_ready || waited)) || self.draining {
             self.started = true;
             self.base = self.now;
             self.event(Event::Started);
@@ -1302,6 +1350,7 @@ impl Core {
         let all_finished = inputs.values().all(|i| i.finished);
         if self.draining || all_finished {
             return !(drained
+                && self.si_ops.is_empty()
                 && self.psi_out.is_empty()
                 && self.urgent.is_empty()
                 && self.idle.is_empty());
@@ -1311,10 +1360,10 @@ impl Core {
                 let due = self.clock.slot_start(self.next_slot) / PCR_TICKS_PER_MICRO;
                 self.now.saturating_sub(self.base).as_micros() >= u128::from(due)
             }
-            Pacing::Free => inputs
-                .values()
-                .filter(|i| i.timeline.anchored())
-                .all(|i| !i.needs_data()),
+            Pacing::Free => {
+                let next = self.clock.slot_start(self.next_slot);
+                inputs.values().all(|i| !i.needs_data(next))
+            }
         }
     }
 
@@ -1342,6 +1391,7 @@ impl Core {
     fn emit_slot(&mut self, inputs: &mut BTreeMap<InputId, Input>) -> [u8; TS_PACKET_SIZE] {
         let slot = self.next_slot;
         let ticks = self.clock.slot_start(slot);
+        self.apply_si_ops(ticks);
         if self.psi_out.is_empty() {
             let micros = ticks / PCR_TICKS_PER_MICRO;
             self.simux
@@ -1404,6 +1454,9 @@ impl Core {
         };
         let byte_ticks = self.clock.pcr_byte(slot);
         let offset = byte_ticks.saturating_sub(ticks);
+        if q.reset {
+            input.timeline.k.remove(&q.in_pid);
+        }
         let k = *input.timeline.k.entry(q.in_pid).or_insert_with(|| {
             pcr_forward_distance(ideal.saturating_add(offset) % PCR_WRAP_27MHZ, meta.value)
         });
@@ -1411,7 +1464,7 @@ impl Core {
         if let Ok(pcr) = Pcr::from_27mhz(out) {
             let _ = OwnedTsPacket::set_pcr(&mut pkt, pcr);
         }
-        if input.timeline.flag.remove(&q.in_pid) {
+        if q.reset {
             pkt[AF_FLAGS_BYTE] |= AF_DISCONTINUITY;
         }
         if let Ok(header) = TsHeader::parse(&pkt[..TsHeader::serialized_len()]) {

@@ -109,7 +109,12 @@ pub fn run_free(cfg: RemuxConfig, inputs: Vec<(InputId, InputConfig, Vec<u8>)>) 
                 },
                 Instant::ZERO,
             ) {
-                panic!("{e} queued {:?}/{:?} want {want:?} events {:?}", r.queued(InputId(0)), r.queued(InputId(1)), run.events.iter().rev().take(6).collect::<Vec<_>>());
+                panic!(
+                    "{e} queued {:?}/{:?} want {want:?} events {:?}",
+                    r.queued(InputId(0)),
+                    r.queued(InputId(1)),
+                    run.events.iter().rev().take(6).collect::<Vec<_>>()
+                );
             }
             *pos = end;
             progressed = true;
@@ -255,7 +260,12 @@ pub fn pcrs(bytes: &[u8]) -> Vec<(usize, u16, u64, bool)> {
             let ts = TsPacket::parse(p).ok()?;
             let af = ts.adaptation_field()?.ok()?;
             let pcr = af.pcr?.to_clock27().ok()?;
-            Some((i, ts.header.pid.value(), pcr.ticks(), af.discontinuity_indicator))
+            Some((
+                i,
+                ts.header.pid.value(),
+                pcr.ticks(),
+                af.discontinuity_indicator,
+            ))
         })
         .collect()
 }
@@ -291,7 +301,10 @@ pub fn check_pcr(bytes: &[u8], bitrate: u64) -> PcrCheck {
         );
         if let Some((prev_slot, prev_pcr)) = last.get(&pid) {
             let step = pcr_forward_distance(*prev_pcr, pcr);
-            assert!(step > 0 && step < PCR_WRAP_27MHZ / 2, "PCR not monotonic on {pid:#x}");
+            assert!(
+                step > 0 && step < PCR_WRAP_27MHZ / 2,
+                "PCR not monotonic on {pid:#x}"
+            );
             let expected = slot_pcr(slot, bitrate) - slot_pcr(*prev_slot, bitrate);
             assert_eq!(step, expected, "pid {pid:#x}");
             max_interval = max_interval.max(step);
@@ -306,14 +319,25 @@ pub fn check_pcr(bytes: &[u8], bitrate: u64) -> PcrCheck {
 }
 
 pub fn assert_clean(bytes: &[u8], bitrate: u64) {
+    assert_clean_except(bytes, bitrate, &[]);
+}
+
+pub fn assert_clean_except(bytes: &[u8], bitrate: u64, except: &[&str]) {
     let counts = conformance(bytes, bitrate);
-    for name in MUST_BE_ZERO {
-        assert_eq!(counts.get(*name).copied().unwrap_or(0), 0, "{name}: {counts:?}");
+    for name in MUST_BE_ZERO.iter().filter(|n| !except.contains(n)) {
+        assert_eq!(
+            counts.get(*name).copied().unwrap_or(0),
+            0,
+            "{name}: {counts:?}"
+        );
     }
 }
 
 pub fn input_pid_payloads(bytes: &[u8]) -> BTreeMap<u16, u64> {
-    payloads_by_pid(bytes).into_iter().map(|(p, v)| (p, fnv(&v))).collect()
+    payloads_by_pid(bytes)
+        .into_iter()
+        .map(|(p, v)| (p, fnv(&v)))
+        .collect()
 }
 
 pub fn scrambling_by_pid(bytes: &[u8]) -> BTreeMap<u16, Vec<u8>> {
@@ -334,6 +358,31 @@ pub fn cc_by_pid(bytes: &[u8]) -> BTreeMap<u16, Vec<u8>> {
             .push(pkt[3] & 0x0F);
     }
     map
+}
+
+pub fn shift_pcrs(bytes: &[u8], target_first: u64) -> Vec<u8> {
+    use broadcast_common::clock33::{PCR_WRAP_27MHZ, pcr_forward_distance};
+    let mut first: BTreeMap<u16, u64> = BTreeMap::new();
+    let mut out = bytes.to_vec();
+    for chunk in out.chunks_exact_mut(TS_PACKET_SIZE) {
+        let pkt: &mut [u8; TS_PACKET_SIZE] = chunk.try_into().expect("188");
+        let Some(af) = TsPacket::parse(pkt)
+            .ok()
+            .and_then(|t| t.adaptation_field())
+            .and_then(Result::ok)
+        else {
+            continue;
+        };
+        let Some(pcr) = af.pcr.and_then(|p| p.to_clock27().ok()) else {
+            continue;
+        };
+        let pid = u16::from_be_bytes([pkt[1] & 0x1F, pkt[2]]);
+        let origin = *first.entry(pid).or_insert(pcr.ticks());
+        let shifted = (pcr_forward_distance(origin, pcr.ticks()) + target_first) % PCR_WRAP_27MHZ;
+        mpeg_ts::OwnedTsPacket::set_pcr(pkt, mpeg_ts::Pcr::from_27mhz(shifted).expect("range"))
+            .expect("pcr slot");
+    }
+    out
 }
 
 pub fn mapped(run: &Run, input: InputId) -> BTreeMap<u16, u16> {
@@ -357,7 +406,78 @@ pub fn assert_es_identity(input_bytes: &[u8], run: &Run, input: InputId) {
     assert!(!map.is_empty());
     for (from, to) in map {
         let Some(h) = ins.get(&from) else { continue };
-        assert_eq!(Some(h), outs.get(&to), "payload of input pid {from:#x} -> {to:#x}");
-        assert_eq!(sc_in.get(&from), sc_out.get(&to), "scrambling bits of {from:#x} -> {to:#x}");
+        assert_eq!(
+            Some(h),
+            outs.get(&to),
+            "payload of input pid {from:#x} -> {to:#x}"
+        );
+        assert_eq!(
+            sc_in.get(&from),
+            sc_out.get(&to),
+            "scrambling bits of {from:#x} -> {to:#x}"
+        );
     }
+}
+
+pub struct Lcg(pub u64);
+
+impl Lcg {
+    pub fn next(&mut self, bound: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % bound
+    }
+}
+
+pub fn run_free_random(
+    cfg: RemuxConfig,
+    inputs: Vec<(InputId, InputConfig, Vec<u8>)>,
+    seed: u64,
+) -> Run {
+    let mut rng = Lcg(seed | 1);
+    let mut r = Remux::new(cfg).expect("remux");
+    let mut data: BTreeMap<InputId, (Vec<u8>, usize)> = BTreeMap::new();
+    for (id, c, bytes) in inputs {
+        r.add_input(id, c).expect("input");
+        data.insert(id, (bytes, 0));
+    }
+    let mut run = Run {
+        bytes: Vec::new(),
+        damage: Vec::new(),
+        events: Vec::new(),
+    };
+    loop {
+        let mut want: Vec<InputId> = r.starving().collect();
+        if want.is_empty() {
+            drain(&mut r, &mut run);
+            if r.starving().next().is_none() {
+                break;
+            }
+            continue;
+        }
+        let pick = want.swap_remove(rng.next(want.len() as u64) as usize);
+        let (bytes, pos) = data.get_mut(&pick).expect("known");
+        if *pos >= bytes.len() {
+            r.finish_input(pick);
+        } else {
+            let packets = 1 + rng.next(40) as usize;
+            let end = (*pos + packets * TS_PACKET_SIZE).min(bytes.len());
+            r.feed(
+                Fed {
+                    input: pick,
+                    bytes: &bytes[*pos..end],
+                },
+                Instant::ZERO,
+            )
+            .expect("feed");
+            *pos = end;
+        }
+        if rng.next(3) == 0 {
+            drain(&mut r, &mut run);
+        }
+    }
+    r.finish().expect("finish");
+    drain(&mut r, &mut run);
+    run
 }

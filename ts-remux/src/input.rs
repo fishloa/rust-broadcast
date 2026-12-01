@@ -28,6 +28,7 @@ pub(crate) struct Queued {
     pub(crate) pkt: [u8; TS_PACKET_SIZE],
     pub(crate) ideal: Option<u64>,
     pub(crate) pcr: Option<PcrMeta>,
+    pub(crate) reset: bool,
     pub(crate) in_pid: Pid,
 }
 
@@ -160,9 +161,18 @@ impl Input {
                 .all(|n| self.pmts.contains_key(n))
     }
 
-    pub(crate) fn needs_data(&self) -> bool {
-        !self.finished
-            && (!self.timeline.anchored() || self.queue.front().is_none_or(|q| q.ideal.is_none()))
+    /// Whether a free-paced output at `next_tick` must wait for this input: every packet that
+    /// could still be due at that tick, and every table change that applies at it, has reached the
+    /// queue once the input's last PCR lies beyond the tick.
+    pub(crate) fn needs_data(&self, next_tick: u64) -> bool {
+        if self.finished {
+            return false;
+        }
+        match (self.master, self.timeline.frontier()) {
+            (_, None) => true,
+            (None, Some(_)) => false,
+            (Some(_), Some(frontier)) => frontier <= next_tick,
+        }
     }
 
     pub(crate) fn is_pmt_pid(&self, pid: Pid) -> bool {

@@ -22,7 +22,7 @@ pub(crate) struct Timeline {
     last_ideal: u64,
     candidate: Option<u64>,
     pub(crate) k: BTreeMap<Pid, u64>,
-    pub(crate) flag: BTreeSet<Pid>,
+    pub(crate) reset: BTreeSet<Pid>,
 }
 
 /// What a master PCR did to the timeline, and how the packets waiting for a time are placed.
@@ -47,6 +47,10 @@ impl Timeline {
         self.anchor.is_some()
     }
 
+    pub(crate) fn frontier(&self) -> Option<u64> {
+        self.anchor.map(|_| self.last_ideal)
+    }
+
     pub(crate) fn last_ideal(&self) -> u64 {
         self.last_ideal
     }
@@ -54,8 +58,7 @@ impl Timeline {
     pub(crate) fn restart(&mut self, pcr_pids: &BTreeSet<Pid>) {
         self.anchor = None;
         self.offset = 0;
-        self.k.clear();
-        self.flag.extend(pcr_pids.iter().copied());
+        self.reset.extend(pcr_pids.iter().copied());
     }
 
     fn set_anchor(&mut self, idx: u64, pcr: u64, anchor_tick: u64) -> u64 {
@@ -193,18 +196,33 @@ mod tests {
             t
         };
         let mut t = fresh();
-        assert_eq!(t.master_pcr(2, 100_000 + LIMIT + 1, false, 0, LIMIT), Step::Ignored);
+        assert_eq!(
+            t.master_pcr(2, 100_000 + LIMIT + 1, false, 0, LIMIT),
+            Step::Ignored
+        );
         assert!(matches!(
             t.master_pcr(3, 100_000 + LIMIT + 2_000, false, 0, LIMIT),
-            Step::Reanchored { old_ideal: 100_000, .. }
+            Step::Reanchored {
+                old_ideal: 100_000,
+                ..
+            }
         ));
         let mut t = fresh();
-        assert_eq!(t.master_pcr(2, 100_000 + LIMIT + 1, false, 0, LIMIT), Step::Ignored);
-        assert!(matches!(t.master_pcr(3, 200_000, false, 0, LIMIT), Step::Advanced { .. }));
+        assert_eq!(
+            t.master_pcr(2, 100_000 + LIMIT + 1, false, 0, LIMIT),
+            Step::Ignored
+        );
+        assert!(matches!(
+            t.master_pcr(3, 200_000, false, 0, LIMIT),
+            Step::Advanced { .. }
+        ));
         let mut t = fresh();
         assert!(matches!(
             t.master_pcr(2, 50_000_000, true, 0, LIMIT),
-            Step::Reanchored { old_ideal: 100_000, .. }
+            Step::Reanchored {
+                old_ideal: 100_000,
+                ..
+            }
         ));
     }
 }

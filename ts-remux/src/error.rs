@@ -39,6 +39,9 @@ pub enum ConfigError {
     /// `max_programmes` exceeds what one PAT section can name.
     #[error("max_programmes {0} does not fit one PAT section")]
     Programmes(usize),
+    /// `pre_resolve_packets` exceeds the per-input queue, so a replay could not fit.
+    #[error("pre_resolve_packets {0} exceeds max_queued_packets_per_input")]
+    PreResolve(usize),
     /// The nominated time source is not an input of this remux.
     #[error("time source {0:?} is not an input")]
     TimeSource(InputId),
