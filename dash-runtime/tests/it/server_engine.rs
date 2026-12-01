@@ -713,7 +713,7 @@ fn the_default_period_document_wire_spelling_is_pinned() {
             "    <AdaptationSet id=\"0\" contentType=\"video\" mimeType=\"video/mp4\" segmentAlignment=\"true\" startWithSAP=\"1\">\n",
             "      <InbandEventStream schemeIdUri=\"urn:scte:scte35:2013:bin\"/>\n",
             "      <Role schemeIdUri=\"urn:mpeg:dash:role:2011\" value=\"main\"/>\n",
-            "      <Representation id=\"1\" mimeType=\"video/mp4\" codecs=\"vp8\" bandwidth=\"1\" width=\"1280\" height=\"720\">\n",
+            "      <Representation id=\"1\" mimeType=\"video/mp4\" codecs=\"vp08.00.00.08\" bandwidth=\"1\" width=\"1280\" height=\"720\">\n",
             "        <SegmentTemplate timescale=\"90000\" duration=\"360000\" startNumber=\"1\" initialization=\"init-$RepresentationID$-1-1.mp4\" media=\"seg-$RepresentationID$-$Number$.m4s\"/>\n",
             "      </Representation>\n",
             "    </AdaptationSet>\n",

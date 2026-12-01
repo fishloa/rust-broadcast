@@ -104,6 +104,11 @@ GOLDEN_BLESS=$PWD/fixtures cargo test -p multimux --all-features --locked \
   --lib matches_frozen_now_golden
 ```
 
+`dash-mpd.golden`, `dash-mpd-window60.golden` and `ll-dash-mpd.golden` re-blessed once for the VP8 `vp08` carriage: its one video
+`Representation` is a VP8 track, and `codecs="vp8"` (the WebM registration name)
+became `codecs="vp08.00.00.08"` (VP Codec ISO Media File Format Binding). That
+one attribute is the whole diff in each.
+
 ## `dash_mpd_main.golden` / `dash-mpd-window60-main.golden` / `dash-mpd-window3600-main.golden`
 
 Capture-of-record from `origin/main` for the deliberate `xs:duration` change in
