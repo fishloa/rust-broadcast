@@ -17,3 +17,7 @@ mod webvtt_header_metadata_fixture;
 mod webvtt_srt_fixture;
 #[cfg(feature = "teletext")]
 mod webvtt_teletext_fixture;
+#[cfg(all(feature = "ttml", feature = "cc-data"))]
+mod imsc_target;
+#[cfg(feature = "ttml")]
+mod ttml_source;

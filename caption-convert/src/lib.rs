@@ -47,6 +47,21 @@ macro_rules! converter_tail {
             crate::write_document(&self.into_cues())
         }
 
+        /// Consume the converter, rendering an IMSC 1.1 Text document in
+        /// `language` (`xml:lang`; empty when unknown), with a region per
+        /// distinct CEA-608 caption-grid placement.
+        ///
+        /// # Errors
+        ///
+        /// As [`write_imsc_text`](crate::write_imsc_text).
+        #[cfg(feature = "ttml")]
+        pub fn into_imsc_text(
+            self,
+            language: &str,
+        ) -> Result<crate::Converted, crate::Error> {
+            crate::write_imsc_text(&self.extractor.into_placed_cues(), language)
+        }
+
         /// Consume the converter, rendering an SRT document.
         #[must_use]
         pub fn into_srt(self) -> alloc::string::String {
@@ -58,11 +73,20 @@ macro_rules! converter_tail {
 mod cue;
 pub mod error;
 pub mod matrix;
+#[cfg(feature = "ttml")]
+#[cfg_attr(docsrs, doc(cfg(feature = "ttml")))]
+pub mod report;
 mod srt;
 mod text;
 mod webvtt;
 mod writer;
 
+#[cfg(feature = "ttml")]
+#[cfg_attr(docsrs, doc(cfg(feature = "ttml")))]
+mod imsc;
+#[cfg(feature = "ttml")]
+#[cfg_attr(docsrs, doc(cfg(feature = "ttml")))]
+mod ttml;
 #[cfg(feature = "cc-data")]
 #[cfg_attr(docsrs, doc(cfg(feature = "cc-data")))]
 mod cc;
@@ -85,7 +109,16 @@ pub use writer::{
     cue_block, format_timestamp, write_document, write_mapped_document, write_segment,
 };
 
-pub use cue::Cue;
+pub use cue::{Cue, PlacedCue, Placement};
+#[cfg(feature = "ttml")]
+#[cfg_attr(docsrs, doc(cfg(feature = "ttml")))]
+pub use imsc::{imsc_text_from_cues, imsc_text_from_srt, imsc_text_from_webvtt, write_imsc_text};
+#[cfg(feature = "ttml")]
+#[cfg_attr(docsrs, doc(cfg(feature = "ttml")))]
+pub use report::{ConversionReport, Converted, Feature, ReportItem};
+#[cfg(feature = "ttml")]
+#[cfg_attr(docsrs, doc(cfg(feature = "ttml")))]
+pub use ttml::{StyledCue, TtmlCues, parse_ttml, ttml_to_srt, ttml_to_webvtt};
 #[cfg(any(feature = "cc-data", feature = "teletext"))]
 pub use cue::OpenCue;
 #[cfg(feature = "teletext")]
