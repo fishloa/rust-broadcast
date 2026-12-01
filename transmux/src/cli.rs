@@ -1735,10 +1735,19 @@ const DEFAULT_MOVIE_TIMESCALE_TS: Timescale = broadcast_core::timescale!(DEFAULT
 /// Bytes read from an input to answer one container probe step.
 const PROBE_STEP_BYTES: usize = 4096;
 
-/// The CLI's Transport Stream bounds: no PES ceiling (a file or standard
-/// input, as before), 4 MiB of probe backlog per PID, 64 MiB across all PIDs
-/// and 4 MiB of payload for PIDs no PMT has claimed yet.
-const CLI_TS_DEMUX_LIMITS: TsDemuxLimits = TsDemuxLimits::new(None, 4 << 20, 64 << 20, 4 << 20);
+/// The CLI's PES unit ceiling for a Transport Stream: 64 MiB, the figure the
+/// Program Stream path already holds one access unit to.
+const CLI_TS_MAX_PES_UNIT_BYTES: core::num::NonZeroUsize =
+    match core::num::NonZeroUsize::new(64 << 20) {
+        Some(bytes) => bytes,
+        None => core::num::NonZeroUsize::MIN,
+    };
+
+/// The CLI's Transport Stream bounds: a 64 MiB PES unit, 4 MiB of probe
+/// backlog per PID, 64 MiB across all PIDs and 4 MiB of payload for PIDs no
+/// PMT has claimed yet.
+const CLI_TS_DEMUX_LIMITS: TsDemuxLimits =
+    TsDemuxLimits::new(CLI_TS_MAX_PES_UNIT_BYTES, 4 << 20, 64 << 20, 4 << 20);
 
 /// The CLI's read window for a forward-only MP4 (standard input): samples are
 /// emitted once their batch spans 1 MiB.
@@ -1887,21 +1896,11 @@ fn drive_seekable<R: Read + Seek>(
         Container::Mp4 => {
             let mut demux =
                 Mp4Demux::seekable(Mp4DemuxConfig::new(ISOBMFF_LIMITS).with_total_len(total_len));
-            loop {
-                while let Some(event) = demux.poll() {
-                    sink(event, demux.movie_timescale())?;
-                }
-                let demand = demux.demand();
-                let Some(offset) = demand.offset else {
-                    break;
-                };
-                let bytes = read_at(reader, offset, demand.want_bytes)?;
-                demux.feed(Mp4Input::At { offset, bytes }, Timestamp::ZERO)?;
-            }
-            demux.finish()?;
-            while let Some(event) = demux.poll() {
-                sink(event, demux.movie_timescale())?;
-            }
+            crate::mp4_demux::drive_read_seek::<_, CliError>(
+                &mut demux,
+                reader,
+                |demux, event| sink(event, demux.movie_timescale()),
+            )??;
             Ok(())
         }
         Container::MpegPs => {
@@ -1924,8 +1923,12 @@ fn drive_seekable<R: Read + Seek>(
         }
         Container::WebM => {
             let mut demux = MatroskaDemux::seekable(
-                MatroskaDemuxConfig::new(matroska_limits(), CLI_MATROSKA_MAX_HELD_BYTES)
-                    .with_total_len(total_len),
+                MatroskaDemuxConfig::new(
+                    matroska_limits(),
+                    CLI_MATROSKA_MAX_HELD_BYTES,
+                    CLI_MATROSKA_MAX_HELD_BYTES,
+                )
+                .with_total_len(total_len),
             );
             loop {
                 while let Some(event) = demux.poll() {
@@ -2043,6 +2046,7 @@ fn drive_forward<R: Read>(
         Container::WebM => {
             let mut demux = MatroskaDemux::sequential(MatroskaDemuxConfig::new(
                 matroska_limits(),
+                CLI_MATROSKA_MAX_HELD_BYTES,
                 CLI_MATROSKA_MAX_HELD_BYTES,
             ));
             loop {

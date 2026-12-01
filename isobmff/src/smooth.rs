@@ -21,8 +21,12 @@ use broadcast_core::{Parse, Serialize};
 use crate::box_support::{
     OpaqueBox, capture_children, put, uuid_full_box, uuid_full_box_len, write_uuid_full_box_header,
 };
-use crate::box_types::UUID_TYPE_SIZE;
+use crate::box_types::{BOX_HEADER_MIN_SIZE, BOX_TYPE_OFFSET, BoxIter, UUID, UUID_TYPE_SIZE};
+use crate::cenc::{SAIO, SAIZ, SENC};
 use crate::error::{Error, Result};
+use crate::movie_fragment::{MovieFragmentBox, TRAF};
+use crate::piff::PIFF_SAMPLE_ENCRYPTION_UUID;
+use crate::segments::MOOF;
 
 /// Extended type of the `TfxdBox` (`6d1d9b05-42d5-44e6-80e2-141daff757b2`,
 /// 2.2.4.4).
@@ -409,8 +413,187 @@ impl Serialize for TfrfBox {
     }
 }
 
+/// How [`fragment_state`]'s box walk classified a Smooth fragment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FragmentState {
+    /// No encryption box anywhere; safe to demux.
+    Clear,
+    /// A `senc`/`saiz`/`saio` (or PIFF `uuid`) box inside a `moof`/`traf`.
+    Encrypted,
+    /// A malformed or truncated `moof` (or a top-level box that does not
+    /// parse): it cannot be proven clear and is not provably encrypted either.
+    Undetermined,
+}
+
+impl FragmentState {
+    /// Stable label.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Clear => "clear",
+            Self::Encrypted => "encrypted",
+            Self::Undetermined => "undetermined",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(FragmentState);
+
+/// Classify a fetched fragment (MS-SSTR 2.2.4: `moof( mfhd traf( tfhd trun
+/// tfxd [tfrf] ) ) mdat`), distinguishing a genuinely encrypted one from a
+/// malformed or truncated one so the caller's error is accurate.
+///
+/// Only the `moof` box and its `traf` children are inspected (`senc`/`saiz`/
+/// `saio` and the PIFF sample-encryption `uuid` can only legitimately sit
+/// there); a byte scan of the whole fragment would trip on a four-byte run in
+/// clear `mdat` payload. The walk reads every box header through
+/// [`BoxIter`], so a `moof` in the 64-bit `largesize` form or the `size == 0`
+/// to-end form is walked like any other. A fragment that cannot be walked to
+/// the end after a `moof` was seen fails closed as
+/// [`FragmentState::Undetermined`].
+#[must_use]
+pub fn fragment_state(bytes: &[u8]) -> FragmentState {
+    let mut saw_moof = false;
+    let mut next = 0usize;
+    for item in BoxIter::new(bytes) {
+        let Ok(item) = item else {
+            let at_moof = bytes
+                .get(next + BOX_TYPE_OFFSET..next + BOX_HEADER_MIN_SIZE)
+                .is_some_and(|box_type| box_type == MOOF);
+            return if saw_moof || at_moof {
+                FragmentState::Undetermined
+            } else {
+                FragmentState::Clear
+            };
+        };
+        next = item.end;
+        if !item.header.box_type.is(&MOOF) {
+            continue;
+        }
+        saw_moof = true;
+        match moof_is_encrypted(item.body) {
+            Some(true) => return FragmentState::Encrypted,
+            None => return FragmentState::Undetermined,
+            Some(false) => {}
+        }
+    }
+    FragmentState::Clear
+}
+
+fn moof_is_encrypted(moof_body: &[u8]) -> Option<bool> {
+    for child in BoxIter::new(moof_body) {
+        let child = child.ok()?;
+        if !child.header.box_type.is(&TRAF) {
+            continue;
+        }
+        for grandchild in BoxIter::new(child.body) {
+            let grandchild = grandchild.ok()?;
+            let box_type = grandchild.header.box_type;
+            if box_type.is(&SENC) || box_type.is(&SAIZ) || box_type.is(&SAIO) {
+                return Some(true);
+            }
+            if box_type.is(&UUID)
+                && grandchild.header.usertype.as_ref() == Some(&PIFF_SAMPLE_ENCRYPTION_UUID)
+            {
+                return Some(true);
+            }
+        }
+    }
+    Some(false)
+}
+
+/// The wire `tfhd@track_ID` of a fragment's first `traf`, read without any
+/// `moov`.
+///
+/// A Smooth manifest carries no track id, yet every fragment's `tfhd` must
+/// match a `trak` of the init segment the client synthesises, so the id is
+/// taken from the first fragment fetched.
+///
+/// # Errors
+/// [`Error::UnexpectedBox`] when the fragment has no `moof` or its `moof` no
+/// `traf`; the box parser's own error for a malformed box.
+pub fn fragment_track_id(fragment: &[u8]) -> Result<crate::TrackId> {
+    for item in BoxIter::new(fragment) {
+        let item = item?;
+        if item.header.box_type.is(&MOOF) {
+            let moof = MovieFragmentBox::parse_body(item.body)?;
+            let traf = moof
+                .traf
+                .first()
+                .ok_or(Error::UnexpectedBox { expected: "traf" })?;
+            return Ok(traf.tfhd.track_id);
+        }
+    }
+    Err(Error::UnexpectedBox { expected: "moof" })
+}
+
+/// The `tfxd` box (MS-SSTR 2.2.4.4) of a fragment's first `traf`, `None` when
+/// the fragment carries none (a server may omit it; the request's own start
+/// time then stands in) or the `moof` cannot be walked.
+#[must_use]
+pub fn fragment_tfxd(fragment: &[u8]) -> Option<TfxdBox> {
+    let moof = BoxIter::new(fragment)
+        .map(|item| item.ok())
+        .find(|item| item.as_ref().is_none_or(|bx| bx.header.box_type.is(&MOOF)))??;
+    let traf = BoxIter::new(moof.body)
+        .map(|item| item.ok())
+        .find(|item| item.as_ref().is_none_or(|bx| bx.header.box_type.is(&TRAF)))??;
+    for grandchild in BoxIter::new(traf.body) {
+        let grandchild = grandchild.ok()?;
+        if grandchild.header.box_type.is(&UUID)
+            && grandchild.header.usertype.as_ref() == Some(&TFXD_UUID)
+        {
+            return TfxdBox::parse(grandchild.bytes).ok();
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
+    fn compact_box(box_type: &[u8; 4], body: &[u8]) -> alloc::vec::Vec<u8> {
+        let mut out = ((body.len() + 8) as u32).to_be_bytes().to_vec();
+        out.extend_from_slice(box_type);
+        out.extend_from_slice(body);
+        out
+    }
+
+    fn wide_box(box_type: &[u8; 4], body: &[u8]) -> alloc::vec::Vec<u8> {
+        let mut out = 1u32.to_be_bytes().to_vec();
+        out.extend_from_slice(box_type);
+        out.extend_from_slice(&((body.len() + 16) as u64).to_be_bytes());
+        out.extend_from_slice(body);
+        out
+    }
+
+    #[test]
+    fn an_encrypted_fragment_is_encrypted_in_either_box_size_form() {
+        let senc = compact_box(b"senc", &[0, 0, 0, 0, 0, 0, 0, 0]);
+        let traf = compact_box(b"traf", &senc);
+        let compact = compact_box(b"moof", &traf);
+        let wide = wide_box(b"moof", &traf);
+        assert_eq!(fragment_state(&compact), FragmentState::Encrypted);
+        assert_eq!(fragment_state(&wide), FragmentState::Encrypted);
+        let clear = wide_box(
+            b"moof",
+            &compact_box(b"traf", &compact_box(b"tfhd", &[0; 8])),
+        );
+        assert_eq!(fragment_state(&clear), FragmentState::Clear);
+    }
+
+    #[test]
+    fn fragment_state_labels_are_stable() {
+        for (state, label) in [
+            (FragmentState::Clear, "clear"),
+            (FragmentState::Encrypted, "encrypted"),
+            (FragmentState::Undetermined, "undetermined"),
+        ] {
+            assert_eq!(state.name(), label);
+            assert_eq!(alloc::format!("{state}"), label);
+        }
+    }
+
     use super::*;
 
     fn bytes_of<T: Serialize<Error = Error>>(value: &T) -> Vec<u8> {

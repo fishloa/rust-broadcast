@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The fragment protection, track-id and `tfxd` probes are `isobmff::smooth::{fragment_state, fragment_track_id, fragment_tfxd}` (moved from `transmux::smooth_fragment`); a 64-bit `moof` of an encrypted fragment is now refused as encrypted instead of failing the fetch (#4418).
+
 ### Breaking
 
 - `SmoothClientConfig::isobmff_limits` carries the ISO BMFF reader's caps (default `DEFAULT_ISOBMFF_LIMITS`, today's values) (#4377).

@@ -93,6 +93,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             max_resync_bytes: 1 << 20,
         }),
         64 << 20,
+        64 << 20,
     ));
     let mut mux = CmafMuxStage::new(
         IR_TIMESCALE,

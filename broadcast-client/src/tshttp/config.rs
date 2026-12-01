@@ -80,7 +80,8 @@ const MIB: usize = 1 << 20;
 
 /// Default [`Config::ts_demux`]: the values the TS demuxer used before they
 /// became the caller's.
-const DEFAULT_TS_DEMUX: TsDemuxLimits = TsDemuxLimits::new(None, 4 * MIB, usize::MAX, 4 * MIB);
+const DEFAULT_TS_DEMUX: TsDemuxLimits =
+    TsDemuxLimits::new(core::num::NonZeroUsize::MAX, 4 * MIB, usize::MAX, 4 * MIB);
 
 /// Default [`Config::rtp`]: the values the RTP depacketiser used before they
 /// became the caller's. A session replaces its loss-event cap with

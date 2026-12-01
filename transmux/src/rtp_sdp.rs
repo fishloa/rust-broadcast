@@ -29,10 +29,7 @@ use broadcast_bitstream::nal::{AVC_NAL_PPS, AVC_NAL_SPS, NalCodec, nal_unit_type
 use broadcast_core::Parse;
 use broadcast_core::error::InvalidValue;
 use isobmff::avc_config::AVCConfigurationBox;
-use isobmff::mp4esds::{
-    DecoderConfigDescriptor, DecoderSpecificInfo, ESDescriptor, EsdsBox, OTI_MPEG4_AUDIO,
-    SLConfigDescriptor, STREAM_TYPE_AUDIO,
-};
+use isobmff::mp4esds::{EsdsBox, OTI_MPEG4_AUDIO, STREAM_TYPE_AUDIO};
 use isobmff::nalu_types::{AvcPps, AvcSps};
 
 /// `SLConfigDescriptor` `predefined = 2` (MP4 storage) — ISO/IEC 14496-14 §3.1.2.
@@ -77,6 +74,10 @@ pub fn aac_config_from_asc_hex(config_hex: &str) -> Result<CodecConfig> {
     aac_config_from_asc_bytes(asc_bytes)
 }
 
+/// The `ES_ID` an SDP-derived AAC `esds` carries: 0, as the interpretation
+/// goldens record it.
+const SDP_AUDIO_ES_ID: u16 = 0;
+
 /// Build `CodecConfig::Aac` from an already-decoded `AudioSpecificConfig`
 /// byte buffer (the value-level building block behind
 /// [`aac_config_from_asc_hex`]), recovering sample rate and channel count
@@ -86,20 +87,14 @@ pub fn aac_config_from_asc_bytes(asc_bytes: Vec<u8>) -> Result<CodecConfig> {
     let sample_rate = asc_sample_rate(&asc)?;
     let channel_count = broadcast_bitstream::aac_asc::aac_channel_count(&asc);
 
-    let esds = EsdsBox::new(ESDescriptor::new(
+    let esds = EsdsBox::for_stream(
+        SDP_AUDIO_ES_ID,
+        OTI_MPEG4_AUDIO,
+        STREAM_TYPE_AUDIO,
         0,
         0,
-        Some(DecoderConfigDescriptor::new(
-            OTI_MPEG4_AUDIO,
-            STREAM_TYPE_AUDIO,
-            false,
-            0,
-            0,
-            0,
-            Some(DecoderSpecificInfo::new(asc_bytes)),
-        )),
-        Some(SLConfigDescriptor::predefined_two()),
-    ));
+        Some(asc_bytes),
+    );
 
     Ok(CodecConfig::Aac {
         esds,

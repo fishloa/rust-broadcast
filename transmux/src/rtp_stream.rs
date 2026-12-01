@@ -183,7 +183,9 @@ use crate::error::{Error, Result};
 use crate::ir::SampleTiming;
 use crate::pipeline::{CodecConfig, Sample, TrackSpec};
 use crate::rtcp::SenderReport;
-use crate::rtp::{RtpMediaKind, parse_rtp_header, reassemble_audio, reassemble_video};
+use crate::rtp::{
+    RTP_TIMESTAMP_SPACE, RtpMediaKind, parse_rtp_header, reassemble_audio, reassemble_video,
+};
 use crate::rtp_dts::DtsDeriver;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
@@ -774,9 +776,7 @@ fn wall_seconds(anchor: &SrAnchor, clock_rate: Timescale, au_unwrapped_ts: u64) 
 /// on the same unwrapped timeline (RFC 3550 App. A.1 style). Signed, because a
 /// report may name an instant just before the track's first access unit.
 fn extend_near(reference: u64, wire: u32) -> Option<i64> {
-    let low = u32::try_from(reference & u64::from(u32::MAX)).ok()?;
-    let delta = i32::from_ne_bytes(wire.wrapping_sub(low).to_ne_bytes());
-    i64::try_from(reference).ok()?.checked_add(i64::from(delta))
+    RTP_TIMESTAMP_SPACE.extend_near(i64::try_from(reference).ok()?, u64::from(wire))
 }
 
 /// An access unit whose duration is not yet known (waiting on the next AU's
@@ -854,13 +854,7 @@ fn unwrap_ts(prev: Option<u64>, ts: u32) -> u64 {
     let Some(prev) = prev else {
         return u64::from(ts);
     };
-    let prev_low = prev as u32;
-    let delta = ts.wrapping_sub(prev_low) as i32;
-    if delta >= 0 {
-        prev + u64::from(delta as u32)
-    } else {
-        prev.saturating_sub(u64::from(delta.unsigned_abs()))
-    }
+    extend_near(prev, ts).map_or(0, |unwrapped| unwrapped.max(0).cast_unsigned())
 }
 
 /// Narrow an unwrapped RTP media-clock value into the `i64` range

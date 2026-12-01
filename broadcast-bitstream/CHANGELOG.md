@@ -15,6 +15,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 - `AccessUnitSplitter::push` compacts the retained open NAL in place; a push that completes nothing no longer copies it, so a large NAL fed in small pieces is copied a bounded number of times (#4348).
 
+### Added
+
+- `nal::{parameter_set_is_valid, MAX_PARAMETER_SET_LEN, HEVC_VPS_NUT, HEVC_SPS_NUT, HEVC_PPS_NUT}`: the parameter-set validity check (header, size, stop bit, decodable SPS geometry; the role is the NAL's own `nal_unit_type`) moved here from `transmux::nal_params`, with its tests; `h262::find_picture_start`; `ac3_syncframe::find_syncword` is public (#4420).
+- `codec_config_ext::hevc_config_from_sps_pps_vps`: the `hvcC` builder beside `avc_config_from_sps_pps` (profile/tier/level, chroma format and bit depths from the SPS; VPS, PPS and declarative prefix-SEI arrays), for the demuxers that built it by hand (#4416).
+- `au::AccessUnitSplitter::first_start_offset`: the offset of the first start code, so a caller does not keep its own copy of the bytes before it (#4349).
+
 ### Changed
 
 - Every wire field is read (and written) through the checked
@@ -97,7 +103,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
   `from_hevc_record`, `hdr10plus::{Hdr10PlusMetadata::hevc_sei_nal_payloads,
   from_hevc_sei_nal}`, the AC-3/E-AC-3 splitters, and `au::split_access_units`/
   `AccessUnitSplitter::take_findings`.
-
 
 - `mpeg_audio::{LameTag, parse_lame_tag}`: the LAME/Xing `Info` tag in the
   first MPEG Layer III frame, with the 9-byte encoder version string and, for a

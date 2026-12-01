@@ -637,6 +637,7 @@ mod tests {
             crate::matroska_demux::MatroskaDemuxConfig::new(
                 crate::matroska_demux::test_limits(),
                 64 << 20,
+                64 << 20,
             )
             .with_total_len(Some(total)),
         );

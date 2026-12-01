@@ -60,13 +60,12 @@
 use alloc::collections::BTreeMap;
 
 use broadcast_bitstream::iter_length_prefixed_nals_with;
-use broadcast_common::{Stage, Timestamp};
 use broadcast_core::Parse;
 use isobmff::init_segment::{MovieBox, SampleEntryVariant, StblChild};
 #[cfg(all(test, feature = "std"))]
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
 use transmux::TrackId;
-use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
+use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig};
 use transmux::{CodecConfig, DemuxEvent, Sample, TrackSpec};
 
 use crate::report::{Finding, Location, Report, Severity};
@@ -167,29 +166,10 @@ fn drive_mp4(
     report: &mut Report,
 ) -> Result<(), transmux::Error> {
     let mut demux = Mp4Demux::seekable(config);
-    loop {
-        let demand = demux.demand();
-        let Some(offset) = demand.offset else {
-            break;
-        };
-        let start = usize::try_from(offset).unwrap_or(usize::MAX);
-        let end = start.saturating_add(demand.want_bytes).min(bytes.len());
-        let slice = bytes.get(start..end).unwrap_or(&[]);
-        demux.feed(
-            Mp4Input::At {
-                offset,
-                bytes: slice.to_vec().into(),
-            },
-            Timestamp::ZERO,
-        )?;
-        while let Some(event) = demux.poll() {
-            checker.event(&event, report);
-        }
-    }
-    demux.finish()?;
-    while let Some(event) = demux.poll() {
+    transmux::mp4_demux::drive_slice(&mut demux, bytes, |_, event| {
         checker.event(&event, report);
-    }
+        Ok::<(), transmux::Error>(())
+    })??;
     Ok(())
 }
 
@@ -545,30 +525,12 @@ mod tests {
                 .with_mode(isobmff::Mode::Strict),
         );
         let mut events = Vec::new();
-        loop {
-            let demand = demux.demand();
-            let Some(offset) = demand.offset else {
-                break;
-            };
-            let start = usize::try_from(offset).expect("offset fits");
-            let end = start.saturating_add(demand.want_bytes).min(bytes.len());
-            demux
-                .feed(
-                    Mp4Input::At {
-                        offset,
-                        bytes: bytes[start..end].to_vec().into(),
-                    },
-                    Timestamp::ZERO,
-                )
-                .expect("range feed");
-            while let Some(event) = demux.poll() {
-                events.push(event);
-            }
-        }
-        demux.finish().expect("finish");
-        while let Some(event) = demux.poll() {
+        transmux::mp4_demux::drive_slice(&mut demux, bytes, |_, event| {
             events.push(event);
-        }
+            Ok::<(), transmux::Error>(())
+        })
+        .expect("an in-memory sink cannot fail")
+        .expect("the image demuxes");
         let movie_timescale = demux
             .movie_timescale()
             .unwrap_or(transmux::VIDEO_CLOCK_TIMESCALE);

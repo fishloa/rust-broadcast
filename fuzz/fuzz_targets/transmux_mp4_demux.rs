@@ -27,8 +27,7 @@ fn drain(demux: &mut Mp4Demux) {
 fn drive_seekable(data: &[u8], order: SampleOrder) {
     let config = Mp4DemuxConfig::new(isobmff_limits::base())
         .with_total_len(Some(data.len() as u64))
-        .with_order(order)
-        .with_limits(fuzz_limits());
+        .with_order(order);
     let mut demux = Mp4Demux::seekable(config);
     for _ in 0..MAX_STEPS {
         drain(&mut demux);

@@ -7,6 +7,7 @@ mod audio_config_facts;
 mod audio_metadata;
 mod audio_pes_straddle;
 mod audio_srat;
+mod avc_config_one_owner;
 mod avc_hvc_config;
 mod base64_lenient;
 #[path = "support/bit_writer.rs"]
@@ -145,6 +146,7 @@ mod mkv_mux;
 mod mp4_demux;
 mod mp4_demux_data_tracks;
 mod mp4_demux_differential;
+mod mp4_demux_drive;
 mod mp4_demux_segments;
 mod mpeg_legacy;
 mod mpegh;
@@ -154,6 +156,7 @@ mod mpegh_ts;
 mod mux_bytes;
 mod mux_output_arms;
 mod nal_keyframe;
+mod no_library_defaults;
 mod opengop_anchor;
 #[cfg(feature = "std")]
 #[path = "support/packagers.rs"]

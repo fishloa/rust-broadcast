@@ -1060,6 +1060,7 @@ mod tests {
 
     use broadcast_bitstream::AudioSpecificConfig;
     use broadcast_smooth::StreamType;
+    use isobmff::smooth::fragment_tfxd;
     use isobmff::{
         AVCConfigurationBox, DecoderConfigDescriptor, DecoderSpecificInfo, ESDescriptor, EsdsBox,
         SLConfigDescriptor,
@@ -1069,7 +1070,6 @@ mod tests {
     use transmux::avc_config_from_sprop;
     use transmux::ll_hls::LlHlsSegmenter;
     use transmux::pipeline::Sample;
-    use transmux::smooth_fragment::fragment_tfxd;
     use transmux::{CodecConfig, TrackId, TrackSpec};
 
     use super::*;
