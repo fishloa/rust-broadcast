@@ -101,7 +101,7 @@ impl Serialize for IspAccessModeDescriptor<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "IspAccessModeDescriptor")?;
         write_descriptor_header(buf, TAG, len - HEADER_LEN)?;
         buf[HEADER_LEN] = self.access_mode.to_u8();
         buf[3..len].copy_from_slice(self.trailing);

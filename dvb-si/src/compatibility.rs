@@ -421,7 +421,7 @@ impl Serialize for CompatibilityDescriptor<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "CompatibilityDescriptor")?;
         if self.descriptors.is_empty() {
             if self.empty_count_present {
                 // compatibilityDescriptorLength = 2, descriptorCount = 0.

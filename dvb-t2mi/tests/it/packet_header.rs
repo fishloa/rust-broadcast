@@ -37,7 +37,11 @@ fn serialized_len_is_the_six_byte_header() {
     assert_eq!(
         hdr.serialize_into(&mut small).err(),
         Some(Error::OutputBufferTooSmall(
-            broadcast_core::error::OutputBufferTooSmall { need: 6, have: 5 }
+            broadcast_core::error::OutputBufferTooSmall {
+                need: 6,
+                have: 5,
+                what: "Header"
+            }
         ))
     );
 }

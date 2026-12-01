@@ -102,7 +102,7 @@ impl Serialize for StSection {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "StSection")?;
 
         // Byte 0: table_id = 0x72
         buf[0] = TABLE_ID;

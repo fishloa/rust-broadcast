@@ -160,7 +160,7 @@ impl Serialize for SpliceRequest {
         LEN
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, LEN)?;
+        need_out(buf, LEN, "SpliceRequest")?;
         buf[SPLICE_INSERT_TYPE_OFFSET] = self.splice_insert_type.to_byte();
         buf[1..5].copy_from_slice(&self.splice_event_id.to_be_bytes());
         buf[5..7].copy_from_slice(&self.unique_program_id.to_be_bytes());

@@ -415,7 +415,7 @@ impl<'a> PayloadChain<'a> {
             h.validate()?;
         }
         let need = self.serialized_len();
-        need_out(out, need)?;
+        need_out(out, need, "PayloadChain")?;
         // Wire order after the base-header Type field is:
         //   body₀, type₁, body₁, type₂, …, type_final, pdu
         // where typeᵢ introduces headerᵢ and the first header is introduced by

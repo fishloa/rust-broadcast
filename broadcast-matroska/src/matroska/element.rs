@@ -935,6 +935,7 @@ fn write_master(header: ElementHeader, children: &[Element<'_>], buf: &mut [u8])
             broadcast_core::error::OutputBufferTooSmall {
                 need: used + child.serialized_len(),
                 have,
+                what: "write_master",
             },
         ))?;
         used += child.serialize_into(rest)?;
@@ -1126,6 +1127,7 @@ impl Serialize for Document<'_> {
             broadcast_core::error::OutputBufferTooSmall {
                 need: used + self.segment.serialized_len(),
                 have,
+                what: "Document",
             },
         ))?;
         Ok(used + self.segment.serialize_into(rest)?)

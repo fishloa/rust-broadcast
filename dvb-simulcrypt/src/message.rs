@@ -251,7 +251,7 @@ impl Serialize for SimulcryptMessage<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(buf, total)?;
+        need_out(buf, total, "SimulcryptMessage")?;
 
         let body_len = self.body_len();
         let message_length = broadcast_core::len::fit_u16(body_len, "message_length")?;

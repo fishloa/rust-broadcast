@@ -319,7 +319,7 @@ impl Serialize for T2TimestampPayload {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize, crate::error::Error> {
-        need_out(buf, self.serialized_len())?;
+        need_out(buf, self.serialized_len(), "T2TimestampPayload")?;
 
         if self.seconds_since_2000 > SECONDS_SINCE_2000_MAX {
             return Err(crate::Error::FieldOverflow(

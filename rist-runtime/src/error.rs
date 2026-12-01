@@ -123,7 +123,7 @@ impl From<rtp_packet::rtcp::Error> for Error {
             Rtcp::InvalidValue(v) if v.field == "rtcp_version" => {
                 Error::UnsupportedVersion(broadcast_core::error::UnsupportedVersion {
                     what: "RTCP",
-                    found: v.value as u8,
+                    found: u32::from(v.value as u8),
                 })
             }
             Rtcp::BufferTooShort(b) => Error::BufferTooShort(b),

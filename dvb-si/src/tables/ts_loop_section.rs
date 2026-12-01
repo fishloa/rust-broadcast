@@ -208,7 +208,7 @@ pub(super) fn serialized_len(
 
 pub(super) fn serialize_into(table_id: u8, view: &View<'_, '_>, buf: &mut [u8]) -> Result<usize> {
     let len = serialized_len(view.descriptors, view.transport_streams);
-    need_out(buf, len)?;
+    need_out(buf, len, "serialize_into")?;
 
     buf[0] = table_id;
     buf[1] = view.bits.b1()?;

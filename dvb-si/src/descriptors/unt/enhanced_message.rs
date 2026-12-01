@@ -122,7 +122,7 @@ impl Serialize for EnhancedMessageDescriptor<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "EnhancedMessageDescriptor")?;
         let number = broadcast_core::len::fit_mask(
             self.descriptor_number,
             NIBBLE_MASK,

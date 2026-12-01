@@ -206,7 +206,7 @@ impl Serialize for SubsegmentIndexBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SubsegmentIndexBox")?;
         let mut c = write_full_box_header(buf, &SSIX, need, self.version, self.flags, false)?;
         let count = broadcast_core::len::fit_u32(self.subsegments.len(), "subsegment_count")?;
         buf[c..c + core::mem::size_of::<u32>()].copy_from_slice(&count.to_be_bytes());
@@ -496,7 +496,7 @@ impl Serialize for LevelAssignmentBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "LevelAssignmentBox")?;
         let mut c = write_full_box_header(buf, &LEVA, need, self.version, self.flags, false)?;
         let count = fit_u8(self.levels.len(), "level_count")?;
         buf[c] = count;
@@ -663,7 +663,7 @@ impl Serialize for ProgressiveDownloadInfoBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ProgressiveDownloadInfoBox")?;
         let mut c = write_full_box_header(buf, &PDIN, need, self.version, self.flags, false)?;
         for entry in &self.entries {
             buf[c..c + core::mem::size_of::<u32>()].copy_from_slice(&entry.rate.to_be_bytes());
@@ -822,7 +822,7 @@ impl Serialize for TrackExtensionPropertiesBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TrackExtensionPropertiesBox")?;
         let mut c = write_full_box_header(buf, &TREP, need, self.version, self.flags, false)?;
         buf[c..c + core::mem::size_of::<u32>()].copy_from_slice(&self.track_id.to_be_bytes());
         c += core::mem::size_of::<u32>();
@@ -972,7 +972,7 @@ impl AlternativeStartupSequencePropertiesBox {
             return Err(Error::UnsupportedVersion(
                 broadcast_core::error::UnsupportedVersion {
                     what: "assp",
-                    found: version,
+                    found: u32::from(version),
                 },
             ));
         }
@@ -1039,7 +1039,7 @@ impl Serialize for AlternativeStartupSequencePropertiesBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "AlternativeStartupSequencePropertiesBox")?;
         let mut cursor = write_full_box_header(buf, &ASSP, need, self.version, self.flags, false)?;
         if self.version == 0 {
             let offset = self

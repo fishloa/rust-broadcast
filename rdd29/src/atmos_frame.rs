@@ -296,7 +296,7 @@ impl Serialize for AtmosFrame<'_> {
         self.validate_pan_sub_block_counts()?;
         let body_len = self.body_len();
         let need = element_header_len(ELEMENT_ID_ATMOS_FRAME, body_len) + body_len;
-        need_out(buf, need)?;
+        need_out(buf, need, "AtmosFrame")?;
         write_element_header(&mut buf[..need], ELEMENT_ID_ATMOS_FRAME, body_len)?;
         let header_len = need - body_len;
 
@@ -400,7 +400,8 @@ mod tests {
             Err(Error::OutputBufferTooSmall(
                 broadcast_core::error::OutputBufferTooSmall {
                     need,
-                    have: need - 1
+                    have: need - 1,
+                    what: "AtmosFrame"
                 }
             ))
         );

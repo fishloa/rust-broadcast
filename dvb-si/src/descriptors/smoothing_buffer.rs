@@ -103,7 +103,7 @@ impl Serialize for SmoothingBufferDescriptor {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "SmoothingBufferDescriptor")?;
         // 22-bit fields: a wider value used to be masked down silently
         // (audit r03-W3 class).
         let slr = broadcast_core::len::fit_bits(

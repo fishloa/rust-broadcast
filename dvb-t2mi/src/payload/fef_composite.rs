@@ -128,7 +128,7 @@ impl Serialize for FefCompositePayload {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize, crate::error::Error> {
-        need_out(buf, self.serialized_len())?;
+        need_out(buf, self.serialized_len(), "FefCompositePayload")?;
 
         if self.s2_field > S2_MASK {
             return Err(crate::Error::FieldOverflow(
@@ -242,7 +242,11 @@ mod tests {
         assert_eq!(
             payload.serialize_into(&mut buf).err(),
             Some(crate::Error::OutputBufferTooSmall(
-                broadcast_core::error::OutputBufferTooSmall { need: 8, have: 7 }
+                broadcast_core::error::OutputBufferTooSmall {
+                    need: 8,
+                    have: 7,
+                    what: "FefCompositePayload"
+                }
             ))
         );
     }

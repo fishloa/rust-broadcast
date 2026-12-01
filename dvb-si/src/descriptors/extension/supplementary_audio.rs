@@ -115,7 +115,7 @@ impl Serialize for SupplementaryAudio<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "SupplementaryAudio")?;
         // Table 153 bit 1 reserved_future_use: preserved, default 1.
         buf[0] = (u8::from(self.mix_type) << MIX_TYPE_SHIFT)
             | (broadcast_core::len::fit_mask(

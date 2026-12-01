@@ -514,7 +514,7 @@ impl<'a> ControlPacket<'a> {
     /// Serialize this control packet into `buf`.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "ControlPacket")?;
         let control_type_bits = self.control_type().to_bits();
         broadcast_core::len::fit_bits(
             u64::from(control_type_bits),

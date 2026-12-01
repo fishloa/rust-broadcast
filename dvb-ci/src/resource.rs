@@ -104,7 +104,7 @@ impl Serialize for ResourceId {
         Self::LEN
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, Self::LEN)?;
+        need_out(buf, Self::LEN, "ResourceId")?;
         buf[..Self::LEN].copy_from_slice(&self.0.to_be_bytes());
         Ok(Self::LEN)
     }

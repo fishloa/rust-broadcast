@@ -251,7 +251,7 @@ impl Serialize for ComponentDefinitionBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ComponentDefinitionBox")?;
         let mut cursor = write_box_header(buf, &CMPD, need)?;
         put(
             buf,
@@ -534,7 +534,7 @@ impl Serialize for UncompressedFrameConfigBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "UncompressedFrameConfigBox")?;
         if (self.version == 0) != self.layout.is_some() {
             return Err(Error::InvalidInput("uncC layout is the version-0 form"));
         }
@@ -736,7 +736,7 @@ impl Serialize for ComponentPaletteBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ComponentPaletteBox")?;
         let mut cursor = write_full_box_header(buf, &CPAL, need, self.version, self.flags, false)?;
         put(
             buf,
@@ -908,7 +908,7 @@ impl Serialize for ComponentPatternBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ComponentPatternBox")?;
         if self.cells.len() != usize::from(self.width) * usize::from(self.height) {
             return Err(Error::InvalidInput("cpat cells are not width x height"));
         }
@@ -1081,7 +1081,7 @@ impl Serialize for SensorBadPixelsMapBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SensorBadPixelsMapBox")?;
         let mut cursor = write_full_box_header(buf, &SBPM, need, self.version, self.flags, false)?;
         put(
             buf,
@@ -1176,7 +1176,7 @@ impl Serialize for ChromaLocationBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ChromaLocationBox")?;
         let mut cursor = write_full_box_header(buf, &CLOC, need, self.version, self.flags, false)?;
         put(buf, &mut cursor, &[self.chroma_location]);
         put(buf, &mut cursor, &self.trailing);
@@ -1271,7 +1271,7 @@ impl Serialize for FramePackingInfoBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "FramePackingInfoBox")?;
         let mut cursor = write_full_box_header(buf, &FPAC, need, self.version, self.flags, false)?;
         put(buf, &mut cursor, &[self.packing, self.quincunx]);
         put(buf, &mut cursor, &self.trailing);
@@ -1536,7 +1536,7 @@ impl Serialize for UncompressedVideoSampleEntry {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "UncompressedVideoSampleEntry")?;
         let mut cursor = write_box_header(buf, &UNCV, need)?;
         cursor += self.visual.serialize_body_into(&mut buf[cursor..])?;
         for child in &self.children {

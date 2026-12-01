@@ -1453,7 +1453,7 @@ impl Serialize for IndividualAddressingPayload<'_> {
             .sum();
         let total = HEADER_LEN + data_len;
 
-        need_out(buf, total)?;
+        need_out(buf, total, "IndividualAddressingPayload")?;
 
         if data_len > u8::MAX as usize {
             return Err(crate::Error::FieldOverflow(

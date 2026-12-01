@@ -73,7 +73,7 @@ impl Serialize for ComponentModeDpi {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ComponentModeDpi")?;
         for (i, c) in self.components.iter().enumerate() {
             let off = i * ENTRY_LEN;
             buf[off] = c.component_tag;

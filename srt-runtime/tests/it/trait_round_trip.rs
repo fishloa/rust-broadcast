@@ -121,7 +121,8 @@ fn serialize_into_short_buffer_is_output_buffer_too_small() {
         Serialize::serialize_into(&m, &mut [0u8; 11]),
         Err(Error::OutputBufferTooSmall(OutputBufferTooSmall {
             need: 12,
-            have: 11
+            have: 11,
+            what: "HsExtMessage"
         }))
     );
 }

@@ -489,7 +489,7 @@ impl Serialize for AncRtpPayload {
     /// 65535; [`Error::FieldOverflow`] from any [`RtpAncPacket`].
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "AncRtpPayload")?;
         let anc_count = self.anc_count();
         broadcast_core::len::fit_bits(anc_count as u64, ANC_COUNT_BITS, "ANC_Count")?;
         let body_len = self.body_len();
@@ -554,7 +554,8 @@ mod tests {
             Err(crate::Error::OutputBufferTooSmall(
                 broadcast_core::error::OutputBufferTooSmall {
                     need,
-                    have: need - 1
+                    have: need - 1,
+                    what: "AncRtpPayload"
                 }
             ))
         );

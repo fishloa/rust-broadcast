@@ -334,7 +334,7 @@ impl Serialize for Avs3VideoDescriptor {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "Avs3VideoDescriptor")?;
         let frc = fit_bits(
             u64::from(self.frame_rate_code.to_u8()),
             FRAME_RATE_CODE_BITS,

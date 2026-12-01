@@ -64,7 +64,7 @@ impl Serialize for CpcmDeliverySignalling<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "CpcmDeliverySignalling")?;
         buf[0] = self.cpcm_version;
         buf[1..len].copy_from_slice(self.selector_bytes);
         Ok(len)
@@ -628,7 +628,7 @@ impl Serialize for CpcmUsi {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(buf, total)?;
+        need_out(buf, total, "CpcmUsi")?;
         self.check_conditional_presence()?;
         let body_len = self.body_len();
         let body_len = broadcast_core::len::fit_u8(body_len, "usi_length")?;

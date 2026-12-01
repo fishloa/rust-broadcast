@@ -83,7 +83,7 @@ impl Serialize for SsuLocationDescriptor<'_> {
             });
         }
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "SsuLocationDescriptor")?;
         write_descriptor_header(buf, TAG, len - HEADER_LEN)?;
         buf[2..4].copy_from_slice(&self.data_broadcast_id.to_be_bytes());
         let mut off = HEADER_LEN + ID_LEN;

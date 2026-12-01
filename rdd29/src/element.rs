@@ -148,7 +148,7 @@ impl<'a> AnyElement<'a> {
         // the element's own `serialized_len`, so it is not free.
         let body_len = self.body_len();
         let need = element_header_len(self.element_id_wire(), body_len) + body_len;
-        need_out(buf, need)?;
+        need_out(buf, need, "AnyElement")?;
         write_element_header(&mut buf[..need], self.element_id_wire(), body_len)?;
         let header_len = need - body_len;
         match self {

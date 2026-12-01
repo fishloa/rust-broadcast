@@ -493,6 +493,7 @@ impl broadcast_core::Serialize for HsExtMessage {
             return Err(crate::Error::OutputBufferTooSmall(OutputBufferTooSmall {
                 need: HS_EXT_MESSAGE_LEN,
                 have: buf.len(),
+                what: "HsExtMessage",
             }));
         }
         buf[..HS_EXT_MESSAGE_LEN].copy_from_slice(&self.to_bytes());
@@ -659,6 +660,7 @@ impl broadcast_core::Serialize for GroupMembershipExtension {
             return Err(crate::Error::OutputBufferTooSmall(OutputBufferTooSmall {
                 need: GROUP_MEMBERSHIP_EXT_LEN,
                 have: buf.len(),
+                what: "GroupMembershipExtension",
             }));
         }
         buf[..GROUP_MEMBERSHIP_EXT_LEN].copy_from_slice(&self.to_bytes());

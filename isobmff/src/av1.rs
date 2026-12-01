@@ -195,7 +195,7 @@ impl Serialize for Av1ConfigurationBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "Av1ConfigurationBox")?;
         buf[VERSION_OFFSET] = MARKER_BIT | (self.version & VERSION_MASK);
         buf[SEQ_PROFILE_OFFSET] = ((self.seq_profile & SEQ_PROFILE_MASK) << SEQ_PROFILE_SHIFT)
             | (self.seq_level_idx_0 & SEQ_LEVEL_IDX_MASK);
@@ -288,7 +288,7 @@ impl Serialize for Av1SampleEntry {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "Av1SampleEntry")?;
         let mut c = 0usize;
         c += crate::box_types::write_box_header(buf, &self.codec_type, need)?;
         c += self.visual.serialize_body_into(&mut buf[c..])?;

@@ -235,7 +235,7 @@ impl Serialize for DtsDescriptor<'_> {
             });
         }
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "DtsDescriptor")?;
         crate::descriptors::write_descriptor_header(
             buf,
             TAG,

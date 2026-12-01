@@ -380,7 +380,7 @@ impl Serialize for AacDescriptor<'_> {
             });
         }
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "AacDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, body_len)?;
         buf[HEADER_LEN + PROFILE_AND_LEVEL_OFFSET] = self.profile_and_level;
         let mut pos = HEADER_LEN + FLAGS_OFFSET;

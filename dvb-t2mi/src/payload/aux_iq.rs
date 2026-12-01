@@ -97,7 +97,7 @@ impl Serialize for AuxIqPayload<'_> {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize, crate::error::Error> {
-        need_out(buf, self.serialized_len())?;
+        need_out(buf, self.serialized_len(), "AuxIqPayload")?;
 
         if !(AUX_ID_MIN..=AUX_ID_MAX).contains(&self.aux_id) {
             return Err(crate::Error::InvalidValue(

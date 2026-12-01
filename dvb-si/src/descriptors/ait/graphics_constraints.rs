@@ -156,7 +156,7 @@ impl Serialize for GraphicsConstraintsDescriptor {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
         let reserved = self.reserved_future_use.get() as u8;
-        need_out(buf, len)?;
+        need_out(buf, len, "GraphicsConstraintsDescriptor")?;
         write_descriptor_header(buf, TAG, len - HEADER_LEN)?;
         buf[HEADER_LEN] = (reserved << RESERVED_SHIFT)
             | (u8::from(self.can_run_without_visible_ui) * CAN_RUN_WITHOUT_VISIBLE_UI)

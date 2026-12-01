@@ -66,7 +66,7 @@ impl Serialize for DvbHtmlApplicationBoundaryDescriptor<'_> {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
         let label_len = broadcast_core::len::fit_u8(self.label.len(), "label_length")?;
-        need_out(buf, len)?;
+        need_out(buf, len, "DvbHtmlApplicationBoundaryDescriptor")?;
         write_descriptor_header(buf, TAG, len - HEADER_LEN)?;
         buf[HEADER_LEN] = label_len;
         let label_end = HEADER_LEN + LABEL_LEN_FIELD + self.label.len();

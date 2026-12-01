@@ -198,7 +198,7 @@ impl Serialize for XmlSubtitleSampleEntry {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "XmlSubtitleSampleEntry")?;
         let mut c = 0usize;
         // box header: size(32) + fourcc(32)
         c += crate::box_types::write_box_header(buf, &self.codec_type, need)?;
@@ -292,7 +292,7 @@ macro_rules! utf8_text_box {
 
             fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
                 let need = self.serialized_len();
-                need_out(buf, need)?;
+                need_out(buf, need, stringify!($name))?;
                 let mut c = 0usize;
                 c += crate::box_types::write_box_header(buf, $cc, need)?;
                 buf[c..c + self.$field.len()].copy_from_slice(self.$field.as_bytes());
@@ -540,7 +540,7 @@ impl Serialize for VttCueBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "VttCueBox")?;
         let mut c = 0usize;
         c += crate::box_types::write_box_header(buf, b"vttc", need)?;
         for child in self.write_order() {
@@ -600,7 +600,7 @@ impl Serialize for VttEmptyCueBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = BOX_HEADER_MIN_SIZE;
-        need_out(buf, need)?;
+        need_out(buf, need, "VttEmptyCueBox")?;
         buf[..4].copy_from_slice(&(BOX_HEADER_MIN_SIZE as u32).to_be_bytes());
         buf[4..8].copy_from_slice(b"vtte");
         Ok(BOX_HEADER_MIN_SIZE)
@@ -685,7 +685,7 @@ impl Serialize for WvttSampleBox {
             WvttSampleBox::AdditionalText(b) => b.serialize_into(buf),
             WvttSampleBox::Other(b) => {
                 let need = BOX_HEADER_MIN_SIZE + b.data.len();
-                need_out(buf, need)?;
+                need_out(buf, need, "WvttSampleBox")?;
                 let mut c = crate::box_types::write_box_header(buf, &b.box_type, need)?;
                 buf[c..c + b.data.len()].copy_from_slice(&b.data);
                 c += b.data.len();
@@ -820,7 +820,7 @@ impl Serialize for WvttSampleEntry {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "WvttSampleEntry")?;
         let mut c = 0usize;
         c += crate::box_types::write_box_header(buf, b"wvtt", need)?;
         // SampleEntry: reserved(6) + data_reference_index(16).
@@ -1157,7 +1157,7 @@ impl Serialize for ClosedCaptionSampleEntry {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ClosedCaptionSampleEntry")?;
         let mut c = crate::box_types::write_box_header(buf, &self.codec_type, need)?;
         buf[c..c + SAMPLE_ENTRY_RESERVED_LEN].copy_from_slice(&self.reserved);
         c += SAMPLE_ENTRY_RESERVED_LEN;
@@ -1285,7 +1285,7 @@ impl Serialize for TextSubtitleSampleEntry {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TextSubtitleSampleEntry")?;
         let mut c = crate::box_types::write_box_header(buf, &SBTT, need)?;
         buf[c..c + SAMPLE_ENTRY_RESERVED_LEN].copy_from_slice(&self.reserved);
         c += SAMPLE_ENTRY_RESERVED_LEN;

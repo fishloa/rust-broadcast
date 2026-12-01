@@ -96,7 +96,7 @@ impl Serialize for ProtectionMessage<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "ProtectionMessage")?;
         let component_count = broadcast_core::len::fit_bits(
             self.component_tags.len() as u64,
             COMPONENT_COUNT_BITS,

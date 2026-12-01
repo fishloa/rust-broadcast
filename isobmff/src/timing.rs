@@ -400,7 +400,7 @@ impl Serialize for CompositionToDecodeBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "CompositionToDecodeBox")?;
         let mut c = 0;
         c += crate::box_types::write_full_box_header(
             buf,
@@ -806,7 +806,7 @@ impl Serialize for SegmentIndexBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SegmentIndexBox")?;
         let mut c = 0;
         c += crate::box_types::write_full_box_header(
             buf,
@@ -1000,7 +1000,7 @@ impl TrackFragmentRandomAccessBox {
         if version > 1 {
             return Err(Error::UnsupportedVersion(UnsupportedVersion {
                 what: "tfra",
-                found: version,
+                found: u32::from(version),
             }));
         }
         let flags = Reader::at(body, 0).u32("tfra body")? & FULLBOX_FLAGS_MASK;
@@ -1116,7 +1116,7 @@ impl Serialize for TrackFragmentRandomAccessBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TrackFragmentRandomAccessBox")?;
         let mut c = crate::box_types::write_full_box_header(
             buf,
             b"tfra",
@@ -1188,7 +1188,7 @@ impl Serialize for TrackFragmentRandomAccessBox {
 /// (the byte count minus one, §8.8.10.3).
 fn write_uint(buf: &mut [u8], at: usize, value: u32, wire_value: u8) -> Result<usize> {
     let width = TrackFragmentRandomAccessBox::field_bytes(wire_value).min(TFRA_MAX_FIELD_BYTES);
-    need_out(buf, at.saturating_add(width))?;
+    need_out(buf, at.saturating_add(width), "write_uint")?;
     let bits = u32::try_from(width)
         .unwrap_or_default()
         .saturating_mul(u8::BITS);
@@ -1256,7 +1256,7 @@ impl Serialize for MovieFragmentRandomAccessOffsetBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "MovieFragmentRandomAccessOffsetBox")?;
         let mut c = crate::box_types::write_full_box_header(
             buf,
             b"mfro",
@@ -1349,7 +1349,7 @@ impl Serialize for MovieFragmentRandomAccessBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "MovieFragmentRandomAccessBox")?;
         let parent_size = broadcast_core::len::fit_u32(need, "mfro parent_size")?;
         if self.mfro.parent_size != parent_size {
             return Err(Error::InvalidInput(

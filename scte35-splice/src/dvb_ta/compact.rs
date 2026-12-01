@@ -217,7 +217,7 @@ impl Serialize for CompactScte35 {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "CompactScte35")?;
         buf[0] = self.message_type();
         let written = match self {
             Self::TimeSignal(t) => t.serialize_into(&mut buf[1..])?,
@@ -329,7 +329,7 @@ impl Serialize for CompactTimeSignal {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         const WHAT: &str = "compact_time_signal";
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "CompactTimeSignal")?;
         let upid_len = broadcast_core::len::fit_u8(
             self.segmentation_upid.len(),
             "compact_time_signal.segmentation_upid_length",
@@ -603,7 +603,7 @@ impl CompactSpliceInsert {
     ) -> Result<usize> {
         const WHAT: &str = "compact_splice_insert";
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "CompactSpliceInsert")?;
         let desc_len = match &self.das {
             Some(das) => Some(broadcast_core::len::fit_u8(
                 DAS_DESCRIPTOR_MIN_LEN + das.upid.len(),

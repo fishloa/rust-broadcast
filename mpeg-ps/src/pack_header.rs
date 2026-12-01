@@ -157,7 +157,7 @@ impl Serialize for PackHeader<'_> {
             "pack_header.reserved",
         )? as u8;
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "PackHeader")?;
 
         // pack_start_code
         buf[START_CODE_OFFSET..SCR_OFFSET].copy_from_slice(&PACK_START_CODE.to_be_bytes());

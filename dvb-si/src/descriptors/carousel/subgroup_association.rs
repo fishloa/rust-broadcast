@@ -106,7 +106,7 @@ impl Serialize for SubgroupAssociationDescriptor {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
         let tag = self.subgroup_tag.to_bytes()?;
-        need_out(buf, len)?;
+        need_out(buf, len, "SubgroupAssociationDescriptor")?;
         write_descriptor_header(buf, TAG, BODY_LEN)?;
         buf[HEADER_LEN..len].copy_from_slice(&tag);
         Ok(len)

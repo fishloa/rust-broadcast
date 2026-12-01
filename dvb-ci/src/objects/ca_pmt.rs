@@ -481,7 +481,7 @@ pub(crate) fn write_info_block(
     if len == 0 {
         return Ok(0);
     }
-    need_out(buf, len)?;
+    need_out(buf, len, "write_info_block")?;
     // Table 25: `ca_pmt_cmd_id` is present exactly when the info block is
     // (`program_info_length`/`ES_info_length != 0`, which is why `len > 0`
     // here). A caller that hand-builds a non-empty descriptor loop without a

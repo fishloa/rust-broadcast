@@ -83,7 +83,7 @@ impl Serialize for BbframePayload<'_> {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize, crate::error::Error> {
-        need_out(buf, self.serialized_len())?;
+        need_out(buf, self.serialized_len(), "BbframePayload")?;
 
         buf[0] = self.frame_idx;
         buf[1] = self.plp_id;

@@ -76,7 +76,7 @@ impl Serialize for IbpDescriptor {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "IbpDescriptor")?;
         // `max_gop_length` is a 14-bit field; a wider hand-built value used to
         // be masked down silently into a different, valid-looking length
         // (audit r03-W3 class). Zero is still accepted (parse is tolerant:

@@ -182,7 +182,7 @@ impl<'a> Sndu<'a> {
     /// the typed fields. Returns the number of bytes written.
     pub fn serialize_into(&self, out: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(out, total)?;
+        need_out(out, total, "Sndu")?;
 
         let length = self.length_field();
         broadcast_core::len::fit_bits(length as u64, LENGTH_BITS, "Length")?;

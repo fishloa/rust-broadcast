@@ -386,6 +386,10 @@ fn i24_bytes(value: i32, field: &'static str) -> Result<[u8; U24_LEN], FieldOver
 /// The largest value of a signed 24-bit field.
 const I24_MAX: u32 = u32::MAX >> (I24_SIGN_SHIFT + 1);
 
+/// The `what` of every [`OutputBufferTooSmall`] a [`Writer`] reports: the
+/// cursor does not know which structure it is filling.
+const WRITER_WHAT: &str = "wire writer";
+
 /// A checked cursor over a caller-sized output buffer.
 ///
 /// Every write advances the cursor on success and leaves the buffer and the
@@ -434,7 +438,11 @@ impl<'a> Writer<'a> {
         let slot = self
             .buf
             .get_mut(self.pos..end)
-            .ok_or(OutputBufferTooSmall { need: end, have })?;
+            .ok_or(OutputBufferTooSmall {
+                need: end,
+                have,
+                what: WRITER_WHAT,
+            })?;
         slot.copy_from_slice(bytes);
         self.pos = end;
         Ok(())
@@ -800,23 +808,39 @@ mod tests {
         assert_eq!(w.u16(0x0102), Ok(()));
         assert_eq!(
             w.u16(0x0304),
-            Err(OutputBufferTooSmall { need: 4, have: 3 })
+            Err(OutputBufferTooSmall {
+                need: 4,
+                have: 3,
+                what: "wire writer"
+            })
         );
         assert_eq!(w.position(), 2);
         assert_eq!(w.remaining(), 1);
         assert_eq!(w.u8(5), Ok(()));
-        assert_eq!(w.u8(6), Err(OutputBufferTooSmall { need: 4, have: 3 }));
+        assert_eq!(
+            w.u8(6),
+            Err(OutputBufferTooSmall {
+                need: 4,
+                have: 3,
+                what: "wire writer"
+            })
+        );
         assert_eq!(buf, [1, 2, 5]);
         let mut empty = [0u8; 0];
         assert_eq!(
             Writer::new(&mut empty).u8(1),
-            Err(OutputBufferTooSmall { need: 1, have: 0 })
+            Err(OutputBufferTooSmall {
+                need: 1,
+                have: 0,
+                what: "wire writer"
+            })
         );
         assert_eq!(
             Writer::at(&mut buf, usize::MAX).u8(1),
             Err(OutputBufferTooSmall {
                 need: usize::MAX,
-                have: 3
+                have: 3,
+                what: "wire writer"
             })
         );
     }
@@ -854,7 +878,11 @@ mod tests {
         let mut two = [0u8; 2];
         assert_eq!(
             Writer::new(&mut two).u24::<WriteErr>(0, "len"),
-            Err(WriteErr::Small(OutputBufferTooSmall { need: 3, have: 2 }))
+            Err(WriteErr::Small(OutputBufferTooSmall {
+                need: 3,
+                have: 2,
+                what: "wire writer"
+            }))
         );
     }
 }

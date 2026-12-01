@@ -172,7 +172,7 @@ impl Serialize for ApplicationStorageDescriptor {
         let len = self.serialized_len();
         let reserved = self.reserved_flags.get() as u8;
         let version = broadcast_core::len::fit_mask(self.version, VERSION_MASK, "version")?;
-        need_out(buf, len)?;
+        need_out(buf, len, "ApplicationStorageDescriptor")?;
         write_descriptor_header(buf, TAG, BODY_LEN)?;
         buf[HEADER_LEN + STORAGE_PROPERTY_OFFSET] = self.storage_property.to_u8();
         buf[HEADER_LEN + FLAGS_OFFSET] = (u8::from(self.not_launchable_from_broadcast)

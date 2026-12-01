@@ -244,7 +244,7 @@ impl Serialize for KlvItem<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(buf, total)?;
+        need_out(buf, total, "KlvItem")?;
         buf[..UNIVERSAL_LABEL_LEN].copy_from_slice(&self.key);
         let len_size = encode_ber_length_as(
             u64::try_from(self.value.len()).unwrap_or(u64::MAX),
@@ -300,7 +300,8 @@ mod tests {
             item.serialize_into(&mut buf),
             Err(KlvError::OutputBufferTooSmall(OutputBufferTooSmall {
                 need,
-                have: need - 1
+                have: need - 1,
+                what: "KlvItem"
             }))
         );
     }

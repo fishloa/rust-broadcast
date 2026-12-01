@@ -291,7 +291,7 @@ impl Serialize for Loci {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "Loci")?;
         let mut cursor = write_box_header(buf, &LOCI, need)?;
         buf[cursor] = self.version;
         cursor += 1;

@@ -311,7 +311,7 @@ impl Serialize for MpeDatagramSection<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "MpeDatagramSection")?;
 
         // 2-bit scrambling fields must fit; reject over-range values rather
         // than silently truncating (mirrors cit/sdt guarding derived fields).

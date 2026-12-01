@@ -95,7 +95,7 @@ impl Serialize for TimeDescriptor {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TimeDescriptor")?;
         if self.tai_seconds > TAI_SECONDS_MAX {
             return Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
                 field: "time_descriptor.tai_seconds",

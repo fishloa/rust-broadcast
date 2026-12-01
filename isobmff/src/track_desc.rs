@@ -128,7 +128,7 @@ impl Serialize for ExtendedLanguageBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ExtendedLanguageBox")?;
         let mut c = write_full_box_header(buf, &ELNG, need, self.version, self.flags, false)?;
         c += write_c_string(buf, c, &self.language)?;
         Ok(c)
@@ -248,7 +248,7 @@ impl Serialize for KindBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "KindBox")?;
         let mut c = write_full_box_header(buf, &KIND, need, self.version, self.flags, false)?;
         c += write_c_string(buf, c, &self.scheme_uri)?;
         if let Some(value) = &self.value {
@@ -411,7 +411,7 @@ impl TrackGroupTypeBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TrackGroupTypeBox")?;
         let mut c =
             write_full_box_header(buf, &self.group_type, need, self.version, self.flags, false)?;
         buf[c..c + core::mem::size_of::<u32>()].copy_from_slice(&self.group_id.to_be_bytes());
@@ -492,7 +492,7 @@ impl Serialize for TrackGroupBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TrackGroupBox")?;
         let mut c = write_box_header(buf, &TRGR, need)?;
         for group in &self.groups {
             c += group.serialize_into(&mut buf[c..])?;
@@ -631,7 +631,7 @@ impl Serialize for TrackSelectionBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TrackSelectionBox")?;
         let mut c = write_full_box_header(buf, &TSEL, need, self.version, self.flags, false)?;
         buf[c..c + core::mem::size_of::<u32>()].copy_from_slice(&self.switch_group.to_be_bytes());
         c += core::mem::size_of::<u32>();
@@ -774,7 +774,7 @@ impl Serialize for StereoVideoBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "StereoVideoBox")?;
         let mut c = write_full_box_header(buf, &STVI, need, self.version, self.flags, false)?;
         let first = u32::from(self.single_view_allowed);
         buf[c..c + core::mem::size_of::<u32>()].copy_from_slice(&first.to_be_bytes());
@@ -955,7 +955,7 @@ impl Serialize for SubTrackInformationBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SubTrackInformationBox")?;
         let mut c = write_full_box_header(buf, &STRI, need, self.version, self.flags, false)?;
         let u16_len = core::mem::size_of::<u16>();
         buf[c..c + u16_len].copy_from_slice(&self.switch_group.to_be_bytes());
@@ -1072,7 +1072,7 @@ impl Serialize for SubTrackDefinitionBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SubTrackDefinitionBox")?;
         let mut c = write_box_header(buf, &STRD, need)?;
         for group in &self.sample_groups {
             c += group.serialize_into(&mut buf[c..])?;
@@ -1188,7 +1188,7 @@ impl Serialize for SubTrackBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SubTrackBox")?;
         let mut c = write_box_header(buf, &STRK, need)?;
         c += self.information.serialize_into(&mut buf[c..])?;
         if let Some(definition) = &self.definition {

@@ -1240,7 +1240,7 @@ impl Serialize for PayloadHeader<'_> {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         self.validate()?;
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "PayloadHeader")?;
 
         let f_bit = if self.video_source_format.is_some() {
             F_BIT
@@ -1305,7 +1305,8 @@ mod tests {
             Err(Error::OutputBufferTooSmall(
                 broadcast_core::error::OutputBufferTooSmall {
                     need: FIXED_HEADER_LEN,
-                    have: FIXED_HEADER_LEN - 1
+                    have: FIXED_HEADER_LEN - 1,
+                    what: "PayloadHeader"
                 }
             ))
         );

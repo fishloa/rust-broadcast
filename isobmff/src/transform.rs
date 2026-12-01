@@ -271,7 +271,7 @@ impl Serialize for TransformSampleEntry {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TransformSampleEntry")?;
         let mut c = write_box_header(buf, &self.codec_type, need)?;
         buf[c..c + self.fixed.len()].copy_from_slice(&self.fixed);
         c += self.fixed.len();

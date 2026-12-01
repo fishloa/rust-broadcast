@@ -107,7 +107,7 @@ impl Serialize for DvbJApplicationLocationDescriptor<'_> {
             });
         }
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "DvbJApplicationLocationDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, body_len)?;
         let mut pos = HEADER_LEN;
         buf[pos] = broadcast_core::len::fit_u8(self.base_directory.len(), "base_directory_length")?;

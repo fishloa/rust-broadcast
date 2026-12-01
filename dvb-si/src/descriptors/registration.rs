@@ -66,7 +66,7 @@ impl Serialize for RegistrationDescriptor<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "RegistrationDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, len - HEADER_LEN)?;
         buf[HEADER_LEN..HEADER_LEN + FORMAT_IDENTIFIER_LEN]
             .copy_from_slice(&self.format_identifier);

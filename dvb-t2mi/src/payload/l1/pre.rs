@@ -317,7 +317,7 @@ impl Serialize for L1Pre {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> crate::error::Result<usize> {
-        need_out(buf, L1PRE_BYTES)?;
+        need_out(buf, L1PRE_BYTES, "L1Pre")?;
         // zero first to allow align_to_byte padding to be 0
         buf[..L1PRE_BYTES].fill(0);
         let mut w = BitWriter::new(&mut buf[..L1PRE_BYTES]);

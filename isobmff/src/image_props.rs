@@ -247,7 +247,7 @@ pub(crate) fn write_cstrings(buf: &mut [u8], strings: &[Vec<u8>]) -> Result<usiz
         let end = cursor
             .checked_add(value.len() + 1)
             .ok_or(Error::InvalidInput("string property length"))?;
-        need_out(buf, end)?;
+        need_out(buf, end, "write_cstrings")?;
         buf[cursor..cursor + value.len()].copy_from_slice(value);
         buf[cursor + value.len()] = 0;
         cursor = end;
@@ -265,7 +265,7 @@ fn begin_fullbox(
     body_len: usize,
 ) -> Result<usize> {
     let need = box_len(BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + body_len);
-    need_out(buf, need)?;
+    need_out(buf, need, "box")?;
     write_full_box_header(buf, fourcc, need, version, flags, false)
 }
 
@@ -2052,7 +2052,7 @@ impl Serialize for SingleStreamProperty {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SingleStreamProperty")?;
         write_box_header(buf, &SSTR, need)
     }
 }
@@ -2323,7 +2323,11 @@ impl Serialize for CameraExtrinsicMatrixProperty {
                 cursor += U32_LEN;
             }
         } else {
-            need_out(buf, cursor + self.opaque_tail.len())?;
+            need_out(
+                buf,
+                cursor + self.opaque_tail.len(),
+                "CameraExtrinsicMatrixProperty",
+            )?;
             let end = cursor + self.opaque_tail.len();
             buf[cursor..end].copy_from_slice(&self.opaque_tail);
             cursor = end;
@@ -2344,7 +2348,7 @@ fn read_signed(body: &[u8], offset: usize, width: usize, what: &'static str) -> 
 
 /// Write a 16- or 32-bit signed field.
 fn write_signed(buf: &mut [u8], offset: usize, value: i32, width: usize) -> Result<()> {
-    need_out(buf, offset + width)?;
+    need_out(buf, offset + width, "write_signed")?;
     if width == U32_LEN {
         buf[offset..offset + U32_LEN].copy_from_slice(&value.to_be_bytes());
     } else {
@@ -2732,7 +2736,11 @@ impl Serialize for ConstrainedExtentsGridProperty {
             write_unsigned(buf, cursor, value, width)?;
             cursor += width;
         }
-        need_out(buf, cursor + self.extent_config.len())?;
+        need_out(
+            buf,
+            cursor + self.extent_config.len(),
+            "ConstrainedExtentsGridProperty",
+        )?;
         let end = cursor + self.extent_config.len();
         buf[cursor..end].copy_from_slice(&self.extent_config);
         cursor = end;
@@ -2752,11 +2760,11 @@ fn read_unsigned(body: &[u8], offset: usize, width: usize, what: &'static str) -
 /// Write a 16- or 32-bit unsigned field.
 fn write_unsigned(buf: &mut [u8], offset: usize, value: u32, width: usize) -> Result<()> {
     if width == U32_LEN {
-        need_out(buf, offset + U32_LEN)?;
+        need_out(buf, offset + U32_LEN, "write_unsigned")?;
         buf[offset..offset + U32_LEN].copy_from_slice(&value.to_be_bytes());
     } else {
         let narrowed = u16::try_from(value).map_err(|_| Error::InvalidInput("cexg tile size"))?;
-        need_out(buf, offset + U16_LEN)?;
+        need_out(buf, offset + U16_LEN, "write_unsigned")?;
         buf[offset..offset + U16_LEN].copy_from_slice(&narrowed.to_be_bytes());
     }
     Ok(())
@@ -3076,7 +3084,7 @@ impl Serialize for StereoAggressorsProperty {
             cursor += U8_LEN;
             if entry.sub_type_present {
                 let end = cursor + entry.sub_type_uri.len() + 1;
-                need_out(buf, end)?;
+                need_out(buf, end, "StereoAggressorsProperty")?;
                 buf[cursor..cursor + entry.sub_type_uri.len()].copy_from_slice(&entry.sub_type_uri);
                 buf[cursor + entry.sub_type_uri.len()] = 0;
                 cursor = end;

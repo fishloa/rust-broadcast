@@ -73,7 +73,7 @@ impl Serialize for Avs2ConfigurationBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "Avs2ConfigurationBox")?;
         let len = fit_u16(self.sequence_header.len(), "sequence_header_length")?;
         buf[0] = self.configuration_version;
         buf[1..CONFIG_HEADER_LEN].copy_from_slice(&len.to_be_bytes());

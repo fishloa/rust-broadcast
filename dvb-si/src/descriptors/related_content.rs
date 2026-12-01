@@ -56,7 +56,7 @@ impl Serialize for RelatedContentDescriptor {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "RelatedContentDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, self.trailing.len())?;
         buf[HEADER_LEN..len].copy_from_slice(&self.trailing);
         Ok(len)

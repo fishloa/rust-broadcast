@@ -408,7 +408,7 @@ impl Serialize for GroupIdBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "GroupIdBox")?;
         let mut cursor = write_full_box_header(buf, &GRPI, need, self.version, self.flags, false)?;
         put(
             buf,
@@ -669,7 +669,7 @@ impl Serialize for CommonHeadersBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "CommonHeadersBox")?;
         let mut cursor = write_full_box_header(buf, &OHDR, need, self.version, self.flags, false)?;
         put(
             buf,
@@ -801,7 +801,7 @@ impl Serialize for AuFormatBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "AuFormatBox")?;
         if self.reserved > ODAF_RESERVED_MASK {
             return Err(Error::InvalidInput("odaf reserved wider than 7 bits"));
         }
@@ -985,7 +985,7 @@ impl Serialize for KmsBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "KmsBox")?;
         let mut cursor = write_full_box_header(buf, &ODKM, need, self.version, self.flags, false)?;
         for child in &self.children {
             cursor += child.serialize_into(&mut buf[cursor..])?;
@@ -1118,7 +1118,7 @@ impl Serialize for UriUserDataBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "UriUserDataBox")?;
         let mut cursor = write_full_box_header(
             buf,
             &self.kind.fourcc(),
@@ -1265,7 +1265,7 @@ impl Serialize for DiscreteHeadersBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "DiscreteHeadersBox")?;
         if (self.flags & ODHE_USER_DATA_FLAG != 0) != self.user_data.is_some() {
             return Err(Error::InvalidInput("odhe flag 1 disagrees with its udta"));
         }
@@ -1381,7 +1381,7 @@ impl Serialize for ContentObjectBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ContentObjectBox")?;
         let mut cursor = write_header_in_form(buf, &ODDA, need, self.largesize)?;
         put(buf, &mut cursor, &[self.version]);
         put(buf, &mut cursor, &self.flags.to_be_bytes()[U8_LEN..]);
@@ -1524,7 +1524,7 @@ impl Serialize for ContainerBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ContainerBox")?;
         let mut cursor = write_header_in_form(buf, &ODRM, need, self.largesize)?;
         put(buf, &mut cursor, &[self.version]);
         put(buf, &mut cursor, &self.flags.to_be_bytes()[U8_LEN..]);
@@ -1617,7 +1617,7 @@ impl Serialize for TransactionTrackingBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TransactionTrackingBox")?;
         let mut cursor = write_full_box_header(buf, &ODTT, need, self.version, self.flags, false)?;
         put(buf, &mut cursor, &self.transaction_id);
         put(buf, &mut cursor, &self.trailing);
@@ -1688,7 +1688,7 @@ impl Serialize for RightsObjectBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "RightsObjectBox")?;
         let mut cursor = write_full_box_header(buf, &ODRB, need, self.version, self.flags, false)?;
         put(buf, &mut cursor, &self.data);
         Ok(cursor)
@@ -1827,7 +1827,7 @@ impl Serialize for MutableDrmInformationBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "MutableDrmInformationBox")?;
         let mut cursor = write_header_in_form(buf, &MDRI, need, self.largesize)?;
         for child in &self.children {
             cursor += child.serialize_into(&mut buf[cursor..])?;

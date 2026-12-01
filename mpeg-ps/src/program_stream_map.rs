@@ -379,7 +379,7 @@ impl Serialize for ProgramStreamMap<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(buf, total)?;
+        need_out(buf, total, "ProgramStreamMap")?;
 
         // packet_start_code_prefix (3 bytes)
         buf[..START_CODE_PREFIX_LEN].copy_from_slice(&PACKET_START_CODE_PREFIX.to_be_bytes()[1..]);

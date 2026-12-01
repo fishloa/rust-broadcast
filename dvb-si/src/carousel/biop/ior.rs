@@ -280,7 +280,7 @@ impl<'a> Tap<'a> {
 
     pub(crate) fn serialize_into_buf(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "Tap")?;
         if self.selector.len() > u8::MAX as usize {
             return Err(Error::SectionLengthOverflow {
                 declared: self.selector.len(),
@@ -361,7 +361,7 @@ impl<'a> ObjectLocation<'a> {
 
     fn serialize_into_buf(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "ObjectLocation")?;
         if self.object_key.len() > u8::MAX as usize {
             return Err(Error::SectionLengthOverflow {
                 declared: self.object_key.len(),
@@ -422,7 +422,7 @@ impl<'a> ConnBinder<'a> {
 
     fn serialize_into_buf(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "ConnBinder")?;
         if self.taps.len() > u8::MAX as usize {
             return Err(Error::SectionLengthOverflow {
                 declared: self.taps.len(),
@@ -653,7 +653,7 @@ impl<'a> BiopProfileBody<'a> {
 
     fn serialize_into_buf(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "BiopProfileBody")?;
         let total_components = BIOP_MANDATORY_COMPONENTS + self.extra.len();
         if total_components > u8::MAX as usize {
             return Err(Error::SectionLengthOverflow {
@@ -782,7 +782,7 @@ impl NsapAddress {
     }
 
     fn serialize_into_buf(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, NSAP_ADDRESS_LEN)?;
+        need_out(buf, NSAP_ADDRESS_LEN, "NsapAddress")?;
         buf[0] = Self::AFI;
         buf[1] = Self::NSAP_TYPE;
         buf[NSAP_CAROUSEL_ID_OFFSET..NSAP_CAROUSEL_ID_OFFSET + NSAP_CAROUSEL_ID_LEN]
@@ -856,7 +856,7 @@ impl<'a> NameComponent<'a> {
     /// Serialize one CosNaming name component with 32-bit length prefixes.
     pub(crate) fn serialize_32bit(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len_32bit();
-        need_out(buf, len)?;
+        need_out(buf, len, "NameComponent")?;
         let id_len = broadcast_core::len::fit_u32(self.id.len(), "NameComponent id_length")?;
         buf[0..NAMING_FIELD_LEN].copy_from_slice(&id_len.to_be_bytes());
         buf[NAMING_FIELD_LEN..NAMING_FIELD_LEN + self.id.len()].copy_from_slice(self.id);
@@ -918,7 +918,7 @@ impl<'a> NameComponent<'a> {
     /// Serialize one BIOP Directory name component with 8-bit length prefixes.
     pub(crate) fn serialize_8bit(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len_8bit();
-        need_out(buf, len)?;
+        need_out(buf, len, "NameComponent")?;
         if self.id.len() > u8::MAX as usize {
             return Err(Error::SectionLengthOverflow {
                 declared: self.id.len(),
@@ -1044,7 +1044,7 @@ impl<'a> ServiceLocation<'a> {
 
     fn serialize_into_buf(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "ServiceLocation")?;
         buf[0] = NSAP_ADDRESS_LEN as u8; // serviceDomain_length = 0x14
         self.service_domain
             .serialize_into_buf(&mut buf[1..1 + NSAP_ADDRESS_LEN])?;
@@ -1203,7 +1203,7 @@ impl<'a> LiteOptionsProfileBody<'a> {
 
     fn serialize_into_buf(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "LiteOptionsProfileBody")?;
         let total_components = 1 + self.extra.len();
         if total_components > u8::MAX as usize {
             return Err(Error::SectionLengthOverflow {
@@ -1285,7 +1285,7 @@ impl TaggedProfile<'_> {
 
     fn serialize_into_buf(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "TaggedProfile")?;
         let (tag, data_len) = match self {
             Self::Biop(b) => (TAG_BIOP, b.serialized_len()),
             Self::LiteOptions(l) => (TAG_LITE_OPTIONS, l.serialized_len()),
@@ -1463,7 +1463,7 @@ impl Serialize for Ior<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "Ior")?;
         if !self.type_id.len().is_multiple_of(OBJECT_KIND_LEN) {
             return Err(Error::ValueOutOfRange {
                 field: "IOR.type_id_length",

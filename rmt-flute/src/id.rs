@@ -74,7 +74,7 @@ impl IdValue {
     /// Write the value as `len` big-endian bytes.
     fn write(&self, out: &mut [u8]) -> Result<usize> {
         let len = usize::from(self.len);
-        need_out(out, len)?;
+        need_out(out, len, "IdValue")?;
         let mut v = self.value;
         let mut i = len;
         let mut tmp = [0u8; ID_MAX_LEN];
@@ -222,7 +222,7 @@ impl FecPayloadId {
 
     /// Write the FEC Payload ID into `out`. Returns bytes written.
     pub fn serialize_into(&self, out: &mut [u8]) -> Result<usize> {
-        need_out(out, self.len())?;
+        need_out(out, self.len(), "FecPayloadId")?;
         out[..self.len()].copy_from_slice(&self.bytes);
         Ok(self.len())
     }

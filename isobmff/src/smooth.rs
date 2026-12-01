@@ -266,7 +266,7 @@ impl Serialize for TfxdBox {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         check_version(self.version, "tfxd")?;
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TfxdBox")?;
         let mut cursor = write_uuid_full_box_header(
             buf,
             &TFXD_UUID,
@@ -391,7 +391,7 @@ impl Serialize for TfrfBox {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         check_version(self.version, "tfrf")?;
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TfrfBox")?;
         let mut cursor = write_uuid_full_box_header(
             buf,
             &TFRF_UUID,

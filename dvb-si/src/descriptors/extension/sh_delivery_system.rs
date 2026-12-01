@@ -1022,7 +1022,7 @@ impl Serialize for ShDeliverySystem {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "ShDeliverySystem")?;
         buf[0] = (broadcast_core::len::fit_mask(
             self.diversity_mode.to_u8(),
             DIVERSITY_MODE_VALUE_MASK,

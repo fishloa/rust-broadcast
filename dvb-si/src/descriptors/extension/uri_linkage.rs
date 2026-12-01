@@ -145,7 +145,7 @@ impl Serialize for UriLinkage<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "UriLinkage")?;
         buf[0] = self.uri_linkage_type.to_u8();
         buf[1] = broadcast_core::len::fit_u8(self.uri.len(), "uri_length")?;
         let mut p = URI_LINKAGE_HEADER_LEN;

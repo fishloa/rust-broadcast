@@ -220,8 +220,15 @@ fn a_klv_error_wrapping_a_shared_kind_renders_it_without_a_source() {
         "buffer too short: need 4 bytes, have 1 (while parsing KLV)"
     );
     assert!(short.source().is_none());
-    let small = KlvError::OutputBufferTooSmall(OutputBufferTooSmall { need: 4, have: 1 });
-    assert_eq!(small.to_string(), "output buffer too small: need 4, have 1");
+    let small = KlvError::OutputBufferTooSmall(OutputBufferTooSmall {
+        need: 4,
+        have: 1,
+        what: "klv",
+    });
+    assert_eq!(
+        small.to_string(),
+        "output buffer too small: need 4, have 1 (while serializing klv)"
+    );
     assert!(small.source().is_none());
     let invalid = KlvError::InvalidLength(InvalidValue {
         field: "length",

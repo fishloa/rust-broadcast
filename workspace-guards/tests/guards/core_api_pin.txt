@@ -148,6 +148,7 @@ error::LimitExceeded::what
 error::OutputBufferTooSmall
 error::OutputBufferTooSmall::have
 error::OutputBufferTooSmall::need
+error::OutputBufferTooSmall::what
 error::ReservedBits
 error::ReservedBits::expected
 error::ReservedBits::field

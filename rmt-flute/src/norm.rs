@@ -222,7 +222,7 @@ impl NormCommonHeader {
     /// Serialize the common header into `out`, writing the supplied `hdr_len`
     /// (caller computes it from the message body). Returns bytes written.
     pub fn serialize_into(&self, out: &mut [u8], hdr_len: u8) -> Result<usize> {
-        need_out(out, COMMON_HEADER_LEN)?;
+        need_out(out, COMMON_HEADER_LEN, "NormCommonHeader")?;
         broadcast_core::len::fit_bits(self.version as u64, VERSION_BITS, "version")?;
         let ty = self.message_type.to_u8();
         broadcast_core::len::fit_bits(ty as u64, TYPE_BITS, "type")?;
@@ -265,7 +265,7 @@ impl SenderWord {
 
     /// Serialize the 4-byte sender word into `out`.
     pub fn serialize_into(&self, out: &mut [u8]) -> Result<usize> {
-        need_out(out, SENDER_WORD_LEN)?;
+        need_out(out, SENDER_WORD_LEN, "SenderWord")?;
         broadcast_core::len::fit_bits(self.backoff as u64, BACKOFF_BITS, "backoff")?;
         broadcast_core::len::fit_bits(self.gsize as u64, GSIZE_BITS, "gsize")?;
         out[SENDER_INSTANCE_OFFSET..SENDER_GRTT_OFFSET]
@@ -388,7 +388,7 @@ impl<'a> NormInfo<'a> {
     /// Serialize into `out`, recomputing `hdr_len`. Returns bytes written.
     pub fn serialize_into(&self, out: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(out, total)?;
+        need_out(out, total, "NormInfo")?;
         let words = hdr_len_words(self.header_bytes(), "NORM_INFO hdr_len")?;
         let mut off = self.common.serialize_into(out, words)?;
         off += self.sender.serialize_into(&mut out[off..])?;
@@ -538,7 +538,7 @@ impl<'a> NormData<'a> {
     /// Serialize into `out`, recomputing `hdr_len`. Returns bytes written.
     pub fn serialize_into(&self, out: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(out, total)?;
+        need_out(out, total, "NormData")?;
         let words = hdr_len_words(self.header_bytes(), "NORM_DATA hdr_len")?;
         let mut off = self.common.serialize_into(out, words)?;
         off += self.sender.serialize_into(&mut out[off..])?;
@@ -956,7 +956,7 @@ impl<'a> NormCmd<'a> {
     /// Serialize into `out`, recomputing `hdr_len`. Returns bytes written.
     pub fn serialize_into(&self, out: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(out, total)?;
+        need_out(out, total, "NormCmd")?;
         let words = hdr_len_words(self.header_bytes(), "NORM_CMD hdr_len")?;
         let mut off = self.common.serialize_into(out, words)?;
         off += self.sender.serialize_into(&mut out[off..])?;
@@ -1103,7 +1103,7 @@ impl<'a> NormFeedback<'a> {
     /// Serialize into `out`, recomputing `hdr_len`. Returns bytes written.
     pub fn serialize_into(&self, out: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(out, total)?;
+        need_out(out, total, "NormFeedback")?;
         let words = hdr_len_words(self.header_bytes(), "NORM feedback hdr_len")?;
         let mut off = self.common.serialize_into(out, words)?;
         out[off + FB_SERVER_ID_OFFSET..off + FB_INSTANCE_ID_OFFSET]

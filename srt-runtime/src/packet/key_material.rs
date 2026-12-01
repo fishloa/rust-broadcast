@@ -515,7 +515,7 @@ impl<'a> KeyMaterial<'a> {
     /// Serialize this Key Material message into `buf`.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "KeyMaterial")?;
         if !self.salt.len().is_multiple_of(KEY_BLOCK_LEN) {
             return Err(Error::InvalidKeyMaterial {
                 field: "Salt",

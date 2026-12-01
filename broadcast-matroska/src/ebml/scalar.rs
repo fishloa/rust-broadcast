@@ -536,7 +536,11 @@ impl Serialize for Binary<'_> {
 
 /// The output-buffer-too-small error for a field of `need` bytes.
 fn missing_output(need: usize, have: usize) -> Error {
-    Error::OutputBufferTooSmall(broadcast_core::error::OutputBufferTooSmall { need, have })
+    Error::OutputBufferTooSmall(broadcast_core::error::OutputBufferTooSmall {
+        need,
+        have,
+        what: "EBML element",
+    })
 }
 
 /// Narrowest non-empty width that holds `value`.

@@ -91,7 +91,7 @@ impl Serialize for TextMediaInformationAtom {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TextMediaInformationAtom")?;
         for (index, entry) in self.matrix.iter().enumerate() {
             let at = index * core::mem::size_of::<u32>();
             buf[at..at + core::mem::size_of::<u32>()].copy_from_slice(&entry.to_be_bytes());
@@ -206,7 +206,7 @@ impl Serialize for GminAtom {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "GminAtom")?;
         let mut c = crate::box_types::write_full_box_header(
             buf,
             &GMIN,
@@ -303,7 +303,7 @@ impl Serialize for TcmiAtom {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TcmiAtom")?;
         let mut c = crate::box_types::write_full_box_header(
             buf,
             &TCMI,
@@ -471,7 +471,7 @@ impl Serialize for GmhdAtom {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "GmhdAtom")?;
         let mut c = crate::box_types::write_box_header(buf, &GMHD, need)?;
         if self.order.is_empty() {
             if let Some(gmin) = &self.gmin {

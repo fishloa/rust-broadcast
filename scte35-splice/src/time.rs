@@ -159,7 +159,7 @@ impl Serialize for SpliceTime {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SpliceTime")?;
         match self.pts_time {
             Some(clock) => {
                 let pts = clock.ticks();
@@ -222,7 +222,7 @@ impl Serialize for BreakDuration {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, Self::LEN)?;
+        need_out(buf, Self::LEN, "BreakDuration")?;
         if self.duration > PTS_MAX {
             return Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
                 field: "break_duration.duration",

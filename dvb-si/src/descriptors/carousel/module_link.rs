@@ -110,7 +110,7 @@ impl Serialize for ModuleLinkDescriptor {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "ModuleLinkDescriptor")?;
         write_descriptor_header(buf, TAG, BODY_LEN)?;
         buf[HEADER_LEN] = self.position.to_u8();
         buf[HEADER_LEN + MODULE_ID_OFFSET..HEADER_LEN + BODY_LEN]

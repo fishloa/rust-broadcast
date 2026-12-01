@@ -72,7 +72,7 @@ impl Serialize for MultilingualNetworkNameDescriptor<'_> {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
         let body = len - HEADER_LEN;
-        need_out(buf, len)?;
+        need_out(buf, len, "MultilingualNetworkNameDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, body)?;
         let mut pos = HEADER_LEN;
         for e in &self.entries {

@@ -123,7 +123,7 @@ impl Serialize for RarOverIpDescriptor<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "RarOverIpDescriptor")?;
         let weighting = broadcast_core::len::fit_mask(self.weighting, WEIGHTING_MASK, "weighting")?;
         let reserved = self.reserved.get() as u8;
         let url_len = broadcast_core::len::fit_u8(self.url.len(), "url_length")?;

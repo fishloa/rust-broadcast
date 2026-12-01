@@ -6,9 +6,11 @@ use rtp_packet::rtcp::{CompoundPacket, Error, ReceiverReport, SenderReport};
 
 fn too_small(e: &Error) -> Option<(usize, usize)> {
     match e {
-        Error::OutputBufferTooSmall(broadcast_core::error::OutputBufferTooSmall { need, have }) => {
-            Some((*need, *have))
-        }
+        Error::OutputBufferTooSmall(broadcast_core::error::OutputBufferTooSmall {
+            need,
+            have,
+            ..
+        }) => Some((*need, *have)),
         _ => None,
     }
 }

@@ -262,7 +262,7 @@ impl Serialize for DtsSpecificBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = DDTS_BODY_LEN;
-        need_out(buf, need)?;
+        need_out(buf, need, "DtsSpecificBox")?;
         buf[DDTS_SAMPLING_FREQUENCY_OFFSET..DDTS_MAX_BITRATE_OFFSET]
             .copy_from_slice(&self.dts_sampling_frequency.to_be_bytes());
         buf[DDTS_MAX_BITRATE_OFFSET..DDTS_AVG_BITRATE_OFFSET]

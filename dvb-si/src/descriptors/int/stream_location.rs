@@ -87,7 +87,7 @@ impl Serialize for IpMacStreamLocationDescriptor<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "IpMacStreamLocationDescriptor")?;
         write_descriptor_header(buf, TAG, len - HEADER_LEN)?;
         buf[HEADER_LEN + NETWORK_ID_OFFSET..HEADER_LEN + ORIGINAL_NETWORK_ID_OFFSET]
             .copy_from_slice(&self.network_id.to_be_bytes());

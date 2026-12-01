@@ -399,7 +399,7 @@ impl Serialize for SelectionInformation<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(buf, total)?;
+        need_out(buf, total, "SelectionInformation")?;
         if self.time.len() != SELECTION_TIME_LEN {
             return Err(Error::InvalidObject {
                 what: "SelectionInformation",
@@ -530,7 +530,7 @@ impl Serialize for PortProfile<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(buf, total)?;
+        need_out(buf, total, "PortProfile")?;
         if self.receiver_identification.len() > u8::MAX as usize {
             return Err(Error::InvalidObject {
                 what: "PortProfile",
@@ -601,7 +601,7 @@ impl Serialize for ViewedService {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(buf, total)?;
+        need_out(buf, total, "ViewedService")?;
         if self.component_tags.len() > u8::MAX as usize {
             return Err(Error::InvalidObject {
                 what: "ViewedService",
@@ -703,7 +703,11 @@ impl Serialize for ActivationStatus {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         if buf.is_empty() {
             return Err(Error::OutputBufferTooSmall(
-                broadcast_core::error::OutputBufferTooSmall { need: 1, have: 0 },
+                broadcast_core::error::OutputBufferTooSmall {
+                    need: 1,
+                    have: 0,
+                    what: "ActivationStatus",
+                },
             ));
         }
         let mut b = 0u8;

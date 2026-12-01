@@ -308,7 +308,7 @@ impl RegionGeometry {
     pub fn serialize_into(&self, buf: &mut [u8], wide: bool) -> Result<usize> {
         let width = field_len(wide);
         let need = self.serialized_len(wide);
-        need_out(buf, need)?;
+        need_out(buf, need, "RegionGeometry")?;
         let mut cursor = 0usize;
         buf[cursor] = self.geometry_type();
         cursor += GEOMETRY_TYPE_LEN;
@@ -355,16 +355,16 @@ impl RegionGeometry {
                     ..
                 } = self
                 {
-                    need_out(buf, cursor + 1)?;
+                    need_out(buf, cursor + 1, "RegionGeometry")?;
                     buf[cursor] = *mask_coding_method;
                     cursor += 1;
                     if let Some(parameters) = mask_coding_parameters {
-                        need_out(buf, cursor + WIDE_FIELD_LEN)?;
+                        need_out(buf, cursor + WIDE_FIELD_LEN, "RegionGeometry")?;
                         buf[cursor..cursor + WIDE_FIELD_LEN]
                             .copy_from_slice(&parameters.to_be_bytes());
                         cursor += WIDE_FIELD_LEN;
                     }
-                    need_out(buf, cursor + data.len())?;
+                    need_out(buf, cursor + data.len(), "RegionGeometry")?;
                     let end = cursor + data.len();
                     buf[cursor..end].copy_from_slice(data);
                     cursor = end;
@@ -394,7 +394,7 @@ impl RegionGeometry {
                 }
             }
             Self::Opaque { data, .. } => {
-                need_out(buf, cursor + data.len())?;
+                need_out(buf, cursor + data.len(), "RegionGeometry")?;
                 let end = cursor + data.len();
                 buf[cursor..end].copy_from_slice(data);
                 cursor = end;
@@ -490,7 +490,7 @@ fn read_unsigned(body: &[u8], cursor: &mut usize, width: usize, what: &'static s
 }
 
 fn write_signed(buf: &mut [u8], cursor: &mut usize, value: i32, width: usize) -> Result<()> {
-    need_out(buf, *cursor + width)?;
+    need_out(buf, *cursor + width, "write_signed")?;
     if width == WIDE_FIELD_LEN {
         buf[*cursor..*cursor + WIDE_FIELD_LEN].copy_from_slice(&value.to_be_bytes());
     } else {
@@ -502,7 +502,7 @@ fn write_signed(buf: &mut [u8], cursor: &mut usize, value: i32, width: usize) ->
 }
 
 fn write_unsigned(buf: &mut [u8], cursor: &mut usize, value: u32, width: usize) -> Result<()> {
-    need_out(buf, *cursor + width)?;
+    need_out(buf, *cursor + width, "write_unsigned")?;
     if width == WIDE_FIELD_LEN {
         buf[*cursor..*cursor + WIDE_FIELD_LEN].copy_from_slice(&value.to_be_bytes());
     } else {
@@ -638,7 +638,7 @@ impl Serialize for RegionItem {
         let wide = self.wide();
         let width = field_len(wide);
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "RegionItem")?;
         buf[0] = self.version;
         buf[1] = fit_u8(
             usize::try_from(self.flags).map_err(|_| Error::InvalidInput("region item flags"))?,
@@ -768,7 +768,7 @@ impl Serialize for RegionTrackConfigBox {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let width = field_len(self.wide());
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "RegionTrackConfigBox")?;
         let mut cursor =
             write_full_box_header(buf, &RGA_CONFIG, need, self.version, self.flags, false)?;
         write_unsigned(buf, &mut cursor, self.reference_width, width)?;

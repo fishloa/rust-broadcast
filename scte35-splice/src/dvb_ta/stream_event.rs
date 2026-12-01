@@ -331,7 +331,7 @@ impl Serialize for StreamEventPayload<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "StreamEventPayload")?;
         let dvb_data_len = self.dvb_data_len();
         buf[0] = fit_u8(
             dvb_data_len,

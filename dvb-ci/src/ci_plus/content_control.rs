@@ -512,7 +512,7 @@ impl<'a> SacMessage<'a> {
     /// Serialize the datatype loop into `buf`, returning the bytes written.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(buf, total)?;
+        need_out(buf, total, "SacMessage")?;
         let mut pos = 0;
         for dt in &self.datatypes {
             let value_len =

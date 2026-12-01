@@ -56,7 +56,7 @@ impl Serialize for Mpeg4TextDescriptor<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "Mpeg4TextDescriptor")?;
         write_descriptor_header(buf, TAG, self.text_config.len())?;
         buf[HEADER_LEN..len].copy_from_slice(self.text_config);
         Ok(len)

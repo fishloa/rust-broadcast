@@ -87,7 +87,7 @@ impl Serialize for SourceFecPayloadId {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, ROUTE_FEC_PAYLOAD_ID_LEN)?;
+        need_out(buf, ROUTE_FEC_PAYLOAD_ID_LEN, "SourceFecPayloadId")?;
         buf[..ROUTE_FEC_PAYLOAD_ID_LEN].copy_from_slice(&self.start_offset.to_be_bytes());
         Ok(ROUTE_FEC_PAYLOAD_ID_LEN)
     }
@@ -135,7 +135,7 @@ impl Serialize for RepairFecPayloadId {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, ROUTE_FEC_PAYLOAD_ID_LEN)?;
+        need_out(buf, ROUTE_FEC_PAYLOAD_ID_LEN, "RepairFecPayloadId")?;
         broadcast_core::len::fit_bits(u64::from(self.esi), ESI_BITS, "ESI")?;
         let packed = (u32::from(self.sbn) << ESI_BITS) | self.esi;
         buf[..ROUTE_FEC_PAYLOAD_ID_LEN].copy_from_slice(&packed.to_be_bytes());

@@ -492,6 +492,7 @@ fn receiver_compound_full_round_trip() {
 fn assert_serialized_len_matches<T: Serialize<Error = rist_runtime::Error>>(
     value: &T,
     bytes: &[u8],
+    what: &'static str,
 ) {
     let len = value.serialized_len();
     assert_eq!(len, bytes.len());
@@ -505,6 +506,7 @@ fn assert_serialized_len_matches<T: Serialize<Error = rist_runtime::Error>>(
         Error::OutputBufferTooSmall(OutputBufferTooSmall {
             need: len,
             have: len - 1,
+            what,
         })
     );
 }
@@ -535,7 +537,7 @@ fn compound_serialized_len_is_the_bytes_actually_written() {
     let bytes = sender.try_to_bytes().unwrap();
     // SR 28 + SDES 20 + RTT Echo 24.
     assert_eq!(bytes.len(), 72);
-    assert_serialized_len_matches(&sender, &bytes);
+    assert_serialized_len_matches(&sender, &bytes, "RistSenderCompound");
 
     let sender_with_report_padding = RistSenderCompound {
         report: ReportPart::Rr(ReceiverReport::new(Ssrc::new(0x1122_3344), vec![])),
@@ -545,7 +547,7 @@ fn compound_serialized_len_is_the_bytes_actually_written() {
     let bytes = sender_with_report_padding.try_to_bytes().unwrap();
     // RR 8 + 4-byte padding region + SDES 20 + RTT Echo 24.
     assert_eq!(bytes.len(), 56);
-    assert_serialized_len_matches(&sender_with_report_padding, &bytes);
+    assert_serialized_len_matches(&sender_with_report_padding, &bytes, "RistSenderCompound");
 
     let receiver = RistReceiverCompound {
         report: ReportPart::Rr(ReceiverReport::new(
@@ -586,7 +588,7 @@ fn compound_serialized_len_is_the_bytes_actually_written() {
         unknown: vec![],
     };
     let bytes = receiver.try_to_bytes().unwrap();
-    assert_serialized_len_matches(&receiver, &bytes);
+    assert_serialized_len_matches(&receiver, &bytes, "RistReceiverCompound");
 }
 
 // ---------------------------------------------------------------------------

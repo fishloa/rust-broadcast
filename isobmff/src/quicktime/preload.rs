@@ -98,7 +98,7 @@ impl Serialize for PreloadBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "PreloadBox")?;
         let mut c = crate::box_types::write_box_header(buf, &LOAD, need)?;
         buf[c..c + core::mem::size_of::<u32>()]
             .copy_from_slice(&self.preload_start_time.to_be_bytes());

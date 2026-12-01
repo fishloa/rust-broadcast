@@ -89,7 +89,7 @@ fn serialize_padded(
     write_body: impl FnOnce(&mut [u8]) -> Result<usize>,
 ) -> Result<usize> {
     let len = padded_len(body_len, padding);
-    need_out(buf, len)?;
+    need_out(buf, len, "serialize_padded")?;
     let written = write_body(buf)?;
     let pad = padding_total(padding, written - RTCP_HEADER_LEN)?;
     if pad > 0 {
@@ -284,7 +284,7 @@ impl RangeNack {
     /// Serialize the unpadded packet (`P = 0`); returns its length.
     pub(crate) fn write_body(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.body_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "RangeNack")?;
         if self.ranges.len() > MAX_RANGE_ENTRIES {
             return Err(Error::TooManyRanges {
                 max: MAX_RANGE_ENTRIES,

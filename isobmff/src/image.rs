@@ -345,7 +345,7 @@ impl Serialize for ImageSpatialExtentsProperty {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ImageSpatialExtentsProperty")?;
         let mut cursor = write_full_box_header(buf, &ISPE, need, self.version, self.flags, false)?;
         buf[cursor..cursor + ISPE_DIM_LEN].copy_from_slice(&self.image_width.to_be_bytes());
         cursor += ISPE_DIM_LEN;
@@ -427,7 +427,7 @@ impl Serialize for PixelInformationProperty {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "PixelInformationProperty")?;
         let mut cursor = write_full_box_header(buf, &PIXI, need, self.version, self.flags, false)?;
         buf[cursor] = fit_u8(self.bits_per_channel.len(), "pixi num_channels")?;
         cursor += 1;
@@ -515,7 +515,7 @@ impl Serialize for RelativeLocationProperty {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "RelativeLocationProperty")?;
         let mut cursor = write_full_box_header(buf, &RLOC, need, self.version, self.flags, false)?;
         buf[cursor..cursor + RLOC_OFFSET_LEN]
             .copy_from_slice(&self.horizontal_offset.to_be_bytes());
@@ -640,7 +640,7 @@ impl Serialize for AuxiliaryTypeProperty {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "AuxiliaryTypeProperty")?;
         let mut cursor = write_full_box_header(buf, &AUXC, need, self.version, self.flags, false)?;
         cursor += crate::box_support::write_c_string(buf, cursor, &self.aux_type)?;
         buf[cursor..cursor + self.aux_subtype.len()].copy_from_slice(&self.aux_subtype);
@@ -704,7 +704,7 @@ impl Serialize for ImageRotation {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ImageRotation")?;
         let mut cursor = write_box_header(buf, &IROT, need)?;
         let angle =
             broadcast_core::len::fit_bits(u64::from(self.angle), IROT_ANGLE_BITS, "irot angle")?;
@@ -758,7 +758,7 @@ impl Serialize for LayerSelectorProperty {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "LayerSelectorProperty")?;
         let mut cursor = write_box_header(buf, &LSEL, need)?;
         buf[cursor..cursor + LSEL_LEN].copy_from_slice(&self.layer_id.to_be_bytes());
         cursor += LSEL_LEN;
@@ -857,7 +857,7 @@ impl Serialize for ImageMirror {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ImageMirror")?;
         let mut cursor = write_box_header(buf, &IMIR, need)?;
         buf[cursor] = self.reserved | self.axis.value();
         cursor += 1;
@@ -906,7 +906,7 @@ impl Serialize for OperatingPointSelectorProperty {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "OperatingPointSelectorProperty")?;
         let mut cursor = write_box_header(buf, &A1OP, need)?;
         buf[cursor] = self.op_index;
         cursor += 1;
@@ -1000,7 +1000,7 @@ impl Serialize for Av1LayeredImageIndexingProperty {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "Av1LayeredImageIndexingProperty")?;
         let mut cursor = write_box_header(buf, &A1LX, need)?;
         buf[cursor] = u8::from(self.large_size);
         cursor += 1;
@@ -1145,7 +1145,7 @@ impl ImageOverlay {
             return Err(Error::UnsupportedVersion(
                 broadcast_core::error::UnsupportedVersion {
                     what: "iovl version",
-                    found: version,
+                    found: u32::from(version),
                 },
             ));
         }
@@ -1200,7 +1200,7 @@ impl ImageOverlay {
     /// Write the body.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ImageOverlay")?;
         buf[0] = DERIVED_VERSION;
         buf[1] = self.flags;
         let mut cursor = OVERLAY_PREFIX_LEN;
@@ -1297,7 +1297,7 @@ impl ImageGrid {
             return Err(Error::UnsupportedVersion(
                 broadcast_core::error::UnsupportedVersion {
                     what: "grid version",
-                    found: version,
+                    found: u32::from(version),
                 },
             ));
         }
@@ -1330,7 +1330,7 @@ impl ImageGrid {
     /// Write the body.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ImageGrid")?;
         buf[0] = DERIVED_VERSION;
         buf[1] = self.flags;
         buf[GRID_ROWS_OFFSET] = self.rows_minus_one;
@@ -1820,7 +1820,7 @@ impl Serialize for GainMapMetadata {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "GainMapMetadata")?;
         buf[GAIN_MAP_MINIMUM_OFFSET..GAIN_MAP_MINIMUM_OFFSET + core::mem::size_of::<u16>()]
             .copy_from_slice(&self.minimum_version.to_be_bytes());
         buf[GAIN_MAP_WRITER_OFFSET..GAIN_MAP_WRITER_OFFSET + core::mem::size_of::<u16>()]
@@ -2270,7 +2270,7 @@ impl ItemProperty {
         body: &impl Serialize<Error = Error>,
     ) -> Result<usize> {
         let need = box_len(BOX_HEADER_MIN_SIZE + payload_len);
-        need_out(buf, need)?;
+        need_out(buf, need, "write_body_box")?;
         let mut cursor = write_box_header(buf, fourcc, need)?;
         cursor += body.serialize_into(&mut buf[cursor..])?;
         Ok(cursor)
@@ -2477,7 +2477,7 @@ impl DerivedImage {
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         match self {
             Self::Identity(value) => {
-                need_out(buf, value.serialized_len())?;
+                need_out(buf, value.serialized_len(), "DerivedImage")?;
                 Ok(value.serialized_len())
             }
             Self::Overlay(value) => value.serialize_into(buf),
@@ -2552,7 +2552,7 @@ impl Serialize for JpegConfigurationProperty {
         self.jpeg_prefix.len()
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        broadcast_core::len::need_out(buf, self.jpeg_prefix.len())?;
+        broadcast_core::len::need_out(buf, self.jpeg_prefix.len(), "JpegConfigurationProperty")?;
         buf[..self.jpeg_prefix.len()].copy_from_slice(&self.jpeg_prefix);
         Ok(self.jpeg_prefix.len())
     }

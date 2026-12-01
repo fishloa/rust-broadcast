@@ -137,7 +137,7 @@ impl Serialize for DataBroadcastDescriptor<'_> {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
         let body = len - HEADER_LEN;
-        need_out(buf, len)?;
+        need_out(buf, len, "DataBroadcastDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, body)?;
         let mut pos = HEADER_LEN;
         buf[pos..pos + ID_LEN].copy_from_slice(&self.data_broadcast_id.to_be_bytes());

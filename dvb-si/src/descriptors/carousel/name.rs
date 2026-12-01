@@ -46,7 +46,7 @@ impl Serialize for NameDescriptor<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "NameDescriptor")?;
         write_descriptor_header(buf, TAG, self.name.len())?;
         buf[HEADER_LEN..len].copy_from_slice(self.name.raw());
         Ok(len)

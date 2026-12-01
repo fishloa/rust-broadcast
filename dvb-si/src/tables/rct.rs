@@ -1265,7 +1265,7 @@ impl Serialize for RctSection<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "RctSection")?;
 
         buf[0] = TABLE_ID;
         buf[1] = super::b1_of(

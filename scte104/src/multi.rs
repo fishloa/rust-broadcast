@@ -171,7 +171,7 @@ impl Serialize for MultipleOperationMessage<'_> {
         // never make this buffer-size check pass when the real body does
         // not fit.
         let need = actual_size;
-        need_out(buf, need)?;
+        need_out(buf, need, "MultipleOperationMessage")?;
         buf[0..2].copy_from_slice(&RESERVED.to_be_bytes());
         buf[2..4].copy_from_slice(&message_size.to_be_bytes());
         buf[PROTOCOL_VERSION_OFFSET] = self.protocol_version;

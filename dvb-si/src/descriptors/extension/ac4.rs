@@ -212,7 +212,7 @@ impl Serialize for Ac4<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "Ac4")?;
         buf[0] = (u8::from(self.ac4_config_flag) << AC4_CONFIG_FLAG_SHIFT)
             | (u8::from(self.ac4_toc_flag) << AC4_TOC_FLAG_SHIFT)
             | self.reserved_zero_future_use_6.get() as u8;

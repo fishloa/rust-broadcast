@@ -181,7 +181,7 @@ fn write_sized(
         return Ok(());
     }
     broadcast_core::len::fit_bits(value, (width as u32) * BITS_PER_BYTE, what)?;
-    need_out(buf, *cursor + width)?;
+    need_out(buf, *cursor + width, "write_sized")?;
     match width {
         U32_LEN => {
             let narrow = u32::try_from(value).map_err(|_| Error::InvalidInput(what))?;
@@ -813,7 +813,7 @@ impl Serialize for ItemLocationBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ItemLocationBox")?;
         let mut cursor = write_full_box_header(buf, &ILOC, need, self.version, self.flags, false)?;
         buf[cursor] = (self.offset_size << NIBBLE_BITS) | (self.length_size & NIBBLE_MASK);
         cursor += 1;
@@ -1617,7 +1617,7 @@ impl ItemInfoEntry {
 
     fn write_payload(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.payload_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ItemInfoEntry")?;
         buf[0] = self.version;
         let flags = self.flags.to_be_bytes();
         buf[1..FULLBOX_EXTRA_SIZE].copy_from_slice(&flags[1..]);
@@ -1713,7 +1713,7 @@ impl Serialize for ItemInfoEntry {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ItemInfoEntry")?;
         let mut cursor = write_box_header(buf, &INFE, need)?;
         cursor += self.write_payload(&mut buf[cursor..])?;
         Ok(cursor)
@@ -1838,7 +1838,7 @@ impl Serialize for ItemInfoBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ItemInfoBox")?;
         let mut cursor = write_full_box_header(buf, &IINF, need, self.version, self.flags, false)?;
         if self.version == 0 {
             let count = u16::try_from(self.entries.len())
@@ -1933,7 +1933,7 @@ impl Serialize for PrimaryItemBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "PrimaryItemBox")?;
         let mut cursor = write_full_box_header(buf, &PITM, need, self.version, self.flags, false)?;
         if self.version == 0 {
             let id = u16::try_from(self.item_id.get())
@@ -2039,7 +2039,7 @@ impl ItemReferenceBox {
             return Err(Error::UnsupportedVersion(
                 broadcast_core::error::UnsupportedVersion {
                     what: "iref",
-                    found: version,
+                    found: u32::from(version),
                 },
             ));
         }
@@ -2173,7 +2173,7 @@ impl Serialize for ItemReferenceBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ItemReferenceBox")?;
         let mut cursor = write_full_box_header(buf, &IREF, need, self.version, self.flags, false)?;
         let children = self.references.len() + self.opaque.len();
         let mut typed = self.references.iter();
@@ -2334,7 +2334,7 @@ impl Serialize for ItemDataBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ItemDataBox")?;
         let mut cursor = write_box_header(buf, &IDAT, need)?;
         buf[cursor..cursor + self.data.len()].copy_from_slice(&self.data);
         cursor += self.data.len();
@@ -2447,7 +2447,7 @@ impl Serialize for ItemProtectionBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ItemProtectionBox")?;
         let mut cursor = write_full_box_header(buf, &IPRO, need, self.version, self.flags, false)?;
         let count = u16::try_from(self.protections.len())
             .map_err(|_| Error::InvalidInput("ipro protection_count exceeds u16"))?;
@@ -2819,7 +2819,7 @@ impl Serialize for EntityToGroupBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "EntityToGroupBox")?;
         let mut cursor = match &self.usertype {
             Some(usertype) => {
                 // §4.2 puts the `uuid` extended type immediately after the
@@ -2969,7 +2969,7 @@ impl Serialize for GroupsListBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "GroupsListBox")?;
         let mut cursor = write_box_header(buf, &GRPL, need)?;
         let children = self.groups.len() + self.opaque.len();
         let mut typed = self.groups.iter();
@@ -3033,7 +3033,7 @@ impl Serialize for BrandProperty {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "BrandProperty")?;
         let mut cursor = write_box_header(buf, &BRND, need)?;
         cursor += self.brands.serialize_payload_into(&mut buf[cursor..])?;
         Ok(cursor)
@@ -3108,7 +3108,7 @@ impl Serialize for HandlerProperty {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "HandlerProperty")?;
         let mut cursor = write_full_box_header(buf, &HDLP, need, self.version, self.flags, false)?;
         buf[cursor..cursor + BOX_TYPE_SIZE].copy_from_slice(&self.handler_type);
         cursor += BOX_TYPE_SIZE;
@@ -3402,7 +3402,7 @@ impl Serialize for ItemPropertyAssociationBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ItemPropertyAssociationBox")?;
         let mut cursor = write_full_box_header(buf, &IPMA, need, self.version, self.flags, false)?;
         buf[cursor..cursor + U32_LEN]
             .copy_from_slice(&fit_u32(self.entries.len(), "ipma entry_count")?.to_be_bytes());
@@ -3605,7 +3605,7 @@ impl Serialize for ItemPropertyContainerBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ItemPropertyContainerBox")?;
         let mut cursor = write_box_header(buf, &IPCO, need)?;
         for property in &self.properties {
             cursor += property.serialize_into(&mut buf[cursor..])?;
@@ -3783,7 +3783,7 @@ impl Serialize for ItemPropertiesBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ItemPropertiesBox")?;
         let mut cursor = write_box_header(buf, &IPRP, need)?;
         cursor += self.container.serialize_into(&mut buf[cursor..])?;
         for associations in &self.associations {
@@ -3919,7 +3919,7 @@ impl Serialize for FdItemInfoExtension {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "FdItemInfoExtension")?;
         let mut cursor = 0usize;
         cursor += crate::box_support::write_c_string(buf, cursor, &self.content_location)?;
         cursor += crate::box_support::write_c_string(buf, cursor, &self.content_md5)?;

@@ -82,7 +82,7 @@ impl Serialize for Cp<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "Cp")?;
         buf[0..2].copy_from_slice(&self.cp_system_id.to_be_bytes());
         // reserved_future_use(3), then CP_PID(13).
         let cp_pid = self.cp_pid.value();

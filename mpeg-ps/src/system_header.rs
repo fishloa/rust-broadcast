@@ -398,7 +398,7 @@ impl Serialize for SystemHeader {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(buf, total)?;
+        need_out(buf, total, "SystemHeader")?;
 
         // system_header_start_code
         buf[START_CODE_OFFSET..HEADER_LENGTH_OFFSET]

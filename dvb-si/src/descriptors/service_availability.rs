@@ -112,7 +112,7 @@ impl Serialize for ServiceAvailabilityDescriptor {
             });
         }
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "ServiceAvailabilityDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, body_len)?;
         // reserved_future_use(7) preserved from parse (default all ones).
         let mut flags = self.reserved_future_use.get() as u8;

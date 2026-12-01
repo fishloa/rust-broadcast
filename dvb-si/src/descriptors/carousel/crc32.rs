@@ -63,7 +63,7 @@ impl Serialize for Crc32Descriptor {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "Crc32Descriptor")?;
         write_descriptor_header(buf, TAG, BODY_LEN)?;
         buf[2..6].copy_from_slice(&self.crc_32.to_be_bytes());
         Ok(len)

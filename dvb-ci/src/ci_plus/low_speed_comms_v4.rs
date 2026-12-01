@@ -817,7 +817,7 @@ fn descriptor_len(data_len: usize) -> usize {
 
 fn write_descriptor_header(tag: u8, data_len: usize, buf: &mut [u8]) -> Result<usize> {
     let total = descriptor_len(data_len);
-    need_out(buf, total)?;
+    need_out(buf, total, "write_descriptor_header")?;
     if data_len > u8::MAX as usize {
         return Err(Error::LengthTooLarge(data_len));
     }

@@ -171,7 +171,7 @@ impl Serialize for Vp9ConfigurationBox {
             }));
         }
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "Vp9ConfigurationBox")?;
         buf[0] = self.version;
         let fb = self.flags.to_be_bytes();
         buf[1..4].copy_from_slice(&fb[1..]);
@@ -508,7 +508,7 @@ pub(crate) fn write_vp_entry(
     buf: &mut [u8],
 ) -> Result<usize> {
     let need = vp_entry_len(visual, config, children);
-    need_out(buf, need)?;
+    need_out(buf, need, "box")?;
     let mut c = 0usize;
     c += crate::box_types::write_box_header(buf, fourcc, need)?;
     c += visual.serialize_body_into(&mut buf[c..])?;

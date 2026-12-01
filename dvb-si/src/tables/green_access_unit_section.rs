@@ -114,7 +114,7 @@ impl Serialize for GreenAccessUnitSection<'_> {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let pts = broadcast_core::len::fit_bits(self.display_in_pts, PTS_BITS, "Display_in_PTS")?;
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "GreenAccessUnitSection")?;
         buf[0] = TABLE_ID;
         buf[1] = self.bits.b1()?;
         super::write_section_length(buf, len - MIN_HEADER_LEN)?;

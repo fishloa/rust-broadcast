@@ -70,7 +70,7 @@ impl Serialize for MultiplexBufferDescriptor {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "MultiplexBufferDescriptor")?;
         let mb = broadcast_core::len::fit_bits(
             u64::from(self.mb_buffer_size),
             MB_BUFFER_BITS,

@@ -508,6 +508,7 @@ impl Serialize for PrivateStream1Header {
                 broadcast_core::error::OutputBufferTooSmall {
                     need: len,
                     have: buf.len(),
+                    what: "PrivateStream1Header",
                 },
             ));
         }

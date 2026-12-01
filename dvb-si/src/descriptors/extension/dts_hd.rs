@@ -267,7 +267,7 @@ impl Serialize for SubstreamInfo {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "SubstreamInfo")?;
         // `substream_length` covers every byte after the length byte itself,
         // i.e. one byte less than the whole substream (r03-W9). Reading it
         // straight off `SUBSTREAM_HEADER_LEN` under-counted by one, so a
@@ -523,7 +523,7 @@ impl Serialize for DtsHd<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "DtsHd")?;
         buf[0] = ((u8::from(self.substream_core_flag)) << SUBSTREAM_CORE_FLAG_SHIFT)
             | ((u8::from(self.substream_0_flag)) << SUBSTREAM_0_FLAG_SHIFT)
             | ((u8::from(self.substream_1_flag)) << SUBSTREAM_1_FLAG_SHIFT)

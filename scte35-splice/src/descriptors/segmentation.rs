@@ -543,7 +543,7 @@ impl Serialize for SegmentationDescriptor<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SegmentationDescriptor")?;
         let body_len = self.body_len();
         if body_len + CUEI_LEN > u8::MAX as usize {
             return Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {

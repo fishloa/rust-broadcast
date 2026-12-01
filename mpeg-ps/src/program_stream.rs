@@ -126,7 +126,7 @@ impl Serialize for Pack<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "Pack")?;
         let mut at = self.pack_header.serialize_into(buf)?;
         if let Some(sh) = &self.system_header {
             at += sh.serialize_into(&mut buf[at..])?;

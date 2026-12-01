@@ -102,7 +102,7 @@ impl Serialize for WideAtom {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "WideAtom")?;
         let mut c = crate::box_types::write_box_header(buf, &WIDE, need)?;
         buf[c..c + self.trailing.len()].copy_from_slice(&self.trailing);
         c += self.trailing.len();
@@ -151,7 +151,7 @@ impl BrandBox {
 
     fn serialize_into(&self, four_cc: &[u8; BOX_TYPE_SIZE], buf: &mut [u8]) -> Result<usize> {
         let need = BOX_HEADER_MIN_SIZE + self.body_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "BrandBox")?;
         // `ftyp`/`styp` are brand lists and their reader takes the compact
         // form only; a size past 32 bits is a typed error, never a wrap
         // (#1147).
@@ -233,7 +233,7 @@ impl FileTypeBox {
     /// Write the `GeneralTypeBox` payload (no box header).
     pub fn serialize_payload_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.payload_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "FileTypeBox")?;
         let mut cursor = 0;
         buf[cursor..cursor + BOX_TYPE_SIZE].copy_from_slice(&self.major_brand);
         cursor += BOX_TYPE_SIZE;
@@ -486,7 +486,7 @@ impl Serialize for MediaDataBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "MediaDataBox")?;
         let hdr = if self.wide() {
             buf[..core::mem::size_of::<u32>()].copy_from_slice(&1u32.to_be_bytes());
             buf[core::mem::size_of::<u32>()..BOX_HEADER_MIN_SIZE].copy_from_slice(&MDAT);
@@ -856,7 +856,7 @@ impl Serialize for IdentifiedMediaDataBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "IdentifiedMediaDataBox")?;
         let mut cursor = write_box_header(buf, &IMDA, need)?;
         buf[cursor..cursor + IMDA_IDENTIFIER_LEN].copy_from_slice(&self.identifier.to_be_bytes());
         cursor += IMDA_IDENTIFIER_LEN;
@@ -933,7 +933,7 @@ impl Serialize for TypeCombinationBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TypeCombinationBox")?;
         let mut cursor = write_box_header(buf, &TYCO, need)?;
         for brand in &self.compatible_brands {
             buf[cursor..cursor + BOX_TYPE_SIZE].copy_from_slice(brand);
@@ -1033,7 +1033,7 @@ impl Serialize for ExtendedTypeBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ExtendedTypeBox")?;
         let mut cursor = write_box_header(buf, &ETYP, need)?;
         for combination in &self.combinations {
             cursor += combination.serialize_into(&mut buf[cursor..])?;
@@ -1160,7 +1160,7 @@ impl Serialize for OriginalFileTypeBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "OriginalFileTypeBox")?;
         let mut cursor = write_box_header(buf, &OTYP, need)?;
         cursor += self.file_type.serialize_into(&mut buf[cursor..])?;
         if let Some(extended_types) = &self.extended_types {

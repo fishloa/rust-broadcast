@@ -145,7 +145,7 @@ impl Serialize for InsertAudioProvisioning {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "InsertAudioProvisioning")?;
         buf[0] = broadcast_core::len::fit_u8(
             self.entries.len(),
             "insert_audio_provisioning.audio_count",

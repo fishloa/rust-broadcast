@@ -267,7 +267,7 @@ impl broadcast_core::Serialize for ExtTime {
 
     fn serialize_into(&self, buf: &mut [u8]) -> core::result::Result<usize, Self::Error> {
         let bytes = self.to_content()?;
-        need_out(buf, bytes.len())?;
+        need_out(buf, bytes.len(), "ExtTime")?;
         buf[..bytes.len()].copy_from_slice(&bytes);
         Ok(bytes.len())
     }

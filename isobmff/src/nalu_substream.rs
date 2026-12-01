@@ -138,7 +138,7 @@ pub(crate) fn emit(
     body: impl FnOnce(&mut [u8]) -> Result<usize>,
 ) -> Result<usize> {
     let need = box_len(BOX_HEADER_MIN_SIZE + body_len);
-    need_out(buf, need)?;
+    need_out(buf, need, "box")?;
     let start = write_box_header(buf, fourcc, need)?;
     let written = body(&mut buf[start..])?;
     Ok(start + written)
@@ -455,7 +455,7 @@ impl SvcDependencyRangeBox {
     }
 
     fn serialize_body(&self, out: &mut [u8]) -> Result<usize> {
-        need_out(out, NARROW_BODY_LEN)?;
+        need_out(out, NARROW_BODY_LEN, "SvcDependencyRangeBox")?;
         let mut bytes = [0u8; NARROW_BODY_LEN];
         let mut writer = BitWriter::new(&mut bytes);
         for (value, n) in [
@@ -631,7 +631,7 @@ impl PriorityRangeBox {
     }
 
     fn serialize_body(&self, out: &mut [u8]) -> Result<usize> {
-        need_out(out, NARROW_BODY_LEN)?;
+        need_out(out, NARROW_BODY_LEN, "PriorityRangeBox")?;
         let mut bytes = [0u8; NARROW_BODY_LEN];
         let mut writer = BitWriter::new(&mut bytes);
         for (value, n) in [
@@ -1232,7 +1232,7 @@ impl MultiviewGroupBox {
     }
 
     fn serialize_body(&self, out: &mut [u8]) -> Result<usize> {
-        need_out(out, self.body_len())?;
+        need_out(out, self.body_len(), "MultiviewGroupBox")?;
         out[..FULLBOX_EXTRA_SIZE].copy_from_slice(&[0u8; FULLBOX_EXTRA_SIZE]);
         out[0] = self.version;
         out[1..FULLBOX_EXTRA_SIZE].copy_from_slice(&self.flags.to_be_bytes()[1..]);
@@ -1488,7 +1488,7 @@ impl MultiviewRelationAttributeBox {
     }
 
     fn serialize_body(&self, out: &mut [u8]) -> Result<usize> {
-        need_out(out, self.body_len())?;
+        need_out(out, self.body_len(), "MultiviewRelationAttributeBox")?;
         out[..FULLBOX_EXTRA_SIZE].fill(0);
         out[0] = self.version;
         out[1..FULLBOX_EXTRA_SIZE].copy_from_slice(&self.flags.to_be_bytes()[1..]);

@@ -254,7 +254,7 @@ impl broadcast_core::Serialize for Header {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize, crate::error::Error> {
-        need_out(buf, HEADER_LEN)?;
+        need_out(buf, HEADER_LEN, "Header")?;
 
         if self.t2mi_stream_id > T2MI_STREAM_ID_MASK {
             return Err(crate::Error::FieldOverflow(

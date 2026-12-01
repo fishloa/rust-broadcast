@@ -408,7 +408,7 @@ impl Serialize for SpliceInfoSection<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SpliceInfoSection")?;
         if self.pts_adjustment > PTS_MAX {
             return Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
                 field: "splice_info_section.pts_adjustment",

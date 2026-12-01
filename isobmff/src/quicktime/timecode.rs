@@ -172,7 +172,7 @@ impl Serialize for TimecodeEntry {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TimecodeEntry")?;
         let mut c = crate::box_types::write_box_header(buf, &TMCD, need)?;
         let u16_len = core::mem::size_of::<u16>();
         let u32_len = core::mem::size_of::<u32>();

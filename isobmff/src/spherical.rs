@@ -241,7 +241,7 @@ fn start_full(
     need: usize,
     tail: &FullBoxTail,
 ) -> Result<usize> {
-    need_out(buf, need)?;
+    need_out(buf, need, "box")?;
     write_full_box_header(buf, fourcc, need, tail.version, tail.flags, false)
 }
 
@@ -796,7 +796,7 @@ impl Serialize for MeshProjectionBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "MeshProjectionBox")?;
         let mut c = write_full_box_header(buf, &MSHP, need, self.version, self.flags, false)?;
         put(buf, &mut c, &self.crc.to_be_bytes());
         put(buf, &mut c, &self.encoding.code().to_be_bytes());
@@ -916,7 +916,7 @@ fn write_container<T: Serialize<Error = Error>>(
     children: &[T],
     trailing: &[u8],
 ) -> Result<usize> {
-    need_out(buf, need)?;
+    need_out(buf, need, "box")?;
     let mut c = write_box_header(buf, fourcc, need)?;
     for child in children {
         c += child.serialize_into(&mut buf[c..])?;

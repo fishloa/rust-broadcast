@@ -426,7 +426,7 @@ impl TsHeader {
 
     /// Serialize this header into the first 4 bytes of `buf`.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, TsHeader::serialized_len())?;
+        need_out(buf, TsHeader::serialized_len(), "TsHeader")?;
         buf[..TsHeader::serialized_len()].copy_from_slice(&self.to_bytes());
         Ok(TsHeader::serialized_len())
     }
@@ -1242,7 +1242,7 @@ impl<'a> AdaptationFieldExtension<'a> {
     /// Serialize into `buf` (includes the `adaptation_field_extension_length` byte).
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "AdaptationFieldExtension")?;
         buf[0] = broadcast_core::len::fit_u8(need - 1, "adaptation_field_extension_length")?;
 
         let mut flags = broadcast_core::len::fit_mask(
@@ -1548,7 +1548,7 @@ impl<'a> AdaptationField<'a> {
     /// `serialized_len()`.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "AdaptationField")?;
 
         // Byte 0: flags (ISO/IEC 13818-1:2007 §2.4.3.4).
         let mut flags = 0u8;

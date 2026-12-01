@@ -332,7 +332,7 @@ impl Serialize for DoviDecoderConfigurationRecord {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, DOVI_RECORD_LEN)?;
+        need_out(buf, DOVI_RECORD_LEN, "DoviDecoderConfigurationRecord")?;
         if self.profile >= 1 << PROFILE_BITS {
             return Err(invalid(
                 "dv_profile",

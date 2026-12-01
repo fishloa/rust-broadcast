@@ -470,7 +470,7 @@ macro_rules! plain_box {
 
             fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
                 let need = self.serialized_len();
-                need_out(buf, need)?;
+                need_out(buf, need, stringify!($ty))?;
                 let mut c = write_box_header(buf, &$fourcc, need)?;
                 self.write_body(buf, &mut c)?;
                 Ok(c)
@@ -1422,7 +1422,7 @@ impl Serialize for TextSample {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, self.serialized_len())?;
+        need_out(buf, self.serialized_len(), "TextSample")?;
         let mut c = 0usize;
         put(
             buf,
@@ -1734,7 +1734,7 @@ impl Serialize for TextSampleEntry {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TextSampleEntry")?;
         let mut c = write_box_header(buf, &TX3G, need)?;
         put(buf, &mut c, &self.reserved);
         put(buf, &mut c, &self.data_reference_index.to_be_bytes());

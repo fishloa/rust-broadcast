@@ -1019,7 +1019,7 @@ impl Serialize for DvbSampleToGroupBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "DvbSampleToGroupBox")?;
         if let Some(first) = self.entries.first()
             && self
                 .entries
@@ -1188,7 +1188,7 @@ impl Serialize for DvbSampleGroupDescriptionBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "DvbSampleGroupDescriptionBox")?;
         if !self.index_configuration.additional_boxes.is_empty()
             || !self.index_configuration.trailing.is_empty()
         {
@@ -1308,7 +1308,7 @@ impl Serialize for SrmBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SrmBox")?;
         let mut cursor = write_full_box_header(buf, &SRMB, need, self.version, self.flags, false)?;
         put(buf, &mut cursor, &self.cp_system_id.to_be_bytes());
         put(buf, &mut cursor, &self.message);
@@ -1414,7 +1414,7 @@ impl Serialize for SrmContainerBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SrmContainerBox")?;
         let mut cursor = write_full_box_header(buf, &SRMC, need, self.version, self.flags, false)?;
         put(
             buf,
@@ -1581,7 +1581,7 @@ impl Serialize for DvbIndexSampleEntry {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "DvbIndexSampleEntry")?;
         let mut cursor = write_box_header(buf, &self.level.fourcc(), need)?;
         put(buf, &mut cursor, &self.reserved);
         put(buf, &mut cursor, &self.data_reference_index.to_be_bytes());

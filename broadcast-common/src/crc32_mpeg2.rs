@@ -67,10 +67,16 @@ pub fn seal(buf: &mut [u8], crc_pos: usize) -> Result<(), OutputBufferTooSmall> 
     let have = buf.len();
     let (covered, rest) = buf
         .split_at_mut_checked(crc_pos)
-        .ok_or(OutputBufferTooSmall { need, have })?;
-    let trailer = rest
-        .get_mut(..TRAILER_LEN)
-        .ok_or(OutputBufferTooSmall { need, have })?;
+        .ok_or(OutputBufferTooSmall {
+            need,
+            have,
+            what: "seal",
+        })?;
+    let trailer = rest.get_mut(..TRAILER_LEN).ok_or(OutputBufferTooSmall {
+        need,
+        have,
+        what: "seal",
+    })?;
     trailer.copy_from_slice(&compute(covered).to_be_bytes());
     Ok(())
 }
@@ -136,11 +142,19 @@ mod tests {
         let mut buf = [0u8; 6];
         assert_eq!(
             seal(&mut buf, 4),
-            Err(OutputBufferTooSmall { need: 8, have: 6 })
+            Err(OutputBufferTooSmall {
+                need: 8,
+                have: 6,
+                what: "seal"
+            })
         );
         assert_eq!(
             seal(&mut buf, 9),
-            Err(OutputBufferTooSmall { need: 13, have: 6 })
+            Err(OutputBufferTooSmall {
+                need: 13,
+                have: 6,
+                what: "seal"
+            })
         );
     }
 

@@ -318,7 +318,7 @@ macro_rules! impl_h222_descriptor {
             fn serialize_into(&self, buf: &mut [u8]) -> crate::error::Result<usize> {
                 let body = self.write_body()?;
                 let len = $crate::bit_io::DESCRIPTOR_HEADER_LEN + body.len();
-                ::broadcast_core::len::need_out(buf, len)?;
+                ::broadcast_core::len::need_out(buf, len, stringify!($ty))?;
                 $crate::descriptors::write_descriptor_header(buf, $tag, body.len())?;
                 buf[$crate::bit_io::DESCRIPTOR_HEADER_LEN..len].copy_from_slice(&body);
                 Ok(len)

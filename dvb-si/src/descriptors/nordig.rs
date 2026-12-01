@@ -139,7 +139,7 @@ impl Serialize for NordigLogicalChannelV1 {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "NordigLogicalChannelV1")?;
         crate::descriptors::write_descriptor_header(buf, TAG_V1, len - V1_HEADER_LEN)?;
         let mut offset = V1_HEADER_LEN;
         for entry in &self.entries {
@@ -352,7 +352,7 @@ impl Serialize for NordigLogicalChannelV2 {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "NordigLogicalChannelV2")?;
         crate::descriptors::write_descriptor_header(buf, TAG_V2, len - V2_HEADER_LEN)?;
         let mut offset = V2_HEADER_LEN;
         for cl in &self.channel_lists {

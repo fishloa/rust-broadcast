@@ -65,7 +65,7 @@ impl Serialize for ApplicationUsageDescriptor {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "ApplicationUsageDescriptor")?;
         buf[0] = TAG;
         buf[1] = 1;
         buf[HEADER_LEN] = self.usage_type;

@@ -467,7 +467,7 @@ impl Serialize for LtcFrame {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, FRAME_LEN)?;
+        need_out(buf, FRAME_LEN, "LtcFrame")?;
         self.validate()?;
 
         let frame_units = self.frames % DECIMAL_RADIX;
@@ -557,7 +557,8 @@ mod tests {
             Err(Error::OutputBufferTooSmall(
                 broadcast_core::error::OutputBufferTooSmall {
                     need: FRAME_LEN,
-                    have: FRAME_LEN - 1
+                    have: FRAME_LEN - 1,
+                    what: "LtcFrame"
                 }
             ))
         );

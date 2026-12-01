@@ -51,7 +51,7 @@ impl Serialize for DsngDescriptor<'_> {
             });
         }
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "DsngDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, self.bytes.len())?;
         buf[HEADER_LEN..len].copy_from_slice(self.bytes);
         Ok(len)

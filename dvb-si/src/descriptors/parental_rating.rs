@@ -80,7 +80,7 @@ impl Serialize for ParentalRatingDescriptor {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "ParentalRatingDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, len - HEADER_LEN)?;
         for (i, entry) in self.entries.iter().enumerate() {
             let entry_start = HEADER_LEN + i * ENTRY_LEN;

@@ -102,7 +102,7 @@ fn split_full(body: &[u8], what: &'static str) -> Result<(u8, u32)> {
 }
 
 fn write_full(out: &mut [u8], version: u8, flags: u32) -> Result<usize> {
-    need_out(out, FULLBOX_EXTRA_SIZE)?;
+    need_out(out, FULLBOX_EXTRA_SIZE, "write_full")?;
     broadcast_core::len::fit_bits(u64::from(flags), FLAGS_BITS, "FullBox flags")?;
     out[0] = version;
     out[1..FULLBOX_EXTRA_SIZE].copy_from_slice(&flags.to_be_bytes()[1..]);
@@ -110,7 +110,7 @@ fn write_full(out: &mut [u8], version: u8, flags: u32) -> Result<usize> {
 }
 
 fn put(out: &mut [u8], at: usize, bytes: &[u8]) -> Result<usize> {
-    need_out(out, at + bytes.len())?;
+    need_out(out, at + bytes.len(), "put")?;
     out[at..at + bytes.len()].copy_from_slice(bytes);
     Ok(at + bytes.len())
 }
@@ -784,7 +784,7 @@ impl HevcTileConfigurationBox {
     }
 
     fn serialize_body(&self, out: &mut [u8]) -> Result<usize> {
-        need_out(out, self.body_len())?;
+        need_out(out, self.body_len(), "HevcTileConfigurationBox")?;
         let mut bits = BitWriter::new(&mut out[..HVTC_RECORD_LEN]);
         for (value, n) in [
             (self.configuration_version, u8::BITS),
@@ -945,7 +945,7 @@ impl LhevcConfigurationBox {
     }
 
     fn serialize_body(&self, out: &mut [u8]) -> Result<usize> {
-        need_out(out, self.body_len())?;
+        need_out(out, self.body_len(), "LhevcConfigurationBox")?;
         let count = broadcast_core::len::fit_u8(self.arrays.len(), "lhvC numOfArrays")?;
         let mut bits = BitWriter::new(&mut out[..LHVC_HEAD_LEN]);
         for (value, n) in [
@@ -1069,7 +1069,7 @@ impl VvcNaluConfigBox {
     }
 
     fn serialize_body(&self, out: &mut [u8]) -> Result<usize> {
-        need_out(out, self.body_len())?;
+        need_out(out, self.body_len(), "VvcNaluConfigBox")?;
         let at = write_full(out, self.version, self.flags)?;
         let mut bits = BitWriter::new(&mut out[at..at + U8_LEN]);
         bits.write_bits(u64::from(self.reserved), VVNC_RESERVED_BITS)
@@ -1302,7 +1302,7 @@ impl TileRegionGroupEntry {
     /// # Errors
     /// The buffer is short, or a field or count is wider than its syntax.
     pub fn serialize_into(&self, out: &mut [u8]) -> Result<usize> {
-        need_out(out, self.body_len())?;
+        need_out(out, self.body_len(), "TileRegionGroupEntry")?;
         let mut at = put(out, 0, &self.group_id.to_be_bytes())?;
         let mut flags = [0u8; U8_LEN];
         let mut bits = BitWriter::new(&mut flags);

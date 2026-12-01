@@ -309,7 +309,7 @@ impl Serialize for SoundEntry {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SoundEntry")?;
         let mut c = crate::box_types::write_box_header(buf, &self.codec_type, need)?;
         buf[c..c + SAMPLE_ENTRY_RESERVED_LEN].copy_from_slice(&self.reserved);
         c += SAMPLE_ENTRY_RESERVED_LEN;
@@ -377,7 +377,7 @@ pub(crate) const fn extension_len(extension: &QuickTimeSound) -> usize {
 /// Write a version 1/2 sound extension into `buf`.
 pub(crate) fn write_extension(buf: &mut [u8], extension: &QuickTimeSound) -> Result<usize> {
     let need = extension_len(extension);
-    need_out(buf, need)?;
+    need_out(buf, need, "write_extension")?;
     let mut c = 0usize;
     let u16_len = core::mem::size_of::<u16>();
     let u32_len = core::mem::size_of::<u32>();

@@ -207,7 +207,7 @@ impl Rational {
 
     /// Serialize into an 8-byte buffer.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, RATIONAL_LEN)?;
+        need_out(buf, RATIONAL_LEN, "Rational")?;
         buf[0..4].copy_from_slice(&self.numerator.to_be_bytes());
         buf[4..8].copy_from_slice(&self.denominator.to_be_bytes());
         Ok(RATIONAL_LEN)
@@ -395,7 +395,7 @@ impl MxfTimestamp {
 
     /// Serialize into an 8-byte buffer.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, TIMESTAMP_LEN)?;
+        need_out(buf, TIMESTAMP_LEN, "MxfTimestamp")?;
         buf[TIMESTAMP_YEAR_OFFSET..TIMESTAMP_MONTH_OFFSET]
             .copy_from_slice(&self.year.to_be_bytes());
         buf[TIMESTAMP_MONTH_OFFSET] = self.month;
@@ -537,7 +537,7 @@ impl ProductVersion {
 
     /// Serialize into a 10-byte buffer.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, PRODUCT_VERSION_LEN)?;
+        need_out(buf, PRODUCT_VERSION_LEN, "ProductVersion")?;
         let put = |buf: &mut [u8], i: usize, v: u16| {
             buf[i..i + U16_LEN].copy_from_slice(&v.to_be_bytes())
         };

@@ -221,7 +221,7 @@ pub fn encode_with(value: usize, form: LengthForm, buf: &mut [u8]) -> Result<usi
         ));
     }
     let need = LONG_FORM_FIRST_OCTET + n;
-    need_out(buf, need)?;
+    need_out(buf, need, "encode_with")?;
     buf[0] = SIZE_INDICATOR_MASK | octets;
     for (i, slot) in buf[LONG_FORM_FIRST_OCTET..need].iter_mut().enumerate() {
         let shift = OCTET_BITS as usize * (n - 1 - i);
@@ -239,7 +239,7 @@ pub fn encode_into(value: usize, buf: &mut [u8]) -> Result<usize> {
     if value > MAX_LENGTH {
         return Err(Error::LengthTooLarge(value));
     }
-    need_out(buf, need)?;
+    need_out(buf, need, "encode_into")?;
     if value <= SHORT_FORM_MAX {
         buf[0] = value as u8;
     } else if value <= SINGLE_OCTET_MAX {

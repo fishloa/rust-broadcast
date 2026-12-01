@@ -129,7 +129,7 @@ impl Serialize for DegradationPriorityBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "DegradationPriorityBox")?;
         let mut c = write_full_box_header(buf, &STDP, need, self.version, self.flags, false)?;
         for priority in &self.priorities {
             buf[c..c + STDP_ENTRY_LEN].copy_from_slice(&priority.to_be_bytes());
@@ -247,7 +247,7 @@ impl Serialize for PaddingBitsBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "PaddingBitsBox")?;
         let mut c = write_full_box_header(buf, &PADB, need, self.version, self.flags, false)?;
         let count = fit_u32(self.padding_bits.len(), "sample_count")?;
         buf[c..c + core::mem::size_of::<u32>()].copy_from_slice(&count.to_be_bytes());
@@ -371,7 +371,7 @@ impl Serialize for SubTrackSampleGroupBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SubTrackSampleGroupBox")?;
         let mut c = write_full_box_header(buf, &STSG, need, self.version, self.flags, false)?;
         buf[c..c + core::mem::size_of::<u32>()].copy_from_slice(&self.grouping_type.to_be_bytes());
         c += core::mem::size_of::<u32>();
@@ -534,7 +534,7 @@ impl Serialize for ShadowSyncSampleBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ShadowSyncSampleBox")?;
         let mut cursor = write_full_box_header(buf, &STSH, need, self.version, self.flags, false)?;
         let count = fit_u32(self.entries.len(), "stsh entry_count")?;
         buf[cursor..cursor + core::mem::size_of::<u32>()].copy_from_slice(&count.to_be_bytes());

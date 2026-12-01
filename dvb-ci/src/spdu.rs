@@ -153,7 +153,7 @@ fn spdu_len(value_len: usize, form: LengthForm) -> usize {
 
 fn write_spdu_header(tag: u8, value_len: usize, form: LengthForm, buf: &mut [u8]) -> Result<usize> {
     let total = spdu_len(value_len, form);
-    need_out(buf, total)?;
+    need_out(buf, total, "write_spdu_header")?;
     buf[0] = tag;
     let n = length::encode_with(value_len, form, &mut buf[1..])?;
     Ok(1 + n)

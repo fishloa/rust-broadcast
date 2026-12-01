@@ -60,7 +60,7 @@ impl Serialize for IodDescriptor<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "IodDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, len - HEADER_LEN)?;
         buf[HEADER_LEN] = self.scope_of_iod_label;
         buf[HEADER_LEN + 1] = self.iod_label;

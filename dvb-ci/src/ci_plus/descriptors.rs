@@ -125,7 +125,7 @@ fn write_tlv(tag: u8, body: &[u8], buf: &mut [u8]) -> Result<usize> {
         return Err(Error::LengthTooLarge(body.len()));
     }
     let total = DESC_HEADER + body.len();
-    need_out(buf, total)?;
+    need_out(buf, total, "write_tlv")?;
     buf[0] = tag;
     buf[1] = body.len() as u8;
     buf[DESC_HEADER..total].copy_from_slice(body);

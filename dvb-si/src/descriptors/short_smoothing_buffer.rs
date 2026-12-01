@@ -76,7 +76,7 @@ impl Serialize for ShortSmoothingBufferDescriptor<'_> {
                 reason: "short_smoothing_buffer_descriptor body exceeds 255 bytes",
             });
         }
-        need_out(buf, len)?;
+        need_out(buf, len, "ShortSmoothingBufferDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, body)?;
         buf[HEADER_LEN] = (broadcast_core::len::fit_mask(self.sb_size, SB_SIZE_MASK, "sb_size")?
             << SB_SIZE_SHIFT)

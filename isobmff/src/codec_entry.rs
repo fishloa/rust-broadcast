@@ -144,7 +144,7 @@ impl<C: EntryChild> Serialize for VisualCodecEntry<C> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "VisualCodecEntry")?;
         let mut c = write_box_header(buf, &self.fourcc, need)?;
         c += self.visual.serialize_body_into(&mut buf[c..])?;
         write_children(buf, &mut c, &self.children)?;
@@ -318,7 +318,7 @@ impl<C: EntryChild> Serialize for AudioCodecEntry<C> {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, self.serialized_len())?;
+        need_out(buf, self.serialized_len(), "AudioCodecEntry")?;
         let region = self.region()?;
         serialize_audio_sample_entry(
             buf,
@@ -430,7 +430,7 @@ impl<C: EntryChild> Serialize for PlainCodecEntry<C> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "PlainCodecEntry")?;
         let mut c = write_box_header(buf, &self.fourcc, need)?;
         put(buf, &mut c, &self.reserved);
         put(buf, &mut c, &self.data_reference_index.to_be_bytes());
@@ -535,7 +535,7 @@ macro_rules! entry_child_impls {
                 match self {
                     $(Self::$variant(b) => {
                         let bytes = crate::codec_entry::compact_child(b)?;
-                        broadcast_core::len::need_out(buf, bytes.len())?;
+                        broadcast_core::len::need_out(buf, bytes.len(), stringify!($child))?;
                         buf[..bytes.len()].copy_from_slice(&bytes);
                         Ok(bytes.len())
                     })+

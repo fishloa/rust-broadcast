@@ -443,7 +443,7 @@ impl ChannelLayoutBox {
         if version > CHNL_VERSION_MAX {
             return Err(Error::UnsupportedVersion(UnsupportedVersion {
                 what: "chnl",
-                found: version,
+                found: u32::from(version),
             }));
         }
         if version == CHNL_VERSION_BYTE {
@@ -551,7 +551,7 @@ impl Serialize for ChannelLayoutBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ChannelLayoutBox")?;
         let mut c = write_full_box_header(buf, &CHNL, need, self.version, self.flags, false)?;
         c += self.write_body(&mut buf[c..])?;
         Ok(c)
@@ -1001,7 +1001,7 @@ impl Serialize for DownMixInstructionsBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "DownMixInstructionsBox")?;
         let mut c = write_full_box_header(buf, &DMIX, need, self.version, self.flags, false)?;
         let mut writer = BitBuf::new();
         if self.version != 0 {
@@ -1757,7 +1757,7 @@ macro_rules! loudness_wrapper {
 
             fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
                 let need = self.serialized_len();
-                need_out(buf, need)?;
+                need_out(buf, need, stringify!($name))?;
                 let mut c = write_full_box_header(
                     buf,
                     &$kind.fourcc(),
@@ -1865,7 +1865,7 @@ impl Serialize for LoudnessBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "LoudnessBox")?;
         let mut c = crate::box_types::write_box_header(buf, &LUDT, need)?;
         for track in &self.track {
             c += track.serialize_into(&mut buf[c..])?;
@@ -2022,7 +2022,7 @@ impl Serialize for LabelBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "LabelBox")?;
         let mut c = write_full_box_header(buf, &LABL, need, self.version, self.flags, false)?;
         buf[c..c + LABL_LABEL_ID_LEN].copy_from_slice(&self.label_id.to_be_bytes());
         c += LABL_LABEL_ID_LEN;

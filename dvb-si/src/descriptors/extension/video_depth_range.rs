@@ -223,7 +223,7 @@ impl Serialize for VideoDepthRange<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "VideoDepthRange")?;
         let mut p = 0;
         for r in &self.ranges {
             buf[p] = r.range_type.to_u8();

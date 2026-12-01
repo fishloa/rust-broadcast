@@ -185,7 +185,7 @@ impl Serialize for CompatibleSchemeTypeBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "CompatibleSchemeTypeBox")?;
         let mut cursor = write_full_box_header(buf, &CSCH, need, self.version, self.flags, false)?;
         buf[cursor..cursor + BOX_TYPE_SIZE].copy_from_slice(&self.scheme_type);
         cursor += BOX_TYPE_SIZE;
@@ -274,7 +274,7 @@ impl Serialize for SamplePackingInformationBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SamplePackingInformationBox")?;
         let mut cursor = write_full_box_header(buf, &SPKI, need, self.version, self.flags, false)?;
         buf[cursor] = self.mode;
         cursor += 1;
@@ -430,7 +430,7 @@ impl Serialize for RestrictedSchemeInfoBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "RestrictedSchemeInfoBox")?;
         let mut cursor = write_box_header(buf, &RINF, need)?;
         if let Some(original_format) = &self.original_format {
             cursor += original_format.serialize_into(&mut buf[cursor..])?;
@@ -550,7 +550,7 @@ impl Serialize for ScrambleSchemeInfoBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ScrambleSchemeInfoBox")?;
         let mut cursor = write_box_header(buf, &SCRB, need)?;
         cursor += self.scheme.serialize_into(&mut buf[cursor..])?;
         if let Some(scheme_info) = &self.scheme_info {
@@ -646,7 +646,7 @@ impl Serialize for CompleteTrackInfoBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "CompleteTrackInfoBox")?;
         let mut cursor = write_box_header(buf, &CINF, need)?;
         cursor += self.original_format.serialize_into(&mut buf[cursor..])?;
         for other in &self.other_boxes {
@@ -771,14 +771,14 @@ impl Serialize for RestrictedVideoSampleEntry {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "RestrictedVideoSampleEntry")?;
         let mut c = crate::box_types::write_box_header(buf, &RESV, need)?;
         c += self.visual.serialize_body_into(&mut buf[c..])?;
         for child in &self.children {
             c += child.serialize_into(&mut buf[c..])?;
         }
         let end = c + self.visual.trailing.len();
-        need_out(buf, end)?;
+        need_out(buf, end, "RestrictedVideoSampleEntry")?;
         buf[c..end].copy_from_slice(&self.visual.trailing);
         Ok(end)
     }

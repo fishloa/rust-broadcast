@@ -147,7 +147,7 @@ impl Serialize for AVCParameterSample {
             }));
         }
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "AVCParameterSample")?;
         let width = self.length_field_len();
         let bits = u8::BITS * (u32::from(self.length_size_minus_one) + 1);
         let mut cursor = 0usize;

@@ -152,9 +152,11 @@ fn serializing_into_a_short_buffer_reports_output_buffer_too_small_with_the_need
     let ph = PackHeader::parse(&pack).unwrap();
     let sh = SystemHeader::parse(&system_header).unwrap();
     let to_short = |e: &Error| match e {
-        Error::OutputBufferTooSmall(broadcast_core::error::OutputBufferTooSmall { need, have }) => {
-            Some((*need, *have))
-        }
+        Error::OutputBufferTooSmall(broadcast_core::error::OutputBufferTooSmall {
+            need,
+            have,
+            ..
+        }) => Some((*need, *have)),
         _ => None,
     };
     test_fixtures::assert_short_buffers_rejected(

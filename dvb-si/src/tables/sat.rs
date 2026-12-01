@@ -2097,7 +2097,7 @@ impl Serialize for SatSection {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "SatSection")?;
         let section_length_usize = len - SECTION_LENGTH_PREFIX;
         if section_length_usize > MAX_SECTION_LENGTH {
             return Err(Error::SectionLengthOverflow {

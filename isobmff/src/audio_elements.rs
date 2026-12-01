@@ -209,7 +209,7 @@ impl Serialize for AudioRenderingIndicationBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "AudioRenderingIndicationBox")?;
         let mut cursor = write_full_box_header(buf, &ARDI, need, self.version, self.flags, false)?;
         buf[cursor] = self.indication.code();
         cursor += 1;
@@ -483,7 +483,7 @@ impl Serialize for AudioElementDescriptionBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "AudioElementDescriptionBox")?;
         let mut cursor = write_full_box_header(buf, &AEDB, need, self.version, self.flags, false)?;
         cursor += write_c_string(buf, cursor, &self.audio_element_tag)?;
         buf[cursor] = u8::from(self.is_default_enabled) << AEDB_DEFAULT_ENABLED_SHIFT
@@ -663,7 +663,7 @@ impl Serialize for AudioElementPosInteractivityPolarBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "AudioElementPosInteractivityPolarBox")?;
         let mut cursor = write_full_box_header(buf, &AEPP, need, self.version, self.flags, false)?;
         if let Some(values) = &self.azimuth {
             for value in values {
@@ -797,7 +797,7 @@ impl Serialize for AudioElementProminenceInteractivityBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "AudioElementProminenceInteractivityBox")?;
         let mut cursor = write_full_box_header(buf, &AEPR, need, self.version, self.flags, false)?;
         for value in &self.values {
             buf[cursor..cursor + core::mem::size_of::<u32>()].copy_from_slice(&value.to_be_bytes());
@@ -888,7 +888,7 @@ impl Serialize for AudioElementSelectionDescriptionBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "AudioElementSelectionDescriptionBox")?;
         let cursor = write_full_box_header(buf, &AESD, need, self.version, self.flags, false)?;
         let written = write_c_string(buf, cursor, &self.selection_tag)?;
         Ok(cursor + written)
@@ -989,7 +989,7 @@ impl Serialize for AudioElementBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "AudioElementBox")?;
         let cursor = write_box_header(buf, &AELM, need)?;
         serialize_children(&self.children, buf, cursor)
     }
@@ -1076,7 +1076,7 @@ impl Serialize for AudioElementSelectionBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "AudioElementSelectionBox")?;
         let cursor = write_box_header(buf, &AESB, need)?;
         serialize_children(&self.children, buf, cursor)
     }

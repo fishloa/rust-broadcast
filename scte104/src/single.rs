@@ -162,7 +162,7 @@ impl Serialize for SingleOperationMessage<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SingleOperationMessage")?;
         let message_size = u16::try_from(need).map_err(|_| {
             Error::FieldOverflow(broadcast_core::len::FieldOverflow {
                 field: "messageSize",

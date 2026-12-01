@@ -43,7 +43,7 @@ impl Serialize for DtsNeural<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "DtsNeural")?;
         buf[0] = self.config_id;
         buf[1..len].copy_from_slice(self.additional_info);
         Ok(len)

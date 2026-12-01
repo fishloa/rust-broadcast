@@ -81,7 +81,7 @@ fn write_child(
     body: &impl Serialize<Error = Error>,
 ) -> Result<usize> {
     let need = BOX_HEADER_MIN_SIZE + body.serialized_len();
-    need_out(buf, need)?;
+    need_out(buf, need, "write_child")?;
     let at = write_box_header(buf, fourcc, need)?;
     body.serialize_into(&mut buf[at..need])?;
     Ok(need)
@@ -175,7 +175,7 @@ impl Serialize for RequiredBoxTypesBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "RequiredBoxTypesBox")?;
         write_full_box_fields(buf, self.version, self.flags, "must.flags")?;
         let mut at = FULLBOX_EXTRA_SIZE;
         for code in &self.required_box_types {
@@ -306,7 +306,7 @@ impl Serialize for StereoViewInformationBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "StereoViewInformationBox")?;
         write_full_box_fields(buf, self.version, self.flags, "stri.flags")?;
         let fixed = FULLBOX_EXTRA_SIZE + STRI_FLAGS_LEN;
         let mut bits = BitWriter::new(&mut buf[FULLBOX_EXTRA_SIZE..fixed]);
@@ -449,7 +449,7 @@ impl Serialize for HeroStereoEyeDescriptionBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "HeroStereoEyeDescriptionBox")?;
         write_full_box_fields(buf, self.version, self.flags, "hero.flags")?;
         buf[FULLBOX_EXTRA_SIZE] = self.hero_eye.value();
         buf[FULLBOX_EXTRA_SIZE + HERO_LEN..need].copy_from_slice(&self.trailing);
@@ -606,7 +606,7 @@ impl Serialize for StereoViewBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "StereoViewBox")?;
         let mut at = 0usize;
         for child in &self.children {
             at += child.serialize_into(&mut buf[at..])?;
@@ -780,7 +780,7 @@ impl Serialize for VideoExtendedUsageBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "VideoExtendedUsageBox")?;
         let mut at = 0usize;
         for child in &self.children {
             at += child.serialize_into(&mut buf[at..])?;

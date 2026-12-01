@@ -137,7 +137,7 @@ impl Serialize for Ffv1ConfigurationBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "Ffv1ConfigurationBox")?;
         let mut c = write_box_header(buf, &GLBL, need)?;
         put(buf, &mut c, &self.parameters);
         put(buf, &mut c, &self.crc_parity.to_be_bytes());

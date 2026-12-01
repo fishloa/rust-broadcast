@@ -124,7 +124,7 @@ impl broadcast_core::Serialize for ExtFdt {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> core::result::Result<usize, Self::Error> {
-        broadcast_core::len::need_out(buf, EXT_CONTENT_LEN)?;
+        broadcast_core::len::need_out(buf, EXT_CONTENT_LEN, "ExtFdt")?;
         buf[..EXT_CONTENT_LEN].copy_from_slice(&self.to_content()?);
         Ok(EXT_CONTENT_LEN)
     }
@@ -252,7 +252,7 @@ impl broadcast_core::Serialize for ExtCenc {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> core::result::Result<usize, Self::Error> {
-        broadcast_core::len::need_out(buf, EXT_CONTENT_LEN)?;
+        broadcast_core::len::need_out(buf, EXT_CONTENT_LEN, "ExtCenc")?;
         buf[..EXT_CONTENT_LEN].copy_from_slice(&self.to_content());
         Ok(EXT_CONTENT_LEN)
     }

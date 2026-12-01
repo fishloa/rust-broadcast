@@ -104,7 +104,7 @@ pub fn ber_length_size(len: u64) -> usize {
 /// the number of bytes written (always [`ber_length_size`]`(len)`).
 pub fn encode_ber_length(len: u64, buf: &mut [u8]) -> Result<usize> {
     let size = ber_length_size(len);
-    need_out(buf, size)?;
+    need_out(buf, size, "encode_ber_length")?;
     if len <= BER_SHORT_FORM_MAX {
         buf[0] = fit_short_form(len)?;
     } else {
@@ -150,7 +150,7 @@ pub fn encode_ber_length_as(len: u64, width: BerLength, buf: &mut [u8]) -> Resul
             if size > BER_MAX_TOKEN_LEN {
                 return Err(KlvError::BerLengthTooLong { bytes: size - 1 });
             }
-            need_out(buf, size)?;
+            need_out(buf, size, "encode_ber_length_as")?;
             if size == BER_SHORT_FORM_LEN {
                 if len > BER_SHORT_FORM_MAX {
                     return Err(KlvError::FixedBerLengthTooSmall {

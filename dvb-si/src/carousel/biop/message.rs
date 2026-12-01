@@ -296,7 +296,7 @@ impl<'a> Binding<'a> {
 
     fn serialize_into_buf(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "Binding")?;
         if self.name.len() > u8::MAX as usize {
             return Err(Error::SectionLengthOverflow {
                 declared: self.name.len(),
@@ -666,7 +666,7 @@ impl<'a> DirectoryMessage<'a> {
     fn serialize_into_buf(&self, buf: &mut [u8]) -> Result<usize> {
         let inner_len = self.serialized_len_inner();
         let total = BIOP_HEADER_LEN + inner_len;
-        need_out(buf, total)?;
+        need_out(buf, total, "DirectoryMessage")?;
         write_biop_header(buf, broadcast_core::len::fit_u32(inner_len, "messageSize")?);
         let mut pos = BIOP_HEADER_LEN;
 
@@ -849,7 +849,7 @@ impl<'a> FileMessage<'a> {
     fn serialize_into_buf(&self, buf: &mut [u8]) -> Result<usize> {
         let inner_len = self.serialized_len_inner();
         let total = BIOP_HEADER_LEN + inner_len;
-        need_out(buf, total)?;
+        need_out(buf, total, "FileMessage")?;
         write_biop_header(buf, broadcast_core::len::fit_u32(inner_len, "messageSize")?);
         let mut pos = BIOP_HEADER_LEN;
 
@@ -983,7 +983,7 @@ impl<'a> DsmStreamInfo<'a> {
 
     fn serialize_into_buf(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "DsmStreamInfo")?;
         if self.description.len() > u8::MAX as usize {
             return Err(Error::SectionLengthOverflow {
                 declared: self.description.len(),
@@ -1144,7 +1144,7 @@ impl<'a> StreamMessage<'a> {
     fn serialize_into_buf(&self, buf: &mut [u8]) -> Result<usize> {
         let inner_len = self.serialized_len_inner();
         let total = BIOP_HEADER_LEN + inner_len;
-        need_out(buf, total)?;
+        need_out(buf, total, "StreamMessage")?;
         write_biop_header(buf, broadcast_core::len::fit_u32(inner_len, "messageSize")?);
         let mut pos = BIOP_HEADER_LEN;
 
@@ -1423,7 +1423,7 @@ impl<'a> StreamEventMessage<'a> {
     fn serialize_into_buf(&self, buf: &mut [u8]) -> Result<usize> {
         let inner_len = self.serialized_len_inner();
         let total = BIOP_HEADER_LEN + inner_len;
-        need_out(buf, total)?;
+        need_out(buf, total, "StreamEventMessage")?;
         write_biop_header(buf, broadcast_core::len::fit_u32(inner_len, "messageSize")?);
         let mut pos = BIOP_HEADER_LEN;
 
@@ -1599,7 +1599,7 @@ impl Serialize for BiopMessage<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len_total();
-        need_out(buf, len)?;
+        need_out(buf, len, "BiopMessage")?;
         match self {
             Self::Directory(d) | Self::ServiceGateway(d) => {
                 d.serialize_into_buf(buf)?;
@@ -1740,7 +1740,7 @@ impl Serialize for ModuleInfo<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "ModuleInfo")?;
         buf[0..4].copy_from_slice(&self.module_timeout.to_be_bytes());
         buf[4..8].copy_from_slice(&self.block_timeout.to_be_bytes());
         buf[8..12].copy_from_slice(&self.min_block_time.to_be_bytes());
@@ -1950,7 +1950,7 @@ impl<'a> Serialize for ServiceGatewayInfo<'a> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "ServiceGatewayInfo")?;
         let mut pos = self.ior.serialize_into(buf)?;
         buf[pos] = broadcast_core::len::fit_u8(self.download_taps.len(), "downloadTaps_count")?;
         pos += SGI_DOWNLOAD_TAPS_COUNT_FIELD;

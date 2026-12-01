@@ -279,7 +279,7 @@ impl Serialize for MovieHeaderBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "MovieHeaderBox")?;
         let mut c = 0usize;
         c += crate::box_types::write_full_box_header(
             buf,
@@ -551,7 +551,7 @@ impl Serialize for TrackHeaderBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TrackHeaderBox")?;
         let mut c = 0usize;
         c += crate::box_types::write_full_box_header(
             buf,
@@ -769,7 +769,7 @@ impl Serialize for MediaHeaderBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "MediaHeaderBox")?;
         let mut c = 0usize;
         c += crate::box_types::write_full_box_header(
             buf,
@@ -921,7 +921,7 @@ impl Serialize for HandlerBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "HandlerBox")?;
         let mut c = 0usize;
         c += crate::box_types::write_full_box_header(
             buf,
@@ -1000,7 +1000,7 @@ impl Serialize for VideoMediaHeaderBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "VideoMediaHeaderBox")?;
         let mut c = 0usize;
         c += crate::box_types::write_full_box_header(
             buf,
@@ -1069,7 +1069,7 @@ impl Serialize for SoundMediaHeaderBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SoundMediaHeaderBox")?;
         let mut c = 0usize;
         c += crate::box_types::write_full_box_header(
             buf,
@@ -1174,7 +1174,7 @@ impl Serialize for NullMediaHeaderBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "NullMediaHeaderBox")?;
         write_full_box_header(buf, &NMHD, need, self.version, self.flags, false)
     }
 }
@@ -1242,7 +1242,7 @@ impl Serialize for SubtitleMediaHeaderBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SubtitleMediaHeaderBox")?;
         write_full_box_header(buf, &STHD, need, self.version, self.flags, false)
     }
 }
@@ -1364,7 +1364,7 @@ impl Serialize for HintMediaHeaderBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "HintMediaHeaderBox")?;
         let mut cursor = write_full_box_header(buf, &HMHD, need, self.version, self.flags, false)?;
         let u16_len = core::mem::size_of::<u16>();
         let u32_len = core::mem::size_of::<u32>();
@@ -1443,7 +1443,7 @@ impl Serialize for VolumetricVisualMediaHeaderBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "VolumetricVisualMediaHeaderBox")?;
         write_full_box_header(buf, &VVHD, need, self.version, self.flags, false)
     }
 }
@@ -1668,7 +1668,7 @@ impl Serialize for DataReferenceBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "DataReferenceBox")?;
         let mut c = 0usize;
         c += crate::box_types::write_full_box_header(
             buf,
@@ -1733,7 +1733,7 @@ impl Serialize for DataEntryUrlBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "DataEntryUrlBox")?;
         let mut c = 0usize;
         c += crate::box_types::write_full_box_header(
             buf,
@@ -1839,7 +1839,7 @@ impl Serialize for DataEntryUrnBox {
             return Err(Error::InvalidInput("urn entry: name contains a NUL byte"));
         }
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "DataEntryUrnBox")?;
         let mut c = write_data_entry_header(buf, &URN_ENTRY_TYPE, need, self.version, self.flags)?;
         buf[c..c + self.name.len()].copy_from_slice(&self.name);
         c += self.name.len();
@@ -1888,7 +1888,7 @@ impl Serialize for DataEntryImdaBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "DataEntryImdaBox")?;
         let mut c = write_data_entry_header(buf, &IMDA_ENTRY_TYPE, need, self.version, self.flags)?;
         let u32_len = core::mem::size_of::<u32>();
         buf[c..c + u32_len].copy_from_slice(&self.imda_ref_identifier.to_be_bytes());
@@ -1923,7 +1923,7 @@ impl Serialize for DataEntrySeqNumImdaBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "DataEntrySeqNumImdaBox")?;
         write_data_entry_header(
             buf,
             &SEQ_NUM_IMDA_ENTRY_TYPE,
@@ -2013,7 +2013,7 @@ impl Serialize for DataEntryAliasBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "DataEntryAliasBox")?;
         write_data_entry_header(buf, &ALIS_ENTRY_TYPE, need, self.version, self.flags)
     }
 }
@@ -2102,7 +2102,7 @@ impl Serialize for SampleToChunkBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SampleToChunkBox")?;
         let mut c = 0usize;
         c += crate::box_types::write_full_box_header(
             buf,
@@ -2275,7 +2275,7 @@ impl Serialize for SampleSizeBox {
             ));
         }
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SampleSizeBox")?;
         let mut c = 0usize;
         c += crate::box_types::write_full_box_header(
             buf,
@@ -2570,7 +2570,7 @@ impl Serialize for PartialSyncSampleBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "PartialSyncSampleBox")?;
         let mut c = write_full_box_header(buf, &STPS, need, self.version, self.flags, false)?;
         let u32_len = core::mem::size_of::<u32>();
         let count = broadcast_core::len::fit_u32(self.entries.len(), "stps.entry_count")?;
@@ -2728,7 +2728,7 @@ impl Serialize for CompactSampleSizeBox {
         }
         let size = CompactFieldSize::parse(self.field_size)?;
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "CompactSampleSizeBox")?;
         let mut c = crate::box_types::write_full_box_header(
             buf,
             b"stz2",
@@ -2879,7 +2879,7 @@ impl Serialize for SampleDependencyTypeBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SampleDependencyTypeBox")?;
         let mut c = crate::box_types::write_full_box_header(
             buf,
             b"sdtp",
@@ -2987,7 +2987,7 @@ impl Serialize for SamplingRateBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = Self::SIZE;
-        need_out(buf, need)?;
+        need_out(buf, need, "SamplingRateBox")?;
         buf[0..BOX_TYPE_SIZE].copy_from_slice(&(need as u32).to_be_bytes());
         buf[BOX_TYPE_OFFSET..BOX_HEADER_MIN_SIZE].copy_from_slice(&Self::FOURCC);
         buf[FULLBOX_VERSION_OFFSET] = self.version;
@@ -3851,7 +3851,7 @@ pub(crate) fn serialize_audio_sample_entry(
 ) -> Result<usize> {
     let config_boxes = f.config_boxes;
     let need = audio_sample_entry_serialized_len(f.quicktime, config_boxes, f.trailing);
-    need_out(buf, need)?;
+    need_out(buf, need, "serialize_audio_sample_entry")?;
     let mut c = 0usize;
     c += crate::box_types::write_box_header(buf, f.fourcc, need)?;
     // SampleEntry: `reserved[6]` (written from the parsed value: a QuickTime
@@ -3950,7 +3950,7 @@ impl Serialize for Mp4aSampleEntry {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "Mp4aSampleEntry")?;
         serialize_audio_sample_entry(
             buf,
             AudioSampleEntryFields {
@@ -4648,7 +4648,7 @@ impl Serialize for SampleDescriptionBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SampleDescriptionBox")?;
         let mut c = 0usize;
         c += crate::box_types::write_full_box_header(
             buf,
@@ -4911,7 +4911,7 @@ impl Serialize for SampleTableBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SampleTableBox")?;
         let mut c = 0usize;
         c += crate::box_types::write_box_header(buf, b"stbl", need)?;
         serialize_stbl_children(&self.children, buf, &mut c)?;
@@ -6140,7 +6140,7 @@ impl Serialize for TrackExtendsBox {
         TREX_LEN
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, TREX_LEN)?;
+        need_out(buf, TREX_LEN, "TrackExtendsBox")?;
         let u32_len = core::mem::size_of::<u32>();
         let mut c = 0usize;
         buf[c..c + u32_len].copy_from_slice(&(TREX_LEN as u32).to_be_bytes());
@@ -6241,7 +6241,7 @@ impl MovieExtendsHeaderBox {
             return Err(Error::UnsupportedVersion(
                 broadcast_core::error::UnsupportedVersion {
                     what: "mehd",
-                    found: version,
+                    found: u32::from(version),
                 },
             ));
         }
@@ -6285,7 +6285,7 @@ impl Serialize for MovieExtendsHeaderBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "MovieExtendsHeaderBox")?;
         let mut cursor =
             write_full_box_header(buf, b"mehd", need, self.version, self.flags, false)?;
         let len = Self::duration_len(self.version);

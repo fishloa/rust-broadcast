@@ -118,7 +118,7 @@ impl Serialize for MovieFragmentHeaderBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "MovieFragmentHeaderBox")?;
         let c = crate::box_types::write_full_box_header(
             buf,
             b"mfhd",
@@ -316,7 +316,7 @@ impl Serialize for TrackFragmentHeaderBox {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let flags = self.effective_flags();
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TrackFragmentHeaderBox")?;
         let mut c =
             crate::box_types::write_full_box_header(buf, b"tfhd", need, self.version, flags, true)?;
         buf[c..c + core::mem::size_of::<u32>()]
@@ -444,7 +444,7 @@ impl Serialize for TrackFragmentBaseMediaDecodeTimeBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TrackFragmentBaseMediaDecodeTimeBox")?;
         let mut c = 0;
         c += crate::box_types::write_full_box_header(
             buf,
@@ -799,7 +799,7 @@ impl Serialize for TrackFragmentRunBox {
         let flags = self.effective_flags();
         self.check_sample_fields(flags)?;
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TrackFragmentRunBox")?;
         // §8.8.8.2: version 1 makes `sample_composition_time_offset` *signed*.
         // Writing version 0 with a negative offset would reinterpret it as a
         // huge positive one (a two's-complement wrap in most readers), so any
@@ -938,7 +938,7 @@ impl OpaqueChild {
     /// it.
     pub fn serialize_child_into(&self, buf: &mut [u8], is_last: bool) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "OpaqueChild")?;
         // See `box_support::OpaqueBox`: the header is written here, not
         // through `BoxHeader`, because the payload already carries a `uuid`'s
         // usertype.
@@ -1224,7 +1224,7 @@ impl Serialize for TrackFragmentBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TrackFragmentBox")?;
         let hdr_len = crate::box_types::write_box_header(buf, b"traf", need)?;
         let mut c = hdr_len;
         let order = self.child_order();
@@ -1375,7 +1375,7 @@ impl Serialize for MovieFragmentBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "MovieFragmentBox")?;
         let hdr_len = crate::box_types::write_box_header(buf, b"moof", need)?;
         let mut c = hdr_len;
         let order = self.child_order();
@@ -1638,7 +1638,7 @@ impl Serialize for RedundantSampleOriginalTimingBox {
             return Err(Error::InvalidInput("rsot reserved flag bits are set"));
         }
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "RedundantSampleOriginalTimingBox")?;
         let mut cursor = write_full_box_header(buf, &RSOT, need, 0, flags, false)?;
         if let Some(duration) = self.original_duration {
             buf[cursor..cursor + core::mem::size_of::<u32>()]

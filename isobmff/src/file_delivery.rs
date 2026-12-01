@@ -293,7 +293,7 @@ impl Serialize for PartitionEntryBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "PartitionEntryBox")?;
         let mut cursor = write_box_header(buf, &PAEN, need)?;
         let order = self.child_order();
         for (index, child) in order.iter().enumerate() {
@@ -487,7 +487,7 @@ impl Serialize for FdItemInformationBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "FdItemInformationBox")?;
         let mut cursor = write_full_box_header(buf, &FIIN, need, self.version, self.flags, false)?;
         let entry_count = fit_u16(self.partition_entries.len(), "fiin entry_count")?;
         buf[cursor..cursor + U16_LEN].copy_from_slice(&entry_count.to_be_bytes());
@@ -801,7 +801,7 @@ impl Serialize for FilePartitionBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "FilePartitionBox")?;
         let mut cursor = write_full_box_header(buf, &FPAR, need, self.version, self.flags, false)?;
         if self.version == 0 {
             let id = fit_u16(self.item_id as usize, "fpar item_ID")?;
@@ -1006,7 +1006,7 @@ macro_rules! reservoir_box {
 
                 fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
                     let need = self.serialized_len();
-                    need_out(buf, need)?;
+                    need_out(buf, need, stringify!($ty))?;
                     let mut cursor =
                         write_full_box_header(buf, &$fourcc, need, self.version, self.flags, false)?;
                     if self.version == 0 {
@@ -1181,7 +1181,7 @@ impl Serialize for FdSessionGroupBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "FdSessionGroupBox")?;
         let mut cursor = write_box_header(buf, &SEGR, need)?;
         let count = fit_u16(self.sessions.len(), "segr num_session_groups")?;
         buf[cursor..cursor + U16_LEN].copy_from_slice(&count.to_be_bytes());
@@ -1340,7 +1340,7 @@ impl Serialize for GroupIdToNameBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "GroupIdToNameBox")?;
         let mut cursor = write_full_box_header(buf, &GITN, need, self.version, self.flags, false)?;
         let count = fit_u16(self.names.len(), "gitn entry_count")?;
         buf[cursor..cursor + U16_LEN].copy_from_slice(&count.to_be_bytes());
@@ -1442,7 +1442,7 @@ impl Serialize for FecInformationBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "FecInformationBox")?;
         let mut cursor = write_box_header(buf, &FECI, need)?;
         buf[cursor] = self.fec_encoding_id;
         cursor += U8_LEN;
@@ -1536,7 +1536,7 @@ impl Serialize for ExtraDataBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ExtraDataBox")?;
         let mut cursor = write_box_header(buf, &EXTR, need)?;
         if let Some(information) = &self.fec_information {
             cursor += information.serialize_into(&mut buf[cursor..])?;
@@ -1631,7 +1631,7 @@ impl LctHeaderTemplate {
     }
 
     fn serialize_into(&self, buf: &mut [u8], cursor: &mut usize) -> Result<()> {
-        need_out(buf, *cursor + LCT_HEADER_TEMPLATE_LEN)?;
+        need_out(buf, *cursor + LCT_HEADER_TEMPLATE_LEN, "LctHeaderTemplate")?;
         let flags = if self.sender_current_time_present {
             LCT_FLAG_SENDER_TIME
         } else {
@@ -1742,7 +1742,7 @@ impl LctHeaderExtension {
     }
 
     fn serialize_into(&self, buf: &mut [u8], cursor: &mut usize) -> Result<()> {
-        need_out(buf, *cursor + self.serialized_len())?;
+        need_out(buf, *cursor + self.serialized_len(), "LctHeaderExtension")?;
         match self {
             Self::Variable {
                 header_extension_type,
@@ -1885,7 +1885,7 @@ impl FdConstructor {
 
     /// Serialize one constructor into exactly 16 bytes.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, FD_CONSTRUCTOR_LEN)?;
+        need_out(buf, FD_CONSTRUCTOR_LEN, "FdConstructor")?;
         buf[0] = self.constructor_type();
         match self {
             Self::Noop { pad } => buf[1..FD_CONSTRUCTOR_LEN].copy_from_slice(pad),
@@ -2047,7 +2047,7 @@ impl Serialize for FdPacketBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "FdPacketBox")?;
         let mut cursor = write_box_header(buf, &FDPA, need)?;
         self.header_template.serialize_into(buf, &mut cursor)?;
         let extensions = fit_u16(self.header_extensions.len(), "fdpa entrycount1")?;
@@ -2142,7 +2142,7 @@ impl Serialize for FdSample {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "FdSample")?;
         let mut cursor = 0usize;
         for packet in &self.packets {
             cursor += packet.serialize_into(&mut buf[cursor..])?;

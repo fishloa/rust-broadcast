@@ -383,14 +383,14 @@ impl Serialize for H263SampleEntry {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "H263SampleEntry")?;
         let mut c = write_box_header(buf, &S263, need)?;
         c += self.visual.serialize_body_into(&mut buf[c..])?;
         for child in &self.children {
             c += child.serialize_into(&mut buf[c..])?;
         }
         let end = c + self.visual.trailing.len();
-        need_out(buf, end)?;
+        need_out(buf, end, "H263SampleEntry")?;
         buf[c..end].copy_from_slice(&self.visual.trailing);
         Ok(end)
     }
@@ -488,7 +488,7 @@ impl Serialize for ThreeGppSimpleEntry {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ThreeGppSimpleEntry")?;
         let mut c = write_box_header(buf, &self.codec_type, need)?;
         buf[c..c + SAMPLE_ENTRY_RESERVED_LEN].copy_from_slice(&self.reserved);
         c += SAMPLE_ENTRY_RESERVED_LEN;
@@ -584,7 +584,7 @@ impl Serialize for CvoSampleEntry {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "CvoSampleEntry")?;
         let mut c = write_box_header(buf, &CVO_ENTRY, need)?;
         buf[c..c + SAMPLE_ENTRY_RESERVED_LEN].copy_from_slice(&self.reserved);
         c += SAMPLE_ENTRY_RESERVED_LEN;
@@ -717,7 +717,7 @@ impl Serialize for AmrDecoderSpecificBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "AmrDecoderSpecificBox")?;
         let mut c = write_box_header(buf, &DAMR, need)?;
         buf[c..c + BOX_TYPE_SIZE].copy_from_slice(&self.vendor);
         c += BOX_TYPE_SIZE;
@@ -853,7 +853,7 @@ impl Serialize for H263DecoderSpecificBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "H263DecoderSpecificBox")?;
         let mut c = write_box_header(buf, &D263, need)?;
         buf[c..c + BOX_TYPE_SIZE].copy_from_slice(&self.vendor);
         c += BOX_TYPE_SIZE;
@@ -949,7 +949,7 @@ impl Serialize for AmrwbPlusDecoderSpecificBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "AmrwbPlusDecoderSpecificBox")?;
         let mut c = write_box_header(buf, &DAWP, need)?;
         buf[c..c + BOX_TYPE_SIZE].copy_from_slice(&self.vendor);
         c += BOX_TYPE_SIZE;
@@ -1005,7 +1005,7 @@ impl Serialize for TrackFragmentAdjustmentBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TrackFragmentAdjustmentBox")?;
         write_box_header(buf, &TFAD, need)
     }
 }
@@ -1209,7 +1209,7 @@ impl Serialize for TrackFragmentMediaAdjustmentBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TrackFragmentMediaAdjustmentBox")?;
         let mut c = write_full_box_header(buf, &TFMA, need, self.version, self.flags, false)?;
         let count = broadcast_core::len::fit_u32(self.entries.len(), "tfma entry_count")?;
         buf[c..c + core::mem::size_of::<u32>()].copy_from_slice(&count.to_be_bytes());
@@ -1318,7 +1318,7 @@ impl Serialize for ServiceProtectionDescriptionBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ServiceProtectionDescriptionBox")?;
         let c = write_full_box_header(buf, &SPDB, need, self.version, self.flags, false)?;
         buf[c..c + self.security_description.len()].copy_from_slice(&self.security_description);
         Ok(c + self.security_description.len())
@@ -1455,7 +1455,7 @@ impl Serialize for ApplicationDataUnitInfoBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ApplicationDataUnitInfoBox")?;
         let mut c = write_box_header(buf, &APPLICATION_DATA_UNIT_ENTRY, need)?;
         let count = u16::try_from(self.entries.len())
             .map_err(|_| Error::InvalidInput("3gau entry count does not fit in 16 bits"))?;
@@ -1585,7 +1585,7 @@ impl Serialize for MediaClassificationBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "MediaClassificationBox")?;
         let mut c = self.prefix.write(buf, &CLSF, need)?;
         buf[c..c + BOX_TYPE_SIZE].copy_from_slice(&self.classification_entity);
         c += BOX_TYPE_SIZE;
@@ -1666,7 +1666,7 @@ impl Serialize for CollectionNameBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "CollectionNameBox")?;
         let mut c = self.prefix.write(buf, &COLL, need)?;
         buf[c..c + self.name.len()].copy_from_slice(&self.name);
         c += self.name.len();
@@ -1781,7 +1781,7 @@ impl Serialize for KeywordsBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "KeywordsBox")?;
         let mut c = self.prefix.write(buf, &KYWD, need)?;
         let count = u8::try_from(self.keywords.len())
             .map_err(|_| Error::InvalidInput("kywd keyword count does not fit in 8 bits"))?;
@@ -1900,7 +1900,7 @@ impl Serialize for MediaRatingBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "MediaRatingBox")?;
         let mut c = self.prefix.write(buf, &RTNG, need)?;
         buf[c..c + BOX_TYPE_SIZE].copy_from_slice(&self.rating_entity);
         c += BOX_TYPE_SIZE;
@@ -1974,7 +1974,7 @@ impl Serialize for UserRatingBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "UserRatingBox")?;
         let mut c = write_full_box_header(buf, &URAT, need, self.version, self.flags, false)?;
         buf[c..c + PAD_LEN].copy_from_slice(&self.padding);
         c += PAD_LEN;
@@ -2050,7 +2050,7 @@ impl Serialize for ThumbnailBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ThumbnailBox")?;
         let mut c = write_full_box_header(buf, &THMB, need, self.version, self.flags, false)?;
         buf[c..c + BOX_TYPE_SIZE].copy_from_slice(&self.format);
         c += BOX_TYPE_SIZE;
@@ -2189,7 +2189,7 @@ impl Serialize for OrientationInformationBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "OrientationInformationBox")?;
         let mut c = write_full_box_header(buf, &ORIE, need, self.version, self.flags, false)?;
         let mut packed = BitWriter::new(&mut buf[c..c + ORIE_BODY_LEN]);
         let mut put = |width: usize, value: u64, what: &'static str| -> Result<()> {

@@ -143,7 +143,7 @@ macro_rules! declare_segments {
                 buf: &mut [u8],
             ) -> crate::Result<usize> {
                 let len = HEADER_LEN + data.len();
-                broadcast_core::len::need_out(buf, len)?;
+                broadcast_core::len::need_out(buf, len, "AnySegment")?;
                 buf[SYNC_BYTE_OFFSET] = crate::pes_data_field::SYNC_BYTE;
                 buf[SEGMENT_TYPE_OFFSET] = segment_type;
                 buf[PAGE_ID_OFFSET..PAGE_ID_OFFSET + PAGE_ID_LEN]

@@ -148,7 +148,7 @@ impl Serialize for MHADecoderConfigurationRecord {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "MHADecoderConfigurationRecord")?;
         buf[0] = self.configuration_version;
         buf[1] = self.mpegh3da_profile_level_indication;
         buf[MHAC_REFERENCE_CHANNEL_LAYOUT_OFFSET] = self.reference_channel_layout;

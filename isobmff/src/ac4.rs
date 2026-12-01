@@ -55,7 +55,7 @@ impl Serialize for Ac4SpecificBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "Ac4SpecificBox")?;
         buf[..need].copy_from_slice(&self.ac4_dsi);
         Ok(need)
     }

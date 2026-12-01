@@ -201,7 +201,7 @@ impl Serialize for MvcExtensionDescriptor {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "MvcExtensionDescriptor")?;
         buf[0] = TAG;
         buf[1] = BODY_LEN;
         buf[HEADER_LEN..HEADER_LEN + size_of::<u16>()]

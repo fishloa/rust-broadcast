@@ -870,7 +870,7 @@ impl<'a> PesExtension<'a> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "PesExtension")?;
 
         let mut flags = broadcast_core::len::fit_mask(
             self.reserved_bits,
@@ -1088,7 +1088,7 @@ impl PesHeader<'_> {
     /// [`Error::FieldOverflow`] if a sub-field exceeds its wire width,
     /// [`Error::OutputBufferTooSmall`] if `buf` is shorter than the fields.
     pub fn serialize_optional_fields(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, self.optional_len())?;
+        need_out(buf, self.optional_len(), "PesHeader")?;
         let mut cursor = 0usize;
 
         // PTS (and/or DTS).
@@ -1582,7 +1582,7 @@ impl<'a> PesPacket<'a> {
     /// Serialize back to bytes (byte-identical to a spec-compliant input).
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "PesPacket")?;
         buf[..crate::PACKET_START_CODE_PREFIX.len()].copy_from_slice(&PACKET_START_CODE_PREFIX);
         buf[STREAM_ID_OFFSET] = self.stream_id.get();
         // PES_packet_length (ISO/IEC 13818-1 Table 2-21): every byte after the
@@ -1719,7 +1719,8 @@ mod tests {
             Err(Error::OutputBufferTooSmall(
                 broadcast_core::error::OutputBufferTooSmall {
                     need: b.len(),
-                    have: b.len() - 1
+                    have: b.len() - 1,
+                    what: "PesPacket"
                 }
             ))
         );

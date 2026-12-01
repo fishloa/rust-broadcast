@@ -116,7 +116,7 @@ macro_rules! declare_operations {
                         Self::$variant(c) => c.serialize_into(buf),
                     )+
                     Self::Unknown { body, .. } => {
-                        need_out(buf, body.len())?;
+                        need_out(buf, body.len(), "AnyOperation")?;
                         buf[..body.len()].copy_from_slice(body);
                         Ok(body.len())
                     }

@@ -159,7 +159,7 @@ impl Serialize for DisplayDefinitionSegment {
 
     fn serialize_into(&self, buf: &mut [u8]) -> core::result::Result<usize, Self::Error> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "DisplayDefinitionSegment")?;
         // Generic header
         buf[0] = crate::pes_data_field::SYNC_BYTE; // sync_byte
         buf[SEGMENT_TYPE_OFFSET] = SEGMENT_TYPE;

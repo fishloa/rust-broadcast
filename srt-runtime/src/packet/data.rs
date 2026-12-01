@@ -251,7 +251,7 @@ impl<'a> DataPacket<'a> {
     /// Serialize this data packet into `buf`.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "DataPacket")?;
         broadcast_core::len::fit_bits(
             u64::from(self.seq_number),
             SEQ_NUMBER_BITS,

@@ -117,7 +117,7 @@ pub(crate) fn write_apdu_header(
     buf: &mut [u8],
 ) -> Result<usize> {
     let total = apdu_len(body_len, form);
-    need_out(buf, total)?;
+    need_out(buf, total, "write_apdu_header")?;
     buf[..APDU_TAG_LEN].copy_from_slice(&tag.to_bytes());
     let n = length::encode_with(body_len, form, &mut buf[LENGTH_FIELD_OFFSET..])?;
     Ok(LENGTH_FIELD_OFFSET + n)

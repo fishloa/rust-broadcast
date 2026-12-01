@@ -181,7 +181,7 @@ impl VisualSampleEntryFields {
 
     /// Serialize the fixed fields into a buffer.
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, VISUAL_SAMPLE_ENTRY_SIZE)?;
+        need_out(buf, VISUAL_SAMPLE_ENTRY_SIZE, "VisualSampleEntryFields")?;
         let mut cursor = 0usize;
 
         // The SampleEntry `reserved[6]`, written from the parsed value: a
@@ -251,7 +251,7 @@ pub(crate) fn serialize_visual_sample_entry(
     extra_boxes: &[crate::box_support::OpaqueBox],
     config_position: usize,
 ) -> Result<usize> {
-    need_out(buf, need)?;
+    need_out(buf, need, "box")?;
     let mut cursor = crate::box_types::write_box_header(buf, codec_type, need)?;
     cursor += visual.serialize_into(&mut buf[cursor..])?;
     let split = config_position.min(extra_boxes.len());
@@ -259,7 +259,7 @@ pub(crate) fn serialize_visual_sample_entry(
         cursor += eb.serialize_child_into(&mut buf[cursor..], false)?;
     }
     let end = cursor + config.len();
-    need_out(buf, end)?;
+    need_out(buf, end, "box")?;
     buf[cursor..end].copy_from_slice(config);
     cursor = end;
     let after = &extra_boxes[split..];
@@ -271,7 +271,7 @@ pub(crate) fn serialize_visual_sample_entry(
     }
     if !visual.trailing.is_empty() {
         let end = cursor + visual.trailing.len();
-        need_out(buf, end)?;
+        need_out(buf, end, "box")?;
         buf[cursor..end].copy_from_slice(&visual.trailing);
         cursor = end;
     }
@@ -576,7 +576,7 @@ impl Serialize for Mp4vSampleEntry {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "Mp4vSampleEntry")?;
         let mut cursor = 0usize;
         cursor += crate::box_types::write_box_header(buf, &Self::FOURCC, need)?;
         cursor += self.visual.serialize_into(&mut buf[cursor..])?;
@@ -1416,7 +1416,7 @@ impl Serialize for BitRateBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "BitRateBox")?;
         let mut cursor = crate::box_types::write_box_header(buf, &BTRT, need)?;
         for value in [self.buffer_size_db, self.max_bitrate, self.avg_bitrate] {
             buf[cursor..cursor + core::mem::size_of::<u32>()].copy_from_slice(&value.to_be_bytes());

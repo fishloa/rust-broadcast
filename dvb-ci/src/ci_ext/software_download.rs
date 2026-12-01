@@ -518,7 +518,7 @@ impl Serialize for DownloadInfoRequest<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(buf, total)?;
+        need_out(buf, total, "DownloadInfoRequest")?;
         // messageLength = everything after the messageLength field itself.
         let message_length = total - DSMCC_HEADER_LEN;
         objects::fit_bits(
@@ -716,7 +716,7 @@ impl Serialize for DownloadInfoResponse<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(buf, total)?;
+        need_out(buf, total, "DownloadInfoResponse")?;
         let message_length = total - DSMCC_HEADER_LEN;
         objects::fit_bits(
             self.private_data.len() as u64,
@@ -842,7 +842,7 @@ impl Serialize for DownloadCancel<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(buf, total)?;
+        need_out(buf, total, "DownloadCancel")?;
         let message_length = total - DSMCC_HEADER_LEN;
         objects::fit_bits(
             self.private_data.len() as u64,
@@ -925,7 +925,7 @@ impl Serialize for DownloadDataRequest<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(buf, total)?;
+        need_out(buf, total, "DownloadDataRequest")?;
         let message_length = total - DSMCC_HEADER_LEN;
         let mut pos = write_dsmcc_header(
             buf,
@@ -1001,7 +1001,7 @@ impl Serialize for DownloadDataBlock<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(buf, total)?;
+        need_out(buf, total, "DownloadDataBlock")?;
         let message_length = total - DSMCC_HEADER_LEN;
         let mut pos = write_dsmcc_header(
             buf,

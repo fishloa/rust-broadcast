@@ -263,7 +263,7 @@ impl Serialize for ProducerReferenceTimeBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ProducerReferenceTimeBox")?;
         let mut c = 0;
         c += crate::box_types::write_full_box_header(
             buf,
@@ -427,7 +427,7 @@ impl SgpdEntry {
     /// bytes written.
     pub fn encode(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.wire_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SgpdEntry")?;
         match self {
             Self::Roll { roll_distance } => {
                 buf[..ROLL_ENTRY_LEN].copy_from_slice(&roll_distance.to_be_bytes());
@@ -805,7 +805,7 @@ impl Serialize for SampleGroupDescriptionBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SampleGroupDescriptionBox")?;
         let per_entry_prefix = self.per_entry_length();
         self.validate_default_length()?;
         let mut c = 0;
@@ -1015,7 +1015,7 @@ impl Serialize for SampleToGroupBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SampleToGroupBox")?;
         let mut c = 0;
         c += crate::box_types::write_full_box_header(
             buf,
@@ -1238,7 +1238,7 @@ impl Serialize for SubSampleInformationBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SubSampleInformationBox")?;
         let mut c = 0;
         c += crate::box_types::write_full_box_header(
             buf,
@@ -1653,7 +1653,7 @@ impl Serialize for SubSampleInformationBoxV2 {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SubSampleInformationBoxV2")?;
         let mut c = crate::box_types::write_full_box_header(
             buf,
             b"subs",
@@ -1817,7 +1817,7 @@ impl Serialize for SubSampleReferenceTableBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SubSampleReferenceTableBox")?;
         let mut c = crate::box_types::write_full_box_header(
             buf,
             b"ssrt",
@@ -2262,7 +2262,7 @@ impl Serialize for CompactSampleToGroupBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "CompactSampleToGroupBox")?;
         let mut c = crate::box_types::write_full_box_header(
             buf,
             &CSGP,

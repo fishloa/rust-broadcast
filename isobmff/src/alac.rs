@@ -550,7 +550,7 @@ impl Serialize for AlacSpecificBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "AlacSpecificBox")?;
         let mut c = write_full_box_header(buf, &ALAC, need, self.version, self.flags, false)?;
         self.config.write(buf, &mut c);
         put(buf, &mut c, &self.trailing);
@@ -642,7 +642,7 @@ fn write_children(
     for child in children {
         *c += child.serialize_into(&mut buf[*c..])?;
     }
-    need_out(&buf[*c..], trailing.len())?;
+    need_out(&buf[*c..], trailing.len(), "write_children")?;
     put(buf, c, trailing);
     Ok(())
 }
@@ -687,7 +687,7 @@ impl Serialize for AlacWave {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "AlacWave")?;
         let mut c = write_box_header(buf, &WAVE, need)?;
         write_children(buf, &mut c, &self.children, &self.trailing)?;
         Ok(c)
@@ -917,7 +917,7 @@ impl Serialize for AlacSampleEntry {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, self.serialized_len())?;
+        need_out(buf, self.serialized_len(), "AlacSampleEntry")?;
         let region = self.region()?;
         serialize_audio_sample_entry(
             buf,

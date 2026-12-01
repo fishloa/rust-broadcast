@@ -144,7 +144,7 @@ impl Serialize for OpusSpecificBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "OpusSpecificBox")?;
         buf[0] = self.version;
         buf[1] = self.output_channel_count;
         buf[PRE_SKIP_OFFSET..PRE_SKIP_OFFSET + PRE_SKIP_LEN]

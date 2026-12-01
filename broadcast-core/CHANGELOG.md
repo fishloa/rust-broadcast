@@ -4,6 +4,13 @@
 
 ### Breaking
 
+- `wire`: the panicking `u16_at`, `i16_at`, `u24_at`, `u32_at`, `i32_at`,
+  `u64_at` and `fourcc_at`, and the absolute-offset `be_u16`, `be_u32` and
+  `be_u64`, are deleted; read through `wire::Reader::at(bytes, off)` or
+  `wire::field`.
+- `error::OutputBufferTooSmall` gains `what: &'static str`, `len::need_out`
+  takes it as its third argument, and `error::UnsupportedVersion::found` is
+  `u32`. A `wire::Writer` reports `what: "wire writer"`.
 - `damage::DamageCause` is `error::WireError` (renamed and moved; two new
   variants).
 

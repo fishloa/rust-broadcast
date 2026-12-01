@@ -119,7 +119,7 @@ fn emit(
     need: usize,
     body: impl FnOnce(&mut [u8], &mut usize) -> Result<()>,
 ) -> Result<usize> {
-    need_out(buf, need)?;
+    need_out(buf, need, "box")?;
     let mut cursor = write_box_header(buf, fourcc, need)?;
     body(buf, &mut cursor)?;
     Ok(cursor)
@@ -1998,7 +1998,7 @@ impl Serialize for Jp2File {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, self.serialized_len())?;
+        need_out(buf, self.serialized_len(), "Jp2File")?;
         let mut cursor = 0usize;
         write_boxes(buf, &mut cursor, &self.boxes)?;
         put(buf, &mut cursor, &self.trailing);

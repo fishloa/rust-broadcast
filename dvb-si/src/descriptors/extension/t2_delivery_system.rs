@@ -610,7 +610,7 @@ impl Serialize for T2DeliverySystem {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "T2DeliverySystem")?;
         buf[0] = self.plp_id;
         buf[1..3].copy_from_slice(&self.t2_system_id.to_be_bytes());
         let mut p = T2_FIXED_PREFIX_LEN;

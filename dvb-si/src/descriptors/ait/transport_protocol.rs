@@ -279,7 +279,7 @@ impl Serialize for TransportProtocolDescriptor<'_> {
                 reason: "transport_protocol_descriptor body exceeds 255 bytes",
             });
         }
-        need_out(buf, len)?;
+        need_out(buf, len, "TransportProtocolDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, body_len)?;
         buf[HEADER_LEN..HEADER_LEN + LABEL_OFFSET].copy_from_slice(&self.protocol_id.to_be_bytes());
         buf[HEADER_LEN + LABEL_OFFSET] = self.transport_protocol_label;

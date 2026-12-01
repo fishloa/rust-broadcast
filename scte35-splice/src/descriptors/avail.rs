@@ -68,7 +68,7 @@ impl Serialize for AvailDescriptor {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "AvailDescriptor")?;
         header::write_header(buf, TAG, self.identifier, PROVIDER_AVAIL_ID_LEN)?;
         buf[HEADER_LEN..need].copy_from_slice(&self.provider_avail_id.to_be_bytes());
         Ok(need)

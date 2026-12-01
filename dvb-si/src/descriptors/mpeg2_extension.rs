@@ -480,7 +480,7 @@ impl Serialize for Mpeg2ExtensionDescriptor {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let body = self.encode_body()?;
         let len = HEADER_LEN + body.len();
-        need_out(buf, len)?;
+        need_out(buf, len, "Mpeg2ExtensionDescriptor")?;
         write_descriptor_header(buf, TAG, body.len())?;
         buf[HEADER_LEN..len].copy_from_slice(&body);
         Ok(len)

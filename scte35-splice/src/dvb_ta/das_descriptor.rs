@@ -287,7 +287,7 @@ impl DvbDasDescriptor<'_> {
         order: DasNibbleOrder,
     ) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "DvbDasDescriptor")?;
         let body_len = FIXED_BODY_LEN + self.upid.len();
         // `descriptor_length` is a u8 covering `identifier(4) + body_len`.
         // Max allowed body_len = 255 − 4 = 251; a longer upid would make

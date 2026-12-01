@@ -321,7 +321,7 @@ impl Serialize for AVCDecoderConfigurationRecord {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "AVCDecoderConfigurationRecord")?;
 
         let mut cursor = 0usize;
 
@@ -468,7 +468,7 @@ impl Serialize for AVCConfigurationBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "AVCConfigurationBox")?;
         let mut cursor = 0usize;
         cursor += crate::box_types::write_box_header(buf, b"avcC", need)?;
         cursor += self.config.serialize_into(&mut buf[cursor..])?;
@@ -1029,7 +1029,7 @@ impl AvcTranscodingInfo {
     }
 
     fn encode(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, TRAN_ENTROPY_LEN)?;
+        need_out(buf, TRAN_ENTROPY_LEN, "AvcTranscodingInfo")?;
         let idc = self.profile_level_idc.to_be_bytes();
         buf[..TRAN_MAX_BITRATE_OFFSET].copy_from_slice(&idc[1..]);
         buf[TRAN_MAX_BITRATE_OFFSET..TRAN_MAX_BITRATE_OFFSET + core::mem::size_of::<u32>()]
@@ -1190,7 +1190,7 @@ impl Serialize for TranscodingInfoBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TranscodingInfoBox")?;
         let mut c = crate::box_types::write_box_header(buf, &TRAN, need)?;
         let mut first = (self.reserved << TRAN_RESERVED_SHIFT) & TRAN_RESERVED_MASK;
         first |= (self.conversion_idc & TRAN_CONVERSION_MASK) << TRAN_CONVERSION_SHIFT;

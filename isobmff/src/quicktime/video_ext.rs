@@ -107,7 +107,7 @@ impl Serialize for GammaLevelBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "GammaLevelBox")?;
         buf[..GAMA_LEN].copy_from_slice(&self.gamma.to_be_bytes());
         buf[GAMA_LEN..need].copy_from_slice(&self.trailing);
         Ok(need)
@@ -168,7 +168,7 @@ impl Serialize for SignificantBitsBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SignificantBitsBox")?;
         buf[0] = self.significant_bits;
         buf[SGBT_LEN..need].copy_from_slice(&self.trailing);
         Ok(need)
@@ -229,7 +229,7 @@ impl Serialize for ChromaBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ChromaBox")?;
         buf[..CHRM_LEN].copy_from_slice(&self.value.to_be_bytes());
         buf[CHRM_LEN..need].copy_from_slice(&self.trailing);
         Ok(need)

@@ -575,7 +575,7 @@ impl Serialize for ReportBlock {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, REPORT_BLOCK_LEN)?;
+        need_out(buf, REPORT_BLOCK_LEN, "ReportBlock")?;
         buf[..RB_FRACTION_LOST_OFFSET].copy_from_slice(&self.ssrc.get().to_be_bytes());
         buf[RB_FRACTION_LOST_OFFSET] = self.fraction_lost;
         let cum = self.encode_cumulative_lost()?.to_be_bytes();
@@ -768,7 +768,7 @@ impl Serialize for SenderReport {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "SenderReport")?;
         let rc = check_report_count(&self.report_blocks)?;
         if self.padding.is_none() {
             check_profile_extensions(&self.profile_extensions)?;
@@ -901,7 +901,7 @@ impl Serialize for ReceiverReport {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "ReceiverReport")?;
         let rc = check_report_count(&self.report_blocks)?;
         if self.padding.is_none() {
             check_profile_extensions(&self.profile_extensions)?;
@@ -1202,7 +1202,7 @@ impl Serialize for SourceDescription {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "SourceDescription")?;
         if self.chunks.len() > MAX_COUNT {
             return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
                 field: "rtcp_source_count",
@@ -1354,7 +1354,7 @@ impl Serialize for Bye {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "Bye")?;
         if self.sources.len() > MAX_COUNT {
             return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
                 field: "rtcp_source_count",
@@ -1482,7 +1482,7 @@ impl Serialize for App {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "App")?;
         if !len.is_multiple_of(WORD_LEN) {
             return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
                 field: "app_data_len",
@@ -1658,7 +1658,7 @@ impl Serialize for RtcpPacket {
                     }));
                 }
                 let len = RTCP_HEADER_LEN + payload.len();
-                need_out(buf, len)?;
+                need_out(buf, len, "RtcpPacket")?;
                 if !len.is_multiple_of(WORD_LEN) {
                     return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
                         field: "unknown_payload_len",
@@ -1789,7 +1789,7 @@ impl Serialize for GenericNack {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "GenericNack")?;
         if let Some(padding) = &self.padding
             && !padding.octets().len().is_multiple_of(WORD_LEN)
         {
@@ -1972,7 +1972,7 @@ pub fn write_sub_packet(
         padding_fill.len() + 1
     };
     let total = RTCP_HEADER_LEN + body.len() + padding;
-    need_out(buf, total)?;
+    need_out(buf, total, "write_sub_packet")?;
     if count > RTCP_COUNT_MASK {
         return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
             field: "rtcp_count",
@@ -2044,7 +2044,7 @@ impl Serialize for CompoundPacket {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         self.check_leading_report()?;
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "CompoundPacket")?;
         let mut off = 0;
         for pkt in &self.packets {
             let n = pkt.serialize_into(&mut buf[off..])?;

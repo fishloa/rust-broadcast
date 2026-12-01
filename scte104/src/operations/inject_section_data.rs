@@ -63,7 +63,7 @@ impl Serialize for InjectSectionData<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "InjectSectionData")?;
         let command_length = broadcast_core::len::fit_u16(
             self.scte35_command_contents.len(),
             "inject_section_data.SCTE35_command_length",

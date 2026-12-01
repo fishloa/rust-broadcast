@@ -91,7 +91,7 @@ impl Serialize for ExternalApplicationAuthorisationDescriptor {
             });
         }
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "ExternalApplicationAuthorisationDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, self.entries.len() * ENTRY_LEN)?;
         let mut pos = HEADER_LEN;
         for e in &self.entries {

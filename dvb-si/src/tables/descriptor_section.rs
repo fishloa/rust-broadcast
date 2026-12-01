@@ -78,7 +78,7 @@ pub(super) fn serialized_len(descriptors: &DescriptorLoop<'_>) -> usize {
 
 pub(super) fn serialize_into(table_id: u8, view: &View<'_, '_>, buf: &mut [u8]) -> Result<usize> {
     let len = serialized_len(view.descriptors);
-    need_out(buf, len)?;
+    need_out(buf, len, "serialize_into")?;
     buf[0] = table_id;
     buf[1] = view.bits.b1()?;
     super::write_section_length(buf, len - MIN_HEADER_LEN)?;

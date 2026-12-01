@@ -215,7 +215,7 @@ impl Serialize for RttEcho {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "RttEcho")?;
         if !self.padding.len().is_multiple_of(WORD_LEN) {
             return Err(Error::InvalidPaddingLength(self.padding.len()));
         }

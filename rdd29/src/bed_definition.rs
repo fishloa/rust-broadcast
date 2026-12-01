@@ -294,7 +294,7 @@ impl Serialize for BedDefinition1 {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "BedDefinition1")?;
         let mut w = BitWriter::new(&mut buf[..need]);
         write_plex(
             &mut w,

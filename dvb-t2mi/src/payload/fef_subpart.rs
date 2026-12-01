@@ -232,7 +232,7 @@ impl Serialize for FefSubPartPayload<'_> {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize, crate::error::Error> {
-        need_out(buf, self.serialized_len())?;
+        need_out(buf, self.serialized_len(), "FefSubPartPayload")?;
 
         if self.subpart_length > SUBPART_LENGTH_MAX {
             return Err(crate::Error::FieldOverflow(

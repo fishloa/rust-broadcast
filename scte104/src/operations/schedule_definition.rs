@@ -146,7 +146,7 @@ impl Serialize for ScheduleDefinition {
         LEN
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, LEN)?;
+        need_out(buf, LEN, "ScheduleDefinition")?;
         buf[SPLICE_SCHEDULE_COMMAND_OFFSET] = self.splice_schedule_command.to_byte();
         buf[1..5].copy_from_slice(&self.splice_event_id.to_be_bytes());
         self.time.serialize_into(&mut buf[5..9])?;

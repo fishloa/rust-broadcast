@@ -142,7 +142,7 @@ pub(crate) fn write_provider_avail_ids(
     what_count: &'static str,
 ) -> Result<usize> {
     let need = provider_avail_ids_len(ids);
-    need_out(buf, need)?;
+    need_out(buf, need, "write_provider_avail_ids")?;
     buf[0] = broadcast_core::len::fit_u8(ids.len(), what_count)?;
     for (chunk, &id) in buf[1..need]
         .chunks_exact_mut(PROVIDER_AVAIL_ID_LEN)
@@ -440,7 +440,11 @@ impl Serialize for InjectResponse {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         if buf.is_empty() {
             return Err(Error::OutputBufferTooSmall(
-                broadcast_core::error::OutputBufferTooSmall { need: 1, have: 0 },
+                broadcast_core::error::OutputBufferTooSmall {
+                    need: 1,
+                    have: 0,
+                    what: "InjectResponse",
+                },
             ));
         }
         buf[0] = self.message_number;
@@ -474,7 +478,7 @@ impl Serialize for InjectCompleteResponse {
         INJECT_COMPLETE_RESPONSE_LEN
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, INJECT_COMPLETE_RESPONSE_LEN)?;
+        need_out(buf, INJECT_COMPLETE_RESPONSE_LEN, "InjectCompleteResponse")?;
         buf[0] = self.message_number;
         buf[1] = self.cue_message_count;
         Ok(INJECT_COMPLETE_RESPONSE_LEN)
@@ -513,7 +517,7 @@ impl Serialize for ConfigRequest {
         CONFIG_REQUEST_LEN
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, CONFIG_REQUEST_LEN)?;
+        need_out(buf, CONFIG_REQUEST_LEN, "ConfigRequest")?;
         buf[0..4].copy_from_slice(&self.as_ip_address.to_be_bytes());
         buf[4..6].copy_from_slice(&self.as_socket_number.to_be_bytes());
         buf[ACTIVE_FLAG_OFFSET] = self.activeflag;
@@ -547,7 +551,7 @@ impl Serialize for ConfigResponse {
         CONFIG_RESPONSE_LEN
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, CONFIG_RESPONSE_LEN)?;
+        need_out(buf, CONFIG_RESPONSE_LEN, "ConfigResponse")?;
         buf[0] = self.as_index;
         buf[1] = self.permanent_connection_requested;
         Ok(CONFIG_RESPONSE_LEN)
@@ -591,7 +595,7 @@ impl Serialize for FaultRequest {
         FAULT_REQUEST_LEN
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, FAULT_REQUEST_LEN)?;
+        need_out(buf, FAULT_REQUEST_LEN, "FaultRequest")?;
         buf[0..4].copy_from_slice(&self.injector_ip_address.to_be_bytes());
         buf[4..6].copy_from_slice(&self.injector_socket_number.to_be_bytes());
         buf[6..38].copy_from_slice(&self.injector_service_name);
@@ -737,7 +741,7 @@ impl<'a> AnySingleOperation<'a> {
             Self::AsAliveRequest(r) => r.serialize_into(buf),
             Self::AsAliveResponse(r) => r.serialize_into(buf),
             Self::Unknown { body, .. } => {
-                need_out(buf, body.len())?;
+                need_out(buf, body.len(), "AnySingleOperation")?;
                 buf[..body.len()].copy_from_slice(body);
                 Ok(body.len())
             }

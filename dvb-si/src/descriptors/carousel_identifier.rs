@@ -305,7 +305,7 @@ impl Serialize for CarouselIdentifierDescriptor<'_> {
                 reason: "carousel_identifier_descriptor body exceeds 255 bytes",
             });
         }
-        need_out(buf, total)?;
+        need_out(buf, total, "CarouselIdentifierDescriptor")?;
 
         crate::descriptors::write_descriptor_header(buf, TAG, body_len)?;
         buf[HEADER_LEN..HEADER_LEN + CAROUSEL_ID_LEN]

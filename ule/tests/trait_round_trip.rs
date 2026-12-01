@@ -36,7 +36,8 @@ fn short_output_is_output_buffer_too_small() {
         Err(Error::OutputBufferTooSmall(
             broadcast_core::error::OutputBufferTooSmall {
                 need: data.len(),
-                have
+                have,
+                what: "Sndu"
             }
         ))
     );

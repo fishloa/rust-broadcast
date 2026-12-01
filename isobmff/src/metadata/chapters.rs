@@ -161,7 +161,7 @@ impl Serialize for Chpl {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "Chpl")?;
         let mut cursor = write_box_header(buf, &CHPL, need)?;
         buf[cursor] = self.version;
         cursor += 1;

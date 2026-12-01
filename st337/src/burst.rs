@@ -485,7 +485,7 @@ impl Serialize for Burst<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "Burst")?;
         self.preamble.validate()?;
 
         let extended_offset_bits = if self.preamble.extended.is_some() {
@@ -542,7 +542,8 @@ mod tests {
             Err(Error::OutputBufferTooSmall(
                 broadcast_core::error::OutputBufferTooSmall {
                     need,
-                    have: need - 1
+                    have: need - 1,
+                    what: "Burst"
                 }
             ))
         );

@@ -211,7 +211,7 @@ impl Serialize for DtsUhd<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "DtsUhd")?;
         buf[0] = (broadcast_core::len::fit_mask(
             self.decoder_profile_code,
             DTS_UHD_PROFILE_CODE_MASK,

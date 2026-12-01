@@ -87,7 +87,7 @@ impl Serialize for MultilingualComponentDescriptor<'_> {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
         let body = len - HEADER_LEN;
-        need_out(buf, len)?;
+        need_out(buf, len, "MultilingualComponentDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, body)?;
         buf[HEADER_LEN] = self.component_tag;
         let mut pos = HEADER_LEN + COMPONENT_TAG_LEN;

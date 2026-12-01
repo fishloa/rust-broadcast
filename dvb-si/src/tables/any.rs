@@ -246,7 +246,7 @@ macro_rules! declare_tables {
                         let dst = buf.get_mut(..raw.len()).ok_or(
                             broadcast_core::error::OutputBufferTooSmall {
                                 need: raw.len(),
-                                have,
+                                have, what: "AnyTableSection",
                             },
                         )?;
                         dst.copy_from_slice(raw);

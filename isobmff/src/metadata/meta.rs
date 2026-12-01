@@ -136,7 +136,7 @@ impl Serialize for Hdlr {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "Hdlr")?;
         let mut cursor = write_box_header(buf, &HDLR, need)?;
         buf[cursor] = self.version;
         cursor += 1;
@@ -366,7 +366,7 @@ impl Serialize for Meta {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "Meta")?;
         let mut cursor = write_box_header(buf, &META, need)?;
         if self.flavor == MetaFlavor::Iso {
             buf[cursor] = self.version;

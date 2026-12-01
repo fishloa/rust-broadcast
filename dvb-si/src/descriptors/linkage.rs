@@ -422,7 +422,7 @@ impl MobileHandOverInfo {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "MobileHandOverInfo")?;
         let flags_byte = (broadcast_core::len::fit_mask(
             self.hand_over_type.to_u8(),
             HANDOVER_TYPE_VALUE_MASK,
@@ -479,7 +479,7 @@ impl EventLinkageInfo {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, Self::SERIALIZED_LEN)?;
+        need_out(buf, Self::SERIALIZED_LEN, "EventLinkageInfo")?;
         buf[0..2].copy_from_slice(&self.target_event_id.to_be_bytes());
         let mut byte2: u8 = self.reserved_future_use.get() as u8;
         if self.target_listed {
@@ -588,7 +588,7 @@ impl TargetId {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "TargetId")?;
         match self {
             TargetId::UserDefined {
                 user_defined_id, ..
@@ -645,7 +645,7 @@ impl ExtendedEventLinkageEntry {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let flags_byte_len = U16_LEN + FLAGS_LEN;
-        need_out(buf, flags_byte_len)?;
+        need_out(buf, flags_byte_len, "ExtendedEventLinkageEntry")?;
         buf[0..2].copy_from_slice(&self.target_event_id.to_be_bytes());
         let mut byte2: u8 = 0;
         if self.target_listed {
@@ -710,7 +710,7 @@ impl ExtendedEventLinkageInfo {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let loop_len: usize = self.entries.iter().map(|e| e.serialized_len()).sum();
         let total = 1 + loop_len;
-        need_out(buf, total)?;
+        need_out(buf, total, "ExtendedEventLinkageInfo")?;
         buf[0] = broadcast_core::len::fit_u8(loop_len, "linkage_extended_event_loop_length")?;
         let mut pos = 1;
         for entry in &self.entries {
@@ -769,7 +769,7 @@ impl LinkageData<'_> {
             LinkageData::ExtendedEventLinkage(x) => x.serialize_into(buf),
             LinkageData::None => Ok(0),
             LinkageData::Other(b) => {
-                need_out(buf, b.len())?;
+                need_out(buf, b.len(), "LinkageData")?;
                 buf[..b.len()].copy_from_slice(b);
                 Ok(b.len())
             }
@@ -1040,7 +1040,7 @@ impl Serialize for LinkageDescriptor<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "LinkageDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, len - HEADER_LEN)?;
         let bs = HEADER_LEN;
         buf[bs..bs + ORIGINAL_NETWORK_ID_OFFSET]

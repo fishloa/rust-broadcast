@@ -178,7 +178,7 @@ impl Serialize for RtpHintInformation {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "RtpHintInformation")?;
         let mut cursor = write_box_header(buf, &RTP, need)?;
         buf[cursor..cursor + BOX_TYPE_SIZE].copy_from_slice(&self.description_format);
         cursor += BOX_TYPE_SIZE;
@@ -236,7 +236,7 @@ impl Serialize for SdpHintInformation {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SdpHintInformation")?;
         let cursor = write_box_header(buf, &SDP, need)?;
         buf[cursor..cursor + self.sdp_text.len()].copy_from_slice(&self.sdp_text);
         Ok(cursor + self.sdp_text.len())
@@ -362,7 +362,7 @@ impl Serialize for HintInformationBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "HintInformationBox")?;
         let mut cursor = write_box_header(buf, &HNTI, need)?;
         for child in &self.children {
             cursor += child.serialize_into(&mut buf[cursor..])?;
@@ -426,7 +426,7 @@ macro_rules! stat_u64_box {
 
                 fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
                     let need = self.serialized_len();
-                    need_out(buf, need)?;
+                    need_out(buf, need, stringify!($ty))?;
                     let mut cursor = write_box_header(buf, &$fourcc, need)?;
                     buf[cursor..cursor + U64_LEN].copy_from_slice(&self.value.to_be_bytes());
                     cursor += U64_LEN;
@@ -497,7 +497,7 @@ macro_rules! stat_u32_box {
 
                 fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
                     let need = self.serialized_len();
-                    need_out(buf, need)?;
+                    need_out(buf, need, stringify!($ty))?;
                     let mut cursor = write_box_header(buf, &$fourcc, need)?;
                     buf[cursor..cursor + U32_LEN].copy_from_slice(&self.value.to_be_bytes());
                     cursor += U32_LEN;
@@ -567,7 +567,7 @@ macro_rules! stat_i32_box {
 
                 fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
                     let need = self.serialized_len();
-                    need_out(buf, need)?;
+                    need_out(buf, need, stringify!($ty))?;
                     let mut cursor = write_box_header(buf, &$fourcc, need)?;
                     buf[cursor..cursor + U32_LEN].copy_from_slice(&self.value.to_be_bytes());
                     cursor += U32_LEN;
@@ -639,7 +639,7 @@ impl Serialize for MaxrBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "MaxrBox")?;
         let mut cursor = write_box_header(buf, &MAXR, need)?;
         buf[cursor..cursor + U32_LEN].copy_from_slice(&self.period.to_be_bytes());
         cursor += U32_LEN;
@@ -711,7 +711,7 @@ impl Serialize for PaytBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "PaytBox")?;
         let mut cursor = write_box_header(buf, &PAYT, need)?;
         buf[cursor..cursor + U32_LEN].copy_from_slice(&self.payload_id.to_be_bytes());
         cursor += U32_LEN;
@@ -916,7 +916,7 @@ impl Serialize for HintStatisticsBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "HintStatisticsBox")?;
         let mut cursor = write_box_header(buf, &HINF, need)?;
         for child in &self.children {
             cursor += child.serialize_into(&mut buf[cursor..])?;
@@ -977,7 +977,7 @@ impl Serialize for TimescaleEntryBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TimescaleEntryBox")?;
         let mut cursor = write_box_header(buf, &TIMS, need)?;
         buf[cursor..cursor + U32_LEN].copy_from_slice(&self.timescale.to_be_bytes());
         cursor += U32_LEN;
@@ -1040,7 +1040,7 @@ macro_rules! signed_offset_box {
 
                 fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
                     let need = self.serialized_len();
-                    need_out(buf, need)?;
+                    need_out(buf, need, stringify!($ty))?;
                     let mut cursor = write_box_header(buf, &$fourcc, need)?;
                     buf[cursor..cursor + U32_LEN].copy_from_slice(&self.offset.to_be_bytes());
                     cursor += U32_LEN;
@@ -1115,7 +1115,7 @@ impl Serialize for TimestampSynchronyBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TimestampSynchronyBox")?;
         let mut cursor = write_box_header(buf, &TSSY, need)?;
         let reserved = self.reserved << TSSY_RESERVED_SHIFT;
         buf[cursor] = reserved | (self.timestamp_sync & TSSY_SYNC_MASK);
@@ -1171,7 +1171,7 @@ impl Serialize for ReceivedSsrcBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ReceivedSsrcBox")?;
         let mut cursor = write_box_header(buf, &RSSR, need)?;
         buf[cursor..cursor + U32_LEN].copy_from_slice(&self.ssrc.to_be_bytes());
         cursor += U32_LEN;
@@ -1228,7 +1228,7 @@ impl Serialize for RtpHdrExtBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "RtpHdrExtBox")?;
         let mut cursor = write_box_header(buf, &RTPX, need)?;
         buf[cursor..cursor + self.data.len()].copy_from_slice(&self.data);
         cursor += self.data.len();
@@ -1294,7 +1294,7 @@ impl Serialize for ReceivedCsrcBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ReceivedCsrcBox")?;
         let mut cursor = write_box_header(buf, &RCSR, need)?;
         for value in &self.csrc {
             buf[cursor..cursor + U32_LEN].copy_from_slice(&value.to_be_bytes());
@@ -1510,7 +1510,7 @@ impl Serialize for SrtpProcessBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SrtpProcessBox")?;
         let mut cursor = write_full_box_header(buf, &SRPP, need, self.version, self.flags, false)?;
         for value in [
             self.encryption_algorithm_rtp,
@@ -1604,7 +1604,7 @@ macro_rules! ts_section_box {
 
                 fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
                     let need = self.serialized_len();
-                    need_out(buf, need)?;
+                    need_out(buf, need, stringify!($ty))?;
                     let mut cursor = write_box_header(buf, &$fourcc, need)?;
                     let reserved = fit_u16(usize::from(self.reserved), "reserved")?;
                     let word = ((reserved << RESERVED3_SHIFT) & RESERVED3_MASK)
@@ -1691,7 +1691,7 @@ impl Serialize for RtpoOffsetBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "RtpoOffsetBox")?;
         let mut cursor = write_box_header(buf, &RTPO, need)?;
         buf[cursor..cursor + U32_LEN].copy_from_slice(&self.offset.to_be_bytes());
         cursor += U32_LEN;
@@ -1752,7 +1752,7 @@ impl Serialize for RolloverCounterBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "RolloverCounterBox")?;
         let mut cursor = write_box_header(buf, &SROC, need)?;
         buf[cursor..cursor + U32_LEN].copy_from_slice(&self.rollover_counter.to_be_bytes());
         cursor += U32_LEN;
@@ -1829,7 +1829,7 @@ impl Serialize for TsTimingBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TsTimingBox")?;
         let mut cursor = write_box_header(buf, &TSTI, need)?;
         let method = fit_u16(
             usize::from(self.timing_derivation_method),
@@ -1904,7 +1904,7 @@ impl Serialize for InitialSampleTimeBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "InitialSampleTimeBox")?;
         let mut cursor = write_box_header(buf, &ISTM, need)?;
         buf[cursor..cursor + U32_LEN].copy_from_slice(&self.initial_sample_time.to_be_bytes());
         cursor += U32_LEN;
@@ -2880,7 +2880,7 @@ impl RtpConstructor {
 
     /// Serialize one constructor into exactly 16 bytes.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, RTP_CONSTRUCTOR_LEN)?;
+        need_out(buf, RTP_CONSTRUCTOR_LEN, "RtpConstructor")?;
         buf[0] = self.constructor_type();
         match self {
             Self::Noop { pad } => buf[1..RTP_CONSTRUCTOR_LEN].copy_from_slice(pad),
@@ -3132,7 +3132,7 @@ impl RtpPacket {
     }
 
     fn serialize_into(&self, buf: &mut [u8], cursor: &mut usize) -> Result<()> {
-        need_out(buf, *cursor + self.serialized_len())?;
+        need_out(buf, *cursor + self.serialized_len(), "RtpPacket")?;
         buf[*cursor..*cursor + U32_LEN].copy_from_slice(&self.relative_time.to_be_bytes());
         *cursor += U32_LEN;
         let first = ((self.rtp_version << RTP_VERSION_SHIFT) & RTP_VERSION_MASK)
@@ -3248,7 +3248,7 @@ impl Serialize for RtpSample {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "RtpSample")?;
         let packet_count = fit_u16(self.packets.len(), "RTP packetcount")?;
         buf[..U16_LEN].copy_from_slice(&packet_count.to_be_bytes());
         buf[U16_LEN..U16_LEN + U16_LEN].copy_from_slice(&self.reserved.to_be_bytes());

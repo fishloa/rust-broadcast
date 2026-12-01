@@ -246,7 +246,7 @@ impl Serialize for ApplicationDescriptor {
                 reason: "application_descriptor body exceeds 255 bytes",
             });
         }
-        need_out(buf, len)?;
+        need_out(buf, len, "ApplicationDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, body_len)?;
         buf[HEADER_LEN] = profiles_length as u8;
         let mut pos = HEADER_LEN + 1;

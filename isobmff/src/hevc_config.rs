@@ -220,7 +220,7 @@ pub(crate) fn write_nal_arrays(
     cursor: &mut usize,
     arrays: &[HevcNalArray],
 ) -> Result<()> {
-    need_out(buf, *cursor + nal_arrays_len(arrays))?;
+    need_out(buf, *cursor + nal_arrays_len(arrays), "write_nal_arrays")?;
     for arr in arrays {
         buf[*cursor] = (if arr.array_completeness {
             ARRAY_COMPLETENESS_BIT
@@ -360,7 +360,7 @@ impl HEVCDecoderConfigurationRecord {
         buf: &mut [u8],
     ) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "HEVCDecoderConfigurationRecord")?;
 
         let mut cursor = 0usize;
 
@@ -606,7 +606,7 @@ impl Serialize for HEVCConfigurationBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "HEVCConfigurationBox")?;
         let mut cursor = 0usize;
         cursor += crate::box_types::write_box_header(buf, b"hvcC", need)?;
         cursor += self

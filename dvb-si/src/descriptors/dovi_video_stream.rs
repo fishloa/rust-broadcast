@@ -134,7 +134,7 @@ impl Serialize for DoviVideoStreamDescriptor {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "DoviVideoStreamDescriptor")?;
         let ccid = self.record.bl_signal_compatibility_id.code();
         if ccid > CCID_MASK
             || u16::from(self.record.level) > LEVEL_MASK

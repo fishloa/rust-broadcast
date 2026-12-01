@@ -390,7 +390,7 @@ impl Serialize for PartitionPack {
             });
         }
         let total = self.serialized_len();
-        need_out(buf, total)?;
+        need_out(buf, total, "PartitionPack")?;
         buf[0..16].copy_from_slice(Self::key(self.kind, self.status).as_ref());
         let batch = match self.essence_containers_batch.as_ref() {
             Some(parsed) if parsed.items() == self.essence_containers.as_slice() => {

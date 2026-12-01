@@ -97,6 +97,7 @@ impl Serialize for Crc32 {
                 broadcast_core::error::OutputBufferTooSmall {
                     need: used + CRC32_OCTETS,
                     have,
+                    what: "Crc32",
                 },
             ))?;
         target.copy_from_slice(&self.value.to_be_bytes());
@@ -165,6 +166,7 @@ impl Serialize for Void<'_> {
                     broadcast_core::error::OutputBufferTooSmall {
                         need: used + self.padding.len(),
                         have,
+                        what: "Void",
                     },
                 ))?;
         target.copy_from_slice(self.padding);

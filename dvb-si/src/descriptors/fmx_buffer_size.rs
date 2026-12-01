@@ -118,7 +118,7 @@ impl Serialize for FmxBufferSizeDescriptor<'_> {
                 reason: "FlexMuxBufferDescriptor loop is not a whole number of 4-byte entries",
             });
         }
-        need_out(buf, len)?;
+        need_out(buf, len, "FmxBufferSizeDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, len - HEADER_LEN)?;
         let mut off = HEADER_LEN;
         buf[off..off + self.default_flex_mux_buffer_descriptor.len()]

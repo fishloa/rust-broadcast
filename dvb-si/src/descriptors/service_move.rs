@@ -79,7 +79,7 @@ impl Serialize for ServiceMoveDescriptor {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "ServiceMoveDescriptor")?;
         buf[0] = TAG;
         buf[1] = BODY_LEN;
         buf[HEADER_LEN + NEW_ORIGINAL_NETWORK_ID_OFFSET

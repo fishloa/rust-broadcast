@@ -62,7 +62,7 @@ impl Serialize for DeleteControlWord {
         DELETE_LEN
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, DELETE_LEN)?;
+        need_out(buf, DELETE_LEN, "DeleteControlWord")?;
         buf[CW_INDEX_OFFSET] = self.cw_index;
         Ok(DELETE_LEN)
     }
@@ -93,7 +93,7 @@ impl Serialize for UpdateControlWord {
         UPDATE_LEN
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, UPDATE_LEN)?;
+        need_out(buf, UPDATE_LEN, "UpdateControlWord")?;
         buf[CW_INDEX_OFFSET] = self.cw_index;
         buf[1..9].copy_from_slice(&self.cw_a.to_be_bytes());
         buf[9..17].copy_from_slice(&self.cw_b.to_be_bytes());

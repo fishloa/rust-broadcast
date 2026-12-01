@@ -39,7 +39,7 @@ impl Serialize for TimeSignalRequest {
         LEN
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, LEN)?;
+        need_out(buf, LEN, "TimeSignalRequest")?;
         buf[0..2].copy_from_slice(&self.pre_roll_time.to_be_bytes());
         Ok(LEN)
     }

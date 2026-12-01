@@ -138,7 +138,7 @@ impl Serialize for CodingConstraintsBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "CodingConstraintsBox")?;
         let mut cursor = write_full_box_header(buf, &CCST, need, self.version, self.flags, false)?;
         let mut word = u32::from(self.all_ref_pics_intra) << ALL_REF_PICS_INTRA_SHIFT;
         word |= u32::from(self.intra_pred_used) << INTRA_PRED_USED_SHIFT;
@@ -215,7 +215,7 @@ impl Serialize for AuxiliaryTypeInfoBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "AuxiliaryTypeInfoBox")?;
         let mut cursor = write_full_box_header(buf, &AUXI, need, self.version, self.flags, false)?;
         buf[cursor..cursor + self.aux_track_type.len()].copy_from_slice(&self.aux_track_type);
         cursor += self.aux_track_type.len();
@@ -292,7 +292,7 @@ impl DirectReferenceSamplesList {
     /// Write the entry body.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "DirectReferenceSamplesList")?;
         buf[..REFS_ID_LEN].copy_from_slice(&self.sample_id.to_be_bytes());
         buf[REFS_ID_LEN] = fit_u8(self.direct_reference_sample_ids.len(), "refs count")?;
         let mut cursor = REFS_ID_LEN + REFS_COUNT_LEN;
@@ -412,14 +412,14 @@ impl Serialize for MjpegSampleEntry {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "MjpegSampleEntry")?;
         let mut c = crate::box_types::write_box_header(buf, &MJPG, need)?;
         c += self.visual.serialize_body_into(&mut buf[c..])?;
         for child in &self.children {
             c += child.serialize_into(&mut buf[c..])?;
         }
         let end = c + self.visual.trailing.len();
-        need_out(buf, end)?;
+        need_out(buf, end, "MjpegSampleEntry")?;
         buf[c..end].copy_from_slice(&self.visual.trailing);
         Ok(end)
     }

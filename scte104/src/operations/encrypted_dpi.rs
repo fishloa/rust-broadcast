@@ -40,7 +40,7 @@ impl Serialize for EncryptedDpi {
         LEN
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, LEN)?;
+        need_out(buf, LEN, "EncryptedDpi")?;
         buf[0] = self.encryption_algorithm;
         buf[1] = self.cw_index;
         Ok(LEN)

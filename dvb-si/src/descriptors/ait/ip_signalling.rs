@@ -57,7 +57,7 @@ impl Serialize for IpSignallingDescriptor {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
         let id = broadcast_core::len::fit_mask(self.platform_id, PLATFORM_ID_MASK, "platform_id")?;
-        need_out(buf, len)?;
+        need_out(buf, len, "IpSignallingDescriptor")?;
         write_descriptor_header(buf, TAG, BODY_LEN)?;
         buf[HEADER_LEN..len].copy_from_slice(&id.to_be_bytes()[1..]);
         Ok(len)

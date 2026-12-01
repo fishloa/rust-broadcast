@@ -62,7 +62,7 @@ impl Serialize for InsertTimeDescriptor {
         LEN
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, LEN)?;
+        need_out(buf, LEN, "InsertTimeDescriptor")?;
         if self.tai_seconds >> (TAI_SECONDS_LEN as u32 * BYTE_SHIFT) != 0 {
             return Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
                 field: "insert_time_descriptor.TAI_seconds",

@@ -69,7 +69,7 @@ impl Serialize for PixelAspectRatioBox {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, PASP_BODY_LEN)?;
+        need_out(buf, PASP_BODY_LEN, "PixelAspectRatioBox")?;
         buf[..core::mem::size_of::<u32>()].copy_from_slice(&self.h_spacing.to_be_bytes());
         buf[core::mem::size_of::<u32>()..PASP_BODY_LEN]
             .copy_from_slice(&self.v_spacing.to_be_bytes());
@@ -184,7 +184,7 @@ impl Serialize for CleanApertureBox {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, CLAP_BODY_LEN)?;
+        need_out(buf, CLAP_BODY_LEN, "CleanApertureBox")?;
         let mut c = 0usize;
         buf[c..c + core::mem::size_of::<u32>()]
             .copy_from_slice(&self.clean_aperture_width_n.to_be_bytes());
@@ -334,7 +334,7 @@ impl Serialize for FieldHandlingBox {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, FIEL_BODY_LEN)?;
+        need_out(buf, FIEL_BODY_LEN, "FieldHandlingBox")?;
         buf[0] = self.field_count;
         buf[1] = self.field_order;
         Ok(FIEL_BODY_LEN)
@@ -643,7 +643,7 @@ impl Serialize for ColourInformationBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ColourInformationBox")?;
         let mut c = 0usize;
         buf[c..c + core::mem::size_of::<u32>()].copy_from_slice(&self.colour_type);
         c += core::mem::size_of::<u32>();
@@ -1152,7 +1152,7 @@ impl Serialize for AmbientViewingEnvironmentBox {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, AMVE_BODY_LEN)?;
+        need_out(buf, AMVE_BODY_LEN, "AmbientViewingEnvironmentBox")?;
         let u32_len = core::mem::size_of::<u32>();
         let u16_len = core::mem::size_of::<u16>();
         buf[..u32_len].copy_from_slice(&self.ambient_illuminance.to_be_bytes());
@@ -1340,7 +1340,7 @@ impl Serialize for ContentColourVolumeBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.body_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ContentColourVolumeBox")?;
         let mut cursor = 0usize;
         buf[cursor] = self.flags;
         cursor += CCLV_FLAGS_LEN;

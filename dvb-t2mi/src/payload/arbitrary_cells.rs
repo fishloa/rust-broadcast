@@ -119,7 +119,7 @@ impl Serialize for ArbitraryCellsPayload<'_> {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize, crate::error::Error> {
-        need_out(buf, self.serialized_len())?;
+        need_out(buf, self.serialized_len(), "ArbitraryCellsPayload")?;
 
         if self.start_cell_address > CELL_ADDR_MASK {
             return Err(crate::Error::FieldOverflow(

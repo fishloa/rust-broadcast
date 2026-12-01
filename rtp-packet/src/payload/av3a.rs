@@ -485,7 +485,7 @@ impl<'a> AatfFrame<'a> {
     /// content variant disagrees with `coding_profile`.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "AatfFrame")?;
         let hdr_bytes = self.header_bits().div_ceil(BITS_PER_BYTE);
         buf[..hdr_bytes].fill(0);
         {

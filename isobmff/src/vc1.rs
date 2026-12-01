@@ -409,7 +409,7 @@ impl Serialize for Vc1SpecificBox {
             ));
         }
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "Vc1SpecificBox")?;
         let mut c = write_box_header(buf, &DVC1, need)?;
         let mut first = [0u8; 1];
         write_fields(

@@ -362,7 +362,7 @@ impl Serialize for NetworkChangeNotify {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "NetworkChangeNotify")?;
         let mut pos = 0;
         for cell in &self.cells {
             buf[pos..pos + CELL_ID_LEN].copy_from_slice(&cell.cell_id.to_be_bytes());

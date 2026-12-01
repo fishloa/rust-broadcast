@@ -237,7 +237,7 @@ impl Serialize for FrequencyListDescriptor {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "FrequencyListDescriptor")?;
 
         let coding_type_bits = match self.coding_type {
             CodingType::Undefined => 0b00,
