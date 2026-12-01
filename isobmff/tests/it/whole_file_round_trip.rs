@@ -933,3 +933,37 @@ fn rewrite_keeps_an_unknown_tkhd_version() {
     );
     assert_same_tracks(&source, &run);
 }
+
+#[test]
+fn zz_hybrid_experiment() {
+    let Some(root) = test_fixtures::conformance("hybrid") else { return };
+    for name in ["a4-tone-fragmented.mp4","fragment-random-access-1+AF8-rev1.mp4","fragment_random_access-2.mp4","10_fragments.mp4","regress-4280-fragmented-init-edts"] {
+        let source = if name.starts_with("regress") { fuzz_regression(name) } else { std::fs::read(root.join("data/file_features/published/isobmff").join(name)).unwrap() };
+        let run = drive(&source);
+        let mut run2 = drive(&source); let counts: Vec<(TrackId,u32)> = run2.plan.tracks().iter().map(|t|(t.setup.track_id,t.tables.sample_count)).collect(); run2.samples.retain(|s| counts.iter().any(|(t,c)| *t==s.track && s.index < *c) && !run2.fragments.iter().any(|f| f.samples.iter().any(|x| x.track==s.track && x.index==s.index && x.offset==s.offset)));
+        eprintln!("{name} progressive samples {} fragments {}", run2.samples.len(), run.fragments.len());
+        let mut out = rebuild_progressive(&source, &run2);
+        let prog_len = out.len();
+        let mut writer = fragmented_writer(&source, &run);
+        writer.set_position(prog_len as u64);
+        for fragment in &run.fragments {
+            writer.set_sequence_number(fragment.sequence_number);
+            writer.set_fragment_layout(fragment.layout.clone());
+            let mut based: Vec<TrackId> = Vec::new();
+            for sample in &fragment.samples {
+                if !based.contains(&sample.track) {
+                    based.push(sample.track);
+                    writer.set_base_decode_time(sample.track, sample.decode_time).unwrap();
+                }
+            }
+            for sample in &fragment.samples {
+                writer.push(sample.track, SampleMeta { duration: sample.duration, composition_offset: sample.composition_offset, sync: sample.sync, aux: sample.aux.clone(), description_index: sample.description_index }, sample_bytes(&source, sample)).unwrap();
+            }
+            if let Some(f) = writer.flush().unwrap() { out.extend_from_slice(&f.bytes); }
+        }
+        out.extend_from_slice(&writer.trailer().unwrap());
+        let at = out.iter().zip(&source).position(|(a, b)| a != b);
+        eprintln!("{name}: prog_len {prog_len} out {} src {} first diff {:?}", out.len(), source.len(), at);
+        if let Some(a) = at { let lo = a.saturating_sub(40); eprintln!("src {:02x?}\nout {:02x?}", &source[lo..(a+60).min(source.len())], &out[lo..(a+60).min(out.len())]); }
+    }
+}

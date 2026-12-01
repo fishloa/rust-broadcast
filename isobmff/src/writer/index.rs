@@ -30,7 +30,7 @@ const SIDX_SAP_TYPE_CLOSED_GOP: u8 = 1;
 const MFRO_LEN: usize = 16;
 
 /// One track's contribution to a written fragment.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct WrittenTrack {
     /// `tfhd.track_ID`.
     pub track_id: TrackId,
@@ -42,9 +42,10 @@ pub(crate) struct WrittenTrack {
     pub duration: u64,
     /// The fragment's first sample is a sync sample.
     pub starts_with_sync: bool,
-    /// The first sync sample: its one-based `trun` number, its one-based
-    /// position inside that run, and its presentation time.
-    pub first_sync: Option<(u32, u32, u64)>,
+    /// The sync samples a `tfra` lists: the first only, or every one when the
+    /// recorded form lists them all. Each is its one-based `trun` number, its
+    /// one-based position inside that run and its presentation time.
+    pub syncs: Vec<(u32, u32, u64)>,
 }
 
 /// One fragment the writer emitted, by the offsets it landed at.
@@ -136,15 +137,17 @@ pub(crate) fn random_access(
             .iter()
             .filter_map(|fragment| {
                 let carried = fragment.track(track.track_id)?;
-                let (trun_number, sample_number, time) = carried.first_sync?;
-                Some(TrackFragmentRandomAccessEntry {
-                    time,
-                    moof_offset: fragment.moof_offset,
-                    traf_number: carried.traf_number,
-                    trun_number,
-                    sample_number,
-                })
+                Some(carried.syncs.iter().map(
+                    |&(trun_number, sample_number, time)| TrackFragmentRandomAccessEntry {
+                        time,
+                        moof_offset: fragment.moof_offset,
+                        traf_number: carried.traf_number,
+                        trun_number,
+                        sample_number,
+                    },
+                ))
             })
+            .flatten()
             .collect();
         if entries.is_empty() {
             continue;
