@@ -54,7 +54,8 @@
 //!         reload_divisor: core::num::NonZeroU32::MIN.saturating_add(1),
 //!         demux_feed_bytes: core::num::NonZeroUsize::MIN.saturating_add(65_535),
 //!     },
-//!, test_harness::isobmff_limits() ));
+//!     test_harness::isobmff_limits(),
+//! ));
 //! // The caller performs this GET; here we just inspect the first action.
 //! match client.poll() {
 //!     Some(Action::FetchPlaylist(req)) => {
