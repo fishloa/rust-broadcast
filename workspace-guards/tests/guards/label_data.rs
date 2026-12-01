@@ -590,9 +590,12 @@ pub const TABLE: &[Crate] = &[
         ],
         expected: Some(&[
             "ArchiveContainer",
+            "FlushCause",
+            "LifecycleEvent",
             "RollReason",
             "StoreOpKind",
             "UnsupportedTag",
+            "Verdict",
         ]),
         min_enums: None,
     },
