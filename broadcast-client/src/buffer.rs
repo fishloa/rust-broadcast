@@ -37,14 +37,16 @@ struct ReorderEnd {
     end: i64,
     decoded: i64,
     ahead: BTreeMap<i64, i64>,
+    max_ahead: usize,
 }
 
 impl ReorderEnd {
-    fn new(pts: i64, dts: i64, dur: i64) -> Self {
+    fn new(pts: i64, dts: i64, dur: i64, max_ahead: usize) -> Self {
         Self {
             end: pts.saturating_add(dur),
             decoded: dts,
             ahead: BTreeMap::new(),
+            max_ahead,
         }
     }
 
@@ -64,6 +66,12 @@ impl ReorderEnd {
             }
             self.end = self.end.max(first_end);
             self.ahead.remove(&first);
+        }
+        while self.ahead.len() > self.max_ahead {
+            let Some((_, oldest_end)) = self.ahead.pop_first() else {
+                break;
+            };
+            self.end = self.end.max(oldest_end);
         }
         self.end
     }
@@ -224,6 +232,7 @@ pub(crate) struct Feeder {
     first_media_us: Option<u64>,
     start_pending_track_wait: Duration,
     start_pending_track_hard_cap: Duration,
+    max_reorder_ahead: usize,
     pending_events: Vec<Event>,
     cap_notice_emitted: bool,
     holding: bool,
@@ -237,6 +246,7 @@ impl Feeder {
         seed: Option<StallMemorySnapshot>,
         start_pending_track_wait: Duration,
         start_pending_track_hard_cap: Duration,
+        max_reorder_ahead: usize,
     ) -> Self {
         Self {
             config,
@@ -267,6 +277,7 @@ impl Feeder {
             first_media_us: None,
             start_pending_track_wait,
             start_pending_track_hard_cap,
+            max_reorder_ahead,
             pending_events: Vec::new(),
             cap_notice_emitted: false,
             holding: false,
@@ -681,6 +692,7 @@ impl Feeder {
                         pts,
                         sample.timing.and_then(|t| t.dts()).unwrap_or(pts),
                         dur,
+                        self.max_reorder_ahead,
                     );
                     self.video_end.insert(track, run.end);
                     self.video_reorder.insert(track, run);
@@ -693,7 +705,7 @@ impl Feeder {
                     let run = self
                         .video_reorder
                         .entry(track)
-                        .or_insert_with(|| ReorderEnd::new(pts, pts, 0));
+                        .or_insert_with(|| ReorderEnd::new(pts, pts, 0, self.max_reorder_ahead));
                     let end =
                         run.push(pts, sample.timing.and_then(|t| t.dts()).unwrap_or(pts), dur);
                     self.video_end.insert(track, end);
@@ -985,6 +997,7 @@ mod tests {
             None,
             crate::events::DEFAULT_START_PENDING_TRACK_WAIT,
             crate::events::DEFAULT_START_PENDING_TRACK_HARD_CAP,
+            crate::events::DEFAULT_MAX_REORDER_AHEAD,
         )
     }
 
@@ -1081,6 +1094,7 @@ mod tests {
             )),
             crate::events::DEFAULT_START_PENDING_TRACK_WAIT,
             crate::events::DEFAULT_START_PENDING_TRACK_HARD_CAP,
+            crate::events::DEFAULT_MAX_REORDER_AHEAD,
         );
         f.set_recording(true, usize::MAX);
         f.on_chunk(0, CHUNK, None);
@@ -1118,6 +1132,7 @@ mod tests {
             Some(first),
             crate::events::DEFAULT_START_PENDING_TRACK_WAIT,
             crate::events::DEFAULT_START_PENDING_TRACK_HARD_CAP,
+            crate::events::DEFAULT_MAX_REORDER_AHEAD,
         );
         f.set_recording(true, usize::MAX);
         f.on_chunk(0, CHUNK, None);
@@ -1551,15 +1566,31 @@ mod tests {
         }
     }
 
+    const TEST_AHEAD: usize = 8;
+
+    #[test]
+    fn a_sustained_pts_dts_offset_holds_no_more_than_the_callers_count() {
+        const FRAMES: i64 = 100_000;
+        const SLOT: i64 = 40;
+        const OFFSET: i64 = 3_600_000;
+        let mut r = ReorderEnd::new(OFFSET, 0, SLOT, TEST_AHEAD);
+        let mut peak = 0;
+        for frame in 1..FRAMES {
+            r.push(OFFSET + frame * SLOT * 2, frame * SLOT, SLOT);
+            peak = peak.max(r.ahead.len());
+        }
+        assert!(peak <= TEST_AHEAD, "peak {peak}");
+    }
+
     #[test]
     fn a_reordered_picture_abuts_only_within_half_a_slot() {
-        let mut r = ReorderEnd::new(0, -20, 10);
+        let mut r = ReorderEnd::new(0, -20, 10, TEST_AHEAD);
         assert_eq!(
             r.push(25, -20, 10),
             10,
             "fifteen is more than half a slot past the end"
         );
-        let mut r = ReorderEnd::new(0, -20, 10);
+        let mut r = ReorderEnd::new(0, -20, 10, TEST_AHEAD);
         assert_eq!(
             r.push(15, -20, 10),
             25,

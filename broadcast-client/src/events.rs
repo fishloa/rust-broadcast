@@ -1280,6 +1280,28 @@ pub const DEFAULT_SEGMENT_INACTIVITY_TIMEOUT: Duration = Duration::from_secs(10)
 pub const DEFAULT_HLS_KEY_TIMEOUT: Duration = Duration::from_secs(20);
 /// Default maximum accepted HLS key response body size.
 pub const DEFAULT_MAX_KEY_BYTES: usize = 4096;
+
+const HLS_PENDING_BYTES: usize = 64 * 1024 * 1024;
+const HLS_PENDING_ERRORS: usize = 256;
+const HLS_INIT_SLOTS: usize = 64;
+const HLS_REPORTED_DIAGNOSTICS: usize = 4096;
+const HLS_RELOAD_WAIT: Duration = Duration::from_secs(60);
+const HLS_DEMUX_FEED_BYTES: usize = 64 * 1024;
+
+/// The `hls-runtime` bounds [`Config::default`] carries (the values the engine fixed before they
+/// became the caller's).
+pub const DEFAULT_HLS_BOUNDS: hls_runtime::client::ClientBounds =
+    hls_runtime::client::ClientBounds {
+        max_pending_keyed_bytes: HLS_PENDING_BYTES,
+        max_pending_demux_bytes: HLS_PENDING_BYTES,
+        max_pending_errors: HLS_PENDING_ERRORS,
+        max_init_slots: HLS_INIT_SLOTS,
+        max_init_bytes: HLS_PENDING_BYTES,
+        max_reported_diagnostics: HLS_REPORTED_DIAGNOSTICS,
+        max_reload_wait: HLS_RELOAD_WAIT,
+        reload_divisor: core::num::NonZeroU32::MIN.saturating_add(1),
+        demux_feed_bytes: core::num::NonZeroUsize::MIN.saturating_add(HLS_DEMUX_FEED_BYTES - 1),
+    };
 /// Default number of consecutive key/decrypt failures before the session gives up.
 pub const DEFAULT_MAX_KEY_FAILURES: u32 = 8;
 /// Default number of consecutive failures of one HLS segment before it is given up on, see
@@ -1323,6 +1345,12 @@ pub const DEFAULT_START_PENDING_TRACK_WAIT: Duration = Duration::from_millis(1_5
 /// Default cap on the wait above, see
 /// [`Config::start_pending_track_hard_cap`].
 pub const DEFAULT_START_PENDING_TRACK_HARD_CAP: Duration = Duration::from_secs(4);
+
+/// The [`Config::max_reorder_ahead`] [`Config::default`] carries.
+pub const DEFAULT_MAX_REORDER_AHEAD: usize = 1024;
+
+/// The [`Config::max_reported_notices`] [`Config::default`] carries.
+pub const DEFAULT_MAX_REPORTED_NOTICES: usize = 1024;
 /// Default cap on events queued for the host, see [`Config::max_queued_events`].
 pub const DEFAULT_MAX_QUEUED_EVENTS: usize = 100_000;
 /// Default cap on the sample bytes queued for the host, see [`Config::max_queued_bytes`].
@@ -1384,6 +1412,9 @@ pub struct Config {
     /// retried. [`Config::max_manifest_bytes`] still bounds the response body
     /// before it reaches the parser.
     pub hls_limits: broadcast_hls::limits::Limits,
+    /// HLS pull: the memory and pacing bounds of the `hls-runtime` engine (pending key and demux
+    /// bytes, error queue, init slots and size, diagnostic memory, reload cadence, demux piece).
+    pub hls_bounds: hls_runtime::client::ClientBounds,
     /// Segment-pull sources: manifest request timeout; must be non-zero.
     pub request_timeout: Duration,
     /// Segment-pull sources: media resource request timeout; must be non-zero.
@@ -1516,6 +1547,14 @@ pub struct Config {
     /// only [`Config::start_pending_track_wait`] applies. Any value is accepted and
     /// [`Duration::MAX`] waits until the first `Start`.
     pub start_pending_track_hard_cap: Duration,
+    /// Most pictures per video track the join tracker holds ahead of the contiguous decodable run
+    /// while it works out where that run ends (a reorder depth). A stream whose presentation
+    /// timestamps run further ahead of its decode timestamps than this advances the run's end to
+    /// the oldest held picture instead of holding more.
+    pub max_reorder_ahead: usize,
+    /// Most distinct skipped or dropped tracks an HLS or DASH source remembers as already reported;
+    /// when it fills the memory is cleared, so an old one is reported once more if it returns.
+    pub max_reported_notices: usize,
     /// DASH-specific knobs (clock ladder, `UTCTiming` timeouts, early-request cadence, MPD refresh
     /// floor); the knobs every segment-pull source shares stay on this struct. A value
     /// [`DashConfig::validate`] rejects fails [`crate::Session::open`] with
@@ -1768,6 +1807,7 @@ impl Default for Config {
             max_manifest_bytes: DEFAULT_MAX_MANIFEST_BYTES,
             max_segment_bytes: DEFAULT_MAX_SEGMENT_BYTES,
             hls_limits: broadcast_hls::limits::Limits::default(),
+            hls_bounds: DEFAULT_HLS_BOUNDS,
             request_timeout: DEFAULT_REQUEST_TIMEOUT,
             segment_timeout: DEFAULT_SEGMENT_TIMEOUT,
             segment_inactivity_timeout: DEFAULT_SEGMENT_INACTIVITY_TIMEOUT,
@@ -1794,6 +1834,8 @@ impl Default for Config {
             tracks_hold_max_wall: Some(DEFAULT_TRACKS_HOLD_MAX_WALL),
             start_pending_track_wait: DEFAULT_START_PENDING_TRACK_WAIT,
             start_pending_track_hard_cap: DEFAULT_START_PENDING_TRACK_HARD_CAP,
+            max_reorder_ahead: DEFAULT_MAX_REORDER_AHEAD,
+            max_reported_notices: DEFAULT_MAX_REPORTED_NOTICES,
             dash: DashConfig::default(),
             udp: crate::udp::UdpConfig::default(),
             srt: crate::srt::SrtCallerConfig::default(),
@@ -1820,6 +1862,7 @@ impl core::fmt::Debug for Config {
             .field("max_manifest_bytes", &self.max_manifest_bytes)
             .field("max_segment_bytes", &self.max_segment_bytes)
             .field("hls_limits", &self.hls_limits)
+            .field("hls_bounds", &self.hls_bounds)
             .field("request_timeout", &self.request_timeout)
             .field("segment_timeout", &self.segment_timeout)
             .field(
@@ -1853,6 +1896,8 @@ impl core::fmt::Debug for Config {
             .field("tracks_hold_max_media", &self.tracks_hold_max_media)
             .field("tracks_hold_max_wall", &self.tracks_hold_max_wall)
             .field("start_pending_track_wait", &self.start_pending_track_wait)
+            .field("max_reorder_ahead", &self.max_reorder_ahead)
+            .field("max_reported_notices", &self.max_reported_notices)
             .field(
                 "start_pending_track_hard_cap",
                 &self.start_pending_track_hard_cap,

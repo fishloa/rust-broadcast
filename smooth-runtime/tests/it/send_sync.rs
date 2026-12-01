@@ -13,7 +13,7 @@ fn the_client_runs_as_its_own_task() {
     assert_send_sync::<SmoothClientConfig>();
 }
 
-#[cfg(feature = "std")]
+#[cfg(feature = "server")]
 #[test]
 fn the_origin_and_its_config_are_shared_across_tasks() {
     use smooth_runtime::{SmoothOrigin, SmoothOriginConfig};

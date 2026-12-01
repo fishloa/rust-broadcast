@@ -5,7 +5,14 @@ use md5::{Digest as _, Md5};
 const REALM: &str = "cameras";
 
 fn digest_verifier(user: &str, pw: &str) -> Verifier {
-    Verifier::digest(user, pw, REALM, crate::support::DIGEST).expect("OS random source")
+    Verifier::digest(
+        user,
+        pw,
+        REALM,
+        crate::support::DIGEST,
+        jiff::Timestamp::now,
+    )
+    .expect("OS random source")
 }
 
 fn verify(v: &Verifier, header: &str, method: &str, uri: &str) -> AuthResult {

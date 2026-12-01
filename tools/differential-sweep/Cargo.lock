@@ -369,7 +369,6 @@ dependencies = [
  "http",
  "isobmff",
  "jiff",
- "media-plane",
  "thiserror",
  "tracing",
  "transmux",

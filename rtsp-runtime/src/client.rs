@@ -736,10 +736,19 @@ impl ClientSession {
             if rest.len() < self.skip_until {
                 break;
             }
-            if crate::framing::head_end(rest, self.scanned)?.is_none() {
-                self.scanned = rest.len();
-                break;
+            match crate::framing::head_end(rest, self.scanned, crate::limits::MAX_HEAD_BYTES)? {
+                None => {
+                    self.scanned = rest.len();
+                    break;
+                }
+                Some(head) => {
+                    if let Some(canonical) = head.canonical {
+                        let start = *pos;
+                        self.inbound.splice(start..start + head.end, canonical);
+                    }
+                }
             }
+            let rest = &self.inbound[*pos..];
             match Message::<Body>::parse(rest) {
                 Ok((message, consumed)) => {
                     *pos += consumed;
@@ -1129,6 +1138,32 @@ mod tests {
         c.describe("rtsp://other/s").unwrap();
         let _ = c.handle_data(b"RTSP/1.0 200 OK\r\nCSeq: 2\r\n\r\n");
         assert_eq!(c.redirect_location(), None);
+    }
+
+    #[test]
+    fn a_response_with_bare_lf_line_ends_is_accepted() {
+        for wire in [
+            &b"RTSP/1.0 302 Found\nCSeq: 1\nLocation: rtsp://other/s\n\n"[..],
+            &b"RTSP/1.0 302 Found\r\nCSeq: 1\nLocation: rtsp://other/s\r\n\n"[..],
+        ] {
+            for chunk in [wire.len(), 1, 7] {
+                let mut c = ClientSession::default();
+                c.describe("rtsp://h/s").unwrap();
+                let mut events = 0;
+                for piece in wire.chunks(chunk) {
+                    let outcome = c.handle_data(piece);
+                    assert!(
+                        outcome.error.is_none(),
+                        "{wire:?} / {chunk}: {:?}",
+                        outcome.error
+                    );
+                    events += outcome.events.len();
+                }
+                assert_eq!(events, 1, "{wire:?} / {chunk}");
+                assert_eq!(c.redirect_location(), Some("rtsp://other/s"));
+                assert!(!c.has_buffered_input());
+            }
+        }
     }
 
     fn wire_401(challenge: &str) -> Vec<u8> {

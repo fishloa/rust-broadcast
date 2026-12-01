@@ -12,7 +12,14 @@ fn md5_hex(s: &str) -> String {
 }
 
 fn verifier(user: &str) -> Verifier {
-    Verifier::digest(user, "pw", REALM, crate::support::DIGEST).expect("OS random source")
+    Verifier::digest(
+        user,
+        "pw",
+        REALM,
+        crate::support::DIGEST,
+        jiff::Timestamp::now,
+    )
+    .expect("OS random source")
 }
 
 /// A correctly-hashed header whose username parameter text is `user_param`

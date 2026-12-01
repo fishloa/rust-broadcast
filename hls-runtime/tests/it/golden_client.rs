@@ -28,6 +28,8 @@ fn client_actions_and_request_urls_match_golden() {
             Url::parse(base).expect("URL"),
             core::num::NonZeroUsize::MAX,
             test_harness::collect::ts_limits(),
+            crate::client_bounds::limits(),
+            crate::client_bounds::bounds(),
         ));
         out.push_str(&format!("base {base}\n"));
         out.push_str(&format!("  first {:?}\n", c.poll()));

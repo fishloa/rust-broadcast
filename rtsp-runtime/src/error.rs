@@ -277,12 +277,6 @@ pub enum MessageParseError {
         /// The crate's maximum.
         limit: usize,
     },
-    /// A line feed not preceded by a carriage return: the framing accepts only CRLF line ends.
-    #[error("a bare line feed at byte {at} of the header block")]
-    BareLineFeed {
-        /// Offset of the offending line feed.
-        at: usize,
-    },
     /// The server read a message that is not a request.
     #[error("expected an RTSP request")]
     NotARequest,
