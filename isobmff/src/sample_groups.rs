@@ -136,6 +136,8 @@ pub const GROUPING_TYPE_REFS: u32 = u32::from_be_bytes(*b"refs");
 pub const GROUPING_TYPE_REGM: u32 = u32::from_be_bytes(*b"regm");
 /// Grouping type `'udes'` (UserDescriptionSampleGroupEntry) — 11.4.3.2.
 pub const GROUPING_TYPE_UDES: u32 = u32::from_be_bytes(*b"udes");
+/// Grouping type `'ilce'` (ISO/IEC 23001-17 draft, 6.2.1).
+pub const GROUPING_TYPE_ILCE: u32 = u32::from_be_bytes(*b"ilce");
 /// Grouping type `'trif'` (ISO/IEC 14496-15:2017 10.3).
 pub const GROUPING_TYPE_TRIF: u32 = u32::from_be_bytes(*b"trif");
 
@@ -375,6 +377,8 @@ pub enum SgpdEntry {
     Udes(crate::region::UserDescriptionSampleGroupEntry),
     /// TileRegionGroupEntry for `'trif'` (ISO/IEC 14496-15:2017 10.3.2).
     Trif(crate::nalu_config_ext::TileRegionGroupEntry),
+    /// FieldInterlaceType for `'ilce'` (ISO/IEC 23001-17 draft, 6.2.1).
+    Ilce(crate::uncv::FieldInterlaceDescription),
     /// Raw bytes for any grouping type not specifically handled.
     Unknown(Vec<u8>),
 }
@@ -382,6 +386,8 @@ pub enum SgpdEntry {
 /// A `roll` sample-group description: `roll_distance` (`signed int(16)`),
 /// ISO/IEC 14496-12:2026 §10.1.2.
 const ROLL_ENTRY_LEN: usize = 2;
+/// An `ilce` description is one byte.
+const ILCE_ENTRY_LEN: usize = 1;
 /// An `prol` sample-group description: the same signed 16-bit distance.
 const PROL_ENTRY_LEN: usize = 2;
 
@@ -419,6 +425,7 @@ impl SgpdEntry {
             Self::Regm(value) => value.body_len(),
             Self::Udes(value) => value.body_len(),
             Self::Trif(value) => value.body_len(),
+            Self::Ilce(_) => ILCE_ENTRY_LEN,
             Self::Unknown(v) => v.len(),
         }
     }
@@ -497,6 +504,7 @@ impl SgpdEntry {
             Self::Trif(value) => {
                 value.serialize_into(buf)?;
             }
+            Self::Ilce(value) => buf[0] = value.to_byte(),
             Self::Unknown(v) => buf[..v.len()].copy_from_slice(v),
         }
         Ok(need)
@@ -556,6 +564,9 @@ fn typed_entry(grouping_type: u32, bytes: &[u8]) -> Option<SgpdEntry> {
         GROUPING_TYPE_UDES => crate::region::UserDescriptionSampleGroupEntry::parse(bytes)
             .ok()
             .map(SgpdEntry::Udes),
+        GROUPING_TYPE_ILCE if bytes.len() == ILCE_ENTRY_LEN => Some(SgpdEntry::Ilce(
+            crate::uncv::FieldInterlaceDescription::from_byte(bytes[0]),
+        )),
         GROUPING_TYPE_TRIF => crate::nalu_config_ext::TileRegionGroupEntry::parse(bytes)
             .ok()
             .map(SgpdEntry::Trif),

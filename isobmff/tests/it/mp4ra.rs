@@ -1284,6 +1284,46 @@ fn property_bytes(code: &str) -> Option<Vec<u8>> {
         )),
         "cloc" => bytes_of(&isobmff::uncv::ChromaLocationBox::new(2)),
         "fpac" => bytes_of(&isobmff::uncv::FramePackingInfoBox::new(3, 1, false)),
+        "clev" => bytes_of(&isobmff::uncv::ComponentReferenceLevelBox::new(vec![
+            isobmff::uncv::ComponentReferenceLevel::new(0, true, 16, 235),
+        ])),
+        "splz" => bytes_of(
+            &isobmff::uncv::PolarizationPatternBox::new(
+                vec![0],
+                1,
+                1,
+                &[isobmff::uncv::PolarizationAngle::Degrees(45.0)],
+            )
+            .map_err(|e| format!("{e:?}"))
+            .ok()?,
+        ),
+        "snuc" => bytes_of(
+            &isobmff::uncv::SensorNonUniformityCorrectionBox::new(
+                vec![0],
+                true,
+                1,
+                1,
+                &[1.0],
+                &[0.5],
+            )
+            .map_err(|e| format!("{e:?}"))
+            .ok()?,
+        ),
+        "disi" => bytes_of(&isobmff::uncv::DisparityInformationBox::new(
+            vec![0],
+            128,
+            256,
+            300,
+            100,
+        )),
+        "ilcp" => bytes_of(&isobmff::uncv::FieldInterlaceProperty::new(
+            isobmff::uncv::FieldInterlaceDescription::new(
+                isobmff::uncv::InterlaceType::BothFields,
+                true,
+                false,
+                false,
+            ),
+        )),
         _ => return None,
     };
     Some(bytes)

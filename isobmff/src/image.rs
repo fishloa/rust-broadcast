@@ -2242,9 +2242,10 @@ impl ItemProperty {
             b"ndwt" => Ok(Self::Ndwt(
                 crate::image_props::NominalDiffuseWhiteProperty::parse(item.bytes)?,
             )),
-            b"cmpd" | b"uncC" | b"cpal" | b"cpat" | b"sbpm" | b"cloc" | b"fpac" => Ok(
-                Self::Uncompressed(crate::uncv::UncvProperty::parse(item.bytes)?),
-            ),
+            b"cmpd" | b"uncC" | b"cpal" | b"cpat" | b"sbpm" | b"cloc" | b"fpac" | b"clev"
+            | b"splz" | b"snuc" | b"disi" | b"ilcp" => Ok(Self::Uncompressed(
+                crate::uncv::UncvProperty::parse(item.bytes)?,
+            )),
             b"mskC" => Ok(Self::MskC(
                 crate::image_props::MaskConfigurationProperty::parse(item.bytes)?,
             )),

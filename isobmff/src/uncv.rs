@@ -18,7 +18,8 @@
 //! `uncC`'s `component_index`, which a note also flags, stays 16 bits in the
 //! files and is read as the DIS gives it. `uncC` of a version other than 0
 //! keeps everything after `profile` as read. The boxes no file cross-checks
-//! (`clev`, `splz`, `snuc`, `disi`, `ilcp`) are not typed.
+//! (`clev`, `splz`, `snuc`, `disi`, `ilcp`) are typed from the draft alone, with
+//! the editor's-note widths, because no file carries them.
 //!
 //! Every reserved bit and trailing byte is carried as read, so a rewritten
 //! box is byte-identical.
@@ -1259,6 +1260,865 @@ impl Serialize for FramePackingInfoBox {
 }
 
 // ---------------------------------------------------------------------------
+// clev / splz / snuc / disi — 6.1.4, 6.1.5, 6.1.6, 6.1.10
+// ---------------------------------------------------------------------------
+
+/// `clev`, the component reference level box (6.1.4).
+pub const CLEV: [u8; BOX_TYPE_SIZE] = *b"clev";
+/// `splz`, the polarization pattern definition box (6.1.5).
+pub const SPLZ: [u8; BOX_TYPE_SIZE] = *b"splz";
+/// `snuc`, the sensor non-uniformity correction box (6.1.6).
+pub const SNUC: [u8; BOX_TYPE_SIZE] = *b"snuc";
+/// `disi`, the disparity information box (6.1.10).
+pub const DISI: [u8; BOX_TYPE_SIZE] = *b"disi";
+/// `ilcp`, the field interlace item property (6.3.1).
+pub const ILCP: [u8; BOX_TYPE_SIZE] = *b"ilcp";
+
+/// One `clev` level: index, flag byte, black and white.
+const CLEV_LEVEL_LEN: usize = U32_LEN + U8_LEN + U32_LEN + U32_LEN;
+/// `disi`'s four 16-bit fields.
+const DISI_FIELDS_LEN: usize = U16_LEN * 4;
+/// The `polarization_angle` value that states no polarization filter.
+const NO_POLARIZATION_FILTER: u32 = u32::MAX;
+/// `snuc` states a gain table and an offset table.
+const SNUC_TABLES: usize = 2;
+
+fn read_indices(cursor: &mut Reader<'_>, what: &'static str) -> Result<Vec<u32>> {
+    let count = count_u32(cursor, U32_LEN, what)?;
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        out.push(cursor.u32(what)?);
+    }
+    Ok(out)
+}
+
+fn indices_len(indices: &[u32]) -> usize {
+    U32_LEN + indices.len() * U32_LEN
+}
+
+fn write_indices(buf: &mut [u8], cursor: &mut usize, indices: &[u32]) -> Result<()> {
+    put(
+        buf,
+        cursor,
+        &fit_u32(indices.len(), "component_count")?.to_be_bytes(),
+    );
+    for i in indices {
+        put(buf, cursor, &i.to_be_bytes());
+    }
+    Ok(())
+}
+
+fn read_words(cursor: &mut Reader<'_>, count: usize, what: &'static str) -> Result<Vec<u32>> {
+    crate::box_support::check_entry_count(cursor.remaining(), U32_LEN, count, what)?;
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        out.push(cursor.u32(what)?);
+    }
+    Ok(out)
+}
+
+fn write_words(buf: &mut [u8], cursor: &mut usize, words: &[u32]) {
+    for w in words {
+        put(buf, cursor, &w.to_be_bytes());
+    }
+}
+
+/// One level of a `clev` box.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct ComponentReferenceLevel {
+    /// `component_index`, into the `cmpd` list.
+    pub component_index: u32,
+    /// `clip_range`: the levels are a clip range, not an affine mapping.
+    pub clip_range: bool,
+    /// The seven reserved bits after `clip_range`, as read.
+    pub reserved: u8,
+    /// `black_level`.
+    pub black_level: i32,
+    /// `white_level`.
+    pub white_level: i32,
+}
+
+impl ComponentReferenceLevel {
+    /// Build a level with zero reserved bits.
+    #[must_use]
+    pub const fn new(
+        component_index: u32,
+        clip_range: bool,
+        black_level: i32,
+        white_level: i32,
+    ) -> Self {
+        Self {
+            component_index,
+            clip_range,
+            reserved: 0,
+            black_level,
+            white_level,
+        }
+    }
+}
+
+/// `clev`, the component reference level box (6.1.4).
+///
+/// `level_count` is 16 bits as the syntax gives it; `component_index` is 32
+/// bits, as the specification's editor's note states.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct ComponentReferenceLevelBox {
+    version: u8,
+    flags: u32,
+    levels: Vec<ComponentReferenceLevel>,
+    trailing: Vec<u8>,
+}
+
+impl ComponentReferenceLevelBox {
+    /// Build a version-0 box.
+    #[must_use]
+    pub fn new(levels: Vec<ComponentReferenceLevel>) -> Self {
+        Self {
+            version: 0,
+            flags: 0,
+            levels,
+            trailing: Vec::new(),
+        }
+    }
+
+    /// The levels, in wire order.
+    #[must_use]
+    pub fn levels(&self) -> &[ComponentReferenceLevel] {
+        &self.levels
+    }
+
+    /// Bytes past the levels, as read.
+    #[must_use]
+    pub fn trailing(&self) -> &[u8] {
+        &self.trailing
+    }
+}
+
+impl<'a> Parse<'a> for ComponentReferenceLevelBox {
+    type Error = Error;
+
+    fn parse(bytes: &'a [u8]) -> Result<Self> {
+        let what = "clev";
+        let (version, flags, body) = full_box_body(bytes, &CLEV, what)?;
+        let mut c = Reader::new(body);
+        let count = usize::from(c.u16(what)?);
+        crate::box_support::check_entry_count(c.remaining(), CLEV_LEVEL_LEN, count, what)?;
+        let mut levels = Vec::with_capacity(count);
+        for _ in 0..count {
+            let component_index = c.u32(what)?;
+            let flag_byte = c.u8(what)?;
+            levels.push(ComponentReferenceLevel {
+                component_index,
+                clip_range: flag_byte & TOP_BIT != 0,
+                reserved: flag_byte & FLAG_BYTE_RESERVED_MASK,
+                black_level: c.i32(what)?,
+                white_level: c.i32(what)?,
+            });
+        }
+        Ok(Self {
+            version,
+            flags,
+            levels,
+            trailing: c.rest().to_vec(),
+        })
+    }
+}
+
+impl Serialize for ComponentReferenceLevelBox {
+    type Error = Error;
+
+    fn serialized_len(&self) -> usize {
+        box_len(
+            BOX_HEADER_MIN_SIZE
+                + FULLBOX_EXTRA_SIZE
+                + U16_LEN
+                + self.levels.len() * CLEV_LEVEL_LEN
+                + self.trailing.len(),
+        )
+    }
+
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        let need = self.serialized_len();
+        need_out(buf, need, "ComponentReferenceLevelBox")?;
+        let mut cursor = write_full_box_header(buf, &CLEV, need, self.version, self.flags, false)?;
+        put(
+            buf,
+            &mut cursor,
+            &fit_u16(self.levels.len(), "level_count")?.to_be_bytes(),
+        );
+        for l in &self.levels {
+            put(buf, &mut cursor, &l.component_index.to_be_bytes());
+            let flag =
+                (if l.clip_range { TOP_BIT } else { 0 }) | (l.reserved & FLAG_BYTE_RESERVED_MASK);
+            put(buf, &mut cursor, &[flag]);
+            put(buf, &mut cursor, &l.black_level.to_be_bytes());
+            put(buf, &mut cursor, &l.white_level.to_be_bytes());
+        }
+        put(buf, &mut cursor, &self.trailing);
+        Ok(cursor)
+    }
+}
+
+/// A `polarization_angle`: a binary32 number of degrees or the marker for a
+/// pixel with no polarization filter.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub enum PolarizationAngle {
+    /// `0xFFFFFFFF`: no polarization filter.
+    NoFilter,
+    /// The angle, counter-clockwise from the right, in degrees.
+    Degrees(f32),
+}
+
+impl PolarizationAngle {
+    /// The angle's label.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::NoFilter => "no filter",
+            Self::Degrees(_) => "degrees",
+        }
+    }
+
+    fn from_bits(bits: u32) -> Self {
+        if bits == NO_POLARIZATION_FILTER {
+            Self::NoFilter
+        } else {
+            Self::Degrees(f32::from_bits(bits))
+        }
+    }
+
+    fn to_bits(self) -> u32 {
+        match self {
+            Self::NoFilter => NO_POLARIZATION_FILTER,
+            Self::Degrees(d) => d.to_bits(),
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(PolarizationAngle);
+
+/// `splz`, the polarization pattern definition box (6.1.5).
+///
+/// `component_count` and `component_index` are 32 bits, as the specification's
+/// editor's notes state; the angle cells are kept as their bits so a rewritten
+/// box is byte-identical.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct PolarizationPatternBox {
+    version: u8,
+    flags: u32,
+    component_indices: Vec<u32>,
+    pattern_width: u16,
+    pattern_height: u16,
+    angles: Vec<u32>,
+    trailing: Vec<u8>,
+}
+
+impl PolarizationPatternBox {
+    /// Build a version-0 box; `angles` is row-major, `pattern_width *
+    /// pattern_height` long.
+    ///
+    /// # Errors
+    /// `Error::InvalidInput` when `angles` is not that long.
+    pub fn new(
+        component_indices: Vec<u32>,
+        pattern_width: u16,
+        pattern_height: u16,
+        angles: &[PolarizationAngle],
+    ) -> Result<Self> {
+        let cells = usize::from(pattern_width) * usize::from(pattern_height);
+        if angles.len() != cells {
+            return Err(Error::InvalidInput("splz angles"));
+        }
+        Ok(Self {
+            version: 0,
+            flags: 0,
+            component_indices,
+            pattern_width,
+            pattern_height,
+            angles: angles.iter().map(|a| a.to_bits()).collect(),
+            trailing: Vec::new(),
+        })
+    }
+
+    /// The `component_index` list; empty means every component.
+    #[must_use]
+    pub fn component_indices(&self) -> &[u32] {
+        &self.component_indices
+    }
+
+    /// `pattern_width`.
+    #[must_use]
+    pub const fn pattern_width(&self) -> u16 {
+        self.pattern_width
+    }
+
+    /// `pattern_height`.
+    #[must_use]
+    pub const fn pattern_height(&self) -> u16 {
+        self.pattern_height
+    }
+
+    /// The angles in row-major order.
+    pub fn angles(&self) -> impl Iterator<Item = PolarizationAngle> + '_ {
+        self.angles.iter().map(|b| PolarizationAngle::from_bits(*b))
+    }
+
+    /// Bytes past the pattern, as read.
+    #[must_use]
+    pub fn trailing(&self) -> &[u8] {
+        &self.trailing
+    }
+}
+
+impl<'a> Parse<'a> for PolarizationPatternBox {
+    type Error = Error;
+
+    fn parse(bytes: &'a [u8]) -> Result<Self> {
+        let what = "splz";
+        let (version, flags, body) = full_box_body(bytes, &SPLZ, what)?;
+        let mut c = Reader::new(body);
+        let component_indices = read_indices(&mut c, what)?;
+        let pattern_width = c.u16(what)?;
+        let pattern_height = c.u16(what)?;
+        let cells = usize::from(pattern_width) * usize::from(pattern_height);
+        let angles = read_words(&mut c, cells, what)?;
+        Ok(Self {
+            version,
+            flags,
+            component_indices,
+            pattern_width,
+            pattern_height,
+            angles,
+            trailing: c.rest().to_vec(),
+        })
+    }
+}
+
+impl Serialize for PolarizationPatternBox {
+    type Error = Error;
+
+    fn serialized_len(&self) -> usize {
+        box_len(
+            BOX_HEADER_MIN_SIZE
+                + FULLBOX_EXTRA_SIZE
+                + indices_len(&self.component_indices)
+                + U16_LEN * 2
+                + self.angles.len() * U32_LEN
+                + self.trailing.len(),
+        )
+    }
+
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        let need = self.serialized_len();
+        need_out(buf, need, "PolarizationPatternBox")?;
+        let mut cursor = write_full_box_header(buf, &SPLZ, need, self.version, self.flags, false)?;
+        write_indices(buf, &mut cursor, &self.component_indices)?;
+        put(buf, &mut cursor, &self.pattern_width.to_be_bytes());
+        put(buf, &mut cursor, &self.pattern_height.to_be_bytes());
+        write_words(buf, &mut cursor, &self.angles);
+        put(buf, &mut cursor, &self.trailing);
+        Ok(cursor)
+    }
+}
+
+/// `snuc`, the sensor non-uniformity correction box (6.1.6).
+///
+/// `component_count` and `component_index` are 32 bits, as the specification's
+/// editor's notes state. The gain and offset values are IEEE 754 binary32
+/// numbers kept as their bits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct SensorNonUniformityCorrectionBox {
+    version: u8,
+    flags: u32,
+    component_indices: Vec<u32>,
+    flag_byte: u8,
+    image_width: u32,
+    image_height: u32,
+    gains: Vec<u32>,
+    offsets: Vec<u32>,
+    trailing: Vec<u8>,
+}
+
+impl SensorNonUniformityCorrectionBox {
+    /// Build a version-0 box; `gains` and `offsets` are row-major,
+    /// `image_width * image_height` long.
+    ///
+    /// # Errors
+    /// `Error::InvalidInput` when either table is not that long.
+    pub fn new(
+        component_indices: Vec<u32>,
+        nuc_is_applied: bool,
+        image_width: u32,
+        image_height: u32,
+        gains: &[f32],
+        offsets: &[f32],
+    ) -> Result<Self> {
+        let cells = (image_width as usize).saturating_mul(image_height as usize);
+        if gains.len() != cells || offsets.len() != cells {
+            return Err(Error::InvalidInput("snuc tables"));
+        }
+        Ok(Self {
+            version: 0,
+            flags: 0,
+            component_indices,
+            flag_byte: if nuc_is_applied { TOP_BIT } else { 0 },
+            image_width,
+            image_height,
+            gains: gains.iter().map(|g| g.to_bits()).collect(),
+            offsets: offsets.iter().map(|o| o.to_bits()).collect(),
+            trailing: Vec::new(),
+        })
+    }
+
+    /// The `component_index` list; empty means every component.
+    #[must_use]
+    pub fn component_indices(&self) -> &[u32] {
+        &self.component_indices
+    }
+
+    /// `nuc_is_applied`.
+    #[must_use]
+    pub const fn nuc_is_applied(&self) -> bool {
+        self.flag_byte & TOP_BIT != 0
+    }
+
+    /// The seven reserved bits, as read.
+    #[must_use]
+    pub const fn reserved(&self) -> u8 {
+        self.flag_byte & FLAG_BYTE_RESERVED_MASK
+    }
+
+    /// `image_width`.
+    #[must_use]
+    pub const fn image_width(&self) -> u32 {
+        self.image_width
+    }
+
+    /// `image_height`.
+    #[must_use]
+    pub const fn image_height(&self) -> u32 {
+        self.image_height
+    }
+
+    /// `nuc_gain` values in row-major order.
+    pub fn gains(&self) -> impl Iterator<Item = f32> + '_ {
+        self.gains.iter().map(|b| f32::from_bits(*b))
+    }
+
+    /// `nuc_offset` values in row-major order.
+    pub fn offsets(&self) -> impl Iterator<Item = f32> + '_ {
+        self.offsets.iter().map(|b| f32::from_bits(*b))
+    }
+
+    /// Bytes past the tables, as read.
+    #[must_use]
+    pub fn trailing(&self) -> &[u8] {
+        &self.trailing
+    }
+}
+
+impl<'a> Parse<'a> for SensorNonUniformityCorrectionBox {
+    type Error = Error;
+
+    fn parse(bytes: &'a [u8]) -> Result<Self> {
+        let what = "snuc";
+        let (version, flags, body) = full_box_body(bytes, &SNUC, what)?;
+        let mut c = Reader::new(body);
+        let component_indices = read_indices(&mut c, what)?;
+        let flag_byte = c.u8(what)?;
+        let image_width = c.u32(what)?;
+        let image_height = c.u32(what)?;
+        let cells = (image_width as usize).saturating_mul(image_height as usize);
+        crate::box_support::check_entry_count(c.remaining(), U32_LEN * SNUC_TABLES, cells, what)?;
+        let gains = read_words(&mut c, cells, what)?;
+        let offsets = read_words(&mut c, cells, what)?;
+        Ok(Self {
+            version,
+            flags,
+            component_indices,
+            flag_byte,
+            image_width,
+            image_height,
+            gains,
+            offsets,
+            trailing: c.rest().to_vec(),
+        })
+    }
+}
+
+impl Serialize for SensorNonUniformityCorrectionBox {
+    type Error = Error;
+
+    fn serialized_len(&self) -> usize {
+        box_len(
+            BOX_HEADER_MIN_SIZE
+                + FULLBOX_EXTRA_SIZE
+                + indices_len(&self.component_indices)
+                + U8_LEN
+                + U32_LEN * 2
+                + (self.gains.len() + self.offsets.len()) * U32_LEN
+                + self.trailing.len(),
+        )
+    }
+
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        let need = self.serialized_len();
+        need_out(buf, need, "SensorNonUniformityCorrectionBox")?;
+        let mut cursor = write_full_box_header(buf, &SNUC, need, self.version, self.flags, false)?;
+        write_indices(buf, &mut cursor, &self.component_indices)?;
+        put(buf, &mut cursor, &[self.flag_byte]);
+        put(buf, &mut cursor, &self.image_width.to_be_bytes());
+        put(buf, &mut cursor, &self.image_height.to_be_bytes());
+        write_words(buf, &mut cursor, &self.gains);
+        write_words(buf, &mut cursor, &self.offsets);
+        put(buf, &mut cursor, &self.trailing);
+        Ok(cursor)
+    }
+}
+
+/// `disi`, the disparity information box (6.1.10).
+///
+/// `component_count` and `component_index` are 32 bits, as the specification's
+/// editor's notes state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct DisparityInformationBox {
+    version: u8,
+    flags: u32,
+    component_indices: Vec<u32>,
+    parallax_zero: u16,
+    parallax_scale: u16,
+    dref: u16,
+    wref: u16,
+    trailing: Vec<u8>,
+}
+
+impl DisparityInformationBox {
+    /// Build a version-0 box.
+    #[must_use]
+    pub fn new(
+        component_indices: Vec<u32>,
+        parallax_zero: u16,
+        parallax_scale: u16,
+        dref: u16,
+        wref: u16,
+    ) -> Self {
+        Self {
+            version: 0,
+            flags: 0,
+            component_indices,
+            parallax_zero,
+            parallax_scale,
+            dref,
+            wref,
+            trailing: Vec::new(),
+        }
+    }
+
+    /// The `component_index` list; empty means every disparity component.
+    #[must_use]
+    pub fn component_indices(&self) -> &[u32] {
+        &self.component_indices
+    }
+
+    /// `parallax_zero`.
+    #[must_use]
+    pub const fn parallax_zero(&self) -> u16 {
+        self.parallax_zero
+    }
+
+    /// `parallax_scale`.
+    #[must_use]
+    pub const fn parallax_scale(&self) -> u16 {
+        self.parallax_scale
+    }
+
+    /// `dref`.
+    #[must_use]
+    pub const fn dref(&self) -> u16 {
+        self.dref
+    }
+
+    /// `wref`.
+    #[must_use]
+    pub const fn wref(&self) -> u16 {
+        self.wref
+    }
+
+    /// Bytes past the fields, as read.
+    #[must_use]
+    pub fn trailing(&self) -> &[u8] {
+        &self.trailing
+    }
+}
+
+impl<'a> Parse<'a> for DisparityInformationBox {
+    type Error = Error;
+
+    fn parse(bytes: &'a [u8]) -> Result<Self> {
+        let what = "disi";
+        let (version, flags, body) = full_box_body(bytes, &DISI, what)?;
+        let mut c = Reader::new(body);
+        let component_indices = read_indices(&mut c, what)?;
+        Ok(Self {
+            version,
+            flags,
+            component_indices,
+            parallax_zero: c.u16(what)?,
+            parallax_scale: c.u16(what)?,
+            dref: c.u16(what)?,
+            wref: c.u16(what)?,
+            trailing: c.rest().to_vec(),
+        })
+    }
+}
+
+impl Serialize for DisparityInformationBox {
+    type Error = Error;
+
+    fn serialized_len(&self) -> usize {
+        box_len(
+            BOX_HEADER_MIN_SIZE
+                + FULLBOX_EXTRA_SIZE
+                + indices_len(&self.component_indices)
+                + DISI_FIELDS_LEN
+                + self.trailing.len(),
+        )
+    }
+
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        let need = self.serialized_len();
+        need_out(buf, need, "DisparityInformationBox")?;
+        let mut cursor = write_full_box_header(buf, &DISI, need, self.version, self.flags, false)?;
+        write_indices(buf, &mut cursor, &self.component_indices)?;
+        for v in [
+            self.parallax_zero,
+            self.parallax_scale,
+            self.dref,
+            self.wref,
+        ] {
+            put(buf, &mut cursor, &v.to_be_bytes());
+        }
+        put(buf, &mut cursor, &self.trailing);
+        Ok(cursor)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// FieldInterlaceDescription, ilce, ilcp — 6.2.1, 6.3.1
+// ---------------------------------------------------------------------------
+
+/// `interlace_type` of a [`FieldInterlaceDescription`] (6.2.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub enum InterlaceType {
+    /// 0: a progressive frame.
+    Progressive,
+    /// 1: both fields, each lasting half the sample duration.
+    BothFields,
+    /// 2: a single field.
+    SingleField,
+    /// 3: both fields, co-incident in time (a progressive segmented frame).
+    ProgressiveSegmentedFrame,
+}
+
+impl InterlaceType {
+    const PROGRESSIVE: u8 = 0;
+    const BOTH_FIELDS: u8 = 1;
+    const SINGLE_FIELD: u8 = 2;
+    const SEGMENTED: u8 = 3;
+
+    /// The type a two-bit value names.
+    #[must_use]
+    pub const fn from_bits(bits: u8) -> Self {
+        match bits & INTERLACE_TYPE_MASK {
+            Self::BOTH_FIELDS => Self::BothFields,
+            Self::SINGLE_FIELD => Self::SingleField,
+            Self::SEGMENTED => Self::ProgressiveSegmentedFrame,
+            _ => Self::Progressive,
+        }
+    }
+
+    /// The two-bit value.
+    #[must_use]
+    pub const fn bits(self) -> u8 {
+        match self {
+            Self::Progressive => Self::PROGRESSIVE,
+            Self::BothFields => Self::BOTH_FIELDS,
+            Self::SingleField => Self::SINGLE_FIELD,
+            Self::ProgressiveSegmentedFrame => Self::SEGMENTED,
+        }
+    }
+
+    /// The spec label.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Progressive => "progressive",
+            Self::BothFields => "both fields",
+            Self::SingleField => "single field",
+            Self::ProgressiveSegmentedFrame => "progressive segmented frame",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(InterlaceType);
+
+/// `interlace_type` is the top two bits of the description byte.
+const INTERLACE_TYPE_SHIFT: u32 = 6;
+const INTERLACE_TYPE_MASK: u8 = 0x03;
+const INTERLEAVED_BIT: u8 = 0x20;
+const FIRST_FIELD_BOTTOM_BIT: u8 = 0x10;
+const BOTTOM_FIRST_BIT: u8 = 0x08;
+const INTERLACE_RESERVED_MASK: u8 = 0x07;
+
+/// `FieldInterlaceDescription` (6.2.1): how the fields of an interlaced
+/// sample or item are laid out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct FieldInterlaceDescription {
+    byte: u8,
+}
+
+impl FieldInterlaceDescription {
+    /// Build a description with zero reserved bits.
+    #[must_use]
+    pub const fn new(
+        interlace_type: InterlaceType,
+        interleaved: bool,
+        first_field_type: bool,
+        bottom_first: bool,
+    ) -> Self {
+        let mut byte = interlace_type.bits() << INTERLACE_TYPE_SHIFT;
+        if interleaved {
+            byte |= INTERLEAVED_BIT;
+        }
+        if first_field_type {
+            byte |= FIRST_FIELD_BOTTOM_BIT;
+        }
+        if bottom_first {
+            byte |= BOTTOM_FIRST_BIT;
+        }
+        Self { byte }
+    }
+
+    /// `interlace_type`.
+    #[must_use]
+    pub const fn interlace_type(&self) -> InterlaceType {
+        InterlaceType::from_bits(self.byte >> INTERLACE_TYPE_SHIFT)
+    }
+
+    /// `interleaved`: the lines of the two fields alternate.
+    #[must_use]
+    pub const fn interleaved(&self) -> bool {
+        self.byte & INTERLEAVED_BIT != 0
+    }
+
+    /// `first_field_type`: the first field in the data is the bottom field.
+    #[must_use]
+    pub const fn first_field_type(&self) -> bool {
+        self.byte & FIRST_FIELD_BOTTOM_BIT != 0
+    }
+
+    /// `bottom_first`: the bottom field is presented first.
+    #[must_use]
+    pub const fn bottom_first(&self) -> bool {
+        self.byte & BOTTOM_FIRST_BIT != 0
+    }
+
+    /// The three reserved bits, as read.
+    #[must_use]
+    pub const fn reserved(&self) -> u8 {
+        self.byte & INTERLACE_RESERVED_MASK
+    }
+
+    pub(crate) const fn from_byte(byte: u8) -> Self {
+        Self { byte }
+    }
+
+    pub(crate) const fn to_byte(self) -> u8 {
+        self.byte
+    }
+}
+
+/// `ilcp`, the field interlace item property (6.3.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct FieldInterlaceProperty {
+    description: FieldInterlaceDescription,
+    trailing: Vec<u8>,
+}
+
+impl FieldInterlaceProperty {
+    /// Build the property.
+    #[must_use]
+    pub fn new(description: FieldInterlaceDescription) -> Self {
+        Self {
+            description,
+            trailing: Vec::new(),
+        }
+    }
+
+    /// `interlace_description`.
+    #[must_use]
+    pub const fn description(&self) -> FieldInterlaceDescription {
+        self.description
+    }
+
+    /// Bytes past the description, as read.
+    #[must_use]
+    pub fn trailing(&self) -> &[u8] {
+        &self.trailing
+    }
+}
+
+impl<'a> Parse<'a> for FieldInterlaceProperty {
+    type Error = Error;
+
+    fn parse(bytes: &'a [u8]) -> Result<Self> {
+        let what = "ilcp";
+        let body = body_of(bytes, &ILCP, what)?;
+        let mut c = Reader::new(body);
+        let byte = c.u8(what)?;
+        Ok(Self {
+            description: FieldInterlaceDescription::from_byte(byte),
+            trailing: c.rest().to_vec(),
+        })
+    }
+}
+
+impl Serialize for FieldInterlaceProperty {
+    type Error = Error;
+
+    fn serialized_len(&self) -> usize {
+        box_len(BOX_HEADER_MIN_SIZE + U8_LEN + self.trailing.len())
+    }
+
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        let need = self.serialized_len();
+        need_out(buf, need, "FieldInterlaceProperty")?;
+        let mut cursor = write_box_header(buf, &ILCP, need)?;
+        put(buf, &mut cursor, &[self.description.to_byte()]);
+        put(buf, &mut cursor, &self.trailing);
+        Ok(cursor)
+    }
+}
+
+// ---------------------------------------------------------------------------
 // The property set and the sample entry
 // ---------------------------------------------------------------------------
 
@@ -1282,6 +2142,16 @@ pub enum UncvProperty {
     ChromaLocation(ChromaLocationBox),
     /// `fpac`.
     FramePacking(FramePackingInfoBox),
+    /// `clev`.
+    ReferenceLevel(ComponentReferenceLevelBox),
+    /// `splz`.
+    PolarizationPattern(PolarizationPatternBox),
+    /// `snuc`.
+    NonUniformityCorrection(SensorNonUniformityCorrectionBox),
+    /// `disi`.
+    DisparityInformation(DisparityInformationBox),
+    /// `ilcp`.
+    FieldInterlace(FieldInterlaceProperty),
 }
 
 impl UncvProperty {
@@ -1296,6 +2166,11 @@ impl UncvProperty {
             Self::BadPixels(_) => "sbpm",
             Self::ChromaLocation(_) => "cloc",
             Self::FramePacking(_) => "fpac",
+            Self::ReferenceLevel(_) => "clev",
+            Self::PolarizationPattern(_) => "splz",
+            Self::NonUniformityCorrection(_) => "snuc",
+            Self::DisparityInformation(_) => "disi",
+            Self::FieldInterlace(_) => "ilcp",
         }
     }
 
@@ -1310,6 +2185,11 @@ impl UncvProperty {
             Self::BadPixels(_) => SBPM,
             Self::ChromaLocation(_) => CLOC,
             Self::FramePacking(_) => FPAC,
+            Self::ReferenceLevel(_) => CLEV,
+            Self::PolarizationPattern(_) => SPLZ,
+            Self::NonUniformityCorrection(_) => SNUC,
+            Self::DisparityInformation(_) => DISI,
+            Self::FieldInterlace(_) => ILCP,
         }
     }
 
@@ -1318,7 +2198,18 @@ impl UncvProperty {
     pub fn is_uncv_box(fourcc: &[u8; BOX_TYPE_SIZE]) -> bool {
         matches!(
             fourcc,
-            b"cmpd" | b"uncC" | b"cpal" | b"cpat" | b"sbpm" | b"cloc" | b"fpac"
+            b"cmpd"
+                | b"uncC"
+                | b"cpal"
+                | b"cpat"
+                | b"sbpm"
+                | b"cloc"
+                | b"fpac"
+                | b"clev"
+                | b"splz"
+                | b"snuc"
+                | b"disi"
+                | b"ilcp"
         )
     }
 }
@@ -1338,6 +2229,13 @@ impl<'a> Parse<'a> for UncvProperty {
             b"sbpm" => Self::BadPixels(SensorBadPixelsMapBox::parse(bytes)?),
             b"cloc" => Self::ChromaLocation(ChromaLocationBox::parse(bytes)?),
             b"fpac" => Self::FramePacking(FramePackingInfoBox::parse(bytes)?),
+            b"clev" => Self::ReferenceLevel(ComponentReferenceLevelBox::parse(bytes)?),
+            b"splz" => Self::PolarizationPattern(PolarizationPatternBox::parse(bytes)?),
+            b"snuc" => {
+                Self::NonUniformityCorrection(SensorNonUniformityCorrectionBox::parse(bytes)?)
+            }
+            b"disi" => Self::DisparityInformation(DisparityInformationBox::parse(bytes)?),
+            b"ilcp" => Self::FieldInterlace(FieldInterlaceProperty::parse(bytes)?),
             _ => return Err(Error::InvalidInput("not an uncompressed-video box")),
         })
     }
@@ -1355,6 +2253,11 @@ impl Serialize for UncvProperty {
             Self::BadPixels(b) => b.serialized_len(),
             Self::ChromaLocation(b) => b.serialized_len(),
             Self::FramePacking(b) => b.serialized_len(),
+            Self::ReferenceLevel(b) => b.serialized_len(),
+            Self::PolarizationPattern(b) => b.serialized_len(),
+            Self::NonUniformityCorrection(b) => b.serialized_len(),
+            Self::DisparityInformation(b) => b.serialized_len(),
+            Self::FieldInterlace(b) => b.serialized_len(),
         }
     }
 
@@ -1367,6 +2270,11 @@ impl Serialize for UncvProperty {
             Self::BadPixels(b) => b.serialize_into(buf),
             Self::ChromaLocation(b) => b.serialize_into(buf),
             Self::FramePacking(b) => b.serialize_into(buf),
+            Self::ReferenceLevel(b) => b.serialize_into(buf),
+            Self::PolarizationPattern(b) => b.serialize_into(buf),
+            Self::NonUniformityCorrection(b) => b.serialize_into(buf),
+            Self::DisparityInformation(b) => b.serialize_into(buf),
+            Self::FieldInterlace(b) => b.serialize_into(buf),
         }
     }
 }

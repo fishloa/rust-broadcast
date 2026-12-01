@@ -188,7 +188,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `data-references.csv` | 4 | 4 | 0 | 0 | 0 |
 | `entity-groups.csv` | 29 | 24 | 2 | 3 | 0 |
 | `handlers.csv` | 49 | 30 | 9 | 10 | 0 |
-| `item-properties.csv` | 85 | 55 | 9 | 21 | 0 |
+| `item-properties.csv` | 85 | 60 | 4 | 21 | 0 |
 | `item-references.csv` | 19 | 18 | 0 | 1 | 0 |
 | `item-types.csv` | 27 | 22 | 0 | 5 | 0 |
 | `key-namespaces.csv` | 4 | 4 | 0 | 0 | 0 |
@@ -196,19 +196,19 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `multiview-attributes.csv` | 14 | 9 | 2 | 0 | 3 |
 | `oti.csv` | 55 | 0 | 0 | 0 | 55 |
 | `sample-entries.csv` | 191 | 134 | 14 | 43 | 0 |
-| `sample-entries-boxes.csv` | 100 | 55 | 21 | 24 | 0 |
+| `sample-entries-boxes.csv` | 100 | 59 | 17 | 24 | 0 |
 | `sample-entries-qt.csv` | 59 | 45 | 0 | 14 | 0 |
-| `sample-groups.csv` | 67 | 58 | 3 | 6 | 0 |
+| `sample-groups.csv` | 67 | 59 | 2 | 6 | 0 |
 | `schemes.csv` | 24 | 8 | 0 | 16 | 0 |
 | `stream-types.csv` | 15 | 0 | 0 | 0 | 15 |
 | `textualcontent.csv` | 25 | 0 | 0 | 0 | 25 |
-| `track-groups.csv` | 10 | 5 | 4 | 1 | 0 |
+| `track-groups.csv` | 10 | 7 | 2 | 1 | 0 |
 | `track-references.csv` | 44 | 35 | 5 | 4 | 0 |
 | `track-references-qt.csv` | 5 | 5 | 0 | 0 | 0 |
 | `track-selection.csv` | 18 | 17 | 0 | 1 | 0 |
 | `uncv-profiles.csv` | 17 | 0 | 0 | 0 | 17 |
 | `unlisted.csv` | 61 | 45 | 1 | 8 | 7 |
-| **Total** | 1566 | 944 | 108 | 359 | 155 |
+| **Total** | 1566 | 956 | 96 | 359 | 155 |
 
 Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown as
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code
@@ -241,7 +241,6 @@ being findable free is not the same as that document defining the code.
 | V3C-SYS | 32 |
 | Apple | 29 |
 | NALu Video | 23 |
-| UNCV | 12 |
 | MPEG-H | 4 |
 | 3GPP2 | 1 |
 | HEIF | 1 |
