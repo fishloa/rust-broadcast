@@ -172,7 +172,7 @@ fn carriages_without_a_vp8_mapping_refuse_with_a_typed_error() {
     );
     let mut flv = transmux::FlvMuxStage::new();
     assert!(crate::mux_bytes::mux_result(&mut flv, &video_only).is_err());
-    let smooth = crate::packagers::smooth(&transmux::SmoothPackager::default(), &video_only);
+    let smooth = crate::packagers::smooth(&transmux::SmoothPackager, &video_only);
     assert!(
         matches!(smooth, Err(transmux::Error::InvalidInput(_))),
         "{smooth:?}"

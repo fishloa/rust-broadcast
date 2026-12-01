@@ -52,6 +52,7 @@ fn video_spec(track_id: u32) -> TrackSpec {
         TrackId::new(track_id),
         broadcast_core::timescale::Timescale::try_new(TIMESCALE).expect("timescale"),
         CodecConfig::Vp8 {
+            config: transmux::matroska_demux::webm_vpcc(),
             width: 1280,
             height: 720,
         },
