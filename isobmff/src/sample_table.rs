@@ -190,6 +190,7 @@ struct Pos {
     chunk_cursor: u64,
     stsc_run: usize,
     stss_pos: usize,
+    senc_offset: usize,
 }
 
 /// Where one track's typed sample-table children sit inside its
@@ -571,7 +572,7 @@ pub struct CursorState {
     file_len: Option<u64>,
     pos: Pos,
     done: bool,
-    aux: Option<Vec<crate::writer::SampleAux>>,
+    aux: Option<ProgressiveAux>,
     keys: Option<crate::seig::KeyGroups>,
 }
 
@@ -733,6 +734,7 @@ impl CursorState {
                 chunk_cursor: 0,
                 stsc_run: 0,
                 stss_pos: 0,
+                senc_offset: 0,
             },
             done: false,
             aux,
@@ -838,9 +840,17 @@ impl CursorState {
             None => None,
         };
         let aux = match per_sample_iv_size {
-            Some(iv_size) => progressive_aux(stbl, iv_size, keys.as_ref(), total)
-                .ok()
-                .flatten(),
+            Some(iv_size) => match progressive_aux(stbl, iv_size, keys.as_ref(), total) {
+                Ok(aux) => aux,
+                Err(_) => {
+                    defects.push(SampleTableDefect {
+                        fourcc: *b"senc",
+                        kind: SampleTableDefectKind::Ignored,
+                        dropped: u64::from(total),
+                    });
+                    None
+                }
+            },
             None => None,
         };
         let mut state = Self {
@@ -861,6 +871,7 @@ impl CursorState {
                 chunk_cursor: 0,
                 stsc_run: 0,
                 stss_pos: 0,
+                senc_offset: 0,
             },
             done: false,
             aux,
@@ -996,6 +1007,7 @@ impl CursorState {
             chunk_cursor: 0,
             stsc_run: 0,
             stss_pos: 0,
+            senc_offset: crate::cenc::SencEntries::FIRST_ENTRY,
         };
         if let Some(stts) = stts {
             self.advance_stts_run(stts, &mut pos);
@@ -1107,6 +1119,25 @@ impl CursorState {
         Ok(stss.entries.get(self.pos.stss_pos).copied() == Some(index))
     }
 
+    fn aux_iv_size(&self, aux: ProgressiveAux) -> Result<usize> {
+        Ok(usize::from(
+            crate::seig::entry_for(self.pos.sample, self.keys.as_ref())?
+                .map_or(aux.default_iv_size, |entry| entry.per_sample_iv_size()),
+        ))
+    }
+
+    fn current_aux(&self, stbl: &SampleTableBox) -> Result<Option<crate::writer::SampleAux>> {
+        let Some(aux) = self.aux else {
+            return Ok(None);
+        };
+        let senc = aux.senc(stbl)?;
+        let (entry, _) = senc.entry_at(self.pos.senc_offset, self.aux_iv_size(aux)?)?;
+        Ok(Some(crate::writer::SampleAux {
+            initialization_vector: entry.initialization_vector,
+            subsamples: entry.subsamples,
+        }))
+    }
+
     fn sample_ref(&self, stbl: &SampleTableBox) -> Result<SampleRef> {
         let size = self.layout.size_table(stbl)?.size(self.pos.sample)?;
         let offset = self.pos.chunk_cursor;
@@ -1120,11 +1151,7 @@ impl CursorState {
             offset,
             size,
             description_index: self.current_description_index(stbl)?,
-            aux: self
-                .aux
-                .as_ref()
-                .and_then(|aux| aux.get(self.pos.sample as usize))
-                .cloned(),
+            aux: self.current_aux(stbl)?,
             location: SampleLocation::ThisFile,
             encryption_group: crate::seig::entry_for(self.pos.sample, self.keys.as_ref())?.cloned(),
         })
@@ -1163,6 +1190,11 @@ impl CursorState {
             .decode_time
             .checked_add(u64::from(duration))
             .ok_or(Error::InvalidInput("decode time overflow"))?;
+        if let Some(aux) = self.aux {
+            pos.senc_offset = aux
+                .senc(stbl)?
+                .skip(pos.senc_offset, self.aux_iv_size(aux)?)?;
+        }
         pos.sample += 1;
         if pos.stts_left > 0 {
             pos.stts_left -= 1;
@@ -1546,67 +1578,67 @@ pub(crate) fn stbl_key_groups(stbl: &SampleTableBox) -> Result<Option<crate::sei
     }))
 }
 
-/// Offset of `sample_count` in a `senc` box: after the header and the full-box
-/// version and flags.
-const SENC_SAMPLE_COUNT_OFFSET: usize = BOX_HEADER_MIN_SIZE + crate::box_types::FULLBOX_EXTRA_SIZE;
+/// Where a progressive protected track's `stbl`-level `senc` sits, read in
+/// place one entry at a time (ISO/IEC 23001-7 §12.3).
+#[derive(Debug, Clone, Copy)]
+struct ProgressiveAux {
+    child: usize,
+    default_iv_size: u8,
+}
+
+impl ProgressiveAux {
+    fn senc<'a>(&self, stbl: &'a SampleTableBox) -> Result<crate::cenc::SencEntries<'a>> {
+        match stbl.children.get(self.child) {
+            Some(StblChild::Opaque(bytes)) => crate::cenc::SencEntries::open(bytes),
+            _ => Err(Error::InvalidInput(
+                "senc box missing from the sample table",
+            )),
+        }
+    }
+}
 
 /// The `stbl`-level `senc` of a progressive protected track, one entry per
-/// declared sample (ISO/IEC 23001-7 §12.3); a sample in a `seig` group carries
-/// that group's IV width.
+/// declared sample; a sample in a `seig` group carries that group's IV width.
+/// Every entry is walked once, without building any, so a short or
+/// inconsistent box is refused before a sample is yielded.
 fn progressive_aux(
     stbl: &SampleTableBox,
     per_sample_iv_size: u8,
     keys: Option<&crate::seig::KeyGroups>,
     total_samples: u32,
-) -> Result<Option<Vec<crate::writer::SampleAux>>> {
-    let senc = stbl.children.iter().find_map(|child| match child {
-        StblChild::Opaque(bytes)
-            if bytes.len() >= BOX_HEADER_MIN_SIZE
-                && bytes[BOX_TYPE_SIZE..BOX_HEADER_MIN_SIZE] == crate::cenc::SENC =>
-        {
-            Some(bytes.as_slice())
+) -> Result<Option<ProgressiveAux>> {
+    let child = stbl.children.iter().position(|child| match child {
+        StblChild::Opaque(bytes) => {
+            bytes.len() >= BOX_HEADER_MIN_SIZE
+                && bytes[BOX_TYPE_SIZE..BOX_HEADER_MIN_SIZE] == crate::cenc::SENC
         }
-        _ => None,
+        _ => false,
     });
-    let Some(senc) = senc else {
+    let Some(child) = child else {
         return Ok(None);
     };
-    let declared = senc
-        .get(SENC_SAMPLE_COUNT_OFFSET..SENC_SAMPLE_COUNT_OFFSET + core::mem::size_of::<u32>())
-        .and_then(|bytes| bytes.try_into().ok())
-        .map(u32::from_be_bytes);
-    if declared != Some(total_samples) {
-        return Err(Error::InvalidInput(
-            "progressive senc entry count does not match the sample count",
-        ));
-    }
-    let parsed = match keys {
-        None => crate::cenc::SampleEncryptionBox::parse_box(senc, per_sample_iv_size)?,
-        Some(keys) => {
-            let sizes = (0..total_samples)
-                .map(|sample| {
-                    Ok(crate::seig::entry_for(sample, Some(keys))?
-                        .map_or(per_sample_iv_size, |entry| entry.per_sample_iv_size()))
-                })
-                .collect::<Result<Vec<u8>>>()?;
-            crate::cenc::SampleEncryptionBox::parse_box_sized(senc, per_sample_iv_size, &sizes)?
-        }
+    let aux = ProgressiveAux {
+        child,
+        default_iv_size: per_sample_iv_size,
     };
-    if parsed.entries.len() != total_samples as usize {
+    let senc = aux.senc(stbl)?;
+    if senc.count() != total_samples {
         return Err(Error::InvalidInput(
             "progressive senc entry count does not match the sample count",
         ));
     }
-    Ok(Some(
-        parsed
-            .entries
-            .into_iter()
-            .map(|entry| crate::writer::SampleAux {
-                initialization_vector: entry.initialization_vector,
-                subsamples: entry.subsamples,
-            })
-            .collect(),
-    ))
+    if keys.is_none() && per_sample_iv_size == 0 && !senc.uses_subsamples() && total_samples != 0 {
+        return Err(Error::InvalidInput(
+            "senc declares samples but carries no per-sample data",
+        ));
+    }
+    let mut offset = crate::cenc::SencEntries::FIRST_ENTRY;
+    for sample in 0..total_samples {
+        let iv_size = crate::seig::entry_for(sample, keys)?
+            .map_or(per_sample_iv_size, |entry| entry.per_sample_iv_size());
+        offset = senc.skip(offset, usize::from(iv_size))?;
+    }
+    Ok(Some(aux))
 }
 
 #[cfg(test)]
@@ -1659,5 +1691,87 @@ mod builder_tests {
             })
             .collect();
         assert_eq!(entries, alloc::vec![(1, 5, 1), (3, 3, 1), (4, 5, 1)]);
+    }
+}
+
+#[cfg(test)]
+mod tolerant_senc_tests {
+    use super::*;
+    use crate::init_segment::{ChunkOffsetBox, SampleSizeBox, SampleToChunkBox, StscEntry};
+    use crate::timing::SttsEntry;
+
+    const SAMPLES: u32 = 4;
+    const IV_SIZE: u8 = 8;
+    const SENC_ENTRY_COUNT_SHORT_BY: u32 = 1;
+
+    fn stbl_with_senc(declared: u32) -> SampleTableBox {
+        let mut senc = Vec::new();
+        senc.extend_from_slice(&[0, 0, 0, 0]);
+        senc.extend_from_slice(&crate::cenc::SENC);
+        senc.extend_from_slice(&[0, 0, 0, 0]);
+        senc.extend_from_slice(&declared.to_be_bytes());
+        senc.extend_from_slice(&[0; IV_SIZE as usize * SAMPLES as usize]);
+        let len = u32::try_from(senc.len()).unwrap_or(u32::MAX);
+        senc[..BOX_TYPE_SIZE].copy_from_slice(&len.to_be_bytes());
+        SampleTableBox {
+            children: alloc::vec![
+                StblChild::Stts(TimeToSampleBox {
+                    version: 0,
+                    flags: 0,
+                    entries: alloc::vec![SttsEntry {
+                        sample_count: SAMPLES,
+                        sample_delta: 1,
+                    }],
+                }),
+                StblChild::Stsc(SampleToChunkBox {
+                    version: 0,
+                    flags: 0,
+                    entries: alloc::vec![StscEntry {
+                        first_chunk: 1,
+                        samples_per_chunk: SAMPLES,
+                        sample_description_index: 1,
+                    }],
+                }),
+                StblChild::Stsz(SampleSizeBox::new(0, 0, 1, SAMPLES, Vec::new())),
+                StblChild::Stco(ChunkOffsetBox {
+                    version: 0,
+                    flags: 0,
+                    entries: alloc::vec![0],
+                }),
+                StblChild::Opaque(senc),
+            ],
+        }
+    }
+
+    fn defects(declared: u32) -> Vec<SampleTableDefect> {
+        let limits = Limits::for_slice(1 << 20);
+        let (state, defects) = CursorState::tolerant(
+            &stbl_with_senc(declared),
+            TrackId::new(1),
+            &limits,
+            Some(1 << 20),
+            Some(IV_SIZE),
+        )
+        .expect("tolerant walk");
+        assert!(state.is_some(), "the samples stay addressable");
+        defects
+    }
+
+    #[test]
+    fn a_consistent_senc_reports_nothing() {
+        assert!(defects(SAMPLES).is_empty());
+    }
+
+    #[test]
+    fn an_unusable_senc_is_reported_not_swallowed() {
+        let reported = defects(SAMPLES - SENC_ENTRY_COUNT_SHORT_BY);
+        assert_eq!(
+            reported,
+            alloc::vec![SampleTableDefect {
+                fourcc: *b"senc",
+                kind: SampleTableDefectKind::Ignored,
+                dropped: u64::from(SAMPLES),
+            }]
+        );
     }
 }
