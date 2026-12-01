@@ -130,28 +130,48 @@ const DASH_BOUNDS: broadcast_client::DashBounds = broadcast_client::DashBounds {
     max_remembered_done: 4096,
 };
 
-/// Default Smooth engine numbers: the manifest bounds (a manifest is XML, so the XML
-/// element, depth and attribute caps; the attribute cap admits twice the largest
-/// `CodecPrivateData`), the live join distance, the fragment and plan caps and the
-/// refresh clamps.
+/// Elements the Smooth manifest may hold.
+pub const DEFAULT_SMOOTH_MAX_ELEMENTS: usize = 100_000;
+/// Deepest element nesting the Smooth manifest may have.
+pub const DEFAULT_SMOOTH_MAX_DEPTH: usize = 32;
+/// Attributes on one Smooth manifest element.
+pub const DEFAULT_SMOOTH_MAX_ATTRIBUTES: usize = 256;
+/// Longest Smooth manifest attribute value: twice the largest `CodecPrivateData`.
+pub const DEFAULT_SMOOTH_MAX_ATTRIBUTE_BYTES: usize = 128 * 1024;
+/// Fragments before the live edge a Smooth live join starts at.
+pub const DEFAULT_SMOOTH_LIVE_JOIN_FRAGMENTS: usize = 2;
+/// Consecutive refreshes lacking a Smooth stream before it is abandoned.
+pub const DEFAULT_SMOOTH_MAX_REFRESH_MISSES: u32 = 5;
+/// Smooth fragment bytes held back until every stream has announced its track id.
+pub const DEFAULT_SMOOTH_MAX_HELD_BYTES: usize = 32 * 1024 * 1024;
+/// Longest Smooth fragment body accepted.
+pub const DEFAULT_SMOOTH_MAX_FRAGMENT_BYTES: usize = 16 * 1024 * 1024;
+/// Chunks one Smooth stream's plan may hold.
+pub const DEFAULT_SMOOTH_MAX_PLAN_LEN: usize = 10_000;
+/// Shortest Smooth live manifest refresh wait.
+pub const DEFAULT_SMOOTH_REFRESH_MIN: Duration = Duration::from_millis(500);
+/// Longest Smooth live manifest refresh wait.
+pub const DEFAULT_SMOOTH_REFRESH_MAX: Duration = Duration::from_secs(5);
+
+/// Default Smooth engine numbers.
 pub fn smooth_tuning() -> smooth_runtime::SmoothTuning {
     smooth_runtime::SmoothTuning {
         manifest_xml: broadcast_common::xml_chars::XmlLimits {
             max_bytes: DEFAULT_MAX_MANIFEST_BYTES,
-            max_depth: 32,
-            max_elements: 100_000,
-            max_attribute_bytes: 128 * 1024,
-            max_attributes: 256,
+            max_depth: DEFAULT_SMOOTH_MAX_DEPTH,
+            max_elements: DEFAULT_SMOOTH_MAX_ELEMENTS,
+            max_attribute_bytes: DEFAULT_SMOOTH_MAX_ATTRIBUTE_BYTES,
+            max_attributes: DEFAULT_SMOOTH_MAX_ATTRIBUTES,
         },
-        live_join_fragments: 2,
+        live_join_fragments: DEFAULT_SMOOTH_LIVE_JOIN_FRAGMENTS,
         max_fragment_failures: DEFAULT_MAX_SEGMENT_FAILURES,
         max_manifest_failures: DEFAULT_MAX_KEY_FAILURES,
-        max_refresh_misses: 5,
-        max_held_bytes: 32 * 1024 * 1024,
-        max_fragment_bytes: 16 * 1024 * 1024,
-        max_plan_len: 10_000,
-        refresh_min: Duration::from_millis(500),
-        refresh_max: Duration::from_secs(5),
+        max_refresh_misses: DEFAULT_SMOOTH_MAX_REFRESH_MISSES,
+        max_held_bytes: DEFAULT_SMOOTH_MAX_HELD_BYTES,
+        max_fragment_bytes: DEFAULT_SMOOTH_MAX_FRAGMENT_BYTES,
+        max_plan_len: DEFAULT_SMOOTH_MAX_PLAN_LEN,
+        refresh_min: DEFAULT_SMOOTH_REFRESH_MIN,
+        refresh_max: DEFAULT_SMOOTH_REFRESH_MAX,
     }
 }
 
