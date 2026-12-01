@@ -286,7 +286,7 @@ struct ParsedWhepOffer {
     mid: String,
     candidates: Vec<String>,
     /// The offer's `a=setup` value (`"active"`/`"passive"`/`"actpass"`), if
-    /// present — drives [`choose_setup_role`].
+    /// present — drives `webrtc_runtime::offer::negotiate_setup`.
     setup: Option<String>,
     /// The payload type this route will answer with: the first `m=video`
     /// `fmt` entry whose `a=rtpmap` names H.264.
