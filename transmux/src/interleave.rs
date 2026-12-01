@@ -7,33 +7,6 @@
 //! stage is that merge, and the only one in the workspace: it speaks
 //! [`MuxInput`] on both sides, so it composes in front of a muxer, through
 //! [`MuxChain`](crate::mux_stage::MuxChain) or on its own.
-//!
-//! # Order
-//!
-//! Samples leave in ascending decode time. Times compare exactly across track
-//! timescales (a rational comparison, never a rounded unit); equal times
-//! leave in track announcement order, then in arrival order. A sample with no
-//! `dts` placed after the track's timed samples takes the track's running
-//! decode time; one that arrives before the track's first timed sample is held
-//! until that sample fixes where the head plays.
-//!
-//! # Release
-//!
-//! A held sample is released once no sample still to arrive could precede it:
-//! every other live track either has a sample queued or has been seen past
-//! the candidate's decode time (the end of its last sample).
-//!
-//! # Bound
-//!
-//! The hold is the caller's ([`InterleaveLimits`]). A track that stays silent
-//! would otherwise stall the merge for ever, so when either limit is reached
-//! the earliest held sample is released out of turn and the event is
-//! reported through [`InterleaveStage::take_damage`]: nothing is dropped and
-//! nothing is held without bound.
-//!
-//! [`MuxInput::Discontinuity`], [`MuxInput::Flush`] and
-//! [`MuxInput::TrackRemoved`] release everything held, in order, and then
-//! pass through; [`Stage::finish`] releases everything held.
 
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
@@ -193,8 +166,32 @@ fn duration_ticks(sample: &Sample) -> i64 {
 
 /// A stage that merges the samples of several tracks into decode order.
 ///
-/// See the [module documentation](self) for the order, the release rule and
-/// the bound.
+/// # Order
+///
+/// Samples leave in ascending decode time. Times compare exactly across track
+/// timescales (a rational comparison, never a rounded unit); equal times
+/// leave in track announcement order, then in arrival order. A sample with no
+/// `dts` placed after the track's timed samples takes the track's running
+/// decode time; one that arrives before the track's first timed sample is held
+/// until that sample fixes where the head plays.
+///
+/// # Release
+///
+/// A held sample is released once no sample still to arrive could precede it:
+/// every other live track either has a sample queued or has been seen past
+/// the candidate's decode time (the end of its last sample).
+///
+/// # Bound
+///
+/// The hold is the caller's ([`InterleaveLimits`]). A track that stays silent
+/// would otherwise stall the merge for ever, so when either limit is reached
+/// the earliest held sample is released out of turn and the event is
+/// reported through [`InterleaveStage::take_damage`]: nothing is dropped and
+/// nothing is held without bound.
+///
+/// [`MuxInput::Discontinuity`], [`MuxInput::Flush`] and
+/// [`MuxInput::TrackRemoved`] release everything held, in order, and then
+/// pass through; [`Stage::finish`] releases everything held.
 #[derive(Debug)]
 pub struct InterleaveStage {
     limits: InterleaveLimits,
