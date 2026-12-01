@@ -4,7 +4,7 @@
 #![cfg(feature = "media")]
 
 use webrtc_runtime::media::SetupRole;
-use webrtc_runtime::offer::{OfferError, ParsedOffer, negotiate_setup};
+use webrtc_runtime::offer::{Error, ParsedOffer, negotiate_setup};
 
 const FINGERPRINT: &str = "sha-256 00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:\
 00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF";
@@ -71,26 +71,26 @@ fn what_a_route_refuses_is_a_typed_error() {
     let err = |offer: &str| ParsedOffer::parse(offer).expect_err("refused");
     assert_eq!(
         err(&OFFER.replace("a=ice-ufrag:abcd\r\n", "")),
-        OfferError::NoIceUfrag
+        Error::NoIceUfrag
     );
     assert_eq!(
         err(&OFFER.replace("a=ice-pwd:abcdefghijklmnopqrstuvwx\r\n", "")),
-        OfferError::NoIcePwd
+        Error::NoIcePwd
     );
     assert_eq!(
         err(&OFFER.replace("a=fingerprint:", "a=other:")),
-        OfferError::NoFingerprint
+        Error::NoFingerprint
     );
-    assert_eq!(err(&OFFER.replace("H264", "VP8")), OfferError::NoH264);
+    assert_eq!(err(&OFFER.replace("H264", "VP8")), Error::NoH264);
     let with_audio = OFFER.replace("m=video 9", "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\nm=video 9");
     assert_eq!(
         err(&with_audio),
-        OfferError::Sections {
+        Error::Sections {
             sections: 2,
             video: 1
         }
     );
-    assert!(matches!(err("not sdp"), OfferError::Parse(_)));
+    assert!(matches!(err("not sdp"), Error::Parse(_)));
 }
 
 #[test]
@@ -99,4 +99,10 @@ fn the_role_chosen_is_the_complement_of_an_explicit_offer() {
     assert_eq!(negotiate_setup(Some("passive")), SetupRole::Active);
     assert_eq!(negotiate_setup(Some("actpass")), SetupRole::Passive);
     assert_eq!(negotiate_setup(None), SetupRole::Passive);
+}
+
+#[test]
+fn the_ice_password_never_renders_in_debug() {
+    let parsed = ParsedOffer::parse(OFFER).expect("parse");
+    assert!(!format!("{parsed:?}").contains("abcdefghijklmnopqrstuvwx"));
 }

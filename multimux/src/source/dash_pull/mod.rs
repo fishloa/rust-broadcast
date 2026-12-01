@@ -42,11 +42,14 @@ mod tests;
 const MAX_SEGMENT_FAILURES: u32 = 4;
 /// Consecutive failures of one init or index resource before the attempt ends.
 const MAX_INIT_FAILURES: u32 = 4;
+/// How many ways the in-flight budget is shared: the segments' share is one of these.
+const SEGMENT_WINDOW_SHARE: usize = 2;
+
 /// Segment requests kept outstanding by the session, half of
 /// [`crate::source::PullLimits::max_inflight_fetches`], which leaves room for the MPD, the inits
 /// and the `UTCTiming` requests.
 fn segment_window(limits: &crate::source::PullLimits) -> usize {
-    (limits.max_inflight_fetches / 2).max(1)
+    (limits.max_inflight_fetches / SEGMENT_WINDOW_SHARE).max(1)
 }
 const WHAT: &str = "dash-pull";
 

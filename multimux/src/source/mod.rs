@@ -176,12 +176,17 @@ pub struct PullLimits {
     pub live_event_queue_bytes: usize,
 }
 
+/// Whole bodies a segmented input's queue holds: the one being delivered and the
+/// next arriving.
+const SEGMENTED_QUEUE_BODIES: usize = 2;
+
 impl PullLimits {
     /// Sample bytes a segmented pull input's session may hold queued for the
     /// host: one whole [`Self::max_http_body_bytes`] segment being delivered
     /// while the next arrives.
     pub(crate) fn segmented_event_queue_bytes(&self) -> usize {
-        self.max_http_body_bytes.saturating_mul(2)
+        self.max_http_body_bytes
+            .saturating_mul(SEGMENTED_QUEUE_BODIES)
     }
 }
 

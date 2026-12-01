@@ -33,14 +33,14 @@ const H264_ENCODING_NAME: &str = "H264";
 /// Why an offer could not be read.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
-pub enum OfferError {
+pub enum Error {
     /// The text is not a session description.
     #[error("parse offer: {0}")]
     Parse(String),
     /// The offer has something other than exactly one `m=video` section.
     #[error(
-        "this route accepts exactly one m=video section and nothing else; offer had {sections} \
-         total section(s), {video} of them video"
+        "this route accepts exactly one video media section and nothing else; offer had \
+         {sections} total section(s), {video} of them video"
     )]
     Sections {
         /// Media sections in the offer.
@@ -60,12 +60,12 @@ pub enum OfferError {
     NoFingerprint,
     /// No payload type of the `m=video` section is named H.264 by an
     /// `a=rtpmap`.
-    #[error("m=video has no H.264 (a=rtpmap naming H264) payload type")]
+    #[error("the video media section has no H.264 (a=rtpmap naming H264) payload type")]
     NoH264,
 }
 
 /// One parsed offer: what a WHIP or WHEP answer is built from.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 #[non_exhaustive]
 pub struct ParsedOffer {
     /// The offer's `a=ice-ufrag`, from the media section or else the session.
@@ -89,6 +89,22 @@ pub struct ParsedOffer {
     pub media: Media,
 }
 
+/// Manual `Debug`: the ICE password is a secret and never renders.
+impl core::fmt::Debug for ParsedOffer {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("ParsedOffer")
+            .field("remote_ufrag", &self.remote_ufrag)
+            .field("remote_pwd", &"<redacted>")
+            .field("remote_fingerprint", &self.remote_fingerprint)
+            .field("mid", &self.mid)
+            .field("candidates", &self.candidates)
+            .field("setup", &self.setup)
+            .field("payload_type", &self.payload_type)
+            .field("rtpmap", &self.rtpmap)
+            .finish_non_exhaustive()
+    }
+}
+
 impl ParsedOffer {
     /// Read `offer`.
     ///
@@ -98,24 +114,23 @@ impl ParsedOffer {
     ///
     /// # Errors
     ///
-    /// An [`OfferError`] naming what the offer lacks or carries too many of.
-    pub fn parse(offer: &str) -> Result<Self, OfferError> {
-        let session = Session::parse(offer.as_bytes())
-            .map_err(|error| OfferError::Parse(error.to_string()))?;
+    /// An [`Error`] naming what the offer lacks or carries too many of.
+    pub fn parse(offer: &str) -> Result<Self, Error> {
+        let session =
+            Session::parse(offer.as_bytes()).map_err(|error| Error::Parse(error.to_string()))?;
         let video = session.medias.iter().filter(|m| m.media == VIDEO).count();
         let sections = session.medias.len();
         let (1, Some(media)) = (sections, session.medias.iter().find(|m| m.media == VIDEO)) else {
-            return Err(OfferError::Sections { sections, video });
+            return Err(Error::Sections { sections, video });
         };
         let remote_ufrag = ice_attribute(&session, media, ICE_UFRAG)
-            .ok_or(OfferError::NoIceUfrag)?
+            .ok_or(Error::NoIceUfrag)?
             .to_string();
         let remote_pwd = ice_attribute(&session, media, ICE_PWD)
-            .ok_or(OfferError::NoIcePwd)?
+            .ok_or(Error::NoIcePwd)?
             .to_string();
-        let remote_fingerprint =
-            parse_remote_fingerprint(offer).ok_or(OfferError::NoFingerprint)?;
-        let (payload_type, rtpmap) = h264_payload(media).ok_or(OfferError::NoH264)?;
+        let remote_fingerprint = parse_remote_fingerprint(offer).ok_or(Error::NoFingerprint)?;
+        let (payload_type, rtpmap) = h264_payload(media).ok_or(Error::NoH264)?;
         Ok(Self {
             remote_ufrag,
             remote_pwd,
