@@ -29,10 +29,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `VariantInfo` carries its declaration as `abr::Variant` in a `variant` field
   instead of the `bandwidth`, `average_bandwidth`, `resolution` and `codecs`
   fields (`with_resolution_opt`/`with_codecs_opt`/`with_audio_group_opt` attach
-  an optional declaration); `MasterSelection` adds `variant`, the chosen
+  an optional declaration; `new`, `with_average_bandwidth` and `with_resolution` take the typed `Bandwidth`, `AverageBandwidth` and `Resolution`, not bare integers and a tuple); `MasterSelection` adds `variant`, the chosen
   variant's declaration, and the fMP4 path demuxes through
   `transmux::segment_demux::SegmentDemux` instead of its own stage (issue #4244).
 - The wire-format contract types now come from `broadcast-core`.
+- The client engine's `poll_timeout` takes and returns `broadcast_core::stage::Instant` (the type `broadcast_common::stage::Timestamp` became when `Stage` moved to `broadcast-core`) for the host's monotonic clock reading, not a `broadcast_common::stage::Timestamp`. Migration: import `Instant` from `broadcast_core::stage` (the constructors, `ZERO` and arithmetic are the same) (#4485, #4513).
 
 ### Added
 
