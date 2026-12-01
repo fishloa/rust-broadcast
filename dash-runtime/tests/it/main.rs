@@ -53,6 +53,8 @@ mod rule_gaps;
 mod selection;
 mod send_sync;
 #[cfg(feature = "server")]
+mod epoch_successor;
+#[cfg(feature = "server")]
 mod server_engine;
 mod static_fixtures;
 mod template_match;

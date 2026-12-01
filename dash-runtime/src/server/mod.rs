@@ -293,6 +293,66 @@ impl PresentationEpoch {
     }
 }
 
+/// Why [`PresentationEpoch::successor`] could not place the next programme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum EpochError {
+    /// The first public number would not fit a `u64`.
+    #[error("the first public number does not fit a u64")]
+    NumberOverflow,
+    /// The successor's numbering starts below the presentation's first number: the numbering went
+    /// backwards, which a continuation never does.
+    #[error("the successor starts at number {next_number}, below the presentation's first number {first_number}")]
+    NumberingRegressed {
+        /// The first public number the successor would serve.
+        next_number: u64,
+        /// The presentation's `startNumber`.
+        first_number: u64,
+    },
+    /// The media timeline start does not fit a `u64` of nanoseconds.
+    #[error("the media timeline start does not fit a u64 of nanoseconds")]
+    MediaStartOverflow,
+}
+
+impl PresentationEpoch {
+    /// The epoch of the programme that publishes with public numbers after `seq_offset`.
+    ///
+    /// Without a `previous` epoch this is the presentation's first programme: `startNumber` is
+    /// its first public number (`seq_offset + 1`, so an archive floor above 0 is advertised),
+    /// its media timeline starts at 0 and `first_origin` (the caller's wall clock reading) is
+    /// the presentation's start. With one, `startNumber` and the start are the presentation's
+    /// own, and the media timeline starts `(seq_offset + 1 - startNumber)` nominal segments of
+    /// `target_duration` in, which is the time the manifest derives for the first number.
+    ///
+    /// # Errors
+    /// [`EpochError`] for a number or a time that does not fit a `u64`, or a `seq_offset` below
+    /// the presentation's first number; nothing wraps or clamps.
+    pub fn successor(
+        previous: Option<PresentationEpoch>,
+        seq_offset: u64,
+        target_duration: Duration,
+        first_origin: Timestamp,
+    ) -> Result<Self, EpochError> {
+        let next_number = seq_offset
+            .checked_add(1)
+            .ok_or(EpochError::NumberOverflow)?;
+        let Some(previous) = previous else {
+            return Ok(PresentationEpoch::of(seq_offset, 0, next_number, first_origin));
+        };
+        let slots = next_number.checked_sub(previous.first_number).ok_or(
+            EpochError::NumberingRegressed {
+                next_number,
+                first_number: previous.first_number,
+            },
+        )?;
+        let media_start_ns = u128::from(slots)
+            .checked_mul(target_duration.as_nanos())
+            .and_then(|nanos| u64::try_from(nanos).ok())
+            .ok_or(EpochError::MediaStartOverflow)?;
+        Ok(previous.continued(seq_offset, media_start_ns))
+    }
+}
+
 impl MpdStamp {
     /// The stamp of the state `state` is in now.
     pub fn of(state: &DashState, media: u64, origin: u64) -> Self {
