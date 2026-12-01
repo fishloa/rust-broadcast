@@ -1518,7 +1518,7 @@ mod tests {
                 test_placeholder_avc_config(),
                 VIDEO_CLOCK_TIMESCALE,
             ),],
-            core::num::NonZeroUsize::MAX,
+            crate::rtp_stream::test_rtp_limits(),
         );
         let mut samples = alloc::vec::Vec::new();
         for packet in &packets {

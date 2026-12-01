@@ -22,7 +22,7 @@ use std::io::Read;
 use broadcast_common::Stage;
 use broadcast_common::stage::Timestamp;
 use test_alloc::ThreadCapped;
-use transmux::matroska_demux::{MatroskaDemux, MatroskaInput};
+use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
 use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::{DEFAULT_PSI_INTERVAL, DemuxEvent, TsMuxStage};
 
@@ -76,7 +76,10 @@ fn a_four_gib_matroska_remux_holds_one_block_not_the_stream() {
     );
 
     let mut file = std::fs::File::open(&path).expect("open generated Matroska");
-    let mut demux = MatroskaDemux::sequential(test_harness::collect::matroska_config());
+    let mut demux = MatroskaDemux::sequential(MatroskaDemuxConfig::new(
+        test_harness::collect::matroska_limits(),
+        64 << 20,
+    ));
     let mut mux = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX);
     let mut buffer = vec![0u8; READ_CHUNK];
     let mut out_bytes = 0u64;

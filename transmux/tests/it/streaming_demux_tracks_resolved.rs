@@ -48,7 +48,7 @@ fn feed_recording_events(
 #[test]
 fn tracks_resolved_fires_once_after_both_tracks_added_no_spam() {
     let data = fixture_bytes();
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
 
     // 7 bytes is far under one 188-byte TS packet, and not aligned to it —
     // this forces many small `feed()` calls per packet and, in particular,
@@ -102,7 +102,7 @@ fn tracks_resolved_fires_once_after_both_tracks_added_no_spam() {
 #[test]
 fn tracks_resolved_fires_with_whole_buffer_fed_at_once() {
     let data = fixture_bytes();
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     demux.feed(&data).expect("valid timing");
     demux.finish().expect("valid timing");
 

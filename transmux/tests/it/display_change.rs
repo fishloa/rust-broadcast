@@ -82,7 +82,7 @@ fn sar_of(display: &transmux::ir::DisplayInfo) -> Option<AspectRatioIdc> {
 
 /// Drain a streaming demux over `data`, recording every video-track event.
 fn stream(data: &[u8]) -> Vec<Seen> {
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut out = Vec::new();
     let mut count = 0usize;
     let drain = |demux: &mut StreamingTsDemux, out: &mut Vec<Seen>, count: &mut usize| {

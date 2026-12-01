@@ -20,11 +20,11 @@ use std::fs::File;
 use std::io;
 
 use broadcast_common::{Stage, Timestamp};
-use transmux::StreamingTsDemux;
 use transmux::ir::{DemuxEvent, TrackId, TrackSpec};
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 pub use transmux::payload::PayloadRegistry;
 pub use transmux::payload::PayloadValue;
+use transmux::{StreamingTsDemux, TsDemuxLimits};
 
 use crate::mp4_stream::read_range;
 
@@ -137,9 +137,15 @@ impl<'a> Reporter<'a> {
     }
 }
 
-/// Decode every claimed sample of an in-memory TS image.
-pub fn decode_ts(ts: &[u8], registry: &PayloadRegistry, emit: &mut dyn FnMut(DecodedSample<'_>)) {
-    let mut decoder = TsPayloadDecoder::new(registry, emit);
+/// Decode every claimed sample of an in-memory TS image, demuxed within the
+/// caller's `limits`.
+pub fn decode_ts(
+    ts: &[u8],
+    limits: TsDemuxLimits,
+    registry: &PayloadRegistry,
+    emit: &mut dyn FnMut(DecodedSample<'_>),
+) {
+    let mut decoder = TsPayloadDecoder::new(limits, registry, emit);
     for packet in ts.chunks_exact(mpeg_ts::ts::TS_PACKET_SIZE) {
         decoder.feed(packet);
     }
@@ -154,11 +160,16 @@ pub struct TsPayloadDecoder<'a> {
 }
 
 impl<'a> TsPayloadDecoder<'a> {
-    /// A decoder that has seen no packet yet.
+    /// A decoder that has seen no packet yet, demuxing within the caller's
+    /// `limits`.
     #[must_use]
-    pub fn new(registry: &'a PayloadRegistry, emit: &'a mut dyn FnMut(DecodedSample<'_>)) -> Self {
+    pub fn new(
+        limits: TsDemuxLimits,
+        registry: &'a PayloadRegistry,
+        emit: &'a mut dyn FnMut(DecodedSample<'_>),
+    ) -> Self {
         Self {
-            demux: StreamingTsDemux::new(),
+            demux: StreamingTsDemux::new(limits),
             reporter: Reporter::new(registry, emit),
         }
     }

@@ -144,11 +144,10 @@ impl HlsSource {
         seed: u64,
     ) -> Result<Self, Error> {
         let client = HlsClient::new(
-            HlsClientConfig::new(url.clone(), config.output_bound()?)
+            HlsClientConfig::new(url.clone(), config.output_bound()?, config.ts_http.ts_demux)
                 .with_variant_policy(config.variant_policy.clone())
                 .with_limits(config.hls_limits)
-                .with_damage_policy(config.damage_policy.clone())
-                .with_max_pes_unit_bytes(config.ts_http.max_pes_unit_bytes),
+                .with_damage_policy(config.damage_policy.clone()),
         );
         let backoff = Backoff::new(&config.backoff, seed)
             .map_err(|_| Error::InvalidConfig(crate::error::ConfigField::Backoff))?;

@@ -12,7 +12,7 @@ static ALLOC: ProcessPeak = ProcessPeak::new();
 const PEAK_LIMIT: usize = 64 * 1024 * 1024;
 
 fn demux_ts(image: &[u8]) {
-    let mut demux = transmux::StreamingTsDemux::new();
+    let mut demux = transmux::StreamingTsDemux::new(test_harness::collect::ts_limits());
     let _ = demux.feed(image);
     while demux.poll_event().is_some() {}
     let _ = demux.finish();

@@ -101,7 +101,7 @@ fn a_big_ts_checks_under_a_fixed_budget() {
         &PtsCheck,
         &Scte35Check,
         &CodecSignallingCheck,
-        &FpsCadenceCheck,
+        &FpsCadenceCheck::new(test_harness::collect::ts_limits()),
         &ParamSetsCheck,
         &InterlaceCheck,
     ];

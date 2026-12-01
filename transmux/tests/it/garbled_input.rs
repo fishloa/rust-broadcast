@@ -131,7 +131,7 @@ fn summarize(ev: &DemuxEvent, what: &str) -> String {
 }
 
 fn run(ts: &[u8], chunk: usize, what: &str) -> Vec<String> {
-    let mut d = StreamingTsDemux::new();
+    let mut d = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut out = Vec::new();
     for c in ts.chunks(chunk) {
         d.feed(c).expect("valid timing");

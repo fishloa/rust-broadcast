@@ -97,6 +97,31 @@ pub const MAX_INFLIGHT_FETCHES: usize = 8;
 /// chunked response with no length (or a lying one) is bounded too.
 pub const MAX_HTTP_BODY_BYTES: usize = 64 * 1024 * 1024;
 
+/// Probe backlog one TS PID may hold before its track is announced: 4 MiB,
+/// the value the demuxer used before it became the caller's.
+const TS_PROBE_BACKLOG_BYTES: usize = 4 * 1024 * 1024;
+
+/// Probe backlog all PIDs of one TS input may hold together: 64 MiB, so a
+/// PMT naming thousands of PIDs cannot multiply the per-PID bound.
+const TS_PROBE_BACKLOG_TOTAL_BYTES: usize = 64 * 1024 * 1024;
+
+/// Payload one TS input holds for PIDs no PMT has claimed yet: 4 MiB, the
+/// value the demuxer used before it became the caller's.
+const TS_UNATTRIBUTED_BYTES: usize = 4 * 1024 * 1024;
+
+/// The TS demux bounds of every TS-carrying input: the route's PES ceiling
+/// (`max_ingest_pes_unit_bytes`) and this crate's backlog bounds.
+pub(crate) fn ts_demux_limits(
+    max_pes_unit_bytes: Option<core::num::NonZeroUsize>,
+) -> transmux::TsDemuxLimits {
+    transmux::TsDemuxLimits::new(
+        max_pes_unit_bytes,
+        TS_PROBE_BACKLOG_BYTES,
+        TS_PROBE_BACKLOG_TOTAL_BYTES,
+        TS_UNATTRIBUTED_BYTES,
+    )
+}
+
 /// Sample bytes a live (continuous) pull input's session may hold queued for the host: the host
 /// drains after every read, so this only bounds a stalled drain.
 pub(crate) const LIVE_EVENT_QUEUE_BYTES: usize = 32 * 1024 * 1024;
@@ -844,7 +869,7 @@ mod advance_route_tests {
                 .with_window_segments(8),
         );
         let mut driver = IngestDriver::new(
-            TsIngestSession::new(),
+            TsIngestSession::new(test_harness::collect::ts_limits()),
             media_plane::IngestConfig::new(handshake()).with_trunk(trunk_config()),
         );
         let mut progress = DriverProgress::new();
@@ -931,7 +956,10 @@ mod metric_tests {
             ))
             .with_trunk(pull_trunk_config(8))
         };
-        let mut establishing = IngestDriver::new(TsIngestSession::new(), config());
+        let mut establishing = IngestDriver::new(
+            TsIngestSession::new(test_harness::collect::ts_limits()),
+            config(),
+        );
         assert!(
             !matches!(
                 establishing.health(),
@@ -956,7 +984,10 @@ mod metric_tests {
             );
         }
 
-        let mut live = IngestDriver::new(TsIngestSession::new(), config());
+        let mut live = IngestDriver::new(
+            TsIngestSession::new(test_harness::collect::ts_limits()),
+            config(),
+        );
         let ts_bytes = media_plane::ts_session::test_support::build_ts_bytes_with_gop(
             transmux::TrackId::new(1),
             0xAB,

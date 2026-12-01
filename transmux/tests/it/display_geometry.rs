@@ -31,7 +31,7 @@ fn read(fixture: &str) -> Option<Vec<u8>> {
 /// The `(coded size, aspect_ratio, SAR)` of every AVC `TrackSpec` the streaming
 /// demuxer announces (each `TrackAdded` / `TrackUpdated`).
 fn streaming_video_specs(data: &[u8]) -> Vec<transmux::TrackSpec> {
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut specs = Vec::new();
     for chunk in data.chunks(188 * 512) {
         demux.feed(chunk).expect("valid timing");
@@ -159,7 +159,7 @@ const TWO_RESOLUTIONS_KEYFRAME_DTS: i64 = 306_000;
 fn track_updated_lands_after_the_last_old_config_sample() {
     let path = test_fixtures::path("ts/h264-two-resolutions.ts");
     let data = std::fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut sequence = Vec::new();
     for chunk in data.chunks(188 * 512) {
         demux.feed(chunk).expect("valid timing");

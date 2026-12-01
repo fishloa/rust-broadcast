@@ -282,6 +282,25 @@ mod tests {
         assert!(entries[0].body.is_empty());
     }
 
+    /// A lone trailing tag byte is a truncated header, not a descriptor:
+    /// `entries` says so, while a header whose body overruns the loop still
+    /// names its tag (#4458).
+    #[test]
+    fn entries_tell_a_lone_tag_byte_from_a_truncated_body() {
+        let lone = [0x05u8, 0x00, 0x6A];
+        let last = RawDescriptorLoop::new(&lone).entries().last().unwrap();
+        assert!(matches!(
+            last,
+            Err(crate::Error::DescriptorHeaderTruncated { offset: 2, .. })
+        ));
+        let overrun = [0x05u8, 0x00, 0x6A, 0x04, 0x00];
+        let last = RawDescriptorLoop::new(&overrun).entries().last().unwrap();
+        assert!(matches!(
+            last,
+            Err(crate::Error::DescriptorBodyTruncated { tag: 0x6A, .. })
+        ));
+    }
+
     #[test]
     fn tags_report_a_truncated_entry_and_stop_without_a_header() {
         let raw = [0x05u8, 0x01, 0xAA, 0x6A, 0x09, 0x01];

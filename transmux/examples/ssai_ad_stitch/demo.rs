@@ -85,6 +85,11 @@ use transmux::{
     build_media_segment_with_events,
 };
 
+/// This program's Transport Stream bounds: no PES ceiling, 4 MiB of probe
+/// backlog per PID, 64 MiB across PIDs, 4 MiB for PIDs no PMT has claimed.
+const TS_LIMITS: transmux::TsDemuxLimits =
+    transmux::TsDemuxLimits::new(None, 4 << 20, 64 << 20, 4 << 20);
+
 /// This example's base fixture is H.264/AVC video; used to tell the video
 /// track from the audio track without depending on transmux's internal
 /// (crate-private) `CodecConfig::is_video`.
@@ -201,7 +206,7 @@ fn drive_stream<F>(path: &std::path::Path, mut on_event: F) -> Result<(), Box<dy
 where
     F: FnMut(&DemuxEvent) -> Result<(), Box<dyn Error>>,
 {
-    let mut demux = transmux::StreamingTsDemux::new().with_strict_pmt_order();
+    let mut demux = transmux::StreamingTsDemux::new(TS_LIMITS).with_strict_pmt_order();
     let mut file = fs::File::open(path)?;
     let mut buf = vec![0u8; INPUT_CHUNK];
     loop {

@@ -20,7 +20,7 @@ use std::path::PathBuf;
 use transmux::{DemuxEvent, StreamingTsDemux};
 
 fn updates(ts: &[u8]) -> usize {
-    let mut d = StreamingTsDemux::new();
+    let mut d = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut n = 0;
     let mut drain = |d: &mut StreamingTsDemux| {
         while let Some(e) = d.poll_event() {

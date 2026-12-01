@@ -760,7 +760,7 @@ fn streaming_depacketiser_reports_reordered_timestamps() {
             config,
             timescale(VIDEO_CLOCK_RATE),
         )],
-        core::num::NonZeroUsize::MAX,
+        test_harness::collect::rtp_limits(),
     );
     let mut samples = Vec::new();
     for pkt in &packets {

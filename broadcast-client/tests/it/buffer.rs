@@ -356,7 +356,7 @@ fn run_gap(bytes: &[u8]) -> Host {
 }
 
 fn declared_track_count(bytes: &[u8]) -> usize {
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     demux.feed(bytes).expect("valid timing");
     let mut n = 0;
     while let Some(ev) = demux.poll_event() {
@@ -391,7 +391,7 @@ struct Oracle {
 impl Oracle {
     fn new(declared_tracks: usize) -> Self {
         Self {
-            demux: StreamingTsDemux::new(),
+            demux: StreamingTsDemux::new(test_harness::collect::ts_limits()),
             ctl: BufferController::new(ControllerConfig::default(), None).unwrap(),
             specs: BTreeMap::new(),
             announced: Vec::new(),
@@ -887,7 +887,7 @@ fn video_before_join_point_not_reported() {
 }
 
 fn expected_pcrs(bytes: &[u8], chunk: usize) -> Vec<(Option<u64>, usize)> {
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut expected = Vec::new();
     for ch in bytes.chunks(chunk) {
         demux.feed(ch).expect("valid timing");

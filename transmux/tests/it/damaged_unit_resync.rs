@@ -134,7 +134,7 @@ fn depacketise(kind: RtpMediaKind, packets: Vec<Vec<u8>>, media: &Media) -> Medi
             spec.spec.config.clone(),
             spec.spec.timescale,
         )],
-        core::num::NonZeroUsize::MAX,
+        test_harness::collect::rtp_limits(),
     );
     let mut samples = Vec::new();
     let mut degraded = Vec::new();

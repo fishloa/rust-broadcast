@@ -33,7 +33,7 @@ fn opts(format: OutputFormat) -> Opts {
 
 /// `(every discontinuity, the signalled ones)` `data` raises when demuxed.
 fn discontinuity_counts(data: &[u8]) -> (usize, usize) {
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     demux.feed(data).expect("valid timing");
     demux.finish().expect("valid timing");
     let (mut all, mut signalled) = (0, 0);

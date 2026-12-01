@@ -16,7 +16,7 @@ const WHO: &str = "transmux/tests/it/streaming_ts_demux_eac3_promotion.rs";
 type Outcome = (Vec<(u16, String)>, BTreeMap<u16, usize>, usize, usize);
 
 fn run(data: &[u8]) -> Outcome {
-    let mut d = StreamingTsDemux::new();
+    let mut d = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut ev = Vec::new();
     for c in data.chunks(188 * 7) {
         d.feed(c).expect("valid timing");

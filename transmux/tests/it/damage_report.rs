@@ -27,7 +27,7 @@ fn fixture() -> Vec<u8> {
 }
 
 fn drain(bytes: &[u8]) -> Vec<DemuxEvent> {
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     demux.feed(bytes).expect("feed");
     demux.finish().expect("finish");
     std::iter::from_fn(|| demux.poll_event()).collect()

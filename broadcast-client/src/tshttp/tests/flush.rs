@@ -51,12 +51,12 @@ fn eof_flushes_held_back_samples() {
     }
 
     // oracle
-    let mut d = transmux::StreamingTsDemux::new();
+    let mut d = transmux::StreamingTsDemux::new(test_harness::collect::ts_limits());
     let _ = d.feed(&bytes);
     let _ = d.finish();
     let mut oracle = BTreeMap::new();
     // need collect from a fresh feed+finish
-    let mut d2 = transmux::StreamingTsDemux::new();
+    let mut d2 = transmux::StreamingTsDemux::new(test_harness::collect::ts_limits());
     let _ = d2.feed(&bytes);
     let _ = d2.finish();
     while let Some(e) = d2.poll_event() {
@@ -124,7 +124,7 @@ fn eof_with_only_flushed_sample_counts_as_played() {
     let mut found: Option<usize> = None;
     for n in 1..=bytes.len() {
         let prefix = &bytes[..n];
-        let mut d = transmux::StreamingTsDemux::new();
+        let mut d = transmux::StreamingTsDemux::new(test_harness::collect::ts_limits());
         let _ = d.feed(prefix);
         let mut before = 0;
         while let Some(e) = d.poll_event() {

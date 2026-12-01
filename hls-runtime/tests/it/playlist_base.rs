@@ -24,6 +24,7 @@ fn relative_uris_resolve_against_the_playlist_base_not_the_request_url() {
     let mut control = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(ORIGIN_URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        test_harness::collect::ts_limits(),
     ));
     control.poll();
     let _ = control.on_playlist(PLAYLIST.as_bytes());
@@ -39,6 +40,7 @@ fn relative_uris_resolve_against_the_playlist_base_not_the_request_url() {
         hls_runtime::client::HlsClientConfig::new(
             Url::parse(ORIGIN_URL).expect("URL"),
             core::num::NonZeroUsize::MAX,
+            test_harness::collect::ts_limits(),
         )
         .with_playlist_base(Url::parse(FINAL_URL).expect("URL")),
     );

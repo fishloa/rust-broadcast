@@ -1284,7 +1284,17 @@ impl ProgramSegmenter {
                     }
                     continue;
                 }
-                self.observe_captions(track_id, &sample.data, sample.timing.and_then(|t| t.dts()));
+                let findings = self.observe_captions(
+                    track_id,
+                    &sample.data,
+                    sample.timing.and_then(|t| t.dts()),
+                );
+                events.extend(
+                    findings
+                        .into_vec()
+                        .into_iter()
+                        .map(|finding| SegmenterEvent::Damage(finding.into())),
+                );
                 // Start-gate (Apple authoring 7.4 MUST: segments start on a
                 // sync/IDR picture, issue #1425): for a program whose track set
                 // contains a video track, drop every timed sample until the
@@ -1452,7 +1462,15 @@ impl ProgramSegmenter {
         }
     }
 
-    fn observe_captions(&mut self, track_id: TrackId, data: &[u8], dts: Option<i64>) {
+    /// Fold one video sample into its track's caption detector, returning
+    /// what the caption SEI walk could not parse in it.
+    fn observe_captions(
+        &mut self,
+        track_id: TrackId,
+        data: &[u8],
+        dts: Option<i64>,
+    ) -> broadcast_bitstream::Findings {
+        let mut findings = broadcast_bitstream::Findings::new();
         let declared = &mut self.captions_declared;
         let tracks = &self.published_tracks;
         let detector = self.caption_detectors.entry(track_id).or_insert_with(|| {
@@ -1462,21 +1480,21 @@ impl ProgramSegmenter {
             Some(detector)
         });
         let Some(detector) = detector else {
-            return;
+            return findings;
         };
-        if detector.observe(data) {
+        if detector.observe(data, &mut findings) {
             self.captions_seen.extend(detector.detected());
             self.captions_unreported = true;
         }
         if self.captions_scan_complete {
-            return;
+            return findings;
         }
         let timescale = tracks
             .iter()
             .find(|t| t.track_id == track_id)
             .map(|t| t.timescale);
         let (Some(dts), Some(timescale)) = (dts, timescale) else {
-            return;
+            return findings;
         };
         let started = *self.caption_scan_started.entry(track_id).or_insert(dts);
         let window_ticks = i64::from(timescale.get()) * CAPTION_SCAN_WINDOW_SECS;
@@ -1484,6 +1502,7 @@ impl ProgramSegmenter {
             self.captions_scan_complete = true;
             self.captions_unreported = true;
         }
+        findings
     }
 
     /// Anchor the media timeline on `sample` and push it through the

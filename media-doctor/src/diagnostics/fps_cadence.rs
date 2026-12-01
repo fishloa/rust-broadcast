@@ -31,7 +31,7 @@ use alloc::collections::btree_map::BTreeMap;
 use alloc::format;
 use mpeg_ts::pid::Pid;
 
-use transmux::{CodecConfig, DemuxEvent, StreamingTsDemux, TrackId, TrackSpec};
+use transmux::{CodecConfig, DemuxEvent, StreamingTsDemux, TrackId, TrackSpec, TsDemuxLimits};
 
 use crate::report::{Finding, Location, Severity};
 use crate::{Diagnostic, DiagnosticScan, PmtStreamIndex, Report};
@@ -51,12 +51,22 @@ const MIN_SAMPLES_FOR_CADENCE: usize = 4;
 /// Cross-validates VUI-declared frame rate against the measured PES-timestamp
 /// sample cadence for every AVC/HEVC video track.
 #[derive(Debug, Clone, Copy)]
-pub struct FpsCadenceCheck;
+pub struct FpsCadenceCheck {
+    limits: TsDemuxLimits,
+}
+
+impl FpsCadenceCheck {
+    /// A check that demuxes the stream within the caller's `limits`.
+    #[must_use]
+    pub const fn new(limits: TsDemuxLimits) -> Self {
+        Self { limits }
+    }
+}
 
 impl Diagnostic for FpsCadenceCheck {
     fn scan(&self, _pmt: &PmtStreamIndex) -> Box<dyn DiagnosticScan> {
         Box::new(FpsCadenceScan {
-            demux: StreamingTsDemux::new().with_strict_pmt_order(),
+            demux: StreamingTsDemux::new(self.limits).with_strict_pmt_order(),
             tracks: BTreeMap::new(),
         })
     }
@@ -252,7 +262,7 @@ mod tests {
     #[test]
     fn empty_stream_no_findings() {
         let mut report = Report::with_cap(10_000);
-        FpsCadenceCheck.run(&[], &mut report);
+        FpsCadenceCheck::new(test_harness::collect::ts_limits()).run(&[], &mut report);
         assert!(report.is_empty());
     }
 }

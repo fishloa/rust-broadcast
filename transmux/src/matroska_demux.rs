@@ -236,17 +236,30 @@ pub enum MatroskaInput<'a> {
 pub struct MatroskaDemuxConfig {
     limits: Limits,
     total_len: Option<u64>,
+    max_held_bytes: usize,
 }
 
 impl MatroskaDemuxConfig {
-    /// A configuration under the caller's hostile-input caps; the library
-    /// holds no default for any of them.
+    /// A configuration under the caller's hostile-input `limits` (the library
+    /// holds no default for any of them) and `max_held_bytes`: the most bytes
+    /// of Blocks the tracks may hold while an earlier-declared track has not
+    /// been announced (announcements follow declaration order). Past it the
+    /// silent tracks are announced from their declared config, or dropped
+    /// and reported when their config needs a frame they have not sent, and
+    /// the held Blocks flow.
     #[must_use]
-    pub fn new(limits: Limits) -> Self {
+    pub fn new(limits: Limits, max_held_bytes: usize) -> Self {
         Self {
             limits,
             total_len: None,
+            max_held_bytes,
         }
+    }
+
+    /// The caller's bound on Blocks held before an earlier track announces.
+    #[must_use]
+    pub fn max_held_bytes(&self) -> usize {
+        self.max_held_bytes
     }
 
     /// Set the hostile-input caps.
@@ -333,6 +346,8 @@ struct TrackState {
     announced: bool,
     emitted: bool,
     abandoned: bool,
+    /// Announced without a frame: the hold bound released it.
+    released: bool,
     nominal: Option<u64>,
     blocks: VecDeque<HeldBlock>,
     held_bytes: usize,
@@ -681,6 +696,7 @@ impl MatroskaDemux {
                 announced: false,
                 emitted: false,
                 abandoned: false,
+                released: false,
                 nominal: (default_duration_ir > 0).then_some(default_duration_ir),
                 blocks: VecDeque::new(),
                 held_bytes: 0,
@@ -755,7 +771,9 @@ impl MatroskaDemux {
                 self.tracks[index].emitted = true;
                 continue;
             }
-            if !self.tracks[index].announced || !self.tracks[index].has_frames() {
+            if !self.tracks[index].announced
+                || !(self.tracks[index].has_frames() || self.tracks[index].released)
+            {
                 break;
             }
             let track = &mut self.tracks[index];
@@ -821,7 +839,42 @@ impl MatroskaDemux {
         self.tracks[index].push_frame(&block, data, cap, &mut self.events)?;
         self.flush_announcements();
         self.tracks[index].drain(cap, true, &mut self.events)?;
+        self.bound_hold()?;
         self.maybe_resolve();
+        Ok(())
+    }
+
+    /// Keep the Blocks held behind a silent earlier track within the caller's
+    /// [`MatroskaDemuxConfig::max_held_bytes`]: past it, every track not yet
+    /// emitted is announced from what it declared, or dropped when it cannot
+    /// be, and every track drains.
+    fn bound_hold(&mut self) -> Result<()> {
+        let held = self
+            .tracks
+            .iter()
+            .filter(|track| !track.emitted)
+            .fold(0usize, |sum, track| sum.saturating_add(track.held_bytes));
+        if held <= self.config.max_held_bytes {
+            return Ok(());
+        }
+        for index in 0..self.tracks.len() {
+            let track = &mut self.tracks[index];
+            if track.emitted || track.abandoned {
+                continue;
+            }
+            if track.announced {
+                track.released = true;
+            } else {
+                track.blocks.clear();
+                track.held_bytes = 0;
+                self.abandon(index, AbandonReason::BudgetExceeded);
+            }
+        }
+        self.flush_announcements();
+        let cap = self.config.limits.max_element_bytes();
+        for index in 0..self.tracks.len() {
+            self.tracks[index].drain(cap, true, &mut self.events)?;
+        }
         Ok(())
     }
 
@@ -1498,6 +1551,23 @@ fn gapless_padding(info: &TrackInfo, config: &CodecConfig) -> GaplessTrim {
 }
 
 #[cfg(test)]
+pub(crate) fn test_limits() -> Limits {
+    Limits::new(broadcast_matroska::LimitValues {
+        max_depth: 32,
+        max_element_bytes: 256 << 20,
+        max_children: 1_000_000,
+        max_master_bytes: 16 << 20,
+        max_tracks: 256,
+        max_lace_frames: 256,
+        max_cues: 1_000_000,
+        max_clusters: 1_000_000,
+        max_block_header_bytes: 64 << 10,
+        max_read_bytes: 1 << 20,
+        max_resync_bytes: 1 << 20,
+    })
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::collect::Collected as Media;
@@ -1580,19 +1650,7 @@ mod tests {
     }
 
     fn test_config() -> MatroskaDemuxConfig {
-        MatroskaDemuxConfig::new(Limits::new(broadcast_matroska::LimitValues {
-            max_depth: 32,
-            max_element_bytes: 256 << 20,
-            max_children: 1_000_000,
-            max_master_bytes: 16 << 20,
-            max_tracks: 256,
-            max_lace_frames: 256,
-            max_cues: 1_000_000,
-            max_clusters: 1_000_000,
-            max_block_header_bytes: 64 << 10,
-            max_read_bytes: 1 << 20,
-            max_resync_bytes: 1 << 20,
-        }))
+        MatroskaDemuxConfig::new(super::test_limits(), 64 << 20)
     }
 
     /// Drive the stage over a whole in-memory file and fold its events.

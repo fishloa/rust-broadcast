@@ -41,7 +41,7 @@ fn read(fixture: &str) -> Option<Vec<u8>> {
 
 /// The `display` of every AVC `TrackSpec` the streaming demuxer announces.
 fn streaming_display(data: &[u8]) -> Vec<Option<transmux::ir::DisplayGeometry>> {
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut out = Vec::new();
     let take = |demux: &mut StreamingTsDemux, out: &mut Vec<_>| {
         while let Some(ev) = demux.poll_event() {

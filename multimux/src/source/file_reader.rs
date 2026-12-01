@@ -507,7 +507,11 @@ fn mp4_config(total_len: u64) -> transmux::mp4_demux::Mp4DemuxConfig {
     transmux::mp4_demux::Mp4DemuxConfig::default().with_total_len(Some(total_len))
 }
 
-/// The origin's Matroska hostile-input caps (the library supplies none).
+/// The bound on Matroska Blocks a file source holds behind an earlier track
+/// that has not been announced: 64 MiB.
+const MATROSKA_MAX_HELD_BYTES: usize = 64 << 20;
+
+/// The Matroska hostile-input caps stated here (the library supplies none).
 const MKV_MAX_DEPTH: u32 = 32;
 const MKV_MAX_ELEMENT_BYTES: u64 = 256 * 1024 * 1024;
 const MKV_MAX_CHILDREN: u32 = 1_000_000;
@@ -520,25 +524,26 @@ const MKV_MAX_BLOCK_HEADER_BYTES: u64 = 64 * 1024;
 const MKV_MAX_READ_BYTES: u64 = 1024 * 1024;
 const MKV_MAX_RESYNC_BYTES: u64 = 1024 * 1024;
 
-/// The Matroska stage policy for a file of `total_len` bytes, under the
-/// origin's own hostile-input caps (the library supplies none).
+fn matroska_limits() -> broadcast_matroska::Limits {
+    broadcast_matroska::Limits::new(broadcast_matroska::LimitValues {
+        max_depth: MKV_MAX_DEPTH,
+        max_element_bytes: MKV_MAX_ELEMENT_BYTES,
+        max_children: MKV_MAX_CHILDREN,
+        max_master_bytes: MKV_MAX_MASTER_BYTES,
+        max_tracks: MKV_MAX_TRACKS,
+        max_lace_frames: MKV_MAX_LACE_FRAMES,
+        max_cues: MKV_MAX_CUES,
+        max_clusters: MKV_MAX_CLUSTERS,
+        max_block_header_bytes: MKV_MAX_BLOCK_HEADER_BYTES,
+        max_read_bytes: MKV_MAX_READ_BYTES,
+        max_resync_bytes: MKV_MAX_RESYNC_BYTES,
+    })
+}
+
+/// The Matroska stage policy for a file of `total_len` bytes.
 fn matroska_config(total_len: u64) -> transmux::matroska_demux::MatroskaDemuxConfig {
-    transmux::matroska_demux::MatroskaDemuxConfig::new(broadcast_matroska::Limits::new(
-        broadcast_matroska::LimitValues {
-            max_depth: MKV_MAX_DEPTH,
-            max_element_bytes: MKV_MAX_ELEMENT_BYTES,
-            max_children: MKV_MAX_CHILDREN,
-            max_master_bytes: MKV_MAX_MASTER_BYTES,
-            max_tracks: MKV_MAX_TRACKS,
-            max_lace_frames: MKV_MAX_LACE_FRAMES,
-            max_cues: MKV_MAX_CUES,
-            max_clusters: MKV_MAX_CLUSTERS,
-            max_block_header_bytes: MKV_MAX_BLOCK_HEADER_BYTES,
-            max_read_bytes: MKV_MAX_READ_BYTES,
-            max_resync_bytes: MKV_MAX_RESYNC_BYTES,
-        },
-    ))
-    .with_total_len(Some(total_len))
+    transmux::matroska_demux::MatroskaDemuxConfig::new(matroska_limits(), MATROSKA_MAX_HELD_BYTES)
+        .with_total_len(Some(total_len))
 }
 
 /// Read exactly `len` bytes at absolute `offset`, or fewer only at end of

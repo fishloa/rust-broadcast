@@ -217,7 +217,7 @@ impl Session {
                 &parsed,
                 &config.udp,
                 is_rtp_scheme,
-                config.loss_event_bound()?,
+                config.rtp_limits()?,
             )?))
         } else if is_srt_scheme {
             Some(Box::new(Datagram::srt(&parsed, &config.srt)?))

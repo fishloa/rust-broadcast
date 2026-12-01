@@ -29,7 +29,7 @@ fn fixture() -> Vec<u8> {
 /// Feed `bytes` one TS packet at a time, draining after every `feed`, then
 /// `finish` and drain the rest.
 fn demux(bytes: &[u8]) -> Vec<DemuxEvent> {
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut events = Vec::new();
     for chunk in bytes.chunks(TS_PACKET_LEN) {
         demux.feed(chunk).expect("a valid TS feed");
