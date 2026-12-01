@@ -15,6 +15,8 @@ All notable changes to this crate are documented here. The format follows
 
 ### Added
 
+- `lifecycle` (feature `fs`): the recorder's life as typed events. `RecorderSlot::poll_guarded` (panic fails closed, a failed creation stops the slot, a locked directory, a failed programme roll and a failed poll leave it to retry), `finish_guarded`, `adopt` (a predecessor's lock passes only to a slot of the same archive), `Handover::{loss_event, retire_event}` and `prune_unrecorded` return `LifecycleEvent`/`Verdict`/`PollReport`/`FinishReport`; the host logs and counts them and holds no `FsError` classification (#4277).
+
 - `layout::ProgramArchive::select(program_number, dvb_service_id, multi_program)`: the one rule for which archive a program records into and is read from (#4442); `layout::parse_init_file_name`, the inverse of `init_file_name` (#4443).
 
 ### Fixed
