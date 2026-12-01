@@ -3,6 +3,8 @@ mod declaration_validation;
 mod deep_drop;
 #[cfg(feature = "std")]
 mod error_variants;
+#[cfg(feature = "std")]
+mod flatten;
 mod golden;
 #[cfg(feature = "std")]
 mod hostile_structure;
