@@ -57,10 +57,11 @@ use crate::MultimuxError;
 use crate::error::{Phase, ProtocolFailure};
 use crate::route::{HealthState, RouteHandle};
 
-/// Production default backoff: starts at 500 ms, doubles, caps at 30 s.
-const DEFAULT_BACKOFF_MIN: Duration = Duration::from_millis(500);
-const DEFAULT_BACKOFF_MAX: Duration = Duration::from_secs(30);
-const DEFAULT_BACKOFF_FACTOR: f64 = 2.0;
+use crate::source::{
+    DEFAULT_RECONNECT_FIRST_WAIT as DEFAULT_BACKOFF_MIN,
+    DEFAULT_RECONNECT_GROWTH as DEFAULT_BACKOFF_FACTOR,
+    DEFAULT_RECONNECT_MAX_WAIT as DEFAULT_BACKOFF_MAX,
+};
 
 /// The jitter seed a fresh [`Backoff`] draws from: this process's own OS
 /// entropy, so two routes opened together do not reconnect in lockstep.
