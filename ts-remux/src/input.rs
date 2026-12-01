@@ -179,3 +179,28 @@ impl Input {
         self.programmes.values().any(|p| *p == pid)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{Overflow, Selection};
+
+    #[test]
+    fn report_once_stops_at_the_callers_key_bound() {
+        let gate = NonZeroUsize::new(16).expect("non-zero");
+        let mut input = Input::new(
+            InputId(0),
+            InputConfig::new(Selection::All, Overflow::Backpressure),
+            gate,
+            core::time::Duration::from_secs(1),
+            2,
+        );
+        assert!(input.report_once(0x100, 0x42));
+        assert!(!input.report_once(0x100, 0x42), "a key is reported once");
+        assert!(input.report_once(0x101, 0x42));
+        assert!(
+            !input.report_once(0x102, 0x42),
+            "the third key is past the bound of 2"
+        );
+    }
+}
