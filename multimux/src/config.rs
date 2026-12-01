@@ -3279,9 +3279,8 @@ mod tests {
                 live_event_queue_bytes: 77,
             }
         );
-        assert_eq!(
-            serde_json::from_str::<Config>(r#"{"routes": [], "max_inflight_fetches": 0}"#).is_err(),
-            true
+        assert!(
+            serde_json::from_str::<Config>(r#"{"routes": [], "max_inflight_fetches": 0}"#).is_err()
         );
     }
 

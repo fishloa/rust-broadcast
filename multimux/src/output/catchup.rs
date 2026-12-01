@@ -787,7 +787,7 @@ async fn catchup_resource(
             hls_runtime::server::SEGMENT_PREFIX,
             DEFAULT_TRACK_ID,
             u64::from(seq),
-            &ext,
+            ext,
         ),
     )
 }

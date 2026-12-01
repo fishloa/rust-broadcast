@@ -116,7 +116,7 @@ fn a_flapping_init_with_no_poll_keeps_only_the_newest_generations_and_counts_the
     let cap = NonZeroUsize::new(FLAP_CAP).expect("nonzero");
     let feed = RecorderFeed::new(None, cap);
     let init = |flap: u32| {
-        if flap % 2 == 0 {
+        if flap.is_multiple_of(2) {
             Bytes::from_static(b"A")
         } else {
             Bytes::from_static(b"B")

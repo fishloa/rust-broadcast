@@ -124,16 +124,13 @@ pub fn apply_segmenter_events(
                 route.note_closed_caption_languages(program, languages);
                 route.note_closed_captions(program, detected);
             }
-            SegmenterEvent::TsIdrMissing(status) => {
-                if route.note_ts_idr_missing(status) {
-                    // increment prometheus counter
-                    metrics::counter!(
-                        crate::prometheus::TS_HLS_NON_IDR_TOTAL,
-                        "route" => route.name().to_string(),
-                        "mode" => status.name()
-                    )
-                    .increment(1);
-                }
+            SegmenterEvent::TsIdrMissing(status) if route.note_ts_idr_missing(status) => {
+                metrics::counter!(
+                    crate::prometheus::TS_HLS_NON_IDR_TOTAL,
+                    "route" => route.name().to_string(),
+                    "mode" => status.name()
+                )
+                .increment(1);
             }
             SegmenterEvent::OutputFailed(rejection) => {
                 let _ = route.fail_output_message(rejection.message());
