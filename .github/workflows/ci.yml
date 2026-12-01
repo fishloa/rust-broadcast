@@ -403,13 +403,16 @@ jobs:
   # red. Bento4 is built from source at a pinned commit because Ubuntu ships no
   # package for it; `mp4dump` is what reads the Smooth fragments.
   oracles:
-    name: external oracles (gpac, ffmpeg, Bento4)
+    name: external oracles (gpac, ffmpeg, Bento4, TSDuck, libsrt)
     runs-on: ubuntu-24.04
     needs: [private-fixtures, changes]
     if: needs.changes.outputs.rust == 'true'
     env:
       REQUIRE_EXTERNAL_TOOLS: "1"
       BENTO4_SHA: dc264854d1f76c370b65b18d9f303a95f7f21ab1  # v1.6.0-641
+      TSDUCK_VERSION: 3.44-4676
+      TSDUCK_DEB_SHA256: 03a983a5147c5f733ef89aafd23f2d83e19a9e987ae4a575a7ee62ab4b16986e
+      MULTIMUX_ALLOW_ORACLE_SKIP: ""
     steps:
       - uses: actions/checkout@v5
       - name: Private fixtures (Dolby Vision / HDR10 captures)
@@ -419,18 +422,36 @@ jobs:
           deploy-key: ${{ secrets.PRIVATE_FIXTURES_DEPLOY_KEY }}
           skip: ${{ vars.SKIP_PRIVATE_FIXTURES }}
       - uses: Swatinem/rust-cache@v2
-      - name: Install gpac (MP4Box), ffmpeg (ffprobe) and Bento4 (mp4dump)
+      - name: Cache Bento4 build and TSDuck package
+        id: oracle-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/bento4-build
+            ${{ runner.temp }}/tsduck.deb
+          key: oracles-${{ env.BENTO4_SHA }}-${{ env.TSDUCK_VERSION }}
+      - name: Install gpac (MP4Box), ffmpeg (ffprobe), libsrt tools, TSDuck and Bento4 (mp4dump, mp4decrypt)
         run: |
           set -euo pipefail
           sudo apt-get -o Acquire::Retries=5 update
-          sudo apt-get -o Acquire::Retries=5 install -y gpac ffmpeg cmake
-          git init "${RUNNER_TEMP}/bento4"
-          git -C "${RUNNER_TEMP}/bento4" remote add origin https://github.com/axiomatic-systems/Bento4
-          git -C "${RUNNER_TEMP}/bento4" fetch --depth 1 origin "${BENTO4_SHA}"
-          git -C "${RUNNER_TEMP}/bento4" checkout --detach "${BENTO4_SHA}"
-          test "$(git -C "${RUNNER_TEMP}/bento4" rev-parse HEAD)" = "${BENTO4_SHA}"
-          cmake -S "${RUNNER_TEMP}/bento4" -B "${RUNNER_TEMP}/bento4-build" -DCMAKE_BUILD_TYPE=Release
-          cmake --build "${RUNNER_TEMP}/bento4-build" --target mp4dump -j 4
+          sudo apt-get -o Acquire::Retries=5 install -y gpac ffmpeg cmake srt-tools
+          deb="${RUNNER_TEMP}/tsduck.deb"
+          if [ ! -f "${deb}" ]; then
+            curl --fail --silent --show-error --location --retry 5 --output "${deb}" \
+              "https://github.com/tsduck/tsduck/releases/download/v${TSDUCK_VERSION}/tsduck_${TSDUCK_VERSION}.ubuntu24_amd64.deb"
+          fi
+          echo "${TSDUCK_DEB_SHA256}  ${deb}" | sha256sum --check -
+          sudo apt-get -o Acquire::Retries=5 install -y "${deb}"
+          if [ ! -x "${RUNNER_TEMP}/bento4-build/mp4decrypt" ] || [ ! -x "${RUNNER_TEMP}/bento4-build/mp4dump" ]; then
+            rm -rf "${RUNNER_TEMP}/bento4" "${RUNNER_TEMP}/bento4-build"
+            git init "${RUNNER_TEMP}/bento4"
+            git -C "${RUNNER_TEMP}/bento4" remote add origin https://github.com/axiomatic-systems/Bento4
+            git -C "${RUNNER_TEMP}/bento4" fetch --depth 1 origin "${BENTO4_SHA}"
+            git -C "${RUNNER_TEMP}/bento4" checkout --detach "${BENTO4_SHA}"
+            test "$(git -C "${RUNNER_TEMP}/bento4" rev-parse HEAD)" = "${BENTO4_SHA}"
+            cmake -S "${RUNNER_TEMP}/bento4" -B "${RUNNER_TEMP}/bento4-build" -DCMAKE_BUILD_TYPE=Release
+            cmake --build "${RUNNER_TEMP}/bento4-build" --target mp4dump mp4decrypt -j 4
+          fi
           echo "${RUNNER_TEMP}/bento4-build" >> "$GITHUB_PATH"
       - name: Dolby Vision and HDR10 boxes through ffprobe and MP4Box
         timeout-minutes: 20
@@ -450,6 +471,14 @@ jobs:
         env:
           REQUIRE_FFMPEG: "1"
         run: "cargo test -p transmux --all-features --locked --test it -- display_demux::"
+      # Every other suite that compares our output with an outside tool
+      # (mp4decrypt, libsrt, TSDuck, ffprobe, MP4Box, mp4dump), with every
+      # REQUIRE flag set; a SKIP line in the output fails the step. The same
+      # script, in `local` mode, adds the Apple validator for the release
+      # engineer's workstation.
+      - name: All oracle suites, every skip a failure
+        timeout-minutes: 60
+        run: tools/run-oracles.sh ci
 
   lint:
     name: clippy
@@ -624,6 +653,15 @@ jobs:
         run: python3 fuzz/seed-corpus.py
       - name: Smoke-run this shard's fuzz targets (10 s each)
         run: tools/fuzz-smoke.sh ${{ matrix.shard }} 4 10
+
+      - name: Keep any crash input
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts-shard-${{ matrix.shard }}
+          path: fuzz/artifacts/**
+          if-no-files-found: ignore
+          retention-days: 30
 
   # dvb-stream is versioned and released independently from the lockstep
   # v-tag publish and is feature-forcing (tokio), so it is excluded from the
