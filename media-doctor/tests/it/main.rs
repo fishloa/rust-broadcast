@@ -15,7 +15,7 @@ mod moov_compressed;
 mod mp4_report_digest;
 mod owned_spec_numbers;
 mod pcr_fixture;
-#[cfg(all(feature = "cli", feature = "motion-imagery-metadata"))]
+#[cfg(feature = "cli")]
 mod plugin_payload;
 mod pts_fixture;
 mod scte35_fixture;

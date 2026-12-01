@@ -1,29 +1,25 @@
 //! `media-doctor check --plugin <name>` (Phase 4 slice 8c): a data track's
 //! samples decoded through a payload plug-in.
 //!
-//! The data packets are real MISB ST 0601 UAS Datalink Local Sets from
-//! `private/fixtures/misb/` (provenance: ST 0902.5 Annex C). The TS carrier is
-//! built at test time with `TsMuxStage`, as the source capture publishes no
-//! UAS Datalink Local Set over MPEG-2 TS; its `stream_type` is the PMT-table
-//! constant for PES private data (`StreamType::PesPrivateData`, ISO/IEC
-//! 13818-1 Table 2-34), not a local literal.
-//!
-//! The plug-in decodes through the third-party `misb` crate alone
-//! (`media-doctor`'s `src/st0601.rs`), so nothing below asks `transmux` for an
-//! ST 0601 value.
+//! No plug-in is compiled in (the MISB ST 0601 one returns after the release,
+//! #4266), so a test plug-in keeps the registry and the TS reporter exercised.
+//! The TS carrier is built at test time with `TsMuxStage`; its `stream_type`
+//! is the PMT-table constant for PES private data
+//! (`StreamType::PesPrivateData`, ISO/IEC 13818-1 Table 2-34).
 
 use std::process::Command;
 use std::time::Duration;
 
 use broadcast_core::stage::Instant;
 use broadcast_core::timescale::Timescale;
+use media_doctor::payload::decode_ts;
 use test_harness::collect::drive;
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
 use transmux::TsMuxStage;
 use transmux::ir::{CodecConfig, DataCarriage, DataIdentity, Sample, TrackId, TrackSpec};
 use transmux::mux_stage::MuxOutput;
+use transmux::payload::{PayloadDecoder, PayloadRegistry, PayloadScalar, PayloadValue};
 
-const WHO: &str = "media_doctor::plugin_payload";
 const RUN_DEADLINE: Duration = Duration::from_secs(60);
 const MEDIA_TIMESCALE: u32 = 90_000;
 
@@ -73,51 +69,64 @@ fn run_media_doctor(args: &[&str]) -> std::process::Output {
         .expect("run media-doctor")
 }
 
-#[test]
-fn cli_plugin_decodes_a_ts_data_track() {
-    let Some(packet) = test_fixtures::require_bytes("misb/DynamicOnlyMISMMSPacketData.bin", WHO)
-    else {
-        return;
-    };
-    let ts = build_ts(&[packet.clone(), packet]);
-    let path = crate::cli_routing::scratch("klv-plugin.ts", &ts);
+struct LengthPlugin;
 
-    let out = run_media_doctor(&[
-        "check",
-        "-i",
-        path.to_str().expect("a UTF-8 scratch path"),
-        "--plugin",
-        "motion-imagery-metadata",
-    ]);
-    assert!(
-        out.status.success(),
-        "media-doctor failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        stdout.contains("[motion-imagery-metadata]"),
-        "the plug-in is named in the output: {stdout}"
-    );
-    assert!(
-        stdout.contains("checksum_valid: true"),
-        "the checksum is reported as a value: {stdout}"
-    );
-    let tag_5 = stdout
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("tag_5: "))
-        .unwrap_or_else(|| panic!("no decoded tag 5 in: {stdout}"));
-    let degrees: f64 = tag_5.parse().expect("tag 5 renders as a number");
-    assert!(
-        (degrees - 159.974_365).abs() < 0.01,
-        "ST 0601 §8's tag 5 example is 159.974365°, got {degrees}"
-    );
-    let sample_lines = stdout.matches("sample ").count();
-    assert_eq!(sample_lines, 2, "every data-track sample decodes: {stdout}");
+impl PayloadDecoder for LengthPlugin {
+    fn name(&self) -> &'static str {
+        "test-length"
+    }
+
+    fn claims(&self, spec: &TrackSpec, _sample: &Sample) -> bool {
+        matches!(spec.config, CodecConfig::Data { .. })
+    }
+
+    fn decode(&self, sample: &Sample) -> transmux::Result<Vec<PayloadValue>> {
+        Ok(vec![PayloadValue::new(
+            "length",
+            PayloadScalar::Unsigned(sample.data.len() as u64),
+        )])
+    }
 }
 
 #[test]
-fn an_unknown_plugin_is_a_usage_error_listing_the_compiled_in_ones() {
+fn a_registered_plugin_decodes_each_ts_data_track_sample() {
+    let ts = build_ts(&[vec![0xAA; 7], vec![0xBB; 11]]);
+    let mut registry = PayloadRegistry::new();
+    registry.register(Box::new(LengthPlugin));
+    let limits = transmux::TsDemuxLimits::new(
+        std::num::NonZeroUsize::MAX,
+        1 << 20,
+        1 << 22,
+        1 << 20,
+        1 << 10,
+    );
+    let mut decoded = Vec::new();
+    decode_ts(&ts, limits, &registry, &mut |sample| {
+        decoded.push((
+            sample.track,
+            sample.sample,
+            sample.plugin,
+            sample.values.to_vec(),
+        ));
+    });
+    let lengths: Vec<u64> = decoded
+        .iter()
+        .map(|(_, _, _, values)| match values[0].value {
+            PayloadScalar::Unsigned(length) => length,
+            ref other => panic!("a length, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(lengths, vec![7, 11]);
+    assert!(
+        decoded
+            .iter()
+            .all(|(track, _, plugin, _)| *track == 1 && *plugin == "test-length")
+    );
+    assert_eq!(decoded[1].1, 1);
+}
+
+#[test]
+fn an_unknown_plugin_is_a_usage_error_when_none_is_compiled_in() {
     let out = run_media_doctor(&[
         "check",
         "-i",
@@ -133,7 +142,7 @@ fn an_unknown_plugin_is_a_usage_error_listing_the_compiled_in_ones() {
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("compiled-in plug-ins: motion-imagery-metadata"),
-        "the error lists the compiled-in plug-ins: {stderr}"
+        stderr.contains("no plug-ins are compiled into this build"),
+        "the error says no plug-in is compiled in: {stderr}"
     );
 }
