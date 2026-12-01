@@ -36,16 +36,16 @@ The envelope parse/serialize is `no_std` + `alloc`; without `std` the compressed
 
 ## Quick start
 
-```rust
+```rust,no_run
 use atsc3::{LlsEnvelope, LlsTableId, Slt};
 use broadcast_core::Parse;
 
 // A real LLS_table() capture: a gzip-compressed SLT with two ROUTE services.
-let bytes = test_fixtures::read("atsc3/slt-lls-2019-01-07.bin");
+let bytes = std::fs::read("fixtures/atsc3/slt-lls-2019-01-07.bin").unwrap();
 let envelope = LlsEnvelope::parse(&bytes).unwrap();
 assert_eq!(envelope.table_id, LlsTableId::Slt);
 
-let xml_bytes = envelope.decompress().unwrap();
+let xml_bytes = envelope.decompress(atsc3::lls::MAX_DECOMPRESSED_LLS_LIMIT).unwrap();
 let xml = std::str::from_utf8(&xml_bytes).unwrap();
 let slt = Slt::parse(xml).unwrap();
 assert_eq!(slt.services.len(), 2);

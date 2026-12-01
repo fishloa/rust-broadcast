@@ -10,7 +10,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 ### Breaking
 
 - `CodecId::Vp8` is new (`#[non_exhaustive]` enum): `name()` is `VP8`, its configuration record is a `vpcC` box body, and it carries no named profile.
-
 - `CodecDescriptor` states one typed `trim` field instead of the `trims` flag:
   `DecoderTrim::Caller(DecoderDelay)` means the caller applies the container's
   gapless trim and also discards the implementation's own output delay;
@@ -23,6 +22,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
   timeline broke).
 - `render_inventory` gains a delay column, so the pinned table grows by one
   column.
+- `CodecDescriptor::profiles` is `&[CodecProfile]` rather than `&[String]`, and
+  `with_profiles` takes an iterator and returns `Result<Self, ProfileError>`, so
+  a descriptor cannot state a profile another codec owns. Empty still means
+  "not stated", not "all".
+- The selection rule gained a clause (now rule 4, ahead of the fallback rules):
+  a candidate that states profiles without the stream's profile is removed, and
+  the remaining rules number 5 to 7. `Registry::candidates` keeps its signature
+  and reports the order alone; `candidates_for`/`encoder_candidates_for` apply
+  the clause. A selector or preference that picks a removed candidate is an
+  error naming it, never a silent switch to another.
+- `Registry::prefer` replaces an earlier preference for the same codec, profile
+  and direction, so a profiled preference and a bare one for the same codec now
+  coexist instead of replacing each other.
+- `CodecProvider` gained a required `info` method: every adapter must say who
+  it is and under what terms. `CodecProvider::probe` has a default answer of
+  `Availability::Unknown`, so probing is opt-in.
+- `CodecError`'s message-bearing payloads are `Cow<'static, str>` rather than
+  `&'static str`, so the registry can name the provider, implementation or
+  codec it refused at run time. `CodecError` is no longer `Copy`; the
+  `refused`/`failed`/`unsupported` constructors take `impl Into<Cow<'static,
+  str>>` and are no longer `const`.
 
 ### Added
 
@@ -34,7 +54,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
   amount. `Registry::trimmed_decoder` applies its descriptor's declaration, and
   the wrapper drops the decoder's settling output for `pre_roll` after a reset,
   a reconfiguration or a `discontinuity`.
-
 - `Decoder::reconfigure`, which adopts new `CodecParameters` mid-stream after
   the caller has drained: a decoder that still holds a frame refuses with
   `CodecError::Full`, and one that cannot adopt the new parameters returns
@@ -138,27 +157,3 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
   `PreferenceError::UnknownProfile` names a profile token that names none of
   the codec's profiles. A profiled preference applies only to streams of that
   profile and outranks one for the bare codec.
-
-### Breaking
-
-- `CodecDescriptor::profiles` is `&[CodecProfile]` rather than `&[String]`, and
-  `with_profiles` takes an iterator and returns `Result<Self, ProfileError>`, so
-  a descriptor cannot state a profile another codec owns. Empty still means
-  "not stated", not "all".
-- The selection rule gained a clause (now rule 4, ahead of the fallback rules):
-  a candidate that states profiles without the stream's profile is removed, and
-  the remaining rules number 5 to 7. `Registry::candidates` keeps its signature
-  and reports the order alone; `candidates_for`/`encoder_candidates_for` apply
-  the clause. A selector or preference that picks a removed candidate is an
-  error naming it, never a silent switch to another.
-- `Registry::prefer` replaces an earlier preference for the same codec, profile
-  and direction, so a profiled preference and a bare one for the same codec now
-  coexist instead of replacing each other.
-- `CodecProvider` gained a required `info` method: every adapter must say who
-  it is and under what terms. `CodecProvider::probe` has a default answer of
-  `Availability::Unknown`, so probing is opt-in.
-- `CodecError`'s message-bearing payloads are `Cow<'static, str>` rather than
-  `&'static str`, so the registry can name the provider, implementation or
-  codec it refused at run time. `CodecError` is no longer `Copy`; the
-  `refused`/`failed`/`unsupported` constructors take `impl Into<Cow<'static,
-  str>>` and are no longer `const`.

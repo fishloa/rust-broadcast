@@ -7,15 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- `AsyncFileReader` grows its structure and sample buffers as bytes arrive instead of zero-filling the declared size first (#4329).
-
-
 ### Breaking
 
 - The wrapped `isobmff::ReaderConfig` has no `Default`: its caps come from the caller's `isobmff::Limits` (#4377).
-
 
 ### Added
 
@@ -32,6 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ahead of the read position (the reader emits a fragment once its `mdat` is
   located), so `read_sample` after a `Sample` step no longer needs a seek past
   bytes a forward walk would have consumed.
+
+### Fixed
+
+- `AsyncFileReader` grows its structure and sample buffers as bytes arrive instead of zero-filling the declared size first (#4329).
 
 ## [0.1.0] - unreleased
 

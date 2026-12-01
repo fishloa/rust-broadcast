@@ -7,26 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- `LocalSet::parse_prefix`, `PrimerPack::parse_prefix` and
+  `RandomIndexPack::parse_prefix` are `broadcast_core::ParsePrefix`
+  implementations (bring the trait into scope to call them).
+- The wire-format contract types now come from `broadcast-core`.
+- The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.
+
+### Added
+
+- `UL_LEN`, `PACKAGE_ID_LEN`, `U16_LEN` and `UID_BATCH_HEADER_LEN`: the fixed wire widths named in this crate's public array-typed fields and functions (§4.2/§4.3).
+
 ### Changed
 
 - Every wire field is read (and written) through the checked
   `broadcast_core::wire` family (`Reader`, `Writer`, `field`) instead of the
   panicking `*_at` readers; accepted input and error values are
   unchanged (owner decision Q5).
-
 - Tests call `KlvItem::parse_prefix` through `broadcast_core::ParsePrefix`.
-
-### Breaking
-
-- `LocalSet::parse_prefix`, `PrimerPack::parse_prefix` and
-  `RandomIndexPack::parse_prefix` are `broadcast_core::ParsePrefix`
-  implementations (bring the trait into scope to call them).
-
-- The wire-format contract types now come from `broadcast-core`.
-- The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.
-
-### Added
-- `UL_LEN`, `PACKAGE_ID_LEN`, `U16_LEN` and `UID_BATCH_HEADER_LEN`: the fixed wire widths named in this crate's public array-typed fields and functions (§4.2/§4.3).
 
 ## [0.9.0] - 2026-11-22
 ### Breaking

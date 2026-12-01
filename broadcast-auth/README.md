@@ -16,7 +16,7 @@ Shared multi-scheme HTTP and RTSP authentication: a client that answers `WWW-Aut
 | Standard | Edition | Scope | Status | Notes |
 |---|---|---|---|---|
 | RFC 7617 HTTP Basic | RFC 7617 (not vendored, unverified here) | Client response, server verify (constant-time) | Full | Challenge parsing delegated to `http-auth` |
-| RFC 7616 HTTP Digest | RFC 7616 (not vendored, unverified here) | Client response (MD5, `qop=auth`, advancing `nc`), server verify incl. §3.4.4 `username*` and claimed-`uri` check | Partial | MD5 and `qop=auth` only. Server nonces are signed (HMAC-SHA256), expire after `DIGEST_NONCE_LIFETIME` (3600 s) and carry a 64-value anti-replay window per `(nonce, cnonce)`, capped at `DIGEST_NC_TRACK_CAP` |
+| RFC 7616 HTTP Digest | RFC 7616 (not vendored, unverified here) | Client response (MD5, `qop=auth`, advancing `nc`), server verify incl. §3.4.4 `username*` and claimed-`uri` check | Partial | MD5 and `qop=auth` only. Server nonces are signed (HMAC-SHA256), expire after the caller's `DigestLimits::nonce_lifetime` and carry a 64-value anti-replay window per `(nonce, cnonce)`, with the number of tracked windows capped at the caller's `DigestLimits::nc_capacity` (`Verifier::digest` takes both; there is no default) |
 | RFC 6750 Bearer token | RFC 6750 (not vendored, unverified here) | `Authorization: Bearer <token>` | Full | No challenge round-trip |
 | RFC 7235 HTTP authentication framework | RFC 7235 (not vendored, unverified here) | `WWW-Authenticate` / `Authorization` header handling | Full | Via `http-auth`'s `ChallengeParser` |
 | RFC 2326 RTSP 1.0 §14 and §16 | RFC 2326 (private repo: `private/specs-verified/ietf/specs/rfc2326_rtsp.txt`) | RTSP reuses Basic and Digest; only the request URI differs | Full | Used by `rtsp-runtime` |

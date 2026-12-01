@@ -1,5 +1,7 @@
 # broadcast-client: generic sans-IO client session (issue #1455)
 
+> Superseded in part (2026-12-01): every library limit, timing and default number quoted below is now the caller's (plain `*Limits`/`*Timings`/`*Bounds` literals, no `Default`), and time is `broadcast_core::stage::Instant` and `Duration`, not `*_us`/`*_ms` integers. Read the numbers as history; the code and `docs/API-CONVENTIONS.md` are the authority.
+
 Requirements: zenith-tv design spec 2026-10-23 (owner-approved option b: a Rust crate, no C facade;
 the player owns the C interface). The host does only transport I/O (HTTP requests, later TCP/UDP);
 this crate owns every protocol, auth, redirect, reconnect and buffering decision.

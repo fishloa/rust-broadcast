@@ -17,6 +17,7 @@
 //! [`AsyncFileReader::read_sample`] works on a fragmented file.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![deny(missing_docs)]
 
 use std::io::SeekFrom;

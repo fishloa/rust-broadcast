@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.
 
 ### Added
+
 - `CcData::consumed_len`: the byte length of one structure on the wire (header,
   `cc_count` triplets, marker byte), the same length `Serialize` writes, so a
   caller walking a buffer of concatenated `cc_data()` structures advances by
@@ -26,7 +27,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - dependencies only tests/examples use moved to dev-dependencies (#4414).
-
 
 ## [0.11.0] - 2026-11-22
 ### Breaking

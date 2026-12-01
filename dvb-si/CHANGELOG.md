@@ -2,22 +2,11 @@
 
 ## [Unreleased]
 
-### Changed
-
-- `SiMux::upsert` of a section whose content differs from the one stored makes it due at the next poll instead of waiting out the interval (a new table version goes out at once) (#4541).
-
-### Added
-- `mux::SectionKey::new`; `mux::SiMux::remove(key)` and `SiMux::keys()`: a section can leave the repetition schedule (a multiplexer drops a programme's PMT) (#4541).
-- `PAT_MAX_INTERVAL`/`PMT_MAX_INTERVAL` cite ETSI TS 101 154 V2.10.1 clause 4.1.7; the value (100 ms) is unchanged (#4548).
-
 ### Breaking
 
 - `epg::PresentEventTracker::new(service_id, gate_capacity, resync)` takes the caller's section-gate bound and `ResyncConfig` (with the `ts` feature) instead of choosing them (#4384, #4399).
-
 - `demux::SiDemuxConfig::default()`, `with_gate_capacity` and `GATE_CAPACITY_DEFAULT` are gone; `SiDemuxConfig::new(gate_capacity)` takes the caller's bound (#4384).
-
 - `carousel::ModuleReassembler::new` takes a caller-supplied `ReassemblerLimits` (`max_module_size`, `max_total_bytes`, `max_slots`, `max_idle`); `Default`, `with_limits`, `with_max_module_size`, `with_max_slots` and the `DEFAULT_MAX_*` constants are gone. A module takes memory per received block, not for its announced `moduleSize`; the budget counts block and slot bookkeeping; a slot idle for more than `max_idle` calls is evicted; refused blocks and evicted slots are counted (`refused_blocks`, `evicted_slots`) (#4347).
-
 - The wire-format contract types now come from `broadcast-core`.
 - `ServiceKey` moved from `epg` to the new `services` module (`dvb_si::services::ServiceKey`); `epg` no longer exports it (#4240).
 - `BiopMessage::parse_at` is the `broadcast_core::ParsePrefix` implementation (`parse_prefix`); import the trait to call it.
@@ -25,12 +14,12 @@
 
 ### Added
 
+- `mux::SectionKey::new`; `mux::SiMux::remove(key)` and `SiMux::keys()`: a section can leave the repetition schedule (a multiplexer drops a programme's PMT) (#4541).
+- `PAT_MAX_INTERVAL`/`PMT_MAX_INTERVAL` cite ETSI TS 101 154 V2.10.1 clause 4.1.7; the value (100 ms) is unchanged (#4548).
 - `ServiceList::feed_section` (with `services::Absorbed`) and `EpgStore::feed_sdt_section`: feed demux sections straight in, so a CLI names no SDT/NIT `table_id` (#4405).
-
 - `descriptors::ca::CaDescriptor::from_body`: parse a `CA_descriptor` from the body a structural loop walk yields (#4400).
 - `descriptors::dovi_video_stream::DoviVideoStreamDescriptor`: the Dolby Vision `DOVI_video_stream_descriptor` (tag 0xB0, Dolby Vision Streams Within the MPEG-2 Transport Stream Format Table 3-2), moved from `transmux::dovi_descriptor` and now framed with its tag and length like every other descriptor (`Parse`/`Serialize`/`DescriptorDef`, `AnyDescriptor::DoviVideoStream` as `@no_dispatch`); `find` and `is_registered` walk a PMT ES_info loop, and `DescriptorRegistry::with_dovi_video_stream` opts the tag in, scoped to a loop carrying the `DOVI` `registration_descriptor`. The descriptor types its own fields; dvb-si does not depend on `isobmff` (#4238).
 - `DescriptorLoop::raw_tags`, `contains_tag` and the typed/registry/scoped loop walkers frame entries through `mpeg_ts::descriptor_loop` instead of private copies; behaviour and error values are unchanged (#4238).
-
 - `services::ServiceList` (`absorb_sdt`, `absorb_sdt_section`, `absorb_nit`, `sorted`), `ServiceInfo` and `logical_channel_registry`: the SDT service entries joined with the NIT's logical channel numbers, keyed by `ServiceKey`. It replaces the copies in `dvb-tools services` and the demo (#4240).
 - `mux::SiMux`, with `SectionKey`, `RejectedSection`, `SectionRejection`,
   `SectionInterval`/`SectionIntervalTooShort`, `MIN_SECTION_INTERVAL` and the
@@ -39,23 +28,16 @@
   beside the tables it schedules and emits through
   `mpeg_ts::mux::SectionPacketiser`. Behaviour, errors and interval values are
   unchanged.
-
-### Changed
-
-- `tables::sat` writes through the shared growable `bit_io::BitWriter` (one writer); `SatSection::serialized_len` is the true encoded length, no longer clamped at a 1 MiB trial buffer (#4410).
-
-- one function (`describe`) turns an SDT entry's descriptors into a service description; `ServiceList::absorb_sdt`, `absorb_sdt_section` and `EpgStore::feed_sdt` share it (#4415).
-
-- the internal bit reader is shared: `h222_bits` is now `bit_io` and gained the signed read, seek and skip the SAT parser used, so `tables::sat` no longer carries its own reader adapter (#4410).
-
-- `carousel::biop::message::decompress_zlib_bounded` takes the `broadcast_common::bounded::Limit` it inflates under instead of a `usize`, and `decompress_zlib` uses the new `MAX_DECOMPRESSED_MODULE_LIMIT`. A stream inflating past the limit now fails with the new `Error::TooLarge { limit_name, limit_bytes }`, naming the limit, instead of an `InvalidField` whose message only said a limit existed.
-
-- The CRC-32 trailer is written and checked through `broadcast_common::crc32_mpeg2::{seal, verify, verify_trailer}`; the local copies are gone, with no change in behaviour (#4408).
-
-### Added
 - The reserved-field widths, lengths and offsets that appear in the type of a public field or signature are now `pub const` with docs, so a consumer can name the `ReservedOnes`/`ReservedZero` and array types they parameterise (`LANG_CODE_LEN` and the section header's `SECTION_HEADER_RESERVED_BITS` included). No wire or behavioural change.
 
 ### Changed
+
+- `SiMux::upsert` of a section whose content differs from the one stored makes it due at the next poll instead of waiting out the interval (a new table version goes out at once) (#4541).
+- `tables::sat` writes through the shared growable `bit_io::BitWriter` (one writer); `SatSection::serialized_len` is the true encoded length, no longer clamped at a 1 MiB trial buffer (#4410).
+- one function (`describe`) turns an SDT entry's descriptors into a service description; `ServiceList::absorb_sdt`, `absorb_sdt_section` and `EpgStore::feed_sdt` share it (#4415).
+- the internal bit reader is shared: `h222_bits` is now `bit_io` and gained the signed read, seek and skip the SAT parser used, so `tables::sat` no longer carries its own reader adapter (#4410).
+- `carousel::biop::message::decompress_zlib_bounded` takes the `broadcast_common::bounded::Limit` it inflates under instead of a `usize`, and `decompress_zlib` uses the new `MAX_DECOMPRESSED_MODULE_LIMIT`. A stream inflating past the limit now fails with the new `Error::TooLarge { limit_name, limit_bytes }`, naming the limit, instead of an `InvalidField` whose message only said a limit existed.
+- The CRC-32 trailer is written and checked through `broadcast_common::crc32_mpeg2::{seal, verify, verify_trailer}`; the local copies are gone, with no change in behaviour (#4408).
 - Internal: value-named constants were renamed for the field or role they describe, one definition now covers the shared bits-per-byte and integer-width concepts, and multi-byte fields are read through slices (`wire::be_u16`) instead of index arithmetic. No output byte change.
 
 ## [16.0.1] - 2026-11-23

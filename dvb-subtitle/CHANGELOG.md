@@ -7,13 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- Every wire field is read (and written) through the checked
-  `broadcast_core::wire` family (`Reader`, `Writer`, `field`) instead of the
-  panicking `*_at` readers; accepted input and error values are
-  unchanged (owner decision Q5).
-
 ### Breaking
 
 - The wire-format contract types now come from `broadcast-core`.
@@ -23,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `ClutEntry::rgba` / `ClutEntry::applies_to` and `ClutDefinitionSegment::rgba`: a CLUT entry as non-premultiplied RGBA8 (ITU-R BT.601, reduced-range scaling, `Y_value` 0 transparent), moved from the demo (#4240).
 - `PixelDepth` (now public) and `PixelDataSubBlock::depth`.
+
+### Changed
+
+- Every wire field is read (and written) through the checked
+  `broadcast_core::wire` family (`Reader`, `Writer`, `field`) instead of the
+  panicking `*_at` readers; accepted input and error values are
+  unchanged (owner decision Q5).
 
 ## [0.10.0] - 2026-11-22
 ### Breaking

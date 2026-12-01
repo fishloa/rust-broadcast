@@ -7,17 +7,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ## [Unreleased]
 
-### Changed
-
-- MHAS framing cites ETSI TS 101 154 V2.10.1 clauses 6.8.3 and 6.8.4.1 (the RAP packet order was read from the draft of V2.7.1; the published order starts with `PACTYP_SYNC`). No behaviour change (#4548).
-
 ### Breaking
 
 - `annexb::normalise_nal_length_size` returns `Cow<'_, [u8]>`: a 4-byte-length access unit is borrowed after its framing is validated, not copied (#4352).
-
-### Fixed
-
-- `AccessUnitSplitter::push` compacts the retained open NAL in place; a push that completes nothing no longer copies it, so a large NAL fed in small pieces is copied a bounded number of times (#4348).
+- `bitreader::bit_error`, `bitreader::bytes_needed` and
+  `bitreader::write_bits_checked` are deleted: they were copies of the
+  bit-field glue that now lives once in `broadcast_core::bits`
+  (`BitError::into_error`, `bytes_needed`, `BitWriter::write_field`), with the
+  same error values (#4248).
+- The tolerant parsers take the `Findings` collector their findings go into:
+  `nal::sei_messages`, `nal::caption_cc_data`,
+  `hdr::HdrStaticMetadata::absorb_hevc_sei_nal`/`from_hevc_record`,
+  `hdr10plus::{Hdr10PlusMetadata::hevc_sei_nal_payloads, from_hevc_sei_nal}`,
+  `ac3_syncframe::{split_ac3_syncframes, split_ac3_syncframes_resyncing,
+  split_ac3_syncframe_ranges, split_eac3_syncframes,
+  split_eac3_syncframe_ranges}` and `au::split_access_units`. A caller with no
+  channel for the reports passes a `Findings` it drops.
+- `Hdr10PlusMetadata::from_hevc_sei_nal` returns `Option<Self>`: a message
+  whose body does not parse is recorded in its `Findings` argument instead of
+  being returned as an inner `Err`.
 
 ### Added
 
@@ -27,27 +35,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 - `nal::{parameter_set_is_valid, MAX_PARAMETER_SET_LEN, HEVC_VPS_NUT, HEVC_SPS_NUT, HEVC_PPS_NUT}`: the parameter-set validity check (header, size, stop bit, decodable SPS geometry; the role is the NAL's own `nal_unit_type`) moved here from `transmux::nal_params`, with its tests; `h262::find_picture_start`; `ac3_syncframe::find_syncword` is public (#4420).
 - `codec_config_ext::hevc_config_from_sps_pps_vps`: the `hvcC` builder beside `avc_config_from_sps_pps` (profile/tier/level, chroma format and bit depths from the SPS; VPS, PPS and declarative prefix-SEI arrays), for the demuxers that built it by hand (#4416).
 - `au::AccessUnitSplitter::first_start_offset`: the offset of the first start code, so a caller does not keep its own copy of the bytes before it (#4349).
-
-### Changed
-
-- Every wire field is read (and written) through the checked
-  `broadcast_core::wire` family (`Reader`, `Writer`, `field`) instead of the
-  panicking `*_at` readers (`dts_core`'s local `read_be_u32` is gone); accepted input and error values are
-  unchanged (owner decision Q5).
-
-- A finding's typed cause is `broadcast_core::error::WireError` (formerly
-  `broadcast_core::damage::DamageCause`).
-
-### Breaking
-
-- `bitreader::bit_error`, `bitreader::bytes_needed` and
-  `bitreader::write_bits_checked` are deleted: they were copies of the
-  bit-field glue that now lives once in `broadcast_core::bits`
-  (`BitError::into_error`, `bytes_needed`, `BitWriter::write_field`), with the
-  same error values (#4248).
-
-### Added
-
 - The random-access-point classification, moved from `transmux`'s live-join
   helper: `nal::RapKind` (IDR / BLA / CRA / recovery point / SPS+I, with
   `is_self_contained()` and `name()`), `nal::rap_kind_of_access_unit` (the kind
@@ -97,7 +84,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
   for a message with no bar flag set), plus the
   `GA94_MPEG_CC_DATA_USER_DATA_TYPE_CODE` constant. Both walks go through
   `h262::picture_user_data_payloads`, and `transmux`'s own copies are deleted.
-
 - `findings`: the report of what a tolerant parser skipped, in the workspace's
   one damage vocabulary. `ParseFinding` names the class (a rejected parameter
   set, a malformed SEI, unparsable HDR metadata, an access unit the splitter
@@ -110,7 +96,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
   `from_hevc_record`, `hdr10plus::{Hdr10PlusMetadata::hevc_sei_nal_payloads,
   from_hevc_sei_nal}`, the AC-3/E-AC-3 splitters, and `au::split_access_units`/
   `AccessUnitSplitter::take_findings`.
-
 - `mpeg_audio::{LameTag, parse_lame_tag}`: the LAME/Xing `Info` tag in the
   first MPEG Layer III frame, with the 9-byte encoder version string and, for a
   LAME-family encoder (`LAME`/`Lavf`/`Lavc`), the 12-bit encoder delay and
@@ -169,61 +154,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
   `broadcast_bitstream_dts_core` and `broadcast_bitstream_mhas` fuzz targets,
   plus `broadcast_bitstream_mpeg2`, `broadcast_bitstream_mpeg_audio` and
   `broadcast_bitstream_user_data`.
-
 - `annexb::start_code_positions` is crate-private: nothing outside the crate
   needs the allocation. `annexb::find_start_code_prefix` stays the one public
   scan primitive, so external callers lose no capability.
-
-### Breaking
-
-- The tolerant parsers take the `Findings` collector their findings go into:
-  `nal::sei_messages`, `nal::caption_cc_data`,
-  `hdr::HdrStaticMetadata::absorb_hevc_sei_nal`/`from_hevc_record`,
-  `hdr10plus::{Hdr10PlusMetadata::hevc_sei_nal_payloads, from_hevc_sei_nal}`,
-  `ac3_syncframe::{split_ac3_syncframes, split_ac3_syncframes_resyncing,
-  split_ac3_syncframe_ranges, split_eac3_syncframes,
-  split_eac3_syncframe_ranges}` and `au::split_access_units`. A caller with no
-  channel for the reports passes a `Findings` it drops.
-- `Hdr10PlusMetadata::from_hevc_sei_nal` returns `Option<Self>`: a message
-  whose body does not parse is recorded in its `Findings` argument instead of
-  being returned as an inner `Err`.
-
-### Fixed
-
-- `frame` compiles under every feature combination: each framing's `FrameSync`
-  implementation, helper and import is gated on its own codec feature, so a
-  build with only `aac` and `mpeg-audio` (as `container-probe` takes) no longer
-  fails on the AC-3 and DTS modules.
-- `Ec3SyncframeInfo::parse_at` rejects a buffer that ends one byte short of the
-  syncword with `BufferTooShort` instead of panicking on the byte past its end.
-  Found by the new `broadcast_bitstream_rap` fuzz smoke run.
-- The frame walk no longer extends an E-AC-3 access unit past the buffer when a
-  dependent substream it folds in runs short: the unit is reported as the
-  unfinished tail instead. Found by the new `broadcast_bitstream_frame` fuzz
-  smoke run, whose inputs are pinned in `tests/frame_fuzz_regression.rs`.
-- `nal::hevc_sps_id`/`hevc_pps_ids` return `None` for an empty input instead of
-  panicking. Found by the new `broadcast_bitstream_rap` fuzz smoke run.
-
-- An MPEG-2 video `sequence_header()` carrying a zero `horizontal_size_value`
-  or `vertical_size_value` is rejected with `Error::InvalidValue` instead of
-  yielding a zero geometry no decoder can use. H.262 §6.3.3 forbids either
-  value being zero (a zero would emulate a start-code prefix).
-  `Mpeg2SeqHeader::find` and `h262::parse_sequence_at` share the check, and
-  `broadcast-bitstream/tests/mpeg2_sequence_size_zero.rs` pins it with the
-  bytes that failed the fuzz smoke run.
-
-### Changed
-
-- `annexb::annexb_from_nals` is behind the `h264` feature (its caller is the
-  H.264 path), so a build without it neither carries the helper nor its
-  constant.
-- The Annex B start-code scan (`annexb::find_start_code_prefix`) finds each `01`
-  byte with `memchr` again, so a scan over a multi-megabyte access unit stays
-  vectorised. The crate now depends on `memchr` (`default-features = false`).
-- Feature `vvc` added (default on) for the H.266 decoders.
-
-### Added
-
 - The H.264 slice-header layer (`slice_header`, `h264` feature), moved from
   `transmux`: `AvcSliceHeader`, `AvcSlicePps`, `AvcPicture`, `AvcFieldInfo` and
   the `AvcParamSets` SPS/PPS cache with `decode_avc_slice_pps`,
@@ -253,9 +186,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Changed
 
+- MHAS framing cites ETSI TS 101 154 V2.10.1 clauses 6.8.3 and 6.8.4.1 (the RAP packet order was read from the draft of V2.7.1; the published order starts with `PACTYP_SYNC`). No behaviour change (#4548).
+- Every wire field is read (and written) through the checked
+  `broadcast_core::wire` family (`Reader`, `Writer`, `field`) instead of the
+  panicking `*_at` readers (`dts_core`'s local `read_be_u32` is gone); accepted input and error values are
+  unchanged (owner decision Q5).
+- A finding's typed cause is `broadcast_core::error::WireError` (formerly
+  `broadcast_core::damage::DamageCause`).
+- `annexb::annexb_from_nals` is behind the `h264` feature (its caller is the
+  H.264 path), so a build without it neither carries the helper nor its
+  constant.
+- The Annex B start-code scan (`annexb::find_start_code_prefix`) finds each `01`
+  byte with `memchr` again, so a scan over a multi-megabyte access unit stays
+  vectorised. The crate now depends on `memchr` (`default-features = false`).
+- Feature `vvc` added (default on) for the H.266 decoders.
 - `Error` drops the `Eq` derive (it keeps `PartialEq`): the optional `isobmff`
   glue wraps the box layer's error, which carries none.
-
 - Initial contents: the exp-Golomb/RBSP bit reader (`bitreader`), RBSP
   emulation-prevention handling (`rbsp`), `NalCodec`, `AvcNalUnitType`,
   `HevcNalUnitType`, key-frame/IRAP and random-access-point classification, the
@@ -288,3 +234,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 - A `decode_capture_sps` example over a real transport-stream capture, and a
   real-fixture test that walks `fixtures/ts/h264-aac.ts` to its first IDR's SPS.
 - A `broadcast_bitstream_sps` fuzz target over every SPS decoder.
+
+### Fixed
+
+- `AccessUnitSplitter::push` compacts the retained open NAL in place; a push that completes nothing no longer copies it, so a large NAL fed in small pieces is copied a bounded number of times (#4348).
+- `frame` compiles under every feature combination: each framing's `FrameSync`
+  implementation, helper and import is gated on its own codec feature, so a
+  build with only `aac` and `mpeg-audio` (as `container-probe` takes) no longer
+  fails on the AC-3 and DTS modules.
+- `Ec3SyncframeInfo::parse_at` rejects a buffer that ends one byte short of the
+  syncword with `BufferTooShort` instead of panicking on the byte past its end.
+  Found by the new `broadcast_bitstream_rap` fuzz smoke run.
+- The frame walk no longer extends an E-AC-3 access unit past the buffer when a
+  dependent substream it folds in runs short: the unit is reported as the
+  unfinished tail instead. Found by the new `broadcast_bitstream_frame` fuzz
+  smoke run, whose inputs are pinned in `tests/frame_fuzz_regression.rs`.
+- `nal::hevc_sps_id`/`hevc_pps_ids` return `None` for an empty input instead of
+  panicking. Found by the new `broadcast_bitstream_rap` fuzz smoke run.
+- An MPEG-2 video `sequence_header()` carrying a zero `horizontal_size_value`
+  or `vertical_size_value` is rejected with `Error::InvalidValue` instead of
+  yielding a zero geometry no decoder can use. H.262 §6.3.3 forbids either
+  value being zero (a zero would emulate a start-code prefix).
+  `Mpeg2SeqHeader::find` and `h262::parse_sequence_at` share the check, and
+  `broadcast-bitstream/tests/mpeg2_sequence_size_zero.rs` pins it with the
+  bytes that failed the fuzz smoke run.

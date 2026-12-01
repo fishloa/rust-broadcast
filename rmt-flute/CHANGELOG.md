@@ -8,19 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- Every wire field is read (and written) through the checked
-  `broadcast_core::wire` family (`Reader`, `Writer`, `field`) instead of the
-  panicking `*_at` readers; accepted input and error values are
-  unchanged (owner decision Q5).
-
 ### Breaking
 
 - `LctHeader::parse` and `HeaderExtension::parse` (the `(value, used)` forms)
   are `broadcast_core::ParsePrefix::parse_prefix`; their `Parse` impls are
   unchanged.
-
 - The wire-format contract types now come from `broadcast-core`.
 - The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it; `UnsupportedVersion::found` is `u32`.
 
@@ -30,8 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Every wire field is read (and written) through the checked
+  `broadcast_core::wire` family (`Reader`, `Writer`, `field`) instead of the
+  panicking `*_at` readers; accepted input and error values are
+  unchanged (owner decision Q5).
 - dependencies only tests/examples use moved to dev-dependencies (#4414).
-
 
 ## [0.11.0] - 2026-11-22
 ### Breaking

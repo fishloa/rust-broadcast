@@ -7,27 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- `mpeg_ps::private_stream` (`PrivateStream1Header`, `SubstreamId`, `LpcmParameters`, `LpcmQuantization`, `LpcmSampleFrequency`, `LpcmDynamicRange`): the DVD-Video `private_stream_1` substream header (substream id, frame-header count, first-access-unit pointer, and the three LPCM parameter bytes), with `Parse`/`Serialize`, byte-exact round-trip on real AC-3, DTS and LPCM files and a fuzz target. De facto layout, recorded with its sources in the private repo (#4421).
-
-### Changed
-
-- The CRC-32 trailer is written and checked through `broadcast_common::crc32_mpeg2::{seal, verify, verify_trailer}`; the local copies are gone, with no change in behaviour (#4408).
-
 ### Breaking
 
 - `PsLimits` is a plain literal struct: `PsLimits::new`, `Default` and `with_max_pes_bytes` are deleted and `#[non_exhaustive]` is dropped. The caller states `max_pes_bytes`; `MAX_PES_BYTES` (the `6 + 65535` a 16-bit `PES_packet_length` can describe, ISO/IEC 13818-1 §2.4.3.7) is exported at the crate root for a caller that wants the protocol maximum (#4489).- `mpeg_ps::descriptor_loop` (`DescriptorLoop`, `DescriptorEntry`, `DescriptorEntryIter`, `DESCRIPTOR_HEADER_LEN`) moved to `mpeg_ts::descriptor_loop::RawDescriptorLoop` and friends, which `ProgramStreamMap::program_stream_info` and `EsMapEntry::descriptors` now use; `mpeg-ps` depends on `mpeg-ts`. `Error::DescriptorHeaderTruncated` and `DescriptorBodyTruncated` are replaced by `Error::Descriptor(mpeg_ts::Error)` carrying the same `mpeg_ts::Error` variants (#4238).
-
 - The wire-format contract types now come from `broadcast-core`.
 - The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.
 
-### Fixed
-- A `PES_packet_length` that runs past the buffered bytes and past a
-  `pack_start_code` in them is now treated as a truncated unit and
-  resynchronised from its own first byte, instead of waiting for bytes that
-  never arrive and swallowing the rest of the pack (and the tail after it).
 ### Added
+
+- `mpeg_ps::private_stream` (`PrivateStream1Header`, `SubstreamId`, `LpcmParameters`, `LpcmQuantization`, `LpcmSampleFrequency`, `LpcmDynamicRange`): the DVD-Video `private_stream_1` substream header (substream id, frame-header count, first-access-unit pointer, and the three LPCM parameter bytes), with `Parse`/`Serialize`, byte-exact round-trip on real AC-3, DTS and LPCM files and a fuzz target. De facto layout, recorded with its sources in the private repo (#4421).
 - `mpeg_ps::scan::PsScanner` (re-exported as `mpeg_ps::{PsScanner, PsEvent, PsLimits}`):
   a sans-IO pack/PES scanner that is fed the stream in pieces and yields one
   structural unit at a time (`Pack`, `SystemHeader`, `ProgramStreamMap`, a
@@ -38,6 +26,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   resynchronises on the next `pack_start_code` after damage instead of
   abandoning the stream. The whole-buffer `program_stream::scan_packs` stays
   for callers that already hold the input.
+
+### Changed
+
+- The CRC-32 trailer is written and checked through `broadcast_common::crc32_mpeg2::{seal, verify, verify_trailer}`; the local copies are gone, with no change in behaviour (#4408).
+
+### Fixed
+
+- A `PES_packet_length` that runs past the buffered bytes and past a
+  `pack_start_code` in them is now treated as a truncated unit and
+  resynchronised from its own first byte, instead of waiting for bytes that
+  never arrive and swallowing the rest of the pack (and the tail after it).
 
 ## [0.10.0] - 2026-11-22
 ### Breaking

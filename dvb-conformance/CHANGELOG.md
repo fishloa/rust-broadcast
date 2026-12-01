@@ -2,28 +2,21 @@
 
 ## [Unreleased]
 
-### Changed
-
-- The PAT interval default's citation names ETSI TS 101 154 V2.10.1 clause 4.1.7; no behaviour change (#4548).
-
 ### Breaking
 
 - `Config::new(max_tracked_si_keys)` and `ConformanceMonitor::new(max_tracked_si_keys)` take the caller's bound (a `NonZeroUsize`); `Config::default()`, `ConformanceMonitor::default()` and the unlimited default are gone (#4365).
-
 - `rules::pcr_discontinuity_exceeds` is gone; the monitor and every other caller use `mpeg_ts::pcr::pcr_step_exceeds` (#4541).
-
 - The wire-format contract types now come from `broadcast-core`.
 
 ### Added
 
 - `rules::pcr_discontinuity_exceeds(previous, current, limit)`, the indicator 2.3b predicate the monitor now calls (#4407).
-
 - `Config::max_tracked_si_keys` (default `usize::MAX`, no bound) caps the SI minimum-gap timers (oldest evicted) and the EIT P/F sub-tables paired for 3.6.c; the fixed 1024 EIT constant is gone (#4365).
 
 ### Changed
 
+- The PAT interval default's citation names ETSI TS 101 154 V2.10.1 clause 4.1.7; no behaviour change (#4548).
 - indicator 2.5 reads the PES header through `mpeg-pes` (`PesPacket::announces_pts`) instead of a local copy of the stream_id list and flag offsets; new dependency on `mpeg-pes` (#4398).
-
 
 ## [16.0.1] - 2026-11-23
 ### Changed
