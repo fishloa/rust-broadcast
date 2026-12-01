@@ -5,7 +5,6 @@
 
 use std::time::Duration;
 
-use broadcast_common::timeouts::Timeouts;
 use broadcast_core::damage::DamageKind;
 use rtsp_runtime::client::ClientEvent;
 use rtsp_runtime::server::ServerEvent;
@@ -15,6 +14,15 @@ use rtsp_runtime::{
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
 use url::Url;
+
+fn test_timeouts() -> broadcast_net::timeouts::Timeouts {
+    broadcast_net::timeouts::Timeouts::new(
+        core::time::Duration::from_secs(10),
+        core::time::Duration::from_secs(10),
+        core::time::Duration::from_secs(30),
+        core::time::Duration::from_secs(10),
+    )
+}
 
 const URI: &str = "rtsp://127.0.0.1/stream";
 
@@ -45,7 +53,7 @@ fn client(io: DuplexStream) -> AsyncRtspClient<DuplexStream> {
     AsyncRtspClient::from_stream(
         io,
         crate::support::io_config()
-            .with_timeouts(Timeouts::default().with_read_idle(Duration::from_secs(1))),
+            .with_timeouts(test_timeouts().with_read_idle(Duration::from_secs(1))),
     )
 }
 
@@ -278,7 +286,7 @@ async fn pending_media_is_capped_by_dropping_the_oldest() {
 #[tokio::test]
 async fn the_server_accessors_report_the_configured_and_allocated_values() {
     let (mut peer, server_io) = duplex(64 * 1024);
-    let timeouts = Timeouts::default()
+    let timeouts = test_timeouts()
         .with_read_idle(Duration::from_secs(7))
         .with_handshake(Duration::from_secs(8));
     let mut server = AsyncRtspServer::from_stream(

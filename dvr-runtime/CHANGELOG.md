@@ -9,6 +9,7 @@ All notable changes to this crate are documented here. The format follows
 ### Breaking
 
 - `ArchiveConfig::new` takes `max_playlist_bytes` (the ceiling that rolls a period and bounds a read), `fs::CacheLimits::new` takes the `broadcast_hls::limits::Limits` a period playlist is read under, and `read::parse_period_playlist` takes those limits: `broadcast-hls` no longer holds a default (#4489).
+- Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403).
 - `Fmp4Scan::new(file_len, max_fragments)` and `FsArchive::recover_spans(period, max_fragments)` take the fragment cap from the caller; `recover::DEFAULT_MAX_FRAGMENTS` and `Fmp4Scan::with_max_fragments` are deleted (#4489).
 
 - `ArchiveConfig::new` takes `max_queued_inits` (new field `ArchiveConfig::max_queued_inits`) and `RecorderFeed::new` takes it as its second argument: the init generations a feed holds while the recorder is not polling are capped at the caller's number, the oldest dropped first and reported as `WriterEvent::InitsDropped` (`RecorderFeed::inits_dropped`, `ArchiveWriter::note_inits_dropped`). `RecorderFeed` no longer implements `Default` (#4362).

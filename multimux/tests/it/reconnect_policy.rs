@@ -10,7 +10,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use broadcast_common::backoff::RetrySchedule;
+use broadcast_net::backoff::RetrySchedule;
 use multimux::config::ReconnectPolicy;
 use multimux::push::ReconnectEngine;
 
@@ -137,13 +137,13 @@ fn seeded_schedules_are_reproducible_and_unseeded_ones_differ() {
         Duration::from_millis(500),
         Duration::from_secs(30),
         2.0,
-        broadcast_common::backoff::mix_seed(0),
+        broadcast_net::backoff::mix_seed(0),
     );
     let y = seeded(
         Duration::from_millis(500),
         Duration::from_secs(30),
         2.0,
-        broadcast_common::backoff::mix_seed(1),
+        broadcast_net::backoff::mix_seed(1),
     );
     let sx: Vec<_> = (0..8).map(|i| x.delay_for_attempt(i)).collect();
     let sy: Vec<_> = (0..8).map(|i| y.delay_for_attempt(i)).collect();
@@ -198,7 +198,8 @@ fn a_clone_reseeds_and_fresh_schedules_do_not_share_a_sequence() {
 #[test]
 fn a_push_destination_that_connects_then_drops_hits_max_attempts() {
     let mut engine = ReconnectEngine::new(
-        ReconnectPolicy::default().with_max_attempts(std::num::NonZeroU32::new(3).unwrap()),
+        multimux::config::default_push_reconnect()
+            .with_max_attempts(std::num::NonZeroU32::new(3).unwrap()),
     );
     for _ in 0..10 {
         engine.on_connect();
@@ -212,7 +213,7 @@ fn a_push_destination_that_connects_then_drops_hits_max_attempts() {
 
 #[test]
 fn a_push_destination_that_connects_then_drops_is_backed_off_progressively() {
-    let mut engine = ReconnectEngine::new(ReconnectPolicy::default());
+    let mut engine = ReconnectEngine::new(multimux::config::default_push_reconnect());
     for _ in 0..6 {
         engine.on_connect();
         engine.on_disconnect();

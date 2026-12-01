@@ -50,8 +50,8 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use broadcast_common::backoff::{ConnectionState, InvalidBackoff, RetrySchedule, mix_seed};
 use broadcast_core::stage;
+use broadcast_net::backoff::{ConnectionState, InvalidBackoff, RetrySchedule, mix_seed};
 
 use crate::MultimuxError;
 use crate::error::{Phase, ProtocolFailure};

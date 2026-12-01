@@ -37,8 +37,8 @@ fn fixture() -> Vec<u8> {
     test_fixtures::read(FIXTURE)
 }
 
-fn timeouts(read: Duration) -> broadcast_common::timeouts::Timeouts {
-    broadcast_common::timeouts::Timeouts::default()
+fn timeouts(read: Duration) -> broadcast_net::timeouts::Timeouts {
+    multimux::source::default_timeouts()
         .with_connect(CONNECT)
         .with_read_idle(read)
 }

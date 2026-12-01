@@ -126,29 +126,29 @@ Computed from `cargo metadata` over normal + build edges **and versioned dev-dep
    needs live first: (nothing in this wave)
 2. `broadcast-loudness-v0.5.0`  
    needs live first: (nothing in this wave)
-3. `scte104-v0.6.0`  
+3. `rtmp-runtime-v0.8.0`  
    needs live first: (nothing in this wave)
-4. `broadcast-auth-v0.5.0`  
+4. `scte104-v0.6.0`  
+   needs live first: (nothing in this wave)
+5. `broadcast-auth-v0.5.0`  
    needs live first: `broadcast-common`
-5. `broadcast-hls-v0.4.0`  
+6. `broadcast-hls-v0.4.0`  
    needs live first: `broadcast-common`
-6. `cc-data-v0.7.0`  
+7. `cc-data-v0.7.0`  
    needs live first: `broadcast-common`
-7. `dvb-mabr-v0.3.0`  
+8. `dvb-mabr-v0.3.0`  
    needs live first: `broadcast-common`
-8. `dvb-simulcrypt-v0.7.0`  
+9. `dvb-simulcrypt-v0.7.0`  
    needs live first: `broadcast-common`
-9. `dvb-vbi-v0.5.0`  
+10. `dvb-vbi-v0.5.0`  
    needs live first: `broadcast-common`
-10. `mpeg-pes-v0.6.0`  
+11. `mpeg-pes-v0.6.0`  
    needs live first: `broadcast-common`
-11. `mpeg-ts-v0.6.0`  
+12. `mpeg-ts-v0.6.0`  
    needs live first: `broadcast-common`
-12. `rdd29-v0.5.0`  
+13. `rdd29-v0.5.0`  
    needs live first: `broadcast-common`
-13. `rmt-flute-v0.7.0`  
-   needs live first: `broadcast-common`
-14. `rtmp-runtime-v0.8.0`  
+14. `rmt-flute-v0.7.0`  
    needs live first: `broadcast-common`
 15. `srt-runtime-v0.6.0`  
    needs live first: `broadcast-common`
@@ -173,7 +173,7 @@ Computed from `cargo metadata` over normal + build edges **and versioned dev-dep
 25. `rtp-packet-v0.5.0`  
    needs live first: `broadcast-common`, `mpeg-ts`
 26. `rtsp-runtime-v0.8.0`  
-   needs live first: `broadcast-auth`, `broadcast-common`
+   needs live first: `broadcast-auth`
 27. `scte35-splice-v4.0.0`  
    needs live first: `broadcast-common`, `mpeg-ts`
 28. `ule-v0.5.0`  
@@ -186,7 +186,7 @@ Computed from `cargo metadata` over normal + build edges **and versioned dev-dep
 31. `dvb-ci-v0.10.0`  
    needs live first: `v12.0.0`, `broadcast-common`, `mpeg-ts`
 32. `dvb-stream-v0.7.0`  
-   needs live first: `v12.0.0`, `broadcast-common`, `mpeg-ts`, `rtp-packet`
+   needs live first: `v12.0.0`, `mpeg-ts`, `rtp-packet`
 33. `rist-runtime-v0.4.0`  
    needs live first: `broadcast-common`, `rtp-packet`
 34. `ssai-runtime-v0.3.0`  
@@ -198,7 +198,7 @@ Computed from `cargo metadata` over normal + build edges **and versioned dev-dep
 37. `ts-fix-v0.7.0`  
    needs live first: `v12.0.0`, `broadcast-common`, `mpeg-ts`, `scte35-splice`
 38. `webrtc-runtime-v0.4.0`  
-   needs live first: `broadcast-auth`, `broadcast-common`, `rtp-packet`
+   needs live first: `broadcast-auth`, `rtp-packet`
 39. `caption-convert-v0.3.0`  
    needs live first: `broadcast-common`, `cc-data`, `dvb-vbi`, `timed-metadata`
 40. `dvb-ci-runtime-v0.18.0`  
@@ -210,7 +210,7 @@ Computed from `cargo metadata` over normal + build edges **and versioned dev-dep
 43. `media-doctor-v0.11.0`  
    needs live first: `v12.0.0`, `broadcast-common`, `broadcast-hls`, `container-probe`, `dvb-stream`, `mpeg-pes`, `mpeg-ts`, `scte35-splice`, `timed-metadata`, `transmux`
 44. `media-plane-v0.7.0`  
-   needs live first: `v12.0.0`, `broadcast-common`, `broadcast-hls`, `caption-convert`, `container-probe`, `scte35-splice`, `timed-metadata`, `transmux`
+   needs live first: `v12.0.0`, `broadcast-common`, `broadcast-hls`, `caption-convert`, `container-probe`, `mpeg-ts`, `scte35-splice`, `timed-metadata`, `transmux`
 45. `compliance-probe-v0.4.0`  
    needs live first: `v12.0.0`, `broadcast-common`, `media-doctor`, `media-plane`, `mpeg-ts`, `scte35-splice`, `timed-metadata`
 46. `hls-runtime-v0.9.0`  

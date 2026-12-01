@@ -251,7 +251,7 @@ impl TsHttpPolicy {
             if vals.iter().any(|x| x.trim() != v0) {
                 return (false, 0);
             }
-            let Some(range) = broadcast_common::content_range::ContentRange::parse(v0) else {
+            let Some(range) = broadcast_net::content_range::ContentRange::parse(v0) else {
                 return (false, 0);
             };
             match range.len() {

@@ -1,9 +1,7 @@
-#![cfg(feature = "http-date")]
-
 //! The HTTP `Date` reader (RFC 9110 5.6.7): three accepted forms, the POSIX
 //! two-digit-year window, and rejection of garbage.
 
-use broadcast_common::http_date::{HttpDateError, parse_http_date};
+use broadcast_net::http_date::{HttpDateError, parse_http_date};
 use jiff::Timestamp;
 
 fn ts(secs: i64) -> Timestamp {

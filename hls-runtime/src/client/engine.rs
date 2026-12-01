@@ -10,14 +10,14 @@ use mpeg_ts::ts::TS_SYNC_BYTE;
 use transmux::TrackId;
 
 use ::url::Url;
-use broadcast_common::range::ByteSpan;
-use broadcast_common::url_ref;
 use broadcast_core::timescale::Timescale;
 use broadcast_hls::limits::Limits;
 use broadcast_hls::{
     ByteRange, DecimalSeconds, EncryptionMethod, MapTag, MasterPlaylist, MediaKey, MediaPlaylist,
     MediaSegment, OpenSegment, ParseDiagnosticKind, PlaylistKind, PreloadHintType,
 };
+use broadcast_net::range::ByteSpan;
+use broadcast_net::url_ref;
 use isobmff::cenc::KEY_LEN;
 use transmux::sample_aes::{BLOCK_LEN, aes128_decrypt_segment};
 use transmux::segment_demux::{SegmentDemux, SegmentEvents, TrackChange, skipped_from_reason};
@@ -27,10 +27,10 @@ use super::action::{Action, BlockingReload, KeyId, ResourceId};
 use super::error::{Error, Result};
 use super::output::{MasterSelection, Output, RenditionInfo, VariantInfo};
 use super::url;
-use broadcast_common::abr;
-use broadcast_common::weighted_queue::WeightedQueue;
 use broadcast_core::stage::Instant;
 use broadcast_core::units::MILLIS_PER_SEC;
+use broadcast_net::abr;
+use broadcast_net::weighted_queue::WeightedQueue;
 
 fn output_weight(output: &Output) -> usize {
     match output {
@@ -2467,7 +2467,7 @@ impl HlsClient {
 
     /// The URL `uri` resolves to against `base`, or `None` (with the typed
     /// [`Error::UnresolvableReference`] pushed as this client's pending error)
-    /// when the guarded resolver in `broadcast_common::url_ref` refuses it:
+    /// when the guarded resolver in `broadcast_net::url_ref` refuses it:
     /// a reference carrying an ASCII control character is never sanitised into
     /// a different URL and never requested (issue #2458).
     fn fetch_url(&mut self, base: &Url, uri: &str) -> Option<String> {
@@ -2511,7 +2511,7 @@ impl HlsClient {
         &mut self,
         msn: broadcast_hls::MediaSequence,
         uri: &str,
-        source: broadcast_common::url_ref::Error,
+        source: broadcast_net::url_ref::Error,
     ) {
         self.segment_crypto.remove(&msn);
         self.push_pending_error(Error::UnresolvableReference {
@@ -4254,7 +4254,7 @@ mod tests {
             .expect("playlist parses");
         match client.next_error() {
             Some(Error::UnresolvableReference { source, .. }) => {
-                assert_eq!(source, broadcast_common::url_ref::Error::ForbiddenScheme)
+                assert_eq!(source, broadcast_net::url_ref::Error::ForbiddenScheme)
             }
             other => panic!("expected a scheme refusal, got {other:?}"),
         }
@@ -4280,7 +4280,7 @@ mod tests {
                     #EXTINF:2.0,\nseg0.ts\n#EXT-X-ENDLIST\n";
         match client.on_playlist(text.as_bytes()) {
             Err(Error::UnresolvableReference { source, .. }) => {
-                assert_eq!(source, broadcast_common::url_ref::Error::ForbiddenScheme)
+                assert_eq!(source, broadcast_net::url_ref::Error::ForbiddenScheme)
             }
             other => panic!("expected an https->http downgrade refusal, got {other:?}"),
         }

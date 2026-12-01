@@ -5,8 +5,8 @@ use broadcast_client::events::ReadAhead;
 use broadcast_client::srt::SrtCallerConfig;
 use broadcast_client::udp::UdpConfig;
 use broadcast_client::{Config, DashConfig, PlayoutConfig};
-use broadcast_common::backoff::BackoffSteps;
-use broadcast_common::timeouts::Timeouts;
+use broadcast_net::backoff::BackoffSteps;
+use broadcast_net::timeouts::Timeouts;
 use transmux::{RtpStreamLimits, TsDemuxLimits};
 
 pub const DEFAULT_READ_AHEAD_SLICE: Duration = Duration::from_millis(100);
@@ -309,7 +309,7 @@ pub fn playout_config() -> PlayoutConfig {
 
 pub fn udp_config() -> UdpConfig {
     UdpConfig::new(
-        broadcast_common::net::UdpOptions::default(),
+        broadcast_net::net::UdpOptions::default(),
         broadcast_client::bounds::UdpReorderLimits {
             reorder_packets: DEFAULT_REORDER_PACKETS,
             reorder_bytes: DEFAULT_REORDER_BYTES,

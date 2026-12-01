@@ -27,7 +27,7 @@ pub(crate) fn dash_config() -> DashConfig {
 
 pub(crate) fn pull_limits() -> PullLimits {
     PullLimits {
-        policy: broadcast_common::abr::Policy::default(),
+        policy: broadcast_net::abr::Policy::default(),
         preferred_audio_language: None,
         limits: test_harness::limits::dash(),
         isobmff_limits: isobmff::Limits {

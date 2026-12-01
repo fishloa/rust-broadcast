@@ -15,8 +15,8 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use broadcast_common::abr::Policy;
 use broadcast_common::bounded::{Limit, read_file_bounded};
+use broadcast_net::abr::Policy;
 use dash_runtime::address::{PlanOptions, plan_representation};
 use dash_runtime::mpd::{Mpd, PresentationType};
 use dash_runtime::selection::select;

@@ -8,12 +8,12 @@ use core::time::Duration;
 use crate::Event;
 use crate::events::MAX_SERVER_REFUSED_REASON_BYTES;
 
-use broadcast_common::backoff::{BackoffSteps, ConnectionState, InvalidBackoff, RetrySchedule};
-use broadcast_common::http_date::parse_http_date;
 use broadcast_core::stage::Instant;
+use broadcast_net::backoff::{BackoffSteps, ConnectionState, InvalidBackoff, RetrySchedule};
+use broadcast_net::http_date::parse_http_date;
 
-use super::wall::WallClock;
 use broadcast_core::units::MICROS_PER_SEC;
+use broadcast_net::mono_utc::MonoUtc;
 use http::{HeaderMap, StatusCode};
 
 const HEADER_RETRY_AFTER: &str = "retry-after";
@@ -80,7 +80,7 @@ pub(crate) fn retry_after(
     status: StatusCode,
     headers: &HeaderMap,
     now: Instant,
-    wall: Option<&WallClock>,
+    wall: Option<&MonoUtc>,
     max_wait: Duration,
 ) -> Option<Duration> {
     if status != StatusCode::TOO_MANY_REQUESTS && status != StatusCode::SERVICE_UNAVAILABLE {
@@ -334,7 +334,7 @@ fn sanitize_refused_reason(content_type: Option<&str>, body: &[u8]) -> Option<St
 mod tests {
     use super::*;
     use crate::test_support::DEFAULT_HEALTHY_CONNECTION;
-    use broadcast_common::backoff::MAX_FLOOR;
+    use broadcast_net::backoff::MAX_FLOOR;
 
     #[test]
     fn a_semicolon_inside_a_quoted_parameter_does_not_start_a_new_parameter() {
@@ -470,10 +470,10 @@ mod tests {
         u64::try_from(span.as_micros()).unwrap_or(u64::MAX)
     }
 
-    fn wall(mono: u64, utc_us: u64) -> WallClock {
+    fn wall(mono: u64, utc_us: u64) -> MonoUtc {
         let utc = jiff::Timestamp::from_microsecond(i64::try_from(utc_us).unwrap_or(i64::MAX))
             .unwrap_or(jiff::Timestamp::MAX);
-        WallClock::new(Instant::from_micros(mono), utc)
+        MonoUtc::new(Instant::from_micros(mono), utc)
     }
 
     fn retry(status: StatusCode, headers: &HeaderMap) -> u64 {
@@ -489,7 +489,7 @@ mod tests {
         map
     }
 
-    fn anchored() -> WallClock {
+    fn anchored() -> MonoUtc {
         wall(NOW, RESPONSE_UNIX_US)
     }
 
@@ -709,7 +709,7 @@ mod tests {
     #[test]
     fn a_far_future_anchor_is_not_a_past_date() {
         let h = date_pair("Mon, 26 Oct 2026 08:39:34 GMT", RESPONSE_DATE);
-        let anchor = WallClock::new(Instant::from_micros(0), jiff::Timestamp::MAX);
+        let anchor = MonoUtc::new(Instant::from_micros(0), jiff::Timestamp::MAX);
         assert_eq!(
             anchor.utc_at(Instant::from_micros(0)),
             jiff::Timestamp::MAX,

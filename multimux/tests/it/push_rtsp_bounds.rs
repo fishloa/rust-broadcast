@@ -38,7 +38,7 @@ const STALLED_PEER_RCVBUF: usize = 4096;
 /// hits `GUARD`.
 fn config_with_bounds() -> RtspTransportConfig {
     RtspTransportConfig::default().with_timeouts(
-        broadcast_common::timeouts::Timeouts::default()
+        multimux::source::default_timeouts()
             .with_read_idle(Duration::from_millis(300))
             .with_write(Duration::from_millis(300)),
     )

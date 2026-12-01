@@ -29,9 +29,9 @@ use crate::timing::period::duration_micros;
 use crate::timing::utc_timing::{Exchange, UtcSample, sample_from_date_header};
 use core::time::Duration;
 
-use broadcast_common::url_ref;
 use broadcast_core::stage::Instant;
 use broadcast_dash::descriptors::SCHEME_RESET;
+use broadcast_net::url_ref;
 
 /// Expiries in a row on one lane before the client rejoins the live edge.
 const EXPIRED_REJOIN_RUN: u32 = 3;
@@ -534,7 +534,7 @@ impl DashClient {
         if let Some(loc) = mpd.locations.first() {
             let base = self.doc_url.as_ref();
             let resolved = match base {
-                Some(b) => broadcast_common::url_ref::resolve(b, loc).ok(),
+                Some(b) => broadcast_net::url_ref::resolve(b, loc).ok(),
                 None => Url::parse(loc).ok(),
             };
             if let Some(parsed) = resolved
@@ -715,7 +715,7 @@ impl DashClient {
             .map_or(Exchange::new(now, now), |l| l.mpd_exchange);
         let mut accept = |value: &str| -> Option<Url> {
             let url = match &doc {
-                Some(d) => broadcast_common::url_ref::resolve(d, value).ok()?,
+                Some(d) => broadcast_net::url_ref::resolve(d, value).ok()?,
                 None => Url::parse(value).ok()?,
             };
             if !allow_downgrade
@@ -1203,7 +1203,7 @@ impl DashClient {
 
     fn expired_segment(&mut self, _now: Instant, id: ResourceId, utc: i128) -> FailureClass {
         self.inflight.remove(&id);
-        self.failures.remove(&id);
+        self.failures.clear(&id);
         if let Some(live) = self.live.as_mut() {
             live.early.remove(&id);
         }
@@ -1259,7 +1259,7 @@ impl DashClient {
         status: Option<http::StatusCode>,
     ) -> FailureClass {
         self.inflight.remove(&id);
-        self.failures.remove(&id);
+        self.failures.clear(&id);
         if let Some(live) = self.live.as_mut() {
             live.early.remove(&id);
         }
@@ -1280,8 +1280,8 @@ impl DashClient {
     }
 
     pub(super) fn mpd_failed(&mut self, _now: Instant) -> u32 {
-        let first = self.mpd_failures == 0;
-        self.mpd_failures = self.mpd_failures.saturating_add(1);
+        let first = self.mpd_failures.is_zero();
+        let attempt = self.mpd_failures.bump();
         if let Some(live) = self.live.as_mut() {
             live.refresh.awaiting_retry = true;
         }
@@ -1297,7 +1297,7 @@ impl DashClient {
                 "DASH MPD refresh",
             ));
         }
-        self.mpd_failures
+        attempt
     }
 
     // Refresh ---------------------------------------------------------------------
@@ -1329,7 +1329,7 @@ impl DashClient {
         let Some(live) = self.live.as_mut() else {
             return;
         };
-        self.mpd_failures = 0;
+        self.mpd_failures.reset();
         live.refresh.awaiting_retry = false;
         let ex = live.mpd_exchange;
         let half = ex.received.saturating_sub(ex.sent) / RTT_HALVING_DIVISOR;
@@ -1667,7 +1667,7 @@ impl DashClient {
         self.reqs.clear();
         self.inflight.clear();
         self.parked.clear();
-        self.failures.clear();
+        self.failures.clear_all();
         self.done.clear();
         self.remembered_done.clear();
         self.outstanding = 0;

@@ -1,4 +1,4 @@
-use broadcast_common::backoff::{BackoffSteps, RetrySchedule, mix_seed};
+use broadcast_net::backoff::{BackoffSteps, RetrySchedule, mix_seed};
 use smooth_runtime::{Dropped, ManifestFault, Output, SmoothClientConfig, SmoothError};
 
 use crate::common::{Host, Reply, default_backoff, fixture, is_ended, is_fatal};
@@ -55,8 +55,8 @@ const STEPS_MS: [u64; 3] = [2_000, 4_000, 8_000];
 const CAP_MS: u64 = 10_000;
 
 /// A step table in milliseconds, then its cap, as the config's one backoff value.
-fn steps(steps_ms: &[u64], cap_ms: u64) -> broadcast_common::backoff::BackoffSteps {
-    broadcast_common::backoff::BackoffSteps {
+fn steps(steps_ms: &[u64], cap_ms: u64) -> broadcast_net::backoff::BackoffSteps {
+    broadcast_net::backoff::BackoffSteps {
         steps: steps_ms
             .iter()
             .map(|ms| std::time::Duration::from_millis(*ms))

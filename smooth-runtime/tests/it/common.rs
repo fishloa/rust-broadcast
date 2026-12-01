@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use broadcast_common::backoff::{BackoffSteps, RetrySchedule, mix_seed};
 use broadcast_core::stage::Instant;
+use broadcast_net::backoff::{BackoffSteps, RetrySchedule, mix_seed};
 use smooth_runtime::{
     Action, FetchFailure, Output, RequestId, Retry, SmoothClient, SmoothClientConfig,
 };
@@ -38,7 +38,7 @@ pub fn default_backoff() -> BackoffSteps {
 fn schedule(
     backoff: &BackoffSteps,
     seed: u64,
-) -> Result<RetrySchedule, broadcast_common::backoff::InvalidBackoff> {
+) -> Result<RetrySchedule, broadcast_net::backoff::InvalidBackoff> {
     let steps: Vec<Duration> = backoff
         .steps
         .iter()

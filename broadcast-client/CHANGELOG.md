@@ -32,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403). The `WallClock` alias is `broadcast_net::mono_utc::MonoUtc`.
+- `Timeouts` has no `Default` and `ReconnectPolicy` has no `Default`: the caller names every number. The consecutive-failure counter (`FailureCounter`, `Attempts`, `verdict`) is `broadcast_net::failures`, shared with `dash-runtime` and `smooth-runtime`.
 - `tshttp::Config` is serialize-only: `DamagePolicy` no longer deserializes.
 - `tshttp::Config` gains `rtp: transmux::RtpStreamLimits` and `rtp_align_held_samples`, used by the RTSP and SDP-described RTP sources; the defaults keep the previous values (4 MiB, 256 units, 16 packets; 256 samples) (#4378).
 - `tshttp::Config::max_pes_unit_bytes` and `with_max_pes_unit_bytes` are replaced by `ts_demux: transmux::TsDemuxLimits` and `with_ts_demux`, applied to every TS-carrying source; the default keeps the values the demuxer used before (no PES ceiling, 4 MiB per PID, no total, 4 MiB unattributed) (#4378).
@@ -285,7 +287,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `AuthState` now comes from `broadcast-auth`; `broadcast-client` keeps no copy.
 - RTSP keepalive now uses `rtsp_runtime::ClientSession`'s schedule (half the declared `Session;timeout=`, the RFC 2326 §12.37 60 s default when none is declared) instead of a local timer with its own default and ceiling, and its method is the one the server advertises.
 - RTP sequence validity now uses `rtp_packet::SeqValidity` instead of a local delta/resync heuristic.
-- `source::fetch::wall::WallClock` is `broadcast_common::time::WallClock` (the shared `time::MonoUtc` anchor mapping) rather than a second copy of the same arithmetic; `Session::set_wall_clock` and the `Retry-After` reading are unchanged.
+- `source::fetch::wall::MonoUtc` is `broadcast_common::time::MonoUtc` (the shared `time::MonoUtc` anchor mapping) rather than a second copy of the same arithmetic; `Session::set_wall_clock` and the `Retry-After` reading are unchanged.
 - RTSP pull uses rtsp-runtime's `MAX_TRACKS` cap instead of a local constant.
 - RTSP pull skips an SDP media section whose `m=` format is not a numeric RTP payload type (RFC 4566 §5.14) instead of playing it, matching multimux; the skip is reported in `skipped`.
 - Timeline-jump detection now uses the detector moved to `transmux` (re-exported). `Config::timeline_jump` is now `Option<transmux::TimelineJumpConfig>`; the `broadcast_client::TimelineJumpConfig` re-export remains, but the type path changed (breaking for users naming `broadcast_client::timeline::TimelineJumpConfig`). `timeline::DEFAULT_JUMP_BACKWARD_US` and `DEFAULT_JUMP_FORWARD_SLACK_US` are removed from broadcast-client; they are `transmux::timeline::DEFAULT_JUMP_BACKWARD_US` / `DEFAULT_JUMP_FORWARD_SLACK_US` (#2469).

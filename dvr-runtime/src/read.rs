@@ -14,9 +14,9 @@
 use std::num::NonZeroU64;
 use std::time::Duration;
 
-use broadcast_common::range::ByteSpan;
 use broadcast_core::stage::Instant;
 use broadcast_hls::{MediaPlaylist, ParseDiagnosticKind, ParseOptions};
+use broadcast_net::range::ByteSpan;
 use media_plane::ids::SegmentSeq;
 
 use crate::format;

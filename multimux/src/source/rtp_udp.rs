@@ -28,7 +28,7 @@ pub struct RtpUdpRoute {
     sdp: String,
     /// Socket options for the bind (SP1.6), the multicast join included;
     /// the default reproduces the pre-SP1.6 bind.
-    socket: broadcast_common::net::UdpOptions,
+    socket: broadcast_net::net::UdpOptions,
     timeouts: Timeouts,
     /// Sample bytes the session may hold queued for the host.
     live_event_queue_bytes: usize,
@@ -57,8 +57,8 @@ impl RtpUdpRoute {
             name: name.into(),
             addr: addr.into(),
             sdp: sdp.into(),
-            socket: broadcast_common::net::UdpOptions::default(),
-            timeouts: Timeouts::default(),
+            socket: broadcast_net::net::UdpOptions::default(),
+            timeouts: crate::source::default_timeouts(),
             live_event_queue_bytes: crate::source::DEFAULT_LIVE_EVENT_QUEUE_BYTES,
             prebound: std::sync::Arc::new(parking_lot::Mutex::new(None)),
         }
@@ -76,8 +76,8 @@ impl RtpUdpRoute {
             name: name.into(),
             addr,
             sdp: sdp.into(),
-            socket: broadcast_common::net::UdpOptions::default(),
-            timeouts: Timeouts::default(),
+            socket: broadcast_net::net::UdpOptions::default(),
+            timeouts: crate::source::default_timeouts(),
             live_event_queue_bytes: crate::source::DEFAULT_LIVE_EVENT_QUEUE_BYTES,
             prebound: std::sync::Arc::new(parking_lot::Mutex::new(Some(socket))),
         }
@@ -85,7 +85,7 @@ impl RtpUdpRoute {
 
     /// Set the UDP socket options applied at bind (SP1.6).
     #[must_use]
-    pub fn with_socket_options(mut self, socket: broadcast_common::net::UdpOptions) -> Self {
+    pub fn with_socket_options(mut self, socket: broadcast_net::net::UdpOptions) -> Self {
         self.socket = socket;
         self
     }
@@ -196,7 +196,7 @@ pub async fn run_rtp_udp(
 mod tests {
     use super::*;
     use crate::route::RouteConfig;
-    use broadcast_common::net::{MulticastJoin, UdpOptions};
+    use broadcast_net::net::{MulticastJoin, UdpOptions};
     use media_plane::trunk::SampleCursorItem;
     use media_plane::ts_session::test_support::{handshake, trunk_config};
     use std::time::Duration;
@@ -333,7 +333,7 @@ mod tests {
         const READ_TIMEOUT: Duration = Duration::from_millis(300);
         let socket = UdpSocket::bind("127.0.0.1:0").await.expect("bind");
         let route = RtpUdpRoute::with_socket("cam-udp", sdp_body(), socket).with_timeouts(
-            broadcast_common::timeouts::Timeouts::default()
+            crate::source::default_timeouts()
                 .with_connect(Duration::from_secs(5))
                 .with_read_idle(READ_TIMEOUT),
         );

@@ -57,7 +57,7 @@ to the peer), reports it with `Session::on_connected(conn)`, writes every `Actio
 every received datagram to `Session::on_data(conn, datagram, now_us)`. The session drives `srt-runtime`'s handshake, ARQ receiver
 (NAK, ACK) and TSBPD scheduler.
 
-`Config::srt` (an `SrtCallerConfig`) carries `latency` (a `Duration`, 120 ms by default), `stream_id`, one `broadcast_common::timeouts::Timeouts`
+`Config::srt` (an `SrtCallerConfig`) carries `latency` (a `Duration`, 120 ms by default), `stream_id`, one `broadcast_net::timeouts::Timeouts`
 (`handshake` bounds the handshake, `read_idle` the peer-idle bound; 3 s and 5 s by default), an optional
 `SrtEncryption::new(passphrase, SrtKeyLength)` and the required `entropy_seed`: 32 bytes from the host's CSPRNG
 (`SrtEntropySeed::new`). The session reads no randomness; it derives each connection's socket id, initial sequence number, salt and

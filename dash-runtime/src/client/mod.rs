@@ -67,7 +67,7 @@
 //!     },
 //! );
 //! let limits = dash_runtime::client::PullLimits {
-//!     policy: broadcast_common::abr::Policy::default(),
+//!     policy: broadcast_net::abr::Policy::default(),
 //!     preferred_audio_language: None,
 //!     limits: broadcast_dash::limits::Limits {
 //!         max_bytes: 4 << 20,

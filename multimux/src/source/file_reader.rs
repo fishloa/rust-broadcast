@@ -255,7 +255,7 @@ impl FileReader {
     /// samples, looping per `loop_file`/`max_loops`. Returns success when the
     /// pass(es) ended cleanly, or the first unrecoverable `FileReaderError`.
     pub async fn run(self) -> Result<(), FileReaderError> {
-        let mut connection = broadcast_common::backoff::ConnectionState::new(
+        let mut connection = broadcast_net::backoff::ConnectionState::new(
             self.retry_schedule(),
             crate::config::DEFAULT_HEALTHY_CONNECTION,
         );
@@ -281,18 +281,18 @@ impl FileReader {
     /// every attempt (a local file that fails to read fails identically on
     /// retry, so the series neither grows nor jitters), shared with every
     /// other reconnect through
-    /// [`ConnectionState`](broadcast_common::backoff::ConnectionState). A
+    /// [`ConnectionState`](broadcast_net::backoff::ConnectionState). A
     /// configuration no schedule accepts waits `retry_interval` with no
     /// schedule.
-    fn retry_schedule(&self) -> broadcast_common::backoff::RetrySchedule {
-        broadcast_common::backoff::RetrySchedule::new(
+    fn retry_schedule(&self) -> broadcast_net::backoff::RetrySchedule {
+        broadcast_net::backoff::RetrySchedule::new(
             self.config.retry_interval,
             self.config.retry_interval,
             RETRY_GROWTH,
             crate::source::seed_entropy(),
         )
         .unwrap_or_else(|_| {
-            broadcast_common::backoff::RetrySchedule::no_delay(crate::source::seed_entropy())
+            broadcast_net::backoff::RetrySchedule::no_delay(crate::source::seed_entropy())
         })
     }
 

@@ -394,7 +394,7 @@ fn a_vod_segment_that_keeps_failing_is_fatal_after_the_configured_count_with_bac
 fn a_live_segment_that_keeps_failing_is_skipped_with_one_error_and_a_discontinuity() {
     let mut config = test_harness::client::config();
     config.max_segment_failures = 2;
-    config.backoff = broadcast_common::backoff::BackoffSteps {
+    config.backoff = broadcast_net::backoff::BackoffSteps {
         steps: vec![std::time::Duration::from_millis(100)],
         cap: std::time::Duration::from_millis(100),
     };
@@ -542,7 +542,7 @@ fn an_oversize_mpd_is_reported_once_and_retried_forever_with_backoff() {
 fn errors_are_reported_again_after_a_success_resets_them() {
     let mut config = test_harness::client::config();
     config.max_segment_failures = 2;
-    config.backoff = broadcast_common::backoff::BackoffSteps {
+    config.backoff = broadcast_net::backoff::BackoffSteps {
         steps: vec![std::time::Duration::from_millis(50)],
         cap: std::time::Duration::from_millis(50),
     };

@@ -5,7 +5,6 @@
 //! [`AsyncRtspClient`]/[`AsyncRtspServer`] — no mocks, no in-memory pipes.
 #![cfg(feature = "tokio")]
 
-use broadcast_common::timeouts::Timeouts;
 use rtsp_runtime::client::ClientEvent;
 use rtsp_runtime::server::ServerEvent;
 use rtsp_runtime::{
@@ -185,8 +184,8 @@ async fn digest_auth_over_loopback() {
     let session = crate::support::session().with_credentials(Credentials::new("admin", "12345"));
     let config = crate::support::io_config()
         .with_session(session)
-        .with_timeouts(Timeouts::default());
-    assert_eq!(config.timeouts, Timeouts::default());
+        .with_timeouts(test_timeouts());
+    assert_eq!(config.timeouts, test_timeouts());
     let mut client = AsyncRtspClient::connect(addr, config).await.unwrap();
     // describe() must complete transparently through the 401 -> retry -> 200.
     let ev = client.describe(URI).await.unwrap();
@@ -539,6 +538,15 @@ async fn pending_media_queue_is_capped_while_exchange_waits() {
 // --- helpers ---------------------------------------------------------------
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+fn test_timeouts() -> broadcast_net::timeouts::Timeouts {
+    broadcast_net::timeouts::Timeouts::new(
+        core::time::Duration::from_secs(10),
+        core::time::Duration::from_secs(10),
+        core::time::Duration::from_secs(30),
+        core::time::Duration::from_secs(10),
+    )
+}
 
 /// Reads bytes off `sock` until a complete RTSP message (terminated by the
 /// blank line) is buffered, returning it as text. Test-only.

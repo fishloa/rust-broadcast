@@ -4,8 +4,8 @@
 
 use core::time::Duration;
 
-use broadcast_common::backoff::BackoffSteps;
-use broadcast_common::timeouts::Timeouts;
+use broadcast_net::backoff::BackoffSteps;
+use broadcast_net::timeouts::Timeouts;
 use transmux::{RtpStreamLimits, TsDemuxLimits};
 
 /// Size, count and queue bounds of a session ([`crate::Config`]).

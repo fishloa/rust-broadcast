@@ -3,9 +3,9 @@
 use std::num::NonZeroU64;
 use std::time::Duration;
 
-use broadcast_common::range::ByteSpan;
 use broadcast_core::stage::Instant;
 use broadcast_hls::{CustomTagName, MediaPlaylist, ParseOptions};
+use broadcast_net::range::ByteSpan;
 use dvr_runtime::read::{
     ArchiveScan, InitRef, LiveSegment, PlaylistError, UnsupportedTag, checked_range, merge,
     parse_period_playlist, window,

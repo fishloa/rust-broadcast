@@ -1,6 +1,6 @@
 #![no_main]
 
-use broadcast_common::abr::Policy;
+use broadcast_net::abr::Policy;
 use dash_runtime::address::{PlanOptions, plan_representation};
 use dash_runtime::mpd::Mpd;
 use dash_runtime::selection::{RepRef, select};
