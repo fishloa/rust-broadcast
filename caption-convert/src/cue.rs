@@ -65,6 +65,65 @@ pub struct Cue {
     pub text: String,
 }
 
+/// Where on the 15-row, 32-column CEA-608 caption grid a cue sits (CTA-608-E
+/// §6; rows count from the top, columns from the left, both from 0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct Placement {
+    /// First occupied row.
+    pub first_row: u8,
+    /// Number of rows from `first_row` to the last occupied one.
+    pub row_count: u8,
+    /// Leftmost occupied column.
+    pub first_column: u8,
+}
+
+/// A [`Cue`] with the [`Placement`] its source gave it, if any. Only CEA-608
+/// carries a position through extraction; CEA-708 window geometry and
+/// Teletext rows are not extracted, so those cues have none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct PlacedCue {
+    /// The cue.
+    pub cue: Cue,
+    /// Where it sits, when the source said.
+    pub placement: Option<Placement>,
+}
+
+impl PlacedCue {
+    /// A cue with no placement.
+    #[must_use]
+    pub fn unplaced(cue: Cue) -> Self {
+        PlacedCue {
+            cue,
+            placement: None,
+        }
+    }
+}
+
+#[cfg(feature = "cc-data")]
+fn cea608_placement(screen: &cc_data::decode::Cea608Screen) -> Option<Placement> {
+    let mut rows = screen.rows().iter().enumerate().filter_map(|(i, row)| {
+        let first = row
+            .styled_cells()
+            .into_iter()
+            .find(|(_, c)| !c.ch.is_whitespace())
+            .map(|(col, _)| col)?;
+        Some((i, first))
+    });
+    let (first_row, mut first_column) = rows.next()?;
+    let mut last_row = first_row;
+    for (i, col) in rows {
+        last_row = i;
+        first_column = first_column.min(col);
+    }
+    Some(Placement {
+        first_row: u8::try_from(first_row).ok()?,
+        row_count: u8::try_from(last_row - first_row + 1).ok()?,
+        first_column: u8::try_from(first_column).ok()?,
+    })
+}
+
 /// The cue currently on screen: its start and text, not yet closed by an
 /// erase or replace.
 #[cfg(any(feature = "cc-data", feature = "teletext"))]
@@ -83,7 +142,8 @@ pub struct OpenCue {
 #[cfg(any(feature = "cc-data", feature = "teletext"))]
 struct DiffState {
     unroller: timed_metadata::PtsUnroller,
-    open: Option<(u64, String)>,
+    open: Option<(u64, String, Option<Placement>)>,
+    placements: Vec<Option<Placement>>,
 }
 
 #[cfg(any(feature = "cc-data", feature = "teletext"))]
@@ -92,6 +152,7 @@ impl DiffState {
         DiffState {
             unroller: timed_metadata::PtsUnroller::default(),
             open: None,
+            placements: Vec::new(),
         }
     }
 
@@ -102,24 +163,49 @@ impl DiffState {
     /// Observe the decoded text at `ticks`; push a completed cue into `cues`
     /// when the text differs from the currently open cue (or, if none is
     /// open, when the new text is non-empty).
-    fn observe(&mut self, ticks: u64, text: String, cues: &mut Vec<Cue>) {
+    fn observe(
+        &mut self,
+        ticks: u64,
+        text: String,
+        placement: Option<Placement>,
+        cues: &mut Vec<Cue>,
+    ) {
         let changed = match &self.open {
-            Some((_, cur)) => *cur != text,
+            Some((_, cur, _)) => *cur != text,
             None => !text.is_empty(),
         };
         if !changed {
             return;
         }
-        if let Some((start, prev)) = self.open.take() {
-            push_if_displayed(cues, start, ticks, prev);
+        if let Some((start, prev, prev_placement)) = self.open.take() {
+            self.close(cues, start, ticks, prev, prev_placement);
         }
         if !text.is_empty() {
-            self.open = Some((ticks, text));
+            self.open = Some((ticks, text, placement));
         }
     }
 
+    fn close(
+        &mut self,
+        cues: &mut Vec<Cue>,
+        start: u64,
+        end: u64,
+        text: String,
+        placement: Option<Placement>,
+    ) {
+        let before = cues.len();
+        push_if_displayed(cues, start, end, text);
+        if cues.len() > before {
+            self.placements.push(placement);
+        }
+    }
+
+    fn take_placements(&mut self) -> Vec<Option<Placement>> {
+        core::mem::take(&mut self.placements)
+    }
+
     fn open_cue(&self) -> Option<OpenCue> {
-        self.open.as_ref().map(|(start, text)| OpenCue {
+        self.open.as_ref().map(|(start, text, _)| OpenCue {
             start_pts_90k: *start,
             text: text.clone(),
         })
@@ -127,8 +213,8 @@ impl DiffState {
 
     /// Close any still-open cue at end of stream (or a channel/service reset).
     fn finalize(&mut self, ticks: u64, cues: &mut Vec<Cue>) {
-        if let Some((start, prev)) = self.open.take() {
-            push_if_displayed(cues, start, ticks, prev);
+        if let Some((start, prev, placement)) = self.open.take() {
+            self.close(cues, start, ticks, prev, placement);
         }
     }
 }
@@ -218,7 +304,8 @@ impl Cea608CueExtractor {
         self.decoder
             .push_triplets(triplets.iter().filter(|t| t.cc_type.is_cea608()));
         let text = self.decoder.channel_text(self.channel);
-        self.state.observe(ticks, text, &mut self.cues);
+        let placement = cea608_placement(self.decoder.screen(self.channel));
+        self.state.observe(ticks, text, placement, &mut self.cues);
     }
 
     /// Close any still-open cue at end of stream, at `end_pts33`.
@@ -232,7 +319,19 @@ impl Cea608CueExtractor {
     /// after every frame so it holds only the open cue; one that never does
     /// accumulates every cue since the start.
     pub fn take_closed_cues(&mut self) -> Vec<Cue> {
+        self.state.take_placements();
         core::mem::take(&mut self.cues)
+    }
+
+    /// As [`take_closed_cues`](Self::take_closed_cues), each cue with the
+    /// [`Placement`] the source gave it, when it gave one.
+    pub fn take_closed_placed_cues(&mut self) -> Vec<PlacedCue> {
+        let placements = self.state.take_placements();
+        core::mem::take(&mut self.cues)
+            .into_iter()
+            .zip(placements)
+            .map(|(cue, placement)| PlacedCue { cue, placement })
+            .collect()
     }
 
     /// The cue currently on screen, if any, without removing it.
@@ -252,6 +351,13 @@ impl Cea608CueExtractor {
     #[must_use]
     pub fn into_cues(self) -> Vec<Cue> {
         self.cues
+    }
+
+    /// Consume the extractor, returning the extracted cues with the
+    /// [`Placement`] the source gave each.
+    #[must_use]
+    pub fn into_placed_cues(mut self) -> Vec<PlacedCue> {
+        self.take_closed_placed_cues()
     }
 }
 
@@ -294,7 +400,7 @@ impl Cea708CueExtractor {
         self.decoder
             .push_triplets(triplets.iter().filter(|t| t.cc_type.is_cea708()));
         let text = self.decoder.service_text(self.service_number);
-        self.state.observe(ticks, text, &mut self.cues);
+        self.state.observe(ticks, text, None, &mut self.cues);
     }
 
     /// Close any still-open cue at end of stream, at `end_pts33`.
@@ -308,7 +414,19 @@ impl Cea708CueExtractor {
     /// after every frame so it holds only the open cue; one that never does
     /// accumulates every cue since the start.
     pub fn take_closed_cues(&mut self) -> Vec<Cue> {
+        self.state.take_placements();
         core::mem::take(&mut self.cues)
+    }
+
+    /// As [`take_closed_cues`](Self::take_closed_cues), each cue with the
+    /// [`Placement`] the source gave it, when it gave one.
+    pub fn take_closed_placed_cues(&mut self) -> Vec<PlacedCue> {
+        let placements = self.state.take_placements();
+        core::mem::take(&mut self.cues)
+            .into_iter()
+            .zip(placements)
+            .map(|(cue, placement)| PlacedCue { cue, placement })
+            .collect()
     }
 
     /// The cue currently on screen, if any, without removing it.
@@ -328,6 +446,13 @@ impl Cea708CueExtractor {
     #[must_use]
     pub fn into_cues(self) -> Vec<Cue> {
         self.cues
+    }
+
+    /// Consume the extractor, returning the extracted cues with the
+    /// [`Placement`] the source gave each.
+    #[must_use]
+    pub fn into_placed_cues(mut self) -> Vec<PlacedCue> {
+        self.take_closed_placed_cues()
     }
 }
 
@@ -432,7 +557,7 @@ impl TeletextCueExtractor {
             self.assembler.push(field);
         }
         let text = self.assembler.display_text();
-        self.state.observe(ticks, text, &mut self.cues);
+        self.state.observe(ticks, text, None, &mut self.cues);
     }
 
     /// Close any still-open cue at end of stream, at `end_pts33`.
@@ -445,7 +570,19 @@ impl TeletextCueExtractor {
     /// order. Each cue is returned exactly once; cues taken here no longer
     /// appear in [`cues`](Self::cues) or [`into_cues`](Self::into_cues).
     pub fn take_closed_cues(&mut self) -> Vec<Cue> {
+        self.state.take_placements();
         core::mem::take(&mut self.cues)
+    }
+
+    /// As [`take_closed_cues`](Self::take_closed_cues), each cue with the
+    /// [`Placement`] the source gave it, when it gave one.
+    pub fn take_closed_placed_cues(&mut self) -> Vec<PlacedCue> {
+        let placements = self.state.take_placements();
+        core::mem::take(&mut self.cues)
+            .into_iter()
+            .zip(placements)
+            .map(|(cue, placement)| PlacedCue { cue, placement })
+            .collect()
     }
 
     /// The cue currently on screen, if any, without removing it.
@@ -465,6 +602,13 @@ impl TeletextCueExtractor {
     #[must_use]
     pub fn into_cues(self) -> Vec<Cue> {
         self.cues
+    }
+
+    /// Consume the extractor, returning the extracted cues with the
+    /// [`Placement`] the source gave each.
+    #[must_use]
+    pub fn into_placed_cues(mut self) -> Vec<PlacedCue> {
+        self.take_closed_placed_cues()
     }
 }
 
