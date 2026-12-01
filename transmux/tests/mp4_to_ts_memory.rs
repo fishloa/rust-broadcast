@@ -100,7 +100,7 @@ fn a_progressive_mp4_remuxed_to_ts_holds_one_window_not_the_file() {
     let expected: u64 = written.samples_per_track.iter().map(|(_, n)| n).sum();
     assert_eq!(samples, expected, "every sample reaches the muxer");
     assert!(
-        out_bytes > 0 && out_bytes % TS_PACKET_LEN == 0,
+        out_bytes > 0 && out_bytes.is_multiple_of(TS_PACKET_LEN),
         "whole TS packets"
     );
     eprintln!(
