@@ -674,6 +674,9 @@ pub struct SampleAux {
     /// The `seig` group entry (ISO/IEC 23001-7) that replaces the track's
     /// `tenc` for this sample (key rotation); `None` when `tenc` applies.
     pub encryption_group: Option<alloc::sync::Arc<crate::cenc::SampleEncryptionGroupEntry>>,
+    /// The keyed IVs and subsamples of a sample whose `seig` group is the
+    /// multi-key form; `initialization_vector` and `subsamples` are then empty.
+    pub multi_key: Option<crate::cenc::MultiKeySampleInfo>,
 }
 
 /// One sample's metadata for the fragment's `trun`.

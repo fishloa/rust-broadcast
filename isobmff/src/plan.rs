@@ -26,7 +26,9 @@ use crate::init_segment::{
 };
 use crate::limits::Limits;
 use crate::reader::TrackInfo;
-use crate::sample_table::{CursorState, TrackCursor, append_ctts, append_stss, append_stts};
+use crate::sample_table::{
+    AuxInput, CursorState, TrackCursor, append_ctts, append_stss, append_stts, track_senc,
+};
 use crate::timing::{CompositionOffsetBox, EditListEntry, TimeToSampleBox};
 use crate::track_id::TrackId;
 use crate::writer::{SampleEntry, TrackSetup};
@@ -85,7 +87,12 @@ impl<'a> SamplePlan<'a> {
             .get(index)
             .ok_or(Error::UnexpectedBox { expected: "trak" })?;
         let stbl = sample_table(trak).ok_or(Error::UnexpectedBox { expected: "stbl" })?;
-        let iv_size = self.progressive_iv_sizes.get(index).copied().flatten();
+        let iv_size = self
+            .progressive_iv_sizes
+            .get(index)
+            .copied()
+            .flatten()
+            .map(|size| AuxInput::new(size).with_track_senc(track_senc(trak)));
         TrackCursor::new_with_aux(stbl, track, limits, self.file_len, iv_size)
     }
 
@@ -105,7 +112,12 @@ impl<'a> SamplePlan<'a> {
                 .get(index)
                 .ok_or(Error::UnexpectedBox { expected: "trak" })?;
             let stbl = sample_table(trak).ok_or(Error::UnexpectedBox { expected: "stbl" })?;
-            let iv_size = self.progressive_iv_sizes.get(index).copied().flatten();
+            let iv_size = self
+                .progressive_iv_sizes
+                .get(index)
+                .copied()
+                .flatten()
+                .map(|size| AuxInput::new(size).with_track_senc(track_senc(trak)));
             let state =
                 CursorState::new_with_aux(stbl, info.track_id, limits, self.file_len, iv_size)?;
             let chunks = source_chunks(stbl)?;

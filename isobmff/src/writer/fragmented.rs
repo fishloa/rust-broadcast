@@ -1199,8 +1199,17 @@ impl ProtectionSets {
                 ))?;
                 let len = aux.initialization_vector.len();
                 first_len.get_or_insert(len);
+                if aux.multi_key.is_some() {
+                    return Err(Error::UnsupportedFeature(
+                        "the fragment writer does not write the senc entries of a multi-key seig group",
+                    ));
+                }
                 match &aux.encryption_group {
-                    Some(group) if usize::from(group.per_sample_iv_size()) != len => {
+                    Some(group)
+                        if group
+                            .single_key()
+                            .is_some_and(|key| usize::from(key.per_sample_iv_size()) != len) =>
+                    {
                         return Err(Error::InvalidInput(
                             "a sample's initialization vector differs in size from its seig group's Per_Sample_IV_Size",
                         ));

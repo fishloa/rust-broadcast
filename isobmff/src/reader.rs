@@ -41,9 +41,7 @@ use crate::box_types::{
     BOX_HEADER_MIN_SIZE, BOX_TYPE_OFFSET, BOX_TYPE_SIZE, BoxHeader, BoxIter, FULLBOX_EXTRA_SIZE,
     parse_box,
 };
-use crate::cenc::{
-    SampleEncryptionBox, SampleEncryptionGroupEntry, TrackEncryptionBox, sinf_of_sample_entry,
-};
+use crate::cenc::{SampleEncryptionGroupEntry, TrackEncryptionBox, sinf_of_sample_entry};
 use crate::error::{Error, Result};
 use crate::frag_offsets::{MdatRange, sample_ranges_in_run, sample_ranges_in_run_until};
 use crate::init_segment::{
@@ -1393,8 +1391,18 @@ struct RawEntry {
 /// that replace them per run of samples.
 #[derive(Debug, Clone)]
 struct TrackCrypto {
-    tenc: TrackEncryptionBox,
+    tenc: Option<TrackEncryptionBox>,
     groups: Option<crate::seig::KeyGroups>,
+}
+
+impl TrackCrypto {
+    /// The IV width of a sample no `seig` group covers: the `tenc` default,
+    /// 0 for a track that states none (its keys all come from `seig` groups).
+    fn default_iv_size(&self) -> u8 {
+        self.tenc
+            .as_ref()
+            .map_or(0, |tenc| tenc.default_per_sample_iv_size)
+    }
 }
 
 /// The `moof` being read, with the `mdat` payload ranges its runs may address.
@@ -3481,9 +3489,10 @@ impl Reader {
             };
             sample_references.push(bases);
             if let Some(stbl) = sample_table(trak) {
-                let iv_size = track_crypto
-                    .as_ref()
-                    .map(|crypto| crypto.tenc.default_per_sample_iv_size);
+                let iv_size = track_crypto.as_ref().map(|crypto| {
+                    crate::sample_table::AuxInput::new(crypto.default_iv_size())
+                        .with_track_senc(crate::sample_table::track_senc(trak))
+                });
                 let table_range = stbl_range(source, index, &self.config.limits, range.offset);
                 let (state, defects) = if self.tolerated() {
                     CursorState::tolerant(
@@ -3527,11 +3536,7 @@ impl Reader {
                 movie.mvex.is_some(),
                 &mut self.reports,
             );
-            progressive_iv_sizes.push(
-                track_crypto
-                    .as_ref()
-                    .map(|crypto| crypto.tenc.default_per_sample_iv_size),
-            );
+            progressive_iv_sizes.push(track_crypto.as_ref().map(TrackCrypto::default_iv_size));
             crypto.push(track_crypto);
             decode_times.push(0);
             sample_counts.push(declared_samples);
@@ -3986,11 +3991,15 @@ const DEFAULT_DESCRIPTION_INDEX: u32 = 1;
 /// is carried per sample, never decrypted here.
 fn track_crypto(trak: &TrackBox, raw: &[RawEntry]) -> Result<Option<TrackCrypto>> {
     let mut tenc = None;
+    let mut protected = false;
     for entry in raw {
         let Some(sinf) = sinf_of_sample_entry(&entry.body) else {
             continue;
         };
         let parsed = crate::cenc::ProtectionSchemeInfoBox::parse(sinf)?;
+        protected |= parsed.scheme_type.as_ref().is_some_and(|scheme| {
+            broadcast_core::cenc::CencScheme::from_four_cc(&scheme.scheme_type).is_some()
+        });
         if let Some(found) = parsed
             .scheme_info
             .as_ref()
@@ -4000,9 +4009,9 @@ fn track_crypto(trak: &TrackBox, raw: &[RawEntry]) -> Result<Option<TrackCrypto>
             break;
         }
     }
-    let Some(tenc) = tenc else {
+    if tenc.is_none() && !protected {
         return Ok(None);
-    };
+    }
     let groups = match sample_table(trak) {
         Some(stbl) => crate::sample_table::stbl_key_groups(stbl)?,
         None => None,
@@ -4069,43 +4078,25 @@ fn fragment_aux(
             },
         ));
     }
-    let version = data[0];
     let flags = broadcast_core::wire::Reader::at(data, 0).u32("senc version and flags")?
         & crate::box_types::FULLBOX_FLAGS_MASK;
-    let default_iv = crypto.tenc.default_per_sample_iv_size;
-    let iv_sizes: Vec<u8> = groups
+    let default_iv = crypto.default_iv_size();
+    let layouts: Vec<crate::cenc::SencLayout<'_>> = groups
         .iter()
-        .map(|group| {
-            group
-                .as_ref()
-                .map_or(default_iv, |entry| entry.per_sample_iv_size())
-        })
+        .map(|group| crate::cenc::SencLayout::of(group.as_deref(), default_iv))
         .collect();
-    let parsed = SampleEncryptionBox::parse_body_sized(
-        &data[FULLBOX_EXTRA_SIZE..],
-        version,
-        flags,
-        default_iv,
-        &iv_sizes,
-    )?;
-    if parsed.entries.len() < count {
+    let parsed = crate::cenc::read_aux_entries(&data[FULLBOX_EXTRA_SIZE..], flags, &layouts)?;
+    if parsed.len() < count {
         return Err(Error::InvalidInput(
             "senc has fewer entries than the fragment's samples",
         ));
     }
     Ok(parsed
-        .entries
         .into_iter()
         .zip(groups)
-        .map(|(entry, group)| {
-            (
-                Some(SampleAux {
-                    initialization_vector: entry.initialization_vector,
-                    subsamples: entry.subsamples,
-                    encryption_group: group.clone(),
-                }),
-                group,
-            )
+        .map(|(mut aux, group)| {
+            aux.encryption_group = group.clone();
+            (Some(aux), group)
         })
         .collect())
 }

@@ -572,7 +572,7 @@ fn a_fragment_seig_group_is_carried_and_single_key_decryption_refuses_it() {
             .protection
             .as_ref()
             .and_then(|protection| protection.key_group.as_ref())
-            .is_some_and(|group| *group.kid() == [0xAA; 16])
+            .is_some_and(|group| group.keys().iter().all(|key| *key.kid() == [0xAA; 16]))
     }));
     assert!(media.damages.is_empty(), "{:?}", media.damages);
 

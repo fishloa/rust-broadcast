@@ -187,3 +187,120 @@ fn fragment_key_rotation_no_longer_ends_the_read() {
         [1_069, 518_603, 5_566_407, 11_114_560, 15_517_111]
     );
 }
+
+const MKEY_KID_A: [u8; 16] = [
+    0x27, 0x99, 0x26, 0x49, 0x6a, 0x7f, 0x5d, 0x25, 0xda, 0x69, 0xf2, 0xb3, 0xb2, 0x79, 0x9a, 0x7e,
+];
+const MKEY_KID_B: [u8; 16] = [
+    0x27, 0x99, 0x26, 0x49, 0x6a, 0x7f, 0x5d, 0x25, 0xda, 0x69, 0xf2, 0xb3, 0xb2, 0x79, 0x9a, 0x7f,
+];
+
+/// Every sample of a multi-key suite file with its `seig` group and keyed
+/// `senc` entry.
+fn mkey_samples(relative: &str) -> Option<Vec<isobmff::sample_table::SampleRef>> {
+    let root = test_fixtures::conformance(WHO)?;
+    let path = root.join(FEATURES_DIR).join(relative);
+    let file = File::open(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+    let mut reader =
+        FileReader::new(file, ReaderConfig::new(test_harness::isobmff_limits())).expect("reader");
+    let mut samples = Vec::new();
+    loop {
+        match reader.step().expect("step") {
+            DriverStep::Sample(sample) => samples.push(sample),
+            DriverStep::Damage(damage) => panic!("{relative}: damage {damage:?}"),
+            DriverStep::Done => return Some(samples),
+            _ => {}
+        }
+    }
+}
+
+/// Issue #4318 item 1: `video_cenc_mkey_base.mp4` carries a two-key `seig`
+/// entry and a version 1 `senc` whose every sample lists one IV per key and
+/// keyed subsamples; the suite's own dump gives the first sample's two IVs
+/// (both ending 39ED), ten subsamples and their key indices and sizes.
+#[test]
+fn multi_key_cenc_samples_carry_keyed_ivs_and_subsamples() {
+    let Some(samples) = mkey_samples("under_consideration/cenc/video_cenc_mkey_base.mp4") else {
+        return;
+    };
+    assert_eq!(samples.len(), 50);
+    let group = samples[0].encryption_group.as_ref().expect("a seig group");
+    assert!(group.is_multi_key());
+    let kids: Vec<_> = group.keys().iter().map(|key| *key.kid()).collect();
+    assert_eq!(kids, [MKEY_KID_A, MKEY_KID_B]);
+    assert!(
+        group
+            .keys()
+            .iter()
+            .all(|key| key.per_sample_iv_size() == 16)
+    );
+    let aux = samples[0].aux.as_ref().expect("aux");
+    assert!(aux.initialization_vector.is_empty() && aux.subsamples.is_empty());
+    let info = aux.multi_key.as_ref().expect("keyed entry");
+    let ivs: Vec<_> = info
+        .ivs
+        .iter()
+        .map(|iv| (iv.key_index, iv.initialization_vector.last().copied()))
+        .collect();
+    assert_eq!(ivs, [(1, Some(0xED)), (2, Some(0xED))]);
+    let subs: Vec<_> = info
+        .subsamples
+        .iter()
+        .map(|sub| {
+            (
+                sub.key_index,
+                sub.bytes_of_clear_data,
+                sub.bytes_of_protected_data,
+            )
+        })
+        .collect();
+    assert_eq!(
+        subs,
+        [
+            (1, 185, 16),
+            (2, 18, 64),
+            (1, 16, 48),
+            (2, 19, 208),
+            (1, 16, 720),
+            (2, 25, 64),
+            (1, 13, 208),
+            (2, 18, 3136),
+            (1, 24, 432),
+            (0, 22, 0),
+        ]
+    );
+    let second = samples[1]
+        .aux
+        .as_ref()
+        .and_then(|aux| aux.multi_key.as_ref());
+    assert_eq!(
+        second.map(|info| info.ivs[1].initialization_vector.last().copied()),
+        Some(Some(0xC6))
+    );
+}
+
+/// The constant-IV form: `video_cbcs_mkey_const_iv_subs.mp4`'s entry keys
+/// carry their constant IV, and its `senc` entries list no IVs.
+#[test]
+fn multi_key_cbcs_const_iv_entries_list_no_ivs() {
+    let Some(samples) = mkey_samples("under_consideration/cenc/video_cbcs_mkey_const_iv_subs.mp4")
+    else {
+        return;
+    };
+    assert_eq!(samples.len(), 50);
+    let group = samples[0].encryption_group.as_ref().expect("a seig group");
+    assert!(group.is_multi_key());
+    assert_eq!((group.crypt_byte_block(), group.skip_byte_block()), (1, 9));
+    for key in group.keys() {
+        assert_eq!(key.per_sample_iv_size(), 0);
+        assert_eq!(key.constant_iv().map(<[u8]>::len), Some(16));
+    }
+    let info = samples[0]
+        .aux
+        .as_ref()
+        .and_then(|aux| aux.multi_key.as_ref())
+        .expect("keyed entry");
+    assert!(info.ivs.is_empty());
+    assert_eq!(info.subsamples.len(), 7);
+    assert_eq!(info.subsamples[0].key_index, 1);
+}

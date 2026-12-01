@@ -57,7 +57,8 @@ fn fingerprints(media: &Collected) -> Vec<Vec<Fingerprint>> {
                     (
                         protection
                             .and_then(|p| p.key_group.as_deref())
-                            .map(|group| (*group.kid(), group.per_sample_iv_size())),
+                            .and_then(|group| group.single_key())
+                            .map(|key| (*key.kid(), key.per_sample_iv_size())),
                         protection.map(|p| p.iv.to_vec()).unwrap_or_default(),
                         protection.map_or(0, |p| p.subsamples.len()),
                         sample.data.to_vec(),

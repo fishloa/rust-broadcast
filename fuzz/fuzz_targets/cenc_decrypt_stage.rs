@@ -88,6 +88,7 @@ fuzz_target!(|data: &[u8]| {
         iv: Bytes::copy_from_slice(rest.get(6..6 + usize::from(iv_size)).unwrap_or(&[])),
         subsamples,
         key_group: None,
+        multi_key: None,
     }));
     let _ = stage.feed(
         MuxInput::Sample {

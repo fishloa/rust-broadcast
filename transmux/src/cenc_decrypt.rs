@@ -448,6 +448,7 @@ mod tests {
             iv,
             subsamples: subs,
             key_group: None,
+            multi_key: None,
         }));
         sample
     }
@@ -542,6 +543,7 @@ mod tests {
             iv: Bytes::from(alloc::vec![0u8; 16]),
             subsamples: Vec::new(),
             key_group: None,
+            multi_key: None,
         }));
         let err = stage
             .feed(sample_of(TrackId::new(7), sample), Instant::ZERO)
