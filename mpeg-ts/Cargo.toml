@@ -24,7 +24,6 @@ serde  = ["dep:serde", "broadcast-common/serde", "broadcast-core/serde"]
 
 [dev-dependencies]
 test-fixtures = { path = "../test-fixtures" }
-isobmff  = { path = "../isobmff",  version = "0.1.0", default-features = false }
 test-alloc = { path = "../test-alloc" }
 # Scheduler tests: `SiMux` lives in dvb-si, which depends on this crate.
 dvb-si = { path = "../dvb-si", default-features = false, features = ["ts"] }
