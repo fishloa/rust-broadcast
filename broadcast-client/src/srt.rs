@@ -128,7 +128,7 @@ pub struct SrtCallerConfig {
     /// performs no I/O of its own). Defaults: 3 s handshake, 5 s peer idle.
     pub timeouts: Timeouts,
     /// The link's protocol cadence (handshake retransmit, Keep-Alive, key-material resend and
-    /// floor); default [`DEFAULT_CADENCE`].
+    /// floor).
     pub cadence: srt_runtime::link::LinkCadence,
 }
 
