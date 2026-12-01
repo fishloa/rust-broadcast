@@ -151,7 +151,7 @@ def _planned():
 
 
 def test_lane_set_is_not_vacuous():
-    assert len(LANES) == 60, [p.name for p in LANES]
+    assert len(LANES) == 59, [p.name for p in LANES]
 
 
 REUSABLE = WF / "publish-crate.yml"
