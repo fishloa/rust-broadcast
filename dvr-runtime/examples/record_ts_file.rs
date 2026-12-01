@@ -15,7 +15,7 @@ use bytes::Bytes;
 use dvr_runtime::fs::FsRecorder;
 use dvr_runtime::{ArchiveConfig, ArchiveContainer, ArchiveName, RetentionLimits, layout};
 use media_plane::ids::SegmentSeq;
-use media_plane::trunk::{SegmentEntry, Trunk, TrunkConfig};
+use media_plane::trunk::{SegmentEntry, Trunk, TrunkConfig, TrunkLimits};
 
 /// A whole archive period playlist, bounded by the ceiling `broadcast-hls`
 /// itself accepts.
@@ -31,9 +31,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .nth(1)
         .ok_or("usage: record_ts_file <input.ts>")?;
     let len = std::fs::metadata(&input)?.len();
-    let trunk = Trunk::new(
-        TrunkConfig::default().with_segment_capacity(std::num::NonZeroUsize::new(16).unwrap()),
-    );
+    let trunk = Trunk::new(TrunkConfig::new(TrunkLimits {
+        timed_capacity: std::num::NonZeroUsize::MIN.saturating_add(63),
+        sparse_capacity: std::num::NonZeroUsize::MIN.saturating_add(15),
+        segment_capacity: std::num::NonZeroUsize::MIN.saturating_add(15),
+        event_capacity: std::num::NonZeroUsize::MIN.saturating_add(63),
+        part_capacity: std::num::NonZeroUsize::MIN.saturating_add(63),
+        waiter_capacity: std::num::NonZeroUsize::MIN.saturating_add(1023),
+        handover_log_capacity: std::num::NonZeroUsize::MIN.saturating_add(31),
+        track_change_log_capacity: std::num::NonZeroUsize::MIN.saturating_add(1023),
+        stall_ingest_max_wait: std::time::Duration::from_secs(30),
+    }));
     let config = ArchiveConfig::new(
         ArchiveContainer::Ts,
         Duration::from_secs(2),

@@ -42,7 +42,7 @@
 //! GOP — legal, and common for screen capture) can still never be cut, because
 //! cutting mid-GOP would break CMAF's random-access guarantee. That case is
 //! bounded rather than silently mis-cut: past
-//! [`MAX_PENDING_SAMPLES_PER_TRACK`] un-cut samples,
+//! the caller's [`PendingLimits`] of un-cut samples or bytes,
 //! [`Stage::demand`] reports `saturated` and [`Stage::feed`] returns a named
 //! error. These same three primitives are shared verbatim by the other three
 //! segmenters.
@@ -65,6 +65,7 @@ use crate::TrackId;
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
+use core::num::NonZeroUsize;
 
 use broadcast_common::{Demand, Stage, Timestamp};
 
@@ -213,52 +214,103 @@ impl MediaClock {
     }
 }
 
-/// The longest run of un-cut anchor media a segmenter will buffer while
-/// waiting for the sync sample it needs to open the next segment on, in
-/// seconds. Ten times RFC 8216 §4.3.3.1's recommended 6-second target
-/// duration (DASH-IF LL IOP targets 1–4 s), so no conformant configuration
-/// can reach it.
-const MAX_UNCUT_SECS: usize = 60;
-
-/// Ceiling on an anchor track's sample rate, in samples/second: 120 fps is
-/// the top video frame rate in ITU-R BT.2100 / ATSC A/341, and every audio
-/// anchor is far slower (48 kHz AAC is 46.9 frames/s at 1024 samples/frame).
-const MAX_ANCHOR_RATE_HZ: usize = 120;
-
-/// Hard bound on the number of samples any one track may hold **un-cut**
-/// inside a segmenter (issue: single-IDR / infinite-GOP stall).
+/// The caller's bound on what one track may hold **un-cut** inside a
+/// segmenter while it waits for the sync sample that opens the next segment.
 ///
-/// A stream with one keyframe at the start and none after — legal, and
-/// routine for screen capture and low-motion surveillance — never satisfies
+/// A stream with one keyframe at the start and none after is legal, and
+/// routine for screen capture and low-motion surveillance; it never satisfies
 /// the "next sync sample" half of the cut rule, so without a bound every
 /// segmenter buffers until memory is exhausted while
-/// [`Stage::demand`] still answers "not
-/// saturated", inviting a well-behaved driver to keep feeding.
+/// [`Stage::demand`] still answers "not saturated", inviting a well-behaved
+/// driver to keep feeding.
 ///
 /// Cutting mid-GOP is *not* the answer: a CMAF segment (and a classic-HLS
-/// `.ts` segment) must begin on a random-access point, so a segment cut on a
-/// non-sync sample would be non-conformant. Instead the bound is on data:
-/// past it `demand()` reports `saturated` (the load-bearing half — a
-/// cooperative driver stops feeding) and `push`/`feed` returns a named error
-/// rather than growing further. It is expressed in **samples**, not bytes,
-/// because the pathology is "how many access units without a random-access
-/// point", which is codec-bitrate-independent; a byte bound would trip at
-/// wildly different GOP lengths for a 200 kbit/s and a 200 Mbit/s stream.
-/// The bound is deliberately *not* a wall-clock timeout: these types are
-/// sans-IO and `no_std`.
+/// `.ts` segment) must begin on a random-access point. Instead the bound is
+/// on data: once a track holds `max_samples` samples, or `max_bytes` bytes of
+/// coded data, `demand()` reports `saturated` (a cooperative driver stops
+/// feeding) and `push`/`feed` returns a named error rather than growing
+/// further. Both halves are needed: samples bound the "how many access units
+/// without a random-access point" pathology, bytes bound the memory it costs
+/// at any bitrate. A track whose buffer is empty always accepts one sample,
+/// however large, so a single oversize access unit cannot wedge the stream.
+///
+/// There is no `Default`: the numbers belong to the application. The bound is
+/// deliberately not a wall-clock timeout, because these types are sans-IO.
 ///
 /// A segmenter that has hit the bound is not wedged: `flush`/`finish` cuts
 /// the whole pending buffer (a trailing partial segment is allowed not to
 /// start on a keyframe) and the segmenter accepts input again.
-pub const MAX_PENDING_SAMPLES_PER_TRACK: usize = MAX_UNCUT_SECS * MAX_ANCHOR_RATE_HZ;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PendingLimits {
+    /// Most samples one track may hold un-cut.
+    pub max_samples: NonZeroUsize,
+    /// Most coded bytes one track may hold un-cut.
+    pub max_bytes: NonZeroUsize,
+}
+
+#[cfg(test)]
+pub(crate) fn test_pending_limits() -> PendingLimits {
+    PendingLimits {
+        max_samples: NonZeroUsize::MIN.saturating_add(7199),
+        max_bytes: NonZeroUsize::MIN.saturating_add((1 << 30) - 1),
+    }
+}
+
+/// One track's un-cut samples with a running byte count, so the byte bound
+/// costs nothing per push.
+#[derive(Debug, Default)]
+pub(crate) struct PendingBuf {
+    samples: Vec<Sample>,
+    bytes: usize,
+}
+
+impl PendingBuf {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn push(&mut self, sample: Sample) {
+        self.bytes = self.bytes.saturating_add(sample.data.len());
+        self.samples.push(sample);
+    }
+
+    pub(crate) fn drain(&mut self, range: core::ops::RangeTo<usize>) {
+        let dropped: usize = self.samples[range].iter().map(|s| s.data.len()).sum();
+        self.bytes = self.bytes.saturating_sub(dropped);
+        self.samples.drain(range);
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.bytes = 0;
+        self.samples.clear();
+    }
+
+    pub(crate) fn would_overflow(&self, limits: &PendingLimits, incoming: &Sample) -> bool {
+        !self.samples.is_empty()
+            && (self.samples.len() >= limits.max_samples.get()
+                || self.bytes.saturating_add(incoming.data.len()) > limits.max_bytes.get())
+    }
+
+    pub(crate) fn saturated(&self, limits: &PendingLimits) -> bool {
+        self.samples.len() >= limits.max_samples.get() || self.bytes >= limits.max_bytes.get()
+    }
+}
+
+impl core::ops::Deref for PendingBuf {
+    type Target = [Sample];
+
+    fn deref(&self) -> &[Sample] {
+        &self.samples
+    }
+}
 
 /// The error every segmenter returns when a `push`/`feed` would grow a
-/// track's un-cut buffer past [`MAX_PENDING_SAMPLES_PER_TRACK`] — i.e. the
-/// anchor track produced that many samples with no sync sample to cut on.
+/// track's un-cut buffer past the caller's [`PendingLimits`] — i.e. the
+/// anchor track produced that much with no sync sample to cut on.
 pub(crate) fn no_sync_sample_error() -> Error {
     Error::InvalidInput(
         "segmenter pending buffer full: no anchor-track sync sample within \
-         MAX_PENDING_SAMPLES_PER_TRACK samples, and a segment cannot be cut on a \
+         the caller's pending limit, and a segment cannot be cut on a \
          non-sync sample without breaking the format's random-access guarantee — \
          flush() to close a trailing partial segment, or feed a keyframe",
     )
@@ -268,7 +320,7 @@ pub(crate) fn no_sync_sample_error() -> Error {
 struct TrackState {
     spec: TrackSpec,
     /// Samples buffered for the current (not-yet-cut) segment, in decode order.
-    pending: Vec<Sample>,
+    pending: PendingBuf,
     /// Decode time of the first *pending* sample = the elapsed media time of every
     /// sample already emitted in earlier segments (media-timescale ticks). This is
     /// the `base_media_decode_time` (`tfdt`) of the next segment for this track.
@@ -317,7 +369,11 @@ struct TrackState {
 /// #     Sample::new(vec![0u8; 4], Some(dts), Some(dts), Some(1000), sync)
 /// #         .expect("valid timing")
 /// # }
-/// let mut seg = Segmenter::new(vec![spec()], broadcast_core::timescale::Timescale::try_new(1000).expect("non-zero timescale"), core::time::Duration::from_secs(2)).unwrap();
+/// # let pending = transmux::segmenter::PendingLimits {
+/// #     max_samples: core::num::NonZeroUsize::MIN.saturating_add(7199),
+/// #     max_bytes: core::num::NonZeroUsize::MIN.saturating_add((1 << 30) - 1),
+/// # };
+/// let mut seg = Segmenter::new(vec![spec()], broadcast_core::timescale::Timescale::try_new(1000).expect("non-zero timescale"), core::time::Duration::from_secs(2), pending).unwrap();
 /// let init = seg.init_segment().unwrap();      // ftyp + moov
 /// assert_eq!(&init[4..8], b"ftyp");
 /// # use broadcast_common::{Stage, Timestamp};
@@ -350,6 +406,7 @@ pub struct Segmenter {
     /// Explicit discontinuity: when `true` the *next* cut is marked discontinuous.
     /// Reset to `false` after each cut.
     pending_discontinuity: bool,
+    pending_limits: PendingLimits,
 }
 
 impl Segmenter {
@@ -369,6 +426,7 @@ impl Segmenter {
         tracks: Vec<TrackSpec>,
         movie_timescale: impl Into<broadcast_core::timescale::Timescale>,
         target_duration: core::time::Duration,
+        pending_limits: PendingLimits,
     ) -> Result<Self> {
         let movie_timescale: broadcast_core::timescale::Timescale = movie_timescale.into();
         if tracks.is_empty() {
@@ -409,7 +467,7 @@ impl Segmenter {
             .into_iter()
             .map(|spec| TrackState {
                 spec,
-                pending: Vec::new(),
+                pending: PendingBuf::new(),
                 base_decode: 0,
                 flush_clock: MediaClock::new(),
             })
@@ -425,6 +483,7 @@ impl Segmenter {
             next_seq: 1,
             ready: VecDeque::new(),
             pending_discontinuity: false,
+            pending_limits,
         })
     }
 
@@ -472,7 +531,7 @@ impl Segmenter {
     /// # Errors
     /// [`Error::InvalidInput`] if `track` matches no track, the underlying
     /// [`build_media_segment`] fails while cutting, or this track already holds
-    /// [`MAX_PENDING_SAMPLES_PER_TRACK`] un-cut samples (no anchor sync sample
+    /// the caller's [`PendingLimits`] of un-cut samples (no anchor sync sample
     /// to cut on — send [`MuxInput::Flush`] to close a trailing partial
     /// segment).
     fn push_sample(&mut self, track: TrackId, sample: Sample) -> Result<()> {
@@ -495,7 +554,10 @@ impl Segmenter {
         // on every subsequent anchor keyframe.
         let cut_result = if cut_now { self.cut_segment() } else { Ok(()) };
 
-        if self.tracks[idx].pending.len() >= MAX_PENDING_SAMPLES_PER_TRACK {
+        if self.tracks[idx]
+            .pending
+            .would_overflow(&self.pending_limits, &sample)
+        {
             return Err(no_sync_sample_error());
         }
 
@@ -650,8 +712,8 @@ impl Stage for Segmenter {
         self.flush_segment()
     }
 
-    /// `saturated` once any track holds [`MAX_PENDING_SAMPLES_PER_TRACK`]
-    /// un-cut samples — the point past which [`feed`](Stage::feed) errors
+    /// `saturated` once any track holds the caller's [`PendingLimits`] of
+    /// un-cut samples or bytes — the point past which [`feed`](Stage::feed) errors
     /// rather than buffering further, so a cooperative driver must stop
     /// feeding (and [`finish`](Stage::finish) to close the trailing partial
     /// segment) instead of growing this segmenter without bound waiting for a
@@ -661,7 +723,7 @@ impl Stage for Segmenter {
         Demand::saturated_if(
             self.tracks
                 .iter()
-                .any(|t| t.pending.len() >= MAX_PENDING_SAMPLES_PER_TRACK),
+                .any(|t| t.pending.saturated(&self.pending_limits)),
         )
     }
 }

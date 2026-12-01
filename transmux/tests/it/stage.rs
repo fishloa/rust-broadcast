@@ -521,6 +521,7 @@ fn generic_drive_helper_also_spans_segmenter_stages() {
         vec![track.clone()],
         timescale(1000),
         Duration::from_millis(100),
+        test_harness::pending_limits(),
     )
     .unwrap();
     let oracle_seg_out = segments(drive(&mut oracle_seg, mux_inputs(samples.clone())));
@@ -533,6 +534,7 @@ fn generic_drive_helper_also_spans_segmenter_stages() {
         vec![track.clone()],
         timescale(1000),
         Duration::from_millis(100),
+        test_harness::pending_limits(),
     )
     .unwrap();
     let stage_seg_out = segments(drive(&mut stage_seg, mux_inputs(samples.clone())));
@@ -548,6 +550,7 @@ fn generic_drive_helper_also_spans_segmenter_stages() {
         Duration::from_millis(100),
         4,
         transmux::segment_log::LogCapacity::Unbounded,
+        test_harness::pending_limits(),
     )
     .unwrap();
     let mut oracle_ll_out: Vec<transmux::mux_stage::MuxOutput> = Vec::new();
@@ -570,6 +573,7 @@ fn generic_drive_helper_also_spans_segmenter_stages() {
         Duration::from_millis(100),
         4,
         transmux::segment_log::LogCapacity::Unbounded,
+        test_harness::pending_limits(),
     )
     .unwrap();
     let stage_ll_out = drive(&mut stage_ll, mux_inputs(samples.clone()));
@@ -592,6 +596,7 @@ fn generic_drive_helper_also_spans_segmenter_stages() {
         timescale(1000),
         Duration::from_millis(100),
         Duration::from_millis(30),
+        test_harness::pending_limits(),
     )
     .unwrap();
     let mut oracle_hls_parts: Vec<PartInfo> = Vec::new();
@@ -620,6 +625,7 @@ fn generic_drive_helper_also_spans_segmenter_stages() {
         timescale(1000),
         Duration::from_millis(100),
         Duration::from_millis(30),
+        test_harness::pending_limits(),
     )
     .unwrap();
     let stage_hls_out = drive(&mut stage_hls, mux_inputs(samples));
@@ -671,7 +677,9 @@ fn ts_hls_segmenter_stage_matches_stepwise_draining() {
     let samples = audio_samples(50);
 
     // Stepwise: drain after every feed.
-    let mut stepped = StreamingTsHlsSegmenter::new(vec![track.clone()], 1, 10).unwrap();
+    let mut stepped =
+        StreamingTsHlsSegmenter::new(vec![track.clone()], 1, 10, test_harness::pending_limits())
+            .unwrap();
     let mut stepped_out = Vec::new();
     for (track_id, sample) in samples.clone() {
         stepped
@@ -693,7 +701,8 @@ fn ts_hls_segmenter_stage_matches_stepwise_draining() {
     );
 
     // Batch: drain once at the end.
-    let mut batched = StreamingTsHlsSegmenter::new(vec![track], 1, 10).unwrap();
+    let mut batched =
+        StreamingTsHlsSegmenter::new(vec![track], 1, 10, test_harness::pending_limits()).unwrap();
     for (track_id, sample) in samples {
         batched
             .feed(
@@ -754,6 +763,7 @@ fn segmenter_feeds_and_polls_in_lockstep_with_an_undrained_batch() {
         vec![track.clone()],
         timescale(1000),
         Duration::from_millis(100),
+        test_harness::pending_limits(),
     )
     .unwrap();
     let oracle_out = segments(drive(&mut oracle, mux_inputs(samples.clone())));
@@ -766,8 +776,13 @@ fn segmenter_feeds_and_polls_in_lockstep_with_an_undrained_batch() {
     // Mixed: ONE instance. Feed the first batch with NO draining at all, then
     // drain only *part* of it via `poll`, and feed the rest before finishing.
     // Every output must still arrive exactly once, in order.
-    let mut mixed =
-        Segmenter::new(vec![track], timescale(1000), Duration::from_millis(100)).unwrap();
+    let mut mixed = Segmenter::new(
+        vec![track],
+        timescale(1000),
+        Duration::from_millis(100),
+        test_harness::pending_limits(),
+    )
+    .unwrap();
     let mut mixed_out: Vec<SegmentOut> = Vec::new();
     let mut samples = samples.into_iter();
     let batch = 30;
@@ -825,6 +840,7 @@ fn ll_segmenter_mixed_api_delivers_each_output_exactly_once() {
         Duration::from_millis(100),
         4,
         transmux::segment_log::LogCapacity::Unbounded,
+        test_harness::pending_limits(),
     )
     .unwrap();
     let mut oracle_out: Vec<transmux::mux_stage::MuxOutput> = Vec::new();
@@ -846,6 +862,7 @@ fn ll_segmenter_mixed_api_delivers_each_output_exactly_once() {
         Duration::from_millis(100),
         4,
         transmux::segment_log::LogCapacity::Unbounded,
+        test_harness::pending_limits(),
     )
     .unwrap();
     let mut mixed_out: Vec<transmux::mux_stage::MuxOutput> = Vec::new();
@@ -905,6 +922,7 @@ fn ll_hls_segmenter_mixed_api_delivers_each_output_exactly_once() {
         timescale(1000),
         Duration::from_millis(100),
         Duration::from_millis(30),
+        test_harness::pending_limits(),
     )
     .unwrap();
     let mut oracle_parts: Vec<PartInfo> = Vec::new();
@@ -937,6 +955,7 @@ fn ll_hls_segmenter_mixed_api_delivers_each_output_exactly_once() {
         timescale(1000),
         Duration::from_millis(100),
         Duration::from_millis(30),
+        test_harness::pending_limits(),
     )
     .unwrap();
     let mut mixed_parts: Vec<PartInfo> = Vec::new();

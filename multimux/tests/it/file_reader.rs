@@ -20,7 +20,7 @@ use transmux::TrackId;
 
 use container_probe::{Probe, probe_with_budget};
 use media_plane::file_source::{DemuxerKind, FileReaderError, select_demuxer};
-use media_plane::trunk::{Trunk, TrunkConfig};
+use media_plane::trunk::Trunk;
 use multimux::source::file_reader::{FileReader, FileReaderConfig};
 use transmux::{DemuxEvent, StreamingTsDemux};
 
@@ -50,7 +50,7 @@ fn trunk_sized(timed: usize) -> Arc<Trunk> {
         std::num::NonZeroUsize::new(n).unwrap()
     }
     Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(timed))
             .with_sparse_capacity(nz(1024))
             .with_segment_capacity(nz(128))

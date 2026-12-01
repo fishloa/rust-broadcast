@@ -270,7 +270,7 @@ pub fn recording_driver<S: IngestSession + 'static>(
     (
         ListenDriver::new(
             listener,
-            media_plane::IngestConfig::new(handshake)
+            crate::source::base_ingest_config(handshake)
                 .with_trunk(trunk_config)
                 .with_max_programs(max_programs),
         ),

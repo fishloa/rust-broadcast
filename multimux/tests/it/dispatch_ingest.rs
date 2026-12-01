@@ -422,7 +422,7 @@ mod custom_dispatch_driver_backed {
     use media_plane::ingress::{
         Dialer, HandshakePolicy, IngestDriver, IngestSession, ProgramId, SessionEvent,
     };
-    use media_plane::trunk::{RetentionClass, TrunkConfig};
+    use media_plane::trunk::RetentionClass;
     use multimux::registry::{InputCtx, InputFactory};
     use multimux::route::RouteHandle;
     use multimux::source::{DriverProgress, advance_route};
@@ -551,7 +551,7 @@ mod custom_dispatch_driver_backed {
         let session = dialer
             .dial()
             .unwrap_or_else(|never: Infallible| match never {});
-        let trunk_config = TrunkConfig::default()
+        let trunk_config = test_harness::plane::trunk_config()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(16))
             .with_segment_capacity(nz(8))
@@ -560,7 +560,7 @@ mod custom_dispatch_driver_backed {
         let handshake = HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX));
         let mut driver: IngestDriver<RealTsSession> = IngestDriver::new(
             session,
-            media_plane::IngestConfig::new(handshake).with_trunk(trunk_config),
+            test_harness::plane::ingest_config(handshake).with_trunk(trunk_config),
         );
         let mut progress = DriverProgress::new();
 
@@ -783,7 +783,7 @@ mod custom_dispatch_driver_backed {
             let session = dialer
                 .dial()
                 .unwrap_or_else(|never: Infallible| match never {});
-            let trunk_config = TrunkConfig::default()
+            let trunk_config = test_harness::plane::trunk_config()
                 .with_timed_capacity(nz(64))
                 .with_sparse_capacity(nz(16))
                 .with_segment_capacity(nz(8))
@@ -792,7 +792,7 @@ mod custom_dispatch_driver_backed {
             let handshake = HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX));
             let mut driver: IngestDriver<TwoProgSession> = IngestDriver::new(
                 session,
-                media_plane::IngestConfig::new(handshake).with_trunk(trunk_config),
+                test_harness::plane::ingest_config(handshake).with_trunk(trunk_config),
             );
             let mut progress = DriverProgress::new();
             driver.feed(&[], Timestamp::from_nanos(0));

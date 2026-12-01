@@ -22,13 +22,18 @@ use hls_runtime::server::{
 };
 use media_plane::egress::{AwaitPolicy, EgressResponse, ServedEgress};
 use media_plane::ids::{PartIndex, SegmentSeq};
-use media_plane::trunk::{PartEntry, SegmentEntry, Trunk, TrunkConfig};
+use media_plane::trunk::{PartEntry, SegmentEntry, Trunk, TrunkConfig, TrunkLimits};
 use url::Url;
 
 /// This client's bounds for classic-TS segments: no PES ceiling, 4 MiB of
 /// probe backlog per PID, 64 MiB across PIDs, 4 MiB for unclaimed PIDs.
-const TS_LIMITS: transmux::TsDemuxLimits =
-    transmux::TsDemuxLimits::new(core::num::NonZeroUsize::MAX, 4 << 20, 64 << 20, 4 << 20);
+const TS_LIMITS: transmux::TsDemuxLimits = transmux::TsDemuxLimits::new(
+    core::num::NonZeroUsize::MAX,
+    4 << 20,
+    64 << 20,
+    4 << 20,
+    1 << 20,
+);
 
 const PLAYLIST_URL: &str = "http://origin/live/media.m3u8";
 
@@ -42,14 +47,17 @@ fn nz(n: usize) -> NonZeroUsize {
 /// renderer defaults `CAN-BLOCK-RELOAD=YES`) a Blocking Playlist Reload for
 /// the next request.
 fn canned_playlist() -> String {
-    let trunk = Trunk::new(
-        TrunkConfig::default()
-            .with_timed_capacity(nz(16))
-            .with_sparse_capacity(nz(4))
-            .with_segment_capacity(nz(8))
-            .with_event_capacity(nz(4))
-            .with_part_capacity(nz(16)),
-    );
+    let trunk = Trunk::new(TrunkConfig::new(TrunkLimits {
+        timed_capacity: nz(16),
+        sparse_capacity: nz(4),
+        segment_capacity: nz(8),
+        event_capacity: nz(4),
+        part_capacity: nz(16),
+        waiter_capacity: nz(1024),
+        handover_log_capacity: nz(32),
+        track_change_log_capacity: nz(1024),
+        stall_ingest_max_wait: std::time::Duration::from_secs(30),
+    }));
     let writer = trunk
         .segment_writer()
         .expect("first (and only) segment writer");

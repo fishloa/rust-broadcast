@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use media_plane::trunk::{Trunk, TrunkConfig};
+use media_plane::trunk::Trunk;
 use multimux::source::file_reader::{FileReader, FileReaderConfig};
 
 #[path = "support/trunk_drain.rs"]
@@ -32,7 +32,7 @@ const RING: usize = 2048;
 fn trunk() -> Arc<Trunk> {
     let nz = std::num::NonZeroUsize::new(RING).unwrap_or(std::num::NonZeroUsize::MIN);
     Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz)
             .with_sparse_capacity(std::num::NonZeroUsize::MIN)
             .with_segment_capacity(std::num::NonZeroUsize::MIN)

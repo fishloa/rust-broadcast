@@ -6,7 +6,7 @@ use std::num::NonZeroUsize;
 
 use broadcast_hls::{ClosedCaptionsRef, InstreamId, MasterPlaylist, MediaType};
 use hls_runtime::server::{ClosedCaptionDecl, HlsOrigin, HlsOriginConfig};
-use media_plane::trunk::{Trunk, TrunkConfig};
+use media_plane::trunk::Trunk;
 
 fn nz(n: usize) -> NonZeroUsize {
     NonZeroUsize::new(n).expect("non-zero")
@@ -14,7 +14,7 @@ fn nz(n: usize) -> NonZeroUsize {
 
 fn origin(overrides: Vec<ClosedCaptionDecl>, none: bool) -> HlsOrigin {
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(8))
             .with_segment_capacity(nz(8))

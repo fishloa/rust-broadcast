@@ -11,7 +11,7 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use media_plane::{RetentionClass, SampleCursorItem, Trunk, TrunkConfig};
+use media_plane::{RetentionClass, SampleCursorItem, Trunk};
 use transmux::{Sample, TrackId};
 
 const READER_COUNTS: [usize; 5] = [1, 16, 64, 256, 1024];
@@ -41,7 +41,7 @@ fn percentile(sorted: &[u64], p: f64) -> u64 {
 
 fn run(readers: usize) -> (Vec<u64>, Vec<u64>) {
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(4096))
             .with_sparse_capacity(nz(64))
             .with_segment_capacity(nz(8))

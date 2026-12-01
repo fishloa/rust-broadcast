@@ -434,8 +434,13 @@ fn add_track_promotes_hevc_anchor_over_audio_like_construction_time_does() {
             sample_size: 16,
         },
     );
-    let mut seg = StreamingTsHlsSegmenter::new(vec![audio_spec], 1, usize::MAX)
-        .expect("construct audio-only streaming segmenter");
+    let mut seg = StreamingTsHlsSegmenter::new(
+        vec![audio_spec],
+        1,
+        usize::MAX,
+        test_harness::pending_limits(),
+    )
+    .expect("construct audio-only streaming segmenter");
 
     // HEVC "resolves" late — add it before anything has been pushed, so the
     // anchor-recompute guard's *separate* "nothing cut or buffered yet"

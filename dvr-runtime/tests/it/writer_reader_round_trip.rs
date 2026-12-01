@@ -13,7 +13,7 @@ use dvr_runtime::read::parse_period_playlist;
 use dvr_runtime::writer::InitGeneration;
 use dvr_runtime::{ArchiveConfig, ArchiveContainer, ArchiveName, RetentionLimits};
 use media_plane::ids::SegmentSeq;
-use media_plane::trunk::{SegmentEntry, SegmentWriter, Trunk, TrunkConfig};
+use media_plane::trunk::{SegmentEntry, SegmentWriter, Trunk};
 
 use crate::support::{cleanup, config, periods, temp_dir};
 
@@ -23,7 +23,7 @@ fn nz(n: usize) -> NonZeroUsize {
 
 fn trunk() -> Arc<Trunk> {
     Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_segment_capacity(nz(16))
             .with_timed_capacity(nz(4))
             .with_sparse_capacity(nz(4))

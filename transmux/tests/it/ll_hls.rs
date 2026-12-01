@@ -47,6 +47,7 @@ fn part_target_duration_renders_the_exact_wire_value() {
         timescale(1000),
         Duration::from_secs(1),
         Duration::from_millis(334),
+        test_harness::pending_limits(),
     )
     .unwrap();
     assert_eq!(seg.part_target(), Duration::from_millis(334));
@@ -113,6 +114,7 @@ fn parts_are_valid_fragments_and_sum_to_segment() {
         timescale(1000),
         Duration::from_secs(1),
         Duration::from_millis(334),
+        test_harness::pending_limits(),
     )
     .unwrap();
 
@@ -176,6 +178,7 @@ fn independent_flag_tracks_sync_first_sample() {
         timescale(1000),
         Duration::from_secs(1),
         Duration::from_millis(334),
+        test_harness::pending_limits(),
     )
     .unwrap();
 
@@ -272,6 +275,7 @@ fn part_with_a_mid_part_sync_sample_is_independent() {
         timescale(1000),
         Duration::from_secs(1),
         Duration::from_millis(334),
+        test_harness::pending_limits(),
     )
     .unwrap();
     for i in 0..30u8 {
@@ -399,6 +403,7 @@ fn part_media_matches_whole_segment_build() {
         timescale(1000),
         Duration::from_secs(1),
         Duration::from_millis(334),
+        test_harness::pending_limits(),
     )
     .unwrap();
 
@@ -589,6 +594,7 @@ fn zero_anchor_timescale_does_not_render_inf_or_nan_into_playlist() {
         timescale(1000),
         Duration::from_secs(1),
         Duration::from_millis(334),
+        test_harness::pending_limits(),
     )
     .expect("construction does not itself validate per-track timescale");
 
@@ -743,6 +749,7 @@ fn every_part_carries_both_tracks() {
         timescale(1000),
         Duration::from_secs(1),
         Duration::from_millis(334),
+        test_harness::pending_limits(),
     )
     .unwrap();
 
@@ -804,6 +811,7 @@ fn part_duration_never_exceeds_part_target() {
         timescale(1000),
         Duration::from_secs(1),
         Duration::from_millis(334),
+        test_harness::pending_limits(),
     )
     .unwrap();
     for i in 0..30u8 {
@@ -843,6 +851,7 @@ fn long_segment_parts_stay_within_part_target() {
         timescale(6000),
         Duration::from_secs(6),
         Duration::from_millis(334),
+        test_harness::pending_limits(),
     )
     .unwrap();
 
@@ -929,6 +938,7 @@ fn a_segment_waiting_for_its_keyframe_keeps_cutting_parts() {
         timescale(90_000),
         Duration::from_secs(1),
         Duration::from_millis(u64::from(PART_TARGET_MS)),
+        test_harness::pending_limits(),
     )
     .unwrap();
 
@@ -1016,6 +1026,7 @@ fn lagging_audio_never_makes_a_zero_duration_part() {
         timescale(1000),
         Duration::from_secs(1),
         Duration::from_millis(200),
+        test_harness::pending_limits(),
     )
     .unwrap();
     let audio = |n: usize| {
@@ -1093,6 +1104,7 @@ fn cut_parts(
         timescale(1000),
         SEGMENT_TARGET,
         PART_TARGET,
+        test_harness::pending_limits(),
     )
     .unwrap();
     for (i, d) in durations.iter().enumerate() {
@@ -1181,6 +1193,7 @@ fn samples_without_durations_keep_the_configured_part_target() {
         timescale(1000),
         Duration::from_secs(2),
         Duration::from_millis(200),
+        test_harness::pending_limits(),
     )
     .unwrap();
     for i in 0..40u8 {
@@ -1223,6 +1236,7 @@ fn a_part_is_cut_as_soon_as_its_last_frame_arrives() {
         timescale(1000),
         Duration::from_secs(60),
         Duration::from_millis(200),
+        test_harness::pending_limits(),
     )
     .unwrap();
     let mut cut_at = Vec::new();
@@ -1251,6 +1265,7 @@ fn start_time_moves_every_tfdt_and_nothing_else() {
             timescale(1000),
             Duration::from_secs(1),
             Duration::from_millis(334),
+            test_harness::pending_limits(),
         )
         .unwrap();
         if let Some(ns) = start_ns {
@@ -1296,6 +1311,7 @@ fn video_600ms_segmenter() -> LlHlsSegmenter {
         timescale(90_000),
         Duration::from_millis(600),
         Duration::from_millis(200),
+        test_harness::pending_limits(),
     )
     .expect("LL-HLS segmenter")
 }
@@ -1369,6 +1385,7 @@ fn next_sequence_numbers_resume_strict_monotonic_numbering() {
         Duration::from_millis(200),
         next_seq,
         current_segment,
+        test_harness::pending_limits(),
     )
     .expect("resumed segmenter");
     for i in 0..8u8 {
@@ -1392,6 +1409,7 @@ fn deferred_part_is_emitted_only_on_the_next_anchor_sample() {
         timescale(90_000),
         Duration::from_secs(2),
         Duration::from_millis(200),
+        test_harness::pending_limits(),
     )
     .expect("LL-HLS segmenter");
     let video = TrackId::new(1);
@@ -1444,6 +1462,7 @@ fn follow_refuses_each_already_cut_condition() {
             timescale(90_000),
             Duration::from_secs(1),
             Duration::from_millis(200),
+            test_harness::pending_limits(),
         )
         .expect("LL-HLS segmenter")
     };
@@ -1495,6 +1514,7 @@ fn parts_and_segments_never_carry_a_traf_for_a_sample_less_track() {
         timescale(90_000),
         Duration::from_secs(10),
         Duration::from_millis(200),
+        test_harness::pending_limits(),
     )
     .expect("LL-HLS segmenter");
     for i in 0..8u8 {
@@ -1633,6 +1653,7 @@ fn leader_tfdt_continues_across_segments_and_parts() {
         timescale(90_000),
         Duration::from_secs(1),
         Duration::from_millis(200),
+        test_harness::pending_limits(),
     )
     .expect("LL-HLS segmenter");
     for i in 0..100i64 {
@@ -1676,6 +1697,7 @@ fn jittered_segmenter(part_target: Duration) -> LlHlsSegmenter {
         timescale(90_000),
         Duration::from_secs(60),
         part_target,
+        test_harness::pending_limits(),
     )
     .expect("LL-HLS segmenter")
 }
@@ -1793,6 +1815,7 @@ fn a_part_that_leaves_a_remainder_is_emitted_at_once() {
         timescale(90_000),
         Duration::from_millis(100),
         Duration::from_millis(200),
+        test_harness::pending_limits(),
     )
     .expect("LL-HLS segmenter");
     push_durations(&mut seg, &durations);
@@ -1809,6 +1832,7 @@ fn a_first_sample_longer_than_the_part_target_is_its_own_part() {
         timescale(90_000),
         Duration::from_secs(60),
         Duration::from_millis(200),
+        test_harness::pending_limits(),
     )
     .expect("LL-HLS segmenter");
     let durations = [2250u32, 45_000, 2250, 2250, 2250, 2250, 2250, 2250];
@@ -1900,6 +1924,7 @@ fn cut_plan_starts_come_from_accumulated_durations_without_a_dts() {
         timescale(90_000),
         Duration::from_secs(1),
         Duration::from_millis(200),
+        test_harness::pending_limits(),
     )
     .expect("LL-HLS segmenter");
     seg.record_cuts();
@@ -1925,6 +1950,7 @@ fn ll_stage(two: &crate::discontinuity::TwoSource) -> LlHlsSegmenter {
         timescale(1000),
         Duration::from_secs(2),
         Duration::from_millis(500),
+        test_harness::pending_limits(),
     )
     .expect("LL-HLS segmenter")
 }

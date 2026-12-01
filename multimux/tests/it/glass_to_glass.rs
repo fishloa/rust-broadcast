@@ -217,6 +217,7 @@ async fn run_live_producer(store: Arc<RouteHandle>) {
         MOVIE_TIMESCALE,
         TARGET_DURATION,
         Duration::from_millis(u64::from(PART_TARGET_MS)),
+        test_harness::pending_limits(),
     )
     .expect("segmenter builds");
     store.set_init(program, seg.init_segment().expect("init segment builds"));
@@ -368,6 +369,7 @@ async fn non_ll_origin_plays_via_full_segment_fallback_over_http() {
             MOVIE_TIMESCALE,
             Duration::from_secs(1),
             Duration::from_millis(100_000),
+            test_harness::pending_limits(),
         )
         .expect("segmenter builds");
         let mut fed_samples: Vec<Sample> = Vec::new();

@@ -269,6 +269,7 @@ fn open_gop_gulli_fixture_anchors_and_segments() {
         vec![video.spec.clone()],
         video.spec.timescale,
         Duration::from_millis(50),
+        test_harness::pending_limits(),
     )
     .expect("segmenter construction");
     let init = seg.init_segment().expect("init segment");

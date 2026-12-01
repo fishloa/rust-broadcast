@@ -9,7 +9,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use hls_runtime::server::{HlsMasterError, HlsOrigin, HlsOriginBuildError, HlsOriginConfig};
 use media_plane::ids::SegmentSeq;
-use media_plane::trunk::{SegmentEntry, SegmentWriter, Trunk, TrunkConfig};
+use media_plane::trunk::{SegmentEntry, SegmentWriter, Trunk};
 
 fn nz(n: usize) -> NonZeroUsize {
     NonZeroUsize::new(n).expect("non-zero")
@@ -17,7 +17,7 @@ fn nz(n: usize) -> NonZeroUsize {
 
 fn trunk_with(segment_cap: usize, part_cap: usize) -> (Arc<Trunk>, SegmentWriter) {
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(8))
             .with_segment_capacity(nz(segment_cap))
@@ -133,7 +133,7 @@ fn bandwidth_never_decreases_across_calls() {
 #[test]
 fn declared_zero_or_over_u32_rejected_at_build() {
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(8))
             .with_segment_capacity(nz(8))

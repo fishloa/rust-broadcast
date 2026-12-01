@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use broadcast_common::Timestamp;
 use media_plane::ingress::HandshakePolicy;
-use media_plane::trunk::{SampleCursor, SampleCursorItem, TrunkConfig};
+use media_plane::trunk::{SampleCursor, SampleCursorItem};
 use multimux::route::{RouteConfig, RouteHandle};
 use multimux::source::dashif_ingest::{DashifIngestRoute, run_dashif_ingest};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -99,7 +99,13 @@ async fn start_with(
     let handle = Arc::new(RouteHandle::new(RouteConfig::default()));
     let route_handle = Arc::clone(&handle);
     let task = tokio::spawn(async move {
-        run_dashif_ingest(&route, TrunkConfig::default(), handshake, &route_handle).await
+        run_dashif_ingest(
+            &route,
+            test_harness::plane::trunk_config(),
+            handshake,
+            &route_handle,
+        )
+        .await
     });
     Rig { addr, handle, task }
 }

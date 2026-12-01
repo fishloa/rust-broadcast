@@ -13,7 +13,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use broadcast_common::Timestamp;
 use media_plane::ingress::HandshakePolicy;
-use media_plane::trunk::{SampleCursorItem, TrunkConfig};
+use media_plane::trunk::SampleCursorItem;
 use multimux::source::ts_http::{TsHttpRoute, run_ts_http};
 use multimux::{MultimuxError, RouteConfig, RouteHandle};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -50,7 +50,7 @@ async fn run(route: &TsHttpRoute) -> (Result<(), MultimuxError>, Arc<RouteHandle
             .with_part_target(std::time::Duration::from_millis(500))
             .with_window_segments(4),
     ));
-    let config = TrunkConfig::default()
+    let config = test_harness::plane::trunk_config()
         .with_timed_capacity(nz(TIMED_RING))
         .with_sparse_capacity(nz(RING))
         .with_segment_capacity(nz(RING))
@@ -176,7 +176,7 @@ async fn mid_body_stall_fails_with_the_stall_reason() {
             .with_part_target(std::time::Duration::from_millis(500))
             .with_window_segments(4),
     ));
-    let config = TrunkConfig::default()
+    let config = test_harness::plane::trunk_config()
         .with_timed_capacity(nz(TIMED_RING))
         .with_sparse_capacity(nz(RING))
         .with_segment_capacity(nz(RING))

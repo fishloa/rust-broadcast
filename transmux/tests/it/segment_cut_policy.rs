@@ -125,9 +125,14 @@ fn run_with(spec: &TrackSpec, samples: &[Sample], seg: StreamingTsHlsSegmenter) 
 }
 
 fn run(spec: &TrackSpec, samples: &[Sample], policy: SegmentCutPolicy) -> Run {
-    let seg = StreamingTsHlsSegmenter::new(vec![spec.clone()], TARGET_SECS, usize::MAX)
-        .expect("segmenter")
-        .with_cut_policy(policy);
+    let seg = StreamingTsHlsSegmenter::new(
+        vec![spec.clone()],
+        TARGET_SECS,
+        usize::MAX,
+        test_harness::pending_limits(),
+    )
+    .expect("segmenter")
+    .with_cut_policy(policy);
     run_with(spec, samples, seg)
 }
 
@@ -532,9 +537,14 @@ fn gap_restarts_at_next_idr() {
     assert!(stream[gap_at].flags.is_sync);
     assert!(!access_unit_is_idr(v.codec, &stream[gap_at].data));
 
-    let mut seg = StreamingTsHlsSegmenter::new(vec![v.spec.clone()], TARGET_SECS, usize::MAX)
-        .expect("segmenter")
-        .with_cut_policy(SegmentCutPolicy::IdrOnly);
+    let mut seg = StreamingTsHlsSegmenter::new(
+        vec![v.spec.clone()],
+        TARGET_SECS,
+        usize::MAX,
+        test_harness::pending_limits(),
+    )
+    .expect("segmenter")
+    .with_cut_policy(SegmentCutPolicy::IdrOnly);
     let mut before_gap = Vec::new();
     let mut after_gap = Vec::new();
     for (i, s) in stream.iter().enumerate() {
@@ -586,8 +596,13 @@ fn gap_restarts_at_next_idr() {
 fn default_policy_is_any_rap() {
     assert_eq!(SegmentCutPolicy::default(), SegmentCutPolicy::AnyRap);
     let v = require_video("ts/gulli-opengop.ts");
-    let seg = StreamingTsHlsSegmenter::new(vec![v.spec.clone()], TARGET_SECS, usize::MAX)
-        .expect("segmenter");
+    let seg = StreamingTsHlsSegmenter::new(
+        vec![v.spec.clone()],
+        TARGET_SECS,
+        usize::MAX,
+        test_harness::pending_limits(),
+    )
+    .expect("segmenter");
     assert_eq!(seg.cut_policy(), SegmentCutPolicy::AnyRap);
     let stream = looped_to_seconds(&v);
     let want = oracle_cuts(&stream, v.spec.timescale.get());
@@ -636,9 +651,14 @@ fn idr_wait_trips_at_its_bound_not_before() {
 #[test]
 fn with_cut_policy_returns_the_configured_policy() {
     let v = require_video("ts/france2.ts");
-    let seg = StreamingTsHlsSegmenter::new(vec![v.spec.clone()], TARGET_SECS, usize::MAX)
-        .expect("segmenter")
-        .with_cut_policy(SegmentCutPolicy::IdrOnly);
+    let seg = StreamingTsHlsSegmenter::new(
+        vec![v.spec.clone()],
+        TARGET_SECS,
+        usize::MAX,
+        test_harness::pending_limits(),
+    )
+    .expect("segmenter")
+    .with_cut_policy(SegmentCutPolicy::IdrOnly);
     assert_eq!(seg.cut_policy(), SegmentCutPolicy::IdrOnly);
 }
 
@@ -648,9 +668,14 @@ fn fall_back_to_any_rap_opens_the_next_sync_sample() {
     // IdrOnly wait never opens a segment.
     let g = require_video("ts/gulli-opengop.ts");
     let stream = looped_to_seconds(&g);
-    let mut seg = StreamingTsHlsSegmenter::new(vec![g.spec.clone()], TARGET_SECS, usize::MAX)
-        .expect("segmenter")
-        .with_cut_policy(SegmentCutPolicy::IdrOnly);
+    let mut seg = StreamingTsHlsSegmenter::new(
+        vec![g.spec.clone()],
+        TARGET_SECS,
+        usize::MAX,
+        test_harness::pending_limits(),
+    )
+    .expect("segmenter")
+    .with_cut_policy(SegmentCutPolicy::IdrOnly);
 
     let mut idx = 0;
     while idx < stream.len() && seg.dropped_leading_aus() == 0 {
@@ -689,8 +714,13 @@ fn with_cut_policy_does_not_rearm_after_samples_are_buffered() {
         .expect("france2 carries a non-sync sample")
         .clone();
 
-    let mut seg = StreamingTsHlsSegmenter::new(vec![v.spec.clone()], u32::MAX, usize::MAX)
-        .expect("segmenter");
+    let mut seg = StreamingTsHlsSegmenter::new(
+        vec![v.spec.clone()],
+        u32::MAX,
+        usize::MAX,
+        test_harness::pending_limits(),
+    )
+    .expect("segmenter");
     ts_hls_stage::feed(&mut seg, v.spec.track_id, non_sync);
     let mut seg = seg.with_cut_policy(SegmentCutPolicy::IdrOnly);
     assert_eq!(seg.cut_policy(), SegmentCutPolicy::IdrOnly);
@@ -732,9 +762,14 @@ fn vvc_idr_opens_the_first_segment_under_idr_only() {
     let id = spec.track_id;
     let cra = vvc_au(9);
     let idr = vvc_au(7);
-    let mut seg = StreamingTsHlsSegmenter::new(vec![spec], TARGET_SECS, usize::MAX)
-        .expect("segmenter")
-        .with_cut_policy(SegmentCutPolicy::IdrOnly);
+    let mut seg = StreamingTsHlsSegmenter::new(
+        vec![spec],
+        TARGET_SECS,
+        usize::MAX,
+        test_harness::pending_limits(),
+    )
+    .expect("segmenter")
+    .with_cut_policy(SegmentCutPolicy::IdrOnly);
 
     ts_hls_stage::feed(
         &mut seg,
@@ -774,9 +809,14 @@ fn vvc_idr_opens_the_first_segment_under_idr_only() {
 fn a_marked_discontinuity_before_any_cut_does_not_flag_the_first_segment() {
     let v = require_video("ts/france2.ts");
     let stream = looped(&v.samples, 4);
-    let mut seg = StreamingTsHlsSegmenter::new(vec![v.spec.clone()], TARGET_SECS, usize::MAX)
-        .expect("segmenter")
-        .with_cut_policy(SegmentCutPolicy::IdrOnly);
+    let mut seg = StreamingTsHlsSegmenter::new(
+        vec![v.spec.clone()],
+        TARGET_SECS,
+        usize::MAX,
+        test_harness::pending_limits(),
+    )
+    .expect("segmenter")
+    .with_cut_policy(SegmentCutPolicy::IdrOnly);
     seg.mark_discontinuity();
 
     let mut cuts = Vec::new();

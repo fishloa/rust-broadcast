@@ -25,7 +25,7 @@ use hls_runtime::server::{
 };
 use media_plane::egress::{AwaitPolicy, EgressResponse, ServedEgress};
 use media_plane::ids::{PartIndex, SegmentSeq};
-use media_plane::trunk::{PartEntry, SegmentEntry, Trunk, TrunkConfig};
+use media_plane::trunk::{PartEntry, SegmentEntry, Trunk, TrunkConfig, TrunkLimits};
 
 /// Target full-segment duration, in seconds.
 const TARGET_DURATION: Duration = Duration::from_secs(1);
@@ -51,14 +51,17 @@ fn resolve(origin: &HlsOrigin, request: HlsRequest) -> EgressResponse<HlsBody> {
 }
 
 fn main() {
-    let trunk = Trunk::new(
-        TrunkConfig::default()
-            .with_timed_capacity(nz(16))
-            .with_sparse_capacity(nz(4))
-            .with_segment_capacity(nz(8))
-            .with_event_capacity(nz(4))
-            .with_part_capacity(nz(16)),
-    );
+    let trunk = Trunk::new(TrunkConfig::new(TrunkLimits {
+        timed_capacity: nz(16),
+        sparse_capacity: nz(4),
+        segment_capacity: nz(8),
+        event_capacity: nz(4),
+        part_capacity: nz(16),
+        waiter_capacity: nz(1024),
+        handover_log_capacity: nz(32),
+        track_change_log_capacity: nz(1024),
+        stall_ingest_max_wait: std::time::Duration::from_secs(30),
+    }));
     let writer = trunk
         .segment_writer()
         .expect("first (and only) segment writer");

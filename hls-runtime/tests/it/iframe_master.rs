@@ -15,7 +15,7 @@ use broadcast_hls::MasterPlaylist;
 use bytes::Bytes;
 use hls_runtime::server::{HlsOrigin, HlsOriginConfig};
 use media_plane::ids::SegmentSeq;
-use media_plane::trunk::{SegmentEntry, SegmentWriter, Trunk, TrunkConfig};
+use media_plane::trunk::{SegmentEntry, SegmentWriter, Trunk};
 use transmux::TrackId;
 use transmux::pipeline::{
     CodecConfig, FragmentTrackData, TrackSpec, build_init_segment, build_media_segment,
@@ -27,7 +27,7 @@ fn nz(n: usize) -> NonZeroUsize {
 
 fn trunk_with(cap: usize) -> (Arc<Trunk>, SegmentWriter) {
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(8))
             .with_segment_capacity(nz(64))

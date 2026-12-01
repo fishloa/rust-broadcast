@@ -12,21 +12,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use webrtc_runtime::ice_fragment::{self, RestartPlan};
 
-/// Bound on concurrent in-flight signalling requests for one WHIP/WHEP
-/// listener (a shared `GlobalConcurrencyLimitLayer` request-concurrency pool,
-/// not a TCP connection cap — see `serve_hyper_util`'s `MAX_CONNECTIONS` for
-/// that). A flood of requests that never complete cannot spawn an unbounded
-/// number of concurrent handler tasks.
-pub(crate) const MAX_PENDING_HTTP_CONNECTIONS: usize = 256;
-
-/// Body cap for a WHIP/WHEP signalling request (SDP offer/answer). A request
-/// claiming a larger body is rejected `413` before any body byte is read.
-pub(crate) const MAX_HTTP_BODY_BYTES: usize = 64 * 1024;
-
-/// Bounds an entire signalling request (headers + body) — a peer that stops
-/// sending mid-request is closed rather than held open indefinitely.
-pub(crate) const HTTP_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
-
 /// Sleep until the transport's next scheduled timer, or forever when it has
 /// none. The instant is the transport's own
 /// ([`MediaTransport::timer_fire_at`](webrtc_runtime::media::MediaTransport::timer_fire_at)),
@@ -855,7 +840,10 @@ mod tests {
     /// a smaller cap would reject a legitimate multi-candidate offer.
     #[test]
     fn the_signalling_body_cap_is_64_kib() {
-        assert_eq!(MAX_HTTP_BODY_BYTES, 65_536);
+        assert_eq!(
+            crate::config::DEFAULT_SIGNALLING_LIMITS.max_body_bytes,
+            65_536
+        );
     }
 
     /// The PATCH error mapping: 412/428/409/400 (RFC 9110, RFC 6585, RFC 9725

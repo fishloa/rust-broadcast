@@ -75,7 +75,7 @@ use crate::mux_stage::{MuxInput, MuxOutput, SegmentOut, SegmentSummary};
 use crate::pipeline::CodecConfig;
 use crate::rebase::BreakRebase;
 use crate::segment_log::{SegmentSummaryLog, TrackSummary};
-use crate::segmenter::MAX_PENDING_SAMPLES_PER_TRACK;
+use crate::segmenter::{PendingBuf, PendingLimits};
 use broadcast_bitstream::aac_asc::AudioSpecificConfig;
 use broadcast_smooth::{C, QualityLevel, SmoothManifest, StreamIndex};
 use isobmff::box_types::{BOX_HEADER_MIN_SIZE, BoxHeader, BoxType, UUID};
@@ -730,7 +730,7 @@ fn smooth_times(
 struct SmoothTrackState {
     spec: TrackSpec,
     /// Samples of the fragment being built, in decode order.
-    pending: Vec<Sample>,
+    pending: PendingBuf,
     /// Summed duration of `pending`, in this track's media timescale.
     pending_duration: u64,
     /// `mfhd.sequence_number` of this track's next fragment, 1-based and
@@ -773,6 +773,7 @@ struct SmoothTrackState {
 /// survive.
 #[derive(Debug)]
 pub struct SmoothSegmenter {
+    pending_limits: PendingLimits,
     tracks: Vec<SmoothTrackState>,
     origin: SmoothOrigin,
     /// Fragments finished but not yet polled, in emission order.
@@ -790,6 +791,7 @@ impl SmoothSegmenter {
         tracks: Vec<TrackSpec>,
         origin: SmoothOrigin,
         target_duration: core::time::Duration,
+        pending_limits: PendingLimits,
     ) -> Result<Self> {
         if tracks.is_empty() {
             return Err(Error::InvalidInput(
@@ -806,12 +808,13 @@ impl SmoothSegmenter {
         }
         let seconds = target_duration.as_secs().max(1);
         Ok(Self {
+            pending_limits,
             tracks: tracks
                 .into_iter()
                 .map(|spec| SmoothTrackState {
                     target_ticks: seconds.saturating_mul(u64::from(spec.timescale.get())),
                     spec,
-                    pending: Vec::new(),
+                    pending: PendingBuf::new(),
                     pending_duration: 0,
                     next_sequence: 1,
                     discontinuous: false,
@@ -830,7 +833,7 @@ impl SmoothSegmenter {
     ///
     /// # Errors
     /// [`Error::InvalidInput`] for an unannounced track, a fragment build
-    /// failure, or [`MAX_PENDING_SAMPLES_PER_TRACK`] samples buffered without a
+    /// failure, or the caller's [`PendingLimits`] samples buffered without a
     /// keyframe to cut on (send [`MuxInput::Flush`] to close the trailing
     /// fragment).
     fn push_sample(&mut self, track: TrackId, sample: Sample) -> Result<()> {
@@ -855,7 +858,10 @@ impl SmoothSegmenter {
             let cut = self.planned_ticks(index, &sample);
             self.cut(index, Some(cut))?;
         }
-        if self.tracks[index].pending.len() >= MAX_PENDING_SAMPLES_PER_TRACK {
+        if self.tracks[index]
+            .pending
+            .would_overflow(&self.pending_limits, &sample)
+        {
             return Err(crate::segmenter::no_sync_sample_error());
         }
         let state = &mut self.tracks[index];
@@ -1030,7 +1036,7 @@ impl Stage for SmoothSegmenter {
         Demand::saturated_if(
             self.tracks
                 .iter()
-                .any(|t| t.pending.len() >= MAX_PENDING_SAMPLES_PER_TRACK),
+                .any(|t| t.pending.saturated(&self.pending_limits)),
         )
     }
 }

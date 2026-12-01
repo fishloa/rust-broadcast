@@ -10,7 +10,7 @@ use std::num::NonZeroUsize;
 
 use broadcast_bitstream::facts::{ColourDescription, VideoFormat, VideoSignalType};
 use hls_runtime::server::{HlsOrigin, HlsOriginConfig};
-use media_plane::trunk::{Trunk, TrunkConfig};
+use media_plane::trunk::Trunk;
 use transmux::Container;
 use transmux::ir::DisplayGeometry;
 use transmux::{CodecConfig, TrackId, TrackSpec};
@@ -23,7 +23,7 @@ fn nz(n: usize) -> NonZeroUsize {
 
 fn origin() -> HlsOrigin {
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(8))
             .with_segment_capacity(nz(8))
@@ -173,7 +173,7 @@ fn first_video_track_by_track_id_decides_video_range() {
 #[test]
 fn set_init_reset_clears_video_range() {
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(8))
             .with_segment_capacity(nz(8))
@@ -213,7 +213,7 @@ fn real_sdr_capture_omits_video_range() {
     let media = test_harness::collect::media_from_ts(&data).expect("demux");
     let specs: Vec<TrackSpec> = media.tracks.into_iter().map(|t| t.spec).collect();
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(8))
             .with_segment_capacity(nz(8))
@@ -248,7 +248,7 @@ fn real_sdr_krone_omits_video_range() {
     let media = test_harness::collect::media_from_ts(&data).expect("demux");
     let specs: Vec<TrackSpec> = media.tracks.into_iter().map(|t| t.spec).collect();
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(8))
             .with_segment_capacity(nz(8))

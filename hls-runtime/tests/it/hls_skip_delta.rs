@@ -13,7 +13,7 @@ use hls_runtime::server::{
 use media_plane::egress::{AwaitPolicy, EgressResponse, ServedEgress};
 use media_plane::ids::SegmentSeq;
 use media_plane::trunk::EventAnchor;
-use media_plane::trunk::{SegmentEntry, SegmentWriter, Trunk, TrunkConfig};
+use media_plane::trunk::{SegmentEntry, SegmentWriter, Trunk};
 use timed_metadata::{MediaTime, TimeAnchor};
 
 fn nz(n: usize) -> NonZeroUsize {
@@ -22,7 +22,7 @@ fn nz(n: usize) -> NonZeroUsize {
 
 fn make_origin() -> (Arc<Trunk>, HlsOrigin, SegmentWriter) {
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(8))
             .with_segment_capacity(nz(16))
@@ -144,7 +144,7 @@ fn skip_v2_emits_recently_removed() {
 fn no_can_skip_until_means_no_skip() {
     // classic origin (no low latency) does not advertise CAN-SKIP-UNTIL
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(8))
             .with_segment_capacity(nz(16))

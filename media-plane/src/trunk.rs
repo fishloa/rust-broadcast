@@ -565,7 +565,7 @@
 //! **Bounded by [`TrunkConfig::waiter_capacity`], independent of the part
 //! ring.** [`Trunk::listen`] refuses (`None`) once `waiter_capacity`
 //! concurrent [`ProgressListener`]s are outstanding. A registration is a few
-//! dozen bytes, so the default ([`DEFAULT_WAITER_CAPACITY`]) is a
+//! dozen bytes, so a generous bound is a
 //! resource-exhaustion backstop far above any real viewer count, not a
 //! viewer limit; one HTTP request per `listen()` call is a supported shape.
 //! A caller that nonetheless gets `None` parks on
@@ -713,40 +713,92 @@ pub struct TrunkConfig {
     /// How many concurrent [`Trunk::listen`] registrations this trunk honors
     /// at once. Independent of `part_capacity`: a registration is a few dozen
     /// bytes, so the bound is a resource-exhaustion backstop, not a viewer
-    /// limit. Defaults to [`DEFAULT_WAITER_CAPACITY`]; change it with
-    /// [`TrunkConfig::with_waiter_capacity`].
+    /// limit. Replace it with [`TrunkConfig::with_waiter_capacity`].
     pub waiter_capacity: NonZeroUsize,
+    /// Bound, in entry count, on the writer hand-off log: how many source
+    /// reconnects a cursor may fall behind before it reports the lost
+    /// discontinuity as ordinary `Lagged`.
+    pub handover_log_capacity: NonZeroUsize,
+    /// Bound, in entry count, on the track-change log: markers are normally
+    /// evicted by the `Timed` ring, so this only bites on pathological
+    /// flapping, where a cursor that needed an evicted marker is handed
+    /// [`SampleCursorItem::TracksLagged`].
+    pub track_change_log_capacity: NonZeroUsize,
+    /// How long a [`SegmentWriter::publish_segment`] parked on
+    /// [`ArchiveOverrun::StallIngest`] waits for the pin it is blocked on
+    /// before it gives up and evicts anyway.
+    pub stall_ingest_max_wait: Duration,
 }
 
-/// Default for [`TrunkConfig::waiter_capacity`].
-pub const DEFAULT_WAITER_CAPACITY: NonZeroUsize = NonZeroUsize::MIN.saturating_add(65_535);
-
-/// Defaults for [`TrunkConfig`]: modest rings suited to one live programme.
-const DEFAULT_TIMED_CAPACITY: NonZeroUsize = NonZeroUsize::MIN.saturating_add(63);
-const DEFAULT_SPARSE_CAPACITY: NonZeroUsize = NonZeroUsize::MIN.saturating_add(15);
-const DEFAULT_SEGMENT_CAPACITY: NonZeroUsize = NonZeroUsize::MIN.saturating_add(7);
-const DEFAULT_EVENT_CAPACITY: NonZeroUsize = NonZeroUsize::MIN.saturating_add(63);
-const DEFAULT_PART_CAPACITY: NonZeroUsize = NonZeroUsize::MIN.saturating_add(63);
-
-impl Default for TrunkConfig {
-    /// 64 timed, 16 sparse, 8 segment, 64 event and 64 part entries, and
-    /// [`DEFAULT_WAITER_CAPACITY`] waiters. Nothing is validated and nothing
-    /// needs to be: [`NonZeroUsize`] makes the only invalid value
-    /// unrepresentable — see
-    /// [this type's own docs](TrunkConfig#why-every-capacity-is-a-nonzerousize-not-a-validated-usize).
-    fn default() -> Self {
-        TrunkConfig {
-            timed_capacity: DEFAULT_TIMED_CAPACITY,
-            sparse_capacity: DEFAULT_SPARSE_CAPACITY,
-            segment_capacity: DEFAULT_SEGMENT_CAPACITY,
-            event_capacity: DEFAULT_EVENT_CAPACITY,
-            part_capacity: DEFAULT_PART_CAPACITY,
-            waiter_capacity: DEFAULT_WAITER_CAPACITY,
-        }
-    }
+/// Every ring bound of a [`TrunkConfig`], named so none can be transposed.
+/// The library supplies no value for any field:
+///
+/// ```compile_fail
+/// let _ = media_plane::trunk::TrunkLimits::default();
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrunkLimits {
+    /// See [`TrunkConfig::timed_capacity`].
+    pub timed_capacity: NonZeroUsize,
+    /// See [`TrunkConfig::sparse_capacity`].
+    pub sparse_capacity: NonZeroUsize,
+    /// See [`TrunkConfig::segment_capacity`].
+    pub segment_capacity: NonZeroUsize,
+    /// See [`TrunkConfig::event_capacity`].
+    pub event_capacity: NonZeroUsize,
+    /// See [`TrunkConfig::part_capacity`].
+    pub part_capacity: NonZeroUsize,
+    /// See [`TrunkConfig::waiter_capacity`].
+    pub waiter_capacity: NonZeroUsize,
+    /// See [`TrunkConfig::handover_log_capacity`].
+    pub handover_log_capacity: NonZeroUsize,
+    /// See [`TrunkConfig::track_change_log_capacity`].
+    pub track_change_log_capacity: NonZeroUsize,
+    /// See [`TrunkConfig::stall_ingest_max_wait`].
+    pub stall_ingest_max_wait: Duration,
 }
 
 impl TrunkConfig {
+    /// A configuration with every bound the caller's. Nothing is validated
+    /// and nothing needs to be: [`NonZeroUsize`] makes the only invalid value
+    /// unrepresentable — see
+    /// [this type's own docs](TrunkConfig#why-every-capacity-is-a-nonzerousize-not-a-validated-usize).
+    #[must_use]
+    pub const fn new(limits: TrunkLimits) -> Self {
+        TrunkConfig {
+            timed_capacity: limits.timed_capacity,
+            sparse_capacity: limits.sparse_capacity,
+            segment_capacity: limits.segment_capacity,
+            event_capacity: limits.event_capacity,
+            part_capacity: limits.part_capacity,
+            waiter_capacity: limits.waiter_capacity,
+            handover_log_capacity: limits.handover_log_capacity,
+            track_change_log_capacity: limits.track_change_log_capacity,
+            stall_ingest_max_wait: limits.stall_ingest_max_wait,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test_limits() -> TrunkLimits {
+        let n = |n: usize| NonZeroUsize::new(n).unwrap_or(NonZeroUsize::MIN);
+        TrunkLimits {
+            timed_capacity: n(64),
+            sparse_capacity: n(16),
+            segment_capacity: n(8),
+            event_capacity: n(64),
+            part_capacity: n(64),
+            waiter_capacity: n(65_536),
+            handover_log_capacity: n(WRITER_HANDOVER_LOG_CAPACITY),
+            track_change_log_capacity: n(TRACK_CHANGE_LOG_CAPACITY),
+            stall_ingest_max_wait: STALL_INGEST_MAX_WAIT,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test() -> Self {
+        TrunkConfig::new(Self::for_test_limits())
+    }
+
     /// Replace [`TrunkConfig::timed_capacity`].
     #[must_use]
     pub fn with_timed_capacity(mut self, capacity: NonZeroUsize) -> Self {
@@ -837,6 +889,7 @@ impl ClassLog {
 /// silently swallowed: [`SampleCursor::poll`] reports it as ordinary
 /// `Lagged` instead (this crate's existing "you fell behind, resynchronise"
 /// signal), so the loss stays visible in-band rather than disappearing.
+#[cfg(test)]
 const WRITER_HANDOVER_LOG_CAPACITY: usize = 32;
 
 /// One [`TrunkWriter`] hand-off: the `Timed`/`Sparse` publish position (each
@@ -890,6 +943,7 @@ impl WriterHandoverLog {
 /// pathological flapping, where a marker is evicted while it still governs
 /// retained samples; a cursor that needed it is then handed
 /// [`SampleCursorItem::TracksLagged`].
+#[cfg(test)]
 const TRACK_CHANGE_LOG_CAPACITY: usize = 1024;
 
 /// One [`TrunkWriter::set_tracks`] call: the `Timed` publish position at the
@@ -1650,8 +1704,8 @@ impl Trunk {
                 segments: SegmentLog::new(config.segment_capacity.get()),
                 events: EventLog::new(config.event_capacity.get()),
                 parts: PartLog::new(config.part_capacity.get()),
-                handovers: WriterHandoverLog::new(WRITER_HANDOVER_LOG_CAPACITY),
-                track_changes: TrackChangeLog::new(TRACK_CHANGE_LOG_CAPACITY),
+                handovers: WriterHandoverLog::new(config.handover_log_capacity.get()),
+                track_changes: TrackChangeLog::new(config.track_change_log_capacity.get()),
                 tracks: Arc::from(Vec::new()),
                 track_generation: 0,
             }),
@@ -2631,8 +2685,6 @@ impl Drop for TrunkWriter {
 /// `retention.rs`) uses, so that test's writer unblocks via the pin
 /// actually advancing (`RetentionDriver::drive`), not via this bound
 /// expiring underneath it.
-#[cfg(not(test))]
-const STALL_INGEST_MAX_WAIT: Duration = Duration::from_secs(30);
 #[cfg(test)]
 const STALL_INGEST_MAX_WAIT: Duration = Duration::from_secs(2);
 
@@ -2739,7 +2791,7 @@ impl SegmentWriter {
                 last_published: Some(last),
             });
         }
-        let deadline = Instant::now() + STALL_INGEST_MAX_WAIT;
+        let deadline = Instant::now() + self.trunk.config.stall_ingest_max_wait;
         loop {
             if state.segments.entries.len() < state.segments.capacity {
                 // Room to push without evicting anything: no pin can be at
@@ -3709,7 +3761,7 @@ mod tests {
     #[test]
     fn many_listen_waiters_beyond_part_capacity_all_wake_on_publish() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -3742,7 +3794,7 @@ mod tests {
     #[test]
     fn woken_slot_freed_waiter_hands_the_wake_to_the_next() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -3776,7 +3828,7 @@ mod tests {
     #[test]
     fn idle_cursor_next_takes_no_lock_and_wakes_on_sample() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -3843,7 +3895,7 @@ mod tests {
     #[test]
     fn segment_sequence_at_u32_max_saturates_and_rejects_the_next() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -3922,7 +3974,7 @@ mod tests {
     #[test]
     fn multiple_cursors_see_every_sample_in_order_with_no_dup_or_loss() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(100))
                 .with_sparse_capacity(nz(10))
                 .with_segment_capacity(nz(4))
@@ -3962,7 +4014,7 @@ mod tests {
     #[test]
     fn every_entry_point_survives_a_poisoned_state_lock() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(8))
                 .with_sparse_capacity(nz(8))
                 .with_segment_capacity(nz(8))
@@ -4040,7 +4092,7 @@ mod tests {
     #[test]
     fn slow_reader_lags_but_writer_completes_regardless() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(10))
                 .with_segment_capacity(nz(4))
@@ -4087,7 +4139,7 @@ mod tests {
     #[test]
     fn lag_is_reported_with_an_accurate_skipped_count() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(3))
                 .with_sparse_capacity(nz(10))
                 .with_segment_capacity(nz(4))
@@ -4129,7 +4181,7 @@ mod tests {
     #[test]
     fn sparse_reader_loses_data_reports_degraded_distinguishable_from_timed_lagged() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(2))
                 .with_sparse_capacity(nz(2))
                 .with_segment_capacity(nz(4))
@@ -4178,7 +4230,7 @@ mod tests {
     #[test]
     fn ring_is_bounded_under_flood_on_both_classes() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(3))
                 .with_segment_capacity(nz(4))
@@ -4234,7 +4286,7 @@ mod tests {
     #[test]
     fn subscribe_from_backlog_replays_exact_resident_entries_both_classes() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(100))
                 .with_sparse_capacity(nz(100))
                 .with_segment_capacity(nz(4))
@@ -4314,7 +4366,7 @@ mod tests {
     #[test]
     fn a_lagged_cursor_reports_the_span_of_media_it_lost() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(2))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -4427,7 +4479,7 @@ mod tests {
     #[test]
     fn subscribe_from_backlog_reports_lagged_when_backlog_already_overwritten() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(3))
                 .with_sparse_capacity(nz(10))
                 .with_segment_capacity(nz(4))
@@ -4486,7 +4538,7 @@ mod tests {
     #[test]
     fn payload_is_shared_not_copied_across_cursors() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(8))
                 .with_sparse_capacity(nz(8))
                 .with_segment_capacity(nz(4))
@@ -4535,7 +4587,7 @@ mod tests {
     #[test]
     fn second_writer_is_refused() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -4561,7 +4613,7 @@ mod tests {
     #[test]
     fn second_segment_writer_is_refused() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -4594,7 +4646,7 @@ mod tests {
     #[test]
     fn sample_and_segment_writers_can_be_held_simultaneously() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -4634,7 +4686,7 @@ mod tests {
     #[test]
     fn segmenter_holds_sample_cursor_and_segment_writer_at_once() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(8))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -4700,7 +4752,7 @@ mod tests {
     #[test]
     fn subscribe_starts_from_now_not_from_history() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -4735,7 +4787,7 @@ mod tests {
     #[test]
     fn multiple_segment_cursors_see_every_segment_in_order_with_no_dup_or_loss() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(100))
@@ -4780,7 +4832,7 @@ mod tests {
     #[test]
     fn non_pinning_slow_segment_reader_lags_but_writer_completes_regardless() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -4827,7 +4879,7 @@ mod tests {
     #[test]
     fn pinning_reader_receives_every_segment_while_non_pinning_reader_lags() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(2))
@@ -4922,7 +4974,7 @@ mod tests {
     #[test]
     fn pinning_is_bounded_an_unacking_consumer_cannot_grow_memory_without_limit() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -4957,7 +5009,7 @@ mod tests {
     #[test]
     fn archive_overrun_gap_evicts_and_reports_gap() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(2))
@@ -5004,7 +5056,7 @@ mod tests {
     #[test]
     fn archive_overrun_stall_ingest_actually_blocks_the_writer() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(1))
@@ -5058,7 +5110,7 @@ mod tests {
     #[test]
     fn stalled_publisher_probe_tracks_a_parked_publish_segment() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(1))
@@ -5091,7 +5143,7 @@ mod tests {
     #[test]
     fn sample_publish_proceeds_while_a_segment_publisher_is_stalled() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(1))
@@ -5124,7 +5176,7 @@ mod tests {
     #[test]
     fn archive_overrun_terminate_drops_the_cursor() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(2))
@@ -5173,7 +5225,7 @@ mod tests {
     #[test]
     fn segment_bytes_are_shared_not_copied_across_cursors() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(8))
@@ -5275,7 +5327,7 @@ mod tests {
     #[test]
     fn events_between_returns_exactly_the_half_open_range() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -5309,7 +5361,7 @@ mod tests {
     #[test]
     fn segment_relative_event_resolves_at_publish_time_when_boundary_already_known() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -5357,7 +5409,7 @@ mod tests {
     #[test]
     fn segment_relative_event_resolves_to_the_named_segment_not_whichever_is_open() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -5437,7 +5489,7 @@ mod tests {
     #[test]
     fn reused_segment_number_resolves_against_its_most_recent_boundary() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -5493,7 +5545,7 @@ mod tests {
     #[test]
     fn utc_only_event_stays_unanchored_until_a_time_anchor_arrives() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -5576,7 +5628,7 @@ mod tests {
         const PTS_WRAP: u64 = 1u64 << 33;
 
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -5643,7 +5695,7 @@ mod tests {
     #[test]
     fn event_log_is_bounded_under_flood() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -5673,7 +5725,7 @@ mod tests {
     #[test]
     fn event_cursor_lag_is_reported_with_an_accurate_skipped_count_writer_never_blocks() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -5896,7 +5948,7 @@ mod tests {
     #[test]
     fn pre_origin_utc_event_stays_unresolved_through_the_trunk() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -5971,7 +6023,7 @@ mod tests {
         const PARTS_PER_SEGMENT: u32 = 4;
         let ring = usize::try_from(SEGMENTS * PARTS_PER_SEGMENT).unwrap();
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -6056,7 +6108,7 @@ mod tests {
     #[test]
     fn part_index_tracks_eviction_and_reused_segment_numbers() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -6120,7 +6172,7 @@ mod tests {
     #[test]
     fn part_is_addressable_and_readable_before_its_parent_segment_closes() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -6171,7 +6223,7 @@ mod tests {
     #[test]
     fn waiter_is_woken_when_the_awaited_part_lands_and_resolves_to_it() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -6239,7 +6291,7 @@ mod tests {
     #[test]
     fn waiter_whose_target_never_arrives_is_bounded_not_parked_forever() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -6287,7 +6339,7 @@ mod tests {
     #[test]
     fn writer_never_blocks_with_a_registered_never_serviced_waiter() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -6332,7 +6384,7 @@ mod tests {
     fn waiter_set_is_bounded_a_flood_of_listen_calls_cannot_grow_without_limit() {
         let cap = nz(4).get();
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -6394,7 +6446,7 @@ mod tests {
     #[test]
     fn freeing_a_waiter_slot_does_not_wake_an_unrelated_progress_waiter() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -6424,7 +6476,7 @@ mod tests {
     fn a_parked_slot_freed_waiter_wakes_when_a_slot_is_freed() {
         let cap = nz(4).get();
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -6475,7 +6527,7 @@ mod tests {
         let cap = nz(4).get();
         for _ in 0..200 {
             let trunk = Trunk::new(
-                TrunkConfig::default()
+                TrunkConfig::for_test()
                     .with_timed_capacity(nz(4))
                     .with_sparse_capacity(nz(4))
                     .with_segment_capacity(nz(4))
@@ -6544,7 +6596,7 @@ mod tests {
     fn parts_remain_addressable_after_segment_close_until_ordinary_eviction_reclaims_them() {
         let part_cap = nz(4).get();
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -6596,7 +6648,7 @@ mod tests {
     #[test]
     fn fresh_trunk_has_no_tracks_and_generation_zero() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -6620,7 +6672,7 @@ mod tests {
     #[test]
     fn set_tracks_replaces_the_whole_set_and_bumps_generation_by_one_per_call() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -6668,7 +6720,7 @@ mod tests {
     #[test]
     fn backlog_subscription_snapshots_cursor_generation_and_tracks_together() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(16))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -6696,7 +6748,7 @@ mod tests {
 
     fn track_marker_trunk(timed_capacity: usize) -> (Arc<Trunk>, TrunkWriter) {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(timed_capacity))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -6822,7 +6874,7 @@ mod tests {
     #[test]
     fn tracks_changed_is_ordered_against_samples_whenever_the_cursor_reads() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(16))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -6870,7 +6922,7 @@ mod tests {
     #[test]
     fn generation_is_stable_across_unrelated_activity() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -6908,7 +6960,7 @@ mod tests {
     #[test]
     fn set_tracks_wakes_a_registered_listener() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -6944,7 +6996,7 @@ mod tests {
     #[test]
     fn subscriber_side_panic_while_holding_the_lock_does_not_poison_later_calls() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -6982,7 +7034,7 @@ mod tests {
     fn segment_never_overtakes_its_samples_under_a_split_lock() {
         const ROUNDS: u32 = 2_000;
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4096))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4096))
@@ -7062,7 +7114,7 @@ mod tests {
     #[test]
     fn try_publish_segment_lets_a_single_thread_drain_its_own_pin() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(10))
                 .with_sparse_capacity(nz(10))
                 .with_segment_capacity(nz(1))
@@ -7117,7 +7169,7 @@ mod tests {
     #[test]
     fn publish_segment_blocking_path_is_bounded_not_permanent() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(10))
                 .with_sparse_capacity(nz(10))
                 .with_segment_capacity(nz(1))
@@ -7189,7 +7241,7 @@ mod tests {
     #[test]
     fn writer_handover_keeps_subscribers_reading_across_a_reconnect() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(10))
                 .with_sparse_capacity(nz(10))
                 .with_segment_capacity(nz(4))
@@ -7242,7 +7294,7 @@ mod tests {
     #[test]
     fn back_to_back_writer_reissues_with_no_data_between_report_one_discontinuity() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(10))
                 .with_sparse_capacity(nz(10))
                 .with_segment_capacity(nz(4))
@@ -7287,7 +7339,7 @@ mod tests {
     #[test]
     fn discontinuity_gates_both_classes_not_just_the_one_that_catches_up_first() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(10))
                 .with_sparse_capacity(nz(10))
                 .with_segment_capacity(nz(4))
@@ -7330,7 +7382,7 @@ mod tests {
     #[test]
     fn segment_writer_handover_keeps_subscriber_reading_across_a_reconnect() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(10))
@@ -7369,7 +7421,7 @@ mod tests {
     #[test]
     fn writer_still_refused_while_the_first_is_alive() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -7409,7 +7461,7 @@ mod tests {
         // across this test — the only overflow exercised here is the
         // (much smaller, fixed) handover backlog.
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(1_000))
                 .with_sparse_capacity(nz(1_000))
                 .with_segment_capacity(nz(4))
@@ -7475,7 +7527,7 @@ mod tests {
     #[test]
     fn part_bytes_reused_segment_number_returns_the_most_recent() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -7526,7 +7578,7 @@ mod tests {
     #[test]
     fn events_in_open_reused_segment_not_hidden_by_a_stale_next_boundary() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -7572,7 +7624,7 @@ mod tests {
     #[test]
     fn try_publish_segment_does_not_terminate_a_pin_for_an_eviction_that_never_happened() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(10))
                 .with_sparse_capacity(nz(10))
                 .with_segment_capacity(nz(1))
@@ -7607,7 +7659,7 @@ mod tests {
     #[test]
     fn expire_stalled_pins_terminates_on_demand_without_blocking() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(10))
                 .with_sparse_capacity(nz(10))
                 .with_segment_capacity(nz(1))
@@ -7669,7 +7721,7 @@ mod tests {
     #[test]
     fn parts_in_segment_finds_open_segments_parts_even_after_a_later_segments_part_arrives() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -7719,7 +7771,7 @@ mod tests {
     #[test]
     fn segment_start_time_returns_reported_start() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -7737,7 +7789,7 @@ mod tests {
     #[test]
     fn segment_start_time_unknown_seq_is_none() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -7753,7 +7805,7 @@ mod tests {
     fn segment_start_time_evicted_returns_none() {
         // event_capacity == 2 => segment_starts capacity == 2.
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -7779,7 +7831,7 @@ mod tests {
     #[test]
     fn segment_start_time_two_segments_distinct() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -7807,7 +7859,7 @@ mod tests {
     #[test]
     fn timed_lag_is_counted_from_the_cursor_position() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -7849,7 +7901,7 @@ mod tests {
     #[test]
     fn sparse_lag_is_counted_from_the_cursor_position() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -7888,7 +7940,7 @@ mod tests {
     #[test]
     fn handover_lag_is_counted_from_the_cursor_position() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(1_000))
                 .with_sparse_capacity(nz(1_000))
                 .with_segment_capacity(nz(4))
@@ -7935,7 +7987,7 @@ mod tests {
     #[test]
     fn segment_and_event_lag_is_counted_from_the_cursor_position() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -7989,7 +8041,7 @@ mod tests {
     #[test]
     fn an_eviction_terminates_a_terminate_pinned_cursor() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -8019,7 +8071,7 @@ mod tests {
     #[test]
     fn segment_lag_from_a_non_zero_position() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -8052,7 +8104,7 @@ mod tests {
     #[test]
     fn expire_stalled_pins_terminates_only_the_blocking_stall_ingest_pin() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -8100,7 +8152,7 @@ mod tests {
     #[test]
     fn dropping_a_pinning_cursor_releases_its_pin() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -8136,7 +8188,7 @@ mod tests {
     #[test]
     fn generation_advances_and_a_registered_listener_wakes_on_publish() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -8163,7 +8215,7 @@ mod tests {
     #[test]
     fn accessors_report_the_configured_state() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(7))
                 .with_sparse_capacity(nz(3))
                 .with_segment_capacity(nz(5))
@@ -8293,7 +8345,7 @@ mod tests {
     #[test]
     fn a_marker_ahead_of_a_caught_up_cursor_is_not_yet_a_lag() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(32))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -8324,7 +8376,7 @@ mod tests {
         // before any sample exists, so both positions equal the cursor's.
         {
             let trunk = Trunk::new(
-                TrunkConfig::default()
+                TrunkConfig::for_test()
                     .with_timed_capacity(nz(10))
                     .with_sparse_capacity(nz(10))
                     .with_segment_capacity(nz(4))
@@ -8346,7 +8398,7 @@ mod tests {
         // the hand-over's positions before the backlog cursor is created.
         {
             let trunk = Trunk::new(
-                TrunkConfig::default()
+                TrunkConfig::for_test()
                     .with_timed_capacity(nz(2))
                     .with_sparse_capacity(nz(1))
                     .with_segment_capacity(nz(4))
@@ -8390,7 +8442,7 @@ mod tests {
     #[test]
     fn pinning_gap_is_counted_from_the_pin_position() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -8422,7 +8474,7 @@ mod tests {
     #[test]
     fn events_in_segment_excludes_its_closing_boundary() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -8458,7 +8510,7 @@ mod tests {
     #[test]
     fn try_publish_segment_terminates_a_terminate_pin_on_eviction() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -8484,7 +8536,7 @@ mod tests {
     #[test]
     fn try_publish_segment_stalls_a_pin_that_has_read_up_to_oldest() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))
@@ -8521,7 +8573,7 @@ mod tests {
     #[test]
     fn the_open_segment_is_the_lowest_above_the_last_closed_one() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))

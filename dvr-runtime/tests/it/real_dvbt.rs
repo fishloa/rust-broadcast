@@ -14,7 +14,7 @@ use dvb_si::tables::AnyTableSection;
 use dvr_runtime::fs::{FsArchive, FsRecorder};
 use dvr_runtime::read::parse_period_playlist;
 use dvr_runtime::{ArchiveConfig, ArchiveContainer, ArchiveName, PeriodNum, RetentionLimits};
-use media_plane::ingress::{HandshakePolicy, IngestConfig, IngestDriver, ProgramId};
+use media_plane::ingress::{HandshakePolicy, IngestDriver, ProgramId};
 use media_plane::trunk::{SegmentEntry, Trunk, TrunkConfig};
 use media_plane::ts_session::TsIngestSession;
 
@@ -29,7 +29,7 @@ fn nz(n: usize) -> NonZeroUsize {
 }
 
 fn trunk_config() -> TrunkConfig {
-    TrunkConfig::default()
+    test_harness::plane::trunk_config()
         .with_timed_capacity(nz(8))
         .with_sparse_capacity(nz(8))
         .with_segment_capacity(nz(64))
@@ -91,7 +91,7 @@ pub fn record_into(root: std::path::PathBuf) -> Recording {
             },
             silent_pid_settle: Duration::from_secs(1),
         }),
-        IngestConfig::new(HandshakePolicy::establish_by(Timestamp::from_nanos(
+        test_harness::plane::ingest_config(HandshakePolicy::establish_by(Timestamp::from_nanos(
             u64::MAX,
         )))
         .with_trunk(trunk_config()),

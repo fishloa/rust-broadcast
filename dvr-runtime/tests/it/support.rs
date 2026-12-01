@@ -299,11 +299,11 @@ pub fn write_archive(
     count: u32,
 ) {
     use dvr_runtime::writer::InitGeneration;
-    use media_plane::trunk::{Trunk, TrunkConfig};
+    use media_plane::trunk::Trunk;
 
     let capacity = std::num::NonZeroUsize::new(16).expect("nonzero");
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_segment_capacity(capacity)
             .with_timed_capacity(capacity)
             .with_sparse_capacity(capacity)

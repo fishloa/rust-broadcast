@@ -430,11 +430,11 @@ fn a_due_burst_is_drained_in_bounded_steps_without_overflowing_the_ring() {
     let session = FileIngestSession::new(parsed, ProgramId(0), true, true).unwrap();
     let mut driver = media_plane::ingress::IngestDriver::new(
         session,
-        media_plane::IngestConfig::new(media_plane::ingress::HandshakePolicy::establish_by(
+        test_harness::plane::ingest_config(media_plane::ingress::HandshakePolicy::establish_by(
             broadcast_common::Timestamp::from_nanos(u64::MAX),
         ))
         .with_trunk(
-            media_plane::trunk::TrunkConfig::default()
+            test_harness::plane::trunk_config()
                 .with_timed_capacity(std::num::NonZeroUsize::new(FILE_TIMED_RING).unwrap()),
         )
         .with_max_programs(std::num::NonZeroUsize::MIN),

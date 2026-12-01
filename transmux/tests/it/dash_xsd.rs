@@ -386,6 +386,7 @@ fn a_multi_period_mpd_validates_and_closes_each_period() {
         specs.clone(),
         timescale(1000),
         core::time::Duration::from_secs(2),
+        test_harness::pending_limits(),
     )
     .expect("segmenter");
     let outputs = crate::discontinuity::drive_fixed(&mut segmenter, &two, None)

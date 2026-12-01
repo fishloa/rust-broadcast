@@ -361,7 +361,7 @@ fn seed_tracks(bytes: &[u8]) -> Vec<SeedTrack> {
         core::num::NonZeroUsize::new(1 << 20).unwrap(),
         256 << 10,
         1 << 20,
-        256 << 10,
+        256 << 10, 1 << 20,
     ))
     .with_strict_pmt_order();
     demux.feed(bytes).expect("feed the TS seed");

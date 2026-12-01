@@ -34,7 +34,6 @@ fn transport_now(media: &MediaTransport) -> broadcast_common::stage::Timestamp {
     media.stamp_of(Instant::now())
 }
 
-use media_plane::trunk::TrunkConfig;
 use media_plane::{RetentionClass, Trunk};
 use multimux::output::whep::{WhepProbes, run_whep_on_probed};
 use rtc_dtls::crypto::Certificate;
@@ -289,7 +288,8 @@ async fn soak_real_whep_peers_receive_the_route() {
         .unwrap_or(DEFAULT_PEERS);
 
     let ring = |n: usize| NonZeroUsize::new(n).expect("non-zero ring");
-    let trunk = Trunk::new(TrunkConfig::default().with_timed_capacity(ring(TRUNK_TIMED_RING)));
+    let trunk =
+        Trunk::new(test_harness::plane::trunk_config().with_timed_capacity(ring(TRUNK_TIMED_RING)));
     let writer = trunk.writer().expect("trunk writer");
     writer.set_tracks(vec![TrackSpec::new(
         TrackId::new(1),

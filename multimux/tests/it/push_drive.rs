@@ -14,7 +14,7 @@ use std::time::Duration;
 use crate::support::shared_it::{HANG_GUARD, nz};
 use broadcast_core::timescale::Timescale;
 use bytes::Bytes;
-use media_plane::trunk::{RetentionClass, Trunk, TrunkConfig};
+use media_plane::trunk::{RetentionClass, Trunk};
 use multimux::config::{PushFormat, ReconnectPolicy};
 use multimux::push::{MuxError, PushTransport, SendMediaError, drive_push};
 use tokio::sync::Notify;
@@ -146,7 +146,7 @@ fn data_spec() -> TrackSpec {
 
 fn scripted_trunk() -> Arc<Trunk> {
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(16))
             .with_segment_capacity(nz(8))

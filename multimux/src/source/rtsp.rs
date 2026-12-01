@@ -105,7 +105,7 @@ pub(crate) async fn run_rtsp_with(
     };
     let driver = IngestDriver::new(
         EventIngest::new(),
-        media_plane::IngestConfig::new(handshake).with_trunk(trunk_config),
+        crate::source::base_ingest_config(handshake).with_trunk(trunk_config),
     );
     let mut sink = tokio::io::sink();
     crate::source::driver::run_ingest_scaffold(
@@ -131,7 +131,7 @@ mod tests {
 
     fn trunk_config() -> TrunkConfig {
         let nz = |n: usize| std::num::NonZeroUsize::new(n).unwrap();
-        TrunkConfig::default()
+        crate::source::base_trunk_config()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(16))
             .with_segment_capacity(nz(8))

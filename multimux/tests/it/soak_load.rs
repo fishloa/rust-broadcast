@@ -108,6 +108,7 @@ async fn soak_blocking_reload_viewers_and_sample_consumers() {
         transmux::VIDEO_CLOCK_TIMESCALE,
         TARGET_DURATION,
         Duration::from_millis(u64::from(PART_TARGET_MS)),
+        test_harness::pending_limits(),
     )
     .expect("segmenter builds");
     let program = media_plane::ProgramId(0);

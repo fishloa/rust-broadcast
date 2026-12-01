@@ -80,6 +80,7 @@ impl SlideRoute {
             transmux::VIDEO_CLOCK_TIMESCALE,
             W13_TARGET,
             Duration::from_millis(u64::from(PART_TARGET_MS)),
+            test_harness::pending_limits(),
         )
         .expect("segmenter builds");
         store.set_init(program, seg.init_segment().expect("init"));
@@ -607,6 +608,7 @@ async fn w13_real_multitrack_per_chunk_timeline_is_exact() {
         transmux::VIDEO_CLOCK_TIMESCALE,
         W13_TARGET,
         Duration::from_millis(u64::from(PART_TARGET_MS)),
+        test_harness::pending_limits(),
     )
     .expect("segmenter");
     store.set_init(program, seg.init_segment().expect("init"));
@@ -1268,6 +1270,7 @@ async fn smooth_responses_carry_no_cache() {
         transmux::VIDEO_CLOCK_TIMESCALE,
         W13_TARGET,
         Duration::from_millis(u64::from(PART_TARGET_MS)),
+        test_harness::pending_limits(),
     )
     .expect("segmenter builds");
     store.set_init(program, seg.init_segment().expect("init"));

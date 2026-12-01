@@ -25,7 +25,7 @@ use transmux::TrackId;
 use broadcast_core::Parse;
 use media_plane::ProgramId;
 use media_plane::segmenter::ProgramSegmenter;
-use media_plane::trunk::{EventAnchor, RetentionClass, Trunk, TrunkConfig};
+use media_plane::trunk::{EventAnchor, RetentionClass, Trunk};
 use multimux::origin::{AppState, router};
 use multimux::output::Output;
 use multimux::output::hls::HlsOutput;
@@ -100,7 +100,7 @@ fn sample_at(pts: i64, is_sync: bool) -> Sample {
 /// driven through the production `ProgramSegmenter::pump`.
 fn build_real_trunk(pts_origin: i64, frames: u32) -> (Arc<RouteHandle>, Arc<Trunk>) {
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(std::num::NonZeroUsize::new(4096).unwrap())
             .with_sparse_capacity(std::num::NonZeroUsize::new(64).unwrap())
             .with_segment_capacity(std::num::NonZeroUsize::new(64).unwrap())

@@ -25,14 +25,19 @@ use std::num::NonZeroUsize;
 use broadcast_common::{Demand, Stage, Timestamp};
 use media_plane::{
     HandshakePolicy, IngestDriver, IngestSession, ProgramId, RetentionClass, SampleCursorItem,
-    SessionEvent, TrunkConfig,
+    SessionEvent, TrunkConfig, TrunkLimits,
 };
 use transmux::{DemuxEvent, StreamingTsDemux};
 
 /// This program's Transport Stream bounds: no PES ceiling, 4 MiB of probe
 /// backlog per PID, 64 MiB across PIDs, 4 MiB for PIDs no PMT has claimed.
-const TS_LIMITS: transmux::TsDemuxLimits =
-    transmux::TsDemuxLimits::new(core::num::NonZeroUsize::MAX, 4 << 20, 64 << 20, 4 << 20);
+const TS_LIMITS: transmux::TsDemuxLimits = transmux::TsDemuxLimits::new(
+    core::num::NonZeroUsize::MAX,
+    4 << 20,
+    64 << 20,
+    4 << 20,
+    1 << 20,
+);
 
 const FIXTURE: &str = "ts/h264-aac.ts";
 
@@ -133,19 +138,24 @@ fn main() {
         announced: false,
         pending: VecDeque::new(),
     };
-    let trunk_config = TrunkConfig::default()
-        .with_timed_capacity(nz(1024))
-        .with_sparse_capacity(nz(64))
-        .with_segment_capacity(nz(32))
-        .with_event_capacity(nz(32))
-        .with_part_capacity(nz(16));
+    let trunk_config = TrunkConfig::new(TrunkLimits {
+        timed_capacity: nz(1024),
+        sparse_capacity: nz(64),
+        segment_capacity: nz(32),
+        event_capacity: nz(32),
+        part_capacity: nz(16),
+        waiter_capacity: nz(1024),
+        handover_log_capacity: nz(32),
+        track_change_log_capacity: nz(1024),
+        stall_ingest_max_wait: std::time::Duration::from_secs(30),
+    });
     let handshake = HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX));
     // `max_programs` bounds how many `Trunk`s one session may mint (the fifth
     // unbounded-allocation vector this workspace has had). A single capture
-    // announces one program, so the default ceiling is ample here.
+    // announces one program, so a small ceiling is ample here.
     let mut driver = IngestDriver::new(
         session,
-        media_plane::IngestConfig::new(handshake).with_trunk(trunk_config),
+        media_plane::IngestConfig::new(handshake, trunk_config, nz(4)),
     );
 
     // Feed the capture in bounded chunks, subscribing a `SampleCursor` the

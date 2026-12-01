@@ -39,7 +39,7 @@ use transmux::TrackId;
 use broadcast_auth::{AuthResult, RequestContext, Verifier};
 use broadcast_common::Timestamp;
 use media_plane::ingress::{HandshakePolicy, ProgramId};
-use media_plane::trunk::{SampleCursorItem, TrunkConfig};
+use media_plane::trunk::SampleCursorItem;
 use multimux::source::rtsp::{RtspRoute, run_rtsp};
 use multimux::{MultimuxError, RouteConfig, RouteHandle};
 use rtsp_runtime::{Credentials, InterleavedFrame, TransportSpec};
@@ -177,7 +177,7 @@ fn start_pull(url: String, auth: Option<Credentials>) -> Pull {
             .with_part_target(std::time::Duration::from_millis(500))
             .with_window_segments(4),
     ));
-    let config = TrunkConfig::default()
+    let config = test_harness::plane::trunk_config()
         .with_timed_capacity(nz(TIMED_RING))
         .with_sparse_capacity(nz(RING))
         .with_segment_capacity(nz(RING))

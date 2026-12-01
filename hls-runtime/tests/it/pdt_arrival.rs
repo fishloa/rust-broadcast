@@ -12,7 +12,7 @@ use hls_runtime::server::{
 };
 use media_plane::egress::{AwaitPolicy, EgressResponse, ServedEgress};
 use media_plane::ids::SegmentSeq;
-use media_plane::trunk::{PartEntry, SegmentEntry, SegmentWriter, Trunk, TrunkConfig};
+use media_plane::trunk::{PartEntry, SegmentEntry, SegmentWriter, Trunk};
 use timed_metadata::TimeAnchor;
 
 fn nz(n: usize) -> NonZeroUsize {
@@ -21,7 +21,7 @@ fn nz(n: usize) -> NonZeroUsize {
 
 fn trunk_with() -> (Arc<Trunk>, SegmentWriter) {
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(8))
             .with_segment_capacity(nz(8))
@@ -280,7 +280,7 @@ fn clock_called_exactly_once() {
 fn iframe_pdt_equals_media_pdt() {
     // fMP4 fixture setup mirroring iframe_playlist.rs.
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(8))
             .with_segment_capacity(nz(64))

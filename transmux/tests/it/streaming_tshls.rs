@@ -19,7 +19,7 @@ use broadcast_core::timescale::Timescale;
 use test_harness::collect::Collected as Media;
 use transmux::TrackId;
 use transmux::mux_stage::SegmentOut;
-use transmux::segmenter::MAX_PENDING_SAMPLES_PER_TRACK;
+const MAX_PENDING_SAMPLES_PER_TRACK: usize = 7200;
 use transmux::{CodecConfig, Sample, StreamingTsHlsSegmenter, TrackSpec};
 
 // ── Fixture + pipeline ───────────────────────────────────────────────────────
@@ -106,8 +106,13 @@ fn streaming_reproduces_batch_segment_boundaries_and_bytes() {
     let ir = demux(&load_ts());
     let batch = ts_hls_stage::hls(&ir, 1);
 
-    let mut seg = StreamingTsHlsSegmenter::new(track_specs(&ir), 1, usize::MAX)
-        .expect("construct streaming segmenter");
+    let mut seg = StreamingTsHlsSegmenter::new(
+        track_specs(&ir),
+        1,
+        usize::MAX,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
+    )
+    .expect("construct streaming segmenter");
     let streamed = feed_all(&ir, &mut seg);
 
     assert_eq!(
@@ -130,8 +135,13 @@ fn streaming_emits_segments_progressively_and_loses_nothing() {
     let ir = demux(&load_ts());
     let batch = ts_hls_stage::hls(&ir, 1);
 
-    let mut seg = StreamingTsHlsSegmenter::new(track_specs(&ir), 1, usize::MAX)
-        .expect("construct streaming segmenter");
+    let mut seg = StreamingTsHlsSegmenter::new(
+        track_specs(&ir),
+        1,
+        usize::MAX,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
+    )
+    .expect("construct streaming segmenter");
 
     let order = merged_decode_order(&ir);
     assert!(
@@ -176,8 +186,13 @@ fn rolling_playlist_windows_and_advances_media_sequence() {
     let ir = demux(&load_ts());
     let window = 1usize;
 
-    let mut seg =
-        StreamingTsHlsSegmenter::new(track_specs(&ir), 1, window).expect("construct segmenter");
+    let mut seg = StreamingTsHlsSegmenter::new(
+        track_specs(&ir),
+        1,
+        window,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
+    )
+    .expect("construct segmenter");
 
     for (tpos, i) in merged_decode_order(&ir) {
         let track_id = ir.tracks[tpos].spec.track_id;
@@ -274,8 +289,13 @@ fn nal_sample(is_sync: bool, dur: u32) -> Sample {
 /// `mark_discontinuity()` before it is cut. Returns the segmenter plus the
 /// playlist snapshot captured right after each of the 5 cuts.
 fn build_worked_example(window: usize) -> (StreamingTsHlsSegmenter, Vec<String>) {
-    let mut seg = StreamingTsHlsSegmenter::new(vec![single_video_track()], 1, window)
-        .expect("construct segmenter");
+    let mut seg = StreamingTsHlsSegmenter::new(
+        vec![single_video_track()],
+        1,
+        window,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
+    )
+    .expect("construct segmenter");
     let mut snapshots = Vec::new();
 
     // sync -> opens s0 (45_000 ticks buffered)
@@ -501,7 +521,13 @@ fn set_start_time_moves_a_90_khz_anchor_to_ten_seconds() {
     let spec = hub_fixtures::video_track();
     let id = spec.track_id;
     let data = first_avc_sample_bytes();
-    let mut seg = StreamingTsHlsSegmenter::new(vec![spec], 1, usize::MAX).expect("construct");
+    let mut seg = StreamingTsHlsSegmenter::new(
+        vec![spec],
+        1,
+        usize::MAX,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
+    )
+    .expect("construct");
     seg.set_start_time(core::time::Duration::from_secs(10));
     push_avc(&mut seg, id, &data, 90_000);
     push_avc(&mut seg, id, &data, 90_000);
@@ -518,7 +544,13 @@ fn set_start_time_moves_a_90_khz_anchor_to_ten_seconds() {
 fn set_start_time_moves_a_48_khz_audio_anchor_to_ten_seconds() {
     let spec = audio_spec_48k();
     let id = spec.track_id;
-    let mut seg = StreamingTsHlsSegmenter::new(vec![spec], 1, usize::MAX).expect("construct");
+    let mut seg = StreamingTsHlsSegmenter::new(
+        vec![spec],
+        1,
+        usize::MAX,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
+    )
+    .expect("construct");
     seg.set_start_time(core::time::Duration::from_secs(10));
     push_duration_only(&mut seg, id, 48_000);
     push_duration_only(&mut seg, id, 48_000);
@@ -536,7 +568,13 @@ fn set_start_time_after_a_push_is_a_no_op() {
     let spec = hub_fixtures::video_track();
     let id = spec.track_id;
     let data = first_avc_sample_bytes();
-    let mut seg = StreamingTsHlsSegmenter::new(vec![spec], 1, usize::MAX).expect("construct");
+    let mut seg = StreamingTsHlsSegmenter::new(
+        vec![spec],
+        1,
+        usize::MAX,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
+    )
+    .expect("construct");
     push_avc(&mut seg, id, &data, 90_000);
     seg.set_start_time(core::time::Duration::from_secs(10));
     push_avc(&mut seg, id, &data, 90_000);
@@ -553,7 +591,13 @@ fn set_start_time_after_a_push_is_a_no_op() {
 fn streaming_playlist_pins_extinf_version_and_target_duration() {
     let spec = hub_fixtures::video_track();
     let id = spec.track_id;
-    let mut seg = StreamingTsHlsSegmenter::new(vec![spec], 2, usize::MAX).expect("construct");
+    let mut seg = StreamingTsHlsSegmenter::new(
+        vec![spec],
+        2,
+        usize::MAX,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
+    )
+    .expect("construct");
     for i in 0..8 {
         let sync = i == 0 || i == 5 || i == 7;
         let sample =
@@ -591,7 +635,13 @@ fn streaming_playlist_pins_extinf_version_and_target_duration() {
 fn demand_saturates_at_the_pending_sample_bound() {
     let spec = hub_fixtures::video_track();
     let id = spec.track_id;
-    let mut seg = StreamingTsHlsSegmenter::new(vec![spec], 1, usize::MAX).expect("construct");
+    let mut seg = StreamingTsHlsSegmenter::new(
+        vec![spec],
+        1,
+        usize::MAX,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
+    )
+    .expect("construct");
     assert!(
         !Stage::demand(&seg).saturated,
         "a fresh segmenter is not full"

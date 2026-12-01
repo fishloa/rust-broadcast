@@ -177,7 +177,7 @@ pub async fn run_rtp_udp(
     };
     let driver = media_plane::ingress::IngestDriver::new(
         EventIngest::new(),
-        media_plane::IngestConfig::new(handshake).with_trunk(trunk_config),
+        crate::source::base_ingest_config(handshake).with_trunk(trunk_config),
     );
     let mut sink = tokio::io::sink();
     crate::source::driver::run_ingest_scaffold(

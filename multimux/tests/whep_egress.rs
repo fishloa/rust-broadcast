@@ -426,7 +426,7 @@ mod instant {
     use media_plane::ingress::{
         Dialer, HandshakePolicy, IngestDriver, IngestSession, ProgramId, SessionEvent,
     };
-    use media_plane::trunk::{RetentionClass, TrunkConfig};
+    use media_plane::trunk::RetentionClass;
 
     use multimux::config::DEFAULT_HEALTHY_CONNECTION;
     use multimux::route::RouteHandle;
@@ -525,7 +525,7 @@ mod instant {
     async fn run(route_handle: Arc<RouteHandle>) -> multimux::Result<()> {
         let mut dialer = Dial;
         let session = dialer.dial().unwrap_or_else(|never| match never {});
-        let trunk_config = TrunkConfig::default()
+        let trunk_config = test_harness::plane::trunk_config()
             .with_timed_capacity(std::num::NonZeroUsize::new(64).unwrap())
             .with_sparse_capacity(std::num::NonZeroUsize::new(16).unwrap())
             .with_segment_capacity(std::num::NonZeroUsize::new(8).unwrap())
@@ -534,7 +534,7 @@ mod instant {
         let handshake = HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX));
         let mut driver: IngestDriver<Session> = IngestDriver::new(
             session,
-            media_plane::IngestConfig::new(handshake).with_trunk(trunk_config),
+            test_harness::plane::ingest_config(handshake).with_trunk(trunk_config),
         );
         let mut progress = DriverProgress::new();
         driver.feed(&[], Timestamp::from_nanos(0));

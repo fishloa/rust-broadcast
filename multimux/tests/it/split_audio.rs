@@ -15,7 +15,7 @@ use axum::http::{Request, StatusCode};
 use broadcast_hls::{MediaPlaylist, MediaSequence, PartIndex};
 use hls_runtime::server::AudioRenditionDecl;
 use media_plane::ProgramId;
-use media_plane::trunk::{RetentionClass, Trunk, TrunkConfig};
+use media_plane::trunk::{RetentionClass, Trunk};
 use tower::ServiceExt;
 use transmux::pipeline::{CodecConfig, Sample, TrackSpec};
 use transmux::validate::{SegmentOrigin, Severity, validate_init_segment, validate_media_segment};
@@ -110,7 +110,7 @@ fn index_selectors(n: u32) -> Vec<AudioTrackSelector> {
 
 fn new_trunk() -> Arc<Trunk> {
     Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(RING))
             .with_sparse_capacity(nz(64))
             .with_segment_capacity(nz(WINDOWS_USIZE))
@@ -2252,9 +2252,8 @@ async fn split_audio_after_a_source_reconnect_starts_at_the_number_derived_time(
 
 #[test]
 fn sibling_trunk_carries_trunk_config_capacities() {
-    use media_plane::trunk::TrunkConfig;
     use std::num::NonZeroUsize;
-    let trunk_config = TrunkConfig::default()
+    let trunk_config = test_harness::plane::trunk_config()
         .with_timed_capacity(NonZeroUsize::new(7).unwrap())
         .with_sparse_capacity(NonZeroUsize::new(11).unwrap())
         .with_segment_capacity(NonZeroUsize::new(13).unwrap())

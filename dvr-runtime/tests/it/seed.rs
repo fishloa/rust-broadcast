@@ -13,7 +13,7 @@ use dvr_runtime::recover::RecoveredBox;
 use dvr_runtime::writer::InitGeneration;
 use dvr_runtime::{ArchiveConfig, ArchiveContainer, ArchiveName, RetentionLimits};
 use media_plane::ids::SegmentSeq;
-use media_plane::trunk::{SegmentEntry, Trunk, TrunkConfig};
+use media_plane::trunk::{SegmentEntry, Trunk};
 
 use crate::support::{cleanup, config, periods, recorder_of, temp_dir};
 
@@ -23,7 +23,7 @@ fn nz(n: usize) -> NonZeroUsize {
 
 fn trunk() -> Arc<Trunk> {
     Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_segment_capacity(nz(16))
             .with_timed_capacity(nz(4))
             .with_sparse_capacity(nz(4))
@@ -478,7 +478,7 @@ fn recover_spans_walks_a_recorded_period() {
 
     let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4, crate::support::CACHE);
     let recovered = archive
-        .recover_spans(dvr_runtime::PeriodNum::new(0))
+        .recover_spans(dvr_runtime::PeriodNum::new(0), 1 << 20)
         .expect("recover");
     assert_eq!(recovered.len(), 3);
     assert!(

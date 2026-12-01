@@ -13,7 +13,7 @@ use axum::http::{Request, StatusCode};
 use broadcast_hls::{ClosedCaptionsRef, InstreamId, MasterPlaylist, MediaType};
 use hls_runtime::server::ClosedCaptionDecl;
 use media_plane::ProgramId;
-use media_plane::trunk::{RetentionClass, Trunk, TrunkConfig};
+use media_plane::trunk::{RetentionClass, Trunk};
 use tower::ServiceExt;
 
 use crate::support::shared_it::nz;
@@ -145,7 +145,7 @@ fn build_with(
     }
     let media = test_harness::collect::media_from_ts(&bytes).expect("demux fixture");
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(RING))
             .with_sparse_capacity(nz(SIDE_RINGS))
             .with_segment_capacity(nz(WINDOW_SEGMENTS))

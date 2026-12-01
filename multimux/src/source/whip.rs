@@ -108,6 +108,7 @@ use webrtc_runtime::media::{
     Datagram, MediaEvent, MediaTransport, MediaTransportConfig, SetupRole,
 };
 
+use crate::config::{DEFAULT_SIGNALLING_LIMITS, SignallingLimits};
 use crate::error::{MultimuxError, Result};
 use crate::route::RouteHandle;
 #[cfg(feature = "test-hooks")]
@@ -281,6 +282,7 @@ pub struct WhipRoute {
     prebound: Mutex<Option<TcpListener>>,
     timeouts: Timeouts,
     max_sessions: usize,
+    signalling: SignallingLimits,
     infra: OnceCell<Arc<WhipInfra>>,
 }
 
@@ -306,6 +308,7 @@ impl WhipRoute {
             prebound: Mutex::new(None),
             timeouts: Timeouts::default(),
             max_sessions: DEFAULT_WHIP_MAX_SESSIONS,
+            signalling: DEFAULT_SIGNALLING_LIMITS,
             infra: OnceCell::new(),
         }
     }
@@ -328,6 +331,7 @@ impl WhipRoute {
             prebound: Mutex::new(Some(listener)),
             timeouts: Timeouts::default(),
             max_sessions,
+            signalling: DEFAULT_SIGNALLING_LIMITS,
             infra: OnceCell::new(),
         }
     }
@@ -336,6 +340,14 @@ impl WhipRoute {
     #[must_use]
     pub fn with_timeouts(mut self, timeouts: Timeouts) -> Self {
         self.timeouts = timeouts;
+        self
+    }
+
+    /// Overrides the default signalling limits: 256 pending requests, a 64 KiB
+    /// body and a 10 s request timeout.
+    #[must_use]
+    pub fn with_signalling_limits(mut self, signalling: SignallingLimits) -> Self {
+        self.signalling = signalling;
         self
     }
 
@@ -351,6 +363,7 @@ impl WhipRoute {
     /// identical "bind once" reasoning.
     async fn ensure_infra(&self) -> Result<Arc<WhipInfra>> {
         let max_sessions = self.max_sessions;
+        let signalling = self.signalling;
         let infra = self
             .infra
             .get_or_try_init(|| async {
@@ -377,6 +390,7 @@ impl WhipRoute {
                     max_sessions,
                     admit_notify: Arc::clone(&admit_notify),
                     resources: Arc::clone(&resources),
+                    signalling,
                 });
                 let cancel = tokio_util::sync::CancellationToken::new();
                 let serve_cancel = cancel.clone();
@@ -665,7 +679,7 @@ async fn serve_read_load_inner(
     let run_task = tokio::spawn(async move {
         let _ = run_whip(
             &route_clone,
-            TrunkConfig::default()
+            crate::source::base_trunk_config()
                 .with_timed_capacity(NonZeroUsize::new(HARNESS_TIMED_SLOTS).unwrap())
                 .with_sparse_capacity(NonZeroUsize::new(HARNESS_SPARSE_SLOTS).unwrap())
                 .with_segment_capacity(NonZeroUsize::new(HARNESS_SEGMENT_SLOTS).unwrap())
@@ -852,6 +866,7 @@ struct WhipServeState {
     admit_notify: Arc<Notify>,
     /// Live session resources, keyed by the id in the `Location` URL.
     resources: Arc<ResourceTable<WhipSession>>,
+    signalling: SignallingLimits,
 }
 
 /// The WHIP signalling router: `POST /whip` (offer), `OPTIONS /whip`
@@ -861,7 +876,8 @@ struct WhipServeState {
 /// 10 s request timeout and the `CorsLayer` the raw reader used to hand-roll
 /// (SP2.1).
 fn whip_router(state: Arc<WhipServeState>) -> axum::Router {
-    whip_router_with_cap(state, crate::webrtc_session::MAX_PENDING_HTTP_CONNECTIONS)
+    let max_pending = state.signalling.max_pending_requests;
+    whip_router_with_cap(state, max_pending)
 }
 
 /// [`whip_router`] with an explicit concurrency cap (test-only): the shared
@@ -869,6 +885,7 @@ fn whip_router(state: Arc<WhipServeState>) -> axum::Router {
 /// `GlobalConcurrencyLimitLayer` property through the production router.
 fn whip_router_with_cap(state: Arc<WhipServeState>, max_pending: usize) -> axum::Router {
     use axum::routing::{patch, post};
+    let signalling = state.signalling;
 
     axum::Router::new()
         .route("/whip", post(whip_post).options(whip_options))
@@ -883,11 +900,11 @@ fn whip_router_with_cap(state: Arc<WhipServeState>, max_pending: usize) -> axum:
         // every `layer()` clone shares it.
         .layer(tower::limit::GlobalConcurrencyLimitLayer::new(max_pending))
         .layer(tower_http::limit::RequestBodyLimitLayer::new(
-            crate::webrtc_session::MAX_HTTP_BODY_BYTES,
+            signalling.max_body_bytes,
         ))
         .layer(tower_http::timeout::TimeoutLayer::with_status_code(
             axum::http::StatusCode::REQUEST_TIMEOUT,
-            crate::webrtc_session::HTTP_READ_TIMEOUT,
+            signalling.read_timeout,
         ))
         // DEVIATION: `tower_http::cors::CorsLayer` intercepts EVERY `OPTIONS`
         // preflight itself and answers `200 OK`, so the route's own 204
@@ -915,6 +932,7 @@ pub fn whip_router_for_test(max_sessions: usize, max_pending: usize) -> axum::Ro
         max_sessions,
         admit_notify: Arc::new(Notify::new()),
         resources: ResourceTable::new(),
+        signalling: DEFAULT_SIGNALLING_LIMITS,
     });
     whip_router_with_cap(state, max_pending)
 }
@@ -1895,7 +1913,7 @@ pub(crate) async fn run_whip_with_clock(
                 accept_rx: Arc::clone(&infra.accept_rx),
                 max_sessions: route.max_sessions,
             },
-            media_plane::IngestConfig::new(handshake).with_trunk(trunk_config),
+            crate::source::base_ingest_config(handshake).with_trunk(trunk_config),
         ),
         start,
     );
@@ -2714,6 +2732,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
             max_sessions,
             admit_notify: Arc::new(Notify::new()),
             resources: ResourceTable::new(),
+            signalling: DEFAULT_SIGNALLING_LIMITS,
         });
         let cancel = tokio_util::sync::CancellationToken::new();
         let serve_cancel = cancel.clone();
@@ -2856,6 +2875,42 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
             server.active_sessions.load(Ordering::SeqCst),
             0,
             "exactly one decrement must bring the counter back to 0 — no leak, no double-release"
+        );
+    }
+
+    /// The configured signalling body cap is the one the router enforces: a
+    /// body one byte over it is `413`, a body at it is not.
+    #[tokio::test]
+    async fn the_router_enforces_the_configured_body_cap() {
+        use tower::ServiceExt as _;
+
+        const CAP: usize = 8;
+        async fn status_for(body_len: usize) -> axum::http::StatusCode {
+            let (tx, _rx) = mpsc::channel::<AdmittedWhip>(1);
+            let state = Arc::new(WhipServeState {
+                tx,
+                active_sessions: Arc::new(AtomicUsize::new(0)),
+                max_sessions: 1,
+                admit_notify: Arc::new(Notify::new()),
+                resources: ResourceTable::new(),
+                signalling: SignallingLimits {
+                    max_body_bytes: CAP,
+                    ..DEFAULT_SIGNALLING_LIMITS
+                },
+            });
+            let request = axum::http::Request::post("/whip")
+                .header("content-type", "application/sdp")
+                .body(axum::body::Body::from(vec![b'v'; body_len]))
+                .unwrap();
+            whip_router(state).oneshot(request).await.unwrap().status()
+        }
+        assert_eq!(
+            status_for(CAP + 1).await,
+            axum::http::StatusCode::PAYLOAD_TOO_LARGE
+        );
+        assert_ne!(
+            status_for(CAP).await,
+            axum::http::StatusCode::PAYLOAD_TOO_LARGE
         );
     }
 

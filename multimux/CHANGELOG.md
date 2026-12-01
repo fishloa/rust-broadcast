@@ -4,10 +4,18 @@
 
 ### Added
 
+- Config fields `signalling_max_pending_requests` (256), `signalling_max_body_bytes` (64 KiB) and `signalling_read_timeout_secs` (10) bound every WHIP and WHEP signalling listener (`Config::signalling_limits`, `webrtc_session::SignallingLimits`, `WhipRoute::with_signalling_limits`, `WhepRoute::with_signalling_limits`); a config without them behaves as before (#4381).
+
 - Config fields `max_http_body_bytes` (64 MiB), `max_inflight_fetches` (8) and `live_event_queue_bytes` (32 MiB), with the documented defaults, bounding every pull input's response bodies, concurrent fetches and queued samples (`source::PullLimits`, `Config::pull_limits`); a config without them behaves as before. `source::{MAX_HTTP_BODY_BYTES, MAX_INFLIGHT_FETCHES}` are now `DEFAULT_*` (#4381).
 
 ### Changed
 
+- The hand-over and track-change log bounds, the stalled-publish wait, the leader-duration history and the file route's per-drain sample bound are named constants passed to `media-plane` (#4380).
+
+- The trunk ring bounds and the per-session program bound are named constants (`BASE_TRUNK_LIMITS`, 64 programs), passed to `media-plane`'s now-required `TrunkConfig::new(TrunkLimits { .. })` and `IngestConfig::new` (#4380).
+
+
+- The un-cut hold of every segmenter (7200 samples, 512 MiB per track) is a named constant, `PENDING_LIMITS`, passed through `media-plane`'s `SegmenterLimits` and `AudioFollowerLimits` (#4379).
 - Call sites follow the caller-supplied bounds of `hls-runtime`, `smooth-runtime`, `dash-runtime`, `rtsp-runtime` and `srt-runtime`: the origin, the RTSP push and the SRT sockets hold their own numbers (#4388, #4389, #4390, #4489).
 - The file-input Matroska stage reads under the origin's own stated caps; `broadcast-matroska` no longer supplies any (#4385).
 

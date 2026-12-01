@@ -12,7 +12,7 @@ use axum::response::IntoResponse;
 use axum::routing::get;
 use broadcast_common::Timestamp;
 use media_plane::ingress::HandshakePolicy;
-use media_plane::trunk::{SampleCursorItem, TrunkConfig};
+use media_plane::trunk::SampleCursorItem;
 use multimux::RouteHandle;
 use multimux::source::ts_http::{TsHttpRoute, run_ts_http};
 use tokio_util::sync::CancellationToken;
@@ -84,7 +84,7 @@ async fn eight_ts_http_pulls_all_progress_on_the_multi_thread_runtime() {
                 .with_part_target(std::time::Duration::from_millis(500))
                 .with_window_segments(4),
         ));
-        let config = TrunkConfig::default()
+        let config = test_harness::plane::trunk_config()
             .with_timed_capacity(nz(TIMED_RING))
             .with_sparse_capacity(nz(RING))
             .with_segment_capacity(nz(RING))
@@ -123,7 +123,7 @@ async fn cancelling_a_pull_stops_its_session_promptly() {
             .with_part_target(std::time::Duration::from_millis(500))
             .with_window_segments(4),
     ));
-    let config = TrunkConfig::default()
+    let config = test_harness::plane::trunk_config()
         .with_timed_capacity(nz(TIMED_RING))
         .with_sparse_capacity(nz(RING))
         .with_segment_capacity(nz(RING))

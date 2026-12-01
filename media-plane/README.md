@@ -53,23 +53,28 @@ Demux a real broadcast capture with `transmux`, publish every sample into a `Tru
 ```rust
 use std::num::NonZeroUsize;
 
-use media_plane::{RetentionClass, SampleCursorItem, Trunk, TrunkConfig};
+use media_plane::{RetentionClass, SampleCursorItem, Trunk, TrunkConfig, TrunkLimits};
 use transmux::{DemuxEvent, StreamingTsDemux};
 
 let nz = |n| NonZeroUsize::new(n).unwrap();
-let trunk = Trunk::new(TrunkConfig::default()
-    .with_timed_capacity(nz(4096))
-    .with_sparse_capacity(nz(64))
-    .with_segment_capacity(nz(32))
-    .with_event_capacity(nz(32))
-    .with_part_capacity(nz(16)));
+let trunk = Trunk::new(TrunkConfig::new(TrunkLimits {
+    timed_capacity: nz(4096),
+    sparse_capacity: nz(64),
+    segment_capacity: nz(32),
+    event_capacity: nz(32),
+    part_capacity: nz(16),
+    waiter_capacity: nz(1024),
+    handover_log_capacity: nz(32),
+    track_change_log_capacity: nz(1024),
+    stall_ingest_max_wait: std::time::Duration::from_secs(30),
+}));
 let writer = trunk.writer().expect("the first writer is always granted");
 let mut cursor = trunk.subscribe(); // live tail: reads what is published from now on
 
 let ts = std::fs::read("../fixtures/ts/h264-aac.ts").unwrap();
 // The caller's bounds: no PES ceiling, 4 MiB of probe backlog per PID,
 // 64 MiB across PIDs, 4 MiB for PIDs no PMT has claimed.
-let limits = transmux::TsDemuxLimits::new(core::num::NonZeroUsize::MAX, 4 << 20, 64 << 20, 4 << 20);
+let limits = transmux::TsDemuxLimits::new(core::num::NonZeroUsize::MAX, 4 << 20, 64 << 20, 4 << 20, 1 << 20);
 let mut demux = StreamingTsDemux::new(limits);
 for chunk in ts.chunks(188 * 64) {
     demux.feed(chunk);
@@ -113,7 +118,7 @@ The full ingress to `Trunk` to cursor pipeline, driven by `IngestDriver` against
 - **`Trunk`:** dual-retention sample ring (`Timed`, `Sparse`), segment log with pinning cursors for lossless DVR (`pin_segments`, `ArchiveOverrun` policy instead of writer back-pressure), live part log, 90 kHz event log (`EventCursor`, `EventAnchor`, `events_between`, `events_in_segment`), reader wake through `listen()`, single-writer enforcement with handover across reconnects, `time_anchor()`, `open_segment` (the lowest segment above the last closed one that has resident parts).
 - **Typed ids (`ids`):** `SegmentSeq` and `PartIndex` newtypes with checked arithmetic (`checked_next`, `checked_add`, `checked_sub`, `checked_distance_from`), explicit `wrapping_next` and `saturating_next`, and no overflowing operators. Tracks are `transmux::TrackId`. A swapped segment/part argument is a compile error.
 - **`ingress`:** `Dialer`, `Listener`, `IngestSession`, `IngestDriver`, `ListenDriver`, `DialSupervisor`, `ReconnectPolicy`, `HandshakePolicy`, `HealthState`, with a `max_programs` bound on how many trunks one session may mint.
-- **`ingress` drivers:** `IngestDriver::new(session, IngestConfig)` / `ListenDriver::new(listener, IngestConfig)`, and `AdmittedDriver` for concurrently admitting push ingest (one plain session per admitted peer, per-session clocks, a live admitted-session counter). `TrunkConfig::default()` plus `with_*` setters sizes every ring.
+- **`ingress` drivers:** `IngestDriver::new(session, IngestConfig)` / `ListenDriver::new(listener, IngestConfig)`, and `AdmittedDriver` for concurrently admitting push ingest (one plain session per admitted peer, per-session clocks, a live admitted-session counter). `IngestConfig::new(handshake, trunk, max_programs)` takes every bound from the caller; `TrunkConfig::new(TrunkLimits { .. })` sizes every ring.
 - **`egress`:** `ServedEgress` (request/response with bounded `Await`; production implementors in `hls-runtime` and `multimux`), `SegmentEgress` (production implementors in `multimux`), `PushEgress` (connection-oriented push of samples; `multimux` implements it over its SRT/RTMP/RTSP push transports with a `PushTransportEgress` and drives it through `push_session`).
 - **`push_session`:** `PushSession`, the sans-IO decision core for a push output. It owns the connected `PushEgress` and answers one `PushDecision` per host input (track renegotiation by generation, lag and degrade accounting, drop-or-reconnect via `PushErrorKind`/`PushErrorClass`, `ReconnectCause`, `FlushResult`, `PushCounters`). It has no clock, no async and no I/O; the host keeps every await, backoff and metric.
 - **`retention`:** `Retention::HotOnly` and `Tiered`, `RetentionDriver` draining a pinning segment cursor into a caller-supplied sans-IO `SegmentSink`, and `locate` for catch-up against an evicted segment.

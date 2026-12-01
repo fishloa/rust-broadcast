@@ -12,7 +12,7 @@ use hls_runtime::server::{
 };
 use media_plane::egress::{AwaitPolicy, EgressResponse, ServedEgress};
 use media_plane::ids::SegmentSeq;
-use media_plane::trunk::{PartEntry, SegmentEntry, SegmentWriter, Trunk, TrunkConfig};
+use media_plane::trunk::{PartEntry, SegmentEntry, SegmentWriter, Trunk};
 use timed_metadata::TimeAnchor;
 
 fn nz(n: usize) -> NonZeroUsize {
@@ -21,7 +21,7 @@ fn nz(n: usize) -> NonZeroUsize {
 
 fn trunk_with() -> (Arc<Trunk>, SegmentWriter) {
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(8))
             .with_segment_capacity(nz(8))
@@ -208,7 +208,7 @@ fn discontinuity_sequence_zero_on_iframe_playlist() {
     // use origin_fmp4 style
     let (trunk, writer) = {
         let t = Trunk::new(
-            TrunkConfig::default()
+            test_harness::plane::trunk_config()
                 .with_timed_capacity(nz(64))
                 .with_sparse_capacity(nz(8))
                 .with_segment_capacity(nz(64))
@@ -319,7 +319,7 @@ const SEGMENT_PERIOD_MS: i64 = 4_000;
 #[test]
 fn pdt_survives_a_window_larger_than_the_event_capacity() {
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(8))
             .with_segment_capacity(nz(8))

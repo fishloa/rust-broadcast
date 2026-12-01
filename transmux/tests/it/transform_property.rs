@@ -238,12 +238,20 @@ fn repackage_takes_a_spec_rewriting_stage() {
         .to_contiguous();
     let audio = ir.tracks[1].spec.track_id;
 
-    let plain = Repackage::new(Duration::from_secs(1), test_harness::isobmff_limits())
-        .run(&source)
-        .expect("repackage without a stage");
-    let transformed = Repackage::new(Duration::from_secs(1), test_harness::isobmff_limits())
-        .run_transformed(&source, ReTiming::new(audio), u64::MAX)
-        .expect("repackage with a stage");
+    let plain = Repackage::new(
+        Duration::from_secs(1),
+        test_harness::isobmff_limits(),
+        test_harness::pending_limits(),
+    )
+    .run(&source)
+    .expect("repackage without a stage");
+    let transformed = Repackage::new(
+        Duration::from_secs(1),
+        test_harness::isobmff_limits(),
+        test_harness::pending_limits(),
+    )
+    .run_transformed(&source, ReTiming::new(audio), u64::MAX)
+    .expect("repackage with a stage");
 
     let plain = media_from_mp4(&plain.to_contiguous(), CollectMode::Seekable).expect("re-demux");
     let transformed =
@@ -347,9 +355,13 @@ fn a_description_that_changes_after_resegmenting_started_is_refused() {
     let source = test_harness::collect::cmaf_from_media(&ir, Duration::from_secs(2))
         .expect("build the source CMAF")
         .to_contiguous();
-    let err = Repackage::new(Duration::from_secs(1), test_harness::isobmff_limits())
-        .run_transformed(&source, stage, u64::MAX)
-        .expect_err("a description that changes after the init segment is written is refused");
+    let err = Repackage::new(
+        Duration::from_secs(1),
+        test_harness::isobmff_limits(),
+        test_harness::pending_limits(),
+    )
+    .run_transformed(&source, stage, u64::MAX)
+    .expect_err("a description that changes after the init segment is written is refused");
     assert!(
         matches!(err, transmux::error::Error::UnsupportedFeature(msg) if msg.contains("changed")),
         "the refusal is typed and names the change, got {err:?}"
@@ -431,12 +443,20 @@ fn a_spec_rewriting_stage_leaves_the_other_track_byte_identical() {
     let audio = ir.tracks[1].spec.track_id;
     let video = ir.tracks[0].spec.track_id;
 
-    let plain = Repackage::new(Duration::from_secs(1), test_harness::isobmff_limits())
-        .run(&source)
-        .expect("repackage without a stage");
-    let transformed = Repackage::new(Duration::from_secs(1), test_harness::isobmff_limits())
-        .run_transformed(&source, ReTiming::new(audio), u64::MAX)
-        .expect("repackage with a stage");
+    let plain = Repackage::new(
+        Duration::from_secs(1),
+        test_harness::isobmff_limits(),
+        test_harness::pending_limits(),
+    )
+    .run(&source)
+    .expect("repackage without a stage");
+    let transformed = Repackage::new(
+        Duration::from_secs(1),
+        test_harness::isobmff_limits(),
+        test_harness::pending_limits(),
+    )
+    .run_transformed(&source, ReTiming::new(audio), u64::MAX)
+    .expect("repackage with a stage");
 
     let plain = media_from_mp4(&plain.to_contiguous(), CollectMode::Seekable).expect("re-demux");
     let transformed =

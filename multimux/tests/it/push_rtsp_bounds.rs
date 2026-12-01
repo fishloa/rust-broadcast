@@ -301,10 +301,10 @@ async fn wait_for_connections(accepted: &AtomicUsize, connected: &tokio::sync::N
 /// reconnect long before `drive_push`'s own 10 s flush bound would.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn drive_push_reconnects_at_the_transport_write_bound_not_the_ten_second_flush_bound() {
-    use media_plane::trunk::{RetentionClass, Trunk, TrunkConfig};
+    use media_plane::trunk::{RetentionClass, Trunk};
     let nz = |n| std::num::NonZeroUsize::new(n).unwrap();
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(64))
             .with_segment_capacity(nz(64))

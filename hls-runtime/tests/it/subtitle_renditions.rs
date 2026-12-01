@@ -25,7 +25,7 @@ use media_doctor::{Report, check_hls_playlist};
 use media_plane::ServedEgress;
 use media_plane::egress::{AwaitPolicy, EgressResponse};
 use media_plane::ids::{PartIndex, SegmentSeq};
-use media_plane::trunk::{PartEntry, SegmentEntry, SegmentWriter, Trunk, TrunkConfig};
+use media_plane::trunk::{PartEntry, SegmentEntry, SegmentWriter, Trunk};
 use transmux::Container;
 use transmux::{CodecConfig, TrackId, TrackSpec};
 
@@ -38,7 +38,7 @@ fn nz(n: usize) -> NonZeroUsize {
 
 fn new_trunk() -> Arc<Trunk> {
     Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(8))
             .with_segment_capacity(nz(8))

@@ -1822,7 +1822,8 @@ fn spawn_whep_outputs(
                     ),
                     None => crate::output::whep::WhepRoute::new(listen.clone()),
                 }
-                .with_media_sockets_per_ip(config.whep_media_sockets_per_ip),
+                .with_media_sockets_per_ip(config.whep_media_sockets_per_ip)
+                .with_signalling_limits(config.signalling_limits()),
             );
             let output_auth = output_auth.clone();
             handles.push(spawn_following(&store, cancel, move |trunk, cancel| {
@@ -2120,7 +2121,8 @@ fn spawn_ingest(
                 .with_timeouts(timeouts),
                 None => crate::source::whip::WhipRoute::new(name, listen.clone())
                     .with_timeouts(timeouts),
-            };
+            }
+            .with_signalling_limits(config.signalling_limits());
             spawn_supervised(
                 route_cfg,
                 ctx,

@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use broadcast_bitstream::facts::AspectRatioIdc;
 use bytes::Bytes;
-use media_plane::{RetentionClass, SampleCursorItem, Trunk, TrunkConfig};
+use media_plane::{RetentionClass, SampleCursorItem, Trunk};
 use transmux::ir::{DisplayGeometry, DisplayInfo};
 use transmux::{Sample, TrackId};
 
@@ -42,7 +42,7 @@ fn video_sample(byte: u8, display: Option<Arc<DisplayInfo>>) -> Sample {
 #[test]
 fn the_per_sample_display_tag_survives_the_trunk() {
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(100))
             .with_sparse_capacity(nz(10))
             .with_segment_capacity(nz(4))
