@@ -492,19 +492,18 @@ impl IndexCharacteristics {
 
     fn parse_prefix(bytes: &[u8]) -> Result<(Self, usize)> {
         let what = "IndexCharacteristics";
-        let mut cursor = 0usize;
+        let mut r = Reader::at(bytes, 0usize);
         let mut index_type = [0u8; BOX_TYPE_SIZE];
-        index_type.copy_from_slice(take(bytes, &mut cursor, BOX_TYPE_SIZE, what)?);
+        index_type.copy_from_slice(r.bytes(BOX_TYPE_SIZE, what)?);
         let uuid = if index_type == UUID_INDEX_TYPE {
             let mut uuid = [0u8; UUID_LEN];
-            uuid.copy_from_slice(take(bytes, &mut cursor, UUID_LEN, what)?);
+            uuid.copy_from_slice(r.bytes(UUID_LEN, what)?);
             Some(uuid)
         } else {
             None
         };
-        let instance_info = Reader::at(bytes, cursor).u32(what)?;
-        cursor += U32_LEN;
-        let flags = take(bytes, &mut cursor, U8_LEN, what)?;
+        let instance_info = r.u32(what)?;
+        let flags = r.bytes(U8_LEN, what)?;
         let mut reader = BitReader::new(flags);
         let reserved = u8::try_from(
             reader
@@ -515,12 +514,10 @@ impl IndexCharacteristics {
         let any_instance_info = reader
             .read_bool("any_instance_info")
             .map_err(bit_error(what))?;
-        let version = take(bytes, &mut cursor, U8_LEN, what)?[0];
-        let event_payload_length = Reader::at(bytes, cursor).u16(what)?;
-        cursor += U16_LEN;
-        let static_length = usize::from(take(bytes, &mut cursor, U8_LEN, what)?[0]);
-        let static_index_info =
-            StaticIndexInfo::parse(take(bytes, &mut cursor, static_length, what)?);
+        let version = r.bytes(U8_LEN, what)?[0];
+        let event_payload_length = r.u16(what)?;
+        let static_length = usize::from(r.bytes(U8_LEN, what)?[0]);
+        let static_index_info = StaticIndexInfo::parse(r.bytes(static_length, what)?);
         Ok((
             Self {
                 index_type,
@@ -532,7 +529,7 @@ impl IndexCharacteristics {
                 event_payload_length,
                 static_index_info,
             },
-            cursor,
+            r.position(),
         ))
     }
 
@@ -975,14 +972,12 @@ impl<'a> Parse<'a> for DvbSampleToGroupBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "dstg";
         let (version, flags, body) = full_box_body(bytes, &DSTG, what)?;
-        let mut cursor = 0usize;
+        let mut r = Reader::at(body, 0usize);
         let mut index_type = [0u8; BOX_TYPE_SIZE];
-        index_type.copy_from_slice(take(body, &mut cursor, BOX_TYPE_SIZE, what)?);
-        let instance_info = Reader::at(body, cursor).u32(what)?;
-        cursor += U32_LEN;
-        let count = Reader::at(body, cursor).u32(what)? as usize;
-        cursor += U32_LEN;
-        let rest = &body[cursor..];
+        index_type.copy_from_slice(r.bytes(BOX_TYPE_SIZE, what)?);
+        let instance_info = r.u32(what)?;
+        let count = r.u32(what)? as usize;
+        let rest = &body[r.position()..];
         if count == 0 {
             return Ok(Self {
                 version,
@@ -1556,14 +1551,12 @@ impl DvbIndexSampleEntry {
         let item = parse_box(bytes)?.0;
         let level = DvbIndexLevel::from_fourcc(&item.four_cc()).ok_or(Error::InvalidInput(what))?;
         let body = item.body;
-        let mut cursor = 0usize;
+        let mut r = Reader::at(body, 0usize);
         let mut reserved = [0u8; SAMPLE_ENTRY_RESERVED_LEN];
-        reserved.copy_from_slice(take(body, &mut cursor, SAMPLE_ENTRY_RESERVED_LEN, what)?);
-        let data_reference_index = Reader::at(body, cursor).u16(what)?;
-        cursor += U16_LEN;
-        let sample_number_offset =
-            Reader::at(take(body, &mut cursor, U32_LEN, what)?, 0).i32("i32 field")?;
-        let index_configuration = IndexConfiguration::parse_with_boxes(&body[cursor..])?;
+        reserved.copy_from_slice(r.bytes(SAMPLE_ENTRY_RESERVED_LEN, what)?);
+        let data_reference_index = r.u16(what)?;
+        let sample_number_offset = Reader::at(r.bytes(U32_LEN, what)?, 0).i32("i32 field")?;
+        let index_configuration = IndexConfiguration::parse_with_boxes(&body[r.position()..])?;
         Ok(Self {
             level,
             reserved,

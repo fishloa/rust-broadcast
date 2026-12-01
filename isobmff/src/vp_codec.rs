@@ -12,7 +12,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::need_out;
-use broadcast_core::wire::{read_u16, read_u32};
+use broadcast_core::wire::{Reader, read_u16, read_u32};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{full_box_body, put};
@@ -284,13 +284,13 @@ impl<'a> Parse<'a> for VpContentLightLevelBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "CoLL";
         let (version, flags, body) = full_box_body(bytes, &COLL, what)?;
-        let mut c = 0usize;
+        let mut r = Reader::at(body, 0usize);
         Ok(Self {
             version,
             flags,
-            max_cll: read_u16(body, &mut c, what)?,
-            max_fall: read_u16(body, &mut c, what)?,
-            trailing: body[c..].to_vec(),
+            max_cll: r.u16(what)?,
+            max_fall: r.u16(what)?,
+            trailing: body[r.position()..].to_vec(),
         })
     }
 }

@@ -266,8 +266,8 @@ impl<'a> Parse<'a> for SampleFormatBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "iSFM";
         let (version, flags, body) = full_box_body(bytes, &ISFM, what)?;
-        let mut cursor = 0usize;
-        let fields = take(body, &mut cursor, SAMPLE_FORMAT_LEN, what)?;
+        let mut r = Reader::at(body, 0usize);
+        let fields = r.bytes(SAMPLE_FORMAT_LEN, what)?;
         let mut bits = BitReader::new(fields);
         let selective_encryption = bits
             .read_bool("selective_encryption")
@@ -284,7 +284,7 @@ impl<'a> Parse<'a> for SampleFormatBox {
             reserved,
             key_indicator_length: fields[U8_LEN],
             iv_length: fields[U8_LEN + U8_LEN],
-            trailing: body[cursor..].to_vec(),
+            trailing: body[r.position()..].to_vec(),
         })
     }
 }
@@ -363,11 +363,11 @@ impl<'a> Parse<'a> for SaltBox {
         if item.four_cc() != ISLT {
             return Err(Error::InvalidInput(what));
         }
-        let mut cursor = 0usize;
-        let salt = Reader::at(take(item.body, &mut cursor, U64_LEN, what)?, 0).u64("u64 field")?;
+        let mut r = Reader::at(item.body, 0usize);
+        let salt = Reader::at(r.bytes(U64_LEN, what)?, 0).u64("u64 field")?;
         Ok(Self {
             salt,
-            trailing: item.body[cursor..].to_vec(),
+            trailing: item.body[r.position()..].to_vec(),
         })
     }
 }

@@ -26,7 +26,7 @@
 use alloc::vec::Vec;
 use broadcast_core::bits::{BitReader, BitWriter};
 use broadcast_core::len::need_out;
-use broadcast_core::wire::{Reader, read_u8, read_u16, read_u32};
+use broadcast_core::wire::{Reader, read_u8, read_u32};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::OpaqueBox;
@@ -1245,9 +1245,9 @@ impl TileRegionGroupEntry {
     /// # Errors
     /// The body is short, or bytes follow the syntax.
     pub fn parse(body: &[u8]) -> Result<Self> {
-        let mut at = 0;
-        let group_id = read_u16(body, &mut at, "trif groupID")?;
-        let flags = read_u8(body, &mut at, "trif flags")?;
+        let mut rd = Reader::at(body, 0);
+        let group_id = rd.u16("trif groupID")?;
+        let flags = rd.u8("trif flags")?;
         let mut bits = BitReader::new(core::slice::from_ref(&flags));
         let mut read = |n: u32| {
             bits.read_bits(n, "read")
@@ -1266,8 +1266,8 @@ impl TileRegionGroupEntry {
                 None
             } else {
                 Some((
-                    read_u16(body, &mut at, "trif horizontal_offset")?,
-                    read_u16(body, &mut at, "trif vertical_offset")?,
+                    rd.u16("trif horizontal_offset")?,
+                    rd.u16("trif vertical_offset")?,
                 ))
             };
             let region = TileRegion {
@@ -1278,22 +1278,22 @@ impl TileRegionGroupEntry {
             };
             (Some(region), reserved, has_list)
         };
-        let region_width = read_u16(body, &mut at, "trif region_width")?;
-        let region_height = read_u16(body, &mut at, "trif region_height")?;
+        let region_width = rd.u16("trif region_width")?;
+        let region_height = rd.u16("trif region_height")?;
         let mut region = region;
         if has_list && let Some(r) = region.as_mut() {
-            let count = usize::from(read_u16(body, &mut at, "trif dependency_tile_count")?);
+            let count = usize::from(rd.u16("trif dependency_tile_count")?);
             let mut ids = Vec::with_capacity(crate::box_support::bounded_entry_count(
-                body.len().saturating_sub(at),
+                body.len().saturating_sub(rd.position()),
                 U16_LEN,
                 count,
             ));
             for _ in 0..count {
-                ids.push(read_u16(body, &mut at, "trif dependencyTileGroupID")?);
+                ids.push(rd.u16("trif dependencyTileGroupID")?);
             }
             r.dependency_group_ids = Some(ids);
         }
-        if at != body.len() {
+        if rd.position() != body.len() {
             return Err(Error::InvalidInput("trif entry has bytes after its syntax"));
         }
         Ok(Self {

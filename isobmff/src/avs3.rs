@@ -26,6 +26,7 @@ use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue, OutputBufferTooSmall};
 use broadcast_core::len::{fit_bits, fit_u16, need_in, need_out};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 /// FourCC of the AVS3 configuration box.
@@ -297,8 +298,8 @@ pub(crate) fn parse_sequence_header_record(
             what,
         }));
     }
-    let mut cursor = 1;
-    let len = usize::from(broadcast_core::wire::read_u16(bytes, &mut cursor, what)?);
+    let mut r = Reader::at(bytes, 1);
+    let len = usize::from(r.u16(what)?);
     let need = CONFIG_HEADER_LEN + len + trailing;
     if bytes.len() < need {
         return Err(Error::BufferTooShort(BufferTooShort {
@@ -436,8 +437,8 @@ impl<'a> Parse<'a> for LAvsConfigurationBox {
         let layers = bytes[LAYER_RECORD_HEADER_LEN..need]
             .chunks_exact(LAYER_LEN)
             .map(|c| {
-                let mut cursor = LAYER_TAIL_OFFSET;
-                let tail = broadcast_core::wire::read_u32(c, &mut cursor, "temporal layer tail")?;
+                let mut r = Reader::at(c, LAYER_TAIL_OFFSET);
+                let tail = r.u32("temporal layer tail")?;
                 Ok(TemporalLayerInfo {
                     temporal_layer_id: c[0] >> TEMPORAL_LAYER_ID_SHIFT,
                     frame_rate_code: AvsFrameRateCode::from_u8(
@@ -610,8 +611,8 @@ impl<'a> Parse<'a> for VisualLrapEntry {
         let library_samples = bytes[LRAP_HEADER_LEN..need]
             .chunks_exact(LIBRARY_SAMPLE_LEN)
             .map(|c| {
-                let mut cursor = 0;
-                let v = broadcast_core::wire::read_u16(c, &mut cursor, "lrap library sample")?;
+                let mut r = Reader::at(c, 0);
+                let v = r.u16("lrap library sample")?;
                 Ok(LibrarySampleRef {
                     library_sample_number: v >> LIBRARY_SAMPLE_NUMBER_SHIFT,
                     reserved: (v & LIBRARY_SAMPLE_RESERVED_MASK) as u8,
@@ -1024,9 +1025,8 @@ impl AvsVideoSampleEntry {
     /// Parse a full sample-entry box (including the 8-byte header).
     pub fn parse_entry(bytes: &[u8]) -> Result<Self> {
         need_in(bytes, BOX_HEADER_MIN_SIZE, "AVS sample entry")?;
-        let mut cursor = crate::box_types::BOX_TYPE_SIZE;
-        let fourcc = broadcast_core::wire::read_u32(bytes, &mut cursor, "AVS sample entry type")?
-            .to_be_bytes();
+        let mut r = Reader::at(bytes, crate::box_types::BOX_TYPE_SIZE);
+        let fourcc = r.u32("AVS sample entry type")?.to_be_bytes();
         let kind = AvsVideoEntryKind::from_entry_fourcc(fourcc).ok_or(Error::UnexpectedBox {
             expected: "avs3/lav3/avst/lav2",
         })?;

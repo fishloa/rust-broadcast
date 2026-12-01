@@ -19,7 +19,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u16, need_out};
-use broadcast_core::wire::{Reader, take};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{OpaqueBox, capture_children, put, same_bytes, typed_child};
@@ -288,8 +288,8 @@ impl<'a> Parse<'a> for ImageHeaderBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "ihdr";
         let body = body_of(bytes, &IHDR, what)?;
-        let mut cursor = 0usize;
-        let head = take(body, &mut cursor, IHDR_LEN, what)?;
+        let mut r = Reader::at(body, 0usize);
+        let head = r.bytes(IHDR_LEN, what)?;
         let mut at = 0usize;
         let height = Reader::at(head, at).u32(what)?;
         at += U32_LEN;
@@ -306,7 +306,7 @@ impl<'a> Parse<'a> for ImageHeaderBox {
             compression: tail[1],
             colourspace_unknown: tail[U16_LEN],
             intellectual_property: tail[U16_LEN + 1],
-            trailing: body[cursor..].to_vec(),
+            trailing: body[r.position()..].to_vec(),
         })
     }
 }
@@ -545,9 +545,9 @@ impl<'a> Parse<'a> for Jp2ColourBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "colr";
         let body = body_of(bytes, &COLR, what)?;
-        let mut cursor = 0usize;
-        let head = take(body, &mut cursor, COLR_HEAD_LEN, what)?;
-        let rest = &body[cursor..];
+        let mut r = Reader::at(body, 0usize);
+        let head = r.bytes(COLR_HEAD_LEN, what)?;
+        let rest = &body[r.position()..];
         let (method, trailing) = match head[0] {
             METH_ENUMERATED => (
                 ColourMethod::Enumerated(EnumeratedColourspace::from_value(
@@ -663,9 +663,10 @@ impl<'a> Parse<'a> for PaletteBox {
         let what = "pclr";
         let body = body_of(bytes, &PCLR, what)?;
         let entry_count = usize::from(Reader::at(body, 0).u16(what)?);
-        let mut cursor = U16_LEN;
-        let columns = usize::from(take(body, &mut cursor, U8_LEN, what)?[0]);
-        let depths: Vec<ComponentPrecision> = take(body, &mut cursor, columns, what)?
+        let mut r = Reader::at(body, U16_LEN);
+        let columns = usize::from(r.bytes(U8_LEN, what)?[0]);
+        let depths: Vec<ComponentPrecision> = r
+            .bytes(columns, what)?
             .iter()
             .map(|b| ComponentPrecision(*b))
             .collect();
@@ -673,7 +674,7 @@ impl<'a> Parse<'a> for PaletteBox {
             return Err(Error::InvalidInput("pclr column wider than 38 bits"));
         }
         let row_len: usize = depths.iter().map(|d| value_len(*d)).sum();
-        let table = take(body, &mut cursor, entry_count.saturating_mul(row_len), what)?;
+        let table = r.bytes(entry_count.saturating_mul(row_len), what)?;
         let entries = (0..entry_count)
             .map(|row| {
                 let mut at = row * row_len;
@@ -693,7 +694,7 @@ impl<'a> Parse<'a> for PaletteBox {
         Ok(Self {
             depths,
             entries,
-            trailing: body[cursor..].to_vec(),
+            trailing: body[r.position()..].to_vec(),
         })
     }
 }
@@ -1019,13 +1020,8 @@ impl<'a> Parse<'a> for ChannelDefinitionBox {
         let what = "cdef";
         let body = body_of(bytes, &CDEF, what)?;
         let count = usize::from(Reader::at(body, 0).u16(what)?);
-        let mut cursor = U16_LEN;
-        let table = take(
-            body,
-            &mut cursor,
-            count.saturating_mul(CDEF_ENTRY_LEN),
-            what,
-        )?;
+        let mut r = Reader::at(body, U16_LEN);
+        let table = r.bytes(count.saturating_mul(CDEF_ENTRY_LEN), what)?;
         Ok(Self {
             definitions: table
                 .chunks_exact(CDEF_ENTRY_LEN)
@@ -1038,7 +1034,7 @@ impl<'a> Parse<'a> for ChannelDefinitionBox {
                     })
                 })
                 .collect::<Result<_>>()?,
-            trailing: body[cursor..].to_vec(),
+            trailing: body[r.position()..].to_vec(),
         })
     }
 }
@@ -1187,8 +1183,8 @@ impl<'a> Parse<'a> for GridResolutionBox {
             _ => return Err(Error::InvalidInput(what)),
         };
         let body = item.body;
-        let mut cursor = 0usize;
-        let f = take(body, &mut cursor, RESOLUTION_LEN, what)?;
+        let mut r = Reader::at(body, 0usize);
+        let f = r.bytes(RESOLUTION_LEN, what)?;
         let mut fields = Reader::new(f);
         let (vn, vd, hn, hd) = (
             fields.u16(what)?,
@@ -1205,7 +1201,7 @@ impl<'a> Parse<'a> for GridResolutionBox {
             horizontal_denominator: hd,
             vertical_exponent: i8::from_be_bytes([exponents[0]]),
             horizontal_exponent: i8::from_be_bytes([exponents[1]]),
-            trailing: body[cursor..].to_vec(),
+            trailing: body[r.position()..].to_vec(),
         })
     }
 }
@@ -1674,13 +1670,8 @@ impl<'a> Parse<'a> for UuidListBox {
         let what = "ulst";
         let body = body_of(bytes, &ULST, what)?;
         let count = usize::from(Reader::at(body, 0).u16(what)?);
-        let mut cursor = U16_LEN;
-        let table = take(
-            body,
-            &mut cursor,
-            count.saturating_mul(UUID_TYPE_SIZE),
-            what,
-        )?;
+        let mut r = Reader::at(body, U16_LEN);
+        let table = r.bytes(count.saturating_mul(UUID_TYPE_SIZE), what)?;
         Ok(Self {
             ids: table
                 .chunks_exact(UUID_TYPE_SIZE)
@@ -1690,7 +1681,7 @@ impl<'a> Parse<'a> for UuidListBox {
                     id
                 })
                 .collect(),
-            trailing: body[cursor..].to_vec(),
+            trailing: body[r.position()..].to_vec(),
         })
     }
 }

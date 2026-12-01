@@ -545,19 +545,24 @@ impl FontTableBox {
     /// Parse the body (after the box header).
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         let what = "ftab";
-        let mut c = 0usize;
-        let count = usize::from(read_u16(body, &mut c, what)?);
-        check_entry_count(body.len() - c, FONT_RECORD_FIXED, count, "ftab entry-count")?;
+        let mut r = Reader::at(body, 0usize);
+        let count = usize::from(r.u16(what)?);
+        check_entry_count(
+            body.len() - r.position(),
+            FONT_RECORD_FIXED,
+            count,
+            "ftab entry-count",
+        )?;
         let mut entries = Vec::with_capacity(count);
         for _ in 0..count {
-            let font_id = read_u16(body, &mut c, what)?;
-            let len = usize::from(read_u8(body, &mut c, what)?);
-            let font = take(body, &mut c, len, "ftab font")?.to_vec();
+            let font_id = r.u16(what)?;
+            let len = usize::from(r.u8(what)?);
+            let font = r.bytes(len, "ftab font")?.to_vec();
             entries.push(FontRecord { font_id, font });
         }
         Ok(Self {
             entries,
-            trailing: rest(body, c),
+            trailing: rest(body, r.position()),
         })
     }
 
@@ -704,11 +709,11 @@ macro_rules! char_range_box {
 
             /// Parse the body (after the box header).
             pub fn parse_body(body: &[u8]) -> Result<Self> {
-                let mut c = 0usize;
+                let mut r = Reader::at(body, 0usize);
                 Ok(Self {
-                    start_char_offset: read_u16(body, &mut c, $name)?,
-                    end_char_offset: read_u16(body, &mut c, $name)?,
-                    trailing: rest(body, c),
+                    start_char_offset: r.u16($name)?,
+                    end_char_offset: r.u16($name)?,
+                    trailing: rest(body, r.position()),
                 })
             }
 
@@ -882,11 +887,11 @@ impl TextKaraokeBox {
     /// Parse the body (after the box header).
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         let what = "krok";
-        let mut c = 0usize;
-        let highlight_start_time = read_u32(body, &mut c, what)?;
-        let count = usize::from(read_u16(body, &mut c, what)?);
+        let mut r = Reader::at(body, 0usize);
+        let highlight_start_time = r.u32(what)?;
+        let count = usize::from(r.u16(what)?);
         check_entry_count(
-            body.len() - c,
+            body.len() - r.position(),
             KARAOKE_RECORD_LEN,
             count,
             "krok entry-count",
@@ -894,15 +899,15 @@ impl TextKaraokeBox {
         let mut entries = Vec::with_capacity(count);
         for _ in 0..count {
             entries.push(KaraokeEntry {
-                highlight_end_time: read_u32(body, &mut c, what)?,
-                start_char_offset: read_u16(body, &mut c, what)?,
-                end_char_offset: read_u16(body, &mut c, what)?,
+                highlight_end_time: r.u32(what)?,
+                start_char_offset: r.u16(what)?,
+                end_char_offset: r.u16(what)?,
             });
         }
         Ok(Self {
             highlight_start_time,
             entries,
-            trailing: rest(body, c),
+            trailing: rest(body, r.position()),
         })
     }
 
@@ -962,10 +967,10 @@ impl TextScrollDelayBox {
 
     /// Parse the body (after the box header).
     pub fn parse_body(body: &[u8]) -> Result<Self> {
-        let mut c = 0usize;
+        let mut r = Reader::at(body, 0usize);
         Ok(Self {
-            scroll_delay: read_u32(body, &mut c, "dlay")?,
-            trailing: rest(body, c),
+            scroll_delay: r.u32("dlay")?,
+            trailing: rest(body, r.position()),
         })
     }
 
@@ -1041,19 +1046,19 @@ impl TextHyperTextBox {
     /// Parse the body (after the box header).
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         let what = "href";
-        let mut c = 0usize;
-        let start_char_offset = read_u16(body, &mut c, what)?;
-        let end_char_offset = read_u16(body, &mut c, what)?;
-        let url_len = usize::from(read_u8(body, &mut c, what)?);
-        let url = take(body, &mut c, url_len, "href URL")?.to_vec();
-        let alt_len = usize::from(read_u8(body, &mut c, what)?);
-        let alt_string = take(body, &mut c, alt_len, "href altstring")?.to_vec();
+        let mut r = Reader::at(body, 0usize);
+        let start_char_offset = r.u16(what)?;
+        let end_char_offset = r.u16(what)?;
+        let url_len = usize::from(r.u8(what)?);
+        let url = r.bytes(url_len, "href URL")?.to_vec();
+        let alt_len = usize::from(r.u8(what)?);
+        let alt_string = r.bytes(alt_len, "href altstring")?.to_vec();
         Ok(Self {
             start_char_offset,
             end_char_offset,
             url,
             alt_string,
-            trailing: rest(body, c),
+            trailing: rest(body, r.position()),
         })
     }
 
@@ -1161,10 +1166,10 @@ impl TextWrapBox {
 
     /// Parse the body (after the box header).
     pub fn parse_body(body: &[u8]) -> Result<Self> {
-        let mut c = 0usize;
+        let mut r = Reader::at(body, 0usize);
         Ok(Self {
-            wrap_flag: read_u8(body, &mut c, "twrp")?,
-            trailing: rest(body, c),
+            wrap_flag: r.u8("twrp")?,
+            trailing: rest(body, r.position()),
         })
     }
 
@@ -1395,10 +1400,10 @@ impl<'a> Parse<'a> for TextSample {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        let mut c = 0usize;
-        let len = usize::from(read_u16(bytes, &mut c, "text-length")?);
-        let text = take(bytes, &mut c, len, "text sample text")?.to_vec();
-        let (boxes, trailing) = capture_children(&bytes[c..]).into_parts();
+        let mut r = Reader::at(bytes, 0usize);
+        let len = usize::from(r.u16("text-length")?);
+        let text = r.bytes(len, "text sample text")?.to_vec();
+        let (boxes, trailing) = capture_children(&bytes[r.position()..]).into_parts();
         Ok(Self {
             text,
             modifiers: boxes.into_iter().map(TextModifier::from_opaque).collect(),

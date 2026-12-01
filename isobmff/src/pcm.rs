@@ -10,7 +10,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::need_out;
-use broadcast_core::wire::read_u8;
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{OpaqueBox, full_box_body, put};
@@ -98,13 +98,13 @@ impl<'a> Parse<'a> for PcmConfigBox {
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let (version, flags, body) = full_box_body(bytes, &PCMC, "pcmC")?;
-        let mut c = 0usize;
+        let mut r = Reader::at(body, 0usize);
         Ok(Self {
             version,
             flags,
-            format_flags: read_u8(body, &mut c, "pcmC")?,
-            pcm_sample_size: read_u8(body, &mut c, "pcmC")?,
-            trailing: body[c..].to_vec(),
+            format_flags: r.u8("pcmC")?,
+            pcm_sample_size: r.u8("pcmC")?,
+            trailing: body[r.position()..].to_vec(),
         })
     }
 }

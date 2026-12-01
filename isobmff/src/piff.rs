@@ -266,18 +266,17 @@ impl<'a> Parse<'a> for PiffProtectionSystemHeaderBox {
         let what = "PIFF PSSH";
         let full = uuid_full_box(bytes, &PIFF_PSSH_UUID, what)?;
         let body = full.body;
-        let mut cursor = 0usize;
+        let mut r = Reader::at(body, 0usize);
         let mut system_id = [0u8; KEY_ID_LEN];
-        system_id.copy_from_slice(take(body, &mut cursor, KEY_ID_LEN, what)?);
-        let data_size =
-            Reader::at(take(body, &mut cursor, U32_LEN, what)?, 0).u32("u32 field")? as usize;
-        let data = take(body, &mut cursor, data_size, what)?.to_vec();
+        system_id.copy_from_slice(r.bytes(KEY_ID_LEN, what)?);
+        let data_size = Reader::at(r.bytes(U32_LEN, what)?, 0).u32("u32 field")? as usize;
+        let data = r.bytes(data_size, what)?.to_vec();
         Ok(Self {
             version: full.version,
             flags: full.flags,
             system_id,
             data,
-            trailing: body[cursor..].to_vec(),
+            trailing: body[r.position()..].to_vec(),
             largesize: full.largesize,
         })
     }

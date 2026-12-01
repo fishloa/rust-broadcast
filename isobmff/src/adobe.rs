@@ -704,8 +704,8 @@ impl<'a> Parse<'a> for AuFormatBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "adaf";
         let (version, flags, body) = full_box_body(bytes, &ADAF, what)?;
-        let mut cursor = 0usize;
-        let fields = take(body, &mut cursor, ADAF_FIELDS_LEN, what)?;
+        let mut r = Reader::at(body, 0usize);
+        let fields = r.bytes(ADAF_FIELDS_LEN, what)?;
         let mut bits = BitReader::new(fields);
         let selective_encryption = bits
             .read_bool("selective_encryption")
@@ -722,7 +722,7 @@ impl<'a> Parse<'a> for AuFormatBox {
             reserved_bits,
             reserved: fields[U8_LEN],
             iv_length: fields[U8_LEN + U8_LEN],
-            trailing: body[cursor..].to_vec(),
+            trailing: body[r.position()..].to_vec(),
         })
     }
 }

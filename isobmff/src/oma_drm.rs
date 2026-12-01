@@ -374,20 +374,18 @@ impl<'a> Parse<'a> for GroupIdBox {
         let what = "grpi";
         let (version, flags, body) = full_box_body(bytes, &GRPI, what)?;
         let group_id_len = usize::from(Reader::at(body, 0).u16(what)?);
-        let mut cursor = U16_LEN;
-        let gk_encryption_method =
-            EncryptionMethod::from_value(take(body, &mut cursor, U8_LEN, what)?[0]);
-        let gk_len = usize::from(Reader::at(body, cursor).u16(what)?);
-        cursor += U16_LEN;
-        let group_id = take(body, &mut cursor, group_id_len, what)?.to_vec();
-        let group_key = take(body, &mut cursor, gk_len, what)?.to_vec();
+        let mut r = Reader::at(body, U16_LEN);
+        let gk_encryption_method = EncryptionMethod::from_value(r.bytes(U8_LEN, what)?[0]);
+        let gk_len = usize::from(r.u16(what)?);
+        let group_id = r.bytes(group_id_len, what)?.to_vec();
+        let group_key = r.bytes(gk_len, what)?.to_vec();
         Ok(Self {
             version,
             flags,
             gk_encryption_method,
             group_id,
             group_key,
-            trailing: body[cursor..].to_vec(),
+            trailing: body[r.position()..].to_vec(),
         })
     }
 }
@@ -605,22 +603,17 @@ impl<'a> Parse<'a> for CommonHeadersBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "ohdr";
         let (version, flags, body) = full_box_body(bytes, &OHDR, what)?;
-        let mut cursor = 0usize;
-        let encryption_method =
-            EncryptionMethod::from_value(take(body, &mut cursor, U8_LEN, what)?[0]);
-        let padding_scheme = PaddingScheme::from_value(take(body, &mut cursor, U8_LEN, what)?[0]);
-        let plaintext_length = Reader::at(body, cursor).u64(what)?;
-        cursor += U64_LEN;
-        let content_id_len = usize::from(Reader::at(body, cursor).u16(what)?);
-        cursor += U16_LEN;
-        let rights_issuer_len = usize::from(Reader::at(body, cursor).u16(what)?);
-        cursor += U16_LEN;
-        let textual_len = usize::from(Reader::at(body, cursor).u16(what)?);
-        cursor += U16_LEN;
-        let content_id = take(body, &mut cursor, content_id_len, what)?.to_vec();
-        let rights_issuer_url = take(body, &mut cursor, rights_issuer_len, what)?.to_vec();
-        let textual_headers = TextualHeaders::parse(take(body, &mut cursor, textual_len, what)?);
-        let (boxes, trailing) = capture_children(&body[cursor..]).into_parts();
+        let mut r = Reader::at(body, 0usize);
+        let encryption_method = EncryptionMethod::from_value(r.bytes(U8_LEN, what)?[0]);
+        let padding_scheme = PaddingScheme::from_value(r.bytes(U8_LEN, what)?[0]);
+        let plaintext_length = r.u64(what)?;
+        let content_id_len = usize::from(r.u16(what)?);
+        let rights_issuer_len = usize::from(r.u16(what)?);
+        let textual_len = usize::from(r.u16(what)?);
+        let content_id = r.bytes(content_id_len, what)?.to_vec();
+        let rights_issuer_url = r.bytes(rights_issuer_len, what)?.to_vec();
+        let textual_headers = TextualHeaders::parse(r.bytes(textual_len, what)?);
+        let (boxes, trailing) = capture_children(&body[r.position()..]).into_parts();
         let extended_headers = boxes
             .into_iter()
             .map(|opaque| {
@@ -778,8 +771,8 @@ impl<'a> Parse<'a> for AuFormatBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "odaf";
         let (version, flags, body) = full_box_body(bytes, &ODAF, what)?;
-        let mut cursor = 0usize;
-        let fields = take(body, &mut cursor, ODAF_LEN, what)?;
+        let mut r = Reader::at(body, 0usize);
+        let fields = r.bytes(ODAF_LEN, what)?;
         Ok(Self {
             version,
             flags,
@@ -787,7 +780,7 @@ impl<'a> Parse<'a> for AuFormatBox {
             reserved: fields[0] & ODAF_RESERVED_MASK,
             key_indicator_length: fields[1],
             iv_length: fields[ODAF_LEN - 1],
-            trailing: body[cursor..].to_vec(),
+            trailing: body[r.position()..].to_vec(),
         })
     }
 }
@@ -1084,13 +1077,13 @@ impl UriUserDataBox {
     pub fn parse_body(kind: UriUserDataKind, body: &[u8]) -> Result<Self> {
         let what = "icnu/infu";
         let version = *body.first().ok_or(Error::InvalidInput(what))?;
-        let mut cursor = 0usize;
-        let head = take(body, &mut cursor, FULLBOX_EXTRA_SIZE, what)?;
+        let mut r = Reader::at(body, 0usize);
+        let head = r.bytes(FULLBOX_EXTRA_SIZE, what)?;
         Ok(Self {
             kind,
             version,
             flags: Reader::at(head, U8_LEN).u24("u24 field")?,
-            uri: body[cursor..].to_vec(),
+            uri: body[r.position()..].to_vec(),
         })
     }
 }
@@ -1357,14 +1350,14 @@ impl<'a> Parse<'a> for ContentObjectBox {
         let (version, flags, body) = full_box_body(bytes, &ODDA, what)?;
         let data_len = usize::try_from(Reader::at(body, 0).u64(what)?)
             .map_err(|_| Error::InvalidInput(what))?;
-        let mut cursor = U64_LEN;
-        let data = take(body, &mut cursor, data_len, what)?.to_vec();
+        let mut r = Reader::at(body, U64_LEN);
+        let data = r.bytes(data_len, what)?.to_vec();
         Ok(Self {
             largesize: item.has_largesize(),
             version,
             flags,
             data,
-            trailing: body[cursor..].to_vec(),
+            trailing: body[r.position()..].to_vec(),
         })
     }
 }
@@ -1596,14 +1589,14 @@ impl<'a> Parse<'a> for TransactionTrackingBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "odtt";
         let (version, flags, body) = full_box_body(bytes, &ODTT, what)?;
-        let mut cursor = 0usize;
+        let mut r = Reader::at(body, 0usize);
         let mut transaction_id = [0u8; TRANSACTION_ID_LEN];
-        transaction_id.copy_from_slice(take(body, &mut cursor, TRANSACTION_ID_LEN, what)?);
+        transaction_id.copy_from_slice(r.bytes(TRANSACTION_ID_LEN, what)?);
         Ok(Self {
             version,
             flags,
             transaction_id,
-            trailing: body[cursor..].to_vec(),
+            trailing: body[r.position()..].to_vec(),
         })
     }
 }
