@@ -167,7 +167,7 @@ async fn our_caller_to_libsrt_listener() {
             format!("127.0.0.1:{listen_port}")
                 .parse::<SocketAddr>()
                 .unwrap(),
-            SrtSocketConfig::new(HandshakeConfig::default()),
+            SrtSocketConfig::new(HandshakeConfig::default(), crate::io_support::io_config()),
         )
         .await
         .expect("connect to libsrt");
@@ -208,6 +208,7 @@ async fn libsrt_caller_to_our_listener() {
             SrtSocketConfig::new(
                 HandshakeConfig::default()
                     .with_latency(Duration::from_millis(u64::from(LATENCY_MS))),
+                crate::io_support::io_config(),
             ),
         )
         .await

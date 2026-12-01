@@ -28,6 +28,8 @@ pub mod listener;
 pub mod livecc;
 pub mod packet;
 pub mod rendezvous;
+#[cfg(test)]
+mod test_support;
 pub mod tsbpd;
 
 #[cfg(feature = "std")]

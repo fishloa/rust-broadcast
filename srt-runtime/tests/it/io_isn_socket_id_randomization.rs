@@ -37,7 +37,11 @@ async fn capture_induction(config: HandshakeConfig) -> (u32, u32) {
     let peer_addr = fake_peer.local_addr().expect("fake peer addr");
 
     let connect_task = tokio::spawn(async move {
-        let _ = SrtSocket::connect(peer_addr, SrtSocketConfig::new(config)).await;
+        let _ = SrtSocket::connect(
+            peer_addr,
+            SrtSocketConfig::new(config, crate::io_support::io_config()),
+        )
+        .await;
     });
 
     let mut buf = [0u8; 1500];

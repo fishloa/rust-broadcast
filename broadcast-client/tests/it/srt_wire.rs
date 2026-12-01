@@ -60,6 +60,7 @@ fn the_caller_plays_a_srt_runtime_listener_stream_exactly() {
                 SrtSocketConfig::new(
                     HandshakeConfig::default()
                         .with_latency(Duration::from_millis(u64::from(LOCAL_SRT_LATENCY_MS))),
+                    srt_io_config(),
                 ),
             )
             .await
@@ -380,4 +381,29 @@ fn libsrt_retransmissions_repair_a_lossy_link() {
         stats.lost * 4 <= dropped,
         "libsrt's retransmissions must recover most of the {dropped} dropped packets: {stats:?}"
     );
+}
+
+fn srt_io_config() -> srt_runtime::io::IoConfig {
+    use core::time::Duration;
+    srt_runtime::io::IoConfig::new(
+        1500,
+        broadcast_common::timeouts::Timeouts::new(
+            Duration::from_secs(10),
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+        ),
+        srt_runtime::link::LinkCadence {
+            handshake_retransmit: Duration::from_millis(250),
+            keepalive: Duration::from_secs(1),
+            km_resend: Duration::from_millis(500),
+            kmreq_min_interval: Duration::from_millis(100),
+        },
+        srt_runtime::io::ListenerLimits {
+            max_pending: 1024,
+            pending_tick: Duration::from_millis(100),
+            cookie_key_rotation: Duration::from_secs(60),
+            recent_accept_ttl: Duration::from_secs(10),
+        },
+    )
 }

@@ -26,7 +26,7 @@
 use core::time::Duration;
 
 use srt_runtime::handshake_sm::HandshakeConfig;
-use srt_runtime::io::{IoConfig, SrtListener, SrtSocket, SrtSocketConfig};
+use srt_runtime::io::{SrtListener, SrtSocket};
 use tokio::net::UdpSocket as TokioUdpSocket;
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -44,7 +44,7 @@ fn payload(stream: u8, i: usize) -> Vec<u8> {
 async fn two_concurrent_callers_do_not_cross_talk() {
     tokio::time::timeout(TEST_TIMEOUT, async {
         let listener_addr = "127.0.0.1:0".parse::<std::net::SocketAddr>().unwrap();
-        let mut listener = SrtListener::bind(listener_addr, SrtSocketConfig::default())
+        let mut listener = SrtListener::bind(listener_addr, crate::io_support::socket_config())
             .await
             .expect("listener bind");
         let bound_addr = listener.local_addr().expect("listener local addr");
@@ -71,14 +71,20 @@ async fn two_concurrent_callers_do_not_cross_talk() {
             SrtSocket::connect_from_socket(
                 sock_a,
                 bound_addr,
-                srt_runtime::io::SrtSocketConfig::new(HandshakeConfig::default())
-                    .with_io(IoConfig::default())
+                srt_runtime::io::SrtSocketConfig::new(
+                    HandshakeConfig::default(),
+                    crate::io_support::io_config()
+                )
+                .with_io(crate::io_support::io_config())
             ),
             SrtSocket::connect_from_socket(
                 sock_b,
                 bound_addr,
-                srt_runtime::io::SrtSocketConfig::new(HandshakeConfig::default())
-                    .with_io(IoConfig::default())
+                srt_runtime::io::SrtSocketConfig::new(
+                    HandshakeConfig::default(),
+                    crate::io_support::io_config()
+                )
+                .with_io(crate::io_support::io_config())
             ),
         );
         let mut caller_a = caller_a.expect("caller A connect");

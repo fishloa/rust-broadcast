@@ -88,15 +88,21 @@ async fn sustained_volume_clears_twice_the_pre_fix_pacing_ceiling() {
     tokio::time::timeout(TEST_TIMEOUT, async {
         let listener_addr = "127.0.0.1:0".parse::<std::net::SocketAddr>().unwrap();
         let config = HandshakeConfig::default().with_latency(LATENCY);
-        let mut listener = SrtListener::bind(listener_addr, SrtSocketConfig::new(config.clone()))
-            .await
-            .expect("listener bind");
+        let mut listener = SrtListener::bind(
+            listener_addr,
+            SrtSocketConfig::new(config.clone(), crate::io_support::io_config()),
+        )
+        .await
+        .expect("listener bind");
         let bound_addr = listener.local_addr().expect("listener local addr");
 
         let accept_jh = tokio::spawn(async move { listener.accept().await.expect("accept") });
-        let mut caller = SrtSocket::connect(bound_addr, SrtSocketConfig::new(config))
-            .await
-            .expect("caller connect");
+        let mut caller = SrtSocket::connect(
+            bound_addr,
+            SrtSocketConfig::new(config, crate::io_support::io_config()),
+        )
+        .await
+        .expect("caller connect");
         let mut receiver = accept_jh.await.expect("join accept");
 
         // Exactly what a sustained TARGET_BITS_PER_SEC feed would produce

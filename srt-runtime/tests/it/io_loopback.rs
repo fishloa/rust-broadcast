@@ -30,9 +30,12 @@ async fn loopback_call_to_recv() {
         // --- Listener ---
         let listener_addr = "127.0.0.1:0".parse::<std::net::SocketAddr>().unwrap();
         let listener_config = HandshakeConfig::default().with_initial_seq_number(LISTENER_ISN);
-        let mut listener = SrtListener::bind(listener_addr, SrtSocketConfig::new(listener_config))
-            .await
-            .expect("listener bind");
+        let mut listener = SrtListener::bind(
+            listener_addr,
+            SrtSocketConfig::new(listener_config, crate::io_support::io_config()),
+        )
+        .await
+        .expect("listener bind");
 
         let bound_addr = listener.local_addr().expect("listener local addr");
 
@@ -42,9 +45,12 @@ async fn loopback_call_to_recv() {
         // Spawn the listener accept in a background task.
         let jh = tokio::spawn(async move { listener.accept().await.expect("listener accept") });
 
-        let mut caller = SrtSocket::connect(bound_addr, SrtSocketConfig::new(caller_config))
-            .await
-            .expect("caller connect");
+        let mut caller = SrtSocket::connect(
+            bound_addr,
+            SrtSocketConfig::new(caller_config, crate::io_support::io_config()),
+        )
+        .await
+        .expect("caller connect");
 
         // Wait for the accepted socket.
         let mut receiver = jh.await.expect("join listener");

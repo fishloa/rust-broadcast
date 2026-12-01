@@ -88,7 +88,9 @@ async fn an_srt_listener_route_serves_a_published_stream() {
         let cfg = HandshakeConfig::default();
         let mut sock = None;
         for _ in 0..400 {
-            match SrtSocket::connect(srt_addr, SrtSocketConfig::new(cfg.clone())).await {
+            match SrtSocket::connect(srt_addr, SrtSocketConfig::new(cfg.clone(), srt_io_config()))
+                .await
+            {
                 Ok(s) => {
                     sock = Some(s);
                     break;
@@ -120,4 +122,29 @@ async fn an_srt_listener_route_serves_a_published_stream() {
 
     publisher.abort();
     server.abort();
+}
+
+fn srt_io_config() -> srt_runtime::io::IoConfig {
+    use core::time::Duration;
+    srt_runtime::io::IoConfig::new(
+        1500,
+        broadcast_common::timeouts::Timeouts::new(
+            Duration::from_secs(10),
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+        ),
+        srt_runtime::link::LinkCadence {
+            handshake_retransmit: Duration::from_millis(250),
+            keepalive: Duration::from_secs(1),
+            km_resend: Duration::from_millis(500),
+            kmreq_min_interval: Duration::from_millis(100),
+        },
+        srt_runtime::io::ListenerLimits {
+            max_pending: 1024,
+            pending_tick: Duration::from_millis(100),
+            cookie_key_rotation: Duration::from_secs(60),
+            recent_accept_ttl: Duration::from_secs(10),
+        },
+    )
 }

@@ -74,7 +74,35 @@ use broadcast_common::Timestamp;
 use media_plane::ingress::{Dialer, HandshakePolicy, IngestDriver};
 use media_plane::trunk::TrunkConfig;
 use srt_runtime::HandshakeConfig;
-use srt_runtime::io::{SrtListener, SrtSocket, SrtSocketConfig};
+use srt_runtime::io::{IoConfig, ListenerLimits, SrtListener, SrtSocket, SrtSocketConfig};
+use srt_runtime::link::LinkCadence;
+
+const SRT_DATAGRAM_BYTES: usize = 1500;
+const SRT_CADENCE: LinkCadence = LinkCadence {
+    handshake_retransmit: Duration::from_millis(250),
+    keepalive: Duration::from_secs(1),
+    km_resend: Duration::from_millis(500),
+    kmreq_min_interval: Duration::from_millis(100),
+};
+const SRT_LISTENER: ListenerLimits = ListenerLimits {
+    max_pending: 1024,
+    pending_tick: Duration::from_millis(100),
+    cookie_key_rotation: Duration::from_secs(60),
+    recent_accept_ttl: Duration::from_secs(10),
+};
+const SRT_TIMEOUTS: broadcast_common::timeouts::Timeouts =
+    broadcast_common::timeouts::Timeouts::new(
+        Duration::from_secs(10),
+        Duration::from_secs(5),
+        Duration::from_secs(5),
+        Duration::from_secs(5),
+    );
+
+/// The tokio adapter's sizes, timers and listener bounds every SRT socket of this crate runs
+/// with.
+pub(crate) fn io_config() -> IoConfig {
+    IoConfig::new(SRT_DATAGRAM_BYTES, SRT_TIMEOUTS, SRT_CADENCE, SRT_LISTENER)
+}
 use tokio::sync::{Mutex, OnceCell};
 
 use crate::error::{MultimuxError, Result};
@@ -193,12 +221,15 @@ impl SrtRoute {
         let cfg = self.handshake_config();
         self.listener
             .get_or_try_init(|| async {
-                SrtListener::bind(listen.as_str(), SrtSocketConfig::new(cfg.clone()))
-                    .await
-                    .map(|l| Arc::new(Mutex::new(l)))
-                    .map_err(|e| MultimuxError::Connect {
-                        reason: format!("srt: bind {listen}: {e}"),
-                    })
+                SrtListener::bind(
+                    listen.as_str(),
+                    SrtSocketConfig::new(cfg.clone(), io_config()),
+                )
+                .await
+                .map(|l| Arc::new(Mutex::new(l)))
+                .map_err(|e| MultimuxError::Connect {
+                    reason: format!("srt: bind {listen}: {e}"),
+                })
             })
             .await
             .cloned()
@@ -519,7 +550,8 @@ mod tests {
             let cfg = HandshakeConfig::default();
             let mut sock = None;
             for _ in 0..200 {
-                match SrtSocket::connect(addr, SrtSocketConfig::new(cfg.clone())).await {
+                match SrtSocket::connect(addr, SrtSocketConfig::new(cfg.clone(), io_config())).await
+                {
                     Ok(s) => {
                         sock = Some(s);
                         break;
@@ -612,7 +644,8 @@ mod tests {
             let cfg = HandshakeConfig::default();
             let mut sock = None;
             for _ in 0..200 {
-                match SrtSocket::connect(addr, SrtSocketConfig::new(cfg.clone())).await {
+                match SrtSocket::connect(addr, SrtSocketConfig::new(cfg.clone(), io_config())).await
+                {
                     Ok(s) => {
                         sock = Some(s);
                         break;
@@ -673,9 +706,12 @@ mod tests {
     #[tokio::test]
     async fn loopback_srt_caller_connects_and_yields_samples() {
         let listener_addr = "127.0.0.1:0".parse::<std::net::SocketAddr>().unwrap();
-        let mut listener = SrtListener::bind(listener_addr, SrtSocketConfig::default())
-            .await
-            .expect("listener bind");
+        let mut listener = SrtListener::bind(
+            listener_addr,
+            SrtSocketConfig::new(HandshakeConfig::default(), io_config()),
+        )
+        .await
+        .expect("listener bind");
         let bound_addr = listener.local_addr().expect("listener local addr");
 
         let ts_bytes = build_ts_bytes(TrackId::new(1), 0xBB, 40);
@@ -736,6 +772,7 @@ mod tests {
             SrtSocketConfig::new(
                 HandshakeConfig::default()
                     .with_latency(Duration::from_millis(u64::from(LOW_LATENCY_MS))),
+                io_config(),
             ),
         )
         .await
@@ -803,9 +840,12 @@ mod tests {
         const READ_TIMEOUT: Duration = Duration::from_secs(2);
 
         let listener_addr = "127.0.0.1:0".parse::<std::net::SocketAddr>().unwrap();
-        let mut listener = SrtListener::bind(listener_addr, SrtSocketConfig::default())
-            .await
-            .expect("listener bind");
+        let mut listener = SrtListener::bind(
+            listener_addr,
+            SrtSocketConfig::new(HandshakeConfig::default(), io_config()),
+        )
+        .await
+        .expect("listener bind");
         let bound_addr = listener.local_addr().expect("listener local addr");
 
         let ts_bytes = build_ts_bytes(TrackId::new(1), 0xCC, 10);
@@ -961,13 +1001,17 @@ mod tests {
     async fn accepted_pair() -> (SrtSocket, SrtSocket) {
         let mut listener = SrtListener::bind(
             "127.0.0.1:0",
-            SrtSocketConfig::new(HandshakeConfig::default()),
+            SrtSocketConfig::new(HandshakeConfig::default(), io_config()),
         )
         .await
         .expect("listener");
         let addr = listener.local_addr().expect("addr");
         let caller = tokio::spawn(async move {
-            SrtSocket::connect(addr, SrtSocketConfig::new(HandshakeConfig::default())).await
+            SrtSocket::connect(
+                addr,
+                SrtSocketConfig::new(HandshakeConfig::default(), io_config()),
+            )
+            .await
         });
         let accepted = listener.accept().await.expect("accepted");
         let caller = caller
@@ -1032,7 +1076,7 @@ mod tests {
     async fn a_clean_srt_listener_shutdown_ends_run_srt_caller_with_ok() {
         let listener = SrtListener::bind(
             "127.0.0.1:0",
-            SrtSocketConfig::new(HandshakeConfig::default()),
+            SrtSocketConfig::new(HandshakeConfig::default(), io_config()),
         )
         .await
         .expect("listener");

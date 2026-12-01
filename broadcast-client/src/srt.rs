@@ -20,6 +20,15 @@ pub const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(3);
 /// idle timeout.
 pub const DEFAULT_PEER_IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Default [`SrtCallerConfig::cadence`]: a 250 ms handshake retransmit, a 1 s Keep-Alive, a
+/// 500 ms key-material resend and a 100 ms KMREQ floor.
+pub const DEFAULT_CADENCE: srt_runtime::link::LinkCadence = srt_runtime::link::LinkCadence {
+    handshake_retransmit: Duration::from_millis(250),
+    keepalive: Duration::from_secs(1),
+    km_resend: Duration::from_millis(500),
+    kmreq_min_interval: Duration::from_millis(100),
+};
+
 /// AES key length of an encrypted SRT connection (the stream key the caller generates).
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,7 +148,7 @@ pub struct SrtCallerConfig {
     /// performs no I/O of its own). Defaults: 3 s handshake, 5 s peer idle.
     pub timeouts: Timeouts,
     /// The link's protocol cadence (handshake retransmit, Keep-Alive, key-material resend and
-    /// floor); default `srt_runtime::link::DEFAULT_CADENCE`.
+    /// floor); default [`DEFAULT_CADENCE`].
     pub cadence: srt_runtime::link::LinkCadence,
 }
 
@@ -153,7 +162,7 @@ impl Default for SrtCallerConfig {
             timeouts: Timeouts::default()
                 .with_handshake(DEFAULT_HANDSHAKE_TIMEOUT)
                 .with_read_idle(DEFAULT_PEER_IDLE_TIMEOUT),
-            cadence: srt_runtime::link::DEFAULT_CADENCE,
+            cadence: DEFAULT_CADENCE,
         }
     }
 }

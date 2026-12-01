@@ -99,16 +99,6 @@ pub struct LinkCadence {
     pub kmreq_min_interval: Duration,
 }
 
-/// Libsrt's handshake retransmit (250 ms) and Keep-Alive (1 s), and this crate's KM resend
-/// (500 ms) and KMREQ floor (100 ms): the cadence the tokio adapter and the `broadcast-client`
-/// caller default to. The sans-IO [`CallerParams`] has no default and takes it from its caller.
-pub const DEFAULT_CADENCE: LinkCadence = LinkCadence {
-    handshake_retransmit: Duration::from_millis(250),
-    keepalive: Duration::from_secs(1),
-    km_resend: Duration::from_millis(500),
-    kmreq_min_interval: Duration::from_millis(100),
-};
-
 /// Every time bound a link needs, all chosen by the caller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LinkTimers {
