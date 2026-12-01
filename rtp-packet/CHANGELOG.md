@@ -38,6 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The wire-format contract types now come from `broadcast-core`.
 
+- `payload::av3a::Av3aDepacketizer::new(max_frame_bytes)` takes the caller's frame cap; `Default`, `with_max_frame_bytes` and `DEFAULT_MAX_FRAME_BYTES` are gone (#4489).
+
 ### Added
 
 - `rtcp::Error::{InvalidPaddingCount, InvalidFmt, InvalidPacketType}`, `rtcp::RtcpPadding::from_octets` (padding with a caller-chosen fill) and `rtcp::BLP_BIT_WIDTH`, for `rist-runtime`'s move onto `GenericNack` (#4245).
