@@ -16,6 +16,7 @@ extern crate alloc;
 
 mod error;
 mod pack_header;
+pub mod private_stream;
 pub mod program_stream;
 pub mod program_stream_map;
 #[doc = "Sans-IO pack/PES scanner."]
@@ -29,6 +30,7 @@ pub(crate) const PREFIX_LEN: usize = core::mem::size_of::<u32>() + core::mem::si
 
 pub use error::{Error, Result};
 pub use pack_header::PackHeader;
+pub use private_stream::{PrivateStream1Header, SubstreamId};
 pub use program_stream_map::{EsMapEntry, ProgramStreamMap};
 pub use scan::{PsEvent, PsLimits, PsScanner};
 pub use scr::Scr;

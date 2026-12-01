@@ -183,6 +183,12 @@ test = false
 doc  = false
 
 [[bin]]
+name = "mpeg_ps_private_stream"
+path = "fuzz_targets/mpeg_ps_private_stream.rs"
+test = false
+doc  = false
+
+[[bin]]
 name = "scte104"
 path = "fuzz_targets/scte104.rs"
 test = false

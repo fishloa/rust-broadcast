@@ -24,6 +24,7 @@ with `Error::Mpeg1NotSupported`, never mis-parsed as corrupt data.
 | Standard | Edition | Scope | Status | Notes |
 |---|---|---|---|---|
 | ITU-T H.222.0 / ISO/IEC 13818-1, *Systems* | H.222.0 v9 (08/2023), verified against the vendored copy | §2.5 Program Stream: pack header (§2.5.3.3), system header (Table 2-40, incl. per-stream P-STD buffer bounds and `stream_id_extension`), Program Stream Map (§2.5.4, Table 2-41, CRC-32), `MPEG_program_end_code`; PES via `mpeg-pes` | Full for the listed syntax | The Program Stream Directory is not implemented; PSM `program_stream_info` and per-stream descriptors are `mpeg_ts::descriptor_loop::RawDescriptorLoop` (framed, never decoded here). |
+| DVD-Video `private_stream_1` substream header (de facto) | two public descriptions plus real files, recorded in the private repo (`specs-verified/mpeg/mpeg-ps/private-stream-1-substream-defacto.md`) | `private_stream::PrivateStream1Header`: `sub_stream_id` (`SubstreamId`: subpicture, AC-3, DTS, LPCM), `number_of_frame_headers`, `first_access_unit_pointer`, and the three LPCM parameter bytes (`LpcmParameters`) | Full for the header; payloads are not decoded | Not in ISO/IEC 13818-1 (§2.4.3.7 leaves the bytes user definable). Round-trips byte-exact on real AC-3, DTS and LPCM files. |
 | ISO/IEC 11172-1 (MPEG-1 Systems) | not vendored (unverified) | Detection of the MPEG-1 pack layout only | Not implemented | Reported as `Error::Mpeg1NotSupported`. |
 
 ## Feature flags
