@@ -1463,7 +1463,7 @@ pub struct RenditionSibling {
 /// # use transmux::Container;
 /// # use media_plane::trunk::{Trunk, TrunkConfig};
 /// # let nz = |n: usize| NonZeroUsize::new(n).unwrap();
-/// # let trunk = Arc::new(Trunk::new(TrunkConfig::default().with_timed_capacity(nz(16)).with_sparse_capacity(nz(4)).with_segment_capacity(nz(8)).with_event_capacity(nz(4)).with_part_capacity(nz(16))));
+/// # let trunk = Arc::new(Trunk::new(media_plane::trunk::TrunkConfig::new(media_plane::trunk::TrunkLimits { timed_capacity: nz(16), sparse_capacity: nz(4), segment_capacity: nz(8), event_capacity: nz(4), part_capacity: nz(16), waiter_capacity: nz(1024) })));
 /// let classic_ts = HlsOrigin::new(
 ///     HlsOriginConfig::new(Arc::clone(&trunk), core::time::Duration::from_secs(6), nz(4), 7, 16, isobmff::Limits {
 ///         max_depth: 16,
@@ -4296,7 +4296,7 @@ mod tests {
     }
 
     use super::*;
-    use media_plane::trunk::{EventAnchor, TrunkConfig};
+    use media_plane::trunk::EventAnchor;
     use std::time::{Duration, Instant};
     use timed_metadata::{MediaTime, TimeAnchor};
 
@@ -4309,7 +4309,7 @@ mod tests {
     /// pre-#873 test in this module (regression guard).
     fn make_origin() -> (Arc<Trunk>, HlsOrigin, media_plane::trunk::SegmentWriter) {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            test_harness::plane::trunk_config()
                 .with_timed_capacity(nz(64))
                 .with_sparse_capacity(nz(8))
                 .with_segment_capacity(nz(8))
@@ -4375,7 +4375,7 @@ mod tests {
         );
 
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            test_harness::plane::trunk_config()
                 .with_timed_capacity(nz(64))
                 .with_sparse_capacity(nz(8))
                 .with_segment_capacity(nz(8))
@@ -4608,7 +4608,7 @@ mod tests {
 
     fn make_cold_origin(hold: bool) -> (Arc<Trunk>, HlsOrigin, media_plane::trunk::SegmentWriter) {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            test_harness::plane::trunk_config()
                 .with_timed_capacity(nz(64))
                 .with_sparse_capacity(nz(8))
                 .with_segment_capacity(nz(8))
@@ -4686,7 +4686,7 @@ mod tests {
     fn hold_cold_playlist_defaults_on() {
         const { assert!(HOLD_COLD_PLAYLIST_DEFAULT) };
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            test_harness::plane::trunk_config()
                 .with_timed_capacity(nz(64))
                 .with_sparse_capacity(nz(8))
                 .with_segment_capacity(nz(8))
@@ -4781,7 +4781,7 @@ mod tests {
     #[test]
     fn cold_iframe_playlist_request_is_answered_once_a_segment_closes() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            test_harness::plane::trunk_config()
                 .with_timed_capacity(nz(64))
                 .with_sparse_capacity(nz(8))
                 .with_segment_capacity(nz(8))
@@ -5502,7 +5502,7 @@ mod tests {
     #[test]
     fn configured_target_duration_is_a_duration() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            test_harness::plane::trunk_config()
                 .with_timed_capacity(nz(64))
                 .with_sparse_capacity(nz(8))
                 .with_segment_capacity(nz(8))
@@ -5704,7 +5704,7 @@ mod tests {
         low_latency_ms: Option<u32>,
     ) -> (Arc<Trunk>, HlsOrigin, media_plane::trunk::SegmentWriter) {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            test_harness::plane::trunk_config()
                 .with_timed_capacity(nz(64))
                 .with_sparse_capacity(nz(8))
                 .with_segment_capacity(nz(8))
@@ -6190,7 +6190,7 @@ mod tests {
     #[test]
     fn new_rejects_an_invalid_required_value() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            test_harness::plane::trunk_config()
                 .with_timed_capacity(nz(64))
                 .with_sparse_capacity(nz(8))
                 .with_segment_capacity(nz(8))

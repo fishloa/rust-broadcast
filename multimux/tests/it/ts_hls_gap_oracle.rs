@@ -25,7 +25,7 @@ use tower::ServiceExt;
 
 use media_plane::ProgramId;
 use media_plane::segmenter::ProgramSegmenter;
-use media_plane::trunk::{RetentionClass, Trunk, TrunkConfig, TrunkWriter};
+use media_plane::trunk::{RetentionClass, Trunk, TrunkWriter};
 use multimux::origin::{AppState, router};
 use multimux::output::Output;
 use multimux::output::hls::HlsOutput;
@@ -106,7 +106,7 @@ impl Rig {
         assert!(!tracks.is_empty(), "fixture carries muxable media");
 
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            test_harness::plane::trunk_config()
                 .with_timed_capacity(nz(RING))
                 .with_sparse_capacity(nz(SIDE_RINGS))
                 .with_segment_capacity(nz(WINDOW_SEGMENTS))

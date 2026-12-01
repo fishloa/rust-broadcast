@@ -15,7 +15,7 @@ use compliance_probe::metric_names::{
     SCTE35_PTS_IN_PAST_TOTAL, SCTE35_UNRESOLVED_ANCHOR_TOTAL,
 };
 use compliance_probe::trunk_bridge::TrunkBridge;
-use media_plane::{EventAnchor, Trunk, TrunkConfig};
+use media_plane::{EventAnchor, Trunk};
 use metrics_exporter_prometheus::{PrometheusBuilder, PrometheusHandle};
 use timed_metadata::{EventKind, MediaTime, SourcePayload, TimedEvent};
 
@@ -60,7 +60,7 @@ fn delta(before: &str, after: &str, name: &str) -> f64 {
 fn small_trunk(event_capacity: usize) -> Arc<Trunk> {
     let nz = |n: usize| NonZeroUsize::new(n).expect("a non-zero capacity");
     Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(8))
             .with_sparse_capacity(nz(8))
             .with_segment_capacity(nz(8))

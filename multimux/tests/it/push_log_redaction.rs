@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 use crate::support::shared_it::nz;
-use media_plane::trunk::{Trunk, TrunkConfig};
+use media_plane::trunk::Trunk;
 use multimux::config::{PushFormat, ReconnectPolicy};
 use multimux::push::{
     PushTransport, RtmpTransport, RtmpTransportConfig, RtspTransport, RtspTransportConfig,
@@ -55,7 +55,7 @@ where
     T::Config: Send + 'static,
 {
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(1))
             .with_sparse_capacity(nz(1))
             .with_segment_capacity(nz(1))

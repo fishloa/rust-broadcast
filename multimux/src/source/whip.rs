@@ -665,7 +665,7 @@ async fn serve_read_load_inner(
     let run_task = tokio::spawn(async move {
         let _ = run_whip(
             &route_clone,
-            TrunkConfig::default()
+            crate::source::base_trunk_config()
                 .with_timed_capacity(NonZeroUsize::new(HARNESS_TIMED_SLOTS).unwrap())
                 .with_sparse_capacity(NonZeroUsize::new(HARNESS_SPARSE_SLOTS).unwrap())
                 .with_segment_capacity(NonZeroUsize::new(HARNESS_SEGMENT_SLOTS).unwrap())
@@ -1895,7 +1895,7 @@ pub(crate) async fn run_whip_with_clock(
                 accept_rx: Arc::clone(&infra.accept_rx),
                 max_sessions: route.max_sessions,
             },
-            media_plane::IngestConfig::new(handshake).with_trunk(trunk_config),
+            crate::source::base_ingest_config(handshake).with_trunk(trunk_config),
         ),
         start,
     );

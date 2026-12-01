@@ -1072,7 +1072,7 @@ mod tests {
         AVCConfigurationBox, DecoderConfigDescriptor, DecoderSpecificInfo, ESDescriptor, EsdsBox,
         SLConfigDescriptor,
     };
-    use media_plane::TrunkConfig;
+
     use media_plane::trunk::SegmentEntry;
     use transmux::avc_config_from_sprop;
     use transmux::ll_hls::LlHlsSegmenter;
@@ -1200,7 +1200,7 @@ mod tests {
 
     fn trunk() -> Arc<Trunk> {
         Trunk::new(
-            TrunkConfig::default()
+            test_harness::plane::trunk_config()
                 .with_timed_capacity(NonZeroUsize::new(8).expect("non-zero"))
                 .with_sparse_capacity(NonZeroUsize::new(8).expect("non-zero"))
                 .with_segment_capacity(NonZeroUsize::new(8).expect("non-zero"))
@@ -1212,7 +1212,7 @@ mod tests {
     /// A trunk whose segment log holds every test segment.
     fn big_trunk() -> Arc<Trunk> {
         Trunk::new(
-            TrunkConfig::default()
+            test_harness::plane::trunk_config()
                 .with_timed_capacity(NonZeroUsize::new(64).expect("non-zero"))
                 .with_sparse_capacity(NonZeroUsize::new(64).expect("non-zero"))
                 .with_segment_capacity(NonZeroUsize::new(64).expect("non-zero"))

@@ -21,7 +21,7 @@ fn timescale(value: u32) -> Timescale {
 }
 
 use crate::support::shared_it::nz;
-use media_plane::trunk::{RetentionClass, Trunk, TrunkConfig};
+use media_plane::trunk::{RetentionClass, Trunk};
 use multimux::config::{PushFormat, ReconnectPolicy};
 use multimux::push::{RtmpTransport, RtmpTransportConfig, drive_push};
 use rtmp_runtime::server::{ServerEvent, ServerSession};
@@ -67,7 +67,7 @@ async fn drive_push_negotiates_and_carries_only_flv_compatible_tracks() {
     // three tracks: the fixture's real AVC + AAC, plus one opaque track
     // `drive_push` must negotiate around, never attempt to frame.
     let trunk: Arc<Trunk> = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(256))
             .with_sparse_capacity(nz(64))
             .with_segment_capacity(nz(8))

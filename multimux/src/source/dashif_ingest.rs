@@ -455,7 +455,7 @@ pub async fn run_dashif_ingest(
     let pump_handle = tokio::spawn(async move {
         let mut driver = IngestDriver::new(
             TolerantSession::new(ingest_config),
-            media_plane::IngestConfig::new(handshake).with_trunk(trunk_config),
+            crate::source::base_ingest_config(handshake).with_trunk(trunk_config),
         );
         let mut progress = DriverProgress::new();
         let mut rx = rx;
@@ -1147,7 +1147,7 @@ mod tests {
 
     fn ingest_trunk_config() -> TrunkConfig {
         let nz = |n: usize| std::num::NonZeroUsize::new(n).expect("a non-zero capacity");
-        TrunkConfig::default()
+        crate::source::base_trunk_config()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(16))
             .with_segment_capacity(nz(8))

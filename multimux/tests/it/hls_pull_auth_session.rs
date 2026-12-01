@@ -27,7 +27,7 @@ use axum::response::{IntoResponse, Response};
 use broadcast_auth::{AuthResult, Credentials, RequestContext, Verifier};
 use broadcast_common::Timestamp;
 use media_plane::ingress::HandshakePolicy;
-use media_plane::trunk::{SampleCursorItem, TrunkConfig};
+use media_plane::trunk::SampleCursorItem;
 use multimux::route::RouteHandle;
 use multimux::source::hls_pull::{HlsPullRoute, run_hls_pull};
 
@@ -227,7 +227,7 @@ async fn played_samples(
             .with_part_target(Duration::from_millis(u64::from(ROUTE_PART_TARGET_MS)))
             .with_window_segments(ROUTE_WINDOW_SEGMENTS),
     ));
-    let config = TrunkConfig::default()
+    let config = test_harness::plane::trunk_config()
         .with_timed_capacity(nz(TIMED_RING))
         .with_sparse_capacity(nz(RING))
         .with_segment_capacity(nz(RING))

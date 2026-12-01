@@ -192,13 +192,11 @@
 //! many programs a flood announces, which the accompanying flood test
 //! proves directly.
 //!
-//! **Default: [`DEFAULT_MAX_PROGRAMS`].** A real DVB MPTS typically carries a
-//! single-digit to low-tens program count; ATSC and cable multiplexes can run
-//! somewhat higher (a handful of dozens is a realistic outer bound for a
-//! legitimate stream). [`DEFAULT_MAX_PROGRAMS`]`= 64` sits comfortably above
-//! any legitimate multiplex this project's fixtures or docs describe, while
-//! still capping a hostile "thousands of programs" stream to 64 trunks (320
-//! rings) rather than an unbounded count.
+//! **The caller's number.** A real DVB MPTS typically carries a single-digit to
+//! low-tens program count; ATSC and cable multiplexes can run somewhat higher.
+//! The bound caps a hostile "thousands of programs" stream to `max_programs`
+//! trunks rather than an unbounded count, so the caller sets it above the
+//! largest legitimate multiplex it serves.
 //!
 //! # Establishment is ordinary driving — `dial()` performs no I/O
 //!
@@ -377,25 +375,6 @@ use crate::trunk::{RetentionClass, Trunk, TrunkConfig, TrunkWriter};
 /// its own [`Trunk`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ProgramId(pub u32);
-
-/// Suggested [`IngestDriver`]/[`ListenDriver`] `max_programs` bound — see
-/// [the module docs](self#max_programs-the-fifth-unbounded-allocation-vector-and-why-it-needs-its-own-bound-rather-than-reusing-max_sessions-or-a-trunk-capacity)
-/// for the justification. Not applied automatically (there is no default
-/// constructor for `max_programs` on its own; [`IngestConfig::new`] applies
-/// this value) — a caller overrides it with
-/// [`IngestConfig::with_max_programs`].
-///
-/// Typed [`NonZeroUsize`], not `usize`: every consumer of this constant feeds
-/// it to a `max_programs: NonZeroUsize` parameter, so handing back a plain
-/// `usize` made every call site re-wrap it and made a forgotten wrap a
-/// compile error at the *call*, not here. The default for a `NonZeroUsize`
-/// parameter should already be one.
-pub const DEFAULT_MAX_PROGRAMS: NonZeroUsize = match NonZeroUsize::new(64) {
-    Some(n) => n,
-    // Unreachable: 64 is a non-zero literal. `match` rather than `expect`
-    // keeps this a `const` on the 1.86 MSRV.
-    None => panic!("64 is non-zero"),
-};
 
 /// What an [`IngestSession`]'s [`Stage::poll`] hands back to a driver.
 ///
@@ -783,20 +762,28 @@ pub struct IngestConfig {
     pub trunk: TrunkConfig,
     /// The bound the session's handshake must meet.
     pub handshake: HandshakePolicy,
-    /// Distinct programs one session may announce; see
-    /// [`DEFAULT_MAX_PROGRAMS`].
+    /// Distinct programs one session may announce.
     pub max_programs: NonZeroUsize,
 }
 
 impl IngestConfig {
-    /// Config with the given `handshake`, [`TrunkConfig::default`] and
-    /// [`DEFAULT_MAX_PROGRAMS`].
-    pub fn new(handshake: HandshakePolicy) -> Self {
+    /// Config with the given `handshake`, every program's `trunk` and the
+    /// `max_programs` bound.
+    pub fn new(handshake: HandshakePolicy, trunk: TrunkConfig, max_programs: NonZeroUsize) -> Self {
         IngestConfig {
-            trunk: TrunkConfig::default(),
+            trunk,
             handshake,
-            max_programs: DEFAULT_MAX_PROGRAMS,
+            max_programs,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(handshake: HandshakePolicy) -> Self {
+        IngestConfig::new(
+            handshake,
+            TrunkConfig::for_test(),
+            NonZeroUsize::MIN.saturating_add(63),
+        )
     }
 
     /// Replace [`IngestConfig::trunk`].
@@ -1240,9 +1227,7 @@ pub fn run_dial<D: Dialer>(
     let session = dialer.dial()?;
     Ok(IngestDriver::new(
         session,
-        IngestConfig::new(handshake)
-            .with_trunk(trunk_config)
-            .with_max_programs(max_programs),
+        IngestConfig::new(handshake, trunk_config, max_programs),
     ))
 }
 
@@ -1341,9 +1326,7 @@ impl<D: Dialer> DialSupervisor<D> {
                 self.attempts = 0;
                 DialAttempt::Connected(IngestDriver::new(
                     session,
-                    IngestConfig::new(handshake)
-                        .with_trunk(trunk_config)
-                        .with_max_programs(max_programs),
+                    IngestConfig::new(handshake, trunk_config, max_programs),
                 ))
             }
             Err(e) => {
@@ -1472,9 +1455,7 @@ impl<L: Listener> ListenDriver<L> {
                         id,
                         IngestDriver::new(
                             session,
-                            IngestConfig::new(self.handshake)
-                                .with_trunk(self.trunk_config)
-                                .with_max_programs(self.max_programs),
+                            IngestConfig::new(self.handshake, self.trunk_config, self.max_programs),
                         ),
                     );
                     AcceptOutcome::Admitted(id)
@@ -1908,9 +1889,7 @@ pub fn run_listen<L: Listener>(
 ) -> ListenDriver<L> {
     ListenDriver::new(
         listener,
-        IngestConfig::new(handshake)
-            .with_trunk(trunk_config)
-            .with_max_programs(max_programs),
+        IngestConfig::new(handshake, trunk_config, max_programs),
     )
 }
 
@@ -1935,7 +1914,7 @@ mod tests {
     /// Minimal config every test's `Trunk`s share — capacities are irrelevant
     /// to these tests beyond "large enough that nothing evicts mid-test".
     fn trunk_config() -> TrunkConfig {
-        TrunkConfig::default()
+        TrunkConfig::for_test()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(16))
             .with_segment_capacity(nz(8))
@@ -2343,7 +2322,7 @@ mod tests {
         ])]);
         let mut driver = IngestDriver::new(
             session,
-            IngestConfig::new(handshake())
+            IngestConfig::for_test(handshake())
                 .with_trunk(trunk_config())
                 .with_max_programs(max_programs()),
         );
@@ -2390,7 +2369,7 @@ mod tests {
         ]);
         let mut driver = IngestDriver::new(
             session,
-            IngestConfig::new(handshake())
+            IngestConfig::for_test(handshake())
                 .with_trunk(trunk_config())
                 .with_max_programs(max_programs()),
         );
@@ -2516,7 +2495,7 @@ mod tests {
         let session = ScriptedSession::new(vec![]);
         let mut driver = IngestDriver::new(
             session,
-            IngestConfig::new(handshake())
+            IngestConfig::for_test(handshake())
                 .with_trunk(trunk_config())
                 .with_max_programs(max_programs()),
         );
@@ -2542,7 +2521,7 @@ mod tests {
         let session = ScriptedSession::new(vec![FeedOutcome::Err(FakeError("bad continuity"))]);
         let mut driver = IngestDriver::new(
             session,
-            IngestConfig::new(handshake())
+            IngestConfig::for_test(handshake())
                 .with_trunk(trunk_config())
                 .with_max_programs(max_programs()),
         );
@@ -2560,7 +2539,7 @@ mod tests {
         let session = ScriptedSession::new(vec![]).failing_finish(FakeError("truncated tail"));
         let mut driver = IngestDriver::new(
             session,
-            IngestConfig::new(handshake())
+            IngestConfig::for_test(handshake())
                 .with_trunk(trunk_config())
                 .with_max_programs(max_programs()),
         );
@@ -2592,7 +2571,7 @@ mod tests {
         )]);
         let mut driver = IngestDriver::new(
             session,
-            IngestConfig::new(handshake())
+            IngestConfig::for_test(handshake())
                 .with_trunk(trunk_config())
                 .with_max_programs(max_programs()),
         );
@@ -2626,7 +2605,7 @@ mod tests {
         );
         let mut driver = IngestDriver::new(
             session,
-            IngestConfig::new(handshake())
+            IngestConfig::for_test(handshake())
                 .with_trunk(trunk_config())
                 .with_max_programs(max_programs()),
         );
@@ -2649,7 +2628,7 @@ mod tests {
         let session = ScriptedSession::new(vec![FeedOutcome::Err(FakeError("boom"))]);
         let mut driver = IngestDriver::new(
             session,
-            IngestConfig::new(handshake())
+            IngestConfig::for_test(handshake())
                 .with_trunk(trunk_config())
                 .with_max_programs(max_programs()),
         );
@@ -2762,7 +2741,7 @@ mod tests {
         ])]);
         let mut driver = IngestDriver::new(
             session,
-            IngestConfig::new(handshake())
+            IngestConfig::for_test(handshake())
                 .with_trunk(trunk_config())
                 .with_max_programs(nz(cap)),
         );
@@ -2808,7 +2787,7 @@ mod tests {
         ])]);
         let mut driver = IngestDriver::new(
             session,
-            IngestConfig::new(handshake())
+            IngestConfig::for_test(handshake())
                 .with_trunk(trunk_config())
                 .with_max_programs(nz(cap)),
         );
@@ -2851,7 +2830,7 @@ mod tests {
         ]);
         let mut driver = IngestDriver::new(
             session,
-            IngestConfig::new(handshake())
+            IngestConfig::for_test(handshake())
                 .with_trunk(trunk_config())
                 .with_max_programs(nz(cap)),
         );
@@ -2903,7 +2882,7 @@ mod tests {
         let session = ScriptedSession::new(vec![FeedOutcome::Events(events)]);
         let mut driver = IngestDriver::new(
             session,
-            IngestConfig::new(handshake())
+            IngestConfig::for_test(handshake())
                 .with_trunk(trunk_config())
                 .with_max_programs(nz(cap)),
         );
@@ -3625,7 +3604,7 @@ mod tests {
         let session = ScriptedSession::new(vec![]);
         let mut driver = IngestDriver::new(
             session,
-            IngestConfig::new(HandshakePolicy::establish_by(DEADLINE))
+            IngestConfig::for_test(HandshakePolicy::establish_by(DEADLINE))
                 .with_trunk(trunk_config())
                 .with_max_programs(max_programs()),
         );
@@ -3820,7 +3799,7 @@ mod tests {
     fn ingest_driver_reports_its_bound_and_activity() {
         let mut driver = IngestDriver::new(
             ScriptedSession::new(vec![]),
-            IngestConfig::new(handshake()).with_max_programs(nz(3)),
+            IngestConfig::for_test(handshake()).with_max_programs(nz(3)),
         );
         assert_eq!(driver.max_programs(), nz(3));
         assert!(!driver.took_input(), "a fresh driver heard nothing");

@@ -32,7 +32,7 @@ fn nz(n: usize) -> NonZeroUsize {
 }
 
 fn trunk_config() -> TrunkConfig {
-    TrunkConfig::default()
+    test_harness::plane::trunk_config()
         .with_timed_capacity(nz(65_536))
         .with_sparse_capacity(nz(8))
         .with_segment_capacity(nz(64))
@@ -114,6 +114,7 @@ pub fn record_into(root: std::path::PathBuf) -> Fmp4Recording {
             max_wait: Duration::from_secs(PUBLISH_QUEUE_MAX_WAIT_SECS),
         },
         pending: test_harness::pending_limits(),
+        trunk: test_harness::plane::trunk_limits(),
     })
     .with_container(Container::Fmp4)
     .with_target_duration(Duration::from_secs(2))

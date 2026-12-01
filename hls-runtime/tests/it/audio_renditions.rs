@@ -8,7 +8,7 @@ use broadcast_hls::MasterPlaylist;
 use hls_runtime::server::{
     AudioRenditionDecl, HlsMasterError, HlsOrigin, HlsOriginBuildError, HlsOriginConfig,
 };
-use media_plane::trunk::{Trunk, TrunkConfig};
+use media_plane::trunk::Trunk;
 
 fn nz(n: usize) -> NonZeroUsize {
     NonZeroUsize::new(n).expect("non-zero")
@@ -16,7 +16,7 @@ fn nz(n: usize) -> NonZeroUsize {
 
 fn config() -> HlsOriginConfig {
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(8))
             .with_segment_capacity(nz(8))

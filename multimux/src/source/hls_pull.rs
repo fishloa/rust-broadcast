@@ -129,7 +129,7 @@ pub async fn run_hls_pull(
     )?;
     let driver = IngestDriver::new(
         EventIngest::new(),
-        media_plane::IngestConfig::new(handshake).with_trunk(trunk_config),
+        crate::source::base_ingest_config(handshake).with_trunk(trunk_config),
     );
     let mut sink = tokio::io::sink();
     let err = crate::source::driver::run_ingest_scaffold(
@@ -292,7 +292,7 @@ mod tests {
     }
 
     fn trunk_config() -> TrunkConfig {
-        TrunkConfig::default()
+        crate::source::base_trunk_config()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(16))
             .with_segment_capacity(nz(8))
@@ -506,7 +506,7 @@ mod tests {
                 .with_part_target(std::time::Duration::from_millis(500))
                 .with_window_segments(4),
         ));
-        let config = TrunkConfig::default()
+        let config = crate::source::base_trunk_config()
             .with_timed_capacity(nz(COUNT_TIMED_RING))
             .with_sparse_capacity(nz(16))
             .with_segment_capacity(nz(16))

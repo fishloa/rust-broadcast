@@ -893,7 +893,7 @@ pub async fn serve_for_test_with_read_load() -> (
 fn trunk_config_for_test() -> TrunkConfig {
     use std::num::NonZeroUsize;
     let nz = |n: usize| NonZeroUsize::new(n).unwrap();
-    TrunkConfig::default()
+    crate::source::base_trunk_config()
         .with_timed_capacity(nz(HARNESS_TIMED_SLOTS))
         .with_sparse_capacity(nz(HARNESS_SPARSE_SLOTS))
         .with_segment_capacity(nz(HARNESS_SEGMENT_SLOTS))
@@ -965,7 +965,7 @@ pub(crate) async fn run_rtmp_with_clock(
                 app: route.app.clone(),
                 max_sessions: route.max_sessions,
             },
-            media_plane::IngestConfig::new(handshake).with_trunk(trunk_config),
+            crate::source::base_ingest_config(handshake).with_trunk(trunk_config),
         ),
         start,
     );
@@ -1928,7 +1928,7 @@ mod tests {
         );
         let mut driver = media_plane::ingress::IngestDriver::new(
             RtmpIngestSession::new(conn, None),
-            media_plane::IngestConfig::new(handshake()).with_trunk(trunk_config()),
+            crate::source::base_ingest_config(handshake()).with_trunk(trunk_config()),
         );
         let report = broadcast_core::damage::Damage::new(
             broadcast_core::damage::DamageKind::MediaUnitDropped,

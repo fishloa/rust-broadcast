@@ -133,6 +133,8 @@ pub struct SegmenterLimits {
     pub publish: PublishQueueLimits,
     /// What each of the program's segmenters may hold un-cut per track.
     pub pending: transmux::segmenter::PendingLimits,
+    /// The ring bounds of the sibling trunks a configuration starts with.
+    pub trunk: crate::trunk::TrunkLimits,
 }
 
 /// Configuration for one [`ProgramSegmenter`], replaceable on route reload:
@@ -178,7 +180,7 @@ impl SegmenterConfig {
             audio_rendition_sources: Vec::new(),
             audio_profiles: Vec::new(),
             subtitles_enabled: true,
-            trunk_config: crate::trunk::TrunkConfig::default(),
+            trunk_config: crate::trunk::TrunkConfig::new(limits.trunk),
             limits,
         }
     }
@@ -2268,6 +2270,7 @@ fn test_limits() -> SegmenterLimits {
             .expect("the test batch size is non-zero"),
         publish: crate::publish_queue::test_publish_limits(),
         pending: test_harness::pending_limits(),
+        trunk: crate::trunk::TrunkConfig::for_test_limits(),
     }
 }
 
@@ -2460,7 +2463,7 @@ mod segmenter_tests {
     /// carrying one real H.264 video track.
     pub(super) fn video_trunk() -> (Arc<Trunk>, crate::trunk::TrunkWriter) {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(64))
                 .with_sparse_capacity(nz(64))
                 .with_segment_capacity(nz(16))
@@ -2538,7 +2541,7 @@ mod segmenter_tests {
         // A sample ring large enough to retain every frame (the segmenter
         // subscribes from the backlog; a small ring would evict the head).
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(512))
                 .with_sparse_capacity(nz(16))
                 .with_segment_capacity(nz(8))
@@ -2602,7 +2605,7 @@ mod segmenter_tests {
     #[test]
     pub(super) fn try_new_ts_arm_seeds_from_an_already_populated_trunk() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(64))
                 .with_sparse_capacity(nz(64))
                 .with_segment_capacity(nz(16))
@@ -2641,7 +2644,7 @@ mod segmenter_tests {
     #[test]
     pub(super) fn apply_track_change_ts_rebuild_seeds_from_next_sequence_number() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(64))
                 .with_sparse_capacity(nz(64))
                 .with_segment_capacity(nz(16))
@@ -2710,7 +2713,7 @@ mod segmenter_tests {
     #[test]
     pub(super) fn fmp4_rebuild_with_a_data_track_keeps_fmp4_and_numbering() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(64))
                 .with_sparse_capacity(nz(64))
                 .with_segment_capacity(nz(16))
@@ -2785,7 +2788,7 @@ mod segmenter_tests {
     #[test]
     pub(super) fn fmp4_rebuild_with_no_muxable_track_keeps_the_current_segmenter() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(64))
                 .with_sparse_capacity(nz(64))
                 .with_segment_capacity(nz(16))
@@ -2835,7 +2838,7 @@ mod segmenter_tests {
     #[test]
     pub(super) fn route_track_specs_follow_the_in_band_marker_not_the_trunk_generation() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(512))
                 .with_sparse_capacity(nz(16))
                 .with_segment_capacity(nz(8))
@@ -2878,7 +2881,7 @@ mod segmenter_tests {
     #[test]
     fn a_pending_anchor_does_not_change_the_in_progress_segment() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(64))
                 .with_sparse_capacity(nz(16))
                 .with_segment_capacity(nz(8))
@@ -2980,7 +2983,7 @@ mod segmenter_tests {
     /// and return the rebuilt TS segmenter's rendered playlist.
     fn ts_playlist_after_respec(initial: Vec<TrackSpec>, respec: Vec<TrackSpec>) -> String {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(64))
                 .with_sparse_capacity(nz(64))
                 .with_segment_capacity(nz(16))
@@ -3025,7 +3028,7 @@ mod segmenter_tests {
     #[test]
     pub(super) fn apply_track_change_ts_changed_spec_arms_discontinuity() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(64))
                 .with_sparse_capacity(nz(64))
                 .with_segment_capacity(nz(16))
@@ -3078,7 +3081,7 @@ mod segmenter_tests {
 
         // Unchanged re-announce: no discontinuity armed.
         let trunk2 = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(64))
                 .with_sparse_capacity(nz(64))
                 .with_segment_capacity(nz(16))
@@ -3136,7 +3139,7 @@ mod segmenter_tests {
         // under `PENDING_PUBLISH_QUEUE_CAP` — so the queue-depth expiry
         // (tested separately below) does not also fire here.
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(8))
                 .with_sparse_capacity(nz(8))
                 .with_segment_capacity(nz(1))
@@ -3173,7 +3176,7 @@ mod segmenter_tests {
     #[test]
     pub(super) fn pending_queue_is_capped_even_before_the_deadline_elapses() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(8))
                 .with_sparse_capacity(nz(8))
                 .with_segment_capacity(nz(1))
@@ -3206,7 +3209,7 @@ mod segmenter_tests {
     #[test]
     pub(super) fn queue_cap_counts_stuck_segments_not_queued_parts() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(8))
                 .with_sparse_capacity(nz(8))
                 .with_segment_capacity(nz(1))
@@ -3252,7 +3255,7 @@ mod segmenter_tests {
     #[test]
     pub(super) fn stuck_segment_under_the_deadline_is_not_expired() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(8))
                 .with_sparse_capacity(nz(8))
                 .with_segment_capacity(nz(1))
@@ -3293,7 +3296,7 @@ mod segmenter_tests {
     #[test]
     pub(super) fn stuck_segment_past_the_deadline_is_expired() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(8))
                 .with_sparse_capacity(nz(8))
                 .with_segment_capacity(nz(1))
@@ -3325,7 +3328,7 @@ mod segmenter_tests {
     pub(super) fn pending_since_resets_when_the_front_item_publishes_not_only_when_the_queue_empties()
      {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(8))
                 .with_sparse_capacity(nz(8))
                 .with_segment_capacity(nz(1))
@@ -3384,7 +3387,7 @@ mod segmenter_tests {
     #[test]
     pub(super) fn stream_order_keeps_a_later_segments_part_from_landing_ahead_of_a_stuck_segment() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(8))
                 .with_sparse_capacity(nz(8))
                 .with_segment_capacity(nz(1))
@@ -3483,7 +3486,7 @@ mod segmenter_tests {
     impl JumpRig {
         fn new() -> Self {
             let trunk = Trunk::new(
-                TrunkConfig::default()
+                TrunkConfig::for_test()
                     .with_timed_capacity(nz(256))
                     .with_sparse_capacity(nz(64))
                     .with_segment_capacity(nz(16))
@@ -3611,7 +3614,7 @@ mod segmenter_tests {
                 audio_profile: AudioProfile::HeAac,
             }])
             .with_subtitles(false)
-            .with_trunk_config(TrunkConfig::default().with_segment_capacity(nz(3)));
+            .with_trunk_config(TrunkConfig::for_test().with_segment_capacity(nz(3)));
 
         assert_eq!(config.container, Container::MpegTs);
         assert_eq!(config.ts_cut_policy, transmux::SegmentCutPolicy::IdrOnly);
@@ -4248,7 +4251,7 @@ mod segmenter_tests {
 
     fn counted_trunk() -> (Arc<Trunk>, crate::trunk::TrunkWriter) {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(4096))
                 .with_sparse_capacity(nz(16))
                 .with_segment_capacity(nz(32))
@@ -4316,7 +4319,7 @@ mod segmenter_tests {
         assert!(events.is_empty());
 
         let empty = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(8))
                 .with_sparse_capacity(nz(8))
                 .with_segment_capacity(nz(8))
@@ -5512,7 +5515,7 @@ mod segmenter_gate_tests {
     #[test]
     fn start_gate_audio_only_drops_nothing() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(64))
                 .with_sparse_capacity(nz(64))
                 .with_segment_capacity(nz(16))
@@ -5540,7 +5543,7 @@ mod segmenter_gate_tests {
     #[test]
     fn start_gate_video_plus_audio_drops_audio_before_first_video_sync() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(64))
                 .with_sparse_capacity(nz(64))
                 .with_segment_capacity(nz(16))
@@ -5595,7 +5598,7 @@ mod segmenter_gate_tests {
     #[test]
     fn samples_published_before_a_track_change_are_not_muxed_under_the_new_set() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(256))
                 .with_sparse_capacity(nz(64))
                 .with_segment_capacity(nz(16))
@@ -5647,7 +5650,7 @@ mod segmenter_gate_tests {
     #[test]
     fn audio_keeps_flowing_across_a_video_only_track_change() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(256))
                 .with_sparse_capacity(nz(64))
                 .with_segment_capacity(nz(16))
@@ -6013,7 +6016,7 @@ mod transform_property_tests {
     fn a_wrapping_ingest_session_reaches_the_trunk_and_its_segmenter() {
         let mut driver = IngestDriver::new(
             Wrapping::new(),
-            IngestConfig::new(HandshakePolicy::establish_by(Timestamp::from_micros(
+            IngestConfig::for_test(HandshakePolicy::establish_by(Timestamp::from_micros(
                 u64::MAX,
             ))),
         );

@@ -12,7 +12,7 @@ use bytes::Bytes;
 use hls_runtime::server::{HlsOrigin, HlsOriginConfig};
 use media_plane::ids::SegmentSeq;
 use media_plane::trunk::SegmentEntry;
-use media_plane::trunk::{Trunk, TrunkConfig};
+use media_plane::trunk::Trunk;
 use transmux::Container;
 use transmux::{CodecConfig, TrackSpec};
 
@@ -22,7 +22,7 @@ fn nz(n: usize) -> NonZeroUsize {
 
 fn origin() -> HlsOrigin {
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(8))
             .with_segment_capacity(nz(8))
@@ -113,7 +113,7 @@ fn maximum_across_video_tracks_wins() {
 #[test]
 fn set_init_reset_clears_frame_rate() {
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(8))
             .with_segment_capacity(nz(8))
@@ -187,7 +187,7 @@ fn ts_origin_fed_with(
     broadcast_common::Stage::finish(&mut segmenter).expect("finish");
 
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(64))
             .with_sparse_capacity(nz(8))
             .with_segment_capacity(nz(64))
@@ -433,7 +433,7 @@ struct Feed {
 impl Feed {
     fn new(specs: &[TrackSpec]) -> Feed {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            test_harness::plane::trunk_config()
                 .with_timed_capacity(nz(64))
                 .with_sparse_capacity(nz(8))
                 .with_segment_capacity(nz(64))

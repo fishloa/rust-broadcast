@@ -12,7 +12,7 @@ use dvr_runtime::read::{
 };
 use dvr_runtime::{ArchiveContainer, ArchiveName, PeriodNum};
 use media_plane::ids::SegmentSeq;
-use media_plane::trunk::{Trunk, TrunkConfig};
+use media_plane::trunk::Trunk;
 
 use crate::support::{cleanup, config, periods, recorder_of, segment_at, temp_dir, write_archive};
 
@@ -115,7 +115,7 @@ fn a_period_the_writer_closed_before_the_next_segment_is_closed() {
     let root = temp_dir("reads-endlist");
     let capacity = std::num::NonZeroUsize::new(8).expect("nonzero");
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_segment_capacity(capacity)
             .with_timed_capacity(capacity)
             .with_sparse_capacity(capacity)

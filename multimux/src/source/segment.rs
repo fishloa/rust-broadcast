@@ -100,6 +100,7 @@ pub(crate) const SEGMENTER_LIMITS: media_plane::segmenter::program::SegmenterLim
         },
         publish: PUBLISH_QUEUE_LIMITS,
         pending: PENDING_LIMITS,
+        trunk: super::BASE_TRUNK_LIMITS,
     };
 
 impl RouteHandle {

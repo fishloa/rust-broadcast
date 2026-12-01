@@ -477,7 +477,7 @@ impl WhepServeState {
     fn without_trunk(tx: mpsc::Sender<AdmittedWhep>, max_sessions: usize) -> Self {
         WhepServeState {
             trunk: Trunk::new(
-                media_plane::trunk::TrunkConfig::default()
+                crate::source::base_trunk_config()
                     .with_timed_capacity(std::num::NonZeroUsize::new(HARNESS_RING_SLOTS).unwrap())
                     .with_sparse_capacity(std::num::NonZeroUsize::new(HARNESS_RING_SLOTS).unwrap())
                     .with_segment_capacity(std::num::NonZeroUsize::new(HARNESS_RING_SLOTS).unwrap())
@@ -1015,7 +1015,7 @@ fn whep_avc_track_spec() -> TrackSpec {
 #[cfg(feature = "test-hooks")]
 fn trunk_with_avc_track() -> Arc<Trunk> {
     let trunk = Trunk::new(
-        media_plane::trunk::TrunkConfig::default()
+        crate::source::base_trunk_config()
             .with_timed_capacity(std::num::NonZeroUsize::new(HARNESS_RING_SLOTS).unwrap())
             .with_sparse_capacity(std::num::NonZeroUsize::new(HARNESS_RING_SLOTS).unwrap())
             .with_segment_capacity(std::num::NonZeroUsize::new(HARNESS_RING_SLOTS).unwrap())
@@ -1844,7 +1844,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
 
     fn empty_trunk() -> Arc<Trunk> {
         Trunk::new(
-            media_plane::trunk::TrunkConfig::default()
+            crate::source::base_trunk_config()
                 .with_timed_capacity(nz(4))
                 .with_sparse_capacity(nz(4))
                 .with_segment_capacity(nz(4))

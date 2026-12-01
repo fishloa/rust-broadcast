@@ -25,7 +25,7 @@ use std::num::NonZeroUsize;
 use broadcast_common::{Demand, Stage, Timestamp};
 use media_plane::{
     HandshakePolicy, IngestDriver, IngestSession, ProgramId, RetentionClass, SampleCursorItem,
-    SessionEvent, TrunkConfig,
+    SessionEvent, TrunkConfig, TrunkLimits,
 };
 use transmux::{DemuxEvent, StreamingTsDemux};
 
@@ -138,19 +138,21 @@ fn main() {
         announced: false,
         pending: VecDeque::new(),
     };
-    let trunk_config = TrunkConfig::default()
-        .with_timed_capacity(nz(1024))
-        .with_sparse_capacity(nz(64))
-        .with_segment_capacity(nz(32))
-        .with_event_capacity(nz(32))
-        .with_part_capacity(nz(16));
+    let trunk_config = TrunkConfig::new(TrunkLimits {
+        timed_capacity: nz(1024),
+        sparse_capacity: nz(64),
+        segment_capacity: nz(32),
+        event_capacity: nz(32),
+        part_capacity: nz(16),
+        waiter_capacity: nz(1024),
+    });
     let handshake = HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX));
     // `max_programs` bounds how many `Trunk`s one session may mint (the fifth
     // unbounded-allocation vector this workspace has had). A single capture
-    // announces one program, so the default ceiling is ample here.
+    // announces one program, so a small ceiling is ample here.
     let mut driver = IngestDriver::new(
         session,
-        media_plane::IngestConfig::new(handshake).with_trunk(trunk_config),
+        media_plane::IngestConfig::new(handshake, trunk_config, nz(4)),
     );
 
     // Feed the capture in bounded chunks, subscribing a `SampleCursor` the

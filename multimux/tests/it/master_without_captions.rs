@@ -9,7 +9,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use media_plane::ProgramId;
-use media_plane::trunk::{RetentionClass, Trunk, TrunkConfig};
+use media_plane::trunk::{RetentionClass, Trunk};
 use tower::ServiceExt;
 
 use crate::support::shared_it::nz;
@@ -36,7 +36,7 @@ async fn master_without_captions_is_unchanged() {
     let bytes = test_fixtures::read("ts/h264-aac.ts");
     let media = test_harness::collect::media_from_ts(&bytes).expect("demux fixture");
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(RING))
             .with_sparse_capacity(nz(SIDE_RINGS))
             .with_segment_capacity(nz(WINDOW_SEGMENTS))

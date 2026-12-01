@@ -16,7 +16,7 @@ use axum::response::Response;
 use broadcast_common::Timestamp;
 use media_plane::ProgramId;
 use media_plane::ingress::HandshakePolicy;
-use media_plane::trunk::{SampleCursorItem, TrunkConfig};
+use media_plane::trunk::SampleCursorItem;
 use multimux::RouteHandle;
 use multimux::source::hls_pull::{HlsPullRoute, run_hls_pull};
 use tokio_util::sync::CancellationToken;
@@ -126,7 +126,7 @@ pub async fn pull_samples(
             .with_part_target(std::time::Duration::from_millis(500))
             .with_window_segments(4),
     ));
-    let config = TrunkConfig::default()
+    let config = test_harness::plane::trunk_config()
         .with_timed_capacity(nz(TIMED_RING))
         .with_sparse_capacity(nz(RING))
         .with_segment_capacity(nz(RING))

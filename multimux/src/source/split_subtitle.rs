@@ -150,11 +150,10 @@ mod tests {
     }
 
     fn rig() -> (RouteHandle, std::sync::Arc<Trunk>) {
-        use media_plane::trunk::TrunkConfig;
         use std::num::NonZeroUsize;
         let nz = |n| NonZeroUsize::new(n).expect("non-zero");
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            crate::source::base_trunk_config()
                 .with_timed_capacity(nz(64))
                 .with_sparse_capacity(nz(8))
                 .with_segment_capacity(nz(8))

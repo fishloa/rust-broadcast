@@ -183,7 +183,7 @@ pub(crate) async fn run_with_clock(
     let mut step = step.with_clock(clock).with_clock_resync(resync);
     let driver = IngestDriver::new(
         EventIngest::new().stitching(),
-        media_plane::IngestConfig::new(handshake).with_trunk(trunk_config),
+        crate::source::base_ingest_config(handshake).with_trunk(trunk_config),
     );
     let mut sink = tokio::io::sink();
     let err = crate::source::driver::run_ingest_scaffold(

@@ -979,11 +979,11 @@ mod tests {
                 TsIngestSession::new(media_plane::ts_session::test_support::session_limits(
                     test_harness::collect::ts_limits(),
                 )),
-                media_plane::IngestConfig::new(HandshakePolicy::establish_by(
+                crate::source::base_ingest_config(HandshakePolicy::establish_by(
                     broadcast_common::Timestamp::from_nanos(u64::MAX),
                 ))
                 .with_trunk(
-                    media_plane::trunk::TrunkConfig::default()
+                    crate::source::base_trunk_config()
                         .with_timed_capacity(nz(8))
                         .with_sparse_capacity(nz(8))
                         .with_segment_capacity(nz(64))

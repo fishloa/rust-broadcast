@@ -520,7 +520,7 @@ mod tests {
     use crate::route::RouteHandle;
     use bytes::Bytes;
     use isobmff::emsg::EmsgBox;
-    use media_plane::trunk::{EventAnchor, TrunkConfig};
+    use media_plane::trunk::EventAnchor;
     use timed_metadata::{MediaTime, TimeAnchor};
     use transmux::Container;
     use transmux::ll_hls::{PartInfo, SegmentInfo};
@@ -975,7 +975,7 @@ mod tests {
     /// directly and publish a SCTE-35 event into it.
     fn event_trunk() -> Arc<Trunk> {
         let nz = |n: usize| std::num::NonZeroUsize::new(n).unwrap();
-        let config = TrunkConfig::default()
+        let config = crate::source::base_trunk_config()
             .with_timed_capacity(nz(8))
             .with_sparse_capacity(nz(8))
             .with_segment_capacity(nz(8))
@@ -1092,7 +1092,7 @@ mod tests {
     fn inject_segment_events_gives_id_less_events_distinct_ids() {
         let nz = |n: usize| std::num::NonZeroUsize::new(n).unwrap();
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            crate::source::base_trunk_config()
                 .with_timed_capacity(nz(8))
                 .with_sparse_capacity(nz(8))
                 .with_segment_capacity(nz(8))

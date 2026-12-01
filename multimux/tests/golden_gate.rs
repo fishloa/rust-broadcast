@@ -659,7 +659,7 @@ async fn non_ll_full_segment_path_also_decodes() {
 fn dvr_period_file_from_real_samples_replays_decodably() {
     skip_unless!(tool_available("ffprobe", "-version"), "ffprobe not on PATH");
 
-    use media_plane::trunk::{SegmentEntry, Trunk, TrunkConfig};
+    use media_plane::trunk::{SegmentEntry, Trunk};
     use multimux::dvr::{ArchiveOverrunSerde, DvrConfig};
 
     let src_probe = ffprobe_json(&fixture_path());
@@ -668,7 +668,7 @@ fn dvr_period_file_from_real_samples_replays_decodably() {
 
     let dir = scratch_dir("dvr-replay");
     let trunk = std::sync::Arc::new(Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(std::num::NonZeroUsize::new(4096).unwrap())
             .with_sparse_capacity(std::num::NonZeroUsize::new(64).unwrap())
             .with_segment_capacity(std::num::NonZeroUsize::new(64).unwrap())

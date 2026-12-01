@@ -925,7 +925,7 @@ mod tests {
         .with_archive_floor(broadcast_hls::MediaSequence::new(5));
         route.publish_program(
             crate::route::SPTS_PROGRAM_ID,
-            media_plane::trunk::Trunk::new(media_plane::trunk::TrunkConfig::default()),
+            media_plane::trunk::Trunk::new(crate::source::base_trunk_config()),
         );
         assert_eq!(
             dash_runtime::server::start_number(

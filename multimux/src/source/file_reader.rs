@@ -766,7 +766,7 @@ fn file_trunk_config(window_segments: usize) -> media_plane::trunk::TrunkConfig 
     let nz =
         |n: usize| std::num::NonZeroUsize::new(n.max(1)).unwrap_or(std::num::NonZeroUsize::MIN);
     let live = crate::source::driver_trunk_config(window_segments);
-    media_plane::trunk::TrunkConfig::default()
+    crate::source::base_trunk_config()
         .with_timed_capacity(nz(FILE_TIMED_RING))
         .with_sparse_capacity(live.sparse_capacity)
         .with_segment_capacity(live.segment_capacity)
@@ -832,7 +832,7 @@ async fn run_streaming_file_route(
 ) -> crate::MultimuxError {
     let mut driver = IngestDriver::new(
         StreamingFileIngest::new(container, loop_file, probed.len),
-        media_plane::IngestConfig::new(handshake)
+        crate::source::base_ingest_config(handshake)
             .with_trunk(file_trunk_config(window_segments))
             .with_max_programs(
                 std::num::NonZeroUsize::new(1).unwrap_or(std::num::NonZeroUsize::MIN),

@@ -52,9 +52,9 @@ pub use egress::{
 #[cfg(feature = "std")]
 #[cfg_attr(docsrs, doc(cfg(feature = "std")))]
 pub use ingress::{
-    AcceptOutcome, AdmittedDriver, DEFAULT_MAX_PROGRAMS, DialAttempt, DialSupervisor, Dialer,
-    HandshakePolicy, HealthState, IngestConfig, IngestDriver, IngestSession, ListenDriver,
-    Listener, ProgramId, ReconnectPolicy, SessionEvent, SessionId, run_dial, run_listen,
+    AcceptOutcome, AdmittedDriver, DialAttempt, DialSupervisor, Dialer, HandshakePolicy,
+    HealthState, IngestConfig, IngestDriver, IngestSession, ListenDriver, Listener, ProgramId,
+    ReconnectPolicy, SessionEvent, SessionId, run_dial, run_listen,
 };
 #[cfg(feature = "std")]
 #[cfg_attr(docsrs, doc(cfg(feature = "std")))]
@@ -64,5 +64,5 @@ pub use retention::{Retention, RetentionDriver, SegmentLocation, SegmentSink, Si
 pub use trunk::{
     ArchiveOverrun, EventAnchor, EventCursor, EventCursorItem, EventEntry, RetentionClass,
     SampleCursor, SampleCursorItem, SegmentCursor, SegmentCursorItem, SegmentEntry, Trunk,
-    TrunkConfig, TrunkWriter,
+    TrunkConfig, TrunkLimits, TrunkWriter,
 };

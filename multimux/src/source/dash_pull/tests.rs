@@ -41,7 +41,7 @@ fn nz(n: usize) -> NonZeroUsize {
 }
 
 fn trunk_config() -> TrunkConfig {
-    TrunkConfig::default()
+    crate::source::base_trunk_config()
         .with_timed_capacity(nz(4096))
         .with_sparse_capacity(nz(16))
         .with_segment_capacity(nz(8))

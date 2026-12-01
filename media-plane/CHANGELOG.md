@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- Every ring bound is the caller's (#4380): `TrunkConfig` has no `Default` and `TrunkConfig::new(TrunkLimits { .. })` takes six named capacities; `IngestConfig::new(handshake, trunk, max_programs)` takes the per-program trunk and the `max_programs` bound, and `DEFAULT_MAX_PROGRAMS` and `DEFAULT_WAITER_CAPACITY` are deleted; `segmenter::program::SegmenterLimits` carries `trunk: TrunkLimits`, the ring bounds a `SegmenterConfig` starts with. `multimux` holds today's numbers (64 timed, 16 sparse, 8 segment, 64 event, 64 part, 65,536 waiters, 64 programs).
 
 - `segmenter::program::SegmenterLimits` and `segmenter::audio::AudioFollowerLimits` carry `pending: transmux::segmenter::PendingLimits`, the un-cut sample and byte bound of every segmenter they build (#4379).
 - `segmenter::program::SegmenterConfig` no longer implements `Default`: `SegmenterConfig::new(SegmenterLimits)` takes the IDR-hold byte cap, the start-gate valve, the caption scan window, the pump batch size and the pending-publish bounds from the caller (`PUMP_BATCH_ITEMS` is gone). `AudioFollower::try_new` takes `AudioFollowerLimits` and `SubtitleFollower::try_new` takes `PublishQueueLimits`; `publish_queue::{PENDING_PUBLISH_QUEUE_CAP, PENDING_PUBLISH_MAX_WAIT}` are replaced by `PublishQueueLimits` and `drain_publish_queue` takes it. `file_source::probe_prefix` takes the caller's `max_prefix` (`PROBE_PREFIX_MAX` is gone) (#4380).

@@ -8,6 +8,8 @@
 
 ### Changed
 
+- The trunk ring bounds and the per-session program bound are named constants (`BASE_TRUNK_LIMITS`, 64 programs), passed to `media-plane`'s now-required `TrunkConfig::new(TrunkLimits { .. })` and `IngestConfig::new` (#4380).
+
 
 - The un-cut hold of every segmenter (7200 samples, 512 MiB per track) is a named constant, `PENDING_LIMITS`, passed through `media-plane`'s `SegmenterLimits` and `AudioFollowerLimits` (#4379).
 - Call sites follow the caller-supplied bounds of `hls-runtime`, `smooth-runtime`, `dash-runtime`, `rtsp-runtime` and `srt-runtime`: the origin, the RTSP push and the SRT sockets hold their own numbers (#4388, #4389, #4390, #4489).

@@ -608,7 +608,7 @@ mod tests {
     #[test]
     fn segment_is_cold_for_the_window_then_evicted() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(10))
                 .with_sparse_capacity(nz(10))
                 .with_segment_capacity(nz(4))
@@ -666,7 +666,7 @@ mod tests {
     #[test]
     fn publish_segment_never_touches_the_sink() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(10))
                 .with_sparse_capacity(nz(10))
                 .with_segment_capacity(nz(4))
@@ -715,7 +715,7 @@ mod tests {
     #[test]
     fn slow_sink_pending_hand_off_queue_is_bounded_to_one() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(10))
                 .with_sparse_capacity(nz(10))
                 .with_segment_capacity(nz(64))
@@ -784,7 +784,7 @@ mod tests {
     #[test]
     fn archive_overrun_gap_reports_loss_and_locate_reflects_it() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(10))
                 .with_sparse_capacity(nz(10))
                 .with_segment_capacity(nz(2))
@@ -844,7 +844,7 @@ mod tests {
     #[test]
     fn archive_overrun_stall_ingest_blocks_writer_until_driver_advances() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(10))
                 .with_sparse_capacity(nz(10))
                 .with_segment_capacity(nz(1))
@@ -942,7 +942,7 @@ mod tests {
     #[test]
     fn archive_overrun_terminate_drops_pin_and_locate_stays_honest() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(10))
                 .with_sparse_capacity(nz(10))
                 .with_segment_capacity(nz(1))
@@ -994,7 +994,7 @@ mod tests {
     #[test]
     fn locate_is_hot_before_drive_and_reflects_the_real_outcome_after() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(10))
                 .with_sparse_capacity(nz(10))
                 .with_segment_capacity(nz(4))
@@ -1036,7 +1036,7 @@ mod tests {
     #[test]
     fn locate_is_hot_for_the_segment_stuck_in_flight_behind_a_busy_sink() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(10))
                 .with_sparse_capacity(nz(10))
                 .with_segment_capacity(nz(8))
@@ -1079,7 +1079,7 @@ mod tests {
     #[test]
     fn locate_reports_evicted_for_a_gapped_segment() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(10))
                 .with_sparse_capacity(nz(10))
                 .with_segment_capacity(nz(1))
@@ -1129,7 +1129,7 @@ mod tests {
     #[test]
     fn segment_writer_reissue_rejects_reused_numbers_and_resumes_from_next_sequence_number() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(10))
                 .with_sparse_capacity(nz(10))
                 .with_segment_capacity(nz(8))
@@ -1180,7 +1180,7 @@ mod tests {
     #[test]
     fn cold_len_counts_hand_offs_until_the_cold_window_expires() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(10))
                 .with_sparse_capacity(nz(10))
                 .with_segment_capacity(nz(64))
@@ -1216,7 +1216,7 @@ mod tests {
     #[test]
     fn a_cold_window_past_the_cap_is_refused() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(10))
                 .with_sparse_capacity(nz(10))
                 .with_segment_capacity(nz(4))
@@ -1243,7 +1243,7 @@ mod tests {
     #[test]
     fn a_cold_window_at_the_cap_still_expires() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(10))
                 .with_sparse_capacity(nz(10))
                 .with_segment_capacity(nz(4))
@@ -1272,7 +1272,7 @@ mod tests {
     #[test]
     fn every_ledger_entry_resolves_through_the_sorted_cold_ledger() {
         let trunk = Trunk::new(
-            TrunkConfig::default()
+            TrunkConfig::for_test()
                 .with_timed_capacity(nz(10))
                 .with_sparse_capacity(nz(10))
                 .with_segment_capacity(nz(64))

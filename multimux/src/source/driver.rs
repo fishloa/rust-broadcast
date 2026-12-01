@@ -261,7 +261,7 @@ mod tests {
     use broadcast_common::{Demand, Stage};
     use bytes::Bytes;
     use media_plane::ingress::{HandshakePolicy, SessionEvent};
-    use media_plane::trunk::TrunkConfig;
+
     use std::convert::Infallible;
 
     fn nz(n: usize) -> std::num::NonZeroUsize {
@@ -381,11 +381,11 @@ mod tests {
     fn driver(session: QuietSession) -> IngestDriver<QuietSession> {
         IngestDriver::new(
             session,
-            media_plane::IngestConfig::new(HandshakePolicy::establish_by(Timestamp::from_nanos(
-                u64::MAX,
-            )))
+            crate::source::base_ingest_config(HandshakePolicy::establish_by(
+                Timestamp::from_nanos(u64::MAX),
+            ))
             .with_trunk(
-                TrunkConfig::default()
+                crate::source::base_trunk_config()
                     .with_timed_capacity(nz(4))
                     .with_sparse_capacity(nz(4))
                     .with_segment_capacity(nz(4))
@@ -910,11 +910,11 @@ mod tests {
                 Bytes::from_static(b"keepalive"),
                 Bytes::from_static(b"TEARDOWN"),
             ])),
-            media_plane::IngestConfig::new(HandshakePolicy::establish_by(Timestamp::from_nanos(
-                u64::MAX,
-            )))
+            crate::source::base_ingest_config(HandshakePolicy::establish_by(
+                Timestamp::from_nanos(u64::MAX),
+            ))
             .with_trunk(
-                TrunkConfig::default()
+                crate::source::base_trunk_config()
                     .with_timed_capacity(nz(4))
                     .with_sparse_capacity(nz(4))
                     .with_segment_capacity(nz(4))

@@ -22,7 +22,7 @@ use axum::http::{Request, StatusCode, header};
 use broadcast_hls::{MasterPlaylist, MediaPlaylist, MediaRendition, MediaType};
 use media_doctor::{Report, check_hls_playlist};
 use media_plane::ProgramId;
-use media_plane::trunk::{RetentionClass, Trunk, TrunkConfig};
+use media_plane::trunk::{RetentionClass, Trunk};
 use tower::ServiceExt;
 use transmux::pipeline::CodecConfig;
 
@@ -150,7 +150,7 @@ fn start_rig_on(
     reconnect: bool,
 ) -> Driver {
     let trunk = Trunk::new(
-        TrunkConfig::default()
+        test_harness::plane::trunk_config()
             .with_timed_capacity(nz(RING))
             .with_sparse_capacity(nz(SIDE_RINGS))
             .with_segment_capacity(nz(WINDOW_SEGMENTS))

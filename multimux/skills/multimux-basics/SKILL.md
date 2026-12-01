@@ -237,18 +237,20 @@ segments:
 async fn run_demo(route_handle: Arc<RouteHandle>) -> multimux::Result<()> {
     // SNIPPET-BEGIN
     /* dial, wrap the session in an IngestDriver, feed it … */
-    let trunk_config = TrunkConfig::default()
-        .with_timed_capacity(nz(64))
-        .with_sparse_capacity(nz(16))
-        .with_segment_capacity(nz(8))
-        .with_event_capacity(nz(64))
-        .with_part_capacity(nz(64));
+    let trunk_config = TrunkConfig::new(TrunkLimits {
+        timed_capacity: nz(64),
+        sparse_capacity: nz(16),
+        segment_capacity: nz(8),
+        event_capacity: nz(64),
+        part_capacity: nz(64),
+        waiter_capacity: nz(1024),
+    });
     // A generous handshake bound; a real scheme would derive this from its
     // own configured connect timeout.
     let handshake = HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX));
     let mut driver: IngestDriver<DemoSession> = IngestDriver::new(
         session,
-        media_plane::IngestConfig::new(handshake).with_trunk(trunk_config),
+        media_plane::IngestConfig::new(handshake, trunk_config, nz(4)),
     );
 
     let mut progress = DriverProgress::new();
