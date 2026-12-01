@@ -214,7 +214,7 @@ pub fn reassemble(packets: &[Vec<u8>]) -> Result<Vec<AccessUnit>> {
     reassemble_reporting(packets).map(|reassembly| reassembly.units)
 }
 
-/// [`reassemble`], with a [`Damage`](broadcast_core::damage::Damage) report for
+/// [`reassemble`], with a [`Damage`] report for
 /// every access unit discarded for an unsupported packet type and for every
 /// unit a sequence-number gap cost.
 ///

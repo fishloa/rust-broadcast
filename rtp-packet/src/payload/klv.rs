@@ -49,7 +49,7 @@ pub fn reassemble(packets: &[Vec<u8>]) -> Result<Vec<Vec<u8>>> {
     reassemble_reporting(packets).map(|reassembly| reassembly.units)
 }
 
-/// [`reassemble`], with a [`Damage`](broadcast_core::damage::Damage) report for
+/// [`reassemble`], with a [`Damage`] report for
 /// every unit a sequence-number gap discarded.
 ///
 /// # Errors
