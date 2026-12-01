@@ -4,11 +4,11 @@
 use crate::common;
 
 use broadcast_core::stage::Instant;
+use broadcast_dash::error::Unsupported;
 use common::loopback::{Drive, Fault, FaultKind, Origin, drive, mpd_text};
 use dash_runtime::client::{
     Action, DashClient, DashConfig, DropCause, FatalKind, Output, ResponseMeta,
 };
-use broadcast_dash::error::Unsupported;
 use url::Url;
 
 /// The test's microsecond clock as the client's `now`.

@@ -3,11 +3,11 @@
 //! the next `S@t`, `@presentationTimeOffset`, the dynamic availability window
 //! and the per-level `@timeShiftBufferDepth`.
 
+use broadcast_dash::xs_datetime::parse_xs_datetime;
+use broadcast_dash::{Mpd, SegmentTimeline, TimelineEntry};
 use dash_runtime::address::timeline::TimelineIndex;
 use dash_runtime::address::{AddressError, PlanOptions, plan_representation};
-use broadcast_dash::{Mpd, SegmentTimeline, TimelineEntry};
 use dash_runtime::selection::RepRef;
-use broadcast_dash::xs_datetime::parse_xs_datetime;
 
 const NS: &str = "urn:mpeg:dash:schema:mpd:2011";
 

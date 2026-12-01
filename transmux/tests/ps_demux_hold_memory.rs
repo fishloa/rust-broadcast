@@ -9,8 +9,8 @@
 use broadcast_core::damage::DamageKind;
 use broadcast_core::stage::Instant;
 use broadcast_core::stage::Stage;
-use test_alloc::ThreadCapped;
 use mpeg_ps::PsLimits;
+use test_alloc::ThreadCapped;
 use transmux::{DemuxEvent, PsDemuxLimits, StreamingPsDemux};
 
 /// The live-byte budget for one thread: ten times the largest bound below.

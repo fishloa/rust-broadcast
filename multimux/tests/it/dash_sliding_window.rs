@@ -61,16 +61,13 @@ fn read_mpd(xml: &str) -> Edge {
         .as_ref()
         .or(set.representations[0].segment.template.as_ref())
         .expect("SegmentTemplate");
-    let info = match broadcast_dash::inherit::resolve_segment_info(
-        period,
-        set,
-        &set.representations[0],
-    )
-    .expect("resolve")
-    {
-        broadcast_dash::inherit::SegmentInfo::Template(info) => info,
-        _ => panic!("expected a SegmentTemplate chain"),
-    };
+    let info =
+        match broadcast_dash::inherit::resolve_segment_info(period, set, &set.representations[0])
+            .expect("resolve")
+        {
+            broadcast_dash::inherit::SegmentInfo::Template(info) => info,
+            _ => panic!("expected a SegmentTemplate chain"),
+        };
     Edge {
         start_number: info.multi.start_number,
         seg_secs: t.multi.duration.expect("@duration") as f64 / info.multi.timescale.get() as f64,

@@ -23,10 +23,10 @@
 
 use broadcast_core::Parse;
 use caption_convert::{Cea608CueExtractor, Cue, write_document, write_segment};
-use timed_metadata::MediaTime;
 use cc_data::CcData;
 use cc_data::decode::Cea608Channel;
 use std::fs;
+use timed_metadata::MediaTime;
 
 fn fixture_path() -> std::path::PathBuf {
     test_fixtures::path("captions/cea608-cc1-synthetic.txt")

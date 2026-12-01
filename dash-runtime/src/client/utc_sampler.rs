@@ -271,9 +271,9 @@ mod tests {
     use crate::client::action::{Action, UtcId, UtcMethod};
 
     use crate::timing::utc_timing::Exchange;
-    use broadcast_dash::utc_timing::UtcScheme;
     use broadcast_core::stage::Instant;
     use broadcast_dash::UtcTiming;
+    use broadcast_dash::utc_timing::UtcScheme;
     use broadcast_net::failures::Failure;
     use url::Url;
 

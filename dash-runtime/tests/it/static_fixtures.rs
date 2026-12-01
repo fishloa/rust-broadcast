@@ -4,11 +4,11 @@
 
 use crate::common;
 
+use broadcast_dash::inherit::SegmentInfo;
+use broadcast_dash::inherit::resolve_segment_info;
 use common::{load, oracle_epct, oracle_tfdt};
 use dash_runtime::address::base_index;
 use dash_runtime::address::{AddressError, PlanError, PlanOptions, plan_representation};
-use broadcast_dash::inherit::SegmentInfo;
-use broadcast_dash::inherit::resolve_segment_info;
 use dash_runtime::selection::RepRef;
 
 const SECOND_US: i128 = 1_000_000;

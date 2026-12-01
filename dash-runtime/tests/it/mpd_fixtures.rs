@@ -145,8 +145,8 @@ fn a_representation_inherits_the_adaptation_sets_timeline() {
                 .is_some_and(|t| t.multi.timeline.is_none())
         })
         .expect("a Representation with a SegmentTemplate of its own");
-    let info = broadcast_dash::inherit::resolve_segment_info(&mpd.periods[0], set, bare)
-        .expect("resolve");
+    let info =
+        broadcast_dash::inherit::resolve_segment_info(&mpd.periods[0], set, bare).expect("resolve");
     let broadcast_dash::inherit::SegmentInfo::Template(info) = info else {
         panic!("expected a SegmentTemplate chain");
     };

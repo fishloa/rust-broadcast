@@ -8,20 +8,20 @@ fn timescale(value: u32) -> Timescale {
     Timescale::try_new(value).expect("a non-zero timescale")
 }
 
+use broadcast_dash::inherit::InheritError;
 use broadcast_dash::template::{
     TemplateFault, TemplateUse, scan, scan_initialization, scan_media, substitute,
 };
+use broadcast_dash::xs_datetime::parse_xs_datetime;
+use broadcast_dash::{Mpd, SegmentTimeline, TimelineEntry};
 use dash_runtime::address::timeline::TimelineIndex;
 use dash_runtime::address::{AddressError, PlanError, PlanOptions, plan_representation};
 use dash_runtime::limits::MAX_BASE_CANDIDATES;
 use dash_runtime::mpd::base_url::{ResolveError, ResolvedRef};
-use broadcast_dash::inherit::InheritError;
 use dash_runtime::mpd::urls::{
     append_query, base_candidates, representation_candidates, segment_url_query,
 };
-use broadcast_dash::{Mpd, SegmentTimeline, TimelineEntry};
 use dash_runtime::selection::RepRef;
-use broadcast_dash::xs_datetime::parse_xs_datetime;
 use dash_runtime::timing::live_edge::{
     join_time, newest_complete, oldest_in_window, presentation_delay,
 };

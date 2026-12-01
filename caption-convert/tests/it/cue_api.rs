@@ -2,8 +2,8 @@
 //! a cue list rendered from `cue_block` into a standalone document, an HLS
 //! segment, and SRT, with the shared timestamp grammar in both directions.
 use caption_convert::{
-    Cue, format_timestamp_with, hms_ms, parse_timestamp, unescape_payload,
-    write_document, write_segment, write_srt,
+    Cue, format_timestamp_with, hms_ms, parse_timestamp, unescape_payload, write_document,
+    write_segment, write_srt,
 };
 
 use timed_metadata::MediaTime;

@@ -3,11 +3,11 @@
 
 use crate::common;
 
+use broadcast_dash::error::{Limit, MpdError};
+use broadcast_dash::{Mpd, PresentationType};
 use broadcast_net::abr::Policy;
 use common::Rng;
 use dash_runtime::address::{PlanOptions, plan_representation};
-use broadcast_dash::error::{Limit, MpdError};
-use broadcast_dash::{Mpd, PresentationType};
 use dash_runtime::selection::{RepRef, select};
 
 const NS: &str = "urn:mpeg:dash:schema:mpd:2011";

@@ -11,9 +11,9 @@
 
 use std::collections::{HashMap, HashSet};
 
+use broadcast_core::impl_spec_display;
 use broadcast_dash::template::match_url;
 use broadcast_dash::{Mpd, SegmentTemplate};
-use broadcast_core::impl_spec_display;
 use http::StatusCode;
 
 /// HTTP method of an ingest request (§5.2.1).

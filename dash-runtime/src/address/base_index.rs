@@ -9,8 +9,8 @@ use broadcast_core::Parse;
 use isobmff::timing::SegmentIndexBox;
 
 use super::AddressError;
-use broadcast_dash::error::Unsupported;
 use broadcast_dash::ByteRange;
+use broadcast_dash::error::Unsupported;
 
 /// `reference_type` of a reference that points at another `sidx`.
 const REFERENCE_TYPE_SIDX: u8 = 1;
