@@ -438,7 +438,7 @@ pub async fn run_srt_caller(
         .ok_or_else(|| MultimuxError::Connect {
             reason: "srt: run_srt_caller on a listener-mode route".into(),
         })?;
-    let mut config = broadcast_client::Config::relay();
+    let mut config = crate::client_defaults::config().into_relay();
     config.kind = broadcast_client::SourceKind::Srt;
     config.max_queued_bytes = crate::source::LIVE_EVENT_QUEUE_BYTES;
     config.ts_http.ts_demux = crate::source::ts_demux_limits(route.max_pes_unit_bytes);

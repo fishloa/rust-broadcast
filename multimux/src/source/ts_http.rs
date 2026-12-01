@@ -8,7 +8,7 @@
 //! `EventIngest`. A session that asks to reconnect ends the attempt;
 //! the route supervisor owns the backoff.
 
-use broadcast_client::{Config, SourceKind};
+use broadcast_client::SourceKind;
 use media_plane::ingress::{HandshakePolicy, IngestDriver};
 use media_plane::trunk::TrunkConfig;
 
@@ -64,7 +64,7 @@ pub async fn run_ts_http(
     cancel: tokio_util::sync::CancellationToken,
 ) -> Result<()> {
     let timeouts = route.target.timeouts;
-    let mut config = Config::relay();
+    let mut config = crate::client_defaults::config().into_relay();
     config.kind = SourceKind::TsHttp;
     config.max_queued_bytes = crate::source::LIVE_EVENT_QUEUE_BYTES;
     config.ts_http.ts_demux = crate::source::ts_demux_limits(route.target.max_pes_unit_bytes);

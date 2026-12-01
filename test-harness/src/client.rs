@@ -1,12 +1,12 @@
 use core::time::Duration;
 
-use broadcast_common::backoff::BackoffSteps;
-use broadcast_common::timeouts::Timeouts;
+use broadcast_client::TsHttpConfig;
 use broadcast_client::events::ReadAhead;
 use broadcast_client::srt::SrtCallerConfig;
 use broadcast_client::udp::UdpConfig;
 use broadcast_client::{Config, DashConfig, PlayoutConfig};
-use broadcast_client::TsHttpConfig;
+use broadcast_common::backoff::BackoffSteps;
+use broadcast_common::timeouts::Timeouts;
 use transmux::{RtpStreamLimits, TsDemuxLimits};
 
 pub const DEFAULT_READ_AHEAD_SLICE: Duration = Duration::from_millis(100);
@@ -79,7 +79,7 @@ pub const DEFAULT_ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {
 };
 /// The DASH engine settings `config` carries.
 pub const DEFAULT_DASH_CONFIG: DashConfig = DashConfig {
-    clock_policy: dash_runtime::client::config::DashClockPolicy::Auto,
+    clock_policy: broadcast_client::DashClockPolicy::Auto,
     utc_timeout: Duration::from_secs(2),
     utc_wait: Duration::from_secs(5),
     utc_max_rtt: Duration::from_secs(2),
@@ -209,7 +209,6 @@ pub const DEFAULT_CADENCE: srt_runtime::link::LinkCadence = srt_runtime::link::L
     kmreq_min_interval: Duration::from_millis(100),
 };
 
-
 /// Default start lead for VOD sources (HLS with `EXT-X-ENDLIST`, finite TS).
 pub const DEFAULT_VOD_START_LEAD: Duration = Duration::from_secs(1);
 /// Default start lead for live HLS.
@@ -261,7 +260,6 @@ pub const DEFAULT_MAX_STALL_NOTICES_PER_POLL: u32 = 64;
 /// Default minimum interval between reconnect attempts.
 pub const DEFAULT_MIN_RECONNECT_INTERVAL: Duration = Duration::from_millis(1_000);
 
-
 pub fn ts_http_config() -> TsHttpConfig {
     TsHttpConfig {
         start_timeout: DEFAULT_START_TIMEOUT,
@@ -274,8 +272,8 @@ pub fn ts_http_config() -> TsHttpConfig {
         healthy_connection: DEFAULT_HEALTHY_CONNECTION,
         min_reconnect_interval: DEFAULT_MIN_RECONNECT_INTERVAL,
         read_ahead: ReadAhead::Unlimited,
-    read_ahead_slice: DEFAULT_READ_AHEAD_SLICE,
-    max_read_ahead_slices: DEFAULT_MAX_READ_AHEAD_SLICES,
+        read_ahead_slice: DEFAULT_READ_AHEAD_SLICE,
+        max_read_ahead_slices: DEFAULT_MAX_READ_AHEAD_SLICES,
         ts_demux: DEFAULT_TS_DEMUX,
         rtp: DEFAULT_RTP,
         rtp_align_held_samples: DEFAULT_RTP_ALIGN_HELD_SAMPLES,
@@ -332,7 +330,7 @@ pub fn config() -> Config {
         extra_headers: Vec::new(),
         initial_cookies: Vec::new(),
         auth_limits: DEFAULT_AUTH_LIMITS,
-        buffer: buffering_runtime::ControllerConfig::default(),
+        buffer: Default::default(),
         playout: playout_config(),
         variant_policy: hls_runtime::client::VariantPolicy::default(),
         max_manifest_bytes: DEFAULT_MAX_MANIFEST_BYTES,
@@ -365,7 +363,7 @@ pub fn config() -> Config {
         max_queued_bytes: DEFAULT_MAX_QUEUED_BYTES,
         record_buffer_inputs: false,
         max_recorded_buffer_inputs: DEFAULT_MAX_RECORDED_BUFFER_INPUTS,
-        timeline_jump: Some(transmux::TimelineJumpConfig::default()),
+        timeline_jump: Some(Default::default()),
         tracks_hold_max_input_bytes: DEFAULT_TRACKS_HOLD_MAX_INPUT_BYTES,
         tracks_hold_quiet_input_bytes: DEFAULT_TRACKS_HOLD_QUIET_INPUT_BYTES,
         tracks_hold_max_media: Some(DEFAULT_TRACKS_HOLD_MAX_MEDIA),
@@ -373,9 +371,9 @@ pub fn config() -> Config {
         start_pending_track_wait: DEFAULT_START_PENDING_TRACK_WAIT,
         start_pending_track_hard_cap: DEFAULT_START_PENDING_TRACK_HARD_CAP,
         max_reorder_ahead: DEFAULT_MAX_REORDER_AHEAD,
-    track_silence_margin: DEFAULT_TRACK_SILENCE_MARGIN,
-    max_parked_prefixes: DEFAULT_MAX_PARKED_PREFIXES,
-    parked_segments: DEFAULT_PARKED_SEGMENTS,
+        track_silence_margin: DEFAULT_TRACK_SILENCE_MARGIN,
+        max_parked_prefixes: DEFAULT_MAX_PARKED_PREFIXES,
+        parked_segments: DEFAULT_PARKED_SEGMENTS,
         max_reported_notices: DEFAULT_MAX_REPORTED_NOTICES,
         dash: DEFAULT_DASH_CONFIG,
         udp: udp_config(),

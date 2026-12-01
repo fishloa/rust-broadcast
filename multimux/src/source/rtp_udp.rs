@@ -103,7 +103,7 @@ impl Source for RtpUdpRoute {
 impl RtpUdpRoute {
     async fn session_config(&self) -> Result<Config, MultimuxError> {
         let sdp = load_sdp(&self.sdp).await?;
-        let mut config = Config::relay();
+        let mut config = crate::client_defaults::config().into_relay();
         config.kind = SourceKind::Rtp;
         config.max_queued_bytes = crate::source::LIVE_EVENT_QUEUE_BYTES;
         config.udp.sdp = Some(

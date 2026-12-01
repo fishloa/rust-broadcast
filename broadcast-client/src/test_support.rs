@@ -79,7 +79,7 @@ pub const DEFAULT_ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {
 };
 /// The DASH engine settings `config` carries.
 pub const DEFAULT_DASH_CONFIG: DashConfig = DashConfig {
-    clock_policy: dash_runtime::client::config::DashClockPolicy::Auto,
+    clock_policy: crate::DashClockPolicy::Auto,
     utc_timeout: Duration::from_secs(2),
     utc_wait: Duration::from_secs(5),
     utc_max_rtt: Duration::from_secs(2),
@@ -330,7 +330,7 @@ pub fn config() -> Config {
         extra_headers: Vec::new(),
         initial_cookies: Vec::new(),
         auth_limits: DEFAULT_AUTH_LIMITS,
-        buffer: buffering_runtime::ControllerConfig::default(),
+        buffer: Default::default(),
         playout: playout_config(),
         variant_policy: hls_runtime::client::VariantPolicy::default(),
         max_manifest_bytes: DEFAULT_MAX_MANIFEST_BYTES,
@@ -363,7 +363,7 @@ pub fn config() -> Config {
         max_queued_bytes: DEFAULT_MAX_QUEUED_BYTES,
         record_buffer_inputs: false,
         max_recorded_buffer_inputs: DEFAULT_MAX_RECORDED_BUFFER_INPUTS,
-        timeline_jump: Some(transmux::TimelineJumpConfig::default()),
+        timeline_jump: Some(Default::default()),
         tracks_hold_max_input_bytes: DEFAULT_TRACKS_HOLD_MAX_INPUT_BYTES,
         tracks_hold_quiet_input_bytes: DEFAULT_TRACKS_HOLD_QUIET_INPUT_BYTES,
         tracks_hold_max_media: Some(DEFAULT_TRACKS_HOLD_MAX_MEDIA),

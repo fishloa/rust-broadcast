@@ -115,7 +115,7 @@ pub fn parse_iso8601_utc_for_test(s: &str) -> Option<u64> {
 }
 
 fn session_config(route: &DashPullRoute) -> Config {
-    let mut config = Config::relay();
+    let mut config = crate::client_defaults::config().into_relay();
     config.damage_policy = route.target.damage_policy.clone();
     config.kind = SourceKind::Dash;
     let mut config = config.with_timeouts(route.target.timeouts);

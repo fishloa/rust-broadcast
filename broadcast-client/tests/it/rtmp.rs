@@ -2,9 +2,7 @@
 //! connect actions, FLV media equivalence with the direct demux, the status and error mapping, the
 //! policy timers and reconnects.
 
-use broadcast_client::{
-    Action, Error, ErrorKind, Event, Session, SourceKind, StarveKind, Status,
-};
+use broadcast_client::{Action, Error, ErrorKind, Event, Session, SourceKind, StarveKind, Status};
 use broadcast_common::stage::Timestamp;
 use rtmp_runtime::message::UserControl;
 use test_harness::rtmp_play_peer::Seen;

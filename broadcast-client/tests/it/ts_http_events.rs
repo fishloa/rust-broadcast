@@ -1,9 +1,7 @@
 use crate::support;
 use url::Url;
 
-use broadcast_client::{
-    Action, ConnId, Event, Session, StarveKind, Status, TransportError,
-};
+use broadcast_client::{Action, ConnId, Event, Session, StarveKind, Status, TransportError};
 use broadcast_common::stage::Timestamp;
 use support::*;
 

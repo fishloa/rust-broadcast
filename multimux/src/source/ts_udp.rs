@@ -125,7 +125,7 @@ impl TsUdpRoute {
     }
 
     fn session_config(&self) -> Result<Config, MultimuxError> {
-        let mut config = Config::relay();
+        let mut config = crate::client_defaults::config().into_relay();
         config.kind = SourceKind::Udp;
         config.max_queued_bytes = crate::source::LIVE_EVENT_QUEUE_BYTES;
         config.ts_http.ts_demux = crate::source::ts_demux_limits(self.max_pes_unit_bytes);
