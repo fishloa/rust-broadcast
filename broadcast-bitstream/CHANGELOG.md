@@ -17,6 +17,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Added
 
+- `nal::pps_pic_parameter_set_id(codec, nal)`: the whole `pic_parameter_set_id` of an H.264 or H.265 PPS as a `u64`, for a caller that keys by the id a damaged stream may code above the legal range (#4420).
 - `nal::{parameter_set_is_valid, MAX_PARAMETER_SET_LEN, HEVC_VPS_NUT, HEVC_SPS_NUT, HEVC_PPS_NUT}`: the parameter-set validity check (header, size, stop bit, decodable SPS geometry; the role is the NAL's own `nal_unit_type`) moved here from `transmux::nal_params`, with its tests; `h262::find_picture_start`; `ac3_syncframe::find_syncword` is public (#4420).
 - `codec_config_ext::hevc_config_from_sps_pps_vps`: the `hvcC` builder beside `avc_config_from_sps_pps` (profile/tier/level, chroma format and bit depths from the SPS; VPS, PPS and declarative prefix-SEI arrays), for the demuxers that built it by hand (#4416).
 - `au::AccessUnitSplitter::first_start_offset`: the offset of the first start code, so a caller does not keep its own copy of the bytes before it (#4349).

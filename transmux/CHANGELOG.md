@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `mp4_demux::drive_read_seek` and the CLI's ranged reader grow their buffer as bytes arrive instead of zero-filling the demanded size first, so a `moov` header that declares 200 MiB over a short file costs the bytes delivered (#4450).
+
 ### Breaking
 
+- `Repackage::trim(start, end, max_hold_bytes)` takes the cap on the window's hold; `Repackage::window_hold` and the unbounded default are removed (#4378).
 - The hostile-input caps of the MP4 paths are the caller's (#4377): `Mp4DemuxConfig::new(limits)` replaces its `Default`; `CmafMuxStage::new`, `ProgressiveMuxStage::new` and `PlanPass::new` take an `isobmff::Limits`; `SegmentDemux::new(init, limits)` and `Repackage::new(duration, limits)` take one; `CencDecryptStage::new(keys, max_pending_bytes)` replaces `with_max_pending_bytes`. `build_init_segment` takes none (nothing is buffered). The `transmux` binary holds today's values as `ISOBMFF_LIMITS`.
 - `display_track::SpsTracker::observe_nals` observes a NAL list directly; the in-band display tagger no longer rewrites every AVC/HEVC sample into Annex B, and the Matroska demuxer shares a 4-byte-length Block's bytes instead of copying them (#4352).
 - `MatroskaDemuxConfig::new(limits)` replaces its `Default`: the `broadcast-matroska` caps are the caller's (`transmux::cli` states its own documented defaults) (#4385).
@@ -802,6 +807,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The TS demuxer reads a PPS id through `broadcast_bitstream::nal::pps_pic_parameter_set_id` instead of its own bit reader (#4420).
 - The BER-OID documentation no longer claims every ST 0601 tag fits one byte: tags 128..=143 take two-byte keys (contributed by Matt Busel, #3955).
 - An over-wide `BitReader::read_bits` request is `InvalidValue` with its field, width and reason, and leaves the cursor where it was (#3998).
 - The `vvcC` record reader no longer swallows an error from its byte skip or advances its cursor unchecked over `ptl_reserved_zero_bit` padding: the skip's error is propagated, a length that would overflow the byte cursor is a typed `BufferTooShort` instead of a panic, and alignment reads its padding bits (#3999).
