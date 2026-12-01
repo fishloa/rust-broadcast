@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Documentation
 - The plain-box parsers (`styl`, `ftab`, `glbl`, `dvc1`, `dimC`, `diST` and the like) state that they write the 32-bit size header form, with a test pinning it (#4466).
 ### Added
+- `smooth::{FragmentState, fragment_state, fragment_track_id, fragment_tfxd}`: the Smooth fragment inspection `transmux::smooth_fragment` carried, walked through `BoxIter` so a `largesize` or to-end `moof` classifies like any other (#4418).
 - `mp4esds::EsdsBox::for_stream` and `mp4esds::AUDIO_ES_ID`: the one builder of a single-stream `esds` (`ES_ID`, `objectTypeIndication`, `streamType`, declared bit rates, optional `DecoderSpecificInfo`, the MP4-storage `SLConfigDescriptor`) that the demuxers each spelled out by hand (#4422).
 - `FragmentedWriter::{unindexed_fragments, indexed_fragments}`: the fragments the index no longer describes, and the records held (#4356).
 ### Breaking

@@ -246,7 +246,6 @@ pub mod smooth;
 #[cfg(feature = "std")]
 pub mod smooth_codec;
 #[cfg(feature = "std")]
-pub mod smooth_fragment;
 pub mod splice;
 pub mod trickplay;
 pub mod ts_demux;

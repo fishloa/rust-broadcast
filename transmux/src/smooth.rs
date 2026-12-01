@@ -1310,7 +1310,7 @@ mod tests {
             "the fixture must exceed 64 KiB: {traf_size}"
         );
         assert_eq!(
-            crate::smooth_fragment::fragment_tfxd(&frag),
+            isobmff::smooth::fragment_tfxd(&frag),
             Some(TfxdBox::new(0, COUNT as u64 * 10_000))
         );
     }

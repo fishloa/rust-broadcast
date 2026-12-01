@@ -7,10 +7,9 @@ use broadcast_core::Serialize;
 use broadcast_core::error::BufferTooShort;
 use isobmff::piff::PIFF_SAMPLE_ENCRYPTION_UUID;
 use isobmff::smooth::TfxdBox;
+use isobmff::smooth::{FragmentState, fragment_state, fragment_tfxd, fragment_track_id};
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
-use transmux::Error;
 use transmux::smooth::SmoothPackager;
-use transmux::smooth_fragment::{FragmentState, fragment_state, fragment_tfxd, fragment_track_id};
 
 fn media() -> Media {
     let ts = test_fixtures::read("ts/h264-aac.ts");
@@ -43,8 +42,8 @@ fn a_packaged_fragment_reports_its_track_id_tfxd_and_clear_state() {
         assert!(fragment.summary.duration > 0);
 
         assert_eq!(
-            fragment_track_id(&fragment.bytes).unwrap(),
-            track.spec.track_id
+            fragment_track_id(&fragment.bytes).unwrap().value(),
+            track.spec.track_id.value()
         );
         let tfxd = fragment_tfxd(&fragment.bytes).expect("tfxd in the fragment");
         assert_eq!(tfxd.fragment_absolute_time(), start);
@@ -76,7 +75,7 @@ fn package_track_fragment_duration_is_the_sum_of_the_sample_durations() {
     empty.samples.clear();
     assert!(matches!(
         packager.package_track_fragment(&empty.spec, &empty.samples, 1, 0),
-        Err(Error::InvalidInput(_))
+        Err(transmux::Error::InvalidInput(_))
     ));
 }
 
@@ -134,17 +133,17 @@ fn malformed_structures_fail_closed_after_a_moof_and_open_before_one() {
 fn fragment_track_id_reports_a_missing_moof_or_traf() {
     assert!(matches!(
         fragment_track_id(&bx(b"mdat", &[0; 8])),
-        Err(Error::UnexpectedBox { expected: "moof" })
+        Err(isobmff::Error::UnexpectedBox { expected: "moof" })
     ));
     assert!(matches!(
         fragment_track_id(&[]),
-        Err(Error::UnexpectedBox { expected: "moof" })
+        Err(isobmff::Error::UnexpectedBox { expected: "moof" })
     ));
     let got = fragment_track_id(&bx(b"moof", &bx(b"mfhd", &[0, 0, 0, 0, 0, 0, 0, 1])));
     assert!(
         matches!(
             got,
-            Err(Error::BufferTooShort(BufferTooShort {
+            Err(isobmff::Error::BufferTooShort(BufferTooShort {
                 need: 1,
                 have: 0,
                 what: "moof missing traf"
@@ -171,9 +170,9 @@ fn fragment_track_id_hands_back_the_typed_track_id() {
     ]
     .concat();
     let fragment = bx(b"moof", &moof);
-    let got: transmux::TrackId =
+    let got: isobmff::TrackId =
         fragment_track_id(&fragment).expect("a well-formed moof/traf/tfhd carries its id");
-    assert_eq!(got, transmux::TrackId::new(TRACK_ID));
+    assert_eq!(got, isobmff::TrackId::new(TRACK_ID));
 }
 
 #[test]
