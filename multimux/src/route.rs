@@ -158,24 +158,6 @@ use transmux::TrackSpec;
 
 use dvr_runtime::fs::RecorderSlot;
 
-/// Ring capacities [`ProgramServing::new`] gives each program's `Trunk`,
-/// beyond [`crate::config::Config::window_segments`] (which becomes the
-/// segment log's own capacity — the same "advertised window == retained
-/// window" depth the deleted `MediaStore` gave a route). None of these three
-/// rings (timed/sparse samples, events) are used by the `LlHlsSegmenter`-fed
-/// pipeline a driver-backed route serves (it publishes finished
-/// segments/parts directly, via `crate::source::segment`, never raw samples
-/// through this crate) — sized generously rather than at `1` so a future
-/// sample-level consumer of the same `Trunk` (a `PushEgress` tap, a DVR
-/// `SegmentEgress`) has real headroom without a config change.
-const DEFAULT_TIMED_CAPACITY: usize = 64;
-const DEFAULT_SPARSE_CAPACITY: usize = 16;
-const DEFAULT_EVENT_CAPACITY: usize = 64;
-/// Live-part log / concurrent-waiter capacity (`TrunkConfig::part_capacity`
-/// shares both jobs — see that field's own doc). Generous relative to how
-/// many parts one open segment realistically holds.
-const DEFAULT_PART_CAPACITY: usize = 64;
-
 /// Default for [`RouteHandle::with_max_concurrent_warms`].
 pub const DEFAULT_MAX_CONCURRENT_WARMS: usize = 8;
 
@@ -201,10 +183,6 @@ const DEFAULT_ROUTE_NAME: &str = "unknown";
 /// own (see [`RouteHandle::input_kind`]): a fixed token, so the label's
 /// cardinality stays bounded by the input set, never by a URL.
 pub const DEFAULT_INPUT_KIND: &str = "unknown";
-
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("route.rs capacity constants are all non-zero")
-}
 
 /// The [`ProgramId`] every single-program-route (SPTS) publishes its `Trunk`
 /// under in [`RouteHandle`]'s registry (issue #805 task 2) — every
@@ -276,32 +254,7 @@ impl HealthState {
 
 broadcast_core::impl_spec_display!(HealthState);
 
-/// Why a classic-TS output is not IDR-aligned: the stream carried no IDR
-/// picture within the route's wait bound
-/// ([`crate::config::TsHlsIdrFallback::bound`]). Open-GOP H.264 (recovery-point
-/// SEI, no type-5 NAL) is the usual cause.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum TsHlsIdrStatus {
-    /// The output fell back to cutting on non-IDR random-access points;
-    /// segments do not all start on an IDR (Apple HLS Authoring Spec 7.4).
-    FellBack,
-    /// Fallback is off (`"never"`): the output serves no segment until an IDR
-    /// arrives.
-    Awaiting,
-}
-
-impl TsHlsIdrStatus {
-    /// The admin-status and metric-label token.
-    pub fn name(&self) -> &'static str {
-        match self {
-            TsHlsIdrStatus::FellBack => "fell_back",
-            TsHlsIdrStatus::Awaiting => "awaiting",
-        }
-    }
-}
-
-broadcast_core::impl_spec_display!(TsHlsIdrStatus);
+pub use media_plane::segmenter::program::TsHlsIdrStatus;
 
 /// The outcome of resolving one [`ProgramId`] against a route's
 /// [`RouteHandle::resolve_program`] registry.
@@ -561,7 +514,7 @@ struct SiblingParams {
 }
 
 /// Slots a program can serve subtitle renditions in. The media playlist
-/// routes are fixed per slot (`subs-{slot}.m3u8`), so the set of subtitle
+/// routes are fixed per slot ([`hls_runtime::server::SubtitleRenditionDecl::playlist_uri`]), so the set of subtitle
 /// renditions can be learned from the stream after the router is built.
 pub(crate) const MAX_SUBTITLE_RENDITIONS: usize = 8;
 
@@ -569,11 +522,6 @@ pub(crate) const MAX_SUBTITLE_RENDITIONS: usize = 8;
 /// (slot `n` uses `SUBTITLE_TRACK_BASE + n`), clear of the primary's and the
 /// audio siblings' ids.
 const SUBTITLE_TRACK_BASE: u32 = 1000;
-
-/// Relative URI of the media playlist of subtitle `slot`.
-pub(crate) fn subtitle_playlist_uri(slot: usize) -> String {
-    format!("subs-{slot}.m3u8")
-}
 
 /// One WebVTT subtitle rendition served from its own sibling `Trunk` and
 /// `HlsOrigin` (issue #1428).
@@ -604,7 +552,10 @@ pub struct AudioServing {
 fn wire_rendition_siblings(primary: &Arc<HlsOrigin>, others: &[(Arc<HlsOrigin>, String)]) {
     use hls_runtime::server::RenditionSibling;
     let mut entries: Vec<(Arc<HlsOrigin>, String)> = Vec::with_capacity(others.len() + 1);
-    entries.push((Arc::clone(primary), "media.m3u8".to_string()));
+    entries.push((
+        Arc::clone(primary),
+        crate::output::hls::DEFAULT_PLAYLIST_NAME.to_string(),
+    ));
     entries.extend(others.iter().cloned());
     for (origin, self_uri) in &entries {
         let siblings: Vec<RenditionSibling> = entries
@@ -709,7 +660,7 @@ impl ProgramServing {
         if !closed_caption_overrides.is_empty() {
             builder = builder.with_closed_caption_overrides(closed_caption_overrides.clone());
         }
-        builder = builder.with_playlist_uri("media.m3u8");
+        builder = builder.with_playlist_uri(crate::output::hls::DEFAULT_PLAYLIST_NAME);
         // Sibling trunks + origins for the split audio renditions (issue #1428
         // slice 2b). Each carries one audio track's fMP4 and is served by its
         // own `HlsOrigin`; the primary trunk carries the remaining (video)
@@ -812,7 +763,8 @@ impl ProgramServing {
                 cfg.final_poll_attempts
             });
         let dvr_feed = described.as_ref().map(|(_, _, config, _)| {
-            let feed = dvr_runtime::RecorderFeed::new(config.programme_service);
+            let feed =
+                dvr_runtime::RecorderFeed::new(config.programme_service, config.max_queued_inits);
             if let Some(init) = previous.and_then(|p| p.init.clone()) {
                 feed.on_init(media_plane::ids::SegmentSeq::new(0), init);
             }
@@ -1165,14 +1117,7 @@ impl ProgramServing {
         let params = self.sibling_params;
         let mut built = Vec::with_capacity(decls.len());
         for (slot, (decl, identity)) in decls.iter().zip(identities).enumerate() {
-            let trunk = Trunk::new(
-                TrunkConfig::default()
-                    .with_timed_capacity(nz(DEFAULT_TIMED_CAPACITY))
-                    .with_sparse_capacity(nz(DEFAULT_SPARSE_CAPACITY))
-                    .with_segment_capacity(params.window_segments)
-                    .with_event_capacity(nz(DEFAULT_EVENT_CAPACITY))
-                    .with_part_capacity(nz(DEFAULT_PART_CAPACITY)),
-            );
+            let trunk = Trunk::new(crate::source::live_trunk_config(params.window_segments));
             let mut builder = HlsOriginConfig::new(
                 Arc::clone(&trunk),
                 params.target_duration,
@@ -2157,12 +2102,7 @@ impl RouteHandle {
             declared_bandwidth_bps,
             audio_renditions,
             audio_rendition_sources,
-            trunk_config: TrunkConfig::default()
-                .with_timed_capacity(nz(DEFAULT_TIMED_CAPACITY))
-                .with_sparse_capacity(nz(DEFAULT_SPARSE_CAPACITY))
-                .with_segment_capacity(window_segments)
-                .with_event_capacity(nz(DEFAULT_EVENT_CAPACITY))
-                .with_part_capacity(nz(DEFAULT_PART_CAPACITY)),
+            trunk_config: crate::source::live_trunk_config(window_segments),
             closed_caption_overrides,
             audio_profiles,
             subtitles,
@@ -2598,6 +2538,10 @@ impl RouteHandle {
         &self.catchup_scans
     }
 
+    pub(crate) fn multi_program(&self) -> bool {
+        self.multi_program.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     pub(crate) fn dvr_config(&self) -> Option<&crate::dvr::DvrConfig> {
         self.dvr_config.as_ref().filter(|c| c.enabled)
     }
@@ -3010,12 +2954,7 @@ impl RouteHandle {
     /// module's own doc describes is structurally impossible now, not just
     /// avoided by convention).
     pub fn publish_new_program(&self, program: ProgramId) -> Arc<Trunk> {
-        let trunk_config = TrunkConfig::default()
-            .with_timed_capacity(nz(DEFAULT_TIMED_CAPACITY))
-            .with_sparse_capacity(nz(DEFAULT_SPARSE_CAPACITY))
-            .with_segment_capacity(self.window_segments_cap)
-            .with_event_capacity(nz(DEFAULT_EVENT_CAPACITY))
-            .with_part_capacity(nz(DEFAULT_PART_CAPACITY));
+        let trunk_config = crate::source::live_trunk_config(self.window_segments_cap);
         let trunk = Trunk::new(trunk_config);
         self.publish_program(program, Arc::clone(&trunk));
         trunk
@@ -3029,14 +2968,7 @@ impl RouteHandle {
         program: ProgramId,
         program_number: u16,
     ) -> Arc<Trunk> {
-        let trunk = Trunk::new(
-            TrunkConfig::default()
-                .with_timed_capacity(nz(DEFAULT_TIMED_CAPACITY))
-                .with_sparse_capacity(nz(DEFAULT_SPARSE_CAPACITY))
-                .with_segment_capacity(self.window_segments_cap)
-                .with_event_capacity(nz(DEFAULT_EVENT_CAPACITY))
-                .with_part_capacity(nz(DEFAULT_PART_CAPACITY)),
-        );
+        let trunk = Trunk::new(crate::source::live_trunk_config(self.window_segments_cap));
         if let Some(writer) = trunk.writer() {
             writer.set_tracks(vec![
                 crate::testutil::video_spec(TrackId::new(1))
@@ -3471,6 +3403,10 @@ mod program_registry_tests {
     //! actual-vs-expected values, and the subsequent revert.
 
     use super::*;
+
+    fn nz(n: usize) -> NonZeroUsize {
+        NonZeroUsize::new(n).expect("test capacities are non-zero")
+    }
     use crate::testutil::video_spec;
 
     /// A minimal standalone `Trunk`, distinct in identity from any other

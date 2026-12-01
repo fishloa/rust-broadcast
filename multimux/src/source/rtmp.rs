@@ -591,7 +591,8 @@ struct FlvEvents {
 impl Default for FlvEvents {
     fn default() -> Self {
         FlvEvents {
-            tracker: ProgramTracker::new().with_deferred_establishment(),
+            tracker: ProgramTracker::new(crate::source::held_limits())
+                .with_deferred_establishment(),
             pending: VecDeque::new(),
             #[cfg(test)]
             specs: Vec::new(),

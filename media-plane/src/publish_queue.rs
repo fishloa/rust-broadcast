@@ -2,7 +2,7 @@
 //! without ever blocking: parts and finished segments wait here in stream
 //! order and [`drain_publish_queue`] hands them to the [`SegmentWriter`] as far
 //! as it will take them, force-expiring a stalled DVR pin when the queue has
-//! waited too long or grown too deep.
+//! waited too long or grown too deep, by the caller's [`PublishQueueLimits`].
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -12,40 +12,31 @@ use transmux::ll_hls::PartInfo;
 use crate::ids::{PartIndex, SegmentSeq};
 use crate::trunk::{PartEntry, SegmentEntry, SegmentWriter, TryPublishSegmentError};
 
-/// Hard cap on the number of **segments** (not parts — see below) queued in
-/// a segmenter's pending-publish queue — bounds memory even before
-/// [`PENDING_PUBLISH_MAX_WAIT`] elapses, for a DVR pin that never advances at
-/// all (a permanently stalled disk, say). Once that many segments have
-/// accumulated behind the stuck one, whichever `ArchiveOverrun::StallIngest`
-/// pin is blocking it is force-expired immediately, the same as if the
-/// deadline had already elapsed — see a segmenter's `drain_pending`.
+/// The caller's bounds of a segmenter's pending-publish queue.
 ///
-/// Counts queued [`PendingPublish::Segment`] entries only, never
-/// [`PendingPublish::Part`] ones: a part always rides behind its own segment
-/// (queued immediately before it — see
-/// the segmenter's publish-in-stream-order step) and a stuck segment cannot
-/// itself unstick a later part, so a part sitting in the queue reflects
-/// nothing about how "deep" the real backlog is. Counting every queued item
-/// (parts included, as this constant used to) made an LL-HLS route hit this
-/// cap in well under [`PENDING_PUBLISH_MAX_WAIT`]'s bound at typical
-/// part-target cadences (a new part every ~200ms keeps re-filling the queue
-/// long before 30s of wall-clock elapses), force-expiring a `StallIngest`
-/// pin — and terminating a DVR recording relying on it — for a stall no
-/// worse than a few seconds. Counting segments alone leaves the 30s deadline
-/// as the one bound that matters for a merely-slow pin, while still
-/// bounding memory for a pin that never advances at all.
-pub const PENDING_PUBLISH_QUEUE_CAP: usize = 8;
-
-/// How long the oldest entry in a segmenter's pending-publish queue
-/// may wait before this segmenter force-expires whichever
-/// `ArchiveOverrun::StallIngest` pin is blocking it
-/// ([`SegmentWriter::expire_stalled_pins`]) and retries — applying, from
-/// this non-blocking caller, the same bound
-/// `media_plane::trunk::SegmentWriter::publish_segment`'s own internal
-/// blocking wait uses (issue #1082's T6/T7 findings: a stalled DVR pin — a
-/// disk write that never returns — must not freeze live output past this
-/// bound).
-pub const PENDING_PUBLISH_MAX_WAIT: Duration = Duration::from_secs(30);
+/// The library supplies no value for any field:
+///
+/// ```compile_fail
+/// let _ = media_plane::publish_queue::PublishQueueLimits::default();
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PublishQueueLimits {
+    /// Hard cap on the number of **segments** (not parts: a part always rides
+    /// behind its own segment, and a stuck segment cannot itself unstick a
+    /// later part, so a queued part says nothing about how deep the real
+    /// backlog is) queued in a segmenter's pending-publish queue. It bounds
+    /// memory even before `max_wait` elapses, for a DVR pin that never
+    /// advances at all (a permanently stalled disk, say): once that many
+    /// segments have accumulated behind the stuck one, whichever
+    /// `ArchiveOverrun::StallIngest` pin is blocking it is force-expired
+    /// immediately.
+    pub max_queued_segments: usize,
+    /// How long the oldest entry in the queue may wait before the segmenter
+    /// force-expires whichever `ArchiveOverrun::StallIngest` pin is blocking
+    /// it ([`SegmentWriter::expire_stalled_pins`]) and retries: a stalled DVR
+    /// pin must not freeze live output past this bound.
+    pub max_wait: Duration,
+}
 
 /// One item queued by the segmenter's non-blocking publish —
 /// either a live part or a finished segment, in the exact order they were
@@ -74,6 +65,7 @@ pub fn drain_publish_queue(
     segment_writer: &mut SegmentWriter,
     pending: &mut VecDeque<PendingPublish>,
     pending_since: &mut Option<Instant>,
+    limits: PublishQueueLimits,
 ) {
     loop {
         let Some(item) = pending.pop_front() else {
@@ -88,7 +80,7 @@ pub fn drain_publish_queue(
                 // here, not only when the queue drains empty, so a LATER
                 // item that stalls starts its own fresh clock instead of
                 // inheriting a stale timestamp from an earlier, already-
-                // resolved stall (which would let `PENDING_PUBLISH_MAX_WAIT`
+                // resolved stall (which would let `PublishQueueLimits::max_wait`
                 // appear to have already elapsed for a stall that just
                 // started).
                 *pending_since = None;
@@ -116,15 +108,15 @@ pub fn drain_publish_queue(
                         let now = Instant::now();
                         let since = *pending_since.get_or_insert(now);
                         let waited_too_long =
-                            now.saturating_duration_since(since) >= PENDING_PUBLISH_MAX_WAIT;
-                        // Segments only — see `PENDING_PUBLISH_QUEUE_CAP`'s
+                            now.saturating_duration_since(since) >= limits.max_wait;
+                        // Segments only — see `PublishQueueLimits::max_queued_segments`'s
                         // own doc for why a queued part must not count
                         // toward this cap.
                         let queued_segments = pending
                             .iter()
                             .filter(|item| matches!(item, PendingPublish::Segment(_)))
                             .count();
-                        let queue_too_deep = queued_segments >= PENDING_PUBLISH_QUEUE_CAP;
+                        let queue_too_deep = queued_segments >= limits.max_queued_segments;
                         if (waited_too_long || queue_too_deep)
                             && segment_writer.expire_stalled_pins() > 0
                         {
@@ -139,6 +131,19 @@ pub fn drain_publish_queue(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+pub(crate) const TEST_PENDING_PUBLISH_QUEUE_CAP: usize = 8;
+#[cfg(test)]
+pub(crate) const TEST_PENDING_PUBLISH_MAX_WAIT: Duration = Duration::from_secs(30);
+
+#[cfg(test)]
+pub(crate) fn test_publish_limits() -> PublishQueueLimits {
+    PublishQueueLimits {
+        max_queued_segments: TEST_PENDING_PUBLISH_QUEUE_CAP,
+        max_wait: TEST_PENDING_PUBLISH_MAX_WAIT,
     }
 }
 
@@ -178,12 +183,12 @@ mod tests {
         let mut writer = trunk.segment_writer().expect("segment writer");
         let mut pending = VecDeque::from([PendingPublish::Segment(segment(1))]);
         let mut since = Some(Instant::now());
-        drain_publish_queue(&mut writer, &mut pending, &mut since);
+        drain_publish_queue(&mut writer, &mut pending, &mut since, test_publish_limits());
         assert!(pending.is_empty());
         assert!(since.is_none());
     }
 
-    /// A queue deeper than [`PENDING_PUBLISH_QUEUE_CAP`] behind a
+    /// A queue deeper than [`TEST_PENDING_PUBLISH_QUEUE_CAP`] behind a
     /// `StallIngest` pin returns after force-expiring the pin and draining,
     /// rather than spinning on the same stalled entry: the depth bound is a
     /// real upper bound on memory even before the wall-clock deadline elapses.
@@ -205,11 +210,11 @@ mod tests {
 
         // Deeper than the cap, with the pin never advanced: the first retry
         // would stall, so only the depth bound can resolve it.
-        let mut pending: VecDeque<PendingPublish> = (2..=PENDING_PUBLISH_QUEUE_CAP as u32 + 2)
+        let mut pending: VecDeque<PendingPublish> = (2..=TEST_PENDING_PUBLISH_QUEUE_CAP as u32 + 2)
             .map(|seq| PendingPublish::Segment(segment(seq)))
             .collect();
         let mut since = None;
-        drain_publish_queue(&mut writer, &mut pending, &mut since);
+        drain_publish_queue(&mut writer, &mut pending, &mut since, test_publish_limits());
 
         assert!(
             pending.is_empty(),

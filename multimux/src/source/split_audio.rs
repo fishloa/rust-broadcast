@@ -8,6 +8,21 @@
 //! follower's two serving-side effects (its init segment, and the part target
 //! its first sample fixes) are applied to that origin here.
 
+/// Leader part boundaries an audio rendition holds back waiting for its audio
+/// to catch up: 16.
+const AUDIO_MAX_QUEUED_CUTS: usize = 16;
+
+/// Audio samples an audio rendition buffers before the first leader cut fixes
+/// the shared origin: 8192.
+const AUDIO_MAX_HELD_SAMPLES: usize = 8192;
+
+const AUDIO_FOLLOWER_LIMITS: media_plane::segmenter::audio::AudioFollowerLimits =
+    media_plane::segmenter::audio::AudioFollowerLimits {
+        max_queued_cuts: AUDIO_MAX_QUEUED_CUTS,
+        max_held_samples: AUDIO_MAX_HELD_SAMPLES,
+        publish: super::segment::PUBLISH_QUEUE_LIMITS,
+    };
+
 use media_plane::segmenter::audio::resolve_sources as resolve_with;
 use media_plane::trunk::Trunk;
 use transmux::pipeline::TrackSpec;
@@ -47,6 +62,7 @@ pub(crate) fn build_core_followers(
                 &serving.trunk,
                 target_duration,
                 part_target,
+                AUDIO_FOLLOWER_LIMITS,
             )?
             .with_rendition(*rendition);
             if let Some(init) = core.take_init() {

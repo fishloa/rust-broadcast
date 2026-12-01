@@ -15,12 +15,11 @@ use std::time::{Duration, Instant};
 
 use broadcast_common::clock33::{WRAP_33BIT, unwrap_delta};
 use broadcast_common::{Demand, Stage, Timestamp};
-use broadcast_matroska::{LimitValues, Limits};
 use bytes::Bytes;
 use transmux::TsDemuxLimits;
 use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
-use transmux::ps_demux::{PsDemuxLimits, PsLimits};
+use transmux::ps_demux::PsDemuxLimits;
 use transmux::{
     DemuxEvent, Sample, StreamingFlvDemux, StreamingPsDemux, StreamingTsDemux, TrackId, TrackSpec,
 };
@@ -31,52 +30,6 @@ use crate::file_source::{
 };
 use crate::ingress::{ProgramId, SessionEvent};
 use crate::trunk::RetentionClass;
-
-/// One mebibyte in bytes, the unit of every byte-sized limit here.
-const BYTES_PER_MIB: usize = 1 << 20;
-
-/// Default cap on demuxed sample bytes held ahead of the pacing clock: 8 MiB.
-/// Above the few hundred milliseconds of buffering any frame stays ahead by,
-/// small enough that a large file's playout footprint is bounded by it.
-const DEFAULT_MAX_QUEUED_BYTES: usize = 8 * BYTES_PER_MIB;
-
-/// Default media time held ahead of the pacing clock: 2 s. Long enough to ride
-/// out a slow disk read between chunks without starving the pacer, short
-/// enough that a burst cannot dump seconds of media into a ring.
-const DEFAULT_READ_AHEAD: Duration = Duration::from_secs(2);
-
-/// Default how far one track may trail another before the merge stops waiting
-/// for it: 1 s. A sparse track (a data or caption PID at one sample a minute)
-/// must never stall the dense tracks behind a queue that stays empty.
-const DEFAULT_INTERLEAVE_SKEW: Duration = Duration::from_secs(1);
-
-/// Default media time the session waits at the start of a pass for every track
-/// to appear before announcing the program: 10 s.
-const DEFAULT_START_WINDOW: Duration = Duration::from_secs(10);
-
-/// Default bytes fed before the start window closes regardless: 16 MiB.
-const DEFAULT_START_WINDOW_BYTES: usize = 16 * BYTES_PER_MIB;
-
-/// Default distinct presentation times kept to measure the frame period: 64,
-/// above the deepest decoder reorder (16 frames).
-const DEFAULT_PTS_WINDOW: usize = 64;
-
-/// Default bound on Matroska Blocks held behind an earlier track that has not
-/// been announced ([`MatroskaDemuxConfig::new`]).
-const DEFAULT_MATROSKA_MAX_HELD_BYTES: usize = 64 * BYTES_PER_MIB;
-
-/// Default [`FileStreamLimits::ts`].
-const DEFAULT_TS_LIMITS: TsDemuxLimits =
-    TsDemuxLimits::new(None, 4 * BYTES_PER_MIB, usize::MAX, 4 * BYTES_PER_MIB);
-
-/// Default [`FileStreamLimits::ps`].
-const DEFAULT_PS_LIMITS: PsDemuxLimits = PsDemuxLimits::new(
-    BYTES_PER_MIB,
-    4096,
-    256 * BYTES_PER_MIB,
-    64 * BYTES_PER_MIB,
-    PsLimits::new(),
-);
 
 /// The container whose bytes the session demuxes.
 #[non_exhaustive]
@@ -116,91 +69,43 @@ fn reads_by_range(container: StreamContainer) -> bool {
     matches!(container, StreamContainer::Mp4 | StreamContainer::Matroska)
 }
 
-/// The memory and merge bounds of a [`StreamingFileSession`]. Every field is a
-/// knob the host sets; the defaults suit a live slate/filler loop.
+/// The memory and merge bounds of a [`StreamingFileSession`]. Every field is
+/// the caller's: the library supplies no number, so a host states exactly how
+/// much memory a playout may hold.
+///
+/// The library supplies no value for any field:
+///
+/// ```compile_fail
+/// let _ = media_plane::file_stream::FileStreamLimits::default();
+/// ```
 #[derive(Debug, Clone)]
 pub struct FileStreamLimits {
-    /// Bytes of demuxed samples held ahead of the pacing clock. Default 8 MiB.
+    /// Bytes of demuxed samples held ahead of the pacing clock.
     pub max_queued_bytes: usize,
-    /// Media time held ahead of the pacing clock. Default 2 s.
+    /// Media time held ahead of the pacing clock.
     pub read_ahead: Duration,
     /// How far one track may trail another in the file before the merge
-    /// stops waiting for it. Default 1 s.
+    /// stops waiting for it.
     pub interleave_skew: Duration,
     /// Media time the session waits at the start of a pass for every track
-    /// to appear before announcing. Default 10 s.
+    /// to appear before announcing.
     pub start_window: Duration,
-    /// Bytes fed before the start window closes regardless. Default 16 MiB.
+    /// Bytes fed before the start window closes regardless.
     pub start_window_bytes: usize,
-    /// Distinct presentation times kept to measure the frame period.
-    /// Default 64, above the deepest decoder reorder (16 frames).
+    /// Distinct presentation times kept to measure the frame period; above
+    /// the deepest decoder reorder of the streams played.
     pub pts_window: usize,
-    /// The MP4 stage's caller policy: the hostile-input caps, the byte-range
-    /// read window and the input's total length. A file playout sets the
-    /// length so the stage can reach end of input.
+    /// The MP4 stage's caller policy: the byte-range read window and the
+    /// input's total length. A file playout sets the length so the stage can
+    /// reach end of input.
     pub mp4: Mp4DemuxConfig,
     /// The Matroska stage's caller policy: the hostile-input caps and the
     /// input's total length, set by a file playout for the same reason.
     pub matroska: MatroskaDemuxConfig,
-    /// The Transport Stream stage's bounds. Default: no PES ceiling, 4 MiB of
-    /// probe backlog per PID and no total across PIDs, and 4 MiB for PIDs no
-    /// PMT has claimed (the values the demuxer used before they became the
-    /// caller's).
+    /// The Transport Stream stage's bounds.
     pub ts: TsDemuxLimits,
-    /// The Program Stream stage's hostile-input bounds. Default: a 1 MiB
-    /// probe, 4096 samples or 256 MiB held per stream before its track is
-    /// announced, a 64 MiB largest access unit and the conformant PES maximum.
+    /// The Program Stream stage's hostile-input bounds.
     pub ps: PsDemuxLimits,
-}
-
-const MKV_MAX_DEPTH: u32 = 32;
-const MKV_MAX_ELEMENT_BYTES: u64 = 256 * 1024 * 1024;
-const MKV_MAX_CHILDREN: u32 = 1_000_000;
-const MKV_MAX_MASTER_BYTES: u64 = 16 * 1024 * 1024;
-const MKV_MAX_TRACKS: u32 = 256;
-const MKV_MAX_LACE_FRAMES: u32 = 256;
-const MKV_MAX_CUES: u32 = 1_000_000;
-const MKV_MAX_CLUSTERS: u32 = 1_000_000;
-const MKV_MAX_BLOCK_HEADER_BYTES: u64 = 64 * 1024;
-const MKV_MAX_READ_BYTES: u64 = 1024 * 1024;
-const MKV_MAX_RESYNC_BYTES: u64 = 1024 * 1024;
-
-/// Default Matroska hostile-input caps of [`FileStreamLimits::matroska`].
-fn matroska_limits() -> Limits {
-    Limits::new(LimitValues {
-        max_depth: MKV_MAX_DEPTH,
-        max_element_bytes: MKV_MAX_ELEMENT_BYTES,
-        max_children: MKV_MAX_CHILDREN,
-        max_master_bytes: MKV_MAX_MASTER_BYTES,
-        max_tracks: MKV_MAX_TRACKS,
-        max_lace_frames: MKV_MAX_LACE_FRAMES,
-        max_cues: MKV_MAX_CUES,
-        max_clusters: MKV_MAX_CLUSTERS,
-        max_block_header_bytes: MKV_MAX_BLOCK_HEADER_BYTES,
-        max_read_bytes: MKV_MAX_READ_BYTES,
-        max_resync_bytes: MKV_MAX_RESYNC_BYTES,
-    })
-}
-
-impl FileStreamLimits {
-    /// The limits with the MP4 stage's policy (hostile-input caps included)
-    /// supplied by the caller and every other field at the default its
-    /// documentation states.
-    #[must_use]
-    pub fn new(mp4: Mp4DemuxConfig) -> Self {
-        Self {
-            max_queued_bytes: DEFAULT_MAX_QUEUED_BYTES,
-            read_ahead: DEFAULT_READ_AHEAD,
-            interleave_skew: DEFAULT_INTERLEAVE_SKEW,
-            start_window: DEFAULT_START_WINDOW,
-            start_window_bytes: DEFAULT_START_WINDOW_BYTES,
-            pts_window: DEFAULT_PTS_WINDOW,
-            mp4,
-            matroska: MatroskaDemuxConfig::new(matroska_limits(), DEFAULT_MATROSKA_MAX_HELD_BYTES),
-            ps: DEFAULT_PS_LIMITS,
-            ts: DEFAULT_TS_LIMITS,
-        }
-    }
 }
 
 /// One input to [`StreamingFileSession`]: the next file bytes, or the end of
@@ -685,7 +590,7 @@ impl StreamingFileSession {
 
     /// The merge front: the queued sample with the smallest presentation
     /// time, ties broken by track index then decode time — the same key
-    /// `ParsedFile::build_playout` uses.
+    /// the whole-file reference path in `test_harness` uses.
     fn min_front(&self) -> Option<(usize, &QueuedSample)> {
         let mut best: Option<(usize, &QueuedSample)> = None;
         for (index, track) in self.tracks.iter().enumerate() {

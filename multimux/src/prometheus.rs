@@ -146,7 +146,7 @@ pub(crate) const DVR_PREDECESSOR_FLUSH_FAILED_TOTAL: &str =
 
 /// Counter: total TS samples dropped (oldest first) because the demux
 /// replayed more pre-`TracksResolved` backlog than the ingest session's
-/// bounded hold (`MAX_HELD_SAMPLES` / `MAX_HELD_BYTES`) allows - a head
+/// bounded hold (`HeldLimits`) allows - a head
 /// track that never resolves while others flow. Labels: none.
 pub(crate) const TS_BACKLOG_DROPPED_TOTAL: &str = "multimux_ts_backlog_dropped_total";
 

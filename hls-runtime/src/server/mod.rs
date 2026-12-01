@@ -51,6 +51,8 @@
 mod engine;
 pub mod event;
 pub mod resource;
+mod subtitle_decl;
+pub use subtitle_decl::{SUBTITLE_PLAYLIST_EXTENSION, SUBTITLE_PLAYLIST_PREFIX};
 
 pub use engine::{
     AudioRenditionDecl, BLOCKING_RELOAD_TARGET_DURATIONS, BlockingQuery, CLOSED_CAPTIONS_GROUP_ID,
@@ -64,5 +66,5 @@ pub use engine::{
 pub use media_plane::ids::{Generation, PartIndex, SegmentSeq};
 pub use resource::{
     IFRAME_SEGMENT_PREFIX, INIT_EXTENSION, INIT_PREFIX, InitFile, PART_PREFIX, PartFile,
-    ResourceFile, SEGMENT_PREFIX, SegmentFile,
+    ResourceFile, ResourceKind, SEGMENT_PREFIX, SegmentFile,
 };

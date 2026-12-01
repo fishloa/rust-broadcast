@@ -302,7 +302,7 @@ async fn file_route_loop_false_stops() {
 /// and keeps pacing across the loop point (segments 6 -> 8, pass 2, span >=
 /// 400 ms).
 ///
-/// MUTATION VERIFIED, recorded verbatim: removing `FileIngestSession::refill`'s
+/// MUTATION VERIFIED, recorded verbatim: removing `StreamingFileSession`'s loop-point
 /// `pass_wall_start` advance makes the loop-point assertion FAIL with:
 ///
 ///     segments past the loop point must stay at roughly realtime, not dump all of pass 2 at once: segments 6->8 in 41ns

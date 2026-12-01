@@ -182,7 +182,7 @@ impl FsRecorder {
         config: ArchiveConfig,
         trunk: &Arc<Trunk>,
     ) -> Result<Self, FsError> {
-        let feed = RecorderFeed::new(config.programme_service);
+        let feed = RecorderFeed::new(config.programme_service, config.max_queued_inits);
         let dir = layout::route_dir(root, &name);
         let lock = lock_dir(&dir)?;
         Self::open(dir, lock, config, trunk, feed, None)
@@ -310,6 +310,7 @@ impl FsRecorder {
         self.writer
             .set_latest_closed(self.trunk.last_closed_segment());
         let taken = self.feed.take();
+        self.writer.note_inits_dropped(taken.inits_dropped);
         if let Some(last) = self.trunk.last_closed_segment() {
             let held = u32::try_from(self.trunk.segment_len()).unwrap_or(u32::MAX);
             self.feed
@@ -332,12 +333,12 @@ impl FsRecorder {
             match self.process(&item, now) {
                 Ok(Execution::Consumed) => {}
                 Ok(Execution::Retry) => {
-                    self.schedule_retry(item, attempts.saturating_add(1), now);
+                    self.schedule_retry(item, attempts.saturating_add(1), now)?;
                     self.stalled = true;
                     return Ok(());
                 }
                 Err(error) => {
-                    self.schedule_retry(item, attempts.saturating_add(1), now);
+                    self.schedule_retry(item, attempts.saturating_add(1), now)?;
                     return Err(error);
                 }
             }
@@ -346,12 +347,12 @@ impl FsRecorder {
             match self.process(&item, now) {
                 Ok(Execution::Consumed) => {}
                 Ok(Execution::Retry) => {
-                    self.schedule_retry(item, 1, now);
+                    self.schedule_retry(item, 1, now)?;
                     self.stalled = true;
                     break;
                 }
                 Err(error) => {
-                    self.schedule_retry(item, 1, now);
+                    self.schedule_retry(item, 1, now)?;
                     return Err(error);
                 }
             }
@@ -489,14 +490,22 @@ impl FsRecorder {
         }
     }
 
-    fn schedule_retry(&mut self, item: SegmentCursorItem, attempts: u8, now: Timestamp) {
-        if attempts > self.store_retries {
-            let _ = self
-                .writer
-                .on_item(now, None, &SegmentCursorItem::Gap { skipped: 1 });
-        } else {
+    fn schedule_retry(
+        &mut self,
+        item: SegmentCursorItem,
+        attempts: u8,
+        now: Timestamp,
+    ) -> Result<(), FsError> {
+        if attempts <= self.store_retries {
             self.retry = Some((item, attempts));
+            return Ok(());
         }
+        let gap = SegmentCursorItem::Gap { skipped: 1 };
+        let step = self.writer.on_item(now, None, &gap)?;
+        if self.handle_step(step)? == Execution::Retry {
+            self.retry = Some((gap, 1));
+        }
+        Ok(())
     }
 
     fn handle_step(&mut self, step: Step) -> Result<Execution, FsError> {

@@ -56,10 +56,14 @@ mod playlist_base;
 mod rendition_validators;
 #[cfg(feature = "server")]
 mod resolution;
+#[cfg(feature = "server")]
+mod resource_grammar;
 mod segment_failure;
 #[cfg(feature = "server")]
 mod send_sync;
 mod streaming_demux;
+#[cfg(feature = "server")]
+mod subtitle_decl;
 #[cfg(feature = "server")]
 mod subtitle_renditions;
 #[cfg(feature = "server")]

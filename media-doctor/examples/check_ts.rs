@@ -14,6 +14,7 @@
 //! capture are information, not failure, so the example exits 0 unless the
 //! file cannot be read or holds no whole 188-byte packet.
 
+use mpeg_ts::ts::TS_PACKET_SIZE;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Read};
@@ -23,7 +24,6 @@ use media_doctor::{
     PtsCheck, Report, SyncByteCheck,
 };
 
-const TS_PACKET_LEN: usize = 188;
 const SHOWN: usize = 5;
 
 /// Read granularity for streaming the capture.
@@ -31,7 +31,7 @@ const READ_CHUNK_LEN: usize = 1 << 20;
 
 /// Fill `packet` from `reader`; `false` at a clean end of stream (a trailing
 /// partial packet is discarded, as the whole-buffer harness did).
-fn read_packet(reader: &mut impl Read, packet: &mut [u8; TS_PACKET_LEN]) -> io::Result<bool> {
+fn read_packet(reader: &mut impl Read, packet: &mut [u8; TS_PACKET_SIZE]) -> io::Result<bool> {
     let mut filled = 0usize;
     while filled < packet.len() {
         let read = reader.read(&mut packet[filled..])?;
@@ -68,7 +68,7 @@ fn main() {
     let mut runner = DiagnosticRunner::new(&checks, &PmtStreamIndex::empty(), 10_000);
     let mut report = Report::with_cap(10_000);
     let mut packets = 0usize;
-    let mut packet = [0u8; TS_PACKET_LEN];
+    let mut packet = [0u8; TS_PACKET_SIZE];
     loop {
         match read_packet(&mut reader, &mut packet) {
             Ok(true) => {
@@ -84,7 +84,7 @@ fn main() {
     }
     runner.finish(&mut report);
     if packets == 0 {
-        eprintln!("{path}: shorter than one {TS_PACKET_LEN}-byte TS packet");
+        eprintln!("{path}: shorter than one {TS_PACKET_SIZE}-byte TS packet");
         std::process::exit(2);
     }
 

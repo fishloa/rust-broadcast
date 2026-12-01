@@ -99,7 +99,9 @@ struct Outcome {
 }
 
 fn drive(ts: &[u8], bytes_per_sec: Option<u64>, until: Option<Duration>) -> Outcome {
-    let mut session = TsIngestSession::new(test_harness::collect::ts_limits());
+    let mut session = TsIngestSession::new(media_plane::ts_session::test_support::session_limits(
+        test_harness::collect::ts_limits(),
+    ));
     let mut outcome = Outcome {
         first_program_at: None,
         samples: 0,
@@ -148,7 +150,7 @@ fn assert_released_by_time(rate: u64, position: Position) {
         panic!("no program within 10 s of arrival at {rate} B/s: the silent PID held it")
     });
     assert!(
-        at <= media_plane::ts_session::SILENT_PID_SETTLE + FIRST_OUTPUT_SLACK,
+        at <= media_plane::ts_session::test_support::SILENT_PID_SETTLE + FIRST_OUTPUT_SLACK,
         "first output at {at:?} at {rate} B/s"
     );
 }

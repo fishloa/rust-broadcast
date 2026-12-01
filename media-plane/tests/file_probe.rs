@@ -5,10 +5,12 @@
 
 use container_probe::{DEFAULT_BUDGET, Probe, probe_with_budget};
 use media_plane::file_source::{
-    DemuxerKind, FileReaderError, PROBE_PREFIX_MAX, ProbeStep, probe_prefix, select_demuxer,
+    DemuxerKind, FileReaderError, ProbeStep, probe_prefix, select_demuxer,
 };
 
 /// The demuxer the whole-file path selects for `bytes`.
+const PROBE_PREFIX_MAX: usize = 4 << 20;
+
 fn whole_file_demuxer(bytes: &[u8]) -> DemuxerKind {
     match probe_with_budget(bytes, bytes.len()) {
         Probe::Identified { format, detail, .. } => {
@@ -24,7 +26,7 @@ fn identify_from_prefix(bytes: &[u8]) -> Result<DemuxerKind, FileReaderError> {
     let file_len = u64::try_from(bytes.len()).expect("fixture length fits u64");
     let mut len = DEFAULT_BUDGET.min(bytes.len());
     loop {
-        match probe_prefix(&bytes[..len], file_len)? {
+        match probe_prefix(&bytes[..len], file_len, PROBE_PREFIX_MAX)? {
             ProbeStep::Identified(kind) => return Ok(kind),
             ProbeStep::NeedPrefix { prefix_len } => {
                 assert!(prefix_len <= PROBE_PREFIX_MAX, "asked for {prefix_len}");

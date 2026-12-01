@@ -1,6 +1,13 @@
 //! A forced fMP4 track change rolls to a second period; each period holds one
 //! `EXT-X-MAP` and plays on its own (8.3).
 
+const IDR_HOLD_MAX_BYTES: usize = 32 * 1024 * 1024;
+const START_GATE_MAX_VIDEO_DROPPED: u64 = 1800;
+const CAPTION_SCAN_WINDOW: Duration = Duration::from_secs(10);
+const PUMP_BATCH_ITEMS: usize = 512;
+const PUBLISH_QUEUE_MAX_SEGMENTS: usize = 8;
+const PUBLISH_QUEUE_MAX_WAIT_SECS: u64 = 30;
+
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,7 +20,7 @@ use dvr_runtime::read::parse_period_playlist;
 use dvr_runtime::writer::InitGeneration;
 use dvr_runtime::{ArchiveConfig, ArchiveContainer, ArchiveName, PeriodNum, RetentionLimits};
 use media_plane::ids::SegmentSeq;
-use media_plane::segmenter::program::{ProgramSegmenter, SegmenterConfig};
+use media_plane::segmenter::program::{ProgramSegmenter, SegmenterConfig, SegmenterLimits};
 use media_plane::trunk::{RetentionClass, Trunk, TrunkConfig};
 use transmux::Container;
 use transmux::pipeline::{Sample, TrackSpec};
@@ -97,12 +104,21 @@ pub fn record_into(root: std::path::PathBuf) -> Fmp4Recording {
     let trunk: Arc<Trunk> = Trunk::new(trunk_config());
     let writer = trunk.writer().expect("writer");
     writer.set_tracks(vec![video.spec.clone(), audio.spec.clone()]);
-    let config = SegmenterConfig::default()
-        .with_container(Container::Fmp4)
-        .with_target_duration(Duration::from_secs(2))
-        .with_part_target(Duration::from_millis(500))
-        .with_route_name("cam")
-        .with_trunk_config(trunk_config());
+    let config = SegmenterConfig::new(SegmenterLimits {
+        idr_hold_max_bytes: IDR_HOLD_MAX_BYTES,
+        start_gate_max_video_dropped: START_GATE_MAX_VIDEO_DROPPED,
+        caption_scan_window: CAPTION_SCAN_WINDOW,
+        pump_batch_items: std::num::NonZeroUsize::MIN.saturating_add(PUMP_BATCH_ITEMS - 1),
+        publish: media_plane::publish_queue::PublishQueueLimits {
+            max_queued_segments: PUBLISH_QUEUE_MAX_SEGMENTS,
+            max_wait: Duration::from_secs(PUBLISH_QUEUE_MAX_WAIT_SECS),
+        },
+    })
+    .with_container(Container::Fmp4)
+    .with_target_duration(Duration::from_secs(2))
+    .with_part_target(Duration::from_millis(500))
+    .with_route_name("cam")
+    .with_trunk_config(trunk_config());
     let (segmenter, _) = ProgramSegmenter::try_new(&trunk, config);
     let mut segmenter = segmenter.expect("a segmenter");
     let archive_config = ArchiveConfig::new(
@@ -110,6 +126,7 @@ pub fn record_into(root: std::path::PathBuf) -> Fmp4Recording {
         Duration::from_secs(2),
         RetentionLimits::new().with_periods(nz(10)),
         3,
+        std::num::NonZeroUsize::MAX,
     )
     .with_period_duration(Some(Duration::from_secs(3600)));
     let mut recorder = FsRecorder::new(

@@ -49,6 +49,17 @@ const PATH_NEEDLES: &[&str] = &[
     "transmux::ir::Track",
 ];
 
+/// The whole-file playout reference path, which lives in `test_harness` and
+/// holds every sample of a file in memory.
+const WHOLE_FILE_WORDS: &[&str] = &[
+    "probe_and_demux",
+    "demux_identified",
+    "collect_streaming_media",
+    "FileIngestSession",
+    "ParsedFile",
+    "ParsedTrack",
+];
+
 /// A public function taking the whole input as `source: &[u8]` (the
 /// whole-file form `StillImage::data_bytes`/`reemit_into` had, #4331): a
 /// caller streams byte ranges instead.
@@ -151,6 +162,15 @@ fn scan_text(text: &str, include_test_harness: bool) -> Vec<(usize, String)> {
             for needle in PATH_NEEDLES {
                 if contains_path(line, needle) {
                     hits.push((n, format!("`{needle}`")));
+                    reported = true;
+                    break;
+                }
+            }
+        }
+        if !reported {
+            for word in WHOLE_FILE_WORDS {
+                if contains_word(line, word) {
+                    hits.push((n, format!("`{word}`")));
                     reported = true;
                     break;
                 }
@@ -300,6 +320,15 @@ fn the_exempt_list_is_exactly_the_test_support_crates() {
             "workspace-guards"
         ],
     );
+}
+
+#[test]
+fn the_whole_file_playout_names_are_banned_from_production_source() {
+    for word in WHOLE_FILE_WORDS {
+        let planted = format!("fn f() {{\n    let _ = {word}(x);\n}}\n");
+        assert_eq!(scan_text(&planted, true).len(), 1, "{word}");
+    }
+    assert!(scan_text("fn f() {\n    let _ = probe_prefix(x);\n}\n", true).is_empty());
 }
 
 #[test]

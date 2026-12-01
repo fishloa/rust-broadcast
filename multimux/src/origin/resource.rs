@@ -294,24 +294,20 @@ fn resource_body_response(
     }
 }
 
-/// A whole segment resource's `(track as it was named, number)`: the origin
+/// A whole segment resource's number: the origin
 /// owned by this request ([`ProgramServing::ll_hls`], or a sibling audio or
 /// subtitle origin's) presents a segment's resolved events with it. Parsed by
 /// the crate that names the files (`hls_runtime::server::ResourceFile`), so
 /// this module never spells the grammar again; `iframe-seg-…` is deliberately
 /// not accepted, because the I-frame playlist's byte range is measured on the
 /// stored bytes.
-fn segment_of(file: &str, container: transmux::Container) -> Option<(&str, u32)> {
+fn segment_of(file: &str, container: transmux::Container) -> Option<u32> {
     let hls_runtime::server::ResourceFile::Segment(segment) =
         hls_runtime::server::ResourceFile::parse(file, container)?
     else {
         return None;
     };
-    let rest = file.strip_prefix(hls_runtime::server::SEGMENT_PREFIX)?;
-    let end = rest
-        .find(|c: char| !c.is_ascii_digit())
-        .unwrap_or(rest.len());
-    Some((&rest[..end], u32::try_from(segment.number).ok()?))
+    u32::try_from(segment.number).ok()
 }
 
 /// `body` as served for `file`: a whole segment of this origin has its
@@ -332,7 +328,7 @@ fn present_segment(
     let HlsBody::Resource(bytes) = body else {
         return body;
     };
-    let Some((_track, seq)) = segment_of(file, container) else {
+    let Some(seq) = segment_of(file, container) else {
         return HlsBody::Resource(bytes);
     };
     HlsBody::Resource(hls_runtime::server::event::present_segment(
@@ -499,15 +495,12 @@ mod tests {
     /// byte range is measured on the unmodified stored bytes.
     #[test]
     fn segment_of_forms() {
-        assert_eq!(segment_of("seg-1-7.m4s", Container::Fmp4), Some(("1", 7)));
+        assert_eq!(segment_of("seg-1-7.m4s", Container::Fmp4), Some(7));
         assert_eq!(
             segment_of("seg-1-1792634126579-3.m4s", Container::Fmp4),
-            Some(("1", 3))
+            Some(3)
         );
-        assert_eq!(
-            segment_of("seg-2-9-12.m4s", Container::Fmp4),
-            Some(("2", 12))
-        );
+        assert_eq!(segment_of("seg-2-9-12.m4s", Container::Fmp4), Some(12));
         // I-frame resources are a different family and never match.
         assert_eq!(
             segment_of("iframe-seg-1-1792634126579-3.m4s", Container::Fmp4),

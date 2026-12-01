@@ -103,12 +103,10 @@ use tokio_util::sync::CancellationToken;
 use transmux::pipeline::{CodecConfig, Sample, TrackSpec};
 use transmux::{DEFAULT_MTU, DEFAULT_VIDEO_PT, RtpPacket};
 
-use webrtc_runtime::media::{
-    Datagram, MediaTransport, MediaTransportConfig, SetupRole, parse_remote_fingerprint,
-};
+use webrtc_runtime::media::{Datagram, MediaTransport, MediaTransportConfig, SetupRole};
 use webrtc_runtime::sdp::{
     AnswerCodec, AnswerTransport, CodecAttribute, CodecAttributeName, Direction,
-    LocalMediaIdentity, offer_mid, session_answer,
+    LocalMediaIdentity, session_answer,
 };
 use webrtc_runtime::whep::server::{Event as WhepEvent, WhepSession as WhepSignalling};
 use webrtc_runtime::whep::viewer::{
@@ -116,9 +114,7 @@ use webrtc_runtime::whep::viewer::{
     timer_error,
 };
 
-use crate::webrtc_session::{
-    ResourceGuard, ResourceTable, SessionControl, ensure_connect_info, ice_attr, single_video_media,
-};
+use crate::webrtc_session::{ResourceGuard, ResourceTable, SessionControl, ensure_connect_info};
 
 use crate::error::{MultimuxError, Result};
 use crate::output::whep_socket::{Attachment, Inbound, SharedSockets};
@@ -129,14 +125,6 @@ use axum::response::IntoResponse as _;
 /// generous for a real audience while still bounding an unbounded flood of
 /// inbound viewer connections.
 pub const DEFAULT_WHEP_MAX_SESSIONS: usize = 64;
-
-/// Bytes of the ICE ufrag and password the answer advertises (RFC 8445 §5.3,
-/// RFC 8839 §5.1).
-const ICE_UFRAG_BYTES: usize = 8;
-const ICE_PASSWORD_BYTES: usize = 24;
-
-/// Bytes of the `ETag` token identifying one signalling response.
-const ETAG_BYTES: usize = 16;
 
 /// Ring slots of the harness `Trunk` a test-hooks WHEP state owns.
 #[cfg(feature = "test-hooks")]
@@ -306,54 +294,18 @@ struct ParsedWhepOffer {
 /// `m=video` section naming at least one H.264 payload type — see the
 /// module doc's "Scope" section.
 fn parse_whep_offer(offer: &str) -> Result<ParsedWhepOffer> {
-    let (session, media_index) = single_video_media(offer, "whep", "packetiser")?;
-    let media = &session.medias[media_index];
-
-    let remote_ufrag = ice_attr(&session, media, "ice-ufrag")
-        .ok_or_else(|| MultimuxError::Sdp("whep: offer has no a=ice-ufrag".into()))?
-        .to_string();
-    let remote_pwd = ice_attr(&session, media, "ice-pwd")
-        .ok_or_else(|| MultimuxError::Sdp("whep: offer has no a=ice-pwd".into()))?
-        .to_string();
-    let remote_fingerprint = parse_remote_fingerprint(offer)
-        .ok_or_else(|| MultimuxError::Sdp("whep: offer has no a=fingerprint".into()))?;
-    let mid = offer_mid(media);
-    let candidates = crate::webrtc_session::candidate_lines(media);
-    let setup = media
-        .get_first_attribute_value("setup")
-        .flatten()
-        .map(str::to_string);
-
-    let (payload_type, _) = crate::webrtc_session::h264_payload(media).ok_or_else(|| {
-        MultimuxError::Sdp("whep: m=video has no H.264 (a=rtpmap naming H264) payload type".into())
-    })?;
-
+    let parsed = webrtc_runtime::offer::ParsedOffer::parse(offer)
+        .map_err(|e| MultimuxError::Sdp(format!("whep: {e}").into()))?;
     Ok(ParsedWhepOffer {
-        remote_ufrag,
-        remote_pwd,
-        remote_fingerprint,
-        mid,
-        candidates,
-        setup,
-        payload_type,
-        media: media.clone(),
+        remote_ufrag: parsed.remote_ufrag,
+        remote_pwd: parsed.remote_pwd,
+        remote_fingerprint: parsed.remote_fingerprint,
+        mid: parsed.mid,
+        candidates: parsed.candidates,
+        setup: parsed.setup,
+        payload_type: parsed.payload_type,
+        media: parsed.media,
     })
-}
-
-/// Resolves this side's [`SetupRole`] from the viewer offer's `a=setup`
-/// value (RFC 8842 §4.1): the answerer's role must be the complement of an
-/// explicit `"active"`/`"passive"` offer, and defaults to
-/// [`SetupRole::Passive`] (this side is the DTLS server) for `"actpass"` or
-/// a missing attribute — the same default `crate::source::whip` hardcodes,
-/// and what every real WHEP viewer (an ordinary `RTCPeerConnection` offer)
-/// actually sends. [`SetupRole::Active`] is reachable here only for the
-/// rare/defensive case of a viewer offer that explicitly pins `"passive"`.
-fn choose_setup_role(offer_setup: Option<&str>) -> SetupRole {
-    match offer_setup {
-        Some("active") => SetupRole::Passive,
-        Some("passive") => SetupRole::Active,
-        _ => SetupRole::Passive,
-    }
 }
 
 /// Builds this side's SDP answer: `a=sendonly` (a WHEP viewer endpoint only
@@ -711,9 +663,9 @@ async fn whep_post_inner(
         })?;
     let local_addr = shared.local_addr();
 
-    let setup_role = choose_setup_role(parsed.setup.as_deref());
-    let local_ice_ufrag = crate::secure_random::token(ICE_UFRAG_BYTES);
-    let local_ice_pwd = crate::secure_random::token(ICE_PASSWORD_BYTES);
+    let setup_role = webrtc_runtime::offer::negotiate_setup(parsed.setup.as_deref());
+    let local_ice_ufrag = crate::secure_random::token(webrtc_runtime::offer::ICE_UFRAG_BYTES);
+    let local_ice_pwd = crate::secure_random::token(webrtc_runtime::offer::ICE_PASSWORD_BYTES);
     let mut media = MediaTransport::new(
         MediaTransportConfig::new(
             local_addr,
@@ -759,7 +711,10 @@ async fn whep_post_inner(
     let mut machine =
         WhepSignalling::new(crate::webrtc_session::resource_url("whep", &resource_id));
     let _ = machine.on_post(Vec::new());
-    let response = machine.accept(answer.into_bytes(), crate::secure_random::token(ETAG_BYTES));
+    let response = machine.accept(
+        answer.into_bytes(),
+        crate::secure_random::token(webrtc_runtime::offer::ETAG_BYTES),
+    );
     if response.status != axum::http::StatusCode::CREATED {
         // The state machine could not build the 201 (an unsendable header):
         // nothing was admitted, `slot` releases on drop.
@@ -1736,19 +1691,6 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
             parse_whep_offer(&offer),
             Err(crate::error::MultimuxError::Sdp(_))
         ));
-    }
-
-    /// MUTATION-CHECKED: swapping the two match arms below (`"active" =>
-    /// Active`, `"passive" => Passive`) makes this test fail — the offer's
-    /// role and this side's chosen role would then be identical instead of
-    /// complementary, which is exactly the RFC 8842 §4.1 violation this
-    /// pins. Restored afterward.
-    #[test]
-    fn choose_setup_role_picks_the_complementary_role() {
-        assert_eq!(choose_setup_role(Some("active")), SetupRole::Passive);
-        assert_eq!(choose_setup_role(Some("passive")), SetupRole::Active);
-        assert_eq!(choose_setup_role(Some("actpass")), SetupRole::Passive);
-        assert_eq!(choose_setup_role(None), SetupRole::Passive);
     }
 
     #[test]
