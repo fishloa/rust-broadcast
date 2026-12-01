@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<tt xmlns="http://www.w3.org/ns/ttml" xmlns:tt="http://www.w3.org/ns/ttml" xmlns:ttp="http://www.w3.org/ns/ttml#parameter" xmlns:tts="http://www.w3.org/ns/ttml#styling" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xml:lang="en" ttp:tickRate="90000" ttp:contentProfiles="http://www.w3.org/ns/ttml/profile/imsc1.1/text">
+  <head>
+    <layout>
+      <region tts:displayAlign="before" tts:extent="100% 6.667%" tts:origin="0% 93.333%" tts:textAlign="start" xml:id="r14-0-1"/>
+      <region tts:displayAlign="before" tts:extent="100% 13.333%" tts:origin="0% 86.667%" tts:textAlign="start" xml:id="r13-0-2"/>
+      <region tts:displayAlign="before" tts:extent="100% 6.667%" tts:origin="0% 86.667%" tts:textAlign="start" xml:id="r13-0-1"/>
+    </layout>
+  </head>
+  <body>
+    <div>
+      <p begin="6000t" end="9000t" region="r14-0-1" xml:space="preserve">HELLO</p>
+      <p begin="15000t" end="21000t" region="r14-0-1" xml:space="preserve">HI</p>
+      <p begin="21000t" end="24000t" region="r13-0-2" xml:space="preserve">HI<br/>BYE</p>
+      <p begin="24000t" end="33000t" region="r13-0-1" xml:space="preserve">BYE</p>
+      <p begin="39000t" end="42000t" region="r14-0-1" xml:space="preserve">OK</p>
+    </div>
+  </body>
+</tt>

@@ -19,12 +19,12 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use timed_metadata::MediaTime;
+use ttml_subtitle::Document;
 use ttml_subtitle::document::{
     BodyElement, BrElement, DivElement, HeadElement, IMSC11_TEXT_PROFILE, InlineContent,
     LayoutElement, PElement, RegionElement, XmlSpace,
 };
 use ttml_subtitle::flatten::Percent;
-use ttml_subtitle::Document;
 
 use crate::cue::{Cue, PlacedCue, Placement};
 use crate::error::Error;
@@ -81,7 +81,9 @@ fn paragraph(c: &PlacedCue) -> PElement {
     let normalized = crate::text::normalize_line_endings(&c.cue.text);
     for (i, line) in crate::text::payload_lines(&normalized).enumerate() {
         if i > 0 {
-            p.content.push(InlineContent::Br(alloc::boxed::Box::new(BrElement::default())));
+            p.content.push(InlineContent::Br(alloc::boxed::Box::new(
+                BrElement::default(),
+            )));
         }
         p.content.push(InlineContent::Text(line.to_string()));
     }

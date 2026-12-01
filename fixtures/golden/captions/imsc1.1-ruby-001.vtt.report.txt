@@ -1,0 +1,29 @@
+ConversionReport {
+    items: [
+        ReportItem {
+            feature: Source(
+                Ruby,
+            ),
+            occurrences: 1,
+            first_element: None,
+        },
+        ReportItem {
+            feature: Source(
+                StyleNotCarried(
+                    "tts:backgroundColor",
+                ),
+            ),
+            occurrences: 1,
+            first_element: None,
+        },
+        ReportItem {
+            feature: Source(
+                StyleNotCarried(
+                    "tts:displayAlign",
+                ),
+            ),
+            occurrences: 1,
+            first_element: None,
+        },
+    ],
+}

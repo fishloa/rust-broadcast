@@ -55,10 +55,7 @@ macro_rules! converter_tail {
         ///
         /// As [`write_imsc_text`](crate::write_imsc_text).
         #[cfg(feature = "ttml")]
-        pub fn into_imsc_text(
-            self,
-            language: &str,
-        ) -> Result<crate::Converted, crate::Error> {
+        pub fn into_imsc_text(self, language: &str) -> Result<crate::Converted, crate::Error> {
             crate::write_imsc_text(&self.extractor.into_placed_cues(), language)
         }
 
@@ -81,18 +78,18 @@ mod text;
 mod webvtt;
 mod writer;
 
-#[cfg(feature = "ttml")]
-#[cfg_attr(docsrs, doc(cfg(feature = "ttml")))]
-mod imsc;
-#[cfg(feature = "ttml")]
-#[cfg_attr(docsrs, doc(cfg(feature = "ttml")))]
-mod ttml;
 #[cfg(feature = "cc-data")]
 #[cfg_attr(docsrs, doc(cfg(feature = "cc-data")))]
 mod cc;
+#[cfg(feature = "ttml")]
+#[cfg_attr(docsrs, doc(cfg(feature = "ttml")))]
+mod imsc;
 #[cfg(feature = "teletext")]
 #[cfg_attr(docsrs, doc(cfg(feature = "teletext")))]
 mod teletext;
+#[cfg(feature = "ttml")]
+#[cfg_attr(docsrs, doc(cfg(feature = "ttml")))]
+mod ttml;
 
 pub use error::{Error, SrtError, WebVttError};
 pub use matrix::{MATRIX, MatrixEntry, SourceFormat, Support, TargetFormat, check};
@@ -109,6 +106,14 @@ pub use writer::{
     cue_block, format_timestamp, write_document, write_mapped_document, write_segment,
 };
 
+#[cfg(any(feature = "cc-data", feature = "teletext"))]
+pub use cue::OpenCue;
+#[cfg(feature = "teletext")]
+#[cfg_attr(docsrs, doc(cfg(feature = "teletext")))]
+pub use cue::TeletextCueExtractor;
+#[cfg(feature = "cc-data")]
+#[cfg_attr(docsrs, doc(cfg(feature = "cc-data")))]
+pub use cue::{Cea608CueExtractor, Cea708CueExtractor};
 pub use cue::{Cue, PlacedCue, Placement};
 #[cfg(feature = "ttml")]
 #[cfg_attr(docsrs, doc(cfg(feature = "ttml")))]
@@ -119,14 +124,6 @@ pub use report::{ConversionReport, Converted, Feature, ReportItem};
 #[cfg(feature = "ttml")]
 #[cfg_attr(docsrs, doc(cfg(feature = "ttml")))]
 pub use ttml::{StyledCue, TtmlCues, parse_ttml, ttml_to_srt, ttml_to_webvtt};
-#[cfg(any(feature = "cc-data", feature = "teletext"))]
-pub use cue::OpenCue;
-#[cfg(feature = "teletext")]
-#[cfg_attr(docsrs, doc(cfg(feature = "teletext")))]
-pub use cue::TeletextCueExtractor;
-#[cfg(feature = "cc-data")]
-#[cfg_attr(docsrs, doc(cfg(feature = "cc-data")))]
-pub use cue::{Cea608CueExtractor, Cea708CueExtractor};
 pub use webvtt::{ParsedWebVtt, parse_webvtt};
 
 #[cfg(feature = "cc-data")]

@@ -1,7 +1,7 @@
 #![cfg(feature = "ttml")]
 
 use broadcast_common::xml_chars::XmlLimits;
-use caption_convert::{Feature, parse_srt, parse_webvtt, parse_ttml, ttml_to_srt, ttml_to_webvtt};
+use caption_convert::{Feature, parse_srt, parse_ttml, parse_webvtt, ttml_to_srt, ttml_to_webvtt};
 use ttml_subtitle::flatten::FindingKind;
 
 const TICKS_PER_SECOND: u64 = 90_000;
@@ -20,7 +20,8 @@ fn fixture(name: &str) -> String {
     std::fs::read_to_string(test_fixtures::path(&format!("subtitles/{name}"))).expect("fixture")
 }
 
-const NS: &str = "xmlns=\"http://www.w3.org/ns/ttml\" xmlns:tts=\"http://www.w3.org/ns/ttml#styling\"";
+const NS: &str =
+    "xmlns=\"http://www.w3.org/ns/ttml\" xmlns:tts=\"http://www.w3.org/ns/ttml#styling\"";
 
 #[test]
 fn authored_document_to_webvtt_carries_timing_text_style_and_position() {
@@ -54,14 +55,21 @@ fn authored_document_to_srt_keeps_text_and_italics_and_reports_placement() {
     assert_eq!(cues.len(), 4);
     assert_eq!(cues[0].text, "Hello, <i>world</i>!");
     assert!(out.text.contains("00:00:01,000 --> 00:00:03,500"));
-    assert_eq!(out.report.get(Feature::Placement).expect("placement").occurrences, 4);
+    assert_eq!(
+        out.report
+            .get(Feature::Placement)
+            .expect("placement")
+            .occurrences,
+        4
+    );
     assert!(out.report.get(Feature::TextAlignment).is_some());
     assert!(!out.text.contains("position:"));
 }
 
 #[test]
 fn document_example_flows_text_and_line_break() {
-    let out = ttml_to_webvtt(&fixture("imsc1-document-example-822.ttml"), limits()).expect("convert");
+    let out =
+        ttml_to_webvtt(&fixture("imsc1-document-example-822.ttml"), limits()).expect("convert");
     let parsed = parse_webvtt(&out.text).expect("parses");
     assert_eq!(parsed.cues.len(), 1);
     assert_eq!(parsed.cues[0].end.0, TICKS_PER_SECOND * 10);
@@ -74,7 +82,9 @@ fn document_example_flows_text_and_line_break() {
 
 #[test]
 fn frame_and_tick_units_land_on_the_90khz_grid() {
-    let cues = parse_ttml(&fixture("imsc1-time-expressions-001.ttml"), limits()).expect("parse").cues;
+    let cues = parse_ttml(&fixture("imsc1-time-expressions-001.ttml"), limits())
+        .expect("parse")
+        .cues;
     let d = |i: usize| cues[i].end.0 - cues[i].start.0;
     assert_eq!(d(3), 1001 * TICKS_PER_SECOND / 1000);
     assert_eq!(d(4), 2 * TICKS_PER_SECOND);
@@ -91,7 +101,10 @@ fn overlapping_paragraphs_stay_overlapping_cues_in_both_targets() {
     let cues = parse_webvtt(&vtt.text).expect("parses").cues;
     assert_eq!(cues.len(), 2);
     assert!(cues[1].start.0 < cues[0].end.0, "cues overlap");
-    assert!(vtt.text.contains("\na\n00:00:12.000 --> 00:00:16.000\nlong"));
+    assert!(
+        vtt.text
+            .contains("\na\n00:00:12.000 --> 00:00:16.000\nlong")
+    );
     let srt = ttml_to_srt(&xml, limits()).expect("srt");
     let cues = parse_srt(&srt.text).expect("parses");
     assert_eq!(cues.len(), 2);
@@ -117,9 +130,14 @@ fn bold_and_underline_and_nested_div_timing() {
          </div></body></tt>"
     );
     let out = ttml_to_webvtt(&xml, limits()).expect("convert");
-    assert!(out.text.contains("00:00:10.000 --> 00:00:12.000\none\n"), "{}", out.text);
     assert!(
-        out.text.contains("00:00:12.000 --> 00:00:14.000\n<b><u>two</u></b>\n"),
+        out.text.contains("00:00:10.000 --> 00:00:12.000\none\n"),
+        "{}",
+        out.text
+    );
+    assert!(
+        out.text
+            .contains("00:00:12.000 --> 00:00:14.000\n<b><u>two</u></b>\n"),
         "{}",
         out.text
     );
@@ -132,15 +150,25 @@ fn region_outside_the_viewport_is_reported_not_written() {
          <body region=\"r\"><div><p begin=\"0s\" end=\"1s\">x</p></div></body></tt>"
     );
     let out = ttml_to_webvtt(&xml, limits()).expect("convert");
-    assert!(out.text.contains("00:00:00.000 --> 00:00:01.000 size:50% align:start\n"), "{}", out.text);
+    assert!(
+        out.text
+            .contains("00:00:00.000 --> 00:00:01.000 size:50% align:start\n"),
+        "{}",
+        out.text
+    );
     assert!(out.report.get(Feature::PlacementOutOfRange).is_some());
 }
 
 #[test]
 fn unbounded_paragraph_is_reported_and_malformed_xml_is_an_error() {
-    let xml = format!("<tt {NS} xml:lang=\"en\"><body><div><p begin=\"1s\">open</p></div></body></tt>");
+    let xml =
+        format!("<tt {NS} xml:lang=\"en\"><body><div><p begin=\"1s\">open</p></div></body></tt>");
     let out = ttml_to_webvtt(&xml, limits()).expect("convert");
     assert_eq!(out.text, "WEBVTT\n\n");
-    assert!(out.report.get(Feature::Source(FindingKind::UnboundedEnd)).is_some());
+    assert!(
+        out.report
+            .get(Feature::Source(FindingKind::UnboundedEnd))
+            .is_some()
+    );
     assert!(ttml_to_webvtt("<tt", limits()).is_err());
 }

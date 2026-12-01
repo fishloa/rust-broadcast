@@ -21,7 +21,11 @@ fn limits() -> XmlLimits {
 fn assert_imsc_text(xml: &str) -> Document {
     let doc = Document::parse_str(xml, limits()).expect("our output parses");
     let result = Validator::new(Profile::Text, ImscVersion::V1_1).validate(&doc);
-    assert!(result.valid, "IMSC 1.1 Text validation: {:?}\n{xml}", result.errors);
+    assert!(
+        result.valid,
+        "IMSC 1.1 Text validation: {:?}\n{xml}",
+        result.errors
+    );
     doc
 }
 
@@ -29,7 +33,11 @@ fn synthetic_608() -> Cea608ToWebVtt {
     let text = std::fs::read_to_string(test_fixtures::path("captions/cea608-cc1-synthetic.txt"))
         .expect("fixture");
     let mut conv = Cea608ToWebVtt::new(Cea608Channel::Cc1);
-    for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+    for line in text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
         let mut parts = line.split_whitespace();
         let pts: u64 = parts.next().expect("pts").parse().expect("u64");
         conv.push_cc_data(pts, &test_fixtures::hex_bytes(parts.next().expect("hex")))
@@ -44,7 +52,9 @@ fn cea608_to_imsc_is_valid_exact_and_carries_the_pac_row() {
     let reference = synthetic_608().into_cues();
     let out = synthetic_608().into_imsc_text("en").expect("imsc");
     assert_imsc_text(&out.text);
-    let back = parse_ttml(&out.text, limits()).expect("reads back").plain_cues();
+    let back = parse_ttml(&out.text, limits())
+        .expect("reads back")
+        .plain_cues();
     assert_eq!(back, reference, "times and text survive exactly");
     assert!(out.text.contains("<region"), "{}", out.text);
     assert!(out.report.is_lossless(), "{:?}", out.report);
@@ -54,13 +64,29 @@ fn cea608_to_imsc_is_valid_exact_and_carries_the_pac_row() {
 #[test]
 fn cea608_row_and_column_become_a_region_in_percent_of_the_grid() {
     let placed = [PlacedCue {
-        cue: Cue { start: MediaTime(0), end: MediaTime(90_000), text: "HI".into() },
-        placement: Some(Placement { first_row: 14, row_count: 1, first_column: 8 }),
+        cue: Cue {
+            start: MediaTime(0),
+            end: MediaTime(90_000),
+            text: "HI".into(),
+        },
+        placement: Some(Placement {
+            first_row: 14,
+            row_count: 1,
+            first_column: 8,
+        }),
     }];
     let out = write_imsc_text(&placed, "en").expect("imsc");
     assert_imsc_text(&out.text);
-    assert!(out.text.contains("tts:origin=\"25% 93.333%\""), "{}", out.text);
-    assert!(out.text.contains("tts:extent=\"75% 6.667%\""), "{}", out.text);
+    assert!(
+        out.text.contains("tts:origin=\"25% 93.333%\""),
+        "{}",
+        out.text
+    );
+    assert!(
+        out.text.contains("tts:extent=\"75% 6.667%\""),
+        "{}",
+        out.text
+    );
     assert!(out.text.contains("region=\"r14-8-1\""));
 }
 
@@ -73,7 +99,13 @@ fn cues_without_placement_are_counted_not_hidden() {
     })];
     let out = write_imsc_text(&cues, "").expect("imsc");
     assert_imsc_text(&out.text);
-    assert_eq!(out.report.get(Feature::PlacementUnavailable).expect("reported").occurrences, 1);
+    assert_eq!(
+        out.report
+            .get(Feature::PlacementUnavailable)
+            .expect("reported")
+            .occurrences,
+        1
+    );
     assert!(out.text.contains("<br/>"));
 }
 

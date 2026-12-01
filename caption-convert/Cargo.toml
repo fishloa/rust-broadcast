@@ -58,5 +58,9 @@ required-features = ["cc-data"]
 [[example]]
 name = "webvtt_to_srt"
 
+[[example]]
+name = "ttml_to_webvtt"
+required-features = ["ttml"]
+
 [lints]
 workspace = true

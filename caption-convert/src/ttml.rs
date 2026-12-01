@@ -266,13 +266,14 @@ impl TtmlCues {
         let mut text = String::new();
         for (n, cue) in self.cues.iter().enumerate() {
             let id = cue.id.as_deref();
-            if cue.region.as_ref().is_some_and(|r| r.origin.is_some() || r.extent.is_some()) {
+            if cue
+                .region
+                .as_ref()
+                .is_some_and(|r| r.origin.is_some() || r.extent.is_some())
+            {
                 report.record(Feature::Placement, id);
             }
-            if cue
-                .text_align
-                .is_some_and(|a| a != TextAlign::Justify)
-            {
+            if cue.text_align.is_some_and(|a| a != TextAlign::Justify) {
                 report.record(Feature::TextAlignment, id);
             }
             if cue.id.is_some() {
