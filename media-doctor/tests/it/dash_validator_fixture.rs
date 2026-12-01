@@ -385,12 +385,13 @@ fn static_mpd_with_last_period_duration_has_no_missing_duration_error() {
 // Parse bounds, element locations and duplicate-@id determinism (audit 23)
 // -------------------------------------------------------------------------
 
-/// The validator exists to vaildate a manifest, so it reads it with every
-/// bound relaxed: more Periods than the usual parse cap
-/// must be validated, not reported as an unparseable document.
+/// The parse bounds are the caller's: a manifest with more Periods than the
+/// bound the caller passed is an unparseable document, and the same manifest
+/// under a bound that admits it is validated.
 #[test]
-fn a_manifest_beyond_the_default_period_cap_is_still_validated() {
-    let periods = test_harness::limits::dash().max_periods + 1;
+fn a_manifest_beyond_the_callers_period_bound_is_refused_and_one_within_it_validated() {
+    let base = test_harness::limits::dash();
+    let periods = base.max_periods + 1;
 
     let mut text = String::from(
         "<?xml version=\"1.0\"?>\n\
@@ -406,8 +407,18 @@ fn a_manifest_beyond_the_default_period_cap_is_still_validated() {
     }
     text.push_str("</MPD>\n");
 
+    let mut strict = Report::with_cap(10_000);
+    check_dash_mpd(&text, &mut strict, &base);
+    assert!(
+        !findings(&strict, "dash-parse-error").is_empty(),
+        "the caller's bound of {} Periods must be enforced",
+        base.max_periods,
+    );
+
+    let mut relaxed = base;
+    relaxed.max_periods = periods;
     let mut report = Report::with_cap(10_000);
-    check_dash_mpd(&text, &mut report, &test_harness::limits::dash());
+    check_dash_mpd(&text, &mut report, &relaxed);
     assert!(
         findings(&report, "dash-parse-error").is_empty(),
         "the relaxed limits must read this manifest: {:?}",
@@ -415,7 +426,7 @@ fn a_manifest_beyond_the_default_period_cap_is_still_validated() {
     );
     assert!(
         report.is_empty(),
-        "{periods} Periods is one more than the default bound and is still a \
+        "{periods} Periods is one more than the usual bound and is still a \
          valid manifest; got {} finding(s): {:?}",
         report.len(),
         report.findings(),
