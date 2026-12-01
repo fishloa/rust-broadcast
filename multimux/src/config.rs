@@ -590,11 +590,7 @@ impl PushFormat {
 
 broadcast_core::impl_spec_display!(PushFormat);
 
-/// Reconnect policy for push outputs: the workspace's one reconnect policy
-/// (issue audit 18 — the same concept once lived here as a `_ms` struct, in
-/// media-plane under the same name, and in a `Backoff` beside this crate's
-/// supervisor).
-pub use broadcast_net::backoff::ReconnectPolicy;
+use broadcast_net::backoff::ReconnectPolicy;
 
 const DEFAULT_PUSH_BACKOFF_INITIAL: Duration = Duration::from_secs(1);
 const DEFAULT_PUSH_BACKOFF_CAP: Duration = Duration::from_secs(30);

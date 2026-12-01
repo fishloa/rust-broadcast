@@ -24,7 +24,7 @@
 //!   decision; `drive_push` performs the awaits (connect, setup, the bounded
 //!   flush, backoff), pushes the queued wire messages out over the real
 //!   transport every iteration, and reconnects on failure with
-//!   [`ReconnectPolicy`](crate::config::ReconnectPolicy) backoff.
+//!   [`ReconnectPolicy`](broadcast_net::backoff::ReconnectPolicy) backoff.
 //!
 //! This is the *reverse* of the ingest path: instead of demuxing inbound media
 //! and publishing samples into a `Trunk`, a push driver subscribes to a
@@ -359,7 +359,7 @@ pub trait PushTransport: Send + 'static {
 /// - [`Backoff`](Self::Backoff) — disconnected; waiting until `resume_at`
 ///   before dialing out again.
 /// - [`Failed`](Self::Failed) — gave up permanently after exceeding
-///   [`ReconnectPolicy::limit`](crate::config::ReconnectPolicy::limit).
+///   [`ReconnectPolicy::limit`](broadcast_net::backoff::ReconnectPolicy::limit).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ReconnectState {
@@ -383,7 +383,7 @@ pub struct ReconnectEngine {
     connection: broadcast_net::backoff::ConnectionState,
     /// The [`Instant`] the connection state's clock is measured from.
     epoch: Instant,
-    policy: crate::config::ReconnectPolicy,
+    policy: broadcast_net::backoff::ReconnectPolicy,
     /// A zero policy waits nothing at all, not one millisecond: a push that
     /// has asked for no backoff should not pay a timer wait on every retry.
     backoff_disabled: bool,
@@ -399,7 +399,7 @@ impl ReconnectEngine {
     /// past its ceiling) falls back to a zero schedule — never on a validated
     /// config, so this stays infallible rather than panicking or returning an
     /// error the push loop has nowhere to route.
-    pub fn new(policy: crate::config::ReconnectPolicy) -> Self {
+    pub fn new(policy: broadcast_net::backoff::ReconnectPolicy) -> Self {
         let schedule = policy
             .backoff
             .schedule(crate::source::seed_entropy())
@@ -613,7 +613,7 @@ pub async fn drive_push<T: PushTransport>(
     url: String,
     config: T::Config,
     _format: PushFormat,
-    reconnect: crate::config::ReconnectPolicy,
+    reconnect: broadcast_net::backoff::ReconnectPolicy,
     cancel: CancellationToken,
 ) -> PushMetrics {
     // The destination as it may appear in a log line: a push URL carries
@@ -849,7 +849,7 @@ pub async fn drive_push<T: PushTransport>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::ReconnectPolicy;
+    use broadcast_net::backoff::ReconnectPolicy;
 
     fn policy(max_attempts: Option<std::num::NonZeroU32>) -> ReconnectPolicy {
         let mut policy = crate::config::default_push_reconnect();

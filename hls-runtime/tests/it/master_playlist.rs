@@ -1,6 +1,7 @@
 //! Master (multivariant) playlist handling in `HlsClient`.
 
-use hls_runtime::client::{Action, Error, HlsClient, Output, VariantPolicy};
+use broadcast_net::abr::Policy as VariantPolicy;
+use hls_runtime::client::{Action, Error, HlsClient, Output};
 use url::Url;
 
 fn read_ts_fixture(name: &str) -> Vec<u8> {

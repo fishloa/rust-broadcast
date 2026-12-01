@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `ingress::ReconnectPolicy` and the root re-export are deleted; use `broadcast_net::backoff::ReconnectPolicy` (#4560).
+
 - `segmenter::program::SegmenterTargets` carries `ts_idr_fallback` and `timeline_jump` (an `Option<transmux::TimelineJumpConfig>`; `None` turns detection off): the segmenter no longer hard-wires `TimelineJumpConfig::default()` and the IDR fallback default. `TsHlsIdrFallback` is `After(IdrWaitBound)` / `Never(IdrWaitBound)` with the caller's `targets` and `floor`; `Auto`, `Targets`, `IDR_FALLBACK_TARGETS`, `IDR_FALLBACK_MIN`, `Default` and the `serde` feature (the enum was its only user) are gone (#4560).
 
 - `file_stream::FileStreamLimits` gains `flv: rtmp_runtime::amf0::Amf0Limits` (the FLV stage's AMF0 bounds); `ingress` follows `broadcast-net`'s `RetryLimit` for `ReconnectPolicy`.

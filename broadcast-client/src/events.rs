@@ -1306,7 +1306,7 @@ pub struct Config {
     pub playout: crate::playout::PlayoutConfig,
     /// HLS and DASH variant selection policy (`max_bandwidth` and `max_height` bound the chosen
     /// Representation, `supported_codecs` filters by codec prefix).
-    pub variant_policy: hls_runtime::client::VariantPolicy,
+    pub variant_policy: broadcast_net::abr::Policy,
     /// Segment-pull sources (HLS, DASH): maximum manifest (playlist) body bytes; must be non-zero.
     pub max_manifest_bytes: usize,
     /// Segment-pull sources: maximum media resource body bytes (HLS segment or part, DASH init,
@@ -1560,7 +1560,7 @@ impl Config {
             auth_limits: engines.auth_limits,
             buffer,
             playout: sources.playout,
-            variant_policy: hls_runtime::client::VariantPolicy::default(),
+            variant_policy: broadcast_net::abr::Policy::default(),
             max_manifest_bytes: limits.max_manifest_bytes,
             max_segment_bytes: limits.max_segment_bytes,
             hls_limits: engines.hls_limits,

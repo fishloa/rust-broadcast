@@ -101,7 +101,7 @@ pub enum OutputKind {
         #[serde(default)]
         format: Option<crate::config::PushFormat>,
         #[serde(default)]
-        reconnect: Option<crate::config::ReconnectPolicy>,
+        reconnect: Option<broadcast_net::backoff::ReconnectPolicy>,
     },
     /// Push to a remote RTMP server (client publish). Issue #744.
     #[serde(rename = "rtmp_push")]
@@ -110,7 +110,7 @@ pub enum OutputKind {
         #[serde(default)]
         format: Option<crate::config::PushFormat>,
         #[serde(default)]
-        reconnect: Option<crate::config::ReconnectPolicy>,
+        reconnect: Option<broadcast_net::backoff::ReconnectPolicy>,
     },
     /// Push to a remote RTSP server (ANNOUNCE/RECORD). Issue #744.
     #[serde(rename = "rtsp_push")]
@@ -119,7 +119,7 @@ pub enum OutputKind {
         #[serde(default)]
         format: Option<crate::config::PushFormat>,
         #[serde(default)]
-        reconnect: Option<crate::config::ReconnectPolicy>,
+        reconnect: Option<broadcast_net::backoff::ReconnectPolicy>,
     },
     /// External output scheme resolved at runtime via
     /// [`crate::registry::SchemeRegistry`]. `type_tag` selects the registered

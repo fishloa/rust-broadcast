@@ -14,8 +14,9 @@ use std::time::Duration;
 use broadcast_core::stage::Instant;
 use broadcast_hls::PartIndex as HlsPartIndex;
 use bytes::Bytes;
+use media_plane::ids::Generation;
 use hls_runtime::server::{
-    BlockingQuery, DEFAULT_TRACK_ID, Generation, HlsBody, HlsContinuation, HlsOrigin,
+    BlockingQuery, DEFAULT_TRACK_ID, HlsBody, HlsContinuation, HlsOrigin,
     HlsOriginConfig, HlsRequest, OriginTail, RenditionSibling, SubtitleRenditionDecl,
 };
 use media_plane::egress::{AwaitPolicy, EgressResponse, ServedEgress};

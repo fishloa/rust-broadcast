@@ -928,8 +928,8 @@ mod tests {
         (trunk, writer)
     }
 
-    fn zero_backoff() -> crate::config::ReconnectPolicy {
-        crate::config::ReconnectPolicy::doubling(
+    fn zero_backoff() -> broadcast_net::backoff::ReconnectPolicy {
+        broadcast_net::backoff::ReconnectPolicy::doubling(
             std::time::Duration::ZERO,
             std::time::Duration::ZERO,
             broadcast_net::backoff::RetryLimit::Forever,

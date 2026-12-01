@@ -4,6 +4,8 @@
 
 ### Breaking
 
+- `config::ReconnectPolicy` is no longer re-exported; use `broadcast_net::backoff::ReconnectPolicy` (#4560).
+
 - `client_defaults` names `DEFAULT_SMOOTH_MAX_CHUNK_RUN` (100 000) and `DEFAULT_SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN` (65 536), the values the Smooth library used to choose, and `MPD@minBufferTime` is 2 s in `output::dash` (#4560).
 
 - `config::TsHlsIdrFallback` is multimux's own type again (same JSON: `"auto"`, `"never"`, `{"targets": N}`), mapped to `media-plane`'s `After`/`Never` with the unchanged numbers (3 targets, 6 s floor, held here as `IDR_FALLBACK_TARGETS`/`IDR_FALLBACK_MIN`); the segmenter and client timeline-jump thresholds (1 s back, 5 s forward slack) are held in `client_defaults::TIMELINE_JUMP`; `media-plane`'s `serde` feature is no longer enabled (#4560).

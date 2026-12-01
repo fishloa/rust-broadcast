@@ -17,7 +17,6 @@
 // lists of `workspace-guards`.
 
 mod pump;
-pub mod resync;
 pub mod section_stream;
 pub mod t2mi_stream;
 mod ts_codec;
