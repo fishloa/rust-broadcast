@@ -46,10 +46,9 @@ fn smooth_unbound_prefix_trailing_and_depth_are_rejected() {
     );
     assert!(matches!(
         SmoothManifest::parse(&deep),
-        Err(SmoothParseError::TooLarge {
-            limit: XmlLimit::Depth,
-            ..
-        })
+        Err(SmoothParseError::TooLarge(
+            broadcast_core::error::LimitExceeded { what: "depth", .. }
+        ))
     ));
 }
 
@@ -58,9 +57,9 @@ fn tight(mut limits: XmlLimits, change: impl FnOnce(&mut XmlLimits)) -> XmlLimit
     limits
 }
 
-fn smooth_hit(xml: &str, limits: XmlLimits) -> XmlLimit {
+fn smooth_hit(xml: &str, limits: XmlLimits) -> &'static str {
     match SmoothManifest::parse_with_limits(xml, limits) {
-        Err(SmoothParseError::TooLarge { limit, .. }) => limit,
+        Err(SmoothParseError::TooLarge(exceeded)) => exceeded.what,
         other => panic!("expected TooLarge, got {:?}", other.map(|_| ())),
     }
 }
@@ -73,23 +72,23 @@ fn smooth_caller_limits_trip_each_bound_and_can_raise_the_defaults() {
     let d = smooth_defaults();
     assert_eq!(
         smooth_hit(&xml, tight(d.clone(), |l| l.max_bytes = xml.len() - 1)),
-        XmlLimit::InputBytes
+        XmlLimit::InputBytes.name()
     );
     assert_eq!(
         smooth_hit(&xml, tight(d.clone(), |l| l.max_depth = 1)),
-        XmlLimit::Depth
+        XmlLimit::Depth.name()
     );
     assert_eq!(
         smooth_hit(&xml, tight(d.clone(), |l| l.max_elements = 1)),
-        XmlLimit::Elements
+        XmlLimit::Elements.name()
     );
     assert_eq!(
         smooth_hit(&xml, tight(d.clone(), |l| l.max_attribute_bytes = 0)),
-        XmlLimit::AttributeBytes
+        XmlLimit::AttributeBytes.name()
     );
     assert_eq!(
         smooth_hit(&xml, tight(d.clone(), |l| l.max_attributes = 1)),
-        XmlLimit::Attributes
+        XmlLimit::Attributes.name()
     );
     let deep = format!(
         "<SmoothStreamingMedia {SMOOTH}>{}{}</SmoothStreamingMedia>",

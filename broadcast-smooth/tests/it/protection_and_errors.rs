@@ -1,7 +1,6 @@
 //! Protection child selection, malformed-document reporting and the
 //! user-facing error text (MS-SSTR §2.2.2.2).
 
-use broadcast_common::xml_chars::XmlLimit;
 use broadcast_smooth::{SmoothManifest, SmoothParseError};
 
 #[test]
@@ -131,10 +130,11 @@ fn parse_error_display_pins_every_remaining_variant() {
         "CodecPrivateData hex length 70000 exceeds max 65536"
     );
     assert_eq!(
-        SmoothParseError::TooLarge {
-            limit: XmlLimit::Depth,
-            max: 32,
-        }
+        SmoothParseError::TooLarge(broadcast_core::error::LimitExceeded {
+            what: "depth",
+            limit: 32,
+            value: 33,
+        })
         .to_string(),
         "manifest exceeds the depth limit of 32"
     );

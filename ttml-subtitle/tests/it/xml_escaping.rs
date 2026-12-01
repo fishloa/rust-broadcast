@@ -140,10 +140,11 @@ fn deeply_nested_document_does_not_overflow_the_stack() {
     );
     assert_eq!(
         Document::parse_str(&xml).map(|_| ()).unwrap_err(),
-        Error::TooLarge {
-            limit: broadcast_common::xml_chars::XmlLimit::Depth,
-            max: ttml_subtitle::MAX_TTML_DEPTH
-        }
+        Error::TooLarge(broadcast_core::error::LimitExceeded {
+            what: "depth",
+            limit: ttml_subtitle::MAX_TTML_DEPTH as u64,
+            value: ttml_subtitle::MAX_TTML_DEPTH as u64 + 1,
+        })
     );
 }
 
@@ -206,9 +207,9 @@ mod limits {
         limits
     }
 
-    fn limit_hit(xml: &str, limits: XmlLimits) -> XmlLimit {
+    fn limit_hit(xml: &str, limits: XmlLimits) -> &'static str {
         match Document::parse_str_with_limits(xml, limits) {
-            Err(Error::TooLarge { limit, .. }) => limit,
+            Err(Error::TooLarge(exceeded)) => exceeded.what,
             other => panic!("expected TooLarge, got {:?}", other.map(|_| ())),
         }
     }
@@ -217,20 +218,23 @@ mod limits {
     fn each_input_limit_is_enforced() {
         assert_eq!(
             limit_hit(DOC, tight(|l| l.max_bytes = DOC.len() - 1)),
-            XmlLimit::InputBytes
+            XmlLimit::InputBytes.name()
         );
-        assert_eq!(limit_hit(DOC, tight(|l| l.max_depth = 3)), XmlLimit::Depth);
+        assert_eq!(
+            limit_hit(DOC, tight(|l| l.max_depth = 3)),
+            XmlLimit::Depth.name()
+        );
         assert_eq!(
             limit_hit(DOC, tight(|l| l.max_elements = 3)),
-            XmlLimit::Elements
+            XmlLimit::Elements.name()
         );
         assert_eq!(
             limit_hit(DOC, tight(|l| l.max_attribute_bytes = 1)),
-            XmlLimit::AttributeBytes
+            XmlLimit::AttributeBytes.name()
         );
         assert_eq!(
             limit_hit(DOC, tight(|l| l.max_attributes = 1)),
-            XmlLimit::Attributes
+            XmlLimit::Attributes.name()
         );
     }
 
@@ -239,7 +243,7 @@ mod limits {
         let xml = r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:x="urn:x"><head><x:f><x:g/><x:g/><x:g/></x:f></head></tt>"#;
         assert_eq!(
             limit_hit(xml, tight(|l| l.max_elements = 4)),
-            XmlLimit::Elements
+            XmlLimit::Elements.name()
         );
     }
 

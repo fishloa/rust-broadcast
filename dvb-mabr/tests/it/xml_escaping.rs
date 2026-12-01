@@ -138,10 +138,11 @@ fn deeply_nested_document_does_not_overflow_the_stack() {
     );
     assert!(matches!(
         MulticastGatewayConfiguration::parse_str(&xml).unwrap_err(),
-        Error::TooLarge {
-            limit: XmlLimit::Depth,
-            max
-        } if max == XmlLimits::default().max_depth
+        Error::TooLarge(broadcast_core::error::LimitExceeded {
+            what: "depth",
+            limit,
+            ..
+        }) if limit == XmlLimits::default().max_depth as u64
     ));
 }
 
@@ -151,9 +152,9 @@ fn tight(change: impl FnOnce(&mut XmlLimits)) -> XmlLimits {
     limits
 }
 
-fn limit_hit(xml: &str, limits: XmlLimits) -> XmlLimit {
+fn limit_hit(xml: &str, limits: XmlLimits) -> &'static str {
     match MulticastGatewayConfiguration::parse_str_with_limits(xml, limits) {
-        Err(Error::TooLarge { limit, .. }) => limit,
+        Err(Error::TooLarge(exceeded)) => exceeded.what,
         other => panic!("expected TooLarge, got {other:?}"),
     }
 }
@@ -163,20 +164,23 @@ fn each_input_limit_is_enforced() {
     let xml = gateway_doc("sid", "loc");
     assert_eq!(
         limit_hit(&xml, tight(|l| l.max_bytes = xml.len() - 1)),
-        XmlLimit::InputBytes
+        XmlLimit::InputBytes.name()
     );
-    assert_eq!(limit_hit(&xml, tight(|l| l.max_depth = 2)), XmlLimit::Depth);
+    assert_eq!(
+        limit_hit(&xml, tight(|l| l.max_depth = 2)),
+        XmlLimit::Depth.name()
+    );
     assert_eq!(
         limit_hit(&xml, tight(|l| l.max_elements = 2)),
-        XmlLimit::Elements
+        XmlLimit::Elements.name()
     );
     assert_eq!(
         limit_hit(&xml, tight(|l| l.max_attribute_bytes = 2)),
-        XmlLimit::AttributeBytes
+        XmlLimit::AttributeBytes.name()
     );
     assert_eq!(
         limit_hit(&xml, tight(|l| l.max_attributes = 1)),
-        XmlLimit::Attributes
+        XmlLimit::Attributes.name()
     );
 }
 
@@ -187,7 +191,7 @@ fn a_skipped_foreign_subtree_still_counts_against_the_limits() {
     );
     assert_eq!(
         limit_hit(&xml, tight(|l| l.max_elements = 3)),
-        XmlLimit::Elements
+        XmlLimit::Elements.name()
     );
 }
 

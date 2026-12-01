@@ -399,7 +399,7 @@ fn sequential_stage_rejects_input_past_its_byte_cap() {
         "demand().saturated must flip true before the cap is actually exceeded"
     );
     match err.expect("feed must eventually reject input past the byte cap") {
-        transmux::Error::LimitExceeded { limit, .. } => {
+        transmux::Error::LimitExceeded(broadcast_core::error::LimitExceeded { limit, .. }) => {
             assert_eq!(limit, MAX_BYTES, "the error must name the configured bound");
         }
         other => panic!("expected LimitExceeded naming the bound, got {other:?}"),

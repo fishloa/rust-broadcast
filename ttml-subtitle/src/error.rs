@@ -3,8 +3,6 @@
 extern crate alloc;
 
 use alloc::string::String;
-#[cfg(feature = "std")]
-use broadcast_common::xml_chars::XmlLimit;
 use thiserror::Error;
 
 /// Result type alias for ttml-subtitle operations.
@@ -22,13 +20,8 @@ pub enum Error {
     /// ([`XmlLimits`](broadcast_common::xml_chars::XmlLimits)); raise it with
     /// [`Document::parse_str_with_limits`](crate::Document::parse_str_with_limits).
     #[cfg(feature = "std")]
-    #[error("document exceeds the {limit} limit of {max}")]
-    TooLarge {
-        /// The bound that tripped.
-        limit: XmlLimit,
-        /// Its ceiling.
-        max: usize,
-    },
+    #[error("document exceeds the {} limit of {}", .0.what, .0.limit)]
+    TooLarge(broadcast_core::error::LimitExceeded),
 
     /// The root element is not `<tt>` in the TTML namespace.
     #[error("expected root element <tt> in namespace http://www.w3.org/ns/ttml, got {0}")]
