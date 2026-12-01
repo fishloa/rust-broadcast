@@ -1552,7 +1552,7 @@ impl ParamKind {
 broadcast_core::impl_spec_display!(ParamKind);
 
 /// Whether `nal` (a whole NAL unit including its header, as yielded by
-/// [`iter_annexb_nals`](crate::annexb::iter_annexb_nals)) is a parameter set
+/// `iter_annexb_nals`) is a parameter set
 /// of role `kind` that a decoder configuration may be built from.
 ///
 /// Damaged input regularly yields a NAL whose first byte *looks like* an

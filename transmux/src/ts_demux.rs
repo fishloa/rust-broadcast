@@ -54,7 +54,7 @@
 //!
 //! HEVC (H.265) elementary streams are carried into the IR: the in-band
 //! VPS/SPS/PPS NAL units are gathered from the Annex-B access units, decoded
-//! into an `hvcC` [`HEVCConfigurationBox`], and emitted as a `hvc1`
+//! into an `hvcC` (`broadcast_bitstream::codec_config_ext::hevc_config_from_sps_pps_vps`), and emitted as a `hvc1`
 //! [`CodecConfig::Hevc`] track — identical to the config `Mp4Demux` recovers
 //! from an fMP4 `hvcC` (issue #467). DTS elementary streams (stream_type
 //! `0x82`/`0x85`/`0x8A`) are carried: the core-substream frame header
@@ -4897,7 +4897,8 @@ impl StreamingTsDemux {
     ///
     /// The default is the live policy: an unresolved head holds back only the
     /// PIDs of its own program, and a head that cannot be a legitimate wait is
-    /// stepped over after `STUCK_HEAD_OWN_BYTES` / [`StreamingTsDemux::stuck_head_input_packets`],
+    /// stepped over after `STUCK_HEAD_OWN_BYTES` bytes of its own packets or the number of input packets
+    /// the caller's [`TsDemuxLimits::max_probe_backlog_bytes`] spans,
     /// so a stuck PID never keeps a multi-program capture from delivering
     /// until `finish()`. The cost is that track ids follow resolution order,
     /// not PMT order. A caller that holds the whole input and calls `finish()`

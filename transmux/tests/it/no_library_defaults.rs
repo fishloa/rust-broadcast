@@ -8,7 +8,7 @@ trait AmbiguousIfDefault<A> {
 
 impl<T: ?Sized> AmbiguousIfDefault<()> for T {}
 
-impl<T: ?Sized + Default> AmbiguousIfDefault<u8> for T {}
+impl<T: Default> AmbiguousIfDefault<u8> for T {}
 
 macro_rules! assert_not_default {
     ($ty:ty) => {
