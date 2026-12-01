@@ -1,3 +1,4 @@
+mod app_views;
 mod arq_frame15_loss_reproduction;
 mod compound_padding_unknown;
 mod error_variants;

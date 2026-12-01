@@ -36,7 +36,7 @@ pub(crate) use rtp_packet::rtcp::{FMT_GENERIC_NACK, PT_APP, PT_RTPFB, RTCP_HEADE
 // Re-exports for convenience
 // ---------------------------------------------------------------------------
 
-pub use compound::{ReportPart, RistReceiverCompound, RistSenderCompound, UnknownPacket};
+pub use compound::{ReportPart, RistReceiverCompound, RistSenderCompound};
 pub use error::{Error, Result};
 pub use nack::{PacketRange, RangeNack};
 pub use rtt_echo::{RttEcho, RttEchoKind};

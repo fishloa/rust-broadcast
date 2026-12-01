@@ -830,3 +830,9 @@ path = "fuzz_targets/rtsp_server_codec.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "transmux_interleave_stage"
+path = "fuzz_targets/transmux_interleave_stage.rs"
+test = false
+doc  = false

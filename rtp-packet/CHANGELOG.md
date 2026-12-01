@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- `rtcp::RtcpPacket` gains `TransportFeedback(TransportFeedback)` and `RtcpPacketType` gains `TransportFeedback`: an RTPFB packet (PT 205) is typed instead of `RtcpPacket::Unknown`, with Generic NACK as `TransportFeedback::GenericNack` and any other `FMT` as `OtherFeedback` (typed header, opaque feedback control information).
+- `RtcpPacket::Unknown` is the verbatim variant for any `PT`: serializing one with PT 200-204 is no longer refused.
+- `CompoundPacket::parse` is lenient: a sub-packet whose body is malformed stays in place as `RtcpPacket::Unknown` instead of failing the compound; use `CompoundPacket::parse_strict` for the old behaviour and `parse_lenient` for the `Damage` report (`LenientCompound`). A compound that cannot be framed, or breaks the RFC 3550 §6.1 first-packet rule, is still an error (#4435).
+- `Bye::parse` refuses bytes after the reason text that it would not write back (found by the `rtcp_packet` fuzz target; the old parse dropped them, so `serialize(parse(bytes))` differed).
+
 ### Added
 
 - `rtcp::RtcpPadding::{with_fill, fill, is_zero_fill}`: a padding region from caller fill octets and the typed view of them, for `rist-runtime`'s compound (#4435).

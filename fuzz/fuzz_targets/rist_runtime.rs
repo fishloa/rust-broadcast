@@ -43,4 +43,22 @@ fuzz_target!(|data: &[u8]| {
             );
         }
     }
+
+    // Test 4: the compounds, whole-packet byte equality.
+    if let Ok(compound) = rist_runtime::RistSenderCompound::parse(data) {
+        assert_eq!(compound.try_to_bytes().unwrap(), data, "sender compound");
+    }
+    if let Ok(compound) = rist_runtime::RistReceiverCompound::parse(data) {
+        assert_eq!(compound.try_to_bytes().unwrap(), data, "receiver compound");
+    }
+
+    // Test 5: a view and the standalone codec agree.
+    if let Ok(app) = rtp_packet::rtcp::App::parse(data) {
+        if let Ok(nack) = rist_runtime::RangeNack::try_from(&app) {
+            assert_eq!(nack.to_app().unwrap(), app, "RangeNack view");
+        }
+        if let Ok(echo) = rist_runtime::RttEcho::try_from(&app) {
+            assert_eq!(echo.to_app().unwrap(), app, "RttEcho view");
+        }
+    }
 });
