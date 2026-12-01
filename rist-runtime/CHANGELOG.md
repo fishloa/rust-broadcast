@@ -4,6 +4,10 @@ All notable changes to this crate will be documented in this file.
 
 ## [Unreleased]
 
+### Breaking
+
+- `arq::ArqConfig` no longer implements `Default`: name the choice with `ArqConfig::appendix_b_defaults()` (TR-06-1 Appendix B's informative suggestions) or build the value.
+
 ### Changed
 
 - The 16-bit sequence step and the NACK range span run through `broadcast_common::modular` (`arq::seq::seq_add`, the new `seq_forward`); no hand-written wrap arithmetic remains (#4489).
