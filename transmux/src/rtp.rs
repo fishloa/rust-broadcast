@@ -551,7 +551,10 @@ impl Stage for RtpPacketiserStage {
     fn feed(&mut self, input: MuxInput, _now: stage::Instant) -> Result<()> {
         let (track, sample) = match input {
             MuxInput::Track(spec) => return self.announce(*spec),
-            MuxInput::Sample { track, sample } => (track, sample),
+            MuxInput::Sample { track, sample } => {
+                sample.require_no_key_group(track, "the RTP packetiser")?;
+                (track, sample)
+            }
             MuxInput::Discontinuity { track } => {
                 for state in &mut self.tracks {
                     if track.is_none_or(|broken| state.spec.track_id == broken) {

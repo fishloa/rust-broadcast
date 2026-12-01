@@ -4102,6 +4102,7 @@ fn fragment_aux(
                 Some(SampleAux {
                     initialization_vector: entry.initialization_vector,
                     subsamples: entry.subsamples,
+                    encryption_group: group.clone(),
                 }),
                 group,
             )

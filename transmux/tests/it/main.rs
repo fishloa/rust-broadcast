@@ -23,6 +23,7 @@ mod cenc_encrypt;
 mod cenc_encrypt_e2e;
 mod cenc_frag_layouts;
 mod cenc_fragmented_fixture;
+mod cenc_key_rotation;
 mod cenc_mux;
 mod cenc_saiz_stsz_v1_boxes;
 #[path = "support/cenc.rs"]

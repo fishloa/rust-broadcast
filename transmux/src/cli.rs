@@ -905,7 +905,10 @@ impl CliStream {
                 let target = Duration::from_secs(u64::from(opts.segment_duration.max(1)));
                 let segmenter =
                     Segmenter::new(specs.clone(), movie_timescale, target, CLI_PENDING_LIMITS)?;
-                emit.side(HLS_INIT_FILE, &segmenter.init_segment()?)?;
+                emit.side(
+                    HLS_INIT_FILE,
+                    &protect_init(segmenter.init_segment()?, &specs)?,
+                )?;
                 Kind::Hls {
                     segmenter,
                     measured: Vec::new(),
@@ -1116,7 +1119,7 @@ impl CliStream {
         for output in outputs {
             match (self.opts.format, output) {
                 (OutputFormat::Cmaf | OutputFormat::Ts, MuxOutput::Init(bytes)) => {
-                    emit.append(bytes)?
+                    emit.append(&protect_init(bytes.to_vec(), &self.specs)?)?
                 }
                 (OutputFormat::Cmaf | OutputFormat::Ts, MuxOutput::Bytes(bytes)) => {
                     emit.append(bytes)?
@@ -1251,6 +1254,18 @@ struct DashStream {
     pending_boundary: bool,
 }
 
+/// An init segment that states the protection `specs` carry (`sinf`/`tenc`),
+/// so protected samples passed through are signalled in the output; a spec
+/// without protection leaves its track as built.
+fn protect_init(mut init: Vec<u8>, specs: &[TrackSpec]) -> crate::Result<Vec<u8>> {
+    for spec in specs {
+        if let Some(protection) = &spec.protection {
+            init = crate::cenc_segment::protect_init_segment(&init, spec.track_id, protection)?;
+        }
+    }
+    Ok(init)
+}
+
 impl DashStream {
     fn new(specs: Vec<TrackSpec>, movie_timescale: Timescale, opts: &Opts) -> CliResult<Self> {
         let target = Duration::from_secs(u64::from(opts.segment_duration.max(1)));
@@ -1259,7 +1274,10 @@ impl DashStream {
         let anchor_ts = specs[anchor].timescale;
         let mut files = Vec::with_capacity(specs.len());
         for spec in &specs {
-            let init = build_init_segment(core::slice::from_ref(spec), movie_timescale)?;
+            let init = protect_init(
+                build_init_segment(core::slice::from_ref(spec), movie_timescale)?,
+                core::slice::from_ref(spec),
+            )?;
             files.push((format!("init-stream{}.m4s", spec.track_id.value()), init));
         }
         let tracks = specs

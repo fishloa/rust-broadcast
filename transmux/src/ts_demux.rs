@@ -620,8 +620,8 @@ impl Codec {
         if stream_type == STREAM_TYPE_PES_PRIVATE
             && DoviVideoStreamDescriptor::is_registered(descriptors)
             && let Some(d) = DoviVideoStreamDescriptor::find(descriptors)
-            && d.record.bl_present
-            && d.record.is_hevc_profile()
+            && d.bl_present
+            && crate::dovi_config::record_from_descriptor(&d).is_hevc_profile()
         {
             return Codec::Hevc;
         }

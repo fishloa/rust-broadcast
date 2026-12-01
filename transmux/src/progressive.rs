@@ -131,6 +131,7 @@ impl ProgressiveMuxStage {
     }
 
     fn sample(&mut self, track: TrackId, sample: Sample) -> Result<()> {
+        sample.require_no_key_group(track, "the progressive MP4 muxer")?;
         self.ensure_writer()?;
         // The writer is moved out for the push so the emitted writes can be
         // handed to `emit` (which borrows the stage) while the writer's own

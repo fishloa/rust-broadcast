@@ -422,37 +422,23 @@ fn cenc_mp4_with_seig_sgpd() -> Vec<u8> {
     insert_growing_ancestors(&file, insert_at, &sgpd_bytes)
 }
 
-/// A `seig` sample group in `stbl` is key rotation this crate does not
-/// implement: no sample may be handed out decrypted with the track's default
-/// `tenc.default_KID` alone. The track is dropped and reported; a validating
-/// read refuses the file instead.
+/// A `seig` description in `stbl` that no `sbgp` maps leaves every sample on
+/// the track's `tenc`: nothing is dropped and nothing names a group.
 #[test]
-fn seig_sample_group_is_dropped_not_silently_decrypted() {
-    let file = cenc_mp4_with_seig_sgpd();
-    match test_harness::collect::media_from_mp4(
-        file.as_slice(),
-        test_harness::collect::CollectMode::Seekable,
-    ) {
-        Err(err) => assert!(
-            matches!(err, transmux::Error::UnsupportedFeature(_)),
-            "expected Error::UnsupportedFeature, got {err:?}"
-        ),
-        Ok(media) => {
-            assert!(
-                media.tracks.iter().all(|track| track.samples.is_empty()),
-                "no sample of a rotated-key track is delivered"
-            );
-            assert!(
-                media
-                    .damages
-                    .iter()
-                    .any(|damage| damage.kind() == broadcast_core::damage::DamageKind::TrackDropped)
-                    || !media.skipped.is_empty(),
-                "the dropped track is reported: {:?}",
-                media.damages
-            );
-        }
+fn an_unmapped_seig_description_leaves_every_sample_on_tenc() {
+    let clean = demux(&read(CENC_MP4));
+    let media = demux(&cenc_mp4_with_seig_sgpd());
+    assert_eq!(media.tracks.len(), clean.tracks.len());
+    for (track, clean) in media.tracks.iter().zip(&clean.tracks) {
+        assert_eq!(track.samples.len(), clean.samples.len());
+        assert!(track.samples.iter().all(|sample| {
+            sample
+                .protection
+                .as_ref()
+                .is_some_and(|protection| protection.key_group.is_none())
+        }));
     }
+    assert!(media.damages.is_empty(), "{:?}", media.damages);
 }
 
 /// Sanity: the *unmodified* real fixture (no seig group) still decrypts fine.
@@ -548,11 +534,12 @@ fn fragmented_with_traf_seig() -> (Vec<u8>, u32) {
     (out, rotated)
 }
 
-/// A `seig` group in a fragment drops only that track (#4461): the other
-/// track demuxes completely and the drop is reported, where the demux used to
-/// fail outright on the first such sample.
+/// A `seig` group in a fragment is carried per sample (#4461): the rotating
+/// track demuxes completely with its group on every sample, the other track is
+/// unchanged, and single-key decryption refuses the rotating track instead of
+/// decrypting it with the `tenc` key.
 #[test]
-fn a_fragment_seig_group_drops_its_track_and_the_others_play() {
+fn a_fragment_seig_group_is_carried_and_single_key_decryption_refuses_it() {
     use test_harness::collect::{CollectMode, media_from_mp4};
     let clean = media_from_mp4(
         read("mp4/cenc-layouts/enc-base-moof-none.mp4").as_slice(),
@@ -561,14 +548,14 @@ fn a_fragment_seig_group_drops_its_track_and_the_others_play() {
     .expect("the unmodified fixture demuxes");
     let (file, rotated) = fragmented_with_traf_seig();
     let media = media_from_mp4(file.as_slice(), CollectMode::Seekable)
-        .expect("a rotated-key track is dropped, not fatal");
-    let samples = |media: &Media, id: u32| {
+        .expect("a rotated-key track demuxes");
+    let track_of = |media: &Media, id: u32| {
         media
             .tracks
             .iter()
-            .filter(|track| track.spec.track_id.value() == id)
-            .map(|track| track.samples.len())
-            .sum::<usize>()
+            .find(|track| track.spec.track_id.value() == id)
+            .map(|track| track.samples.clone())
+            .unwrap_or_default()
     };
     let other = clean
         .tracks
@@ -576,14 +563,29 @@ fn a_fragment_seig_group_drops_its_track_and_the_others_play() {
         .map(|track| track.spec.track_id.value())
         .find(|&id| id != rotated)
         .expect("a second track");
-    assert!(samples(&clean, other) > 0);
-    assert_eq!(samples(&media, other), samples(&clean, other));
-    assert_eq!(samples(&media, rotated), 0);
+    assert!(!track_of(&clean, other).is_empty());
+    assert_eq!(track_of(&media, other).len(), track_of(&clean, other).len());
+    let rotated_samples = track_of(&media, rotated);
+    assert_eq!(rotated_samples.len(), track_of(&clean, rotated).len());
+    assert!(rotated_samples.iter().all(|sample| {
+        sample
+            .protection
+            .as_ref()
+            .and_then(|protection| protection.key_group.as_ref())
+            .is_some_and(|group| *group.kid() == [0xAA; 16])
+    }));
+    assert!(media.damages.is_empty(), "{:?}", media.damages);
+
+    let mut tenc_keys = KeyMap::new();
+    for track in &media.tracks {
+        let tenc = &track.spec.protection.as_ref().expect("protected").tenc;
+        tenc_keys = tenc_keys.with_key(tenc.default_kid, [7; 16]);
+    }
+    let mut stage =
+        CencDecryptStage::new(tenc_keys, test_harness::isobmff_limits().max_need_bytes());
+    let err = crate::cenc_support::run(&mut stage, &media).expect_err("rotation is refused");
     assert!(
-        media.damages.iter().any(|damage| damage.kind()
-            == broadcast_core::damage::DamageKind::TrackDropped
-            && damage.location().track() == Some(rotated)),
-        "{:?}",
-        media.damages
+        matches!(err, transmux::Error::KeyRotationNotCarried { .. }),
+        "{err:?}"
     );
 }

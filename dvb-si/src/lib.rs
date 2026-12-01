@@ -312,7 +312,6 @@
 //! | `jiff` | on | MJD + BCD time fields also decode to `jiff::Timestamp` (EIT `start_time_utc()`, TDT/TOT `utc_time()`), local time offsets to `jiff::SignedDuration`; the `epg` module. Off → `broadcast_common::time::MjdBcdDateTime` and raw bytes only. |
 //! | `ts` | on | [`demux::SiDemux`] over 188-byte TS packets (framing from the `mpeg-ts` crate). Off → bring your own complete section bytes. |
 //! | `serde` | off | **Serialize-only** — for display/export (JSON via serde_json); parsing FROM JSON is deliberately unsupported, re-parse from wire bytes. `Serialize` on every table/descriptor; [`text::DvbText`] serializes as its **decoded** UTF-8 string (camelCase JSON). |
-//! | `dolby-vision` | off | `descriptors::dovi_video_stream` (Dolby Vision `DOVI_video_stream_descriptor`, tag 0xB0) over `isobmff`'s configuration record, `AnyDescriptor::DoviVideoStream` and `DescriptorRegistry::with_dovi_video_stream`. |
 //! | `yoke` | off | `yoke::Yokeable` on every zero-copy view type + the `owned::Owned` wrapper — own a parsed view past the input buffer's borrow (store/cache/send across threads) without re-parsing or a mirror type. |
 //! | `flate2` | off | zlib decompression of `compressed_module_descriptor` modules in object carousels (implies `std`). |
 //!

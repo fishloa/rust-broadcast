@@ -2023,6 +2023,7 @@ mod equality_tests {
         m.tracks[0].samples[0].protection = Some(Arc::new(SampleProtection {
             iv,
             subsamples: Vec::new(),
+            key_group: None,
         }));
         assert!(!same(&base, &m), "sample protection");
     }

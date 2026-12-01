@@ -49,9 +49,6 @@ use crate::media::{
 
 /// The fragment ordinal at which unresolved tracks are declared resolved.
 const FRAGMENTS_BEFORE_RESOLVE: u32 = 2;
-/// What a protected track with `seig` key rotation is reported as: its
-/// samples need a key per group, which no stage here chooses.
-const WHAT_KEY_ROTATION_DROPPED: &str = "key-rotation-track-dropped";
 
 /// Bytes in a box header's 32-bit `size` field (ISO/IEC 14496-12:2026 §4.2).
 const BOX_SIZE_FIELD_SIZE: usize = 4;
@@ -449,10 +446,6 @@ impl Mp4Demux {
                     {
                         continue;
                     }
-                    if sref.encryption_group.is_some() {
-                        self.drop_rotated_key_track(position);
-                        continue;
-                    }
                     if !self.on_sample(sref)? {
                         return Ok(());
                     }
@@ -499,17 +492,6 @@ impl Mp4Demux {
         self.saw_tracks = true;
         self.tracks.clear();
         for info in infos {
-            if !info.encryption_groups.is_empty() {
-                self.push_damage(
-                    broadcast_core::damage::Damage::new(
-                        broadcast_core::damage::DamageKind::TrackDropped,
-                        broadcast_core::damage::Severity::Degraded,
-                        WHAT_KEY_ROTATION_DROPPED,
-                    )
-                    .for_track(info.track_id.value()),
-                );
-                continue;
-            }
             match track_spec_from_track_info(&info) {
                 Ok((mut spec, finding)) => {
                     if let Some(finding) = finding {
@@ -852,16 +834,29 @@ impl Mp4Demux {
         let dts = i64::try_from(sref.decode_time)
             .map_err(|_| Error::InvalidInput("decode time exceeds i64"))?;
         let pts = isobmff::frag_offsets::add_offset(dts, i64::from(sref.composition_offset))?;
+        let constant_iv = self
+            .tracks
+            .get(index)
+            .and_then(|state| state.mapped.as_ref())
+            .and_then(|mapped| mapped.spec.protection.as_ref())
+            .is_some_and(|protection| protection.tenc.default_per_sample_iv_size == 0);
         let mut sample = Sample {
             data,
             timing: Some(SampleTiming::timed_with_duration(dts, pts, sref.duration)),
             flags: SampleFlags::new(sref.sync),
             provenance: None,
             display: None,
-            protection: sref
-                .aux
-                .as_ref()
-                .map(|aux| Arc::new(SampleProtection::from(aux))),
+            protection: match sref.aux.as_ref() {
+                Some(aux) => Some(Arc::new(SampleProtection::from(aux))),
+                None if constant_iv || sref.encryption_group.is_some() => {
+                    Some(Arc::new(SampleProtection {
+                        iv: Bytes::new(),
+                        subsamples: Vec::new(),
+                        key_group: sref.encryption_group.clone(),
+                    }))
+                }
+                None => None,
+            },
             trim: crate::ir::SampleTrim::NONE,
         };
         let added = {
@@ -922,34 +917,6 @@ impl Mp4Demux {
         Ok(())
     }
 
-    /// A fragment put a track's samples in a `seig` group: key rotation is
-    /// not decrypted, so the track is dropped and reported, and the others
-    /// play on.
-    fn drop_rotated_key_track(&mut self, position: usize) {
-        let state = &mut self.tracks[position];
-        let was_live = state.is_live();
-        let id = state.id;
-        state.mapped = None;
-        state.abandoned = true;
-        self.batch.retain(|sref| sref.track != id);
-        self.batch_span = span_of(&self.batch);
-        self.push_damage(
-            broadcast_core::damage::Damage::new(
-                broadcast_core::damage::DamageKind::TrackDropped,
-                broadcast_core::damage::Severity::Degraded,
-                WHAT_KEY_ROTATION_DROPPED,
-            )
-            .for_track(id.value()),
-        );
-        if was_live {
-            self.events.push_back(DemuxEvent::track_removed(
-                id.into(),
-                crate::ir::EventProvenance::default(),
-            ));
-        }
-        self.maybe_resolve();
-    }
-
     fn track_position(&self, id: isobmff::TrackId) -> Option<usize> {
         self.tracks.iter().position(|state| state.id == id)
     }
@@ -957,19 +924,6 @@ impl Mp4Demux {
 
 fn sample_end(sref: &SampleRef) -> u64 {
     sref.offset.saturating_add(u64::from(sref.size))
-}
-
-/// The byte span of `samples`.
-fn span_of(samples: &[SampleRef]) -> Option<(u64, u64)> {
-    let first = samples.first()?;
-    Some(
-        samples
-            .iter()
-            .skip(1)
-            .fold((first.offset, sample_end(first)), |(start, end), sref| {
-                (start.min(sref.offset), end.max(sample_end(sref)))
-            }),
-    )
 }
 
 impl Mp4Demux {
