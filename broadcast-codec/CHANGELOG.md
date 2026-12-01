@@ -9,6 +9,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Breaking
 
+- `CodecId::Vp8` is new (`#[non_exhaustive]` enum): `name()` is `VP8`, its configuration record is a `vpcC` box body, and it carries no named profile.
+
 - `CodecDescriptor` states one typed `trim` field instead of the `trims` flag:
   `DecoderTrim::Caller(DecoderDelay)` means the caller applies the container's
   gapless trim and also discards the implementation's own output delay;

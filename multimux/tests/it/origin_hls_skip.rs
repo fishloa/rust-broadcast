@@ -38,6 +38,7 @@ fn make_app() -> (axum::Router, Arc<RouteHandle>) {
             transmux::TrackId::new(1),
             timescale(90_000),
             CodecConfig::Vp8 {
+                config: transmux::matroska_demux::webm_vpcc(),
                 width: 640,
                 height: 480,
             },

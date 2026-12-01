@@ -5,11 +5,11 @@
 //! representation ([`DemuxEvent`] stream) and muxes from it into any
 //! supported container — the demux and mux spokes meet at the IR, so every
 //! `{input} → {output}` combination composes, with one documented exception:
-//! WebM's VP8 and Vorbis tracks ([`CodecConfig::Vp8`]/[`CodecConfig::Vorbis`])
-//! have no ISOBMFF sample entry in this crate, so they do not participate in
-//! the fMP4/CMAF mux path — `{WebM} → {CMAF/progressive-MP4/TS/DASH/LL-DASH/
-//! CMAF-HLS/LL-HLS/Smooth}` fails on those tracks with
-//! [`Error::UnsupportedCodec`]; only `WebM → WebM`/[`MkvMuxStage`] round-trips them.
+//! WebM's Vorbis tracks ([`CodecConfig::Vorbis`]) have no published ISOBMFF
+//! carriage, so `{WebM} → {CMAF/progressive-MP4/DASH/LL-DASH/CMAF-HLS/LL-HLS/
+//! Smooth}` fails on them with [`Error::UnsupportedCodec`]; only
+//! `WebM → WebM`/[`MkvMuxStage`] round-trips them. VP8 ([`CodecConfig::Vp8`])
+//! is carried as a `vp08` sample entry with `vpcC`.
 //! It **never encodes or decodes media**: it parses codec *config/parameter
 //! headers* only to build container boxes and derive metadata; coded samples
 //! pass through opaque. `no_std` + `alloc`, except the XML manifest paths
@@ -96,9 +96,9 @@
 //!   ([`isobmff::frag_offsets`]).
 //!
 //! **Codec config coverage** (header parse → container box; no en/decode):
-//! H.264/AVC, H.265/HEVC, H.266/VVC, AV1, VP9, VP8*, MPEG-2 video (H.262); AAC,
+//! H.264/AVC, H.265/HEVC, H.266/VVC, AV1, VP9, VP8, MPEG-2 video (H.262); AAC,
 //! AC-3, E-AC-3, AC-4, DTS, Opus, FLAC, Vorbis*, MPEG-1/2 audio (MP1/2/3), MPEG-H
-//! 3D Audio. (*VP8/Vorbis have no ISOBMFF sample entry — WebM-native only,
+//! 3D Audio. (*Vorbis has no published ISOBMFF carriage — WebM-native only,
 //! see the `{input} → {output}` exception noted above.)
 //!
 //! The crate README is the reference for the standards table and the

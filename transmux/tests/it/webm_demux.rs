@@ -1386,7 +1386,7 @@ fn vp8_keyframe_header_needs_all_ten_bytes() {
         ),
     );
     let media = demux_webm(&full).expect("a 10-byte header carries width/height");
-    let CodecConfig::Vp8 { width, height } = &media.tracks[0].spec.config else {
+    let CodecConfig::Vp8 { width, height, .. } = &media.tracks[0].spec.config else {
         panic!("track is not VP8: {:?}", media.tracks[0].spec.config);
     };
     assert_eq!((*width, *height), (320, 240));
