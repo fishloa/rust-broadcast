@@ -3,15 +3,19 @@
 //! packet is split in byte order across packets that share one timestamp, the
 //! marker bit set on the last (or only) packet.
 
+use super::{Reassembly, unit_dropped};
 use crate::error::{Error, Result};
 use crate::header::RtpPacket;
 use alloc::vec::Vec;
 use broadcast_core::Parse;
+use broadcast_core::damage::Damage;
 use broadcast_core::error::InvalidValue;
 use core::ops::Range;
 
 /// RFC 6597 SDP encoding name for SMPTE ST 336 KLV.
 pub const ENCODING_NAME: &str = "smpte336m";
+
+const GAP_WHAT: &str = "KLV unit with a lost RTP packet";
 
 /// The split of a KLV unit of `unit_len` bytes into packet payloads of at most
 /// `budget` bytes, as ranges of the unit; the last range's packet carries the
@@ -42,18 +46,30 @@ pub fn fragments(unit_len: usize, budget: usize) -> Result<Vec<Range<usize>>> {
 ///
 /// The RTP header's own error for an unparseable packet.
 pub fn reassemble(packets: &[Vec<u8>]) -> Result<Vec<Vec<u8>>> {
+    reassemble_reporting(packets).map(|reassembly| reassembly.units)
+}
+
+/// [`reassemble`], with a [`Damage`](broadcast_core::damage::Damage) report for
+/// every unit a sequence-number gap discarded.
+///
+/// # Errors
+///
+/// The RTP header's own error for an unparseable packet.
+pub fn reassemble_reporting(packets: &[Vec<u8>]) -> Result<Reassembly<Vec<u8>>> {
     let mut units: Vec<Vec<u8>> = Vec::new();
+    let mut damage: Vec<Damage> = Vec::new();
     let mut cur: Vec<u8> = Vec::new();
     let mut cur_ts: Option<u32> = None;
     let mut last_seq: Option<u16> = None;
     let mut discarded_ts: Option<u32> = None;
 
-    for pkt in packets {
+    for (index, pkt) in packets.iter().enumerate() {
         let hdr = RtpPacket::parse(pkt)?;
         let sequence = hdr.sequence_number.get();
         let gap = last_seq.is_some_and(|previous| previous.wrapping_add(1) != sequence);
         last_seq = Some(sequence);
         if gap {
+            damage.push(unit_dropped(GAP_WHAT, index));
             cur.clear();
             discarded_ts = Some(hdr.timestamp);
             cur_ts = None;
@@ -80,5 +96,5 @@ pub fn reassemble(packets: &[Vec<u8>]) -> Result<Vec<Vec<u8>>> {
     if !cur.is_empty() {
         units.push(cur);
     }
-    Ok(units)
+    Ok(Reassembly { units, damage })
 }

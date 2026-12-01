@@ -2,10 +2,11 @@
 //! (`private/fixtures/rtp/ippp.rtpdump`: 258 packets, 2-byte length-prefixed,
 //! single-NAL, STAP-A and FU-A) and the RFC 6184 edge cases.
 
+use broadcast_core::damage::{DamageKind, Severity};
 use rtp_packet::Error;
 use rtp_packet::payload::h264::{
     FU_END_MASK, FU_START_MASK, NAL_TYPE_FU_A, NAL_TYPE_IDR, NAL_TYPE_MASK, NAL_TYPE_STAP_A,
-    STAP_A_SIZE_LEN, fu_a, reassemble, stap_a,
+    STAP_A_SIZE_LEN, fu_a, reassemble, reassemble_reporting, stap_a,
 };
 
 const LEN_PREFIX: usize = 2;
@@ -255,6 +256,41 @@ fn unsupported_packet_types_discard_their_access_unit() {
             "type {packet_type} reached a sample"
         );
     }
+}
+
+#[test]
+fn an_unsupported_packet_type_is_reported_at_the_packet_that_caused_it() {
+    for packet_type in [25u8, 26, 27, 29, 30, 31] {
+        let packets = [
+            rtp(1, 1, true, &[0x61, 1]),
+            rtp(2, 2, false, &[0x61, 2]),
+            rtp(3, 2, false, &[packet_type, 0, 0, 0]),
+            rtp(4, 2, true, &[0x61, 3]),
+            rtp(5, 3, true, &[0x61, 4]),
+        ];
+        let reassembly = reassemble_reporting(&packets).expect("reassemble");
+        assert_eq!(reassembly.units.len(), 2, "type {packet_type}");
+        assert_eq!(reassembly.damage.len(), 1, "type {packet_type}");
+        let report = &reassembly.damage[0];
+        assert_eq!(report.kind(), DamageKind::MediaUnitDropped);
+        assert_eq!(report.severity(), Severity::Degraded);
+        assert_eq!(report.location().ordinal(), Some(2));
+    }
+}
+
+#[test]
+fn a_gap_that_costs_an_access_unit_is_reported_and_a_clean_run_is_not() {
+    let clean = [rtp(1, 1, true, &[0x61, 1]), rtp(2, 2, true, &[0x61, 2])];
+    assert!(
+        reassemble_reporting(&clean)
+            .expect("clean")
+            .damage
+            .is_empty()
+    );
+    let lossy = [rtp(1, 1, false, &[0x61, 1]), rtp(3, 1, true, &[0x61, 2])];
+    let reassembly = reassemble_reporting(&lossy).expect("lossy");
+    assert_eq!(reassembly.damage.len(), 1);
+    assert_eq!(reassembly.damage[0].location().ordinal(), Some(1));
 }
 
 #[test]
