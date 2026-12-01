@@ -57,8 +57,8 @@ use core::fmt;
 use core::num::NonZeroU32;
 use core::time::Duration;
 
-use crate::stage::Timestamp;
-use crate::units::NANOS_PER_SEC;
+use broadcast_core::stage;
+use broadcast_core::units::NANOS_PER_SEC;
 
 /// The highest attempt the exponential series is raised to; well before it
 /// the raw delay has saturated at the cap for any sane factor, so every later
@@ -130,7 +130,7 @@ pub struct Retry {
 pub struct ConnectionState {
     schedule: RetrySchedule,
     attempts: u32,
-    connected_at: Option<Timestamp>,
+    connected_at: Option<stage::Instant>,
     healthy: Duration,
 }
 
@@ -162,7 +162,7 @@ impl ConnectionState {
     /// A connection came up at `now`. The attempt counter is not reset here: it
     /// restarts only if this connection stays up for [`healthy`](Self::healthy)
     /// and then ends.
-    pub fn connected(&mut self, now: Timestamp) {
+    pub fn connected(&mut self, now: stage::Instant) {
         self.connected_at = Some(now);
     }
 
@@ -193,7 +193,7 @@ impl ConnectionState {
     /// A connection that had stayed up for [`healthy`](Self::healthy) starts
     /// the series over, so its wait is the schedule's first step exactly; every
     /// other one takes the jittered step for its attempt.
-    pub fn disconnected(&mut self, now: Timestamp) -> Retry {
+    pub fn disconnected(&mut self, now: stage::Instant) -> Retry {
         let healthy = self
             .connected_at
             .take()
@@ -1064,8 +1064,8 @@ mod tests {
         assert!(bounded.exhausted(3));
         assert!(bounded.exhausted(u32::MAX));
     }
-    fn ts(micros: u64) -> Timestamp {
-        Timestamp::from_micros(micros)
+    fn ts(micros: u64) -> stage::Instant {
+        stage::Instant::from_micros(micros)
     }
 
     fn schedule() -> RetrySchedule {

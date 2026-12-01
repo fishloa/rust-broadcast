@@ -262,7 +262,7 @@ impl Serialize for SchemeIdListBox {
             ));
         }
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SchemeIdListBox")?;
         let mut c = write_full_box_header(buf, &SILB, need, self.version, self.flags, false)?;
         put(buf, &mut c, &self.number_of_schemes.to_be_bytes());
         for scheme in &self.schemes {
@@ -380,7 +380,7 @@ impl<'a> Parse<'a> for EventMessageInstanceBox {
         let (version, flags, body) = full_box_body(bytes, &EMIB, what)?;
         let mut c = 0usize;
         let reserved = read_u32(body, &mut c, what)?;
-        let presentation_time_delta = broadcast_core::wire::be_u64(body, c, what)?;
+        let presentation_time_delta = broadcast_core::wire::Reader::at(body, c).u64(what)?;
         c += I64_LEN;
         Ok(Self {
             version,
@@ -412,7 +412,7 @@ impl Serialize for EventMessageInstanceBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "EventMessageInstanceBox")?;
         let mut c = write_full_box_header(buf, &EMIB, need, self.version, self.flags, false)?;
         put(buf, &mut c, &self.reserved.to_be_bytes());
         put(buf, &mut c, &self.presentation_time_delta.to_be_bytes());
@@ -471,7 +471,7 @@ impl Serialize for EventMessageEmptyBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "EventMessageEmptyBox")?;
         let mut c = write_box_header(buf, &EMEB, need)?;
         put(buf, &mut c, &self.trailing);
         Ok(c)
@@ -569,7 +569,7 @@ impl Serialize for EventMessageSample {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, self.serialized_len())?;
+        need_out(buf, self.serialized_len(), "EventMessageSample")?;
         let mut c = 0usize;
         for b in &self.boxes {
             c += b.serialize_into(&mut buf[c..])?;

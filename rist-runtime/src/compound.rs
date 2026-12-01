@@ -514,7 +514,7 @@ impl Serialize for RistSenderCompound {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "RistSenderCompound")?;
 
         let mut off = 0;
         off += self
@@ -658,7 +658,7 @@ impl Serialize for RistReceiverCompound {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "RistReceiverCompound")?;
 
         let mut off = 0;
         off += self

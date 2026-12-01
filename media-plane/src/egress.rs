@@ -213,7 +213,7 @@
 //! `on_manifest` (or four protocol-specific equivalents) is Step 5's problem,
 //! once a real FLUTE/MABR/DVR-index writer exists to shape it.
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use bytes::Bytes;
 use transmux::TrackId;
 use transmux::TrackSpec;
@@ -257,8 +257,8 @@ broadcast_core::impl_spec_display!(CachePolicy);
 /// absolute-deadline shape as
 /// [`crate::ingress::HandshakePolicy::establish_by`], for the same reason:
 /// the failure mode is wall-clock ("the awaited part never arrives"), not an
-/// attempt/iteration count, and a fixed [`Timestamp`] costs no new clock
-/// concept since [`Timestamp`] is already threaded through this crate.
+/// attempt/iteration count, and a fixed [`Instant`] costs no new clock
+/// concept since [`Instant`] is already threaded through this crate.
 ///
 /// A caller constructs one `AwaitPolicy` when a request first arrives (e.g.
 /// LL-HLS's RFC 8216bis §6.2.5.2 hold, or a caller-chosen HTTP timeout) and
@@ -268,20 +268,20 @@ broadcast_core::impl_spec_display!(CachePolicy);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct AwaitPolicy {
-    /// Absolute [`Timestamp`] past which [`ServedEgress::resolve`] must not
+    /// Absolute [`Instant`] past which [`ServedEgress::resolve`] must not
     /// answer [`EgressResponse::Await`] again for this request.
-    pub deadline: Timestamp,
+    pub deadline: Instant,
 }
 
 impl AwaitPolicy {
     /// Bound a request to expire at `deadline`.
-    pub fn new(deadline: Timestamp) -> Self {
+    pub fn new(deadline: Instant) -> Self {
         AwaitPolicy { deadline }
     }
 
     /// `true` once `now` has reached or passed [`Self::deadline`] — the
     /// point past which [`EgressResponse::pending`] stops answering `Await`.
-    pub fn expired(&self, now: Timestamp) -> bool {
+    pub fn expired(&self, now: Instant) -> bool {
         now >= self.deadline
     }
 }
@@ -317,7 +317,7 @@ pub enum EgressResponse<B> {
         /// implementation with no better estimate may set this to the `now`
         /// it was given — "you may retry immediately" is still a truthful
         /// answer.
-        retry_no_earlier_than: Timestamp,
+        retry_no_earlier_than: Instant,
     },
     /// The requested resource does not exist and, as far as this call can
     /// tell, never will (an unknown filename shape, a part whose segment
@@ -344,7 +344,7 @@ impl<B> EgressResponse<B> {
     /// for why this exists as real, mutation-tested code rather than a
     /// per-implementation comparison every `ServedEgress` would otherwise
     /// have to hand-roll (and could get wrong) independently.
-    pub fn pending(policy: AwaitPolicy, now: Timestamp, retry_no_earlier_than: Timestamp) -> Self {
+    pub fn pending(policy: AwaitPolicy, now: Instant, retry_no_earlier_than: Instant) -> Self {
         if policy.expired(now) {
             EgressResponse::NotFound
         } else {
@@ -381,7 +381,7 @@ pub trait ServedEgress: Send + Sync + 'static {
     fn resolve(
         &self,
         request: Self::Request,
-        now: Timestamp,
+        now: Instant,
         await_policy: AwaitPolicy,
     ) -> EgressResponse<Self::Body>;
 
@@ -571,7 +571,7 @@ mod tests {
             bytes::Bytes::from(vec![seq as u8; 8]),
             crate::ids::SegmentSeq::new(seq),
             Duration::from_secs(2),
-            Timestamp::from_nanos(u64::from(seq) * 2_000_000_000),
+            Instant::from_nanos(u64::from(seq) * 2_000_000_000),
             false,
         )
     }
@@ -615,7 +615,7 @@ mod tests {
         fn resolve(
             &self,
             request: u32,
-            now: Timestamp,
+            now: Instant,
             await_policy: AwaitPolicy,
         ) -> EgressResponse<Vec<u8>> {
             if let Some(bytes) = self.segments.lock().unwrap().get(&request) {
@@ -650,11 +650,11 @@ mod tests {
         let mut cursor = trunk.subscribe_segments();
         let egress = FakeServedEgress::new();
 
-        let deadline = Timestamp::from_nanos(1_000_000_000);
+        let deadline = Instant::from_nanos(1_000_000_000);
         let policy = AwaitPolicy::new(deadline);
 
         // Nothing published yet: must Await, not NotFound/Ready.
-        let before = egress.resolve(1, Timestamp::from_nanos(0), policy);
+        let before = egress.resolve(1, Instant::from_nanos(0), policy);
         assert!(
             matches!(before, EgressResponse::Await { .. }),
             "expected Await before the segment exists, got {before:?}"
@@ -668,7 +668,7 @@ mod tests {
         }
 
         // Now it resolves.
-        match egress.resolve(1, Timestamp::from_nanos(0), policy) {
+        match egress.resolve(1, Instant::from_nanos(0), policy) {
             EgressResponse::Ready { body, cache } => {
                 assert_eq!(body, vec![1u8; 8]);
                 assert_eq!(cache, CachePolicy::Immutable);
@@ -686,7 +686,7 @@ mod tests {
         );
         // And strictly before the deadline, the same never-arriving request
         // still legitimately Awaits.
-        let still_waiting = egress.resolve(99, Timestamp::from_nanos(999_999_000), policy);
+        let still_waiting = egress.resolve(99, Instant::from_nanos(999_999_000), policy);
         assert!(
             matches!(still_waiting, EgressResponse::Await { .. }),
             "expected Await strictly before the deadline, got {still_waiting:?}"

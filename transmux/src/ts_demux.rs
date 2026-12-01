@@ -253,7 +253,7 @@ use core::num::NonZeroUsize;
 use mpeg_ts::descriptor_loop::RawDescriptorLoop;
 use mpeg_ts::pid::Pid;
 
-use broadcast_common::{Demand, Stage, Timestamp};
+use broadcast_core::stage::{Demand, Instant, Stage};
 use broadcast_core::timescale::{Rounding, rescale};
 use broadcast_core::{Parse, Serialize};
 use mpeg_pes::{PesAssembler, PesPacket};
@@ -287,7 +287,7 @@ use broadcast_bitstream::nal::{
     AVC_NAL_PPS, AVC_NAL_SPS, NAL_TYPE_MASK, NalCodec, access_unit_is_rap, is_keyframe_nal,
     nal_unit_type, parameter_set_is_valid,
 };
-use broadcast_core::wire::be_u16;
+use broadcast_core::wire::Reader;
 use dvb_si::descriptors::dovi_video_stream::DoviVideoStreamDescriptor;
 use isobmff::mp4esds::{
     AUDIO_ES_ID, EsdsBox, OTI_MPEG1_AUDIO, OTI_MPEG2_AUDIO, OTI_MPEG4_AUDIO, STREAM_TYPE_AUDIO,
@@ -360,7 +360,7 @@ const NULL_PACKET_PID: Pid = Pid::from_const(0x1FFF);
 const MAX_UNATTRIBUTED_BYTES: usize = 4 * 1024 * 1024;
 /// Largest possible TS payload (no adaptation field at all, ISO/IEC
 /// 13818-1 §2.4.3.2): [`TS_PACKET_SIZE`] minus the 4-byte fixed header.
-/// [`Stage::demand`](broadcast_common::Stage::demand)'s saturation check uses
+/// [`Stage::demand`](broadcast_core::stage::Stage::demand)'s saturation check uses
 /// this as the "one more worst-case packet" margin against
 /// [`TsDemuxLimits::max_unattributed_bytes`] (see that impl's doc comment).
 const TS_MAX_PAYLOAD_BYTES: usize = TS_PACKET_SIZE - 4;
@@ -1030,7 +1030,7 @@ pub(crate) fn audio_discontinuity_threshold_90k(sample_rate: Timescale) -> i128 
     let one_sample_period =
         u128::from(VIDEO_TIMESCALE.get()).div_ceil(u128::from(sample_rate.get())) as i128;
     let ms_bound = (i128::from(VIDEO_TIMESCALE) * AUDIO_REANCHOR_THRESHOLD_MS)
-        / i128::from(broadcast_common::units::MILLIS_PER_SEC);
+        / i128::from(broadcast_core::units::MILLIS_PER_SEC);
     ms_bound.max(one_sample_period * MIN_THRESHOLD_SAMPLE_PERIODS)
 }
 
@@ -4252,11 +4252,8 @@ fn feed_pes_bounded(
     if pusi {
         stream.pes_received = payload.len();
         stream.pes_declared_len = if payload.len() >= PES_LENGTH_FIELD_END {
-            be_u16(
-                payload,
-                PES_LENGTH_FIELD_END - core::mem::size_of::<u16>(),
-                "PES header",
-            )?
+            Reader::at(payload, PES_LENGTH_FIELD_END - core::mem::size_of::<u16>())
+                .u16("PES header")?
         } else {
             0
         };
@@ -6826,7 +6823,7 @@ impl Stage for StreamingTsDemux {
     /// with no DTS), carried out instead of a fabricated value.
     type Error = crate::Error;
 
-    fn feed(&mut self, input: &[u8], _now: Timestamp) -> core::result::Result<(), Self::Error> {
+    fn feed(&mut self, input: &[u8], _now: Instant) -> core::result::Result<(), Self::Error> {
         StreamingTsDemux::feed(self, input)
     }
 
@@ -16030,9 +16027,9 @@ pub(crate) mod tests {
     fn demand_saturates_one_packet_before_the_cap() {
         let mut demux = StreamingTsDemux::new(test_limits());
         demux.unattributed_bytes = MAX_UNATTRIBUTED_BYTES - TS_MAX_PAYLOAD_BYTES;
-        assert!(!broadcast_common::stage::Stage::demand(&demux).saturated);
+        assert!(!broadcast_core::stage::Stage::demand(&demux).saturated);
         demux.unattributed_bytes = MAX_UNATTRIBUTED_BYTES - TS_MAX_PAYLOAD_BYTES + 1;
-        assert!(broadcast_common::stage::Stage::demand(&demux).saturated);
+        assert!(broadcast_core::stage::Stage::demand(&demux).saturated);
     }
 
     #[test]

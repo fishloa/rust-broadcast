@@ -49,7 +49,7 @@ impl Serialize for InsertAlternateBreakDuration {
         LEN
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, LEN)?;
+        need_out(buf, LEN, "InsertAlternateBreakDuration")?;
         buf[..LEN].copy_from_slice(&self.alternate_break_duration.to_be_bytes());
         Ok(LEN)
     }

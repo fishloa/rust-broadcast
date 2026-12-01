@@ -408,6 +408,7 @@ impl Serialize for VideoTagHeader<'_> {
                 broadcast_core::error::OutputBufferTooSmall {
                     need: len,
                     have: buf.len(),
+                    what: "VideoTagHeader",
                 },
             ));
         }
@@ -874,6 +875,7 @@ impl Serialize for AudioTagHeader<'_> {
                 broadcast_core::error::OutputBufferTooSmall {
                     need: len,
                     have: buf.len(),
+                    what: "AudioTagHeader",
                 },
             ));
         }
@@ -1341,6 +1343,7 @@ impl Serialize for OnMetadata {
                 broadcast_core::error::OutputBufferTooSmall {
                     need: len,
                     have: buf.len(),
+                    what: "OnMetadata",
                 },
             ));
         }

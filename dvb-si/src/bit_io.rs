@@ -10,7 +10,8 @@
 use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::bits::BitBuf;
-use broadcast_core::len::{FieldOverflow, fit_bits};
+use broadcast_core::error::FieldOverflow;
+use broadcast_core::len::fit_bits;
 
 /// Bits in one byte, the width every whole-byte bit access uses.
 pub(crate) const BITS_PER_BYTE: usize = u8::BITS as usize;
@@ -318,7 +319,7 @@ macro_rules! impl_h222_descriptor {
             fn serialize_into(&self, buf: &mut [u8]) -> crate::error::Result<usize> {
                 let body = self.write_body()?;
                 let len = $crate::bit_io::DESCRIPTOR_HEADER_LEN + body.len();
-                ::broadcast_core::len::need_out(buf, len)?;
+                ::broadcast_core::len::need_out(buf, len, stringify!($ty))?;
                 $crate::descriptors::write_descriptor_header(buf, $tag, body.len())?;
                 buf[$crate::bit_io::DESCRIPTOR_HEADER_LEN..len].copy_from_slice(&body);
                 Ok(len)

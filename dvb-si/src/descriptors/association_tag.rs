@@ -178,7 +178,7 @@ impl Serialize for AssociationTagDescriptor<'_> {
                 reason: "association_tag_descriptor body exceeds 255 bytes",
             });
         }
-        need_out(buf, total)?;
+        need_out(buf, total, "AssociationTagDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, body_len)?;
         let mut pos = HEADER_LEN;
         buf[pos..pos + ASSOCIATION_TAG_LEN].copy_from_slice(&self.association_tag.to_be_bytes());

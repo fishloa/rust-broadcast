@@ -1,4 +1,4 @@
-//! `broadcast_common::Stage` adoption (media plane steps 2e + 2e-2).
+//! `broadcast_core::stage::Stage` adoption (media plane steps 2e + 2e-2).
 //!
 //! Step 2e found that `Stage::feed` hardcoded `&[u8]`, which genuinely fit the
 //! byte-stream demux family (`StreamingTsDemux`/`StreamingFlvDemux`/
@@ -49,7 +49,7 @@ use core::time::Duration;
 use std::path::PathBuf;
 use transmux::TrackId;
 
-use broadcast_common::{Stage, Timestamp};
+use broadcast_core::stage::{Instant, Stage};
 use test_harness::collect::Collected as Media;
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 use transmux::mux_stage::{MuxInput, MuxOutput, SegmentOut};
@@ -213,7 +213,7 @@ where
     let mut out = Vec::new();
     for (i, input) in inputs.into_iter().enumerate() {
         stage
-            .feed(input, Timestamp::from_nanos(i as u64))
+            .feed(input, Instant::from_nanos(i as u64))
             .expect("feed");
         while let Some(ev) = stage.poll() {
             out.push(ev);
@@ -349,7 +349,7 @@ fn demand_saturated_flips_true_at_the_unattributed_bytes_bound() {
     for _ in 0..30_000u32 {
         let pkt = payload_only_packet(NEVER_CLAIMED_PID, cc);
         cc = cc.wrapping_add(1);
-        Stage::feed(&mut demux, &pkt, Timestamp::ZERO).expect("feed never errors");
+        Stage::feed(&mut demux, &pkt, Instant::ZERO).expect("feed never errors");
         while Stage::poll(&mut demux).is_some() {} // drain — no PMT ever resolves this PID
         if Stage::demand(&demux).saturated {
             saw_saturated = true;
@@ -389,7 +389,7 @@ fn sequential_stage_rejects_input_past_its_byte_cap() {
         if Stage::demand(&demux).saturated {
             saw_saturated = true;
         }
-        if let Err(e) = Stage::feed(&mut demux, Mp4Input::Next(&chunk), Timestamp::ZERO) {
+        if let Err(e) = Stage::feed(&mut demux, Mp4Input::Next(&chunk), Instant::ZERO) {
             err = Some(e);
             break;
         }
@@ -447,7 +447,7 @@ fn a_driver_honouring_demand_never_exceeds_the_sequential_cap() {
         Stage::feed(
             &mut demux,
             Mp4Input::Next(&bytes[offset..offset + want]),
-            Timestamp::ZERO,
+            Instant::ZERO,
         )
         .expect("a demand-sized feed never exceeds the cap");
         offset += want;
@@ -688,7 +688,7 @@ fn ts_hls_segmenter_stage_matches_stepwise_draining() {
                     track: TrackId::new(track_id.value()),
                     sample,
                 },
-                Timestamp::ZERO,
+                Instant::ZERO,
             )
             .unwrap();
         stepped_out.extend(poll_segments(&mut stepped));
@@ -710,7 +710,7 @@ fn ts_hls_segmenter_stage_matches_stepwise_draining() {
                     track: TrackId::new(track_id.value()),
                     sample,
                 },
-                Timestamp::ZERO,
+                Instant::ZERO,
             )
             .unwrap();
     }
@@ -793,7 +793,7 @@ fn segmenter_feeds_and_polls_in_lockstep_with_an_undrained_batch() {
                     track: TrackId::new(track_id.value()),
                     sample,
                 },
-                Timestamp::from_nanos(i as u64),
+                Instant::from_nanos(i as u64),
             )
             .unwrap();
     }
@@ -809,7 +809,7 @@ fn segmenter_feeds_and_polls_in_lockstep_with_an_undrained_batch() {
                     track: TrackId::new(track_id.value()),
                     sample,
                 },
-                Timestamp::ZERO,
+                Instant::ZERO,
             )
             .unwrap();
     }
@@ -875,7 +875,7 @@ fn ll_segmenter_mixed_api_delivers_each_output_exactly_once() {
                     track: TrackId::new(track_id.value()),
                     sample,
                 },
-                Timestamp::from_nanos(i as u64),
+                Instant::from_nanos(i as u64),
             )
             .unwrap();
     }
@@ -969,7 +969,7 @@ fn ll_hls_segmenter_mixed_api_delivers_each_output_exactly_once() {
                     track: TrackId::new(track_id.value()),
                     sample,
                 },
-                Timestamp::from_nanos(i as u64),
+                Instant::from_nanos(i as u64),
             )
             .unwrap();
     }

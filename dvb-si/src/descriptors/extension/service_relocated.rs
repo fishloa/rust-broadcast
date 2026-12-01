@@ -63,7 +63,7 @@ impl Serialize for ServiceRelocated {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "ServiceRelocated")?;
         buf[0..2].copy_from_slice(&self.old_original_network_id.to_be_bytes());
         buf[2..4].copy_from_slice(&self.old_transport_stream_id.to_be_bytes());
         buf[4..6].copy_from_slice(&self.old_service_id.to_be_bytes());

@@ -23,7 +23,7 @@ use alloc::vec::Vec;
 
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::len::{fit_u32, need_in, need_out};
-use broadcast_core::wire::{Reader, be_u16, be_u32, be_u64};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::OpaqueBox;
@@ -147,8 +147,8 @@ fn read_sized(bytes: &[u8], cursor: &mut usize, size: usize, what: &'static str)
     let width = field_width(size_byte(size), what)?;
     let value = match width {
         0 => 0,
-        U32_LEN => u64::from(be_u32(bytes, *cursor, what)?),
-        U64_LEN => be_u64(bytes, *cursor, what)?,
+        U32_LEN => u64::from(Reader::at(bytes, *cursor).u32(what)?),
+        U64_LEN => Reader::at(bytes, *cursor).u64(what)?,
         _ => return Err(Error::InvalidInput(what)),
     };
     *cursor += width;
@@ -181,7 +181,7 @@ fn write_sized(
         return Ok(());
     }
     broadcast_core::len::fit_bits(value, (width as u32) * BITS_PER_BYTE, what)?;
-    need_out(buf, *cursor + width)?;
+    need_out(buf, *cursor + width, "write_sized")?;
     match width {
         U32_LEN => {
             let narrow = u32::try_from(value).map_err(|_| Error::InvalidInput(what))?;
@@ -646,11 +646,11 @@ impl ItemLocationBox {
         };
         need_in(body, cursor + count_width, "iloc item_count")?;
         let item_count = if version >= ILOC_VERSION_WIDE_ID {
-            let value = be_u32(body, cursor, "iloc item_count")? as usize;
+            let value = Reader::at(body, cursor).u32("iloc item_count")? as usize;
             cursor += U32_LEN;
             value
         } else {
-            let value = usize::from(be_u16(body, cursor, "iloc item_count")?);
+            let value = usize::from(Reader::at(body, cursor).u16("iloc item_count")?);
             cursor += U16_LEN;
             value
         };
@@ -678,7 +678,7 @@ impl ItemLocationBox {
         for _ in 0..item_count {
             let item_id = this.read_id(body, &mut cursor)?;
             let construction_method = if this.has_construction() {
-                let packed = be_u16(body, cursor, "iloc construction_method")?;
+                let packed = Reader::at(body, cursor).u16("iloc construction_method")?;
                 cursor += U16_LEN;
                 let reserved = packed >> CONSTRUCTION_METHOD_BITS;
                 if reserved != 0 {
@@ -695,7 +695,7 @@ impl ItemLocationBox {
             } else {
                 ConstructionMethod::File
             };
-            let data_reference_index = be_u16(body, cursor, "iloc data_reference_index")?;
+            let data_reference_index = Reader::at(body, cursor).u16("iloc data_reference_index")?;
             cursor += U16_LEN;
             let base_offset = read_sized(
                 body,
@@ -703,7 +703,7 @@ impl ItemLocationBox {
                 usize::from(base_offset_size),
                 "iloc base_offset",
             )?;
-            let extent_count = usize::from(be_u16(body, cursor, "iloc extent_count")?);
+            let extent_count = usize::from(Reader::at(body, cursor).u16("iloc extent_count")?);
             cursor += U16_LEN;
             if extent_count == 0 {
                 return Err(Error::InvalidValue(InvalidValue {
@@ -775,11 +775,11 @@ impl ItemLocationBox {
 
     fn read_id(&self, body: &[u8], cursor: &mut usize) -> Result<ItemId> {
         if self.super_type() == ILOC_VERSION_WIDE_ID {
-            let value = be_u32(body, *cursor, "iloc item_ID")?;
+            let value = Reader::at(body, *cursor).u32("iloc item_ID")?;
             *cursor += U32_LEN;
             Ok(ItemId::new(value))
         } else {
-            let value = be_u16(body, *cursor, "iloc item_ID")?;
+            let value = Reader::at(body, *cursor).u16("iloc item_ID")?;
             *cursor += U16_LEN;
             Ok(ItemId::new(u32::from(value)))
         }
@@ -813,7 +813,7 @@ impl Serialize for ItemLocationBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ItemLocationBox")?;
         let mut cursor = write_full_box_header(buf, &ILOC, need, self.version, self.flags, false)?;
         buf[cursor] = (self.offset_size << NIBBLE_BITS) | (self.length_size & NIBBLE_MASK);
         cursor += 1;
@@ -1446,15 +1446,15 @@ impl ItemInfoEntry {
             & FULLBOX_FLAGS_MASK;
         let mut cursor = FULLBOX_EXTRA_SIZE;
         let item_id = if version == INFE_VERSION_WIDE_ID {
-            let value = be_u32(body, cursor, "infe item_ID")?;
+            let value = Reader::at(body, cursor).u32("infe item_ID")?;
             cursor += U32_LEN;
             ItemId::new(value)
         } else {
-            let value = be_u16(body, cursor, "infe item_ID")?;
+            let value = Reader::at(body, cursor).u16("infe item_ID")?;
             cursor += U16_LEN;
             ItemId::new(u32::from(value))
         };
-        let item_protection_index = be_u16(body, cursor, "infe item_protection_index")?;
+        let item_protection_index = Reader::at(body, cursor).u16("infe item_protection_index")?;
         cursor += U16_LEN;
         if version < INFE_VERSION_TYPED {
             let (item_name, _) =
@@ -1617,7 +1617,7 @@ impl ItemInfoEntry {
 
     fn write_payload(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.payload_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ItemInfoEntry")?;
         buf[0] = self.version;
         let flags = self.flags.to_be_bytes();
         buf[1..FULLBOX_EXTRA_SIZE].copy_from_slice(&flags[1..]);
@@ -1713,7 +1713,7 @@ impl Serialize for ItemInfoEntry {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ItemInfoEntry")?;
         let mut cursor = write_box_header(buf, &INFE, need)?;
         cursor += self.write_payload(&mut buf[cursor..])?;
         Ok(cursor)
@@ -1796,11 +1796,11 @@ impl<'a> Parse<'a> for ItemInfoBox {
         let count_width = if version == 0 { U16_LEN } else { U32_LEN };
         need_in(body, cursor + count_width, "iinf entry_count")?;
         let count = if version == 0 {
-            let value = usize::from(be_u16(body, cursor, "iinf entry_count")?);
+            let value = usize::from(Reader::at(body, cursor).u16("iinf entry_count")?);
             cursor += U16_LEN;
             value
         } else {
-            let value = be_u32(body, cursor, "iinf entry_count")? as usize;
+            let value = Reader::at(body, cursor).u32("iinf entry_count")? as usize;
             cursor += U32_LEN;
             value
         };
@@ -1838,7 +1838,7 @@ impl Serialize for ItemInfoBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ItemInfoBox")?;
         let mut cursor = write_full_box_header(buf, &IINF, need, self.version, self.flags, false)?;
         if self.version == 0 {
             let count = u16::try_from(self.entries.len())
@@ -1909,9 +1909,11 @@ impl<'a> Parse<'a> for PrimaryItemBox {
         let flags = Reader::at(body, crate::box_types::FULLBOX_FLAGS_OFFSET).u24("flags")?
             & FULLBOX_FLAGS_MASK;
         let item_id = if version == 0 {
-            ItemId::new(u32::from(be_u16(body, FULLBOX_EXTRA_SIZE, "pitm item_ID")?))
+            ItemId::new(u32::from(
+                Reader::at(body, FULLBOX_EXTRA_SIZE).u16("pitm item_ID")?,
+            ))
         } else {
-            ItemId::new(be_u32(body, FULLBOX_EXTRA_SIZE, "pitm item_ID")?)
+            ItemId::new(Reader::at(body, FULLBOX_EXTRA_SIZE).u32("pitm item_ID")?)
         };
         Ok(Self {
             version,
@@ -1931,7 +1933,7 @@ impl Serialize for PrimaryItemBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "PrimaryItemBox")?;
         let mut cursor = write_full_box_header(buf, &PITM, need, self.version, self.flags, false)?;
         if self.version == 0 {
             let id = u16::try_from(self.item_id.get())
@@ -2037,7 +2039,7 @@ impl ItemReferenceBox {
             return Err(Error::UnsupportedVersion(
                 broadcast_core::error::UnsupportedVersion {
                     what: "iref",
-                    found: version,
+                    found: u32::from(version),
                 },
             ));
         }
@@ -2093,7 +2095,7 @@ impl ItemReferenceBox {
         need_in(body, width + U16_LEN, "iref child")?;
         let mut cursor = 0;
         let from = self.read_id(body, &mut cursor)?;
-        let count = usize::from(be_u16(body, cursor, "iref reference_count")?);
+        let count = usize::from(Reader::at(body, cursor).u16("iref reference_count")?);
         cursor += U16_LEN;
         crate::box_support::check_entry_count(
             body.len() - cursor,
@@ -2119,11 +2121,11 @@ impl ItemReferenceBox {
 
     fn read_id(&self, body: &[u8], cursor: &mut usize) -> Result<ItemId> {
         if self.version >= IREF_VERSION_WIDE_ID {
-            let value = be_u32(body, *cursor, "iref item_ID")?;
+            let value = Reader::at(body, *cursor).u32("iref item_ID")?;
             *cursor += U32_LEN;
             Ok(ItemId::new(value))
         } else {
-            let value = be_u16(body, *cursor, "iref item_ID")?;
+            let value = Reader::at(body, *cursor).u16("iref item_ID")?;
             *cursor += U16_LEN;
             Ok(ItemId::new(u32::from(value)))
         }
@@ -2171,7 +2173,7 @@ impl Serialize for ItemReferenceBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ItemReferenceBox")?;
         let mut cursor = write_full_box_header(buf, &IREF, need, self.version, self.flags, false)?;
         let children = self.references.len() + self.opaque.len();
         let mut typed = self.references.iter();
@@ -2332,7 +2334,7 @@ impl Serialize for ItemDataBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ItemDataBox")?;
         let mut cursor = write_box_header(buf, &IDAT, need)?;
         buf[cursor..cursor + self.data.len()].copy_from_slice(&self.data);
         cursor += self.data.len();
@@ -2406,7 +2408,7 @@ impl<'a> Parse<'a> for ItemProtectionBox {
         let version = body[0];
         let flags = Reader::at(body, crate::box_types::FULLBOX_FLAGS_OFFSET).u24("flags")?
             & FULLBOX_FLAGS_MASK;
-        let count = usize::from(be_u16(body, FULLBOX_EXTRA_SIZE, "ipro protection_count")?);
+        let count = usize::from(Reader::at(body, FULLBOX_EXTRA_SIZE).u16("ipro protection_count")?);
         let cursor = FULLBOX_EXTRA_SIZE + U16_LEN;
         crate::box_support::check_entry_count(
             body.len() - cursor,
@@ -2445,7 +2447,7 @@ impl Serialize for ItemProtectionBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ItemProtectionBox")?;
         let mut cursor = write_full_box_header(buf, &IPRO, need, self.version, self.flags, false)?;
         let count = u16::try_from(self.protections.len())
             .map_err(|_| Error::InvalidInput("ipro protection_count exceeds u16"))?;
@@ -2777,8 +2779,9 @@ impl<'a> Parse<'a> for EntityToGroupBox {
         let version = body[0];
         let flags = Reader::at(body, crate::box_types::FULLBOX_FLAGS_OFFSET).u24("flags")?
             & FULLBOX_FLAGS_MASK;
-        let group_id = GroupId::new(be_u32(body, FULLBOX_EXTRA_SIZE, "group_id")?);
-        let count = be_u32(body, FULLBOX_EXTRA_SIZE + U32_LEN, "num_entities_in_group")? as usize;
+        let group_id = GroupId::new(Reader::at(body, FULLBOX_EXTRA_SIZE).u32("group_id")?);
+        let count =
+            Reader::at(body, FULLBOX_EXTRA_SIZE + U32_LEN).u32("num_entities_in_group")? as usize;
         let mut cursor = FULLBOX_EXTRA_SIZE + ENTITY_GROUP_FIXED_LEN;
         crate::box_support::check_entry_count(
             body.len() - cursor,
@@ -2792,7 +2795,7 @@ impl<'a> Parse<'a> for EntityToGroupBox {
             count,
         ));
         for _ in 0..count {
-            entity_ids.push(be_u32(body, cursor, "entity_id")?);
+            entity_ids.push(Reader::at(body, cursor).u32("entity_id")?);
             cursor += U32_LEN;
         }
         Ok(Self {
@@ -2816,7 +2819,7 @@ impl Serialize for EntityToGroupBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "EntityToGroupBox")?;
         let mut cursor = match &self.usertype {
             Some(usertype) => {
                 // §4.2 puts the `uuid` extended type immediately after the
@@ -2966,7 +2969,7 @@ impl Serialize for GroupsListBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "GroupsListBox")?;
         let mut cursor = write_box_header(buf, &GRPL, need)?;
         let children = self.groups.len() + self.opaque.len();
         let mut typed = self.groups.iter();
@@ -3030,7 +3033,7 @@ impl Serialize for BrandProperty {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "BrandProperty")?;
         let mut cursor = write_box_header(buf, &BRND, need)?;
         cursor += self.brands.serialize_payload_into(&mut buf[cursor..])?;
         Ok(cursor)
@@ -3105,7 +3108,7 @@ impl Serialize for HandlerProperty {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "HandlerProperty")?;
         let mut cursor = write_full_box_header(buf, &HDLP, need, self.version, self.flags, false)?;
         buf[cursor..cursor + BOX_TYPE_SIZE].copy_from_slice(&self.handler_type);
         cursor += BOX_TYPE_SIZE;
@@ -3315,7 +3318,7 @@ impl<'a> Parse<'a> for ItemPropertyAssociationBox {
         let flags = Reader::at(body, crate::box_types::FULLBOX_FLAGS_OFFSET).u24("flags")?
             & FULLBOX_FLAGS_MASK;
         let mut cursor = FULLBOX_EXTRA_SIZE;
-        let count = be_u32(body, cursor, "ipma entry_count")? as usize;
+        let count = Reader::at(body, cursor).u32("ipma entry_count")? as usize;
         cursor += U32_LEN;
         let mut this = Self {
             version,
@@ -3337,11 +3340,11 @@ impl<'a> Parse<'a> for ItemPropertyAssociationBox {
             ));
         for _ in 0..count {
             let item_id = if this.id_width() == U32_LEN {
-                let value = be_u32(body, cursor, "ipma item_ID")?;
+                let value = Reader::at(body, cursor).u32("ipma item_ID")?;
                 cursor += U32_LEN;
                 ItemId::new(value)
             } else {
-                let value = be_u16(body, cursor, "ipma item_ID")?;
+                let value = Reader::at(body, cursor).u16("ipma item_ID")?;
                 cursor += U16_LEN;
                 ItemId::new(u32::from(value))
             };
@@ -3361,7 +3364,7 @@ impl<'a> Parse<'a> for ItemPropertyAssociationBox {
             ));
             for _ in 0..association_count {
                 let (essential, index) = if this.wide_index() {
-                    let packed = be_u16(body, cursor, "ipma association")?;
+                    let packed = Reader::at(body, cursor).u16("ipma association")?;
                     cursor += U16_LEN;
                     (
                         packed >> IPMA_WIDE_INDEX_BITS != 0,
@@ -3399,7 +3402,7 @@ impl Serialize for ItemPropertyAssociationBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ItemPropertyAssociationBox")?;
         let mut cursor = write_full_box_header(buf, &IPMA, need, self.version, self.flags, false)?;
         buf[cursor..cursor + U32_LEN]
             .copy_from_slice(&fit_u32(self.entries.len(), "ipma entry_count")?.to_be_bytes());
@@ -3602,7 +3605,7 @@ impl Serialize for ItemPropertyContainerBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ItemPropertyContainerBox")?;
         let mut cursor = write_box_header(buf, &IPCO, need)?;
         for property in &self.properties {
             cursor += property.serialize_into(&mut buf[cursor..])?;
@@ -3780,7 +3783,7 @@ impl Serialize for ItemPropertiesBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ItemPropertiesBox")?;
         let mut cursor = write_box_header(buf, &IPRP, need)?;
         cursor += self.container.serialize_into(&mut buf[cursor..])?;
         for associations in &self.associations {
@@ -3869,9 +3872,9 @@ impl FdItemInfoExtension {
             crate::box_support::take_c_string(bytes, &mut cursor, "fdel content_location")?;
         let content_md5 =
             crate::box_support::take_c_string(bytes, &mut cursor, "fdel content_MD5")?;
-        let content_length = be_u64(bytes, cursor, "fdel content_length")?;
+        let content_length = Reader::at(bytes, cursor).u64("fdel content_length")?;
         cursor += core::mem::size_of::<u64>();
-        let transfer_length = be_u64(bytes, cursor, "fdel transfer_length")?;
+        let transfer_length = Reader::at(bytes, cursor).u64("fdel transfer_length")?;
         cursor += core::mem::size_of::<u64>();
         need_in(bytes, cursor + 1, "fdel entry_count")?;
         let entry_count = usize::from(bytes[cursor]);
@@ -3888,7 +3891,7 @@ impl FdItemInfoExtension {
             entry_count,
         ));
         for _ in 0..entry_count {
-            group_ids.push(be_u32(bytes, cursor, "fdel group_id")?);
+            group_ids.push(Reader::at(bytes, cursor).u32("fdel group_id")?);
             cursor += core::mem::size_of::<u32>();
         }
         Ok(Self {
@@ -3916,7 +3919,7 @@ impl Serialize for FdItemInfoExtension {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "FdItemInfoExtension")?;
         let mut cursor = 0usize;
         cursor += crate::box_support::write_c_string(buf, cursor, &self.content_location)?;
         cursor += crate::box_support::write_c_string(buf, cursor, &self.content_md5)?;

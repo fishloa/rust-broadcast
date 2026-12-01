@@ -20,10 +20,10 @@ Does not: open sockets, parse HTTP, read a clock, decrypt, or play HLS/DASH (see
 
 ```no_run
 use broadcast_client::tshttp::{Config, TsHttpClient};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 
-// The policy's own clock is milliseconds; `Timestamp` is microseconds.
-let at = |ms: u64| Timestamp::from_millis(ms);
+// The policy's own clock is milliseconds; `Instant` is microseconds.
+let at = |ms: u64| Instant::from_millis(ms);
 let mut client = TsHttpClient::new("http://example/live.ts", Config::default(), at(0));
 // Drive I/O from the host:
 let _ = client.poll();                 // -> Open

@@ -1979,7 +1979,7 @@ fn split_outputs(
 /// `#EXT-X-DISCONTINUITY` and parses back.
 #[test]
 fn a_forward_break_closes_the_open_segment_and_marks_the_next() {
-    use broadcast_common::stage::Stage;
+    use broadcast_core::stage::Stage;
     use broadcast_hls::{MediaPlaylist, MediaSegment};
     use transmux::mux_stage::MuxInput;
 
@@ -2048,7 +2048,7 @@ fn a_forward_break_closes_the_open_segment_and_marks_the_next() {
     first_break
         .feed(
             MuxInput::Discontinuity { track: None },
-            broadcast_common::Timestamp::ZERO,
+            broadcast_core::stage::Instant::ZERO,
         )
         .expect("a break before the first sample is expressible");
     let outputs = crate::discontinuity::drive_media_fixed(&mut first_break, &two.media)
@@ -2069,7 +2069,7 @@ fn a_forward_break_closes_the_open_segment_and_marks_the_next() {
 /// after a break, rather than writing a segment under the wrong map.
 #[test]
 fn a_changed_track_description_after_a_break_is_refused() {
-    use broadcast_common::stage::Stage;
+    use broadcast_core::stage::Stage;
     use transmux::mux_stage::MuxInput;
 
     let two = crate::discontinuity::forward();
@@ -2081,19 +2081,19 @@ fn a_changed_track_description_after_a_break_is_refused() {
                 track: first.track_id,
                 sample: two.media.tracks[0].samples[0].clone(),
             },
-            broadcast_common::Timestamp::ZERO,
+            broadcast_core::stage::Instant::ZERO,
         )
         .expect("first sample");
     stage
         .feed(
             MuxInput::Discontinuity { track: None },
-            broadcast_common::Timestamp::ZERO,
+            broadcast_core::stage::Instant::ZERO,
         )
         .expect("break");
     let error = stage
         .feed(
             MuxInput::Track(Box::new(first)),
-            broadcast_common::Timestamp::ZERO,
+            broadcast_core::stage::Instant::ZERO,
         )
         .expect_err("the track set is fixed at construction");
     assert!(

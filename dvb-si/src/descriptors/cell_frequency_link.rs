@@ -183,7 +183,7 @@ impl Serialize for CellFrequencyLinkDescriptor {
             });
         }
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "CellFrequencyLinkDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, body_len)?;
         let mut pos = HEADER_LEN;
         for e in &self.entries {

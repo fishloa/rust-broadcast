@@ -307,7 +307,7 @@ impl Serialize for IntSection<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "IntSection")?;
 
         // 24-bit field: the top byte of a wider value used to be dropped
         // silently (audit r03-W3 class).

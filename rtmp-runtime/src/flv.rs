@@ -56,7 +56,11 @@ type FlvResult<T> = core::result::Result<T, RtmpError>;
 /// The `OutputBufferTooSmall` a serializer returns when a buffer that passed
 /// its pre-check still cannot be sliced to the needed length.
 fn make_output_too_small(need: usize, have: usize) -> OutputBufferTooSmall {
-    OutputBufferTooSmall { need, have }
+    OutputBufferTooSmall {
+        need,
+        have,
+        what: "FLV",
+    }
 }
 
 // ── Aggregate message consts (§7.1.6 / Adobe FLV v10.1 Annex E.5) ───────
@@ -299,7 +303,7 @@ impl<'a> Serialize for FlvHeader<'a> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> FlvResult<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "FlvHeader")?;
         let Some(out) = buf.get_mut(..len) else {
             return Err(RtmpError::from(make_output_too_small(len, buf.len())));
         };
@@ -557,7 +561,7 @@ impl Serialize for FlvTagHeader {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> FlvResult<usize> {
-        need_out(buf, FLV_TAG_HEADER_LEN)?;
+        need_out(buf, FLV_TAG_HEADER_LEN, "FlvTagHeader")?;
         let mut w = Writer::new(buf);
         w.u8(self.tag_type.to_byte())?;
         w.u24::<RtmpError>(self.data_size, "FLV tag DataSize")?;
@@ -585,7 +589,7 @@ impl Serialize for FlvTag<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> FlvResult<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "FlvTag")?;
         let data_size = fit_u24(self.body.len(), "DataSize")?;
         let mut w = Writer::new(buf);
         w.u8(self.tag_type.to_byte())?;

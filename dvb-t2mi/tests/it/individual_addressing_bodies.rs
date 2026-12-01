@@ -4,7 +4,7 @@
 //! Byte strings are hand-written from the spec layout with distinct values in
 //! every sub-field, so a shifted or masked field cannot round-trip.
 
-use broadcast_core::len::FieldOverflow;
+use broadcast_core::error::FieldOverflow;
 use broadcast_core::{Parse, Serialize};
 use dvb_t2mi::Error;
 use dvb_t2mi::payload::{

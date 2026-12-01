@@ -9,11 +9,11 @@ use url::Url;
 use std::collections::BTreeSet;
 
 use broadcast_client::{Action, Config, ConnId, ErrorKind, Event, ResumeMode, Session, Status};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 use support::hls_host::{
     Host, MS, SEC, TS_PLAYLIST_URL, TS_SEG0_URL, TS_SEG1_URL, hls_config, ts_playlist, ts_segment,

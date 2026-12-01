@@ -11,7 +11,7 @@ use axum::body::Body;
 use axum::http::header;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
-use broadcast_common::Timestamp;
+use broadcast_core::stage;
 use media_plane::ingress::HandshakePolicy;
 use media_plane::trunk::SampleCursorItem;
 use multimux::source::ts_http::{TsHttpRoute, run_ts_http};
@@ -56,7 +56,7 @@ async fn run(route: &TsHttpRoute) -> (Result<(), MultimuxError>, Arc<RouteHandle
         .with_segment_capacity(nz(RING))
         .with_event_capacity(nz(RING))
         .with_part_capacity(nz(RING));
-    let handshake = HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX));
+    let handshake = HandshakePolicy::establish_by(stage::Instant::from_nanos(u64::MAX));
     let result = tokio::time::timeout(
         RUN_CEILING,
         run_ts_http(
@@ -182,7 +182,7 @@ async fn mid_body_stall_fails_with_the_stall_reason() {
         .with_segment_capacity(nz(RING))
         .with_event_capacity(nz(RING))
         .with_part_capacity(nz(RING));
-    let handshake = HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX));
+    let handshake = HandshakePolicy::establish_by(stage::Instant::from_nanos(u64::MAX));
     let started = tokio::time::Instant::now();
     let result = tokio::time::timeout(
         STALL_CEILING,

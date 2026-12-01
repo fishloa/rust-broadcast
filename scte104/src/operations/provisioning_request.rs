@@ -322,7 +322,7 @@ impl Serialize for ProvisioningRequest {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ProvisioningRequest")?;
         buf[0] = broadcast_core::len::fit_u8(
             self.services.len(),
             "provisioning_request_data.service_count",

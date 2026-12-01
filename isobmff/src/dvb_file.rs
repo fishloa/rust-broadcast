@@ -21,7 +21,7 @@ use alloc::vec::Vec;
 
 use broadcast_core::bits::{BitReader, BitWriter};
 use broadcast_core::len::{fit_u8, fit_u16, fit_u32, need_out};
-use broadcast_core::wire::{Reader, be_u16, be_u32, take};
+use broadcast_core::wire::{Reader, take};
 use broadcast_core::{Parse, ParsePrefix, Serialize};
 
 use crate::box_support::{
@@ -291,7 +291,7 @@ impl<'a> ParsePrefix<'a> for IndexInaccuracy {
             None
         };
         let max_timing_inaccuracy = if time_accuracy.provides_maximum() {
-            let value = be_u32(bytes, cursor, what)?;
+            let value = Reader::at(bytes, cursor).u32(what)?;
             cursor += U32_LEN;
             Some(value)
         } else {
@@ -502,7 +502,7 @@ impl IndexCharacteristics {
         } else {
             None
         };
-        let instance_info = be_u32(bytes, cursor, what)?;
+        let instance_info = Reader::at(bytes, cursor).u32(what)?;
         cursor += U32_LEN;
         let flags = take(bytes, &mut cursor, U8_LEN, what)?;
         let mut reader = BitReader::new(flags);
@@ -514,7 +514,7 @@ impl IndexCharacteristics {
         .map_err(|_| Error::InvalidInput(what))?;
         let any_instance_info = reader.read_bool().map_err(bit_error(what))?;
         let version = take(bytes, &mut cursor, U8_LEN, what)?[0];
-        let event_payload_length = be_u16(bytes, cursor, what)?;
+        let event_payload_length = Reader::at(bytes, cursor).u16(what)?;
         cursor += U16_LEN;
         let static_length = usize::from(take(bytes, &mut cursor, U8_LEN, what)?[0]);
         let static_index_info =
@@ -716,9 +716,9 @@ impl IndexConfiguration {
         let instance_info_in_event = reader.read_bool().map_err(bit_error(what))?;
         let grouping_index_in_event = reader.read_bool().map_err(bit_error(what))?;
         let multi_element_event = reader.read_bool().map_err(bit_error(what))?;
-        let index_element_length = be_u16(bytes, cursor, what)?;
+        let index_element_length = Reader::at(bytes, cursor).u16(what)?;
         cursor += U16_LEN;
-        let count = usize::from(be_u16(bytes, cursor, what)?);
+        let count = usize::from(Reader::at(bytes, cursor).u16(what)?);
         cursor += U16_LEN;
         let remaining = bytes.len().saturating_sub(cursor);
         let mut more_index_characteristics =
@@ -966,9 +966,9 @@ impl<'a> Parse<'a> for DvbSampleToGroupBox {
         let mut cursor = 0usize;
         let mut index_type = [0u8; BOX_TYPE_SIZE];
         index_type.copy_from_slice(take(body, &mut cursor, BOX_TYPE_SIZE, what)?);
-        let instance_info = be_u32(body, cursor, what)?;
+        let instance_info = Reader::at(body, cursor).u32(what)?;
         cursor += U32_LEN;
-        let count = be_u32(body, cursor, what)? as usize;
+        let count = Reader::at(body, cursor).u32(what)? as usize;
         cursor += U32_LEN;
         let rest = &body[cursor..];
         if count == 0 {
@@ -1019,7 +1019,7 @@ impl Serialize for DvbSampleToGroupBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "DvbSampleToGroupBox")?;
         if let Some(first) = self.entries.first()
             && self
                 .entries
@@ -1149,9 +1149,9 @@ impl<'a> Parse<'a> for DvbSampleGroupDescriptionBox {
         let what = "dsgd";
         let (version, flags, body) = full_box_body(bytes, &DSGD, what)?;
         let (index_configuration, mut cursor) = IndexConfiguration::parse_fields(body)?;
-        let default_length = be_u32(body, cursor, what)?;
+        let default_length = Reader::at(body, cursor).u32(what)?;
         cursor += U32_LEN;
-        let count = be_u32(body, cursor, what)? as usize;
+        let count = Reader::at(body, cursor).u32(what)? as usize;
         cursor += U32_LEN;
         let fixed = usize::try_from(default_length).map_err(|_| Error::InvalidInput(what))?;
         let stride = if fixed == 0 { U32_LEN } else { fixed };
@@ -1160,7 +1160,7 @@ impl<'a> Parse<'a> for DvbSampleGroupDescriptionBox {
         let mut entries = Vec::with_capacity(bounded_entry_count(remaining, stride, count));
         for _ in 0..count {
             let len = if fixed == 0 {
-                let len = be_u32(body, cursor, what)? as usize;
+                let len = Reader::at(body, cursor).u32(what)? as usize;
                 cursor += U32_LEN;
                 len
             } else {
@@ -1188,7 +1188,7 @@ impl Serialize for DvbSampleGroupDescriptionBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "DvbSampleGroupDescriptionBox")?;
         if !self.index_configuration.additional_boxes.is_empty()
             || !self.index_configuration.trailing.is_empty()
         {
@@ -1289,7 +1289,7 @@ impl<'a> Parse<'a> for SrmBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "srmb";
         let (version, flags, body) = full_box_body(bytes, &SRMB, what)?;
-        let cp_system_id = be_u16(body, 0, what)?;
+        let cp_system_id = Reader::at(body, 0).u16(what)?;
         Ok(Self {
             version,
             flags,
@@ -1308,7 +1308,7 @@ impl Serialize for SrmBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SrmBox")?;
         let mut cursor = write_full_box_header(buf, &SRMB, need, self.version, self.flags, false)?;
         put(buf, &mut cursor, &self.cp_system_id.to_be_bytes());
         put(buf, &mut cursor, &self.message);
@@ -1371,7 +1371,7 @@ impl<'a> Parse<'a> for SrmContainerBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "srmc";
         let (version, flags, body) = full_box_body(bytes, &SRMC, what)?;
-        let count = be_u32(body, 0, what)? as usize;
+        let count = Reader::at(body, 0).u32(what)? as usize;
         let mut cursor = U32_LEN;
         let minimum = BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + CP_SYSTEM_ID_LEN;
         let remaining = body.len().saturating_sub(cursor);
@@ -1414,7 +1414,7 @@ impl Serialize for SrmContainerBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SrmContainerBox")?;
         let mut cursor = write_full_box_header(buf, &SRMC, need, self.version, self.flags, false)?;
         put(
             buf,
@@ -1547,7 +1547,7 @@ impl DvbIndexSampleEntry {
         let mut cursor = 0usize;
         let mut reserved = [0u8; SAMPLE_ENTRY_RESERVED_LEN];
         reserved.copy_from_slice(take(body, &mut cursor, SAMPLE_ENTRY_RESERVED_LEN, what)?);
-        let data_reference_index = be_u16(body, cursor, what)?;
+        let data_reference_index = Reader::at(body, cursor).u16(what)?;
         cursor += U16_LEN;
         let sample_number_offset =
             Reader::at(take(body, &mut cursor, U32_LEN, what)?, 0).i32("i32 field")?;
@@ -1581,7 +1581,7 @@ impl Serialize for DvbIndexSampleEntry {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "DvbIndexSampleEntry")?;
         let mut cursor = write_box_header(buf, &self.level.fourcc(), need)?;
         put(buf, &mut cursor, &self.reserved);
         put(buf, &mut cursor, &self.data_reference_index.to_be_bytes());

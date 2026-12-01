@@ -260,7 +260,7 @@ impl Serialize for IpMacGenericStreamLocationDescriptor<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "IpMacGenericStreamLocationDescriptor")?;
         let (flag, value, sel): (u8, u8, &[u8]) = match self.selector {
             GenericStreamSelector::Flags(flags) => (
                 0,

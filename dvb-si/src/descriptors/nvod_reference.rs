@@ -80,7 +80,7 @@ impl Serialize for NvodReferenceDescriptor {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "NvodReferenceDescriptor")?;
         let body_len = ENTRY_LEN * self.entries.len();
         // 8-bit descriptor_length field: error rather than silently truncate.
         if body_len > MAX_BODY_LEN {

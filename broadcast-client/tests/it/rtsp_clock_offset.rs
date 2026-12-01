@@ -1,13 +1,13 @@
 use crate::support;
 
 use broadcast_client::{BufferEvent, Event};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use support::rtsp_host::{BASE_URL, Host, MediaFixture, Server, channel_of, interleaved};
 use transmux::rtp::RtpMediaKind;
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 const FRAME_STEP_US: u64 = 10_000;

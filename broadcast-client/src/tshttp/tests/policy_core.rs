@@ -1,10 +1,10 @@
 use super::{TsHttpClient, TsHttpPolicy};
 use crate::tshttp::Event;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 
 /// `ms` on the tshttp policy's millisecond clock, as the session's `now`.
-fn ts(ms: u64) -> Timestamp {
-    Timestamp::from_millis(ms)
+fn ts(ms: u64) -> Instant {
+    Instant::from_millis(ms)
 }
 
 const URL: &str = "http://example/live.ts";
@@ -33,7 +33,7 @@ type Trace = Vec<String>;
 fn describe(
     events: &mut Vec<Event>,
     actions: &mut Vec<crate::tshttp::Action>,
-    deadline: Option<Timestamp>,
+    deadline: Option<Instant>,
 ) -> String {
     // The policy alone owns no demuxer, so the demuxer's own output (`Demux`
     // and the damage reports derived from it) is the client's to produce and

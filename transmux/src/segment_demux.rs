@@ -22,7 +22,7 @@ use crate::ir::{
 };
 use crate::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::stage::{Instant, Stage};
 
 /// A track announcement, in the order the reader published it.
 #[derive(Debug, Clone)]
@@ -132,7 +132,7 @@ impl SegmentDemux {
     /// Whatever [`Mp4Demux`] refuses; the stage is then unusable and the
     /// caller builds a new one from the init.
     pub fn feed(&mut self, piece: &[u8]) -> Result<(), crate::Error> {
-        self.stage.feed(Mp4Input::Next(piece), Timestamp::ZERO)
+        self.stage.feed(Mp4Input::Next(piece), Instant::ZERO)
     }
 
     /// Close the current media segment and fold what it published.
@@ -142,7 +142,7 @@ impl SegmentDemux {
     /// Whatever [`Mp4Demux`] refuses; the stage is then unusable and the
     /// caller builds a new one from the init.
     pub fn end_segment(&mut self) -> Result<SegmentEvents, crate::Error> {
-        self.stage.feed(Mp4Input::SegmentEnd, Timestamp::ZERO)?;
+        self.stage.feed(Mp4Input::SegmentEnd, Instant::ZERO)?;
         let mut events = SegmentEvents::default();
         while let Some(event) = self.stage.poll() {
             events.on_event(event);

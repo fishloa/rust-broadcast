@@ -32,7 +32,7 @@ use crate::ts_hls_stage;
 use core::time::Duration;
 use transmux::TrackId;
 
-use broadcast_common::Stage;
+use broadcast_core::stage::Stage;
 use broadcast_core::timescale::Timescale;
 use isobmff::HEVCConfigurationBox;
 use isobmff::movie_fragment::MovieFragmentBox;
@@ -203,7 +203,7 @@ const C1_CUTS_BEFORE_FLUSH: usize = 3;
 
 /// Drain an [`LlSegmenter`](transmux::LlSegmenter)'s finished chunks.
 fn drain(seg: &mut transmux::LlSegmenter) -> Vec<bytes::Bytes> {
-    use broadcast_common::Stage;
+    use broadcast_core::stage::Stage;
     let mut out = Vec::new();
     while let Some(item) = seg.poll() {
         if let transmux::mux_stage::MuxOutput::Bytes(bytes) = item {
@@ -614,7 +614,7 @@ fn c2_infinite_gop_is_bounded_in_streaming_ts_hls() {
                 track: TrackId::new(1),
                 sample: samples[i].clone(),
             },
-            broadcast_common::stage::Timestamp::ZERO,
+            broadcast_core::stage::Instant::ZERO,
         )
     });
     assert_eq!(accepted, MAX_PENDING_SAMPLES_PER_TRACK);

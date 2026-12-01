@@ -4446,11 +4446,10 @@ fn raw_stsd_entries(
     let stsd = child(stbl_body, b"stsd", STSD_DEPTH, limits)?
         .ok_or(Error::UnexpectedBox { expected: "stsd" })?;
     let stsd_body = parse_box(stsd)?.0.body;
-    let count = usize::try_from(broadcast_core::wire::be_u32(
-        stsd_body,
-        STSD_ENTRY_COUNT_OFFSET,
-        "stsd entry_count",
-    )?)
+    let count = usize::try_from(
+        broadcast_core::wire::Reader::at(stsd_body, STSD_ENTRY_COUNT_OFFSET)
+            .u32("stsd entry_count")?,
+    )
     .unwrap_or(usize::MAX);
     let entries_start = STSD_ENTRY_COUNT_OFFSET + core::mem::size_of::<u32>();
     let entries = stsd_body.get(entries_start..).unwrap_or(&[]);

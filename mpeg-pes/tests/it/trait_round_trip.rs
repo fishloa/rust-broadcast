@@ -21,7 +21,11 @@ fn short_output_is_output_buffer_too_small() {
     assert_eq!(
         Serialize::serialize_into(&pkt, &mut [0u8; 15]),
         Err(Error::OutputBufferTooSmall(
-            broadcast_core::error::OutputBufferTooSmall { need: 16, have: 15 }
+            broadcast_core::error::OutputBufferTooSmall {
+                need: 16,
+                have: 15,
+                what: "PesPacket"
+            }
         ))
     );
 }

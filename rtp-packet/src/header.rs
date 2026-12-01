@@ -173,7 +173,7 @@ impl<'a> Parse<'a> for RtpPacket<'a> {
             return Err(Error::UnsupportedVersion(
                 broadcast_core::error::UnsupportedVersion {
                     what: "RTP",
-                    found: version,
+                    found: u32::from(version),
                 },
             ));
         }
@@ -287,7 +287,7 @@ impl Serialize for RtpPacket<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "RtpPacket")?;
         if self.csrc.len() > MAX_CSRC_COUNT {
             return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
                 field: "csrc.len()",
@@ -420,7 +420,8 @@ mod tests {
             Err(Error::OutputBufferTooSmall(
                 broadcast_core::error::OutputBufferTooSmall {
                     need,
-                    have: need - 1
+                    have: need - 1,
+                    what: "RtpPacket"
                 }
             ))
         );

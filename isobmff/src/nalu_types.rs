@@ -91,7 +91,7 @@ impl Serialize for HevcNalUnit {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "HevcNalUnit")?;
         let len = broadcast_core::len::fit_u16(self.0.len(), "nalUnitLength")?;
         buf[..2].copy_from_slice(&len.to_be_bytes());
         buf[2..need].copy_from_slice(&self.0);
@@ -168,7 +168,7 @@ impl Serialize for HevcNalArray {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "HevcNalArray")?;
 
         let mut cursor = 0usize;
         // First byte: [array_completeness(1), reserved(1)=0, NAL_unit_type(6)]
@@ -211,7 +211,7 @@ mod tests {
         assert!(
             matches!(
                 err,
-                Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+                Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                     field: "nalUnitLength",
                     ..
                 })
@@ -242,7 +242,7 @@ mod tests {
         assert!(
             matches!(
                 err,
-                Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+                Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                     field: "numNalus",
                     ..
                 })

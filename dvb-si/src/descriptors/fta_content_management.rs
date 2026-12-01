@@ -181,7 +181,7 @@ impl Serialize for FtaContentManagementDescriptor {
             });
         }
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "FtaContentManagementDescriptor")?;
         // reserved_future_use(3) preserved from parse (default 111).
         let mut flags = (self.reserved_future_use.get() as u8) << RESERVED_SHIFT;
         if self.user_defined {

@@ -11,8 +11,8 @@ use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use broadcast_common::Demand;
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::stage::Demand;
+use broadcast_core::stage::{Instant, Stage};
 use bytes::Bytes;
 
 use crate::error::Result;
@@ -195,7 +195,7 @@ impl Stage for Passthrough {
     type Out = MuxInput;
     type Error = crate::Error;
 
-    fn feed(&mut self, input: MuxInput, _now: Timestamp) -> Result<()> {
+    fn feed(&mut self, input: MuxInput, _now: Instant) -> Result<()> {
         self.ready.push_back(input);
         Ok(())
     }
@@ -326,7 +326,7 @@ where
         if !self.keeps(&input) {
             return Ok(());
         }
-        self.transform.feed(input, Timestamp::ZERO)?;
+        self.transform.feed(input, Instant::ZERO)?;
         self.drain()
     }
 

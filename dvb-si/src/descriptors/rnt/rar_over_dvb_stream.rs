@@ -139,7 +139,7 @@ impl Serialize for RarOverDvbStreamDescriptor<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "RarOverDvbStreamDescriptor")?;
         let weighting = broadcast_core::len::fit_mask(self.weighting, WEIGHTING_MASK, "weighting")?;
         write_descriptor_header(buf, TAG, len - HEADER_LEN)?;
         let b = &mut buf[HEADER_LEN..];

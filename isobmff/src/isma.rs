@@ -172,7 +172,7 @@ impl Serialize for KmsBox {
             return Err(Error::InvalidInput("iKMS version and KMS_ID disagree"));
         }
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "KmsBox")?;
         let mut cursor = write_full_box_header(buf, &IKMS, need, self.version, self.flags, false)?;
         if let Some((id, version)) = self.kms_id {
             put(buf, &mut cursor, &id.to_be_bytes());
@@ -296,7 +296,7 @@ impl Serialize for SampleFormatBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SampleFormatBox")?;
         let mut cursor = write_full_box_header(buf, &ISFM, need, self.version, self.flags, false)?;
         let mut first = [0u8; U8_LEN];
         let mut bits = BitWriter::new(&mut first);
@@ -373,7 +373,7 @@ impl Serialize for SaltBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SaltBox")?;
         let mut cursor = write_box_header(buf, &ISLT, need)?;
         put(buf, &mut cursor, &self.salt.to_be_bytes());
         put(buf, &mut cursor, &self.trailing);

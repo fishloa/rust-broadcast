@@ -109,7 +109,7 @@ impl Serialize for AudioDataDlc<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "AudioDataDlc")?;
         let header_len;
         {
             let mut w = BitWriter::new(&mut buf[..need]);

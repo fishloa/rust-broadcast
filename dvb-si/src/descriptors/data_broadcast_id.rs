@@ -349,7 +349,7 @@ impl Serialize for SsuIdSelector<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "SsuIdSelector")?;
         let oui_body: usize = self
             .oui_entries
             .iter()
@@ -452,7 +452,7 @@ impl Serialize for DataBroadcastIdDescriptor<'_> {
                 reason: "data_broadcast_id_descriptor body exceeds 255 bytes",
             });
         }
-        need_out(buf, len)?;
+        need_out(buf, len, "DataBroadcastIdDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, body)?;
         buf[HEADER_LEN..HEADER_LEN + ID_LEN].copy_from_slice(&self.data_broadcast_id.to_be_bytes());
         buf[HEADER_LEN + ID_LEN..len].copy_from_slice(self.id_selector);

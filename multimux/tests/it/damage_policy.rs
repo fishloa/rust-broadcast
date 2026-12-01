@@ -8,8 +8,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::routing::get;
-use broadcast_core::damage::{DamagePolicy, Severity};
-use multimux::config::{Config, InputSpec, Route};
+use multimux::config::{Config, DamagePolicyConfig, DispositionConfig, InputSpec, Route};
 use multimux::dvr::DvrConfig;
 use multimux::output::OutputKind;
 use multimux::registry::SchemeRegistry;
@@ -52,7 +51,7 @@ fn config(bind: SocketAddr, url: String) -> Config {
         .with_part_target(Duration::from_millis(u64::from(ROUTE_PART_TARGET_MS)))
         .with_window_segments(ROUTE_WINDOW_SEGMENTS)
         .with_routes(vec![Route {
-            damage_policy: DamagePolicy::new().fail_on(Severity::Degraded),
+            damage_policy: DamagePolicyConfig::default().with_degraded(DispositionConfig::Fail),
             name: ROUTE.to_string(),
             input: InputSpec::HlsPull { url, auth: None },
             outputs: vec![OutputKind::LlHls],

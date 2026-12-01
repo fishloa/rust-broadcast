@@ -30,8 +30,8 @@ use futures_util::{FutureExt, SinkExt, StreamExt};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::PlaySession;
-use broadcast_common::stage::Timestamp;
 use broadcast_common::timeouts::Timeouts;
+use broadcast_core::stage;
 use tokio::net::TcpStream;
 use tokio_util::codec::Framed;
 
@@ -168,7 +168,7 @@ where
         self.framed
             .codec_mut()
             .session
-            .mark_activity(Timestamp::from_micros(now_us()));
+            .mark_activity(stage::Instant::from_micros(now_us()));
         Ok(())
     }
 
@@ -432,7 +432,7 @@ where
             .framed
             .codec_mut()
             .session
-            .handle_timeout(Timestamp::from_micros(now_us()))?
+            .handle_timeout(stage::Instant::from_micros(now_us()))?
         {
             self.write(req).await?;
         }
@@ -644,7 +644,7 @@ where
                         .framed
                         .codec_mut()
                         .session
-                        .handle_timeout(Timestamp::from_micros(now_us()))?
+                        .handle_timeout(stage::Instant::from_micros(now_us()))?
                     {
                         self.write(req).await?;
                     }

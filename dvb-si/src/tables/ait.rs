@@ -483,7 +483,7 @@ impl Serialize for AitSection<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "AitSection")?;
 
         // 15-bit field: reject rather than silently drop bit 15 of a
         // constructed `ApplicationType::Reserved(v)` with `v >= 0x8000`

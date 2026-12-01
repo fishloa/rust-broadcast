@@ -53,7 +53,7 @@ impl Serialize for SimpleApplicationLocationDescriptor<'_> {
             });
         }
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "SimpleApplicationLocationDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, body_len)?;
         buf[HEADER_LEN..len].copy_from_slice(self.initial_path_bytes.raw());
         Ok(len)

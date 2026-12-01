@@ -33,6 +33,7 @@ fn cc_data_rejects_every_short_buffer() {
             Error::OutputBufferTooSmall(broadcast_core::error::OutputBufferTooSmall {
                 need,
                 have,
+                ..
             }) => Some((*need, *have)),
             _ => None,
         },

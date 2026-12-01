@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use bytes::Bytes;
 use hls_runtime::server::{
     BlockingQuery, DEFAULT_TRACK_ID, HlsBody, HlsOrigin, HlsOriginConfig, HlsRequest,
@@ -71,7 +71,7 @@ fn seg(writer: &SegmentWriter, seq: u32, secs: f64, start_ns: u64, discontinuous
             Bytes::from(vec![seq as u8; 8]),
             SegmentSeq::new(seq),
             Duration::from_secs_f64(secs),
-            Timestamp::from_nanos(start_ns),
+            Instant::from_nanos(start_ns),
             discontinuous,
         ))
         .expect("publish");
@@ -87,10 +87,10 @@ fn part(writer: &SegmentWriter, seg_no: u32, idx: u32) {
     ));
 }
 
-fn patient() -> (Timestamp, AwaitPolicy) {
+fn patient() -> (Instant, AwaitPolicy) {
     (
-        Timestamp::from_nanos(1),
-        AwaitPolicy::new(Timestamp::from_nanos(60_000_000_000)),
+        Instant::from_nanos(1),
+        AwaitPolicy::new(Instant::from_nanos(60_000_000_000)),
     )
 }
 
@@ -312,7 +312,7 @@ fn iframe_pdt_equals_media_pdt() {
                 Bytes::from(bytes),
                 SegmentSeq::new(i + 1),
                 Duration::from_secs(1),
-                Timestamp::from_nanos(i as u64 * 1_000_000_000),
+                Instant::from_nanos(i as u64 * 1_000_000_000),
                 false,
             ))
             .expect("publish");

@@ -74,7 +74,7 @@ impl Serialize for FlexMuxTimingDescriptor {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "FlexMuxTimingDescriptor")?;
         buf[0] = TAG;
         buf[1] = BODY_LEN;
         buf[HEADER_LEN + FCR_ES_ID_OFFSET..HEADER_LEN + FCR_RESOLUTION_OFFSET]

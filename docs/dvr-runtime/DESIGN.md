@@ -23,7 +23,7 @@ Owner decisions applied:
 |---|---|---|---|
 | D1 | Core shape | `ArchiveWriter` returns an ordered `Plan` of storage ops per input; the host executes it and calls `complete(PlanOutcome)`; state is committed only on success | the "failed roll leaves the recorder unchanged" and "partial write resyncs the offset" fixes (#1083 D1/W10) become a property of the type, and tests need no disk |
 | D2 | Async boundary | dvr-runtime has no `async`, no tokio, no thread, no clock read. The `fs` adapter is blocking and says so. multimux keeps every `spawn_blocking` (route.rs:1537, admin.rs:1617, output/catchup.rs:348) and the scan semaphore | the runtime pattern used across the workspace; `DvrError::ArchiveScan(JoinError)` (dvr.rs:237) leaves the library |
-| D3 | Clocks | period-age roll on caller-supplied monotonic `broadcast_common::Timestamp`; wall time (`EXT-X-PROGRAM-DATE-TIME`) is a caller-supplied `jiff::Timestamp` per segment | API-CONVENTIONS: engines never read a clock; replaces `SystemTime::elapsed` (dvr.rs:1162) |
+| D3 | Clocks | period-age roll on caller-supplied monotonic `broadcast_core::stage::Instant`; wall time (`EXT-X-PROGRAM-DATE-TIME`) is a caller-supplied `jiff::Timestamp` per segment | API-CONVENTIONS: engines never read a clock; replaces `SystemTime::elapsed` (dvr.rs:1162) |
 | D4 | Index format | `pN.m3u8`: an HLS media playlist, `PLAYLIST-TYPE:EVENT`, appended one segment record at a time, closed with `EXT-X-ENDLIST` (section 3) | a standard; any HLS tool can read an archive period; crash safety is a rule on line boundaries |
 | D5 | Exact timing | one vendor tag per segment, `#EXT-X-RUSTBROADCAST-TIMING:SEQ=..,DTS=..,DUR=..,TIMESCALE=..` (3.4) | `#EXTINF` is a rounded decimal; catch-up needs the exact Trunk timeline values |
 | D6 | Programme identity | `EXT-X-DATERANGE` with a reverse-DNS `CLASS`; `pN.event.json` is dropped | every field it held fits in DATERANGE attributes (3.5) |
@@ -404,8 +404,8 @@ impl ArchiveWriter {
     pub fn note_stale_temp_playlists(&mut self, periods: &[PeriodNum]) -> Result<(), ArchiveError>;
     pub fn needs_poll(&self, latest_closed: Option<SegmentSeq>, latest_init: Option<&[u8]>) -> bool;
     pub fn on_inits(&mut self, inits: &[InitGeneration]) -> Result<(), ArchiveError>;   // queues; no I/O by itself
-    pub fn on_tick(&mut self, now: Timestamp) -> Result<Step, ArchiveError>;               // time roll
-    pub fn on_item(&mut self, now: Timestamp, wall: Option<jiff::Timestamp>, item: &SegmentCursorItem)
+    pub fn on_tick(&mut self, now: Instant) -> Result<Step, ArchiveError>;               // time roll
+    pub fn on_item(&mut self, now: Instant, wall: Option<jiff::Timestamp>, item: &SegmentCursorItem)
         -> Result<Step, ArchiveError>;
     pub fn on_programme(&mut self, change: PresentEventChange) -> Result<Step, ArchiveError>;
     pub fn set_latest_closed(&mut self, latest: Option<SegmentSeq>);                    // for the re-arm gap size
@@ -469,7 +469,7 @@ period is open, else only attaches. Retention after each committed append: evict
 
 ```rust
 pub mod read {
-    pub struct ArchivedSegment { pub seq: SegmentSeq, pub start: Timestamp, pub duration: Duration,
+    pub struct ArchivedSegment { pub seq: SegmentSeq, pub start: Instant, pub duration: Duration,
                                  pub discontinuous: bool, pub period: PeriodNum, pub span: ByteSpan,
                                  pub init: Option<ByteSpan>, pub wall: Option<jiff::Timestamp> }
     pub struct ArchivedProgramme { pub period: PeriodNum, pub first_seq: SegmentSeq, pub service_id: u16,
@@ -480,9 +480,9 @@ pub mod read {
     pub fn parse_period_playlist(period: PeriodNum, container: ArchiveContainer, bytes: &[u8])
         -> Result<PeriodPlaylist, PlaylistError>;
     pub enum InitRef<G> { Archived { period: PeriodNum, span: ByteSpan }, Live(G) }
-    pub struct LiveSegment<G> { pub seq: SegmentSeq, pub start: Timestamp, pub duration: Duration,
+    pub struct LiveSegment<G> { pub seq: SegmentSeq, pub start: Instant, pub duration: Duration,
                                 pub discontinuous: bool, pub init: G }
-    pub struct CatchupSegment<G> { pub seq: SegmentSeq, pub start: Timestamp, pub duration: Duration,
+    pub struct CatchupSegment<G> { pub seq: SegmentSeq, pub start: Instant, pub duration: Duration,
                                    pub discontinuous: bool, pub init: Option<InitRef<G>> }
     pub fn merge<G: Copy>(archived: &[ArchivedSegment], live: &[LiveSegment<G>]) -> Vec<CatchupSegment<G>>;
     pub fn window<G: Copy>(segments: &[CatchupSegment<G>], window: Option<Duration>) -> Vec<CatchupSegment<G>>;
@@ -533,7 +533,7 @@ pub fn new(root: &Path, name: ArchiveName, config: ArchiveConfig, trunk: &Arc<Tr
 which takes the directory lock (`FsError::Locked` when another recorder holds it). Its driver is
 
 ```rust
-pub fn poll(&mut self, now: Timestamp, now_wall: Option<jiff::Timestamp>) -> Result<(), FsError>; // blocking
+pub fn poll(&mut self, now: Instant, now_wall: Option<jiff::Timestamp>) -> Result<(), FsError>; // blocking
 ```
 
 `now` is the monotonic clock (period age) and `now_wall` anchors `EXT-X-PROGRAM-DATE-TIME` at the first poll that sees

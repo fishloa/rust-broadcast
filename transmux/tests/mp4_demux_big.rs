@@ -9,7 +9,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::num::NonZeroUsize;
 
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::stage::{Instant, Stage};
 use test_harness::big_media::{BigFmp4Options, BigMp4Options, write_big_fmp4, write_big_mp4};
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 
@@ -81,7 +81,7 @@ fn seekable(path: &std::path::Path, window: Option<NonZeroUsize>) -> u64 {
                     offset: start,
                     bytes: core::mem::take(&mut buffer).into(),
                 },
-                Timestamp::ZERO,
+                Instant::ZERO,
             )
             .expect("feed range");
     }
@@ -110,7 +110,7 @@ fn sequential(path: &std::path::Path) -> u64 {
             break;
         }
         demux
-            .feed(Mp4Input::Next(&buffer[..read]), Timestamp::ZERO)
+            .feed(Mp4Input::Next(&buffer[..read]), Instant::ZERO)
             .expect("feed source");
     }
     demux.finish().expect("finish");

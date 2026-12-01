@@ -14,7 +14,7 @@ use crate::error::{Error, Result};
 use crate::splice::ConditionedSplicePoint;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use core::time::Duration;
 
 /// One session's ad break: the decision being rendered, plus the conditioned
@@ -95,10 +95,10 @@ impl SessionStore {
     }
 
     /// Moves the store's clock to `now` (the caller's own monotonic clock, the
-    /// `broadcast_common::stage::Timestamp` every sans-IO engine takes; a value
+    /// `broadcast_core::stage::Instant` every sans-IO engine takes; a value
     /// earlier than the current one is ignored). Records touched from now on
     /// carry this time.
-    pub fn advance(&mut self, now: Timestamp) {
+    pub fn advance(&mut self, now: Instant) {
         self.now_us = self.now_us.max(now.as_micros());
     }
 
@@ -327,19 +327,19 @@ mod tests {
     fn expire_idle_drops_only_sessions_untouched_for_longer_than_the_ttl() {
         let mut store = SessionStore::new(TEST_LIMITS);
         let decision = AdBreakDecision::single_asset("b1", "https://x/a.m3u8");
-        store.advance(Timestamp::from_micros(1_000));
+        store.advance(Instant::from_micros(1_000));
         store
             .begin_break("old", BreakState::new(decision.clone(), splice_point()))
             .unwrap();
-        store.advance(Timestamp::from_micros(5_000));
+        store.advance(Instant::from_micros(5_000));
         store
             .begin_break("new", BreakState::new(decision, splice_point()))
             .unwrap();
-        store.advance(Timestamp::from_micros(6_000));
+        store.advance(Instant::from_micros(6_000));
         assert_eq!(store.expire_idle(Duration::from_micros(2_000)), 1);
         assert!(store.get("old").is_none());
         assert!(store.get("new").is_some());
-        store.advance(Timestamp::from_micros(1));
+        store.advance(Instant::from_micros(1));
         assert_eq!(
             store.expire_idle(Duration::from_micros(1_000)),
             0,

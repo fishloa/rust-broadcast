@@ -55,7 +55,7 @@ impl Serialize for PrivateCommand<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "PrivateCommand")?;
         buf[0..IDENTIFIER_LEN].copy_from_slice(&self.identifier.to_be_bytes());
         buf[IDENTIFIER_LEN..need].copy_from_slice(self.private_bytes);
         Ok(need)

@@ -21,7 +21,7 @@
 
 use alloc::vec::Vec;
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{be_u16, be_u32};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::OpaqueBox;
@@ -92,7 +92,7 @@ impl<'a> Parse<'a> for GammaLevelBox {
     fn parse(body: &'a [u8]) -> Result<Self> {
         need_in(body, GAMA_LEN, "gama body")?;
         Ok(Self {
-            gamma: be_u32(body, 0, "gama")?,
+            gamma: Reader::at(body, 0).u32("gama")?,
             trailing: body[GAMA_LEN..].to_vec(),
         })
     }
@@ -107,7 +107,7 @@ impl Serialize for GammaLevelBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "GammaLevelBox")?;
         buf[..GAMA_LEN].copy_from_slice(&self.gamma.to_be_bytes());
         buf[GAMA_LEN..need].copy_from_slice(&self.trailing);
         Ok(need)
@@ -168,7 +168,7 @@ impl Serialize for SignificantBitsBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SignificantBitsBox")?;
         buf[0] = self.significant_bits;
         buf[SGBT_LEN..need].copy_from_slice(&self.trailing);
         Ok(need)
@@ -214,7 +214,7 @@ impl<'a> Parse<'a> for ChromaBox {
     fn parse(body: &'a [u8]) -> Result<Self> {
         need_in(body, CHRM_LEN, "chrm body")?;
         Ok(Self {
-            value: be_u16(body, 0, "chrm")?,
+            value: Reader::at(body, 0).u16("chrm")?,
             trailing: body[CHRM_LEN..].to_vec(),
         })
     }
@@ -229,7 +229,7 @@ impl Serialize for ChromaBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ChromaBox")?;
         buf[..CHRM_LEN].copy_from_slice(&self.value.to_be_bytes());
         buf[CHRM_LEN..need].copy_from_slice(&self.trailing);
         Ok(need)

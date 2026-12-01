@@ -699,7 +699,7 @@ impl Serialize for S2Xv2SatelliteDeliverySystem<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "S2Xv2SatelliteDeliverySystem")?;
         // Bytes 0–3: delivery_system_id.
         buf[0..4].copy_from_slice(&self.delivery_system_id.to_be_bytes());
         // Byte 4: S2Xv2_mode(4) | multiple_input_stream_flag(1) | roll_off(3).

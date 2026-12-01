@@ -17,7 +17,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u8, need_in, need_out};
-use broadcast_core::wire::{Reader, be_u32};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_types::{
@@ -117,7 +117,7 @@ impl<'a> Parse<'a> for CodingConstraintsBox {
         if body.len() != FULLBOX_EXTRA_SIZE + CCST_BODY_LEN {
             return Err(Error::InvalidInput("ccst trailing bytes"));
         }
-        let word = be_u32(body, FULLBOX_EXTRA_SIZE, "ccst constraints")?;
+        let word = Reader::at(body, FULLBOX_EXTRA_SIZE).u32("ccst constraints")?;
         Ok(Self {
             version: body[0],
             flags: crate::image::full_flags(body)?,
@@ -138,7 +138,7 @@ impl Serialize for CodingConstraintsBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "CodingConstraintsBox")?;
         let mut cursor = write_full_box_header(buf, &CCST, need, self.version, self.flags, false)?;
         let mut word = u32::from(self.all_ref_pics_intra) << ALL_REF_PICS_INTRA_SHIFT;
         word |= u32::from(self.intra_pred_used) << INTRA_PRED_USED_SHIFT;
@@ -215,7 +215,7 @@ impl Serialize for AuxiliaryTypeInfoBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "AuxiliaryTypeInfoBox")?;
         let mut cursor = write_full_box_header(buf, &AUXI, need, self.version, self.flags, false)?;
         buf[cursor..cursor + self.aux_track_type.len()].copy_from_slice(&self.aux_track_type);
         cursor += self.aux_track_type.len();
@@ -259,7 +259,7 @@ impl DirectReferenceSamplesList {
 
     /// Parse the sample group entry body.
     pub fn parse(body: &[u8]) -> Result<Self> {
-        let sample_id = be_u32(body, 0, "refs sample_id")?;
+        let sample_id = Reader::at(body, 0).u32("refs sample_id")?;
         need_in(body, REFS_ID_LEN + REFS_COUNT_LEN, "refs")?;
         let count = usize::from(body[REFS_ID_LEN]);
         crate::box_support::check_entry_count(
@@ -271,7 +271,7 @@ impl DirectReferenceSamplesList {
         let mut direct_reference_sample_ids = Vec::with_capacity(count);
         let mut cursor = REFS_ID_LEN + REFS_COUNT_LEN;
         for _ in 0..count {
-            direct_reference_sample_ids.push(be_u32(body, cursor, "refs reference")?);
+            direct_reference_sample_ids.push(Reader::at(body, cursor).u32("refs reference")?);
             cursor += REFS_ID_LEN;
         }
         if cursor != body.len() {
@@ -292,7 +292,7 @@ impl DirectReferenceSamplesList {
     /// Write the entry body.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "DirectReferenceSamplesList")?;
         buf[..REFS_ID_LEN].copy_from_slice(&self.sample_id.to_be_bytes());
         buf[REFS_ID_LEN] = fit_u8(self.direct_reference_sample_ids.len(), "refs count")?;
         let mut cursor = REFS_ID_LEN + REFS_COUNT_LEN;
@@ -412,14 +412,14 @@ impl Serialize for MjpegSampleEntry {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "MjpegSampleEntry")?;
         let mut c = crate::box_types::write_box_header(buf, &MJPG, need)?;
         c += self.visual.serialize_body_into(&mut buf[c..])?;
         for child in &self.children {
             c += child.serialize_into(&mut buf[c..])?;
         }
         let end = c + self.visual.trailing.len();
-        need_out(buf, end)?;
+        need_out(buf, end, "MjpegSampleEntry")?;
         buf[c..end].copy_from_slice(&self.visual.trailing);
         Ok(end)
     }

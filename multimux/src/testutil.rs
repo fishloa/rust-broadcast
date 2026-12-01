@@ -178,7 +178,7 @@ pub(crate) async fn ingest_run(
             test_harness::collect::ts_limits(),
         )),
         crate::source::base_ingest_config(HandshakePolicy::establish_by(
-            broadcast_common::Timestamp::from_nanos(u64::MAX),
+            broadcast_core::stage::Instant::from_nanos(u64::MAX),
         ))
         .with_trunk(crate::source::pull_trunk_config(8)),
     );
@@ -189,7 +189,7 @@ pub(crate) async fn ingest_run(
             segments * INGEST_GOP_FRAMES,
             INGEST_GOP_FRAMES,
         ),
-        broadcast_common::Timestamp::ZERO,
+        broadcast_core::stage::Instant::ZERO,
     );
     let mut progress = crate::source::DriverProgress::new();
     crate::source::advance_route(&mut driver, route, &mut progress).await;
@@ -386,7 +386,7 @@ pub(crate) fn record_archive_run(
                 bytes::Bytes::from(vec![byte; 24]),
                 SegmentSeq::new(seq),
                 std::time::Duration::from_secs(3),
-                broadcast_common::Timestamp::from_nanos(u64::from(seq) * 3_000_000_000),
+                broadcast_core::stage::Instant::from_nanos(u64::from(seq) * 3_000_000_000),
                 false,
             ))
             .expect("publish");
@@ -395,7 +395,7 @@ pub(crate) fn record_archive_run(
         .feed()
         .on_init(SegmentSeq::new(0), bytes::Bytes::from_static(b"INIT"));
     recorder
-        .poll(broadcast_common::Timestamp::ZERO, None)
+        .poll(broadcast_core::stage::Instant::ZERO, None)
         .expect("persist");
 }
 

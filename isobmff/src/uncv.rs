@@ -26,7 +26,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u16, fit_u32, need_out};
-use broadcast_core::wire::{Reader, be_u16, be_u32, take};
+use broadcast_core::wire::{Reader, take};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{full_box_body, put, take_c_string_terminated};
@@ -108,7 +108,7 @@ fn count_u32(
     entry_len: usize,
     what: &'static str,
 ) -> Result<usize> {
-    let count = be_u32(body, *cursor, what)? as usize;
+    let count = Reader::at(body, *cursor).u32(what)? as usize;
     *cursor += U32_LEN;
     crate::box_support::check_entry_count(
         body.len().saturating_sub(*cursor),
@@ -214,7 +214,7 @@ impl<'a> Parse<'a> for ComponentDefinitionBox {
         let count = count_u32(body, &mut cursor, U16_LEN, what)?;
         let mut components = Vec::with_capacity(count);
         for _ in 0..count {
-            let component_type = be_u16(body, cursor, what)?;
+            let component_type = Reader::at(body, cursor).u16(what)?;
             cursor += U16_LEN;
             let uri = if component_type >= USER_DEFINED_COMPONENT_TYPE {
                 Some(take_c_string_terminated(body, &mut cursor, what)?)
@@ -251,7 +251,7 @@ impl Serialize for ComponentDefinitionBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ComponentDefinitionBox")?;
         let mut cursor = write_box_header(buf, &CMPD, need)?;
         put(
             buf,
@@ -534,7 +534,7 @@ impl Serialize for UncompressedFrameConfigBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "UncompressedFrameConfigBox")?;
         if (self.version == 0) != self.layout.is_some() {
             return Err(Error::InvalidInput("uncC layout is the version-0 form"));
         }
@@ -661,7 +661,7 @@ impl<'a> Parse<'a> for ComponentPaletteBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "cpal";
         let (version, flags, body) = full_box_body(bytes, &CPAL, what)?;
-        let count = usize::from(be_u16(body, 0, what)?);
+        let count = usize::from(Reader::at(body, 0).u16(what)?);
         let mut cursor = U16_LEN;
         let components: Vec<PaletteComponent> =
             take(body, &mut cursor, count * CPAL_COMPONENT_LEN, what)?
@@ -681,7 +681,7 @@ impl<'a> Parse<'a> for ComponentPaletteBox {
             return Err(Error::InvalidInput("cpal value wider than 64 bits"));
         }
         let row_len: usize = components.iter().map(|c| c.value_len()).sum();
-        let values_count = be_u32(body, cursor, what)? as usize;
+        let values_count = Reader::at(body, cursor).u32(what)? as usize;
         cursor += U32_LEN;
         if row_len == 0 && values_count != 0 {
             return Err(Error::InvalidInput("cpal values with no palette component"));
@@ -736,7 +736,7 @@ impl Serialize for ComponentPaletteBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ComponentPaletteBox")?;
         let mut cursor = write_full_box_header(buf, &CPAL, need, self.version, self.flags, false)?;
         put(
             buf,
@@ -867,8 +867,8 @@ impl<'a> Parse<'a> for ComponentPatternBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "cpat";
         let (version, flags, body) = full_box_body(bytes, &CPAT, what)?;
-        let width = be_u16(body, 0, what)?;
-        let height = be_u16(body, U16_LEN, what)?;
+        let width = Reader::at(body, 0).u16(what)?;
+        let height = Reader::at(body, U16_LEN).u16(what)?;
         let mut cursor = U16_LEN + U16_LEN;
         let cells = usize::from(width) * usize::from(height);
         let table = take(body, &mut cursor, cells * CPAT_CELL_LEN, what)?;
@@ -908,7 +908,7 @@ impl Serialize for ComponentPatternBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ComponentPatternBox")?;
         if self.cells.len() != usize::from(self.width) * usize::from(self.height) {
             return Err(Error::InvalidInput("cpat cells are not width x height"));
         }
@@ -1024,7 +1024,7 @@ impl<'a> Parse<'a> for SensorBadPixelsMapBox {
         let component_indices = words(take(body, &mut cursor, count * U32_LEN, what)?)?;
         let flag_byte = take(body, &mut cursor, U8_LEN, what)?[0];
         let read_count = |cursor: &mut usize| -> Result<usize> {
-            let v = be_u32(body, *cursor, what)? as usize;
+            let v = Reader::at(body, *cursor).u32(what)? as usize;
             *cursor += U32_LEN;
             Ok(v)
         };
@@ -1081,7 +1081,7 @@ impl Serialize for SensorBadPixelsMapBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SensorBadPixelsMapBox")?;
         let mut cursor = write_full_box_header(buf, &SBPM, need, self.version, self.flags, false)?;
         put(
             buf,
@@ -1176,7 +1176,7 @@ impl Serialize for ChromaLocationBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ChromaLocationBox")?;
         let mut cursor = write_full_box_header(buf, &CLOC, need, self.version, self.flags, false)?;
         put(buf, &mut cursor, &[self.chroma_location]);
         put(buf, &mut cursor, &self.trailing);
@@ -1271,7 +1271,7 @@ impl Serialize for FramePackingInfoBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "FramePackingInfoBox")?;
         let mut cursor = write_full_box_header(buf, &FPAC, need, self.version, self.flags, false)?;
         put(buf, &mut cursor, &[self.packing, self.quincunx]);
         put(buf, &mut cursor, &self.trailing);
@@ -1536,7 +1536,7 @@ impl Serialize for UncompressedVideoSampleEntry {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "UncompressedVideoSampleEntry")?;
         let mut cursor = write_box_header(buf, &UNCV, need)?;
         cursor += self.visual.serialize_body_into(&mut buf[cursor..])?;
         for child in &self.children {

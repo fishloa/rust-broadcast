@@ -13,7 +13,7 @@ use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use media_plane::ProgramId;
 use media_plane::ingress::HandshakePolicy;
 use media_plane::trunk::SampleCursorItem;
@@ -132,7 +132,7 @@ pub async fn pull_samples(
         .with_segment_capacity(nz(RING))
         .with_event_capacity(nz(RING))
         .with_part_capacity(nz(RING));
-    let handshake = HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX));
+    let handshake = HandshakePolicy::establish_by(Instant::from_nanos(u64::MAX));
     let cancel = CancellationToken::new();
     let run = tokio::spawn({
         let route_handle = Arc::clone(&route_handle);

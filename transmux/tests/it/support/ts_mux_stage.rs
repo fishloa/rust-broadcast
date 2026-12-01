@@ -5,7 +5,7 @@
 //! order and finishes the stage ([`drive`](test_harness::collect::drive)), then concatenates the
 //! [`MuxOutput::Bytes`] chunks into the stream a caller would write.
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use core::time::Duration;
 use test_harness::collect::Collected as Media;
 use test_harness::collect::drive;
@@ -34,7 +34,7 @@ pub fn try_mux_with(
 
 /// [`drive`], returning the muxer's own error instead of panicking.
 pub fn try_drive(stage: &mut TsMuxStage, media: &Media) -> Result<Vec<u8>, transmux::Error> {
-    let outputs = drive(stage, media, Timestamp::ZERO)?;
+    let outputs = drive(stage, media, Instant::ZERO)?;
     Ok(bytes_of(outputs))
 }
 

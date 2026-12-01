@@ -22,8 +22,8 @@
 use std::io::Read;
 use std::path::PathBuf;
 
-use broadcast_common::Timestamp;
-use broadcast_common::stage::Stage;
+use broadcast_core::stage::Instant;
+use broadcast_core::stage::Stage;
 use transmux::matroska_demux::{IR_TIMESCALE, MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
 use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::pipeline::CodecConfig;
@@ -111,10 +111,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if read == 0 {
             break;
         }
-        demux.feed(MatroskaInput::Next(&buf[..read]), Timestamp::ZERO)?;
+        demux.feed(MatroskaInput::Next(&buf[..read]), Instant::ZERO)?;
         pump(&mut demux, &mut mux, &mut tracks, &mut log, &mut cmaf_len)?;
     }
-    demux.feed(MatroskaInput::Eof, Timestamp::ZERO)?;
+    demux.feed(MatroskaInput::Eof, Instant::ZERO)?;
     demux.finish()?;
     pump(&mut demux, &mut mux, &mut tracks, &mut log, &mut cmaf_len)?;
     mux.finish()?;
@@ -165,7 +165,7 @@ fn pump(
                     spec: spec.clone(),
                     samples: 0,
                 });
-                mux.feed(MuxInput::Track(Box::new(spec)), Timestamp::ZERO)?;
+                mux.feed(MuxInput::Track(Box::new(spec)), Instant::ZERO)?;
             }
             DemuxEvent::TrackUpdated(spec) => {
                 if let Some(entry) = tracks.iter_mut().find(|t| t.spec.track_id == spec.track_id) {
@@ -183,11 +183,11 @@ fn pump(
                         track: track_id,
                         sample,
                     },
-                    Timestamp::ZERO,
+                    Instant::ZERO,
                 )?;
             }
             DemuxEvent::Discontinuity { .. } => {
-                mux.feed(MuxInput::Discontinuity { track: None }, Timestamp::ZERO)?;
+                mux.feed(MuxInput::Discontinuity { track: None }, Instant::ZERO)?;
             }
             _ => {}
         }

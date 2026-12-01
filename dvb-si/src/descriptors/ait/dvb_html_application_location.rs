@@ -70,7 +70,7 @@ impl Serialize for DvbHtmlApplicationLocationDescriptor<'_> {
         let len = self.serialized_len();
         let root_len =
             broadcast_core::len::fit_u8(self.physical_root.len(), "physical_root_length")?;
-        need_out(buf, len)?;
+        need_out(buf, len, "DvbHtmlApplicationLocationDescriptor")?;
         write_descriptor_header(buf, TAG, len - HEADER_LEN)?;
         buf[HEADER_LEN] = root_len;
         let root_end = HEADER_LEN + ROOT_LEN_FIELD + self.physical_root.len();

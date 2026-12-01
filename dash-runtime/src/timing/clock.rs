@@ -6,9 +6,9 @@
 
 use core::time::Duration;
 
-use broadcast_common::stage::Timestamp;
 use broadcast_common::time::MonoUtc;
 use broadcast_core::impl_spec_display;
+use broadcast_core::stage::Instant;
 use jiff::Timestamp as WallTimestamp;
 
 use super::utc_timing::UtcSample;
@@ -43,7 +43,7 @@ impl_spec_display!(ClockSource);
 #[non_exhaustive]
 pub struct Anchor {
     /// Monotonic instant.
-    pub mono: Timestamp,
+    pub mono: Instant,
     /// Wall-clock instant.
     pub utc: WallTimestamp,
     /// Where it came from.
@@ -66,14 +66,14 @@ impl Anchor {
 
     /// UTC at `now`, saturating at the wall-clock range.
     #[must_use]
-    pub fn utc_at(&self, now: Timestamp) -> WallTimestamp {
+    pub fn utc_at(&self, now: Instant) -> WallTimestamp {
         MonoUtc::new(self.mono, self.utc).utc_at(now)
     }
 
     /// The monotonic instant at which UTC reaches `utc`, saturating at the
     /// monotonic range.
     #[must_use]
-    pub fn mono_for_utc(&self, utc: WallTimestamp) -> Option<Timestamp> {
+    pub fn mono_for_utc(&self, utc: WallTimestamp) -> Option<Instant> {
         Some(MonoUtc::new(self.mono, self.utc).mono_for_utc(utc))
     }
 }
@@ -198,13 +198,13 @@ impl UtcClock {
 
     /// UTC at `now`, or `None` before the first anchor.
     #[must_use]
-    pub fn utc_at(&self, now: Timestamp) -> Option<WallTimestamp> {
+    pub fn utc_at(&self, now: Instant) -> Option<WallTimestamp> {
         self.anchor.map(|a| a.utc_at(now))
     }
 
     /// The monotonic instant at which UTC reaches `utc`.
     #[must_use]
-    pub fn mono_for_utc(&self, utc: WallTimestamp) -> Option<Timestamp> {
+    pub fn mono_for_utc(&self, utc: WallTimestamp) -> Option<Instant> {
         self.anchor.and_then(|a| a.mono_for_utc(utc))
     }
 
@@ -220,7 +220,7 @@ impl UtcClock {
         &mut self,
         sample: UtcSample,
         source: ClockSource,
-        now: Timestamp,
+        now: Instant,
         policy: OfferPolicy,
     ) -> OfferOutcome {
         let new = Anchor::from_sample(sample, source);

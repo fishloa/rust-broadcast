@@ -171,7 +171,7 @@ impl Serialize for Ac3SpecificBox {
         DAC3_BODY_LEN
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, DAC3_BODY_LEN)?;
+        need_out(buf, DAC3_BODY_LEN, "Ac3SpecificBox")?;
         let mut w = BitWriter::new(buf);
         put_bits(&mut w, FSCOD_BITS, self.fscod as u64, "dac3 fscod")?;
         put_bits(&mut w, BSID_BITS, self.bsid as u64, "dac3 bsid")?;
@@ -394,7 +394,7 @@ impl Serialize for Ec3SpecificBox {
             }));
         }
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "Ec3SpecificBox")?;
         let mut w = BitWriter::new(buf);
         put_bits(
             &mut w,

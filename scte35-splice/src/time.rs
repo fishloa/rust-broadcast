@@ -26,7 +26,7 @@ pub const PTS_MAX: u64 = PTS_MODULUS - 1;
 pub const DURATION_40_MAX: u64 = (1 << 40) - 1;
 
 /// Nanoseconds per second.
-const NANOS_PER_SECOND: u128 = broadcast_common::units::NANOS_PER_SEC as u128;
+const NANOS_PER_SECOND: u128 = broadcast_core::units::NANOS_PER_SEC as u128;
 const PTS_FLAG_MASK: u8 = 0x80;
 /// The 6 reserved bits set to 1 after the pts_time flag.
 const PTS_RESERVED_BITS: u8 = 0x7E;
@@ -159,7 +159,7 @@ impl Serialize for SpliceTime {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SpliceTime")?;
         match self.pts_time {
             Some(clock) => {
                 let pts = clock.ticks();
@@ -222,9 +222,9 @@ impl Serialize for BreakDuration {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, Self::LEN)?;
+        need_out(buf, Self::LEN, "BreakDuration")?;
         if self.duration > PTS_MAX {
-            return Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: "break_duration.duration",
                 value: self.duration,
                 max: PTS_MAX,
@@ -344,7 +344,7 @@ mod tests {
         assert_eq!(
             bd.try_to_bytes().err(),
             Some(crate::error::Error::FieldOverflow(
-                broadcast_core::len::FieldOverflow {
+                broadcast_core::error::FieldOverflow {
                     field: "break_duration.duration",
                     value: 1u64 << 33,
                     max: PTS_MAX

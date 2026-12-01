@@ -1,12 +1,12 @@
 use crate::support;
 use url::Url;
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use support::hls_host::{Host, Reply, TS_PLAYLIST_URL, hls_config, ts_playlist, ts_segment};
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 const CDN_PLAYLIST: &str = "http://cdn.test/live/index.m3u8";

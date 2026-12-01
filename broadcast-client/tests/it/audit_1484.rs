@@ -4,12 +4,12 @@ use url::Url;
 use std::collections::BTreeSet;
 
 use broadcast_client::{Action, ConnId, Credentials, Event, Session, Status};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use support::ts_probe::{TS_URL, location, one, open, requests, respond, set_cookies};
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 const SEC: u64 = 1_000_000;
@@ -587,7 +587,7 @@ fn reconnect_backoff_past_the_end_of_the_clock_is_no_wake_rather_than_a_saturate
         support::status(503),
         &support::headers(&[]),
     );
-    let saturated = Timestamp::from_micros(u64::MAX);
+    let saturated = Instant::from_micros(u64::MAX);
     let actions = drain(&mut session, SEC);
     assert!(
         !actions

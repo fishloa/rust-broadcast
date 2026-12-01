@@ -1,6 +1,6 @@
 //! [`MediaTransport`] — see the `media` module doc for the full picture.
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage;
 use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -351,13 +351,13 @@ pub struct MediaTransportConfig {
 }
 
 /// What a [`MediaTransport`] is built against, both chosen by the caller: the clock origin its
-/// [`Timestamp`]s count from, and the cap on remote ICE candidates
+/// [`stage::Instant`]s count from, and the cap on remote ICE candidates
 /// [`MediaTransport::add_remote_candidate`] admits before it rejects further ones (RFC 8445
 /// §6.1.2.5 requires a configurable, enforced limit; see [`MAX_REMOTE_CANDIDATES`] for the
 /// recommended value and the amplification concern it bounds).
 #[derive(Debug, Clone, Copy)]
 pub struct MediaTransportBounds {
-    /// The `Instant` a caller's [`Timestamp`] counts from. `rtc-ice` needs `std::time::Instant`,
+    /// The `Instant` a caller's [`stage::Instant`] counts from. `rtc-ice` needs `std::time::Instant`,
     /// so the transport bridges the caller's `now` against this origin; it reads no clock itself.
     pub epoch: Instant,
     /// The cap on admitted remote ICE candidates.
@@ -717,7 +717,7 @@ pub struct MediaTransport {
     /// this is the only place that count is observable from here.
     remote_candidate_count: usize,
     /// This transport's own monotonic epoch: the `Instant` a caller's
-    /// [`Timestamp`] counts from. Every public entry point converts the
+    /// [`stage::Instant`] counts from. Every public entry point converts the
     /// caller's `now` with [`Self::instant_at`] and converts a deadline back
     /// with [`Self::stamp_at`]; the `rtc-ice`/`rtc-dtls`/`rtc-stun` core keeps
     /// its own `Instant` arithmetic behind this boundary.
@@ -765,19 +765,19 @@ pub struct MediaTransport {
     stuck_timer: bool,
 }
 
-/// The `Instant` a caller's [`Timestamp`] names, counted from this transport's `epoch`. A caller
+/// The `Instant` a caller's [`stage::Instant`] names, counted from this transport's `epoch`. A caller
 /// whose `now` precedes the epoch has no representable instant; it clamps to the epoch, which only
 /// makes an overdue timer fire at once.
-fn instant_at(epoch: Instant, now: Timestamp) -> Instant {
+fn instant_at(epoch: Instant, now: stage::Instant) -> Instant {
     epoch
         .checked_add(Duration::from_micros(now.as_micros()))
         .unwrap_or(epoch)
 }
 
-/// The [`Timestamp`] an `Instant` names, counted from this transport's `epoch`. An instant before
+/// The [`stage::Instant`] an `Instant` names, counted from this transport's `epoch`. An instant before
 /// the epoch reads as zero.
-fn stamp_at(epoch: Instant, at: Instant) -> Timestamp {
-    Timestamp::from_instant(epoch, at)
+fn stamp_at(epoch: Instant, at: Instant) -> stage::Instant {
+    stage::Instant::from_instant(epoch, at)
 }
 
 impl MediaTransport {
@@ -807,7 +807,7 @@ impl MediaTransport {
     /// or ICE/DTLS setup fails.
     pub fn new(
         config: MediaTransportConfig,
-        now: Timestamp,
+        now: stage::Instant,
         bounds: MediaTransportBounds,
     ) -> Result<Self, Error> {
         let remote_fingerprint_digest = parse_fingerprint_value(&config.remote_fingerprint)
@@ -865,7 +865,7 @@ impl MediaTransport {
     pub fn with_certificate_for_test(
         config: MediaTransportConfig,
         certificate: Certificate,
-        now: Timestamp,
+        now: stage::Instant,
         bounds: MediaTransportBounds,
     ) -> Result<Self, Error> {
         let crypto_provider = default_provider().map_err(|e| {
@@ -895,7 +895,7 @@ impl MediaTransport {
         remote_fingerprint_digest: [u8; FINGERPRINT_LEN],
         certificate: Certificate,
         crypto_provider: Arc<dyn RTCCryptoProvider>,
-        now: Timestamp,
+        now: stage::Instant,
         bounds: MediaTransportBounds,
     ) -> Result<Self, Error> {
         let epoch = bounds.epoch;
@@ -1108,7 +1108,7 @@ impl MediaTransport {
     /// The transport is left unchanged on error.
     pub fn restart_ice(
         &mut self,
-        now: Timestamp,
+        now: stage::Instant,
         local_ufrag: &str,
         local_pwd: &str,
         remote_ufrag: &str,
@@ -1176,7 +1176,7 @@ impl MediaTransport {
     /// failure, a fatal alert) was silently discarded (`let _ =`), so the
     /// caller never learned anything had gone wrong — it just saw silence
     /// (audit run-09 W20).
-    pub fn handle_timeout(&mut self, now: Timestamp) -> Vec<MediaEvent> {
+    pub fn handle_timeout(&mut self, now: stage::Instant) -> Vec<MediaEvent> {
         let now = instant_at(self.epoch, now);
         let mut events = Vec::new();
         // Test-only injection: a staged timer error takes the place of a real
@@ -1254,18 +1254,18 @@ impl MediaTransport {
         }
     }
 
-    /// The monotonic instant this transport's `epoch` names, as the caller's [`Timestamp`]: the
+    /// The monotonic instant this transport's `epoch` names, as the caller's [`stage::Instant`]: the
     /// conversion every entry point applies to its `now`.
     #[must_use]
-    pub fn now_at(&self, now: Timestamp) -> Instant {
+    pub fn now_at(&self, now: stage::Instant) -> Instant {
         instant_at(self.epoch, now)
     }
 
-    /// The caller's [`Timestamp`] for an `Instant` read on this transport's own clock (a deadline
+    /// The caller's [`stage::Instant`] for an `Instant` read on this transport's own clock (a deadline
     /// [`Self::poll_timeout`] reported, or a caller's own starting instant), on the same epoch
     /// [`Self::now_at`] uses.
     #[must_use]
-    pub fn stamp_of(&self, at: Instant) -> Timestamp {
+    pub fn stamp_of(&self, at: Instant) -> stage::Instant {
         stamp_at(self.epoch, at)
     }
 
@@ -1292,7 +1292,7 @@ impl MediaTransport {
     pub fn timer_fire_at(
         &self,
         deadline: Option<Instant>,
-        fired_at: Option<Timestamp>,
+        fired_at: Option<stage::Instant>,
     ) -> Option<Instant> {
         deadline.map(|d| {
             let floor = fired_at.map(|l| self.now_at(l) + self.timer_floor());
@@ -1308,8 +1308,8 @@ impl MediaTransport {
     pub fn timer_due(
         &self,
         deadline: Option<Instant>,
-        fired_at: Option<Timestamp>,
-        now: Timestamp,
+        fired_at: Option<stage::Instant>,
+        now: stage::Instant,
     ) -> bool {
         self.timer_fire_at(deadline, fired_at)
             .is_some_and(|at| at <= self.now_at(now))
@@ -1343,7 +1343,7 @@ impl MediaTransport {
     /// events it produced.
     pub fn handle_datagram(
         &mut self,
-        now: Timestamp,
+        now: stage::Instant,
         peer: SocketAddr,
         data: &[u8],
     ) -> Result<Vec<MediaEvent>, Error> {
@@ -1497,7 +1497,7 @@ impl MediaTransport {
 
     /// Close the DTLS association with the selected peer: queues a
     /// `close_notify` for [`Self::poll_transmit`] and drops the SRTP contexts.
-    pub fn close(&mut self, now: Timestamp) {
+    pub fn close(&mut self, now: stage::Instant) {
         let now = instant_at(self.epoch, now);
         if let Some(peer) = self.selected_pair_addr {
             self.dtls.stop(now, peer);
@@ -1849,7 +1849,7 @@ impl MediaTransport {
     /// fresh `ClientHello` a browser or OBS peer never sends without a new
     /// SDP offer — silently ending media for good. The caller must instead
     /// drive an ICE restart or SDP renegotiation to get a new DTLS handshake.
-    pub fn rekey(&mut self, now: Timestamp) -> Result<(), Error> {
+    pub fn rekey(&mut self, now: stage::Instant) -> Result<(), Error> {
         let now = instant_at(self.epoch, now);
         let Some(peer) = self.dtls_peer else {
             return Err(Error::Media(MediaError::Other(
@@ -2063,8 +2063,8 @@ mod tests {
         }
     }
 
-    fn test_now() -> Timestamp {
-        Timestamp::from_micros(TEST_EPOCH_ELAPSED_US)
+    fn test_now() -> stage::Instant {
+        stage::Instant::from_micros(TEST_EPOCH_ELAPSED_US)
     }
 
     const TEST_EPOCH_ELAPSED_US: u64 = 1_000_000;
@@ -2143,8 +2143,8 @@ mod tests {
     /// put the ICE agent's first timer about an hour earlier.
     #[test]
     fn a_transport_schedules_from_the_supplied_now_not_the_wall_clock() {
-        let t0 = Timestamp::from_micros(
-            test_now().as_micros() + 3_600 * broadcast_common::units::MICROS_PER_SEC,
+        let t0 = stage::Instant::from_micros(
+            test_now().as_micros() + 3_600 * broadcast_core::units::MICROS_PER_SEC,
         );
         let mut cfg = test_config(SetupRole::Active);
         cfg.stun_server = Some("127.0.0.1:3478".parse().unwrap());

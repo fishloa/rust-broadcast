@@ -515,7 +515,7 @@ impl AncDataPacket {
     /// more than 255 user data words on one ANC packet).
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "AncDataPacket")?;
         let pes_len = self.pes_packet_length();
         if pes_len > usize::from(u16::MAX) {
             return Err(Error::PesLengthTooLarge(pes_len));

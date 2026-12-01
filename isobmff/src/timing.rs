@@ -27,7 +27,7 @@ use broadcast_core::error::{BufferTooShort, InvalidValue, UnsupportedVersion};
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::timescale::Timescale;
 
-use broadcast_core::wire::{be_u32, be_u64, read_u16, read_u32};
+use broadcast_core::wire::{Reader, read_u16, read_u32};
 use broadcast_core::{Parse, Serialize};
 
 const U32_PAIR_LEN: usize = core::mem::size_of::<u32>() * 2;
@@ -113,8 +113,8 @@ impl TimeToSampleBox {
             "stts body",
         )?;
         let version = body[0];
-        let flags = be_u32(body, 0, "stts body")? & FULLBOX_FLAGS_MASK;
-        let entry_count = be_u32(body, FULLBOX_EXTRA_SIZE, "stts body")? as usize;
+        let flags = Reader::at(body, 0).u32("stts body")? & FULLBOX_FLAGS_MASK;
+        let entry_count = Reader::at(body, FULLBOX_EXTRA_SIZE).u32("stts body")? as usize;
         let mut c = FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>();
         let mut entries = Vec::with_capacity(bounded_entry_count(
             body.len().saturating_sub(c),
@@ -146,7 +146,7 @@ impl<'a> Parse<'a> for TimeToSampleBox {
             BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>(),
             "stts box",
         )?;
-        let ty = be_u32(bytes, BOX_TYPE_OFFSET, "stts box")?;
+        let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("stts box")?;
         if ty != STTS_TYPE {
             return Err(Error::InvalidValue(InvalidValue {
                 field: "box_type",
@@ -225,8 +225,8 @@ impl CompositionOffsetBox {
             "ctts body",
         )?;
         let version = body[0];
-        let flags = be_u32(body, 0, "ctts body")? & FULLBOX_FLAGS_MASK;
-        let entry_count = be_u32(body, FULLBOX_EXTRA_SIZE, "ctts body")? as usize;
+        let flags = Reader::at(body, 0).u32("ctts body")? & FULLBOX_FLAGS_MASK;
+        let entry_count = Reader::at(body, FULLBOX_EXTRA_SIZE).u32("ctts body")? as usize;
         let entry_size: usize = U32_PAIR_LEN;
         let mut c = FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>();
         let mut entries = Vec::with_capacity(bounded_entry_count(
@@ -260,7 +260,7 @@ impl<'a> Parse<'a> for CompositionOffsetBox {
             BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>(),
             "ctts box",
         )?;
-        let ty = be_u32(bytes, BOX_TYPE_OFFSET, "ctts box")?;
+        let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("ctts box")?;
         if ty != CTTS_TYPE {
             return Err(Error::InvalidValue(InvalidValue {
                 field: "box_type",
@@ -325,7 +325,7 @@ impl CompositionToDecodeBox {
             "cslg body",
         )?;
         let version = body[0];
-        let flags = be_u32(body, 0, "cslg body")? & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 0).u32("cslg body")? & FULLBOX_FLAGS_MASK;
         let payload = &body[FULLBOX_EXTRA_SIZE..];
         let (fld_size, have): (usize, &str) = if version == 0 {
             (core::mem::size_of::<u32>(), "cslg v0 field")
@@ -342,9 +342,9 @@ impl CompositionToDecodeBox {
         let mut c = 0usize;
         let read_i64 = |buf: &[u8], off: usize, sz: usize| -> Result<i64> {
             if sz == core::mem::size_of::<u32>() {
-                Ok(i64::from(be_u32(buf, off, "cslg field")? as i32))
+                Ok(i64::from(Reader::at(buf, off).u32("cslg field")? as i32))
             } else {
-                Ok(be_u64(buf, off, "cslg field")? as i64)
+                Ok(Reader::at(buf, off).u64("cslg field")? as i64)
             }
         };
         let composition_to_dts_shift = read_i64(payload, c, fld_size)?;
@@ -376,7 +376,7 @@ impl<'a> Parse<'a> for CompositionToDecodeBox {
             BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>(),
             "cslg box",
         )?;
-        let ty = be_u32(bytes, BOX_TYPE_OFFSET, "cslg box")?;
+        let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("cslg box")?;
         if ty != CSLG_TYPE {
             return Err(Error::InvalidValue(InvalidValue {
                 field: "box_type",
@@ -400,7 +400,7 @@ impl Serialize for CompositionToDecodeBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "CompositionToDecodeBox")?;
         let mut c = 0;
         c += crate::box_types::write_full_box_header(
             buf,
@@ -477,8 +477,8 @@ impl EditListBox {
             "elst body",
         )?;
         let version = body[0];
-        let flags = be_u32(body, 0, "elst body")? & FULLBOX_FLAGS_MASK;
-        let entry_count = be_u32(body, FULLBOX_EXTRA_SIZE, "elst body")? as usize;
+        let flags = Reader::at(body, 0).u32("elst body")? & FULLBOX_FLAGS_MASK;
+        let entry_count = Reader::at(body, FULLBOX_EXTRA_SIZE).u32("elst body")? as usize;
         let entry_size = if version == 0 {
             ELST_V0_ENTRY_LEN
         } else {
@@ -498,9 +498,9 @@ impl EditListBox {
                 let mt = i64::from(mt_raw as i32);
                 (sd, mt)
             } else {
-                let sd = be_u64(body, c, "elst entry")?;
+                let sd = Reader::at(body, c).u64("elst entry")?;
                 c += core::mem::size_of::<u64>();
-                let mt = be_u64(body, c, "elst entry")? as i64;
+                let mt = Reader::at(body, c).u64("elst entry")? as i64;
                 c += core::mem::size_of::<u64>();
                 (sd, mt)
             };
@@ -529,7 +529,7 @@ impl<'a> Parse<'a> for EditListBox {
             BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>(),
             "elst box",
         )?;
-        let ty = be_u32(bytes, BOX_TYPE_OFFSET, "elst box")?;
+        let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("elst box")?;
         if ty != ELST_TYPE {
             return Err(Error::InvalidValue(InvalidValue {
                 field: "box_type",
@@ -576,7 +576,7 @@ impl Serialize for EditListBox {
                     // stores it as i32, so the check is range membership, not an
                     // unsigned bit-width fit.
                     let media_time = i32::try_from(entry.media_time).map_err(|_| {
-                        Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+                        Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                             field: "media_time",
                             value: entry.media_time as u64,
                             max: i64::from(i32::MAX) as u64,
@@ -703,7 +703,7 @@ impl SegmentIndexBox {
             "sidx body",
         )?;
         let version = body[0];
-        let flags = be_u32(body, 0, "sidx body")? & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 0).u32("sidx body")? & FULLBOX_FLAGS_MASK;
         let mut c = FULLBOX_EXTRA_SIZE; // skip past version/flags to payload
         let reference_id = read_u32(body, &mut c, "sidx body")?;
         let timescale = Timescale::try_new(read_u32(body, &mut c, "sidx body")?)?;
@@ -712,9 +712,9 @@ impl SegmentIndexBox {
             let fo = u64::from(read_u32(body, &mut c, "sidx body")?);
             (ept, fo)
         } else {
-            let ept = be_u64(body, c, "sidx body")?;
+            let ept = Reader::at(body, c).u64("sidx body")?;
             c += core::mem::size_of::<u64>();
-            let fo = be_u64(body, c, "sidx body")?;
+            let fo = Reader::at(body, c).u64("sidx body")?;
             c += core::mem::size_of::<u64>();
             (ept, fo)
         };
@@ -774,7 +774,7 @@ impl<'a> Parse<'a> for SegmentIndexBox {
             BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>(),
             "sidx box",
         )?;
-        let ty = be_u32(bytes, BOX_TYPE_OFFSET, "sidx box")?;
+        let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("sidx box")?;
         if ty != SIDX_TYPE {
             return Err(Error::InvalidValue(InvalidValue {
                 field: "box_type",
@@ -806,7 +806,7 @@ impl Serialize for SegmentIndexBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SegmentIndexBox")?;
         let mut c = 0;
         c += crate::box_types::write_full_box_header(
             buf,
@@ -1000,10 +1000,10 @@ impl TrackFragmentRandomAccessBox {
         if version > 1 {
             return Err(Error::UnsupportedVersion(UnsupportedVersion {
                 what: "tfra",
-                found: version,
+                found: u32::from(version),
             }));
         }
-        let flags = be_u32(body, 0, "tfra body")? & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 0).u32("tfra body")? & FULLBOX_FLAGS_MASK;
         let mut c = FULLBOX_EXTRA_SIZE;
         let track_id = TrackId::new(read_u32(body, &mut c, "tfra track_ID")?);
         let widths = read_u32(body, &mut c, "tfra field widths")?;
@@ -1034,14 +1034,14 @@ impl TrackFragmentRandomAccessBox {
             let time = if version == 0 {
                 u64::from(read_u32(body, &mut c, "tfra entry time")?)
             } else {
-                let value = be_u64(body, c, "tfra entry time")?;
+                let value = Reader::at(body, c).u64("tfra entry time")?;
                 c += TFRA_TIME_V1_LEN;
                 value
             };
             let moof_offset = if version == 0 {
                 u64::from(read_u32(body, &mut c, "tfra entry moof_offset")?)
             } else {
-                let value = be_u64(body, c, "tfra entry moof_offset")?;
+                let value = Reader::at(body, c).u64("tfra entry moof_offset")?;
                 c += TFRA_TIME_V1_LEN;
                 value
             };
@@ -1093,7 +1093,7 @@ impl<'a> Parse<'a> for TrackFragmentRandomAccessBox {
     type Error = Error;
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE, "tfra box")?;
-        let ty = be_u32(bytes, BOX_TYPE_OFFSET, "tfra box")?;
+        let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("tfra box")?;
         if ty != TFRA_TYPE {
             return Err(Error::InvalidValue(InvalidValue {
                 field: "box_type",
@@ -1116,7 +1116,7 @@ impl Serialize for TrackFragmentRandomAccessBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TrackFragmentRandomAccessBox")?;
         let mut c = crate::box_types::write_full_box_header(
             buf,
             b"tfra",
@@ -1188,7 +1188,7 @@ impl Serialize for TrackFragmentRandomAccessBox {
 /// (the byte count minus one, §8.8.10.3).
 fn write_uint(buf: &mut [u8], at: usize, value: u32, wire_value: u8) -> Result<usize> {
     let width = TrackFragmentRandomAccessBox::field_bytes(wire_value).min(TFRA_MAX_FIELD_BYTES);
-    need_out(buf, at.saturating_add(width))?;
+    need_out(buf, at.saturating_add(width), "write_uint")?;
     let bits = u32::try_from(width)
         .unwrap_or_default()
         .saturating_mul(u8::BITS);
@@ -1223,8 +1223,8 @@ impl MovieFragmentRandomAccessOffsetBox {
             "mfro body",
         )?;
         let version = body[0];
-        let flags = be_u32(body, 0, "mfro body")? & FULLBOX_FLAGS_MASK;
-        let parent_size = be_u32(body, FULLBOX_EXTRA_SIZE, "mfro parent_size")?;
+        let flags = Reader::at(body, 0).u32("mfro body")? & FULLBOX_FLAGS_MASK;
+        let parent_size = Reader::at(body, FULLBOX_EXTRA_SIZE).u32("mfro parent_size")?;
         Ok(Self {
             version,
             flags,
@@ -1237,7 +1237,7 @@ impl<'a> Parse<'a> for MovieFragmentRandomAccessOffsetBox {
     type Error = Error;
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE, "mfro box")?;
-        let ty = be_u32(bytes, BOX_TYPE_OFFSET, "mfro box")?;
+        let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("mfro box")?;
         if ty != MFRO_TYPE {
             return Err(Error::InvalidValue(InvalidValue {
                 field: "box_type",
@@ -1256,7 +1256,7 @@ impl Serialize for MovieFragmentRandomAccessOffsetBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "MovieFragmentRandomAccessOffsetBox")?;
         let mut c = crate::box_types::write_full_box_header(
             buf,
             b"mfro",
@@ -1324,7 +1324,7 @@ impl<'a> Parse<'a> for MovieFragmentRandomAccessBox {
     type Error = Error;
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, BOX_HEADER_MIN_SIZE, "mfra box")?;
-        let ty = be_u32(bytes, BOX_TYPE_OFFSET, "mfra box")?;
+        let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("mfra box")?;
         if ty != MFRA_TYPE {
             return Err(Error::InvalidValue(InvalidValue {
                 field: "box_type",
@@ -1349,7 +1349,7 @@ impl Serialize for MovieFragmentRandomAccessBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "MovieFragmentRandomAccessBox")?;
         let parent_size = broadcast_core::len::fit_u32(need, "mfro parent_size")?;
         if self.mfro.parent_size != parent_size {
             return Err(Error::InvalidInput(
@@ -1697,7 +1697,7 @@ mod tests {
         assert!(
             matches!(
                 err,
-                Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+                Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                     field: "earliest_presentation_time",
                     ..
                 })
@@ -1752,7 +1752,7 @@ mod tests {
         assert!(
             matches!(
                 err,
-                Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+                Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                     field: "referenced_size",
                     ..
                 })

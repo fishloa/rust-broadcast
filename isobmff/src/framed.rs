@@ -118,7 +118,7 @@ impl<T: Serialize<Error = Error>> Serialize for Framed<T> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "Framed")?;
         let mut compact = vec![0u8; self.inner.serialized_len()];
         let written = self.inner.serialize_into(&mut compact)?;
         compact.truncate(written);

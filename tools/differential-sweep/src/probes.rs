@@ -133,7 +133,10 @@ pub fn transmux_stream(fx: &Fixture, _: &Cfg) -> Option<Value> {
 /// dts/SHA-256 (compare with `transmux.stream`'s per-track numbers: any
 /// shortfall is a sample the session dropped).
 pub fn multimux_ts_ingest(fx: &Fixture, _: &Cfg) -> Option<Value> {
+    #[cfg(feature = "baseline")]
     use broadcast_common::{Stage, Timestamp};
+    #[cfg(feature = "head")]
+    use broadcast_core::stage::{Instant as Timestamp, Stage};
     use media_plane::ingress::SessionEvent;
     if !fx.is_ts_ext() {
         return None;

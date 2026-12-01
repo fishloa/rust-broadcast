@@ -141,7 +141,7 @@ impl Serialize for WaveAtom {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "WaveAtom")?;
         let mut c = crate::box_types::write_box_header(buf, &WAVE, need)?;
         if self.order.is_empty() {
             c += write_frma(buf, c, &self.format)?;

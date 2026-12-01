@@ -254,7 +254,7 @@ impl Serialize for PrimerPack {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(buf, total)?;
+        need_out(buf, total, "PrimerPack")?;
         buf[0..16].copy_from_slice(Self::key().as_ref());
         let value_len = PRIMER_HEADER_LEN + self.entries.len() * LOCAL_TAG_ENTRY_LEN as usize;
         let len_size = encode_ber_length_as(value_len as u64, self.len_size, &mut buf[16..])?;

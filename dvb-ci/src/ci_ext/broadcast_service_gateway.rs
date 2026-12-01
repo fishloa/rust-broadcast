@@ -220,10 +220,15 @@ impl<'a> Parse<'a> for EitSectionReq {
         crate::objects::reject_trailing_body(body, EIT_SECTION_REQ_BODY, "EITSectionReq")?;
         Ok(Self {
             length_form,
-            table_id: broadcast_core::wire::u16_at(body, TABLE_ID_OFFSET),
-            service_id: broadcast_core::wire::u16_at(body, EIT_SERVICE_ID_OFFSET),
+            table_id: broadcast_core::wire::Reader::at(body, TABLE_ID_OFFSET).u16("table_id")?,
+            service_id: broadcast_core::wire::Reader::at(body, EIT_SERVICE_ID_OFFSET)
+                .u16("service_id")?,
             section_number: body[SECTION_NUMBER_OFFSET],
-            original_network_id: broadcast_core::wire::u16_at(body, EIT_ORIGINAL_NETWORK_ID_OFFSET),
+            original_network_id: broadcast_core::wire::Reader::at(
+                body,
+                EIT_ORIGINAL_NETWORK_ID_OFFSET,
+            )
+            .u16("original_network_id")?,
             ok_to_disrupt_service: (body[DISRUPT_FLAGS_OFFSET] & OK_TO_DISRUPT_MASK) != 0,
             reserved: ReservedZero::from_bits(u64::from(
                 body[DISRUPT_FLAGS_OFFSET] >> DISRUPT_FLAG_RESERVED_SHIFT,
@@ -297,7 +302,8 @@ impl<'a> Parse<'a> for EitSectionAck<'a> {
                     reason: "truncated event header",
                 });
             }
-            let event_id = broadcast_core::wire::u16_at(body, p + EVENT_ID_OFFSET);
+            let event_id =
+                broadcast_core::wire::Reader::at(body, p + EVENT_ID_OFFSET).u16("event_id")?;
             let mut start_time = [0u8; START_TIME_LEN];
             start_time.copy_from_slice(
                 &body[p + START_TIME_OFFSET..p + START_TIME_OFFSET + START_TIME_LEN],

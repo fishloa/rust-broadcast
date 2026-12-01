@@ -6,13 +6,13 @@ use crate::support::dash_common;
 use crate::support::dash_sim;
 
 use broadcast_client::{ConnId, Event, Status};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use dash_common::loopback::{Sig, oracle};
 use dash_sim::{DashSim, SEC, assert_samples_equal_oracle};
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 const HOST: &str = "http://dash.test";

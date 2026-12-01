@@ -205,7 +205,7 @@ impl Serialize for VpMasteringDisplayMetadataBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "VpMasteringDisplayMetadataBox")?;
         let mut c = write_full_box_header(buf, &SMDM, need, self.version, self.flags, false)?;
         for point in [
             self.primary_r,
@@ -304,7 +304,7 @@ impl Serialize for VpContentLightLevelBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "VpContentLightLevelBox")?;
         let mut c = write_full_box_header(buf, &COLL, need, self.version, self.flags, false)?;
         put(buf, &mut c, &self.max_cll.to_be_bytes());
         put(buf, &mut c, &self.max_fall.to_be_bytes());

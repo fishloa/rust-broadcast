@@ -748,7 +748,7 @@ impl Serialize for J2kVideoDescriptor<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "J2kVideoDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, len - HEADER_LEN)?;
 
         // extended_capability_flag(1) | profile_and_level(15)

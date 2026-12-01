@@ -35,7 +35,7 @@
 
 use alloc::collections::VecDeque;
 
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::stage::{Instant, Stage};
 use rtmp_runtime::chunk::{
     ChunkWriter, DEFAULT_CHUNK_SIZE_VALUE, MAX_CHUNK_SIZE, MAX_MESSAGE_LEN, Message,
 };
@@ -107,7 +107,7 @@ pub enum RtmpFlvError {
     Rtmp(rtmp_runtime::RtmpError),
     /// A length did not fit the wire field it is written to (#1129).
     #[error("RTMP {0}")]
-    FieldOverflow(broadcast_core::len::FieldOverflow),
+    FieldOverflow(broadcast_core::error::FieldOverflow),
 }
 
 impl From<FlvError> for RtmpFlvError {
@@ -116,8 +116,8 @@ impl From<FlvError> for RtmpFlvError {
     }
 }
 
-impl From<broadcast_core::len::FieldOverflow> for RtmpFlvError {
-    fn from(e: broadcast_core::len::FieldOverflow) -> Self {
+impl From<broadcast_core::error::FieldOverflow> for RtmpFlvError {
+    fn from(e: broadcast_core::error::FieldOverflow) -> Self {
         RtmpFlvError::FieldOverflow(e)
     }
 }
@@ -297,7 +297,7 @@ impl Stage for RtmpMuxStage {
     type Out = MuxOutput;
     type Error = RtmpFlvError;
 
-    fn feed(&mut self, input: MuxInput, _now: Timestamp) -> Result<(), RtmpFlvError> {
+    fn feed(&mut self, input: MuxInput, _now: Instant) -> Result<(), RtmpFlvError> {
         match input {
             MuxInput::Track(spec) => {
                 if self.opened {
@@ -357,7 +357,7 @@ mod tests {
         assert!(
             matches!(
                 err,
-                rtmp_runtime::RtmpError::FieldOverflow(broadcast_core::len::FieldOverflow {
+                rtmp_runtime::RtmpError::FieldOverflow(broadcast_core::error::FieldOverflow {
                     field: "DataSize",
                     ..
                 })

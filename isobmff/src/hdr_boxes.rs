@@ -95,7 +95,7 @@ fn check_exact(bytes: &[u8], need: usize, what: &'static str) -> Result<()> {
 }
 
 fn check_out(buf: &[u8], need: usize) -> Result<()> {
-    need_out(buf, need)?;
+    need_out(buf, need, "check_out")?;
     Ok(())
 }
 

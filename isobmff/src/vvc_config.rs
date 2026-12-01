@@ -494,7 +494,7 @@ impl Serialize for VvcDecoderConfigurationRecord {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         self.validate()?;
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "VvcDecoderConfigurationRecord")?;
         let mut w = VvcBitWriter::new(buf);
 
         // reserved(5)='11111' + LengthSizeMinusOne(2) + ptl_present_flag(1)
@@ -623,7 +623,7 @@ impl Serialize for VvcConfigurationBox {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         self.config.validate()?;
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "VvcConfigurationBox")?;
         let mut cursor = 0usize;
         cursor += crate::box_types::write_full_box_header(
             buf,

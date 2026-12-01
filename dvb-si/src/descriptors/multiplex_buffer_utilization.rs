@@ -110,7 +110,7 @@ impl Serialize for MultiplexBufferUtilizationDescriptor {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "MultiplexBufferUtilizationDescriptor")?;
         // 15-bit LTW offsets; a wider value used to be masked down silently
         // (audit r03-W3 class).
         broadcast_core::len::fit_bits(

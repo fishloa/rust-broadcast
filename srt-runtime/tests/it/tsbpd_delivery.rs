@@ -8,7 +8,7 @@
 //! Spec grounding: `private/specs-verified/rules/srt-tsbpd.md` §4.5/§4.6 (curated from
 //! `draft-sharabayko-srt-01`).
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use core::time::Duration;
 use srt_runtime::tsbpd::{TickOutcome, TsbpdScheduler};
 
@@ -39,12 +39,12 @@ fn dropped_seqs(outcome: &TickOutcome) -> Vec<u32> {
 }
 
 fn tick_to(sched: &mut TsbpdScheduler, now_us: u64) -> TickOutcome {
-    sched.tick(Timestamp::from_micros(now_us))
+    sched.tick(Instant::from_micros(now_us))
 }
 
 /// Feed a packet and collect all output.
 fn feed(sched: &mut TsbpdScheduler, seq: u32, ts: u32, now_us: u64) -> TickOutcome {
-    sched.feed_data(seq, ts, Timestamp::from_micros(now_us))
+    sched.feed_data(seq, ts, Instant::from_micros(now_us))
 }
 
 // ---------------------------------------------------------------------------
@@ -256,7 +256,7 @@ fn drop_chain_after_gap_fill() {
 }
 
 // ---------------------------------------------------------------------------
-// 6. Timestamp wrap near MAX_TIMESTAMP (issue #1063): a real wraparound must
+// 6. Instant wrap near MAX_TIMESTAMP (issue #1063): a real wraparound must
 //    unwrap to an ever-*increasing* absolute value, so the packet that
 //    arrived after the wrap gets the *later* play time — the opposite of
 //    naively widening the raw u32 to u64 (which drops the post-wrap value
@@ -304,7 +304,7 @@ fn timestamp_wrap_handling() {
 }
 
 // ---------------------------------------------------------------------------
-// 6b. Timestamp wrap WITH Too-Late-Packet-Drop enabled (issue #1063): this is
+// 6b. Instant wrap WITH Too-Late-Packet-Drop enabled (issue #1063): this is
 //     the actual real-world symptom — "libsrt drops everything after ~71.6
 //     min" — which a plain u32->u64 widening produces because a genuinely
 //     on-time packet just after the wrap computes a `PktTsbpdTime` far in

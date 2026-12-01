@@ -169,7 +169,7 @@ impl Serialize for UpdateDescriptor<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "UpdateDescriptor")?;
         let flag =
             broadcast_core::len::fit_mask(self.update_flag.to_u8(), FLAG_MASK, "update_flag")?;
         let method = broadcast_core::len::fit_mask(

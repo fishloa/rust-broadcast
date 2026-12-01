@@ -12,7 +12,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use broadcast_hls::MediaPlaylist;
 use bytes::Bytes;
 use dvr_runtime::fs::{FsArchive, FsRecorder};
@@ -70,7 +70,7 @@ fn poll(
     recorder: &mut FsRecorder,
     segmenter: &mut ProgramSegmenter,
     trunk: &Arc<Trunk>,
-    now: Timestamp,
+    now: Instant,
     last_init: &mut Option<Bytes>,
 ) {
     let mut events = Vec::new();
@@ -148,7 +148,7 @@ pub fn record_into(root: std::path::PathBuf) -> Fmp4Recording {
     .expect("recorder");
 
     let mut last_init: Option<Bytes> = None;
-    let mut now = Timestamp::ZERO;
+    let mut now = Instant::ZERO;
     poll(&mut recorder, &mut segmenter, &trunk, now, &mut last_init);
 
     let half = video.samples.len() / 2;

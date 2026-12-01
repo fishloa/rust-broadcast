@@ -87,7 +87,7 @@ impl<'a> AlcPacket<'a> {
     /// Serialize the ALC packet into `out`. Returns bytes written.
     pub fn serialize_into(&self, out: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(out, total)?;
+        need_out(out, total, "AlcPacket")?;
         let mut off = self.lct.serialize_into(out)?;
         off += self.fec_payload_id.serialize_into(&mut out[off..])?;
         out[off..off + self.payload.len()].copy_from_slice(self.payload);
@@ -156,7 +156,7 @@ impl FecPayloadId128 {
 
     /// Serialize into `out` (8 bytes). Returns bytes written.
     pub fn serialize_into(&self, out: &mut [u8]) -> Result<usize> {
-        need_out(out, FEC_PAYLOAD_ID_128_LEN)?;
+        need_out(out, FEC_PAYLOAD_ID_128_LEN, "FecPayloadId128")?;
         out[SOURCE_BLOCK_NUMBER_OFFSET..SOURCE_BLOCK_LENGTH_OFFSET]
             .copy_from_slice(&self.source_block_number.to_be_bytes());
         out[SOURCE_BLOCK_LENGTH_OFFSET..ENCODING_SYMBOL_ID_OFFSET]

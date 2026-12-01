@@ -40,9 +40,8 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 /// Mux a whole `Media` through one TS muxer stage.
 fn mux_ts(media: &test_harness::collect::Collected) -> Vec<u8> {
     let mut stage = transmux::TsMuxStage::new(Some(transmux::DEFAULT_PSI_INTERVAL), u64::MAX);
-    let out =
-        test_harness::collect::drive(&mut stage, media, broadcast_common::stage::Timestamp::ZERO)
-            .expect("mux to TS");
+    let out = test_harness::collect::drive(&mut stage, media, broadcast_core::stage::Instant::ZERO)
+        .expect("mux to TS");
     let mut bytes = Vec::new();
     for output in out {
         if let transmux::mux_stage::MuxOutput::Bytes(chunk) = output {

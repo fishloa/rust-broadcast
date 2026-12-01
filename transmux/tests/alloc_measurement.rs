@@ -42,7 +42,7 @@
 
 #![cfg(feature = "cenc")]
 
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::stage::{Instant, Stage};
 use test_alloc::ThreadCounting;
 use test_harness::collect::Collected as Media;
 use test_harness::collect::CollectedSelectExt;
@@ -85,7 +85,7 @@ fn encrypt_through_stage(media: Media, cfg: EncryptConfig) {
     for track in media.tracks {
         let track_id = track.spec.track_id;
         stage
-            .feed(MuxInput::Track(Box::new(track.spec)), Timestamp::ZERO)
+            .feed(MuxInput::Track(Box::new(track.spec)), Instant::ZERO)
             .expect("announce");
         while stage.poll().is_some() {}
         for sample in track.samples {
@@ -95,7 +95,7 @@ fn encrypt_through_stage(media: Media, cfg: EncryptConfig) {
                         track: track_id,
                         sample,
                     },
-                    Timestamp::ZERO,
+                    Instant::ZERO,
                 )
                 .expect("encrypt sample");
             while stage.poll().is_some() {}
@@ -315,7 +315,7 @@ fn feed_track(
     stage
         .feed(
             transmux::mux_stage::MuxInput::Track(Box::new(track.spec.clone())),
-            Timestamp::ZERO,
+            Instant::ZERO,
         )
         .expect("announce track");
     let mut packets = count_packets(stage);
@@ -326,7 +326,7 @@ fn feed_track(
                     track: track.spec.track_id,
                     sample: sample.clone(),
                 },
-                Timestamp::ZERO,
+                Instant::ZERO,
             )
             .expect("feed sample");
         packets += count_packets(stage);

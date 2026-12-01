@@ -38,7 +38,7 @@ impl Serialize for InsertTier {
         LEN
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, LEN)?;
+        need_out(buf, LEN, "InsertTier")?;
         buf[0..2].copy_from_slice(&self.tier_data.to_be_bytes());
         Ok(LEN)
     }

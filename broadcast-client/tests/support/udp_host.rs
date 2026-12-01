@@ -1,11 +1,11 @@
 use broadcast_client::{Action, Config, ConnId, Event, Session, UdpMode};
-use broadcast_common::stage::Timestamp;
 use broadcast_core::Serialize;
+use broadcast_core::stage::Instant;
 use url::Url;
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 use rtp_packet::{RtpPacket, Ssrc};

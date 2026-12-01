@@ -19,8 +19,8 @@
 
 use std::io::Read;
 
-use broadcast_common::Stage;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
+use broadcast_core::stage::Stage;
 use test_alloc::ThreadCapped;
 use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
 use transmux::mux_stage::{MuxInput, MuxOutput};
@@ -92,12 +92,12 @@ fn a_four_gib_matroska_remux_holds_one_block_not_the_stream() {
             break;
         }
         demux
-            .feed(MatroskaInput::Next(&buffer[..read]), Timestamp::ZERO)
+            .feed(MatroskaInput::Next(&buffer[..read]), Instant::ZERO)
             .expect("feed demuxer");
         while let Some(event) = demux.poll() {
             match event {
                 DemuxEvent::TrackAdded(spec) | DemuxEvent::TrackUpdated(spec) => {
-                    mux.feed(MuxInput::Track(Box::new(spec)), Timestamp::ZERO)
+                    mux.feed(MuxInput::Track(Box::new(spec)), Instant::ZERO)
                         .expect("announce track");
                 }
                 DemuxEvent::Sample {
@@ -109,7 +109,7 @@ fn a_four_gib_matroska_remux_holds_one_block_not_the_stream() {
                             track: track_id,
                             sample,
                         },
-                        Timestamp::ZERO,
+                        Instant::ZERO,
                     )
                     .expect("mux sample");
                 }
@@ -123,7 +123,7 @@ fn a_four_gib_matroska_remux_holds_one_block_not_the_stream() {
         }
     }
     demux
-        .feed(MatroskaInput::Eof, Timestamp::ZERO)
+        .feed(MatroskaInput::Eof, Instant::ZERO)
         .expect("end of input");
     demux.finish().expect("finish demuxer");
     while let Some(event) = demux.poll() {
@@ -137,7 +137,7 @@ fn a_four_gib_matroska_remux_holds_one_block_not_the_stream() {
                     track: track_id,
                     sample,
                 },
-                Timestamp::ZERO,
+                Instant::ZERO,
             )
             .expect("mux sample");
         }

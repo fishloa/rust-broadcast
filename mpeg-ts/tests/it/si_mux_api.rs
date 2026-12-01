@@ -5,8 +5,8 @@
 
 use core::time::Duration;
 
-use broadcast_common::stage::Timestamp;
 use broadcast_core::Parse;
+use broadcast_core::stage::Instant;
 use dvb_si::mux::{MIN_SECTION_INTERVAL, SectionInterval, SectionRejection, SiMux};
 use mpeg_ts::mux::SectionPacketiser;
 use mpeg_ts::pid::Pid;
@@ -52,7 +52,7 @@ fn upsert_pmt_emits_the_registered_section_on_its_pid() {
         .expect("PMT accepted");
 
     let mut out = Vec::new();
-    let written = mux.poll_into(Timestamp::ZERO, &mut out);
+    let written = mux.poll_into(Instant::ZERO, &mut out);
     assert_eq!(written, out.len());
     assert_eq!(out.len(), 1);
     assert_eq!(out[0][1] & 0x1F, 0x01);
@@ -100,7 +100,7 @@ fn packetise_into_and_poll_into_return_the_packets_they_appended() {
     mux.upsert_pmt(Pid::from_const(0x200), pmt)
         .expect("PMT accepted");
     let mut polled = Vec::new();
-    let n = mux.poll_into(Timestamp::ZERO, &mut polled);
+    let n = mux.poll_into(Instant::ZERO, &mut polled);
     assert_eq!(n, 1);
     assert_eq!(n, polled.len());
 }

@@ -261,7 +261,7 @@ impl<'a> EmsgBox<'a> {
         let version = EmsgVersion::from_u8(version).ok_or(Error::UnsupportedVersion(
             broadcast_core::error::UnsupportedVersion {
                 what: "emsg",
-                found: version,
+                found: u32::from(version),
             },
         ))?;
 
@@ -345,7 +345,7 @@ impl<'a> EmsgBox<'a> {
         reject_interior_nul(self.value, "value")?;
 
         let total = self.serialized_len();
-        need_out(out, total)?;
+        need_out(out, total, "EmsgBox")?;
         broadcast_core::len::fit_u32(total, "size")?;
 
         // size u32, type 'emsg', version u8, flags u24.

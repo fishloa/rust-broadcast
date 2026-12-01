@@ -29,8 +29,8 @@ pub mod rules;
 /// The default repetition intervals, referenced by the `const` defaults above.
 const REPETITION: repetition::RepetitionTable = repetition::RepetitionTable::STANDARD;
 
-use broadcast_common::units::{MICROS_PER_MILLI, MICROS_PER_SEC, MILLIS_PER_SEC};
 use broadcast_core::Parse;
+use broadcast_core::units::{MICROS_PER_MILLI, MICROS_PER_SEC, MILLIS_PER_SEC};
 use dvb_si::tables::eit::EitSection;
 use dvb_si::tables::pat::{PatSection, TABLE_ID as PAT_TABLE_ID};
 use dvb_si::tables::pmt::PmtSection;

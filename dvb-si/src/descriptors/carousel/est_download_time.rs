@@ -50,7 +50,7 @@ impl Serialize for EstDownloadTimeDescriptor {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "EstDownloadTimeDescriptor")?;
         write_descriptor_header(buf, TAG, BODY_LEN)?;
         buf[2..6].copy_from_slice(&self.est_download_time.to_be_bytes());
         Ok(len)

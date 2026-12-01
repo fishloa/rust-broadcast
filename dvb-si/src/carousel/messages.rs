@@ -317,7 +317,7 @@ impl Serialize for GroupInfoIndication<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "GroupInfoIndication")?;
         if self.groups.len() > u16::MAX as usize {
             return Err(Error::SectionLengthOverflow {
                 declared: self.groups.len(),
@@ -764,7 +764,7 @@ impl Serialize for UnMessage<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "UnMessage")?;
         match self {
             UnMessage::Dsi(dsi) => {
                 let payload_len = len - MESSAGE_HEADER_LEN - dsi.adaptation.len();
@@ -902,7 +902,7 @@ impl Serialize for DownloadDataBlock<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "DownloadDataBlock")?;
         let payload_len = DDB_FIXED_LEN + self.block_data.len();
         let pos = serialize_header(
             buf,

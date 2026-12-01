@@ -153,7 +153,7 @@ fn spdu_len(value_len: usize, form: LengthForm) -> usize {
 
 fn write_spdu_header(tag: u8, value_len: usize, form: LengthForm, buf: &mut [u8]) -> Result<usize> {
     let total = spdu_len(value_len, form);
-    need_out(buf, total)?;
+    need_out(buf, total, "write_spdu_header")?;
     buf[0] = tag;
     let n = length::encode_with(value_len, form, &mut buf[1..])?;
     Ok(1 + n)
@@ -254,7 +254,7 @@ impl<'a> Parse<'a> for OpenSessionResponse {
             length_form,
             status: SessionStatus::from_u8(v[SESSION_STATUS_OFFSET]),
             resource: ResourceId::parse(&v[RESOURCE_ID_OFFSET..SESSION_NB_OFFSET])?,
-            session_nb: broadcast_core::wire::u16_at(v, SESSION_NB_OFFSET),
+            session_nb: broadcast_core::wire::Reader::at(v, SESSION_NB_OFFSET).u16("session_nb")?,
         })
     }
 }
@@ -306,7 +306,7 @@ impl<'a> Parse<'a> for CreateSession {
         Ok(Self {
             length_form,
             resource: ResourceId::parse(&v[..RESOURCE_ID_LEN])?,
-            session_nb: broadcast_core::wire::u16_at(v, RESOURCE_ID_LEN),
+            session_nb: broadcast_core::wire::Reader::at(v, RESOURCE_ID_LEN).u16("session_nb")?,
         })
     }
 }
@@ -359,7 +359,7 @@ impl<'a> Parse<'a> for CreateSessionResponse {
             length_form,
             status: SessionStatus::from_u8(v[SESSION_STATUS_OFFSET]),
             resource: ResourceId::parse(&v[RESOURCE_ID_OFFSET..SESSION_NB_OFFSET])?,
-            session_nb: broadcast_core::wire::u16_at(v, SESSION_NB_OFFSET),
+            session_nb: broadcast_core::wire::Reader::at(v, SESSION_NB_OFFSET).u16("session_nb")?,
         })
     }
 }
@@ -408,7 +408,7 @@ impl<'a> Parse<'a> for CloseSessionRequest {
         )?;
         Ok(Self {
             length_form,
-            session_nb: broadcast_core::wire::u16_at(v, 0),
+            session_nb: broadcast_core::wire::Reader::at(v, 0).u16("session_nb")?,
         })
     }
 }
@@ -457,7 +457,7 @@ impl<'a> Parse<'a> for CloseSessionResponse {
         Ok(Self {
             length_form,
             status: SessionStatus::from_u8(v[0]),
-            session_nb: broadcast_core::wire::u16_at(v, 1),
+            session_nb: broadcast_core::wire::Reader::at(v, 1).u16("session_nb")?,
         })
     }
 }
@@ -526,7 +526,7 @@ impl<'a> Parse<'a> for SessionNumber {
         )?;
         Ok(Self {
             length_form,
-            session_nb: broadcast_core::wire::u16_at(v, 0),
+            session_nb: broadcast_core::wire::Reader::at(v, 0).u16("session_nb")?,
         })
     }
 }

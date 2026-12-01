@@ -77,7 +77,7 @@ use alloc::vec::Vec;
 use core::num::NonZeroU32;
 use core::ops::Deref;
 
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::{Rounding, Timescale, rescale_i64};
 
 use crate::TrackId;
@@ -794,7 +794,7 @@ impl Stage for SpliceStage {
     type Out = (TrackId, Sample);
     type Error = Error;
 
-    fn feed(&mut self, (track, mut sample): Self::In<'_>, _now: Timestamp) -> Result<()> {
+    fn feed(&mut self, (track, mut sample): Self::In<'_>, _now: Instant) -> Result<()> {
         if self.plan.is_none() {
             return self.feed_gop(track, sample);
         }
@@ -872,7 +872,7 @@ mod tests {
             stage
                 .feed(
                     (track, sample(index, index % GOP_SAMPLES == 0)),
-                    Timestamp::ZERO,
+                    Instant::ZERO,
                 )
                 .expect("feed");
             out.extend(drain(&mut stage));
@@ -904,7 +904,7 @@ mod tests {
         for index in 0..GOP_SAMPLES {
             if let Err(e) = stage.feed(
                 (track, sample(index, index % GOP_SAMPLES == 0)),
-                Timestamp::ZERO,
+                Instant::ZERO,
             ) {
                 err = Some(e);
                 break;
@@ -921,7 +921,7 @@ mod tests {
             stage
                 .feed(
                     (track, sample(index, index % GOP_SAMPLES == 0)),
-                    Timestamp::ZERO,
+                    Instant::ZERO,
                 )
                 .expect("feed");
         }

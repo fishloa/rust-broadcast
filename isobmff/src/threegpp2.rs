@@ -605,7 +605,7 @@ impl Serialize for SpeechSpecificBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SpeechSpecificBox")?;
         let mut c = write_box_header(buf, &self.codec.decoder_fourcc(), need)?;
         self.info.write(buf, &mut c);
         put(buf, &mut c, &self.trailing);
@@ -830,7 +830,7 @@ impl Serialize for SpeechSampleEntry {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, self.serialized_len())?;
+        need_out(buf, self.serialized_len(), "SpeechSampleEntry")?;
         let region = self.region()?;
         serialize_audio_sample_entry(
             buf,

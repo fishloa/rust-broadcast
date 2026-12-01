@@ -117,7 +117,7 @@ pub(crate) fn write_apdu_header(
     buf: &mut [u8],
 ) -> Result<usize> {
     let total = apdu_len(body_len, form);
-    need_out(buf, total)?;
+    need_out(buf, total, "write_apdu_header")?;
     buf[..APDU_TAG_LEN].copy_from_slice(&tag.to_bytes());
     let n = length::encode_with(body_len, form, &mut buf[LENGTH_FIELD_OFFSET..])?;
     Ok(LENGTH_FIELD_OFFSET + n)
@@ -133,7 +133,7 @@ pub(crate) fn serialize_empty_apdu(
 }
 
 /// Range-check `value` against a `bits`-wide wire field before it is narrowed
-/// and written, mapping the shared [`broadcast_core::len::FieldOverflow`]
+/// and written, mapping the shared [`broadcast_core::error::FieldOverflow`]
 /// (which compares before narrowing) into this crate's [`Error::InvalidObject`]
 /// so a length/count/PID that does not fit is rejected instead of silently
 /// wrapped. `what` names the object and field (e.g. `"ca_pmt ES elementary_PID"`)

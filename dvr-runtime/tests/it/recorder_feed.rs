@@ -5,7 +5,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use bytes::Bytes;
 use dvr_runtime::fs::{FsArchive, LockRetry, RecorderSlot};
 use dvr_runtime::{ArchiveContainer, ArchiveName, ProgrammeLatch, RecorderFeed};
@@ -84,7 +84,7 @@ fn a_late_first_poll_dates_the_backlog_from_the_newest_close() {
                 Bytes::from(vec![0x47u8; 188]),
                 SegmentSeq::new(seq),
                 Duration::from_secs(2),
-                Timestamp::from_nanos(u64::from(seq - 1) * 2_000_000_000),
+                Instant::from_nanos(u64::from(seq - 1) * 2_000_000_000),
                 false,
             ))
             .expect("publish");
@@ -92,10 +92,9 @@ fn a_late_first_poll_dates_the_backlog_from_the_newest_close() {
     for seq in 1..=3 {
         publish(seq);
     }
-    slot.poll(Timestamp::ZERO, Some(ts_at(100)))
-        .expect("backlog");
+    slot.poll(Instant::ZERO, Some(ts_at(100))).expect("backlog");
     publish(4);
-    slot.poll(Timestamp::ZERO, Some(ts_at(500))).expect("live");
+    slot.poll(Instant::ZERO, Some(ts_at(500))).expect("live");
     let archive = FsArchive::open(&root, &name, ArchiveContainer::Ts, crate::support::CACHE);
     let walls: Vec<_> = archive
         .scan()

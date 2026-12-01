@@ -13,7 +13,7 @@ use broadcast_dash::xs_datetime::{XsDateTime, parse_ntp_timestamp, parse_xs_date
 
 use super::TimingError;
 use broadcast_common::http_date::date_to_epoch_us;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 
 /// 5.8.5.7: `urn:mpeg:dash:utc:ntp:2014`.
 pub const SCHEME_NTP: &str = "urn:mpeg:dash:utc:ntp:2014";
@@ -46,15 +46,15 @@ pub const HTTP_NTP_RESOLUTION: Duration = Duration::from_micros(1_000);
 #[non_exhaustive]
 pub struct Exchange {
     /// Monotonic microsecond count the request was emitted at.
-    pub sent: Timestamp,
+    pub sent: Instant,
     /// Monotonic instant the first response byte arrived.
-    pub received: Timestamp,
+    pub received: Instant,
 }
 
 impl Exchange {
     /// A new exchange.
     #[must_use]
-    pub fn new(sent: Timestamp, received: Timestamp) -> Self {
+    pub fn new(sent: Instant, received: Instant) -> Self {
         Self { sent, received }
     }
 }
@@ -65,7 +65,7 @@ impl Exchange {
 #[non_exhaustive]
 pub struct UtcSample {
     /// Monotonic instant the sample refers to.
-    pub mono: Timestamp,
+    pub mono: Instant,
     /// Wall-clock instant at that instant.
     pub utc: jiff::Timestamp,
     /// Half-width of the error bar.
@@ -95,7 +95,7 @@ pub fn sample_from_exchange(
         return Err(TimingError::RttTooLarge { rtt, max: max_rtt });
     }
     let half = rtt / RTT_HALVING_DIVISOR;
-    let mono = Timestamp::from_micros(exchange.sent.as_micros() + micros(half));
+    let mono = Instant::from_micros(exchange.sent.as_micros() + micros(half));
     Ok(UtcSample {
         mono,
         utc: server_utc,

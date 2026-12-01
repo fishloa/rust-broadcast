@@ -676,7 +676,7 @@ impl Serialize for ObjectDefinition1<'_> {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         self.validate_for_serialize()?;
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ObjectDefinition1")?;
         let mut w = BitWriter::new(&mut buf[..need]);
         write_plex(
             &mut w,

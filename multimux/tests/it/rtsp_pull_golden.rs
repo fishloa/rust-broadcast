@@ -2,7 +2,7 @@ use multimux::route::RouteConfig;
 use std::sync::Arc;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use media_plane::ingress::HandshakePolicy;
 use media_plane::trunk::SampleCursorItem;
 use multimux::RouteHandle;
@@ -170,7 +170,7 @@ async fn rtsp_pull_golden() {
             .with_segment_capacity(nz(RING))
             .with_event_capacity(nz(RING))
             .with_part_capacity(nz(RING));
-        let handshake = HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX));
+        let handshake = HandshakePolicy::establish_by(Instant::from_nanos(u64::MAX));
         let cancel = CancellationToken::new();
         let run = tokio::spawn({
             let route_handle = Arc::clone(&route_handle);

@@ -654,7 +654,7 @@ impl Serialize for LocalSet<'_> {
             });
         }
         let total = self.serialized_len();
-        need_out(buf, total)?;
+        need_out(buf, total, "LocalSet")?;
         buf[..16].copy_from_slice(self.key.as_ref());
         let mode = self.item_length_mode();
         let items_len: usize = self

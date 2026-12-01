@@ -88,9 +88,9 @@ use alloc::vec::Vec;
 use broadcast_common::modular::{Modulus, Unwrapper};
 use core::num::{NonZeroU32, NonZeroUsize};
 
-use broadcast_common::{Demand, Stage, Timestamp};
 use broadcast_core::Parse;
 use broadcast_core::damage::{ByteRange, Damage, DamageKind, DamagePolicy, Severity};
+use broadcast_core::stage::{Demand, Instant, Stage};
 use rtmp_runtime::RtmpError;
 use rtmp_runtime::flv::{
     AacPacketType, AudioTagHeader, AvcPacketType, CodecId, OnMetadata, SoundFormat, TagType,
@@ -136,7 +136,7 @@ const SIGNATURE_F_OFFSET: usize = 0;
 const SIGNATURE_L_OFFSET: usize = 1;
 const SIGNATURE_V_OFFSET: usize = 2;
 
-/// Unrolls the 32-bit millisecond FLV tag timestamp (`Timestamp` +
+/// Unrolls the 32-bit millisecond FLV tag timestamp (`Instant` +
 /// `TimestampExtended`, FLV spec §E.4.1) into a monotonic 64-bit clock: a
 /// step of less than half the 32-bit range in either direction is the real
 /// delta, so a session running past 2^32 ms continues instead of stepping
@@ -1255,7 +1255,7 @@ impl Stage for StreamingFlvDemux {
     /// name, same arity, and its inherent form returns `()` — so renaming it
     /// would silently retarget `self.finish()` at *this* method: infinite
     /// recursion that still compiles.
-    fn feed(&mut self, input: &[u8], _now: Timestamp) -> Result<(), FlvError> {
+    fn feed(&mut self, input: &[u8], _now: Instant) -> Result<(), FlvError> {
         StreamingFlvDemux::feed(self, input)
     }
 

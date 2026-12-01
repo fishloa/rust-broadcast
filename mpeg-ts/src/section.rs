@@ -441,7 +441,7 @@ impl Serialize for Section<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "Section")?;
 
         buf[..MIN_HEADER_LEN].copy_from_slice(&self.header_bytes()?);
         if !self.section_syntax_indicator {

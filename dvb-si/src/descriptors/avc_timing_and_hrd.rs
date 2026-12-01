@@ -265,7 +265,7 @@ impl Serialize for AvcTimingAndHrdDescriptor {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "AvcTimingAndHrdDescriptor")?;
         let body_len = (len - HEADER_LEN) as u8;
         buf[0] = TAG;
         buf[1] = body_len;

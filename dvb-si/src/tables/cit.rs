@@ -287,7 +287,7 @@ impl Serialize for CitSection<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "CitSection")?;
         let prepend_strings_len =
             broadcast_core::len::fit_u8(self.prepend_strings.len(), "prepend_string_count")?;
 

@@ -10,10 +10,10 @@ use crate::events::MAX_SERVER_REFUSED_REASON_BYTES;
 
 use broadcast_common::backoff::{BackoffSteps, ConnectionState, InvalidBackoff, RetrySchedule};
 use broadcast_common::http_date::parse_http_date;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 
 use super::wall::WallClock;
-use broadcast_common::units::MICROS_PER_SEC;
+use broadcast_core::units::MICROS_PER_SEC;
 use http::{HeaderMap, StatusCode};
 
 const HEADER_RETRY_AFTER: &str = "retry-after";
@@ -79,7 +79,7 @@ impl Backoff {
 pub(crate) fn retry_after(
     status: StatusCode,
     headers: &HeaderMap,
-    now: Timestamp,
+    now: Instant,
     wall: Option<&WallClock>,
     max_wait: Duration,
 ) -> Option<Duration> {
@@ -145,7 +145,7 @@ impl ReconnectTimer {
 
     /// A connection came up at `now`. The attempt counter is not reset here: it restarts only
     /// if this connection stays up for the healthy span and then ends.
-    pub fn on_connected(&mut self, now: Timestamp) {
+    pub fn on_connected(&mut self, now: Instant) {
         self.state.connected(now);
     }
 
@@ -166,7 +166,7 @@ impl ReconnectTimer {
     ///
     /// The delay is the schedule's `[raw*5/6, raw]` band, the first retry being the raw delay
     /// itself.
-    pub fn on_disconnected(&mut self, now: Timestamp) -> Duration {
+    pub fn on_disconnected(&mut self, now: Instant) -> Duration {
         self.state.disconnected(now).delay
     }
 }
@@ -181,27 +181,27 @@ impl ReconnectTimer {
 /// succeeded.
 #[derive(Debug)]
 pub(crate) struct RetryGate {
-    until: Option<Timestamp>,
-    asked_at: Timestamp,
+    until: Option<Instant>,
+    asked_at: Instant,
 }
 
 impl Default for RetryGate {
     fn default() -> Self {
         Self {
             until: None,
-            asked_at: Timestamp::ZERO,
+            asked_at: Instant::ZERO,
         }
     }
 }
 
 impl RetryGate {
-    pub(crate) fn hold_until(&mut self, at: Timestamp) {
+    pub(crate) fn hold_until(&mut self, at: Instant) {
         self.until = Some(self.until.map_or(at, |held| held.max(at)));
     }
 
     /// Note the instant the queue is being driven at, so a hold that does not
     /// move it forward is not taken.
-    pub(crate) fn lift_at(&mut self, now: Timestamp) {
+    pub(crate) fn lift_at(&mut self, now: Instant) {
         self.asked_at = now;
     }
 
@@ -209,14 +209,14 @@ impl RetryGate {
     /// gate was last asked ([`lift_at`](Self::lift_at)): a hold that does not
     /// move the clock forward releases at once, so the queue never spins on
     /// its own gate.
-    pub(crate) fn hold_from(&mut self, at: Timestamp) {
+    pub(crate) fn hold_from(&mut self, at: Instant) {
         if at > self.asked_at {
             self.hold_until(at);
         }
     }
 
     /// Whether the gate is open at `now`, clearing a hold that has elapsed.
-    pub(crate) fn lifted(&mut self, now: Timestamp) -> bool {
+    pub(crate) fn lifted(&mut self, now: Instant) -> bool {
         match self.until {
             Some(until) if now < until => false,
             _ => {
@@ -459,8 +459,8 @@ mod tests {
 
     const NOW: u64 = 7_000_000;
 
-    fn at(us: u64) -> Timestamp {
-        Timestamp::from_micros(us)
+    fn at(us: u64) -> Instant {
+        Instant::from_micros(us)
     }
     const SIXTY_S: Duration = Duration::from_secs(60);
     const RESPONSE_DATE: &str = "Mon, 26 Oct 2026 08:39:04 GMT";
@@ -473,7 +473,7 @@ mod tests {
     fn wall(mono: u64, utc_us: u64) -> WallClock {
         let utc = jiff::Timestamp::from_microsecond(i64::try_from(utc_us).unwrap_or(i64::MAX))
             .unwrap_or(jiff::Timestamp::MAX);
-        WallClock::new(Timestamp::from_micros(mono), utc)
+        WallClock::new(Instant::from_micros(mono), utc)
     }
 
     fn retry(status: StatusCode, headers: &HeaderMap) -> u64 {
@@ -709,9 +709,9 @@ mod tests {
     #[test]
     fn a_far_future_anchor_is_not_a_past_date() {
         let h = date_pair("Mon, 26 Oct 2026 08:39:34 GMT", RESPONSE_DATE);
-        let anchor = WallClock::new(Timestamp::from_micros(0), jiff::Timestamp::MAX);
+        let anchor = WallClock::new(Instant::from_micros(0), jiff::Timestamp::MAX);
         assert_eq!(
-            anchor.utc_at(Timestamp::from_micros(0)),
+            anchor.utc_at(Instant::from_micros(0)),
             jiff::Timestamp::MAX,
             "the crate's own mapping"
         );
@@ -810,7 +810,7 @@ mod tests {
             retry_after(
                 StatusCode::from_u16(503).unwrap(),
                 &h,
-                Timestamp::ZERO,
+                Instant::ZERO,
                 Some(&zero_unix),
                 Duration::from_secs(60)
             ),
@@ -896,9 +896,9 @@ mod tests {
     /// The instant `us` before `Instant::now()`, derived without reading any clock (this crate
     /// An instant near the end of the clock, `us` microseconds before `u64::MAX`: the tests
     /// need a connection that stayed up "for a while" without reading a real clock, and a
-    /// `Timestamp` subtraction is all the timer does.
-    fn ts_ago(us: u64) -> Timestamp {
-        Timestamp::from_micros(u64::MAX - us)
+    /// `Instant` subtraction is all the timer does.
+    fn ts_ago(us: u64) -> Instant {
+        Instant::from_micros(u64::MAX - us)
     }
 
     #[test]
@@ -912,14 +912,14 @@ mod tests {
             0x5EED,
         )
         .expect("a two-step table under a larger cap");
-        let first = timer.on_disconnected(Timestamp::ZERO);
+        let first = timer.on_disconnected(Instant::ZERO);
         assert_eq!(first, Duration::from_secs(2), "the first step, exactly");
-        let second = timer.on_disconnected(Timestamp::from_micros(1_000_000));
+        let second = timer.on_disconnected(Instant::from_micros(1_000_000));
         assert!(
             second >= Duration::from_secs(2) && second <= Duration::from_secs(4),
             "{second:?}"
         );
-        let third = timer.on_disconnected(Timestamp::from_micros(2_000_000));
+        let third = timer.on_disconnected(Instant::from_micros(2_000_000));
         assert!(
             third >= Duration::from_secs(4) && third <= Duration::from_secs(10),
             "{third:?}"
@@ -936,21 +936,21 @@ mod tests {
         .expect("a one-step table under a larger cap");
         let mut last = Duration::ZERO;
         for _ in 0..8 {
-            timer.on_connected(Timestamp::ZERO);
+            timer.on_connected(Instant::ZERO);
             last = timer.on_disconnected(ts_ago(1_000));
         }
         assert!(
             last >= Duration::from_millis(500),
             "a connection that drops at once keeps counting up: {last:?}"
         );
-        timer.on_connected(Timestamp::ZERO);
+        timer.on_connected(Instant::ZERO);
         let restarted =
-            timer.on_disconnected(Timestamp::ZERO.saturating_add(DEFAULT_HEALTHY_CONNECTION));
+            timer.on_disconnected(Instant::ZERO.saturating_add(DEFAULT_HEALTHY_CONNECTION));
         assert!(
             restarted >= Duration::from_millis(500) && restarted < Duration::from_secs(2),
             "a healthy connection restarts the series at its first step: {restarted:?}"
         );
-        timer.on_connected(Timestamp::ZERO.saturating_add(DEFAULT_HEALTHY_CONNECTION));
+        timer.on_connected(Instant::ZERO.saturating_add(DEFAULT_HEALTHY_CONNECTION));
         let wait = timer.on_disconnected(ts_ago(DEFAULT_HEALTHY_CONNECTION.as_micros() as u64));
         assert!(
             wait < Duration::from_secs(2),
@@ -969,7 +969,7 @@ mod tests {
         // The field is private to this module, so the test may place the counter anywhere it
         // needs to prove the series saturates there.
         timer.state.set_attempts(u32::MAX);
-        let _ = timer.on_disconnected(Timestamp::ZERO);
+        let _ = timer.on_disconnected(Instant::ZERO);
         assert_eq!(
             timer.attempts(),
             u32::MAX,

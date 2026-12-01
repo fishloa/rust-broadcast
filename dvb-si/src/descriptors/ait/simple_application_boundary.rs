@@ -104,7 +104,7 @@ impl Serialize for SimpleApplicationBoundaryDescriptor<'_> {
                 reason: "simple_application_boundary_descriptor body exceeds 255 bytes",
             });
         }
-        need_out(buf, len)?;
+        need_out(buf, len, "SimpleApplicationBoundaryDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, body_len)?;
         buf[HEADER_LEN] = broadcast_core::len::fit_u8(
             self.boundary_extensions.len(),

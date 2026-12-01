@@ -11,11 +11,11 @@ use rustls::{ClientConfig, ServerConfig, ServerConnection, StreamOwned};
 
 use super::rtmp_host::{PeerConfig, PlayPeer, fixture_tags};
 use super::tls_pki::{Ca, client_config};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage;
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> stage::Instant {
+    stage::Instant::from_micros(us)
 }
 
 const READ_TIMEOUT: Duration = Duration::from_millis(5);

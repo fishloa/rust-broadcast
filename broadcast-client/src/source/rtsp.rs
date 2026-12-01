@@ -27,7 +27,7 @@ use crate::source::fetch::retry::ReconnectTimer;
 use crate::source::rtsp_sdp::{ParsedSdp, SdpError, SkippedMedia, TrackInit, parse_tracks};
 use broadcast_auth::{AuthDecision, AuthState};
 use broadcast_common::backoff::mix_seed;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 
 const SCHEME_RTSPS: &str = "rtsps";
 const RTSP_DEFAULT_PORT: u16 = 554;
@@ -81,7 +81,7 @@ enum Phase {
     Connecting,
     Awaiting(Req),
     Playing,
-    Backoff(Option<Timestamp>),
+    Backoff(Option<Instant>),
     WaitingAuth(Req),
     Closed,
 }
@@ -131,19 +131,19 @@ pub(crate) struct RtspSource {
     /// that only a connection that stayed up for its healthy span restarts it
     /// (issue #2471). Reported through `attempt`, this source's own label.
     retry: ReconnectTimer,
-    connected_at: Timestamp,
-    last_byte_at: Timestamp,
-    last_sample_at: Timestamp,
+    connected_at: Instant,
+    last_byte_at: Instant,
+    last_sample_at: Instant,
     notices: crate::tshttp::notices::StallNotices,
     /// The session engine's keepalive deadline (`None` before SETUP, after
     /// TEARDOWN, or before a request was written). The interval is never
     /// computed here: `rtsp-runtime` owns the schedule, and its deadline is
-    /// carried as the [`Timestamp`] it returns so a wake computed from it can
+    /// carried as the [`Instant`] it returns so a wake computed from it can
     /// never fire before it.
-    keepalive_wake: Option<Timestamp>,
+    keepalive_wake: Option<Instant>,
     starved_data_fired: bool,
     starved_nodata_fired: bool,
-    wake_pending: Option<Timestamp>,
+    wake_pending: Option<Instant>,
     /// The host stopped reading this connection for the read-ahead gate: the
     /// stall timers are held until it resumes.
     read_paused: bool,
@@ -175,7 +175,7 @@ impl RtspSource {
         url: &Url,
         cfg: &TsConfig,
         max_redirects: u32,
-        now: Timestamp,
+        now: Instant,
         max_loss_events: core::num::NonZeroUsize,
         limits: rtsp_runtime::RtspLimits,
         max_tracks: usize,
@@ -296,7 +296,7 @@ impl RtspSource {
     /// reading this connection for the read-ahead gate. While held no stall
     /// notice, no no-data starvation and no stall reconnect can fire;
     /// releasing restarts them cleanly from `now`.
-    pub(crate) fn set_read_paused(&mut self, paused: bool, now: Timestamp) {
+    pub(crate) fn set_read_paused(&mut self, paused: bool, now: Instant) {
         if self.read_paused == paused {
             return;
         }
@@ -311,7 +311,7 @@ impl RtspSource {
         }
     }
 
-    pub(crate) fn poll(&mut self, now: Timestamp, auth: &AuthState) {
+    pub(crate) fn poll(&mut self, now: Instant, auth: &AuthState) {
         if self.phase == Phase::Closed {
             return;
         }
@@ -320,7 +320,7 @@ impl RtspSource {
         self.reconnect_if_due(now, auth);
     }
 
-    pub(crate) fn on_connected(&mut self, conn: ConnId, now: Timestamp) {
+    pub(crate) fn on_connected(&mut self, conn: ConnId, now: Instant) {
         if self.conn != Some(conn) || self.phase != Phase::Connecting {
             return;
         }
@@ -340,7 +340,7 @@ impl RtspSource {
         &mut self,
         conn: ConnId,
         bytes: &[u8],
-        now: Timestamp,
+        now: Instant,
         auth: &mut AuthState,
     ) -> bool {
         if self.conn != Some(conn) {
@@ -377,7 +377,7 @@ impl RtspSource {
 
     /// Whether the live connection ended and the next connection's media will be preceded by
     /// [`Event::Discontinuity`].
-    pub(crate) fn on_closed(&mut self, conn: ConnId, now: Timestamp) -> bool {
+    pub(crate) fn on_closed(&mut self, conn: ConnId, now: Instant) -> bool {
         if self.conn != Some(conn) {
             return false;
         }
@@ -397,7 +397,7 @@ impl RtspSource {
         }
     }
 
-    pub(crate) fn on_credentials(&mut self, now: Timestamp, auth: &AuthState) {
+    pub(crate) fn on_credentials(&mut self, now: Instant, auth: &AuthState) {
         self.stale_replayed = false;
         if let Some(creds) = auth
             .credentials()
@@ -422,7 +422,7 @@ impl RtspSource {
         }
     }
 
-    pub(crate) fn reconnect(&mut self, now: Timestamp) {
+    pub(crate) fn reconnect(&mut self, now: Instant) {
         match self.phase {
             Phase::Backoff(_) | Phase::Closed | Phase::WaitingAuth(_) => {}
             Phase::Connecting | Phase::Awaiting(_) | Phase::Playing => {
@@ -442,7 +442,7 @@ impl RtspSource {
         self.phase = Phase::Closed;
     }
 
-    pub(crate) fn sync_wake(&mut self, now: Timestamp) {
+    pub(crate) fn sync_wake(&mut self, now: Instant) {
         let Some(deadline) = self.next_deadline() else {
             return;
         };
@@ -466,7 +466,7 @@ impl RtspSource {
     ///
     /// Deadlines are `checked_add`: a deadline that ran past the last
     /// representable instant has none, so it never fires and has no wake here.
-    fn next_deadline(&self) -> Option<Timestamp> {
+    fn next_deadline(&self) -> Option<Instant> {
         match self.phase {
             Phase::Backoff(due) => due,
             Phase::Awaiting(_) | Phase::Playing => {
@@ -496,7 +496,7 @@ impl RtspSource {
         }
     }
 
-    fn backoff_after_played(&mut self, now: Timestamp) {
+    fn backoff_after_played(&mut self, now: Instant) {
         let lasted = now.saturating_sub(self.connected_at);
         let floor = self.cfg.min_reconnect_interval.saturating_sub(lasted);
         self.attempt = 0;
@@ -509,7 +509,7 @@ impl RtspSource {
         self.phase = Phase::Backoff(now.checked_add(floor));
     }
 
-    fn reconnect_if_due(&mut self, now: Timestamp, auth: &AuthState) {
+    fn reconnect_if_due(&mut self, now: Instant, auth: &AuthState) {
         if let Phase::Backoff(Some(due)) = self.phase
             && now >= due
         {
@@ -535,7 +535,7 @@ impl RtspSource {
         .map_err(|_| crate::Error::InvalidConfig(crate::error::ConfigField::RtspLimits))
     }
 
-    fn start_connect(&mut self, now: Timestamp, auth: Option<&AuthState>) {
+    fn start_connect(&mut self, now: Instant, auth: Option<&AuthState>) {
         let mut client = match Self::new_client(self.damage_policy.clone(), self.limits) {
             Ok(client) => client,
             Err(_) => {
@@ -637,7 +637,7 @@ impl RtspSource {
         }
     }
 
-    fn on_client_event(&mut self, event: ClientEvent, now: Timestamp, auth: &mut AuthState) {
+    fn on_client_event(&mut self, event: ClientEvent, now: Instant, auth: &mut AuthState) {
         match event {
             ClientEvent::AuthRetry { request, .. } => {
                 self.stale_replayed = true;
@@ -665,7 +665,7 @@ impl RtspSource {
         method: &Method,
         status: StatusCode,
         body: &[u8],
-        now: Timestamp,
+        now: Instant,
         auth: &mut AuthState,
     ) {
         if self.phase == Phase::Playing {
@@ -756,7 +756,7 @@ impl RtspSource {
         self.request_url = url;
     }
 
-    fn follow_redirect(&mut self, now: Timestamp, auth: &AuthState) {
+    fn follow_redirect(&mut self, now: Instant, auth: &AuthState) {
         let target = self.client.redirect_location().and_then(|location| {
             redirect::resolve_rtsp(
                 &self.request_url,
@@ -775,7 +775,7 @@ impl RtspSource {
         self.start_connect(now, Some(auth));
     }
 
-    fn on_unauthorized(&mut self, code: u16, req: Req, now: Timestamp, auth: &mut AuthState) {
+    fn on_unauthorized(&mut self, code: u16, req: Req, now: Instant, auth: &mut AuthState) {
         let had_credentials = auth.credentials().is_some();
         if let Some(line) = self.client.last_challenge() {
             self.challenge = Some(line.to_string());
@@ -988,7 +988,7 @@ impl RtspSource {
         self.aligner.note_rtp_info(&times);
     }
 
-    fn on_play_ok(&mut self, now: Timestamp) {
+    fn on_play_ok(&mut self, now: Instant) {
         self.note_rtp_info();
         self.phase = Phase::Playing;
         self.redirects = 0;
@@ -1011,7 +1011,7 @@ impl RtspSource {
         })
     }
 
-    fn on_media(&mut self, channel: u8, data: &[u8], now: Timestamp) {
+    fn on_media(&mut self, channel: u8, data: &[u8], now: Instant) {
         if self.phase != Phase::Playing {
             return;
         }
@@ -1152,7 +1152,7 @@ impl RtspSource {
         }
     }
 
-    fn align_and_emit(&mut self, track: TrackId, sample: Sample, now: Timestamp) {
+    fn align_and_emit(&mut self, track: TrackId, sample: Sample, now: Instant) {
         self.announce_discontinuity();
         self.announce_tracks();
         let Some(depa) = self.depa.as_ref() else {
@@ -1163,7 +1163,7 @@ impl RtspSource {
         self.emit_aligned(placed, now);
     }
 
-    fn emit_aligned(&mut self, placed: Vec<AlignOut>, now: Timestamp) {
+    fn emit_aligned(&mut self, placed: Vec<AlignOut>, now: Instant) {
         for out in placed {
             match out {
                 AlignOut::Sample(track, sample) => self.emit_sample(track, sample, now),
@@ -1188,7 +1188,7 @@ impl RtspSource {
         }
     }
 
-    fn emit_sample(&mut self, track: TrackId, sample: Sample, now: Timestamp) {
+    fn emit_sample(&mut self, track: TrackId, sample: Sample, now: Instant) {
         self.announce_discontinuity();
         self.announce_tracks();
         if !self.seen_first_sample {
@@ -1208,7 +1208,7 @@ impl RtspSource {
         });
     }
 
-    fn flush_depacketiser(&mut self, now: Timestamp) {
+    fn flush_depacketiser(&mut self, now: Instant) {
         if self.phase != Phase::Playing {
             return;
         }
@@ -1232,7 +1232,7 @@ impl RtspSource {
         self.emit_aligned(placed, now);
     }
 
-    fn run_timers(&mut self, now: Timestamp) {
+    fn run_timers(&mut self, now: Instant) {
         match self.phase {
             Phase::Awaiting(_) | Phase::Playing => {}
             _ => return,
@@ -1250,7 +1250,7 @@ impl RtspSource {
         self.send_keepalive_if_due(now);
     }
 
-    fn check_stall(&mut self, now: Timestamp) -> bool {
+    fn check_stall(&mut self, now: Instant) -> bool {
         let idle = now.saturating_sub(self.last_byte_at);
         if idle < self.cfg.stall_notice {
             return false;
@@ -1278,14 +1278,14 @@ impl RtspSource {
         self.stalled = true;
     }
 
-    fn send_keepalive_if_due(&mut self, now: Timestamp) {
+    fn send_keepalive_if_due(&mut self, now: Instant) {
         if self.phase != Phase::Playing {
             return;
         }
         if self.keepalive_wake.is_some_and(|wake| now < wake) {
             return;
         }
-        // The engine holds the activity instant as a `Timestamp`; answer it at the end of that
+        // The engine holds the activity instant as a `Instant`; answer it at the end of that
         // same reading so it cannot see the request as older than the clock it was due on.
         match self.client.handle_timeout(now) {
             Ok(Some(bytes)) => {
@@ -1308,7 +1308,7 @@ impl RtspSource {
     /// ahead of `now`; `max(now + 1)` keeps a coarse clock from waking in a
     /// loop. A `now` at the end of the clock has no next instant, so the wake
     /// never fires (`checked_add`), never a saturated one due forever.
-    fn arm_keepalive_wake(&mut self, now: Timestamp) {
+    fn arm_keepalive_wake(&mut self, now: Instant) {
         let next = now.checked_add(Duration::from_nanos(1));
         self.keepalive_wake = self
             .client
@@ -1316,23 +1316,23 @@ impl RtspSource {
             .map(|due| next.map_or(due, |next| due.max(next)));
     }
 
-    fn note_written(&mut self, now: Timestamp) {
+    fn note_written(&mut self, now: Instant) {
         self.client.mark_activity(now);
         self.arm_keepalive_wake(now);
     }
 
-    fn fail_connection(&mut self, now: Timestamp) {
+    fn fail_connection(&mut self, now: Instant) {
         self.drop_connection(true);
         self.fail_before_playing(now);
     }
 
-    fn connection_lost(&mut self, now: Timestamp) {
+    fn connection_lost(&mut self, now: Instant) {
         self.flush_depacketiser(now);
         self.drop_connection(false);
         self.after_connection_end(now);
     }
 
-    fn after_connection_end(&mut self, now: Timestamp) {
+    fn after_connection_end(&mut self, now: Instant) {
         if self.seen_first_sample {
             self.backoff_after_played(now);
         } else {
@@ -1340,7 +1340,7 @@ impl RtspSource {
         }
     }
 
-    fn fail_before_playing(&mut self, now: Timestamp) {
+    fn fail_before_playing(&mut self, now: Instant) {
         self.attempt = self.attempt.saturating_add(1);
         if self
             .cfg
@@ -1373,7 +1373,7 @@ mod tests {
             url,
             &crate::test_support::ts_http_config(),
             0,
-            Timestamp::ZERO,
+            Instant::ZERO,
             core::num::NonZeroUsize::MAX,
             crate::test_support::DEFAULT_RTSP_LIMITS,
             crate::test_support::DEFAULT_MAX_SDP_TRACKS,
@@ -1389,15 +1389,15 @@ mod tests {
         let url = Url::parse("rtsp://cam.test/live/").unwrap();
         let mut source = rtsp_source(&url);
         source.take_actions();
-        source.on_connected(ConnId::new(1), Timestamp::from_micros(u64::MAX));
+        source.on_connected(ConnId::new(1), Instant::from_micros(u64::MAX));
         source.take_actions();
         source.seen_first_sample = true;
-        source.after_connection_end(Timestamp::from_micros(u64::MAX));
+        source.after_connection_end(Instant::from_micros(u64::MAX));
 
         assert_eq!(source.phase, Phase::Backoff(None));
         assert_eq!(source.next_deadline(), None);
         source.reconnect_if_due(
-            Timestamp::from_micros(u64::MAX),
+            Instant::from_micros(u64::MAX),
             &AuthState::new(
                 url.clone(),
                 Vec::new(),
@@ -1414,7 +1414,7 @@ mod tests {
         source.take_actions();
         source.next_conn = u32::MAX;
         source.conn = Some(ConnId::new(u32::MAX));
-        source.start_connect(Timestamp::ZERO, None);
+        source.start_connect(Instant::ZERO, None);
         assert_ne!(source.conn, Some(ConnId::new(u32::MAX)));
         assert!(source.conn.is_some());
     }
@@ -1425,10 +1425,10 @@ mod tests {
         let mut source = rtsp_source(&url);
         source.conn = None;
         source.next_conn = u32::MAX;
-        source.start_connect(Timestamp::ZERO, None);
+        source.start_connect(Instant::ZERO, None);
         assert_eq!(source.conn, Some(ConnId::new(u32::MAX)));
         source.conn = None;
-        source.start_connect(Timestamp::ZERO, None);
+        source.start_connect(Instant::ZERO, None);
         assert_eq!(source.conn, Some(ConnId::new(1)));
     }
 
@@ -1460,17 +1460,17 @@ mod tests {
         let mut source = rtsp_source(&url);
         source.take_actions();
         let conn = source.conn.expect("a connecting socket");
-        source.on_connected(ConnId::new(conn.0 + 1), Timestamp::ZERO);
+        source.on_connected(ConnId::new(conn.0 + 1), Instant::ZERO);
         assert!(
             source.take_actions().is_empty(),
             "another connection's event must not start a handshake"
         );
-        source.on_connected(conn, Timestamp::ZERO);
+        source.on_connected(conn, Instant::ZERO);
         assert!(
             !source.take_actions().is_empty(),
             "the connecting socket sends DESCRIBE"
         );
-        source.on_connected(conn, Timestamp::ZERO);
+        source.on_connected(conn, Instant::ZERO);
         assert!(
             source.take_actions().is_empty(),
             "an established connection ignores a repeat on_connected"
@@ -1485,8 +1485,8 @@ mod tests {
         source.tracks.push(track_init());
         source.tracks_dirty = true;
         source.stalled = true;
-        let _ = source.notices.due(Timestamp::ZERO, 1);
-        source.keepalive_wake = Some(Timestamp::ZERO);
+        let _ = source.notices.due(Instant::ZERO, 1);
+        source.keepalive_wake = Some(Instant::ZERO);
         source.starved_data_fired = true;
         source.starved_nodata_fired = true;
         source.pre_sample.push(Event::Discontinuity);
@@ -1511,7 +1511,7 @@ mod tests {
             &url,
             &crate::test_support::ts_http_config(),
             0,
-            Timestamp::ZERO,
+            Instant::ZERO,
             core::num::NonZeroUsize::MAX,
             limits,
             crate::test_support::DEFAULT_MAX_SDP_TRACKS,
@@ -1542,7 +1542,7 @@ mod tests {
             "{events:?}"
         );
         for event in events {
-            source.on_client_event(event, Timestamp::ZERO, &mut auth);
+            source.on_client_event(event, Instant::ZERO, &mut auth);
         }
         assert_eq!(
             source.take_actions().len(),
@@ -1555,7 +1555,7 @@ mod tests {
             "the engine's cap is spent: {events:?}"
         );
         for event in events {
-            source.on_client_event(event, Timestamp::ZERO, &mut auth);
+            source.on_client_event(event, Instant::ZERO, &mut auth);
         }
         assert!(
             source.take_actions().is_empty(),
@@ -1585,7 +1585,7 @@ mod tests {
         source.on_unauthorized(
             STATUS_PROXY_AUTH_REQUIRED,
             Req::Describe,
-            Timestamp::ZERO,
+            Instant::ZERO,
             &mut auth,
         );
         assert!(source.stale_replayed);
@@ -1597,7 +1597,7 @@ mod tests {
         source.on_unauthorized(
             STATUS_PROXY_AUTH_REQUIRED,
             Req::Describe,
-            Timestamp::ZERO,
+            Instant::ZERO,
             &mut auth,
         );
         assert!(
@@ -1620,12 +1620,7 @@ mod tests {
             crate::test_support::DEFAULT_AUTH_LIMITS,
         );
         auth.set_credentials(broadcast_auth::Credentials::new("admin", "s3cret"));
-        source.on_unauthorized(
-            STATUS_UNAUTHORIZED,
-            Req::Describe,
-            Timestamp::ZERO,
-            &mut auth,
-        );
+        source.on_unauthorized(STATUS_UNAUTHORIZED, Req::Describe, Instant::ZERO, &mut auth);
         assert!(
             source.take_actions().is_empty(),
             "credentials the server already rejected are not replayed"
@@ -1645,13 +1640,13 @@ mod tests {
         source.take_actions();
         source.seen_first_sample = true;
         source.starved_nodata_fired = true;
-        source.last_byte_at = Timestamp::ZERO;
+        source.last_byte_at = Instant::ZERO;
         source.cfg.stall_notice = Duration::from_secs(5);
         source.cfg.stall_reconnect = Duration::from_secs(1_000_000);
         source.cfg.max_stall_notices_per_poll = CAP;
-        source.check_stall(Timestamp::from_micros(5_000_000));
+        source.check_stall(Instant::from_micros(5_000_000));
         let _ = source.take_events();
-        let now = Timestamp::from_micros(100_000_000);
+        let now = Instant::from_micros(100_000_000);
         source.check_stall(now);
         let notices = source
             .take_events()
@@ -1676,12 +1671,12 @@ mod tests {
         source.take_actions();
         source.seen_first_sample = true;
         source.starved_nodata_fired = true;
-        source.last_byte_at = Timestamp::ZERO;
+        source.last_byte_at = Instant::ZERO;
         source.cfg.stall_notice = Duration::from_secs(5);
         source.cfg.stall_reconnect = Duration::from_secs(1_000_000);
         let mut reported = Vec::new();
         for second in 5..=14u64 {
-            source.check_stall(Timestamp::from_micros(second * 1_000_000));
+            source.check_stall(Instant::from_micros(second * 1_000_000));
             let count = source
                 .take_events()
                 .iter()
@@ -1759,12 +1754,12 @@ mod tests {
     fn bytes_without_a_sample_starve_once_after_the_notice() {
         let url = Url::parse("rtsp://cam.test/live/").unwrap();
         let mut source = feeding_source(&url);
-        source.on_media(0, &[0xFF], Timestamp::from_micros(4_000_000));
+        source.on_media(0, &[0xFF], Instant::from_micros(4_000_000));
         assert_eq!(starved_data(&mut source), 0, "not due before the notice");
-        source.on_media(0, &[0xFF], Timestamp::from_micros(6_000_000));
+        source.on_media(0, &[0xFF], Instant::from_micros(6_000_000));
         assert_eq!(starved_data(&mut source), 1, "one notice at the deadline");
         assert!(source.starved_data_fired);
-        source.on_media(0, &[0xFF], Timestamp::from_micros(7_000_000));
+        source.on_media(0, &[0xFF], Instant::from_micros(7_000_000));
         assert_eq!(starved_data(&mut source), 0, "not repeated while starved");
     }
 

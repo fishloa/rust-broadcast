@@ -115,10 +115,10 @@ impl<'a> Sndu<'a> {
     /// CRC-32 trailer against a recomputed value (§4.6).
     pub fn parse(data: &'a [u8]) -> Result<Self> {
         need_in(data, BASE_HEADER_LEN, "SNDU base header")?;
-        let first = broadcast_core::wire::u16_at(data, D_LENGTH_OFFSET);
+        let first = broadcast_core::wire::Reader::at(data, D_LENGTH_OFFSET).u16("first")?;
         let d_bit = (first & D_BIT_MASK) != 0;
         let length = first & LENGTH_MASK;
-        let raw_type = broadcast_core::wire::u16_at(data, TYPE_FIELD_OFFSET);
+        let raw_type = broadcast_core::wire::Reader::at(data, TYPE_FIELD_OFFSET).u16("raw_type")?;
         let type_field = TypeField::from_u16(raw_type);
 
         if first == END_INDICATOR {
@@ -167,7 +167,7 @@ impl<'a> Sndu<'a> {
         }
 
         // CRC covers the whole SNDU from byte 0 up to (not including) the CRC.
-        let found = broadcast_core::wire::u32_at(data, crc_start);
+        let found = broadcast_core::wire::Reader::at(data, crc_start).u32("crc")?;
         broadcast_common::crc32_mpeg2::verify(&data[..crc_start], found, "SNDU")?;
 
         let payload = PayloadChain::parse(type_field, &data[payload_start..crc_start])?;
@@ -182,7 +182,7 @@ impl<'a> Sndu<'a> {
     /// the typed fields. Returns the number of bytes written.
     pub fn serialize_into(&self, out: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(out, total)?;
+        need_out(out, total, "Sndu")?;
 
         let length = self.length_field();
         broadcast_core::len::fit_bits(length as u64, LENGTH_BITS, "Length")?;

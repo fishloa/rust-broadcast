@@ -5,7 +5,7 @@ use core::time::Duration;
 use crate::source::fetch::retry::ReconnectTimer;
 use crate::tshttp::config::Config;
 use crate::tshttp::events::{Action, Event, StarveKind};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use http::{HeaderMap, StatusCode};
 
 /// The retry jitter's seed [`TsHttpPolicy::new`] uses: a policy takes no clock, so the seed is a
@@ -25,16 +25,16 @@ const HEADER_CONTENT_RANGE: &str = "content-range";
 
 /// The span from `from` to `to` on the monotonic clock, never negative: a clock that went
 /// backwards reads as no time passed.
-fn since(to: Timestamp, from: Timestamp) -> Duration {
+fn since(to: Instant, from: Instant) -> Duration {
     to.saturating_sub(from)
 }
 
 #[derive(Debug, Clone, Copy)]
 enum Phase {
-    Opening { open_at: Timestamp },
-    Awaiting { open_at: Timestamp },
+    Opening { open_at: Instant },
+    Awaiting { open_at: Instant },
     Playing,
-    Backoff { due: Timestamp },
+    Backoff { due: Instant },
     Ended,
 }
 
@@ -50,9 +50,9 @@ pub struct TsHttpPolicy {
     opens: u64,
     actions: VecDeque<Action>,
     events: VecDeque<Event>,
-    open_at: Timestamp,
-    last_byte_at: Timestamp,
-    last_sample_at: Timestamp,
+    open_at: Instant,
+    last_byte_at: Instant,
+    last_sample_at: Instant,
     notices: super::notices::StallNotices,
     starved_data_fired: bool,
     starved_nodata_fired: bool,
@@ -69,7 +69,7 @@ impl TsHttpPolicy {
     ///
     /// An inconsistent `config` is replaced by [`Config::clamped`] rather
     /// than rejected; call [`Config::validate`] first to detect it.
-    pub fn new(url: impl Into<String>, config: Config, now: Timestamp) -> Self {
+    pub fn new(url: impl Into<String>, config: Config, now: Instant) -> Self {
         Self::with_seed(url, config, now, RETRY_SEED)
     }
 
@@ -79,7 +79,7 @@ impl TsHttpPolicy {
     /// from one configuration replay identically unless their seeds differ: a host that runs
     /// several sessions against one origin passes each a seed mixed from its own instant, and a
     /// test that asserts an exact delay passes a fixed one.
-    pub fn with_seed(url: impl Into<String>, config: Config, now: Timestamp, seed: u64) -> Self {
+    pub fn with_seed(url: impl Into<String>, config: Config, now: Instant, seed: u64) -> Self {
         let config = config.clamped();
         // `clamped` caps the schedule at its ceiling, so it is accepted.
         let retry = ReconnectTimer::new(&config.backoff, config.healthy_connection, seed)
@@ -91,9 +91,7 @@ impl TsHttpPolicy {
         let mut c = Self {
             url: url.into(),
             config,
-            phase: Phase::Backoff {
-                due: Timestamp::ZERO,
-            },
+            phase: Phase::Backoff { due: Instant::ZERO },
             attempt: 0,
             retry,
             opens: 0,
@@ -127,7 +125,7 @@ impl TsHttpPolicy {
     }
 
     /// Response headers received (T2-T4).
-    pub fn on_response(&mut self, status: StatusCode, headers: &HeaderMap, now: Timestamp) {
+    pub fn on_response(&mut self, status: StatusCode, headers: &HeaderMap, now: Instant) {
         if !matches!(self.phase, Phase::Opening { .. }) {
             return;
         }
@@ -175,7 +173,7 @@ impl TsHttpPolicy {
     /// reading this connection. While held, no stall notice, no no-data
     /// starvation and no stall reconnect can fire; releasing restarts them
     /// cleanly from `now`.
-    pub fn set_read_paused(&mut self, paused: bool, now: Timestamp) {
+    pub fn set_read_paused(&mut self, paused: bool, now: Instant) {
         if self.read_paused == paused {
             return;
         }
@@ -314,7 +312,7 @@ impl TsHttpPolicy {
 
     /// A chunk of `len` body bytes arrived (T5, T14). `sampled` is true when
     /// the bytes produced at least one sample.
-    pub fn on_bytes(&mut self, len: usize, now: Timestamp, sampled: bool) {
+    pub fn on_bytes(&mut self, len: usize, now: Instant, sampled: bool) {
         if len == 0 || !self.accepts_bytes() {
             return;
         }
@@ -348,7 +346,7 @@ impl TsHttpPolicy {
 
     /// A sample was produced (T5): Awaiting becomes Playing and the
     /// starvation episode resets.
-    pub fn on_sample(&mut self, now: Timestamp) {
+    pub fn on_sample(&mut self, now: Instant) {
         if matches!(self.phase, Phase::Awaiting { .. }) {
             self.phase = Phase::Playing;
             self.attempt = 0;
@@ -360,16 +358,16 @@ impl TsHttpPolicy {
     }
 
     /// Body ended (T7, T8).
-    pub fn on_eof(&mut self, now: Timestamp) {
+    pub fn on_eof(&mut self, now: Instant) {
         self.on_eof_inner(now);
     }
 
     /// Connect/read failure (T4, T7, T8); handled exactly as a body end.
-    pub fn on_error(&mut self, now: Timestamp) {
+    pub fn on_error(&mut self, now: Instant) {
         self.on_eof_inner(now);
     }
 
-    fn on_eof_inner(&mut self, now: Timestamp) {
+    fn on_eof_inner(&mut self, now: Instant) {
         if matches!(self.phase, Phase::Ended) {
             return;
         }
@@ -399,7 +397,7 @@ impl TsHttpPolicy {
     /// refused response) restarts its reopen from `now` instead of from the stale instant it first
     /// raised that wait, so a host that idled reconnects from the instant it asked for, not the
     /// last one the policy happened to see. A finite source restarts from `Ended` too.
-    pub fn reconnect(&mut self, now: Timestamp) {
+    pub fn reconnect(&mut self, now: Instant) {
         self.attempt = 0;
         self.finite = false;
         self.expected_bytes = 0;
@@ -420,7 +418,7 @@ impl TsHttpPolicy {
     /// decision (T6, T12). `flush` finishes the host's demuxer, appends its
     /// events to the queue it is given and returns whether it produced a
     /// sample.
-    pub fn poll_timeout_with<F>(&mut self, now: Timestamp, mut flush: F)
+    pub fn poll_timeout_with<F>(&mut self, now: Instant, mut flush: F)
     where
         F: FnMut(&mut VecDeque<Event>) -> bool,
     {
@@ -484,7 +482,7 @@ impl TsHttpPolicy {
     ///
     /// `None` is a timer that never fires: no phase is waiting, or the timer is at the `Ended`
     /// phase, or its instant does not fit in the clock.
-    pub fn next_deadline(&self) -> Option<Timestamp> {
+    pub fn next_deadline(&self) -> Option<Instant> {
         if matches!(self.phase, Phase::Ended) {
             return None;
         }
@@ -517,7 +515,7 @@ impl TsHttpPolicy {
         }
     }
 
-    fn flush_via<F>(&mut self, flush: &mut F, now: Timestamp)
+    fn flush_via<F>(&mut self, flush: &mut F, now: Instant)
     where
         F: FnMut(&mut VecDeque<Event>) -> bool,
     {
@@ -526,7 +524,7 @@ impl TsHttpPolicy {
         }
     }
 
-    fn start_open(&mut self, now: Timestamp) {
+    fn start_open(&mut self, now: Instant) {
         self.opens = self.opens.saturating_add(1);
         self.phase = Phase::Opening { open_at: now };
         self.open_at = now;
@@ -551,7 +549,7 @@ impl TsHttpPolicy {
     /// A reopen past the end of the clock is no deadline: the policy takes no `Reconnect` action
     /// and stays in `Ended`, which arms no wake and so never reopens. A saturated action would
     /// read as due on every poll forever.
-    fn back_off(&mut self, now: Timestamp, after: Duration) {
+    fn back_off(&mut self, now: Instant, after: Duration) {
         let Some(due) = now.checked_add(after) else {
             self.phase = Phase::Ended;
             return;
@@ -560,7 +558,7 @@ impl TsHttpPolicy {
         self.phase = Phase::Backoff { due };
     }
 
-    fn fail_before_playing(&mut self, now: Timestamp) {
+    fn fail_before_playing(&mut self, now: Instant) {
         self.attempt = self.attempt.saturating_add(1);
         if self
             .config
@@ -582,7 +580,7 @@ impl TsHttpPolicy {
         self.back_off(now, after);
     }
 
-    fn played_ended(&mut self, now: Timestamp) {
+    fn played_ended(&mut self, now: Instant) {
         // A connection that played and then ended is a healthy one: the
         // failure counter restarts at its floor, and the retry series is
         // rewound rather than charged for this reconnect — its whole wait is

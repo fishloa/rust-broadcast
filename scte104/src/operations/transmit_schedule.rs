@@ -36,7 +36,7 @@ impl Serialize for TransmitSchedule {
         LEN
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, LEN)?;
+        need_out(buf, LEN, "TransmitSchedule")?;
         buf[0] = self.cancel;
         Ok(LEN)
     }

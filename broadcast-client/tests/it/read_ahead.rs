@@ -8,7 +8,7 @@ use broadcast_client::{
     Action, BufferEvent, Config, ConnId, Error, Event, PauseReason, ReadAhead, Session, Status,
 };
 use broadcast_common::clock33::{Clock27, PCR_HZ};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use url::Url;
 
 use crate::support;
@@ -16,8 +16,8 @@ use crate::support;
 /// Chunk size the tests feed, matching a typical host read.
 const CHUNK: usize = 64 * 1024;
 
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 fn milliseconds(ms: u64) -> Duration {
@@ -75,7 +75,7 @@ fn connect(session: &mut Session) -> ConnId {
     }
 }
 
-fn pump(session: &mut Session, now: Timestamp) -> Vec<Action> {
+fn pump(session: &mut Session, now: Instant) -> Vec<Action> {
     let mut actions = Vec::new();
     while let Some(action) = session.poll(now) {
         actions.push(action);

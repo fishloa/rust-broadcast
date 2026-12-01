@@ -3,7 +3,7 @@
 extern crate alloc;
 use alloc::string::String;
 use alloc::vec::Vec;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use http::{HeaderMap, StatusCode};
 
 use url::Url;
@@ -130,7 +130,7 @@ pub struct CookieWatch {
 
 impl CookieWatch {
     /// The cookies this watch sees, as `(name, value)`.
-    pub fn cookies(&self, now: Timestamp) -> Vec<(String, String)> {
+    pub fn cookies(&self, now: Instant) -> Vec<(String, String)> {
         self.jar.export(now.as_micros())
     }
 }
@@ -203,12 +203,12 @@ impl AuthState {
     }
 
     /// Store the `Set-Cookie` lines of a response; ignored unless the response is from the origin.
-    pub fn receive_cookies(&mut self, url: &Url, headers: &HeaderMap, now: Timestamp) {
+    pub fn receive_cookies(&mut self, url: &Url, headers: &HeaderMap, now: Instant) {
         self.jar.receive(url, headers, now.as_micros());
     }
 
     /// Live cookies as `(name, value)` for persistence.
-    pub fn cookies(&self, now: Timestamp) -> Vec<(String, String)> {
+    pub fn cookies(&self, now: Instant) -> Vec<(String, String)> {
         self.jar.export(now.as_micros())
     }
 
@@ -298,7 +298,7 @@ impl AuthState {
     }
 
     /// Request headers for a URL.
-    pub fn request_headers(&mut self, url: &Url, now: Timestamp) -> Vec<(String, String)> {
+    pub fn request_headers(&mut self, url: &Url, now: Instant) -> Vec<(String, String)> {
         let now_us = now.as_micros();
         let same_origin = broadcast_common::url_ref::same_origin(url, &self.origin);
         let mut headers: Vec<(String, String)> = if same_origin {
@@ -479,10 +479,10 @@ mod tests {
         let mut auth = AuthState::new(origin.clone(), vec![], TEST_LIMITS);
         auth.set_credentials(Credentials::bearer("secret-token"));
         let same = Url::parse("http://example/other.ts").unwrap();
-        let h = auth.request_headers(&same, Timestamp::from_micros(0));
+        let h = auth.request_headers(&same, Instant::from_micros(0));
         assert!(h.iter().any(|(k, v)| k.eq_ignore_ascii_case("authorization") && v == "Bearer secret-token"));
         let other = Url::parse("http://other.example/live.ts").unwrap();
-        let h2 = auth.request_headers(&other, Timestamp::from_micros(0));
+        let h2 = auth.request_headers(&other, Instant::from_micros(0));
         assert!(
             !h2.iter()
                 .any(|(k, _)| k.eq_ignore_ascii_case("authorization"))
@@ -503,17 +503,17 @@ mod tests {
                 .map(|(_, v)| v)
         };
         assert_eq!(
-            authorization(auth.request_headers(&origin, Timestamp::from_micros(0))),
+            authorization(auth.request_headers(&origin, Instant::from_micros(0))),
             None
         );
         auth.preauthorize_basic();
         assert_eq!(
-            authorization(auth.request_headers(&origin, Timestamp::from_micros(0))).as_deref(),
+            authorization(auth.request_headers(&origin, Instant::from_micros(0))).as_deref(),
             Some("Basic dXNlcjpwYXNz")
         );
         let other = Url::parse("http://other.example/live.ts").unwrap();
         assert_eq!(
-            authorization(auth.request_headers(&other, Timestamp::from_micros(0))),
+            authorization(auth.request_headers(&other, Instant::from_micros(0))),
             None
         );
     }
@@ -530,7 +530,7 @@ mod tests {
         let mut copy = auth.clone();
         assert_eq!(copy.credentials(), auth.credentials());
         assert!(
-            copy.request_headers(&origin, Timestamp::from_micros(0))
+            copy.request_headers(&origin, Instant::from_micros(0))
                 .iter()
                 .all(|(k, _)| !k.eq_ignore_ascii_case("authorization"))
         );
@@ -564,7 +564,7 @@ mod tests {
         );
         auth.seed_cookies(&[("sid".to_string(), "real".to_string())]);
         auth.set_credentials(Credentials::bearer("tok"));
-        let headers = auth.request_headers(&origin, Timestamp::from_micros(0));
+        let headers = auth.request_headers(&origin, Instant::from_micros(0));
         let named = |n: &str| -> Vec<&str> {
             headers
                 .iter()
@@ -583,7 +583,7 @@ mod tests {
         );
         assert!(
             no_creds
-                .request_headers(&origin, Timestamp::from_micros(0))
+                .request_headers(&origin, Instant::from_micros(0))
                 .iter()
                 .all(|(k, _)| !k.eq_ignore_ascii_case("authorization"))
         );

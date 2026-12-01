@@ -9,7 +9,7 @@ use broadcast_client::{
     Session, SourceKind, SrtEntropySeed, TrackId, TransportError,
 };
 use broadcast_common::clock33::Clock27;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use libfuzzer_sys::fuzz_target;
 
 const URLS: [&str; 5] = [
@@ -310,7 +310,7 @@ struct RtpSeed {
 /// Packetise every track of `tracks` with the RTP packetiser stage, one track at
 /// a time: each track's whole packet list, plus its SDP media section.
 fn packetise(tracks: &[SeedTrack]) -> (Vec<sdp_types::Media>, Vec<Vec<Vec<u8>>>) {
-    use broadcast_common::stage::Stage as _;
+    use broadcast_core::stage::Stage as _;
     use transmux::mux_stage::{MuxInput, MuxOutput};
     let mut medias: Vec<sdp_types::Media> = Vec::new();
     let mut streams: Vec<Vec<Vec<u8>>> = Vec::new();
@@ -320,7 +320,7 @@ fn packetise(tracks: &[SeedTrack]) -> (Vec<sdp_types::Media>, Vec<Vec<Vec<u8>>>)
             .with_ssrc(RTP_SSRC)
             .with_stap_a_parameter_sets(false);
         stage
-            .feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)
+            .feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)
             .expect("announce track");
         let mut packets: Vec<Vec<u8>> = Vec::new();
         let drain = |stage: &mut transmux::RtpPacketiserStage, packets: &mut Vec<Vec<u8>>| {
@@ -336,7 +336,7 @@ fn packetise(tracks: &[SeedTrack]) -> (Vec<sdp_types::Media>, Vec<Vec<Vec<u8>>>)
                         track: spec.track_id,
                         sample: sample.clone(),
                     },
-                    Timestamp::ZERO,
+                    Instant::ZERO,
                 )
                 .expect("feed sample");
             drain(&mut stage, &mut packets);
@@ -433,7 +433,7 @@ fn seed_frame(cursors: &mut [usize; RTP_TRACKS], chunk: &[u8]) -> Vec<u8> {
 }
 
 fn player(session: &mut Session, now: u64, chunk: &[u8]) {
-    let at = Timestamp::from_micros(now);
+    let at = Instant::from_micros(now);
     let byte = |i: usize| chunk.get(i).copied().unwrap_or(0);
     match byte(2) % 5 {
         0 => {
@@ -464,7 +464,7 @@ fn storm(session: &mut Session, watch: &mut Watch, now: u64, chunk: &[u8]) {
     let byte = |i: usize| usize::from(chunk.get(i).copied().unwrap_or(0));
     if byte(3) % 3 != 0 {
         let _ = session.set_credentials(
-            Timestamp::from_micros(now),
+            Instant::from_micros(now),
             Credentials::new("user", "pass"),
         );
     }
@@ -502,7 +502,7 @@ fn storm(session: &mut Session, watch: &mut Watch, now: u64, chunk: &[u8]) {
                 conn,
                 code(status),
                 &header_map(&headers),
-                Timestamp::from_micros(now),
+                Instant::from_micros(now),
             );
         }
     }
@@ -518,7 +518,7 @@ fn storm(session: &mut Session, watch: &mut Watch, now: u64, chunk: &[u8]) {
 
 fn finish(session: &mut Session, watch: &mut Watch, now: u64) {
     if !watch.closed {
-        session.close(Timestamp::from_micros(now));
+        session.close(Instant::from_micros(now));
         watch.closed = true;
     }
     watch.actions(session, now);
@@ -529,7 +529,7 @@ fn finish(session: &mut Session, watch: &mut Watch, now: u64) {
         watch.live
     );
     assert!(
-        session.poll(Timestamp::from_micros(now)).is_none(),
+        session.poll(Instant::from_micros(now)).is_none(),
         "action after drained close()"
     );
 }
@@ -557,7 +557,7 @@ impl Watch {
                 assert!(now == u64::MAX, "runaway action loop at {now}");
                 break;
             }
-            let Some(action) = session.poll(Timestamp::from_micros(now)) else {
+            let Some(action) = session.poll(Instant::from_micros(now)) else {
                 break;
             };
             steps += 1;
@@ -663,7 +663,7 @@ fn body_for(url: &str, encrypted: bool, chunk: &[u8]) -> Vec<u8> {
 }
 
 fn serve(session: &mut Session, watch: &mut Watch, now: u64, encrypted: bool, chunk: &[u8]) {
-    let at = Timestamp::from_micros(now);
+    let at = Instant::from_micros(now);
     for (conn, url) in watch.actions(session, now) {
         session.on_response(conn, http::StatusCode::OK, &http::HeaderMap::new(), at);
         let body = body_for(&url, encrypted, chunk);
@@ -748,7 +748,7 @@ fn wall_clock(session: &mut Session, now: u64, chunk: &[u8]) {
     let unix = WALL_UNIX_US[byte(4) % WALL_UNIX_US.len()];
     let read = i64::try_from(unix).unwrap_or(i64::MAX);
     session.set_wall_clock(
-        Timestamp::from_micros(mono),
+        Instant::from_micros(mono),
         jiff::Timestamp::from_microsecond(read).unwrap_or(jiff::Timestamp::UNIX_EPOCH),
     );
 }
@@ -760,7 +760,7 @@ fn split_header(data: &[u8]) -> (&[u8], &[u8]) {
 fn drive(url: &str, data: &[u8]) {
     let (header, data) = split_header(data);
     let config = config_from(header);
-    let mut session = match Session::open(Url::parse(url).unwrap(), config, Timestamp::ZERO) {
+    let mut session = match Session::open(Url::parse(url).unwrap(), config, Instant::ZERO) {
         Ok(s) => s,
         Err(_) => return,
     };
@@ -782,12 +782,12 @@ fn drive(url: &str, data: &[u8]) {
                     } else {
                         chunk
                     };
-                    session.on_data(conn, slice, Timestamp::from_micros(now));
+                    session.on_data(conn, slice, Instant::from_micros(now));
                 }
             }
             2 => {
                 if let Some(conn) = conn {
-                    session.on_closed(conn, None, Timestamp::from_micros(now));
+                    session.on_closed(conn, None, Instant::from_micros(now));
                     watch.host_closed(conn);
                 }
             }
@@ -797,9 +797,9 @@ fn drive(url: &str, data: &[u8]) {
                 } else {
                     Credentials::new("user", "pass")
                 };
-                let _ = session.set_credentials(Timestamp::from_micros(now), creds);
+                let _ = session.set_credentials(Instant::from_micros(now), creds);
             }
-            4 => session.reconnect(Timestamp::from_micros(now)),
+            4 => session.reconnect(Instant::from_micros(now)),
             5 => {
                 if let Some(conn) = conn {
                     let status = STATUS_CODES[second % STATUS_CODES.len()];
@@ -831,7 +831,7 @@ fn drive(url: &str, data: &[u8]) {
                         conn,
                         code(status),
                         &header_map(&headers),
-                        Timestamp::from_micros(now),
+                        Instant::from_micros(now),
                     );
                 }
             }
@@ -842,20 +842,20 @@ fn drive(url: &str, data: &[u8]) {
                         Some(TransportError::Other {
                             reason: "reset".to_string(),
                         }),
-                        Timestamp::from_micros(now),
+                        Instant::from_micros(now),
                     );
                     watch.host_closed(conn);
                 }
             }
             7 => {
-                let _ = session.select_variant(Timestamp::from_micros(now), second);
+                let _ = session.select_variant(Instant::from_micros(now), second);
             }
             8 => serve(&mut session, &mut watch, now, true, chunk),
             10 => player(&mut session, now, chunk),
             11 => storm(&mut session, &mut watch, now, chunk),
             _ => {
                 let _ = session.select_audio_rendition(
-                    Timestamp::from_micros(now),
+                    Instant::from_micros(now),
                     chunk
                         .get(1)
                         .copied()
@@ -865,7 +865,7 @@ fn drive(url: &str, data: &[u8]) {
             }
         }
         if pick == u8::MAX {
-            session.close(Timestamp::from_micros(now));
+            session.close(Instant::from_micros(now));
             watch.closed = true;
         }
         for (conn, _) in watch.actions(&mut session, now) {
@@ -929,7 +929,7 @@ fn rtsp_pump(
             assert!(now == u64::MAX, "runaway action loop at {now}");
             break;
         }
-        let Some(action) = session.poll(Timestamp::from_micros(now)) else {
+        let Some(action) = session.poll(Instant::from_micros(now)) else {
             break;
         };
         steps += 1;
@@ -942,9 +942,9 @@ fn rtsp_pump(
             }
             Action::Send { conn, bytes } => {
                 let reply = rtsp_reply(&bytes, status);
-                session.on_data(conn, &reply, Timestamp::from_micros(now));
+                session.on_data(conn, &reply, Instant::from_micros(now));
                 if !tail.is_empty() {
-                    session.on_data(conn, tail, Timestamp::from_micros(now));
+                    session.on_data(conn, tail, Instant::from_micros(now));
                 }
             }
             Action::Close { conn } => {
@@ -961,7 +961,7 @@ fn drive_rtsp(url: &str, data: &[u8]) {
     let mut session = match Session::open(
         Url::parse(url).unwrap(),
         config_from(header),
-        Timestamp::ZERO,
+        Instant::ZERO,
     ) {
         Ok(s) => s,
         Err(_) => return,
@@ -982,12 +982,12 @@ fn drive_rtsp(url: &str, data: &[u8]) {
             2 => {
                 if let Some(conn) = conn {
                     let frame = seed_frame(&mut cursors, chunk);
-                    session.on_data(conn, &frame, Timestamp::from_micros(now));
+                    session.on_data(conn, &frame, Instant::from_micros(now));
                 }
             }
             3 => {
                 if let Some(conn) = conn {
-                    session.on_data(conn, chunk, Timestamp::from_micros(now));
+                    session.on_data(conn, chunk, Instant::from_micros(now));
                 }
             }
             4 => {
@@ -995,30 +995,30 @@ fn drive_rtsp(url: &str, data: &[u8]) {
                     let error = (second % 2 == 0).then(|| TransportError::Other {
                         reason: "reset".to_string(),
                     });
-                    session.on_closed(conn, error, Timestamp::from_micros(now));
+                    session.on_closed(conn, error, Instant::from_micros(now));
                     watch.live.remove(&conn);
                 }
             }
             5 => {
                 let _ = session
-                    .set_credentials(Timestamp::from_micros(now), Credentials::new("u", "p"));
+                    .set_credentials(Instant::from_micros(now), Credentials::new("u", "p"));
             }
-            6 => session.reconnect(Timestamp::from_micros(now)),
+            6 => session.reconnect(Instant::from_micros(now)),
             7 => now = now.saturating_add(TIMER_JUMP_US),
             8 => {
                 if let Some(conn) = conn {
                     for _ in 0..=second % MAX_PACKET_RUN {
                         let frame = seed_frame(&mut cursors, &[chunk[0], 0, 1, 0, 0, 1]);
-                        session.on_data(conn, &frame, Timestamp::from_micros(now));
+                        session.on_data(conn, &frame, Instant::from_micros(now));
                         let frame = seed_frame(&mut cursors, &[chunk[0], 1, 1, 0, 0, 1]);
-                        session.on_data(conn, &frame, Timestamp::from_micros(now));
+                        session.on_data(conn, &frame, Instant::from_micros(now));
                     }
                 }
             }
             _ => player(&mut session, now, chunk),
         }
         if pick == u8::MAX {
-            session.close(Timestamp::from_micros(now));
+            session.close(Instant::from_micros(now));
             watch.closed = true;
         }
         rtsp_pump(&mut session, &mut watch, now, &mut conns, 200, chunk);
@@ -1036,7 +1036,7 @@ fn datagram_pump(session: &mut Session, watch: &mut Watch, now: u64, conn: &mut 
             assert!(now == u64::MAX, "runaway action loop at {now}");
             break;
         }
-        let Some(action) = session.poll(Timestamp::from_micros(now)) else {
+        let Some(action) = session.poll(Instant::from_micros(now)) else {
             break;
         };
         steps += 1;
@@ -1089,7 +1089,7 @@ fn drive_datagram(url: &str, data: &[u8]) {
     let mut session = match Session::open(
         Url::parse(url).unwrap(),
         config_from(header),
-        Timestamp::ZERO,
+        Instant::ZERO,
     ) {
         Ok(s) => s,
         Err(_) => return,
@@ -1110,9 +1110,9 @@ fn drive_datagram(url: &str, data: &[u8]) {
             0 | 1 => {
                 if let Some(c) = conn {
                     if srt {
-                        session.on_data(c, &srt_like(chunk, second), Timestamp::from_micros(now));
+                        session.on_data(c, &srt_like(chunk, second), Instant::from_micros(now));
                     } else {
-                        session.on_data(c, chunk, Timestamp::from_micros(now));
+                        session.on_data(c, chunk, Instant::from_micros(now));
                     }
                 }
             }
@@ -1124,14 +1124,14 @@ fn drive_datagram(url: &str, data: &[u8]) {
                     } else {
                         seed_datagram(rtp, seq, second % 2, &mut cursor)
                     };
-                    session.on_data(c, &d, Timestamp::from_micros(now));
+                    session.on_data(c, &d, Instant::from_micros(now));
                 }
             }
             5 => {
                 if let Some(c) = conn {
                     seq = seq.wrapping_add(u16::from(second) + 2);
                     let d = seed_datagram(rtp, seq, second % 2, &mut cursor);
-                    session.on_data(c, &d, Timestamp::from_micros(now));
+                    session.on_data(c, &d, Instant::from_micros(now));
                 }
             }
             6 => {
@@ -1139,15 +1139,15 @@ fn drive_datagram(url: &str, data: &[u8]) {
                     let error = (second % 2 == 0).then(|| TransportError::Other {
                         reason: "reset".to_string(),
                     });
-                    session.on_closed(c, error, Timestamp::from_micros(now));
+                    session.on_closed(c, error, Instant::from_micros(now));
                     watch.live.remove(&c);
                 }
             }
-            7 => session.reconnect(Timestamp::from_micros(now)),
+            7 => session.reconnect(Instant::from_micros(now)),
             _ => now = now.saturating_add(TIMER_JUMP_US),
         }
         if pick == u8::MAX {
-            session.close(Timestamp::from_micros(now));
+            session.close(Instant::from_micros(now));
             watch.closed = true;
         }
         datagram_pump(&mut session, &mut watch, now, &mut conn);
@@ -1165,7 +1165,7 @@ fn drive_datagram(url: &str, data: &[u8]) {
 fn drive_ts_http(data: &[u8]) {
     let mut config = config_from(&[]);
     config.kind = SourceKind::TsHttp;
-    let mut session = match Session::open(Url::parse(TS_HTTP_URL).unwrap(), config, Timestamp::ZERO)
+    let mut session = match Session::open(Url::parse(TS_HTTP_URL).unwrap(), config, Instant::ZERO)
     {
         Ok(s) => s,
         Err(_) => return,
@@ -1194,18 +1194,18 @@ fn drive_ts_http(data: &[u8]) {
                         conn,
                         code(status),
                         &header_map(&headers),
-                        Timestamp::from_micros(now),
+                        Instant::from_micros(now),
                     );
                 }
             }
             1 => {
                 if let Some(conn) = conn {
-                    session.on_data(conn, chunk, Timestamp::from_micros(now));
+                    session.on_data(conn, chunk, Instant::from_micros(now));
                 }
             }
             2 => {
                 if let Some(conn) = conn {
-                    session.on_closed(conn, None, Timestamp::from_micros(now));
+                    session.on_closed(conn, None, Instant::from_micros(now));
                     watch.host_closed(conn);
                 }
             }
@@ -1216,12 +1216,12 @@ fn drive_ts_http(data: &[u8]) {
                         Some(TransportError::Other {
                             reason: "reset".to_string(),
                         }),
-                        Timestamp::from_micros(now),
+                        Instant::from_micros(now),
                     );
                     watch.host_closed(conn);
                 }
             }
-            4 => session.reconnect(Timestamp::from_micros(now)),
+            4 => session.reconnect(Instant::from_micros(now)),
             _ => {
                 if let Some(conn) = conn {
                     session.on_connected(conn);

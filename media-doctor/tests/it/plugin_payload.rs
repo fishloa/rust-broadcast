@@ -15,7 +15,7 @@
 use std::process::Command;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use broadcast_core::timescale::Timescale;
 use test_harness::collect::drive;
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
@@ -56,7 +56,7 @@ fn build_ts(packets: &[Vec<u8>]) -> Vec<u8> {
         .collect();
     let media = Media::new(vec![Track::new(spec, samples)], timescale());
     let mut stage = TsMuxStage::new(None, u64::MAX);
-    let outputs = drive(&mut stage, &media, Timestamp::ZERO).expect("mux the data track");
+    let outputs = drive(&mut stage, &media, Instant::ZERO).expect("mux the data track");
     let mut ts = Vec::new();
     for output in outputs {
         if let MuxOutput::Bytes(bytes) = output {

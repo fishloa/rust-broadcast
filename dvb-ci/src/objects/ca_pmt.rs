@@ -267,7 +267,8 @@ impl<'a> Parse<'a> for CaPmt<'a> {
         let (length_form, body) = super::parse_apdu_header(bytes, tag::CA_PMT, "ca_pmt")?;
         need_in(body, CA_PMT_PREFIX, "ca_pmt prefix")?;
         let list_management = CaPmtListManagement::from_u8(body[LIST_MANAGEMENT_OFFSET]);
-        let program_number = broadcast_core::wire::u16_at(body, PROGRAM_NUMBER_OFFSET);
+        let program_number =
+            broadcast_core::wire::Reader::at(body, PROGRAM_NUMBER_OFFSET).u16("program_number")?;
         let version_number =
             (body[VERSION_BYTE_OFFSET] >> VERSION_NUMBER_SHIFT) & VERSION_NUMBER_MASK;
         let current_next_indicator = (body[VERSION_BYTE_OFFSET] & CURRENT_NEXT_INDICATOR_MASK) != 0;
@@ -480,7 +481,7 @@ pub(crate) fn write_info_block(
     if len == 0 {
         return Ok(0);
     }
-    need_out(buf, len)?;
+    need_out(buf, len, "write_info_block")?;
     // Table 25: `ca_pmt_cmd_id` is present exactly when the info block is
     // (`program_info_length`/`ES_info_length != 0`, which is why `len > 0`
     // here). A caller that hand-builds a non-empty descriptor loop without a

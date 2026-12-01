@@ -10,15 +10,15 @@
 mod support;
 
 use broadcast_client::{Action, Event, Session};
-use broadcast_common::stage::Timestamp;
 use broadcast_core::damage::DamagePolicy;
+use broadcast_core::stage::Instant;
 use http::{HeaderMap, StatusCode};
 use url::Url;
 
 const TS_PACKET: usize = 188;
 
-fn now(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn now(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 /// The fixture with two consecutive packets of its busiest PID deleted past

@@ -13,7 +13,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use broadcast_hls::{MasterPlaylist, MediaType};
 use bytes::Bytes;
 use hls_runtime::server::{
@@ -131,7 +131,7 @@ fn publish_vtt(w: &SegmentWriter, seq: u32) {
         )),
         SegmentSeq::new(seq),
         Duration::from_secs(4),
-        Timestamp::from_nanos(0),
+        Instant::from_nanos(0),
         false,
     ))
     .expect("monotonic sequence number");
@@ -143,8 +143,8 @@ fn playlist_of(origin: &HlsOrigin, query: BlockingQuery) -> EgressResponse<HlsBo
             track_id: DEFAULT_TRACK_ID,
             query,
         },
-        Timestamp::from_nanos(1),
-        AwaitPolicy::new(Timestamp::from_nanos(60_000_000_000)),
+        Instant::from_nanos(1),
+        AwaitPolicy::new(Instant::from_nanos(60_000_000_000)),
     )
 }
 
@@ -317,7 +317,7 @@ fn w_ts(w: &SegmentWriter, seq: u32) {
         Bytes::from(vec![0x47; 188]),
         SegmentSeq::new(seq),
         Duration::from_secs(4),
-        Timestamp::from_nanos(0),
+        Instant::from_nanos(0),
         false,
     ))
     .expect("monotonic sequence number");
@@ -415,8 +415,8 @@ fn webvtt_part_resource_is_served_and_awaited() {
             HlsRequest::Resource {
                 name: name.to_string(),
             },
-            Timestamp::from_nanos(1),
-            AwaitPolicy::new(Timestamp::from_nanos(60_000_000_000)),
+            Instant::from_nanos(1),
+            AwaitPolicy::new(Instant::from_nanos(60_000_000_000)),
         )
     };
     assert!(matches!(fetch(&uri), EgressResponse::Ready { .. }));

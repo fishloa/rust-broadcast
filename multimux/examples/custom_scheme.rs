@@ -66,7 +66,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use transmux::TrackId;
 
-use broadcast_common::{Demand, Stage, Timestamp};
+use broadcast_core::stage::{Demand, Instant, Stage};
 use media_plane::ingress::{
     Dialer, HandshakePolicy, IngestDriver, IngestSession, ProgramId, SessionEvent,
 };
@@ -143,7 +143,7 @@ impl Stage for DemoSession {
         Demand::new(1)
     }
 
-    fn feed(&mut self, _input: &[u8], _now: Timestamp) -> Result<(), Infallible> {
+    fn feed(&mut self, _input: &[u8], _now: Instant) -> Result<(), Infallible> {
         if !self.sent {
             self.sent = true;
             self.pending.push_back(SessionEvent::NewProgram {
@@ -241,7 +241,7 @@ async fn run_demo(route_handle: Arc<RouteHandle>) -> multimux::Result<()> {
     });
     // A generous handshake bound; a real scheme would derive this from its
     // own configured connect timeout.
-    let handshake = HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX));
+    let handshake = HandshakePolicy::establish_by(Instant::from_nanos(u64::MAX));
     let mut driver: IngestDriver<DemoSession> = IngestDriver::new(
         session,
         media_plane::IngestConfig::new(handshake, trunk_config, nz(4)),
@@ -255,7 +255,7 @@ async fn run_demo(route_handle: Arc<RouteHandle>) -> multimux::Result<()> {
     // `subscribe_from_backlog` (issue #808), which replays whatever backlog
     // is already resident in the ring rather than starting from "now" — so
     // this single feed's samples are not lost.
-    driver.feed(&[], Timestamp::from_nanos(0));
+    driver.feed(&[], Instant::from_nanos(0));
     advance_route(&mut driver, &route_handle, &mut progress).await;
 
     // Nothing more to send: end the session cleanly and flush the trailing

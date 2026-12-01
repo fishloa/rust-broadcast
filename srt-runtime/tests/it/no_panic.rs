@@ -6,7 +6,7 @@
 //! needed for this smoke-level gate), seeded from a fixed constant, so the
 //! test is reproducible.
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use core::time::Duration;
 
 use srt_runtime::arq::{Receiver, Sender};
@@ -172,7 +172,7 @@ fn no_panic_on_arbitrary_input() {
 fn no_panic_and_bounded_state_on_hostile_engine_input() {
     const WINDOW: u32 = 8192;
     let mut rng = XorShift(0xBAD5_EED5_0FF1_CE01);
-    let mut now = Timestamp::ZERO;
+    let mut now = Instant::ZERO;
 
     // --- ARQ receiver: any sequence number, any (non-monotonic) clock. ---
     let mut receiver = Receiver::new(0xAAAA, 77, WINDOW);
@@ -205,7 +205,7 @@ fn no_panic_and_bounded_state_on_hostile_engine_input() {
     const SENT: u32 = 200;
     for seq in 0..SENT {
         sender
-            .on_data(seq, seq, b"payload", Timestamp::ZERO)
+            .on_data(seq, seq, b"payload", Instant::ZERO)
             .expect("in-range numbers");
     }
     let mut raw = [0u8; MAX_LEN];
@@ -220,7 +220,7 @@ fn no_panic_and_bounded_state_on_hostile_engine_input() {
             sender.on_nak(&nak);
         }
         if rng.next_u64().is_multiple_of(16) {
-            let _ = sender.tick(Timestamp::from_millis(1));
+            let _ = sender.tick(Instant::from_millis(1));
         }
         if rng.next_u64().is_multiple_of(64) {
             let cif = AckCif::Light {
@@ -233,7 +233,7 @@ fn no_panic_and_bounded_state_on_hostile_engine_input() {
                     dest_socket_id: SocketId::CONNECTION_REQUEST,
                     cif,
                 },
-                Timestamp::ZERO,
+                Instant::ZERO,
             );
         }
         assert!(sender.buffered_count() <= SENT as usize);
@@ -242,7 +242,7 @@ fn no_panic_and_bounded_state_on_hostile_engine_input() {
 
     // --- TSBPD: arbitrary sequence numbers and timestamps (including wraps). ---
     let mut tsbpd = TsbpdScheduler::new(0, -1_000, Duration::from_millis(120), 0, true, None);
-    let mut clock = Timestamp::ZERO;
+    let mut clock = Instant::ZERO;
     for _ in 0..ITERATIONS {
         clock = clock.saturating_add(Duration::from_micros(rng.next_u64() % 5_000));
         let seq = (rng.next_u64() as u32) & 0x7FFF_FFFF;

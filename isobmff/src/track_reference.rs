@@ -120,7 +120,7 @@ impl Serialize for TrackReferenceBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TrackReferenceBox")?;
         let mut cursor = crate::box_types::write_box_header(buf, &TREF, need)?;
         for reference in &self.references {
             let len = BOX_HEADER_MIN_SIZE + reference.track_ids.len() * TRACK_ID_LEN;

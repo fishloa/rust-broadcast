@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use test_fixtures::process::tool_available;
 
-use broadcast_common::units::NANOS_PER_SEC;
+use broadcast_core::units::NANOS_PER_SEC;
 use broadcast_hls::MasterPlaylist;
 use bytes::Bytes;
 use hls_runtime::server::{HlsOrigin, HlsOriginConfig};
@@ -184,7 +184,7 @@ fn ts_origin_fed_with(
     for (_, id, sample) in timeline {
         feed_ts(&mut segmenter, id, sample);
     }
-    broadcast_common::Stage::finish(&mut segmenter).expect("finish");
+    broadcast_core::stage::Stage::finish(&mut segmenter).expect("finish");
 
     let trunk = Trunk::new(
         test_harness::plane::trunk_config()
@@ -220,7 +220,7 @@ fn ts_origin_fed_with(
                 segment.bytes,
                 SegmentSeq::new(u32::try_from(n + 1).unwrap()),
                 duration,
-                broadcast_common::Timestamp::from_nanos(start),
+                broadcast_core::stage::Instant::from_nanos(start),
                 false,
             ))
             .expect("monotonic");
@@ -416,7 +416,7 @@ fn video_piece(
         }
         feed_ts(&mut segmenter, track.spec.track_id, sample);
     }
-    broadcast_common::Stage::finish(&mut segmenter).expect("finish");
+    broadcast_core::stage::Stage::finish(&mut segmenter).expect("finish");
     let cut: Vec<_> = ts_segments(&mut segmenter)
         .into_iter()
         .map(|segment| (segment.bytes.to_vec(), seg_duration(&segment)))
@@ -470,7 +470,9 @@ impl Feed {
                     Bytes::from(bytes.clone()),
                     SegmentSeq::new(self.next),
                     *duration,
-                    broadcast_common::Timestamp::from_nanos(u64::from(self.next) * NANOS_PER_SEC),
+                    broadcast_core::stage::Instant::from_nanos(
+                        u64::from(self.next) * NANOS_PER_SEC,
+                    ),
                     false,
                 ))
                 .expect("monotonic");
@@ -556,10 +558,10 @@ fn feed_ts(
     track: transmux::TrackId,
     sample: transmux::Sample,
 ) {
-    broadcast_common::Stage::feed(
+    broadcast_core::stage::Stage::feed(
         seg,
         transmux::mux_stage::MuxInput::Sample { track, sample },
-        broadcast_common::Timestamp::ZERO,
+        broadcast_core::stage::Instant::ZERO,
     )
     .expect("feed sample");
 }
@@ -569,7 +571,7 @@ fn ts_segments(
     seg: &mut transmux::ts_hls::StreamingTsHlsSegmenter,
 ) -> Vec<transmux::mux_stage::SegmentOut> {
     let mut out = Vec::new();
-    while let Some(item) = broadcast_common::Stage::poll(seg) {
+    while let Some(item) = broadcast_core::stage::Stage::poll(seg) {
         if let transmux::mux_stage::MuxOutput::Segment(segment) = item {
             out.push(*segment);
         }

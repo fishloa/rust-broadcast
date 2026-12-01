@@ -10,8 +10,8 @@
 
 use std::collections::BTreeMap;
 
-use broadcast_common::Stage;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
+use broadcast_core::stage::Stage;
 use broadcast_core::timescale::Timescale;
 use transmux::{
     AbandonReason, AfdPersistence, DegradationRecord, DemuxEvent, GaplessSignal, InputDegradation,
@@ -208,7 +208,7 @@ where
 pub fn drive<S>(
     stage: &mut S,
     media: &Collected,
-    now: Timestamp,
+    now: Instant,
 ) -> Result<Vec<transmux::mux_stage::MuxOutput>, S::Error>
 where
     S: for<'a> Stage<In<'a> = transmux::mux_stage::MuxInput, Out = transmux::mux_stage::MuxOutput>,
@@ -452,7 +452,7 @@ fn drive_seekable(
                 offset,
                 bytes: slice.to_vec().into(),
             },
-            broadcast_common::stage::Timestamp::ZERO,
+            broadcast_core::stage::Instant::ZERO,
         )?;
     }
     demux.finish()
@@ -473,7 +473,7 @@ fn drive_sequential(
         let take = want.min(chunk).min(bytes.len() - offset);
         demux.feed(
             transmux::mp4_demux::Mp4Input::Next(&bytes[offset..offset + take]),
-            broadcast_common::stage::Timestamp::ZERO,
+            broadcast_core::stage::Instant::ZERO,
         )?;
         offset += take;
     }
@@ -562,7 +562,7 @@ pub fn media_from_ps_with_policy(
     let chunk = chunk.max(1);
     let mut demux = transmux::StreamingPsDemux::new(ps_limits()).with_damage_policy(policy);
     for piece in bytes.chunks(chunk) {
-        demux.feed(piece, broadcast_common::stage::Timestamp::ZERO)?;
+        demux.feed(piece, broadcast_core::stage::Instant::ZERO)?;
     }
     demux.finish()?;
     let mut events = Vec::new();
@@ -885,17 +885,17 @@ fn drive_splice(
         );
         let split = slice.split_index.min(base_track.samples.len());
         for sample in &base_track.samples[..split] {
-            stage.feed((slice.track_id, sample.clone()), Timestamp::ZERO)?;
+            stage.feed((slice.track_id, sample.clone()), Instant::ZERO)?;
         }
         if let Some(media) = inserted
             && let Some(track) = media.tracks.get(slice.insert_index)
         {
             for sample in &track.samples {
-                stage.feed((slice.track_id, sample.clone()), Timestamp::ZERO)?;
+                stage.feed((slice.track_id, sample.clone()), Instant::ZERO)?;
             }
         }
         for sample in &base_track.samples[split..] {
-            stage.feed((slice.track_id, sample.clone()), Timestamp::ZERO)?;
+            stage.feed((slice.track_id, sample.clone()), Instant::ZERO)?;
         }
         stage.finish()?;
         while let Some((_, sample)) = stage.poll() {
@@ -924,7 +924,7 @@ fn drive_splice(
 pub fn derive_iframe_track(src: &CollectedTrack) -> Result<CollectedTrack, transmux::Error> {
     let mut stage = TrickPlayStage::new(src.spec.track_id, src.spec.clone());
     for sample in &src.samples {
-        stage.feed((src.spec.track_id, sample.clone()), Timestamp::ZERO)?;
+        stage.feed((src.spec.track_id, sample.clone()), Instant::ZERO)?;
     }
     stage.finish()?;
     let mut samples = Vec::new();
@@ -1221,7 +1221,7 @@ pub fn cmaf_from_media(
     let init_segment = segmenter.init_segment()?;
     let mut adapter = SegmenterAdapter(segmenter);
     let mut media_segments = Vec::new();
-    for output in drive(&mut adapter, media, Timestamp::ZERO)? {
+    for output in drive(&mut adapter, media, Instant::ZERO)? {
         if let transmux::mux_stage::MuxOutput::Segment(segment) = output {
             media_segments.push(segment.bytes.to_vec());
         }
@@ -1236,12 +1236,12 @@ pub fn cmaf_from_media(
 /// [`Segmenter`](transmux::Segmenter) is built with its track set.
 struct SegmenterAdapter(transmux::Segmenter);
 
-impl broadcast_common::Stage for SegmenterAdapter {
+impl broadcast_core::stage::Stage for SegmenterAdapter {
     type In<'a> = transmux::mux_stage::MuxInput;
     type Out = transmux::mux_stage::MuxOutput;
     type Error = transmux::Error;
 
-    fn feed(&mut self, input: Self::In<'_>, now: Timestamp) -> Result<(), transmux::Error> {
+    fn feed(&mut self, input: Self::In<'_>, now: Instant) -> Result<(), transmux::Error> {
         match input {
             transmux::mux_stage::MuxInput::Track(_) => Ok(()),
             other => self.0.feed(other, now),
@@ -1264,7 +1264,7 @@ pub fn plan_from_media(media: &Collected) -> Result<isobmff::plan::OwnedPlan, tr
     for track in &media.tracks {
         pass.feed(
             transmux::mux_stage::MuxInput::Track(Box::new(track.spec.clone())),
-            Timestamp::ZERO,
+            Instant::ZERO,
         )?;
     }
     for track in &media.tracks {
@@ -1274,7 +1274,7 @@ pub fn plan_from_media(media: &Collected) -> Result<isobmff::plan::OwnedPlan, tr
                     track: track.spec.track_id,
                     sample: sample.clone(),
                 },
-                Timestamp::ZERO,
+                Instant::ZERO,
             )?;
         }
     }
@@ -1323,17 +1323,17 @@ pub fn media_from_matroska_with_policy(
                     offset,
                     bytes: slice.to_vec().into(),
                 },
-                broadcast_common::stage::Timestamp::ZERO,
+                broadcast_core::stage::Instant::ZERO,
             )?;
         },
         CollectMode::Sequential { chunk } => {
             for piece in bytes.chunks(chunk.max(1)) {
                 demux.feed(
                     MatroskaInput::Next(piece),
-                    broadcast_common::stage::Timestamp::ZERO,
+                    broadcast_core::stage::Instant::ZERO,
                 )?;
             }
-            demux.feed(MatroskaInput::Eof, broadcast_common::stage::Timestamp::ZERO)?;
+            demux.feed(MatroskaInput::Eof, broadcast_core::stage::Instant::ZERO)?;
         }
     }
     demux.finish()?;
@@ -1655,7 +1655,7 @@ pub fn isobmff_limits() -> isobmff::Limits {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use broadcast_common::stage::Timestamp;
+    use broadcast_core::stage::Instant;
     use transmux::ir::{CodecConfig, DataCarriage, DataIdentity, SampleFlags};
     use transmux::mux_stage::{MuxInput, MuxOutput};
     use transmux::{TrackId, TrackSpec};
@@ -1673,7 +1673,7 @@ mod tests {
         type Out = MuxOutput;
         type Error = core::convert::Infallible;
 
-        fn feed(&mut self, input: MuxInput, _now: Timestamp) -> Result<(), Self::Error> {
+        fn feed(&mut self, input: MuxInput, _now: Instant) -> Result<(), Self::Error> {
             match input {
                 MuxInput::Track(_) => self.announced += 1,
                 MuxInput::Sample { track, sample } => {
@@ -1732,7 +1732,7 @@ mod tests {
         let audio = track(2, 48_000, &[0, 1_024, 2_048, 3_072]);
         let media = Collected::new(vec![video, audio], timescale(1_000));
         let mut stage = Recorder::default();
-        let out = drive(&mut stage, &media, Timestamp::default()).expect("infallible");
+        let out = drive(&mut stage, &media, Instant::default()).expect("infallible");
         let v = TrackId::new(1);
         let a = TrackId::new(2);
         assert_eq!(stage.announced, 2);
@@ -1776,7 +1776,7 @@ mod tests {
         );
         let media = Collected::new(vec![video, audio], timescale(1_000));
         let mut stage = Recorder::default();
-        drive(&mut stage, &media, Timestamp::default()).expect("infallible");
+        drive(&mut stage, &media, Instant::default()).expect("infallible");
         assert_eq!(
             stage.fed.first().copied(),
             Some((TrackId::new(2), None)),

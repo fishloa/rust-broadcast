@@ -10,7 +10,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use broadcast_hls::MasterPlaylist;
 use bytes::Bytes;
 use hls_runtime::server::{HlsOrigin, HlsOriginConfig};
@@ -135,7 +135,7 @@ fn iframe_master_typed_fields() {
                 Bytes::from(bytes),
                 SegmentSeq::new(i as u32 + 1),
                 Duration::from_secs(1),
-                Timestamp::from_nanos(0),
+                Instant::from_nanos(0),
                 false,
             ))
             .expect("publish");
@@ -242,7 +242,7 @@ fn iframe_master_d3prime_unavailable_omitted() {
             Bytes::from(normal),
             SegmentSeq::new(1),
             Duration::from_secs(1),
-            Timestamp::from_nanos(0),
+            Instant::from_nanos(0),
             false,
         ))
         .expect("publish");
@@ -252,7 +252,7 @@ fn iframe_master_d3prime_unavailable_omitted() {
             Bytes::from(seg_bytes),
             SegmentSeq::new(2),
             Duration::from_secs(1),
-            Timestamp::from_nanos(0),
+            Instant::from_nanos(0),
             false,
         ))
         .expect("publish");
@@ -275,7 +275,7 @@ fn iframe_master_survives_eviction() {
                 Bytes::from(bytes),
                 SegmentSeq::new(i as u32 + 1),
                 Duration::from_secs(1),
-                Timestamp::from_nanos(0),
+                Instant::from_nanos(0),
                 false,
             ))
             .expect("publish");
@@ -298,7 +298,7 @@ fn iframe_master_resets_on_init_change() {
             Bytes::from(bytes),
             SegmentSeq::new(1),
             Duration::from_secs(1),
-            Timestamp::from_nanos(0),
+            Instant::from_nanos(0),
             false,
         ))
         .expect("publish");
@@ -321,7 +321,7 @@ fn iframe_master_plain_byte_identical() {
             Bytes::from(bytes),
             SegmentSeq::new(1),
             Duration::from_secs(1),
-            Timestamp::from_nanos(0),
+            Instant::from_nanos(0),
             false,
         ))
         .expect("publish");
@@ -379,7 +379,7 @@ fn iframe_variant_line(transfer_code: u8) -> String {
                 Bytes::from(fixture_bytes(name)),
                 SegmentSeq::new(i as u32 + 1),
                 Duration::from_secs(1),
-                Timestamp::from_nanos(0),
+                Instant::from_nanos(0),
                 false,
             ))
             .expect("publish");
@@ -441,7 +441,7 @@ fn iframe_variant_codecs_stay_with_the_first_video_track() {
             Bytes::from(fixture_bytes("index0.m4s")),
             SegmentSeq::new(1),
             Duration::from_secs(1),
-            Timestamp::from_nanos(0),
+            Instant::from_nanos(0),
             false,
         ))
         .expect("publish");

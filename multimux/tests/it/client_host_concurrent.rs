@@ -10,7 +10,7 @@ use axum::body::Body;
 use axum::http::header;
 use axum::response::IntoResponse;
 use axum::routing::get;
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use media_plane::ingress::HandshakePolicy;
 use media_plane::trunk::SampleCursorItem;
 use multimux::RouteHandle;
@@ -90,7 +90,7 @@ async fn eight_ts_http_pulls_all_progress_on_the_multi_thread_runtime() {
             .with_segment_capacity(nz(RING))
             .with_event_capacity(nz(RING))
             .with_part_capacity(nz(RING));
-        let handshake = HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX));
+        let handshake = HandshakePolicy::establish_by(Instant::from_nanos(u64::MAX));
         let handle = Arc::clone(&route_handle);
         let task = tokio::spawn(async move {
             run_ts_http(&route, config, handshake, &handle, CancellationToken::new()).await
@@ -129,7 +129,7 @@ async fn cancelling_a_pull_stops_its_session_promptly() {
         .with_segment_capacity(nz(RING))
         .with_event_capacity(nz(RING))
         .with_part_capacity(nz(RING));
-    let handshake = HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX));
+    let handshake = HandshakePolicy::establish_by(Instant::from_nanos(u64::MAX));
     let cancel = CancellationToken::new();
     let token = cancel.clone();
     let task =

@@ -543,10 +543,10 @@ impl Serialize for SegmentationDescriptor<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SegmentationDescriptor")?;
         let body_len = self.body_len();
         if body_len + CUEI_LEN > u8::MAX as usize {
-            return Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: "segmentation_descriptor.descriptor_length",
                 value: (body_len + CUEI_LEN) as u64,
                 max: u64::from(u8::MAX),
@@ -597,7 +597,7 @@ impl Serialize for SegmentationDescriptor<'_> {
             for c in &self.components {
                 buf[pos] = c.component_tag;
                 if c.pts_offset > crate::time::PTS_MAX {
-                    return Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+                    return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                         field: "segmentation_descriptor.component.pts_offset",
                         value: c.pts_offset,
                         max: crate::time::PTS_MAX,
@@ -617,7 +617,7 @@ impl Serialize for SegmentationDescriptor<'_> {
 
         if let Some(d) = self.segmentation_duration {
             if d > crate::time::DURATION_40_MAX {
-                return Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+                return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                     field: "segmentation_descriptor.segmentation_duration",
                     value: d,
                     max: crate::time::DURATION_40_MAX,
@@ -865,7 +865,7 @@ mod tests {
         assert_eq!(
             d.try_to_bytes().err(),
             Some(crate::error::Error::FieldOverflow(
-                broadcast_core::len::FieldOverflow {
+                broadcast_core::error::FieldOverflow {
                     field: "segmentation_descriptor.component.pts_offset",
                     value: 1u64 << 33,
                     max: crate::time::PTS_MAX
@@ -890,7 +890,7 @@ mod tests {
         assert_eq!(
             d.try_to_bytes().err(),
             Some(crate::error::Error::FieldOverflow(
-                broadcast_core::len::FieldOverflow {
+                broadcast_core::error::FieldOverflow {
                     field: "segmentation_descriptor.segmentation_duration",
                     value: 1u64 << 40,
                     max: crate::time::DURATION_40_MAX

@@ -6,8 +6,7 @@
 //! [`FieldOverflow`] instead, so the caller's serializer maps it into its own
 //! error type rather than emitting a corrupt frame.
 
-use crate::error::LimitExceeded;
-pub use crate::error::{BufferTooShort, FieldOverflow, OutputBufferTooSmall};
+use crate::error::{BufferTooShort, FieldOverflow, LimitExceeded, OutputBufferTooSmall};
 
 /// `Ok` if `buf` holds at least `need` bytes, else [`BufferTooShort`] carrying
 /// `what` (the parse-side pre-check).
@@ -24,10 +23,10 @@ pub fn need_in(buf: &[u8], need: usize, what: &'static str) -> Result<(), Buffer
 /// `Ok` if `buf` can hold `need` bytes, else [`OutputBufferTooSmall`] (the
 /// serialize-side pre-check).
 #[inline]
-pub fn need_out(buf: &[u8], need: usize) -> Result<(), OutputBufferTooSmall> {
+pub fn need_out(buf: &[u8], need: usize, what: &'static str) -> Result<(), OutputBufferTooSmall> {
     let have = buf.len();
     if have < need {
-        Err(OutputBufferTooSmall { need, have })
+        Err(OutputBufferTooSmall { need, have, what })
     } else {
         Ok(())
     }
@@ -178,11 +177,15 @@ mod tests {
     #[test]
     fn need_out_boundaries() {
         let b = [0u8; 4];
-        assert_eq!(need_out(&b, 4), Ok(()));
-        assert_eq!(need_out(&b, 0), Ok(()));
+        assert_eq!(need_out(&b, 4, "t"), Ok(()));
+        assert_eq!(need_out(&b, 0, "t"), Ok(()));
         assert_eq!(
-            need_out(&b, 5),
-            Err(OutputBufferTooSmall { need: 5, have: 4 })
+            need_out(&b, 5, "t"),
+            Err(OutputBufferTooSmall {
+                need: 5,
+                have: 4,
+                what: "t"
+            })
         );
     }
 
@@ -198,8 +201,13 @@ mod tests {
             "buffer too short: need 4 bytes, have 3 (while parsing pat)"
         );
         assert_eq!(
-            OutputBufferTooSmall { need: 5, have: 4 }.to_string(),
-            "output buffer too small: need 5, have 4"
+            OutputBufferTooSmall {
+                need: 5,
+                have: 4,
+                what: "t"
+            }
+            .to_string(),
+            "output buffer too small: need 5, have 4 (while serializing t)"
         );
     }
 

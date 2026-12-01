@@ -16,7 +16,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u32, need_in, need_out};
-use broadcast_core::wire::{Reader, be_u32};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{take_c_string, write_c_string};
@@ -108,7 +108,7 @@ impl<'a> Parse<'a> for ExtendedLanguageBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        if be_u32(bytes, BOX_TYPE_OFFSET, "elng box")? != u32::from_be_bytes(ELNG) {
+        if Reader::at(bytes, BOX_TYPE_OFFSET).u32("elng box")? != u32::from_be_bytes(ELNG) {
             return Err(Error::InvalidInput("expected elng"));
         }
         Self::parse_body(crate::box_types::box_body(
@@ -128,7 +128,7 @@ impl Serialize for ExtendedLanguageBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ExtendedLanguageBox")?;
         let mut c = write_full_box_header(buf, &ELNG, need, self.version, self.flags, false)?;
         c += write_c_string(buf, c, &self.language)?;
         Ok(c)
@@ -224,7 +224,7 @@ impl<'a> Parse<'a> for KindBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        if be_u32(bytes, BOX_TYPE_OFFSET, "kind box")? != u32::from_be_bytes(KIND) {
+        if Reader::at(bytes, BOX_TYPE_OFFSET).u32("kind box")? != u32::from_be_bytes(KIND) {
             return Err(Error::InvalidInput("expected kind"));
         }
         Self::parse_body(crate::box_types::box_body(
@@ -248,7 +248,7 @@ impl Serialize for KindBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "KindBox")?;
         let mut c = write_full_box_header(buf, &KIND, need, self.version, self.flags, false)?;
         c += write_c_string(buf, c, &self.scheme_uri)?;
         if let Some(value) = &self.value {
@@ -379,7 +379,7 @@ impl TrackGroupTypeBox {
             FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>(),
             "track group body",
         )?;
-        let group_id = be_u32(body, FULLBOX_EXTRA_SIZE, "track_group_id")?;
+        let group_id = Reader::at(body, FULLBOX_EXTRA_SIZE).u32("track_group_id")?;
         let rest = &body[FULLBOX_EXTRA_SIZE + 4..];
         let mut out = Self {
             group_type: fourcc,
@@ -391,7 +391,7 @@ impl TrackGroupTypeBox {
             trailing: Vec::new(),
         };
         if fourcc == TRACK_GROUP_STER && rest.len() >= core::mem::size_of::<u32>() {
-            let word = be_u32(rest, 0, "ster left_view_flag")?;
+            let word = Reader::at(rest, 0).u32("ster left_view_flag")?;
             out.left_view_flag = Some(word & 1 != 0);
             out.reserved = word >> 1;
         } else {
@@ -411,7 +411,7 @@ impl TrackGroupTypeBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TrackGroupTypeBox")?;
         let mut c =
             write_full_box_header(buf, &self.group_type, need, self.version, self.flags, false)?;
         buf[c..c + core::mem::size_of::<u32>()].copy_from_slice(&self.group_id.to_be_bytes());
@@ -472,7 +472,7 @@ impl<'a> Parse<'a> for TrackGroupBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        if be_u32(bytes, BOX_TYPE_OFFSET, "trgr box")? != u32::from_be_bytes(TRGR) {
+        if Reader::at(bytes, BOX_TYPE_OFFSET).u32("trgr box")? != u32::from_be_bytes(TRGR) {
             return Err(Error::InvalidInput("expected trgr"));
         }
         Self::parse_body(crate::box_types::box_body(bytes, 0, "trgr box")?)
@@ -492,7 +492,7 @@ impl Serialize for TrackGroupBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TrackGroupBox")?;
         let mut c = write_box_header(buf, &TRGR, need)?;
         for group in &self.groups {
             c += group.serialize_into(&mut buf[c..])?;
@@ -578,7 +578,7 @@ impl TrackSelectionBox {
         )?;
         let version = body[0];
         let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
-        let switch_group = be_u32(body, FULLBOX_EXTRA_SIZE, "tsel switch_group")? as i32;
+        let switch_group = Reader::at(body, FULLBOX_EXTRA_SIZE).u32("tsel switch_group")? as i32;
         let rest = &body[FULLBOX_EXTRA_SIZE + 4..];
         let count = rest.len() / BOX_TYPE_SIZE;
         let mut attributes = Vec::with_capacity(count);
@@ -606,7 +606,7 @@ impl<'a> Parse<'a> for TrackSelectionBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        if be_u32(bytes, BOX_TYPE_OFFSET, "tsel box")? != u32::from_be_bytes(TSEL) {
+        if Reader::at(bytes, BOX_TYPE_OFFSET).u32("tsel box")? != u32::from_be_bytes(TSEL) {
             return Err(Error::InvalidInput("expected tsel"));
         }
         Self::parse_body(crate::box_types::box_body(
@@ -631,7 +631,7 @@ impl Serialize for TrackSelectionBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TrackSelectionBox")?;
         let mut c = write_full_box_header(buf, &TSEL, need, self.version, self.flags, false)?;
         buf[c..c + core::mem::size_of::<u32>()].copy_from_slice(&self.switch_group.to_be_bytes());
         c += core::mem::size_of::<u32>();
@@ -721,12 +721,12 @@ impl StereoVideoBox {
         let version = body[0];
         let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         let mut c = FULLBOX_EXTRA_SIZE;
-        let first = be_u32(body, c, "stvi single_view_allowed")?;
+        let first = Reader::at(body, c).u32("stvi single_view_allowed")?;
         let single_view_allowed = (first & STVI_SINGLE_VIEW_MASK) as u8;
         c += core::mem::size_of::<u32>();
-        let stereo_scheme = be_u32(body, c, "stvi stereo_scheme")?;
+        let stereo_scheme = Reader::at(body, c).u32("stvi stereo_scheme")?;
         c += core::mem::size_of::<u32>();
-        let length = be_u32(body, c, "stvi length")? as usize;
+        let length = Reader::at(body, c).u32("stvi length")? as usize;
         c += core::mem::size_of::<u32>();
         need_in(body, c + length, "stvi stereo_indication_type")?;
         let stereo_indication = body[c..c + length].to_vec();
@@ -747,7 +747,7 @@ impl<'a> Parse<'a> for StereoVideoBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        if be_u32(bytes, BOX_TYPE_OFFSET, "stvi box")? != u32::from_be_bytes(STVI) {
+        if Reader::at(bytes, BOX_TYPE_OFFSET).u32("stvi box")? != u32::from_be_bytes(STVI) {
             return Err(Error::InvalidInput("expected stvi"));
         }
         Self::parse_body(crate::box_types::box_body(
@@ -774,7 +774,7 @@ impl Serialize for StereoVideoBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "StereoVideoBox")?;
         let mut c = write_full_box_header(buf, &STVI, need, self.version, self.flags, false)?;
         let first = u32::from(self.single_view_allowed);
         buf[c..c + core::mem::size_of::<u32>()].copy_from_slice(&first.to_be_bytes());
@@ -906,7 +906,8 @@ impl SubTrackInformationBox {
         let switch_group = Reader::at(body, offset).i16("i16 field")?;
         let alternate_group =
             Reader::at(body, offset + STRI_ALTERNATE_GROUP_OFFSET).i16("i16 field")?;
-        let sub_track_id = be_u32(body, offset + STRI_SUB_TRACK_ID_OFFSET, "stri sub_track_ID")?;
+        let sub_track_id =
+            Reader::at(body, offset + STRI_SUB_TRACK_ID_OFFSET).u32("stri sub_track_ID")?;
         let rest = &body[offset + STRI_FIXED_BODY_LEN..];
         let mut attributes = Vec::with_capacity(rest.len() / BOX_TYPE_SIZE);
         for chunk in rest.chunks_exact(BOX_TYPE_SIZE) {
@@ -929,7 +930,7 @@ impl<'a> Parse<'a> for SubTrackInformationBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        if be_u32(bytes, BOX_TYPE_OFFSET, "stri box")? != u32::from_be_bytes(STRI) {
+        if Reader::at(bytes, BOX_TYPE_OFFSET).u32("stri box")? != u32::from_be_bytes(STRI) {
             return Err(Error::InvalidInput("expected stri"));
         }
         Self::parse_body(crate::box_types::box_body(
@@ -954,7 +955,7 @@ impl Serialize for SubTrackInformationBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SubTrackInformationBox")?;
         let mut c = write_full_box_header(buf, &STRI, need, self.version, self.flags, false)?;
         let u16_len = core::mem::size_of::<u16>();
         buf[c..c + u16_len].copy_from_slice(&self.switch_group.to_be_bytes());
@@ -1043,7 +1044,7 @@ impl<'a> Parse<'a> for SubTrackDefinitionBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        if be_u32(bytes, BOX_TYPE_OFFSET, "strd box")? != u32::from_be_bytes(STRD) {
+        if Reader::at(bytes, BOX_TYPE_OFFSET).u32("strd box")? != u32::from_be_bytes(STRD) {
             return Err(Error::InvalidInput("expected strd"));
         }
         Self::parse_body(crate::box_types::box_body(bytes, 0, "strd box")?)
@@ -1071,7 +1072,7 @@ impl Serialize for SubTrackDefinitionBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SubTrackDefinitionBox")?;
         let mut c = write_box_header(buf, &STRD, need)?;
         for group in &self.sample_groups {
             c += group.serialize_into(&mut buf[c..])?;
@@ -1162,7 +1163,7 @@ impl<'a> Parse<'a> for SubTrackBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        if be_u32(bytes, BOX_TYPE_OFFSET, "strk box")? != u32::from_be_bytes(STRK) {
+        if Reader::at(bytes, BOX_TYPE_OFFSET).u32("strk box")? != u32::from_be_bytes(STRK) {
             return Err(Error::InvalidInput("expected strk"));
         }
         Self::parse_body(crate::box_types::box_body(bytes, 0, "strk box")?)
@@ -1187,7 +1188,7 @@ impl Serialize for SubTrackBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SubTrackBox")?;
         let mut c = write_box_header(buf, &STRK, need)?;
         c += self.information.serialize_into(&mut buf[c..])?;
         if let Some(definition) = &self.definition {

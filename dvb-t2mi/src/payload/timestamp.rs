@@ -35,9 +35,9 @@
 //! - **Null timestamp**: all 80 data bits (seconds + subseconds + utco) are 1.
 //! - **Relative timestamp**: `seconds_since_2000 == 0` (and not null).
 
-use broadcast_common::units::{MICROS_PER_SEC, NANOS_PER_SEC};
 use broadcast_common::wire_enum;
 use broadcast_core::len::{need_in, need_out};
+use broadcast_core::units::{MICROS_PER_SEC, NANOS_PER_SEC};
 
 use broadcast_core::{Parse, Serialize};
 
@@ -319,11 +319,11 @@ impl Serialize for T2TimestampPayload {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize, crate::error::Error> {
-        need_out(buf, self.serialized_len())?;
+        need_out(buf, self.serialized_len(), "T2TimestampPayload")?;
 
         if self.seconds_since_2000 > SECONDS_SINCE_2000_MAX {
             return Err(crate::Error::FieldOverflow(
-                broadcast_core::len::FieldOverflow {
+                broadcast_core::error::FieldOverflow {
                     field: "seconds_since_2000",
                     value: self.seconds_since_2000,
                     max: SECONDS_SINCE_2000_MAX,
@@ -332,7 +332,7 @@ impl Serialize for T2TimestampPayload {
         }
         if self.subseconds > SUBSECONDS_MAX {
             return Err(crate::Error::FieldOverflow(
-                broadcast_core::len::FieldOverflow {
+                broadcast_core::error::FieldOverflow {
                     field: "subseconds",
                     value: u64::from(self.subseconds),
                     max: u64::from(SUBSECONDS_MAX),
@@ -341,7 +341,7 @@ impl Serialize for T2TimestampPayload {
         }
         if self.utco > UTCO_MAX {
             return Err(crate::Error::FieldOverflow(
-                broadcast_core::len::FieldOverflow {
+                broadcast_core::error::FieldOverflow {
                     field: "utco",
                     value: u64::from(self.utco),
                     max: u64::from(UTCO_MAX),
@@ -423,7 +423,7 @@ impl T2TimestampPayload {
         let seconds_since_2000 = offset.as_secs();
         if seconds_since_2000 > SECONDS_SINCE_2000_MAX {
             return Err(crate::Error::FieldOverflow(
-                broadcast_core::len::FieldOverflow {
+                broadcast_core::error::FieldOverflow {
                     field: "seconds_since_2000",
                     value: seconds_since_2000,
                     max: SECONDS_SINCE_2000_MAX,
@@ -436,7 +436,7 @@ impl T2TimestampPayload {
             .ok()
             .filter(|&s| s <= SUBSECONDS_MAX)
             .ok_or(crate::error::Error::FieldOverflow(
-                broadcast_core::len::FieldOverflow {
+                broadcast_core::error::FieldOverflow {
                     field: "subseconds",
                     value: u64::try_from(subseconds).unwrap_or(u64::MAX),
                     max: u64::from(SUBSECONDS_MAX),
@@ -483,7 +483,7 @@ impl T2TimestampPayload {
     ) -> Result<(), crate::error::Error> {
         if utco > UTCO_MAX {
             return Err(crate::error::Error::FieldOverflow(
-                broadcast_core::len::FieldOverflow {
+                broadcast_core::error::FieldOverflow {
                     field: "utco",
                     value: u64::from(utco),
                     max: u64::from(UTCO_MAX),
@@ -821,7 +821,7 @@ mod tests {
         assert_eq!(
             p.set_emission_offset(too_many_seconds).err(),
             Some(crate::Error::FieldOverflow(
-                broadcast_core::len::FieldOverflow {
+                broadcast_core::error::FieldOverflow {
                     field: "seconds_since_2000",
                     value: SECONDS_SINCE_2000_MAX + 1,
                     max: SECONDS_SINCE_2000_MAX
@@ -918,7 +918,7 @@ mod tests {
         assert_eq!(
             p.set_emission_time_utc(dt, UTCO_MAX + 1).err(),
             Some(crate::Error::FieldOverflow(
-                broadcast_core::len::FieldOverflow {
+                broadcast_core::error::FieldOverflow {
                     field: "utco",
                     value: u64::from(UTCO_MAX + 1),
                     max: u64::from(UTCO_MAX)

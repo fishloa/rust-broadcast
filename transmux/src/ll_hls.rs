@@ -54,7 +54,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::time::Duration;
 
-use broadcast_common::{Demand, Stage, Timestamp};
+use broadcast_core::stage::{Demand, Instant, Stage};
 use broadcast_core::timescale::{Rounding, Timescale, cmp_ticks, rescale_i64};
 use broadcast_hls::MediaSequence;
 
@@ -65,7 +65,7 @@ use crate::pipeline::{FragmentTrackData, Sample, TrackSpec, build_init_segment};
 use crate::segmenter::{
     MediaClock, PendingBuf, PendingLimits, choose_anchor, no_sync_sample_error,
 };
-use broadcast_common::units::{MILLIS_PER_SEC, NANOS_PER_SEC};
+use broadcast_core::units::{MILLIS_PER_SEC, NANOS_PER_SEC};
 
 /// One finished LL-HLS **partial segment** ("part") — RFC 8216bis §4.4.4.9.
 ///
@@ -1661,7 +1661,7 @@ impl Stage for LlHlsSegmenter {
     type Out = LlHlsStageOutput;
     type Error = Error;
 
-    fn feed(&mut self, input: MuxInput, _now: Timestamp) -> Result<()> {
+    fn feed(&mut self, input: MuxInput, _now: Instant) -> Result<()> {
         match input {
             MuxInput::Sample { track, sample } => self.push(track, sample),
             MuxInput::Discontinuity { .. } => {
@@ -1947,10 +1947,10 @@ mod discontinuity_tests {
         seg.push(id, sample(0, true)).expect("s0");
         seg.push(id, sample(1000, true)).expect("s1 cuts segment 0");
         assert!(!segments(&mut seg)[0].discontinuous);
-        seg.feed(MuxInput::Discontinuity { track: None }, Timestamp::ZERO)
+        seg.feed(MuxInput::Discontinuity { track: None }, Instant::ZERO)
             .expect("break 1");
         seg.push(id, sample(10_000, true)).expect("s2");
-        seg.feed(MuxInput::Discontinuity { track: None }, Timestamp::ZERO)
+        seg.feed(MuxInput::Discontinuity { track: None }, Instant::ZERO)
             .expect("break 2, inside the same target span");
         seg.push(id, sample(10_500, false)).expect("s3");
         seg.push(id, sample(11_000, true))

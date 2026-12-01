@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use broadcast_core::impl_spec_display;
 
-use broadcast_common::units::{MICROS_PER_SEC, NANOS_PER_MICRO};
+use broadcast_core::units::{MICROS_PER_SEC, NANOS_PER_MICRO};
 use broadcast_dash::{Mpd, PresentationType};
 
 /// Duration to whole microseconds, as an `i128` for overflow-safe later sums.

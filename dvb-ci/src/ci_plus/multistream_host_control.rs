@@ -218,9 +218,12 @@ impl<'a> Parse<'a> for TuneTripletReq {
             background_tune: flags & TRIPLET_BACKGROUND_BIT != 0,
             tune_quietly: flags & TRIPLET_QUIETLY_BIT != 0,
             keep_app_running: flags & TRIPLET_KEEP_BIT != 0,
-            original_network_id: broadcast_core::wire::u16_at(body, TRIPLET_ONID_OFFSET),
-            transport_stream_id: broadcast_core::wire::u16_at(body, TRIPLET_TSID_OFFSET),
-            service_id: broadcast_core::wire::u16_at(body, TRIPLET_SID_OFFSET),
+            original_network_id: broadcast_core::wire::Reader::at(body, TRIPLET_ONID_OFFSET)
+                .u16("original_network_id")?,
+            transport_stream_id: broadcast_core::wire::Reader::at(body, TRIPLET_TSID_OFFSET)
+                .u16("transport_stream_id")?,
+            service_id: broadcast_core::wire::Reader::at(body, TRIPLET_SID_OFFSET)
+                .u16("service_id")?,
             delivery_system_descriptor_tag: dsd_tag,
             descriptor_tag_extension,
             reserved: ReservedZero::from_bits(u64::from(flags >> TRIPLET_RESERVED_SHIFT)),
@@ -317,7 +320,9 @@ impl<'a> Parse<'a> for TuneLcnReq {
         let background_tune = body[LCN_FLAGS_OFFSET] & LCN_BACKGROUND_BIT != 0;
         let tune_quietly = body[LCN_HIGH_OFFSET] & LCN_QUIETLY_BIT != 0;
         let keep_app_running = body[LCN_HIGH_OFFSET] & LCN_KEEP_BIT != 0;
-        let logical_channel_number = broadcast_core::wire::u16_at(body, LCN_HIGH_OFFSET) & LCN_MASK;
+        let logical_channel_number = broadcast_core::wire::Reader::at(body, LCN_HIGH_OFFSET)
+            .u16("logical_channel_number")?
+            & LCN_MASK;
         Ok(Self {
             length_form,
             background_tune,

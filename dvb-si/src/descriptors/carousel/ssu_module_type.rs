@@ -104,7 +104,7 @@ impl Serialize for SsuModuleTypeDescriptor {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "SsuModuleTypeDescriptor")?;
         write_descriptor_header(buf, TAG, BODY_LEN)?;
         buf[HEADER_LEN] = self.ssu_module_type.to_u8();
         Ok(len)

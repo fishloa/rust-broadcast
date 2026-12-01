@@ -62,7 +62,7 @@ pub struct Pack<'a> {
 pub fn parse_pack(b: &[u8]) -> Result<(Option<Pack<'_>>, usize)> {
     need_in(b, START_CODE_LEN, "pack start_code or end_code")?;
 
-    let start = broadcast_core::wire::u32_at(b, 0);
+    let start = broadcast_core::wire::Reader::at(b, 0).u32("start")?;
     if start == PROGRAM_END_CODE {
         return Ok((None, START_CODE_LEN));
     }
@@ -73,7 +73,7 @@ pub fn parse_pack(b: &[u8]) -> Result<(Option<Pack<'_>>, usize)> {
 
     // Check for optional system header (before any PES)
     let (system_header, pes_start) = if rest.len() >= START_CODE_LEN {
-        let maybe_sh = broadcast_core::wire::u32_at(rest, 0);
+        let maybe_sh = broadcast_core::wire::Reader::at(rest, 0).u32("maybe_sh")?;
         if maybe_sh == SYSTEM_HEADER_START_CODE {
             let sh = SystemHeader::parse(rest)?;
             // W2 (#1119): PES data starts after the *wire* `header_length`
@@ -84,10 +84,10 @@ pub fn parse_pack(b: &[u8]) -> Result<(Option<Pack<'_>>, usize)> {
             // encoder is free to pad with reserved bytes); starting PES
             // parsing early there feeds PES data into the system-header
             // parser's leftover bytes instead.
-            let header_length = usize::from(broadcast_core::wire::u16_at(
-                rest,
-                SYSTEM_HEADER_LENGTH_OFFSET,
-            ));
+            let header_length = usize::from(
+                broadcast_core::wire::Reader::at(rest, SYSTEM_HEADER_LENGTH_OFFSET)
+                    .u16("header_length")?,
+            );
             (Some(sh), SYSTEM_HEADER_PREFIX_LEN + header_length)
         } else {
             (None, 0)
@@ -126,7 +126,7 @@ impl Serialize for Pack<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "Pack")?;
         let mut at = self.pack_header.serialize_into(buf)?;
         if let Some(sh) = &self.system_header {
             at += sh.serialize_into(&mut buf[at..])?;
@@ -168,7 +168,7 @@ fn parse_pes_loop(
 
     loop {
         if pos + START_CODE_LEN <= data.len() {
-            let word = broadcast_core::wire::u32_at(data, pos);
+            let word = broadcast_core::wire::Reader::at(data, pos).u32("word")?;
             if word == PACK_START_CODE || word == PROGRAM_END_CODE {
                 break;
             }

@@ -1,4 +1,4 @@
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use dash_runtime::client::{DashClient, Error, FailureClass, PullLimits, ResourceId};
 use test_fixtures::fuzz::CAPS;
 
@@ -18,7 +18,7 @@ pub fn pull_limits(flags: u8) -> PullLimits {
     limits
 }
 
-pub fn deliver_resource(client: &mut DashClient, now: Timestamp, id: ResourceId, body: &[u8]) {
+pub fn deliver_resource(client: &mut DashClient, now: Instant, id: ResourceId, body: &[u8]) {
     let result = match id {
         ResourceId::Init { .. } => client.on_init(now, id, body),
         ResourceId::Index { .. } => client.on_index(now, id, body),

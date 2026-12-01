@@ -94,8 +94,8 @@ fn drive_ts(bytes: &[u8]) {
 }
 
 fn drive_ps(bytes: &[u8]) {
-    use broadcast_common::Stage;
-    use broadcast_common::stage::Timestamp;
+    use broadcast_core::stage::Stage;
+    use broadcast_core::stage::Instant;
     let mut demux = transmux::StreamingPsDemux::new(transmux::PsDemuxLimits::new(
         64 << 10,
         256,
@@ -104,7 +104,7 @@ fn drive_ps(bytes: &[u8]) {
         mpeg_ps::PsLimits::new(),
     ));
     for piece in bytes.chunks(4096) {
-        let _ = demux.feed(piece, Timestamp::ZERO);
+        let _ = demux.feed(piece, Instant::ZERO);
     }
     let _ = demux.finish();
     while demux.poll().is_some() {}
@@ -119,8 +119,8 @@ fn drive_flv(bytes: &[u8]) {
 }
 
 fn drive_mkv(bytes: &[u8]) {
-    use broadcast_common::Stage;
-    use broadcast_common::stage::Timestamp;
+    use broadcast_core::stage::Stage;
+    use broadcast_core::stage::Instant;
     use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
     let total = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
     let mut demux =
@@ -155,7 +155,7 @@ fn drive_mkv(bytes: &[u8]) {
                     offset,
                     bytes: slice.into(),
                 },
-                Timestamp::ZERO,
+                Instant::ZERO,
             )
             .is_err()
         {

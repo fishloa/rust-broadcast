@@ -155,7 +155,7 @@ impl SpliceMode {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SpliceMode")?;
         match self {
             Self::Program(ProgramSplice::Immediate) => Ok(0),
             Self::Program(ProgramSplice::At(splice_time)) => splice_time.serialize_into(buf),
@@ -374,7 +374,7 @@ impl Serialize for SpliceInsert {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SpliceInsert")?;
         buf[..SPLICE_EVENT_ID_LEN].copy_from_slice(&self.splice_event_id.to_be_bytes());
         // cancel (1) + 7 reserved bits = 1.
         buf[SPLICE_EVENT_ID_LEN] =

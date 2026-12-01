@@ -28,7 +28,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u8, fit_u16, fit_u32, need_in, need_out};
-use broadcast_core::wire::{Reader, be_u16, be_u32, be_u64};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{
@@ -293,7 +293,7 @@ impl Serialize for PartitionEntryBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "PartitionEntryBox")?;
         let mut cursor = write_box_header(buf, &PAEN, need)?;
         let order = self.child_order();
         for (index, child) in order.iter().enumerate() {
@@ -389,7 +389,8 @@ impl FdItemInformationBox {
         need_in(body, FULLBOX_EXTRA_SIZE + U16_LEN, "fiin")?;
         let version = body[0];
         let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
-        let entry_count = usize::from(be_u16(body, FULLBOX_EXTRA_SIZE, "fiin entry_count")?);
+        let entry_count =
+            usize::from(Reader::at(body, FULLBOX_EXTRA_SIZE).u16("fiin entry_count")?);
         let mut cursor = FULLBOX_EXTRA_SIZE + U16_LEN;
         let mut partition_entries = Vec::new();
         let mut session_info = None;
@@ -486,7 +487,7 @@ impl Serialize for FdItemInformationBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "FdItemInformationBox")?;
         let mut cursor = write_full_box_header(buf, &FIIN, need, self.version, self.flags, false)?;
         let entry_count = fit_u16(self.partition_entries.len(), "fiin entry_count")?;
         buf[cursor..cursor + U16_LEN].copy_from_slice(&entry_count.to_be_bytes());
@@ -698,37 +699,38 @@ impl FilePartitionBox {
         let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         let mut cursor = FULLBOX_EXTRA_SIZE;
         let item_id = if version == 0 {
-            let value = u32::from(be_u16(body, cursor, "fpar item_ID")?);
+            let value = u32::from(Reader::at(body, cursor).u16("fpar item_ID")?);
             cursor += U16_LEN;
             value
         } else {
-            let value = be_u32(body, cursor, "fpar item_ID")?;
+            let value = Reader::at(body, cursor).u32("fpar item_ID")?;
             cursor += U32_LEN;
             value
         };
         need_in(body, cursor + FPAR_FIXED_BODY_LEN, "fpar fields")?;
-        let packet_payload_size = be_u16(body, cursor, "fpar packet_payload_size")?;
+        let packet_payload_size = Reader::at(body, cursor).u16("fpar packet_payload_size")?;
         cursor += U16_LEN;
         let reserved = body[cursor];
         cursor += U8_LEN;
         let fec_encoding_id = body[cursor];
         cursor += U8_LEN;
-        let fec_instance_id = be_u16(body, cursor, "fpar FEC_instance_ID")?;
+        let fec_instance_id = Reader::at(body, cursor).u16("fpar FEC_instance_ID")?;
         cursor += U16_LEN;
-        let max_source_block_length = be_u16(body, cursor, "fpar max_source_block_length")?;
+        let max_source_block_length =
+            Reader::at(body, cursor).u16("fpar max_source_block_length")?;
         cursor += U16_LEN;
-        let encoding_symbol_length = be_u16(body, cursor, "fpar encoding_symbol_length")?;
+        let encoding_symbol_length = Reader::at(body, cursor).u16("fpar encoding_symbol_length")?;
         cursor += U16_LEN;
         let max_number_of_encoding_symbols =
-            be_u16(body, cursor, "fpar max_number_of_encoding_symbols")?;
+            Reader::at(body, cursor).u16("fpar max_number_of_encoding_symbols")?;
         cursor += U16_LEN;
         let scheme_specific_info = take_c_string(body, &mut cursor, "fpar scheme_specific_info")?;
         let entry_count = if version == 0 {
-            let value = usize::from(be_u16(body, cursor, "fpar entry_count")?);
+            let value = usize::from(Reader::at(body, cursor).u16("fpar entry_count")?);
             cursor += U16_LEN;
             value
         } else {
-            let value = be_u32(body, cursor, "fpar entry_count")? as usize;
+            let value = Reader::at(body, cursor).u32("fpar entry_count")? as usize;
             cursor += U32_LEN;
             value
         };
@@ -744,9 +746,9 @@ impl FilePartitionBox {
             entry_count,
         ));
         for _ in 0..entry_count {
-            let block_count = be_u16(body, cursor, "fpar block_count")?;
+            let block_count = Reader::at(body, cursor).u16("fpar block_count")?;
             cursor += U16_LEN;
-            let block_size = be_u32(body, cursor, "fpar block_size")?;
+            let block_size = Reader::at(body, cursor).u32("fpar block_size")?;
             cursor += U32_LEN;
             entries.push(BlockPartition {
                 block_count,
@@ -799,7 +801,7 @@ impl Serialize for FilePartitionBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "FilePartitionBox")?;
         let mut cursor = write_full_box_header(buf, &FPAR, need, self.version, self.flags, false)?;
         if self.version == 0 {
             let id = fit_u16(self.item_id as usize, "fpar item_ID")?;
@@ -926,11 +928,11 @@ macro_rules! reservoir_box {
                     let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
                     let mut cursor = FULLBOX_EXTRA_SIZE;
                     let entry_count = if version == 0 {
-                        let value = usize::from(be_u16(body, cursor, "reservoir entry_count")?);
+                        let value = usize::from(Reader::at(body, cursor).u16("reservoir entry_count")?);
                         cursor += U16_LEN;
                         value
                     } else {
-                        let value = be_u32(body, cursor, "reservoir entry_count")? as usize;
+                        let value = Reader::at(body, cursor).u32("reservoir entry_count")? as usize;
                         cursor += U32_LEN;
                         value
                     };
@@ -952,15 +954,15 @@ macro_rules! reservoir_box {
                     ));
                     for _ in 0..entry_count {
                         let item_id = if version == 0 {
-                            let value = u32::from(be_u16(body, cursor, "reservoir item_ID")?);
+                            let value = u32::from(Reader::at(body, cursor).u16("reservoir item_ID")?);
                             cursor += U16_LEN;
                             value
                         } else {
-                            let value = be_u32(body, cursor, "reservoir item_ID")?;
+                            let value = Reader::at(body, cursor).u32("reservoir item_ID")?;
                             cursor += U32_LEN;
                             value
                         };
-                        let symbol_count = be_u32(body, cursor, "reservoir symbol_count")?;
+                        let symbol_count = Reader::at(body, cursor).u32("reservoir symbol_count")?;
                         cursor += U32_LEN;
                         entries.push(ReservoirEntry {
                             item_id,
@@ -1004,7 +1006,7 @@ macro_rules! reservoir_box {
 
                 fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
                     let need = self.serialized_len();
-                    need_out(buf, need)?;
+                    need_out(buf, need, stringify!($ty))?;
                     let mut cursor =
                         write_full_box_header(buf, &$fourcc, need, self.version, self.flags, false)?;
                     if self.version == 0 {
@@ -1103,7 +1105,7 @@ impl FdSessionGroupBox {
     /// Parse the payload after the 8-byte box header.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, U16_LEN, "segr")?;
-        let session_count = usize::from(be_u16(body, 0, "segr num_session_groups")?);
+        let session_count = usize::from(Reader::at(body, 0).u16("segr num_session_groups")?);
         let mut cursor = U16_LEN;
         let mut sessions = Vec::with_capacity(bounded_entry_count(
             body.len().saturating_sub(cursor),
@@ -1122,11 +1124,11 @@ impl FdSessionGroupBox {
             )?;
             let mut group_ids = Vec::with_capacity(group_count);
             for _ in 0..group_count {
-                group_ids.push(be_u32(body, cursor, "segr group_ID")?);
+                group_ids.push(Reader::at(body, cursor).u32("segr group_ID")?);
                 cursor += U32_LEN;
             }
             let channel_count =
-                usize::from(be_u16(body, cursor, "segr num_channels_in_session_group")?);
+                usize::from(Reader::at(body, cursor).u16("segr num_channels_in_session_group")?);
             cursor += U16_LEN;
             check_entry_count(
                 body.len().saturating_sub(cursor),
@@ -1136,7 +1138,7 @@ impl FdSessionGroupBox {
             )?;
             let mut hint_track_ids = Vec::with_capacity(channel_count);
             for _ in 0..channel_count {
-                hint_track_ids.push(be_u32(body, cursor, "segr hint_track_ID")?);
+                hint_track_ids.push(Reader::at(body, cursor).u32("segr hint_track_ID")?);
                 cursor += U32_LEN;
             }
             sessions.push(SessionGroup {
@@ -1179,7 +1181,7 @@ impl Serialize for FdSessionGroupBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "FdSessionGroupBox")?;
         let mut cursor = write_box_header(buf, &SEGR, need)?;
         let count = fit_u16(self.sessions.len(), "segr num_session_groups")?;
         buf[cursor..cursor + U16_LEN].copy_from_slice(&count.to_be_bytes());
@@ -1289,7 +1291,8 @@ impl GroupIdToNameBox {
         need_in(body, FULLBOX_EXTRA_SIZE + U16_LEN, "gitn")?;
         let version = body[0];
         let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
-        let entry_count = usize::from(be_u16(body, FULLBOX_EXTRA_SIZE, "gitn entry_count")?);
+        let entry_count =
+            usize::from(Reader::at(body, FULLBOX_EXTRA_SIZE).u16("gitn entry_count")?);
         let mut cursor = FULLBOX_EXTRA_SIZE + U16_LEN;
         let mut names = Vec::with_capacity(bounded_entry_count(
             body.len().saturating_sub(cursor),
@@ -1297,7 +1300,7 @@ impl GroupIdToNameBox {
             entry_count,
         ));
         for _ in 0..entry_count {
-            let group_id = be_u32(body, cursor, "gitn group_ID")?;
+            let group_id = Reader::at(body, cursor).u32("gitn group_ID")?;
             cursor += U32_LEN;
             let name = take_c_string(body, &mut cursor, "gitn group_name")?;
             names.push(GroupName { group_id, name });
@@ -1337,7 +1340,7 @@ impl Serialize for GroupIdToNameBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "GroupIdToNameBox")?;
         let mut cursor = write_full_box_header(buf, &GITN, need, self.version, self.flags, false)?;
         let count = fit_u16(self.names.len(), "gitn entry_count")?;
         buf[cursor..cursor + U16_LEN].copy_from_slice(&count.to_be_bytes());
@@ -1412,13 +1415,11 @@ impl FecInformationBox {
         need_in(body, FEC_HEADER_LEN, "feci")?;
         Ok(Self {
             fec_encoding_id: body[0],
-            fec_instance_id: be_u16(body, U8_LEN, "feci FEC_instance_ID")?,
-            source_block_number: be_u16(body, U8_LEN + U16_LEN, "feci source_block_number")?,
-            encoding_symbol_id: be_u16(
-                body,
-                U8_LEN + U16_LEN + U16_LEN,
-                "feci encoding_symbol_ID",
-            )?,
+            fec_instance_id: Reader::at(body, U8_LEN).u16("feci FEC_instance_ID")?,
+            source_block_number: Reader::at(body, U8_LEN + U16_LEN)
+                .u16("feci source_block_number")?,
+            encoding_symbol_id: Reader::at(body, U8_LEN + U16_LEN + U16_LEN)
+                .u16("feci encoding_symbol_ID")?,
         })
     }
 }
@@ -1441,7 +1442,7 @@ impl Serialize for FecInformationBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "FecInformationBox")?;
         let mut cursor = write_box_header(buf, &FECI, need)?;
         buf[cursor] = self.fec_encoding_id;
         cursor += U8_LEN;
@@ -1535,7 +1536,7 @@ impl Serialize for ExtraDataBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ExtraDataBox")?;
         let mut cursor = write_box_header(buf, &EXTR, need)?;
         if let Some(information) = &self.fec_information {
             cursor += information.serialize_into(&mut buf[cursor..])?;
@@ -1617,7 +1618,7 @@ impl LctHeaderTemplate {
         )?;
         let flags = bytes[*cursor];
         *cursor += U8_LEN;
-        let toi = be_u16(bytes, *cursor, "LCT TOI")?;
+        let toi = Reader::at(bytes, *cursor).u16("LCT TOI")?;
         *cursor += U16_LEN;
         Ok(Self {
             sender_current_time_present: (flags & LCT_FLAG_SENDER_TIME) != 0,
@@ -1630,7 +1631,7 @@ impl LctHeaderTemplate {
     }
 
     fn serialize_into(&self, buf: &mut [u8], cursor: &mut usize) -> Result<()> {
-        need_out(buf, *cursor + LCT_HEADER_TEMPLATE_LEN)?;
+        need_out(buf, *cursor + LCT_HEADER_TEMPLATE_LEN, "LctHeaderTemplate")?;
         let flags = if self.sender_current_time_present {
             LCT_FLAG_SENDER_TIME
         } else {
@@ -1741,7 +1742,7 @@ impl LctHeaderExtension {
     }
 
     fn serialize_into(&self, buf: &mut [u8], cursor: &mut usize) -> Result<()> {
-        need_out(buf, *cursor + self.serialized_len())?;
+        need_out(buf, *cursor + self.serialized_len(), "LctHeaderExtension")?;
         match self {
             Self::Variable {
                 header_extension_type,
@@ -1855,36 +1856,26 @@ impl FdConstructor {
             }
             FD_SAMPLE_CONSTRUCTOR_TYPE => Self::Sample {
                 track_ref_index: bytes[FD_TRACK_REF_OFFSET] as i8,
-                length: be_u16(bytes, FD_LENGTH_OFFSET, "FD constructor length")?,
-                sample_number: be_u32(
-                    bytes,
-                    FD_SAMPLE_NUMBER_OFFSET,
-                    "FD constructor samplenumber",
-                )?,
-                sample_offset: be_u32(bytes, FD_SAMPLE_OFFSET, "FD constructor sampleoffset")?,
-                bytes_per_block: be_u16(
-                    bytes,
-                    FD_BYTES_PER_BLOCK_OFFSET,
-                    "FD constructor bytesperblock",
-                )?,
-                samples_per_block: be_u16(
-                    bytes,
-                    FD_SAMPLES_PER_BLOCK_OFFSET,
-                    "FD constructor samplesperblock",
-                )?,
+                length: Reader::at(bytes, FD_LENGTH_OFFSET).u16("FD constructor length")?,
+                sample_number: Reader::at(bytes, FD_SAMPLE_NUMBER_OFFSET)
+                    .u32("FD constructor samplenumber")?,
+                sample_offset: Reader::at(bytes, FD_SAMPLE_OFFSET)
+                    .u32("FD constructor sampleoffset")?,
+                bytes_per_block: Reader::at(bytes, FD_BYTES_PER_BLOCK_OFFSET)
+                    .u16("FD constructor bytesperblock")?,
+                samples_per_block: Reader::at(bytes, FD_SAMPLES_PER_BLOCK_OFFSET)
+                    .u16("FD constructor samplesperblock")?,
             },
             FD_ITEM_CONSTRUCTOR_TYPE => Self::Item {
-                item_id: be_u16(bytes, 1, "FD constructor item_ID")?,
-                extent_index: be_u16(bytes, FD_ITEM_EXTENT_OFFSET, "FD constructor extent_index")?,
-                data_offset: be_u64(
-                    bytes,
-                    FD_ITEM_DATA_OFFSET_OFFSET,
-                    "FD constructor data_offset",
-                )?,
+                item_id: Reader::at(bytes, 1).u16("FD constructor item_ID")?,
+                extent_index: Reader::at(bytes, FD_ITEM_EXTENT_OFFSET)
+                    .u16("FD constructor extent_index")?,
+                data_offset: Reader::at(bytes, FD_ITEM_DATA_OFFSET_OFFSET)
+                    .u64("FD constructor data_offset")?,
                 data_length,
             },
             FD_XML_CONSTRUCTOR_TYPE => Self::Xml {
-                data_offset: be_u64(bytes, 1, "FD constructor data_offset")?,
+                data_offset: Reader::at(bytes, 1).u64("FD constructor data_offset")?,
                 data_length: Reader::at(bytes, FD_XML_DATA_LENGTH_OFFSET).u24("u24 field")?,
                 reserved: Reader::at(bytes, FD_XML_RESERVED_OFFSET).u24("u24 field")?,
             },
@@ -1894,7 +1885,7 @@ impl FdConstructor {
 
     /// Serialize one constructor into exactly 16 bytes.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, FD_CONSTRUCTOR_LEN)?;
+        need_out(buf, FD_CONSTRUCTOR_LEN, "FdConstructor")?;
         buf[0] = self.constructor_type();
         match self {
             Self::Noop { pad } => buf[1..FD_CONSTRUCTOR_LEN].copy_from_slice(pad),
@@ -1996,7 +1987,7 @@ impl FdPacketBox {
         need_in(body, FDPA_FIXED_LEN, "fdpa")?;
         let mut cursor = 0usize;
         let header_template = LctHeaderTemplate::parse(body, &mut cursor)?;
-        let extension_count = usize::from(be_u16(body, cursor, "fdpa entrycount1")?);
+        let extension_count = usize::from(Reader::at(body, cursor).u16("fdpa entrycount1")?);
         cursor += U16_LEN;
         let mut header_extensions = Vec::with_capacity(bounded_entry_count(
             body.len().saturating_sub(cursor),
@@ -2006,7 +1997,7 @@ impl FdPacketBox {
         for _ in 0..extension_count {
             header_extensions.push(LctHeaderExtension::parse(body, &mut cursor)?);
         }
-        let constructor_count = usize::from(be_u16(body, cursor, "fdpa entrycount2")?);
+        let constructor_count = usize::from(Reader::at(body, cursor).u16("fdpa entrycount2")?);
         cursor += U16_LEN;
         check_entry_count(
             body.len().saturating_sub(cursor),
@@ -2056,7 +2047,7 @@ impl Serialize for FdPacketBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "FdPacketBox")?;
         let mut cursor = write_box_header(buf, &FDPA, need)?;
         self.header_template.serialize_into(buf, &mut cursor)?;
         let extensions = fit_u16(self.header_extensions.len(), "fdpa entrycount1")?;
@@ -2151,7 +2142,7 @@ impl Serialize for FdSample {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "FdSample")?;
         let mut cursor = 0usize;
         for packet in &self.packets {
             cursor += packet.serialize_into(&mut buf[cursor..])?;

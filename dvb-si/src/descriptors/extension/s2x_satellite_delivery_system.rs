@@ -724,7 +724,7 @@ impl Serialize for S2XSatelliteDeliverySystem<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "S2XSatelliteDeliverySystem")?;
         // `receiver_profiles` is a raw 5-bit field and `ts_gs_s2x_mode` a raw
         // 2-bit field; mask at the shift so high bits cannot bleed (r03-W2).
         buf[0] = (broadcast_core::len::fit_mask(

@@ -20,7 +20,7 @@
 use alloc::vec::Vec;
 use core::str::FromStr;
 
-use broadcast_common::units::NANOS_PER_SEC;
+use broadcast_core::units::NANOS_PER_SEC;
 
 use crate::matroska::element::{SimpleTag, Tag, Tags};
 

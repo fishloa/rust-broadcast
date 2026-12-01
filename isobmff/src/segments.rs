@@ -102,7 +102,7 @@ impl Serialize for WideAtom {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "WideAtom")?;
         let mut c = crate::box_types::write_box_header(buf, &WIDE, need)?;
         buf[c..c + self.trailing.len()].copy_from_slice(&self.trailing);
         c += self.trailing.len();
@@ -133,7 +133,7 @@ impl BrandBox {
         let mut major_brand = [0u8; BOX_TYPE_SIZE];
         major_brand.copy_from_slice(&body[..BOX_TYPE_SIZE]);
         let minor_version =
-            broadcast_core::wire::be_u32(body, MINOR_VERSION_OFFSET, "ftyp/styp body")?;
+            broadcast_core::wire::Reader::at(body, MINOR_VERSION_OFFSET).u32("ftyp/styp body")?;
         let mut compatible_brands = Vec::new();
         let mut off = BRANDS_START_OFFSET;
         while off + BOX_TYPE_SIZE <= body.len() {
@@ -151,7 +151,7 @@ impl BrandBox {
 
     fn serialize_into(&self, four_cc: &[u8; BOX_TYPE_SIZE], buf: &mut [u8]) -> Result<usize> {
         let need = BOX_HEADER_MIN_SIZE + self.body_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "BrandBox")?;
         // `ftyp`/`styp` are brand lists and their reader takes the compact
         // form only; a size past 32 bits is a typed error, never a wrap
         // (#1147).
@@ -233,7 +233,7 @@ impl FileTypeBox {
     /// Write the `GeneralTypeBox` payload (no box header).
     pub fn serialize_payload_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.payload_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "FileTypeBox")?;
         let mut cursor = 0;
         buf[cursor..cursor + BOX_TYPE_SIZE].copy_from_slice(&self.major_brand);
         cursor += BOX_TYPE_SIZE;
@@ -445,18 +445,17 @@ impl MediaDataBox {
         if bytes[core::mem::size_of::<u32>()..BOX_HEADER_MIN_SIZE] != MDAT {
             return Err(Error::UnexpectedBox { expected: "mdat" });
         }
-        let size32 = broadcast_core::wire::be_u32(bytes, 0, "mdat")?;
+        let size32 = broadcast_core::wire::Reader::at(bytes, 0).u32("mdat")?;
         let (size, hdr) = if size32 == 1 {
             let large_header = BOX_HEADER_MIN_SIZE + LARGESIZE_SIZE;
             need_in(bytes, large_header, "mdat largesize")?;
             (
                 // A `largesize` beyond `usize` can never fit `bytes`: saturate so
                 // the size check below rejects it instead of truncating.
-                usize::try_from(broadcast_core::wire::be_u64(
-                    bytes,
-                    BOX_HEADER_MIN_SIZE,
-                    "mdat largesize",
-                )?)
+                usize::try_from(
+                    broadcast_core::wire::Reader::at(bytes, BOX_HEADER_MIN_SIZE)
+                        .u64("mdat largesize")?,
+                )
                 .unwrap_or(usize::MAX),
                 large_header,
             )
@@ -487,7 +486,7 @@ impl Serialize for MediaDataBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "MediaDataBox")?;
         let hdr = if self.wide() {
             buf[..core::mem::size_of::<u32>()].copy_from_slice(&1u32.to_be_bytes());
             buf[core::mem::size_of::<u32>()..BOX_HEADER_MIN_SIZE].copy_from_slice(&MDAT);
@@ -815,14 +814,14 @@ impl IdentifiedMediaDataBox {
         if bytes[BOX_TYPE_OFFSET..BOX_HEADER_MIN_SIZE] != IMDA {
             return Err(Error::UnexpectedBox { expected: "imda" });
         }
-        let size32 = broadcast_core::wire::be_u32(bytes, 0, "imda size")?;
+        let size32 = broadcast_core::wire::Reader::at(bytes, 0).u32("imda size")?;
         let header = if size32 == 1 {
             BOX_HEADER_MIN_SIZE + LARGESIZE_SIZE
         } else {
             BOX_HEADER_MIN_SIZE
         };
         need_in(bytes, header + IMDA_IDENTIFIER_LEN, "imda identifier")?;
-        let identifier = broadcast_core::wire::be_u32(bytes, header, "imda identifier")?;
+        let identifier = broadcast_core::wire::Reader::at(bytes, header).u32("imda identifier")?;
         Ok((identifier, header + IMDA_IDENTIFIER_LEN))
     }
 
@@ -834,7 +833,7 @@ impl IdentifiedMediaDataBox {
         }
         need_in(item.body, IMDA_IDENTIFIER_LEN, "imda identifier")?;
         Ok(Self {
-            identifier: broadcast_core::wire::be_u32(item.body, 0, "imda identifier")?,
+            identifier: broadcast_core::wire::Reader::at(item.body, 0).u32("imda identifier")?,
             data: item.body[IMDA_IDENTIFIER_LEN..].to_vec(),
         })
     }
@@ -857,7 +856,7 @@ impl Serialize for IdentifiedMediaDataBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "IdentifiedMediaDataBox")?;
         let mut cursor = write_box_header(buf, &IMDA, need)?;
         buf[cursor..cursor + IMDA_IDENTIFIER_LEN].copy_from_slice(&self.identifier.to_be_bytes());
         cursor += IMDA_IDENTIFIER_LEN;
@@ -934,7 +933,7 @@ impl Serialize for TypeCombinationBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TypeCombinationBox")?;
         let mut cursor = write_box_header(buf, &TYCO, need)?;
         for brand in &self.compatible_brands {
             buf[cursor..cursor + BOX_TYPE_SIZE].copy_from_slice(brand);
@@ -1034,7 +1033,7 @@ impl Serialize for ExtendedTypeBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ExtendedTypeBox")?;
         let mut cursor = write_box_header(buf, &ETYP, need)?;
         for combination in &self.combinations {
             cursor += combination.serialize_into(&mut buf[cursor..])?;
@@ -1161,7 +1160,7 @@ impl Serialize for OriginalFileTypeBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "OriginalFileTypeBox")?;
         let mut cursor = write_box_header(buf, &OTYP, need)?;
         cursor += self.file_type.serialize_into(&mut buf[cursor..])?;
         if let Some(extended_types) = &self.extended_types {

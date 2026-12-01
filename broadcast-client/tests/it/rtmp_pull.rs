@@ -42,12 +42,12 @@ fn rtmp_pull_matches_direct_flv_demux() {
     assert!(st.contains(&Status::Ended));
 }
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use rtmp_runtime::amf0::Amf0Value;
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 #[test]

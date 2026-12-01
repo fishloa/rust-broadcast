@@ -1282,7 +1282,7 @@ impl Serialize for Hdr10PlusMetadata {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "Hdr10PlusMetadata")?;
         if self.application_version > APPLICATION_VERSION_MAX {
             return Err(Error::InvalidValue(InvalidValue {
                 field: "application_version",

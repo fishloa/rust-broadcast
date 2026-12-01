@@ -150,7 +150,7 @@ fn next_instance_token() -> u64 {
 #[cfg(test)]
 use transmux::TrackId;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage;
 use bytes::Bytes;
 use hls_runtime::server::{HlsOrigin, HlsOriginConfig};
 use media_plane::trunk::{PartEntry, SegmentCursor, SegmentEntry, SegmentWriter, TrunkConfig};
@@ -829,12 +829,10 @@ impl ProgramServing {
         self.ll_hls.set_init_from(bytes, first_seq);
     }
 
-    fn dvr_now(&self) -> broadcast_common::Timestamp {
+    fn dvr_now(&self) -> stage::Instant {
         use crate::clock::HostClock;
         let elapsed = std::time::Duration::from_micros(self.dvr_clock.mono_us());
-        broadcast_common::Timestamp::from_nanos(
-            u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX),
-        )
+        stage::Instant::from_nanos(u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX))
     }
 
     /// Hold this program's recorder slot as an archive poll does.
@@ -1325,7 +1323,7 @@ impl ProgramServing {
                 info.bytes,
                 media_plane::ids::SegmentSeq::new(info.segment_seq),
                 duration,
-                Timestamp::from_nanos(start_ns),
+                stage::Instant::from_nanos(start_ns),
                 info.discontinuous,
             ))
         });
@@ -3649,8 +3647,8 @@ mod program_registry_tests {
                 track_id: DEFAULT_TRACK_ID,
                 query: BlockingQuery::default(),
             },
-            broadcast_common::Timestamp::from_nanos(1),
-            AwaitPolicy::new(broadcast_common::Timestamp::from_nanos(1_000_000_000)),
+            stage::Instant::from_nanos(1),
+            AwaitPolicy::new(stage::Instant::from_nanos(1_000_000_000)),
         ) {
             EgressResponse::Ready {
                 body: HlsBody::Playlist(p),
@@ -3836,8 +3834,8 @@ mod program_registry_tests {
                 track_id: DEFAULT_TRACK_ID,
                 query: BlockingQuery::default(),
             },
-            broadcast_common::Timestamp::from_nanos(1),
-            AwaitPolicy::new(broadcast_common::Timestamp::from_nanos(1_000_000_000)),
+            stage::Instant::from_nanos(1),
+            AwaitPolicy::new(stage::Instant::from_nanos(1_000_000_000)),
         ) {
             EgressResponse::Ready {
                 body: HlsBody::Playlist(p),
@@ -4713,7 +4711,7 @@ mod program_registry_tests {
                     Bytes::from(vec![0xAB; 8]),
                     media_plane::ids::SegmentSeq::new(1),
                     Duration::from_secs(4),
-                    Timestamp::ZERO,
+                    stage::Instant::ZERO,
                     false,
                 ))
                 .expect("publish subtitle segment");

@@ -783,7 +783,7 @@ fn parse_cell_id(body: &[u8]) -> Result<CellIdBody, crate::Error> {
                 },
             ))?;
     Ok(CellIdBody {
-        cell_id: broadcast_core::wire::u16_at(b, TRANSMITTER_ID_HI_OFFSET),
+        cell_id: broadcast_core::wire::Reader::at(b, TRANSMITTER_ID_HI_OFFSET).u16("cell_id")?,
         wait_for_enable_flag: b[CELL_ID_WAIT_FOR_ENABLE_OFFSET] & CELL_ID_WAIT_FOR_ENABLE_MASK != 0,
         rfu: b[CELL_ID_WAIT_FOR_ENABLE_OFFSET] & CELL_ID_RFU_MASK,
     })
@@ -849,8 +849,9 @@ fn parse_l1_ace_papr(body: &[u8]) -> Result<L1AcePaprBody, crate::Error> {
                 },
             ))?;
     Ok(L1AcePaprBody {
-        l1_ace_max_correction: broadcast_core::wire::u16_at(b, 0),
-        rfu: broadcast_core::wire::u16_at(b, L1_ACE_PAPR_RFU_OFFSET),
+        l1_ace_max_correction: broadcast_core::wire::Reader::at(b, 0)
+            .u16("l1_ace_max_correction")?,
+        rfu: broadcast_core::wire::Reader::at(b, L1_ACE_PAPR_RFU_OFFSET).u16("rfu")?,
     })
 }
 
@@ -1452,11 +1453,11 @@ impl Serialize for IndividualAddressingPayload<'_> {
             .sum();
         let total = HEADER_LEN + data_len;
 
-        need_out(buf, total)?;
+        need_out(buf, total, "IndividualAddressingPayload")?;
 
         if data_len > u8::MAX as usize {
             return Err(crate::Error::FieldOverflow(
-                broadcast_core::len::FieldOverflow {
+                broadcast_core::error::FieldOverflow {
                     field: "individual_addressing_length",
                     value: data_len as u64,
                     max: u64::from(u8::MAX),
@@ -1479,7 +1480,7 @@ impl Serialize for IndividualAddressingPayload<'_> {
             let func_loop_len: usize = tx.functions.iter().map(function_entry_serialized_len).sum();
             if func_loop_len > u8::MAX as usize {
                 return Err(crate::Error::FieldOverflow(
-                    broadcast_core::len::FieldOverflow {
+                    broadcast_core::error::FieldOverflow {
                         field: "function_loop_length",
                         value: func_loop_len as u64,
                         max: u64::from(u8::MAX),
@@ -1986,7 +1987,7 @@ mod tests {
         let result = payload.serialize_into(&mut buf);
         assert_eq!(
             result.unwrap_err(),
-            crate::Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+            crate::Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: "individual_addressing_length",
                 value: 303,
                 max: 255
@@ -2022,7 +2023,7 @@ mod tests {
         assert_eq!(
             serialize_ace_papr(&body, &mut buf),
             Err(crate::Error::FieldOverflow(
-                broadcast_core::len::FieldOverflow {
+                broadcast_core::error::FieldOverflow {
                     field: "ace_gain",
                     value: 32,
                     max: 31
@@ -2058,7 +2059,7 @@ mod tests {
         assert_eq!(
             serialize_tr_papr(&body, &mut buf),
             Err(crate::Error::FieldOverflow(
-                broadcast_core::len::FieldOverflow {
+                broadcast_core::error::FieldOverflow {
                     field: "tr_clipping_threshold",
                     value: 4096,
                     max: 4095
@@ -2080,7 +2081,7 @@ mod tests {
         assert_eq!(
             serialize_frequency(&body, &mut buf),
             Err(crate::Error::FieldOverflow(
-                broadcast_core::len::FieldOverflow {
+                broadcast_core::error::FieldOverflow {
                     field: "rf_idx",
                     value: 8,
                     max: 7
@@ -2305,7 +2306,7 @@ mod tests {
         body.rfu = 0x80;
         assert_serialize_rejected(
             &single(0x04, FunctionBody::CellId(body)),
-            crate::Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+            crate::Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: "cell_id reserved_future_use",
                 value: 128,
                 max: 127,
@@ -2354,7 +2355,7 @@ mod tests {
                 0x06,
                 FunctionBody::Bandwidth(BandwidthBody::new(128, false)),
             ),
-            crate::Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+            crate::Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: "ch_bandwidth",
                 value: 128,
                 max: 127,

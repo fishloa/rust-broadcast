@@ -1,15 +1,15 @@
 //! Drive the classic TS-HLS segmenter, and the muxer vocabulary it speaks, from
 //! tests.
 
-use broadcast_common::Stage;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
+use broadcast_core::stage::Stage;
 use test_harness::collect::Collected as Media;
 use transmux::mux_stage::{MuxInput, MuxOutput, SegmentOut};
 use transmux::{Sample, StreamingTsHlsSegmenter, TrackId};
 
 /// Feed one coded sample to `seg`.
 pub fn feed(seg: &mut StreamingTsHlsSegmenter, track: TrackId, sample: Sample) {
-    Stage::feed(seg, MuxInput::Sample { track, sample }, Timestamp::ZERO).expect("feed sample");
+    Stage::feed(seg, MuxInput::Sample { track, sample }, Instant::ZERO).expect("feed sample");
 }
 
 /// Finish `seg`, cutting its trailing partial segment.
@@ -56,7 +56,7 @@ pub fn hls(media: &Media, target_secs: u32) -> HlsOutput {
     )
     .expect("segmenter");
     let outputs =
-        test_harness::collect::drive(&mut seg, media, Timestamp::ZERO).expect("segment media");
+        test_harness::collect::drive(&mut seg, media, Instant::ZERO).expect("segment media");
     let mut segments = Vec::new();
     for output in outputs {
         if let MuxOutput::Segment(segment) = output {

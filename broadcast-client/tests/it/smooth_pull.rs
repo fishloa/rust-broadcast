@@ -1,11 +1,11 @@
 use crate::support::hls_host::{self, Host};
 use broadcast_client::{Config, ErrorKind, Event, Session, SourceKind, Status};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use url::Url;
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 fn manifest_url() -> &'static str {

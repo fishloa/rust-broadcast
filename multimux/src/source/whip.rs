@@ -87,8 +87,8 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use transmux::TrackId;
 
-use broadcast_common::{Demand, Stage, Timestamp};
 use broadcast_core::Parse as _;
+use broadcast_core::stage::{self, Demand, Stage};
 use broadcast_core::timescale::Timescale;
 use tokio::net::{TcpListener, UdpSocket};
 use tokio::sync::{Notify, OnceCell, mpsc};
@@ -1030,7 +1030,7 @@ async fn whip_post_inner(
             SetupRole::Passive,
             parsed.remote_fingerprint.clone(),
         ),
-        Timestamp::ZERO,
+        stage::Instant::ZERO,
         crate::webrtc_session::transport_bounds(),
     )
     .map_err(|e| MultimuxError::Connect {
@@ -1426,7 +1426,7 @@ impl Stage for WhipIngestSession {
     /// [`run_whip`]'s
     /// read loop performs the ICE/DTLS/SRTP decrypt before ever calling
     /// this.
-    fn feed(&mut self, input: &[u8], _now: Timestamp) -> Result<()> {
+    fn feed(&mut self, input: &[u8], _now: stage::Instant) -> Result<()> {
         let Some(track_id) =
             payload_type_of(input).and_then(|pt| self.pt_to_track.get(&pt).copied())
         else {
@@ -1525,7 +1525,7 @@ struct ReadDone {
     /// [`timer_floor`](MediaTransport::timer_floor)
     /// floor is measured from the real previous fire, never from "now"
     /// (issue #1150).
-    last_fire: Option<Timestamp>,
+    last_fire: Option<stage::Instant>,
 }
 
 type BoxedRead = Pin<Box<dyn Future<Output = ReadDone> + Send>>;
@@ -1592,9 +1592,9 @@ fn clock_instant() -> Instant {
     tokio::time::Instant::now().into_std()
 }
 
-/// The transport's clock reading: [`clock_instant`] as the `Timestamp` every `MediaTransport` call
+/// The transport's clock reading: [`clock_instant`] as the `stage::Instant` every `MediaTransport` call
 /// takes.
-fn clock_at(media: &MediaTransport) -> Timestamp {
+fn clock_at(media: &MediaTransport) -> stage::Instant {
     media.stamp_of(clock_instant())
 }
 
@@ -1632,8 +1632,8 @@ async fn fire_timer<S: DatagramIo>(
 fn read_one<S: DatagramIo>(
     socket: Arc<S>,
     mut media: MediaTransport,
-    idle_deadline: Timestamp,
-    mut last_fire: Option<Timestamp>,
+    idle_deadline: stage::Instant,
+    mut last_fire: Option<stage::Instant>,
     control: Arc<SessionControl>,
     shared: ReadShared,
 ) -> BoxedRead {
@@ -1826,7 +1826,7 @@ async fn run_session<S: DatagramIo>(
         let idle_deadline = media
             .stamp_of(last_input)
             .checked_add(read_timeout)
-            .unwrap_or(Timestamp::ZERO);
+            .unwrap_or(stage::Instant::ZERO);
         let done = read_one(
             Arc::clone(&socket),
             media,
@@ -2049,7 +2049,7 @@ mod tests {
             };
             let mut wire = vec![0u8; packet.serialized_len()];
             packet.serialize_into(&mut wire).expect("packet fits");
-            Stage::feed(&mut session, &wire, Timestamp::ZERO).expect("feed");
+            Stage::feed(&mut session, &wire, stage::Instant::ZERO).expect("feed");
             assert!(
                 session.depacketiser.poll_loss_event().is_none(),
                 "packet {index}: the loss events were left undrained"
@@ -2174,7 +2174,7 @@ a=candidate:1 1 udp 2130706431 10.0.0.5 54321 typ host\r\n";
                 OFFER_FINGERPRINT.into(),
             )
             .with_stun_server("127.0.0.1:9".parse().unwrap()),
-            Timestamp::ZERO,
+            stage::Instant::ZERO,
             crate::webrtc_session::transport_bounds(),
         )
         .unwrap();
@@ -2188,7 +2188,7 @@ a=candidate:1 1 udp 2130706431 10.0.0.5 54321 typ host\r\n";
         // Idle deadline far in the future so the transport-timer arm, not the
         // read-timeout arm, is what completes. No datagram is sent, so only
         // the timer arm can fire.
-        let idle_deadline = Timestamp::ZERO
+        let idle_deadline = stage::Instant::ZERO
             .checked_add(Duration::from_secs(3600))
             .expect("a representable idle deadline");
         let fut = read_one(
@@ -2254,7 +2254,7 @@ a=candidate:1 1 udp 2130706431 10.0.0.5 54321 typ host\r\n";
     async fn a_datagram_flood_cannot_postpone_the_transport_timer() {
         const TICK: Duration = Duration::from_micros(500);
         let clock_start = Instant::now();
-        let t0 = Timestamp::ZERO;
+        let t0 = stage::Instant::ZERO;
         let mut media = MediaTransport::new(
             // A STUN gatherer arms a retransmit schedule: a chain of
             // timer deadlines with no inbound datagram at all.
@@ -2315,7 +2315,7 @@ a=candidate:1 1 udp 2130706431 10.0.0.5 54321 typ host\r\n";
                 && let Some(d) = deadline
             {
                 max_lateness = max_lateness.max(
-                    Timestamp::from_instant(clock_start, clock_instant())
+                    stage::Instant::from_instant(clock_start, clock_instant())
                         .saturating_sub(media.stamp_of(d)),
                 );
             }
@@ -2369,11 +2369,11 @@ a=candidate:1 1 udp 2130706431 10.0.0.5 54321 typ host\r\n";
                             SetupRole::Passive,
                             OFFER_FINGERPRINT.into(),
                         ),
-                        Timestamp::ZERO,
+                        stage::Instant::ZERO,
                         crate::webrtc_session::transport_bounds(),
                     )
                     .expect("a transport for the timer floor");
-                    let now = Timestamp::from_instant(clock_start, clock_instant());
+                    let now = stage::Instant::from_instant(clock_start, clock_instant());
                     crate::webrtc_session::sleep_until_timer(
                         &media,
                         Some(clock_instant()),
@@ -2575,7 +2575,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
                     SetupRole::Passive,
                     OFFER_FINGERPRINT.into(),
                 ),
-                Timestamp::ZERO,
+                stage::Instant::ZERO,
                 crate::webrtc_session::transport_bounds(),
             )
             .unwrap(),
@@ -2657,7 +2657,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
                     SetupRole::Passive,
                     OFFER_FINGERPRINT.into(),
                 ),
-                Timestamp::ZERO,
+                stage::Instant::ZERO,
                 crate::webrtc_session::transport_bounds(),
             )
             .unwrap(),
@@ -2678,7 +2678,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
             p.extend_from_slice(nal);
             p
         };
-        let now = Timestamp::ZERO;
+        let now = stage::Instant::ZERO;
         session
             .feed(&rtp(1, 1000, false, &[0x67, 0x42, 0x00, 0x1F]), now)
             .unwrap();
@@ -3029,7 +3029,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
                 SetupRole::Passive,
                 OFFER_FINGERPRINT.into(),
             ),
-            Timestamp::ZERO,
+            stage::Instant::ZERO,
             crate::webrtc_session::transport_bounds(),
         )
         .unwrap()

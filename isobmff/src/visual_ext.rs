@@ -26,7 +26,7 @@ use broadcast_core::{Parse, Serialize};
 
 use crate::box_types::BOX_TYPE_SIZE;
 use crate::error::{Error, Result};
-use broadcast_core::wire::{Reader, be_u16, be_u32};
+use broadcast_core::wire::Reader;
 
 /// Divisor that halves a denominator so `(num + den / ROUNDING_DIVISOR) / den`
 /// rounds a quotient to nearest.
@@ -52,8 +52,8 @@ impl<'a> Parse<'a> for PixelAspectRatioBox {
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, PASP_BODY_LEN, "pasp body")?;
-        let h_spacing = be_u32(bytes, 0, "pasp body")?;
-        let v_spacing = be_u32(bytes, core::mem::size_of::<u32>(), "pasp body")?;
+        let h_spacing = Reader::at(bytes, 0).u32("pasp body")?;
+        let v_spacing = Reader::at(bytes, core::mem::size_of::<u32>()).u32("pasp body")?;
         Ok(Self {
             h_spacing,
             v_spacing,
@@ -69,7 +69,7 @@ impl Serialize for PixelAspectRatioBox {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, PASP_BODY_LEN)?;
+        need_out(buf, PASP_BODY_LEN, "PixelAspectRatioBox")?;
         buf[..core::mem::size_of::<u32>()].copy_from_slice(&self.h_spacing.to_be_bytes());
         buf[core::mem::size_of::<u32>()..PASP_BODY_LEN]
             .copy_from_slice(&self.v_spacing.to_be_bytes());
@@ -161,7 +161,8 @@ impl<'a> Parse<'a> for CleanApertureBox {
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, CLAP_BODY_LEN, "clap body")?;
-        let field = |at: usize| -> Result<i32> { Ok(be_u32(bytes, at, "clap field")? as i32) };
+        let field =
+            |at: usize| -> Result<i32> { Ok(Reader::at(bytes, at).u32("clap field")? as i32) };
         Ok(Self {
             clean_aperture_width_n: field(CLAP_WIDTH_N_OFFSET)?,
             clean_aperture_width_d: field(CLAP_WIDTH_D_OFFSET)?,
@@ -183,7 +184,7 @@ impl Serialize for CleanApertureBox {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, CLAP_BODY_LEN)?;
+        need_out(buf, CLAP_BODY_LEN, "CleanApertureBox")?;
         let mut c = 0usize;
         buf[c..c + core::mem::size_of::<u32>()]
             .copy_from_slice(&self.clean_aperture_width_n.to_be_bytes());
@@ -333,7 +334,7 @@ impl Serialize for FieldHandlingBox {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, FIEL_BODY_LEN)?;
+        need_out(buf, FIEL_BODY_LEN, "FieldHandlingBox")?;
         buf[0] = self.field_count;
         buf[1] = self.field_order;
         Ok(FIEL_BODY_LEN)
@@ -581,10 +582,11 @@ impl<'a> Parse<'a> for ColourInformationBox {
         match &colour_type {
             b"nclx" | b"full" => {
                 need_in(rest, NCLX_PARAMS_LEN, "colr nclx params")?;
-                let colour_primaries = be_u16(rest, 0, "colr nclx params")?;
+                let colour_primaries = Reader::at(rest, 0).u16("colr nclx params")?;
                 let transfer_characteristics =
-                    be_u16(rest, NCLX_TRANSFER_OFFSET, "colr nclx params")?;
-                let matrix_coefficients = be_u16(rest, NCLX_MATRIX_OFFSET, "colr nclx params")?;
+                    Reader::at(rest, NCLX_TRANSFER_OFFSET).u16("colr nclx params")?;
+                let matrix_coefficients =
+                    Reader::at(rest, NCLX_MATRIX_OFFSET).u16("colr nclx params")?;
                 let full_range_flag = (rest[NCLX_RANGE_BYTE_OFFSET] >> NCLX_FULL_RANGE_SHIFT) != 0;
                 let reserved = rest[NCLX_RANGE_BYTE_OFFSET] & NCLX_RESERVED_MASK;
                 Ok(Self {
@@ -609,9 +611,9 @@ impl<'a> Parse<'a> for ColourInformationBox {
                     colour_type,
                     nclx: None,
                     nclc: Some(NclcColourInfo::new(
-                        be_u16(rest, 0, "colr nclc params")?,
-                        be_u16(rest, NCLX_TRANSFER_OFFSET, "colr nclc params")?,
-                        be_u16(rest, NCLX_MATRIX_OFFSET, "colr nclc params")?,
+                        Reader::at(rest, 0).u16("colr nclc params")?,
+                        Reader::at(rest, NCLX_TRANSFER_OFFSET).u16("colr nclc params")?,
+                        Reader::at(rest, NCLX_MATRIX_OFFSET).u16("colr nclc params")?,
                     )),
                     icc_profile: rest[NCLC_PARAMS_LEN..].to_vec(),
                 })
@@ -641,7 +643,7 @@ impl Serialize for ColourInformationBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ColourInformationBox")?;
         let mut c = 0usize;
         buf[c..c + core::mem::size_of::<u32>()].copy_from_slice(&self.colour_type);
         c += core::mem::size_of::<u32>();
@@ -1130,13 +1132,14 @@ impl<'a> Parse<'a> for AmbientViewingEnvironmentBox {
     fn parse(body: &'a [u8]) -> Result<Self> {
         need_in(body, AMVE_BODY_LEN, "amve")?;
         Ok(Self {
-            ambient_illuminance: be_u32(body, 0, "amve ambient_illuminance")?,
-            ambient_light_x: be_u16(body, core::mem::size_of::<u32>(), "amve ambient_light_x")?,
-            ambient_light_y: be_u16(
+            ambient_illuminance: Reader::at(body, 0).u32("amve ambient_illuminance")?,
+            ambient_light_x: Reader::at(body, core::mem::size_of::<u32>())
+                .u16("amve ambient_light_x")?,
+            ambient_light_y: Reader::at(
                 body,
                 core::mem::size_of::<u32>() + core::mem::size_of::<u16>(),
-                "amve ambient_light_y",
-            )?,
+            )
+            .u16("amve ambient_light_y")?,
         })
     }
 }
@@ -1149,7 +1152,7 @@ impl Serialize for AmbientViewingEnvironmentBox {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, AMVE_BODY_LEN)?;
+        need_out(buf, AMVE_BODY_LEN, "AmbientViewingEnvironmentBox")?;
         let u32_len = core::mem::size_of::<u32>();
         let u16_len = core::mem::size_of::<u16>();
         buf[..u32_len].copy_from_slice(&self.ambient_illuminance.to_be_bytes());
@@ -1299,7 +1302,7 @@ impl<'a> Parse<'a> for ContentColourVolumeBox {
             None
         };
         let mut take_luminance = |what: &'static str| -> Result<Option<u32>> {
-            let value = be_u32(body, cursor, what)?;
+            let value = Reader::at(body, cursor).u32(what)?;
             cursor += core::mem::size_of::<u32>();
             Ok(Some(value))
         };
@@ -1337,7 +1340,7 @@ impl Serialize for ContentColourVolumeBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.body_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ContentColourVolumeBox")?;
         let mut cursor = 0usize;
         buf[cursor] = self.flags;
         cursor += CCLV_FLAGS_LEN;

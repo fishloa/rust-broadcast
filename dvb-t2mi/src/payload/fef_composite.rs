@@ -109,7 +109,8 @@ impl<'a> Parse<'a> for FefCompositePayload {
             fef_idx: hdr[0],
             s1_field: S1Field::try_from((hdr[S1_S2_BYTE_OFFSET] >> S1_SHIFT) & S1_MASK)?,
             s2_field: hdr[S1_S2_BYTE_OFFSET] & S2_MASK,
-            num_subparts: broadcast_core::wire::u16_at(hdr, NUM_SUBPARTS_OFFSET),
+            num_subparts: broadcast_core::wire::Reader::at(hdr, NUM_SUBPARTS_OFFSET)
+                .u16("num_subparts")?,
         })
     }
 }
@@ -127,11 +128,11 @@ impl Serialize for FefCompositePayload {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize, crate::error::Error> {
-        need_out(buf, self.serialized_len())?;
+        need_out(buf, self.serialized_len(), "FefCompositePayload")?;
 
         if self.s2_field > S2_MASK {
             return Err(crate::Error::FieldOverflow(
-                broadcast_core::len::FieldOverflow {
+                broadcast_core::error::FieldOverflow {
                     field: "s2_field",
                     value: u64::from(self.s2_field),
                     max: u64::from(S2_MASK),
@@ -241,7 +242,11 @@ mod tests {
         assert_eq!(
             payload.serialize_into(&mut buf).err(),
             Some(crate::Error::OutputBufferTooSmall(
-                broadcast_core::error::OutputBufferTooSmall { need: 8, have: 7 }
+                broadcast_core::error::OutputBufferTooSmall {
+                    need: 8,
+                    have: 7,
+                    what: "FefCompositePayload"
+                }
             ))
         );
     }

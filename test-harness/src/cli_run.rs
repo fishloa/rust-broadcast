@@ -1,6 +1,6 @@
 use std::io::Cursor;
 
-use broadcast_common::Stage;
+use broadcast_core::stage::Stage;
 use transmux::cli::{CliResult, Emit, Opts, detect_container, run_seekable, run_seekable_with};
 use transmux::mux_stage::MuxInput;
 

@@ -17,8 +17,8 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
-use broadcast_common::Stage;
-use broadcast_common::Timestamp;
+use broadcast_core::stage;
+use broadcast_core::stage::Stage;
 use media_plane::trunk::SampleCursorItem;
 use media_plane::ts_session::test_support::{handshake, track_spec, trunk_config};
 use multimux::route::{RouteConfig, RouteHandle};
@@ -43,7 +43,10 @@ fn muxed_ts_with_one_large_access_unit() -> Vec<u8> {
         .expect("a whole-frame duration fits a u32");
     let mut stage = TsMuxStage::new(Some(transmux::DEFAULT_PSI_INTERVAL), u64::MAX);
     stage
-        .feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)
+        .feed(
+            MuxInput::Track(Box::new(spec.clone())),
+            stage::Instant::ZERO,
+        )
         .expect("announce the track");
     for i in 0..FRAME_COUNT {
         let len = if i == LARGE_SAMPLE_INDEX {
@@ -68,7 +71,7 @@ fn muxed_ts_with_one_large_access_unit() -> Vec<u8> {
                     track: spec.track_id,
                     sample,
                 },
-                Timestamp::ZERO,
+                stage::Instant::ZERO,
             )
             .expect("mux the sample");
     }

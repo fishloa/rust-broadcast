@@ -319,7 +319,7 @@ async fn a_reaped_session_drops_its_idle_clock_entry() {
         )
         .with_is_controlling(true),
         client_cert,
-        broadcast_common::stage::Timestamp::from_micros(1),
+        broadcast_core::stage::Instant::from_micros(1),
         webrtc_runtime::media::MediaTransportBounds {
             epoch: std::time::Instant::now(),
             max_remote_candidates: webrtc_runtime::media::MAX_REMOTE_CANDIDATES,

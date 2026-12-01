@@ -160,7 +160,7 @@ impl Serialize for ExtendedEventDescriptor<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "ExtendedEventDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, len - HEADER_LEN)?;
         buf[HEADER_LEN] = (broadcast_core::len::fit_mask(
             self.descriptor_number,

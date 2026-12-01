@@ -444,7 +444,7 @@ impl Serialize for DtsUhdSpecificBox {
             ));
         }
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "DtsUhdSpecificBox")?;
         let mut c = write_box_header(buf, &UDTS, need)?;
         let mut lead = [0u8; LEADING_FIELDS_LEN];
         let mut writer = BitWriter::new(&mut lead);

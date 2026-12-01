@@ -3,7 +3,7 @@
 [![license](https://img.shields.io/crates/l/broadcast-matroska.svg)](#license)
 
 EBML (RFC 8794) and Matroska/WebM (RFC 9559) **element syntax**, `no_std` +
-`alloc`, depending only on `broadcast-common`.
+`alloc`, depending only on `broadcast-core`.
 
 This crate is the element layer below the `transmux` muxing hub: it parses and
 serializes the EBML element framing (Element IDs, Element Data Sizes including

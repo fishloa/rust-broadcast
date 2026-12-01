@@ -393,7 +393,7 @@ impl Serialize for AnnouncementSupportDescriptor {
             });
         }
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "AnnouncementSupportDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, body_len)?;
         buf[HEADER_LEN..HEADER_LEN + INDICATOR_LEN]
             .copy_from_slice(&self.announcement_support_indicator.to_be_bytes());

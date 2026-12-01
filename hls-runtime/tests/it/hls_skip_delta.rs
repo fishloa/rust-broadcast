@@ -4,7 +4,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use broadcast_hls::MediaPlaylist;
 use bytes::Bytes;
 use hls_runtime::server::{
@@ -52,7 +52,7 @@ fn seg(w: &SegmentWriter, seq: u32) {
         Bytes::from(vec![seq as u8; 8]),
         SegmentSeq::new(seq),
         Duration::from_secs(4),
-        Timestamp::from_nanos(0),
+        Instant::from_nanos(0),
         false,
     ))
     .unwrap();
@@ -60,8 +60,8 @@ fn seg(w: &SegmentWriter, seq: u32) {
 
 fn render(origin: &HlsOrigin, skip: Option<SkipDirective>) -> String {
     let (now, policy) = (
-        Timestamp::from_nanos(0),
-        AwaitPolicy::new(Timestamp::from_nanos(0)),
+        Instant::from_nanos(0),
+        AwaitPolicy::new(Instant::from_nanos(0)),
     );
     match origin.resolve(
         HlsRequest::Playlist {
@@ -169,7 +169,7 @@ fn no_can_skip_until_means_no_skip() {
                 Bytes::from(vec![s as u8; 8]),
                 SegmentSeq::new(s),
                 Duration::from_secs(4),
-                Timestamp::from_nanos(0),
+                Instant::from_nanos(0),
                 false,
             ))
             .unwrap();
@@ -187,8 +187,8 @@ fn combined_blocking_and_skip() {
         seg(&writer, s);
     }
     let (now, policy) = (
-        Timestamp::from_nanos(0),
-        AwaitPolicy::new(Timestamp::from_nanos(60_000_000_000)),
+        Instant::from_nanos(0),
+        AwaitPolicy::new(Instant::from_nanos(60_000_000_000)),
     );
     let resp = origin.resolve(
         HlsRequest::Playlist {

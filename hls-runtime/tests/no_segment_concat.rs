@@ -15,7 +15,7 @@
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::stage::{Instant, Stage};
 use test_alloc::ThreadCapped;
 use test_harness::big_media::{BigFmp4Options, write_big_fmp4};
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
@@ -76,10 +76,10 @@ fn a_segment_is_never_concatenated_with_its_init() {
 
     let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
     demux
-        .feed(Mp4Input::Next(&init), Timestamp::ZERO)
+        .feed(Mp4Input::Next(&init), Instant::ZERO)
         .expect("feed the init");
     demux
-        .feed(Mp4Input::SegmentEnd, Timestamp::ZERO)
+        .feed(Mp4Input::SegmentEnd, Instant::ZERO)
         .expect("close the init");
 
     let mut samples = drain(&mut demux);
@@ -94,13 +94,13 @@ fn a_segment_is_never_concatenated_with_its_init() {
         file.read_exact(&mut piece[..take])
             .expect("read a segment piece");
         demux
-            .feed(Mp4Input::Next(&piece[..take]), Timestamp::ZERO)
+            .feed(Mp4Input::Next(&piece[..take]), Instant::ZERO)
             .expect("feed a segment piece");
         samples = samples.saturating_add(drain(&mut demux));
         read = read.saturating_add(u64::try_from(take).unwrap_or(u64::MAX));
     }
     demux
-        .feed(Mp4Input::SegmentEnd, Timestamp::ZERO)
+        .feed(Mp4Input::SegmentEnd, Instant::ZERO)
         .expect("close the segment");
     demux.finish().expect("finish the input");
     samples = samples.saturating_add(drain(&mut demux));

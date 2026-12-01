@@ -8,12 +8,12 @@ use crate::support::replay::open_live;
 use crate::support::ts_shift::{PACKET, Shift, packet_has_pcr, packet_pid, shift_pes};
 use crate::support::video_run::VideoRun;
 use broadcast_common::clock33::Clock27;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage;
 use buffering_runtime::{instant_micros, micros_as_duration};
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> stage::Instant {
+    stage::Instant::from_micros(us)
 }
 
 const PAT_PID: u16 = 0x00;

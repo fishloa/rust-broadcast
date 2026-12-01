@@ -70,8 +70,8 @@ impl<'a> Parse<'a> for CaInfo {
         }
         let ca_system_ids = body
             .chunks_exact(CA_SYSTEM_ID_LEN)
-            .map(|c| broadcast_core::wire::u16_at(c, 0))
-            .collect();
+            .map(|c| broadcast_core::wire::Reader::at(c, 0).u16("CA_system_id"))
+            .collect::<core::result::Result<_, broadcast_core::error::BufferTooShort>>()?;
         Ok(Self {
             length_form,
             ca_system_ids,

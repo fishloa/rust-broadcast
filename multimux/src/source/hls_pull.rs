@@ -301,7 +301,7 @@ mod tests {
     }
 
     fn handshake() -> HandshakePolicy {
-        HandshakePolicy::establish_by(broadcast_common::stage::Timestamp::from_nanos(u64::MAX))
+        HandshakePolicy::establish_by(broadcast_core::stage::Instant::from_nanos(u64::MAX))
     }
 
     const TRACK_ID: TrackId = TrackId::new(1);

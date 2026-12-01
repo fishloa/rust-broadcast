@@ -132,7 +132,7 @@ pub fn serialize_flat_table<E>(
     mut write: impl FnMut(&E, &mut [u8]) -> Result<usize>,
 ) -> Result<usize> {
     let need = flat_table_len(entries.len(), entry_len);
-    need_out(buf, need)?;
+    need_out(buf, need, "flat table box")?;
     let mut c = crate::box_types::write_full_box_header(buf, fourcc, need, version, flags, false)?;
     let entry_count = broadcast_core::len::fit_u32(entries.len(), "entry_count")?;
     buf[c..c + BOX_TYPE_SIZE].copy_from_slice(&entry_count.to_be_bytes());
@@ -316,7 +316,9 @@ pub fn serialize_container<E: From<Error>>(
     opaque: &[OpaqueBox],
     buf: &mut [u8],
 ) -> core::result::Result<usize, E> {
-    need_out(buf, need).map_err(Error::from).map_err(E::from)?;
+    need_out(buf, need, "box")
+        .map_err(Error::from)
+        .map_err(E::from)?;
     let mut c = crate::box_types::write_box_header(buf, fourcc, need).map_err(E::from)?;
     let typed = typed_child_bytes(typed_children)?;
     serialize_children(order, &typed, opaque, buf, &mut c)?;
@@ -678,7 +680,7 @@ pub(crate) fn write_header_in_form(
     if !largesize {
         return crate::box_types::write_box_header(buf, fourcc, need);
     }
-    need_out(buf, crate::box_types::BOX_HEADER_LARGESIZE_SIZE)?;
+    need_out(buf, crate::box_types::BOX_HEADER_LARGESIZE_SIZE, "box")?;
     let mut cursor = 0usize;
     put(buf, &mut cursor, &SIZE_INDICATES_LARGESIZE.to_be_bytes());
     put(buf, &mut cursor, fourcc);
@@ -762,6 +764,7 @@ pub(crate) fn write_uuid_full_box_header(
     need_out(
         buf,
         cursor + crate::box_types::UUID_TYPE_SIZE + FULLBOX_EXTRA_SIZE,
+        "output",
     )?;
     put(buf, &mut cursor, usertype);
     put(buf, &mut cursor, &[version]);
@@ -855,7 +858,7 @@ impl OpaqueBox {
     /// the container's last child (see [`OpaqueBox::declared_size`]).
     pub(crate) fn serialize_child_into(&self, buf: &mut [u8], is_last: bool) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "OpaqueBox")?;
         let size = self.declared_size(is_last)?;
         // The header is written here, not through `BoxHeader`'s own
         // `Serialize`: that impl requires `usertype` to be present for a
@@ -929,7 +932,11 @@ pub(crate) fn write_c_string_terminated(
     terminated: bool,
 ) -> Result<usize> {
     let terminator = usize::from(terminated);
-    need_out(buf, offset + value.len() + terminator)?;
+    need_out(
+        buf,
+        offset + value.len() + terminator,
+        "write_c_string_terminated",
+    )?;
     buf[offset..offset + value.len()].copy_from_slice(value);
     if terminated {
         buf[offset + value.len()] = 0;

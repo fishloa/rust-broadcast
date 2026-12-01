@@ -40,7 +40,7 @@ impl Serialize for BouquetNameDescriptor<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "BouquetNameDescriptor")?;
 
         crate::descriptors::write_descriptor_header(buf, TAG, self.bouquet_name.len())?;
         buf[HEADER_LEN..need].copy_from_slice(self.bouquet_name.raw());

@@ -165,7 +165,7 @@ impl Serialize for VvcSubpictures<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "VvcSubpictures")?;
         // byte 0: default_service_mode(1) | service_description_present(1) | number_of_vvc_subpictures(6)
         let service_description_present = self.service_description.is_some();
         let number_of_vvc_subpictures = broadcast_core::len::fit_bits(

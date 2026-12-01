@@ -154,7 +154,7 @@ impl<'a> Parse<'a> for ProgramStreamMap<'a> {
         }
 
         // packet_start_code_prefix (3 bytes) + map_stream_id (1 byte)
-        let start = broadcast_core::wire::u32_at(b, 0) >> u8::BITS;
+        let start = broadcast_core::wire::Reader::at(b, 0).u32("start")? >> u8::BITS;
         if start != PACKET_START_CODE_PREFIX {
             return Err(Error::BadMapStreamId(b[MAP_STREAM_ID_OFFSET]));
         }
@@ -162,7 +162,10 @@ impl<'a> Parse<'a> for ProgramStreamMap<'a> {
             return Err(Error::BadMapStreamId(b[MAP_STREAM_ID_OFFSET]));
         }
 
-        let map_length = usize::from(broadcast_core::wire::u16_at(b, MAP_LENGTH_OFFSET));
+        let map_length = usize::from(
+            broadcast_core::wire::Reader::at(b, MAP_LENGTH_OFFSET)
+                .u16("program_stream_map_length")?,
+        );
         let crc_end = PREFIX_LEN + map_length;
         // `program_stream_map_length` max 1018 (Table 2-41), the same ceiling
         // the serializer enforces, so every accepted PSM can be written back
@@ -176,7 +179,7 @@ impl<'a> Parse<'a> for ProgramStreamMap<'a> {
 
         let crc_data_end = crc_end - CRC_LEN;
         let crc_data = &b[0..crc_data_end];
-        let stored_crc = broadcast_core::wire::u32_at(b, crc_data_end);
+        let stored_crc = broadcast_core::wire::Reader::at(b, crc_data_end).u32("stored_crc")?;
         crc32_mpeg2::verify(crc_data, stored_crc, "PSM")?;
 
         // flags byte: current_next(1) | single_extension(1) | reserved(1) | version(5)
@@ -190,8 +193,10 @@ impl<'a> Parse<'a> for ProgramStreamMap<'a> {
             return Err(Error::BadMarker("program_stream_map marker_bit"));
         }
 
-        let program_stream_info_length =
-            usize::from(broadcast_core::wire::u16_at(b, PROG_INFO_LEN_OFFSET));
+        let program_stream_info_length = usize::from(
+            broadcast_core::wire::Reader::at(b, PROG_INFO_LEN_OFFSET)
+                .u16("program_stream_info_length")?,
+        );
 
         let info_start = PREFIX_LEN + PROG_INFO_PREFIX_LEN;
         let info_end = info_start + program_stream_info_length;
@@ -205,7 +210,9 @@ impl<'a> Parse<'a> for ProgramStreamMap<'a> {
                 available: b.len().saturating_sub(PREFIX_LEN),
             });
         }
-        let elementary_stream_map_length = usize::from(broadcast_core::wire::u16_at(b, info_end));
+        let elementary_stream_map_length = usize::from(
+            broadcast_core::wire::Reader::at(b, info_end).u16("elementary_stream_map_length")?,
+        );
 
         let es_start = info_end + LENGTH_FIELD_LEN; // after elementary_stream_map_length(2)
         let es_end = es_start + elementary_stream_map_length;
@@ -317,7 +324,10 @@ fn es_entry_len(e: &EsMapEntry<'_>) -> usize {
 /// plus `program_stream_map_length` (ISO/IEC 13818-1 Table 2-41).
 pub(crate) fn program_stream_map_wire_len(data: &[u8]) -> Result<usize> {
     need_in(data, PREFIX_LEN, "program_stream_map prefix")?;
-    let map_length = usize::from(broadcast_core::wire::u16_at(data, MAP_LENGTH_OFFSET));
+    let map_length = usize::from(
+        broadcast_core::wire::Reader::at(data, MAP_LENGTH_OFFSET)
+            .u16("program_stream_map_length")?,
+    );
     Ok(PREFIX_LEN + map_length)
 }
 
@@ -369,7 +379,7 @@ impl Serialize for ProgramStreamMap<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(buf, total)?;
+        need_out(buf, total, "ProgramStreamMap")?;
 
         // packet_start_code_prefix (3 bytes)
         buf[..START_CODE_PREFIX_LEN].copy_from_slice(&PACKET_START_CODE_PREFIX.to_be_bytes()[1..]);
@@ -384,7 +394,7 @@ impl Serialize for ProgramStreamMap<'_> {
         // program_stream_map_length max is 1018 (0x3FA) per Table 2-41 — checked
         // in usize before any narrowing (#1129).
         if map_length > MAP_LENGTH_MAX {
-            return Err(broadcast_core::len::FieldOverflow {
+            return Err(broadcast_core::error::FieldOverflow {
                 field: "program_stream_map.program_stream_map_length",
                 value: map_length as u64,
                 max: MAP_LENGTH_MAX as u64,

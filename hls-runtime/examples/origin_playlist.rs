@@ -18,7 +18,7 @@
 use std::num::NonZeroUsize;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use hls_runtime::server::{
     BlockingQuery, DEFAULT_TRACK_ID, HlsBody, HlsOrigin, HlsOriginConfig, HlsRequest,
     master_playlist_m3u8,
@@ -45,8 +45,8 @@ fn nz(n: usize) -> NonZeroUsize {
 fn resolve(origin: &HlsOrigin, request: HlsRequest) -> EgressResponse<HlsBody> {
     origin.resolve(
         request,
-        Timestamp::from_nanos(0),
-        AwaitPolicy::new(Timestamp::from_nanos(0)),
+        Instant::from_nanos(0),
+        AwaitPolicy::new(Instant::from_nanos(0)),
     )
 }
 
@@ -100,7 +100,7 @@ fn main() {
             vec![0x03; 32],
             SegmentSeq::new(1),
             Duration::from_secs(1),
-            Timestamp::from_nanos(0),
+            Instant::from_nanos(0),
             false,
         ))
         .unwrap();

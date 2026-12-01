@@ -7,7 +7,7 @@ use url::Url;
 use crate::auth::TEST_LIMITS;
 
 use crate::auth::AuthState;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 
 const ORIGIN: &str = "https://a.example.com/live/x.m3u8";
 
@@ -23,13 +23,13 @@ fn set_cookie(line: &str) -> http::HeaderMap {
 fn state_with(origin: &str, line: &str) -> AuthState {
     let url = Url::parse(origin).unwrap();
     let mut auth = AuthState::new(url.clone(), Vec::new(), TEST_LIMITS);
-    auth.receive_cookies(&url, &set_cookie(line), Timestamp::from_micros(0));
+    auth.receive_cookies(&url, &set_cookie(line), Instant::from_micros(0));
     auth
 }
 
 fn cookie_to(auth: &mut AuthState, url: &str) -> Option<alloc::string::String> {
     let url = Url::parse(url).unwrap();
-    auth.request_headers(&url, Timestamp::from_micros(0))
+    auth.request_headers(&url, Instant::from_micros(0))
         .into_iter()
         .find(|(k, _)| k.eq_ignore_ascii_case("cookie"))
         .map(|(_, v)| v)
@@ -96,9 +96,9 @@ fn foreign_domain_cookie_is_refused() {
         "a=1; Domain=b.example.com",
         "a=1; Domain=x.a.example.com",
     ] {
-        auth.receive_cookies(&url, &set_cookie(line), Timestamp::from_micros(0));
+        auth.receive_cookies(&url, &set_cookie(line), Instant::from_micros(0));
     }
-    assert_eq!(auth.cookies(Timestamp::from_micros(0)), Vec::new());
+    assert_eq!(auth.cookies(Instant::from_micros(0)), Vec::new());
 }
 
 #[test]

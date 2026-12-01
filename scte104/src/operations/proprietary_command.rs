@@ -50,7 +50,7 @@ impl Serialize for ProprietaryCommand<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ProprietaryCommand")?;
         buf[0..4].copy_from_slice(&self.proprietary_id.to_be_bytes());
         buf[PROPRIETARY_COMMAND_OFFSET] = self.proprietary_command;
         buf[5..need].copy_from_slice(self.proprietary_data);

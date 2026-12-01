@@ -141,7 +141,7 @@ impl Serialize for FlacSpecificBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "FlacSpecificBox")?;
         buf[0] = self.version;
         let fb = self.flags.to_be_bytes();
         buf[FLAGS_OFFSET..FULLBOX_EXTRA_SIZE].copy_from_slice(&fb[FLAGS_OFFSET..]);
@@ -186,7 +186,7 @@ mod tests {
         assert!(
             matches!(
                 err,
-                Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+                Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                     field: "METADATA_BLOCK_LENGTH",
                     ..
                 })

@@ -11,7 +11,6 @@ use alloc::vec::Vec;
 use broadcast_core::wire::Reader;
 
 use broadcast_core::len::{fit_u32, need_in, need_out};
-use broadcast_core::wire::be_u32;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::OpaqueBox;
@@ -173,13 +172,13 @@ impl<'a> broadcast_core::Parse<'a> for Md5IntegrityBox {
             grouping_type.copy_from_slice(&body[cursor..cursor + BOX_TYPE_SIZE]);
             cursor += BOX_TYPE_SIZE;
             let grouping_type_parameter = if flags & MD5I_GROUPING_PARAMETER != 0 {
-                let value = be_u32(body, cursor, "md5i grouping_type_parameter")?;
+                let value = Reader::at(body, cursor).u32("md5i grouping_type_parameter")?;
                 cursor += core::mem::size_of::<u32>();
                 Some(value)
             } else {
                 None
             };
-            let num_entries = be_u32(body, cursor, "md5i num_entries")?;
+            let num_entries = Reader::at(body, cursor).u32("md5i num_entries")?;
             cursor += core::mem::size_of::<u32>();
             let count = usize::try_from(num_entries).map_err(|_| Error::InvalidInput("md5i"))?;
             crate::box_support::check_entry_count(
@@ -190,7 +189,7 @@ impl<'a> broadcast_core::Parse<'a> for Md5IntegrityBox {
             )?;
             let mut indices = Vec::with_capacity(count);
             for _ in 0..count {
-                indices.push(be_u32(body, cursor, "md5i group_description_index")?);
+                indices.push(Reader::at(body, cursor).u32("md5i group_description_index")?);
                 cursor += core::mem::size_of::<u32>();
             }
             Some(
@@ -234,7 +233,7 @@ impl broadcast_core::Serialize for Md5IntegrityBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "Md5IntegrityBox")?;
         let mut cursor = write_full_box_header(buf, &MD5I, need, MD5I_VERSION, self.flags, false)?;
         buf[cursor..cursor + MD5_LEN].copy_from_slice(&self.input_md5);
         cursor += MD5_LEN;
@@ -332,7 +331,7 @@ impl IntegrityItem {
     /// Write the item body.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "IntegrityItem")?;
         let mut cursor = 0usize;
         for entry in &self.boxes {
             let written = match entry {

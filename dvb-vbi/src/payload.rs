@@ -184,7 +184,7 @@ impl TeletextDataField {
 
     /// Serialize into `out`, returning the number of bytes written.
     pub fn serialize_into(&self, out: &mut [u8]) -> Result<usize> {
-        need_out(out, TELETEXT_FIELD_LEN)?;
+        need_out(out, TELETEXT_FIELD_LEN, "TeletextDataField")?;
         out[0] = self.header.to_byte()?;
         out[1] = self.framing_code;
         out[2..2 + TXT_DATA_BLOCK_LEN].copy_from_slice(&self.txt_data_block);
@@ -251,7 +251,7 @@ impl VpsDataField {
 
     /// Serialize into `out`, returning the number of bytes written.
     pub fn serialize_into(&self, out: &mut [u8]) -> Result<usize> {
-        need_out(out, VPS_FIELD_LEN)?;
+        need_out(out, VPS_FIELD_LEN, "VpsDataField")?;
         out[0] = self.header.to_byte()?;
         out[1..1 + VPS_DATA_BLOCK_LEN].copy_from_slice(&self.vps_data_block);
         Ok(VPS_FIELD_LEN)
@@ -336,7 +336,7 @@ impl WssDataField {
     /// Serialize into `out`, returning the number of bytes written. The 14-bit
     /// `wss_data_block` is range-checked and the preserved RFU tail is emitted.
     pub fn serialize_into(&self, out: &mut [u8]) -> Result<usize> {
-        need_out(out, WSS_FIELD_LEN)?;
+        need_out(out, WSS_FIELD_LEN, "WssDataField")?;
         broadcast_core::len::fit_bits(
             self.wss_data_block as u64,
             WSS_DATA_BLOCK_BITS,
@@ -414,7 +414,7 @@ impl ClosedCaptioningDataField {
 
     /// Serialize into `out`, returning the number of bytes written.
     pub fn serialize_into(&self, out: &mut [u8]) -> Result<usize> {
-        need_out(out, CC_FIELD_LEN)?;
+        need_out(out, CC_FIELD_LEN, "ClosedCaptioningDataField")?;
         out[0] = self.header.to_byte()?;
         out[1..3].copy_from_slice(&self.closed_captioning_data_block.to_be_bytes());
         Ok(CC_FIELD_LEN)
@@ -515,7 +515,7 @@ impl<'a> MonochromeDataField<'a> {
     /// is derived from `samples.len()`.
     pub fn serialize_into(&self, out: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(out, total)?;
+        need_out(out, total, "MonochromeDataField")?;
         broadcast_core::len::fit_bits(self.line_offset as u64, LINE_OFFSET_BITS, "line_offset")?;
         broadcast_core::len::fit_bits(self.samples.len() as u64, u8::BITS, "n_pixels")?;
         let mut b0 = self.line_offset;
@@ -683,14 +683,14 @@ impl<'a> DataUnitPayload<'a> {
             DataUnitPayload::Monochrome(f) => f.serialize_into(out),
             DataUnitPayload::Stuffing { length } => {
                 let n = *length as usize;
-                need_out(out, n)?;
+                need_out(out, n, "DataUnitPayload")?;
                 for b in out.iter_mut().take(n) {
                     *b = crate::data_unit_id::ID_STUFFING; // 0xFF
                 }
                 Ok(n)
             }
             DataUnitPayload::Opaque(b) => {
-                need_out(out, b.len())?;
+                need_out(out, b.len(), "DataUnitPayload")?;
                 out[..b.len()].copy_from_slice(b);
                 Ok(b.len())
             }
@@ -868,7 +868,7 @@ impl<'a> DataUnit<'a> {
         }
         self.check_stuffing_allowed()?;
         let total = self.serialized_len();
-        need_out(out, total)?;
+        need_out(out, total, "DataUnit")?;
         let length = self.data_unit_length();
         broadcast_core::len::fit_bits(length as u64, u8::BITS, "data_unit_length")?;
         out[0] = self.id.to_u8();
@@ -987,7 +987,7 @@ impl<'a> DataField<'a> {
     /// Serialize the data field into `out`, returning bytes written.
     pub fn serialize_into(&self, out: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(out, total)?;
+        need_out(out, total, "DataField")?;
         out[0] = self.data_identifier;
         let mut off = 1;
         for unit in &self.data_units {

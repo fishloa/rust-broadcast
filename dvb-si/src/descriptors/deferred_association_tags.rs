@@ -197,7 +197,7 @@ impl Serialize for DeferredAssociationTagsDescriptor<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(buf, total)?;
+        need_out(buf, total, "DeferredAssociationTagsDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, self.body_len())?;
         let mut pos = HEADER_LEN;
         buf[pos] = broadcast_core::len::fit_u8(

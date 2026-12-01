@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::stage::{Instant, Stage};
 use test_harness::collect::Collected as Media;
 use transmux::ir::SampleTiming;
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
@@ -65,11 +65,11 @@ fn fmp4_segment(init: &[u8], segment: &[u8]) -> Media {
     let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
     feed_bytes(&mut demux, init);
     demux
-        .feed(Mp4Input::SegmentEnd, Timestamp::ZERO)
+        .feed(Mp4Input::SegmentEnd, Instant::ZERO)
         .expect("init segment end");
     feed_bytes(&mut demux, segment);
     demux
-        .feed(Mp4Input::SegmentEnd, Timestamp::ZERO)
+        .feed(Mp4Input::SegmentEnd, Instant::ZERO)
         .expect("segment end");
     demux.finish().expect("finish");
     let mut events = Vec::new();
@@ -82,7 +82,7 @@ fn fmp4_segment(init: &[u8], segment: &[u8]) -> Media {
 fn feed_bytes(demux: &mut Mp4Demux, bytes: &[u8]) {
     for chunk in bytes.chunks(FEED_CHUNK) {
         demux
-            .feed(Mp4Input::Next(chunk), Timestamp::ZERO)
+            .feed(Mp4Input::Next(chunk), Instant::ZERO)
             .unwrap_or_else(|err| panic!("feed: {err:?}"));
     }
 }
@@ -92,12 +92,12 @@ fn drive(init: &[u8], segments: &[Vec<u8>]) -> Media {
     let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
     feed_bytes(&mut demux, init);
     demux
-        .feed(Mp4Input::SegmentEnd, Timestamp::ZERO)
+        .feed(Mp4Input::SegmentEnd, Instant::ZERO)
         .expect("init segment end");
     for segment in segments {
         feed_bytes(&mut demux, segment);
         demux
-            .feed(Mp4Input::SegmentEnd, Timestamp::ZERO)
+            .feed(Mp4Input::SegmentEnd, Instant::ZERO)
             .expect("segment end");
     }
     demux.finish().expect("finish");
@@ -443,7 +443,7 @@ fn a_damaged_segment_costs_only_itself() {
 fn feeding_segment_end_to_a_seekable_stage_is_a_typed_error() {
     let mut demux = Mp4Demux::seekable(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
     let err = demux
-        .feed(Mp4Input::SegmentEnd, Timestamp::ZERO)
+        .feed(Mp4Input::SegmentEnd, Instant::ZERO)
         .expect_err("SegmentEnd to a seekable stage");
     assert!(
         matches!(err, transmux::Error::InvalidInput(_)),

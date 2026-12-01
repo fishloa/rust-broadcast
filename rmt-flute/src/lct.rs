@@ -226,12 +226,12 @@ impl<'a> LctHeader<'a> {
     /// `HDR_LEN` from the typed fields. Returns bytes written.
     pub fn serialize_into(&self, out: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(out, total)?;
+        need_out(out, total, "LctHeader")?;
         broadcast_core::len::fit_bits(self.version as u64, VERSION_BITS, "version")?;
         if self.version != LCT_VERSION {
             return Err(Error::UnsupportedVersion(UnsupportedVersion {
                 what: "LCT",
-                found: self.version,
+                found: u32::from(self.version),
             }));
         }
         broadcast_core::len::fit_bits(self.psi as u64, PSI_BITS, "PSI")?;
@@ -295,7 +295,7 @@ impl<'a> ParsePrefix<'a> for LctHeader<'a> {
         if version != LCT_VERSION {
             return Err(Error::UnsupportedVersion(UnsupportedVersion {
                 what: "LCT",
-                found: version,
+                found: u32::from(version),
             }));
         }
         let c = (w >> C_FLAG_SHIFT) as u8 & C_FLAG_MASK as u8;

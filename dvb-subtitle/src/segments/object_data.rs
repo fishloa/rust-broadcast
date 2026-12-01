@@ -1006,7 +1006,7 @@ impl Serialize for ObjectDataSegment<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> core::result::Result<usize, Self::Error> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "ObjectDataSegment")?;
         buf[0] = crate::pes_data_field::SYNC_BYTE;
         buf[SEGMENT_TYPE_OFFSET] = SEGMENT_TYPE;
         buf[PAGE_ID_OFFSET..PAGE_ID_OFFSET + PAGE_ID_LEN]

@@ -337,7 +337,7 @@ impl Serialize for Avs3ConfigurationBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "Avs3ConfigurationBox")?;
         let len = fit_u16(self.sequence_header.len(), "sequence_header_length")?;
         let reserved = fit_bits(u64::from(self.reserved), RESERVED6_BITS, "reserved")? as u8;
         buf[0] = self.configuration_version;
@@ -465,7 +465,7 @@ impl Serialize for LAvsConfigurationBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "LAvsConfigurationBox")?;
         buf[0] = self.configuration_version;
         buf[1] = broadcast_core::len::fit_u8(self.layers.len(), "num_temporal_layers")?;
         let mut i = LAYER_RECORD_HEADER_LEN;
@@ -537,6 +537,7 @@ impl Serialize for TemporalLayerEntry {
             .ok_or(Error::OutputBufferTooSmall(OutputBufferTooSmall {
                 need: 1,
                 have: 0,
+                what: "TemporalLayerEntry",
             }))?;
         *slot = self.temporal_layer_id;
         Ok(1)
@@ -632,7 +633,7 @@ impl Serialize for VisualLrapEntry {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "VisualLrapEntry")?;
         let t = fit_bits(u64::from(self.lrap_type), LRAP_TYPE_BITS, "LRAP_type")? as u8;
         let n = fit_bits(
             self.library_samples.len() as u64,
@@ -1104,7 +1105,7 @@ impl Serialize for AvsVideoSampleEntry {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "AvsVideoSampleEntry")?;
         let mut c = 0usize;
         c += crate::box_types::write_box_header(buf, &self.kind.entry_fourcc(), need)?;
         c += self.visual.serialize_body_into(&mut buf[c..])?;

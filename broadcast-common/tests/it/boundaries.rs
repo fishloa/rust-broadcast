@@ -9,8 +9,8 @@ use broadcast_common::ber::{decode_ber_length, encode_ber_length_as};
 use broadcast_common::content_range::ContentRange;
 use broadcast_common::klv::{BerLength, KlvError, KlvItem, collect_klv_items, walk_klv_items};
 use broadcast_common::net::{InterfaceError, JoinMismatch, MulticastInterface};
-use broadcast_common::stage::{Stage, Timestamp};
 use broadcast_core::bits::{BitError, BitReader, BitWriter};
+use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::{Rounding, Timescale, rescale_i64, rescale_u64};
 use broadcast_core::traits::Serialize;
 
@@ -137,12 +137,12 @@ fn a_rescale_off_the_end_saturates_on_its_own_side() {
 fn the_clock_converts_microseconds_to_nanoseconds_up_to_its_own_edge() {
     let widest = u64::MAX / 1_000;
     assert_eq!(
-        Timestamp::from_micros(widest).as_nanos(),
+        Instant::from_micros(widest).as_nanos(),
         18_446_744_073_709_551_000
     );
-    assert_eq!(Timestamp::from_micros(widest + 1).as_nanos(), u64::MAX);
-    assert_eq!(Timestamp::from_micros(u64::MAX).as_nanos(), u64::MAX);
-    assert_eq!(Timestamp::from_micros(1).as_nanos(), 1_000);
+    assert_eq!(Instant::from_micros(widest + 1).as_nanos(), u64::MAX);
+    assert_eq!(Instant::from_micros(u64::MAX).as_nanos(), u64::MAX);
+    assert_eq!(Instant::from_micros(1).as_nanos(), 1_000);
 }
 
 struct Inert;
@@ -152,7 +152,7 @@ impl Stage for Inert {
     type Out = ();
     type Error = core::convert::Infallible;
 
-    fn feed(&mut self, _input: &[u8], _now: Timestamp) -> Result<(), Self::Error> {
+    fn feed(&mut self, _input: &[u8], _now: Instant) -> Result<(), Self::Error> {
         Ok(())
     }
 
@@ -169,10 +169,10 @@ impl Stage for Inert {
 fn a_stage_with_no_timer_schedules_nothing() {
     let mut stage = Inert;
     assert_eq!(stage.next_deadline(), None);
-    stage.on_deadline(Timestamp::from_micros(1));
+    stage.on_deadline(Instant::from_micros(1));
     assert_eq!(stage.next_deadline(), None);
     assert_eq!(
-        broadcast_common::stage::Demand::default(),
+        broadcast_core::stage::Demand::default(),
         stage.demand(),
         "an unscheduled stage asks for nothing in particular"
     );

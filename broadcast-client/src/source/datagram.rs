@@ -9,8 +9,8 @@ use alloc::vec::Vec;
 use core::net::{IpAddr, SocketAddr};
 use core::time::Duration;
 
-use broadcast_common::stage::Timestamp;
 use broadcast_core::Parse;
+use broadcast_core::stage::Instant;
 use rtp_packet::payload::mp2t::{self, SyncCheck};
 use rtp_packet::{ReorderBuffer, RtpPacket, SeqValidity, SeqVerdict};
 
@@ -23,7 +23,7 @@ use crate::{Action, Error};
 use broadcast_common::net::{JoinMismatch, MulticastJoin, UdpOptions};
 
 struct Held {
-    arrived: Timestamp,
+    arrived: Instant,
     payload: Vec<u8>,
 }
 
@@ -126,7 +126,7 @@ impl Ingest {
     pub(crate) fn poll(&mut self, now_us: u64) -> Released {
         let mut out = Vec::new();
         while let Some((ext, oldest)) = self.buffer.first_held() {
-            let waited = Timestamp::from_micros(now_us).saturating_sub(oldest.arrived);
+            let waited = Instant::from_micros(now_us).saturating_sub(oldest.arrived);
             if waited < self.wait {
                 break;
             }
@@ -136,7 +136,7 @@ impl Ingest {
         self.finish(out)
     }
 
-    pub(crate) fn next_deadline(&self) -> Option<Timestamp> {
+    pub(crate) fn next_deadline(&self) -> Option<Instant> {
         let oldest = self.buffer.held().map(|h| h.arrived).min()?;
         oldest.checked_add(self.wait)
     }
@@ -234,7 +234,7 @@ impl Ingest {
         self.buffer.hold(
             delta,
             Held {
-                arrived: Timestamp::from_micros(now_us),
+                arrived: Instant::from_micros(now_us),
                 payload: packet.payload.to_vec(),
             },
         );
@@ -513,7 +513,7 @@ impl Datagram {
         }
     }
 
-    pub(crate) fn next_deadline(&self, now_us: u64) -> Option<Timestamp> {
+    pub(crate) fn next_deadline(&self, now_us: u64) -> Option<Instant> {
         match &self.kind {
             Kind::Udp(i) => i.next_deadline(),
             Kind::Sdp(_) => None,

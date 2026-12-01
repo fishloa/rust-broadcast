@@ -33,7 +33,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{Reader, be_u16};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{OpaqueBox, take_c_string, write_c_string};
@@ -106,7 +106,7 @@ fn serialize_string_full_box(
     value: &[u8],
 ) -> Result<usize> {
     let need = box_len(BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + value.len() + 1);
-    need_out(buf, need)?;
+    need_out(buf, need, "box")?;
     let mut cursor = write_full_box_header(buf, fourcc, need, version, flags, false)?;
     cursor += write_c_string(buf, cursor, value)?;
     Ok(cursor)
@@ -458,7 +458,7 @@ impl Serialize for UriInitBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "UriInitBox")?;
         let mut cursor =
             write_full_box_header(buf, &URI_INIT, need, self.version, self.flags, false)?;
         buf[cursor..cursor + self.data.len()].copy_from_slice(&self.data);
@@ -602,7 +602,7 @@ impl Serialize for XmlBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "XmlBox")?;
         let mut cursor = write_full_box_header(buf, &XML, need, self.version, self.flags, false)?;
         buf[cursor..cursor + self.xml.len()].copy_from_slice(&self.xml);
         cursor += self.xml.len();
@@ -686,7 +686,7 @@ impl Serialize for BinaryXmlBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "BinaryXmlBox")?;
         let mut cursor = write_full_box_header(buf, &BXML, need, self.version, self.flags, false)?;
         buf[cursor..cursor + self.data.len()].copy_from_slice(&self.data);
         cursor += self.data.len();
@@ -766,7 +766,7 @@ impl CopyrightBox {
         Ok(Self {
             version: body[0],
             flags: Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK,
-            language: be_u16(body, offset, "cprt language")?,
+            language: Reader::at(body, offset).u16("cprt language")?,
             notice,
             terminator,
         })
@@ -801,7 +801,7 @@ impl Serialize for CopyrightBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "CopyrightBox")?;
         let mut cursor = write_full_box_header(buf, &CPRT, need, self.version, self.flags, false)?;
         buf[cursor..cursor + U16_LEN].copy_from_slice(&self.language.to_be_bytes());
         cursor += U16_LEN;
@@ -880,7 +880,7 @@ impl Serialize for MetadataKeyDeclarationBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "MetadataKeyDeclarationBox")?;
         let mut cursor = write_box_header(buf, &KEYD, need)?;
         buf[cursor..cursor + U32_LEN].copy_from_slice(&self.key_namespace.to_be_bytes());
         cursor += U32_LEN;
@@ -948,7 +948,7 @@ impl Serialize for MetadataLocaleBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "MetadataLocaleBox")?;
         let cursor = write_box_header(buf, &LOCA, need)?;
         let written = write_c_string(buf, cursor, &self.locale_string)?;
         Ok(cursor + written)
@@ -1005,7 +1005,7 @@ impl Serialize for MetadataSetupBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "MetadataSetupBox")?;
         let mut cursor = write_box_header(buf, &SETU, need)?;
         buf[cursor..cursor + self.data.len()].copy_from_slice(&self.data);
         cursor += self.data.len();
@@ -1155,7 +1155,7 @@ impl Serialize for MetadataKeyBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "MetadataKeyBox")?;
         let mut cursor = write_box_header(buf, &self.local_key_id.to_be_bytes(), need)?;
         for child in &self.children {
             cursor += match child {
@@ -1242,7 +1242,7 @@ impl Serialize for MetadataKeyTableBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "MetadataKeyTableBox")?;
         let mut cursor = write_box_header(buf, &KEYS, need)?;
         for key in &self.keys {
             cursor += key.serialize_into(&mut buf[cursor..])?;
@@ -1264,7 +1264,7 @@ pub(crate) fn parse_sample_entry_base<'a>(
     reserved.copy_from_slice(&body[..SAMPLE_ENTRY_RESERVED_LEN]);
     Ok((
         reserved,
-        be_u16(body, DATA_REFERENCE_INDEX_OFFSET, what)?,
+        Reader::at(body, DATA_REFERENCE_INDEX_OFFSET).u16(what)?,
         &body[SAMPLE_ENTRY_FIXED_LEN..],
     ))
 }
@@ -1278,7 +1278,7 @@ pub(crate) fn write_sample_entry_base(
     reserved: &[u8; SAMPLE_ENTRY_RESERVED_LEN],
     data_reference_index: u16,
 ) -> Result<usize> {
-    need_out(buf, need)?;
+    need_out(buf, need, "box")?;
     let mut cursor = write_box_header(buf, fourcc, need)?;
     buf[cursor..cursor + SAMPLE_ENTRY_RESERVED_LEN].copy_from_slice(reserved);
     cursor += SAMPLE_ENTRY_RESERVED_LEN;

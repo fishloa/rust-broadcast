@@ -39,7 +39,7 @@ fn a_payload_past_the_16_bit_length_ceiling_is_bounded() {
     assert!(matches!(
         audio.try_to_bytes(),
         Err(mpeg_pes::Error::FieldOverflow(
-            broadcast_core::len::FieldOverflow {
+            broadcast_core::error::FieldOverflow {
                 field: "PES_packet_length",
                 ..
             }

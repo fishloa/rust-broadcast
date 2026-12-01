@@ -537,7 +537,7 @@ fn a_backward_break_rebases_onto_the_continuing_timeline() {
 /// assertion pins the discontinuity handling itself.
 #[test]
 fn a_break_inside_a_gop_cuts_a_cluster_where_no_natural_rule_would() {
-    use broadcast_common::stage::{Stage, Timestamp};
+    use broadcast_core::stage::{Instant, Stage};
     use transmux::mux_stage::{MuxInput, MuxOutput};
 
     let two = crate::discontinuity::forward();
@@ -557,22 +557,19 @@ fn a_break_inside_a_gop_cuts_a_cluster_where_no_natural_rule_would() {
         .timing
         .and_then(|timing| timing.pts())
         .expect("a timed video sample");
-    let nanos = i128::from(pts) * i128::from(broadcast_common::units::NANOS_PER_SEC)
+    let nanos = i128::from(pts) * i128::from(broadcast_core::units::NANOS_PER_SEC)
         / i128::from(video.spec.timescale.get());
     let break_tick = i64::try_from(nanos / 1_000_000).expect("a small tick");
 
     let mut stage = MkvMuxStage::new(std::time::Duration::from_secs(60));
     let mut outputs = Vec::new();
     stage
-        .feed(
-            MuxInput::Track(Box::new(video.spec.clone())),
-            Timestamp::ZERO,
-        )
+        .feed(MuxInput::Track(Box::new(video.spec.clone())), Instant::ZERO)
         .expect("announce video");
     for (index, sample) in video.samples.iter().enumerate() {
         if index == break_after {
             stage
-                .feed(MuxInput::Discontinuity { track: None }, Timestamp::ZERO)
+                .feed(MuxInput::Discontinuity { track: None }, Instant::ZERO)
                 .expect("a break is expressible");
         }
         stage
@@ -581,7 +578,7 @@ fn a_break_inside_a_gop_cuts_a_cluster_where_no_natural_rule_would() {
                     track: video.spec.track_id,
                     sample: sample.clone(),
                 },
-                Timestamp::ZERO,
+                Instant::ZERO,
             )
             .expect("video sample");
         while let Some(output) = stage.poll() {

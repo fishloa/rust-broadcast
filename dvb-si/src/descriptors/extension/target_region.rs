@@ -286,7 +286,7 @@ impl Serialize for TargetRegion {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "TargetRegion")?;
         buf[..ISO_639_LEN].copy_from_slice(&self.country_code.0);
         write_region_entries(&self.regions, buf, ISO_639_LEN)?;
         Ok(len)

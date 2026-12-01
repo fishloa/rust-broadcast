@@ -4,7 +4,7 @@
 
 use crate::common;
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use common::loopback::{
     Drive, Fault, FaultKind, Order, Origin, Run, Sig, assert_matches_oracle, drive, mpd_text,
     oracle,
@@ -13,8 +13,8 @@ use dash_runtime::client::{FailureClass, FatalKind, Output, PullLimits};
 use url::Url;
 
 /// The test's microsecond clock as the client's `now`.
-fn now(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn now(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 const RESTART: &str = "http://dash.test/multiperiod-restart/multiperiod.mpd";

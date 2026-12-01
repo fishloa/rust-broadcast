@@ -4,7 +4,7 @@
 //! `private/specs-verified/rules/srt-arq.md` (`draft-sharabayko-srt-01` §4.8/§4.8.1/§4.8.2/
 //! §4.10).
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use core::time::Duration;
 
 use srt_runtime::arq::{FULL_ACK_PERIOD, Receiver, Sender};
@@ -49,7 +49,7 @@ fn nak_retransmit_recovers_all_packets_in_order_and_rtt_converges() {
     let mut sender = Sender::new(RECEIVER_ID);
     let mut receiver = Receiver::new(SENDER_ID, 0, MAX_FLOW_WINDOW);
 
-    let mut now = Timestamp::ZERO;
+    let mut now = Instant::ZERO;
     const TARGET_RTT: Duration = Duration::from_millis(30);
 
     // --- Phase 1: drive 40 ACK/ACKACK round trips at a fixed simulated
@@ -191,7 +191,7 @@ fn nak_retransmit_recovers_all_packets_in_order_and_rtt_converges() {
 fn zero_loss_run_emits_no_spurious_naks() {
     let mut sender = Sender::new(RECEIVER_ID);
     let mut receiver = Receiver::new(SENDER_ID, 0, MAX_FLOW_WINDOW);
-    let mut now = Timestamp::ZERO;
+    let mut now = Instant::ZERO;
 
     for seq in 0..50u32 {
         let payload = alloc_payload(seq);
@@ -231,7 +231,7 @@ fn alloc_payload(seq: u32) -> Vec<u8> {
 #[test]
 fn receiver_ack_point_crosses_a_dropreq_range_announced_ahead_of_it() {
     let mut r = Receiver::new(RECEIVER_ID, 0, MAX_FLOW_WINDOW);
-    let t = Timestamp::ZERO;
+    let t = Instant::ZERO;
     r.feed_data(0, t);
     r.feed_data(5, t);
     r.skip_range(3, 4);
@@ -247,9 +247,9 @@ fn receiver_ack_point_crosses_a_dropreq_range_announced_ahead_of_it() {
 #[test]
 fn receiver_ignores_a_dropreq_range_wider_than_the_flow_window() {
     let mut r = Receiver::new(RECEIVER_ID, 0, MAX_FLOW_WINDOW);
-    r.feed_data(0, Timestamp::ZERO);
+    r.feed_data(0, Instant::ZERO);
     r.skip_range(1, 0x3FFF_FFFF);
-    let out = r.feed_data(1, Timestamp::ZERO);
+    let out = r.feed_data(1, Instant::ZERO);
     assert_eq!(
         out.delivered,
         vec![1],
@@ -262,7 +262,7 @@ fn receiver_ignores_a_dropreq_range_wider_than_the_flow_window() {
 fn sender_ignores_an_ack_beyond_the_highest_sent_sequence() {
     let mut s = Sender::new(RECEIVER_ID);
     for seq in 0..5u32 {
-        s.on_data(seq, seq, b"x", Timestamp::ZERO).unwrap();
+        s.on_data(seq, seq, b"x", Instant::ZERO).unwrap();
     }
     let ack = AckPacket {
         ack_number: AckNumber::ZERO,
@@ -272,7 +272,7 @@ fn sender_ignores_an_ack_beyond_the_highest_sent_sequence() {
             last_ack_seq: SeqNo::try_new(1000).expect("fits 31 bits"),
         },
     };
-    s.on_ack(&ack, Timestamp::ZERO);
+    s.on_ack(&ack, Instant::ZERO);
     assert_eq!(
         s.buffered_count(),
         5,

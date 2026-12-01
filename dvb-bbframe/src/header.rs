@@ -362,7 +362,7 @@ impl Serialize for Bbheader {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize, Self::Error> {
-        need_out(buf, BBHEADER_LEN)?;
+        need_out(buf, BBHEADER_LEN, "Bbheader")?;
 
         // `parse` rejects `dfl > DFL_MAX_BITS`; enforce the same bound on the
         // way out so a mutated/constructed header never serializes into
@@ -1177,6 +1177,7 @@ mod tests {
             Error::OutputBufferTooSmall(broadcast_core::error::OutputBufferTooSmall {
                 need: BBHEADER_LEN,
                 have: small.len(),
+                what: "Bbheader",
             })
         );
     }

@@ -8,17 +8,17 @@ use broadcast_client::{
     AUDIO_TRACK_ID_OFFSET, Action, BufferEvent, Config, ConnId, Event, PauseReason, PlayoutConfig,
     Session, SourceKind, TrackId,
 };
-use broadcast_common::Stage;
 use broadcast_common::clock33::Clock27;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
+use broadcast_core::stage::Stage;
 use support::hls_host::*;
 use support::renditions::{self, AUDIO_DIR, AUDIO_PLAYLIST_URL, MASTER_URL};
 use transmux::JoinDecision;
 use transmux::ts_hls::StreamingTsHlsSegmenter;
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 const TICKS_PER_SEC: u64 = broadcast_common::clock33::PCR_HZ;
@@ -1245,7 +1245,7 @@ fn feed_sample(
     Stage::feed(
         seg,
         transmux::mux_stage::MuxInput::Sample { track, sample },
-        broadcast_common::stage::Timestamp::ZERO,
+        broadcast_core::stage::Instant::ZERO,
     )
     .expect("feed sample");
 }

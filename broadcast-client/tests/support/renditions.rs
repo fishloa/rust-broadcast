@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use broadcast_client::{Event, Sample, TrackId, TrackSpec};
-use broadcast_common::Stage;
+use broadcast_core::stage::Stage;
 use transmux::CodecConfig;
 use transmux::ts_hls::StreamingTsHlsSegmenter;
 
@@ -121,7 +121,7 @@ fn feed_sample(
     Stage::feed(
         seg,
         transmux::mux_stage::MuxInput::Sample { track, sample },
-        broadcast_common::stage::Timestamp::ZERO,
+        broadcast_core::stage::Instant::ZERO,
     )
     .expect("feed sample");
 }

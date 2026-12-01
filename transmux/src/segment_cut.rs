@@ -6,7 +6,7 @@
 //! the broader random-access-point rule of [`broadcast_bitstream::access_unit_is_rap`]
 //! (recovery-point SEI, SPS + I-slice, CRA/BLA), which DASH and CMAF accept.
 
-use broadcast_common::units::NANOS_PER_SEC;
+use broadcast_core::units::NANOS_PER_SEC;
 /// Which video pictures a segmenter may open a segment on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(

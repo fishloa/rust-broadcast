@@ -40,7 +40,7 @@ impl Serialize for Message<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "Message")?;
         buf[0] = self.message_id;
         buf[1..1 + ISO_639_LEN].copy_from_slice(&self.iso_639_language_code.0);
         buf[1 + ISO_639_LEN..len].copy_from_slice(self.text.raw());

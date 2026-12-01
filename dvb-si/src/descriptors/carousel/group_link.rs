@@ -56,7 +56,7 @@ impl Serialize for GroupLinkDescriptor {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "GroupLinkDescriptor")?;
         write_descriptor_header(buf, TAG, BODY_LEN)?;
         buf[HEADER_LEN] = self.position.to_u8();
         buf[HEADER_LEN + 1..HEADER_LEN + BODY_LEN].copy_from_slice(&self.group_id.to_be_bytes());

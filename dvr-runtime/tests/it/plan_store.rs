@@ -5,7 +5,7 @@ use crate::support;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use bytes::Bytes;
 use dvb_si::epg::PresentEventTracker;
 use dvr_runtime::read::parse_period_playlist;
@@ -146,7 +146,7 @@ fn entry(seq: u32, len: usize, discontinuous: bool) -> SegmentEntry {
         Bytes::from(vec![seq as u8; len]),
         SegmentSeq::new(seq),
         Duration::from_secs(2),
-        Timestamp::from_nanos(u64::from(seq) * 2_000_000_000),
+        Instant::from_nanos(u64::from(seq) * 2_000_000_000),
         discontinuous,
     )
 }
@@ -160,7 +160,7 @@ fn long_item(seq: u32) -> SegmentCursorItem {
         Bytes::from(vec![seq as u8; 100]),
         SegmentSeq::new(seq),
         Duration::from_secs(5),
-        Timestamp::from_nanos(u64::from(seq) * 2_000_000_000),
+        Instant::from_nanos(u64::from(seq) * 2_000_000_000),
         false,
     ))
 }
@@ -170,7 +170,7 @@ fn a_failed_roll_never_publishes_bytes_under_another_sequence() {
     let mut writer =
         ArchiveWriter::new(config(ArchiveContainer::Ts, 2, periods(10))).expect("writer");
     let mut store = Store::default();
-    let now = Timestamp::ZERO;
+    let now = Instant::ZERO;
     for seq in 0..2 {
         let step = writer
             .on_item(now, None, &item(seq, 100, false))
@@ -229,17 +229,17 @@ fn a_close_that_lost_only_its_sync_never_gets_a_record_after_endlist() {
     .expect("writer");
     let mut store = Store::default();
     let step = writer
-        .on_item(Timestamp::ZERO, None, &item(0, 100, false))
+        .on_item(Instant::ZERO, None, &item(0, 100, false))
         .expect("segment");
     store.execute(&mut writer, step, None);
     let step = writer
-        .on_tick(Timestamp::from_nanos(5_000_000_000))
+        .on_tick(Instant::from_nanos(5_000_000_000))
         .expect("tick");
     let ops = store.execute(&mut writer, step, Some(1));
     assert!(matches!(ops[0], StoreOp::AppendPlaylist { .. }));
     let step = writer
         .on_item(
-            Timestamp::from_nanos(5_000_000_000),
+            Instant::from_nanos(5_000_000_000),
             None,
             &item(1, 100, false),
         )
@@ -284,7 +284,7 @@ fn a_failed_programme_transition_is_kept_and_retried() {
     );
     writer.on_programme(a).expect("baseline");
     let step = writer
-        .on_item(Timestamp::ZERO, Some(ts_at(0)), &item(0, 100, false))
+        .on_item(Instant::ZERO, Some(ts_at(0)), &item(0, 100, false))
         .expect("segment");
     store.execute(&mut writer, step, None);
     let b = present_event(
@@ -309,7 +309,7 @@ fn a_failed_programme_transition_is_kept_and_retried() {
     );
     store.execute(&mut writer, step, None);
     let step = writer
-        .on_item(Timestamp::ZERO, Some(ts_at(2)), &item(1, 100, false))
+        .on_item(Instant::ZERO, Some(ts_at(2)), &item(1, 100, false))
         .expect("new period");
     store.execute(&mut writer, step, None);
     let text = String::from_utf8(store.playlists[&1].clone()).expect("utf8");
@@ -329,7 +329,7 @@ fn an_init_change_rolls_at_its_own_first_sequence() {
         .expect("inits");
     for seq in 0..10 {
         let step = writer
-            .on_item(Timestamp::ZERO, None, &item(seq, 100, false))
+            .on_item(Instant::ZERO, None, &item(seq, 100, false))
             .expect("segment");
         let ops = store.execute(&mut writer, step, None);
         assert!(!ops.is_empty(), "segment {seq} planned nothing");

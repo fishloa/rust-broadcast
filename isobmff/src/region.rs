@@ -23,7 +23,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u8, fit_u16, fit_u32, need_in, need_out};
-use broadcast_core::wire::{Reader, be_u16, be_u32};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::OpaqueBox;
@@ -274,7 +274,7 @@ impl RegionGeometry {
                 let mask_coding_parameters = if mask_coding_method == MASK_CODING_NONE {
                     None
                 } else {
-                    let value = be_u32(body, *cursor, "region inline mask parameters")?;
+                    let value = Reader::at(body, *cursor).u32("region inline mask parameters")?;
                     *cursor += WIDE_FIELD_LEN;
                     Some(value)
                 };
@@ -308,7 +308,7 @@ impl RegionGeometry {
     pub fn serialize_into(&self, buf: &mut [u8], wide: bool) -> Result<usize> {
         let width = field_len(wide);
         let need = self.serialized_len(wide);
-        need_out(buf, need)?;
+        need_out(buf, need, "RegionGeometry")?;
         let mut cursor = 0usize;
         buf[cursor] = self.geometry_type();
         cursor += GEOMETRY_TYPE_LEN;
@@ -355,16 +355,16 @@ impl RegionGeometry {
                     ..
                 } = self
                 {
-                    need_out(buf, cursor + 1)?;
+                    need_out(buf, cursor + 1, "RegionGeometry")?;
                     buf[cursor] = *mask_coding_method;
                     cursor += 1;
                     if let Some(parameters) = mask_coding_parameters {
-                        need_out(buf, cursor + WIDE_FIELD_LEN)?;
+                        need_out(buf, cursor + WIDE_FIELD_LEN, "RegionGeometry")?;
                         buf[cursor..cursor + WIDE_FIELD_LEN]
                             .copy_from_slice(&parameters.to_be_bytes());
                         cursor += WIDE_FIELD_LEN;
                     }
-                    need_out(buf, cursor + data.len())?;
+                    need_out(buf, cursor + data.len(), "RegionGeometry")?;
                     let end = cursor + data.len();
                     buf[cursor..end].copy_from_slice(data);
                     cursor = end;
@@ -394,7 +394,7 @@ impl RegionGeometry {
                 }
             }
             Self::Opaque { data, .. } => {
-                need_out(buf, cursor + data.len())?;
+                need_out(buf, cursor + data.len(), "RegionGeometry")?;
                 let end = cursor + data.len();
                 buf[cursor..end].copy_from_slice(data);
                 cursor = end;
@@ -490,7 +490,7 @@ fn read_unsigned(body: &[u8], cursor: &mut usize, width: usize, what: &'static s
 }
 
 fn write_signed(buf: &mut [u8], cursor: &mut usize, value: i32, width: usize) -> Result<()> {
-    need_out(buf, *cursor + width)?;
+    need_out(buf, *cursor + width, "write_signed")?;
     if width == WIDE_FIELD_LEN {
         buf[*cursor..*cursor + WIDE_FIELD_LEN].copy_from_slice(&value.to_be_bytes());
     } else {
@@ -502,7 +502,7 @@ fn write_signed(buf: &mut [u8], cursor: &mut usize, value: i32, width: usize) ->
 }
 
 fn write_unsigned(buf: &mut [u8], cursor: &mut usize, value: u32, width: usize) -> Result<()> {
-    need_out(buf, *cursor + width)?;
+    need_out(buf, *cursor + width, "write_unsigned")?;
     if width == WIDE_FIELD_LEN {
         buf[*cursor..*cursor + WIDE_FIELD_LEN].copy_from_slice(&value.to_be_bytes());
     } else {
@@ -638,7 +638,7 @@ impl Serialize for RegionItem {
         let wide = self.wide();
         let width = field_len(wide);
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "RegionItem")?;
         buf[0] = self.version;
         buf[1] = fit_u8(
             usize::try_from(self.flags).map_err(|_| Error::InvalidInput("region item flags"))?,
@@ -768,7 +768,7 @@ impl Serialize for RegionTrackConfigBox {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let width = field_len(self.wide());
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "RegionTrackConfigBox")?;
         let mut cursor =
             write_full_box_header(buf, &RGA_CONFIG, need, self.version, self.flags, false)?;
         write_unsigned(buf, &mut cursor, self.reference_width, width)?;
@@ -943,7 +943,7 @@ impl RegionSample {
     pub fn parse_with_config(sample: &[u8], config: &RegionTrackConfigBox) -> Result<Self> {
         let wide = config.wide();
         let mut cursor = 0usize;
-        let region_count = be_u32(sample, cursor, "region sample count")?;
+        let region_count = Reader::at(sample, cursor).u32("region sample count")?;
         cursor += WIDE_FIELD_LEN;
         let count =
             usize::try_from(region_count).map_err(|_| Error::InvalidInput("region sample"))?;
@@ -955,7 +955,7 @@ impl RegionSample {
         )?;
         let mut regions = Vec::with_capacity(count);
         for _ in 0..count {
-            let identifier = be_u32(sample, cursor, "region_identifier")?;
+            let identifier = Reader::at(sample, cursor).u32("region_identifier")?;
             cursor += WIDE_FIELD_LEN;
             let geometry = RegionGeometry::parse(sample, &mut cursor, wide, true)?;
             regions.push((identifier, geometry));
@@ -1105,7 +1105,7 @@ impl RegionAnnotationMap {
     /// Parse a `regm` sample group entry body.
     pub fn parse(body: &[u8]) -> Result<Self> {
         let mut cursor = 0usize;
-        let entry_count = be_u32(body, cursor, "regm entry_count")?;
+        let entry_count = Reader::at(body, cursor).u32("regm entry_count")?;
         cursor += WIDE_FIELD_LEN;
         let count = usize::try_from(entry_count).map_err(|_| Error::InvalidInput("regm"))?;
         crate::box_support::check_entry_count(
@@ -1116,9 +1116,9 @@ impl RegionAnnotationMap {
         )?;
         let mut entries = Vec::with_capacity(count);
         for _ in 0..count {
-            let region_id = be_u32(body, cursor, "regm region_id")?;
+            let region_id = Reader::at(body, cursor).u32("regm region_id")?;
             cursor += WIDE_FIELD_LEN;
-            let association_count = be_u16(body, cursor, "regm association_count")?;
+            let association_count = Reader::at(body, cursor).u16("regm association_count")?;
             cursor += NARROW_FIELD_LEN;
             let associations = usize::from(association_count);
             crate::box_support::check_entry_count(
@@ -1138,7 +1138,7 @@ impl RegionAnnotationMap {
                 let mut reference_type = [0u8; BOX_TYPE_SIZE];
                 reference_type.copy_from_slice(&body[cursor..cursor + BOX_TYPE_SIZE]);
                 cursor += BOX_TYPE_SIZE;
-                let index = be_u32(body, cursor, "regm annotation_idx")?;
+                let index = Reader::at(body, cursor).u32("regm annotation_idx")?;
                 cursor += WIDE_FIELD_LEN;
                 mapped.push(RegionAnnotationAssociation {
                     reserved,

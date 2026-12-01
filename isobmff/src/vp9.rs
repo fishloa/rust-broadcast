@@ -15,7 +15,6 @@ use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::wire::Reader;
-use broadcast_core::wire::be_u16;
 use broadcast_core::{Parse, Serialize};
 
 /// FourCC of the VP9 config box.
@@ -126,7 +125,7 @@ impl<'a> Parse<'a> for Vp9ConfigurationBox {
         let colour_primaries = r[VPCC_COLOUR_PRIMARIES_OFFSET];
         let transfer_characteristics = r[VPCC_TRANSFER_CHARACTERISTICS_OFFSET];
         let matrix_coefficients = r[VPCC_MATRIX_COEFFICIENTS_OFFSET];
-        let init_size = usize::from(be_u16(r, VPCC_INIT_SIZE_OFFSET, "vpcC body")?);
+        let init_size = usize::from(Reader::at(r, VPCC_INIT_SIZE_OFFSET).u16("vpcC body")?);
         let init_start = FULLBOX_EXTRA_SIZE + VPCC_RECORD_FIXED;
         // A `codecInitializationDataSize` that overruns the box is an error, not
         // a silent truncation: the size is the only length the record carries,
@@ -172,7 +171,7 @@ impl Serialize for Vp9ConfigurationBox {
             }));
         }
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "Vp9ConfigurationBox")?;
         buf[0] = self.version;
         let fb = self.flags.to_be_bytes();
         buf[1..4].copy_from_slice(&fb[1..]);
@@ -295,7 +294,7 @@ mod tests {
         assert!(
             matches!(
                 err,
-                Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+                Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                     field: "codecIntializationDataSize",
                     ..
                 })
@@ -359,7 +358,7 @@ mod tests {
         assert!(
             matches!(
                 cfg.try_to_bytes(),
-                Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+                Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                     field: "bitDepth",
                     ..
                 }))
@@ -381,7 +380,7 @@ mod tests {
         assert!(
             matches!(
                 cfg.try_to_bytes(),
-                Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+                Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                     field: "chromaSubsampling",
                     ..
                 }))
@@ -509,7 +508,7 @@ pub(crate) fn write_vp_entry(
     buf: &mut [u8],
 ) -> Result<usize> {
     let need = vp_entry_len(visual, config, children);
-    need_out(buf, need)?;
+    need_out(buf, need, "box")?;
     let mut c = 0usize;
     c += crate::box_types::write_box_header(buf, fourcc, need)?;
     c += visual.serialize_body_into(&mut buf[c..])?;

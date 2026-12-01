@@ -13,7 +13,7 @@ fn cw_provision_rejects_every_short_buffer() {
         |buf| msg.serialize_into(buf),
         |e| match e {
             dvb_simulcrypt::Error::OutputBufferTooSmall(
-                broadcast_core::error::OutputBufferTooSmall { need, have },
+                broadcast_core::error::OutputBufferTooSmall { need, have, .. },
             ) => Some((*need, *have)),
             _ => None,
         },

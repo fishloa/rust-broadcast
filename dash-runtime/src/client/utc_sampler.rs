@@ -5,7 +5,7 @@
 //! Pure bookkeeping. The engine owns the clock and the ids; this type only
 //! decides which candidate is next and what an answer is worth.
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 
 use super::action::{Action, UtcId, UtcMethod};
 use super::config::DashConfig;
@@ -29,8 +29,8 @@ enum Cand {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Inflight {
     id: UtcId,
-    sent: Timestamp,
-    deadline: Option<Timestamp>,
+    sent: Instant,
+    deadline: Option<Instant>,
     method: UtcMethod,
     rtt_retried: bool,
 }
@@ -59,7 +59,7 @@ pub(crate) struct UtcSampler {
     reissue: Option<Reissue>,
     mpd_exchange: Exchange,
     pub(crate) gating: bool,
-    pub(crate) wait_deadline: Option<Timestamp>,
+    pub(crate) wait_deadline: Option<Instant>,
     finished: bool,
 }
 
@@ -125,7 +125,7 @@ impl UtcSampler {
 
     /// The instant the in-flight request times out; `None` (a deadline past
     /// the end of the clock) never fires.
-    pub(crate) fn deadline(&self) -> Option<Timestamp> {
+    pub(crate) fn deadline(&self) -> Option<Instant> {
         self.inflight.and_then(|i| i.deadline)
     }
 
@@ -135,7 +135,7 @@ impl UtcSampler {
         self.idx += 1;
     }
 
-    pub(crate) fn poll(&mut self, now: Timestamp, next_id: &mut u32, cfg: &DashConfig) -> Step {
+    pub(crate) fn poll(&mut self, now: Instant, next_id: &mut u32, cfg: &DashConfig) -> Step {
         if self.finished {
             return Step::Exhausted;
         }
@@ -271,15 +271,15 @@ mod tests {
 
     use crate::client::error::Failure;
     use crate::timing::utc_timing::{Exchange, UtcScheme};
-    use broadcast_common::stage::Timestamp;
+    use broadcast_core::stage::Instant;
     use broadcast_dash::UtcTiming;
     use url::Url;
 
     const XSDATE: &str = "urn:mpeg:dash:utc:http-xsdate:2014";
     const HTTP_HEAD: &str = "urn:mpeg:dash:utc:http-head:2014";
 
-    fn now() -> Timestamp {
-        Timestamp::from_micros(1_000_000)
+    fn now() -> Instant {
+        Instant::from_micros(1_000_000)
     }
 
     fn timing(scheme_id_uri: &str, value: &str) -> UtcTiming {

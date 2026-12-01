@@ -168,7 +168,7 @@ mod tests {
     use axum::http::StatusCode as AxumStatusCode;
     use axum::response::{IntoResponse, Response as AxumResponse};
     use axum::routing::get;
-    use broadcast_common::Timestamp;
+    use broadcast_core::stage;
     use broadcast_smooth::{SmoothManifest, StreamType};
     use media_plane::ingress::{HandshakePolicy, ProgramId};
     use media_plane::trunk::{SampleCursorItem, TrunkConfig};
@@ -199,7 +199,7 @@ mod tests {
     }
 
     fn handshake() -> HandshakePolicy {
-        HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX))
+        HandshakePolicy::establish_by(stage::Instant::from_nanos(u64::MAX))
     }
 
     fn fixture_ts_path() -> std::path::PathBuf {
@@ -228,9 +228,8 @@ mod tests {
         let mut log = transmux::segment_log::SegmentSummaryLog::with_capacity(
             transmux::segment_log::LogCapacity::Unbounded,
         );
-        for output in
-            test_harness::collect::drive(&mut segmenter, &media, broadcast_common::Timestamp::ZERO)
-                .expect("drive smooth")
+        for output in test_harness::collect::drive(&mut segmenter, &media, stage::Instant::ZERO)
+            .expect("drive smooth")
         {
             if let MuxOutput::Segment(segment) = output {
                 log.push(&segment).expect("summary");
@@ -875,9 +874,9 @@ mod tests {
             <SmoothPullKind as PullDrive>::drive(
                 route,
                 trunk_config(),
-                media_plane::ingress::HandshakePolicy::establish_by(
-                    broadcast_common::Timestamp::from_nanos(u64::MAX),
-                ),
+                media_plane::ingress::HandshakePolicy::establish_by(stage::Instant::from_nanos(
+                    u64::MAX,
+                )),
                 route_handle,
                 tokio_util::sync::CancellationToken::new(),
             ),

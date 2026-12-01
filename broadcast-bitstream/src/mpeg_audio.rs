@@ -17,7 +17,7 @@
 
 use crate::error::{Error, Result};
 use broadcast_core::len::need_in;
-use broadcast_core::wire::be_u32;
+use broadcast_core::wire::Reader;
 
 /// Bits in one kilobit: converts a stated kbit/s bitrate to bits per second.
 const BITS_PER_KILOBIT: u32 = 1000;
@@ -155,7 +155,7 @@ impl MpegAudioFrameHeader {
     /// not masquerade as a frame boundary).
     pub fn parse(data: &[u8]) -> Result<Self> {
         need_in(data, FRAME_HEADER_LEN, "MPEG audio frame header")?;
-        let h = be_u32(data, 0, "MPEG audio frame header")?;
+        let h = Reader::at(data, 0).u32("MPEG audio frame header")?;
 
         let syncword = ((h >> SYNCWORD_SHIFT) & u32::from(MPEG_AUDIO_SYNCWORD)) as u16;
         if syncword != MPEG_AUDIO_SYNCWORD {

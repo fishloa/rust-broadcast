@@ -537,9 +537,8 @@ fn configured_media_sequence_is_rendered() {
         test_harness::pending_limits(),
     )
     .expect("segmenter");
-    let outputs =
-        test_harness::collect::drive(&mut seg, &ir, broadcast_common::stage::Timestamp::ZERO)
-            .expect("segment media");
+    let outputs = test_harness::collect::drive(&mut seg, &ir, broadcast_core::stage::Instant::ZERO)
+        .expect("segment media");
     let mut count = 0;
     for output in outputs {
         if let transmux::mux_stage::MuxOutput::Segment(_) = output {

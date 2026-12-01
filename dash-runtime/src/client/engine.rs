@@ -27,9 +27,9 @@ use crate::selection::{RepRef, Selection, SetClass, select};
 use crate::timing::clock::UtcClock;
 use crate::timing::period::{duration_micros, period_timings};
 use broadcast_common::range::ByteSpan;
-use broadcast_common::stage::Timestamp;
 use broadcast_common::url_ref;
 use broadcast_common::weighted_queue::WeightedQueue;
+use broadcast_core::stage::Instant;
 use broadcast_dash::descriptors::SCHEME_PERIOD_CONTINUITY;
 use broadcast_dash::inherit::{SegmentInfo, effective_common, resolve_segment_info};
 use broadcast_dash::{ByteRange, Descriptor, Mpd, PresentationType};
@@ -704,7 +704,7 @@ impl DashClient {
     ///
     /// # Errors
     /// As [`DashClient::on_mpd_with`].
-    pub fn on_mpd(&mut self, now: Timestamp, bytes: &[u8]) -> Result<()> {
+    pub fn on_mpd(&mut self, now: Instant, bytes: &[u8]) -> Result<()> {
         self.on_mpd_with(now, bytes, &ResponseMeta::at(now))
     }
 
@@ -718,7 +718,7 @@ impl DashClient {
     /// [`Error::MpdNotAwaited`] when no MPD is awaited; [`Error::Stopped`].
     pub fn on_mpd_with(
         &mut self,
-        now: Timestamp,
+        now: Instant,
         bytes: &[u8],
         meta: &ResponseMeta<'_>,
     ) -> Result<()> {
@@ -791,7 +791,7 @@ impl DashClient {
     /// MPD is never given up on. The caller backs off and calls
     /// [`DashClient::retry_mpd`]. The returned class carries the count of
     /// consecutive MPD failures.
-    pub fn on_mpd_failure(&mut self, now: Timestamp, failure: Failure) -> FailureClass {
+    pub fn on_mpd_failure(&mut self, now: Instant, failure: Failure) -> FailureClass {
         self.mpd_inflight = false;
         self.want_mpd = false;
         let attempt = self.mpd_failed(now);
@@ -800,7 +800,7 @@ impl DashClient {
     }
 
     /// Ask for the MPD again after a rejected body or a failed fetch.
-    pub fn retry_mpd(&mut self, _now: Timestamp) {
+    pub fn retry_mpd(&mut self, _now: Instant) {
         if self.mpd_inflight || self.stopped() {
             return;
         }
@@ -816,7 +816,7 @@ impl DashClient {
     /// The next fetch the caller must perform, if any. Call it until it
     /// returns `None`, then wait for a response or for
     /// [`DashClient::next_wake`], whichever is first.
-    pub fn poll(&mut self, now: Timestamp) -> Option<Action> {
+    pub fn poll(&mut self, now: Instant) -> Option<Action> {
         if self.stopped() {
             return None;
         }
@@ -854,7 +854,7 @@ impl DashClient {
         self.outstanding < self.cfg.window()
     }
 
-    fn fill_queue(&mut self, now: Timestamp) {
+    fn fill_queue(&mut self, now: Instant) {
         self.reset_wake();
         loop {
             let Some(pi) = (self.issue < self.periods.len()).then_some(self.issue) else {
@@ -922,7 +922,7 @@ impl DashClient {
         pi: usize,
         li: usize,
         utc: Option<i128>,
-        now: Timestamp,
+        now: Instant,
     ) -> Candidate {
         match utc {
             Some(utc) if self.is_live_mpd() => self.live_lane_candidate(pi, li, utc, now),
@@ -1525,7 +1525,7 @@ impl DashClient {
 
     fn count_failure(
         &mut self,
-        now: Timestamp,
+        now: Instant,
         id: ResourceId,
         kind: FailureKind,
         status: Option<http::StatusCode>,
@@ -1595,7 +1595,7 @@ impl DashClient {
         }
     }
 
-    fn reject(&mut self, now: Timestamp, id: ResourceId, reason: Rejection) -> Error {
+    fn reject(&mut self, now: Instant, id: ResourceId, reason: Rejection) -> Error {
         let class = self.count_failure(now, id, FailureKind::Invalid, None);
         Error::Rejected { id, reason, class }
     }
@@ -1614,7 +1614,7 @@ impl DashClient {
     /// [`FailureClass`]), also for a segment held for this init that the
     /// demuxer then refused; [`Error::UnrequestedResource`],
     /// [`Error::DuplicateResource`], [`Error::Stopped`].
-    pub fn on_init(&mut self, now: Timestamp, id: ResourceId, bytes: &[u8]) -> Result<()> {
+    pub fn on_init(&mut self, now: Instant, id: ResourceId, bytes: &[u8]) -> Result<()> {
         self.ensure_live()?;
         let ResourceId::Init { rep } = id else {
             return Err(Error::UnrequestedResource { id });
@@ -1658,7 +1658,7 @@ impl DashClient {
         held
     }
 
-    fn demux_held(&mut self, now: Timestamp, key: &InitKey) -> Result<()> {
+    fn demux_held(&mut self, now: Instant, key: &InitKey) -> Result<()> {
         let Some(init) = self.inits.get(key).and_then(|e| e.bytes.clone()) else {
             return Ok(());
         };
@@ -1712,7 +1712,7 @@ impl DashClient {
     ///
     /// # Errors
     /// As [`DashClient::on_init`].
-    pub fn on_index(&mut self, now: Timestamp, id: ResourceId, bytes: &[u8]) -> Result<()> {
+    pub fn on_index(&mut self, now: Instant, id: ResourceId, bytes: &[u8]) -> Result<()> {
         self.ensure_live()?;
         let ResourceId::Index { rep } = id else {
             return Err(Error::UnrequestedResource { id });
@@ -1767,7 +1767,7 @@ impl DashClient {
     /// # Errors
     /// As [`DashClient::on_init`]; a progressive MP4 additionally ends the
     /// presentation.
-    pub fn on_segment(&mut self, now: Timestamp, id: ResourceId, bytes: &[u8]) -> Result<()> {
+    pub fn on_segment(&mut self, now: Instant, id: ResourceId, bytes: &[u8]) -> Result<()> {
         self.ensure_live()?;
         let ResourceId::Segment { rep, .. } = id else {
             return Err(Error::UnrequestedResource { id });
@@ -1832,7 +1832,7 @@ impl DashClient {
     /// [`Error::Stopped`].
     pub fn on_failure(
         &mut self,
-        now: Timestamp,
+        now: Instant,
         id: ResourceId,
         failure: Failure,
     ) -> Result<FailureClass> {
@@ -1891,7 +1891,7 @@ impl DashClient {
     /// Request again a resource that [`DashClient::on_failure`] or a
     /// rejection classified [`FailureClass::Retry`], after the caller's
     /// backoff. `false` when `id` is not waiting for a retry.
-    pub fn retry(&mut self, _now: Timestamp, id: ResourceId) -> bool {
+    pub fn retry(&mut self, _now: Instant, id: ResourceId) -> bool {
         if self.stopped() || !self.parked.remove(&id) {
             return false;
         }
@@ -1902,7 +1902,7 @@ impl DashClient {
     /// Give up on one segment: it counts as delivered and a
     /// [`Output::Discontinuity`] marks the gap. `false` when `id` is not a
     /// segment waiting for a retry.
-    pub fn skip(&mut self, _now: Timestamp, id: ResourceId) -> bool {
+    pub fn skip(&mut self, _now: Instant, id: ResourceId) -> bool {
         if self.stopped() || !matches!(id, ResourceId::Segment { .. }) || !self.parked.remove(&id) {
             return false;
         }

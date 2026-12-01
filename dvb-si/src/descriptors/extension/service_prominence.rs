@@ -219,7 +219,7 @@ impl Serialize for ServiceProminence<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "ServiceProminence")?;
         let sogi_len = len - 1 - self.private_data.len();
         let sogi_len =
             broadcast_core::len::fit_bits(sogi_len as u64, LOOP_LENGTH_BITS, "sogi_list_length")?;

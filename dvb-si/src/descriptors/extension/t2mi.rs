@@ -113,7 +113,7 @@ impl Serialize for T2mi<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "T2mi")?;
         // Table 158 bytes 0-2:
         // reserved_zero_future_use(5) | t2mi_stream_id(3)
         buf[0] = ((self.reserved_zero_future_use_stream.get() as u8) << RZFU_STREAM_ID_SHIFT)

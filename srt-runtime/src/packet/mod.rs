@@ -83,7 +83,9 @@ pub(crate) fn peek_dest_socket_id(bytes: &[u8]) -> Option<u32> {
     if bytes.len() < SRT_HEADER_LEN {
         return None;
     }
-    Some(broadcast_core::wire::u32_at(bytes, DEST_SOCKET_ID_OFFSET))
+    broadcast_core::wire::Reader::at(bytes, DEST_SOCKET_ID_OFFSET)
+        .u32("dest_socket_id")
+        .ok()
 }
 
 /// A parsed SRT packet — the payload of one UDP datagram carrying SRT traffic
@@ -104,7 +106,7 @@ impl<'a> SrtPacket<'a> {
     /// header word (§3, Figure 2).
     pub fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, SRT_HEADER_LEN, "SRT header")?;
-        let word0 = broadcast_core::wire::u32_at(bytes, 0);
+        let word0 = broadcast_core::wire::Reader::at(bytes, 0).u32("word0")?;
         if word0 & F_BIT != 0 {
             Ok(SrtPacket::Control(ControlPacket::parse(bytes)?))
         } else {

@@ -1,6 +1,6 @@
 #![no_main]
 
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::stage::{Stage, Instant};
 use libfuzzer_sys::fuzz_target;
 use transmux::cenc_encrypt::{CencEncryptStage, EncryptConfig, IvGen, SubsamplePolicy};
 use transmux::mux_stage::MuxInput;
@@ -62,7 +62,7 @@ fuzz_target!(|data: &[u8]| {
             height: 0,
         },
     );
-    let _ = stage.feed(MuxInput::Track(Box::new(spec)), Timestamp::ZERO);
+    let _ = stage.feed(MuxInput::Track(Box::new(spec)), Instant::ZERO);
     let sample = Sample::new(data.to_vec(), Some(0), Some(0), Some(1), true);
     if let Ok(sample) = sample {
         let _ = stage.feed(
@@ -70,7 +70,7 @@ fuzz_target!(|data: &[u8]| {
                 track: TrackId::new(1),
                 sample,
             },
-            Timestamp::ZERO,
+            Instant::ZERO,
         );
     }
     let _ = stage.finish();

@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use broadcast_common::units::MICROS_PER_SEC;
+use broadcast_core::units::MICROS_PER_SEC;
 use cookie::Cookie;
 use cookie_store::{CookieDomain, CookiePath};
 use http::HeaderMap;

@@ -5,12 +5,12 @@ use broadcast_client::{
     BufferEvent, BufferInput, Config, ErrorKind, Event, InputLog, PauseReason, Session,
 };
 use broadcast_common::clock33::Clock27;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use buffering_runtime::{Event as RtEvent, micros_as_duration};
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 const FIXTURE: &str = "ts/h264-aac-40s.ts";

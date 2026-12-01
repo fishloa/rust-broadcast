@@ -244,7 +244,7 @@ impl Serialize for TtmlSubtitling<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "TtmlSubtitling")?;
         buf[..ISO_639_LEN].copy_from_slice(&self.iso_639_language_code.0);
         // byte 3: subtitle_purpose(6) | TTS_suitability(2)
         buf[ISO_639_LEN] = (broadcast_core::len::fit_mask(

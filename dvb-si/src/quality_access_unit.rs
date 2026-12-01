@@ -241,7 +241,7 @@ impl Serialize for QualityAccessUnit<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "QualityAccessUnit")?;
         buf[0] = self.field_size_bytes;
         buf[1] = broadcast_core::len::fit_u8(self.metrics.len(), "metric_count")?;
         let mut pos = HEADER_LEN;

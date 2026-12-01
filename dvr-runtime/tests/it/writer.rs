@@ -3,7 +3,7 @@
 use crate::support;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use bytes::Bytes;
 use dvb_si::epg::PresentEventTracker;
 use dvr_runtime::writer::{
@@ -41,7 +41,7 @@ fn item(seq: u32, len: usize, at_ns: u64, discontinuous: bool) -> SegmentCursorI
 fn first_record_creates_the_playlist_and_later_records_append_one() {
     let mut writer = fmp4_writer(periods(5));
     with_init(&mut writer, 0);
-    let (_, first) = step_item(&mut writer, Timestamp::ZERO, None, item(0, 100, 0, false));
+    let (_, first) = step_item(&mut writer, Instant::ZERO, None, item(0, 100, 0, false));
     assert!(matches!(first[0], StoreOp::CreateDir));
     assert!(matches!(first[1], StoreOp::CreateData { period } if period == PeriodNum::new(0)));
     let create = first
@@ -57,7 +57,7 @@ fn first_record_creates_the_playlist_and_later_records_append_one() {
 
     let (_, second) = step_item(
         &mut writer,
-        Timestamp::ZERO,
+        Instant::ZERO,
         None,
         item(1, 100, 2_000_000_000, false),
     );
@@ -101,7 +101,7 @@ fn a_sequence_beyond_u32_is_refused_without_a_plan() {
     .expect("writer");
     with_init(&mut writer, 0);
     let error = writer
-        .on_item(Timestamp::ZERO, None, &item(1, 100, 0, false))
+        .on_item(Instant::ZERO, None, &item(1, 100, 0, false))
         .expect_err("must overflow");
     assert!(matches!(
         error,
@@ -118,7 +118,7 @@ fn an_empty_segment_is_refused() {
     let mut writer = fmp4_writer(periods(5));
     with_init(&mut writer, 0);
     let error = writer
-        .on_item(Timestamp::ZERO, None, &item(0, 0, 0, false))
+        .on_item(Instant::ZERO, None, &item(0, 0, 0, false))
         .expect_err("must refuse");
     assert!(matches!(
         error,
@@ -132,7 +132,7 @@ fn a_failed_segment_plan_does_not_advance_the_sequence() {
     with_init(&mut writer, 0);
     let (_, first) = step_item_fail(
         &mut writer,
-        Timestamp::ZERO,
+        Instant::ZERO,
         None,
         item(0, 100, 0, false),
         0,
@@ -144,7 +144,7 @@ fn a_failed_segment_plan_does_not_advance_the_sequence() {
             .any(|op| matches!(op, StoreOp::CreatePlaylist { .. }))
     );
     assert_eq!(writer.counters().segments, 0);
-    let (_, retry) = step_item(&mut writer, Timestamp::ZERO, None, item(0, 100, 0, false));
+    let (_, retry) = step_item(&mut writer, Instant::ZERO, None, item(0, 100, 0, false));
     assert!(
         retry
             .iter()
@@ -160,10 +160,10 @@ fn a_failed_roll_commits_nothing_and_keeps_the_period_open() {
     )
     .expect("writer");
     with_init(&mut writer, 0);
-    step_item(&mut writer, Timestamp::ZERO, None, item(0, 100, 0, false));
+    step_item(&mut writer, Instant::ZERO, None, item(0, 100, 0, false));
     let close = plan(
         writer
-            .on_tick(Timestamp::from_nanos(2_000_000_000))
+            .on_tick(Instant::from_nanos(2_000_000_000))
             .expect("tick"),
     );
     assert!(matches!(close.ops[0], StoreOp::AppendPlaylist { .. }));
@@ -178,7 +178,7 @@ fn a_failed_roll_commits_nothing_and_keeps_the_period_open() {
         .expect("complete");
     let (_, next) = step_item(
         &mut writer,
-        Timestamp::from_nanos(2_000_000_000),
+        Instant::from_nanos(2_000_000_000),
         None,
         item(1, 100, 2_000_000_000, false),
     );
@@ -194,10 +194,10 @@ fn a_failed_roll_commits_nothing_and_keeps_the_period_open() {
 fn a_playlist_length_mismatch_resyncs_the_next_append() {
     let mut writer = fmp4_writer(periods(5));
     with_init(&mut writer, 0);
-    let (_, create) = step_item(&mut writer, Timestamp::ZERO, None, item(0, 100, 0, false));
+    let (_, create) = step_item(&mut writer, Instant::ZERO, None, item(0, 100, 0, false));
     let created_len = playlist_text(&create).len() as u64;
     let step = writer
-        .on_item(Timestamp::ZERO, None, &item(1, 100, 2_000_000_000, false))
+        .on_item(Instant::ZERO, None, &item(1, 100, 2_000_000_000, false))
         .expect("second");
     let plan = plan(step);
     let at_op = append_playlist_index(&plan.ops);
@@ -213,7 +213,7 @@ fn a_playlist_length_mismatch_resyncs_the_next_append() {
         .expect("complete");
     let (_, retry) = step_item(
         &mut writer,
-        Timestamp::ZERO,
+        Instant::ZERO,
         None,
         item(1, 100, 2_000_000_000, false),
     );
@@ -235,10 +235,10 @@ fn eviction_removes_the_playlist_before_the_media_file() {
     )
     .expect("writer");
     with_init(&mut writer, 0);
-    step_item(&mut writer, Timestamp::ZERO, None, item(0, 100, 0, false));
+    step_item(&mut writer, Instant::ZERO, None, item(0, 100, 0, false));
     let close = plan(
         writer
-            .on_tick(Timestamp::from_nanos(2_000_000_000))
+            .on_tick(Instant::from_nanos(2_000_000_000))
             .expect("tick"),
     );
     writer
@@ -246,13 +246,13 @@ fn eviction_removes_the_playlist_before_the_media_file() {
         .expect("complete");
     step_item(
         &mut writer,
-        Timestamp::from_nanos(2_000_000_000),
+        Instant::from_nanos(2_000_000_000),
         None,
         item(1, 100, 2_000_000_000, false),
     );
     let close = plan(
         writer
-            .on_tick(Timestamp::from_nanos(4_000_000_000))
+            .on_tick(Instant::from_nanos(4_000_000_000))
             .expect("tick"),
     );
     writer
@@ -260,7 +260,7 @@ fn eviction_removes_the_playlist_before_the_media_file() {
         .expect("complete");
     let (_, next) = step_item(
         &mut writer,
-        Timestamp::from_nanos(4_000_000_000),
+        Instant::from_nanos(4_000_000_000),
         None,
         item(2, 100, 4_000_000_000, false),
     );
@@ -300,7 +300,7 @@ fn byte_budget_keeps_the_configured_number_of_finished_periods() {
     for seq in 0..30u32 {
         let (_, ops) = step_item(
             &mut writer,
-            Timestamp::ZERO,
+            Instant::ZERO,
             None,
             item(seq, 100, u64::from(seq) * 1_000_000_000, false),
         );
@@ -324,17 +324,17 @@ fn byte_retention_counts_the_open_period() {
     )
     .expect("writer");
     with_init(&mut writer, 0);
-    step_item(&mut writer, Timestamp::ZERO, None, item(0, 100, 0, false));
+    step_item(&mut writer, Instant::ZERO, None, item(0, 100, 0, false));
     step_item(
         &mut writer,
-        Timestamp::ZERO,
+        Instant::ZERO,
         None,
         item(1, 2000, 2_000_000_000, false),
     );
     for seq in 2..5u32 {
         step_item(
             &mut writer,
-            Timestamp::ZERO,
+            Instant::ZERO,
             None,
             item(seq, 2000, u64::from(seq) * 2_000_000_000, false),
         );
@@ -364,7 +364,7 @@ fn a_byte_capped_route_with_no_time_roll_never_exceeds_the_budget() {
     for seq in 0..12u32 {
         let (_, ops) = step_item(
             &mut writer,
-            Timestamp::ZERO,
+            Instant::ZERO,
             Some(ts_at(0)),
             item(seq, 1000, u64::from(seq) * 1_000_000_000, false),
         );
@@ -391,7 +391,7 @@ fn one_oversized_segment_does_not_roll_an_empty_period() {
             .with_bytes(std::num::NonZeroU64::new(64).expect("nonzero")),
     );
     with_init(&mut writer, 0);
-    let (_, ops) = step_item(&mut writer, Timestamp::ZERO, None, item(0, 200, 0, false));
+    let (_, ops) = step_item(&mut writer, Instant::ZERO, None, item(0, 200, 0, false));
     assert!(ops.iter().any(
         |op| matches!(op, StoreOp::CreatePlaylist { period, .. } if *period == PeriodNum::new(0))
     ));
@@ -411,13 +411,13 @@ fn hard_cap_rolls_on_clock_even_with_programme_tracking_never_fed() {
     .expect("writer");
     step_item(
         &mut writer,
-        Timestamp::ZERO,
+        Instant::ZERO,
         Some(ts_at(0)),
         item(0, 100, 0, false),
     );
     let close = plan(
         writer
-            .on_tick(Timestamp::from_nanos(3_000_000_000))
+            .on_tick(Instant::from_nanos(3_000_000_000))
             .expect("tick"),
     );
     writer
@@ -425,7 +425,7 @@ fn hard_cap_rolls_on_clock_even_with_programme_tracking_never_fed() {
         .expect("complete");
     step_item(
         &mut writer,
-        Timestamp::from_nanos(3_000_000_000),
+        Instant::from_nanos(3_000_000_000),
         Some(ts_at(4)),
         item(1, 100, 2_000_000_000, false),
     );
@@ -448,7 +448,7 @@ fn needs_poll_tracks_new_segments_and_new_inits() {
         )])
         .expect("inits");
     assert!(!writer.needs_poll(None, Some(&INIT)));
-    step_item(&mut writer, Timestamp::ZERO, None, item(0, 100, 0, false));
+    step_item(&mut writer, Instant::ZERO, None, item(0, 100, 0, false));
     assert!(!writer.needs_poll(Some(SegmentSeq::new(0)), Some(&INIT)));
     assert!(writer.needs_poll(Some(SegmentSeq::new(1)), Some(&INIT)));
 }
@@ -457,15 +457,11 @@ fn needs_poll_tracks_new_segments_and_new_inits() {
 fn gap_and_lagged_accounting() {
     let mut writer = fmp4_writer(periods(5));
     writer
-        .on_item(
-            Timestamp::ZERO,
-            None,
-            &SegmentCursorItem::Gap { skipped: 3 },
-        )
+        .on_item(Instant::ZERO, None, &SegmentCursorItem::Gap { skipped: 3 })
         .expect("gap");
     writer
         .on_item(
-            Timestamp::ZERO,
+            Instant::ZERO,
             None,
             &SegmentCursorItem::Lagged { skipped: 2 },
         )
@@ -476,11 +472,11 @@ fn gap_and_lagged_accounting() {
     assert!(log.contains(&WriterEvent::Gap { skipped: 2 }));
 
     with_init(&mut writer, 0);
-    step_item(&mut writer, Timestamp::ZERO, None, item(0, 100, 0, false));
+    step_item(&mut writer, Instant::ZERO, None, item(0, 100, 0, false));
     assert_eq!(opened_events(&events(&mut writer))[0].1, RollReason::First);
     step_item(
         &mut writer,
-        Timestamp::ZERO,
+        Instant::ZERO,
         None,
         item(5, 100, 5_000_000_000, false),
     );
@@ -498,10 +494,10 @@ fn stall_termination_rearms_with_the_exact_skip() {
     .expect("writer");
     assert_eq!(writer.overrun(), ArchiveOverrun::StallIngest);
     with_init(&mut writer, 0);
-    step_item(&mut writer, Timestamp::ZERO, None, item(1, 100, 0, false));
+    step_item(&mut writer, Instant::ZERO, None, item(1, 100, 0, false));
     writer.set_latest_closed(Some(SegmentSeq::new(4)));
     let step = writer
-        .on_item(Timestamp::ZERO, None, &SegmentCursorItem::Terminated)
+        .on_item(Instant::ZERO, None, &SegmentCursorItem::Terminated)
         .expect("terminated");
     assert!(matches!(step, Step::Rearm { skipped: 3 }));
     assert_eq!(writer.counters().gaps, 3);
@@ -510,11 +506,11 @@ fn stall_termination_rearms_with_the_exact_skip() {
     let mut terminate =
         ArchiveWriter::new(config(ArchiveContainer::Ts, 2, periods(5))).expect("writer");
     let step = terminate
-        .on_item(Timestamp::ZERO, None, &SegmentCursorItem::Terminated)
+        .on_item(Instant::ZERO, None, &SegmentCursorItem::Terminated)
         .expect("terminated");
     assert!(matches!(step, Step::Stopped));
     assert!(matches!(
-        terminate.on_item(Timestamp::ZERO, None, &item(0, 10, 0, false)),
+        terminate.on_item(Instant::ZERO, None, &item(0, 10, 0, false)),
         Ok(Step::Idle)
     ));
 }
@@ -527,7 +523,7 @@ fn stall_termination_before_the_first_segment_skips_nothing() {
     .expect("writer");
     writer.set_latest_closed(Some(SegmentSeq::new(400)));
     let step = writer
-        .on_item(Timestamp::ZERO, None, &SegmentCursorItem::Terminated)
+        .on_item(Instant::ZERO, None, &SegmentCursorItem::Terminated)
         .expect("terminated");
     assert!(matches!(step, Step::Rearm { skipped: 0 }));
     assert_eq!(writer.counters().gaps, 0, "this run recorded nothing");
@@ -561,7 +557,7 @@ fn a_repeated_present_event_rolls_nothing_and_adds_no_second_daterange() {
     ));
     let (_, first) = step_item(
         &mut writer,
-        Timestamp::ZERO,
+        Instant::ZERO,
         Some(ts_at(1)),
         item(0, 100, 0, false),
     );
@@ -589,7 +585,7 @@ fn a_repeated_present_event_rolls_nothing_and_adds_no_second_daterange() {
     ));
     let (_, second) = step_item(
         &mut writer,
-        Timestamp::ZERO,
+        Instant::ZERO,
         Some(ts_at(3)),
         item(1, 100, 2_000_000_000, false),
     );
@@ -628,7 +624,7 @@ fn a_programme_transition_closes_the_open_period() {
     writer.on_programme(baseline).expect("baseline");
     step_item(
         &mut writer,
-        Timestamp::ZERO,
+        Instant::ZERO,
         Some(ts_at(1)),
         item(0, 100, 0, false),
     );
@@ -647,7 +643,7 @@ fn a_programme_transition_closes_the_open_period() {
         .expect("complete");
     let (_, next) = step_item(
         &mut writer,
-        Timestamp::ZERO,
+        Instant::ZERO,
         Some(ts_at(61)),
         item(1, 100, 2_000_000_000, false),
     );
@@ -675,7 +671,7 @@ fn seed_moves_the_next_period_past_every_existing_one() {
     }
     writer.seed(&existing).expect("seed");
     with_init(&mut writer, 0);
-    let (_, ops) = step_item(&mut writer, Timestamp::ZERO, None, item(0, 100, 0, false));
+    let (_, ops) = step_item(&mut writer, Instant::ZERO, None, item(0, 100, 0, false));
     assert!(
         ops.iter()
             .any(|op| matches!(op, StoreOp::CreateData { period } if *period == PeriodNum::new(3)))
@@ -726,15 +722,15 @@ fn a_later_segment_does_not_restart_the_period_clock() {
     )
     .expect("writer");
     with_init(&mut writer, 0);
-    step_item(&mut writer, Timestamp::ZERO, None, item(0, 100, 0, false));
+    step_item(&mut writer, Instant::ZERO, None, item(0, 100, 0, false));
     step_item(
         &mut writer,
-        Timestamp::from_nanos(3_000_000_000),
+        Instant::from_nanos(3_000_000_000),
         None,
         item(1, 100, 2_000_000_000, false),
     );
     let step = writer
-        .on_tick(Timestamp::from_nanos(4_000_000_000))
+        .on_tick(Instant::from_nanos(4_000_000_000))
         .expect("tick");
     assert!(
         matches!(step, Step::Execute(_)),
@@ -750,10 +746,10 @@ fn a_failed_removal_keeps_the_period_and_emits_the_failure() {
     )
     .expect("writer");
     with_init(&mut writer, 0);
-    step_item(&mut writer, Timestamp::ZERO, None, item(0, 100, 0, false));
+    step_item(&mut writer, Instant::ZERO, None, item(0, 100, 0, false));
     let close = plan(
         writer
-            .on_tick(Timestamp::from_nanos(2_000_000_000))
+            .on_tick(Instant::from_nanos(2_000_000_000))
             .expect("tick"),
     );
     writer
@@ -761,13 +757,13 @@ fn a_failed_removal_keeps_the_period_and_emits_the_failure() {
         .expect("complete");
     step_item(
         &mut writer,
-        Timestamp::from_nanos(2_000_000_000),
+        Instant::from_nanos(2_000_000_000),
         None,
         item(1, 100, 2_000_000_000, false),
     );
     let close = plan(
         writer
-            .on_tick(Timestamp::from_nanos(4_000_000_000))
+            .on_tick(Instant::from_nanos(4_000_000_000))
             .expect("tick"),
     );
     writer
@@ -775,7 +771,7 @@ fn a_failed_removal_keeps_the_period_and_emits_the_failure() {
         .expect("complete");
     let step = writer
         .on_item(
-            Timestamp::from_nanos(4_000_000_000),
+            Instant::from_nanos(4_000_000_000),
             None,
             &item(2, 100, 4_000_000_000, false),
         )
@@ -811,15 +807,15 @@ fn an_outstanding_plan_blocks_every_input() {
     with_init(&mut writer, 0);
     let pending = plan(
         writer
-            .on_item(Timestamp::ZERO, None, &item(0, 100, 0, false))
+            .on_item(Instant::ZERO, None, &item(0, 100, 0, false))
             .expect("first"),
     );
     assert!(matches!(
-        writer.on_item(Timestamp::ZERO, None, &item(1, 100, 2_000_000_000, false)),
+        writer.on_item(Instant::ZERO, None, &item(1, 100, 2_000_000_000, false)),
         Err(ArchiveError::PlanPending)
     ));
     assert!(matches!(
-        writer.on_tick(Timestamp::ZERO),
+        writer.on_tick(Instant::ZERO),
         Err(ArchiveError::PlanPending)
     ));
     assert!(matches!(writer.seed(&[]), Err(ArchiveError::PlanPending)));
@@ -864,11 +860,11 @@ fn the_live_tail_and_the_writer_number_a_trunk_segment_alike() {
             let live = LiveSegment::from_trunk(
                 offset,
                 SegmentSeq::new(trunk),
-                Timestamp::ZERO,
+                Instant::ZERO,
                 Duration::from_secs(2),
                 (),
             );
-            let step = writer.on_item(Timestamp::ZERO, None, &item(trunk, 100, 0, false));
+            let step = writer.on_item(Instant::ZERO, None, &item(trunk, 100, 0, false));
             match step {
                 Ok(step) => {
                     let plan = crate::support::plan(step);

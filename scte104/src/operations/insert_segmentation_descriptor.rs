@@ -131,7 +131,7 @@ impl Serialize for InsertSegmentationDescriptor<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "InsertSegmentationDescriptor")?;
         buf[0..4].copy_from_slice(&self.segmentation_event_id.to_be_bytes());
         buf[SEGMENTATION_EVENT_CANCEL_INDICATOR_OFFSET] = self.segmentation_event_cancel_indicator;
         buf[5..7].copy_from_slice(&self.duration.to_be_bytes());

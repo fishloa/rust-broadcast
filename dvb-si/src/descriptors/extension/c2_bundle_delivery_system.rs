@@ -144,7 +144,7 @@ impl Serialize for C2BundleDeliverySystem {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "C2BundleDeliverySystem")?;
         let mut p = 0;
         for e in &self.entries {
             buf[p] = e.plp_id;

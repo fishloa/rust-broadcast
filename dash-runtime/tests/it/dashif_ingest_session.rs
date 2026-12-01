@@ -1,5 +1,5 @@
-use broadcast_common::{Stage, Timestamp};
 use broadcast_core::Serialize;
+use broadcast_core::stage::{Instant, Stage};
 use dash_runtime::ingest::{DashifIngestSession, IngestObject, ObjectKind};
 use media_plane::ingress::SessionEvent;
 use transmux::FragmentTrackData;
@@ -46,7 +46,7 @@ fn session_basic_flow() {
     }
 
     let mut session = DashifIngestSession::new(crate::common::ingest_config());
-    let ts = Timestamp::from_nanos(0);
+    let ts = Instant::from_nanos(0);
 
     // probe no events
     session
@@ -318,7 +318,7 @@ fn session_lmsg() {
     lmsg_seg.extend_from_slice(rest);
 
     let mut session = DashifIngestSession::new(crate::common::ingest_config());
-    let ts = Timestamp::from_nanos(0);
+    let ts = Instant::from_nanos(0);
     session
         .feed(
             IngestObject {

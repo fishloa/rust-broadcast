@@ -5,9 +5,9 @@
 //! thread's live bytes pass [`BUDGET`].
 #![cfg(all(feature = "std", feature = "matroska"))]
 
-use broadcast_common::Stage;
-use broadcast_common::stage::Timestamp;
 use broadcast_core::damage::DamageKind;
+use broadcast_core::stage::Instant;
+use broadcast_core::stage::Stage;
 use test_alloc::ThreadCapped;
 use test_harness::collect::{CollectMode, media_from_matroska};
 use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
@@ -53,9 +53,9 @@ fn a_silent_first_track_does_not_hold_the_video() {
         .map_or(3_000, i64::from);
 
     let mut mux = MkvMuxStage::new(core::time::Duration::from_secs(1));
-    mux.feed(MuxInput::Track(Box::new(silent)), Timestamp::ZERO)
+    mux.feed(MuxInput::Track(Box::new(silent)), Instant::ZERO)
         .expect("announce the silent track");
-    mux.feed(MuxInput::Track(Box::new(picture.clone())), Timestamp::ZERO)
+    mux.feed(MuxInput::Track(Box::new(picture.clone())), Instant::ZERO)
         .expect("announce the video");
     drop(media);
 
@@ -99,14 +99,14 @@ fn a_silent_first_track_does_not_hold_the_video() {
                 track: picture.track_id,
                 sample,
             },
-            Timestamp::ZERO,
+            Instant::ZERO,
         )
         .expect("mux a video sample");
         while let Some(output) = Stage::poll(&mut mux) {
             if let MuxOutput::Bytes(bytes) = output {
                 fed += bytes.len();
                 demux
-                    .feed(MatroskaInput::Next(&bytes), Timestamp::ZERO)
+                    .feed(MatroskaInput::Next(&bytes), Instant::ZERO)
                     .expect("feed the demuxer");
                 drain(&mut demux);
             }

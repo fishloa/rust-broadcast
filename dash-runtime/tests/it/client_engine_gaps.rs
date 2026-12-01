@@ -4,7 +4,7 @@
 //! single-segment plan's last segment, and BaseURL candidate rotation.
 
 use crate::common::loopback::{Drive, Fault, FaultKind, Origin, drive, mpd_text};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use dash_runtime::client::{
     Action, DashClient, DashClientConfig, DashConfig, FailureClass, FatalKind, Notice, Output,
     ResourceId, StateSize,
@@ -14,8 +14,8 @@ use url::Url;
 const DIR: &str = "timeline-ffmpeg-quirk";
 const URL: &str = "http://dash.test/timeline-ffmpeg-quirk/manifest.mpd";
 
-fn now(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn now(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 fn base_text() -> String {

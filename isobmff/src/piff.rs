@@ -292,7 +292,7 @@ impl Serialize for PiffProtectionSystemHeaderBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "PiffProtectionSystemHeaderBox")?;
         let mut cursor = write_uuid_full_box_header(
             buf,
             &PIFF_PSSH_UUID,
@@ -395,7 +395,7 @@ impl Serialize for PiffTrackEncryptionBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "PiffTrackEncryptionBox")?;
         let mut cursor = write_uuid_full_box_header(
             buf,
             &PIFF_TRACK_ENCRYPTION_UUID,
@@ -645,7 +645,7 @@ impl Serialize for PiffSampleEncryptionBox {
             ));
         }
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "PiffSampleEncryptionBox")?;
         let mut cursor = write_uuid_full_box_header(
             buf,
             &PIFF_SAMPLE_ENCRYPTION_UUID,

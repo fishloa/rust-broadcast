@@ -216,7 +216,7 @@ impl PsScanner {
         if !avail.starts_with(&crate::PACKET_START_CODE_PREFIX[..]) {
             if self.first_error.is_none() && avail.len() >= START_CODE_LEN {
                 self.first_error = Some(crate::Error::BadPackStartCode(
-                    broadcast_core::wire::u32_at(avail, 0),
+                    broadcast_core::wire::Reader::at(avail, 0).u32("start_code")?,
                 ));
             }
             return match resync_skip(avail, self.limits.max_pes_bytes) {
@@ -244,7 +244,7 @@ impl PsScanner {
                 return Ok(None);
             }
         }
-        let word = broadcast_core::wire::u32_at(avail, 0);
+        let word = broadcast_core::wire::Reader::at(avail, 0).u32("word")?;
         if word == PROGRAM_END_CODE {
             self.start += START_CODE_LEN;
             self.ended = true;
@@ -439,7 +439,9 @@ fn pes_step<'a>(avail: &'a [u8], limits: &PsLimits, finished: bool) -> Result<Pe
     if avail.len() < PREFIX_LEN {
         return Ok(PesStep::Wait);
     }
-    let declared = usize::from(broadcast_core::wire::u16_at(avail, LENGTH_OFFSET));
+    let declared = usize::from(
+        broadcast_core::wire::Reader::at(avail, LENGTH_OFFSET).u16("PES_packet_length")?,
+    );
     let total = if declared == 0 {
         // The unbounded form: it ends where the next pack starts. Hold at
         // most `max_pes_bytes` while waiting for that boundary.
@@ -517,13 +519,20 @@ fn declared_unit_len(avail: &[u8]) -> Option<usize> {
     if avail.len() < PREFIX_LEN {
         return None;
     }
-    Some(PREFIX_LEN + usize::from(broadcast_core::wire::u16_at(avail, LENGTH_OFFSET)))
+    Some(
+        PREFIX_LEN
+            + usize::from(
+                broadcast_core::wire::Reader::at(avail, LENGTH_OFFSET)
+                    .u16("length")
+                    .ok()?,
+            ),
+    )
 }
 
 /// Offset of the first `pack_start_code` in `data`, if any.
 fn find_pack_start(data: &[u8]) -> Option<usize> {
     data.windows(START_CODE_LEN)
-        .position(|window| broadcast_core::wire::u32_at(window, 0) == PACK_START_CODE)
+        .position(|window| window == PACK_START_CODE.to_be_bytes())
 }
 
 #[cfg(test)]

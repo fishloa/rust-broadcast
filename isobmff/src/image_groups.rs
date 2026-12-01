@@ -15,7 +15,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::need_out;
-use broadcast_core::wire::{be_u16, be_u32};
+use broadcast_core::wire::Reader;
 
 use crate::error::{Error, Result};
 use crate::item::EntityGroupType;
@@ -242,8 +242,9 @@ impl ImageGroupBody {
                     for index in 0..layers {
                         let at = index * PYMD_TILE_ENTRY_LEN;
                         tile_sizes.push((
-                            be_u32(trailing, at, "pymd tile_size_x")?,
-                            be_u32(trailing, at + PYMD_TILE_FIELD_LEN, "pymd tile_size_y")?,
+                            Reader::at(trailing, at).u32("pymd tile_size_x")?,
+                            Reader::at(trailing, at + PYMD_TILE_FIELD_LEN)
+                                .u32("pymd tile_size_y")?,
                         ));
                     }
                     if trailing.len() != layers * PYMD_TILE_ENTRY_LEN {
@@ -326,7 +327,7 @@ impl ImageGroupBody {
         match self {
             Self::ImagePyramid(value) => {
                 let need = value.tile_sizes.len() * PYMD_TILE_ENTRY_LEN;
-                need_out(buf, need)?;
+                need_out(buf, need, "ImageGroupBody")?;
                 let mut cursor = 0usize;
                 for (x, y) in &value.tile_sizes {
                     buf[cursor..cursor + PYMD_TILE_FIELD_LEN].copy_from_slice(&x.to_be_bytes());
@@ -342,7 +343,7 @@ impl ImageGroupBody {
                 };
                 let width = area_field_len(value.flags);
                 let need = RGPA_AREA_FIELD_COUNT * width;
-                need_out(buf, need)?;
+                need_out(buf, need, "ImageGroupBody")?;
                 for (index, field) in [
                     area.reference_width,
                     area.reference_height,
@@ -360,7 +361,7 @@ impl ImageGroupBody {
             }
             Self::EntitiesOnly => Ok(0),
             Self::Opaque(value) => {
-                need_out(buf, value.len())?;
+                need_out(buf, value.len(), "ImageGroupBody")?;
                 buf[..value.len()].copy_from_slice(value);
                 Ok(value.len())
             }
@@ -385,19 +386,19 @@ fn area_field_len(flags: u32) -> usize {
 
 fn read_field(body: &[u8], offset: usize, width: usize) -> Result<u32> {
     if width == core::mem::size_of::<u32>() {
-        Ok(be_u32(body, offset, "rgpa area")?)
+        Ok(Reader::at(body, offset).u32("rgpa area")?)
     } else {
-        Ok(u32::from(be_u16(body, offset, "rgpa area")?))
+        Ok(u32::from(Reader::at(body, offset).u16("rgpa area")?))
     }
 }
 
 fn write_field(buf: &mut [u8], offset: usize, value: u32, width: usize) -> Result<()> {
     if width == core::mem::size_of::<u32>() {
-        need_out(buf, offset + width)?;
+        need_out(buf, offset + width, "write_field")?;
         buf[offset..offset + width].copy_from_slice(&value.to_be_bytes());
     } else {
         let narrowed = u16::try_from(value).map_err(|_| Error::InvalidInput("rgpa area"))?;
-        need_out(buf, offset + width)?;
+        need_out(buf, offset + width, "write_field")?;
         buf[offset..offset + width].copy_from_slice(&narrowed.to_be_bytes());
     }
     Ok(())

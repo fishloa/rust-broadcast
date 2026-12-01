@@ -1,10 +1,10 @@
 use broadcast_client::{Action, Config, ConnId, Session};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use url::Url;
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 pub const TS_URL: &str = "http://example/live.ts";

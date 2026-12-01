@@ -282,7 +282,7 @@ fn write_varint_width(
         }));
     }
     if value > MAX_DESCRIPTOR_SIZE {
-        return Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+        return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
             field: "descriptor size",
             value: value as u64,
             max: MAX_DESCRIPTOR_SIZE as u64,
@@ -295,7 +295,7 @@ fn write_varint_width(
             reason: "value does not fit the recorded varint width",
         }));
     }
-    need_out(buf, *cursor + width)?;
+    need_out(buf, *cursor + width, "write_varint_width")?;
     for i in 0..width {
         let shift = VARINT_BITS_PER_BYTE as usize * (width - 1 - i);
         let mut b = ((value >> shift) & usize::from(VARINT_VALUE_MASK)) as u8;
@@ -342,7 +342,7 @@ impl UnknownDescriptor {
     /// Serialize tag + width-preserved size varint + body.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "UnknownDescriptor")?;
         let mut cursor = 0usize;
         buf[cursor] = self.tag;
         cursor += 1;
@@ -487,7 +487,7 @@ impl Serialize for DecoderSpecificInfo {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "DecoderSpecificInfo")?;
         let mut cursor = 0usize;
         buf[cursor] = Self::TAG;
         cursor += 1;
@@ -553,7 +553,7 @@ impl Serialize for SLConfigDescriptor {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SLConfigDescriptor")?;
         let mut cursor = 0usize;
         buf[cursor] = Self::TAG;
         cursor += 1;
@@ -735,7 +735,7 @@ impl Serialize for DecoderConfigDescriptor {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "DecoderConfigDescriptor")?;
         let mut cursor = 0usize;
         buf[cursor] = Self::TAG;
         cursor += 1;
@@ -1057,7 +1057,7 @@ impl Serialize for ESDescriptor {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ESDescriptor")?;
         let mut cursor = 0usize;
         buf[cursor] = Self::TAG;
         cursor += 1;
@@ -1836,7 +1836,7 @@ impl Serialize for EsIdInc {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "EsIdInc")?;
         let mut cursor = 0usize;
         buf[cursor] = TAG_ES_ID_INC;
         cursor += 1;
@@ -1984,7 +1984,7 @@ impl Serialize for ObjectDescriptor {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let body = self.body_len()?;
         let need = 1 + self.size_width + body;
-        need_out(buf, need)?;
+        need_out(buf, need, "ObjectDescriptor")?;
         let mut cursor = 0usize;
         buf[cursor] = self.tag.to_byte();
         cursor += 1;
@@ -2243,7 +2243,7 @@ impl Serialize for InitialObjectDescriptor {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let body = self.body_len()?;
         let need = 1 + self.size_width + body;
-        need_out(buf, need)?;
+        need_out(buf, need, "InitialObjectDescriptor")?;
         let mut cursor = 0usize;
         buf[cursor] = self.tag.to_byte();
         cursor += 1;
@@ -2419,7 +2419,7 @@ impl Serialize for EsdsBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "EsdsBox")?;
         let mut cursor = 0usize;
         // Box header
         cursor += crate::box_types::write_box_header(buf, b"esds", need)?;
@@ -2512,7 +2512,7 @@ impl Serialize for Mpeg4ExtensionDescriptorsBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "Mpeg4ExtensionDescriptorsBox")?;
         let mut cursor = write_box_header(buf, &Self::FOURCC, need)?;
         for descriptor in &self.descriptors {
             cursor += descriptor.serialize_into(&mut buf[cursor..])?;
@@ -2634,7 +2634,11 @@ impl Serialize for ObjectDescriptorBox {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let descriptor = self.descriptor_region()?;
         let body = FULLBOX_EXTRA_SIZE + descriptor.len();
-        need_out(buf, box_len(BOX_HEADER_MIN_SIZE + body))?;
+        need_out(
+            buf,
+            box_len(BOX_HEADER_MIN_SIZE + body),
+            "ObjectDescriptorBox",
+        )?;
         let mut cursor = write_full_box_header(
             buf,
             &Self::FOURCC,
@@ -2893,7 +2897,7 @@ impl Serialize for Mp4sSampleEntry {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, self.serialized_len())?;
+        need_out(buf, self.serialized_len(), "Mp4sSampleEntry")?;
         let mut cursor =
             write_box_header(buf, &Self::FOURCC, BOX_HEADER_MIN_SIZE + self.body_len())?;
         buf[cursor..cursor + SAMPLE_ENTRY_RESERVED_LEN].fill(0);
@@ -3517,7 +3521,7 @@ mod tests {
         assert!(
             matches!(
                 err,
-                Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+                Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                     field: "URLstring length",
                     ..
                 })
@@ -3745,7 +3749,7 @@ mod tests {
             assert!(
                 matches!(
                     err,
-                    Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+                    Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                         field: "URLstring length",
                         ..
                     })

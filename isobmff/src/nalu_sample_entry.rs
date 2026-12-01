@@ -165,14 +165,14 @@ impl Serialize for NaluVideoSampleEntry {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "NaluVideoSampleEntry")?;
         let mut c = write_box_header(buf, &self.codec_type, need)?;
         c += self.visual.serialize_body_into(&mut buf[c..])?;
         for child in &self.children {
             c += child.serialize_into(&mut buf[c..])?;
         }
         let end = c + self.visual.trailing.len();
-        need_out(buf, end)?;
+        need_out(buf, end, "NaluVideoSampleEntry")?;
         buf[c..end].copy_from_slice(&self.visual.trailing);
         Ok(end)
     }

@@ -38,8 +38,8 @@ use broadcast_core::timescale::Timescale;
 use test_harness::collect::CollectedSelectExt;
 use transmux::TrackId;
 
-use broadcast_common::Stage;
 use broadcast_core::Serialize;
+use broadcast_core::stage::Stage;
 use bytes::Bytes;
 use test_harness::collect::Collected as Media;
 use test_harness::collect::CollectedTrack as Track;

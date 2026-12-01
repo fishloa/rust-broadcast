@@ -71,7 +71,7 @@ impl Serialize for MessageDescriptor<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "MessageDescriptor")?;
         let number = broadcast_core::len::fit_mask(
             self.descriptor_number,
             NIBBLE_MASK,
@@ -133,7 +133,7 @@ mod tests {
         };
         assert!(matches!(
             d.serialize_into(&mut [0u8; 8]),
-            Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+            Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: "descriptor_number",
                 ..
             }))

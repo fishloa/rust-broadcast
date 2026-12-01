@@ -142,7 +142,7 @@ impl Serialize for PesDataField<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> core::result::Result<usize, Self::Error> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "PesDataField")?;
         buf[DATA_IDENTIFIER_OFFSET] = DATA_IDENTIFIER;
         buf[SUBTITLE_STREAM_ID_OFFSET] = self.subtitle_stream_id;
         let mut off = PES_HEADER_LEN;

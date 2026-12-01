@@ -933,7 +933,7 @@ impl Serialize for AudioSpecificConfig {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "AudioSpecificConfig")?;
         // Only the region this config occupies: the `Serialize` contract lets a
         // caller serialize into a larger shared buffer, and a whole-buffer
         // `fill(0)` would zero their bytes past `need` (r04-W9).

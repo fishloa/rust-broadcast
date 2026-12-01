@@ -30,8 +30,8 @@
 
 use std::num::NonZeroUsize;
 
-use broadcast_common::Timestamp;
 use broadcast_core::Serialize;
+use broadcast_core::stage::Instant;
 use media_plane::ingress::{HandshakePolicy, ListenDriver, SessionId};
 use media_plane::trunk::TrunkConfig;
 use multimux::ingest_golden::{
@@ -58,7 +58,7 @@ fn trunk_config() -> TrunkConfig {
 }
 
 fn handshake() -> HandshakePolicy {
-    HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX))
+    HandshakePolicy::establish_by(Instant::from_nanos(u64::MAX))
 }
 
 /// The golden document for one session: its events in order, then the
@@ -188,7 +188,7 @@ async fn whip_publish() -> (Vec<transmux::Sample>, WhipDriver, Recorder, Session
             packet
                 .serialize_into(&mut sized)
                 .expect("the packet fits its own serialized_len");
-            driver.feed(id, &sized, Timestamp::from_nanos(index as u64 + 1));
+            driver.feed(id, &sized, Instant::from_nanos(index as u64 + 1));
         }
     }
     if let Some(d) = driver.driver_mut(id) {
@@ -408,7 +408,7 @@ async fn rtmp_publish_event_sequence_matches_the_golden() {
             .iter()
             .filter(|e| matches!(e, ServerEvent::Media { .. }))
             .count();
-        d.feed(&batch[..], Timestamp::from_nanos(fed as u64));
+        d.feed(&batch[..], Instant::from_nanos(fed as u64));
     }
     if let Some(d) = driver.driver_mut(id) {
         d.finish();

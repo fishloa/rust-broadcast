@@ -16,9 +16,11 @@ use scte104::time::Time;
 
 fn too_small(e: &Error) -> Option<(usize, usize)> {
     match e {
-        Error::OutputBufferTooSmall(broadcast_core::error::OutputBufferTooSmall { need, have }) => {
-            Some((*need, *have))
-        }
+        Error::OutputBufferTooSmall(broadcast_core::error::OutputBufferTooSmall {
+            need,
+            have,
+            ..
+        }) => Some((*need, *have)),
         _ => None,
     }
 }

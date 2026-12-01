@@ -19,8 +19,8 @@
 
 use std::io::Read;
 
-use broadcast_common::Stage;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
+use broadcast_core::stage::Stage;
 use test_alloc::ThreadCapped;
 use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::{DEFAULT_PSI_INTERVAL, DemuxEvent, StreamingTsDemux, TsMuxStage};
@@ -85,7 +85,7 @@ fn a_one_gib_ts_remux_holds_one_window_not_the_stream() {
         while let Some(event) = demux.poll_event() {
             match event {
                 DemuxEvent::TrackAdded(spec) | DemuxEvent::TrackUpdated(spec) => {
-                    mux.feed(MuxInput::Track(Box::new(spec)), Timestamp::ZERO)
+                    mux.feed(MuxInput::Track(Box::new(spec)), Instant::ZERO)
                         .expect("announce track");
                 }
                 DemuxEvent::Sample {
@@ -97,7 +97,7 @@ fn a_one_gib_ts_remux_holds_one_window_not_the_stream() {
                             track: track_id,
                             sample,
                         },
-                        Timestamp::ZERO,
+                        Instant::ZERO,
                     )
                     .expect("mux sample");
                 }

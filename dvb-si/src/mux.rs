@@ -16,8 +16,8 @@
 use alloc::vec::Vec;
 use core::time::Duration;
 
-use broadcast_common::stage::Timestamp;
 use broadcast_core::Parse;
+use broadcast_core::stage::Instant;
 use mpeg_ts::mux::{SectionPacketiser, split_sections};
 use mpeg_ts::pid::{Pid, well_known};
 use mpeg_ts::section::Section;
@@ -274,7 +274,7 @@ struct Entry {
     key: SectionKey,
     section: Section<'static>,
     interval: SectionInterval,
-    last_emit: Option<Timestamp>,
+    last_emit: Option<Instant>,
 }
 
 /// Find the packetiser for `pid`, creating one (fresh continuity counter) if
@@ -492,7 +492,7 @@ impl SiMux {
     ///
     /// Updates each emitted entry's `last_emit = now`. Deterministic given the
     /// fed `now` sequence. Returns the packet count appended.
-    pub fn poll_into(&mut self, now: Timestamp, out: &mut Vec<[u8; TS_PACKET_SIZE]>) -> usize {
+    pub fn poll_into(&mut self, now: Instant, out: &mut Vec<[u8; TS_PACKET_SIZE]>) -> usize {
         out.clear();
         let before = out.len();
 
@@ -518,7 +518,7 @@ impl SiMux {
     }
 
     /// Allocating convenience wrapper over [`poll_into`](Self::poll_into).
-    pub fn poll(&mut self, now: Timestamp) -> Vec<[u8; TS_PACKET_SIZE]> {
+    pub fn poll(&mut self, now: Instant) -> Vec<[u8; TS_PACKET_SIZE]> {
         let mut out = Vec::new();
         self.poll_into(now, &mut out);
         out
@@ -623,7 +623,7 @@ mod tests {
     #[test]
     fn new_and_default_simux_are_empty() {
         for mut mux in [SiMux::new(), SiMux::default()] {
-            let pkts = mux.poll(Timestamp::ZERO);
+            let pkts = mux.poll(Instant::ZERO);
             assert!(pkts.is_empty());
         }
     }
@@ -638,7 +638,7 @@ mod tests {
             SectionInterval::from_const(Duration::from_millis(100)),
         )
         .expect("scheduled section");
-        let pkts = mux.poll(Timestamp::ZERO);
+        let pkts = mux.poll(Instant::ZERO);
         assert!(!pkts.is_empty(), "first poll must emit");
     }
 
@@ -659,7 +659,7 @@ mod tests {
             SectionInterval::from_const(Duration::from_millis(200)),
         )
         .expect("scheduled section");
-        let pkts = mux.poll(Timestamp::ZERO);
+        let pkts = mux.poll(Instant::ZERO);
         // Both entries should emit — we count PID occurrences
         let pids: Vec<Pid> = pkts
             .iter()
@@ -683,19 +683,19 @@ mod tests {
         .expect("scheduled section");
 
         // First poll at t=0: emits
-        let pkts0 = mux.poll(Timestamp::ZERO);
+        let pkts0 = mux.poll(Instant::ZERO);
         assert!(!pkts0.is_empty());
 
         // t=50: not yet due
-        let pkts50 = mux.poll(Timestamp::from_millis(50));
+        let pkts50 = mux.poll(Instant::from_millis(50));
         assert!(pkts50.is_empty(), "should not emit at t=50");
 
         // t=99: still not due
-        let pkts99 = mux.poll(Timestamp::from_millis(99));
+        let pkts99 = mux.poll(Instant::from_millis(99));
         assert!(pkts99.is_empty(), "should not emit at t=99");
 
         // t=100: due again
-        let pkts100 = mux.poll(Timestamp::from_millis(100));
+        let pkts100 = mux.poll(Instant::from_millis(100));
         assert!(!pkts100.is_empty(), "should emit at t=100");
     }
 
@@ -718,11 +718,11 @@ mod tests {
         .expect("scheduled section");
 
         // t=0: both emit
-        let pkts = mux.poll(Timestamp::ZERO);
+        let pkts = mux.poll(Instant::ZERO);
         assert!(!pkts.is_empty());
 
         // t=100: only 0x0100 emits (due at 100)
-        let pkts100 = mux.poll(Timestamp::from_millis(100));
+        let pkts100 = mux.poll(Instant::from_millis(100));
         assert!(!pkts100.is_empty());
         let pids100: Vec<Pid> = pkts100
             .iter()
@@ -738,11 +738,11 @@ mod tests {
         );
 
         // t=150: neither emits
-        let pkts150 = mux.poll(Timestamp::from_millis(150));
+        let pkts150 = mux.poll(Instant::from_millis(150));
         assert!(pkts150.is_empty(), "neither should emit at t=150");
 
         // t=200: both emit again
-        let pkts200 = mux.poll(Timestamp::from_millis(200));
+        let pkts200 = mux.poll(Instant::from_millis(200));
         let pids200: Vec<Pid> = pkts200
             .iter()
             .map(|raw| TsPacket::parse(raw).unwrap().header.pid)
@@ -769,17 +769,17 @@ mod tests {
         .expect("scheduled section");
 
         // t=0
-        let n0 = mux.poll_into(Timestamp::ZERO, &mut Vec::new());
+        let n0 = mux.poll_into(Instant::ZERO, &mut Vec::new());
         assert!(n0 > 0);
 
         // t=999ms: not due
         let mut buf = Vec::new();
-        let n999 = mux.poll_into(Timestamp::from_millis(999), &mut buf);
+        let n999 = mux.poll_into(Instant::from_millis(999), &mut buf);
         assert_eq!(n999, 0);
 
         // t=1s: due
         let mut buf2 = Vec::new();
-        let n1000 = mux.poll_into(Timestamp::from_millis(1000), &mut buf2);
+        let n1000 = mux.poll_into(Instant::from_millis(1000), &mut buf2);
         assert!(n1000 > 0);
     }
 
@@ -806,7 +806,7 @@ mod tests {
         )
         .expect("scheduled section");
 
-        let pkts = mux.poll(Timestamp::ZERO);
+        let pkts = mux.poll(Instant::ZERO);
 
         // Round-trip the output to verify the updated sections
         let mut reasm = SectionReassembler::default();
@@ -836,7 +836,7 @@ mod tests {
         mux.upsert_tdt(tdt.clone()).expect("scheduled section");
         mux.upsert_tot(tot.clone()).expect("scheduled section");
 
-        let pkts = mux.poll(Timestamp::ZERO);
+        let pkts = mux.poll(Instant::ZERO);
         assert!(!pkts.is_empty());
 
         let mut table_ids_seen = Vec::new();
@@ -880,7 +880,7 @@ mod tests {
         )
         .expect("scheduled section");
 
-        let pkts = mux.poll(Timestamp::ZERO);
+        let pkts = mux.poll(Instant::ZERO);
         let mut table_ids_seen = Vec::new();
         let mut reasm = SectionReassembler::default();
         for raw in &pkts {
@@ -902,7 +902,7 @@ mod tests {
         let s = test_fixtures::psi::long_section(0x42, 1, 0, 0, &[0x01]);
         let mut mux = SiMux::new();
         mux.upsert_sdt_actual(s).expect("scheduled section");
-        let pkts = mux.poll(Timestamp::ZERO);
+        let pkts = mux.poll(Instant::ZERO);
         let pids: Vec<Pid> = pkts
             .iter()
             .map(|raw| TsPacket::parse(raw).unwrap().header.pid)
@@ -915,7 +915,7 @@ mod tests {
         let s = test_fixtures::psi::long_section(0x00, 1, 0, 0, &[0x01, 0x02]);
         let mut mux = SiMux::new();
         mux.upsert_pat(s).expect("scheduled section");
-        let pkts = mux.poll(Timestamp::ZERO);
+        let pkts = mux.poll(Instant::ZERO);
         assert!(!pkts.is_empty());
         let pids: Vec<Pid> = pkts
             .iter()
@@ -923,13 +923,13 @@ mod tests {
             .collect();
         assert!(pids.iter().all(|&p| p == well_known::PAT));
         assert!(
-            mux.poll(Timestamp::from_nanos(
+            mux.poll(Instant::from_nanos(
                 (PAT_MAX_INTERVAL.duration() / 2).as_nanos() as u64
             ))
             .is_empty()
         );
         assert!(
-            !mux.poll(Timestamp::from_nanos(
+            !mux.poll(Instant::from_nanos(
                 PAT_MAX_INTERVAL.duration().as_nanos() as u64
             ))
             .is_empty()
@@ -941,7 +941,7 @@ mod tests {
         let s = test_fixtures::psi::long_section(0x40, 1, 0, 0, &[0x01]);
         let mut mux = SiMux::new();
         mux.upsert_nit(s).expect("scheduled section");
-        let pkts = mux.poll(Timestamp::ZERO);
+        let pkts = mux.poll(Instant::ZERO);
         assert!(!pkts.is_empty());
         let pids: Vec<Pid> = pkts
             .iter()
@@ -949,13 +949,13 @@ mod tests {
             .collect();
         assert!(pids.iter().all(|&p| p == well_known::NIT));
         assert!(
-            mux.poll(Timestamp::from_nanos(
+            mux.poll(Instant::from_nanos(
                 (NIT_MAX_INTERVAL.duration() / 2).as_nanos() as u64
             ))
             .is_empty()
         );
         assert!(
-            !mux.poll(Timestamp::from_nanos(
+            !mux.poll(Instant::from_nanos(
                 NIT_MAX_INTERVAL.duration().as_nanos() as u64
             ))
             .is_empty()
@@ -967,7 +967,7 @@ mod tests {
         let s = test_fixtures::psi::long_section(0x70, 1, 0, 0, &[0x01]);
         let mut mux = SiMux::new();
         mux.upsert_tdt(s).expect("scheduled section");
-        let pkts = mux.poll(Timestamp::ZERO);
+        let pkts = mux.poll(Instant::ZERO);
         let pids: Vec<Pid> = pkts
             .iter()
             .map(|raw| TsPacket::parse(raw).unwrap().header.pid)
@@ -980,7 +980,7 @@ mod tests {
         let s = test_fixtures::psi::long_section(0x73, 1, 0, 0, &[0x01]);
         let mut mux = SiMux::new();
         mux.upsert_tot(s).expect("scheduled section");
-        let pkts = mux.poll(Timestamp::ZERO);
+        let pkts = mux.poll(Instant::ZERO);
         let pids: Vec<Pid> = pkts
             .iter()
             .map(|raw| TsPacket::parse(raw).unwrap().header.pid)
@@ -1003,7 +1003,7 @@ mod tests {
         );
         assert_eq!(mux.rejected().len(), 1);
         assert_eq!(mux.rejected()[0].pid, well_known::PAT);
-        let pkts = mux.poll(Timestamp::ZERO);
+        let pkts = mux.poll(Instant::ZERO);
         let mut reasm = SectionReassembler::default();
         for raw in &pkts {
             let pkt = TsPacket::parse(raw).unwrap();
@@ -1054,7 +1054,7 @@ mod tests {
         let mut mux = SiMux::new();
         mux.upsert(well_known::SDT_BAT, with_tail, SDT_ACTUAL_MAX_INTERVAL)
             .expect("the complete section is schedulable");
-        let pkts = mux.poll(Timestamp::ZERO);
+        let pkts = mux.poll(Instant::ZERO);
         let mut reasm = SectionReassembler::default();
         for raw in &pkts {
             let pkt = TsPacket::parse(raw).unwrap();
@@ -1075,7 +1075,7 @@ mod tests {
             .expect("first section");
         mux.upsert(pid, second.clone(), EIT_SCHED_MAX_INTERVAL)
             .expect("second section");
-        let pkts = mux.poll(Timestamp::ZERO);
+        let pkts = mux.poll(Instant::ZERO);
         let mut reasm = SectionReassembler::default();
         for raw in &pkts {
             let pkt = TsPacket::parse(raw).unwrap();
@@ -1096,7 +1096,7 @@ mod tests {
                 found: Some(0x42),
             })
         );
-        assert!(mux.poll(Timestamp::ZERO).is_empty());
+        assert!(mux.poll(Instant::ZERO).is_empty());
     }
 
     // ── round-trip through reassembler ───────────────────────────────────────
@@ -1109,7 +1109,7 @@ mod tests {
         mux.upsert(Pid::from_const(0x0100), s1.clone(), interval)
             .expect("scheduled section");
 
-        let pkts = mux.poll(Timestamp::ZERO);
+        let pkts = mux.poll(Instant::ZERO);
 
         let mut reasm = SectionReassembler::default();
         for raw in &pkts {
@@ -1141,7 +1141,7 @@ mod tests {
         )
         .expect("scheduled section");
 
-        let pkts = mux.poll(Timestamp::ZERO);
+        let pkts = mux.poll(Instant::ZERO);
 
         let mut reasm_a = SectionReassembler::default();
         let mut reasm_b = SectionReassembler::default();
@@ -1175,7 +1175,7 @@ mod tests {
         )
         .expect("scheduled section");
 
-        let pkts1 = mux.poll(Timestamp::ZERO);
+        let pkts1 = mux.poll(Instant::ZERO);
         assert!(pkts1.len() >= 2, "need ≥2 packets to test CC continuity");
 
         let last_cc_pkts1 = TsPacket::parse(&pkts1[pkts1.len() - 1])
@@ -1183,7 +1183,7 @@ mod tests {
             .header
             .continuity_counter;
 
-        let pkts2 = mux.poll(Timestamp::from_millis(100));
+        let pkts2 = mux.poll(Instant::from_millis(100));
         assert!(!pkts2.is_empty(), "second poll must emit");
 
         let first_cc_pkts2 = TsPacket::parse(&pkts2[0])
@@ -1212,7 +1212,7 @@ mod tests {
         .expect("scheduled section");
 
         let mut out = vec![[0u8; TS_PACKET_SIZE]; 42];
-        let n = mux.poll_into(Timestamp::ZERO, &mut out);
+        let n = mux.poll_into(Instant::ZERO, &mut out);
         assert_eq!(n, out.len(), "out must contain only new packets");
     }
 
@@ -1265,7 +1265,7 @@ mod tests {
             SectionInterval::from_const(MIN_SECTION_INTERVAL),
         )
         .expect("scheduled section");
-        let pkts = mux.poll(Timestamp::ZERO);
+        let pkts = mux.poll(Instant::ZERO);
         assert!(!pkts.is_empty());
     }
 }

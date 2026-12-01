@@ -621,7 +621,7 @@ impl Serialize for Avs3AudioDescriptor {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let body = self.body_bytes()?;
         let len = HEADER_LEN + body.len();
-        need_out(buf, len)?;
+        need_out(buf, len, "Avs3AudioDescriptor")?;
         write_descriptor_header(buf, TAG, body.len())?;
         buf[HEADER_LEN..len].copy_from_slice(&body);
         Ok(len)

@@ -4,11 +4,11 @@ use url::Url;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 
 use broadcast_client::{Action, Config, ConnId, Credentials, ErrorKind, Event, Session, Status};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 use support::hls_host::{
     Host, ORIGIN, Reply, SEC, TS_PLAYLIST_URL, TS_SEG0_URL, TS_SEG1_URL, drain_actions,
@@ -631,7 +631,7 @@ fn a_request_issued_at_the_end_of_time_is_not_expired_by_the_next_poll() {
         tail.iter().all(|a| matches!(a, Action::Close { .. })),
         "{tail:?}"
     );
-    assert!(session.poll(Timestamp::from_nanos(u64::MAX)).is_none());
+    assert!(session.poll(Instant::from_nanos(u64::MAX)).is_none());
     assert!(session.poll(ts(0)).is_none());
 }
 

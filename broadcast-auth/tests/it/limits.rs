@@ -1,7 +1,7 @@
 //! Every number a caller must supply: each is enforced at the value given,
 //! and none has a library default.
 use broadcast_auth::{AuthLimits, AuthState, DigestLimits, parse_challenges};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use http::{HeaderMap, HeaderValue};
 use std::time::Duration;
 use url::Url;
@@ -29,12 +29,12 @@ fn receive(s: &mut AuthState, lines: &[String]) {
     s.receive_cookies(
         &Url::parse("https://cdn.test/a").unwrap(),
         &headers,
-        Timestamp::from_micros(NOW_US),
+        Instant::from_micros(NOW_US),
     );
 }
 
 fn names(s: &AuthState) -> Vec<String> {
-    s.cookies(Timestamp::from_micros(NOW_US))
+    s.cookies(Instant::from_micros(NOW_US))
         .into_iter()
         .map(|(n, _)| n)
         .collect()
@@ -72,7 +72,7 @@ fn the_cookie_header_limit_is_the_callers() {
     let header = s
         .request_headers(
             &Url::parse("https://cdn.test/a").unwrap(),
-            Timestamp::from_micros(NOW_US),
+            Instant::from_micros(NOW_US),
         )
         .into_iter()
         .find(|(k, _)| k.eq_ignore_ascii_case("cookie"))

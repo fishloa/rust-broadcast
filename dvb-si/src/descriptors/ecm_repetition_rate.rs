@@ -75,7 +75,7 @@ impl Serialize for EcmRepetitionRateDescriptor<'_> {
             });
         }
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "EcmRepetitionRateDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, FIXED_LEN + self.private_data.len())?;
         buf[2..4].copy_from_slice(&self.ca_system_id.to_be_bytes());
         buf[4..6].copy_from_slice(&self.ecm_repetition_rate.to_be_bytes());

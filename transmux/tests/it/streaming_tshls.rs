@@ -14,7 +14,7 @@
 use crate::hub_fixtures;
 use crate::hub_fixtures::dummy_avc_config;
 use crate::ts_hls_stage;
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::Timescale;
 use test_harness::collect::Collected as Media;
 use transmux::TrackId;
@@ -655,7 +655,7 @@ fn demand_saturates_at_the_pending_sample_bound() {
                 track: id,
                 sample: sample(),
             },
-            Timestamp::ZERO,
+            Instant::ZERO,
         )
         .expect("feed");
     }
@@ -669,7 +669,7 @@ fn demand_saturates_at_the_pending_sample_bound() {
             track: id,
             sample: sample(),
         },
-        Timestamp::ZERO,
+        Instant::ZERO,
     )
     .expect("feed");
     assert!(

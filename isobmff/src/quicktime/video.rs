@@ -242,14 +242,14 @@ impl Serialize for QuickTimeVideoEntry {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "QuickTimeVideoEntry")?;
         let mut cursor = write_box_header(buf, &self.codec_type, need)?;
         cursor += self.visual.serialize_body_into(&mut buf[cursor..])?;
         for child in &self.children {
             cursor += child.serialize_into(&mut buf[cursor..])?;
         }
         let end = cursor + self.visual.trailing.len();
-        need_out(buf, end)?;
+        need_out(buf, end, "QuickTimeVideoEntry")?;
         buf[cursor..end].copy_from_slice(&self.visual.trailing);
         Ok(end)
     }

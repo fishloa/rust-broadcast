@@ -415,7 +415,7 @@ impl Serialize for ContentLabelingDescriptor<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "ContentLabelingDescriptor")?;
         // The indicator selects which optional blocks are on the wire; a
         // disagreement with the Options would misframe on re-parse (r03-W5).
         let ind = broadcast_core::len::fit_mask(

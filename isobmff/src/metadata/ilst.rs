@@ -241,7 +241,7 @@ impl Serialize for IlstItemChild {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "IlstItemChild")?;
         match self {
             Self::Opaque(opaque) => opaque.serialize_into(buf),
             Self::Data(data) => {
@@ -264,7 +264,7 @@ impl Serialize for IlstItemChild {
 }
 
 fn write_full_box_head(buf: &mut [u8], cursor: usize, version: u8, flags: u32) -> Result<usize> {
-    need_out(&buf[cursor..], FULLBOX_EXTRA_SIZE)?;
+    need_out(&buf[cursor..], FULLBOX_EXTRA_SIZE, "write_full_box_head")?;
     buf[cursor] = version;
     let flags = flags.to_be_bytes();
     buf[cursor + 1..cursor + FULLBOX_EXTRA_SIZE].copy_from_slice(&flags[1..]);
@@ -396,7 +396,7 @@ impl Serialize for IlstItem {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "IlstItem")?;
         let mut cursor = write_box_header(buf, &self.item_type, need)?;
         for child in &self.children {
             cursor += child.serialize_into(&mut buf[cursor..])?;
@@ -495,7 +495,7 @@ impl Serialize for Ilst {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "Ilst")?;
         let mut cursor = write_box_header(buf, &ILST, need)?;
         for item in &self.items {
             cursor += item.serialize_into(&mut buf[cursor..])?;

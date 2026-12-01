@@ -202,7 +202,7 @@ impl Serialize for MetadataSection<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "MetadataSection")?;
         buf[0] = TABLE_ID;
         buf[1] = (u8::from(self.section_syntax_indicator) * B1_SSI)
             | (u8::from(self.private_indicator) * B1_PRIVATE)

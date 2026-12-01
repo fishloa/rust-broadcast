@@ -12,7 +12,7 @@
 //! F.7.3 and F.8.
 
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{Reader, be_u16};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_types::{BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, box_len, write_box_header};
@@ -118,7 +118,7 @@ impl Serialize for ProfileLevelAttribute {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ProfileLevelAttribute")?;
         let mut c = write_box_header(buf, &self.box_type, need)?;
         let word = (self.reserved << u8::BITS) | u32::from(self.indication);
         buf[c..c + PROFILE_LEVEL_LEN].copy_from_slice(&word.to_be_bytes());
@@ -218,7 +218,7 @@ impl Serialize for ViewArrayOrder {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ViewArrayOrder")?;
         let mut c = write_box_header(buf, &self.box_type, need)?;
         buf[c..c + VIEW_ARRAY_ORDER_LEN - 1].fill(0);
         c += VIEW_ARRAY_ORDER_LEN - 1;
@@ -264,8 +264,9 @@ impl RectangularViewArray {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, RECTANGULAR_ARRAY_LEN, "rtvi")?;
         Ok(Self {
-            row_view_count: be_u16(body, 0, "rtvi row_view_count")?,
-            col_view_count: be_u16(body, core::mem::size_of::<u16>(), "rtvi col_view_count")?,
+            row_view_count: Reader::at(body, 0).u16("rtvi row_view_count")?,
+            col_view_count: Reader::at(body, core::mem::size_of::<u16>())
+                .u16("rtvi col_view_count")?,
         })
     }
 
@@ -293,7 +294,7 @@ impl Serialize for RectangularViewArray {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "RectangularViewArray")?;
         let mut c = write_box_header(buf, &RTVI, need)?;
         buf[c..c + core::mem::size_of::<u16>()].copy_from_slice(&self.row_view_count.to_be_bytes());
         c += core::mem::size_of::<u16>();
@@ -356,7 +357,7 @@ impl Serialize for MultiviewSceneInfoBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "MultiviewSceneInfoBox")?;
         let c = write_box_header(buf, &VWDI, need)?;
         buf[c] = self.max_disparity;
         Ok(c + 1)
@@ -419,7 +420,7 @@ impl Serialize for MultiviewInformationBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "MultiviewInformationBox")?;
         crate::box_types::write_full_box_header(buf, &MVCI, need, self.version, self.flags, false)
     }
 }

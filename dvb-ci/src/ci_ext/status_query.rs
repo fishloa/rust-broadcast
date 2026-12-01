@@ -200,7 +200,7 @@ macro_rules! status_item_object {
                 let (length_form, body) = objects::parse_apdu_header(bytes, $tag, $what)?;
                 need_in(body, STATUS_ITEM_LEN, $what)?;
                 objects::reject_trailing_body(body, STATUS_ITEM_LEN, $what)?;
-                let raw = broadcast_core::wire::u32_at(body, 0);
+                let raw = broadcast_core::wire::Reader::at(body, 0).u32("raw")?;
                 Ok(Self {
                     length_form,
                     $field: $decode(raw),
@@ -262,7 +262,9 @@ impl<'a> Parse<'a> for StatusAck<'a> {
         need_in(body, STATUS_ITEM_LEN, "StatusAck")?;
         Ok(Self {
             length_form,
-            status_item: StatusItem::from_u32(broadcast_core::wire::u32_at(body, 0)),
+            status_item: StatusItem::from_u32(
+                broadcast_core::wire::Reader::at(body, 0).u32("status_item")?,
+            ),
             status_bytes: &body[STATUS_ITEM_LEN..],
         })
     }
@@ -397,7 +399,7 @@ impl Serialize for SelectionInformation<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(buf, total)?;
+        need_out(buf, total, "SelectionInformation")?;
         if self.time.len() != SELECTION_TIME_LEN {
             return Err(Error::InvalidObject {
                 what: "SelectionInformation",
@@ -528,7 +530,7 @@ impl Serialize for PortProfile<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(buf, total)?;
+        need_out(buf, total, "PortProfile")?;
         if self.receiver_identification.len() > u8::MAX as usize {
             return Err(Error::InvalidObject {
                 what: "PortProfile",
@@ -578,7 +580,8 @@ impl<'a> Parse<'a> for ViewedService {
     fn parse(body: &'a [u8]) -> Result<Self> {
         // service_id(2) + number_components(1).
         need_in(body, VIEWED_SERVICE_PREFIX_LEN, "ViewedService")?;
-        let service_id = broadcast_core::wire::u16_at(body, VIEWED_SERVICE_ID_OFFSET);
+        let service_id =
+            broadcast_core::wire::Reader::at(body, VIEWED_SERVICE_ID_OFFSET).u16("service_id")?;
         let n = body[NUMBER_COMPONENTS_OFFSET] as usize;
         need_in(
             body,
@@ -598,7 +601,7 @@ impl Serialize for ViewedService {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(buf, total)?;
+        need_out(buf, total, "ViewedService")?;
         if self.component_tags.len() > u8::MAX as usize {
             return Err(Error::InvalidObject {
                 what: "ViewedService",
@@ -700,7 +703,11 @@ impl Serialize for ActivationStatus {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         if buf.is_empty() {
             return Err(Error::OutputBufferTooSmall(
-                broadcast_core::error::OutputBufferTooSmall { need: 1, have: 0 },
+                broadcast_core::error::OutputBufferTooSmall {
+                    need: 1,
+                    have: 0,
+                    what: "ActivationStatus",
+                },
             ));
         }
         let mut b = 0u8;

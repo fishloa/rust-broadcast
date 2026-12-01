@@ -14,7 +14,7 @@ use crate::TrackSpec;
 use crate::dash::DashPackager;
 use crate::error::{Error, Result};
 use crate::segment_log::SegmentSummaryLog;
-use broadcast_common::units::MILLIS_PER_SEC;
+use broadcast_core::units::MILLIS_PER_SEC;
 
 /// `ServiceDescription@id` of the one description this packager emits.
 const SERVICE_DESCRIPTION_ID: u64 = 0;

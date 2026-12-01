@@ -3,7 +3,7 @@
 #[path = "../support/isobmff_limits.rs"]
 mod isobmff_limits;
 
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::stage::{Stage, Instant};
 use isobmff::{Limits, SampleOrder};
 use libfuzzer_sys::fuzz_target;
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
@@ -44,7 +44,7 @@ fn drive_seekable(data: &[u8], order: SampleOrder) {
                     offset,
                     bytes: bytes.into(),
                 },
-                Timestamp::ZERO,
+                Instant::ZERO,
             )
             .is_err()
         {
@@ -74,7 +74,7 @@ fn drive_sequential(data: &[u8], chunk: usize, per_segment: usize) {
         if demux
             .feed(
                 Mp4Input::Next(&data[offset..offset + take]),
-                Timestamp::ZERO,
+                Instant::ZERO,
             )
             .is_err()
         {
@@ -82,11 +82,11 @@ fn drive_sequential(data: &[u8], chunk: usize, per_segment: usize) {
         }
         offset += take;
         fed += 1;
-        if fed % per_segment == 0 && demux.feed(Mp4Input::SegmentEnd, Timestamp::ZERO).is_err() {
+        if fed % per_segment == 0 && demux.feed(Mp4Input::SegmentEnd, Instant::ZERO).is_err() {
             break;
         }
     }
-    let _ = demux.feed(Mp4Input::SegmentEnd, Timestamp::ZERO);
+    let _ = demux.feed(Mp4Input::SegmentEnd, Instant::ZERO);
     let _ = demux.finish();
     drain(&mut demux);
 }

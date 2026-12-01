@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use broadcast_common::backoff::{BackoffSteps, RetrySchedule, mix_seed};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use smooth_runtime::{
     Action, FetchFailure, Output, RequestId, Retry, SmoothClient, SmoothClientConfig,
 };
@@ -13,8 +13,8 @@ pub const ORIGIN: &str = "http://origin.test/";
 pub const STEP_LIMIT: usize = 2_000;
 
 /// The test host's microsecond clock as the client's `now`.
-pub fn now(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+pub fn now(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 /// The status type a test's numeric code names.

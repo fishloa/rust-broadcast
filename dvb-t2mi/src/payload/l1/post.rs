@@ -1162,7 +1162,7 @@ mod tests {
         assert_eq!(
             result.err(),
             Some(crate::Error::FieldOverflow(
-                broadcast_core::len::FieldOverflow {
+                broadcast_core::error::FieldOverflow {
                     field: "framed_block bit_len",
                     value: 65536,
                     max: 65535

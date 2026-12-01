@@ -7,7 +7,7 @@
 //! [`whole_file_equivalent`] re-encodes just that one field: everything else,
 //! which is what the goldens pin, is byte-identical.
 
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::stage::{Instant, Stage};
 use test_harness::collect::Collected as Media;
 use transmux::MkvMuxStage;
 use transmux::mux_stage::{MuxInput, MuxOutput};
@@ -86,10 +86,7 @@ fn minimal_vint(value: u64) -> Vec<u8> {
 pub fn mux_pts_ordered(stage: &mut MkvMuxStage, media: &Media) -> Vec<u8> {
     for track in &media.tracks {
         stage
-            .feed(
-                MuxInput::Track(Box::new(track.spec.clone())),
-                Timestamp::ZERO,
-            )
+            .feed(MuxInput::Track(Box::new(track.spec.clone())), Instant::ZERO)
             .expect("announce track");
     }
     let mut cursors = vec![0usize; media.tracks.len()];
@@ -123,7 +120,7 @@ pub fn mux_pts_ordered(stage: &mut MkvMuxStage, media: &Media) -> Vec<u8> {
                     track: media.tracks[index].spec.track_id,
                     sample,
                 },
-                Timestamp::ZERO,
+                Instant::ZERO,
             )
             .expect("feed sample");
     }

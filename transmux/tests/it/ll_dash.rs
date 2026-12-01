@@ -11,7 +11,7 @@
 use std::path::PathBuf;
 use transmux::TrackId;
 
-use broadcast_common::Stage;
+use broadcast_core::stage::Stage;
 use broadcast_core::timescale::Timescale;
 use std::time::Duration;
 use test_harness::collect::Collected as Media;
@@ -168,7 +168,7 @@ fn view_chunks(outputs: Vec<transmux::mux_stage::MuxOutput>) -> Vec<ChunkView> {
 
 /// Drain a segmenter's finished chunks.
 fn drain(seg: &mut LlSegmenter) -> Vec<transmux::mux_stage::MuxOutput> {
-    use broadcast_common::Stage;
+    use broadcast_core::stage::Stage;
     let mut out = Vec::new();
     while let Some(item) = seg.poll() {
         out.push(item);

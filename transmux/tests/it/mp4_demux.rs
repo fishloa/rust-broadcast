@@ -40,7 +40,7 @@ fn a_fragmented_fixture_demuxes_both_ways() {
 
 #[test]
 fn feeding_the_wrong_shape_is_a_typed_error() {
-    use broadcast_common::stage::{Stage, Timestamp};
+    use broadcast_core::stage::{Instant, Stage};
     use transmux::mp4_demux::{Mp4Demux, Mp4Input};
 
     let mut seq = Mp4Demux::sequential(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
@@ -50,21 +50,21 @@ fn feeding_the_wrong_shape_is_a_typed_error() {
                 offset: 0,
                 bytes: [0u8; 8].to_vec().into(),
             },
-            Timestamp::ZERO,
+            Instant::ZERO,
         )
         .expect_err("At to a sequential stage");
     assert!(matches!(err, transmux::Error::InvalidInput(_)));
 
     let mut seek = Mp4Demux::seekable(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
     let err = seek
-        .feed(Mp4Input::Next(&[0u8; 8]), Timestamp::ZERO)
+        .feed(Mp4Input::Next(&[0u8; 8]), Instant::ZERO)
         .expect_err("Next to a seekable stage");
     assert!(matches!(err, transmux::Error::InvalidInput(_)));
 }
 
 #[test]
 fn a_mismatched_range_names_both() {
-    use broadcast_common::stage::{Stage, Timestamp};
+    use broadcast_core::stage::{Instant, Stage};
     use transmux::mp4_demux::{Mp4Demux, Mp4Input};
 
     let mut seek = Mp4Demux::seekable(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
@@ -74,7 +74,7 @@ fn a_mismatched_range_names_both() {
                 offset: 99,
                 bytes: [0u8; 8].to_vec().into(),
             },
-            Timestamp::ZERO,
+            Instant::ZERO,
         )
         .expect_err("wrong offset");
     assert!(
@@ -105,7 +105,7 @@ fn a_second_moov_is_a_typed_error_telling_the_caller_to_start_a_new_stage() {
 
 #[test]
 fn non_interleaved_progressive_decodes_in_decode_time_order_with_a_window() {
-    use broadcast_common::stage::{Stage, Timestamp};
+    use broadcast_core::stage::{Instant, Stage};
     use std::num::NonZeroUsize;
     use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 
@@ -144,7 +144,7 @@ fn non_interleaved_progressive_decodes_in_decode_time_order_with_a_window() {
                     offset,
                     bytes: bytes[start..end].to_vec().into(),
                 },
-                Timestamp::ZERO,
+                Instant::ZERO,
             )
             .expect("feed range");
     }

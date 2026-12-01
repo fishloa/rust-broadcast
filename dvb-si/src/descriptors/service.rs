@@ -289,7 +289,7 @@ impl Serialize for ServiceDescriptor<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "ServiceDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, len - HEADER_LEN)?;
         buf[HEADER_LEN + SERVICE_TYPE_OFFSET] = self.service_type.to_u8();
         buf[HEADER_LEN + PROVIDER_NAME_LENGTH_OFFSET] =

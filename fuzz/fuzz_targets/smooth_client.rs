@@ -1,6 +1,6 @@
 #![no_main]
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use std::sync::OnceLock;
 
 use libfuzzer_sys::fuzz_target;
@@ -68,10 +68,10 @@ fuzz_target!(|data: &[u8]| {
     );
     let mut now = 0u64;
     for _ in 0..STEP_BUDGET {
-        while let Some(action) = client.poll(Timestamp::from_micros(now)) {
+        while let Some(action) = client.poll(Instant::from_micros(now)) {
             match action {
                 Action::FetchManifest { id, .. } => {
-                    client.on_manifest(Timestamp::from_micros(now), id, &manifest)
+                    client.on_manifest(Instant::from_micros(now), id, &manifest)
                 }
                 Action::FetchFragment { id, stream, .. } => {
                     let base = if stream.0 == 0 {
@@ -80,10 +80,10 @@ fuzz_target!(|data: &[u8]| {
                         &corpus.audio
                     };
                     match (mode >> BODY_SHIFT) % BODY_MODES {
-                        0 => client.on_fragment(Timestamp::from_micros(now), id, base),
-                        1 => client.on_fragment(Timestamp::from_micros(now), id, noise),
+                        0 => client.on_fragment(Instant::from_micros(now), id, base),
+                        1 => client.on_fragment(Instant::from_micros(now), id, noise),
                         2 => client.on_failure(
-                            Timestamp::from_micros(now),
+                            Instant::from_micros(now),
                             id,
                             FetchFailure {
                                 status: Some(http::StatusCode::NOT_FOUND),
@@ -92,7 +92,7 @@ fuzz_target!(|data: &[u8]| {
                         ),
                         _ => {
                             let keep = noise.first().map_or(0, |&b| usize::from(b)).min(base.len());
-                            client.on_fragment(Timestamp::from_micros(now), id, &base[..keep]);
+                            client.on_fragment(Instant::from_micros(now), id, &base[..keep]);
                         }
                     }
                 }

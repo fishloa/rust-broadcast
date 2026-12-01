@@ -76,7 +76,7 @@ impl Serialize for ProviderUsageDescriptor<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "ProviderUsageDescriptor")?;
         write_descriptor_header(buf, TAG, len - HEADER_LEN)?;
         let mut pos = HEADER_LEN;
         for n in &self.provider_names {

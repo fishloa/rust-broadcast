@@ -22,7 +22,7 @@ use std::fs::File;
 use std::io::{self, BufReader, Read};
 use std::num::NonZeroUsize;
 
-use broadcast_common::{Demand, Stage, Timestamp};
+use broadcast_core::stage::{Demand, Instant, Stage};
 use media_plane::{
     HandshakePolicy, IngestDriver, IngestSession, ProgramId, RetentionClass, SampleCursorItem,
     SessionEvent, TrunkConfig, TrunkLimits,
@@ -58,7 +58,7 @@ impl Stage for TsIngestSession {
     type Out = SessionEvent;
     type Error = Infallible;
 
-    fn feed(&mut self, input: &[u8], _now: Timestamp) -> Result<(), Infallible> {
+    fn feed(&mut self, input: &[u8], _now: Instant) -> Result<(), Infallible> {
         self.demux.feed(input).expect("valid timing");
         self.drain_demux();
         Ok(())
@@ -149,7 +149,7 @@ fn main() {
         track_change_log_capacity: nz(1024),
         stall_ingest_max_wait: std::time::Duration::from_secs(30),
     });
-    let handshake = HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX));
+    let handshake = HandshakePolicy::establish_by(Instant::from_nanos(u64::MAX));
     // `max_programs` bounds how many `Trunk`s one session may mint (the fifth
     // unbounded-allocation vector this workspace has had). A single capture
     // announces one program, so a small ceiling is ample here.
@@ -202,7 +202,7 @@ fn main() {
             break;
         }
         total_bytes += read;
-        driver.feed(&chunk[..read], Timestamp::from_nanos(chunk_index));
+        driver.feed(&chunk[..read], Instant::from_nanos(chunk_index));
         if cursor.is_none()
             && let Some(trunk) = driver.trunk(ProgramId(0))
         {

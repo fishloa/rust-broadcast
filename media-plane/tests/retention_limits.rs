@@ -68,7 +68,7 @@ fn pending_len_tracks_a_stuck_hand_off() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use broadcast_common::Timestamp;
+    use broadcast_core::stage::Instant;
     use bytes::Bytes;
     use media_plane::ids::SegmentSeq;
 
@@ -102,11 +102,11 @@ fn pending_len_tracks_a_stuck_hand_off() {
             Bytes::from_static(b"seg"),
             SegmentSeq::new(1),
             Duration::from_secs(2),
-            Timestamp::from_nanos(0),
+            Instant::from_nanos(0),
             false,
         ))
         .expect("publish");
-    driver.drive(Timestamp::from_nanos(0));
+    driver.drive(Instant::from_nanos(0));
     assert_eq!(
         driver.pending_len(),
         1,
@@ -114,6 +114,6 @@ fn pending_len_tracks_a_stuck_hand_off() {
     );
 
     busy.store(false, Ordering::Relaxed);
-    driver.drive(Timestamp::from_nanos(0));
+    driver.drive(Instant::from_nanos(0));
     assert_eq!(driver.pending_len(), 0);
 }

@@ -13,7 +13,7 @@
 
 use std::collections::BTreeMap;
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 
 use dash_runtime::client::{
     Action, DashClient, DashConfig, Error, Failure, FailureClass, Output, PullLimits, ResourceId,
@@ -172,8 +172,8 @@ pub type PostFn = Box<dyn FnMut(&HttpReq, &Kind, i64, Outcome) -> Outcome>;
 enum Delivery {
     Response {
         action: Box<Action>,
-        sent_mono: Timestamp,
-        received_mono: Timestamp,
+        sent_mono: Instant,
+        received_mono: Instant,
         outcome: Outcome,
     },
     RetryResource(ResourceId),
@@ -272,8 +272,7 @@ impl Sim {
     pub fn give_host_clock(&mut self) {
         let now = self.world.mono();
         let wall = self.world.host_wall();
-        self.client
-            .set_wall_clock(Timestamp::from_micros(now), wall);
+        self.client.set_wall_clock(Instant::from_micros(now), wall);
         self.host_clock_calls.push(now);
     }
 
@@ -288,7 +287,7 @@ impl Sim {
 
     fn dispatch(&mut self, action: Action) {
         let sent_elapsed = self.world.elapsed_us;
-        let sent_mono = Timestamp::from_micros(self.world.mono());
+        let sent_mono = Instant::from_micros(self.world.mono());
         let is_utc = matches!(action, Action::FetchUtcTiming { .. });
         let rtt = if is_utc {
             self.rtt_utc_us.unwrap_or(self.rtt_us)
@@ -360,7 +359,7 @@ impl Sim {
             arrive = sent_elapsed + self.request_timeout_us;
             outcome = Outcome::Fail(Failure::Timeout);
         }
-        let received_mono = Timestamp::from_micros(self.world.mono_at(arrive));
+        let received_mono = Instant::from_micros(self.world.mono_at(arrive));
         if self.duplicate_responses
             && let Outcome::Resp(r) = &outcome
         {
@@ -417,7 +416,7 @@ impl Sim {
     fn poll_all(&mut self) {
         loop {
             let now = self.world.mono();
-            let Some(a) = self.client.poll(Timestamp::from_micros(now)) else {
+            let Some(a) = self.client.poll(Instant::from_micros(now)) else {
                 break;
             };
             self.dispatch(a);
@@ -427,7 +426,7 @@ impl Sim {
 
     fn deliver(&mut self, d: Delivery) {
         let now = self.world.mono();
-        let at = Timestamp::from_micros(now);
+        let at = Instant::from_micros(now);
         match d {
             Delivery::RetryResource(id) => {
                 self.client.retry(at, id);
@@ -470,11 +469,11 @@ impl Sim {
         &mut self,
         now: u64,
         action: Action,
-        sent_mono: Timestamp,
-        received_mono: Timestamp,
+        sent_mono: Instant,
+        received_mono: Instant,
         outcome: Outcome,
     ) {
-        let at = Timestamp::from_micros(now);
+        let at = Instant::from_micros(now);
         let resp = match outcome {
             Outcome::Resp(r) => Ok(r),
             Outcome::Fail(f) => Err(f),

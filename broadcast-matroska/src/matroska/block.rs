@@ -159,6 +159,7 @@ impl BlockHeader {
                 broadcast_core::error::OutputBufferTooSmall {
                     need: used + TIMESTAMP_OCTETS + FLAGS_OCTETS,
                     have,
+                    what: "BlockHeader",
                 },
             ))?;
         rest[..TIMESTAMP_OCTETS].copy_from_slice(&self.relative_timestamp.to_be_bytes());
@@ -591,6 +592,7 @@ impl Serialize for Block<'_> {
             broadcast_core::error::OutputBufferTooSmall {
                 need: used + self.lacing.serialized_len(),
                 have,
+                what: "Block",
             },
         ))?;
         Ok(used + self.lacing.write(rest)?)
@@ -840,6 +842,7 @@ fn write_xiph(frames: &[&[u8]], buf: &mut [u8]) -> Result<usize> {
                 broadcast_core::error::OutputBufferTooSmall {
                     need: used + frame.len(),
                     have,
+                    what: "write_xiph",
                 },
             ))?,
             frame,
@@ -874,6 +877,7 @@ fn write_ebml(
         broadcast_core::error::OutputBufferTooSmall {
             need: used + first_width.get(),
             have,
+            what: "write_ebml",
         },
     ))?)?;
     for pair in frames[..frames.len() - 1].windows(DELTA_WINDOW) {
@@ -896,6 +900,7 @@ fn write_ebml(
             broadcast_core::error::OutputBufferTooSmall {
                 need: used + delta_width.get(),
                 have,
+                what: "write_ebml",
             },
         ))?)?;
     }
@@ -905,6 +910,7 @@ fn write_ebml(
                 broadcast_core::error::OutputBufferTooSmall {
                     need: used + frame.len(),
                     have,
+                    what: "write_ebml",
                 },
             ))?,
             frame,
@@ -938,6 +944,7 @@ fn write_fixed(frames: &[&[u8]], buf: &mut [u8]) -> Result<usize> {
                 broadcast_core::error::OutputBufferTooSmall {
                     need: used + frame.len(),
                     have,
+                    what: "write_fixed",
                 },
             ))?,
             frame,
@@ -953,6 +960,7 @@ fn write_byte(buf: &mut [u8], used: &mut usize, octet: u8) -> Result<()> {
         broadcast_core::error::OutputBufferTooSmall {
             need: *used + 1,
             have,
+            what: "write_byte",
         },
     ))?;
     *slot = octet;
@@ -969,6 +977,7 @@ fn copy_into(buf: &mut [u8], bytes: &[u8]) -> Result<usize> {
             broadcast_core::error::OutputBufferTooSmall {
                 need: bytes.len(),
                 have,
+                what: "copy_into",
             },
         ))?;
     target.copy_from_slice(bytes);

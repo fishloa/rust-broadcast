@@ -5,7 +5,7 @@ use core::time::Duration;
 
 use crate::common;
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use common::checks::*;
 use common::scenario::*;
 use common::synth::{Addressing, Synth};
@@ -14,8 +14,8 @@ use dash_runtime::client::{Notice, Output};
 use url::Url;
 
 /// The test's microsecond clock as the client's `now`.
-fn now(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn now(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 const START: i64 = 41 * MICROS + 120_000;

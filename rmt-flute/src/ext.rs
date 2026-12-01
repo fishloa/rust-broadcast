@@ -85,7 +85,7 @@ impl<'a> HeaderExtension<'a> {
     /// length. Returns the number of bytes written.
     pub fn serialize_into(&self, out: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(out, total)?;
+        need_out(out, total, "HeaderExtension")?;
         out[0] = self.het;
         if self.is_fixed() {
             if self.content.len() != WORD - 1 {

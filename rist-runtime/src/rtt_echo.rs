@@ -172,20 +172,22 @@ impl<'a> Parse<'a> for RttEcho {
         }
 
         // SSRC of media source.
-        let ssrc_media = broadcast_core::wire::u32_at(bytes, SSRC_MEDIA_OFFSET);
+        let ssrc_media =
+            broadcast_core::wire::Reader::at(bytes, SSRC_MEDIA_OFFSET).u32("ssrc_media")?;
 
-        let name = broadcast_core::wire::u32_at(bytes, NAME_OFFSET);
+        let name = broadcast_core::wire::Reader::at(bytes, NAME_OFFSET).u32("name")?;
         if name != RIST_APP_NAME_U32 {
             return Err(Error::InvalidAppName(name));
         }
 
         // Timestamp (8 bytes, big-endian u64).
-        let ts_msw = broadcast_core::wire::u32_at(bytes, TS_MSW_OFFSET);
-        let ts_lsw = broadcast_core::wire::u32_at(bytes, TS_LSW_OFFSET);
+        let ts_msw = broadcast_core::wire::Reader::at(bytes, TS_MSW_OFFSET).u32("ts_msw")?;
+        let ts_lsw = broadcast_core::wire::Reader::at(bytes, TS_LSW_OFFSET).u32("ts_lsw")?;
         let timestamp = (u64::from(ts_msw) << WORD_SHIFT) | u64::from(ts_lsw);
 
         // Processing delay (4 bytes).
-        let processing_delay_us = broadcast_core::wire::u32_at(bytes, PROCESSING_DELAY_OFFSET);
+        let processing_delay_us = broadcast_core::wire::Reader::at(bytes, PROCESSING_DELAY_OFFSET)
+            .u32("processing_delay_us")?;
 
         // Padding (remaining bytes, if any).
         let padding = if total_len > RTT_ECHO_MIN_LEN {
@@ -213,7 +215,7 @@ impl Serialize for RttEcho {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "RttEcho")?;
         if !self.padding.len().is_multiple_of(WORD_LEN) {
             return Err(Error::InvalidPaddingLength(self.padding.len()));
         }
@@ -267,7 +269,7 @@ mod tests {
         assert!(
             matches!(
                 err,
-                Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+                Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                     field: "RTCP length",
                     ..
                 })

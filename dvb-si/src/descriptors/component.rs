@@ -87,7 +87,7 @@ impl Serialize for ComponentDescriptor<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "ComponentDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, len - HEADER_LEN)?;
         // High nibble = stream_content_ext, low nibble = stream_content (§6.2.8).
         // Both are public u8 fields; mask at the shift so a caller-constructed

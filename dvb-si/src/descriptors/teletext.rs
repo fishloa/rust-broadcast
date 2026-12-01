@@ -149,7 +149,7 @@ pub(super) fn serialize_entries(
 ) -> Result<usize> {
     let body_len = ENTRY_LEN * entries.len();
     let len = HEADER_LEN + body_len;
-    need_out(buf, len)?;
+    need_out(buf, len, "serialize_entries")?;
     crate::descriptors::write_descriptor_header(buf, tag, body_len)?;
     let mut pos = HEADER_LEN;
     for e in entries {

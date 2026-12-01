@@ -331,18 +331,18 @@ impl Serialize for BasicHeader {
 
         match form {
             BasicHeaderForm::One => {
-                need_out(buf, 1)?;
+                need_out(buf, 1, "BasicHeader")?;
                 buf[0] = fmt_bits | (self.chunk_stream_id.get() as u8);
                 Ok(1)
             }
             BasicHeaderForm::Two => {
-                need_out(buf, BASIC_HEADER_2BYTE_LEN)?;
+                need_out(buf, BASIC_HEADER_2BYTE_LEN, "BasicHeader")?;
                 buf[0] = fmt_bits | BASIC_HEADER_2BYTE_MARKER;
                 buf[1] = (self.chunk_stream_id.get() - BASIC_HEADER_CSID_OFFSET) as u8;
                 Ok(BASIC_HEADER_2BYTE_LEN)
             }
             BasicHeaderForm::Three => {
-                need_out(buf, BASIC_HEADER_3BYTE_LEN)?;
+                need_out(buf, BASIC_HEADER_3BYTE_LEN, "BasicHeader")?;
                 buf[0] = fmt_bits | BASIC_HEADER_3BYTE_MARKER;
                 let rel = self.chunk_stream_id.get() - BASIC_HEADER_CSID_OFFSET;
                 buf[1] = rel as u8;
@@ -529,7 +529,7 @@ impl Serialize for MessageHeader {
                 let millis = timestamp.millis();
                 let extended = needs_extended_timestamp(millis);
                 let written = TYPE0_LEN + if extended { EXTENDED_TIMESTAMP_LEN } else { 0 };
-                need_out(buf, written)?;
+                need_out(buf, written, "MessageHeader")?;
                 let field = if extended {
                     EXTENDED_TIMESTAMP_MARKER
                 } else {
@@ -553,7 +553,7 @@ impl Serialize for MessageHeader {
                 let millis = delta_millis(timestamp_delta);
                 let extended = needs_extended_timestamp(millis);
                 let written = TYPE1_LEN + if extended { EXTENDED_TIMESTAMP_LEN } else { 0 };
-                need_out(buf, written)?;
+                need_out(buf, written, "MessageHeader")?;
                 let field = if extended {
                     EXTENDED_TIMESTAMP_MARKER
                 } else {
@@ -572,7 +572,7 @@ impl Serialize for MessageHeader {
                 let millis = delta_millis(timestamp_delta);
                 let extended = needs_extended_timestamp(millis);
                 let written = TYPE2_LEN + if extended { EXTENDED_TIMESTAMP_LEN } else { 0 };
-                need_out(buf, written)?;
+                need_out(buf, written, "MessageHeader")?;
                 let field = if extended {
                     EXTENDED_TIMESTAMP_MARKER
                 } else {
@@ -1232,7 +1232,7 @@ impl ChunkAssembler {
                 (
                     ResolvedHeader {
                         timestamp: existing.timestamp.checked_add(timestamp_delta).ok_or(
-                            RtmpError::FieldOverflow(broadcast_core::len::FieldOverflow {
+                            RtmpError::FieldOverflow(broadcast_core::error::FieldOverflow {
                                 field: "timestamp",
                                 value: existing.timestamp.millis() as u64
                                     + delta_millis(timestamp_delta) as u64,
@@ -1264,7 +1264,7 @@ impl ChunkAssembler {
                 (
                     ResolvedHeader {
                         timestamp: existing.timestamp.checked_add(timestamp_delta).ok_or(
-                            RtmpError::FieldOverflow(broadcast_core::len::FieldOverflow {
+                            RtmpError::FieldOverflow(broadcast_core::error::FieldOverflow {
                                 field: "timestamp",
                                 value: existing.timestamp.millis() as u64
                                     + delta_millis(timestamp_delta) as u64,
@@ -1324,7 +1324,7 @@ impl ChunkAssembler {
                                 .timestamp
                                 .checked_add(existing.timestamp_delta)
                                 .ok_or(RtmpError::FieldOverflow(
-                                    broadcast_core::len::FieldOverflow {
+                                    broadcast_core::error::FieldOverflow {
                                         field: "timestamp",
                                         value: existing.timestamp.millis() as u64
                                             + delta_millis(existing.timestamp_delta) as u64,
@@ -2308,7 +2308,7 @@ mod tests {
         assert!(
             matches!(
                 err,
-                RtmpError::FieldOverflow(broadcast_core::len::FieldOverflow {
+                RtmpError::FieldOverflow(broadcast_core::error::FieldOverflow {
                     field: "message_length",
                     ..
                 })

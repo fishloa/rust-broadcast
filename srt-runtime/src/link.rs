@@ -19,8 +19,8 @@ use alloc::vec::Vec;
 use core::mem::size_of;
 use core::time::Duration;
 
-use broadcast_common::stage::Timestamp;
 use broadcast_core::damage::{Damage, DamageError, DamagePolicy};
+use broadcast_core::stage::Instant;
 
 use crate::arq::seq::{contiguous_runs, seq_diff, seq_in_closed_range, seq_lt, seq_next};
 use crate::arq::{Receiver as ArqReceiver, Sender as ArqSender, timestamp_to_wire_us};
@@ -66,7 +66,7 @@ fn micros(d: Duration) -> u64 {
 /// instead of waiting out its idle timeout. `None` when the packet cannot be serialized.
 #[must_use]
 pub fn shutdown_datagram(peer_socket_id: u32, timestamp: Duration) -> Option<Vec<u8>> {
-    let timestamp = timestamp_to_wire_us(Timestamp::from_micros(
+    let timestamp = timestamp_to_wire_us(Instant::from_micros(
         u64::try_from(timestamp.as_micros()).unwrap_or(u64::MAX),
     ));
     let pkt = ControlPacket::Shutdown(ShutdownPacket {
@@ -821,11 +821,11 @@ impl Link {
     }
 
     /// The link's own clock: `now_us` since the connection started.
-    fn elapsed(&self, now_us: u64) -> Timestamp {
-        Timestamp::from_micros(now_us.saturating_sub(self.epoch_us))
+    fn elapsed(&self, now_us: u64) -> Instant {
+        Instant::from_micros(now_us.saturating_sub(self.epoch_us))
     }
 
-    /// The wire `Timestamp` for a control packet: it wraps modulo `2^32` past ~71.58 minutes.
+    /// The wire `Instant` for a control packet: it wraps modulo `2^32` past ~71.58 minutes.
     fn wire_now(&self, now_us: u64) -> SrtTimestamp {
         timestamp_to_wire_us(self.elapsed(now_us))
     }
@@ -1274,7 +1274,7 @@ impl Link {
         payload: Payload,
         seq_number: u32,
         timestamp: SrtTimestamp,
-        now: Timestamp,
+        now: Instant,
         batch: &mut Batch,
     ) {
         // A packet that is not ahead of the delivery cursor (a duplicate, a retransmission of what
@@ -1344,7 +1344,7 @@ impl Link {
     fn ingress_control(
         &mut self,
         c: &ControlPacket<'_>,
-        now: Timestamp,
+        now: Instant,
         now_us: u64,
         batch: &mut Batch,
     ) {
@@ -1379,7 +1379,7 @@ impl Link {
     /// `first..=last`. Tell the ARQ receiver to stop NAKing them and advance its ack point, tell
     /// the TSBPD scheduler to skip them, discard anything already staged inside the range, then
     /// drive one release pass so whatever the gap blocked becomes deliverable immediately.
-    fn handle_dropreq(&mut self, d: &DropReqPacket, now: Timestamp, batch: &mut Batch) {
+    fn handle_dropreq(&mut self, d: &DropReqPacket, now: Instant, batch: &mut Batch) {
         let first = d.first_seq.value();
         let last = d.last_seq.value();
         if seq_diff(last, first) < 0 {
@@ -2288,11 +2288,11 @@ mod caller_link_tests {
     #[test]
     fn a_control_timestamp_is_the_low_32_bits_of_the_clock() {
         assert_eq!(
-            timestamp_to_wire_us(Timestamp::from_micros(0x1_0000_0005)).value(),
+            timestamp_to_wire_us(Instant::from_micros(0x1_0000_0005)).value(),
             5
         );
         assert_eq!(
-            timestamp_to_wire_us(Timestamp::from_micros(0x00FF_FFFF_FFFF)).value(),
+            timestamp_to_wire_us(Instant::from_micros(0x00FF_FFFF_FFFF)).value(),
             0xFFFF_FFFF
         );
     }

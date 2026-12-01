@@ -29,8 +29,8 @@ use crate::timing::period::duration_micros;
 use crate::timing::utc_timing::{Exchange, UtcSample, sample_from_date_header};
 use core::time::Duration;
 
-use broadcast_common::stage::Timestamp;
 use broadcast_common::url_ref;
+use broadcast_core::stage::Instant;
 use broadcast_dash::descriptors::SCHEME_RESET;
 
 /// Expiries in a row on one lane before the client rejoins the live edge.
@@ -43,9 +43,9 @@ const MAX_LANE_STEPS: usize = 8;
 
 #[derive(Default)]
 pub(super) struct Refresh {
-    pub(super) next_at: Option<Timestamp>,
-    pub(super) forced_at: Option<Timestamp>,
-    pub(super) last_request: Option<Timestamp>,
+    pub(super) next_at: Option<Instant>,
+    pub(super) forced_at: Option<Instant>,
+    pub(super) last_request: Option<Instant>,
     pub(super) publish_time: Option<jiff::Timestamp>,
     pub(super) body: Vec<u8>,
     pub(super) validators: MpdValidators,
@@ -56,14 +56,14 @@ pub(super) struct Refresh {
 #[derive(Default, Clone, Copy)]
 pub(super) struct Early {
     attempts: u32,
-    retry_at: Option<Timestamp>,
+    retry_at: Option<Instant>,
 }
 
 pub(super) struct Live {
     pub(super) ready: bool,
     sampler: Option<UtcSampler>,
-    next_resync: Option<Timestamp>,
-    last_forced_resync: Option<Timestamp>,
+    next_resync: Option<Instant>,
+    last_forced_resync: Option<Instant>,
     pub(super) refresh: Refresh,
     pub(super) early: BTreeMap<ResourceId, Early>,
     missing_seen: BTreeSet<RepId>,
@@ -78,7 +78,7 @@ impl Live {
         self.early.len() + self.missing_seen.len()
     }
 
-    fn new(now: Timestamp) -> Self {
+    fn new(now: Instant) -> Self {
         Self {
             ready: false,
             sampler: None,
@@ -135,7 +135,7 @@ fn span_micros(d: core::time::Duration) -> i128 {
     i128::from(micros(d))
 }
 
-fn resync_deadline(resync: Option<core::time::Duration>, now: Timestamp) -> Option<Timestamp> {
+fn resync_deadline(resync: Option<core::time::Duration>, now: Instant) -> Option<Instant> {
     now.checked_add(resync.unwrap_or(core::time::Duration::MAX))
 }
 
@@ -148,7 +148,7 @@ impl DashClient {
     /// a dynamic presentation uses it when no `UTCTiming` answer is available
     /// (or first, with [`DashClockPolicy::PreferHost`]); a static one ignores
     /// it.
-    pub fn set_wall_clock(&mut self, now: Timestamp, unix: jiff::Timestamp) {
+    pub fn set_wall_clock(&mut self, now: Instant, unix: jiff::Timestamp) {
         if self.stopped() {
             return;
         }
@@ -189,7 +189,7 @@ impl DashClient {
 
     /// UTC at the monotonic instant `now`, once an anchor exists.
     #[must_use]
-    pub fn utc_at(&self, now: Timestamp) -> Option<jiff::Timestamp> {
+    pub fn utc_at(&self, now: Instant) -> Option<jiff::Timestamp> {
         self.clock.utc_at(now)
     }
 
@@ -198,13 +198,13 @@ impl DashClient {
     /// segment becoming available, an early retry, a `UTCTiming` timeout or
     /// resync. `None` when only a response (or a delivery) can move the client.
     #[must_use]
-    pub fn next_wake(&self) -> Option<Timestamp> {
+    pub fn next_wake(&self) -> Option<Instant> {
         let live = self.live.as_ref()?;
         if self.stopped() || self.output_backlogged() {
             return None;
         }
-        let mut best: Option<Timestamp> = None;
-        let mut take = |t: Timestamp| best = Some(best.map_or(t, |b| b.min(t)));
+        let mut best: Option<Instant> = None;
+        let mut take = |t: Instant| best = Some(best.map_or(t, |b| b.min(t)));
         if let Some(t) = self.refresh_due_at() {
             take(t);
         }
@@ -241,7 +241,7 @@ impl DashClient {
     /// [`Error::Stopped`].
     pub fn on_utc_response(
         &mut self,
-        now: Timestamp,
+        now: Instant,
         id: UtcId,
         response: &UtcResponse<'_>,
     ) -> Result<()> {
@@ -269,7 +269,7 @@ impl DashClient {
     /// # Errors
     /// [`Error::UnrequestedUtc`] when `id` is not the request awaited;
     /// [`Error::Stopped`].
-    pub fn on_utc_failure(&mut self, _now: Timestamp, id: UtcId, failure: Failure) -> Result<()> {
+    pub fn on_utc_failure(&mut self, _now: Instant, id: UtcId, failure: Failure) -> Result<()> {
         self.ensure_live()?;
         let sampler = self
             .live
@@ -286,7 +286,7 @@ impl DashClient {
     ///
     /// # Errors
     /// [`Error::MpdNotAwaited`]; [`Error::Stopped`].
-    pub fn on_mpd_unchanged(&mut self, now: Timestamp, meta: &ResponseMeta<'_>) -> Result<()> {
+    pub fn on_mpd_unchanged(&mut self, now: Instant, meta: &ResponseMeta<'_>) -> Result<()> {
         self.ensure_live()?;
         if !self.mpd_inflight || self.live.is_none() {
             return Err(Error::MpdNotAwaited);
@@ -320,7 +320,7 @@ impl DashClient {
     /// Whether more segments may still be added to Period `pi` by a refresh:
     /// its end is unknown, or it is closed but its lists do not yet reach the
     /// end and the grace after which 5.4.1 makes them final has not passed.
-    pub(super) fn period_open(&self, pi: usize, now: Timestamp) -> bool {
+    pub(super) fn period_open(&self, pi: usize, now: Instant) -> bool {
         if !self.live_open() {
             return false;
         }
@@ -379,7 +379,7 @@ impl DashClient {
                 .is_some_and(|t| t.start.is_some())
     }
 
-    pub(super) fn utc_now(&self, now: Timestamp) -> Option<i128> {
+    pub(super) fn utc_now(&self, now: Instant) -> Option<i128> {
         self.clock
             .utc_at(now)
             .map(|t| i128_from_i64(t.as_microsecond()))
@@ -415,7 +415,7 @@ impl DashClient {
         }
     }
 
-    pub(super) fn note_exhausted(&mut self, now: Timestamp) {
+    pub(super) fn note_exhausted(&mut self, now: Instant) {
         if !self.live_open() {
             return;
         }
@@ -451,7 +451,7 @@ impl DashClient {
 
     // Timers ------------------------------------------------------------------
 
-    fn refresh_due_at(&self) -> Option<Timestamp> {
+    fn refresh_due_at(&self) -> Option<Instant> {
         let live = self.live.as_ref()?;
         if !self.live_open() || self.mpd_inflight || self.want_mpd || live.refresh.awaiting_retry {
             return None;
@@ -462,7 +462,7 @@ impl DashClient {
         }
     }
 
-    pub(super) fn tick(&mut self, now: Timestamp) {
+    pub(super) fn tick(&mut self, now: Instant) {
         if self.live.is_none() {
             return;
         }
@@ -509,7 +509,7 @@ impl DashClient {
         }
     }
 
-    pub(super) fn mpd_action(&mut self, now: Timestamp) -> Option<Action> {
+    pub(super) fn mpd_action(&mut self, now: Instant) -> Option<Action> {
         if !self.want_mpd || self.mpd_inflight {
             return None;
         }
@@ -560,7 +560,7 @@ impl DashClient {
             .and_then(|r| Url::parse(r).ok())
     }
 
-    pub(super) fn utc_action(&mut self, now: Timestamp) -> Option<Action> {
+    pub(super) fn utc_action(&mut self, now: Instant) -> Option<Action> {
         let dash = self.dash;
         let step = {
             let live = self.live.as_mut()?;
@@ -583,7 +583,7 @@ impl DashClient {
 
     // Clock ladder --------------------------------------------------------------
 
-    pub(super) fn start_live(&mut self, now: Timestamp, bytes: &[u8], meta: &ResponseMeta<'_>) {
+    pub(super) fn start_live(&mut self, now: Instant, bytes: &[u8], meta: &ResponseMeta<'_>) {
         self.live = Some(Live::new(now));
         if let Some(f) = meta.final_url
             && let Some(u) = self.accept_final_url(f)
@@ -607,7 +607,7 @@ impl DashClient {
         self.schedule_refresh(now);
     }
 
-    fn note_exchange(&mut self, now: Timestamp, meta: &ResponseMeta<'_>) {
+    fn note_exchange(&mut self, now: Instant, meta: &ResponseMeta<'_>) {
         let adopted = meta.final_url.and_then(|f| self.accept_final_url(f));
         let Some(live) = self.live.as_mut() else {
             return;
@@ -670,7 +670,7 @@ impl DashClient {
         }
     }
 
-    fn begin_sampler(&mut self, now: Timestamp, meta: &ResponseMeta<'_>) -> bool {
+    fn begin_sampler(&mut self, now: Instant, meta: &ResponseMeta<'_>) -> bool {
         let _ = meta;
         let host_first = self.dash.clock_policy == DashClockPolicy::PreferHost
             && self
@@ -683,7 +683,7 @@ impl DashClient {
         self.start_sampler(now, true)
     }
 
-    fn start_sampler(&mut self, now: Timestamp, gating: bool) -> bool {
+    fn start_sampler(&mut self, now: Instant, gating: bool) -> bool {
         let host_holds = self.dash.clock_policy == DashClockPolicy::PreferHost
             && self
                 .clock
@@ -754,7 +754,7 @@ impl DashClient {
         true
     }
 
-    fn utc_sample(&mut self, now: Timestamp, sample: UtcSample) {
+    fn utc_sample(&mut self, now: Instant, sample: UtcSample) {
         let outcome = self.clock.offer(
             sample,
             ClockSource::UtcTiming,
@@ -780,7 +780,7 @@ impl DashClient {
         }
     }
 
-    fn sampler_exhausted(&mut self, now: Timestamp) {
+    fn sampler_exhausted(&mut self, now: Instant) {
         let ready = {
             let Some(live) = self.live.as_mut() else {
                 return;
@@ -794,7 +794,7 @@ impl DashClient {
         }
     }
 
-    fn finish_ladder(&mut self, now: Timestamp) {
+    fn finish_ladder(&mut self, now: Instant) {
         if self.clock.anchor().is_none() {
             self.go_fatal(FatalKind::ClockUnavailable);
             return;
@@ -829,7 +829,7 @@ impl DashClient {
         });
     }
 
-    fn request_resync(&mut self, now: Timestamp) {
+    fn request_resync(&mut self, now: Instant) {
         let Some(live) = self.live.as_mut() else {
             return;
         };
@@ -880,7 +880,7 @@ impl DashClient {
         chosen
     }
 
-    fn speculative_activate(&mut self, now: Timestamp) {
+    fn speculative_activate(&mut self, now: Instant) {
         let provisional = self.utc_now(now);
         let pick = provisional
             .and_then(|u| self.choose_join_period(u))
@@ -894,7 +894,7 @@ impl DashClient {
         }
     }
 
-    fn on_clock_ready(&mut self, now: Timestamp) {
+    fn on_clock_ready(&mut self, now: Instant) {
         let Some(utc) = self.utc_now(now) else {
             return;
         };
@@ -961,7 +961,7 @@ impl DashClient {
         pi: usize,
         li: usize,
         utc: i128,
-        now: Timestamp,
+        now: Instant,
     ) -> Candidate {
         let margin = span_micros(self.dash.availability_margin);
         for _ in 0..MAX_LANE_STEPS {
@@ -1114,7 +1114,7 @@ impl DashClient {
 
     pub(super) fn live_segment_failure(
         &mut self,
-        now: Timestamp,
+        now: Instant,
         id: ResourceId,
         failure: Failure,
     ) -> Result<FailureClass> {
@@ -1168,7 +1168,7 @@ impl DashClient {
 
     fn early_wait(
         &mut self,
-        now: Timestamp,
+        now: Instant,
         id: ResourceId,
         from: Option<jiff::Timestamp>,
         utc: i128,
@@ -1201,7 +1201,7 @@ impl DashClient {
         }
     }
 
-    fn expired_segment(&mut self, _now: Timestamp, id: ResourceId, utc: i128) -> FailureClass {
+    fn expired_segment(&mut self, _now: Instant, id: ResourceId, utc: i128) -> FailureClass {
         self.inflight.remove(&id);
         self.failures.remove(&id);
         if let Some(live) = self.live.as_mut() {
@@ -1273,13 +1273,13 @@ impl DashClient {
         FailureClass::SegmentSkipped
     }
 
-    pub(super) fn after_rotation(&mut self, now: Timestamp) {
+    pub(super) fn after_rotation(&mut self, now: Instant) {
         if self.is_live_mpd() {
             self.force_refresh(now);
         }
     }
 
-    pub(super) fn mpd_failed(&mut self, _now: Timestamp) -> u32 {
+    pub(super) fn mpd_failed(&mut self, _now: Instant) -> u32 {
         let first = self.mpd_failures == 0;
         self.mpd_failures = self.mpd_failures.saturating_add(1);
         if let Some(live) = self.live.as_mut() {
@@ -1302,11 +1302,11 @@ impl DashClient {
 
     // Refresh ---------------------------------------------------------------------
 
-    fn force_refresh(&mut self, now: Timestamp) {
+    fn force_refresh(&mut self, now: Instant) {
         self.force_refresh_after(now, Duration::ZERO);
     }
 
-    fn force_refresh_after(&mut self, now: Timestamp, extra: Duration) {
+    fn force_refresh_after(&mut self, now: Instant, extra: Duration) {
         let floor = self.dash.min_mpd_refresh.max(extra);
         let live_open = self.live_open();
         let Some(live) = self.live.as_mut() else {
@@ -1323,7 +1323,7 @@ impl DashClient {
         live.refresh.forced_at = Some(live.refresh.forced_at.map_or(earliest, |f| f.min(earliest)));
     }
 
-    fn schedule_refresh(&mut self, _now: Timestamp) {
+    fn schedule_refresh(&mut self, _now: Instant) {
         let floor = self.dash.min_mpd_refresh;
         let mup = self.mpd.as_ref().and_then(|m| m.minimum_update_period);
         let Some(live) = self.live.as_mut() else {
@@ -1339,7 +1339,7 @@ impl DashClient {
 
     pub(super) fn refresh_mpd(
         &mut self,
-        now: Timestamp,
+        now: Instant,
         new: Mpd,
         bytes: &[u8],
         meta: &ResponseMeta<'_>,
@@ -1376,11 +1376,11 @@ impl DashClient {
         self.refresh_schedule_after_apply(now);
     }
 
-    fn refresh_schedule_after_apply(&mut self, now: Timestamp) {
+    fn refresh_schedule_after_apply(&mut self, now: Instant) {
         self.schedule_refresh(now);
     }
 
-    fn apply_mpd(&mut self, now: Timestamp, new: Mpd) {
+    fn apply_mpd(&mut self, now: Instant, new: Mpd) {
         if new.periods.is_empty() {
             return;
         }
@@ -1659,7 +1659,7 @@ impl DashClient {
         }
     }
 
-    fn reset_presentation(&mut self, now: Timestamp) {
+    fn reset_presentation(&mut self, now: Instant) {
         self.periods.clear();
         self.issue = 0;
         self.deliver = 0;
@@ -1709,8 +1709,8 @@ mod live_decision_tests {
     const NS: &str = "urn:mpeg:dash:schema:mpd:2011";
     const WALL_US: i64 = 1_767_225_600 * 1_000_000;
 
-    fn mono(us: u64) -> Timestamp {
-        Timestamp::from_micros(us)
+    fn mono(us: u64) -> Instant {
+        Instant::from_micros(us)
     }
 
     fn wall() -> jiff::Timestamp {
@@ -1750,7 +1750,7 @@ mod live_decision_tests {
         )
     }
 
-    fn fresh(now: Timestamp, text: &str) -> DashClient {
+    fn fresh(now: Instant, text: &str) -> DashClient {
         let mut c = DashClient::new(DashClientConfig::new(
             Url::parse("http://dash.test/manifest.mpd").unwrap(),
             core::num::NonZeroUsize::MAX,

@@ -291,7 +291,7 @@ impl Serialize for TuwaAvs3VideoDescriptor {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "TuwaAvs3VideoDescriptor")?;
         if self.library_stream_flag != self.library_refs.is_none() {
             return Err(Error::ValueOutOfRange {
                 field: "library_refs",

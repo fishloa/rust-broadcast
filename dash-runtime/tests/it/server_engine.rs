@@ -77,7 +77,7 @@ fn entry(seq: u32, duration: Duration, gap: bool) -> SegmentEntry {
         if gap { Vec::new() } else { vec![seq as u8; 8] },
         SegmentSeq::new(seq),
         duration,
-        broadcast_common::Timestamp::from_nanos(u64::from(seq - 1) * duration.as_nanos() as u64),
+        broadcast_core::stage::Instant::from_nanos(u64::from(seq - 1) * duration.as_nanos() as u64),
         false,
     )
 }
@@ -87,7 +87,7 @@ fn discontinuous_entry(seq: u32, position: Duration) -> SegmentEntry {
         vec![seq as u8; 8],
         SegmentSeq::new(seq),
         TARGET,
-        broadcast_common::Timestamp::from_nanos(position.as_nanos() as u64),
+        broadcast_core::stage::Instant::from_nanos(position.as_nanos() as u64),
         true,
     )
 }
@@ -191,7 +191,7 @@ fn publish_time_is_stable_when_unchanged_and_later_per_new_segment() {
             vec![2_u8; 8],
             SegmentSeq::new(2),
             Duration::from_millis(500),
-            broadcast_common::Timestamp::from_nanos(4_000_000_000),
+            broadcast_core::stage::Instant::from_nanos(4_000_000_000),
             false,
         ))],
     );

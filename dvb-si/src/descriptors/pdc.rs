@@ -158,7 +158,7 @@ impl Serialize for PdcDescriptor {
             });
         }
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "PdcDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, BODY_LEN)?;
         // reserved_future_use(4) preserved from parse (default 1111).
         let raw = (u32::from(self.reserved_future_use.get() as u8) << RESERVED_SHIFT)

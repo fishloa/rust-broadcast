@@ -170,7 +170,7 @@ impl Serialize for IaConfigurationBox {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let what = "iacb";
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "IaConfigurationBox")?;
         let mut c = write_box_header(buf, &IACB, need)?;
         put(buf, &mut c, &[self.configuration_version]);
         let size = u64::try_from(self.config_obus.len()).map_err(|_| Error::InvalidInput(what))?;

@@ -67,7 +67,7 @@ use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 use core::num::NonZeroUsize;
 
-use broadcast_common::{Demand, Stage, Timestamp};
+use broadcast_core::stage::{Demand, Instant, Stage};
 
 use crate::error::{Error, Result};
 use crate::mux_stage::{MuxInput, MuxOutput, SegmentOut, SegmentSummary};
@@ -376,13 +376,13 @@ struct TrackState {
 /// let mut seg = Segmenter::new(vec![spec()], broadcast_core::timescale::Timescale::try_new(1000).expect("non-zero timescale"), core::time::Duration::from_secs(2), pending).unwrap();
 /// let init = seg.init_segment().unwrap();      // ftyp + moov
 /// assert_eq!(&init[4..8], b"ftyp");
-/// # use broadcast_common::{Stage, Timestamp};
+/// # use broadcast_core::stage::{Stage, Instant};
 /// # use transmux::mux_stage::MuxInput;
 /// let sample = |sync| MuxInput::Sample { track: transmux::TrackId::new(1), sample: au(sync) };
-/// seg.feed(sample(true), Timestamp::ZERO).unwrap();      // keyframe
-/// seg.feed(sample(false), Timestamp::ZERO).unwrap();
+/// seg.feed(sample(true), Instant::ZERO).unwrap();      // keyframe
+/// seg.feed(sample(false), Instant::ZERO).unwrap();
 /// assert!(seg.poll().is_none());               // still buffering: no cut yet
-/// seg.feed(MuxInput::Flush, Timestamp::ZERO).unwrap();   // trailing segment
+/// seg.feed(MuxInput::Flush, Instant::ZERO).unwrap();   // trailing segment
 /// assert!(seg.poll().is_some());
 /// ```
 pub struct Segmenter {
@@ -684,7 +684,7 @@ impl Stage for Segmenter {
     type Out = MuxOutput;
     type Error = Error;
 
-    fn feed(&mut self, input: MuxInput, _now: Timestamp) -> Result<()> {
+    fn feed(&mut self, input: MuxInput, _now: Instant) -> Result<()> {
         match input {
             MuxInput::Sample { track, sample } => self.push_sample(track, sample),
             MuxInput::Discontinuity { .. } => {

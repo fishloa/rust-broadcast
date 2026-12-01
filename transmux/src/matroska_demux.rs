@@ -59,14 +59,13 @@
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
-use broadcast_common::Stage;
-use broadcast_common::stage::{Demand, Timestamp};
 use broadcast_core::Parse;
 use broadcast_core::damage::{Damage, DamageKind, DamagePolicy, Severity};
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::len::need_in;
+use broadcast_core::stage::Stage;
+use broadcast_core::stage::{Demand, Instant};
 use broadcast_core::timescale::{Rounding, Timescale, rescale_i64, rescale_u64};
-use broadcast_core::wire::be_u64;
 use broadcast_matroska::Limits;
 use broadcast_matroska::reader::{
     BlockStep, ByteRange, Mode, Reader, SegmentInfo, Source, Step, TrackInfo, Warning,
@@ -1142,7 +1141,7 @@ impl Stage for MatroskaDemux {
     type Out = DemuxEvent;
     type Error = Error;
 
-    fn feed(&mut self, input: Self::In<'_>, _now: Timestamp) -> Result<()> {
+    fn feed(&mut self, input: Self::In<'_>, _now: Instant) -> Result<()> {
         if let Some(err) = &self.poisoned {
             return Err(err.clone());
         }
@@ -1462,7 +1461,7 @@ fn opus_config(info: &TrackInfo) -> Result<CodecConfig> {
     if &cp[0..OPUS_HEAD_MAGIC.len()] != OPUS_HEAD_MAGIC {
         return Err(Error::InvalidValue(InvalidValue {
             field: "OpusHead magic",
-            value: be_u64(cp, 0, "Opus CodecPrivate (OpusHead)")?,
+            value: broadcast_core::wire::Reader::at(cp, 0).u64("Opus CodecPrivate (OpusHead)")?,
             reason: "Opus CodecPrivate does not start with the \"OpusHead\" signature",
         }));
     }
@@ -1699,7 +1698,7 @@ mod tests {
                         offset,
                         bytes: Bytes::copy_from_slice(slice),
                     },
-                    Timestamp::ZERO,
+                    Instant::ZERO,
                 )
                 .expect("feed");
         }

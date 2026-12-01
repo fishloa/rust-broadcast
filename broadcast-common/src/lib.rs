@@ -71,10 +71,8 @@ pub mod parity;
 pub mod range;
 pub mod range_request;
 pub mod seq;
-pub mod stage;
 pub mod time;
 pub mod timeouts;
-pub mod units;
 #[cfg(feature = "url")]
 pub mod url_ref;
 pub mod weighted_queue;
@@ -86,4 +84,3 @@ pub mod xml_chars;
 
 #[cfg(feature = "lang")]
 pub use lang::bcp47_language;
-pub use stage::{Demand, Stage, Timestamp};

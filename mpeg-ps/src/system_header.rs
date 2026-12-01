@@ -167,13 +167,17 @@ impl<'a> Parse<'a> for SystemHeader {
     fn parse(b: &'a [u8]) -> Result<Self> {
         need_in(b, PREFIX_LEN, "system_header prefix")?;
 
-        if broadcast_core::wire::u32_at(b, START_CODE_OFFSET) != SYSTEM_HEADER_START_CODE {
+        if broadcast_core::wire::Reader::at(b, START_CODE_OFFSET).u32("start_code")?
+            != SYSTEM_HEADER_START_CODE
+        {
             return Err(Error::BadSystemHeaderStartCode(
-                broadcast_core::wire::u32_at(b, START_CODE_OFFSET),
+                broadcast_core::wire::Reader::at(b, START_CODE_OFFSET).u32("start_code")?,
             ));
         }
 
-        let header_length = usize::from(broadcast_core::wire::u16_at(b, HEADER_LENGTH_OFFSET));
+        let header_length = usize::from(
+            broadcast_core::wire::Reader::at(b, HEADER_LENGTH_OFFSET).u16("header_length")?,
+        );
         let body_end = PREFIX_LEN + header_length;
         if b.len() < body_end {
             return Err(Error::HeaderLengthOverflow {
@@ -394,7 +398,7 @@ impl Serialize for SystemHeader {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(buf, total)?;
+        need_out(buf, total, "SystemHeader")?;
 
         // system_header_start_code
         buf[START_CODE_OFFSET..HEADER_LENGTH_OFFSET]

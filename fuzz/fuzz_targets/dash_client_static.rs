@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use dash_runtime::client::{Action, DashClient, Error, Failure, FailureClass, Output};
 use libfuzzer_sys::fuzz_target;
 use test_fixtures::fuzz::{
@@ -144,7 +144,7 @@ fuzz_target!(|data: &[u8]| {
     let mut now_us = 0u64;
 
     for _ in 0..STEP_BUDGET {
-        while let Some(a) = client.poll(Timestamp::from_micros(now_us)) {
+        while let Some(a) = client.poll(Instant::from_micros(now_us)) {
             assert!(!terminal, "an action after a terminal output");
             pending.push_back(a);
             assert!(pending.len() < PENDING_CAP, "unbounded requests");
@@ -186,23 +186,23 @@ fuzz_target!(|data: &[u8]| {
         let reply = answer(real, mode, aux, &mut tail_data);
         match (action.id(), reply) {
             (None, Answer::Body(b)) => {
-                if let Err(Error::Mpd(_)) = client.on_mpd(Timestamp::from_micros(now_us), &b) {
-                    client.retry_mpd(Timestamp::from_micros(now_us));
+                if let Err(Error::Mpd(_)) = client.on_mpd(Instant::from_micros(now_us), &b) {
+                    client.retry_mpd(Instant::from_micros(now_us));
                 }
             }
             (None, Answer::Fail(f)) => {
-                client.on_mpd_failure(Timestamp::from_micros(now_us), f);
-                client.retry_mpd(Timestamp::from_micros(now_us));
+                client.on_mpd_failure(Instant::from_micros(now_us), f);
+                client.retry_mpd(Instant::from_micros(now_us));
             }
             (Some(id), Answer::Fail(f)) => {
                 if let Ok(FailureClass::Retry { .. }) =
-                    client.on_failure(Timestamp::from_micros(now_us), id, f)
+                    client.on_failure(Instant::from_micros(now_us), id, f)
                 {
-                    client.retry(Timestamp::from_micros(now_us), id);
+                    client.retry(Instant::from_micros(now_us), id);
                 }
             }
             (Some(id), Answer::Body(b)) => {
-                deliver_resource(&mut client, Timestamp::from_micros(now_us), id, &b);
+                deliver_resource(&mut client, Instant::from_micros(now_us), id, &b);
             }
         }
         if terminal {

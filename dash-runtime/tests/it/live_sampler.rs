@@ -4,7 +4,7 @@
 use crate::common;
 use url::Url;
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use common::scenario::*;
 use common::synth::{Addressing, MPD_URL, Synth};
 use common::world::{MICROS, xs_datetime_ms};
@@ -12,8 +12,8 @@ use dash_runtime::client::{Action, DashClient, UtcMethod, UtcResponse};
 use dash_runtime::timing::utc_timing::UtcScheme;
 
 /// The test's microsecond clock as the client's `now`.
-fn now(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn now(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 fn element(scheme: &str, value: &str) -> String {

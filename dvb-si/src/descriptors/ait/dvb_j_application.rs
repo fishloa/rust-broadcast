@@ -73,7 +73,7 @@ impl Serialize for DvbJApplicationDescriptor<'_> {
             });
         }
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "DvbJApplicationDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, body_len)?;
         let mut pos = HEADER_LEN;
         for p in &self.parameters {

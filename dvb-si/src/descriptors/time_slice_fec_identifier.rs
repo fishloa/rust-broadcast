@@ -184,7 +184,7 @@ impl Serialize for TimeSliceFecIdentifierDescriptor<'_> {
             });
         }
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "TimeSliceFecIdentifierDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, FIXED_LEN + self.id_selector.len())?;
         buf[HEADER_LEN] = (u8::from(self.time_slicing) << TIME_SLICING_SHIFT)
             | (broadcast_core::len::fit_mask(self.mpe_fec, MPE_FEC_MASK, "mpe_fec")?

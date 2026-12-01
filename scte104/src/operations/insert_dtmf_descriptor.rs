@@ -54,7 +54,7 @@ impl Serialize for InsertDtmfDescriptor<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "InsertDtmfDescriptor")?;
         buf[0] = self.pre_roll;
         buf[1] = broadcast_core::len::fit_u8(
             self.dtmf_chars.len(),

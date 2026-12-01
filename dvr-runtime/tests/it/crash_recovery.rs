@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use bytes::Bytes;
 use dvr_runtime::layout::{ArchiveFile, SeedFile};
 use dvr_runtime::read::parse_period_playlist;
@@ -160,7 +160,7 @@ fn seg(seq: u32, secs: u64) -> SegmentCursorItem {
         ]),
         SegmentSeq::new(seq),
         Duration::from_secs(secs),
-        Timestamp::from_nanos(u64::from(seq) * 2_000_000_000),
+        Instant::from_nanos(u64::from(seq) * 2_000_000_000),
         false,
     ))
 }
@@ -186,11 +186,7 @@ fn removed(ops: &[StoreOp]) -> Vec<String> {
 }
 
 fn run(writer: &mut ArchiveWriter, store: &mut MemStore, item: &SegmentCursorItem) -> Vec<StoreOp> {
-    let plan = plan(
-        writer
-            .on_item(Timestamp::ZERO, None, item)
-            .expect("on_item"),
-    );
+    let plan = plan(writer.on_item(Instant::ZERO, None, item).expect("on_item"));
     let outcome = store.execute(&plan.ops);
     writer.complete(plan.id, outcome).expect("complete");
     plan.ops
@@ -208,7 +204,7 @@ fn a_crash_between_create_data_and_create_playlist_does_not_wedge_the_next_run()
     for q in 0..6 {
         let plan = plan(
             writer
-                .on_item(Timestamp::ZERO, None, &seg(q, 2))
+                .on_item(Instant::ZERO, None, &seg(q, 2))
                 .expect("on_item"),
         );
         if let Some(target) = create_data_target(&plan.ops) {
@@ -267,7 +263,7 @@ fn an_existing_file_at_the_last_number_exhausts_the_range_instead_of_looping() {
     assert_eq!(create_data_target(&first), Some(u32::MAX - 1));
     assert!(!writer.last_input_consumed());
     assert!(matches!(
-        writer.on_item(Timestamp::ZERO, None, &seg(0, 2)),
+        writer.on_item(Instant::ZERO, None, &seg(0, 2)),
         Err(ArchiveError::PeriodNumbersExhausted)
     ));
 }
@@ -311,7 +307,7 @@ fn a_period_orphaned_by_a_failed_roll_is_evicted_like_any_period() {
     run(&mut writer, &mut store, &seg(1, 2));
     let roll = plan(
         writer
-            .on_item(Timestamp::ZERO, None, &seg(2, 5))
+            .on_item(Instant::ZERO, None, &seg(2, 5))
             .expect("roll"),
     );
     let create_playlist = roll
@@ -362,7 +358,7 @@ fn a_crash_at_every_op_of_a_roll_leaves_a_readable_archive_and_a_working_restart
         run(&mut writer, &mut store, &seg(1, 2));
         let roll = plan(
             writer
-                .on_item(Timestamp::ZERO, None, &seg(2, 2))
+                .on_item(Instant::ZERO, None, &seg(2, 2))
                 .expect("roll"),
         );
         if crash >= roll.ops.len() {
@@ -390,7 +386,7 @@ fn a_crash_at_every_op_of_a_roll_leaves_a_readable_archive_and_a_working_restart
             .expect("inits");
         let next = plan(
             restarted
-                .on_item(Timestamp::ZERO, None, &seg(3, 2))
+                .on_item(Instant::ZERO, None, &seg(3, 2))
                 .expect("restart"),
         );
         let outcome = store.execute(&next.ops);
@@ -410,7 +406,7 @@ fn a_renamed_playlist_whose_directory_sync_failed_is_not_archived_twice() {
     run(&mut writer, &mut store, &seg(1, 2));
     let roll = plan(
         writer
-            .on_item(Timestamp::ZERO, None, &seg(2, 5))
+            .on_item(Instant::ZERO, None, &seg(2, 5))
             .expect("roll"),
     );
     let create_playlist = roll
@@ -444,7 +440,7 @@ fn a_renamed_playlist_whose_directory_sync_failed_is_not_archived_twice() {
     );
     assert!(matches!(
         writer
-            .on_item(Timestamp::ZERO, None, &seg(6, 2))
+            .on_item(Instant::ZERO, None, &seg(6, 2))
             .expect("next"),
         Step::Execute(_)
     ));
@@ -463,7 +459,7 @@ fn a_sequence_claimed_by_two_periods_is_scanned_once_from_the_earlier_period() {
     run(&mut writer, &mut store, &seg(1, 2));
     let roll = plan(
         writer
-            .on_item(Timestamp::ZERO, None, &seg(2, 5))
+            .on_item(Instant::ZERO, None, &seg(2, 5))
             .expect("roll"),
     );
     let create_playlist = roll

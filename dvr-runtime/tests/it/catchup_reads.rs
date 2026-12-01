@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use bytes::Bytes;
 use dvr_runtime::fs::FsArchive;
 use dvr_runtime::read::{
@@ -133,10 +133,9 @@ fn a_period_the_writer_closed_before_the_next_segment_is_closed() {
         SegmentSeq::new(1),
         Bytes::from(vec![0x49u8; 64]),
     )];
-    crate::support::poll_fed(&mut recorder, Timestamp::from_nanos(0), None, &inits)
-        .expect("segment");
+    crate::support::poll_fed(&mut recorder, Instant::from_nanos(0), None, &inits).expect("segment");
     recorder
-        .poll(Timestamp::from_nanos(5_000_000_000), None)
+        .poll(Instant::from_nanos(5_000_000_000), None)
         .expect("tick rolls the period");
     let archive = open(&root, "cam");
     let text = std::fs::read_to_string(root.join("cam").join("p0.m3u8")).expect("playlist");
@@ -165,7 +164,7 @@ fn a_tail_scan_reads_only_the_periods_its_window_needs() {
 
     let live = [LiveSegment::new(
         SegmentSeq::new(FIRST_SEQ + PERIODS),
-        Timestamp::ZERO,
+        Instant::ZERO,
         Duration::from_secs(2),
         (),
     )];
@@ -255,7 +254,7 @@ fn catchup_segments() -> Vec<CatchupSegment<u32>> {
     let archived = |seq: u32, period: u32, secs: u64| {
         CatchupSegment::new(
             SegmentSeq::new(seq),
-            Timestamp::from_nanos(secs * 1_000_000_000),
+            Instant::from_nanos(secs * 1_000_000_000),
             Duration::from_millis(2500),
         )
         .with_init(Some(InitRef::Archived {
@@ -269,7 +268,7 @@ fn catchup_segments() -> Vec<CatchupSegment<u32>> {
         archived(12, 1, 6).with_discontinuous(true),
         CatchupSegment::new(
             SegmentSeq::new(13),
-            Timestamp::from_nanos(9_000_000_000),
+            Instant::from_nanos(9_000_000_000),
             Duration::from_secs(4),
         )
         .with_init(Some(InitRef::Live(2))),

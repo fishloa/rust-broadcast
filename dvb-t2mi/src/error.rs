@@ -37,7 +37,7 @@ pub enum Error {
 
     /// A value (or a length) does not fit the wire field it is serialized into.
     #[error(transparent)]
-    FieldOverflow(#[from] broadcast_core::len::FieldOverflow),
+    FieldOverflow(#[from] broadcast_core::error::FieldOverflow),
 
     /// A length field disagrees with the bytes actually present.
     #[error(transparent)]

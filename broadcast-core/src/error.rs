@@ -53,6 +53,8 @@ pub struct OutputBufferTooSmall {
     pub need: usize,
     /// Actual size.
     pub have: usize,
+    /// Name of the type or field being serialized.
+    pub what: &'static str,
 }
 
 /// A value did not fit the wire field it is written to.
@@ -130,7 +132,7 @@ pub struct UnsupportedVersion {
     /// The structure carrying the version, e.g. "RTP", "emsg".
     pub what: &'static str,
     /// The version read.
-    pub found: u8,
+    pub found: u32,
 }
 
 /// A length field disagrees with the number of bytes actually present or
@@ -321,8 +323,8 @@ impl core::fmt::Display for OutputBufferTooSmall {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(
             f,
-            "output buffer too small: need {}, have {}",
-            self.need, self.have
+            "output buffer too small: need {}, have {} (while serializing {})",
+            self.need, self.have, self.what
         )
     }
 }
@@ -426,8 +428,13 @@ mod tests {
             "buffer too short: need 4 bytes, have 1 (while parsing PAT)"
         );
         assert_eq!(
-            OutputBufferTooSmall { need: 4, have: 1 }.to_string(),
-            "output buffer too small: need 4, have 1"
+            OutputBufferTooSmall {
+                need: 4,
+                have: 1,
+                what: "Frame"
+            }
+            .to_string(),
+            "output buffer too small: need 4, have 1 (while serializing Frame)"
         );
         assert_eq!(
             FieldOverflow {
@@ -522,7 +529,7 @@ mod tests {
     }
 
     #[test]
-    fn len_reexports_are_the_same_types() {
+    fn len_helpers_return_the_shared_kinds() {
         let e: BufferTooShort = crate::len::need_in(&[], 1, "x").unwrap_err();
         assert_eq!(
             e,
@@ -532,8 +539,16 @@ mod tests {
                 what: "x"
             }
         );
-        let o: OutputBufferTooSmall = crate::len::need_out(&[], 1).unwrap_err();
-        assert_eq!(o, OutputBufferTooSmall { need: 1, have: 0 });
+        let o: OutputBufferTooSmall =
+            crate::len::need_out(&[], 1, "len_helpers_return_the_shared_kinds").unwrap_err();
+        assert_eq!(
+            o,
+            OutputBufferTooSmall {
+                need: 1,
+                have: 0,
+                what: "len_helpers_return_the_shared_kinds"
+            }
+        );
         let _: FieldOverflow = crate::len::fit_bits(256, 8, "f").unwrap_err();
     }
 
@@ -560,7 +575,12 @@ mod tests {
         let cases: [(WireError, &str); 11] = [
             (short.into(), "buffer too short"),
             (
-                OutputBufferTooSmall { need: 2, have: 1 }.into(),
+                OutputBufferTooSmall {
+                    need: 2,
+                    have: 1,
+                    what: "every_kind_converts_into_wire_error_and_keeps_its_display",
+                }
+                .into(),
                 "output buffer too small",
             ),
             (

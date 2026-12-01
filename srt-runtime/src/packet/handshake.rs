@@ -439,19 +439,18 @@ impl HsExtMessage {
             }));
         }
         Ok(HsExtMessage {
-            srt_version: broadcast_core::wire::u32_at(bytes, 0),
-            srt_flags: HandshakeExtensionMessageFlags(broadcast_core::wire::u32_at(
-                bytes,
-                HS_EXT_FLAGS_OFFSET,
+            srt_version: broadcast_core::wire::Reader::at(bytes, 0).u32("srt_version")?,
+            srt_flags: HandshakeExtensionMessageFlags(
+                broadcast_core::wire::Reader::at(bytes, HS_EXT_FLAGS_OFFSET).u32("srt_flags")?,
+            ),
+            receiver_tsbpd_delay: Duration::from_millis(u64::from(
+                broadcast_core::wire::Reader::at(bytes, HS_EXT_RECEIVER_DELAY_OFFSET)
+                    .u16("receiver_tsbpd_delay")?,
             )),
-            receiver_tsbpd_delay: Duration::from_millis(u64::from(broadcast_core::wire::u16_at(
-                bytes,
-                HS_EXT_RECEIVER_DELAY_OFFSET,
-            ))),
-            sender_tsbpd_delay: Duration::from_millis(u64::from(broadcast_core::wire::u16_at(
-                bytes,
-                HS_EXT_SENDER_DELAY_OFFSET,
-            ))),
+            sender_tsbpd_delay: Duration::from_millis(u64::from(
+                broadcast_core::wire::Reader::at(bytes, HS_EXT_SENDER_DELAY_OFFSET)
+                    .u16("sender_tsbpd_delay")?,
+            )),
         })
     }
 
@@ -494,6 +493,7 @@ impl broadcast_core::Serialize for HsExtMessage {
             return Err(crate::Error::OutputBufferTooSmall(OutputBufferTooSmall {
                 need: HS_EXT_MESSAGE_LEN,
                 have: buf.len(),
+                what: "HsExtMessage",
             }));
         }
         buf[..HS_EXT_MESSAGE_LEN].copy_from_slice(&self.to_bytes());
@@ -617,8 +617,9 @@ impl GroupMembershipExtension {
                 what: "group membership extension",
             }));
         }
-        let group_id = broadcast_core::wire::u32_at(bytes, 0);
-        let word1 = broadcast_core::wire::u32_at(bytes, GROUP_MEMBERSHIP_FIELDS_OFFSET);
+        let group_id = broadcast_core::wire::Reader::at(bytes, 0).u32("group_id")?;
+        let word1 =
+            broadcast_core::wire::Reader::at(bytes, GROUP_MEMBERSHIP_FIELDS_OFFSET).u32("word1")?;
         Ok(GroupMembershipExtension {
             group_id,
             group_type: GroupType::from_bits((word1 >> GROUP_TYPE_SHIFT) as u8),
@@ -659,6 +660,7 @@ impl broadcast_core::Serialize for GroupMembershipExtension {
             return Err(crate::Error::OutputBufferTooSmall(OutputBufferTooSmall {
                 need: GROUP_MEMBERSHIP_EXT_LEN,
                 have: buf.len(),
+                what: "GroupMembershipExtension",
             }));
         }
         buf[..GROUP_MEMBERSHIP_EXT_LEN].copy_from_slice(&self.to_bytes());
@@ -798,8 +800,9 @@ impl<'a> HandshakeExtensions<'a> {
                     what: "handshake extension block header",
                 }));
             }
-            let ext_type_bits = broadcast_core::wire::u16_at(rest, 0);
-            let ext_len_words = broadcast_core::wire::u16_at(rest, HS_EXT_BLOCK_LEN_OFFSET);
+            let ext_type_bits = broadcast_core::wire::Reader::at(rest, 0).u16("ext_type_bits")?;
+            let ext_len_words = broadcast_core::wire::Reader::at(rest, HS_EXT_BLOCK_LEN_OFFSET)
+                .u16("ext_len_words")?;
             let ext_len_bytes = usize::from(ext_len_words) * HANDSHAKE_EXT_WORD_LEN;
             if rest.len() < HANDSHAKE_EXT_BLOCK_HEADER_LEN + ext_len_bytes {
                 return Err(Error::ExtensionOverrun {
@@ -859,20 +862,28 @@ impl<'a> HandshakePacket<'a> {
         cif: &'a [u8],
     ) -> Result<Self> {
         need_in(cif, HANDSHAKE_CIF_FIXED_LEN, "handshake CIF")?;
-        let version = broadcast_core::wire::u32_at(cif, 0);
-        let word1 = broadcast_core::wire::u32_at(cif, CIF_ENCRYPTION_OFFSET);
+        let version = broadcast_core::wire::Reader::at(cif, 0).u32("version")?;
+        let word1 = broadcast_core::wire::Reader::at(cif, CIF_ENCRYPTION_OFFSET).u32("word1")?;
         let encryption_field = EncryptionField::from_bits((word1 >> CIF_ENCRYPTION_SHIFT) as u16);
         let extension_field = HandshakeExtensionFlags((word1 & CIF_EXTENSION_MASK) as u16);
-        let initial_seq_number = broadcast_core::wire::u32_at(cif, CIF_INITIAL_SEQ_OFFSET);
-        let mtu = broadcast_core::wire::u32_at(cif, CIF_MTU_OFFSET);
-        let max_flow_window_size = broadcast_core::wire::u32_at(cif, CIF_FLOW_WINDOW_OFFSET);
-        let handshake_type =
-            HandshakeType::from_bits(broadcast_core::wire::u32_at(cif, CIF_HANDSHAKE_TYPE_OFFSET));
-        let srt_socket_id = broadcast_core::wire::u32_at(cif, CIF_SOCKET_ID_OFFSET);
-        let syn_cookie = broadcast_core::wire::u32_at(cif, CIF_SYN_COOKIE_OFFSET);
+        let initial_seq_number = broadcast_core::wire::Reader::at(cif, CIF_INITIAL_SEQ_OFFSET)
+            .u32("initial_seq_number")?;
+        let mtu = broadcast_core::wire::Reader::at(cif, CIF_MTU_OFFSET).u32("mtu")?;
+        let max_flow_window_size = broadcast_core::wire::Reader::at(cif, CIF_FLOW_WINDOW_OFFSET)
+            .u32("max_flow_window_size")?;
+        let handshake_type = HandshakeType::from_bits(
+            broadcast_core::wire::Reader::at(cif, CIF_HANDSHAKE_TYPE_OFFSET)
+                .u32("HandshakeType")?,
+        );
+        let srt_socket_id =
+            broadcast_core::wire::Reader::at(cif, CIF_SOCKET_ID_OFFSET).u32("srt_socket_id")?;
+        let syn_cookie =
+            broadcast_core::wire::Reader::at(cif, CIF_SYN_COOKIE_OFFSET).u32("syn_cookie")?;
         let mut peer_ip = [0u32; PEER_IP_WORDS];
         for (word, slot) in peer_ip.iter_mut().enumerate() {
-            *slot = broadcast_core::wire::u32_at(cif, CIF_PEER_IP_OFFSET + word * IPV4_ADDR_LEN);
+            *slot =
+                broadcast_core::wire::Reader::at(cif, CIF_PEER_IP_OFFSET + word * IPV4_ADDR_LEN)
+                    .u32("parse_cif")?;
         }
         let extensions = HandshakeExtensions::parse(&cif[HANDSHAKE_CIF_FIXED_LEN..])?;
         Ok(HandshakePacket {

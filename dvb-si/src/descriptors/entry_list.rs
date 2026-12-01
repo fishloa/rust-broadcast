@@ -135,7 +135,7 @@ pub(crate) fn write_masked<const N: usize, A: Octets<N>>(
 ) -> Result<usize> {
     check_trailing(tag, trailing, N)?;
     let len = HEADER_LEN + N + addrs.len() * N + trailing.len();
-    need_out(buf, len)?;
+    need_out(buf, len, "write_masked")?;
     write_descriptor_header(buf, tag, len - HEADER_LEN)?;
     buf[HEADER_LEN..HEADER_LEN + N].copy_from_slice(&mask.to_octets());
     let mut off = HEADER_LEN + N;
@@ -166,7 +166,7 @@ pub(crate) fn write_list<const E: usize, T: Entry<E>>(
 ) -> Result<usize> {
     check_trailing(tag, trailing, E)?;
     let len = HEADER_LEN + entries.len() * E + trailing.len();
-    need_out(buf, len)?;
+    need_out(buf, len, "write_list")?;
     write_descriptor_header(buf, tag, len - HEADER_LEN)?;
     write_entries(buf, HEADER_LEN, entries, trailing);
     Ok(len)

@@ -19,7 +19,7 @@
 //!
 //! The demux spoke is the streaming container stage (container →
 //! [`DemuxEvent`] stream). Every muxer, segmenter, transform and
-//! protection pass is a [`Stage`](broadcast_common::Stage) over
+//! protection pass is a [`Stage`](broadcast_core::stage::Stage) over
 //! [`mux_stage`]'s one vocabulary: [`mux_stage::MuxInput`] in,
 //! [`mux_stage::MuxOutput`] out. Nothing holds the samples it converts.
 //!

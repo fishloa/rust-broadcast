@@ -19,7 +19,7 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::get;
 use broadcast_client::ErrorKind;
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use media_plane::ProgramId;
 use media_plane::ingress::HandshakePolicy;
 use media_plane::trunk::SampleCursorItem;
@@ -103,7 +103,7 @@ async fn sample_trace(fixture: &str) -> String {
         .with_segment_capacity(nz(RING))
         .with_event_capacity(nz(RING))
         .with_part_capacity(nz(RING));
-    let handshake = HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX));
+    let handshake = HandshakePolicy::establish_by(Instant::from_nanos(u64::MAX));
     let result = tokio::time::timeout(
         PULL_CEILING,
         run_with_clock(

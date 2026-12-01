@@ -375,14 +375,14 @@ pub fn write_box_header(
     need: usize,
 ) -> Result<usize> {
     if force_largesize() || (need as u64) > u32::MAX as u64 {
-        need_out(buf, BOX_HEADER_LARGESIZE_SIZE)?;
+        need_out(buf, BOX_HEADER_LARGESIZE_SIZE, "box")?;
         buf[0..BOX_TYPE_SIZE].copy_from_slice(&SIZE_INDICATES_LARGESIZE.to_be_bytes());
         buf[BOX_TYPE_RANGE].copy_from_slice(fourcc);
         buf[LARGESIZE_OFFSET..BOX_HEADER_LARGESIZE_SIZE]
             .copy_from_slice(&(need as u64).to_be_bytes());
         Ok(BOX_HEADER_LARGESIZE_SIZE)
     } else {
-        need_out(buf, BOX_HEADER_MIN_SIZE)?;
+        need_out(buf, BOX_HEADER_MIN_SIZE, "box")?;
         let size = broadcast_core::len::fit_u32(need, "box size")?;
         buf[0..BOX_TYPE_SIZE].copy_from_slice(&size.to_be_bytes());
         buf[BOX_TYPE_RANGE].copy_from_slice(fourcc);
@@ -403,14 +403,14 @@ pub fn write_full_box_header(
 ) -> Result<usize> {
     let mut c = if compact {
         let size = broadcast_core::len::fit_u32(need, "box size")?;
-        need_out(buf, BOX_HEADER_MIN_SIZE)?;
+        need_out(buf, BOX_HEADER_MIN_SIZE, "box")?;
         buf[0..BOX_TYPE_SIZE].copy_from_slice(&size.to_be_bytes());
         buf[BOX_TYPE_RANGE].copy_from_slice(fourcc);
         BOX_HEADER_MIN_SIZE
     } else {
         write_box_header(buf, fourcc, need)?
     };
-    need_out(buf, c + FULLBOX_EXTRA_SIZE)?;
+    need_out(buf, c + FULLBOX_EXTRA_SIZE, "box")?;
     buf[c] = version;
     c += 1;
     let fb = flags.to_be_bytes();
@@ -543,7 +543,7 @@ impl Serialize for BoxHeader {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.header_size();
-        need_out(buf, need)?;
+        need_out(buf, need, "BoxHeader")?;
 
         // Write size in the form the header was parsed/constructed with, never
         // re-derived from `size`: a header that came off the wire as
@@ -668,7 +668,7 @@ impl Serialize for FullBoxHeader {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let base_len = self.box_header.serialized_len();
         let need = base_len + FULLBOX_EXTRA_SIZE;
-        need_out(buf, need)?;
+        need_out(buf, need, "FullBoxHeader")?;
 
         let cursor = self.box_header.serialize_into(buf)?;
         buf[cursor] = self.version;
@@ -1702,7 +1702,11 @@ mod largesize_tests {
         let err = write_box_header(&mut buf, b"stts", 1usize << 32).unwrap_err();
         assert!(matches!(
             err,
-            Error::OutputBufferTooSmall(OutputBufferTooSmall { need: 16, have: 12 })
+            Error::OutputBufferTooSmall(OutputBufferTooSmall {
+                need: 16,
+                have: 12,
+                what: "box"
+            })
         ));
     }
 

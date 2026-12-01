@@ -117,11 +117,12 @@ impl DropReqPacket {
             message_number,
             timestamp,
             dest_socket_id,
-            first_seq: SeqNo::from_wire_masked(broadcast_core::wire::u32_at(cif, 0)),
-            last_seq: SeqNo::from_wire_masked(broadcast_core::wire::u32_at(
-                cif,
-                DROP_REQ_LAST_SEQ_OFFSET,
-            )),
+            first_seq: SeqNo::from_wire_masked(
+                broadcast_core::wire::Reader::at(cif, 0).u32("first_seq")?,
+            ),
+            last_seq: SeqNo::from_wire_masked(
+                broadcast_core::wire::Reader::at(cif, DROP_REQ_LAST_SEQ_OFFSET).u32("last_seq")?,
+            ),
         })
     }
 

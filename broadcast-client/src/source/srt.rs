@@ -10,7 +10,7 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use srt_runtime::HandshakeConfig;
 use srt_runtime::link::{
     CallerLink, CallerParams, Delivered, DeliveredItem, KEY_LEN, LinkCounts, LinkEnd, LinkTimers,
@@ -177,9 +177,9 @@ impl SrtCaller {
         self.collect(delivered);
     }
 
-    pub(crate) fn next_deadline(&self, now_us: u64) -> Option<Timestamp> {
+    pub(crate) fn next_deadline(&self, now_us: u64) -> Option<Instant> {
         let link = self.link.as_ref()?;
-        Some(Timestamp::from_micros(link.next_deadline_us(now_us)?))
+        Some(Instant::from_micros(link.next_deadline_us(now_us)?))
     }
 
     /// The `SHUTDOWN` datagram telling the peer this side is leaving, once the connection is up.

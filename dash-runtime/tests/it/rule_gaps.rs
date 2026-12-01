@@ -28,8 +28,8 @@ fn utc(us: i128) -> jiff::Timestamp {
     .unwrap()
 }
 
-fn mono(us: u64) -> broadcast_common::stage::Timestamp {
-    broadcast_common::stage::Timestamp::from_micros(us)
+fn mono(us: u64) -> broadcast_core::stage::Instant {
+    broadcast_core::stage::Instant::from_micros(us)
 }
 
 fn secs(n: i128) -> Duration {

@@ -1745,7 +1745,126 @@ pub struct Route {
     /// carry it today; every other input keeps the default until its own route
     /// type carries the policy.
     #[serde(default)]
-    pub damage_policy: broadcast_core::damage::DamagePolicy,
+    pub damage_policy: DamagePolicyConfig,
+}
+
+/// What a route does with one damage report: `"report"` keeps ingesting and
+/// publishes it, `"fail"` ends the input's run at the report.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+pub enum DispositionConfig {
+    /// Continue and publish the report.
+    #[default]
+    Report,
+    /// End the run at the report.
+    Fail,
+}
+
+/// The kinds of damage a route's policy can name.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub enum DamageKindConfig {
+    /// Metadata was skipped.
+    MetadataSkipped,
+    /// Metadata was carried uninterpreted.
+    MetadataUninterpreted,
+    /// A media unit was dropped.
+    MediaUnitDropped,
+    /// A media unit was damaged.
+    MediaUnitDamaged,
+    /// The reader resynchronised.
+    Resynchronised,
+    /// The input was truncated.
+    InputTruncated,
+    /// A timeline was repaired.
+    TimelineRepaired,
+    /// A track was dropped.
+    TrackDropped,
+    /// A limit was reached.
+    LimitReached,
+}
+
+impl DispositionConfig {
+    /// The configuration token.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Report => "Report",
+            Self::Fail => "Fail",
+        }
+    }
+}
+broadcast_core::impl_spec_display!(DispositionConfig);
+
+impl DamageKindConfig {
+    /// The configuration token.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::MetadataSkipped => "MetadataSkipped",
+            Self::MetadataUninterpreted => "MetadataUninterpreted",
+            Self::MediaUnitDropped => "MediaUnitDropped",
+            Self::MediaUnitDamaged => "MediaUnitDamaged",
+            Self::Resynchronised => "Resynchronised",
+            Self::InputTruncated => "InputTruncated",
+            Self::TimelineRepaired => "TimelineRepaired",
+            Self::TrackDropped => "TrackDropped",
+            Self::LimitReached => "LimitReached",
+        }
+    }
+}
+broadcast_core::impl_spec_display!(DamageKindConfig);
+
+/// A route's damage policy as it is written in the JSON configuration; the
+/// config maps it to `broadcast_core::damage::DamagePolicy`, which carries no
+/// config format of its own.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct DamagePolicyConfig {
+    /// What every informational report means.
+    pub informational: DispositionConfig,
+    /// What every degraded report means.
+    pub degraded: DispositionConfig,
+    /// Per-kind overrides, applied after the severities.
+    pub kinds: Vec<(DamageKindConfig, DispositionConfig)>,
+}
+
+impl DamagePolicyConfig {
+    /// Set what every degraded report means.
+    #[must_use]
+    pub fn with_degraded(mut self, disposition: DispositionConfig) -> Self {
+        self.degraded = disposition;
+        self
+    }
+
+    /// The policy this configuration states.
+    #[must_use]
+    pub fn policy(&self) -> broadcast_core::damage::DamagePolicy {
+        use broadcast_core::damage::{DamageKind, Disposition, Severity};
+        let disposition = |d: DispositionConfig| match d {
+            DispositionConfig::Report => Disposition::Report,
+            DispositionConfig::Fail => Disposition::Fail,
+        };
+        let kind = |k: DamageKindConfig| match k {
+            DamageKindConfig::MetadataSkipped => DamageKind::MetadataSkipped,
+            DamageKindConfig::MetadataUninterpreted => DamageKind::MetadataUninterpreted,
+            DamageKindConfig::MediaUnitDropped => DamageKind::MediaUnitDropped,
+            DamageKindConfig::MediaUnitDamaged => DamageKind::MediaUnitDamaged,
+            DamageKindConfig::Resynchronised => DamageKind::Resynchronised,
+            DamageKindConfig::InputTruncated => DamageKind::InputTruncated,
+            DamageKindConfig::TimelineRepaired => DamageKind::TimelineRepaired,
+            DamageKindConfig::TrackDropped => DamageKind::TrackDropped,
+            DamageKindConfig::LimitReached => DamageKind::LimitReached,
+        };
+        let mut policy = broadcast_core::damage::DamagePolicy::new()
+            .set_severity(Severity::Informational, disposition(self.informational))
+            .set_severity(Severity::Degraded, disposition(self.degraded));
+        for (k, d) in &self.kinds {
+            policy = policy.set_kind(kind(*k), disposition(*d));
+        }
+        policy
+    }
 }
 
 pub use media_plane::segmenter::program::{
@@ -3257,6 +3376,7 @@ mod damage_policy_config_tests {
         assert_eq!(
             route
                 .damage_policy
+                .policy()
                 .decision(&broadcast_core::damage::Damage::new(
                     broadcast_core::damage::DamageKind::MediaUnitDropped,
                     broadcast_core::damage::Severity::Degraded,
@@ -3272,6 +3392,7 @@ mod damage_policy_config_tests {
         assert_eq!(
             route
                 .damage_policy
+                .policy()
                 .decision(&broadcast_core::damage::Damage::new(
                     broadcast_core::damage::DamageKind::MediaUnitDropped,
                     broadcast_core::damage::Severity::Degraded,

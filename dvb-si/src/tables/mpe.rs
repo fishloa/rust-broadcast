@@ -311,19 +311,19 @@ impl Serialize for MpeDatagramSection<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "MpeDatagramSection")?;
 
         // 2-bit scrambling fields must fit; reject over-range values rather
         // than silently truncating (mirrors cit/sdt guarding derived fields).
         if self.payload_scrambling_control > SCRAMBLING_CONTROL_MASK {
-            return Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: "payload_scrambling_control",
                 value: u64::from(self.payload_scrambling_control),
                 max: u64::from(SCRAMBLING_CONTROL_MASK),
             }));
         }
         if self.address_scrambling_control > SCRAMBLING_CONTROL_MASK {
-            return Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: "address_scrambling_control",
                 value: u64::from(self.address_scrambling_control),
                 max: u64::from(SCRAMBLING_CONTROL_MASK),
@@ -584,7 +584,7 @@ mod tests {
         let mut buf = vec![0u8; sec.serialized_len()];
         assert_eq!(
             sec.serialize_into(&mut buf).unwrap_err(),
-            Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+            Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: "payload_scrambling_control",
                 value: 4,
                 max: 3,

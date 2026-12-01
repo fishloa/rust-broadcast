@@ -140,7 +140,7 @@ impl broadcast_core::Serialize for ToneMapImage {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ToneMapImage")?;
         buf[0] = self.version;
         buf[1..need].copy_from_slice(&self.gain_map_metadata);
         Ok(need)
@@ -379,7 +379,7 @@ impl broadcast_core::Serialize for ColourFormatEnhancement {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ColourFormatEnhancement")?;
         buf[0] = self.version;
         let mut writer = BitBuf::new();
         for input in &self.inputs {

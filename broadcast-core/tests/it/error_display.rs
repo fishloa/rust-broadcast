@@ -27,8 +27,13 @@ fn buffer_too_short_display() {
 #[test]
 fn output_buffer_too_small_display() {
     assert_eq!(
-        OutputBufferTooSmall { need: 4, have: 1 }.to_string(),
-        "output buffer too small: need 4, have 1"
+        OutputBufferTooSmall {
+            need: 4,
+            have: 1,
+            what: "Frame"
+        }
+        .to_string(),
+        "output buffer too small: need 4, have 1 (while serializing Frame)"
     );
 }
 

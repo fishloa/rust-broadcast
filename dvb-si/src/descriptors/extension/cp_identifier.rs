@@ -47,7 +47,7 @@ impl Serialize for CpIdentifier {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "CpIdentifier")?;
         for (i, id) in self.cp_system_ids.iter().enumerate() {
             buf[i * CP_SYSTEM_ID_LEN..i * CP_SYSTEM_ID_LEN + CP_SYSTEM_ID_LEN]
                 .copy_from_slice(&id.to_be_bytes());

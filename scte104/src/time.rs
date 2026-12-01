@@ -63,7 +63,7 @@ impl Serialize for Time {
         TIME_LEN
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, TIME_LEN)?;
+        need_out(buf, TIME_LEN, "Time")?;
         buf[0..4].copy_from_slice(&self.seconds.to_be_bytes());
         buf[4..8].copy_from_slice(&self.microseconds.to_be_bytes());
         Ok(TIME_LEN)
@@ -121,7 +121,7 @@ impl Serialize for SpliceScheduleTime {
         SCHEDULE_TIME_LEN
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, SCHEDULE_TIME_LEN)?;
+        need_out(buf, SCHEDULE_TIME_LEN, "SpliceScheduleTime")?;
         buf[0..4].copy_from_slice(&self.seconds.to_be_bytes());
         Ok(SCHEDULE_TIME_LEN)
     }
@@ -302,7 +302,7 @@ impl Serialize for Timestamp {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "Timestamp")?;
         match self {
             Self::None => {
                 buf[TIME_TYPE_OFFSET] = TIME_TYPE_NONE;

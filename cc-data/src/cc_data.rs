@@ -244,7 +244,7 @@ impl Serialize for CcData {
             return Err(Error::TooManyTriplets(self.triplets.len()));
         }
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "CcData")?;
         // process_em_data_flag, process_cc_data_flag, additional_data_flag,
         // cc_count (<= MAX_CC_COUNT, checked above).
         let cc_count = self.triplets.len() as u8;

@@ -73,9 +73,9 @@ use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec::Vec;
 use core::num::NonZeroU32;
 
-use broadcast_common::Stage;
-use broadcast_common::stage::Timestamp;
 use broadcast_core::damage::{ByteRange, Damage, DamageKind, DamagePolicy, Severity};
+use broadcast_core::stage::Instant;
+use broadcast_core::stage::Stage;
 use broadcast_core::timescale::Timescale;
 use mpeg_ps::private_stream::{PrivateStream1Header, SubstreamId};
 use mpeg_ps::{PsEvent, PsScanner};
@@ -386,7 +386,7 @@ impl Stage for StreamingPsDemux {
     type Out = DemuxEvent;
     type Error = Error;
 
-    fn feed(&mut self, input: &'_ [u8], _now: Timestamp) -> Result<()> {
+    fn feed(&mut self, input: &'_ [u8], _now: Instant) -> Result<()> {
         if self.finished {
             return Ok(());
         }
@@ -1926,7 +1926,7 @@ mod h264_config_tests {
     fn drive(data: &[u8]) -> Vec<DemuxEvent> {
         let mut demux = StreamingPsDemux::new(test_limits());
         demux
-            .feed(data, broadcast_common::stage::Timestamp::ZERO)
+            .feed(data, broadcast_core::stage::Instant::ZERO)
             .expect("feed");
         demux.finish().expect("finish");
         let mut events = Vec::new();
@@ -2231,7 +2231,7 @@ mod private1_tests {
     fn drive(data: &[u8]) -> Vec<DemuxEvent> {
         let mut demux = StreamingPsDemux::new(test_limits());
         demux
-            .feed(data, broadcast_common::stage::Timestamp::ZERO)
+            .feed(data, broadcast_core::stage::Instant::ZERO)
             .expect("feed");
         demux.finish().expect("finish");
         let mut events = Vec::new();

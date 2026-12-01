@@ -11,7 +11,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use broadcast_hls::PartIndex as HlsPartIndex;
 use bytes::Bytes;
 use hls_runtime::server::{
@@ -65,7 +65,7 @@ fn publish_at(writer: &SegmentWriter, seq: u32, secs: u64, discontinuous: bool, 
             Bytes::from(vec![u8::try_from(seq).unwrap(); 8]),
             SegmentSeq::new(seq),
             Duration::from_secs(secs),
-            Timestamp::from_nanos(start_ns),
+            Instant::from_nanos(start_ns),
             discontinuous,
         ))
         .expect("monotonic sequence");
@@ -83,8 +83,8 @@ fn publish_part(writer: &SegmentWriter, seq: u32, idx: u32) {
 
 fn playlist(origin: &HlsOrigin) -> String {
     let (now, policy) = (
-        Timestamp::from_nanos(0),
-        AwaitPolicy::new(Timestamp::from_nanos(60_000_000_000)),
+        Instant::from_nanos(0),
+        AwaitPolicy::new(Instant::from_nanos(60_000_000_000)),
     );
     match origin.resolve(
         HlsRequest::Playlist {

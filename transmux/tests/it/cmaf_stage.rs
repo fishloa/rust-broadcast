@@ -1,7 +1,7 @@
 //! `CmafMuxStage`: one init, then one segment per fragment cut, with each
 //! track's `tfdt` continuing across fragments.
 
-use broadcast_common::{Stage, Timestamp};
+use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::Timescale;
 use transmux::ir::CodecConfig;
 use transmux::mux_stage::{MuxInput, MuxOutput};
@@ -59,7 +59,7 @@ fn fragments_continue_each_tracks_tfdt() {
         test_harness::isobmff_limits(),
     );
     stage
-        .feed(MuxInput::Track(Box::new(spec)), Timestamp::ZERO)
+        .feed(MuxInput::Track(Box::new(spec)), Instant::ZERO)
         .expect("announce");
     for index in 0..10 {
         stage
@@ -68,7 +68,7 @@ fn fragments_continue_each_tracks_tfdt() {
                     track,
                     sample: sample(index * 100),
                 },
-                Timestamp::ZERO,
+                Instant::ZERO,
             )
             .expect("sample");
     }

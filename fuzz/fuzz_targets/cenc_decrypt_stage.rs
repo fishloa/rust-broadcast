@@ -1,7 +1,7 @@
 #![no_main]
 
 use alloc::sync::Arc;
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::stage::{Stage, Instant};
 use bytes::Bytes;
 use isobmff::cenc::{SubSampleEntry, TrackEncryptionBox};
 use libfuzzer_sys::fuzz_target;
@@ -68,7 +68,7 @@ fuzz_target!(|data: &[u8]| {
         ConstantIvSenc::default(),
     ));
     let mut stage = CencDecryptStage::new(KeyMap::new().with_key(kid, key), 1 << 20);
-    let _ = stage.feed(MuxInput::Track(Box::new(spec)), Timestamp::ZERO);
+    let _ = stage.feed(MuxInput::Track(Box::new(spec)), Instant::ZERO);
     let mut sample = match Sample::new(data.to_vec(), Some(0), Some(0), Some(1), true) {
         Ok(sample) => sample,
         Err(_) => return,
@@ -93,7 +93,7 @@ fuzz_target!(|data: &[u8]| {
             track: TrackId::new(1),
             sample,
         },
-        Timestamp::ZERO,
+        Instant::ZERO,
     );
     let _ = stage.finish();
     while stage.poll().is_some() {}

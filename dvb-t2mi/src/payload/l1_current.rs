@@ -154,7 +154,7 @@ impl Serialize for L1CurrentPayload<'_> {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize, crate::error::Error> {
-        need_out(buf, self.serialized_len())?;
+        need_out(buf, self.serialized_len(), "L1CurrentPayload")?;
 
         buf[0] = self.frame_idx;
         buf[FREQ_SOURCE_BYTE_OFFSET] =

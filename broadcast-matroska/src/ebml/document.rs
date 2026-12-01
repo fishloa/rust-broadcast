@@ -417,6 +417,7 @@ fn write_master<T: Serialize<Error = Error>>(
             broadcast_core::error::OutputBufferTooSmall {
                 need: used + child.serialized_len(),
                 have,
+                what: "write_master",
             },
         ))?;
         used += child.serialize_into(rest)?;

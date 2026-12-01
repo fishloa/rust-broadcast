@@ -56,9 +56,13 @@ fn every_isobmff_error_maps_to_its_transmux_variant() {
             "box size 4 is smaller than header (8 bytes)",
         ),
         (
-            I::OutputBufferTooSmall(OutputBufferTooSmall { need: 8, have: 4 }),
+            I::OutputBufferTooSmall(OutputBufferTooSmall {
+                need: 8,
+                have: 4,
+                what: "box",
+            }),
             |e| matches!(e, T::OutputBufferTooSmall(_)),
-            "output buffer too small: need 8, have 4",
+            "output buffer too small: need 8, have 4 (while serializing box)",
         ),
         (
             I::InvalidValue(InvalidValue {

@@ -12,7 +12,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use bytes::Bytes;
 use hls_runtime::server::{
     BlockingQuery, DEFAULT_TRACK_ID, HlsBody, HlsOrigin, HlsOriginConfig, HlsRequest,
@@ -90,7 +90,7 @@ fn publish(writer: &SegmentWriter, seq: u32, secs: u64, discontinuous: bool, byt
             Bytes::copy_from_slice(bytes),
             SegmentSeq::new(seq),
             Duration::from_secs(secs),
-            Timestamp::from_nanos(0),
+            Instant::from_nanos(0),
             discontinuous,
         ))
         .expect("monotonic sequence");
@@ -98,8 +98,8 @@ fn publish(writer: &SegmentWriter, seq: u32, secs: u64, discontinuous: bool, byt
 
 fn playlist(origin: &HlsOrigin, skip: Option<SkipDirective>) -> String {
     let (now, policy) = (
-        Timestamp::from_nanos(0),
-        AwaitPolicy::new(Timestamp::from_nanos(60_000_000_000)),
+        Instant::from_nanos(0),
+        AwaitPolicy::new(Instant::from_nanos(60_000_000_000)),
     );
     match origin.resolve(
         HlsRequest::Playlist {
@@ -122,8 +122,8 @@ fn playlist(origin: &HlsOrigin, skip: Option<SkipDirective>) -> String {
 
 fn iframe_playlist(origin: &HlsOrigin) -> String {
     let (now, policy) = (
-        Timestamp::from_nanos(0),
-        AwaitPolicy::new(Timestamp::from_nanos(60_000_000_000)),
+        Instant::from_nanos(0),
+        AwaitPolicy::new(Instant::from_nanos(60_000_000_000)),
     );
     match origin.resolve(
         HlsRequest::IFramePlaylist {
@@ -358,8 +358,8 @@ fn publish_part(writer: &SegmentWriter, seq: u32, idx: u32) {
 
 fn playlist_query(origin: &HlsOrigin, msn: u64, part: Option<u32>) -> EgressResponse<HlsBody> {
     let (now, policy) = (
-        Timestamp::from_nanos(0),
-        AwaitPolicy::new(Timestamp::from_nanos(60_000_000_000)),
+        Instant::from_nanos(0),
+        AwaitPolicy::new(Instant::from_nanos(60_000_000_000)),
     );
     origin.resolve(
         HlsRequest::Playlist {
@@ -416,8 +416,8 @@ fn iframe_playlist_accepts_a_reload_at_the_abuse_bound() {
 
     let reload = |msn: u64| {
         let (now, policy) = (
-            Timestamp::from_nanos(0),
-            AwaitPolicy::new(Timestamp::from_nanos(60_000_000_000)),
+            Instant::from_nanos(0),
+            AwaitPolicy::new(Instant::from_nanos(60_000_000_000)),
         );
         origin.resolve(
             HlsRequest::IFramePlaylist {

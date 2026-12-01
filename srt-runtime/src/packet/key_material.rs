@@ -367,7 +367,7 @@ impl<'a> KeyMaterial<'a> {
     /// packet's CIF).
     pub fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, FIXED_HEADER_LEN, "key material fixed header")?;
-        let word0 = broadcast_core::wire::u32_at(bytes, 0);
+        let word0 = broadcast_core::wire::Reader::at(bytes, 0).u32("word0")?;
         let s = (word0 >> S_SHIFT) as u8;
         let v = ((word0 >> V_SHIFT) & V_MASK) as u8;
         let pt = ((word0 >> PT_SHIFT) & PT_MASK) as u8;
@@ -418,9 +418,9 @@ impl<'a> KeyMaterial<'a> {
             });
         }
 
-        let keki = broadcast_core::wire::u32_at(bytes, KEKI_OFFSET);
+        let keki = broadcast_core::wire::Reader::at(bytes, KEKI_OFFSET).u32("keki")?;
 
-        let word2 = broadcast_core::wire::u32_at(bytes, FLAGS_OFFSET);
+        let word2 = broadcast_core::wire::Reader::at(bytes, FLAGS_OFFSET).u32("word2")?;
         let cipher = Cipher::from_bits((word2 >> CIPHER_SHIFT) as u8);
         let auth = KmAuth::from_bits((word2 >> AUTH_SHIFT) as u8);
         let se = StreamEncapsulation::from_bits((word2 >> SE_SHIFT) as u8);
@@ -432,7 +432,7 @@ impl<'a> KeyMaterial<'a> {
             });
         }
 
-        let word3 = broadcast_core::wire::u32_at(bytes, LENGTHS_OFFSET);
+        let word3 = broadcast_core::wire::Reader::at(bytes, LENGTHS_OFFSET).u32("word3")?;
         let resv3 = (word3 >> RESV3_SHIFT) as u16;
         let slen4 = ((word3 >> SLEN_SHIFT) & LEN_MASK) as usize;
         let klen4 = (word3 & LEN_MASK) as usize;
@@ -515,7 +515,7 @@ impl<'a> KeyMaterial<'a> {
     /// Serialize this Key Material message into `buf`.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "KeyMaterial")?;
         if !self.salt.len().is_multiple_of(KEY_BLOCK_LEN) {
             return Err(Error::InvalidKeyMaterial {
                 field: "Salt",

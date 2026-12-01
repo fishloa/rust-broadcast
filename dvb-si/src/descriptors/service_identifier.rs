@@ -53,7 +53,7 @@ impl Serialize for ServiceIdentifierDescriptor<'_> {
             });
         }
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "ServiceIdentifierDescriptor")?;
         crate::descriptors::write_descriptor_header(
             buf,
             TAG,

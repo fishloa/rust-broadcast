@@ -37,8 +37,8 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use broadcast_common::{Demand, Stage, Timestamp};
 use broadcast_core::damage::{Damage, DamageError, DamageKind, DamagePolicy, Severity};
+use broadcast_core::stage::{Demand, Instant, Stage};
 use media_plane::ingress::{IngestSession, ProgramId, SessionEvent};
 use media_plane::trunk::RetentionClass;
 use transmux::pipeline::TrackSpec;
@@ -619,7 +619,7 @@ impl Stage for DashifIngestSession {
     type Out = SessionEvent;
     type Error = SessionError;
 
-    fn feed(&mut self, input: Self::In<'_>, _now: Timestamp) -> Result<(), Self::Error> {
+    fn feed(&mut self, input: Self::In<'_>, _now: Instant) -> Result<(), Self::Error> {
         match input.kind {
             ObjectKind::Probe => Ok(()),
             ObjectKind::Manifest(super::ManifestFormat::Dash) => {
@@ -684,8 +684,8 @@ impl IngestSession for DashifIngestSession {
 #[cfg(test)]
 mod tests {
     use super::{DashifIngestConfig, DashifIngestSession, IngestObject, ObjectKind};
-    use broadcast_common::{Demand, Stage, Timestamp};
     use broadcast_core::damage::{DamageKind, Severity};
+    use broadcast_core::stage::{Demand, Instant, Stage};
     use transmux::FragmentTrackData;
     use transmux::dash::DashPackager;
     use transmux::pipeline::{build_init_segment, build_media_segment};
@@ -794,7 +794,7 @@ mod tests {
     fn session_with_one_header() -> (DashifIngestSession, test_harness::collect::Collected) {
         let (mpd, media) = media_and_mpd();
         let mut s = DashifIngestSession::new(ingest_config());
-        let now = Timestamp::from_nanos(0);
+        let now = Instant::from_nanos(0);
         s.feed(
             IngestObject {
                 kind: ObjectKind::Manifest(super::super::ManifestFormat::Dash),
@@ -873,7 +873,7 @@ mod tests {
                 },
                 bytes: &init_of(&media, 0),
             },
-            Timestamp::from_nanos(0),
+            Instant::from_nanos(0),
         )
         .expect("identical repeat accepted");
         s.on_segment("1", Some(1), None, &seg)
@@ -889,7 +889,7 @@ mod tests {
                 kind: ObjectKind::Manifest(super::super::ManifestFormat::Hls),
                 bytes: b"#EXTM3U\n",
             },
-            Timestamp::from_nanos(0),
+            Instant::from_nanos(0),
         )
         .expect("ignored, not refused");
         let got = reports(&mut s);
@@ -960,7 +960,7 @@ mod tests {
                 kind: ObjectKind::Manifest(super::super::ManifestFormat::Hls),
                 bytes: b"#EXTM3U\n",
             },
-            Timestamp::from_nanos(0),
+            Instant::from_nanos(0),
         ) {
             Err(super::SessionError::Damage(error)) => {
                 assert_eq!(error.damage().kind(), DamageKind::MetadataSkipped);

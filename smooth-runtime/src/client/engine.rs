@@ -10,8 +10,8 @@ use transmux::pipeline::build_init_segment;
 use transmux::{TrackId, TrackSpec, track_spec_from_quality_level};
 use url::Url;
 
-use broadcast_common::stage::Timestamp;
 use broadcast_common::url_ref;
+use broadcast_core::stage::Instant;
 use broadcast_core::timescale::Timescale;
 
 use super::action::{Action, FetchFailure, RequestId, StreamId};
@@ -20,8 +20,8 @@ use super::output::{Dropped, ManifestFault, Output, QualityInfo, Retry};
 use super::stream::{Chunk, Cursor, HeldFragment, Stream, live_join};
 use crate::demux::SegmentDemux;
 use crate::error::SmoothError;
-use broadcast_common::units::MICROS_PER_SEC;
 use broadcast_common::weighted_queue::WeightedQueue;
+use broadcast_core::units::MICROS_PER_SEC;
 
 const REFRESH_DIVISOR: u64 = 2;
 const FIRST_TRACK_ID: TrackId = TrackId::new(1);
@@ -31,8 +31,8 @@ fn micros(d: Duration) -> u64 {
     u64::try_from(d.as_micros()).unwrap_or(u64::MAX)
 }
 
-/// The caller's [`Timestamp`] on this engine's microsecond clock.
-fn micros_now(now: Timestamp) -> u64 {
+/// The caller's [`Instant`] on this engine's microsecond clock.
+fn micros_now(now: Instant) -> u64 {
     now.as_micros()
 }
 
@@ -212,7 +212,7 @@ impl SmoothClient {
     }
 
     /// The next fetch the host should perform, if any.
-    pub fn poll(&mut self, now: Timestamp) -> Option<Action> {
+    pub fn poll(&mut self, now: Instant) -> Option<Action> {
         let now = micros_now(now);
         if !self.fatal && !self.ended {
             if !self.output_backlogged() {
@@ -230,7 +230,7 @@ impl SmoothClient {
     }
 
     /// A manifest body arrived for request `id`.
-    pub fn on_manifest(&mut self, now: Timestamp, id: RequestId, bytes: &[u8]) {
+    pub fn on_manifest(&mut self, now: Instant, id: RequestId, bytes: &[u8]) {
         let now = micros_now(now);
         if !self.take_manifest(id) {
             return;
@@ -254,7 +254,7 @@ impl SmoothClient {
     }
 
     /// A fragment body arrived for request `id`.
-    pub fn on_fragment(&mut self, now: Timestamp, id: RequestId, bytes: &[u8]) {
+    pub fn on_fragment(&mut self, now: Instant, id: RequestId, bytes: &[u8]) {
         let now = micros_now(now);
         let Some((si, chunk)) = self.take_fragment(id) else {
             return;
@@ -321,7 +321,7 @@ impl SmoothClient {
     }
 
     /// The fetch for request `id` produced no usable body.
-    pub fn on_failure(&mut self, now: Timestamp, id: RequestId, failure: FetchFailure) {
+    pub fn on_failure(&mut self, now: Instant, id: RequestId, failure: FetchFailure) {
         let now = micros_now(now);
         if self.take_manifest(id) {
             if failure.is_not_found() {

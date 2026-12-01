@@ -88,11 +88,11 @@ impl Serialize for P2BiasPayload {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize, crate::error::Error> {
-        need_out(buf, self.serialized_len())?;
+        need_out(buf, self.serialized_len(), "P2BiasPayload")?;
 
         if self.num_active_bias_cells_per_p2 > COUNT_MAX {
             return Err(crate::Error::FieldOverflow(
-                broadcast_core::len::FieldOverflow {
+                broadcast_core::error::FieldOverflow {
                     field: "num_active_bias_cells_per_p2",
                     value: u64::from(self.num_active_bias_cells_per_p2),
                     max: u64::from(COUNT_MAX),
@@ -189,7 +189,11 @@ mod tests {
         assert_eq!(
             payload.serialize_into(&mut buf).err(),
             Some(crate::Error::OutputBufferTooSmall(
-                broadcast_core::error::OutputBufferTooSmall { need: 5, have: 4 }
+                broadcast_core::error::OutputBufferTooSmall {
+                    need: 5,
+                    have: 4,
+                    what: "P2BiasPayload"
+                }
             ))
         );
     }

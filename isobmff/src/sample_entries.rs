@@ -23,7 +23,7 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use broadcast_core::error::BufferTooShort;
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{be_u16, be_u32};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 /// Length of the VisualSampleEntry fixed fields (ISO/IEC 14496-12:2026 §12.1.3).
@@ -142,14 +142,15 @@ impl VisualSampleEntryFields {
         Ok(Self {
             trailing,
             reserved,
-            data_reference_index: be_u16(body, VISUAL_DATA_REFERENCE_INDEX_OFFSET, what)?,
+            data_reference_index: Reader::at(body, VISUAL_DATA_REFERENCE_INDEX_OFFSET).u16(what)?,
             pre_defined_and_reserved,
-            width: be_u16(body, VISUAL_WIDTH_OFFSET, what)?,
-            height: be_u16(body, VISUAL_HEIGHT_OFFSET, what)?,
-            horizontal_resolution: be_u32(body, VISUAL_HORIZONTAL_RESOLUTION_OFFSET, what)?,
-            vertical_resolution: be_u32(body, VISUAL_VERTICAL_RESOLUTION_OFFSET, what)?,
-            data_size: be_u32(body, VISUAL_DATA_SIZE_OFFSET, what)?,
-            frame_count: be_u16(body, VISUAL_FRAME_COUNT_OFFSET, what)?,
+            width: Reader::at(body, VISUAL_WIDTH_OFFSET).u16(what)?,
+            height: Reader::at(body, VISUAL_HEIGHT_OFFSET).u16(what)?,
+            horizontal_resolution: Reader::at(body, VISUAL_HORIZONTAL_RESOLUTION_OFFSET)
+                .u32(what)?,
+            vertical_resolution: Reader::at(body, VISUAL_VERTICAL_RESOLUTION_OFFSET).u32(what)?,
+            data_size: Reader::at(body, VISUAL_DATA_SIZE_OFFSET).u32(what)?,
+            frame_count: Reader::at(body, VISUAL_FRAME_COUNT_OFFSET).u16(what)?,
             compressorname: {
                 let mut c = [0u8; COMPRESSOR_NAME_LEN];
                 c.copy_from_slice(
@@ -158,8 +159,8 @@ impl VisualSampleEntryFields {
                 );
                 c
             },
-            depth: be_u16(body, VISUAL_DEPTH_OFFSET, what)?,
-            predefined: be_u16(body, VISUAL_PREDEFINED_OFFSET, what)?,
+            depth: Reader::at(body, VISUAL_DEPTH_OFFSET).u16(what)?,
+            predefined: Reader::at(body, VISUAL_PREDEFINED_OFFSET).u16(what)?,
         })
     }
 
@@ -180,7 +181,7 @@ impl VisualSampleEntryFields {
 
     /// Serialize the fixed fields into a buffer.
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, VISUAL_SAMPLE_ENTRY_SIZE)?;
+        need_out(buf, VISUAL_SAMPLE_ENTRY_SIZE, "VisualSampleEntryFields")?;
         let mut cursor = 0usize;
 
         // The SampleEntry `reserved[6]`, written from the parsed value: a
@@ -250,7 +251,7 @@ pub(crate) fn serialize_visual_sample_entry(
     extra_boxes: &[crate::box_support::OpaqueBox],
     config_position: usize,
 ) -> Result<usize> {
-    need_out(buf, need)?;
+    need_out(buf, need, "box")?;
     let mut cursor = crate::box_types::write_box_header(buf, codec_type, need)?;
     cursor += visual.serialize_into(&mut buf[cursor..])?;
     let split = config_position.min(extra_boxes.len());
@@ -258,7 +259,7 @@ pub(crate) fn serialize_visual_sample_entry(
         cursor += eb.serialize_child_into(&mut buf[cursor..], false)?;
     }
     let end = cursor + config.len();
-    need_out(buf, end)?;
+    need_out(buf, end, "box")?;
     buf[cursor..end].copy_from_slice(config);
     cursor = end;
     let after = &extra_boxes[split..];
@@ -270,7 +271,7 @@ pub(crate) fn serialize_visual_sample_entry(
     }
     if !visual.trailing.is_empty() {
         let end = cursor + visual.trailing.len();
-        need_out(buf, end)?;
+        need_out(buf, end, "box")?;
         buf[cursor..end].copy_from_slice(&visual.trailing);
         cursor = end;
     }
@@ -575,7 +576,7 @@ impl Serialize for Mp4vSampleEntry {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "Mp4vSampleEntry")?;
         let mut cursor = 0usize;
         cursor += crate::box_types::write_box_header(buf, &Self::FOURCC, need)?;
         cursor += self.visual.serialize_into(&mut buf[cursor..])?;
@@ -1387,9 +1388,9 @@ impl BitRateBox {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         crate::box_support::reject_past_fields(body, BTRT_BODY_LEN, "btrt extra bytes")?;
         Ok(Self {
-            buffer_size_db: be_u32(body, 0, "btrt bufferSizeDB")?,
-            max_bitrate: be_u32(body, BTRT_MAX_BITRATE_AT, "btrt maxBitrate")?,
-            avg_bitrate: be_u32(body, BTRT_AVG_BITRATE_AT, "btrt avgBitrate")?,
+            buffer_size_db: Reader::at(body, 0).u32("btrt bufferSizeDB")?,
+            max_bitrate: Reader::at(body, BTRT_MAX_BITRATE_AT).u32("btrt maxBitrate")?,
+            avg_bitrate: Reader::at(body, BTRT_AVG_BITRATE_AT).u32("btrt avgBitrate")?,
         })
     }
 }
@@ -1415,7 +1416,7 @@ impl Serialize for BitRateBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "BitRateBox")?;
         let mut cursor = crate::box_types::write_box_header(buf, &BTRT, need)?;
         for value in [self.buffer_size_db, self.max_bitrate, self.avg_bitrate] {
             buf[cursor..cursor + core::mem::size_of::<u32>()].copy_from_slice(&value.to_be_bytes());

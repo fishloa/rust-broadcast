@@ -211,7 +211,7 @@ fn the_40_bit_duration_maximum_round_trips_and_one_more_is_rejected() {
     };
     assert_eq!(
         over.try_to_bytes(),
-        Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+        Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
             field: "segmentation_descriptor.segmentation_duration",
             value: 0x0100_0000_0000,
             max: 0x00FF_FFFF_FFFF,
@@ -246,7 +246,7 @@ fn the_33_bit_pts_offset_maximum_round_trips_and_one_more_is_rejected() {
     };
     assert_eq!(
         over.try_to_bytes(),
-        Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+        Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
             field: "segmentation_descriptor.component.pts_offset",
             value: 0x2_0000_0000,
             max: 0x1_FFFF_FFFF,
@@ -270,7 +270,7 @@ fn the_descriptor_length_field_accepts_exactly_255() {
     };
     assert_eq!(
         over.try_to_bytes(),
-        Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+        Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
             field: "segmentation_descriptor.descriptor_length",
             value: 256,
             max: 255,

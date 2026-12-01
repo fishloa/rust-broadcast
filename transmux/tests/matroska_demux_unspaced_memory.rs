@@ -5,8 +5,8 @@
 //! [`BUDGET`].
 #![cfg(all(feature = "std", feature = "matroska"))]
 
-use broadcast_common::Stage;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
+use broadcast_core::stage::Stage;
 use test_alloc::ThreadCapped;
 use transmux::DemuxEvent;
 use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
@@ -106,13 +106,13 @@ fn tracks_without_a_block_gap_hold_no_more_than_the_callers_bound_together() {
     ThreadCapped::<BUDGET>::reset_peak();
     let base = ThreadCapped::<BUDGET>::live();
     demux
-        .feed(MatroskaInput::Next(&stream), Timestamp::ZERO)
+        .feed(MatroskaInput::Next(&stream), Instant::ZERO)
         .expect("feed the head");
     drain(&mut demux);
     for _ in 0..BLOCKS_PER_TRACK {
         for number in 1..=TRACKS {
             demux
-                .feed(MatroskaInput::Next(&simple_block(number)), Timestamp::ZERO)
+                .feed(MatroskaInput::Next(&simple_block(number)), Instant::ZERO)
                 .expect("feed a block");
             drain(&mut demux);
         }

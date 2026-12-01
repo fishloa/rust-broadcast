@@ -67,5 +67,5 @@ pub enum Error {
     /// A length or count field's value does not fit its wire field
     /// (see `broadcast_core::len`, #1129).
     #[error(transparent)]
-    FieldOverflow(#[from] broadcast_core::len::FieldOverflow),
+    FieldOverflow(#[from] broadcast_core::error::FieldOverflow),
 }

@@ -17,14 +17,14 @@
 //!
 //! ```rust
 //! use srt_runtime::filecc::{FileCc, Phase};
-//! use broadcast_common::stage::Timestamp;
+//! use broadcast_core::stage::Instant;
 //! use core::time::Duration;
 //!
 //! let mut cc = FileCc::new(0);
 //! assert_eq!(cc.phase(), Phase::SlowStart);
 //!
 //! // On each full ACK, feed the receiver-reported rate/RTT samples:
-//! cc.on_ack(Timestamp::from_millis(10), 16, 5_000, 1_000, Duration::from_millis(50));
+//! cc.on_ack(Instant::from_millis(10), 16, 5_000, 1_000, Duration::from_millis(50));
 //!
 //! // A NAK (loss report) ends slow start on the first loss (rule 4/9):
 //! cc.on_loss(8, 16, 0.5);
@@ -34,7 +34,7 @@
 //! ## Sans-IO contract
 //!
 //! Like every other engine in this crate, [`FileCc`] never reads a wall
-//! clock: [`FileCc::on_ack`] takes an explicit `now: Timestamp`; [`FileCc::on_loss`]
+//! clock: [`FileCc::on_ack`] takes an explicit `now: Instant`; [`FileCc::on_loss`]
 //! and [`FileCc::on_timeout`] are driven purely by caller-reported events.
 //!
 //! ## Shared state, not redefined here
@@ -101,7 +101,7 @@
 //! crate is not designated for; this implementation stays literal to the
 //! curated draft text. See `filecc::tests::repeat_decrease_is_a_one_shot_per_period_once_dec_random_exceeds_one`.
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use core::time::Duration;
 
 use crate::arq::FULL_ACK_PERIOD;
@@ -323,7 +323,7 @@ pub struct FileCc {
     /// `LastRCTime` — `None` until the first ACK (rate-control gate always
     /// passes on the very first call; the draft does not give an initial
     /// value, this is the implementation-defined resolution).
-    last_rc_time: Option<Timestamp>,
+    last_rc_time: Option<Instant>,
     /// `LAST_ACK_SEQNO` — initialized to the caller-supplied `initial_seqno`
     /// (representing "no data packet acknowledged yet"; the draft does not
     /// give LAST_ACK_SEQNO's initial value either).
@@ -499,7 +499,7 @@ impl FileCc {
     /// `rtt` — the current (already-smoothed elsewhere) RTT estimate.
     pub fn on_ack(
         &mut self,
-        now: Timestamp,
+        now: Instant,
         ack_seqno: u32,
         receiving_rate_pps: u64,
         est_link_capacity_pps: u64,
@@ -740,7 +740,7 @@ mod tests {
     fn slow_start_cwnd_grows_by_ack_seqno_delta() {
         let mut cc = FileCc::new(0);
         cc.on_ack(
-            Timestamp::from_millis(10),
+            Instant::from_millis(10),
             5,
             0,
             0,
@@ -758,7 +758,7 @@ mod tests {
     fn rate_control_gate_blocks_updates_within_rc_interval() {
         let mut cc = FileCc::new(0);
         cc.on_ack(
-            Timestamp::from_millis(10),
+            Instant::from_millis(10),
             5,
             0,
             0,
@@ -767,7 +767,7 @@ mod tests {
         assert_eq!(cc.cwnd_size(), 21.0);
         // Only 1ms later (< RC_INTERVAL = 10ms): must be a no-op.
         cc.on_ack(
-            Timestamp::from_millis(11),
+            Instant::from_millis(11),
             999,
             0,
             0,
@@ -810,7 +810,7 @@ mod tests {
         let mut cc = FileCc::new(0);
         cc.set_max_cwnd_size(20.0);
         cc.on_ack(
-            Timestamp::from_millis(10),
+            Instant::from_millis(10),
             10,
             0,
             0,
@@ -826,7 +826,7 @@ mod tests {
         cc.on_loss(1, 1, 0.9); // -> Congestion Avoidance
         cc.set_max_bw_bytes_per_sec(Some(1)); // absurdly low MAX_BW
         cc.on_ack(
-            Timestamp::from_millis(10),
+            Instant::from_millis(10),
             1,
             1_000,
             1_000,
@@ -843,7 +843,7 @@ mod tests {
         cc.set_max_bw_bytes_per_sec(Some(0));
         assert_eq!(cc.max_bw_bytes_per_sec(), None);
         cc.on_ack(
-            Timestamp::from_millis(10),
+            Instant::from_millis(10),
             1,
             1_000,
             1_000,
@@ -1011,7 +1011,7 @@ mod tests {
 
     fn one_rc_interval_ack(cc: &mut FileCc, receiving_rate_pps: u64, est_link_capacity_pps: u64) {
         cc.on_ack(
-            Timestamp::from_millis(10),
+            Instant::from_millis(10),
             0,
             receiving_rate_pps,
             est_link_capacity_pps,
@@ -1083,15 +1083,9 @@ mod tests {
     #[test]
     fn rate_control_gate_passes_at_exactly_rc_interval() {
         let mut cc = FileCc::new(0);
+        cc.on_ack(Instant::from_millis(0), 0, 0, 0, Duration::from_millis(100));
         cc.on_ack(
-            Timestamp::from_millis(0),
-            0,
-            0,
-            0,
-            Duration::from_millis(100),
-        );
-        cc.on_ack(
-            Timestamp::from_millis(10),
+            Instant::from_millis(10),
             10,
             0,
             0,
@@ -1109,7 +1103,7 @@ mod tests {
         let mut cc = FileCc::new(0);
         cc.set_max_cwnd_size(26.0);
         cc.on_ack(
-            Timestamp::from_millis(10),
+            Instant::from_millis(10),
             10,
             0,
             0,
@@ -1124,7 +1118,7 @@ mod tests {
     fn end_slow_start_uses_receiving_rate_when_known() {
         let mut cc = FileCc::new(0);
         cc.on_ack(
-            Timestamp::from_millis(10),
+            Instant::from_millis(10),
             0,
             5_000,
             0,
@@ -1140,7 +1134,7 @@ mod tests {
     fn end_slow_start_falls_back_to_cwnd_over_rtt_when_rate_is_unknown() {
         let mut cc = FileCc::new(0);
         cc.on_ack(
-            Timestamp::from_millis(10),
+            Instant::from_millis(10),
             0,
             0,
             0,

@@ -6,9 +6,9 @@
 //! [`BUDGET`], and the test then asserts the peak it measured.
 #![cfg(feature = "std")]
 
-use broadcast_common::Stage;
-use broadcast_common::stage::Timestamp;
 use broadcast_core::damage::DamageKind;
+use broadcast_core::stage::Instant;
+use broadcast_core::stage::Stage;
 use test_alloc::ThreadCapped;
 use transmux::ps_demux::PsLimits;
 use transmux::{DemuxEvent, PsDemuxLimits, StreamingPsDemux};
@@ -124,7 +124,7 @@ fn run_with(limits: PsDemuxLimits, mut next: impl FnMut() -> Option<Vec<u8>>) ->
     ThreadCapped::<BUDGET>::reset_peak();
     let base = ThreadCapped::<BUDGET>::live();
     while let Some(bytes) = next() {
-        demux.feed(&bytes, Timestamp::ZERO).expect("feed");
+        demux.feed(&bytes, Instant::ZERO).expect("feed");
         drop(bytes);
         seen.drain(&mut demux);
     }

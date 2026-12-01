@@ -5,7 +5,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use broadcast_hls::MediaPlaylist;
 use bytes::Bytes;
 use dvr_runtime::fs::{FsArchive, FsRecorder};
@@ -37,7 +37,7 @@ fn publish(writer: &SegmentWriter, seq: u32, len: usize, fill: u8, at: u64, disc
         Bytes::from(vec![fill; len]),
         SegmentSeq::new(seq),
         Duration::from_secs(2),
-        Timestamp::from_nanos(at),
+        Instant::from_nanos(at),
         disc,
     );
     writer.publish_segment(entry).expect("publish");
@@ -67,7 +67,7 @@ fn fs_recorder_output_reads_back_exactly() {
     config.period_duration = Some(Duration::from_secs(1));
     let mut recorder = recorder(&root, "cam", config, &trunk);
     let init = Bytes::from(vec![0x49u8; 812]);
-    let now = Timestamp::ZERO;
+    let now = Instant::ZERO;
     crate::support::poll_fed(
         &mut recorder,
         now,
@@ -79,14 +79,14 @@ fn fs_recorder_output_reads_back_exactly() {
     recorder.poll(now, None).expect("p0 segment 0");
     publish(&writer, 1, 200, 0xA1, 2_000_000_000, true);
     recorder
-        .poll(Timestamp::from_nanos(2_000_000_000), None)
+        .poll(Instant::from_nanos(2_000_000_000), None)
         .expect("p0 segment 1");
     publish(&writer, 2, 300, 0xA2, 4_000_000_000, false);
     recorder
-        .poll(Timestamp::from_nanos(4_000_000_000), None)
+        .poll(Instant::from_nanos(4_000_000_000), None)
         .expect("p1 segment 2");
     recorder
-        .poll(Timestamp::from_nanos(6_000_000_000), None)
+        .poll(Instant::from_nanos(6_000_000_000), None)
         .expect("close p1");
 
     let archive = FsArchive::open(
@@ -149,10 +149,10 @@ fn fs_recorder_ts_periods_read_back_exactly() {
     config.period_duration = Some(Duration::from_secs(1));
     let mut recorder = recorder(&root, "ts", config, &trunk);
     publish(&writer, 0, 188, 0x47, 0, false);
-    recorder.poll(Timestamp::ZERO, None).expect("segment 0");
+    recorder.poll(Instant::ZERO, None).expect("segment 0");
     publish(&writer, 1, 376, 0x47, 2_000_000_000, true);
     recorder
-        .poll(Timestamp::from_nanos(2_000_000_000), None)
+        .poll(Instant::from_nanos(2_000_000_000), None)
         .expect("segment 1");
     let archive = FsArchive::open(
         &root,
@@ -180,7 +180,7 @@ fn a_stale_offset_resyncs_and_the_segment_retries() {
     config.period_duration = Some(Duration::from_secs(86400));
     let mut recorder = recorder(&root, "stale", config, &trunk);
     publish(&writer, 0, 100, 0x11, 0, false);
-    recorder.poll(Timestamp::ZERO, None).expect("segment 0");
+    recorder.poll(Instant::ZERO, None).expect("segment 0");
 
     let media = root.join("stale").join("p0.ts");
     {
@@ -193,10 +193,10 @@ fn a_stale_offset_resyncs_and_the_segment_retries() {
     }
     publish(&writer, 1, 100, 0x22, 2_000_000_000, false);
     recorder
-        .poll(Timestamp::from_nanos(2_000_000_000), None)
+        .poll(Instant::from_nanos(2_000_000_000), None)
         .expect("mismatch retried");
     recorder
-        .poll(Timestamp::from_nanos(2_000_000_000), None)
+        .poll(Instant::from_nanos(2_000_000_000), None)
         .expect("retry lands");
 
     assert_eq!(std::fs::metadata(&media).expect("meta").len(), 200);
@@ -222,7 +222,7 @@ fn a_partial_playlist_append_truncates_and_retries() {
     config.period_duration = Some(Duration::from_secs(86400));
     let mut recorder = recorder(&root, "pl", config, &trunk);
     publish(&writer, 0, 100, 0x11, 0, false);
-    recorder.poll(Timestamp::ZERO, None).expect("segment 0");
+    recorder.poll(Instant::ZERO, None).expect("segment 0");
     let playlist = root.join("pl").join("p0.m3u8");
     let created = std::fs::metadata(&playlist).expect("meta").len();
     {
@@ -235,11 +235,11 @@ fn a_partial_playlist_append_truncates_and_retries() {
     }
     publish(&writer, 1, 100, 0x22, 2_000_000_000, false);
     recorder
-        .poll(Timestamp::from_nanos(2_000_000_000), None)
+        .poll(Instant::from_nanos(2_000_000_000), None)
         .expect("mismatch retried");
     assert_eq!(std::fs::metadata(&playlist).expect("meta").len(), created);
     recorder
-        .poll(Timestamp::from_nanos(2_000_000_000), None)
+        .poll(Instant::from_nanos(2_000_000_000), None)
         .expect("retry lands");
     let archive = FsArchive::open(
         &root,
@@ -264,18 +264,18 @@ fn a_failed_roll_leaves_the_next_period_starting_with_the_init() {
     let init = Bytes::from(vec![0x49u8; 812]);
     crate::support::poll_fed(
         &mut recorder,
-        Timestamp::ZERO,
+        Instant::ZERO,
         None,
         &[InitGeneration::new(SegmentSeq::new(0), init.clone())],
     )
     .expect("init");
     publish(&writer, 0, 100, 0x11, 0, false);
-    recorder.poll(Timestamp::ZERO, None).expect("p0");
+    recorder.poll(Instant::ZERO, None).expect("p0");
 
     set_readonly(&root.join("r"), true);
     publish(&writer, 1, 100, 0x22, 2_000_000_000, false);
     let error = recorder
-        .poll(Timestamp::from_nanos(2_000_000_000), None)
+        .poll(Instant::from_nanos(2_000_000_000), None)
         .expect_err("the roll must fail");
     set_readonly(&root.join("r"), false);
     assert!(matches!(
@@ -288,7 +288,7 @@ fn a_failed_roll_leaves_the_next_period_starting_with_the_init() {
 
     publish(&writer, 2, 100, 0x33, 4_000_000_000, false);
     recorder
-        .poll(Timestamp::from_nanos(4_000_000_000), None)
+        .poll(Instant::from_nanos(4_000_000_000), None)
         .expect("the retried roll works");
     let p1 = std::fs::read(root.join("r").join("p1.m4s")).expect("p1");
     assert!(p1.starts_with(&init), "p1 must start with the init");
@@ -323,9 +323,9 @@ fn retention_removes_the_files_from_disk() {
             &trunk,
         );
         publish(&writer, 0, 100, 0x10 + round as u8, 0, false);
-        recorder.poll(Timestamp::ZERO, None).expect("segment");
+        recorder.poll(Instant::ZERO, None).expect("segment");
         recorder
-            .poll(Timestamp::from_nanos(2_000_000_000), None)
+            .poll(Instant::from_nanos(2_000_000_000), None)
             .expect("close");
     }
     for n in [0u32, 1] {
@@ -372,7 +372,7 @@ fn a_persistently_failing_item_becomes_a_counted_gap() {
     );
     for _ in 0..4 {
         let error = recorder
-            .poll(Timestamp::ZERO, None)
+            .poll(Instant::ZERO, None)
             .expect_err("the blocked create fails");
         assert!(matches!(error, dvr_runtime::fs::FsError::Io { .. }));
     }
@@ -384,7 +384,7 @@ fn a_persistently_failing_item_becomes_a_counted_gap() {
         events.contains(&WriterEvent::Gap { skipped: 1 }),
         "{events:?}"
     );
-    recorder.poll(Timestamp::ZERO, None).expect("nothing left");
+    recorder.poll(Instant::ZERO, None).expect("nothing left");
     cleanup(&root);
 }
 
@@ -409,15 +409,15 @@ fn the_retry_budget_is_the_configured_store_retries() {
         false,
     );
     recorder
-        .poll(Timestamp::ZERO, None)
+        .poll(Instant::ZERO, None)
         .expect_err("the blocked create fails");
     assert_eq!(recorder.writer().counters().gaps, 0, "one retry is left");
     recorder
-        .poll(Timestamp::ZERO, None)
+        .poll(Instant::ZERO, None)
         .expect_err("the retry fails too");
     set_readonly(&root.join("one"), false);
     assert_eq!(recorder.writer().counters().gaps, 1);
-    recorder.poll(Timestamp::ZERO, None).expect("nothing left");
+    recorder.poll(Instant::ZERO, None).expect("nothing left");
     assert!(!root.join("one").join("p0.ts").exists());
     cleanup(&root);
 }
@@ -440,7 +440,7 @@ fn a_store_failure_keeps_the_os_error_it_saw() {
         false,
     );
     let error = recorder
-        .poll(Timestamp::ZERO, None)
+        .poll(Instant::ZERO, None)
         .expect_err("the blocked create fails");
     set_readonly(&root.join("src"), false);
     match error {

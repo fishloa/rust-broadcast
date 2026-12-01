@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use broadcast_smooth::{C, QualityLevel, SmoothManifest, StreamIndex, StreamType};
 use bytes::Bytes;
 use media_plane::Trunk;
@@ -587,7 +587,7 @@ impl SmoothOrigin {
 
     /// Render the live client Manifest, or why it cannot be rendered yet
     /// (`EgressResponse::Await`) or at all (`EgressResponse::BadRequest`).
-    pub fn manifest(&self, now: Timestamp, await_policy: AwaitPolicy) -> EgressResponse<String> {
+    pub fn manifest(&self, now: Instant, await_policy: AwaitPolicy) -> EgressResponse<String> {
         match self.snapshot() {
             Ok(snapshot) => EgressResponse::Ready {
                 body: snapshot.plan.manifest.clone(),
@@ -610,7 +610,7 @@ fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Why no plan could be built: the trunk has nothing to describe yet, or what
 /// it has cannot be described.
 enum Unavailable {
-    Waiting { retry_no_earlier_than: Timestamp },
+    Waiting { retry_no_earlier_than: Instant },
     Unusable(SmoothOriginError),
 }
 
@@ -626,7 +626,7 @@ impl SmoothOrigin {
     /// however many requests miss together).
     fn snapshot(&self) -> Result<Snapshot, Unavailable> {
         let waiting = || Unavailable::Waiting {
-            retry_no_earlier_than: Timestamp::from_nanos(0),
+            retry_no_earlier_than: Instant::from_nanos(0),
         };
         let (init, init_generation) = self.init_slot().ok_or_else(waiting)?;
         let specs = self.tracks.tracks();
@@ -877,7 +877,7 @@ impl ServedEgress for SmoothOrigin {
     fn resolve(
         &self,
         request: SmoothRequest,
-        now: Timestamp,
+        now: Instant,
         await_policy: AwaitPolicy,
     ) -> EgressResponse<SmoothBody> {
         self.answer(request, now, await_policy)
@@ -909,8 +909,8 @@ impl ServedEgress for SmoothOrigin {
     fn prepare(&self, request: SmoothRequest) {
         drop(self.answer(
             request,
-            Timestamp::from_nanos(0),
-            AwaitPolicy::new(Timestamp::from_nanos(0)),
+            Instant::from_nanos(0),
+            AwaitPolicy::new(Instant::from_nanos(0)),
         ));
     }
 }
@@ -919,7 +919,7 @@ impl SmoothOrigin {
     fn answer(
         &self,
         request: SmoothRequest,
-        now: Timestamp,
+        now: Instant,
         await_policy: AwaitPolicy,
     ) -> EgressResponse<SmoothBody> {
         let snapshot = match self.snapshot() {
@@ -1351,7 +1351,7 @@ mod tests {
                 segment.bytes,
                 SegmentSeq::new(*published + 1),
                 SEGMENT_DURATION,
-                Timestamp::from_nanos(u64::from(*published) * SEGMENT_NANOS),
+                Instant::from_nanos(u64::from(*published) * SEGMENT_NANOS),
                 false,
             ))
             .expect("publish segment");
@@ -1363,8 +1363,8 @@ mod tests {
     fn manifest(route: &Route) -> SmoothManifest {
         let origin = origin(route);
         let response = origin.manifest(
-            Timestamp::from_nanos(0),
-            AwaitPolicy::new(Timestamp::from_nanos(u64::MAX)),
+            Instant::from_nanos(0),
+            AwaitPolicy::new(Instant::from_nanos(u64::MAX)),
         );
         match response {
             EgressResponse::Ready { body, .. } => {
@@ -1419,13 +1419,13 @@ mod tests {
         // The policy's deadline is at the tenth microsecond: an origin asked at microsecond
         // zero still has time to wait, the one asked at the deadline has given up. A nanosecond
         // reading would truncate both instants onto microsecond zero.
-        let policy = AwaitPolicy::new(Timestamp::from_micros(10));
+        let policy = AwaitPolicy::new(Instant::from_micros(10));
         assert!(matches!(
-            origin.manifest(Timestamp::from_micros(0), policy),
+            origin.manifest(Instant::from_micros(0), policy),
             EgressResponse::Await { .. }
         ));
         assert!(matches!(
-            origin.manifest(Timestamp::from_micros(10), policy),
+            origin.manifest(Instant::from_micros(10), policy),
             EgressResponse::NotFound
         ));
     }
@@ -1888,8 +1888,8 @@ mod tests {
             .unwrap_or_else(|| panic!("request parses: {path} from {:?}", keys(&route)));
         let response = origin.resolve(
             request,
-            Timestamp::from_nanos(0),
-            AwaitPolicy::new(Timestamp::from_nanos(u64::MAX)),
+            Instant::from_nanos(0),
+            AwaitPolicy::new(Instant::from_nanos(u64::MAX)),
         );
         let EgressResponse::Ready {
             body: SmoothBody::Fragment(bytes),
@@ -1918,8 +1918,8 @@ mod tests {
         let route = publish(vec![video_spec(), spec]);
         let origin = origin(&route);
         let response = origin.manifest(
-            Timestamp::from_nanos(0),
-            AwaitPolicy::new(Timestamp::from_nanos(u64::MAX)),
+            Instant::from_nanos(0),
+            AwaitPolicy::new(Instant::from_nanos(u64::MAX)),
         );
         assert!(
             matches!(response, EgressResponse::BadRequest { .. }),
@@ -1981,8 +1981,8 @@ mod tests {
         let route = publish(vec![video_spec(), audio_spec(2)]);
         let origin = origin(&route);
         let EgressResponse::Ready { body, .. } = origin.manifest(
-            Timestamp::from_nanos(0),
-            AwaitPolicy::new(Timestamp::from_nanos(u64::MAX)),
+            Instant::from_nanos(0),
+            AwaitPolicy::new(Instant::from_nanos(u64::MAX)),
         ) else {
             panic!("manifest renders");
         };
@@ -2063,8 +2063,8 @@ mod tests {
             };
             let response = origin.resolve(
                 request,
-                Timestamp::from_nanos(0),
-                AwaitPolicy::new(Timestamp::from_nanos(u64::MAX)),
+                Instant::from_nanos(0),
+                AwaitPolicy::new(Instant::from_nanos(u64::MAX)),
             );
             assert_eq!(
                 response,
@@ -2082,8 +2082,8 @@ mod tests {
                 matches!(
                     origin.resolve(
                         request,
-                        Timestamp::from_nanos(0),
-                        AwaitPolicy::new(Timestamp::from_nanos(u64::MAX))
+                        Instant::from_nanos(0),
+                        AwaitPolicy::new(Instant::from_nanos(u64::MAX))
                     ),
                     EgressResponse::Ready { .. }
                 ),
@@ -2181,8 +2181,8 @@ mod tests {
             assert_eq!(
                 origin.resolve(
                     request,
-                    Timestamp::from_nanos(0),
-                    AwaitPolicy::new(Timestamp::from_nanos(u64::MAX))
+                    Instant::from_nanos(0),
+                    AwaitPolicy::new(Instant::from_nanos(u64::MAX))
                 ),
                 EgressResponse::NotFound,
                 "no chunk starts at {start}"
@@ -2244,8 +2244,8 @@ mod tests {
 
     fn render(origin: &SmoothOrigin) -> EgressResponse<String> {
         origin.manifest(
-            Timestamp::from_nanos(0),
-            AwaitPolicy::new(Timestamp::from_nanos(u64::MAX)),
+            Instant::from_nanos(0),
+            AwaitPolicy::new(Instant::from_nanos(u64::MAX)),
         )
     }
 
@@ -2311,8 +2311,8 @@ mod tests {
                     bitrate,
                     start,
                 },
-                Timestamp::from_nanos(0),
-                AwaitPolicy::new(Timestamp::from_nanos(u64::MAX)),
+                Instant::from_nanos(0),
+                AwaitPolicy::new(Instant::from_nanos(u64::MAX)),
             )
         };
         let first = fetch(chunks[0].start);
@@ -2371,8 +2371,8 @@ mod tests {
                 bitrate,
                 start,
             },
-            Timestamp::from_nanos(0),
-            AwaitPolicy::new(Timestamp::from_nanos(u64::MAX)),
+            Instant::from_nanos(0),
+            AwaitPolicy::new(Instant::from_nanos(u64::MAX)),
         )
     }
 

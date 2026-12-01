@@ -29,7 +29,7 @@ use alloc::collections::VecDeque;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::stage::{Instant, Stage};
 use bytes::Bytes;
 
 use crate::error::{Error, Result};
@@ -230,7 +230,7 @@ impl Stage for ProgressiveMuxStage {
     type Out = MuxOutput;
     type Error = Error;
 
-    fn feed(&mut self, input: MuxInput, _now: Timestamp) -> Result<()> {
+    fn feed(&mut self, input: MuxInput, _now: Instant) -> Result<()> {
         match input {
             MuxInput::Track(_) => {
                 self.ensure_writer()?;

@@ -146,7 +146,7 @@ impl ServedEgress for MpdOrigin {
     fn resolve(
         &self,
         _request: (),
-        _now: broadcast_common::Timestamp,
+        _now: broadcast_core::stage::Instant,
         _await_policy: AwaitPolicy,
     ) -> EgressResponse<String> {
         match render_mpd_cached(&self.route, self.flavour) {

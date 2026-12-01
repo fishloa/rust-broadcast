@@ -101,7 +101,7 @@ impl Serialize for InsertAudioDescriptor {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "InsertAudioDescriptor")?;
         buf[0] =
             broadcast_core::len::fit_u8(self.entries.len(), "insert_audio_descriptor.audio_count")?;
         for (chunk, e) in buf[1..need].chunks_exact_mut(ENTRY_LEN).zip(&self.entries) {

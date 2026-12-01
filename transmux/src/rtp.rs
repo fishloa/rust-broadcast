@@ -74,7 +74,7 @@ use alloc::vec::Vec;
 use broadcast_core::error::InvalidValue;
 
 #[cfg(feature = "rtp")]
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::stage::{self, Stage};
 use broadcast_core::timescale::{Rounding, Timescale, rescale_u64};
 #[cfg(feature = "rtp")]
 use broadcast_core::{Parse, Serialize};
@@ -548,7 +548,7 @@ impl Stage for RtpPacketiserStage {
     type Out = MuxOutput;
     type Error = Error;
 
-    fn feed(&mut self, input: MuxInput, _now: Timestamp) -> Result<()> {
+    fn feed(&mut self, input: MuxInput, _now: stage::Instant) -> Result<()> {
         let (track, sample) = match input {
             MuxInput::Track(spec) => return self.announce(*spec),
             MuxInput::Sample { track, sample } => (track, sample),
@@ -1156,7 +1156,7 @@ impl RtpClockOrigin {
     #[must_use]
     pub fn timestamp_after(&self, elapsed: std::time::Duration) -> u32 {
         let ticks = elapsed.as_micros() * u128::from(rtp_packet::payload::mp2t::CLOCK_RATE)
-            / u128::from(broadcast_common::units::MICROS_PER_SEC);
+            / u128::from(broadcast_core::units::MICROS_PER_SEC);
         (ticks & u128::from(RTP_TIMESTAMP_SPACE.mask())) as u32
     }
 

@@ -576,6 +576,7 @@ impl Serialize for ExtensionDescriptor<'_> {
                 broadcast_core::error::OutputBufferTooSmall {
                     need: len,
                     have: buf.len(),
+                    what: "ExtensionDescriptor",
                 },
             ));
         }

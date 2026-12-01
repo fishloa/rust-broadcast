@@ -4,8 +4,8 @@
 //!
 //! One `#[test]` because `ProcessPeak` is process-global.
 
-use broadcast_common::Stage;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
+use broadcast_core::stage::Stage;
 use test_fixtures::read;
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 
@@ -43,10 +43,10 @@ fn a_segment_end_releases_the_buffer() {
 
     let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
     demux
-        .feed(Mp4Input::Next(&init), Timestamp::ZERO)
+        .feed(Mp4Input::Next(&init), Instant::ZERO)
         .expect("feed init");
     demux
-        .feed(Mp4Input::SegmentEnd, Timestamp::ZERO)
+        .feed(Mp4Input::SegmentEnd, Instant::ZERO)
         .expect("init segment end");
     assert_eq!(
         demux.buffered(),
@@ -57,10 +57,10 @@ fn a_segment_end_releases_the_buffer() {
     drop(init);
     let (peak, ()) = PEAK.peak_during(|| {
         demux
-            .feed(Mp4Input::Next(&segment), Timestamp::ZERO)
+            .feed(Mp4Input::Next(&segment), Instant::ZERO)
             .expect("feed segment");
         demux
-            .feed(Mp4Input::SegmentEnd, Timestamp::ZERO)
+            .feed(Mp4Input::SegmentEnd, Instant::ZERO)
             .expect("segment end");
     });
     assert_eq!(

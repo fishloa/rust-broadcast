@@ -3,14 +3,14 @@
 //! §5.3 (storage limits) and §5.4 (the `Cookie` request header), plus the
 //! `__Secure-`/`__Host-` prefix rules the jar enforces.
 use broadcast_auth::AuthState;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use http::{HeaderMap, HeaderValue};
 use url::Url;
 
 const NOW_US: u64 = 1_700_000_000_000_000;
 
-fn now() -> Timestamp {
-    Timestamp::from_micros(NOW_US)
+fn now() -> Instant {
+    Instant::from_micros(NOW_US)
 }
 
 fn state(origin: &str) -> AuthState {

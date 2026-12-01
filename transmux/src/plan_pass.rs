@@ -39,8 +39,8 @@
 
 use alloc::vec::Vec;
 
-use broadcast_common::stage::{Stage, Timestamp};
 use broadcast_core::len::fit_u32;
+use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::{Rounding, Timescale, rescale, rescale_u64};
 
 use crate::error::{Error, Result};
@@ -377,7 +377,7 @@ impl Stage for PlanPass {
     type Out = OwnedPlan;
     type Error = Error;
 
-    fn feed(&mut self, input: MuxInput, _now: Timestamp) -> Result<()> {
+    fn feed(&mut self, input: MuxInput, _now: Instant) -> Result<()> {
         match input {
             MuxInput::Track(spec) => self.announce(*spec),
             MuxInput::Sample { track, sample } => self.push_sample(track, &sample),

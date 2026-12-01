@@ -7,7 +7,7 @@ use url::Url;
 use broadcast_client::{
     Action, ConnId, Credentials, DashClockPolicy, Event, Session, Status, TransportError,
 };
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use libfuzzer_sys::fuzz_target;
 use test_fixtures::fuzz::{
     CAPS, DEFAULT_PUBLISH_US, DashWorld, GRACE_US, MAX_INPUT, MICROS, PIN_ORIGIN, PREFER_HOST,
@@ -70,7 +70,7 @@ struct Watch {
 impl Watch {
     fn pump(&mut self, session: &mut Session, now: u64) {
         let mut steps = 0usize;
-        while let Some(action) = session.poll(Timestamp::from_micros(now)) {
+        while let Some(action) = session.poll(Instant::from_micros(now)) {
             steps += 1;
             assert!(steps <= MAX_PUMP_ACTIONS, "runaway action loop at {now}");
             match action {
@@ -169,7 +169,7 @@ fn deliver(
     body: &[u8],
     chunk: usize,
 ) {
-    let at = Timestamp::from_micros(now);
+    let at = Instant::from_micros(now);
     session.on_response(conn, status, headers, at);
     let chunk = if chunk == 1 && body.len() > SMALL_BODY {
         CHUNK_BYTES[2]
@@ -210,7 +210,7 @@ fn answer(
     publish: i64,
     rest: &mut &[u8],
 ) {
-    let at = Timestamp::from_micros(now);
+    let at = Instant::from_micros(now);
     let is_mpd = req
         .url
         .split('?')
@@ -435,13 +435,13 @@ fuzz_target!(|data: &[u8]| {
     let Ok(mut session) = Session::open(
         Url::parse(MPD_URL).unwrap(),
         config,
-        Timestamp::from_micros(0),
+        Instant::from_micros(0),
     ) else {
         return;
     };
     if head[7] & 1 != 0 {
         let _ =
-            session.set_credentials(Timestamp::from_micros(0), Credentials::new("user", "pass"));
+            session.set_credentials(Instant::from_micros(0), Credentials::new("user", "pass"));
     }
     let give_clock = |session: &mut Session, now: u64, skew: i64| {
         let unix = publish
@@ -449,7 +449,7 @@ fuzz_target!(|data: &[u8]| {
             .saturating_add(skew);
         let read = i64::try_from(unix.max(0)).unwrap_or(i64::MAX);
         session.set_wall_clock(
-            Timestamp::from_micros(now),
+            Instant::from_micros(now),
             jiff::Timestamp::from_microsecond(read).unwrap_or(jiff::Timestamp::UNIX_EPOCH),
         );
     };
@@ -491,17 +491,17 @@ fuzz_target!(|data: &[u8]| {
         }
         match pick % 16 {
             0 => {
-                let _ = session.select_variant(Timestamp::from_micros(now), usize::from(aux % 4));
+                let _ = session.select_variant(Instant::from_micros(now), usize::from(aux % 4));
             }
             1 => {
                 let _ = session.select_audio_rendition(
-                    Timestamp::from_micros(now),
+                    Instant::from_micros(now),
                     Some(usize::from(aux % 3)).filter(|_| aux % 5 != 0),
                 );
             }
-            2 => session.reconnect(Timestamp::from_micros(now)),
+            2 => session.reconnect(Instant::from_micros(now)),
             3 if aux == u8::MAX => {
-                session.close(Timestamp::from_micros(now));
+                session.close(Instant::from_micros(now));
                 watch.closed = true;
                 break;
             }
@@ -531,17 +531,17 @@ fuzz_target!(|data: &[u8]| {
         watch.events(&mut session);
     }
     if !watch.closed {
-        session.close(Timestamp::from_micros(now));
+        session.close(Instant::from_micros(now));
         watch.closed = true;
     }
     watch.live.clear();
-    while let Some(action) = session.poll(Timestamp::from_micros(now)) {
+    while let Some(action) = session.poll(Instant::from_micros(now)) {
         if let Action::HttpRequest { .. } = action {
             panic!("a request after close()");
         }
     }
     assert!(
-        session.poll(Timestamp::from_micros(now)).is_none(),
+        session.poll(Instant::from_micros(now)).is_none(),
         "action after a drained close()"
     );
 });

@@ -128,7 +128,7 @@ macro_rules! declare_commands {
                         Self::$variant(c) => c.serialize_into(buf),
                     )+
                     Self::Unknown { body, .. } => {
-                        need_out(buf, body.len())?;
+                        need_out(buf, body.len(), "AnyCommand")?;
                         buf[..body.len()].copy_from_slice(body);
                         Ok(body.len())
                     }

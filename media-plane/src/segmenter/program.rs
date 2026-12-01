@@ -80,14 +80,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use broadcast_common::clock33::PTS_TIMESCALE;
-use broadcast_common::units::MILLIS_PER_SEC;
 use broadcast_core::timescale::{Rounding, Timescale, rescale_u64};
+use broadcast_core::units::MILLIS_PER_SEC;
 use transmux::TrackId;
 
 use crate::ingress::ProgramId;
 use crate::publish_queue::{PendingPublish, PublishQueueLimits, drain_publish_queue, part_entry};
 use crate::trunk::{SampleCursor, SampleCursorItem, SegmentEntry, SegmentWriter, Trunk};
-use broadcast_common::Timestamp;
 use broadcast_common::bcp47_language;
 use dvb_si::descriptors::atsc_caption_service::AtscCaptionService;
 use transmux::Container;
@@ -545,21 +544,25 @@ impl AnySegmenter {
     fn discontinuity(&mut self) -> transmux::Result<()> {
         let input = transmux::mux_stage::MuxInput::Discontinuity { track: None };
         match self {
-            AnySegmenter::Fmp4(seg) => broadcast_common::Stage::feed(seg, input, Timestamp::ZERO),
-            AnySegmenter::Ts(seg) => broadcast_common::Stage::feed(seg, input, Timestamp::ZERO),
+            AnySegmenter::Fmp4(seg) => {
+                broadcast_core::stage::Stage::feed(seg, input, broadcast_core::stage::Instant::ZERO)
+            }
+            AnySegmenter::Ts(seg) => {
+                broadcast_core::stage::Stage::feed(seg, input, broadcast_core::stage::Instant::ZERO)
+            }
         }
     }
 
     fn push(&mut self, track_id: TrackId, sample: Sample) -> transmux::Result<()> {
         match self {
             AnySegmenter::Fmp4(seg) => seg.push(track_id, sample),
-            AnySegmenter::Ts(seg) => broadcast_common::Stage::feed(
+            AnySegmenter::Ts(seg) => broadcast_core::stage::Stage::feed(
                 seg,
                 transmux::mux_stage::MuxInput::Sample {
                     track: track_id,
                     sample,
                 },
-                broadcast_common::stage::Timestamp::ZERO,
+                broadcast_core::stage::Instant::ZERO,
             ),
         }
     }
@@ -578,7 +581,7 @@ impl AnySegmenter {
     fn finish(&mut self) -> transmux::Result<()> {
         match self {
             AnySegmenter::Fmp4(seg) => seg.flush(),
-            AnySegmenter::Ts(seg) => broadcast_common::Stage::finish(seg),
+            AnySegmenter::Ts(seg) => broadcast_core::stage::Stage::finish(seg),
         }
     }
 
@@ -634,7 +637,7 @@ impl AnySegmenter {
                 .collect(),
             AnySegmenter::Ts(seg) => {
                 let mut out = Vec::new();
-                while let Some(item) = broadcast_common::Stage::poll(seg) {
+                while let Some(item) = broadcast_core::stage::Stage::poll(seg) {
                     if let transmux::mux_stage::MuxOutput::Segment(segment) = item {
                         out.push(ReadySegment::from(*segment));
                     }
@@ -1916,11 +1919,12 @@ impl ProgramSegmenter {
                             }
                             let replaced = std::mem::replace(&mut self.seg, AnySegmenter::Ts(seg));
                             if let AnySegmenter::Ts(mut old) = replaced {
-                                if let Err(e) = broadcast_common::Stage::finish(&mut old) {
+                                if let Err(e) = broadcast_core::stage::Stage::finish(&mut old) {
                                     tracing::warn!(error = %e, "old TS segmenter finish on rebuild failed");
                                 }
                                 let mut segments: Vec<ReadySegment> = Vec::new();
-                                while let Some(item) = broadcast_common::Stage::poll(&mut old) {
+                                while let Some(item) = broadcast_core::stage::Stage::poll(&mut old)
+                                {
                                     if let transmux::mux_stage::MuxOutput::Segment(segment) = item {
                                         segments.push(ReadySegment::from(*segment));
                                     }
@@ -2006,7 +2010,7 @@ impl ProgramSegmenter {
             Vec::new(),
             seq,
             duration,
-            Timestamp::from_nanos(start_ns),
+            broadcast_core::stage::Instant::from_nanos(start_ns),
             false,
         )));
         self.gap = Some(GapState {
@@ -2161,7 +2165,7 @@ impl ProgramSegmenter {
             segment.bytes,
             segment.segment_seq,
             duration,
-            Timestamp::from_nanos(start_ns),
+            broadcast_core::stage::Instant::from_nanos(start_ns),
             discontinuous,
         )));
     }
@@ -2383,7 +2387,7 @@ mod segmenter_tests {
             bytes::Bytes::from(vec![seq as u8; 4]),
             SegmentSeq::new(seq),
             Duration::from_secs(1),
-            Timestamp::from_nanos(u64::from(seq)),
+            broadcast_core::stage::Instant::from_nanos(u64::from(seq)),
             false,
         )
     }
@@ -5766,7 +5770,7 @@ mod transform_property_tests {
     use std::collections::VecDeque;
     use std::sync::Arc;
 
-    use broadcast_common::stage::{Stage, Timestamp};
+    use broadcast_core::stage::Stage;
     use broadcast_core::timescale::{Rounding, Timescale, rescale_i64};
     use transmux::TrackId;
     use transmux::ir::SampleTiming;
@@ -5815,7 +5819,11 @@ mod transform_property_tests {
         type Out = SessionEvent;
         type Error = transmux::Error;
 
-        fn feed(&mut self, _input: &[u8], _now: Timestamp) -> transmux::Result<()> {
+        fn feed(
+            &mut self,
+            _input: &[u8],
+            _now: broadcast_core::stage::Instant,
+        ) -> transmux::Result<()> {
             if self.next == 0 {
                 self.pending.push_back(SessionEvent::NewProgram {
                     program: ProgramId(0),
@@ -5936,7 +5944,11 @@ mod transform_property_tests {
         type Out = MuxInput;
         type Error = transmux::Error;
 
-        fn feed(&mut self, input: MuxInput, _now: Timestamp) -> transmux::Result<()> {
+        fn feed(
+            &mut self,
+            input: MuxInput,
+            _now: broadcast_core::stage::Instant,
+        ) -> transmux::Result<()> {
             match input {
                 MuxInput::Track(spec) => {
                     self.spec = Some(*spec);
@@ -6026,7 +6038,11 @@ mod transform_property_tests {
         type Out = SessionEvent;
         type Error = transmux::Error;
 
-        fn feed(&mut self, input: &[u8], now: Timestamp) -> transmux::Result<()> {
+        fn feed(
+            &mut self,
+            input: &[u8],
+            now: broadcast_core::stage::Instant,
+        ) -> transmux::Result<()> {
             self.inner.feed(input, now)?;
             while let Some(event) = self.inner.poll() {
                 if let SessionEvent::NewProgram { tracks, .. } = &event
@@ -6076,12 +6092,12 @@ mod transform_property_tests {
     fn a_wrapping_ingest_session_reaches_the_trunk_and_its_segmenter() {
         let mut driver = IngestDriver::new(
             Wrapping::new(),
-            IngestConfig::for_test(HandshakePolicy::establish_by(Timestamp::from_micros(
-                u64::MAX,
-            ))),
+            IngestConfig::for_test(HandshakePolicy::establish_by(
+                broadcast_core::stage::Instant::from_micros(u64::MAX),
+            )),
         );
         for _ in 0..SAMPLES {
-            driver.feed(&[], Timestamp::ZERO);
+            driver.feed(&[], broadcast_core::stage::Instant::ZERO);
         }
         driver.finish();
 

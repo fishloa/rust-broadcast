@@ -23,8 +23,8 @@ use broadcast_codec::{
     AudioFrame, AudioParameters, AudioSamples, ChannelLayout, CodecError, CodecId, CodecParameters,
     Decoder, Encoder, Frame, Packet, SampleLayout, Timescale,
 };
-use broadcast_common::stage::{Stage, Timestamp};
 use broadcast_core::Serialize;
+use broadcast_core::stage::{Instant, Stage};
 use test_harness::collect::{CollectMode, Collected, media_from_mp4, media_from_ts};
 use transmux::ll_hls::{LlHlsSegmenter, LlHlsStageOutput};
 use transmux::mux_stage::{MuxInput, MuxOutput};
@@ -286,7 +286,7 @@ fn video_spec(specs: &[TrackSpec]) -> TrackSpec {
 fn drive(stage: &mut TranscodeStage, inputs: Vec<MuxInput>) -> transmux::Result<Vec<MuxInput>> {
     let mut outputs = Vec::new();
     for input in inputs {
-        stage.feed(input, Timestamp::ZERO)?;
+        stage.feed(input, Instant::ZERO)?;
         while let Some(output) = stage.poll() {
             outputs.push(output);
         }
@@ -386,7 +386,7 @@ fn a_discontinuity_reaches_the_tracks_decoder_and_is_forwarded() {
             MuxInput::Discontinuity {
                 track: Some(spec.track_id),
             },
-            Timestamp::ZERO,
+            Instant::ZERO,
         )
         .expect("a discontinuity");
     while let Some(output) = stage.poll() {
@@ -413,7 +413,7 @@ fn a_discontinuity_for_another_track_leaves_this_decoder_alone() {
             MuxInput::Discontinuity {
                 track: Some(spec.track_id.next()),
             },
-            Timestamp::ZERO,
+            Instant::ZERO,
         )
         .expect("a discontinuity");
     assert_eq!(counts.borrow().discontinuities, 0);
@@ -483,7 +483,7 @@ fn the_announcement_waits_for_the_encoder_and_precedes_the_first_sample() {
 
     let mut outputs = Vec::new();
     stage
-        .feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)
+        .feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)
         .expect("a matching source announcement");
     for (index, sample) in audio.iter().enumerate() {
         stage
@@ -492,7 +492,7 @@ fn the_announcement_waits_for_the_encoder_and_precedes_the_first_sample() {
                     track: spec.track_id,
                     sample: sample.clone(),
                 },
-                Timestamp::ZERO,
+                Instant::ZERO,
             )
             .expect("a sample");
         while let Some(output) = stage.poll() {
@@ -542,7 +542,7 @@ fn a_source_update_that_restates_the_decoder_is_absorbed_and_a_change_is_refused
     let spec = audio_spec(&specs);
     let (mut stage, _) = stage_for(&spec);
     stage
-        .feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)
+        .feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)
         .expect("a matching re-announcement");
     let sample = samples
         .iter()
@@ -555,7 +555,7 @@ fn a_source_update_that_restates_the_decoder_is_absorbed_and_a_change_is_refused
                 track: spec.track_id,
                 sample,
             },
-            Timestamp::ZERO,
+            Instant::ZERO,
         )
         .expect("a sample");
 
@@ -570,7 +570,7 @@ fn a_source_update_that_restates_the_decoder_is_absorbed_and_a_change_is_refused
         sample_size: 16,
     };
     let err = stage
-        .feed(MuxInput::Track(Box::new(changed)), Timestamp::ZERO)
+        .feed(MuxInput::Track(Box::new(changed)), Instant::ZERO)
         .expect_err("a changed source cannot be decoded by the same decoder");
     assert!(
         matches!(
@@ -661,7 +661,7 @@ fn an_encoder_error_carries_the_track() {
         u64::MAX,
     );
     stage
-        .feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)
+        .feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)
         .expect("a matching source announcement");
     let sample = samples
         .iter()
@@ -676,7 +676,7 @@ fn an_encoder_error_carries_the_track() {
                 track: spec.track_id,
                 sample: sample.clone(),
             },
-            Timestamp::ZERO,
+            Instant::ZERO,
         ) {
             err = Some(e);
             break;
@@ -711,7 +711,7 @@ fn a_parameter_set_a_track_spec_cannot_express_is_a_typed_error() {
         u64::MAX,
     );
     stage
-        .feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)
+        .feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)
         .expect("a matching source announcement");
     let audio: Vec<Sample> = samples
         .iter()
@@ -726,7 +726,7 @@ fn a_parameter_set_a_track_spec_cannot_express_is_a_typed_error() {
                 track: spec.track_id,
                 sample,
             },
-            Timestamp::ZERO,
+            Instant::ZERO,
         ) {
             err = Some(e);
             break;
@@ -755,7 +755,7 @@ fn the_pre_announcement_window_is_the_callers_cap() {
         1,
     );
     stage
-        .feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)
+        .feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)
         .expect("a matching source announcement");
     let audio: Vec<Sample> = samples
         .iter()
@@ -769,7 +769,7 @@ fn the_pre_announcement_window_is_the_callers_cap() {
                 track: spec.track_id,
                 sample,
             },
-            Timestamp::ZERO,
+            Instant::ZERO,
         ) {
             err = Some(e);
             break;
@@ -798,10 +798,10 @@ fn mux_cmaf(inputs: Vec<MuxInput>, anchor: TrackId) -> Vec<u8> {
     );
     let mut bytes = Vec::new();
     for track in tracks {
-        mux.feed(track, Timestamp::ZERO).expect("announce");
+        mux.feed(track, Instant::ZERO).expect("announce");
     }
     for input in rest {
-        mux.feed(input, Timestamp::ZERO).expect("mux");
+        mux.feed(input, Instant::ZERO).expect("mux");
         drain_cmaf(&mut mux, &mut bytes);
     }
     mux.finish().expect("finish");
@@ -825,10 +825,10 @@ fn mux_ts(inputs: Vec<MuxInput>) -> Vec<u8> {
     let mut mux = TsMuxStage::new(None, u64::MAX);
     let mut bytes = Vec::new();
     for track in tracks {
-        mux.feed(track, Timestamp::ZERO).expect("announce");
+        mux.feed(track, Instant::ZERO).expect("announce");
     }
     for input in rest {
-        mux.feed(input, Timestamp::ZERO).expect("mux");
+        mux.feed(input, Instant::ZERO).expect("mux");
         drain_ts(&mut mux, &mut bytes);
     }
     mux.finish().expect("finish");
@@ -1054,7 +1054,7 @@ fn ll_hls_out_takes_the_encoder_track_and_loses_nothing() {
     let mut produced = 0usize;
     for input in rest {
         segmenter
-            .feed(input, Timestamp::ZERO)
+            .feed(input, Instant::ZERO)
             .expect("the segmenter takes the stage's samples");
         while let Some(output) = segmenter.poll() {
             if matches!(
@@ -1259,7 +1259,7 @@ fn a_source_change_is_drained_reconfigured_and_counted() {
     let second = audio_samples(&spec, &samples, 5)[3..].to_vec();
 
     stage
-        .feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)
+        .feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)
         .expect("the source announcement");
     for sample in &first {
         stage
@@ -1268,12 +1268,12 @@ fn a_source_change_is_drained_reconfigured_and_counted() {
                     track: spec.track_id,
                     sample: sample.clone(),
                 },
-                Timestamp::ZERO,
+                Instant::ZERO,
             )
             .expect("a sample before the change");
     }
     stage
-        .feed(MuxInput::Track(Box::new(changed)), Timestamp::ZERO)
+        .feed(MuxInput::Track(Box::new(changed)), Instant::ZERO)
         .expect("the decoder adopts the new parameters");
     for sample in &second {
         stage
@@ -1282,7 +1282,7 @@ fn a_source_change_is_drained_reconfigured_and_counted() {
                     track: spec.track_id,
                     sample: sample.clone(),
                 },
-                Timestamp::ZERO,
+                Instant::ZERO,
             )
             .expect("a sample after the change");
     }
@@ -1343,7 +1343,7 @@ fn a_refusing_decoder_is_rebuilt_through_the_factory_and_loses_nothing() {
     let changed = changed_audio_spec(&spec, 32_000, 5);
 
     stage
-        .feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)
+        .feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)
         .expect("the source announcement");
     for sample in &audio[..3] {
         stage
@@ -1352,12 +1352,12 @@ fn a_refusing_decoder_is_rebuilt_through_the_factory_and_loses_nothing() {
                     track: spec.track_id,
                     sample: sample.clone(),
                 },
-                Timestamp::ZERO,
+                Instant::ZERO,
             )
             .expect("a sample before the change");
     }
     stage
-        .feed(MuxInput::Track(Box::new(changed)), Timestamp::ZERO)
+        .feed(MuxInput::Track(Box::new(changed)), Instant::ZERO)
         .expect("the factory builds a fresh decoder");
     for sample in &audio[3..] {
         stage
@@ -1366,7 +1366,7 @@ fn a_refusing_decoder_is_rebuilt_through_the_factory_and_loses_nothing() {
                     track: spec.track_id,
                     sample: sample.clone(),
                 },
-                Timestamp::ZERO,
+                Instant::ZERO,
             )
             .expect("a sample after the change");
     }
@@ -1440,7 +1440,7 @@ fn an_in_band_aac_record_is_derived_from_the_first_access_unit() {
         u64::MAX,
     );
     stage
-        .feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)
+        .feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)
         .expect("the source announcement");
     let sample = first.clone();
     stage
@@ -1449,7 +1449,7 @@ fn an_in_band_aac_record_is_derived_from_the_first_access_unit() {
                 track: spec.track_id,
                 sample,
             },
-            Timestamp::ZERO,
+            Instant::ZERO,
         )
         .expect("one input makes the encoder emit both units");
     stage.finish().expect("finish");
@@ -1520,7 +1520,7 @@ fn an_in_band_h264_record_is_derived_from_the_first_access_unit() {
         u64::MAX,
     );
     stage
-        .feed(MuxInput::Track(Box::new(video.clone())), Timestamp::ZERO)
+        .feed(MuxInput::Track(Box::new(video.clone())), Instant::ZERO)
         .expect("the source announcement");
     let sample = samples
         .iter()
@@ -1533,7 +1533,7 @@ fn an_in_band_h264_record_is_derived_from_the_first_access_unit() {
                 track: video.track_id,
                 sample,
             },
-            Timestamp::ZERO,
+            Instant::ZERO,
         )
         .expect("the encoder emits its first access unit");
     stage.finish().expect("finish");
@@ -1595,7 +1595,7 @@ fn two_real_fixtures_with_different_parameters_concatenate_through_the_stage() {
     let before = audio_samples(&first, &samples, 3);
 
     stage
-        .feed(MuxInput::Track(Box::new(first.clone())), Timestamp::ZERO)
+        .feed(MuxInput::Track(Box::new(first.clone())), Instant::ZERO)
         .expect("the first source");
     for sample in &before {
         stage
@@ -1604,12 +1604,12 @@ fn two_real_fixtures_with_different_parameters_concatenate_through_the_stage() {
                     track: first.track_id,
                     sample: sample.clone(),
                 },
-                Timestamp::ZERO,
+                Instant::ZERO,
             )
             .expect("a sample of the first stream");
     }
     stage
-        .feed(MuxInput::Track(Box::new(other.clone())), Timestamp::ZERO)
+        .feed(MuxInput::Track(Box::new(other.clone())), Instant::ZERO)
         .expect("the second stream is adopted");
     for _ in 0..3 {
         let sample = Sample::timed_raw(std::vec![0u8; 8], 0, 0, None);
@@ -1619,7 +1619,7 @@ fn two_real_fixtures_with_different_parameters_concatenate_through_the_stage() {
                     track: first.track_id,
                     sample,
                 },
-                Timestamp::ZERO,
+                Instant::ZERO,
             )
             .expect("a sample of the second stream");
     }
@@ -1659,7 +1659,7 @@ fn a_samples_own_trim_crosses_the_seam_both_ways() {
         u64::MAX,
     );
     stage
-        .feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)
+        .feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)
         .expect("the source announcement");
     let mut sample = samples
         .iter()
@@ -1673,7 +1673,7 @@ fn a_samples_own_trim_crosses_the_seam_both_ways() {
                 track: spec.track_id,
                 sample,
             },
-            Timestamp::ZERO,
+            Instant::ZERO,
         )
         .expect("a sample with its own trim");
     stage.finish().expect("finish");

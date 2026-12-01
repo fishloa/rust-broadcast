@@ -12,7 +12,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u16, fit_u32, need_in, need_out};
-use broadcast_core::wire::{Reader, be_u16, be_u32};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_types::{
@@ -95,7 +95,7 @@ impl DegradationPriorityBox {
         let rest = &body[FULLBOX_EXTRA_SIZE..];
         let mut priorities = Vec::with_capacity(rest.len() / STDP_ENTRY_LEN);
         for chunk in rest.chunks_exact(STDP_ENTRY_LEN) {
-            priorities.push(be_u16(chunk, 0, "stdp priority")?);
+            priorities.push(Reader::at(chunk, 0).u16("stdp priority")?);
         }
         Ok(Self {
             version,
@@ -109,7 +109,7 @@ impl<'a> Parse<'a> for DegradationPriorityBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        if be_u32(bytes, BOX_TYPE_OFFSET, "stdp box")? != u32::from_be_bytes(STDP) {
+        if Reader::at(bytes, BOX_TYPE_OFFSET).u32("stdp box")? != u32::from_be_bytes(STDP) {
             return Err(Error::InvalidInput("expected stdp"));
         }
         Self::parse_body(crate::box_types::box_body(
@@ -129,7 +129,7 @@ impl Serialize for DegradationPriorityBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "DegradationPriorityBox")?;
         let mut c = write_full_box_header(buf, &STDP, need, self.version, self.flags, false)?;
         for priority in &self.priorities {
             buf[c..c + STDP_ENTRY_LEN].copy_from_slice(&priority.to_be_bytes());
@@ -199,7 +199,7 @@ impl PaddingBitsBox {
         )?;
         let version = body[0];
         let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
-        let sample_count = be_u32(body, FULLBOX_EXTRA_SIZE, "padb sample_count")? as usize;
+        let sample_count = Reader::at(body, FULLBOX_EXTRA_SIZE).u32("padb sample_count")? as usize;
         let bytes_needed = sample_count.div_ceil(PADB_PER_BYTE);
         let start = FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>();
         need_in(body, start + bytes_needed, "padb padding table")?;
@@ -222,7 +222,7 @@ impl<'a> Parse<'a> for PaddingBitsBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        if be_u32(bytes, BOX_TYPE_OFFSET, "padb box")? != u32::from_be_bytes(PADB) {
+        if Reader::at(bytes, BOX_TYPE_OFFSET).u32("padb box")? != u32::from_be_bytes(PADB) {
             return Err(Error::InvalidInput("expected padb"));
         }
         Self::parse_body(crate::box_types::box_body(
@@ -247,7 +247,7 @@ impl Serialize for PaddingBitsBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "PaddingBitsBox")?;
         let mut c = write_full_box_header(buf, &PADB, need, self.version, self.flags, false)?;
         let count = fit_u32(self.padding_bits.len(), "sample_count")?;
         buf[c..c + core::mem::size_of::<u32>()].copy_from_slice(&count.to_be_bytes());
@@ -314,12 +314,9 @@ impl SubTrackSampleGroupBox {
         need_in(body, FULLBOX_EXTRA_SIZE + STSG_HEADER_LEN, "stsg body")?;
         let version = body[0];
         let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
-        let grouping_type = be_u32(body, FULLBOX_EXTRA_SIZE, "stsg grouping_type")?;
-        let item_count = be_u16(
-            body,
-            FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>(),
-            "stsg item_count",
-        )? as usize;
+        let grouping_type = Reader::at(body, FULLBOX_EXTRA_SIZE).u32("stsg grouping_type")?;
+        let item_count = Reader::at(body, FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>())
+            .u16("stsg item_count")? as usize;
         let mut c = FULLBOX_EXTRA_SIZE + STSG_HEADER_LEN;
         crate::box_support::check_entry_count(
             body.len().saturating_sub(c),
@@ -333,7 +330,7 @@ impl SubTrackSampleGroupBox {
             item_count,
         ));
         for _ in 0..item_count {
-            indices.push(be_u32(body, c, "stsg group_description_index")?);
+            indices.push(Reader::at(body, c).u32("stsg group_description_index")?);
             c += core::mem::size_of::<u32>();
         }
         Ok(Self {
@@ -349,7 +346,7 @@ impl<'a> Parse<'a> for SubTrackSampleGroupBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        if be_u32(bytes, BOX_TYPE_OFFSET, "stsg box")? != u32::from_be_bytes(STSG) {
+        if Reader::at(bytes, BOX_TYPE_OFFSET).u32("stsg box")? != u32::from_be_bytes(STSG) {
             return Err(Error::InvalidInput("expected stsg"));
         }
         Self::parse_body(crate::box_types::box_body(
@@ -374,7 +371,7 @@ impl Serialize for SubTrackSampleGroupBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SubTrackSampleGroupBox")?;
         let mut c = write_full_box_header(buf, &STSG, need, self.version, self.flags, false)?;
         buf[c..c + core::mem::size_of::<u32>()].copy_from_slice(&self.grouping_type.to_be_bytes());
         c += core::mem::size_of::<u32>();
@@ -478,7 +475,7 @@ impl ShadowSyncSampleBox {
         )?;
         let version = body[0];
         let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
-        let count = be_u32(body, FULLBOX_EXTRA_SIZE, "stsh entry_count")? as usize;
+        let count = Reader::at(body, FULLBOX_EXTRA_SIZE).u32("stsh entry_count")? as usize;
         let body_start = FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>();
         crate::box_support::check_entry_count(
             body.len().saturating_sub(body_start),
@@ -493,9 +490,10 @@ impl ShadowSyncSampleBox {
             count,
         ));
         for _ in 0..count {
-            let shadowed_sample_number = be_u32(body, cursor, "stsh shadowed_sample_number")?;
+            let shadowed_sample_number =
+                Reader::at(body, cursor).u32("stsh shadowed_sample_number")?;
             cursor += core::mem::size_of::<u32>();
-            let sync_sample_number = be_u32(body, cursor, "stsh sync_sample_number")?;
+            let sync_sample_number = Reader::at(body, cursor).u32("stsh sync_sample_number")?;
             cursor += core::mem::size_of::<u32>();
             entries.push(ShadowSyncEntry {
                 shadowed_sample_number,
@@ -536,7 +534,7 @@ impl Serialize for ShadowSyncSampleBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ShadowSyncSampleBox")?;
         let mut cursor = write_full_box_header(buf, &STSH, need, self.version, self.flags, false)?;
         let count = fit_u32(self.entries.len(), "stsh entry_count")?;
         buf[cursor..cursor + core::mem::size_of::<u32>()].copy_from_slice(&count.to_be_bytes());

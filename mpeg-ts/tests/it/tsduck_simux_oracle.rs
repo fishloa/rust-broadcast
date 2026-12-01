@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration as StdDuration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use dvb_si::mux::{SectionInterval, SiMux};
 use mpeg_ts::ts::TS_PACKET_SIZE;
 
@@ -154,7 +154,7 @@ fn tdt_and_tot_both_present_with_continuous_cc_per_tsduck() {
     let mut mux = SiMux::new();
     mux.upsert_tdt(tdt).expect("TDT is schedulable");
     mux.upsert_tot(tot).expect("TOT is schedulable");
-    let packets = mux.poll(Timestamp::ZERO);
+    let packets = mux.poll(Instant::ZERO);
     assert!(!packets.is_empty());
 
     let dir = scratch_dir("tdt_tot");
@@ -197,7 +197,7 @@ fn sdt_and_bat_both_present_per_tsduck() {
         SectionInterval::from_const(StdDuration::from_millis(1000)),
     )
     .expect("BAT on the SDT PID is schedulable");
-    let packets = mux.poll(Timestamp::ZERO);
+    let packets = mux.poll(Instant::ZERO);
     assert!(!packets.is_empty());
 
     let dir = scratch_dir("sdt_bat");

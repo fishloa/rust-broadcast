@@ -119,7 +119,7 @@ macro_rules! declare_splice_descriptors {
                     )+
                     Self::Unknown { tag, body } => {
                         let need = DESCRIPTOR_HEADER_LEN + body.len();
-                        need_out(buf, need)?;
+                        need_out(buf, need, "AnySpliceDescriptor")?;
                         buf[0] = *tag;
                         buf[1] = broadcast_core::len::fit_u8(
                             body.len(),

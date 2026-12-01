@@ -40,11 +40,11 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use broadcast_common::Timestamp;
 use broadcast_common::bcp47_language;
 use broadcast_common::clock33;
-use broadcast_common::units::NANOS_PER_SEC;
+use broadcast_core::stage;
 use broadcast_core::timescale::{Rounding, Timescale, rescale_i64};
+use broadcast_core::units::NANOS_PER_SEC;
 use caption_convert::{Cue, MediaTime, TeletextToWebVtt, write_mapped_document};
 use dvb_si::descriptors::teletext::{TeletextEntry, TeletextType};
 use dvb_si::descriptors::{AnyDescriptor, parse_loop};
@@ -533,7 +533,7 @@ impl SubtitleFollower {
                             segment.body.into_bytes(),
                             SegmentSeq::new(u32::try_from(segment.msn.value()).unwrap_or(u32::MAX)),
                             segment.duration,
-                            Timestamp::from_nanos(start_ns),
+                            stage::Instant::from_nanos(start_ns),
                             std::mem::take(&mut self.first_discontinuous),
                         )));
                 }

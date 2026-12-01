@@ -185,7 +185,7 @@ impl Serialize for TrackEncryptionBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TrackEncryptionBox")?;
         let mut c = 0usize;
         c += crate::box_types::write_full_box_header(buf, b"tenc", need, self.version, 0, true)?;
         // reserved (8)
@@ -372,7 +372,7 @@ impl Serialize for SampleEncryptionGroupEntry {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SampleEncryptionGroupEntry")?;
         buf[0] = self.reserved;
         buf[SEIG_PATTERN_OFFSET] = (broadcast_core::len::fit_mask(
             self.crypt_byte_block,
@@ -781,7 +781,7 @@ impl Serialize for SampleEncryptionBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SampleEncryptionBox")?;
         let mut c = 0usize;
         c += crate::box_types::write_full_box_header(
             buf,
@@ -923,7 +923,7 @@ impl Serialize for ProtectionSystemSpecificHeaderBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ProtectionSystemSpecificHeaderBox")?;
         let mut c = 0usize;
         c += crate::box_types::write_full_box_header(buf, b"pssh", need, self.version, 0, false)?;
         buf[c..c + crate::box_types::KEY_ID_LEN].copy_from_slice(&self.system_id);
@@ -1135,7 +1135,7 @@ impl Serialize for SampleAuxInfoSizesBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SampleAuxInfoSizesBox")?;
         let mut c = 0usize;
         c += crate::box_types::write_full_box_header(
             buf,
@@ -1284,7 +1284,7 @@ impl Serialize for SampleAuxInfoOffsetsBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SampleAuxInfoOffsetsBox")?;
         let mut c = 0usize;
         c += crate::box_types::write_full_box_header(
             buf,
@@ -1363,7 +1363,7 @@ impl Serialize for OriginalFormatBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "OriginalFormatBox")?;
         buf[..core::mem::size_of::<u32>()].copy_from_slice(&(need as u32).to_be_bytes());
         buf[core::mem::size_of::<u32>()..BOX_HEADER_MIN_SIZE].copy_from_slice(&FRMA);
         buf[BOX_HEADER_MIN_SIZE..BOX_HEADER_MIN_SIZE + crate::box_types::BOX_TYPE_SIZE]
@@ -1437,7 +1437,7 @@ impl Serialize for SchemeTypeBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SchemeTypeBox")?;
         let mut c = 0usize;
         c += crate::box_types::write_full_box_header(
             buf,
@@ -1607,7 +1607,7 @@ impl Serialize for SchemeInformationBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SchemeInformationBox")?;
         let mut c = 0usize;
         c += crate::box_types::write_box_header(buf, b"schi", need)?;
         if let Some(ref t) = self.tenc {
@@ -1815,7 +1815,7 @@ impl Serialize for ProtectionSchemeInfoBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ProtectionSchemeInfoBox")?;
         let mut c = 0usize;
         c += crate::box_types::write_box_header(buf, b"sinf", need)?;
         if let Some(ref frma) = self.original_format {
@@ -2602,7 +2602,7 @@ mod tests {
         assert!(
             matches!(
                 err,
-                Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+                Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                     field: "subsample_count",
                     ..
                 })
@@ -2654,7 +2654,7 @@ mod tests {
         assert!(
             matches!(
                 err,
-                Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+                Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                     field: "offset",
                     ..
                 })

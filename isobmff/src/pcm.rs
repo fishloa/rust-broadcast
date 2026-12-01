@@ -118,7 +118,7 @@ impl Serialize for PcmConfigBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "PcmConfigBox")?;
         let mut c = write_full_box_header(buf, &PCMC, need, self.version, self.flags, false)?;
         put(buf, &mut c, &[self.format_flags, self.pcm_sample_size]);
         put(buf, &mut c, &self.trailing);

@@ -468,7 +468,7 @@ impl Serialize for SceneConfigurationBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SceneConfigurationBox")?;
         let packed = self.packed()?;
         let mut c = match self.form {
             SceneConfigForm::FullBox { version, flags } => {
@@ -547,7 +547,7 @@ impl Serialize for DimsScriptTypesBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "DimsScriptTypesBox")?;
         let mut c = write_box_header(buf, &DIST, need)?;
         self.content_script_types.write(buf, &mut c)?;
         put(buf, &mut c, &self.trailing);
@@ -756,7 +756,7 @@ impl Serialize for DimsSampleEntry {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "DimsSampleEntry")?;
         let mut c = write_box_header(buf, &DIMS, need)?;
         put(buf, &mut c, &self.reserved);
         put(buf, &mut c, &self.data_reference_index.to_be_bytes());

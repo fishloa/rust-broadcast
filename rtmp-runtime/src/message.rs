@@ -609,7 +609,7 @@ impl UserControl {
             UserControl::SetBufferLength { stream_id, buffer } => {
                 data[0..CONTROL_FIELD_LEN].copy_from_slice(&stream_id.to_be_bytes());
                 let millis = u32::try_from(buffer.as_millis()).map_err(|_| {
-                    RtmpError::FieldOverflow(broadcast_core::len::FieldOverflow {
+                    RtmpError::FieldOverflow(broadcast_core::error::FieldOverflow {
                         field: "set_buffer_length.buffer",
                         value: buffer.as_millis() as u64,
                         max: u64::from(u32::MAX),
@@ -717,7 +717,7 @@ impl Serialize for UserControl {
             }
             UserControl::SetBufferLength { stream_id, buffer } => {
                 let millis = u32::try_from(buffer.as_millis()).map_err(|_| {
-                    RtmpError::FieldOverflow(broadcast_core::len::FieldOverflow {
+                    RtmpError::FieldOverflow(broadcast_core::error::FieldOverflow {
                         field: "set_buffer_length.buffer",
                         value: buffer.as_millis() as u64,
                         max: u64::from(u32::MAX),

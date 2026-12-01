@@ -12,7 +12,7 @@
 
 use broadcast_client::{Action, Config, ConnId, Event, ReadAhead, Session, SourceKind, Status};
 use broadcast_common::clock33::{Clock27, PCR_HZ};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use test_alloc::ThreadCapped;
 use test_harness::big_media::TsSegmentStream;
 use url::Url;
@@ -38,8 +38,8 @@ const FIXTURE: &str = "ts/h264-aac-40s.ts";
 const PLAYLIST_URL: &str = "http://example.invalid/vod/index.m3u8";
 const SEGMENT_URL: &str = "http://example.invalid/vod/seg";
 
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 fn clock(ticks: u64) -> Clock27 {

@@ -89,7 +89,7 @@ fn serialize_padded(
     write_body: impl FnOnce(&mut [u8]) -> Result<usize>,
 ) -> Result<usize> {
     let len = padded_len(body_len, padding);
-    need_out(buf, len)?;
+    need_out(buf, len, "serialize_padded")?;
     let written = write_body(buf)?;
     let pad = padding_total(padding, written - RTCP_HEADER_LEN)?;
     if pad > 0 {
@@ -215,9 +215,10 @@ impl<'a> Parse<'a> for RangeNack {
         }
 
         // SSRC of media source.
-        let ssrc_media = broadcast_core::wire::u32_at(bytes, RANGE_SSRC_MEDIA_OFFSET);
+        let ssrc_media =
+            broadcast_core::wire::Reader::at(bytes, RANGE_SSRC_MEDIA_OFFSET).u32("ssrc_media")?;
 
-        let name = broadcast_core::wire::u32_at(bytes, RANGE_APP_NAME_OFFSET);
+        let name = broadcast_core::wire::Reader::at(bytes, RANGE_APP_NAME_OFFSET).u32("name")?;
         if name != RIST_APP_NAME_U32 {
             return Err(Error::InvalidAppName(name));
         }
@@ -283,7 +284,7 @@ impl RangeNack {
     /// Serialize the unpadded packet (`P = 0`); returns its length.
     pub(crate) fn write_body(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.body_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "RangeNack")?;
         if self.ranges.len() > MAX_RANGE_ENTRIES {
             return Err(Error::TooManyRanges {
                 max: MAX_RANGE_ENTRIES,

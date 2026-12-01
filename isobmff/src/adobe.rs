@@ -342,7 +342,7 @@ macro_rules! drm_container {
 
             fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
                 let need = self.serialized_len();
-                need_out(buf, need)?;
+                need_out(buf, need, stringify!($name))?;
                 let mut cursor =
                     write_full_box_header(buf, &$fourcc, need, self.version, self.flags, false)?;
                 for child in &self.children {
@@ -548,7 +548,7 @@ impl Serialize for EncryptionInfoBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "EncryptionInfoBox")?;
         let mut cursor = write_full_box_header(buf, &AEIB, need, self.version, self.flags, false)?;
         self.encryption_algorithm.write(buf, &mut cursor);
         put(buf, &mut cursor, &[self.key_length]);
@@ -617,7 +617,7 @@ impl Serialize for FlashAccessParamsBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "FlashAccessParamsBox")?;
         let mut cursor = write_box_header(buf, &FLXS, need)?;
         self.fmrms_v2_metadata.write(buf, &mut cursor);
         put(buf, &mut cursor, &self.trailing);
@@ -734,7 +734,7 @@ impl Serialize for AuFormatBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "AuFormatBox")?;
         let mut cursor = write_full_box_header(buf, &ADAF, need, self.version, self.flags, false)?;
         let mut first = [0u8; U8_LEN];
         let mut bits = BitWriter::new(&mut first);
@@ -999,7 +999,7 @@ impl Serialize for SegmentRunTableBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "SegmentRunTableBox")?;
         let mut cursor = write_full_box_header(buf, &ASRT, need, self.version, self.flags, false)?;
         write_counted_strings(
             buf,
@@ -1227,7 +1227,7 @@ impl Serialize for FragmentRunTableBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "FragmentRunTableBox")?;
         let mut cursor = write_full_box_header(buf, &AFRT, need, self.version, self.flags, false)?;
         put(buf, &mut cursor, &self.time_scale.to_be_bytes());
         write_counted_strings(
@@ -1548,7 +1548,7 @@ impl Serialize for BootstrapInfoBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "BootstrapInfoBox")?;
         let mut cursor = write_full_box_header(buf, &ABST, need, self.version, self.flags, false)?;
         put(buf, &mut cursor, &self.bootstrap_info_version.to_be_bytes());
         let mut packed = [0u8; U8_LEN];
@@ -1959,7 +1959,7 @@ impl Serialize for FragmentRandomAccessBox {
             ));
         }
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "FragmentRandomAccessBox")?;
         let mut cursor = write_full_box_header(buf, &AFRA, need, self.version, self.flags, false)?;
         let mut packed = [0u8; U8_LEN];
         let mut bits = BitWriter::new(&mut packed);

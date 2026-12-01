@@ -206,6 +206,7 @@ impl Serialize for Unknown<'_> {
                     broadcast_core::error::OutputBufferTooSmall {
                         need: used + self.payload.len(),
                         have,
+                        what: "Unknown",
                     },
                 ))?;
         target.copy_from_slice(self.payload);

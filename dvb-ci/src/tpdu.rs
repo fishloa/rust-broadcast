@@ -176,7 +176,7 @@ impl Serialize for TcObject {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(buf, total)?;
+        need_out(buf, total, "TcObject")?;
         if !Self::is_tc_tag(self.tag) {
             return Err(Error::InvalidObject {
                 what: "TcObject",
@@ -338,7 +338,7 @@ impl Serialize for CommandTpdu<'_> {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len_value = 1 + self.data.len();
         let total = self.serialized_len();
-        need_out(buf, total)?;
+        need_out(buf, total, "CommandTpdu")?;
         buf[0] = self.tag;
         let mut pos = 1 + length::encode_with(len_value, self.length_form, &mut buf[1..])?;
         buf[pos] = self.t_c_id;
@@ -443,7 +443,7 @@ impl Serialize for ResponseTpdu<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(buf, total)?;
+        need_out(buf, total, "ResponseTpdu")?;
         let len_value = 1 + self.data.len();
         buf[0] = self.tag;
         let mut pos = 1 + length::encode_with(len_value, self.length_form, &mut buf[1..])?;
@@ -508,7 +508,7 @@ fn parse_fixed<'a>(
 
 fn write_fixed(tag: u8, form: LengthForm, body: &[u8], buf: &mut [u8]) -> Result<usize> {
     let total = 1 + length::encoded_len_with(body.len(), form) + body.len();
-    need_out(buf, total)?;
+    need_out(buf, total, "write_fixed")?;
     buf[0] = tag;
     let pos = 1 + length::encode_with(body.len(), form, &mut buf[1..])?;
     buf[pos..pos + body.len()].copy_from_slice(body);

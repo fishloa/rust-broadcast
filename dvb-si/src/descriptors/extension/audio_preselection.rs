@@ -355,7 +355,7 @@ impl Serialize for AudioPreselection<'_> {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "AudioPreselection")?;
         let num_preselections = broadcast_core::len::fit_bits(
             self.preselections.len() as u64,
             NUM_PRESELECTIONS_BITS,

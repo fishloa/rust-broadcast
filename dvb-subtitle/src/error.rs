@@ -37,7 +37,7 @@ pub enum Error {
     /// before narrowing, so an over-range value is rejected instead of
     /// silently masked/wrapped.
     #[error(transparent)]
-    FieldOverflow(#[from] broadcast_core::len::FieldOverflow),
+    FieldOverflow(#[from] broadcast_core::error::FieldOverflow),
     /// A `DisparityRegion` had 0 or more than 4 subregions — the wire
     /// `number_of_subregions_minus_1` field (Table 29) is 2 bits, so only
     /// 1..=4 subregions are representable.

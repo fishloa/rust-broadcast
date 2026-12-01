@@ -21,14 +21,14 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use broadcast_common::bounded::{Limit, read_bounded, read_file_bounded};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use dash_runtime::client::{Action, DashClient, Error, Failure, FailureClass, Output, ResourceId};
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use url::Url;
 
 /// The test's microsecond clock as the client's `now`.
-fn now(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn now(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 const DEFAULT_MPD: &str = "../fixtures/dash/timeline-gpac/timeline.mpd";

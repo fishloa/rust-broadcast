@@ -28,9 +28,9 @@ use super::error::{Error, Result};
 use super::output::{MasterSelection, Output, RenditionInfo, VariantInfo};
 use super::url;
 use broadcast_common::abr;
-use broadcast_common::stage::Timestamp;
-use broadcast_common::units::MILLIS_PER_SEC;
 use broadcast_common::weighted_queue::WeightedQueue;
+use broadcast_core::stage::Instant;
+use broadcast_core::units::MILLIS_PER_SEC;
 
 fn output_weight(output: &Output) -> usize {
     match output {
@@ -492,7 +492,7 @@ pub struct HlsClient {
     /// `pending_actions` was first observed by [`Self::poll_timeout`]; the
     /// wait's absolute deadline is `anchor + wait`. Cleared whenever an action
     /// is drained, so a later wait is anchored afresh.
-    wait_anchor: Option<Timestamp>,
+    wait_anchor: Option<Instant>,
     pending_outputs: WeightedQueue<Output>,
     max_queued_output_bytes: NonZeroUsize,
     /// Playlist references the guarded resolver refused (issue #2458), reported
@@ -873,7 +873,7 @@ impl HlsClient {
     }
 
     /// The absolute deadline of the queued `Wait`, on the caller's own clock
-    /// (a [`Timestamp`], the same one every fetch callback takes): `None`
+    /// (a [`Instant`], the same one every fetch callback takes): `None`
     /// unless a wait is at the front of the queue (see [`Self::next_wait`]).
     ///
     /// The deadline is anchored the first time this is called for a given wait
@@ -882,7 +882,7 @@ impl HlsClient {
     /// wake-ups therefore never re-arms the timer. The core has no clock of its
     /// own, so "when the wait was scheduled" is the caller's `now` at the first
     /// query: query as soon as the wait reaches the front.
-    pub fn poll_timeout(&mut self, now: Timestamp) -> Option<Timestamp> {
+    pub fn poll_timeout(&mut self, now: Instant) -> Option<Instant> {
         let wait = self.next_wait()?;
         let anchor = *self.wait_anchor.get_or_insert(now);
         Some(anchor.saturating_add(wait))
@@ -4625,12 +4625,12 @@ mod tests {
         );
         // The deadline is ABSOLUTE: re-queries at later `now`s (unrelated
         // wake-ups) return the same instant instead of re-arming the wait.
-        let t0 = Timestamp::ZERO;
+        let t0 = Instant::ZERO;
         let first = c.poll_timeout(t0).expect("a wait is at the front");
-        assert_eq!(first, Timestamp::from_millis(1000));
+        assert_eq!(first, Instant::from_millis(1000));
         for later in [250u64, 600, 999, 5000] {
             assert_eq!(
-                c.poll_timeout(Timestamp::from_millis(later)),
+                c.poll_timeout(Instant::from_millis(later)),
                 Some(first),
                 "re-query at +{later} ms must not slide the deadline"
             );
@@ -4639,7 +4639,7 @@ mod tests {
         assert!(
             matches!(c.poll(), Some(Action::Wait(wait)) if wait == Duration::from_millis(1000))
         );
-        assert_eq!(c.poll_timeout(Timestamp::from_millis(9_000)), None);
+        assert_eq!(c.poll_timeout(Instant::from_millis(9_000)), None);
     }
 
     /// What the client reads from `EXT-X-PROGRAM-DATE-TIME`: the production parser, in Unix

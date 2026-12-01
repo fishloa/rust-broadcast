@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use broadcast_common::Timestamp;
+use broadcast_core::stage::Instant;
 use bytes::Bytes;
 use hls_runtime::server::{
     BlockingQuery, DEFAULT_TRACK_ID, HlsBody, HlsMasterError, HlsOrigin, HlsOriginBuildError,
@@ -82,7 +82,7 @@ fn publish_seg_bytes(w: &SegmentWriter, seq: u32, secs: u64, discontinuous: bool
         Bytes::from(bytes),
         SegmentSeq::new(seq),
         Duration::from_secs(secs),
-        Timestamp::from_nanos(0),
+        Instant::from_nanos(0),
         discontinuous,
     ))
     .expect("monotonic sequence number");
@@ -100,10 +100,10 @@ fn publish_part(w: &SegmentWriter, seg: u32, idx: u32) {
 
 /// A deadline far in the future so `Await` is distinguishable from the
 /// expiry `NotFound`.
-fn patient() -> (Timestamp, AwaitPolicy) {
+fn patient() -> (Instant, AwaitPolicy) {
     (
-        Timestamp::from_nanos(1),
-        AwaitPolicy::new(Timestamp::from_nanos(60_000_000_000)),
+        Instant::from_nanos(1),
+        AwaitPolicy::new(Instant::from_nanos(60_000_000_000)),
     )
 }
 

@@ -19,10 +19,8 @@
 //!   read once and then picked apart with constant indices is bounds-checked
 //!   by its type.
 //!
-//! The free functions [`take`], `read_*` and `be_*` are the same checked
-//! reads in cursor-as-`&mut usize` form. The `*_at` functions at the end of
-//! this module index without a check and panic on short input; they are
-//! being retired crate by crate and new code does not use them.
+//! The free functions [`take`] and `read_*` are the same checked
+//! reads in cursor-as-`&mut usize` form.
 //!
 //! The checked forms return the shared error kinds, so a caller converts
 //! them into its own error type through the `#[from]` wrapper every wire
@@ -91,28 +89,6 @@ pub fn read_u48(
     what: &'static str,
 ) -> Result<u64, BufferTooShort> {
     let b = take(bytes, cursor, U48_LEN, what)?;
-    Ok(b.iter()
-        .fold(0u64, |acc, &x| (acc << u8::BITS) | u64::from(x)))
-}
-
-/// A big-endian `u16` at absolute offset `off`.
-pub fn be_u16(bytes: &[u8], off: usize, what: &'static str) -> Result<u16, BufferTooShort> {
-    let mut cursor = off;
-    read_u16(bytes, &mut cursor, what)
-}
-
-/// A big-endian `u32` at absolute offset `off`.
-pub fn be_u32(bytes: &[u8], off: usize, what: &'static str) -> Result<u32, BufferTooShort> {
-    let mut cursor = off;
-    read_u32(bytes, &mut cursor, what)
-}
-
-/// A big-endian `u64` at absolute offset `off` (the ISOBMFF version-1 64-bit
-/// `creation_time`/`modification_time`/`duration` fields). `BufferTooShort`
-/// instead of a panic when fewer than 8 bytes remain at `off`.
-pub fn be_u64(bytes: &[u8], off: usize, what: &'static str) -> Result<u64, BufferTooShort> {
-    let mut cursor = off;
-    let b = take(bytes, &mut cursor, core::mem::size_of::<u64>(), what)?;
     Ok(b.iter()
         .fold(0u64, |acc, &x| (acc << u8::BITS) | u64::from(x)))
 }
@@ -410,6 +386,10 @@ fn i24_bytes(value: i32, field: &'static str) -> Result<[u8; U24_LEN], FieldOver
 /// The largest value of a signed 24-bit field.
 const I24_MAX: u32 = u32::MAX >> (I24_SIGN_SHIFT + 1);
 
+/// The `what` of every [`OutputBufferTooSmall`] a [`Writer`] reports: the
+/// cursor does not know which structure it is filling.
+const WRITER_WHAT: &str = "wire writer";
+
 /// A checked cursor over a caller-sized output buffer.
 ///
 /// Every write advances the cursor on success and leaves the buffer and the
@@ -458,7 +438,11 @@ impl<'a> Writer<'a> {
         let slot = self
             .buf
             .get_mut(self.pos..end)
-            .ok_or(OutputBufferTooSmall { need: end, have })?;
+            .ok_or(OutputBufferTooSmall {
+                need: end,
+                have,
+                what: WRITER_WHAT,
+            })?;
         slot.copy_from_slice(bytes);
         self.pos = end;
         Ok(())
@@ -612,66 +596,6 @@ impl<'a> Writer<'a> {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Unchecked field readers (the caller's guard covers the offset)
-// ---------------------------------------------------------------------------
-
-/// A big-endian `u16` at `off`, the caller having already proved 2 bytes are
-/// there.
-pub fn u16_at(bytes: &[u8], off: usize) -> u16 {
-    let mut field = [0u8; core::mem::size_of::<u16>()];
-    field.copy_from_slice(&bytes[off..off + core::mem::size_of::<u16>()]);
-    u16::from_be_bytes(field)
-}
-
-/// A big-endian `i16` at `off`, the caller having already proved 2 bytes are
-/// there.
-pub fn i16_at(bytes: &[u8], off: usize) -> i16 {
-    let mut field = [0u8; core::mem::size_of::<i16>()];
-    field.copy_from_slice(&bytes[off..off + core::mem::size_of::<i16>()]);
-    i16::from_be_bytes(field)
-}
-
-/// A big-endian 24-bit value at `off`, widened to `u32`, the caller having
-/// already proved 3 bytes are there.
-pub fn u24_at(bytes: &[u8], off: usize) -> u32 {
-    let mut field = [0u8; core::mem::size_of::<u32>()];
-    field[core::mem::size_of::<u32>() - U24_LEN..].copy_from_slice(&bytes[off..off + U24_LEN]);
-    u32::from_be_bytes(field)
-}
-
-/// A big-endian `u32` at `off`, the caller having already proved 4 bytes are
-/// there.
-pub fn u32_at(bytes: &[u8], off: usize) -> u32 {
-    let mut field = [0u8; core::mem::size_of::<u32>()];
-    field.copy_from_slice(&bytes[off..off + core::mem::size_of::<u32>()]);
-    u32::from_be_bytes(field)
-}
-
-/// A big-endian `i32` at `off` (a transformation-matrix coefficient), the
-/// caller having already proved 4 bytes are there.
-pub fn i32_at(bytes: &[u8], off: usize) -> i32 {
-    let mut field = [0u8; core::mem::size_of::<i32>()];
-    field.copy_from_slice(&bytes[off..off + core::mem::size_of::<i32>()]);
-    i32::from_be_bytes(field)
-}
-
-/// A big-endian `u64` at `off`, the caller having already proved 8 bytes are
-/// there.
-pub fn u64_at(bytes: &[u8], off: usize) -> u64 {
-    let mut field = [0u8; core::mem::size_of::<u64>()];
-    field.copy_from_slice(&bytes[off..off + core::mem::size_of::<u64>()]);
-    u64::from_be_bytes(field)
-}
-
-/// A four-character code at `off` (the raw 4 bytes, not a number), the caller
-/// having already proved 4 bytes are there.
-pub fn fourcc_at(bytes: &[u8], off: usize) -> [u8; core::mem::size_of::<u32>()] {
-    let mut field = [0u8; core::mem::size_of::<u32>()];
-    field.copy_from_slice(&bytes[off..off + core::mem::size_of::<u32>()]);
-    field
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -679,9 +603,9 @@ mod tests {
     #[test]
     fn exact_ok_short_err() {
         let b = [0u8, 0, 1, 2, 3, 4, 5, 6, 7, 8];
-        assert_eq!(be_u64(&b, 2, "t").unwrap(), 0x0102_0304_0506_0708);
+        assert_eq!(Reader::at(&b, 2).u64("t").unwrap(), 0x0102_0304_0506_0708);
         assert!(matches!(
-            be_u64(&b, 3, "t"),
+            Reader::at(&b, 3).u64("t"),
             Err(BufferTooShort {
                 need: 11,
                 have: 10,
@@ -689,7 +613,7 @@ mod tests {
             })
         ));
         assert!(matches!(
-            be_u64(&b, usize::MAX, "t"),
+            Reader::at(&b, usize::MAX).u64("t"),
             Err(BufferTooShort {
                 need: usize::MAX,
                 ..
@@ -700,18 +624,21 @@ mod tests {
     #[test]
     fn readers_read_at_their_offsets() {
         let b = [0x12, 0x34, 0x56, 0x78];
-        assert_eq!(be_u16(&b, 0, "t").unwrap(), 0x1234);
-        assert_eq!(be_u32(&b, 0, "t").unwrap(), 0x1234_5678);
-        assert_eq!(u16_at(&b, 2), 0x5678);
-        assert_eq!(u24_at(&b, 1), 0x0034_5678);
-        assert_eq!(u32_at(&b, 0), 0x1234_5678);
-        assert_eq!(fourcc_at(&b, 0), [0x12, 0x34, 0x56, 0x78]);
+        assert_eq!(Reader::at(&b, 0).u16("t").unwrap(), 0x1234);
+        assert_eq!(Reader::at(&b, 0).u32("t").unwrap(), 0x1234_5678);
+        assert_eq!(Reader::at(&b, 2).u16("t").unwrap(), 0x5678);
+        assert_eq!(Reader::at(&b, 1).u24("t").unwrap(), 0x0034_5678);
+        assert_eq!(Reader::at(&b, 0).u32("t").unwrap(), 0x1234_5678);
+        assert_eq!(
+            Reader::at(&b, 0).fourcc("t").unwrap(),
+            [0x12, 0x34, 0x56, 0x78]
+        );
     }
 
     #[test]
     fn short_slice_reports_need_and_have() {
         assert!(matches!(
-            be_u32(&[0u8; 3], 0, "t"),
+            Reader::at(&[0u8; 3], 0).u32("t"),
             Err(BufferTooShort {
                 need: 4,
                 have: 3,
@@ -881,23 +808,39 @@ mod tests {
         assert_eq!(w.u16(0x0102), Ok(()));
         assert_eq!(
             w.u16(0x0304),
-            Err(OutputBufferTooSmall { need: 4, have: 3 })
+            Err(OutputBufferTooSmall {
+                need: 4,
+                have: 3,
+                what: "wire writer"
+            })
         );
         assert_eq!(w.position(), 2);
         assert_eq!(w.remaining(), 1);
         assert_eq!(w.u8(5), Ok(()));
-        assert_eq!(w.u8(6), Err(OutputBufferTooSmall { need: 4, have: 3 }));
+        assert_eq!(
+            w.u8(6),
+            Err(OutputBufferTooSmall {
+                need: 4,
+                have: 3,
+                what: "wire writer"
+            })
+        );
         assert_eq!(buf, [1, 2, 5]);
         let mut empty = [0u8; 0];
         assert_eq!(
             Writer::new(&mut empty).u8(1),
-            Err(OutputBufferTooSmall { need: 1, have: 0 })
+            Err(OutputBufferTooSmall {
+                need: 1,
+                have: 0,
+                what: "wire writer"
+            })
         );
         assert_eq!(
             Writer::at(&mut buf, usize::MAX).u8(1),
             Err(OutputBufferTooSmall {
                 need: usize::MAX,
-                have: 3
+                have: 3,
+                what: "wire writer"
             })
         );
     }
@@ -935,7 +878,11 @@ mod tests {
         let mut two = [0u8; 2];
         assert_eq!(
             Writer::new(&mut two).u24::<WriteErr>(0, "len"),
-            Err(WriteErr::Small(OutputBufferTooSmall { need: 3, have: 2 }))
+            Err(WriteErr::Small(OutputBufferTooSmall {
+                need: 3,
+                have: 2,
+                what: "wire writer"
+            }))
         );
     }
 }

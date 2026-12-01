@@ -1,6 +1,6 @@
 use std::num::NonZeroUsize;
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use dash_runtime::client::{DashClient, DashClientConfig, Error, FailureClass, Output, ResourceId};
 use test_harness::dash::loopback::{HOST, Origin, Req};
 use url::Url;
@@ -31,7 +31,7 @@ impl Host {
     }
 
     fn serve_all(&mut self) {
-        let now = Timestamp::from_micros(0);
+        let now = Instant::from_micros(0);
         while let Some(action) = self.client.poll(now) {
             self.fetches += 1;
             let req = Req {
@@ -91,7 +91,7 @@ fn a_consumer_that_stops_reading_holds_the_queue_at_the_bound_and_issues_no_fetc
         fetches_while_stalled < open.fetches,
         "the stall stopped the pull"
     );
-    assert!(host.client.poll(Timestamp::from_micros(0)).is_none());
+    assert!(host.client.poll(Instant::from_micros(0)).is_none());
     assert_eq!(host.client.next_wake(), None);
     assert_eq!(host.fetches, fetches_while_stalled);
 
@@ -108,7 +108,7 @@ fn a_consumer_that_stops_reading_holds_the_queue_at_the_bound_and_issues_no_fetc
 fn the_overshoot_past_the_bound_is_at_most_the_in_flight_window() {
     let window = test_harness::dash::pull_limits().max_inflight_segments;
     let mut host = Host::new(NonZeroUsize::MAX);
-    let now = Timestamp::from_micros(0);
+    let now = Instant::from_micros(0);
     let mut handed_out = 0;
     while let Some(action) = host.client.poll(now) {
         let req = Req {

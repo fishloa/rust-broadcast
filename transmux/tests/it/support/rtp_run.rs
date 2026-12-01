@@ -8,7 +8,7 @@
 //! the per-track streams here, plus each track's SDP media section from
 //! [`sdp_media`](transmux::sdp_media).
 
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::stage::{Instant, Stage};
 use bytes::Bytes;
 use test_harness::collect::Collected as Media;
 use transmux::mux_stage::{MuxInput, MuxOutput};
@@ -53,10 +53,7 @@ pub fn packetise_result(
             CodecConfig::Aac { .. } => RtpMediaKind::Aac,
             _ => continue,
         };
-        stage.feed(
-            MuxInput::Track(Box::new(track.spec.clone())),
-            Timestamp::ZERO,
-        )?;
+        stage.feed(MuxInput::Track(Box::new(track.spec.clone())), Instant::ZERO)?;
         let mut packets: Vec<RtpPacket> = drain(&mut stage)
             .filter_map(RtpPacket::from_contiguous)
             .collect();
@@ -66,7 +63,7 @@ pub fn packetise_result(
                     track: track.spec.track_id,
                     sample: sample.clone(),
                 },
-                Timestamp::ZERO,
+                Instant::ZERO,
             )?;
             packets.extend(drain(&mut stage).filter_map(RtpPacket::from_contiguous));
         }

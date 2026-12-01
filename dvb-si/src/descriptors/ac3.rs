@@ -370,7 +370,7 @@ impl Serialize for Ac3Descriptor<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "Ac3Descriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, len - HEADER_LEN)?;
         let mut flags: u8 = 0;
         if self.component_type.is_some() {

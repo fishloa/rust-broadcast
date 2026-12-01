@@ -358,7 +358,7 @@ goes silent. 401/403 on a key request stay `AuthRequired`/`AuthRejected`/`Forbid
 The session never reads a clock. Besides the monotonic `now_us` every call takes, a host can give it
 the UTC time once:
 
-- `Session::set_wall_clock(now: Timestamp, unix: jiff::Timestamp)`: "at the monotonic instant `now` my UTC clock read
+- `Session::set_wall_clock(now: Instant, unix: jiff::Timestamp)`: "at the monotonic instant `now` my UTC clock read
   `unix`" (POSIX time, no leap seconds). Read both clocks back to back. Call it any time and as often as you
   like (after `open` and before the first `poll`, every ten minutes, on a system clock-change notification,
   after a device wakes): the latest call replaces the previous anchor, an earlier `now` than a previous call
@@ -509,7 +509,7 @@ Seeded cookies obey the same rules (over 4096 bytes dropped; `__Secure-`/`__Host
 
 ```rust,no_run
 use broadcast_client::{Config, Session};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use url::Url;
 
 // The library supplies no default `Config`: the host builds one, field by field, from its own
@@ -517,7 +517,7 @@ use url::Url;
 # fn host_config() -> Config { unimplemented!() }
 
 // One host clock for every source: monotonic microseconds from the host's own epoch.
-let now = Timestamp::from_micros(0);
+let now = Instant::from_micros(0);
 let mut session =
     Session::open(Url::parse("http://example/live.ts").unwrap(), host_config(), now).unwrap();
 while let Some(action) = session.poll(now) {

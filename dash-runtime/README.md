@@ -73,7 +73,7 @@ for seg in planned.plan.iter() {
 Playing a static MPD (the host performs the I/O):
 
 ```rust
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use dash_runtime::client::{Action, DashClient, DashClientConfig};
 use url::Url;
 use core::time::Duration;
@@ -110,7 +110,7 @@ let limits = dash_runtime::client::PullLimits {
 
 
 // Every instant is the host's own monotonic clock, in microseconds.
-let at = |us: u64| Timestamp::from_micros(us);
+let at = |us: u64| Instant::from_micros(us);
 let mut client = DashClient::new(DashClientConfig::new(Url::parse("https://origin.example/vod/manifest.mpd").unwrap(), core::num::NonZeroUsize::MAX, dash, limits));
 let Some(Action::FetchMpd { url, .. }) = client.poll(at(0)) else { unreachable!() };
 assert_eq!(url.as_str(), "https://origin.example/vod/manifest.mpd");
@@ -122,7 +122,7 @@ assert_eq!(url.as_str(), "https://origin.example/vod/manifest.mpd");
 Playing a live MPD (the host performs the I/O and tells the client the time):
 
 ```rust
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use dash_runtime::client::{Action, DashClient, DashClientConfig};
 use url::Url;
 use core::time::Duration;
@@ -158,7 +158,7 @@ let limits = dash_runtime::client::PullLimits {
 };
 
 
-let at = |us: u64| Timestamp::from_micros(us);
+let at = |us: u64| Instant::from_micros(us);
 let mut client = DashClient::new(DashClientConfig::new(Url::parse("https://origin.example/live/manifest.mpd").unwrap(), core::num::NonZeroUsize::MAX, dash, limits));
 // Optional: the host's UTC clock, read back to back with the monotonic clock. Without it
 // (and without a UTCTiming element) the client falls back to the MPD response's Date.

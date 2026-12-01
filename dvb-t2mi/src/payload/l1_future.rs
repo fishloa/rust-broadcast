@@ -163,7 +163,7 @@ impl Serialize for L1FuturePayload<'_> {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize, crate::error::Error> {
-        need_out(buf, self.serialized_len())?;
+        need_out(buf, self.serialized_len(), "L1FuturePayload")?;
 
         buf[0] = self.frame_idx;
         buf[1] = 0; // RFU

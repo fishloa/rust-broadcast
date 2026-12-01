@@ -6,7 +6,7 @@ extern crate alloc;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use broadcast_common::units::MICROS_PER_SEC;
+use broadcast_core::units::MICROS_PER_SEC;
 use cookie::Cookie;
 use http::HeaderMap;
 use http::header::SET_COOKIE;

@@ -9,16 +9,18 @@ use rtp_packet::rtcp::{GenericNack, NackFci};
 
 fn too_small(e: &Error) -> Option<(usize, usize)> {
     match e {
-        Error::OutputBufferTooSmall(OutputBufferTooSmall { need, have }) => Some((*need, *have)),
+        Error::OutputBufferTooSmall(OutputBufferTooSmall { need, have, .. }) => {
+            Some((*need, *have))
+        }
         _ => None,
     }
 }
 
 fn rtcp_too_small(e: &rtp_packet::rtcp::Error) -> Option<(usize, usize)> {
     match e {
-        rtp_packet::rtcp::Error::OutputBufferTooSmall(OutputBufferTooSmall { need, have }) => {
-            Some((*need, *have))
-        }
+        rtp_packet::rtcp::Error::OutputBufferTooSmall(OutputBufferTooSmall {
+            need, have, ..
+        }) => Some((*need, *have)),
         _ => None,
     }
 }

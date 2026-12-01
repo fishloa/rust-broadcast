@@ -138,7 +138,7 @@ impl Serialize for Descriptor<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "Descriptor")?;
         let tag = self.tag();
         let body_len = self.checked_length()?;
         buf[0] = tag;
@@ -211,7 +211,7 @@ impl<'a> AncDataDescriptor<'a> {
     /// body exceeds its own 8-bit `descriptor_length`.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "AncDataDescriptor")?;
         let body_len = broadcast_core::len::fit_bits(
             self.body_len() as u64,
             DESCRIPTOR_LENGTH_BITS,
@@ -258,7 +258,8 @@ mod tests {
             Err(Error::OutputBufferTooSmall(
                 broadcast_core::error::OutputBufferTooSmall {
                     need: b.len(),
-                    have: b.len() - 1
+                    have: b.len() - 1,
+                    what: "AncDataDescriptor"
                 }
             ))
         );

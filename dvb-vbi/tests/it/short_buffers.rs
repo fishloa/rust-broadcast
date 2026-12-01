@@ -5,9 +5,11 @@ use dvb_vbi::{DataField, DataUnitId, DataUnitPayload, Error, ID_VPS};
 
 fn too_small(e: &Error) -> Option<(usize, usize)> {
     match e {
-        Error::OutputBufferTooSmall(broadcast_core::error::OutputBufferTooSmall { need, have }) => {
-            Some((*need, *have))
-        }
+        Error::OutputBufferTooSmall(broadcast_core::error::OutputBufferTooSmall {
+            need,
+            have,
+            ..
+        }) => Some((*need, *have)),
         _ => None,
     }
 }

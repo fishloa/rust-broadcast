@@ -377,14 +377,14 @@ async fn srt_push_h264_aac_is_one_continuous_ts() {
 /// by sample is the egress path's whole behaviour.
 #[test]
 fn streaming_mux_sample_by_sample_equals_whole_media() {
-    use broadcast_common::Stage;
+    use broadcast_core::stage::Stage;
     let media = demux("ts/h264-aac.ts");
     let mut mux = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX);
     for track in &media.tracks {
         Stage::feed(
             &mut mux,
             MuxInput::Track(Box::new(track.spec.clone())),
-            broadcast_common::stage::Timestamp::ZERO,
+            broadcast_core::stage::Instant::ZERO,
         )
         .expect("announce");
     }
@@ -396,7 +396,7 @@ fn streaming_mux_sample_by_sample_equals_whole_media() {
                 track: media.tracks[ti].spec.track_id,
                 sample: s.clone(),
             },
-            broadcast_common::stage::Timestamp::ZERO,
+            broadcast_core::stage::Instant::ZERO,
         )
         .expect("feed");
         while let Some(item) = Stage::poll(&mut mux) {
@@ -420,9 +420,8 @@ fn streaming_mux_sample_by_sample_equals_whole_media() {
 /// Mux a whole `Media` through one TS muxer stage.
 fn mux_ts(media: &Media) -> Vec<u8> {
     let mut stage = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX);
-    let out =
-        test_harness::collect::drive(&mut stage, media, broadcast_common::stage::Timestamp::ZERO)
-            .expect("mux to TS");
+    let out = test_harness::collect::drive(&mut stage, media, broadcast_core::stage::Instant::ZERO)
+        .expect("mux to TS");
     let mut bytes = Vec::new();
     for output in out {
         if let MuxOutput::Bytes(chunk) = output {

@@ -5,7 +5,7 @@
 //!
 //! Sans-IO: [`Receiver`] never reads a wall clock — [`Receiver::feed_data`]
 //! and [`Receiver::tick`] take a caller-supplied
-//! `now: broadcast_common::stage::Timestamp` (monotonic time since a fixed
+//! `now: broadcast_core::stage::Instant` (monotonic time since a fixed
 //! epoch the caller owns).
 //!
 //! # Delivery model
@@ -24,7 +24,7 @@
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use core::time::Duration;
 
 use crate::packet::number::{AckNumber, SeqNo, SocketId, SrtTimestamp};
@@ -118,14 +118,14 @@ pub struct Receiver {
     /// Packets received since the last ACK of either kind (rule 12).
     packets_since_ack: u32,
     /// Absolute time the last Full ACK was sent (rule 11).
-    last_full_ack_at: Timestamp,
+    last_full_ack_at: Instant,
     /// Absolute time the last periodic NAK was sent (rule 22).
-    last_nak_at: Timestamp,
+    last_nak_at: Instant,
     /// Next Full ACK's Acknowledgement Number ("starting from 1", §3.2.4).
     next_ack_number: u32,
     /// Outstanding Full ACKs awaiting their ACKACK, send-time keyed by
     /// Acknowledgement Number (rules 24, 26-28).
-    outstanding_acks: BTreeMap<u32, Timestamp>,
+    outstanding_acks: BTreeMap<u32, Instant>,
     rtt: RttEstimator,
     /// The Full ACK's "Available Buffer Size" (packets) — the negotiated
     /// Maximum Flow Window Size (§3.2.1), the most this receiver will ever
@@ -164,8 +164,8 @@ impl Receiver {
             pending_skips: BTreeMap::new(),
             highest_received: None,
             packets_since_ack: 0,
-            last_full_ack_at: Timestamp::ZERO,
-            last_nak_at: Timestamp::ZERO,
+            last_full_ack_at: Instant::ZERO,
+            last_nak_at: Instant::ZERO,
             next_ack_number: 1,
             outstanding_acks: BTreeMap::new(),
             rtt: RttEstimator::new(),
@@ -226,7 +226,7 @@ impl Receiver {
     /// A packet more than the flow window ahead of the ack point is ignored
     /// ([`FeedOutcome::out_of_window`]): a crafted sequence jump therefore
     /// never grows the loss list or the out-of-order set past the window.
-    pub fn feed_data(&mut self, seq_number: u32, now: Timestamp) -> FeedOutcome {
+    pub fn feed_data(&mut self, seq_number: u32, now: Instant) -> FeedOutcome {
         // Not a 31-bit sequence number at all (§3.1): never a real packet.
         if seq_number > crate::packet::SEQ_NUMBER_MASK {
             return FeedOutcome {
@@ -327,7 +327,7 @@ impl Receiver {
     /// Serialize `entries` into one or more NAK datagrams, none larger than
     /// the MTU allows (a periodic NAK of a bursty-loss list otherwise grows
     /// past one datagram, which the socket refuses with `EMSGSIZE`).
-    fn build_naks(&self, entries: &[LossListEntry], now: Timestamp) -> Vec<Vec<u8>> {
+    fn build_naks(&self, entries: &[LossListEntry], now: Instant) -> Vec<Vec<u8>> {
         let budget = self.max_nak_cif_len();
         let mut out = Vec::new();
         let mut chunk: Vec<LossListEntry> = Vec::new();
@@ -352,7 +352,7 @@ impl Receiver {
     }
 
     /// One NAK datagram for `entries`, or `None` if it cannot be serialized.
-    fn nak_datagram(&self, entries: &[LossListEntry], now: Timestamp) -> Option<Vec<u8>> {
+    fn nak_datagram(&self, entries: &[LossListEntry], now: Instant) -> Option<Vec<u8>> {
         let pkt = ControlPacket::Nak(NakPacket {
             timestamp: timestamp_to_wire_us(now),
             dest_socket_id: SocketId::from_wire(self.dest_socket_id),
@@ -369,7 +369,7 @@ impl Receiver {
     /// since the last ACK (rule 12), and a periodic NAK once `NAKInterval`
     /// has elapsed *and* the loss list is non-empty (rules 21, 22) — never a
     /// NAK when nothing is believed lost.
-    pub fn tick(&mut self, now: Timestamp) -> Vec<Vec<u8>> {
+    pub fn tick(&mut self, now: Instant) -> Vec<Vec<u8>> {
         let mut out = Vec::new();
 
         if elapsed(now, self.last_full_ack_at) >= FULL_ACK_PERIOD {
@@ -402,9 +402,9 @@ impl Receiver {
     /// whichever is earlier and still representable. The 10 ms Full ACK is
     /// unconditional (rule 11), so an idle connection still has a deadline;
     /// `None` means a deadline past the end of the clock, which never fires
-    /// (a deadline is [`Timestamp::checked_add`], never a saturated instant
+    /// (a deadline is [`Instant::checked_add`], never a saturated instant
     /// that reads as "due now" forever).
-    pub fn next_timeout(&self) -> Option<Timestamp> {
+    pub fn next_timeout(&self) -> Option<Instant> {
         let ack = self.last_full_ack_at.checked_add(FULL_ACK_PERIOD);
         if self.loss_list.is_empty() {
             return ack;
@@ -421,13 +421,13 @@ impl Receiver {
     /// Forget Full ACKs whose ACKACK never came (W3): a lost ACKACK, or a
     /// peer that never sends one, would otherwise leave one entry per Full
     /// ACK (100/s) forever.
-    fn expire_outstanding_acks(&mut self, now: Timestamp) {
+    fn expire_outstanding_acks(&mut self, now: Instant) {
         let retention = (self.rtt.rtt() * ACK_RETENTION_RTTS).max(ACK_RETENTION_FLOOR);
         self.outstanding_acks
             .retain(|_, sent_at| elapsed(now, *sent_at) <= retention);
     }
 
-    fn build_full_ack(&mut self, now: Timestamp) -> Option<Vec<u8>> {
+    fn build_full_ack(&mut self, now: Instant) -> Option<Vec<u8>> {
         let ack_number = self.next_ack_number;
         self.next_ack_number = self.next_ack_number.wrapping_add(1);
         if self.outstanding_acks.len() >= MAX_OUTSTANDING_ACKS {
@@ -479,7 +479,7 @@ impl Receiver {
     /// it acknowledges and update RTT/RTTVar from the round-trip sample
     /// (rules 26-30). An ACKACK for an unknown/already-matched
     /// Acknowledgement Number is ignored.
-    pub fn on_ackack(&mut self, ackack: &AckAckPacket, now: Timestamp) {
+    pub fn on_ackack(&mut self, ackack: &AckAckPacket, now: Instant) {
         if let Some(sent_at) = self.outstanding_acks.remove(&ackack.ack_number.value()) {
             self.rtt.update(elapsed(now, sent_at));
         }
@@ -647,7 +647,7 @@ impl Receiver {
 /// `now - since`, clamped to zero rather than panicking on a non-monotonic
 /// `now` (a caller bug, not a protocol condition this module needs to
 /// reject).
-fn elapsed(now: Timestamp, since: Timestamp) -> Duration {
+fn elapsed(now: Instant, since: Instant) -> Duration {
     now.saturating_sub(since)
 }
 
@@ -683,9 +683,9 @@ mod tests {
     const PEER: u32 = 0xBBBB;
     const MAX_FLOW_WINDOW: u32 = 8192;
 
-    /// A `Timestamp` at `d` microseconds since the test epoch.
-    fn ts(d: Duration) -> Timestamp {
-        Timestamp::from_micros(u64::try_from(d.as_micros()).expect("in range"))
+    /// A `Instant` at `d` microseconds since the test epoch.
+    fn ts(d: Duration) -> Instant {
+        Instant::from_micros(u64::try_from(d.as_micros()).expect("in range"))
     }
 
     #[test]
@@ -699,7 +699,7 @@ mod tests {
         let _ = r.tick(ts(FULL_ACK_PERIOD));
         assert_eq!(r.next_timeout(), Some(ts(FULL_ACK_PERIOD * 2)));
         // a gap puts a NAK deadline on the table; it can only make the deadline earlier or equal
-        let _ = r.feed_data(5, Timestamp::from_millis(11)); // 1..=4 now lost
+        let _ = r.feed_data(5, Instant::from_millis(11)); // 1..=4 now lost
         assert!(
             r.next_timeout()
                 .is_some_and(|t| t <= ts(FULL_ACK_PERIOD * 2))
@@ -707,17 +707,17 @@ mod tests {
     }
 
     /// A deadline past the end of the clock never fires: at the last
-    /// representable `Timestamp` the next Full ACK (and, with a loss, the next
+    /// representable `Instant` the next Full ACK (and, with a loss, the next
     /// NAK) cannot be scheduled, so `next_timeout` reports `None` — not a
     /// saturated instant equal to "now" that would re-fire forever.
     #[test]
     fn next_timeout_at_the_end_of_the_clock_is_none() {
         let mut r = Receiver::new(PEER, 0, MAX_FLOW_WINDOW);
-        r.last_full_ack_at = Timestamp::from_micros(u64::MAX);
+        r.last_full_ack_at = Instant::from_micros(u64::MAX);
         assert_eq!(r.next_timeout(), None, "Full ACK deadline past the clock");
 
         // A loss adds a NAK deadline too; it is equally unrepresentable.
-        r.last_nak_at = Timestamp::from_micros(u64::MAX);
+        r.last_nak_at = Instant::from_micros(u64::MAX);
         r.loss_list.insert(0);
         assert_eq!(r.next_timeout(), None, "NAK deadline past the clock");
     }
@@ -726,7 +726,7 @@ mod tests {
     fn in_order_arrivals_deliver_immediately_without_nak() {
         let mut r = Receiver::new(PEER, 0, MAX_FLOW_WINDOW);
         for seq_number in 0..5u32 {
-            let outcome = r.feed_data(seq_number, Timestamp::ZERO);
+            let outcome = r.feed_data(seq_number, Instant::ZERO);
             assert_eq!(outcome.delivered, alloc::vec![seq_number]);
             assert!(outcome.nak.is_none());
         }
@@ -737,9 +737,9 @@ mod tests {
     #[test]
     fn a_gap_triggers_an_immediate_nak_and_stalls_delivery() {
         let mut r = Receiver::new(PEER, 0, MAX_FLOW_WINDOW);
-        r.feed_data(0, Timestamp::ZERO);
-        r.feed_data(1, Timestamp::ZERO);
-        let outcome = r.feed_data(3, Timestamp::ZERO); // seq 2 missing
+        r.feed_data(0, Instant::ZERO);
+        r.feed_data(1, Instant::ZERO);
+        let outcome = r.feed_data(3, Instant::ZERO); // seq 2 missing
         assert!(outcome.delivered.is_empty());
         let nak = outcome.nak.expect("gap must trigger an immediate NAK");
         let ControlPacket::Nak(n) = ControlPacket::parse(&nak).unwrap() else {
@@ -750,7 +750,7 @@ mod tests {
         assert_eq!(r.loss_list_len(), 1);
 
         // Filling the gap unblocks the buffered seq 3 too.
-        let fill = r.feed_data(2, Timestamp::ZERO);
+        let fill = r.feed_data(2, Instant::ZERO);
         assert_eq!(fill.delivered, alloc::vec![2, 3]);
         assert!(fill.nak.is_none());
         assert_eq!(r.ack_point(), 4);
@@ -761,10 +761,10 @@ mod tests {
     fn zero_loss_tick_never_emits_a_nak() {
         let mut r = Receiver::new(PEER, 0, MAX_FLOW_WINDOW);
         for seq_number in 0..5u32 {
-            r.feed_data(seq_number, Timestamp::ZERO);
+            r.feed_data(seq_number, Instant::ZERO);
         }
         for ms in 1..200u64 {
-            let out = r.tick(Timestamp::from_millis(ms));
+            let out = r.tick(Instant::from_millis(ms));
             for bytes in &out {
                 assert!(!matches!(
                     ControlPacket::parse(bytes).unwrap(),
@@ -787,7 +787,7 @@ mod tests {
 
         // Under the Full ACK period, but past the light-ack packet count.
         for seq_number in 0..LIGHT_ACK_THRESHOLD {
-            r.feed_data(seq_number, Timestamp::ZERO);
+            r.feed_data(seq_number, Instant::ZERO);
         }
         let out = r.tick(ts(FULL_ACK_PERIOD + Duration::from_millis(1)));
         // Immediately after a Full ACK, the next tick 1ms later is still
@@ -846,7 +846,7 @@ mod tests {
     fn a_sequence_number_wider_than_31_bits_is_refused() {
         let mut r = Receiver::new(PEER, 0, MAX_FLOW_WINDOW);
         for seq in [0x8000_0000u32, 0x8000_0001, u32::MAX] {
-            let out = r.feed_data(seq, Timestamp::ZERO);
+            let out = r.feed_data(seq, Instant::ZERO);
             assert!(out.out_of_window, "{seq:#x}");
             assert!(out.delivered.is_empty() && out.nak.is_none());
         }
@@ -858,9 +858,9 @@ mod tests {
     #[test]
     fn a_hostile_sequence_jump_is_ignored_not_enumerated() {
         let mut r = Receiver::new(PEER, 0, MAX_FLOW_WINDOW);
-        r.feed_data(0, Timestamp::ZERO);
+        r.feed_data(0, Instant::ZERO);
         for jump in [(1u32 << 30) - 1, 1 << 20, 1 << 18, 5 << 16] {
-            let out = r.feed_data(jump, Timestamp::ZERO);
+            let out = r.feed_data(jump, Instant::ZERO);
             assert!(out.out_of_window, "jump to {jump} must be refused");
             assert!(out.nak.is_none());
             assert!(out.delivered.is_empty());
@@ -879,11 +879,11 @@ mod tests {
     fn the_flow_window_boundary_is_exact() {
         const WINDOW: u32 = 1000;
         let mut r = Receiver::new(PEER, 0, WINDOW);
-        let beyond = r.feed_data(WINDOW + 1, Timestamp::ZERO);
+        let beyond = r.feed_data(WINDOW + 1, Instant::ZERO);
         assert!(beyond.out_of_window);
         assert_eq!(r.loss_list_len(), 0);
 
-        let edge = r.feed_data(WINDOW, Timestamp::ZERO);
+        let edge = r.feed_data(WINDOW, Instant::ZERO);
         assert!(!edge.out_of_window);
         assert_eq!(r.loss_list_len(), (WINDOW - 1) as usize + 1); // 0..WINDOW-1
         let nak = edge.nak.expect("the gap is NAKed immediately");
@@ -900,7 +900,7 @@ mod tests {
     #[test]
     fn an_oversized_negotiated_window_is_clamped() {
         let mut r = Receiver::new(PEER, 0, u32::MAX);
-        let out = r.feed_data((1 << 30) - 1, Timestamp::ZERO);
+        let out = r.feed_data((1 << 30) - 1, Instant::ZERO);
         assert!(out.out_of_window);
         assert_eq!(r.loss_list_len(), 0);
     }
@@ -911,7 +911,7 @@ mod tests {
     fn unanswered_full_acks_age_out() {
         let mut r = Receiver::new(PEER, 0, MAX_FLOW_WINDOW);
         for tick in 1..=5_000u64 {
-            r.tick(Timestamp::from_millis(10 * tick));
+            r.tick(Instant::from_millis(10 * tick));
         }
         // Retention is max(4 x RTT, 1 s) = 1 s of 10 ms ACKs.
         let retention_acks =
@@ -942,7 +942,7 @@ mod tests {
         let rtt_before = r.rtt();
         // Age the entry out (no ACKACK for 10 s), then deliver the ACKACK.
         for tick in 2..=1_000u64 {
-            r.tick(Timestamp::from_millis(10 * tick));
+            r.tick(Instant::from_millis(10 * tick));
         }
         r.on_ackack(&ackack, ts(Duration::from_secs(10)));
         assert_eq!(r.rtt(), rtt_before, "an expired ACK must not move the RTT");
@@ -954,7 +954,7 @@ mod tests {
     fn outstanding_acks_are_capped() {
         let mut r = Receiver::new(PEER, 0, MAX_FLOW_WINDOW);
         for _ in 0..(MAX_OUTSTANDING_ACKS * 5) {
-            r.build_full_ack(Timestamp::ZERO);
+            r.build_full_ack(Instant::ZERO);
         }
         assert_eq!(r.outstanding_acks.len(), MAX_OUTSTANDING_ACKS);
         // The survivors are the newest.
@@ -968,11 +968,11 @@ mod tests {
     #[test]
     fn periodic_nak_is_split_to_fit_the_mtu() {
         let mut r = Receiver::new(PEER, 0, MAX_FLOW_WINDOW);
-        r.feed_data(0, Timestamp::ZERO);
+        r.feed_data(0, Instant::ZERO);
         // Receive every other packet: 2, 4, ..., 2000 → 1000 isolated losses.
         let mut lost = Vec::new();
         for q in (2..=2000u32).step_by(2) {
-            r.feed_data(q, Timestamp::ZERO);
+            r.feed_data(q, Instant::ZERO);
             lost.push(q - 1);
         }
         assert_eq!(r.loss_list_len(), 1000);
@@ -1006,9 +1006,9 @@ mod tests {
     #[test]
     fn nak_chunking_follows_the_configured_mtu() {
         let mut r = Receiver::new(PEER, 0, MAX_FLOW_WINDOW).with_mtu(576);
-        r.feed_data(0, Timestamp::ZERO);
+        r.feed_data(0, Instant::ZERO);
         for q in (2..=400u32).step_by(2) {
-            r.feed_data(q, Timestamp::ZERO);
+            r.feed_data(q, Instant::ZERO);
         }
         let naks: Vec<Vec<u8>> = r
             .tick(ts(Duration::from_secs(1)))
@@ -1028,8 +1028,8 @@ mod tests {
     fn periodic_nak_coalesces_a_loss_run_across_the_wrap() {
         const MAX: u32 = crate::packet::SEQ_NUMBER_MASK;
         let mut r = Receiver::new(PEER, MAX - 2, MAX_FLOW_WINDOW);
-        r.feed_data(MAX - 2, Timestamp::ZERO);
-        let imm = r.feed_data(2, Timestamp::ZERO); // MAX-1, MAX, 0, 1 lost
+        r.feed_data(MAX - 2, Instant::ZERO);
+        let imm = r.feed_data(2, Instant::ZERO); // MAX-1, MAX, 0, 1 lost
         assert_eq!(
             nak_entries(&imm.nak.expect("gap NAK")),
             alloc::vec![LossListEntry::Range(sn(MAX - 1), sn(1))]
@@ -1054,10 +1054,10 @@ mod tests {
     #[test]
     fn gap_after_a_dropreq_starts_at_the_ack_point() {
         let mut r = Receiver::new(PEER, 0, MAX_FLOW_WINDOW);
-        r.feed_data(0, Timestamp::ZERO);
+        r.feed_data(0, Instant::ZERO);
         r.skip_range(1, 99); // sender gave up on 1..=99
         assert_eq!(r.ack_point(), 100);
-        let out = r.feed_data(105, Timestamp::ZERO);
+        let out = r.feed_data(105, Instant::ZERO);
         assert_eq!(
             nak_entries(&out.nak.expect("gap NAK")),
             alloc::vec![LossListEntry::Range(sn(100), sn(104))]
@@ -1072,11 +1072,11 @@ mod tests {
     fn tracked_window_is_clamped_and_a_packet_beyond_it_is_out_of_window() {
         let mut r = Receiver::new(PEER, 0, u32::MAX);
         assert_eq!(r.window(), MAX_TRACKED_WINDOW);
-        r.feed_data(0, Timestamp::ZERO);
-        let beyond = r.feed_data(MAX_TRACKED_WINDOW + 2, Timestamp::ZERO);
+        r.feed_data(0, Instant::ZERO);
+        let beyond = r.feed_data(MAX_TRACKED_WINDOW + 2, Instant::ZERO);
         assert!(beyond.out_of_window);
         assert_eq!(r.loss_list_len(), 0);
-        let at_limit = r.feed_data(MAX_TRACKED_WINDOW + 1, Timestamp::ZERO);
+        let at_limit = r.feed_data(MAX_TRACKED_WINDOW + 1, Instant::ZERO);
         assert!(!at_limit.out_of_window);
         assert_eq!(
             r.loss_list_len(),
@@ -1104,10 +1104,10 @@ mod tests {
     #[test]
     fn in_order_arrivals_do_no_skip_scan_work() {
         let mut r = Receiver::new(PEER, 0, MAX_FLOW_WINDOW);
-        r.feed_data(0, Timestamp::ZERO);
-        r.feed_data(4000, Timestamp::ZERO); // 1..=3999 lost
+        r.feed_data(0, Instant::ZERO);
+        r.feed_data(4000, Instant::ZERO); // 1..=3999 lost
         for s in 1..3000 {
-            r.feed_data(s, Timestamp::ZERO); // ack point advances to 3000
+            r.feed_data(s, Instant::ZERO); // ack point advances to 3000
         }
         assert_eq!(r.ack_point(), 3000);
         assert_eq!(r.loss_list_len(), 1000); // 3000..=3999 still lost
@@ -1119,7 +1119,7 @@ mod tests {
 
         let before = r.skip_scan_steps;
         for i in 1..=100u32 {
-            let out = r.feed_data(4000 + i, Timestamp::ZERO);
+            let out = r.feed_data(4000 + i, Instant::ZERO);
             assert!(!out.out_of_window);
         }
         assert_eq!(r.loss_list_len(), 1000);
@@ -1190,7 +1190,7 @@ mod tests {
         assert_eq!(r.outstanding_acks.len(), 0, "one tick past the window");
     }
 
-    fn periodic_nak_bytes(r: &mut Receiver, now: Timestamp) -> Vec<Vec<u8>> {
+    fn periodic_nak_bytes(r: &mut Receiver, now: Instant) -> Vec<Vec<u8>> {
         r.tick(now)
             .into_iter()
             .filter(|b| matches!(ControlPacket::parse(b), Ok(ControlPacket::Nak(_))))
@@ -1241,18 +1241,18 @@ mod tests {
         const MAX: u32 = crate::packet::SEQ_NUMBER_MASK;
         let mut r = Receiver::new(PEER, MAX - 2, MAX_FLOW_WINDOW);
         assert_eq!(
-            r.feed_data(MAX - 2, Timestamp::ZERO).delivered,
+            r.feed_data(MAX - 2, Instant::ZERO).delivered,
             alloc::vec![MAX - 2]
         );
         assert_eq!(
-            r.feed_data(MAX - 1, Timestamp::ZERO).delivered,
+            r.feed_data(MAX - 1, Instant::ZERO).delivered,
             alloc::vec![MAX - 1]
         );
-        let out = r.feed_data(MAX, Timestamp::ZERO);
+        let out = r.feed_data(MAX, Instant::ZERO);
         assert!(!out.out_of_window);
         assert_eq!(out.delivered, alloc::vec![MAX]);
         assert_eq!(r.ack_point(), 0);
-        assert!(r.feed_data(MAX + 1, Timestamp::ZERO).out_of_window);
+        assert!(r.feed_data(MAX + 1, Instant::ZERO).out_of_window);
     }
 
     /// A DROPREQ removes its inclusive range from the loss list, and
@@ -1261,8 +1261,8 @@ mod tests {
     #[test]
     fn dropreq_ranges_merge_and_are_subtracted_from_the_loss_list() {
         let mut r = Receiver::new(PEER, 10, MAX_FLOW_WINDOW);
-        r.feed_data(10, Timestamp::ZERO);
-        let gap = r.feed_data(20, Timestamp::ZERO); // 11..=19 lost
+        r.feed_data(10, Instant::ZERO);
+        let gap = r.feed_data(20, Instant::ZERO); // 11..=19 lost
         assert_eq!(
             nak_entries(&gap.nak.expect("gap NAK")),
             alloc::vec![LossListEntry::Range(sn(11), sn(19))]
@@ -1332,8 +1332,8 @@ mod tests {
     #[test]
     fn a_dropreq_outside_the_loss_list_changes_nothing() {
         let mut r = Receiver::new(PEER, 10, MAX_FLOW_WINDOW);
-        r.feed_data(10, Timestamp::ZERO);
-        r.feed_data(20, Timestamp::ZERO); // 11..=19 lost
+        r.feed_data(10, Instant::ZERO);
+        r.feed_data(20, Instant::ZERO); // 11..=19 lost
         r.skip_range(30, 35); // ahead of the highest received
         assert_eq!(r.loss_list_len(), 9);
         assert_eq!(r.ack_point(), 11);
@@ -1355,8 +1355,8 @@ mod tests {
     #[test]
     fn a_skip_over_the_whole_loss_list_suppresses_the_nak() {
         let mut r = Receiver::new(PEER, 10, MAX_FLOW_WINDOW);
-        r.feed_data(10, Timestamp::ZERO);
-        r.feed_data(20, Timestamp::ZERO); // 11..=19 lost
+        r.feed_data(10, Instant::ZERO);
+        r.feed_data(20, Instant::ZERO); // 11..=19 lost
         r.skip_range(11, 19);
         assert_eq!(r.loss_list_len(), 0);
         assert_eq!(r.ack_point(), 21);
@@ -1369,10 +1369,10 @@ mod tests {
     fn a_gap_opened_after_a_pending_skip_omits_the_skipped_run() {
         let mut r = Receiver::new(PEER, 0, MAX_FLOW_WINDOW);
         for q in 0..6u32 {
-            r.feed_data(q, Timestamp::ZERO);
+            r.feed_data(q, Instant::ZERO);
         }
         r.skip_range(10, 12);
-        let out = r.feed_data(16, Timestamp::ZERO); // gap 6..=15
+        let out = r.feed_data(16, Instant::ZERO); // gap 6..=15
         assert_eq!(
             nak_entries(&out.nak.expect("gap NAK")),
             alloc::vec![
@@ -1388,10 +1388,10 @@ mod tests {
     fn a_skip_ending_before_the_last_lost_packet_keeps_the_tail() {
         let mut r = Receiver::new(PEER, 0, MAX_FLOW_WINDOW);
         for q in 0..6u32 {
-            r.feed_data(q, Timestamp::ZERO);
+            r.feed_data(q, Instant::ZERO);
         }
         r.skip_range(10, 14);
-        let out = r.feed_data(16, Timestamp::ZERO); // gap 6..=15
+        let out = r.feed_data(16, Instant::ZERO); // gap 6..=15
         assert_eq!(
             nak_entries(&out.nak.expect("gap NAK")),
             alloc::vec![
@@ -1407,12 +1407,12 @@ mod tests {
     fn a_skip_ending_at_the_gap_start_hides_it() {
         let mut r = Receiver::new(PEER, 0, MAX_FLOW_WINDOW);
         for q in 0..5u32 {
-            r.feed_data(q, Timestamp::ZERO);
+            r.feed_data(q, Instant::ZERO);
         }
         r.skip_range(12, 15);
-        r.feed_data(14, Timestamp::ZERO); // gap 5..=13, 12..=13 skipped
+        r.feed_data(14, Instant::ZERO); // gap 5..=13, 12..=13 skipped
         assert_eq!(r.loss_list_len(), 7); // 5..=11
-        let out = r.feed_data(16, Timestamp::ZERO); // gap is exactly 15, skipped
+        let out = r.feed_data(16, Instant::ZERO); // gap is exactly 15, skipped
         assert!(out.nak.is_none());
         assert_eq!(r.loss_list_len(), 7);
     }
@@ -1423,10 +1423,10 @@ mod tests {
     fn a_skip_starting_at_the_last_lost_packet_is_still_a_cut() {
         let mut r = Receiver::new(PEER, 0, MAX_FLOW_WINDOW);
         for q in 0..6u32 {
-            r.feed_data(q, Timestamp::ZERO);
+            r.feed_data(q, Instant::ZERO);
         }
         r.skip_range(15, 20);
-        let out = r.feed_data(16, Timestamp::ZERO); // gap 6..=15
+        let out = r.feed_data(16, Instant::ZERO); // gap 6..=15
         assert_eq!(
             nak_entries(&out.nak.expect("gap NAK")),
             alloc::vec![LossListEntry::Range(sn(6), sn(14))]
@@ -1440,11 +1440,11 @@ mod tests {
     fn a_packet_behind_the_ack_point_after_a_skip_opens_no_gap() {
         let mut r = Receiver::new(PEER, 0, MAX_FLOW_WINDOW);
         for q in 0..6u32 {
-            r.feed_data(q, Timestamp::ZERO);
+            r.feed_data(q, Instant::ZERO);
         }
         r.skip_range(6, 20);
         assert_eq!(r.ack_point(), 21);
-        let out = r.feed_data(10, Timestamp::ZERO);
+        let out = r.feed_data(10, Instant::ZERO);
         assert!(!out.out_of_window);
         assert!(out.delivered.is_empty());
         assert!(out.nak.is_none());
@@ -1457,7 +1457,7 @@ mod tests {
     fn dropreq_reach_boundaries_are_exact() {
         let mut r = Receiver::new(PEER, 0, MAX_FLOW_WINDOW);
         for q in 0..6u32 {
-            r.feed_data(q, Timestamp::ZERO);
+            r.feed_data(q, Instant::ZERO);
         }
         assert_eq!(r.ack_point(), 6);
         r.skip_range(4, 6);

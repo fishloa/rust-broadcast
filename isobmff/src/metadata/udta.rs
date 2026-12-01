@@ -97,7 +97,7 @@ impl Serialize for UdtaText {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "UdtaText")?;
         let mut cursor = write_box_header(buf, &self.key, need)?;
         if self.key[0] == super::COPYRIGHT_SIGN {
             for translation in &self.translations {
@@ -530,7 +530,7 @@ impl Serialize for Udta {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "Udta")?;
         let mut cursor = write_box_header(buf, &UDTA, need)?;
         for child in &self.children {
             cursor += child.serialize_into(&mut buf[cursor..])?;

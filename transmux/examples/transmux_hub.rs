@@ -27,8 +27,8 @@
 use std::io::Read;
 use std::path::PathBuf;
 
-use broadcast_common::Timestamp;
-use broadcast_common::stage::Stage;
+use broadcast_core::stage::Instant;
+use broadcast_core::stage::Stage;
 use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::pipeline::CodecConfig;
 use transmux::{
@@ -118,7 +118,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         test_harness::isobmff_limits(),
     );
     for spec in &specs {
-        mux.feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)?;
+        mux.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
     }
     let mut demux = StreamingTsDemux::new(TS_LIMITS);
     let mut tracks: Vec<TrackSummary> = specs
@@ -210,11 +210,11 @@ fn pump(
                         track: track_id,
                         sample,
                     },
-                    Timestamp::ZERO,
+                    Instant::ZERO,
                 )?;
             }
             DemuxEvent::Discontinuity { .. } => {
-                mux.feed(MuxInput::Discontinuity { track: None }, Timestamp::ZERO)?;
+                mux.feed(MuxInput::Discontinuity { track: None }, Instant::ZERO)?;
             }
             _ => {}
         }

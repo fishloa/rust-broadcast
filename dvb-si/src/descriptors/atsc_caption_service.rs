@@ -253,7 +253,7 @@ impl Serialize for AtscCaptionServiceDescriptor {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        need_out(buf, len)?;
+        need_out(buf, len, "AtscCaptionServiceDescriptor")?;
         if self.services.len() > MAX_SERVICES {
             return Err(Error::ValueOutOfRange {
                 field: "number_of_services",

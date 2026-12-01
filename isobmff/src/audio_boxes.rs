@@ -19,7 +19,7 @@ use alloc::vec::Vec;
 
 use broadcast_core::bits::{BitBuf, BitReader};
 use broadcast_core::len::{fit_u8, need_in, need_out};
-use broadcast_core::wire::{Reader, be_u16, be_u32};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{bounded_entry_count, take_c_string, write_c_string};
@@ -443,7 +443,7 @@ impl ChannelLayoutBox {
         if version > CHNL_VERSION_MAX {
             return Err(Error::UnsupportedVersion(UnsupportedVersion {
                 what: "chnl",
-                found: version,
+                found: u32::from(version),
             }));
         }
         if version == CHNL_VERSION_BYTE {
@@ -531,7 +531,7 @@ impl<'a> Parse<'a> for ChannelLayoutBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        if be_u32(bytes, BOX_TYPE_OFFSET, "chnl box")? != u32::from_be_bytes(CHNL) {
+        if Reader::at(bytes, BOX_TYPE_OFFSET).u32("chnl box")? != u32::from_be_bytes(CHNL) {
             return Err(invalid("expected chnl"));
         }
         Self::parse_body(crate::box_types::box_body(
@@ -551,7 +551,7 @@ impl Serialize for ChannelLayoutBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ChannelLayoutBox")?;
         let mut c = write_full_box_header(buf, &CHNL, need, self.version, self.flags, false)?;
         c += self.write_body(&mut buf[c..])?;
         Ok(c)
@@ -959,7 +959,7 @@ impl<'a> Parse<'a> for DownMixInstructionsBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        if be_u32(bytes, BOX_TYPE_OFFSET, "dmix box")? != u32::from_be_bytes(DMIX) {
+        if Reader::at(bytes, BOX_TYPE_OFFSET).u32("dmix box")? != u32::from_be_bytes(DMIX) {
             return Err(invalid("expected dmix"));
         }
         let body = crate::box_types::box_body(bytes, FULLBOX_EXTRA_SIZE, "dmix box")?;
@@ -1001,7 +1001,7 @@ impl Serialize for DownMixInstructionsBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "DownMixInstructionsBox")?;
         let mut c = write_full_box_header(buf, &DMIX, need, self.version, self.flags, false)?;
         let mut writer = BitBuf::new();
         if self.version != 0 {
@@ -1731,7 +1731,7 @@ macro_rules! loudness_wrapper {
             type Error = Error;
 
             fn parse(bytes: &'a [u8]) -> Result<Self> {
-                if be_u32(bytes, BOX_TYPE_OFFSET, concat!($label, " box"))?
+                if Reader::at(bytes, BOX_TYPE_OFFSET).u32(concat!($label, " box"))?
                     != u32::from_be_bytes($kind.fourcc())
                 {
                     return Err(invalid(concat!("expected ", $label)));
@@ -1757,7 +1757,7 @@ macro_rules! loudness_wrapper {
 
             fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
                 let need = self.serialized_len();
-                need_out(buf, need)?;
+                need_out(buf, need, stringify!($name))?;
                 let mut c = write_full_box_header(
                     buf,
                     &$kind.fourcc(),
@@ -1842,7 +1842,7 @@ impl<'a> Parse<'a> for LoudnessBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        if be_u32(bytes, BOX_TYPE_OFFSET, "ludt box")? != u32::from_be_bytes(LUDT) {
+        if Reader::at(bytes, BOX_TYPE_OFFSET).u32("ludt box")? != u32::from_be_bytes(LUDT) {
             return Err(invalid("expected ludt"));
         }
         Self::parse_body(crate::box_types::box_body(bytes, 0, "ludt box")?)
@@ -1865,7 +1865,7 @@ impl Serialize for LoudnessBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "LoudnessBox")?;
         let mut c = crate::box_types::write_box_header(buf, &LUDT, need)?;
         for track in &self.track {
             c += track.serialize_into(&mut buf[c..])?;
@@ -1973,7 +1973,7 @@ impl LabelBox {
         need_in(body, FULLBOX_EXTRA_SIZE + 2, "labl body")?;
         let version = body[0];
         let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
-        let label_id = be_u16(body, FULLBOX_EXTRA_SIZE, "labl label_id")?;
+        let label_id = Reader::at(body, FULLBOX_EXTRA_SIZE).u16("labl label_id")?;
         let mut cursor = FULLBOX_EXTRA_SIZE + LABL_LABEL_ID_LEN;
         let language = take_c_string(body, &mut cursor, "labl language")?;
         let label = take_c_string(body, &mut cursor, "labl label")?;
@@ -1994,7 +1994,7 @@ impl<'a> Parse<'a> for LabelBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        if be_u32(bytes, BOX_TYPE_OFFSET, "labl box")? != u32::from_be_bytes(LABL) {
+        if Reader::at(bytes, BOX_TYPE_OFFSET).u32("labl box")? != u32::from_be_bytes(LABL) {
             return Err(invalid("expected labl"));
         }
         Self::parse_body(crate::box_types::box_body(
@@ -2022,7 +2022,7 @@ impl Serialize for LabelBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "LabelBox")?;
         let mut c = write_full_box_header(buf, &LABL, need, self.version, self.flags, false)?;
         buf[c..c + LABL_LABEL_ID_LEN].copy_from_slice(&self.label_id.to_be_bytes());
         c += LABL_LABEL_ID_LEN;

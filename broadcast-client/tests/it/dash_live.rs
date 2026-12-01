@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use broadcast_client::{Action, ClockSource, Config, DashClockPolicy, ErrorKind, Event, Status};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use dash_checks::*;
 use dash_common::capture::{CaptureOrigin, Livesim2Pair};
 use dash_common::loopback::{Sig, oracle, sigs};
@@ -24,8 +24,8 @@ use dash_runtime::timing::datetime::parse_xs_datetime;
 use dash_sim::{DashSim, SEC, WorldBackend};
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 const AST_US: i64 = 1_700_000_000 * MICROS;

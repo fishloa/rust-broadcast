@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use parking_lot::Mutex;
 
-use broadcast_common::{Demand, Stage, Timestamp};
+use broadcast_core::stage::{Demand, Instant, Stage};
 use media_plane::ingress::{
     HandshakePolicy, HealthState, IngestDriver, IngestSession, ListenDriver, Listener, ProgramId,
     SessionEvent, SessionId,
@@ -133,7 +133,7 @@ impl<S: IngestSession> Stage for RecordingSession<S> {
     type Out = SessionEvent;
     type Error = S::Error;
 
-    fn feed(&mut self, input: Self::In<'_>, now: Timestamp) -> Result<(), Self::Error> {
+    fn feed(&mut self, input: Self::In<'_>, now: Instant) -> Result<(), Self::Error> {
         self.inner.feed(input, now)
     }
 
@@ -155,11 +155,11 @@ impl<S: IngestSession> Stage for RecordingSession<S> {
         result
     }
 
-    fn next_deadline(&self) -> Option<Timestamp> {
+    fn next_deadline(&self) -> Option<Instant> {
         self.inner.next_deadline()
     }
 
-    fn on_deadline(&mut self, now: Timestamp) {
+    fn on_deadline(&mut self, now: Instant) {
         self.inner.on_deadline(now);
     }
 

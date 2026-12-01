@@ -172,7 +172,7 @@ impl Serialize for UriMessage {
         URI_MESSAGE_LEN
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, URI_MESSAGE_LEN)?;
+        need_out(buf, URI_MESSAGE_LEN, "UriMessage")?;
         let mut acc: u64 = 0;
         let mut put = |value: u64, hi_from_top: u32, width: u32| {
             let shift = COPY_CONTROL_BITS - hi_from_top - width;

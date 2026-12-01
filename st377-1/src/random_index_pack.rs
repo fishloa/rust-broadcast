@@ -204,7 +204,7 @@ impl Serialize for RandomIndexPack {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let total = self.serialized_len();
-        need_out(buf, total)?;
+        need_out(buf, total, "RandomIndexPack")?;
         buf[0..16].copy_from_slice(Self::key().as_ref());
         let value_len = self.partitions.len() * PARTITION_LOCATION_LEN + U32_LEN;
         let len_size = encode_ber_length_as(value_len as u64, self.len_size, &mut buf[16..])?;
@@ -327,7 +327,7 @@ mod tests {
         );
         assert!(matches!(
             broadcast_core::len::fit_u32(max + 1, "Random Index Pack Length"),
-            Err(broadcast_core::len::FieldOverflow {
+            Err(broadcast_core::error::FieldOverflow {
                 field: "Random Index Pack Length",
                 ..
             })

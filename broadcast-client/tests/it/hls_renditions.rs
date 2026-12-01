@@ -7,14 +7,14 @@ use broadcast_client::{
     AUDIO_TRACK_ID_OFFSET, Config, ConnId, Credentials, Error, ErrorKind, Event, Session,
     SourceKind, Status,
 };
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use support::hls_host::*;
 use support::renditions::*;
 use transmux::sample_aes::aes128_encrypt_segment;
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 const AUDIO2_DIR: &str = "http://origin.test/hls/a2";

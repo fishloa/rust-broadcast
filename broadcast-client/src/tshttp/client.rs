@@ -8,7 +8,7 @@ use transmux::{DemuxEvent, StreamingTsDemux, TsDemuxLimits};
 use crate::tshttp::config::Config;
 use crate::tshttp::events::{Action, Event};
 use crate::tshttp::policy::TsHttpPolicy;
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use http::{HeaderMap, StatusCode};
 
 /// TS-over-HTTP pull session client (DESIGN.md): [`TsHttpPolicy`] plus a
@@ -72,7 +72,7 @@ impl TsHttpClient {
     pub(crate) fn with_seed(
         url: impl Into<String>,
         config: Config,
-        now: Timestamp,
+        now: Instant,
         seed: u64,
     ) -> Self {
         let ts_demux = config.ts_demux;
@@ -96,7 +96,7 @@ impl TsHttpClient {
         }
     }
 
-    fn flush_demux(&mut self, now: Timestamp) {
+    fn flush_demux(&mut self, now: Instant) {
         let finished = self.demux.finish();
         let drained = drain_demux(
             &mut self.demux,
@@ -125,7 +125,7 @@ impl TsHttpClient {
     }
 
     /// Response headers received (T2-T4).
-    pub fn on_response(&mut self, status: StatusCode, headers: &HeaderMap, now: Timestamp) {
+    pub fn on_response(&mut self, status: StatusCode, headers: &HeaderMap, now: Instant) {
         self.policy.on_response(status, headers, now);
     }
 
@@ -136,12 +136,12 @@ impl TsHttpClient {
     }
 
     /// Hold or release the stall timers because the host stopped or resumed reading.
-    pub fn set_read_paused(&mut self, paused: bool, now: Timestamp) {
+    pub fn set_read_paused(&mut self, paused: bool, now: Instant) {
         self.policy.set_read_paused(paused, now);
     }
 
     /// Feed body bytes (T5, T14).
-    pub fn feed(&mut self, chunk: &[u8], now: Timestamp) {
+    pub fn feed(&mut self, chunk: &[u8], now: Instant) {
         if chunk.is_empty() || !self.policy.accepts_bytes() {
             return;
         }
@@ -162,7 +162,7 @@ impl TsHttpClient {
     }
 
     /// Body ended (T7, T8).
-    pub fn on_eof(&mut self, now: Timestamp) {
+    pub fn on_eof(&mut self, now: Instant) {
         if self.policy.is_ended() {
             return;
         }
@@ -172,7 +172,7 @@ impl TsHttpClient {
     }
 
     /// Connect/read failure (T4, T7, T8).
-    pub fn on_error(&mut self, now: Timestamp) {
+    pub fn on_error(&mut self, now: Instant) {
         if self.policy.is_ended() {
             return;
         }
@@ -182,14 +182,14 @@ impl TsHttpClient {
     }
 
     /// Caller-initiated reconnect (T13).
-    pub fn reconnect(&mut self, now: Timestamp) {
+    pub fn reconnect(&mut self, now: Instant) {
         self.flush_demux(now);
         self.policy.reconnect(now);
         self.sync_demux();
     }
 
     /// Advance timers (T6, T10-T12, T15).
-    pub fn poll_timeout(&mut self, now: Timestamp) {
+    pub fn poll_timeout(&mut self, now: Instant) {
         let demux = &mut self.demux;
         let damage_policy = &self.damage_policy;
         let mut error = None;
@@ -213,7 +213,7 @@ impl TsHttpClient {
     }
 
     /// Earliest deadline for [`Self::poll_timeout`].
-    pub fn next_deadline(&self) -> Option<Timestamp> {
+    pub fn next_deadline(&self) -> Option<Instant> {
         self.policy.next_deadline()
     }
 }

@@ -9,7 +9,7 @@
 use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{Reader, be_u16, be_u32};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 /// FourCC of the Opus config box.
@@ -94,8 +94,8 @@ impl<'a> Parse<'a> for OpusSpecificBox {
         need_in(bytes, DOPS_FIXED_LEN, "dOps body")?;
         let version = bytes[0];
         let output_channel_count = bytes[1];
-        let pre_skip = be_u16(bytes, PRE_SKIP_OFFSET, "dOps body")?;
-        let input_sample_rate = be_u32(bytes, INPUT_SAMPLE_RATE_OFFSET, "dOps body")?;
+        let pre_skip = Reader::at(bytes, PRE_SKIP_OFFSET).u16("dOps body")?;
+        let input_sample_rate = Reader::at(bytes, INPUT_SAMPLE_RATE_OFFSET).u32("dOps body")?;
         let output_gain = Reader::at(bytes, OUTPUT_GAIN_OFFSET).i16("i16 field")?;
         let channel_mapping_family = bytes[CHANNEL_MAPPING_FAMILY_OFFSET];
         let channel_mapping = if channel_mapping_family != 0 {
@@ -144,7 +144,7 @@ impl Serialize for OpusSpecificBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "OpusSpecificBox")?;
         buf[0] = self.version;
         buf[1] = self.output_channel_count;
         buf[PRE_SKIP_OFFSET..PRE_SKIP_OFFSET + PRE_SKIP_LEN]

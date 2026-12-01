@@ -77,7 +77,7 @@ impl Serialize for ApertureDimensions {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ApertureDimensions")?;
         let mut c = crate::box_types::write_full_box_header(
             buf,
             &self.fourcc,
@@ -152,7 +152,7 @@ impl Serialize for TrackApertureModeDimensionsBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TrackApertureModeDimensionsBox")?;
         let mut c = crate::box_types::write_box_header(buf, &TAPT, need)?;
         c += self.clef.serialize_into(&mut buf[c..])?;
         c += self.prof.serialize_into(&mut buf[c..])?;

@@ -175,7 +175,7 @@ pub const fn pcr_split(ticks: u64) -> (u64, u16) {
 }
 
 /// 27 MHz ticks in one microsecond.
-pub const PCR_TICKS_PER_MICRO: u64 = PCR_HZ / crate::units::MICROS_PER_SEC;
+pub const PCR_TICKS_PER_MICRO: u64 = PCR_HZ / broadcast_core::units::MICROS_PER_SEC;
 
 /// `duration` as 27 MHz ticks: whole microseconds (a sub-microsecond remainder is
 /// dropped), saturating at `u64::MAX`.

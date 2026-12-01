@@ -287,13 +287,13 @@ impl DvbDasDescriptor<'_> {
         order: DasNibbleOrder,
     ) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "DvbDasDescriptor")?;
         let body_len = FIXED_BODY_LEN + self.upid.len();
         // `descriptor_length` is a u8 covering `identifier(4) + body_len`.
         // Max allowed body_len = 255 − 4 = 251; a longer upid would make
         // `4 + body_len ≥ 256`, silently truncating the length byte.
         if body_len > MAX_DAS_BODY_LEN {
-            return Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: "DVB_DAS_descriptor.descriptor_length",
                 value: (core::mem::size_of::<u32>() + body_len) as u64,
                 max: u64::from(u8::MAX),
@@ -415,7 +415,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             err,
-            Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+            Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: "DVB_DAS_descriptor.descriptor_length",
                 value: 259,
                 max: 255

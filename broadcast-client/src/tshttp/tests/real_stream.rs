@@ -1,10 +1,10 @@
 use super::TsHttpClient;
 use crate::tshttp::{Action, Event};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 
 /// `ms` on the tshttp policy's millisecond clock, as the session's `now`.
-fn ts(ms: u64) -> Timestamp {
-    Timestamp::from_millis(ms)
+fn ts(ms: u64) -> Instant {
+    Instant::from_millis(ms)
 }
 
 fn samples_for(chunk_size: usize) -> Option<(usize, usize, usize)> {

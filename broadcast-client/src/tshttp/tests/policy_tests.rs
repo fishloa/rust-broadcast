@@ -1,11 +1,11 @@
 use super::TsHttpClient;
 use crate::tshttp::{Action, Event, StarveKind};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use std::time::Duration;
 
 /// `ms` on the tshttp policy's millisecond clock, as the session's `now`.
-fn ts(ms: u64) -> Timestamp {
-    Timestamp::from_millis(ms)
+fn ts(ms: u64) -> Instant {
+    Instant::from_millis(ms)
 }
 
 #[test]

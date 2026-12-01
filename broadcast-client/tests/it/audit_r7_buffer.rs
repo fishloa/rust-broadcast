@@ -3,12 +3,12 @@
 
 use crate::support;
 use broadcast_client::{BufferEvent, Config, Event, Session};
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use support::replay::{TS_PACKET, open_live};
 
 /// The harness's microsecond clock as the session's `now`.
-fn ts(us: u64) -> Timestamp {
-    Timestamp::from_micros(us)
+fn ts(us: u64) -> Instant {
+    Instant::from_micros(us)
 }
 
 const RAI: &str = "ts/live-channels/rai-gulp-8-mb.ts";

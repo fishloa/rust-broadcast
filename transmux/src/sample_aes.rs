@@ -36,7 +36,7 @@ use alloc::vec::Vec;
 
 use aes::cipher::{Block, BlockModeDecrypt, BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7};
 
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::stage::{Instant, Stage};
 use bytes::Bytes;
 
 use crate::error::{Error, Result};
@@ -629,7 +629,7 @@ impl Stage for SampleAesStage {
     type Out = MuxInput;
     type Error = Error;
 
-    fn feed(&mut self, input: Self::In<'_>, _now: Timestamp) -> Result<()> {
+    fn feed(&mut self, input: Self::In<'_>, _now: Instant) -> Result<()> {
         match input {
             MuxInput::Track(spec) => {
                 self.kinds.insert(spec.track_id, Self::kind(&spec.config));
@@ -1126,7 +1126,7 @@ mod tests {
         stage
             .feed(
                 MuxInput::Track(Box::new(spec)),
-                broadcast_common::stage::Timestamp::ZERO,
+                broadcast_core::stage::Instant::ZERO,
             )
             .expect("track");
         while stage.poll().is_some() {}
@@ -1138,7 +1138,7 @@ mod tests {
                     track: TrackId::new(1),
                     sample,
                 },
-                broadcast_common::stage::Timestamp::ZERO,
+                broadcast_core::stage::Instant::ZERO,
             )
             .expect("sample");
         match stage.poll() {

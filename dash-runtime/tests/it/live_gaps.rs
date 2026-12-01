@@ -5,7 +5,7 @@
 
 use crate::common;
 
-use broadcast_common::stage::Timestamp;
+use broadcast_core::stage::Instant;
 use common::synth::{Addressing, Synth};
 use common::world::{HttpResp, Kind, MICROS, Outcome, Sim};
 use dash_runtime::client::{FailureClass, Output};
@@ -148,10 +148,10 @@ fn utc_at_is_none_before_the_first_sample_and_then_the_sampler_correction() {
     let mut synth = with_utc(Addressing::Number);
     synth.utc.skew_us = 5 * MICROS;
     let (mut sim, _geo) = sim_with(synth, START, test_harness::dash::dash_config());
-    let now = Timestamp::from_micros(sim.world.mono());
+    let now = Instant::from_micros(sim.world.mono());
     assert_eq!(sim.client.utc_at(now), None, "no sample yet");
     sim.run_for(5 * MICROS as u64);
-    let now = Timestamp::from_micros(sim.world.mono());
+    let now = Instant::from_micros(sim.world.mono());
     let utc = sim.client.utc_at(now).expect("a sample is held");
     let host = sim.world.host_wall();
     let delta = utc.as_microsecond() - host.as_microsecond();

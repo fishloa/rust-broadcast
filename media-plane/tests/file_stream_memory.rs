@@ -10,7 +10,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::Mutex;
 
-use broadcast_common::{Stage, Timestamp};
+use broadcast_core::stage::{Instant, Stage};
 use media_plane::file_stream::{
     FileDemand, FileInput, FileStreamLimits, StreamContainer, StreamingFileSession,
 };
@@ -104,7 +104,7 @@ fn drive_from_disk(path: &Path, container: StreamContainer, chunk: usize, passes
         let before = (offset, eof_sent, emitted, demand);
         if demand == FileDemand::Wait && offset >= len && !eof_sent {
             session
-                .feed(FileInput::Eof, Timestamp::ZERO)
+                .feed(FileInput::Eof, Instant::ZERO)
                 .expect("end of input");
             eof_sent = true;
         }
@@ -112,7 +112,7 @@ fn drive_from_disk(path: &Path, container: StreamContainer, chunk: usize, passes
             FileDemand::Bytes => {
                 if offset >= len {
                     session
-                        .feed(FileInput::Eof, Timestamp::ZERO)
+                        .feed(FileInput::Eof, Instant::ZERO)
                         .expect("end of input");
                     eof_sent = true;
                 } else {
@@ -120,7 +120,7 @@ fn drive_from_disk(path: &Path, container: StreamContainer, chunk: usize, passes
                     let read = file.read(&mut buffer[..want]).expect("read capture");
                     offset += read as u64;
                     session
-                        .feed(FileInput::Bytes(&buffer[..read]), Timestamp::ZERO)
+                        .feed(FileInput::Bytes(&buffer[..read]), Instant::ZERO)
                         .expect("session feed");
                 }
             }
@@ -130,7 +130,7 @@ fn drive_from_disk(path: &Path, container: StreamContainer, chunk: usize, passes
                 let read = file.read(&mut buffer[..want]).expect("read capture");
                 offset = read as u64;
                 session
-                    .feed(FileInput::Bytes(&buffer[..read]), Timestamp::ZERO)
+                    .feed(FileInput::Bytes(&buffer[..read]), Instant::ZERO)
                     .expect("session feed");
             }
             FileDemand::Wait => {}

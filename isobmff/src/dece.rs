@@ -15,7 +15,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u8, need_out};
-use broadcast_core::wire::{Reader, be_u32, take};
+use broadcast_core::wire::{Reader, take};
 use broadcast_core::{Parse, Serialize};
 
 use crate::avc_config::AVCDecoderConfigurationRecord;
@@ -396,7 +396,7 @@ impl Serialize for ContentInformationBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "ContentInformationBox")?;
         let mut cursor = write_full_box_header(buf, &COIN, need, self.version, self.flags, false)?;
         for string in self.strings() {
             string.write(buf, &mut cursor);
@@ -478,7 +478,7 @@ impl Serialize for AvcNalBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "AvcNalBox")?;
         let cursor = write_box_header(buf, &AVCN, need)?;
         Ok(cursor + self.config.serialize_into(&mut buf[cursor..])?)
     }
@@ -631,7 +631,7 @@ impl Serialize for TrickPlayBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "TrickPlayBox")?;
         let mut cursor = write_full_box_header(buf, &TRIK, need, self.version, self.flags, false)?;
         for entry in &self.entries {
             if entry.dependency_level > DEPENDENCY_LEVEL_MASK {
@@ -766,7 +766,7 @@ impl Serialize for BaseLocationBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "BaseLocationBox")?;
         if self.base_location.len() != LOCATION_LEN
             || self.base_purl_location.len() != LOCATION_LEN
             || self.reserved.len() != BLOC_RESERVED_LEN
@@ -874,7 +874,7 @@ impl<'a> Parse<'a> for AssetInformationBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "ainf";
         let (version, flags, body) = full_box_body(bytes, &AINF, what)?;
-        let profile_version = be_u32(body, 0, what)?;
+        let profile_version = Reader::at(body, 0).u32(what)?;
         let mut cursor = U32_LEN;
         let apid = DeceString::read(body, &mut cursor, what)?;
         let (other_boxes, trailing) = capture_children(&body[cursor..]).into_parts();
@@ -909,7 +909,7 @@ impl Serialize for AssetInformationBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need)?;
+        need_out(buf, need, "AssetInformationBox")?;
         let mut cursor = write_full_box_header(buf, &AINF, need, self.version, self.flags, false)?;
         put(buf, &mut cursor, &self.profile_version.to_be_bytes());
         self.apid.write(buf, &mut cursor);

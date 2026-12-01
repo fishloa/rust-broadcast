@@ -13,7 +13,7 @@
 use core::time::Duration;
 
 use broadcast_common::clock33::PCR_HZ;
-use broadcast_common::units::MICROS_PER_SEC;
+use broadcast_core::units::MICROS_PER_SEC;
 
 use crate::error::{ConfigField, Error};
 use crate::time::{micros_as_duration, window_micros};
