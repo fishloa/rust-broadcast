@@ -284,9 +284,10 @@ fn write_fragments(
     for fragment in &run.fragments {
         writer.set_sequence_number(fragment.sequence_number);
         writer.set_fragment_layout(fragment.layout.clone());
-        let samples = &fragment.samples;
+        let mut samples: Vec<&SampleRef> = fragment.samples.iter().collect();
+        samples.sort_by_key(|sample| (sample.track.value(), sample.index));
         let mut based: Vec<TrackId> = Vec::new();
-        for sample in samples {
+        for sample in &samples {
             if !based.contains(&sample.track) {
                 based.push(sample.track);
                 writer

@@ -544,8 +544,10 @@ fn write_fragments(
     for fragment in &run.fragments {
         writer.set_sequence_number(fragment.sequence_number);
         writer.set_fragment_layout(fragment.layout.clone());
+        let mut samples: Vec<&SampleRef> = fragment.samples.iter().collect();
+        samples.sort_by_key(|sample| (sample.track.value(), sample.index));
         let mut based: Vec<TrackId> = Vec::new();
-        for sample in &fragment.samples {
+        for sample in &samples {
             if !based.contains(&sample.track) {
                 based.push(sample.track);
                 writer
@@ -553,7 +555,7 @@ fn write_fragments(
                     .expect("base decode time");
             }
         }
-        for sample in &fragment.samples {
+        for sample in samples {
             writer
                 .push(
                     sample.track,
@@ -1098,4 +1100,25 @@ fn fragments_follow_only_a_layout_that_asks_for_them() {
         Writer::fragments_after(&progressive, test_harness::isobmff_limits()),
         Err(isobmff::Error::InvalidInput(_))
     ));
+}
+
+/// `isobmff_whole_file` input: a hybrid movie whose second run starts inside
+/// the last sample of the first, so the reader's file order is not decode
+/// order. The fragment's samples are written in decode order and read back
+/// byte for byte.
+#[test]
+fn a_fragment_with_overlapping_runs_is_written_in_decode_order() {
+    let source = fuzz_regression("regress-4293-hybrid-run-without-data-offset");
+    let run = drive(&source);
+    assert!(is_hybrid(&run), "the input is a hybrid movie");
+    let fragment = &run.fragments[0].samples;
+    assert!(
+        fragment
+            .windows(2)
+            .any(|pair| pair[0].offset + u64::from(pair[0].size) > pair[1].offset),
+        "the input's fragment samples overlap"
+    );
+    let written = rebuild(&source, &run);
+    let read_back = drive(&written);
+    assert_eq!(sample_map(&written, &read_back), sample_map(&source, &run));
 }
