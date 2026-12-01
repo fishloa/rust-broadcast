@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `SiMux::upsert` of a section whose content differs from the one stored makes it due at the next poll instead of waiting out the interval (a new table version goes out at once) (#4541).
+
 ### Added
 
 - `mux::SectionKey::new`; `mux::SiMux::remove(key)` and `SiMux::keys()`: a section can leave the repetition schedule (a multiplexer drops a programme's PMT) (#4541).

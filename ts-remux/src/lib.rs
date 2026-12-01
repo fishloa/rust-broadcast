@@ -10,7 +10,7 @@ mod error;
 mod input;
 mod out;
 mod pidmap;
-pub mod pidwalk;
+mod pidwalk;
 mod psi;
 mod remux;
 mod slot;

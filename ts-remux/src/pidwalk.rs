@@ -16,7 +16,7 @@
 //! descriptor (0x86, `caption_service_pid`) and the AVS3 library reference (0x3E,
 //! `ref_library_stream_PEID`). `dvb-si` dispatches them only on an explicit caller opt-in, so a
 //! generic stream's tag 0x86 or 0x3E may mean something else. They are passed through unchanged and
-//! reported as [`Finding::Scoped`], so a remap that could break them is visible.
+//! reported as `Finding::Scoped`, so a remap that could break them is visible.
 //!
 //! Spec: ITU-T H.222.0 clause 2.6 (descriptors), ETSI EN 300 468 clause 6.4.3 (CP) and
 //! `private/specs-verified/dvb/dvb-si/`.
@@ -35,32 +35,13 @@ use mpeg_ts::descriptor_loop::DESCRIPTOR_HEADER_LEN;
 use mpeg_ts::pid::Pid;
 
 /// Something a walk could not rewrite faithfully.
-#[non_exhaustive]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Finding {
+pub(crate) enum Finding {
     /// A PID-bearing descriptor whose scope the stream does not state; passed through.
-    Scoped {
-        /// The `descriptor_tag`.
-        tag: u8,
-    },
+    Scoped { tag: u8 },
     /// A descriptor of a PID-bearing kind that failed to parse; passed through.
-    Unparsed {
-        /// The `descriptor_tag`.
-        tag: u8,
-    },
+    Unparsed { tag: u8 },
 }
-
-impl Finding {
-    /// Label.
-    #[must_use]
-    pub const fn name(&self) -> &'static str {
-        match self {
-            Self::Scoped { .. } => "scoped descriptor with a PID passed through",
-            Self::Unparsed { .. } => "PID-bearing descriptor did not parse",
-        }
-    }
-}
-broadcast_core::impl_spec_display!(Finding);
 
 /// A descriptor loop after the walk.
 pub(crate) struct Walked {

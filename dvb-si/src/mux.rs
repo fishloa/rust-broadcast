@@ -376,6 +376,9 @@ impl SiMux {
         };
         let stored = Section::into_owned(owned);
         if let Some(entry) = self.entries.iter_mut().find(|e| e.key == key) {
+            if entry.section != stored {
+                entry.last_emit = None;
+            }
             entry.section = stored;
             entry.interval = interval;
         } else {

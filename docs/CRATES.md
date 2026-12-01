@@ -778,7 +778,7 @@ A sans-IO `Stage` that takes 188-byte packets from several inputs and emits one 
 - **Version (in-tree):** 0.1.0 · **Status:** not on crates.io · **`no_std` proven in CI:** yes · **Layer:** 4
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`dvb-si`](#dvb-si), [`mpeg-ts`](#mpeg-ts)
 - **Used by (workspace):** none
-- **Links:** [README](../ts-remux/README.md)
+- **Links:** [README](../ts-remux/README.md) · [CHANGELOG](../ts-remux/CHANGELOG.md)
 
 #### ts-fix
 
