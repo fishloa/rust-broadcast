@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- `ProgramEpoch` is deleted: `RouteHandle::epoch` returns `dash_runtime::server::PresentationEpoch`. The continuation arithmetic is `hls_runtime::server::HlsContinuation` and `PresentationEpoch::successor`; a numbering either cannot continue is logged and the program is not published, where it was clamped (#4441).
+
 ### Added
 
 - Config fields `max_http_body_bytes` (64 MiB), `max_inflight_fetches` (8) and `live_event_queue_bytes` (32 MiB), with the documented defaults, bounding every pull input's response bodies, concurrent fetches and queued samples (`source::PullLimits`, `Config::pull_limits`); a config without them behaves as before. `source::{MAX_HTTP_BODY_BYTES, MAX_INFLIGHT_FETCHES}` are now `DEFAULT_*` (#4381).
