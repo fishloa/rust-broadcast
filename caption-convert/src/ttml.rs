@@ -42,7 +42,6 @@ use crate::text::escape_payload;
 use crate::writer::format_timestamp;
 
 const NANOS_PER_SECOND: u128 = 1_000_000_000;
-const HALF_SECOND_NANOS: u128 = NANOS_PER_SECOND / 2;
 const PERCENT_MAX_THOUSANDTHS: i64 = 100_000;
 
 /// One caption: its interval and styled content.
@@ -91,11 +90,9 @@ pub struct TtmlCues {
 }
 
 fn ticks(ns: u128) -> Option<u64> {
-    let scaled = ns
-        .checked_mul(u128::from(PTS_HZ))?
-        .checked_add(HALF_SECOND_NANOS)?
-        / NANOS_PER_SECOND;
-    u64::try_from(scaled).ok()
+    let scaled = ns.checked_mul(u128::from(PTS_HZ))?;
+    let (quotient, rest) = (scaled / NANOS_PER_SECOND, scaled % NANOS_PER_SECOND);
+    u64::try_from(quotient + u128::from(rest >= NANOS_PER_SECOND - rest)).ok()
 }
 
 /// Parse `xml` as TTML / IMSC and flatten it to cues.
@@ -333,7 +330,7 @@ mod tests {
 
     #[test]
     fn ticks_round_to_nearest() {
-        assert_eq!(ticks(NANOS_PER_SECOND), Some(u64::from(PTS_HZ)));
+        assert_eq!(ticks(NANOS_PER_SECOND), Some(PTS_HZ));
         assert_eq!(ticks(5_555), Some(0));
         assert_eq!(ticks(5_556), Some(1));
     }

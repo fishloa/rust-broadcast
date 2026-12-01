@@ -86,7 +86,7 @@ impl Percent {
                 scale /= DECIMAL_BASE;
                 frac_value += digit * scale;
             } else if i == PERCENT_DIGITS {
-                round_up = digit >= DECIMAL_BASE / 2;
+                round_up = digit >= DECIMAL_BASE - digit;
             }
         }
         value = value
@@ -413,11 +413,11 @@ struct Timing<'a> {
 enum Inl {
     Text(String),
     Br,
-    Span(Box<SpanNode>),
+    Span(Box<SpanInfo>),
     Other,
 }
 
-struct SpanNode {
+struct SpanInfo {
     id: Option<String>,
     refs: String,
     style: Style,
@@ -469,10 +469,10 @@ fn inline_typed(content: &[InlineContent]) -> Vec<Inl> {
         .collect()
 }
 
-fn span_typed(s: &SpanElement) -> SpanNode {
+fn span_typed(s: &SpanElement) -> SpanInfo {
     let mut style = Style::default();
     style.set_attributes(&s.style_attributes);
-    SpanNode {
+    SpanInfo {
         id: s.xml_id.clone(),
         refs: s.style.clone().unwrap_or_default(),
         style,
@@ -497,10 +497,10 @@ fn inline_unknown(nodes: &[UnknownNode]) -> Vec<Inl> {
         .collect()
 }
 
-fn span_unknown(e: &UnknownElement) -> SpanNode {
+fn span_unknown(e: &UnknownElement) -> SpanInfo {
     let mut style = Style::default();
     style.set_unknown(e);
-    SpanNode {
+    SpanInfo {
         id: unknown_id(e),
         refs: unknown_attr(e, "style").unwrap_or_default().to_string(),
         style,

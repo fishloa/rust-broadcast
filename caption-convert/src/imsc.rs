@@ -21,8 +21,8 @@ use alloc::vec::Vec;
 use timed_metadata::MediaTime;
 use ttml_subtitle::Document;
 use ttml_subtitle::document::{
-    BodyElement, BrElement, DivElement, HeadElement, IMSC11_TEXT_PROFILE, InlineContent,
-    LayoutElement, PElement, RegionElement, XmlSpace,
+    BodyElement, DivElement, HeadElement, IMSC11_TEXT_PROFILE, InlineContent, LayoutElement,
+    PElement, RegionElement, XmlSpace,
 };
 use ttml_subtitle::flatten::Percent;
 
@@ -42,7 +42,8 @@ fn ticks(t: MediaTime) -> String {
 
 fn share(part: i64, whole: i64) -> Percent {
     let scaled = part * PERCENT_FULL;
-    Percent::from_thousandths((scaled + whole / 2) / whole)
+    let (quotient, rest) = (scaled / whole, scaled % whole);
+    Percent::from_thousandths(quotient + i64::from(rest >= whole - rest))
 }
 
 fn region_id(p: Placement) -> String {
@@ -81,9 +82,8 @@ fn paragraph(c: &PlacedCue) -> PElement {
     let normalized = crate::text::normalize_line_endings(&c.cue.text);
     for (i, line) in crate::text::payload_lines(&normalized).enumerate() {
         if i > 0 {
-            p.content.push(InlineContent::Br(alloc::boxed::Box::new(
-                BrElement::default(),
-            )));
+            p.content
+                .push(InlineContent::Br(alloc::boxed::Box::default()));
         }
         p.content.push(InlineContent::Text(line.to_string()));
     }
