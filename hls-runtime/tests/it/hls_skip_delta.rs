@@ -38,6 +38,7 @@ fn make_origin() -> (Arc<Trunk>, HlsOrigin, SegmentWriter) {
             7,
             16,
             test_harness::isobmff_limits(),
+            8,
         )
         .with_low_latency(Duration::from_millis(500)),
     )
@@ -158,6 +159,7 @@ fn no_can_skip_until_means_no_skip() {
         7,
         16,
         test_harness::isobmff_limits(),
+        8,
     ))
     .expect("origin");
     origin.set_init(vec![0xAAu8; 8]);

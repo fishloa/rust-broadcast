@@ -123,6 +123,8 @@ use std::time::Duration;
 
 /// Distinct playlist renders each HLS origin caches per stamp.
 const HLS_CACHED_RENDERS: usize = 16;
+/// Superseded init segments the HLS origin keeps resolvable by their versioned name.
+const HLS_INIT_HISTORY: usize = 8;
 
 static LAST_INSTANCE: AtomicU64 = AtomicU64::new(0);
 
@@ -688,6 +690,7 @@ impl ProgramServing {
             next_instance_token(),
             HLS_CACHED_RENDERS,
             crate::source::file_reader::ISOBMFF_LIMITS,
+            HLS_INIT_HISTORY,
         )
         .with_container(container)
         .with_media_sequence_offset(media_sequence_offset)
@@ -732,6 +735,7 @@ impl ProgramServing {
                 next_instance_token(),
                 HLS_CACHED_RENDERS,
                 crate::source::file_reader::ISOBMFF_LIMITS,
+                HLS_INIT_HISTORY,
             )
             .with_container(Container::Fmp4)
             .with_media_sequence_offset(media_sequence_offset)
@@ -1182,6 +1186,7 @@ impl ProgramServing {
                 next_instance_token(),
                 HLS_CACHED_RENDERS,
                 crate::source::file_reader::ISOBMFF_LIMITS,
+                HLS_INIT_HISTORY,
             )
             .with_container(Container::WebVtt)
             .with_media_sequence_offset(params.media_sequence_offset)

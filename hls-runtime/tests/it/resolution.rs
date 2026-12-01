@@ -36,6 +36,7 @@ fn origin() -> HlsOrigin {
             7,
             16,
             test_harness::isobmff_limits(),
+            8,
         )
         .with_declared_bandwidth_bps(5_000_000),
     )
@@ -174,6 +175,7 @@ fn set_init_reset_clears_resolution() {
             7,
             16,
             test_harness::isobmff_limits(),
+            8,
         )
         .with_container(Container::Fmp4)
         .with_declared_bandwidth_bps(5_000_000),

@@ -41,6 +41,7 @@ fn origin_arrival(trunk: &Arc<Trunk>, clock: Arc<dyn Fn() -> i64 + Send + Sync>)
             7,
             16,
             test_harness::isobmff_limits(),
+            8,
         )
         .with_low_latency(Duration::from_millis(500))
         .with_program_date_time_arrival(clock),
@@ -57,6 +58,7 @@ fn origin_plain(trunk: &Arc<Trunk>) -> HlsOrigin {
             7,
             16,
             test_harness::isobmff_limits(),
+            8,
         )
         .with_low_latency(Duration::from_millis(500)),
     )
@@ -295,6 +297,7 @@ fn iframe_pdt_equals_media_pdt() {
             7,
             16,
             test_harness::isobmff_limits(),
+            8,
         )
         .with_low_latency(Duration::from_millis(500))
         .with_program_date_time_arrival(clock),

@@ -70,6 +70,7 @@ fn main() {
             7,
             16,
             test_harness::isobmff_limits(),
+            8,
         )
         .with_low_latency(PART_TARGET),
     )

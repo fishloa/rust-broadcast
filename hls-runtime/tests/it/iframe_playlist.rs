@@ -49,6 +49,7 @@ fn origin_fmp4() -> (Arc<Trunk>, HlsOrigin, SegmentWriter) {
             7,
             16,
             test_harness::isobmff_limits(),
+            8,
         )
         .with_low_latency(Duration::from_millis(500)),
     )
@@ -609,6 +610,7 @@ fn iframe_ts_origin_not_found() {
             7,
             16,
             test_harness::isobmff_limits(),
+            8,
         )
         .with_container(Container::MpegTs),
     )
@@ -637,6 +639,7 @@ fn iframe_audio_only_not_found() {
             7,
             16,
             test_harness::isobmff_limits(),
+            8,
         )
         .with_low_latency(Duration::from_millis(500)),
     )
@@ -754,6 +757,7 @@ fn a_bare_msn_iframe_reload_waits_for_a_segment_the_window_holds() {
         7,
         16,
         test_harness::isobmff_limits(),
+        8,
     ))
     .expect("origin");
     origin.set_init(Bytes::from(fixture_bytes("init.mp4")));

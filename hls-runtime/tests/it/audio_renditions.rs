@@ -30,6 +30,7 @@ fn config() -> HlsOriginConfig {
         7,
         16,
         test_harness::isobmff_limits(),
+        8,
     )
     .with_declared_bandwidth_bps(5_000_000)
 }

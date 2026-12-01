@@ -59,6 +59,7 @@ fn origin(trunk: &Arc<Trunk>, window: usize, low_latency: bool) -> HlsOrigin {
         7,
         16,
         test_harness::isobmff_limits(),
+        8,
     );
     if low_latency {
         b = b.with_low_latency(Duration::from_millis(500));
@@ -471,6 +472,7 @@ fn media_sequence_offset_continues_the_numbering_everywhere() {
             7,
             16,
             test_harness::isobmff_limits(),
+            8,
         )
         .with_low_latency(Duration::from_millis(500))
         .with_media_sequence_offset(1000),
@@ -554,6 +556,7 @@ fn builder_rejects_hostile_configuration() {
             7,
             16,
             test_harness::isobmff_limits(),
+            8,
         )
     };
     assert_eq!(
@@ -679,6 +682,7 @@ fn a_new_unparseable_init_drops_the_previous_codecs() {
             7,
             16,
             test_harness::isobmff_limits(),
+            8,
         )
         .with_declared_bandwidth_bps(5_000_000),
     )
@@ -703,6 +707,7 @@ fn next_media_sequence_continues_into_a_replacement_origin() {
             7,
             16,
             test_harness::isobmff_limits(),
+            8,
         )
         .with_media_sequence_offset(1000),
     )
@@ -728,6 +733,7 @@ fn next_media_sequence_continues_into_a_replacement_origin() {
             7,
             16,
             test_harness::isobmff_limits(),
+            8,
         )
         .with_media_sequence_offset(first.next_media_sequence().value().saturating_sub(1)),
     )
@@ -1017,6 +1023,28 @@ fn only_a_bounded_history_of_inits_stays_addressable_and_hostile_names_are_not_f
 }
 
 #[test]
+fn the_init_history_is_the_callers() {
+    const KEEP: usize = 2;
+    let (trunk, _w) = trunk_with(8, 64);
+    let o = HlsOrigin::new(HlsOriginConfig::new(
+        Arc::clone(&trunk),
+        core::time::Duration::from_secs(4),
+        nz(6),
+        7,
+        16,
+        test_harness::isobmff_limits(),
+        KEEP,
+    ))
+    .expect("origin builds");
+    for i in 1..=5u8 {
+        o.set_init(vec![i; 8]);
+    }
+    assert_eq!(get(&o, "init-1-7-2.mp4"), EgressResponse::NotFound);
+    assert_eq!(&ready(get(&o, "init-1-7-4.mp4")).0[..], &[4u8; 8]);
+    assert_eq!(&ready(get(&o, "init-1-7-5.mp4")).0[..], &[5u8; 8]);
+}
+
+#[test]
 fn the_current_init_generation_is_announced_before_any_init_is_set() {
     // Nothing set yet: the playlist names generation 1 (what the first
     // `set_init` will serve), never a name that later means other bytes.
@@ -1053,6 +1081,7 @@ fn a_replacement_origin_with_the_offset_reuses_no_segment_name() {
             7,
             16,
             test_harness::isobmff_limits(),
+            8,
         )
         .with_media_sequence_offset(o1.next_media_sequence().value().saturating_sub(1)),
     )
@@ -1087,6 +1116,7 @@ fn a_hostile_target_duration_is_a_build_error() {
         7,
         16,
         test_harness::isobmff_limits(),
+        8,
     ));
     assert!(
         matches!(result, Err(HlsOriginBuildError::InvalidTargetDuration)),
@@ -1130,6 +1160,7 @@ fn fresh_origin(offset: u64) -> (Arc<Trunk>, SegmentWriter, HlsOrigin) {
             INSTANCE_BASE + offset,
             16,
             test_harness::isobmff_limits(),
+            8,
         )
         .with_low_latency(Duration::from_millis(500))
         .with_media_sequence_offset(offset),
@@ -1252,6 +1283,7 @@ fn a_segmenter_numbering_from_above_one_renders_the_open_segments_parts() {
             7,
             16,
             test_harness::isobmff_limits(),
+            8,
         )
         .with_low_latency(Duration::from_millis(500))
         .with_hold_cold_playlist(false),

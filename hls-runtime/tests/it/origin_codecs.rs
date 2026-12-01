@@ -51,6 +51,7 @@ fn origin(trunk: &Arc<Trunk>, capacity: usize) -> HlsOrigin {
             7,
             16,
             test_harness::isobmff_limits(),
+            8,
         )
         .with_declared_bandwidth_bps(1_000_000),
     )
@@ -235,6 +236,7 @@ fn duplicate_caption_rendition_names_are_disambiguated() {
             7,
             16,
             test_harness::isobmff_limits(),
+            8,
         )
         .with_declared_bandwidth_bps(1_000_000)
         .with_closed_caption_overrides(vec![decl("CC1"), decl("CC2")]),
@@ -283,6 +285,7 @@ fn the_rendition_report_uri_is_relative_to_a_nested_playlist() {
             7,
             16,
             test_harness::isobmff_limits(),
+            8,
         )
         .with_low_latency(Duration::from_millis(500))
         .with_playlist_uri("live/main.m3u8"),
@@ -297,6 +300,7 @@ fn the_rendition_report_uri_is_relative_to_a_nested_playlist() {
                 8,
                 16,
                 test_harness::isobmff_limits(),
+                8,
             )
             .with_low_latency(Duration::from_millis(500))
             .with_playlist_uri("live/audio/a0.m3u8"),
@@ -344,6 +348,7 @@ fn the_rendition_report_uri_climbs_out_of_an_absolute_directory() {
             7,
             16,
             test_harness::isobmff_limits(),
+            8,
         )
         .with_low_latency(Duration::from_millis(500))
         .with_playlist_uri("/live/main.m3u8"),
@@ -358,6 +363,7 @@ fn the_rendition_report_uri_climbs_out_of_an_absolute_directory() {
                 8,
                 16,
                 test_harness::isobmff_limits(),
+                8,
             )
             .with_low_latency(Duration::from_millis(500))
             .with_playlist_uri("/audio/a0.m3u8"),
@@ -403,6 +409,7 @@ fn the_blocking_reload_timeout_is_three_target_durations_with_a_floor() {
         7,
         16,
         test_harness::isobmff_limits(),
+        8,
     ))
     .expect("origin builds");
     assert_eq!(
@@ -417,6 +424,7 @@ fn the_blocking_reload_timeout_is_three_target_durations_with_a_floor() {
         8,
         16,
         test_harness::isobmff_limits(),
+        8,
     ))
     .expect("cold origin builds");
     assert_eq!(
@@ -503,6 +511,7 @@ fn a_rendition_report_uri_stops_when_the_target_runs_out_of_segments() {
             7,
             16,
             test_harness::isobmff_limits(),
+            8,
         )
         .with_low_latency(Duration::from_millis(500))
         .with_playlist_uri("a/b/c/main.m3u8"),
@@ -517,6 +526,7 @@ fn a_rendition_report_uri_stops_when_the_target_runs_out_of_segments() {
                 8,
                 16,
                 test_harness::isobmff_limits(),
+                8,
             )
             .with_low_latency(Duration::from_millis(500))
             .with_playlist_uri("a/b/"),

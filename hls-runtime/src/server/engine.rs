@@ -131,12 +131,6 @@ fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// multi-rendition support yet).
 pub const DEFAULT_TRACK_ID: TrackId = TrackId::new(1);
 
-/// How many superseded init segments stay resolvable by their versioned name
-/// (`init-{track}-{instance}-{generation}.mp4`): segments and playlists that name an
-/// older generation are still cached by players and CDNs for a while after a
-/// mid-stream codec change.
-const INIT_HISTORY: usize = 8;
-
 /// RFC 8216bis §6.2.2: the server MUST NOT remove a Media Segment from a live
 /// Playlist if that would leave a Playlist shorter than three times the
 /// Target Duration. A segment is cut at (about) the target duration, so a
@@ -659,12 +653,13 @@ struct WindowView {
 /// `init-{track}-{instance}-{generation}.mp4`; the
 /// bare `init-{track}.mp4` always means "the current one" and is served
 /// [`CachePolicy::NoCache`].
-#[derive(Default)]
 struct InitStore {
+    /// How many superseded generations stay resolvable.
+    keep: usize,
     /// Generation of `current` (`0` = no init set yet); starts at `1`.
     generation: Generation,
     current: Option<Bytes>,
-    /// The last [`INIT_HISTORY`] generations' bytes, oldest first.
+    /// The last `keep` generations' bytes, oldest first.
     history: VecDeque<(Generation, Bytes)>,
     /// `(first origin sequence number cut against it, generation)`, oldest
     /// first: segment `seq` belongs to the last entry whose first number is
@@ -673,6 +668,16 @@ struct InitStore {
 }
 
 impl InitStore {
+    fn new(keep: usize) -> Self {
+        Self {
+            keep,
+            generation: Generation::default(),
+            current: None,
+            history: VecDeque::new(),
+            starts: VecDeque::new(),
+        }
+    }
+
     /// Record `bytes`; a new generation only if they differ from the current
     /// init. `next_seq` is the first segment not yet closed.
     fn set(&mut self, bytes: Bytes, next_seq: SegmentSeq) {
@@ -689,10 +694,10 @@ impl InitStore {
         self.current = Some(bytes.clone());
         self.history.push_back((self.generation, bytes));
         self.starts.push_back((first_seq, self.generation));
-        while self.history.len() > INIT_HISTORY {
+        while self.history.len() > self.keep {
             self.history.pop_front();
         }
-        while self.starts.len() > INIT_HISTORY {
+        while self.starts.len() > self.keep {
             self.starts.pop_front();
         }
     }
@@ -1459,7 +1464,7 @@ pub struct RenditionSibling {
 /// # let nz = |n: usize| NonZeroUsize::new(n).unwrap();
 /// # let trunk = Arc::new(Trunk::new(TrunkConfig::default().with_timed_capacity(nz(16)).with_sparse_capacity(nz(4)).with_segment_capacity(nz(8)).with_event_capacity(nz(4)).with_part_capacity(nz(16))));
 /// let classic_ts = HlsOrigin::new(
-///     HlsOriginConfig::new(Arc::clone(&trunk), core::time::Duration::from_secs(6), nz(4), 7, 16, test_harness::isobmff_limits())
+///     HlsOriginConfig::new(Arc::clone(&trunk), core::time::Duration::from_secs(6), nz(4), 7, 16, test_harness::isobmff_limits(), 8)
 ///         .with_container(Container::MpegTs),
 ///     // `.with_low_latency(..)` omitted entirely -> classic HLS.
 /// )
@@ -1478,6 +1483,7 @@ pub struct HlsOriginConfig {
     instance: u64,
     max_cached_renders: usize,
     isobmff_limits: isobmff::Limits,
+    init_history: usize,
     arrival_clock: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
     declared_bandwidth_bps: Option<u64>,
     audio_renditions: Vec<AudioRenditionDecl>,
@@ -1499,7 +1505,7 @@ impl HlsOriginConfig {
     /// [`media_plane::trunk::TrunkConfig::segment_capacity`], the `Trunk`'s own
     /// retention bound), the per-origin [`HlsOrigin::instance`] token
     /// `instance` and the bound `max_cached_renders` on distinct renders cached
-    /// per stamp (`0` caches none), the ISO BMFF reader's `isobmff_limits` for the init segments it reads — and every optional setting at its default.
+    /// per stamp (`0` caches none), the ISO BMFF reader's `isobmff_limits` for the init segments it reads, how many superseded init segments `init_history` stay resolvable by their versioned name (segments and playlists that name an older generation are still cached by players and CDNs after a mid-stream codec change) — and every optional setting at its default.
     /// Pass it to [`HlsOrigin::new`].
     ///
     /// `instance` must differ for every origin whose resource names a client
@@ -1513,6 +1519,7 @@ impl HlsOriginConfig {
         instance: u64,
         max_cached_renders: usize,
         isobmff_limits: isobmff::Limits,
+        init_history: usize,
     ) -> Self {
         HlsOriginConfig {
             trunk,
@@ -1525,6 +1532,7 @@ impl HlsOriginConfig {
             instance,
             max_cached_renders,
             isobmff_limits,
+            init_history,
             arrival_clock: None,
             declared_bandwidth_bps: None,
             audio_renditions: Vec::new(),
@@ -1962,7 +1970,7 @@ impl HlsOrigin {
                 window.discontinuity_sequence = config.discontinuity_sequence;
                 window
             }),
-            init: Mutex::new(InitStore::default()),
+            init: Mutex::new(InitStore::new(config.init_history)),
             codecs: Mutex::new(None),
             video_codecs: Mutex::new(None),
             video_range: Mutex::new(None),
@@ -4298,6 +4306,7 @@ mod tests {
                 7,
                 16,
                 test_harness::isobmff_limits(),
+                8,
             )
             .with_low_latency(Duration::from_millis(500)),
         )
@@ -4344,6 +4353,7 @@ mod tests {
                 7,
                 16,
                 test_harness::isobmff_limits(),
+                8,
             )
             .with_media_sequence_offset(100),
         )
@@ -4559,6 +4569,7 @@ mod tests {
                 7,
                 16,
                 test_harness::isobmff_limits(),
+                8,
             )
             .with_low_latency(Duration::from_millis(500))
             .with_hold_cold_playlist(hold),
@@ -4616,6 +4627,7 @@ mod tests {
             7,
             16,
             test_harness::isobmff_limits(),
+            8,
         ))
         .expect("valid configuration");
         assert!(origin.hold_cold_playlist);
@@ -4694,6 +4706,7 @@ mod tests {
                 7,
                 16,
                 test_harness::isobmff_limits(),
+                8,
             )
             .with_low_latency(Duration::from_millis(500))
             .with_hold_cold_playlist(true),
@@ -5394,6 +5407,7 @@ mod tests {
             7,
             16,
             test_harness::isobmff_limits(),
+            8,
         ))
         .expect("valid configuration");
         assert_eq!(origin.published_target_duration(), Duration::from_secs(3));
@@ -5578,6 +5592,7 @@ mod tests {
             7,
             16,
             test_harness::isobmff_limits(),
+            8,
         )
         .with_container(container);
         if let Some(ms) = low_latency_ms {
@@ -6044,6 +6059,7 @@ mod tests {
             7,
             16,
             test_harness::isobmff_limits(),
+            8,
         )) {
             Err(e) => assert_eq!(e, HlsOriginBuildError::InvalidTargetDuration),
             Ok(_) => panic!("expected an error: target_duration_secs must be positive"),
@@ -6056,6 +6072,7 @@ mod tests {
                 7,
                 16,
                 test_harness::isobmff_limits(),
+                8,
             )
             .with_low_latency(Duration::ZERO),
         ) {

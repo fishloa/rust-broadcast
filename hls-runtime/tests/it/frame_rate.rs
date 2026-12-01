@@ -37,6 +37,7 @@ fn origin() -> HlsOrigin {
             7,
             16,
             test_harness::isobmff_limits(),
+            8,
         )
         .with_declared_bandwidth_bps(5_000_000),
     )
@@ -127,6 +128,7 @@ fn set_init_reset_clears_frame_rate() {
             7,
             16,
             test_harness::isobmff_limits(),
+            8,
         )
         .with_container(Container::Fmp4)
         .with_declared_bandwidth_bps(5_000_000),
@@ -200,6 +202,7 @@ fn ts_origin_fed_with(
             7,
             16,
             test_harness::isobmff_limits(),
+            8,
         )
         .with_container(Container::MpegTs)
         .with_declared_bandwidth_bps(5_000_000),
@@ -444,6 +447,7 @@ impl Feed {
                 7,
                 16,
                 test_harness::isobmff_limits(),
+                8,
             )
             .with_container(Container::MpegTs)
             .with_declared_bandwidth_bps(5_000_000),
