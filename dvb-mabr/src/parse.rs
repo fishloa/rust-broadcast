@@ -562,7 +562,16 @@ mod tests {
     use super::*;
 
     fn skip_root(xml: &str) -> Result<()> {
-        let mut ev = Events::new(xml, XmlLimits::default())?;
+        let mut ev = Events::new(
+            xml,
+            XmlLimits {
+                max_bytes: 4 << 20,
+                max_depth: 32,
+                max_elements: 100_000,
+                max_attribute_bytes: 8 * 1024,
+                max_attributes: 256,
+            },
+        )?;
         let root = ev.root()?;
         ev.skip(&root)
     }

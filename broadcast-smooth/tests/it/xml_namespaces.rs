@@ -5,7 +5,6 @@
 //! `manifest_protection` integration test.
 
 use broadcast_common::xml_chars::{XmlLimit, XmlLimits};
-use broadcast_smooth::default_limits as smooth_defaults;
 use broadcast_smooth::{SmoothManifest, SmoothParseError};
 
 const SMOOTH: &str = r#"MajorVersion="2" MinorVersion="0" TimeScale="10000000""#;
@@ -15,14 +14,20 @@ fn smooth_namespaced_look_alike_is_ignored() {
     let xml = format!(
         r#"<SmoothStreamingMedia {SMOOTH} xmlns:x="urn:x"><x:StreamIndex Type="video" Url="u"/><StreamIndex Type="video" Url="u"/></SmoothStreamingMedia>"#
     );
-    assert_eq!(SmoothManifest::parse(&xml).unwrap().streams.len(), 1);
+    assert_eq!(
+        SmoothManifest::parse(&xml, crate::test_limits())
+            .unwrap()
+            .streams
+            .len(),
+        1
+    );
 }
 
 #[test]
 fn smooth_namespaced_root_is_rejected() {
     let xml = format!(r#"<SmoothStreamingMedia xmlns="urn:x" {SMOOTH}/>"#);
     assert!(matches!(
-        SmoothManifest::parse(&xml),
+        SmoothManifest::parse(&xml, crate::test_limits()),
         Err(SmoothParseError::UnexpectedElement { .. })
     ));
 }
@@ -31,12 +36,12 @@ fn smooth_namespaced_root_is_rejected() {
 fn smooth_unbound_prefix_trailing_and_depth_are_rejected() {
     let unbound = format!("<SmoothStreamingMedia {SMOOTH}><q:StreamIndex/></SmoothStreamingMedia>");
     assert!(matches!(
-        SmoothManifest::parse(&unbound),
+        SmoothManifest::parse(&unbound, crate::test_limits()),
         Err(SmoothParseError::Xml { .. })
     ));
     let trailing = format!("<SmoothStreamingMedia {SMOOTH}/><junk/>");
     assert!(matches!(
-        SmoothManifest::parse(&trailing),
+        SmoothManifest::parse(&trailing, crate::test_limits()),
         Err(SmoothParseError::Xml { .. })
     ));
     let deep = format!(
@@ -45,7 +50,7 @@ fn smooth_unbound_prefix_trailing_and_depth_are_rejected() {
         "</x>".repeat(100)
     );
     assert!(matches!(
-        SmoothManifest::parse(&deep),
+        SmoothManifest::parse(&deep, crate::test_limits()),
         Err(SmoothParseError::TooLarge(
             broadcast_core::error::LimitExceeded { what: "depth", .. }
         ))
@@ -58,7 +63,7 @@ fn tight(mut limits: XmlLimits, change: impl FnOnce(&mut XmlLimits)) -> XmlLimit
 }
 
 fn smooth_hit(xml: &str, limits: XmlLimits) -> &'static str {
-    match SmoothManifest::parse_with_limits(xml, limits) {
+    match SmoothManifest::parse(xml, limits) {
         Err(SmoothParseError::TooLarge(exceeded)) => exceeded.what,
         other => panic!("expected TooLarge, got {:?}", other.map(|_| ())),
     }
@@ -69,7 +74,7 @@ fn smooth_caller_limits_trip_each_bound_and_can_raise_the_defaults() {
     let xml = format!(
         r#"<SmoothStreamingMedia {SMOOTH}><StreamIndex Type="video" Url="u"/></SmoothStreamingMedia>"#
     );
-    let d = smooth_defaults();
+    let d = crate::test_limits();
     assert_eq!(
         smooth_hit(&xml, tight(d.clone(), |l| l.max_bytes = xml.len() - 1)),
         XmlLimit::InputBytes.name()
@@ -95,6 +100,6 @@ fn smooth_caller_limits_trip_each_bound_and_can_raise_the_defaults() {
         "<x>".repeat(100),
         "</x>".repeat(100)
     );
-    assert!(SmoothManifest::parse(&deep).is_err());
-    assert!(SmoothManifest::parse_with_limits(&deep, tight(d, |l| l.max_depth = 200)).is_ok());
+    assert!(SmoothManifest::parse(&deep, crate::test_limits()).is_err());
+    assert!(SmoothManifest::parse(&deep, tight(d, |l| l.max_depth = 200)).is_ok());
 }

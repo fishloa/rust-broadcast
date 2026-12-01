@@ -85,7 +85,8 @@ types themselves are the one table in `src/coverage.rs`.
 | `driver` | blocking drivers over the reader: `FileReader` (`Read + Seek`) and `ForwardReader` (`Read` only), with a bounded reusable buffer |
 | `timing` (random access) | `tfra`, `mfra`, `mfro` |
 | `emsg` | `emsg` (versions 0 and 1, ISO/IEC 23009-1 §5.10.3.3) |
-| `metadata` | `udta` (with `cprt`/`strk`/`hnti`/`hinf`), `meta` (with `xml `/`bxml`/`fiin`), `hdlr`, `keys`, `ilst`, `data`, `mean`, `name`, `chpl`, `loci`; QuickTime user-data text and `©xyz` ISO 6709 |
+| `metadata` | `udta` (with `cprt`/`strk`/`hnti`/`hinf`), `meta` (with `xml `/`bxml`/`fiin`), `hdlr`, `keys`, `ilst`, `data`, `mean`, `name`, `chpl`, `loci`; QuickTime user-data text and `©xyz` ISO 6709; GoPro's `GPMF`, `FIRM`, `LENS`, `CAME` and `MUID` `udta` atoms |
+| `gpmf` | GoPro GPMF key-length-value telemetry (a `gpmd` sample, the `udta` `GPMF` atom): typed entries, GoPro's published keys, `TYPE`-resolved complex rows, lossless filler and unknown content, best-effort `parse_report` with `Damage` |
 | `meta_track` | `urim` (`uri `/`uriI`), `metx`, `mett`/`stxt` (`txtC`), `mebx` (`keys`/`keyd`/`loca`/`setu`), `mime`, `xml `/`bxml`, `cprt` |
 | `item` | ISO/IEC 14496-12:2026 §8.11/§8.15 item boxes: `iloc`, `iinf`/`infe`, `pitm`, `iref` and its typed reference boxes, `iprp`/`ipco`/`ipma`, `idat`, `ipro`, `grpl` with `EntityToGroupBox`, and the `brnd`/`hdlp` properties |
 | `image` | ISO/IEC 23008-12:2025 clause 6 image properties (`ispe`, `pixi`, `rloc`, `auxC`, `irot`, `lsel`, `imir`), the derived bodies `grid`/`iovl`/`iden`, the AVIF `a1op`/`a1lx` properties and brands; `pasp`/`colr`/`clap`/`hvcC`/`avcC`/`av1C`/`mdcv`/`clli` are the crate's existing types |

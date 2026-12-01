@@ -81,6 +81,28 @@ pub const DEFAULT_ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {
     max_mdat_ranges_per_fragment: 1 << 16,
     max_top_level_boxes: 1 << 20,
 };
+/// The Smooth engine settings `config` carries.
+pub fn smooth_tuning() -> smooth_runtime::SmoothTuning {
+    smooth_runtime::SmoothTuning {
+        manifest_xml: broadcast_common::xml_chars::XmlLimits {
+            max_bytes: 4 << 20,
+            max_depth: 32,
+            max_elements: 100_000,
+            max_attribute_bytes: 128 * 1024,
+            max_attributes: 256,
+        },
+        live_join_fragments: 2,
+        max_fragment_failures: 5,
+        max_manifest_failures: 5,
+        max_refresh_misses: 5,
+        max_held_bytes: 32 << 20,
+        max_fragment_bytes: 16 << 20,
+        max_plan_len: 10_000,
+        refresh_min: Duration::from_millis(500),
+        refresh_max: Duration::from_secs(5),
+    }
+}
+
 /// The DASH engine settings `config` carries.
 pub fn dash_config() -> DashConfig {
     DashConfig::new(
@@ -402,6 +424,7 @@ pub fn config() -> Config {
         broadcast_client::bounds::SourceTuning {
             ts_http: ts_http_config(),
             dash: dash_config(),
+            smooth: smooth_tuning(),
             udp: udp_config(),
             srt: srt_caller_config(),
             playout: playout_config(),

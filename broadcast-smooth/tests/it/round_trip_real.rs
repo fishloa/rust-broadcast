@@ -59,13 +59,13 @@ pub(crate) fn manifests() -> Vec<(String, String)> {
 fn every_real_manifest_reparses_equal_and_serializes_to_a_fixed_point() {
     let mut checked = 0usize;
     for (name, xml) in manifests() {
-        let first =
-            SmoothManifest::parse(&xml).unwrap_or_else(|e| panic!("{name}: parse failed: {e}"));
+        let first = SmoothManifest::parse(&xml, crate::test_limits())
+            .unwrap_or_else(|e| panic!("{name}: parse failed: {e}"));
         checked += 1;
         let rendered = first
             .to_xml()
             .unwrap_or_else(|e| panic!("{name}: render failed: {e}"));
-        let second = SmoothManifest::parse(&rendered)
+        let second = SmoothManifest::parse(&rendered, crate::test_limits())
             .unwrap_or_else(|e| panic!("{name}: re-parse failed: {e}\n{rendered}"));
         assert_eq!(second, first, "{name}: re-parsed model differs");
         assert_eq!(
@@ -86,7 +86,7 @@ fn every_real_manifest_reparses_equal_and_serializes_to_a_fixed_point() {
 #[test]
 fn mutating_a_parsed_manifest_changes_the_output() {
     for (name, xml) in manifests() {
-        let Ok(mut model) = SmoothManifest::parse(&xml) else {
+        let Ok(mut model) = SmoothManifest::parse(&xml, crate::test_limits()) else {
             continue;
         };
         let before = model.to_xml().expect("renders");

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Documented the slice-parse policy on `Limits::for_slice`: `Parse::parse(&[u8])` derives every byte and entry cap from the slice it was handed, and only the recursion depth and the zero-width `trun` allowance are constants (#4489).
 - Every box body reader reads through one `broadcast_core::wire::Reader` cursor instead of the `take`/`read_u8`/`read_u16`/`read_u32`/`read_u48` helpers over a shared `usize`; the box-internal string and record readers (`take_c_string`, the `*String::read` and `*Record::read` family) take the `Reader`. Behaviour and bytes are unchanged (#4489).
 ### Breaking
 - `writer::SampleAux` gained `encryption_group` (the `seig` entry that replaces `tenc` for the sample); a literal needs the new field, and the reader fills it on `SampleRef::aux` (#4318).
@@ -27,6 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A `gmhd` whose `tcmi` carries bytes after its font name is kept opaque in its `minf`, so the progressive writer re-emits the source bytes (#4465).
 ### Added
 
+- `gpmf`: GoPro GPMF, the key-length-value telemetry stream of a `gpmd` sample and of `udta`'s `GPMF` atom, as a typed tree (`Gpmf`, `GpmfEntry`, `GpmfBody`, `GpmfKey` naming the keys GoPro publishes, `GpmfType`, `GpmfScalar`, `GpmfStructure`). Header fields and the filler after a payload are kept as read, a complex `?` entry resolves through its `TYPE` entry into typed rows, and what cannot be decoded (an unpublished type, a size that is not whole values, a payload past a limit, bytes after the last well-formed entry) is kept as an explicit opaque body or `Gpmf::trailing`. `Gpmf::parse_report(bytes, &GpmfLimits)` never fails and reports each fault as a `Damage`; `GpmfLimits` has no default. Byte-exact on every `gpmd` sample and `GPMF` atom of the three committed GoPro captures (#4202).
+- `metadata::GoProAtom` and `UdtaChild::{Gpmf, GoPro}`: the `FIRM`, `LENS`, `CAME` and `MUID` settings atoms a GoPro camera copies into `udta`, and the `GPMF` atom. The camera's `SETT`, `HMMT`, `BCID`, `GUMI` and `AMBA` atoms have no published meaning and stay opaque (#4202).
+- `MetadataItem::{Copyright, Gpmf, GoPro}`: a `cprt` declaration, a GoPro telemetry stream and a GoPro settings atom are items of the logical `Metadata` view instead of being left out of it (#4202).
 - Registered ISO/IEC 23090-10 identifiers (names only): the `v3ct`/`v3va`/`v3vg`/`v3vo` track references, the `eply`/`swpc` entity groups (`EntityGroupType::{Eply, Swpc}`) and the `v3nt` brand.
 - `operating_points`: the `OperatingPointsRecord` (ISO/IEC 14496-15:2017 9.6.2.2, syntax checked against the rendered page) as the `oinf` item property (`ItemProperty::Oinf`, read on MPEG's multilayer HEIC conformance files) and the `oinf` sample group entry (`SgpdEntry::Oinf`).
 - The `icph` incomplete hint sample entry (ISO/IEC 14496-12:2026 13.6.2) as a `TransformSampleEntry` on the plain `SampleEntry` base.

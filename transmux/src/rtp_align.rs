@@ -684,6 +684,11 @@ mod tests {
 
     #[test]
     fn wrapped_gap_is_the_signed_distance_modulo_two_to_the_32() {
+        assert_eq!(
+            wrapped_gap(5 + (1 << 31), 5),
+            1 << 31,
+            "the half-clock tie is forward"
+        );
         assert_eq!(wrapped_gap(5, i64::from(u32::MAX) - 4), 10);
         assert_eq!(wrapped_gap(u32::MAX, 3), -4);
         assert_eq!(wrapped_gap(7, (1_i64 << 32) + 5), 2);

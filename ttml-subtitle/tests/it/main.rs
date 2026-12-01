@@ -25,3 +25,14 @@ mod validation_rules;
 mod xml_declaration;
 mod xml_escaping;
 mod xml_space;
+
+#[cfg(feature = "std")]
+pub fn test_limits() -> broadcast_common::xml_chars::XmlLimits {
+    broadcast_common::xml_chars::XmlLimits {
+        max_bytes: 64 << 20,
+        max_depth: 128,
+        max_elements: 2_000_000,
+        max_attribute_bytes: 64 * 1024,
+        max_attributes: 256,
+    }
+}

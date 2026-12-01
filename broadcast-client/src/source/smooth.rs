@@ -79,16 +79,19 @@ fn variant_info(q: &QualityInfo) -> VariantInfo {
 
 fn engine_config(url: &Url, config: &Config) -> Result<SmoothClientConfig, Error> {
     let policy = config.variant_policy.clone();
-    Ok(
-        SmoothClientConfig::new(url.as_str(), config.output_bound()?, config.isobmff_limits)
-            .with_damage_policy(config.damage_policy.clone())
-            .with_max_fragment_failures(config.max_segment_failures)
-            .with_max_manifest_failures(config.max_key_failures)
-            .with_video_quality(QualitySelector::new(move |qualities| {
-                let variants: Vec<Variant> = qualities.iter().map(declaration).collect();
-                abr::choose_variant(&variants, &policy)
-            })),
+    Ok(SmoothClientConfig::new(
+        url.as_str(),
+        config.output_bound()?,
+        config.isobmff_limits,
+        config.smooth.clone(),
     )
+    .with_damage_policy(config.damage_policy.clone())
+    .with_max_fragment_failures(config.max_segment_failures)
+    .with_max_manifest_failures(config.max_key_failures)
+    .with_video_quality(QualitySelector::new(move |qualities| {
+        let variants: Vec<Variant> = qualities.iter().map(declaration).collect();
+        abr::choose_variant(&variants, &policy)
+    })))
 }
 
 fn fatal_error_kind(error: &SmoothError) -> (ErrorKind, bool) {

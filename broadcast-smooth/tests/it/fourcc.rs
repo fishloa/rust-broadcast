@@ -59,7 +59,7 @@ fn aliases_share_a_canonical_codec() {
 fn every_real_manifest_quality_names_a_recognised_four_cc() {
     let mut seen = 0usize;
     for (name, xml) in crate::round_trip_real::manifests() {
-        let manifest = SmoothManifest::parse(&xml).expect("parse");
+        let manifest = SmoothManifest::parse(&xml, crate::test_limits()).expect("parse");
         for quality in manifest.streams.iter().flat_map(|s| &s.qualities) {
             assert!(
                 FourCc::parse(&quality.four_cc).is_some(),

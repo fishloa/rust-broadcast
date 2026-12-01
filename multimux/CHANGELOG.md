@@ -17,6 +17,7 @@
 
 ### Changed
 
+- The file source's ranged read uses `isobmff_tokio::read_up_to` instead of its own copy (#4450).
 - The DVR recorder's fault handling (panic fail-closed, locked directory, programme-roll and creation failures, predecessor handover and archive release, orphan pruning) is decided by `dvr_runtime::lifecycle`; the route only drops a stopped slot and logs and counts the events it returns (#4277).
 
 - The origin supervisor's default backoff takes its values from `source::DEFAULT_RECONNECT_*` instead of repeating them. #4447

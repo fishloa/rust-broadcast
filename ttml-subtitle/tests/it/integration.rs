@@ -91,7 +91,7 @@ fn normalize_span(span: &mut SpanElement) {
 /// Helper: parse → serialize → re-parse → normalize → assert semantic equality.
 fn round_trip(fixture_name: &str) {
     let xml = load_fixture(fixture_name);
-    let mut doc = Document::parse_str(&xml)
+    let mut doc = Document::parse_str(&xml, crate::test_limits())
         .unwrap_or_else(|e| panic!("failed to parse fixture {fixture_name}: {e}"));
     normalize_doc(&mut doc);
 
@@ -99,7 +99,7 @@ fn round_trip(fixture_name: &str) {
     let regenerated = doc.to_xml().expect("render");
 
     // Re-parse
-    let mut doc2 = Document::parse_str(&regenerated).unwrap_or_else(|e| {
+    let mut doc2 = Document::parse_str(&regenerated, crate::test_limits()).unwrap_or_else(|e| {
         panic!(
             "failed to re-parse regenerated XML for {fixture_name}: {e}\nRegenerated:\n{regenerated}"
         )
@@ -118,7 +118,7 @@ fn round_trip(fixture_name: &str) {
 /// a raw-passthrough serializer would not update the output.
 fn biting_round_trip(fixture_name: &str) {
     let xml = load_fixture(fixture_name);
-    let mut doc = Document::parse_str(&xml).unwrap();
+    let mut doc = Document::parse_str(&xml, crate::test_limits()).unwrap();
     normalize_doc(&mut doc);
 
     // Mutate: change the first p's begin attribute if it exists
@@ -161,7 +161,7 @@ fn biting_round_trip(fixture_name: &str) {
     }
 
     let regenerated = doc.to_xml().expect("render");
-    let mut doc2 = Document::parse_str(&regenerated).unwrap();
+    let mut doc2 = Document::parse_str(&regenerated, crate::test_limits()).unwrap();
     normalize_doc(&mut doc2);
 
     // Assert the mutation is reflected (after normalization)
@@ -228,7 +228,7 @@ fixture_biting_test!(biting_animation, "imsc1-animation-001.ttml");
 #[test]
 fn validate_text_profile_document() {
     let xml = load_fixture("imsc1-document-example-822.ttml");
-    let doc = Document::parse_str(&xml).unwrap();
+    let doc = Document::parse_str(&xml, crate::test_limits()).unwrap();
 
     let validator =
         validation::Validator::new(validation::Profile::Text, validation::ImscVersion::V1_0);
@@ -243,7 +243,7 @@ fn validate_text_profile_document() {
 #[test]
 fn validate_text_profile_1_1() {
     let xml = load_fixture("imsc1.1-ruby-001.ttml");
-    let doc = Document::parse_str(&xml).unwrap();
+    let doc = Document::parse_str(&xml, crate::test_limits()).unwrap();
 
     let validator =
         validation::Validator::new(validation::Profile::Text, validation::ImscVersion::V1_1);
@@ -258,7 +258,7 @@ fn validate_text_profile_1_1() {
 #[test]
 fn validate_image_profile_document() {
     let xml = load_fixture("imsc1.1-image-profile-001.ttml");
-    let doc = Document::parse_str(&xml).unwrap();
+    let doc = Document::parse_str(&xml, crate::test_limits()).unwrap();
 
     let validator =
         validation::Validator::new(validation::Profile::Image, validation::ImscVersion::V1_1);
@@ -298,7 +298,7 @@ fn reject_5_plus_regions() {
   </body>
 </tt>"#;
 
-    let doc = Document::parse_str(xml).unwrap();
+    let doc = Document::parse_str(xml, crate::test_limits()).unwrap();
     let validator =
         validation::Validator::new(validation::Profile::Text, validation::ImscVersion::V1_1);
     let result = validator.validate(&doc);
@@ -336,7 +336,7 @@ fn reject_image_profile_with_text_content() {
   </body>
 </tt>"#;
 
-    let doc = Document::parse_str(xml).unwrap();
+    let doc = Document::parse_str(xml, crate::test_limits()).unwrap();
     let validator =
         validation::Validator::new(validation::Profile::Image, validation::ImscVersion::V1_1);
     let result = validator.validate(&doc);
@@ -363,7 +363,7 @@ fn validator_rejects_malformed_time_expression() {
     </div>
   </body>
 </tt>"#;
-    let doc = Document::parse_str(xml).unwrap();
+    let doc = Document::parse_str(xml, crate::test_limits()).unwrap();
     let validator =
         validation::Validator::new(validation::Profile::Text, validation::ImscVersion::V1_1);
     let result = validator.validate(&doc);
@@ -388,7 +388,7 @@ fn validator_checks_frame_usage_on_body_with_no_div() {
     xmlns:ttp="http://www.w3.org/ns/ttml#parameter">
   <body begin="10f"/>
 </tt>"#;
-    let doc = Document::parse_str(xml).unwrap();
+    let doc = Document::parse_str(xml, crate::test_limits()).unwrap();
     let validator =
         validation::Validator::new(validation::Profile::Text, validation::ImscVersion::V1_1);
     let result = validator.validate(&doc);
@@ -415,7 +415,7 @@ fn validator_checks_frame_usage_on_body_with_no_div() {
 fn time_expression_exhaustive_fixture_form() {
     // Test each time expression in the fixture to ensure round-trip
     let xml = load_fixture("imsc1-time-expressions-001.ttml");
-    let doc = Document::parse_str(&xml).unwrap();
+    let doc = Document::parse_str(&xml, crate::test_limits()).unwrap();
 
     // Collect all time expressions from the document
     let mut expressions: Vec<String> = Vec::new();
@@ -454,7 +454,7 @@ fn tick_rate_defaults_to_1_when_no_frame_rate_specified() {
 <tt xmlns="http://www.w3.org/ns/ttml">
   <body><div><p begin="0s" end="1s">hi</p></div></body>
 </tt>"#;
-    let doc = Document::parse_str(xml).unwrap();
+    let doc = Document::parse_str(xml, crate::test_limits()).unwrap();
     let ctx = doc.tt.time_context();
     // Pre-fix this was 30 (frame_rate's OWN default) * 1 (sub_frame_rate's
     // own default) = 30, even though no `ttp:frameRate` was ever specified.
@@ -468,7 +468,7 @@ fn tick_rate_uses_effective_frame_rate_with_multiplier() {
     ttp:frameRate="30" ttp:frameRateMultiplier="1000 1001" ttp:subFrameRate="2">
   <body><div><p begin="0s" end="1s">hi</p></div></body>
 </tt>"#;
-    let doc = Document::parse_str(xml).unwrap();
+    let doc = Document::parse_str(xml, crate::test_limits()).unwrap();
     let ctx = doc.tt.time_context();
     // effective frame rate = 30 * 1000 / 1001 = 29 (integer division);
     // tick_rate = 29 * 2 = 58. Pre-fix, the multiplier was parsed but never
@@ -483,7 +483,7 @@ fn tick_rate_explicit_value_still_wins() {
     ttp:tickRate="10000">
   <body><div><p begin="0s" end="1s">hi</p></div></body>
 </tt>"#;
-    let doc = Document::parse_str(xml).unwrap();
+    let doc = Document::parse_str(xml, crate::test_limits()).unwrap();
     let ctx = doc.tt.time_context();
     assert_eq!(ctx.tick_rate, 10_000);
 }
@@ -564,10 +564,10 @@ fn tick_rate_used() {
 #[test]
 fn preserve_style_attributes_across_round_trip() {
     let xml = load_fixture("imsc1-backgroundcolor-rgba-001.ttml");
-    let mut doc = Document::parse_str(&xml).unwrap();
+    let mut doc = Document::parse_str(&xml, crate::test_limits()).unwrap();
     normalize_doc(&mut doc);
     let regenerated = doc.to_xml().expect("render");
-    let mut doc2 = Document::parse_str(&regenerated).unwrap();
+    let mut doc2 = Document::parse_str(&regenerated, crate::test_limits()).unwrap();
     normalize_doc(&mut doc2);
 
     // Check that the region has its style attributes
@@ -587,7 +587,7 @@ fn preserve_style_attributes_across_round_trip() {
 #[test]
 fn parse_active_area() {
     let xml = load_fixture("imsc1-activearea-001.ttml");
-    let doc = Document::parse_str(&xml).unwrap();
+    let doc = Document::parse_str(&xml, crate::test_limits()).unwrap();
     assert_eq!(doc.tt.ittp_active_area.as_deref(), Some("50% 50% 80% 80%"));
     assert_eq!(
         doc.tt
@@ -606,7 +606,7 @@ fn parse_active_area() {
 #[test]
 fn parse_smpte_background_image() {
     let xml = load_fixture("imsc1-alttext-smpte-backgroundimage-001.ttml");
-    let doc = Document::parse_str(&xml).unwrap();
+    let doc = Document::parse_str(&xml, crate::test_limits()).unwrap();
     if let Some(ref body) = doc.tt.body {
         let div = &body.divs[0];
         assert_eq!(
@@ -621,7 +621,7 @@ fn parse_smpte_background_image() {
 #[test]
 fn parse_text_shadow_with_negative_offsets() {
     let xml = load_fixture("imsc1.1-textshadow-001.ttml");
-    let doc = Document::parse_str(&xml).unwrap();
+    let doc = Document::parse_str(&xml, crate::test_limits()).unwrap();
     // Find the span with textShadow
     if let Some(ref body) = doc.tt.body {
         for div in &body.divs {
@@ -649,7 +649,7 @@ fn no_raw_passthrough_in_serializer() {
     // the original text — so this test fails if the serializer
     // stashes raw input text.
     let xml = load_fixture("imsc1-document-example-822.ttml");
-    let mut doc = Document::parse_str(&xml).unwrap();
+    let mut doc = Document::parse_str(&xml, crate::test_limits()).unwrap();
 
     let original_output = doc.to_xml().expect("render");
 
@@ -690,7 +690,7 @@ fn reject_frame_metric_without_frame_rate() {
   </body>
 </tt>"#;
 
-    let doc = Document::parse_str(xml).unwrap();
+    let doc = Document::parse_str(xml, crate::test_limits()).unwrap();
     let validator =
         validation::Validator::new(validation::Profile::Text, validation::ImscVersion::V1_1);
     let result = validator.validate(&doc);
@@ -734,7 +734,7 @@ fn rejects_deeply_nested_spans_exceeding_limit() {
   </body>
 </tt>"#,
     );
-    let result = Document::parse_str(&xml);
+    let result = Document::parse_str(&xml, crate::test_limits());
     assert!(
         matches!(
             &(result),
@@ -768,7 +768,7 @@ fn accepts_shallowly_nested_spans_within_limit() {
   </body>
 </tt>"#,
     );
-    let result = Document::parse_str(&xml);
+    let result = Document::parse_str(&xml, crate::test_limits());
     assert!(
         result.is_ok(),
         "Parse should accept 64 nested spans (within limit)"
@@ -918,7 +918,7 @@ const FOREIGN_TT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 
 #[test]
 fn unknown_namespace_content_round_trips() {
-    let mut doc = Document::parse_str(FOREIGN_TT).unwrap();
+    let mut doc = Document::parse_str(FOREIGN_TT, crate::test_limits()).unwrap();
     let xml2 = doc.to_xml().expect("render");
     // Parse-equivalence (not string equality): same elements, attributes,
     // namespaces and text on both sides.
@@ -927,7 +927,7 @@ fn unknown_namespace_content_round_trips() {
 
 #[test]
 fn unknown_namespace_prefix_binding_is_preserved() {
-    let mut doc = Document::parse_str(FOREIGN_TT).unwrap();
+    let mut doc = Document::parse_str(FOREIGN_TT, crate::test_limits()).unwrap();
     let xml2 = doc.to_xml().expect("render");
     // The original `acme` prefix must still be bound to the same URI in the
     // serialized document.
@@ -943,7 +943,7 @@ fn unknown_tt_namespace_element_preserved() {
   <metadata><ebuttm:documentMetadata><ebuttm:conformsToStandard>nope</ebuttm:conformsToStandard></ebuttm:documentMetadata><ebuttm:extra>x</ebuttm:extra></metadata>
   <body><div><p begin="0s" end="1s">hi</p></div></body>
 </tt>"#;
-    let mut doc = Document::parse_str(xml).unwrap();
+    let mut doc = Document::parse_str(xml, crate::test_limits()).unwrap();
     let out = doc.to_xml().expect("render");
     assert_eq!(canonical_dump(xml), canonical_dump(&out));
 }
@@ -958,7 +958,7 @@ fn prefix_collision_gets_fallback_binding() {
     <p begin="0s" end="1s"><span xmlns:v="urn:two" v:x="2">t</span></p>
   </div></body>
 </tt>"#;
-    let mut doc = Document::parse_str(xml).unwrap();
+    let mut doc = Document::parse_str(xml, crate::test_limits()).unwrap();
     let out = doc.to_xml().expect("render");
     // `v:x` is the only content that resolved to `urn:two`; `xmlns:`
     // declarations are not attributes, so the surviving evidence is the
@@ -982,7 +982,7 @@ fn foreign_attributes_on_content_elements_are_typed_and_preserved() {
     <p begin="0s" end="1s" acme:cue="7"><span acme:inline="i1">H</span><br acme:br="b1"/><acme:para>px</acme:para></p>
   </div></body>
 </tt>"#;
-    let mut doc = Document::parse_str(xml).unwrap();
+    let mut doc = Document::parse_str(xml, crate::test_limits()).unwrap();
     let div = &doc.tt.body.as_ref().unwrap().divs[0];
     assert_eq!(div.foreign_attributes.len(), 1);
     assert_eq!(div.foreign_attributes[0].local_name, "zone");
@@ -1014,7 +1014,7 @@ fn unmodeled_tt_namespace_element_survives_in_body() {
     let xml = r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:tt="http://www.w3.org/ns/ttml" xml:lang="en">
   <body><div><tt:future begin="0s" end="1s">x</tt:future></div></body>
 </tt>"#;
-    let mut doc = Document::parse_str(xml).unwrap();
+    let mut doc = Document::parse_str(xml, crate::test_limits()).unwrap();
     let div = &doc.tt.body.as_ref().unwrap().divs[0];
     assert_eq!(div.unknown_children.len(), 1);
     assert_eq!(div.unknown_children[0].local_name, "future");
@@ -1031,7 +1031,7 @@ fn unmodeled_tt_namespace_element_survives_in_body() {
 #[test]
 fn round_trip_image_elements_imsc() {
     let xml = load_fixture("imsc1.1-image-profile-001.ttml");
-    let mut doc = Document::parse_str(&xml).unwrap();
+    let mut doc = Document::parse_str(&xml, crate::test_limits()).unwrap();
     // The div-level <image> is typed with src/type/extent.
     let body = doc.tt.body.as_ref().unwrap();
     let imgs: Vec<_> = body.divs.iter().flat_map(|d| &d.images).collect();
@@ -1050,9 +1050,9 @@ fn round_trip_image_elements_imsc() {
 #[test]
 fn round_trip_smpte_background_image() {
     let xml = load_fixture("imsc1-alttext-smpte-backgroundimage-001.ttml");
-    let mut doc = Document::parse_str(&xml).unwrap();
+    let mut doc = Document::parse_str(&xml, crate::test_limits()).unwrap();
     let out = doc.to_xml().expect("render");
-    let reparsed = Document::parse_str(&out).unwrap();
+    let reparsed = Document::parse_str(&out, crate::test_limits()).unwrap();
     let body = reparsed.tt.body.unwrap();
     assert_eq!(
         body.divs[0].smpte_background_image.as_deref(),
@@ -1069,7 +1069,7 @@ fn inline_image_and_audio_in_paragraph_round_trip() {
     <p begin="0s" end="2s">a<image src="x.png" type="image/png"/><audio src="y.wav" type="audio/wav">z</audio>b</p>
   </div></body>
 </tt>"#;
-    let mut doc = Document::parse_str(xml).unwrap();
+    let mut doc = Document::parse_str(xml, crate::test_limits()).unwrap();
     let body = doc.tt.body.as_ref().unwrap();
     let p = &body.divs[0].paragraphs[0];
     assert!(
@@ -1103,7 +1103,7 @@ fn resources_font_and_source_round_trip() {
   </head>
   <body><div><p begin="0s" end="1s">hi</p></div></body>
 </tt>"#;
-    let mut doc = Document::parse_str(xml).unwrap();
+    let mut doc = Document::parse_str(xml, crate::test_limits()).unwrap();
     let head = doc.tt.head.as_ref().unwrap();
     let resources = head.resources.as_ref().expect("resources element");
     let font = &resources.fonts[0];
@@ -1130,7 +1130,7 @@ fn validator_rejects_malformed_time_expression_on_nested_div() {
     </div>
   </body>
 </tt>"#;
-    let doc = Document::parse_str(xml).unwrap();
+    let doc = Document::parse_str(xml, crate::test_limits()).unwrap();
     let validator =
         validation::Validator::new(validation::Profile::Text, validation::ImscVersion::V1_1);
     let result = validator.validate(&doc);
@@ -1161,7 +1161,7 @@ fn validator_rejects_malformed_time_expression_on_nested_div_dur() {
     </div>
   </body>
 </tt>"#;
-    let doc = Document::parse_str(xml).unwrap();
+    let doc = Document::parse_str(xml, crate::test_limits()).unwrap();
     let validator =
         validation::Validator::new(validation::Profile::Text, validation::ImscVersion::V1_1);
     let result = validator.validate(&doc);
@@ -1189,7 +1189,7 @@ fn validator_rejects_malformed_time_expression_on_nested_div_end() {
     </div>
   </body>
 </tt>"#;
-    let doc = Document::parse_str(xml).unwrap();
+    let doc = Document::parse_str(xml, crate::test_limits()).unwrap();
     let validator =
         validation::Validator::new(validation::Profile::Text, validation::ImscVersion::V1_1);
     let result = validator.validate(&doc);
@@ -1217,7 +1217,7 @@ fn validator_rejects_malformed_time_expression_on_nested_p_begin() {
     </div>
   </body>
 </tt>"#;
-    let doc = Document::parse_str(xml).unwrap();
+    let doc = Document::parse_str(xml, crate::test_limits()).unwrap();
     let validator =
         validation::Validator::new(validation::Profile::Text, validation::ImscVersion::V1_1);
     let result = validator.validate(&doc);
@@ -1250,7 +1250,7 @@ fn validator_rejects_malformed_time_expression_on_nested_image_begin() {
     </div>
   </body>
 </tt>"#;
-    let doc = Document::parse_str(xml).unwrap();
+    let doc = Document::parse_str(xml, crate::test_limits()).unwrap();
     let validator =
         validation::Validator::new(validation::Profile::Image, validation::ImscVersion::V1_1);
     let result = validator.validate(&doc);

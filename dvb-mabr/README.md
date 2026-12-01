@@ -48,7 +48,16 @@ are head-end/gateway software that generates or consumes that configuration.
 ## Quick start
 
 ```rust
+use broadcast_common::xml_chars::XmlLimits;
 use dvb_mabr::MulticastGatewayConfiguration;
+
+let limits = || XmlLimits {
+    max_bytes: 4 << 20,
+    max_depth: 32,
+    max_elements: 100_000,
+    max_attribute_bytes: 8 * 1024,
+    max_attributes: 256,
+};
 
 let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <MulticastGatewayConfiguration schemaVersion="2"
@@ -70,11 +79,11 @@ let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
   </MulticastSession>
 </MulticastGatewayConfiguration>"#;
 
-let config = MulticastGatewayConfiguration::parse_str(xml).unwrap();
+let config = MulticastGatewayConfiguration::parse_str(xml, limits()).unwrap();
 assert_eq!(config.sessions.len(), 1);
 assert_eq!(config.sessions[0].service_identifier, "urn:example:service:1");
 
-let round_tripped = MulticastGatewayConfiguration::parse_str(&config.to_xml().unwrap()).unwrap();
+let round_tripped = MulticastGatewayConfiguration::parse_str(&config.to_xml().unwrap(), limits()).unwrap();
 assert_eq!(config, round_tripped);
 ```
 

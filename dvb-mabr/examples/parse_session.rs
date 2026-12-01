@@ -3,17 +3,23 @@
 //! Usage: cargo run -p dvb-mabr --example parse_session -- <config.xml>
 
 use broadcast_common::bounded::{Limit, read_file_bounded_string};
+use broadcast_common::xml_chars::XmlLimits;
 use dvb_mabr::MulticastGatewayConfiguration;
 use std::env;
 use std::path::Path;
 use std::process;
 
-/// A whole MABR session-configuration document, bounded by the ceiling the XML
-/// reader accepts for any configuration this crate parses.
-const CONFIG_LIMIT: Limit = Limit::new(
-    "MABR configuration",
-    broadcast_common::xml_chars::MAX_XML_BYTES as u64,
-);
+const MAX_CONFIG_BYTES: usize = 4 << 20;
+
+const CONFIG_LIMIT: Limit = Limit::new("MABR configuration", MAX_CONFIG_BYTES as u64);
+
+const XML_LIMITS: XmlLimits = XmlLimits {
+    max_bytes: MAX_CONFIG_BYTES,
+    max_depth: 32,
+    max_elements: 100_000,
+    max_attribute_bytes: 8 * 1024,
+    max_attributes: 256,
+};
 
 fn main() {
     let path = match env::args().nth(1) {
@@ -29,7 +35,7 @@ fn main() {
         process::exit(1);
     });
 
-    let config = MulticastGatewayConfiguration::parse_str(&xml).unwrap_or_else(|e| {
+    let config = MulticastGatewayConfiguration::parse_str(&xml, XML_LIMITS).unwrap_or_else(|e| {
         eprintln!("parse error: {e}");
         process::exit(1);
     });

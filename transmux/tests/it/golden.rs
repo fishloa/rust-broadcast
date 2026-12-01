@@ -416,7 +416,8 @@ fn ll_dash_mpd_variants_match_golden() {
 fn smooth_manifest_matches_golden() {
     let manifest = crate::packagers::smooth(&SmoothPackager, &media()).expect("smooth");
     check("golden/smooth/smooth.manifest.xml", &manifest);
-    let parsed = SmoothManifest::parse(&manifest).expect("parse own manifest");
+    let parsed = SmoothManifest::parse(&manifest, test_harness::limits::smooth_xml())
+        .expect("parse own manifest");
     check("golden/smooth/smooth.parse.txt", &format!("{parsed:#?}\n"));
 }
 

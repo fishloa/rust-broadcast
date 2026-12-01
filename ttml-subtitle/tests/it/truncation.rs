@@ -28,7 +28,7 @@ fn every_fixture_truncation_errors() {
             if !text.is_char_boundary(end) {
                 continue;
             }
-            let result = Document::parse_str(&text[..end]);
+            let result = Document::parse_str(&text[..end], crate::test_limits());
             if end < complete {
                 assert!(
                     matches!(result, Err(Error::XmlParse(_))),
@@ -44,7 +44,7 @@ fn every_fixture_truncation_errors() {
             }
         }
         assert!(
-            Document::parse_str(&text).is_ok(),
+            Document::parse_str(&text, crate::test_limits()).is_ok(),
             "{name}: full document parses"
         );
         checked += 1;

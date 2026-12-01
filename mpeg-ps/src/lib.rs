@@ -32,7 +32,7 @@ pub use error::{Error, Result};
 pub use pack_header::PackHeader;
 pub use private_stream::{PrivateStream1Header, SubstreamId};
 pub use program_stream_map::{EsMapEntry, ProgramStreamMap};
-pub use scan::{PsEvent, PsLimits, PsScanner};
+pub use scan::{MAX_PES_BYTES, PsEvent, PsLimits, PsScanner};
 pub use scr::Scr;
 pub use system_header::{StdBufferBound, SystemHeader};
 

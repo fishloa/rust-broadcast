@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `SmoothClientConfig::new` takes a `SmoothTuning` (manifest `XmlLimits`, live join distance, the fragment, manifest and refresh give-up counts, held/fragment/plan caps and the refresh clamps); the `DEFAULT_*` constants are deleted and `max_manifest_bytes`/`with_max_manifest_bytes` become `manifest_xml`/`with_manifest_xml` (#4489, #4243).
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403). Its manifest and fragment failure counts use `broadcast_net::failures::Attempts` and `verdict`; the limits are unchanged.
 - `server::SmoothOriginConfig::new` takes a `BitrateEstimate`: the advertised `Bitrate` floors, ceilings, bits per pixel and the geometry and audio format assumed when a codec states none are the caller's, not engine constants. #4489
 

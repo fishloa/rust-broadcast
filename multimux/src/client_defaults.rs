@@ -130,6 +130,51 @@ const DASH_BOUNDS: broadcast_client::DashBounds = broadcast_client::DashBounds {
     max_remembered_done: 4096,
 };
 
+/// Elements the Smooth manifest may hold.
+pub const DEFAULT_SMOOTH_MAX_ELEMENTS: usize = 100_000;
+/// Deepest element nesting the Smooth manifest may have.
+pub const DEFAULT_SMOOTH_MAX_DEPTH: usize = 32;
+/// Attributes on one Smooth manifest element.
+pub const DEFAULT_SMOOTH_MAX_ATTRIBUTES: usize = 256;
+/// Longest Smooth manifest attribute value: twice the largest `CodecPrivateData`.
+pub const DEFAULT_SMOOTH_MAX_ATTRIBUTE_BYTES: usize = 128 * 1024;
+/// Fragments before the live edge a Smooth live join starts at.
+pub const DEFAULT_SMOOTH_LIVE_JOIN_FRAGMENTS: usize = 2;
+/// Consecutive refreshes lacking a Smooth stream before it is abandoned.
+pub const DEFAULT_SMOOTH_MAX_REFRESH_MISSES: u32 = 5;
+/// Smooth fragment bytes held back until every stream has announced its track id.
+pub const DEFAULT_SMOOTH_MAX_HELD_BYTES: usize = 32 * 1024 * 1024;
+/// Longest Smooth fragment body accepted.
+pub const DEFAULT_SMOOTH_MAX_FRAGMENT_BYTES: usize = 16 * 1024 * 1024;
+/// Chunks one Smooth stream's plan may hold.
+pub const DEFAULT_SMOOTH_MAX_PLAN_LEN: usize = 10_000;
+/// Shortest Smooth live manifest refresh wait.
+pub const DEFAULT_SMOOTH_REFRESH_MIN: Duration = Duration::from_millis(500);
+/// Longest Smooth live manifest refresh wait.
+pub const DEFAULT_SMOOTH_REFRESH_MAX: Duration = Duration::from_secs(5);
+
+/// Default Smooth engine numbers.
+pub fn smooth_tuning() -> smooth_runtime::SmoothTuning {
+    smooth_runtime::SmoothTuning {
+        manifest_xml: broadcast_common::xml_chars::XmlLimits {
+            max_bytes: DEFAULT_MAX_MANIFEST_BYTES,
+            max_depth: DEFAULT_SMOOTH_MAX_DEPTH,
+            max_elements: DEFAULT_SMOOTH_MAX_ELEMENTS,
+            max_attribute_bytes: DEFAULT_SMOOTH_MAX_ATTRIBUTE_BYTES,
+            max_attributes: DEFAULT_SMOOTH_MAX_ATTRIBUTES,
+        },
+        live_join_fragments: DEFAULT_SMOOTH_LIVE_JOIN_FRAGMENTS,
+        max_fragment_failures: DEFAULT_MAX_SEGMENT_FAILURES,
+        max_manifest_failures: DEFAULT_MAX_KEY_FAILURES,
+        max_refresh_misses: DEFAULT_SMOOTH_MAX_REFRESH_MISSES,
+        max_held_bytes: DEFAULT_SMOOTH_MAX_HELD_BYTES,
+        max_fragment_bytes: DEFAULT_SMOOTH_MAX_FRAGMENT_BYTES,
+        max_plan_len: DEFAULT_SMOOTH_MAX_PLAN_LEN,
+        refresh_min: DEFAULT_SMOOTH_REFRESH_MIN,
+        refresh_max: DEFAULT_SMOOTH_REFRESH_MAX,
+    }
+}
+
 pub fn dash_config() -> DashConfig {
     DashConfig::new(DASH_TIMINGS, DASH_BOUNDS)
 }
@@ -415,6 +460,7 @@ pub fn config() -> Config {
         broadcast_client::bounds::SourceTuning {
             ts_http: ts_http_config(),
             dash: dash_config(),
+            smooth: smooth_tuning(),
             udp: udp_config(),
             srt: srt_caller_config(),
             playout: playout_config(),

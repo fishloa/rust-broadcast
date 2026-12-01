@@ -130,7 +130,7 @@ fn hostile_deep_xml_is_err_not_overflow() {
         for xml in cases {
             assert!(
                 matches!(
-                    &(Document::parse_str(&xml)),
+                    &(Document::parse_str(&xml, crate::test_limits())),
                     Err(ttml_subtitle::error::Error::TooLarge(
                         broadcast_core::error::LimitExceeded { what: "depth", .. }
                     ))
@@ -144,7 +144,7 @@ fn hostile_deep_xml_is_err_not_overflow() {
             "</span>".repeat(depth)
         );
         assert!(matches!(
-            &(Document::parse_str(&spans)),
+            &(Document::parse_str(&spans, crate::test_limits())),
             Err(ttml_subtitle::error::Error::TooLarge(
                 broadcast_core::error::LimitExceeded { what: "depth", .. }
             ))

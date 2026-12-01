@@ -152,7 +152,7 @@ fn cases() -> Vec<(&'static str, String)> {
 fn foreign_child_of_every_container_survives_to_xml() {
     let mut failures = Vec::new();
     for (name, xml) in cases() {
-        let mut doc = match Document::parse_str(&xml) {
+        let mut doc = match Document::parse_str(&xml, crate::test_limits()) {
             Ok(d) => d,
             Err(e) => {
                 failures.push(format!("{name}: input rejected: {e}"));
@@ -169,7 +169,7 @@ fn foreign_child_of_every_container_survives_to_xml() {
             failures.push(format!("{name}: marker dropped by to_xml:\n{out}"));
             continue;
         }
-        match Document::parse_str(&out) {
+        match Document::parse_str(&out, crate::test_limits()) {
             Ok(re) => {
                 let mut again = re.clone();
                 if again.to_xml().expect("render") != out {
@@ -187,9 +187,9 @@ fn foreign_child_of_every_container_survives_to_xml() {
 #[test]
 fn smpte_image_in_metadata_keeps_attributes_and_text() {
     let xml = r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:smpte="http://www.smpte-ra.org/schemas/2052-1/2010/smpte-tt"><head><metadata><smpte:image xml:id="img0" imagetype="PNG" encoding="Base64">iVBORw0KGgo=</smpte:image></metadata></head><body/></tt>"#;
-    let mut doc = Document::parse_str(xml).unwrap();
+    let mut doc = Document::parse_str(xml, crate::test_limits()).unwrap();
     let out = doc.to_xml().expect("render");
-    let re = Document::parse_str(&out).unwrap();
+    let re = Document::parse_str(&out, crate::test_limits()).unwrap();
     assert_eq!(re.tt.head, doc.tt.head, "{out}");
     assert!(out.contains("smpte:image"), "{out}");
     assert!(out.contains(r#"imagetype="PNG""#), "{out}");
@@ -205,7 +205,7 @@ fn multiple_foreign_children_keep_order() {
     let xml = format!(
         "{HEAD}<head><metadata><x:foo>A</x:foo><x:foo>B</x:foo><x:foo>C</x:foo></metadata></head><body/></tt>"
     );
-    let mut doc = Document::parse_str(&xml).unwrap();
+    let mut doc = Document::parse_str(&xml, crate::test_limits()).unwrap();
     let out = doc.to_xml().expect("render");
     let (a, b, c) = (
         out.find(">A<").unwrap(),
@@ -231,9 +231,9 @@ fn committed_fixtures_round_trip_through_to_xml() {
             continue;
         }
         let src = fs::read_to_string(&path).unwrap();
-        let mut doc = Document::parse_str(&src).unwrap();
+        let mut doc = Document::parse_str(&src, crate::test_limits()).unwrap();
         let out = doc.to_xml().expect("render");
-        let re = Document::parse_str(&out)
+        let re = Document::parse_str(&out, crate::test_limits())
             .unwrap_or_else(|e| panic!("{}: re-parse failed: {e}\n{out}", path.display()));
         assert_eq!(re.tt, doc.tt, "{} changed through to_xml", path.display());
         n += 1;

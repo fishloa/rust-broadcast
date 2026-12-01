@@ -195,7 +195,8 @@ async fn fetch_first_fragments(
 #[tokio::test]
 async fn manifest_advertises_real_codecs_for_both_tracks() {
     let served = serve_smooth_until_fragment(1).await;
-    let manifest = SmoothManifest::parse(&served.manifest).expect("manifest parses");
+    let manifest = SmoothManifest::parse(&served.manifest, test_harness::limits::smooth_xml())
+        .expect("manifest parses");
     served.shutdown();
 
     let types: Vec<&str> = manifest
@@ -234,7 +235,8 @@ async fn each_stream_index_serves_its_own_track_fragment() {
         return;
     }
     let served = serve_smooth_until_fragment(1).await;
-    let manifest = SmoothManifest::parse(&served.manifest).expect("manifest parses");
+    let manifest = SmoothManifest::parse(&served.manifest, test_harness::limits::smooth_xml())
+        .expect("manifest parses");
     let client = crate::support::http::client();
     let base = format!("http://{}/cam", served.bind_addr);
     let fragments = fetch_first_fragments(&client, &base, &manifest).await;

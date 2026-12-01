@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `Limits::xml_limits` builds the `XmlLimits` as a literal (no `XmlLimits::default`) (#4489).
 - `Mpd::parse` takes the caller's `&limits::Limits`; the limit-less `parse` and `parse_with` are gone, and `Limits` has no `Default`, is `Copy`, is no longer `#[non_exhaustive]` and the `MAX_*` constants of the `limits` module are deleted (#4489).
 - `From<ByteSpan> for ByteRange` and `TryFrom<ByteRange> for ByteSpan` are deleted: they moved to `broadcast_net::span_conv` (feature `dash`), so this crate no longer names `ByteSpan` (#4403).
 - The wire-format contract types now come from `broadcast-core`.

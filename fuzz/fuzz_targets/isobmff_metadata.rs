@@ -26,6 +26,25 @@ fuzz_target!(|data: &[u8]| {
             itunsmpb.original_samples(),
         );
     }
+    let limits = isobmff::gpmf::GpmfLimits {
+        max_depth: 8,
+        max_entries: 1 << 12,
+        max_values: 1 << 16,
+    };
+    let (gpmf, _damage) = isobmff::gpmf::Gpmf::parse_report(data, &limits);
+    assert_eq!(
+        gpmf.try_to_bytes().expect("gpmf serialises"),
+        data,
+        "gpmf round trip"
+    );
+    if let Some(atom_type) = data.get(..4)
+        && let Ok(atom_type) = <[u8; 4]>::try_from(atom_type)
+        && let Ok(atom) = isobmff::metadata::GoProAtom::parse_body(atom_type, &data[4..])
+    {
+        let mut buf = vec![0u8; atom.serialized_len()];
+        atom.serialize_into(&mut buf).expect("gopro atom serialises");
+        assert_eq!(&buf[8..], &data[4..], "gopro atom round trip");
+    }
     if data.len() < 8 || !compact(data) {
         return;
     }

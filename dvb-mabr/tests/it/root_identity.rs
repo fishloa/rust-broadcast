@@ -26,7 +26,7 @@ fn assert_unexpected_root<T: std::fmt::Debug>(result: Result<T, Error>, local: &
 fn a_gateway_document_is_not_a_server_configuration() {
     let xml = fixture("annex-c2-gateway-bootstrap.xml");
     assert_unexpected_root(
-        MulticastServerConfiguration::parse_str(&xml),
+        MulticastServerConfiguration::parse_str(&xml, crate::test_limits()),
         "MulticastGatewayConfiguration",
     );
 }
@@ -35,7 +35,7 @@ fn a_gateway_document_is_not_a_server_configuration() {
 fn a_server_document_is_not_a_gateway_configuration() {
     let xml = fixture("annex-c1-server-config.xml");
     assert_unexpected_root(
-        MulticastGatewayConfiguration::parse_str(&xml),
+        MulticastGatewayConfiguration::parse_str(&xml, crate::test_limits()),
         "MulticastServerConfiguration",
     );
 }
@@ -45,12 +45,14 @@ fn a_root_with_the_right_name_but_a_foreign_namespace_is_rejected() {
     assert_unexpected_root(
         MulticastServerConfiguration::parse_str(
             r#"<MulticastServerConfiguration xmlns="urn:example:foreign" schemaVersion="2"/>"#,
+            crate::test_limits(),
         ),
         "MulticastServerConfiguration",
     );
     assert_unexpected_root(
         MulticastGatewayConfiguration::parse_str(
             r#"<MulticastGatewayConfiguration xmlns="urn:example:foreign" schemaVersion="2"/>"#,
+            crate::test_limits(),
         ),
         "MulticastGatewayConfiguration",
     );
@@ -59,15 +61,17 @@ fn a_root_with_the_right_name_but_a_foreign_namespace_is_rejected() {
 #[test]
 fn a_root_with_the_right_namespace_but_the_wrong_name_is_rejected() {
     assert_unexpected_root(
-        MulticastServerConfiguration::parse_str(&format!(
-            r#"<MulticastGatewayConfiguration xmlns="{NS}" schemaVersion="2"/>"#
-        )),
+        MulticastServerConfiguration::parse_str(
+            &format!(r#"<MulticastGatewayConfiguration xmlns="{NS}" schemaVersion="2"/>"#),
+            crate::test_limits(),
+        ),
         "MulticastGatewayConfiguration",
     );
     assert_unexpected_root(
-        MulticastGatewayConfiguration::parse_str(&format!(
-            r#"<MulticastServerConfiguration xmlns="{NS}" schemaVersion="2"/>"#
-        )),
+        MulticastGatewayConfiguration::parse_str(
+            &format!(r#"<MulticastServerConfiguration xmlns="{NS}" schemaVersion="2"/>"#),
+            crate::test_limits(),
+        ),
         "MulticastServerConfiguration",
     );
 }

@@ -596,7 +596,7 @@ fn coalesce_ranges(seqs: &[u16]) -> Vec<PacketRange> {
         }
         out.push(PacketRange {
             start,
-            additional: end.wrapping_sub(start),
+            additional: seq::seq_forward(start, end),
         });
         i = j;
     }

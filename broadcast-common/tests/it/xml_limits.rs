@@ -30,8 +30,18 @@ impl Namespace for Ns {
     }
 }
 
+fn test_limits() -> XmlLimits {
+    XmlLimits {
+        max_bytes: 4 << 20,
+        max_depth: 32,
+        max_elements: 100_000,
+        max_attribute_bytes: 8 * 1024,
+        max_attributes: 256,
+    }
+}
+
 fn read(xml: &str) -> Result<Elem<Ns>, XmlError> {
-    read_tree(xml.as_bytes(), "Root", &XmlLimits::default())
+    read_tree(xml.as_bytes(), "Root", &test_limits())
 }
 
 fn read_with(xml: &str, limits: &XmlLimits) -> Result<Elem<Ns>, XmlError> {
@@ -53,7 +63,7 @@ fn with_attribute_value(len: usize) -> String {
 
 #[test]
 fn an_element_may_carry_exactly_the_attribute_cap() {
-    let mut limits = XmlLimits::default();
+    let mut limits = test_limits();
     limits.max_attributes = 4;
     assert!(
         read_with(&with_attributes(4), &limits).is_ok(),
@@ -67,7 +77,7 @@ fn an_element_may_carry_exactly_the_attribute_cap() {
             value: 5,
         }))
     );
-    let mut default_limits = XmlLimits::default();
+    let mut default_limits = test_limits();
     default_limits.max_attributes = 256;
     assert!(read_with(&with_attributes(256), &default_limits).is_ok());
     assert_eq!(
@@ -82,7 +92,7 @@ fn an_element_may_carry_exactly_the_attribute_cap() {
 
 #[test]
 fn an_attribute_value_may_be_exactly_the_byte_cap() {
-    let mut limits = XmlLimits::default();
+    let mut limits = test_limits();
     limits.max_attribute_bytes = 8;
     assert!(
         read_with(&with_attribute_value(8), &limits).is_ok(),
