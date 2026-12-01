@@ -72,7 +72,7 @@
 //!   AES-128 encrypt/decrypt (`sample-aes`, [`sample_aes`]).
 //! - **RTP/RTCP:** packetise ([`RtpPacketiserStage`]),
 //!   streaming depayload ([`RtpStreamDepacketiser`]) + SDP fmtp→config helpers
-//!   ([`rtp_sdp`]); RTCP control packets ([`RtcpPacket`]).
+//!   ([`rtp_sdp`]); RTCP control packets (`rtp_packet::rtcp`).
 //! - **Display geometry:** a video track's coded size, SPS VUI sample aspect
 //!   ratio and VUI colour signalling (the coded facts themselves live in
 //!   `broadcast_bitstream::facts`) on
