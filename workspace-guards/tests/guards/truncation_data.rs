@@ -16,6 +16,7 @@ pub const EXEMPT: &[&str] = &[
     "dvb-ci-runtime",
     "timed-metadata",
     "ts-fix",
+    "ts-remux",
     "rtsp-runtime",
     "hls-runtime",
     "dash-runtime",

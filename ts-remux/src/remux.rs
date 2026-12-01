@@ -42,6 +42,9 @@ const TDT_TABLE: u8 = TableId::TimeAndDate as u8;
 const TOT_TABLE: u8 = TableId::TimeOffset as u8;
 const VERSION_MODULUS: u8 = 32;
 const SERVICE_ID_OFFSET: usize = 3;
+const SERVICE_ID_LEN: usize = 2;
+const SECTION_NUMBER_OFFSET: usize = 6;
+const HEADROOM_DIVISOR: u32 = 2;
 const WHAT_PACKET_DROPPED: &str = "input packet dropped on a full queue";
 const WHAT_BAD_SYNC: &str = "input packet without a sync byte dropped";
 const WHAT_UNROUTED: &str = "packets of a PID no selected programme names dropped";
@@ -513,7 +516,8 @@ impl Core {
         match self.cfg.pacing {
             Pacing::Free => next,
             Pacing::Live => {
-                let headroom = pcr_ticks_from_duration(self.cfg.limits.max_displacement / 2);
+                let headroom =
+                    pcr_ticks_from_duration(self.cfg.limits.max_displacement / HEADROOM_DIVISOR);
                 let since = if self.started {
                     self.now.saturating_sub(self.base).as_micros()
                 } else {
@@ -753,7 +757,7 @@ impl Core {
         }
         if pid == SDT_PID {
             if table == SDT_ACTUAL {
-                let Some(number) = bytes.get(6).copied() else {
+                let Some(number) = bytes.get(SECTION_NUMBER_OFFSET).copied() else {
                     return false;
                 };
                 if let Some((onid, _)) = psi::sdt_services(bytes) {
@@ -830,7 +834,7 @@ impl Core {
             return;
         }
         let Some(service) = bytes
-            .get(SERVICE_ID_OFFSET..SERVICE_ID_OFFSET + 2)
+            .get(SERVICE_ID_OFFSET..SERVICE_ID_OFFSET + SERVICE_ID_LEN)
             .map(|b| u16::from_be_bytes([b[0], b[1]]))
         else {
             return;
@@ -1446,7 +1450,7 @@ impl Core {
                 input: input.id,
                 lateness: Duration::from_micros(lateness / PCR_TICKS_PER_MICRO),
             });
-        } else if lateness <= max_late / 2 {
+        } else if lateness <= max_late / u64::from(HEADROOM_DIVISOR) {
             input.overloaded = false;
         }
         let Some(meta) = q.pcr else {

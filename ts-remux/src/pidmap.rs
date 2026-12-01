@@ -285,7 +285,11 @@ mod tests {
                 let wanted = Pid::from_wire_masked(rng.next(0x2000) as u16);
                 let key = Key::Es(input, wanted);
                 if rng.next(5) == 0 {
-                    if let Some(old) = live.keys().nth(rng.next(live.len().max(1) as u64) as usize).copied() {
+                    if let Some(old) = live
+                        .keys()
+                        .nth(rng.next(live.len().max(1) as u64) as usize)
+                        .copied()
+                    {
                         t.release(old);
                         live.remove(&old);
                     }
@@ -304,7 +308,11 @@ mod tests {
                 }
                 assert!(t.is_injective());
                 let outs: BTreeSet<Pid> = live.values().copied().collect();
-                assert_eq!(outs.len(), live.len(), "seed {seed}: two keys share an output PID");
+                assert_eq!(
+                    outs.len(),
+                    live.len(),
+                    "seed {seed}: two keys share an output PID"
+                );
                 for (k, v) in &live {
                     assert_eq!(t.get(*k), Some(*v));
                 }

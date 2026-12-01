@@ -21,10 +21,7 @@ use ts_remux::{
     RemuxConfig, RemuxLimits, Selection,
 };
 
-const INPUTS: [&str; 2] = [
-    concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/ts/gulli-opengop.ts"),
-    concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/ts/h264-aac-40s.ts"),
-];
+const INPUTS: [&str; 2] = ["ts/gulli-opengop.ts", "ts/h264-aac-40s.ts"];
 const PACKET: usize = 188;
 const READ_PACKETS: usize = 64;
 const BITRATE_BPS: u64 = 38_000_000;
@@ -60,7 +57,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for (index, path) in INPUTS.iter().enumerate() {
         let id = InputId(u16::try_from(index)?);
         remux.add_input(id, InputConfig::new(Selection::All, Overflow::Backpressure))?;
-        files.push((id, File::open(path)?, false));
+        files.push((id, File::open(test_fixtures::path(path))?, false));
     }
 
     let mut per_pid: BTreeMap<u16, u64> = BTreeMap::new();
@@ -71,7 +68,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             match out {
                 Out::Packets { bytes, .. } => {
                     for pkt in bytes.chunks_exact(PACKET) {
-                        *per_pid.entry(u16::from_be_bytes([pkt[1] & 0x1F, pkt[2]])).or_default() += 1;
+                        *per_pid
+                            .entry(u16::from_be_bytes([pkt[1] & 0x1F, pkt[2]]))
+                            .or_default() += 1;
                     }
                 }
                 Out::Event(Event::PidMapped { input, from, to }) if from != to => {
@@ -98,7 +97,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 *done = true;
                 remux.finish_input(id);
             } else {
-                remux.feed(Fed { input: id, bytes: &buf[..whole] }, Instant::ZERO)?;
+                remux.feed(
+                    Fed {
+                        input: id,
+                        bytes: &buf[..whole],
+                    },
+                    Instant::ZERO,
+                )?;
             }
         }
         drain(&mut remux, &mut per_pid);
@@ -107,7 +112,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     drain(&mut remux, &mut per_pid);
 
     let total: u64 = per_pid.values().sum();
-    println!("{total} packets at {BITRATE_BPS} bit/s, {} null", per_pid.get(&NULL_PID).copied().unwrap_or(0));
+    println!(
+        "{total} packets at {BITRATE_BPS} bit/s, {} null",
+        per_pid.get(&NULL_PID).copied().unwrap_or(0)
+    );
     for (pid, count) in per_pid.iter().filter(|(p, _)| **p != NULL_PID) {
         println!("  PID {pid:#06x}: {count}");
     }

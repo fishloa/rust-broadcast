@@ -82,11 +82,8 @@ fn big_inputs_remux_under_a_fixed_budget() {
     let mut sources = Vec::new();
     for (name, fixture) in names.iter().zip(fixtures) {
         let path = dir.join(name);
-        let written = test_harness::big_media::write_big_ts(
-            &path,
-            &test_fixtures::path(fixture),
-            target / 2,
-        );
+        let written =
+            test_harness::big_media::write_big_ts(&path, &test_fixtures::path(fixture), target / 2);
         assert!(written.bytes >= target / 2);
         sources.push((
             path.clone(),
@@ -143,7 +140,13 @@ fn big_inputs_remux_under_a_fixed_budget() {
                 continue;
             }
             remux
-                .feed(Fed { input: id, bytes: &source.buf[..whole] }, Instant::ZERO)
+                .feed(
+                    Fed {
+                        input: id,
+                        bytes: &source.buf[..whole],
+                    },
+                    Instant::ZERO,
+                )
                 .expect("feed");
         }
         drain(&mut remux);
@@ -157,7 +160,10 @@ fn big_inputs_remux_under_a_fixed_budget() {
         "soak_streaming (ts-remux): {target} bytes in, {out_bytes} bytes out, peak {peak} bytes \
          ({extra} above entry), bound {STREAM_BOUND}"
     );
-    assert!(extra <= STREAM_BOUND, "the remux held {extra} live bytes above entry");
+    assert!(
+        extra <= STREAM_BOUND,
+        "the remux held {extra} live bytes above entry"
+    );
     assert!(out_packets_whole);
     assert!(out_bytes >= target / 2);
     for (path, _) in sources {

@@ -14,7 +14,9 @@ use crate::support::*;
 const CBR: u64 = 38_000_000;
 const DEADLINE: Duration = Duration::from_secs(60);
 
-fn analyse(bytes: &[u8]) -> Option<(BTreeMap<String, String>, Vec<BTreeMap<String, String>>)> {
+type Fields = BTreeMap<String, String>;
+
+fn analyse(bytes: &[u8]) -> Option<(Fields, Vec<Fields>)> {
     if !require_tool("tsanalyze", "--version", "REQUIRE_TSDUCK") {
         return None;
     }

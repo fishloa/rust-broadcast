@@ -19,6 +19,7 @@ use dvb_si::tables::eit::EitSection;
 use dvb_si::tables::pat::{PatEntry, PatSection};
 use dvb_si::tables::pmt::PmtSection;
 use dvb_si::tables::sdt::{SdtKind, SdtSection, SdtService};
+use mpeg_ts::descriptor_loop::DESCRIPTOR_HEADER_LEN;
 use mpeg_ts::pid::{Pid, well_known};
 
 use crate::pidwalk::{Finding, walk};
@@ -150,7 +151,7 @@ pub(crate) fn build_cat(
         };
         let walked = walk(cat.descriptors.raw(), &mut |p| mapped(map, p));
         for (tag, body) in DescriptorLoop::new(&walked.bytes).raw_tags() {
-            let mut one = Vec::with_capacity(body.len() + 2);
+            let mut one = Vec::with_capacity(body.len() + DESCRIPTOR_HEADER_LEN);
             one.push(tag);
             one.push(u8::try_from(body.len()).map_err(|_| Unbuildable)?);
             one.extend_from_slice(body);
@@ -270,8 +271,14 @@ mod tests {
     use dvb_si::tables::pmt::{PmtStream, StreamType};
 
     fn pmt_with_ca(pcr: u16, es: u16, ecm: u16) -> Vec<u8> {
-        let ca = CaDescriptor::new(0x0B00, Pid::from_const(ecm), &[]).try_to_bytes().expect("ca");
-        let stream = PmtStream::new(StreamType::from_u8(0x1B), Pid::from_const(es), DescriptorLoop::new(&ca));
+        let ca = CaDescriptor::new(0x0B00, Pid::from_const(ecm), &[])
+            .try_to_bytes()
+            .expect("ca");
+        let stream = PmtStream::new(
+            StreamType::from_u8(0x1B),
+            Pid::from_const(es),
+            DescriptorLoop::new(&ca),
+        );
         PmtSection::new(
             0x0401,
             SectionVersion::new(3, true, 0, 0),
@@ -321,8 +328,14 @@ mod tests {
 
     #[test]
     fn the_cat_is_the_union_of_ca_descriptors_each_once_with_pids_mapped() {
-        let ca = |pid: u16| CaDescriptor::new(0x0B00, Pid::from_const(pid), &[]).try_to_bytes().expect("ca");
-        let one = CatSection::new(0, true, 0, 0, DescriptorLoop::new(&ca(0x0A28))).try_to_bytes().expect("cat");
+        let ca = |pid: u16| {
+            CaDescriptor::new(0x0B00, Pid::from_const(pid), &[])
+                .try_to_bytes()
+                .expect("ca")
+        };
+        let one = CatSection::new(0, true, 0, 0, DescriptorLoop::new(&ca(0x0A28)))
+            .try_to_bytes()
+            .expect("cat");
         let mut map_a = PidMap::new();
         map_a.insert(Pid::from_const(0x0A28), Pid::from_const(0x0400));
         let mut map_b = PidMap::new();

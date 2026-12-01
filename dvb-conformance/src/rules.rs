@@ -436,7 +436,7 @@ mod tests {
     use super::*;
     use alloc::vec;
     use alloc::vec::Vec;
-    use broadcast_common::clock33::{self, PCR_WRAP_27MHZ};
+    use broadcast_common::clock33;
 
     #[test]
     fn sync_byte_error_reads_only_the_first_byte() {

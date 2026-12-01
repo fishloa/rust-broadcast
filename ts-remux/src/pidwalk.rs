@@ -31,6 +31,7 @@ use dvb_si::descriptors::extension::{self, ExtensionBody, ExtensionDescriptor};
 use dvb_si::descriptors::mpeg2_ext_misc::VirtualSegmentationBoundary;
 use dvb_si::descriptors::mpeg2_extension::{self, Mpeg2ExtensionBody, Mpeg2ExtensionDescriptor};
 use dvb_si::descriptors::{china_caption_service, registration, tuwa_avs3_video};
+use mpeg_ts::descriptor_loop::DESCRIPTOR_HEADER_LEN;
 use mpeg_ts::pid::Pid;
 
 /// Something a walk could not rewrite faithfully.
@@ -67,7 +68,7 @@ pub(crate) struct Walked {
     pub(crate) findings: Vec<Finding>,
 }
 
-const HEADER_LEN: usize = 2;
+const HEADER_LEN: usize = DESCRIPTOR_HEADER_LEN;
 
 fn full(tag: u8, body: &[u8]) -> Vec<u8> {
     let mut v = Vec::with_capacity(HEADER_LEN + body.len());

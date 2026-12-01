@@ -151,6 +151,7 @@ pub const TABLE: &[Crate] = &[
     plain("timed-metadata"),
     plain("transmux"),
     plain("ts-fix"),
+    plain("ts-remux"),
     plain("ttml-subtitle"),
     plain("ule"),
     plain("webrtc-runtime"),

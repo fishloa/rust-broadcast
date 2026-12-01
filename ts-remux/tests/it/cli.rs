@@ -12,7 +12,10 @@ fn run_cli(args: &[&str], out: &std::path::Path) -> (bool, String) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_ts-remux"));
     cmd.args(args).arg("--output").arg(out);
     let result = output_bounded(&mut cmd, DEADLINE).expect("runs");
-    (result.status.success(), String::from_utf8_lossy(&result.stderr).into_owned())
+    (
+        result.status.success(),
+        String::from_utf8_lossy(&result.stderr).into_owned(),
+    )
 }
 
 #[test]
@@ -23,11 +26,16 @@ fn the_cli_remuxes_two_files_to_a_cbr_multiplex() {
     let b = fx::path("ts/france2.ts");
     let (ok, stderr) = run_cli(
         &[
-            "--bitrate", "38000000",
-            "--transport-stream-id", "0x42",
-            "--input", &format!("0={}", a.display()),
-            "--input", &format!("1={}", b.display()),
-            "--select", "1:257",
+            "--bitrate",
+            "38000000",
+            "--transport-stream-id",
+            "0x42",
+            "--input",
+            &format!("0={}", a.display()),
+            "--input",
+            &format!("1={}", b.display()),
+            "--select",
+            "1:257",
         ],
         &out,
     );
@@ -47,15 +55,27 @@ fn the_cli_refuses_a_missing_bitrate_and_a_bad_policy() {
     let dir = scratch_dir("ts-remux-cli-bad");
     let out = dir.join("mux.ts");
     let a = fx::path("ts/gulli-opengop.ts");
-    let (ok, stderr) = run_cli(&["--transport-stream-id", "1", "--input", &format!("0={}", a.display())], &out);
+    let (ok, stderr) = run_cli(
+        &[
+            "--transport-stream-id",
+            "1",
+            "--input",
+            &format!("0={}", a.display()),
+        ],
+        &out,
+    );
     assert!(!ok);
     assert!(stderr.contains("--bitrate"), "{stderr}");
     let (ok, stderr) = run_cli(
         &[
-            "--bitrate", "38000000",
-            "--transport-stream-id", "1",
-            "--input", &format!("0={}", a.display()),
-            "--overflow", "0=sometimes",
+            "--bitrate",
+            "38000000",
+            "--transport-stream-id",
+            "1",
+            "--input",
+            &format!("0={}", a.display()),
+            "--overflow",
+            "0=sometimes",
         ],
         &out,
     );

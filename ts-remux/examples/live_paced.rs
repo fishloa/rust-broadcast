@@ -20,7 +20,7 @@ use ts_remux::{
     RemuxLimits, Selection,
 };
 
-const INPUT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/ts/france2.ts");
+const INPUT: &str = "ts/france2.ts";
 const PACKET: usize = 188;
 const FEED_PACKETS: usize = 64;
 const BITRATE_BPS: u64 = 20_000_000;
@@ -54,8 +54,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         limits,
     );
     let mut remux = Remux::new(config)?;
-    remux.add_input(InputId(0), InputConfig::new(Selection::All, Overflow::DropNewest))?;
-    let mut file = File::open(INPUT)?;
+    remux.add_input(
+        InputId(0),
+        InputConfig::new(Selection::All, Overflow::DropNewest),
+    )?;
+    let mut file = File::open(test_fixtures::path(INPUT))?;
     let mut buf = vec![0u8; FEED_PACKETS * PACKET];
 
     let mut now = BOOT_MICROS;
@@ -63,7 +66,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut started_at = None;
     while started_at.is_none() {
         let n = file.read(&mut buf)?;
-        remux.feed(Fed { input: InputId(0), bytes: &buf[..n - n % PACKET] }, Instant::from_micros(now))?;
+        remux.feed(
+            Fed {
+                input: InputId(0),
+                bytes: &buf[..n - n % PACKET],
+            },
+            Instant::from_micros(now),
+        )?;
         while let Some(out) = remux.poll() {
             if matches!(out, Out::Event(ts_remux::Event::Started)) {
                 started_at = Some(now);
@@ -78,7 +87,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         now = base + step * STEP_MICROS;
         let n = file.read(&mut buf)?;
         if n >= PACKET && remux.queued(InputId(0)).unwrap_or(0) < 4096 {
-            remux.feed(Fed { input: InputId(0), bytes: &buf[..n - n % PACKET] }, Instant::from_micros(now))?;
+            remux.feed(
+                Fed {
+                    input: InputId(0),
+                    bytes: &buf[..n - n % PACKET],
+                },
+                Instant::from_micros(now),
+            )?;
         }
         remux.on_deadline(Instant::from_micros(now));
         let before = released;
@@ -87,9 +102,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 released += (bytes.len() / PACKET) as u64;
             }
         }
-        let wake = remux.next_deadline().map(|t| t.as_micros() - base).unwrap_or_default();
-        println!("t = {:>3} ms: {:>4} packets released, next wake at {wake} us", step * 10, released - before);
+        let wake = remux
+            .next_deadline()
+            .map(|t| t.as_micros() - base)
+            .unwrap_or_default();
+        println!(
+            "t = {:>3} ms: {:>4} packets released, next wake at {wake} us",
+            step * 10,
+            released - before
+        );
     }
-    println!("{released} packets in {} ms = {} bit/s", STEPS * 10, released * 1504 * 1000 / (STEPS * 10));
+    println!(
+        "{released} packets in {} ms = {} bit/s",
+        STEPS * 10,
+        released * 1504 * 1000 / (STEPS * 10)
+    );
     Ok(())
 }

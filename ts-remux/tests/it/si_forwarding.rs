@@ -50,10 +50,18 @@ fn eit_actual_is_rewritten_other_is_dropped_and_the_time_tables_pass_verbatim() 
     cfg.limits.max_pending_reports = nz(1 << 20);
     cfg.time_source = Some(InputId(0));
     cfg.transport_stream_id = 0x0777;
-    let run = run_free(cfg, vec![(InputId(0), input(Selection::All), bytes.clone())]);
+    let run = run_free(
+        cfg,
+        vec![(InputId(0), input(Selection::All), bytes.clone())],
+    );
 
     let input_eit = sections(&bytes, EIT_PID);
-    assert!(input_eit.iter().any(|s| s[0] == EIT_OTHER_PF || EIT_OTHER_SCHEDULE.contains(&s[0])), "the capture has EIT other");
+    assert!(
+        input_eit
+            .iter()
+            .any(|s| s[0] == EIT_OTHER_PF || EIT_OTHER_SCHEDULE.contains(&s[0])),
+        "the capture has EIT other"
+    );
     let out_eit = sections(&run.bytes, EIT_PID);
     assert!(!out_eit.is_empty());
     let si = read_si(&run.bytes);
@@ -63,16 +71,28 @@ fn eit_actual_is_rewritten_other_is_dropped_and_the_time_tables_pass_verbatim() 
         .map(|s| s[EVENTS_OFFSET..s.len() - CRC_LEN].to_vec())
         .collect();
     for s in &out_eit {
-        assert!(s[0] == EIT_ACTUAL_PF || EIT_ACTUAL_SCHEDULE.contains(&s[0]), "table {:#x}", s[0]);
+        assert!(
+            s[0] == EIT_ACTUAL_PF || EIT_ACTUAL_SCHEDULE.contains(&s[0]),
+            "table {:#x}",
+            s[0]
+        );
         assert!(crc_ok(s), "CRC resealed");
         assert!(services.contains(&u16::from_be_bytes([s[3], s[4]])));
-        assert_eq!(u16::from_be_bytes([s[8], s[9]]), 0x0777, "transport_stream_id rewritten");
+        assert_eq!(
+            u16::from_be_bytes([s[8], s[9]]),
+            0x0777,
+            "transport_stream_id rewritten"
+        );
         assert!(
             input_events.contains(&s[EVENTS_OFFSET..s.len() - CRC_LEN]),
             "the events are the input's, untouched"
         );
     }
-    assert!(run.damage.iter().any(|d| d.kind() == DamageKind::MetadataSkipped));
+    assert!(
+        run.damage
+            .iter()
+            .any(|d| d.kind() == DamageKind::MetadataSkipped)
+    );
 
     let input_time: BTreeSet<Vec<u8>> = sections(&bytes, TIME_PID).into_iter().collect();
     let out_time = sections(&run.bytes, TIME_PID);

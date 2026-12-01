@@ -54,6 +54,10 @@ const READ_CHUNK_BYTES: usize = 1 << 20;
 const DEFAULT_PID_FIRST: u16 = 0x0100;
 /// Last output PID the allocator may hand out.
 const DEFAULT_PID_LAST: u16 = 0x1EFF;
+/// Radix of a `0x` number.
+const HEX_RADIX: u32 = 16;
+/// Radix of a plain number.
+const DECIMAL_RADIX: u32 = 10;
 
 #[derive(Clone, Debug)]
 struct InputFile {
@@ -75,8 +79,8 @@ struct PidPair {
 
 fn number(text: &str) -> Result<u32, String> {
     let (digits, radix) = match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
-        Some(hex) => (hex, 16),
-        None => (text, 10),
+        Some(hex) => (hex, HEX_RADIX),
+        None => (text, DECIMAL_RADIX),
     };
     u32::from_str_radix(digits, radix).map_err(|e| format!("`{text}`: {e}"))
 }
@@ -298,7 +302,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .push((Pid::try_new(pair.value.from)?, Pid::try_new(pair.value.to)?));
         }
         for pair in cli.programme_maps.iter().filter(|p| p.id == file.id) {
-            input_cfg.programme_overrides.push((pair.value.from, pair.value.to));
+            input_cfg
+                .programme_overrides
+                .push((pair.value.from, pair.value.to));
         }
         remux.add_input(file.id, input_cfg)?;
         let handle = File::open(&file.path)
