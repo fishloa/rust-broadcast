@@ -211,6 +211,7 @@ pub mod nalu_scalable;
 pub mod nalu_substream;
 pub mod nalu_types;
 pub mod oma_drm;
+pub mod operating_points;
 pub mod opus;
 pub mod pcm;
 pub mod piff;

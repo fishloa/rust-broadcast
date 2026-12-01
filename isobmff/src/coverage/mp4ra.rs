@@ -730,6 +730,7 @@ pub const TYPED_ITEM_PROPERTIES: &[TypedRow] = &[
     TypedRow { code: "mdft" },
     TypedRow { code: "mskC" },
     TypedRow { code: "ndwt" },
+    TypedRow { code: "oinf" },
     TypedRow { code: "pano" },
     TypedRow { code: "pasp" },
     TypedRow { code: "pixi" },
@@ -1756,7 +1757,7 @@ pub const TABLES: &[Table] = &[
         csv: "item-properties",
         rows: 85,
         typed: &[TypedKind::ItemProperty],
-        untyped_held: &["oinf", "v3cC", "v3tp", "vutp"],
+        untyped_held: &["v3cC", "v3tp", "vutp"],
         untyped_unheld: &[
             "covi", "evcC", "fovi", "fvsi", "iaux", "ienc", "iivo", "itai", "jaih", "jxsH", "lhvC",
             "mcrs", "mtxf", "nnrC", "ovly", "prfr", "rotn", "rwpk", "taic", "tiep", "vssn",

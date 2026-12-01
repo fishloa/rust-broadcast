@@ -161,7 +161,7 @@ fn invalid(what: &'static str) -> impl FnOnce(broadcast_core::bits::BitError) ->
     move |_| Error::InvalidInput(what)
 }
 
-fn read_fields<const N: usize>(
+pub(crate) fn read_fields<const N: usize>(
     bytes: &[u8],
     widths: [u32; N],
     what: &'static str,
@@ -174,7 +174,11 @@ fn read_fields<const N: usize>(
     Ok(out)
 }
 
-fn write_fields(buf: &mut [u8], fields: &[(u64, u32)], what: &'static str) -> Result<()> {
+pub(crate) fn write_fields(
+    buf: &mut [u8],
+    fields: &[(u64, u32)],
+    what: &'static str,
+) -> Result<()> {
     let mut writer = BitWriter::new(buf);
     for (value, width) in fields {
         writer
@@ -184,11 +188,11 @@ fn write_fields(buf: &mut [u8], fields: &[(u64, u32)], what: &'static str) -> Re
     Ok(())
 }
 
-fn narrow8(value: u64) -> Result<u8> {
+pub(crate) fn narrow8(value: u64) -> Result<u8> {
     u8::try_from(value).map_err(|_| Error::InvalidInput("bit field"))
 }
 
-fn narrow16(value: u64) -> Result<u16> {
+pub(crate) fn narrow16(value: u64) -> Result<u16> {
     u16::try_from(value).map_err(|_| Error::InvalidInput("bit field"))
 }
 

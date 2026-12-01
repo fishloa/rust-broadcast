@@ -1309,6 +1309,11 @@ fn property_bytes(code: &str) -> Option<Vec<u8>> {
         )),
         "cloc" => bytes_of(&isobmff::uncv::ChromaLocationBox::new(2)),
         "fpac" => bytes_of(&isobmff::uncv::FramePackingInfoBox::new(3, 1, false)),
+        "oinf" => bytes_of(
+            &isobmff::operating_points::OperatingPointsInformationProperty::new(
+                isobmff::operating_points::OperatingPointsRecord::new(0, vec![], vec![], vec![]),
+            ),
+        ),
         "clev" => bytes_of(&isobmff::uncv::ComponentReferenceLevelBox::new(vec![
             isobmff::uncv::ComponentReferenceLevel::new(0, true, 16, 235),
         ])),

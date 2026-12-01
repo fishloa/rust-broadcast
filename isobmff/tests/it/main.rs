@@ -37,6 +37,7 @@ mod mp4ra_uncv;
 mod mpeg_conformance;
 mod nalu_scalable;
 mod nalu_substream;
+mod operating_points;
 mod permissive;
 mod protection_uuid_boxes;
 mod quicktime;

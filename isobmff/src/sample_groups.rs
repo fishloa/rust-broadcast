@@ -136,6 +136,8 @@ pub const GROUPING_TYPE_REFS: u32 = u32::from_be_bytes(*b"refs");
 pub const GROUPING_TYPE_REGM: u32 = u32::from_be_bytes(*b"regm");
 /// Grouping type `'udes'` (UserDescriptionSampleGroupEntry) — 11.4.3.2.
 pub const GROUPING_TYPE_UDES: u32 = u32::from_be_bytes(*b"udes");
+/// Grouping type `'oinf'` (ISO/IEC 14496-15:2017 9.6.2).
+pub const GROUPING_TYPE_OINF: u32 = u32::from_be_bytes(*b"oinf");
 /// Grouping type `'ilce'` (ISO/IEC 23001-17 draft, 6.2.1).
 pub const GROUPING_TYPE_ILCE: u32 = u32::from_be_bytes(*b"ilce");
 /// Grouping type `'trif'` (ISO/IEC 14496-15:2017 10.3).
@@ -377,6 +379,8 @@ pub enum SgpdEntry {
     Udes(crate::region::UserDescriptionSampleGroupEntry),
     /// TileRegionGroupEntry for `'trif'` (ISO/IEC 14496-15:2017 10.3.2).
     Trif(crate::nalu_config_ext::TileRegionGroupEntry),
+    /// OperatingPointsInformation for `'oinf'` (ISO/IEC 14496-15:2017 9.6.2).
+    Oinf(crate::operating_points::OperatingPointsRecord),
     /// FieldInterlaceType for `'ilce'` (ISO/IEC 23001-17 draft, 6.2.1).
     Ilce(crate::uncv::FieldInterlaceDescription),
     /// Raw bytes for any grouping type not specifically handled.
@@ -426,6 +430,7 @@ impl SgpdEntry {
             Self::Udes(value) => value.body_len(),
             Self::Trif(value) => value.body_len(),
             Self::Ilce(_) => ILCE_ENTRY_LEN,
+            Self::Oinf(value) => value.serialized_len(),
             Self::Unknown(v) => v.len(),
         }
     }
@@ -505,6 +510,9 @@ impl SgpdEntry {
                 value.serialize_into(buf)?;
             }
             Self::Ilce(value) => buf[0] = value.to_byte(),
+            Self::Oinf(value) => {
+                value.serialize_into(buf)?;
+            }
             Self::Unknown(v) => buf[..v.len()].copy_from_slice(v),
         }
         Ok(need)
@@ -567,6 +575,9 @@ fn typed_entry(grouping_type: u32, bytes: &[u8]) -> Option<SgpdEntry> {
         GROUPING_TYPE_ILCE if bytes.len() == ILCE_ENTRY_LEN => Some(SgpdEntry::Ilce(
             crate::uncv::FieldInterlaceDescription::from_byte(bytes[0]),
         )),
+        GROUPING_TYPE_OINF => crate::operating_points::OperatingPointsRecord::parse(bytes)
+            .ok()
+            .map(SgpdEntry::Oinf),
         GROUPING_TYPE_TRIF => crate::nalu_config_ext::TileRegionGroupEntry::parse(bytes)
             .ok()
             .map(SgpdEntry::Trif),

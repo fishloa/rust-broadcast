@@ -1996,6 +1996,8 @@ pub enum ItemProperty {
     Subs(crate::sample_groups::SubSampleInformationBox),
     /// `stvi`: stereoscopic video information (ISO/IEC 14496-12:2026 13.5.4).
     Stvi(crate::track_desc::StereoVideoBox),
+    /// `oinf`: operating points information (ISO/IEC 23008-12:2025 6.5.20).
+    Oinf(crate::operating_points::OperatingPointsInformationProperty),
     /// An uncompressed-image property (`cmpd`, `uncC`, `cpal`, `cpat`,
     /// `sbpm`, `cloc`, `fpac`; ISO/IEC 23001-17 draft).
     Uncompressed(crate::uncv::UncvProperty),
@@ -2064,6 +2066,7 @@ impl ItemProperty {
             Self::Uncompressed(value) => value.fourcc(),
             Self::Subs(_) => *b"subs",
             Self::Stvi(_) => crate::track_desc::STVI,
+            Self::Oinf(_) => crate::operating_points::OINF,
             Self::Opaque(opaque) => opaque.box_type,
         }
     }
@@ -2252,6 +2255,9 @@ impl ItemProperty {
             b"subs" => Ok(Self::Subs(
                 crate::sample_groups::SubSampleInformationBox::parse(item.bytes)?,
             )),
+            b"oinf" => Ok(Self::Oinf(
+                crate::operating_points::OperatingPointsInformationProperty::parse(item.bytes)?,
+            )),
             b"stvi" => Ok(Self::Stvi(crate::track_desc::StereoVideoBox::parse(
                 item.bytes,
             )?)),
@@ -2339,6 +2345,7 @@ impl Serialize for ItemProperty {
             Self::Uncompressed(value) => value.serialized_len(),
             Self::Subs(value) => value.serialized_len(),
             Self::Stvi(value) => value.serialized_len(),
+            Self::Oinf(value) => value.serialized_len(),
             Self::Opaque(value) => value.serialized_len(),
         }
     }
@@ -2401,6 +2408,7 @@ impl Serialize for ItemProperty {
             Self::Uncompressed(value) => value.serialize_into(buf),
             Self::Subs(value) => value.serialize_into(buf),
             Self::Stvi(value) => value.serialize_into(buf),
+            Self::Oinf(value) => value.serialize_into(buf),
             Self::Opaque(value) => value.serialize_into(buf),
         }
     }
