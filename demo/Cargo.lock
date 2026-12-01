@@ -108,6 +108,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "broadcast-net"
+version = "0.1.0"
+dependencies = [
+ "broadcast-core",
+ "thiserror",
+]
+
+[[package]]
 name = "broadcast-smooth"
 version = "0.3.0"
 dependencies = [
@@ -593,8 +601,8 @@ dependencies = [
 name = "rtmp-runtime"
 version = "0.12.0"
 dependencies = [
- "broadcast-common",
  "broadcast-core",
+ "broadcast-net",
  "subtle",
  "thiserror",
 ]
