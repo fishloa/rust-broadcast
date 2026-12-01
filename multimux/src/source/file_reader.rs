@@ -554,6 +554,10 @@ const FILE_PTS_WINDOW: usize = 64;
 /// claimed: 4 MiB each.
 const FILE_TS_PROBE_BYTES: usize = 4 * BYTES_PER_MIB;
 
+/// Queued `InputDegraded` events a file's TS demuxer keeps before it counts
+/// and drops the rest: 1,048,576.
+const FILE_TS_DEGRADED_EVENTS_MAX: usize = 1024 * 1024;
+
 /// The Transport Stream stage's probe backlog across all PIDs: 64 MiB.
 const FILE_TS_PROBE_TOTAL_BYTES: usize = 64 * BYTES_PER_MIB;
 
@@ -587,6 +591,7 @@ fn file_stream_limits(total_len: u64) -> FileStreamLimits {
             FILE_TS_PROBE_BYTES,
             FILE_TS_PROBE_TOTAL_BYTES,
             FILE_TS_PROBE_BYTES,
+            FILE_TS_DEGRADED_EVENTS_MAX,
         ),
         ps: transmux::ps_demux::PsDemuxLimits::new(
             FILE_PS_PROBE_BYTES,

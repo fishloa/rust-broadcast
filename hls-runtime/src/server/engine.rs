@@ -922,6 +922,7 @@ fn ts_video_rate(segment: &[u8]) -> Option<u32> {
         whole,
         whole,
         whole,
+        whole,
     ));
     demux.feed(segment).ok()?;
     demux.finish().ok()?;

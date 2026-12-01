@@ -56,7 +56,7 @@ fuzz_target!(|data: &[u8]| {
         core::num::NonZeroUsize::new(1 << 20).unwrap(),
         256 << 10,
         1 << 20,
-        256 << 10,
+        256 << 10, 1 << 20,
     ));
     let mut packet = [0xFFu8; TS_PACKET_SIZE];
     for chunk in data.chunks(TS_PACKET_SIZE - 1) {

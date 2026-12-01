@@ -142,7 +142,7 @@
 //! [`feed`](StreamingTsDemux::feed), or memory grows linearly with the input
 //! (on lossy input about two `InputDegraded` per loss, issue #1352). The
 //! diagnostic volume alone can be bounded, with a counted overflow, via
-//! [`StreamingTsDemux::with_max_degraded_events`].
+//! [`TsDemuxLimits::max_degraded_events`].
 //!
 //! # E-AC-3: which frame describes the stream
 //!
@@ -307,6 +307,7 @@ pub(crate) fn test_limits() -> TsDemuxLimits {
         MAX_PROBE_BACKLOG_BYTES,
         usize::MAX,
         MAX_UNATTRIBUTED_BYTES,
+        usize::MAX,
     )
 }
 
@@ -4658,9 +4659,9 @@ enum CcVerdict {
 pub struct StreamingTsDemux {
     resync: TsResync,
     packet_index: u64,
-    /// Opt-in cap on queued [`DemuxEvent::InputDegraded`] events (issue
-    /// #1352); `None` (default) = unbounded, the historical behaviour.
-    degraded_cap: Option<usize>,
+    /// Cap on queued [`DemuxEvent::InputDegraded`] events, the caller's
+    /// [`TsDemuxLimits::max_degraded_events`].
+    degraded_cap: usize,
     /// `InputDegraded` events dropped because `degraded_cap` was reached.
     degraded_dropped: u64,
     /// Leading `events` entries already counted against `degraded_cap`.
@@ -4806,6 +4807,15 @@ pub struct TsDemuxLimits {
     /// Bytes of payload held for PIDs no PMT has claimed yet (a capture that
     /// starts before its PAT/PMT); past it the oldest payloads are evicted.
     pub max_unattributed_bytes: usize,
+    /// [`DemuxEvent::InputDegraded`] events that may sit undrained in the
+    /// queue. Once this many are queued, further `InputDegraded` events are
+    /// dropped and counted in
+    /// [`StreamingTsDemux::degraded_events_dropped`] instead of growing the
+    /// queue; every other event kind is unaffected (their volume is bounded
+    /// by the input itself, and dropping a sample or track event would corrupt
+    /// the stream). The cap is enforced at the end of each `feed`/`finish`, so
+    /// one call may transiently queue more than this.
+    pub max_degraded_events: usize,
 }
 
 impl TsDemuxLimits {
@@ -4816,12 +4826,14 @@ impl TsDemuxLimits {
         max_probe_backlog_bytes: usize,
         max_probe_backlog_total_bytes: usize,
         max_unattributed_bytes: usize,
+        max_degraded_events: usize,
     ) -> Self {
         Self {
             max_pes_unit_bytes,
             max_probe_backlog_bytes,
             max_probe_backlog_total_bytes,
             max_unattributed_bytes,
+            max_degraded_events,
         }
     }
 }
@@ -4843,7 +4855,7 @@ impl StreamingTsDemux {
         Self {
             resync: TsResync::new(RESYNC),
             packet_index: 0,
-            degraded_cap: None,
+            degraded_cap: limits.max_degraded_events,
             degraded_dropped: 0,
             queue_scanned: 0,
             degraded_queued: 0,
@@ -4893,22 +4905,6 @@ impl StreamingTsDemux {
         self
     }
 
-    /// Cap the number of [`DemuxEvent::InputDegraded`] events that may sit
-    /// undrained in the queue (issue #1352). Once `cap` are queued, further
-    /// `InputDegraded` events are dropped and counted in
-    /// [`degraded_events_dropped`](Self::degraded_events_dropped) instead of
-    /// growing the queue; every other event kind is unaffected (their volume
-    /// is bounded by the input itself, and dropping a sample or track event
-    /// would corrupt the stream). The default is **no cap** — a caller that
-    /// drains [`poll_event`](Self::poll_event) after each
-    /// [`feed`](Self::feed) never needs one. The cap is enforced at the end of
-    /// each `feed`/`finish`, so one call may transiently queue more than `cap`.
-    #[must_use]
-    pub fn with_max_degraded_events(mut self, cap: usize) -> Self {
-        self.degraded_cap = Some(cap);
-        self
-    }
-
     #[must_use]
     pub fn with_afd_persistence(mut self, policy: AfdPersistence) -> Self {
         self.afd_persistence = policy;
@@ -4946,9 +4942,10 @@ impl StreamingTsDemux {
 
     /// Enforce `degraded_cap` over the events queued since the last call.
     fn enforce_degraded_cap(&mut self) {
-        let Some(cap) = self.degraded_cap else {
+        let cap = self.degraded_cap;
+        if self.queue_scanned == self.events.len() {
             return;
-        };
+        }
         let tail: Vec<DemuxEvent> = self.events.drain(self.queue_scanned..).collect();
         for ev in tail {
             if matches!(ev, DemuxEvent::InputDegraded { .. }) {
@@ -4973,9 +4970,8 @@ impl StreamingTsDemux {
     /// caller that feeds without polling grows memory linearly with the input
     /// (samples, and — on lossy input — roughly two `InputDegraded` events per
     /// loss). Loop `while let Some(ev) = demux.poll_event()` after each
-    /// `feed`. If events may legitimately go undrained, bound the
-    /// diagnostic volume with
-    /// [`with_max_degraded_events`](Self::with_max_degraded_events).
+    /// `feed`. If events may legitimately go undrained, the diagnostic volume
+    /// is bounded by [`TsDemuxLimits::max_degraded_events`].
     pub fn feed(&mut self, data: &[u8]) -> Result<()> {
         let from = self.events.len();
         let packets = self.resync.feed(data);
@@ -15602,7 +15598,10 @@ pub(crate) mod tests {
 
     #[test]
     fn the_degraded_budget_is_released_by_draining() {
-        let mut demux = StreamingTsDemux::new(test_limits()).with_max_degraded_events(2);
+        let mut demux = StreamingTsDemux::new(TsDemuxLimits {
+            max_degraded_events: 2,
+            ..test_limits()
+        });
         for _ in 0..mpeg_ts::resync::LOCK_CONFIRMATIONS + 1 {
             demux.feed(&null_packet()).expect("bootstrap");
         }

@@ -17,7 +17,7 @@ fuzz_target!(|data: &[u8]| {
         core::num::NonZeroUsize::new(1 << 20).unwrap(),
         256 << 10,
         1 << 20,
-        256 << 10,
+        256 << 10, 1 << 20,
     ));
     // A sample whose timing cannot be represented is a typed error, never a
     // panic: a fuzz round only has to survive it.

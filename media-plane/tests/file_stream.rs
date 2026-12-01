@@ -38,7 +38,13 @@ fn limits() -> FileStreamLimits {
             64 * MIB,
             64 * MIB,
         ),
-        ts: transmux::TsDemuxLimits::new(core::num::NonZeroUsize::MAX, 4 * MIB, 64 * MIB, 4 * MIB),
+        ts: transmux::TsDemuxLimits::new(
+            core::num::NonZeroUsize::MAX,
+            4 * MIB,
+            64 * MIB,
+            4 * MIB,
+            1 << 20,
+        ),
         ps: transmux::ps_demux::PsDemuxLimits::new(
             MIB,
             4096,

@@ -15,8 +15,13 @@ use transmux::{CodecConfig, StreamingTsDemux};
 
 /// This program's Transport Stream bounds: no PES ceiling, 4 MiB of probe
 /// backlog per PID, 64 MiB across PIDs, 4 MiB for PIDs no PMT has claimed.
-const TS_LIMITS: transmux::TsDemuxLimits =
-    transmux::TsDemuxLimits::new(core::num::NonZeroUsize::MAX, 4 << 20, 64 << 20, 4 << 20);
+const TS_LIMITS: transmux::TsDemuxLimits = transmux::TsDemuxLimits::new(
+    core::num::NonZeroUsize::MAX,
+    4 << 20,
+    64 << 20,
+    4 << 20,
+    1 << 20,
+);
 
 // ── Fixtures (shared /fixtures/ts/) ─────────────────────────────────────────
 

@@ -19,7 +19,7 @@ fuzz_target!(|data: &[u8]| {
             core::num::NonZeroUsize::new(1 << 20).unwrap(),
             256 << 10,
             1 << 20,
-            256 << 10,
+            256 << 10, 1 << 20,
         ),
         broadcast_hls::limits::Limits::default(),
         hls_runtime::client::ClientBounds {

@@ -163,7 +163,7 @@ use transmux::{
 fn demux(bytes: &[u8]) -> Vec<DemuxEvent> {
     // The caller's bounds: an unreachable PES ceiling, 4 MiB of probe backlog per PID,
     // 64 MiB across PIDs, 4 MiB for PIDs no PMT has claimed.
-    let limits = transmux::TsDemuxLimits::new(core::num::NonZeroUsize::MAX, 4 << 20, 64 << 20, 4 << 20);
+    let limits = transmux::TsDemuxLimits::new(core::num::NonZeroUsize::MAX, 4 << 20, 64 << 20, 4 << 20, 1 << 20);
     let mut demux = StreamingTsDemux::new(limits).with_strict_pmt_order();
     demux.feed(bytes).unwrap();
     demux.finish().unwrap();

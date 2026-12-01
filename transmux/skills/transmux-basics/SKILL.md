@@ -363,7 +363,7 @@ Input detection uses `container-probe`; an inconclusive probe is
   also maintains a playlist exposes it directly
   (`StreamingTsHlsSegmenter::playlist`), not through a `MuxOutput`.
 - **Drain `StreamingTsDemux::poll_event` after every `feed`.** The queue is
-  unbounded; it only shrinks through `poll_event` (`with_max_degraded_events`
+  unbounded; it only shrinks through `poll_event` (`TsDemuxLimits::max_degraded_events`
   caps the `InputDegraded` diagnostics, not the events).
 - **Damage is reported, not fatal.** A one-shot demux that skips a damaged unit
   records it in `Media::degraded` (`InputDegradation::MalformedUnit`; TS adds
