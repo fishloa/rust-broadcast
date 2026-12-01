@@ -1420,10 +1420,10 @@ impl CliStream {
                 (OutputFormat::Mkv | OutputFormat::Flv, MuxOutput::Bytes(bytes)) => {
                     emit.append(bytes)?
                 }
-                (OutputFormat::Mkv | OutputFormat::Flv, MuxOutput::BytesAt { offset, bytes }) => {
-                    if emit.seekable() {
-                        emit.patch(*offset, bytes)?
-                    }
+                (OutputFormat::Mkv | OutputFormat::Flv, MuxOutput::BytesAt { offset, bytes })
+                    if emit.seekable() =>
+                {
+                    emit.patch(*offset, bytes)?
                 }
                 (OutputFormat::Smooth, MuxOutput::Segment(segment)) => {
                     if let Kind::Smooth(stream) = &mut self.kind {

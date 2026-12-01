@@ -117,7 +117,6 @@ impl Refusal {
 }
 
 #[derive(Clone, Copy)]
-#[allow(dead_code)]
 enum Cell {
     Ok,
     Refused(Refusal),
@@ -1327,24 +1326,25 @@ fn ffprobe_has_demuxer(name: &str) -> bool {
         })
 }
 
+type Shape = (String, usize, usize, Option<u64>, Option<u64>);
+
 const SPAN_TOLERANCE_MILLIS: i64 = 150;
 
 fn expect_facts(what: &str, src: &Facts, dst: &Facts) -> Result<(), String> {
-    let strip =
-        |facts: &Facts| -> BTreeMap<String, Vec<(String, usize, usize, Option<u64>, Option<u64>)>> {
-            facts
-                .iter()
-                .map(|(kind, streams)| {
-                    (
-                        kind.clone(),
-                        streams
-                            .iter()
-                            .map(|s| (s.codec.clone(), s.packets, s.keyframes, s.width, s.height))
-                            .collect(),
-                    )
-                })
-                .collect()
-        };
+    let strip = |facts: &Facts| -> BTreeMap<String, Vec<Shape>> {
+        facts
+            .iter()
+            .map(|(kind, streams)| {
+                (
+                    kind.clone(),
+                    streams
+                        .iter()
+                        .map(|s| (s.codec.clone(), s.packets, s.keyframes, s.width, s.height))
+                        .collect(),
+                )
+            })
+            .collect()
+    };
     if strip(src) != strip(dst) {
         return Err(format!(
             "{what}: ffprobe reads the output as {dst:?} but the input as {src:?}"
@@ -1434,7 +1434,9 @@ fn cli_matrix_outside_tools_agree() {
         msv: test_fixtures::process::msv::available(),
     };
     if !tools.msv {
-        eprintln!("NOTE cli_matrix: mediastreamvalidator is not installed (macOS-only), so the HLS validator check is not run");
+        eprintln!(
+            "NOTE cli_matrix: mediastreamvalidator is not installed (macOS-only), so the HLS validator check is not run"
+        );
     }
     let mut failures = Vec::new();
     let mut checked = 0;
