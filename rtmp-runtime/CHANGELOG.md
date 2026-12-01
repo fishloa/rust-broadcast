@@ -14,6 +14,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403).
+- `io::RtmpServerConfig` no longer derives `Default` and `io::RtmpClientConfig::new` takes the `Timeouts`: build them with `RtmpServerConfig::new(timeouts)` and `RtmpClientConfig::new(target, timeouts)`. The `broadcast-common` dependency is removed.
 - `RtmpServerConfig` is serialize-only: `DamagePolicy` no longer deserializes.
 - `OnMetadataTrack` is deleted: `OnMetadata::new` and `OnMetadata::with_session` take `&[PublishTrack]`, so one descriptor serves the `onMetaData` body and the publish sequence headers (#4426).
 

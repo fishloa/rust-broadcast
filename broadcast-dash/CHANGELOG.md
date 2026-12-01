@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `From<ByteSpan> for ByteRange` and `TryFrom<ByteRange> for ByteSpan` are deleted: they moved to `broadcast_net::span_conv` (feature `dash`), so this crate no longer names `ByteSpan` (#4403).
 - The wire-format contract types now come from `broadcast-core`.
 
 ## [0.3.0] - 2026-11-22

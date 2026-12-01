@@ -10,6 +10,7 @@ All notable changes to dash-runtime will be documented in this file.
 
 ### Breaking
 
+- Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403). The failure counter is `broadcast_net::failures`; `MonoUtc` is `broadcast_net::mono_utc::MonoUtc`.
 - `DashConfig` and `PullLimits` have no `Default` and are no longer `#[non_exhaustive]`: build them as struct literals so every field is the caller's. `DashClientConfig::new(mpd_url, max_queued_output_bytes, dash, limits)` takes both. `DashConfig` gains `early_retry_cap`, `missing_tail_max`, `rotate_after_failures`, `max_remembered_done` and `forced_resync_min_gap` (the numbers the engine fixed), validated where zero is meaningless; the `DEFAULT_*` constants, `DEFAULT_ISOBMFF_LIMITS` and `DashifIngestConfig`'s `Default` and `DEFAULT_MAX_*_BYTES` are deleted (#4388, #4489).
 - `PullLimits::isobmff_limits` and `DashifIngestConfig::isobmff_limits` carry the ISO BMFF reader's caps (#4377).
 - `media-plane` is no longer linked by a client build (#4438): `server` and `ingest::session` (the DASH-IF ingest session) are behind the new `server` feature, off by default.

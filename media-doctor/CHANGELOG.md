@@ -4,6 +4,7 @@
 
 ### Breaking
 
+- Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403).
 - `check_container_codec`, `check_mp4_file` and `payload::decode_mp4` take the caller's `isobmff::Limits`; the `media-doctor` binary holds today's values (#4377).
 - `Report::new()` and `Report::default()` are gone: `Report::with_cap(cap)` is the only constructor and the cap is the caller's. A capped report keeps its first findings and folds the rest into one `Suppressed` entry per rule (first location, last location, count). `DiagnosticRunner::new` takes the cap of each diagnostic's report as a third argument. `compliance-probe`'s `run_structural_checks` takes `max_findings` (#4357).
 

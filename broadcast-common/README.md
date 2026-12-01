@@ -38,6 +38,8 @@ the specification each primitive follows.
 | ISO/IEC 23001-7 (CENC) | not pinned (not vendored; unverified) | §4 `schm.scheme_type` identity: `cenc`, `cbcs` (`cenc::CencScheme`) | Scheme identity only | Crypto boxes live in `transmux`; `#EXT-X-KEY` signalling in `broadcast-hls`. |
 | RFC 1982 serial-number arithmetic | n/a | `seq::SeqSpace` wrap-safe sequence comparison (RTP 16-bit, SRT 31-bit) | Comparable, not spec-cited | Implementation policy, not defined by RTP/SRT. |
 
+The runtime and HTTP helpers (`backoff`, `timeouts`, `abr`, `net`, `range`, `content_range`, `http_date`, `url_ref`, ...) live in the separate `broadcast-net` crate.
+
 ## Feature flags
 
 | Feature | Default | What it enables |
@@ -48,8 +50,6 @@ the specification each primitive follows.
 | `xml` | no | `xml` (the bounded quick-xml tree reader: depth, attribute, size limits; DOCTYPE refused) and `xml_chars` (XML 1.0 character data with the typed `XmlCharError`, `XmlLimits`/`XmlBudget`, `XmlWriter`, whose write helpers refuse a character outside the `Char` production with `WriteRefusal::InvalidChar`). Implies `std`. |
 | `lang` | no | `lang`: ISO 639 -> BCP 47 canonicalisation (`bcp47_language`, also at the crate root) and `language_matches`. Implies `std`. |
 | `base64` | no | `base64`: `base64_encode`, `base64_decode_strict`, `base64_decode_lenient` (RFC 4648), `base64_url_encode_nopad`/`base64_url_decode_nopad` (URL-safe alphabet, no padding), `Base64DecodeError`. `no_std` + `alloc`. |
-| `http-date` | no | `http_date`: `parse_http_date` (RFC 9110 §5.6.7) for `Date` and `Retry-After`. Implies `std`. |
-| `url` | no | `url_ref`: guarded RFC 3986 reference resolution (`resolve`, `resolve_str`, `first_forbidden_char`) over `url::Url::join`, plus `resolve_http`, which additionally requires an `http`/`https` result reached without an `https`->`http` downgrade. |
 
 ```toml
 [dependencies]
@@ -125,16 +125,13 @@ Runnable examples: `cargo run -p broadcast-common --example crc_and_bcd` and
 | `seq` | `SeqSpace` (`add`, `diff`, `lt`/`leq`/`gt`/`geq`, `in_closed_range`), `MAX_SEQ_BITS` |
 | `cenc` | `CencScheme` (`from_four_cc`, `name`), `SCHEME_CENC`, `SCHEME_CBCS` |
 | `stage` | `Stage` (`feed`/`poll`/`finish`, `next_deadline`/`on_deadline`, `demand`), `Timestamp` (monotonic microseconds, saturating arithmetic), `Demand` |
-| `backoff` | `RetrySchedule` (`new`, `seeded`, `from_steps`, `with_offset`, `delay_for_attempt`, `raw_delay_for_attempt`): the one capped retry/reconnect schedule; pure policy, no clock |
 | `bounded` | `read_bounded`, `read_file_bounded`, `read_file_bounded_string` under a named `Limit` (`Limit::new`), `BoundedReadError` (`TooLarge { limit_name, limit_bytes }`, `Io`, `NotUtf8`): the one whole-document read, so a wrong or hostile path cannot exhaust memory |
 | `ber` | `decode_ber_length`, `encode_ber_length`, `encode_ber_length_as`, `ber_length_size`, `ber_length_size_for` (X.690 definite-form lengths) |
 | `klv` | `KlvItem` (`parse_prefix`), `walk_klv_items`, `collect_klv_items`, `UniversalLabel`, `BerLength`, `KlvError` (SMPTE ST 336 triplets) |
-| `content_range` | `ContentRange::parse` (RFC 9110 §14.4 `bytes first-last/length-or-*`), `len`, `is_empty` |
-| `timeouts` | `Timeouts` (`connect`, `handshake`, `read_idle`, `write`; `with_*` setters): the adapter I/O bounds shared by the RTSP, RTMP and SRT adapters |
 | `timescale` | `Rounding`, `rescale`, `rescale_i64`, `rescale_u64`, `to_micros`, `from_micros`, `cmp_ticks` |
 | `units` | `MILLIS_PER_SEC`, `MICROS_PER_MILLI`, `MICROS_PER_SEC`, `NANOS_PER_MICRO`, `NANOS_PER_MILLI`, `NANOS_PER_SEC` |
 | `erased` | `declare_object_trait!` support: the type-erased value face behind the `dvb-si`/`dvb-t2mi` runtime registries |
-| `base64`, `lang`, `http_date`, `url_ref`, `xml`, `xml_chars` | Feature-gated; see the feature table above |
+| `base64`, `lang`, `xml`, `xml_chars` | Feature-gated; see the feature table above |
 | root | `impl_spec_display!` macro (generates `Display` from an inherent `name()`) |
 
 ## Design notes

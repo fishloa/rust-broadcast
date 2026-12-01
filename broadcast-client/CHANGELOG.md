@@ -31,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403). The `WallClock` alias is `broadcast_net::mono_utc::MonoUtc`.
+- `Timeouts` has no `Default` and `ReconnectPolicy` has no `Default`: the caller names every number. The consecutive-failure counter (`FailureCounter`, `Attempts`, `verdict`) is `broadcast_net::failures`, shared with `dash-runtime` and `smooth-runtime`.
 - `tshttp::Config` is serialize-only: `DamagePolicy` no longer deserializes.
 - `tshttp::Config` gains `rtp: transmux::RtpStreamLimits` and `rtp_align_held_samples`, used by the RTSP and SDP-described RTP sources; the defaults keep the previous values (4 MiB, 256 units, 16 packets; 256 samples) (#4378).
 - `tshttp::Config::max_pes_unit_bytes` and `with_max_pes_unit_bytes` are replaced by `ts_demux: transmux::TsDemuxLimits` and `with_ts_demux`, applied to every TS-carrying source; the default keeps the values the demuxer used before (no PES ceiling, 4 MiB per PID, no total, 4 MiB unattributed) (#4378).
