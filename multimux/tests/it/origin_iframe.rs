@@ -50,6 +50,7 @@ async fn iframe_master_variant_gating() {
         transmux::VIDEO_CLOCK_TIMESCALE,
         TARGET_DURATION,
         Duration::from_millis(u64::from(PART_TARGET_MS)),
+        test_harness::pending_limits(),
     )
     .expect("segmenter builds");
     let program = media_plane::ProgramId(0);
@@ -494,6 +495,7 @@ async fn iframe_validator_clean() {
         transmux::VIDEO_CLOCK_TIMESCALE,
         TARGET_DURATION,
         Duration::from_millis(u64::from(PART_TARGET_MS)),
+        test_harness::pending_limits(),
     )
     .expect("segmenter builds");
     store.set_init(program, seg.init_segment().expect("init"));
@@ -656,6 +658,7 @@ async fn iframe_scte35_emsg_shift() {
         transmux::VIDEO_CLOCK_TIMESCALE,
         TARGET_DURATION,
         Duration::from_millis(u64::from(PART_TARGET_MS)),
+        test_harness::pending_limits(),
     )
     .expect("segmenter builds");
     store.set_init(program, seg.init_segment().expect("init"));

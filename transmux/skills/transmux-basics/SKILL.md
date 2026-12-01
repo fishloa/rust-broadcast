@@ -165,7 +165,7 @@ samples-in path; `CmafMuxStage` emits exactly that pair, one fragment at a time.
 <!-- Snippet map: the doctest on `transmux::segmenter::Segmenter`. -->
 
 ```rust
-let mut seg = Segmenter::new(vec![spec()], broadcast_core::timescale::Timescale::try_new(1000).expect("non-zero timescale"), core::time::Duration::from_secs(2)).unwrap();
+let mut seg = Segmenter::new(vec![spec()], broadcast_core::timescale::Timescale::try_new(1000).expect("non-zero timescale"), core::time::Duration::from_secs(2), pending).unwrap();
 let init = seg.init_segment().unwrap();      // ftyp + moov
 assert_eq!(&init[4..8], b"ftyp");
 let sample = |sync| MuxInput::Sample { track: transmux::TrackId::new(1), sample: au(sync) };
@@ -190,7 +190,7 @@ empties it), then `finish()` at end of stream. `Mp4Demux` is driven with
 <!-- Snippet map: the doctest on `transmux::repackage::Repackage`. -->
 
 ```rust
-let out = Repackage::new(core::time::Duration::from_secs(2), limits) // 2-second target segments
+let out = Repackage::new(core::time::Duration::from_secs(2), limits, pending) // 2-second target segments
     .select_tracks(&[0])               // keep only track 0 (video)
     .run(fmp4)?;
 let _init = out.init_segment;

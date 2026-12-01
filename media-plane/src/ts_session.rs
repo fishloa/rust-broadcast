@@ -1074,6 +1074,7 @@ mod tests {
             transmux::VIDEO_CLOCK_TIMESCALE,
             std::time::Duration::from_secs(1),
             std::time::Duration::from_millis(250),
+            test_harness::pending_limits(),
         )
         .expect("segmenter builds from the resolved track spec");
 

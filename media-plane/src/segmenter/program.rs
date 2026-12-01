@@ -131,6 +131,8 @@ pub struct SegmenterLimits {
     pub pump_batch_items: std::num::NonZeroUsize,
     /// The pending-publish queue's bounds.
     pub publish: PublishQueueLimits,
+    /// What each of the program's segmenters may hold un-cut per track.
+    pub pending: transmux::segmenter::PendingLimits,
 }
 
 /// Configuration for one [`ProgramSegmenter`], replaceable on route reload:
@@ -1058,6 +1060,7 @@ impl ProgramSegmenter {
                     part_target,
                     next_seq.value(),
                     next_seq.value(),
+                    config.limits.pending,
                 ) {
                     Ok(seg) => AnySegmenter::Fmp4(seg),
                     Err(e) => {
@@ -1094,6 +1097,7 @@ impl ProgramSegmenter {
                     target_secs,
                     ts_segmenter_window(&config),
                     u64::from(next_seq.value().saturating_sub(1)),
+                    config.limits.pending,
                 ) {
                     Ok(seg) => AnySegmenter::Ts(seg.with_cut_policy(config.ts_cut_policy)),
                     Err(e) => {
@@ -1826,6 +1830,7 @@ impl ProgramSegmenter {
                         self.config.part_target,
                         next_seq,
                         current_seg,
+                        self.config.limits.pending,
                     ) {
                         Ok(seg) => {
                             if let Ok(init) = seg.init_segment() {
@@ -1891,6 +1896,7 @@ impl ProgramSegmenter {
                         round_secs_u32(self.config.target_duration),
                         ts_segmenter_window(&self.config),
                         u64::from(next_seq.value().saturating_sub(1)),
+                        self.config.limits.pending,
                     ) {
                         Ok(seg) => {
                             let mut seg = seg.with_cut_policy(self.config.ts_cut_policy);
@@ -2261,6 +2267,7 @@ fn test_limits() -> SegmenterLimits {
         pump_batch_items: std::num::NonZeroUsize::new(TEST_PUMP_BATCH_ITEMS)
             .expect("the test batch size is non-zero"),
         publish: crate::publish_queue::test_publish_limits(),
+        pending: test_harness::pending_limits(),
     }
 }
 
@@ -2360,8 +2367,13 @@ mod segmenter_tests {
     pub(super) fn bare_segmenter(trunk: &Arc<Trunk>) -> ProgramSegmenter {
         let segment_writer = trunk.segment_writer().expect("first take succeeds");
         let seg = AnySegmenter::Ts(
-            StreamingTsHlsSegmenter::new(vec![track_spec(TrackId::new(1))], 1, 8)
-                .expect("valid placeholder TS segmenter"),
+            StreamingTsHlsSegmenter::new(
+                vec![track_spec(TrackId::new(1))],
+                1,
+                8,
+                test_harness::pending_limits(),
+            )
+            .expect("valid placeholder TS segmenter"),
         );
         let mut ps = ProgramSegmenter {
             config: SegmenterConfig::new(test_limits()),
@@ -3769,12 +3781,14 @@ mod segmenter_tests {
                     transmux::VIDEO_CLOCK_TIMESCALE,
                     Duration::from_secs(1),
                     Duration::from_millis(250),
+                    test_harness::pending_limits(),
                 )
                 .expect("fmp4 segmenter"),
             ),
-            Container::MpegTs => {
-                AnySegmenter::Ts(StreamingTsHlsSegmenter::new(tracks, 1, 8).expect("ts segmenter"))
-            }
+            Container::MpegTs => AnySegmenter::Ts(
+                StreamingTsHlsSegmenter::new(tracks, 1, 8, test_harness::pending_limits())
+                    .expect("ts segmenter"),
+            ),
             _ => panic!("test builds only the two delegated containers"),
         }
     }
@@ -4173,6 +4187,7 @@ mod segmenter_tests {
                     max_queued_cuts: 16,
                     max_held_samples: 8192,
                     publish: crate::publish_queue::test_publish_limits(),
+                    pending: test_harness::pending_limits(),
                 },
             )
             .into_iter()

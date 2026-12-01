@@ -1047,6 +1047,7 @@ fn ll_hls_out_takes_the_encoder_track_and_loses_nothing() {
         timescale(1_000),
         Duration::from_secs(1),
         Duration::from_millis(250),
+        test_harness::pending_limits(),
     )
     .expect("the announced set builds a segmenter");
 

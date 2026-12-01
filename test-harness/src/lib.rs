@@ -9,5 +9,5 @@ pub mod fmp4_split;
 pub mod rtmp_play_peer;
 pub mod still_image;
 
-pub use collect::isobmff_limits;
+pub use collect::{isobmff_limits, pending_limits, pending_limits_with_samples};
 pub use dash::{capture, loopback, synth, world};

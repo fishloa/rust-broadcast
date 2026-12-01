@@ -1194,7 +1194,8 @@ pub fn cmaf_from_media(
     target: core::time::Duration,
 ) -> Result<transmux::RepackageOutput, transmux::Error> {
     let specs: Vec<_> = media.tracks.iter().map(|t| t.spec.clone()).collect();
-    let mut segmenter = transmux::Segmenter::new(specs, media.movie_timescale, target)?;
+    let mut segmenter =
+        transmux::Segmenter::new(specs, media.movie_timescale, target, pending_limits())?;
     let origin = origin_of(&media.tracks);
     for track in &media.tracks {
         let first = track
@@ -1607,6 +1608,21 @@ const LIMITS_ZERO_WIDTH_TRUN_SAMPLES: usize = 1 << 20;
 const LIMITS_REMEMBERED_INDEXES: usize = 16;
 const LIMITS_MDAT_RANGES: u32 = 1 << 20;
 const LIMITS_TOP_LEVEL_BOXES: u64 = 1 << 24;
+
+const PENDING_SAMPLES: usize = 7200;
+const PENDING_BYTES: usize = 1 << 30;
+
+pub fn pending_limits() -> transmux::segmenter::PendingLimits {
+    pending_limits_with_samples(PENDING_SAMPLES)
+}
+
+pub fn pending_limits_with_samples(samples: usize) -> transmux::segmenter::PendingLimits {
+    transmux::segmenter::PendingLimits {
+        max_samples: core::num::NonZeroUsize::new(samples).unwrap_or(core::num::NonZeroUsize::MIN),
+        max_bytes: core::num::NonZeroUsize::new(PENDING_BYTES)
+            .unwrap_or(core::num::NonZeroUsize::MIN),
+    }
+}
 
 pub fn isobmff_limits() -> isobmff::Limits {
     isobmff::Limits {

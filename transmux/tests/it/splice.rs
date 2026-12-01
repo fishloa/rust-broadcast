@@ -356,6 +356,7 @@ fn concat_muxed_tfdts_are_monotonic_across_join() {
         vec![joined.spec.clone()],
         timescale(1000),
         Duration::from_millis(100),
+        test_harness::pending_limits(),
     )
     .unwrap();
     // The segmenter counts from 0; offset every emitted tfdt by the anchor.
@@ -517,6 +518,7 @@ fn discontinuity_points_drive_segmenter() {
         vec![joined.spec.clone()],
         timescale(1000),
         Duration::from_millis(100),
+        test_harness::pending_limits(),
     )
     .unwrap();
     let mut expected_disc_segments: Vec<usize> = disc_indices.iter().map(|i| i / GOP).collect();

@@ -91,7 +91,7 @@ use crate::mux_stage::{MuxInput, MuxOutput, SegmentOut, SegmentSummary, TrackPar
 use crate::pipeline::{CodecConfig, Sample, TrackSpec};
 use crate::segment_cut::SegmentCutPolicy;
 use crate::segmenter::{
-    MAX_PENDING_SAMPLES_PER_TRACK, MediaClock, choose_anchor, no_sync_sample_error,
+    MediaClock, PendingBuf, PendingLimits, choose_anchor, no_sync_sample_error,
 };
 use crate::ts_mux::{TsContinuity, mux_tracks_at_continuing};
 use broadcast_bitstream::nal::{NalCodec, access_unit_is_idr};
@@ -236,7 +236,7 @@ struct StreamTrackState {
     spec: TrackSpec,
     /// Samples buffered so far that have not yet been flushed into a
     /// segment, in decode order.
-    pending: Vec<Sample>,
+    pending: PendingBuf,
     /// Decode time of `pending[0]`, in this track's media timescale ticks —
     /// the elapsed media time of every sample already flushed into an
     /// earlier segment. Mirrors `TrackState::base_decode` in
@@ -294,7 +294,11 @@ struct StreamTrackState {
 /// // 2 s target segments, keep the last 3 in the rolling playlist.
 /// use broadcast_common::stage::{Stage, Timestamp};
 /// use transmux::mux_stage::{MuxInput, MuxOutput};
-/// let mut seg = StreamingTsHlsSegmenter::new(vec![spec()], 2, 3).unwrap();
+/// # let pending = transmux::segmenter::PendingLimits {
+/// #     max_samples: core::num::NonZeroUsize::MIN.saturating_add(7199),
+/// #     max_bytes: core::num::NonZeroUsize::MIN.saturating_add((1 << 30) - 1),
+/// # };
+/// let mut seg = StreamingTsHlsSegmenter::new(vec![spec()], 2, 3, pending).unwrap();
 /// Stage::feed(
 ///     &mut seg,
 ///     MuxInput::Sample { track: transmux::TrackId::new(1), sample: au(true) },
@@ -314,6 +318,7 @@ struct StreamTrackState {
 /// assert!(playlist.contains("#EXT-X-ENDLIST"));
 /// ```
 pub struct StreamingTsHlsSegmenter {
+    pending_limits: PendingLimits,
     tracks: Vec<StreamTrackState>,
     /// Index into `tracks` of the segmentation anchor (keyframe cut boundary).
     anchor: usize,
@@ -456,7 +461,12 @@ impl StreamingTsHlsSegmenter {
     /// `track_id`s, `window` is `0`, or no track is anchor-capable (e.g.
     /// every track is a section-carried `CodecConfig::Data` track, whose
     /// samples are always `duration: None`).
-    pub fn new(tracks: Vec<TrackSpec>, target_secs: u32, window: usize) -> Result<Self> {
+    pub fn new(
+        tracks: Vec<TrackSpec>,
+        target_secs: u32,
+        window: usize,
+        pending_limits: PendingLimits,
+    ) -> Result<Self> {
         if tracks.is_empty() {
             return Err(Error::InvalidInput(
                 "streaming ts-hls segmenter needs at least one track",
@@ -479,13 +489,14 @@ impl StreamingTsHlsSegmenter {
             .into_iter()
             .map(|spec| StreamTrackState {
                 spec,
-                pending: Vec::new(),
+                pending: PendingBuf::new(),
                 base_decode: 0,
                 flush_clock: MediaClock::new(),
             })
             .collect();
 
         Ok(Self {
+            pending_limits,
             tracks,
             anchor,
             target_secs,
@@ -533,8 +544,9 @@ impl StreamingTsHlsSegmenter {
         target_secs: u32,
         window: usize,
         next_sequence: u64,
+        pending_limits: PendingLimits,
     ) -> Result<Self> {
-        let mut seg = Self::new(tracks, target_secs, window)?;
+        let mut seg = Self::new(tracks, target_secs, window, pending_limits)?;
         seg.total_segments = next_sequence;
         Ok(seg)
     }
@@ -677,7 +689,10 @@ impl StreamingTsHlsSegmenter {
             self.cut_or_defer()?;
         }
 
-        if self.tracks[idx].pending.len() >= MAX_PENDING_SAMPLES_PER_TRACK {
+        if self.tracks[idx]
+            .pending
+            .would_overflow(&self.pending_limits, &sample)
+        {
             return Err(no_sync_sample_error());
         }
 
@@ -747,7 +762,7 @@ impl StreamingTsHlsSegmenter {
             let scale = t.spec.timescale;
             let mut acc = t.base_decode;
             let mut clock = MediaClock::resumed_at(t.flush_clock.last_dts());
-            for s in &t.pending {
+            for s in &*t.pending {
                 if placement_secs(s, acc, scale, origin_secs) >= next_start_secs {
                     return false;
                 }
@@ -858,7 +873,7 @@ impl StreamingTsHlsSegmenter {
         let new_index = self.tracks.len();
         self.tracks.push(StreamTrackState {
             spec,
-            pending: Vec::new(),
+            pending: PendingBuf::new(),
             base_decode: 0,
             flush_clock: MediaClock::new(),
         });
@@ -1153,7 +1168,7 @@ impl Stage for StreamingTsHlsSegmenter {
         self.finish_inner()
     }
 
-    /// `saturated` once any track holds [`MAX_PENDING_SAMPLES_PER_TRACK`]
+    /// `saturated` once any track holds the caller's [`PendingLimits`]
     /// un-cut samples — the same bound (and reasoning) as
     /// [`Segmenter`](crate::segmenter::Segmenter)'s: past it
     /// [`feed`](Stage::feed) errors rather than buffering a stream that never
@@ -1162,7 +1177,7 @@ impl Stage for StreamingTsHlsSegmenter {
         Demand::saturated_if(
             self.tracks
                 .iter()
-                .any(|t| t.pending.len() >= MAX_PENDING_SAMPLES_PER_TRACK),
+                .any(|t| t.pending.saturated(&self.pending_limits)),
         )
     }
 }
@@ -1309,6 +1324,7 @@ mod tests {
             ],
             TARGET_SECS,
             usize::MAX,
+            crate::segmenter::test_pending_limits(),
         )
         .expect("construct: audio is anchor-capable even though it isn't first");
 
@@ -1380,6 +1396,7 @@ mod tests {
             ],
             1,
             usize::MAX,
+            crate::segmenter::test_pending_limits(),
         );
         match result {
             Err(Error::InvalidInput(_)) => {}
@@ -1399,6 +1416,7 @@ mod tests {
             vec![aac_track(TrackId::new(AUDIO_ID), TIMESCALE)],
             1000,
             usize::MAX,
+            crate::segmenter::test_pending_limits(),
         )
         .expect("construct");
 
@@ -1438,6 +1456,7 @@ mod tests {
             1,
             usize::MAX,
             SEED,
+            crate::segmenter::test_pending_limits(),
         )
         .expect("construct");
 
@@ -1502,8 +1521,13 @@ mod tests {
         // last two.
         let video = avc_spec(1);
         let data = scte35_track(TrackId::new(2));
-        let mut seg =
-            StreamingTsHlsSegmenter::new(vec![video, data], 1, usize::MAX).expect("construct");
+        let mut seg = StreamingTsHlsSegmenter::new(
+            vec![video, data],
+            1,
+            usize::MAX,
+            crate::segmenter::test_pending_limits(),
+        )
+        .expect("construct");
         let video_dts = [900_000i64, 990_000, 1_080_000, 1_170_000];
         let data: Vec<Sample> = [900_000, 945_000, 990_000, 1_035_000]
             .iter()

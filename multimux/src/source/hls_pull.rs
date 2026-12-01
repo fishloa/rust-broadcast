@@ -354,6 +354,7 @@ mod tests {
             transmux::VIDEO_CLOCK_TIMESCALE,
             TARGET_DURATION,
             Duration::from_millis(250),
+            test_harness::pending_limits(),
         )
         .expect("segmenter builds");
         let init = seg.init_segment().expect("init segment builds");

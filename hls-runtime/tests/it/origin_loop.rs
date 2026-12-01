@@ -225,6 +225,7 @@ fn origin_client_loop_blocking_reload_prefetch_dedup_and_ordered_output() {
         timescale(1000),
         Duration::from_secs(1),
         Duration::from_millis(334),
+        test_harness::pending_limits(),
     )
     .unwrap();
     let mut fed_samples: Vec<Sample> = Vec::new();
@@ -616,6 +617,7 @@ fn non_ll_playlist_plays_via_full_segment_fallback() {
         timescale(1000),
         Duration::from_secs(1),
         Duration::from_millis(100_000),
+        test_harness::pending_limits(),
     )
     .unwrap();
     let mut fed_samples: Vec<Sample> = Vec::new();

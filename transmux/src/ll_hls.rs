@@ -63,7 +63,7 @@ use crate::mux_stage::MuxInput;
 use crate::pipeline::build_chunk;
 use crate::pipeline::{FragmentTrackData, Sample, TrackSpec, build_init_segment};
 use crate::segmenter::{
-    MAX_PENDING_SAMPLES_PER_TRACK, MediaClock, choose_anchor, no_sync_sample_error,
+    MediaClock, PendingBuf, PendingLimits, choose_anchor, no_sync_sample_error,
 };
 use broadcast_common::units::{MILLIS_PER_SEC, NANOS_PER_SEC};
 
@@ -259,7 +259,7 @@ struct TrackState {
     /// Samples buffered for the current (not-yet-cut) segment, in decode order.
     /// These are the samples of the whole segment; they are only cleared at the
     /// segment boundary (parts drain a *view* via `part_start`, not the buffer).
-    pending: Vec<Sample>,
+    pending: PendingBuf,
     /// Index into `pending` of the first sample not yet emitted in a *part*.
     part_start: usize,
     /// `base_media_decode_time` (`tfdt`) of the next *part* for this track =
@@ -335,7 +335,11 @@ struct TrackState {
 /// #         .expect("valid timing")
 /// # }
 /// // 1 s target segments, ~334 ms parts.
-/// let mut seg = LlHlsSegmenter::with_part_target(vec![spec()], broadcast_core::timescale::Timescale::try_new(1000).expect("non-zero timescale"), core::time::Duration::from_secs(1), core::time::Duration::from_millis(334)).unwrap();
+/// # let pending = transmux::segmenter::PendingLimits {
+/// #     max_samples: core::num::NonZeroUsize::MIN.saturating_add(7199),
+/// #     max_bytes: core::num::NonZeroUsize::MIN.saturating_add((1 << 30) - 1),
+/// # };
+/// let mut seg = LlHlsSegmenter::with_part_target(vec![spec()], broadcast_core::timescale::Timescale::try_new(1000).expect("non-zero timescale"), core::time::Duration::from_secs(1), core::time::Duration::from_millis(334), pending).unwrap();
 /// let init = seg.init_segment().unwrap();      // ftyp + moov
 /// assert_eq!(&init[4..8], b"ftyp");
 /// seg.push(transmux::TrackId::new(1), au(true)).unwrap();              // keyframe
@@ -346,6 +350,7 @@ struct TrackState {
 /// assert_eq!(seg.take_ready_segments().len(), 1);
 /// ```
 pub struct LlHlsSegmenter {
+    pending_limits: PendingLimits,
     tracks: Vec<TrackState>,
     movie_timescale: Timescale,
     /// Index into `tracks` of the segmentation anchor (keyframe cut boundary).
@@ -439,6 +444,7 @@ impl LlHlsSegmenter {
         movie_timescale: impl Into<Timescale>,
         target_duration: Duration,
         part_target: Duration,
+        pending_limits: PendingLimits,
     ) -> Result<Self> {
         let movie_timescale = movie_timescale.into();
         if tracks.is_empty() {
@@ -490,7 +496,7 @@ impl LlHlsSegmenter {
             .into_iter()
             .map(|spec| TrackState {
                 spec,
-                pending: Vec::new(),
+                pending: PendingBuf::new(),
                 part_start: 0,
                 part_base_decode: 0,
                 seg_base_decode: 0,
@@ -502,6 +508,7 @@ impl LlHlsSegmenter {
             .collect();
 
         Ok(Self {
+            pending_limits,
             tracks,
             movie_timescale,
             anchor,
@@ -581,9 +588,15 @@ impl LlHlsSegmenter {
         part_target: Duration,
         next_seq: u32,
         current_segment: u32,
+        pending_limits: PendingLimits,
     ) -> Result<Self> {
-        let mut seg =
-            Self::with_part_target(tracks, movie_timescale, target_duration, part_target)?;
+        let mut seg = Self::with_part_target(
+            tracks,
+            movie_timescale,
+            target_duration,
+            part_target,
+            pending_limits,
+        )?;
         seg.next_seq = next_seq;
         seg.current_segment = current_segment;
         // Restart the part counter at 0 (the new segment being built is
@@ -619,7 +632,7 @@ impl LlHlsSegmenter {
     /// # Errors
     /// [`Error::InvalidInput`] if `track_id` matches no track, a part/segment
     /// build fails, or this track already holds
-    /// [`MAX_PENDING_SAMPLES_PER_TRACK`] un-cut samples (no anchor sync sample
+    /// the caller's [`PendingLimits`] un-cut samples (no anchor sync sample
     /// to cut on — call [`flush`](Self::flush) to close a trailing partial
     /// segment).
     pub fn push(&mut self, track_id: TrackId, sample: Sample) -> Result<()> {
@@ -635,10 +648,13 @@ impl LlHlsSegmenter {
                     "follower segmenter push: sample has no dts",
                 ));
             }
-            if self.tracks[idx].pending.len() >= MAX_PENDING_SAMPLES_PER_TRACK {
+            if self.tracks[idx]
+                .pending
+                .would_overflow(&self.pending_limits, &sample)
+            {
                 return Err(Error::InvalidInput(
                     "follower segmenter pending buffer full: no boundary received within \
-                     MAX_PENDING_SAMPLES_PER_TRACK samples",
+                     the caller's pending limit",
                 ));
             }
             self.tracks[idx].pending.push(sample);
@@ -654,7 +670,10 @@ impl LlHlsSegmenter {
             self.finish_segment()?;
         }
 
-        if self.tracks[idx].pending.len() >= MAX_PENDING_SAMPLES_PER_TRACK {
+        if self.tracks[idx]
+            .pending
+            .would_overflow(&self.pending_limits, &sample)
+        {
             return Err(no_sync_sample_error());
         }
 
@@ -1681,7 +1700,7 @@ impl Stage for LlHlsSegmenter {
         self.flush()
     }
 
-    /// `saturated` once any track holds [`MAX_PENDING_SAMPLES_PER_TRACK`]
+    /// `saturated` once any track holds the caller's [`PendingLimits`]
     /// un-cut samples — the same bound (and reasoning) as
     /// [`Segmenter`](crate::segmenter::Segmenter)'s: past it
     /// [`feed`](Stage::feed) errors rather than buffering a stream that never
@@ -1696,7 +1715,7 @@ impl Stage for LlHlsSegmenter {
         Demand::saturated_if(
             self.tracks
                 .iter()
-                .any(|t| t.pending.len() >= MAX_PENDING_SAMPLES_PER_TRACK),
+                .any(|t| t.pending.saturated(&self.pending_limits)),
         )
     }
 }
@@ -1904,6 +1923,7 @@ mod discontinuity_tests {
             Timescale::try_new(1000).expect("non-zero timescale"),
             Duration::from_secs(1),
             Duration::from_millis(500),
+            crate::segmenter::test_pending_limits(),
         )
         .expect("segmenter")
     }

@@ -541,7 +541,13 @@ fn long_stream() -> HashMap<String, Vec<u8>> {
     all.sort_by_key(|(t, s)| {
         i128::from(s.timing.and_then(|t| t.dts()).unwrap()) * 90_000 / i128::from(scale(*t))
     });
-    let mut seg = StreamingTsHlsSegmenter::new(specs, LONG_TARGET_SECS, LONG_WINDOW).unwrap();
+    let mut seg = StreamingTsHlsSegmenter::new(
+        specs,
+        LONG_TARGET_SECS,
+        LONG_WINDOW,
+        test_harness::pending_limits(),
+    )
+    .unwrap();
     for (t, s) in all {
         feed_sample(&mut seg, t, s);
     }

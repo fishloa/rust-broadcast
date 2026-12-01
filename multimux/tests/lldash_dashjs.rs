@@ -128,6 +128,7 @@ async fn run_live_producer(store: Arc<RouteHandle>, spec: TrackSpec, samples: Ve
         movie_timescale,
         TARGET_DURATION,
         Duration::from_millis(u64::from(PART_TARGET_MS)),
+        test_harness::pending_limits(),
     )
     .expect("segmenter builds");
     store.set_init(program, seg.init_segment().expect("init segment builds"));

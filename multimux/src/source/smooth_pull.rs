@@ -217,9 +217,13 @@ mod tests {
                 .iter()
                 .map(|t| (t.spec.timescale, t.samples.as_slice())),
         );
-        let mut segmenter =
-            SmoothSegmenter::new(specs.clone(), origin, std::time::Duration::from_secs(2))
-                .expect("segmenter");
+        let mut segmenter = SmoothSegmenter::new(
+            specs.clone(),
+            origin,
+            std::time::Duration::from_secs(2),
+            test_harness::pending_limits(),
+        )
+        .expect("segmenter");
         let mut fragments = Vec::new();
         let mut log = transmux::segment_log::SegmentSummaryLog::with_capacity(
             transmux::segment_log::LogCapacity::Unbounded,

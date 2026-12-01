@@ -18,7 +18,7 @@ use test_harness::collect::Collected as Media;
 use transmux::Sample;
 use transmux::ll_dash::LlSegmenter;
 use transmux::pipeline::{FragmentTrackData, TrackSpec};
-use transmux::segmenter::MAX_PENDING_SAMPLES_PER_TRACK;
+const MAX_PENDING_SAMPLES_PER_TRACK: usize = 7200;
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -133,6 +133,7 @@ fn chunks_for(media: &Media, chunk_samples: usize) -> Vec<ChunkView> {
         Duration::from_millis(500),
         chunk_samples,
         transmux::segment_log::LogCapacity::Unbounded,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
     )
     .expect("LlSegmenter");
     let outputs = crate::packagers::drive_samples(&mut seg, media).expect("drive chunks");
@@ -319,6 +320,7 @@ fn chunk_concat_equals_whole_segment_samples() {
             Duration::from_millis(500),
             3,
             transmux::segment_log::LogCapacity::Unbounded,
+            test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
         )
         .unwrap();
         seg.init_segment().unwrap()
@@ -379,6 +381,7 @@ fn full_stream_video_nal_sequence_preserved() {
             Duration::from_millis(500),
             2,
             transmux::segment_log::LogCapacity::Unbounded,
+            test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
         )
         .unwrap();
         seg.init_segment().unwrap()
@@ -898,6 +901,7 @@ fn chunk_takes_the_sample_that_lands_exactly_on_its_target() {
         Duration::from_secs(10),
         2,
         transmux::segment_log::LogCapacity::Unbounded,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
     )
     .expect("LlSegmenter constructor");
 
@@ -942,6 +946,7 @@ fn chunk_target_one_tick_past_the_fit_still_takes_two_samples() {
         Duration::from_secs(10),
         2,
         transmux::segment_log::LogCapacity::Unbounded,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
     )
     .expect("LlSegmenter constructor");
     let video = TrackId::new(1);
@@ -963,6 +968,7 @@ fn chunk_target_one_tick_short_of_the_fit_takes_one_sample() {
         Duration::from_secs(10),
         2,
         transmux::segment_log::LogCapacity::Unbounded,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
     )
     .expect("LlSegmenter constructor");
     let video = TrackId::new(1);
@@ -988,6 +994,7 @@ fn ll_dash_demand_is_saturated_exactly_at_the_pending_bound() {
         Duration::from_secs(3600),
         usize::MAX,
         transmux::segment_log::LogCapacity::Unbounded,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
     )
     .expect("LlSegmenter constructor");
     let video = TrackId::new(1);
@@ -1032,7 +1039,7 @@ fn ll_dash_demand_is_saturated_exactly_at_the_pending_bound() {
         )
         .unwrap_err();
     assert!(
-        err.to_string().contains("MAX_PENDING_SAMPLES_PER_TRACK"),
+        err.to_string().contains("pending limit"),
         "the push past the bound is the named stall error: {err}"
     );
 }
@@ -1058,6 +1065,7 @@ fn a_break_is_handed_to_the_caller_as_a_period_boundary() {
         core::time::Duration::from_secs(2),
         1,
         transmux::segment_log::LogCapacity::Unbounded,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
     )
     .expect("LL-DASH segmenter");
     let outputs = crate::discontinuity::drive_fixed(&mut segmenter, &two, None)
@@ -1102,6 +1110,7 @@ fn a_break_renders_a_new_period_from_the_segment_log() {
         core::time::Duration::from_secs(2),
         1,
         transmux::segment_log::LogCapacity::Unbounded,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
     )
     .expect("LL-DASH segmenter");
     crate::discontinuity::drive_fixed(&mut segmenter, &two, None)

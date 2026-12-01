@@ -59,7 +59,13 @@ fn demux_media() -> Media {
 /// Returns the init segment plus every media segment's raw bytes.
 fn segment_via_segmenter(media: &Media, target: Duration) -> (Vec<u8>, Vec<Vec<u8>>) {
     let specs: Vec<TrackSpec> = media.tracks.iter().map(|t| t.spec.clone()).collect();
-    let mut seg = Segmenter::new(specs, media.movie_timescale, target).expect("segmenter");
+    let mut seg = Segmenter::new(
+        specs,
+        media.movie_timescale,
+        target,
+        test_harness::pending_limits(),
+    )
+    .expect("segmenter");
     let init = seg.init_segment().expect("init segment");
 
     let anchor_id = media
@@ -764,6 +770,7 @@ fn ffprobe_reads_the_static_mpd_if_available() {
             vec![track.spec.clone()],
             media.movie_timescale,
             Duration::from_secs(100),
+            test_harness::pending_limits(),
         )
         .expect("single-track segmenter");
         let init = seg.init_segment().expect("init segment");

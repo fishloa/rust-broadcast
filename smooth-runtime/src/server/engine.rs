@@ -1251,6 +1251,7 @@ mod tests {
             transmux::VIDEO_CLOCK_TIMESCALE,
             std::time::Duration::from_secs(2),
             std::time::Duration::from_millis(500),
+            test_harness::pending_limits(),
         )
         .expect("segmenter builds");
         let truncated = trunk.writer().expect("fresh trunk");

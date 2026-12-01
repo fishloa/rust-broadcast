@@ -53,6 +53,8 @@ pub struct AudioFollowerLimits {
     pub max_held_samples: usize,
     /// The pending-publish queue's bounds.
     pub publish: crate::publish_queue::PublishQueueLimits,
+    /// What the follower's segmenter may hold un-cut.
+    pub pending: transmux::segmenter::PendingLimits,
 }
 
 /// Leader segment durations remembered to size gap placeholders.
@@ -186,6 +188,7 @@ impl AudioFollower {
             part_target,
             next_seq,
             next_seq,
+            limits.pending,
         ) {
             Ok(seg) => seg,
             Err(e) => {
@@ -444,6 +447,7 @@ fn test_limits() -> AudioFollowerLimits {
         max_queued_cuts: TEST_MAX_QUEUED_CUTS,
         max_held_samples: TEST_MAX_HELD_SAMPLES,
         publish: crate::publish_queue::test_publish_limits(),
+        pending: test_harness::pending_limits(),
     }
 }
 

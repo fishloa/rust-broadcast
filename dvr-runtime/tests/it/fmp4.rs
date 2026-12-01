@@ -113,6 +113,7 @@ pub fn record_into(root: std::path::PathBuf) -> Fmp4Recording {
             max_queued_segments: PUBLISH_QUEUE_MAX_SEGMENTS,
             max_wait: Duration::from_secs(PUBLISH_QUEUE_MAX_WAIT_SECS),
         },
+        pending: test_harness::pending_limits(),
     })
     .with_container(Container::Fmp4)
     .with_target_duration(Duration::from_secs(2))

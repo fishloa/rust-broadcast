@@ -21,6 +21,7 @@ const AUDIO_FOLLOWER_LIMITS: media_plane::segmenter::audio::AudioFollowerLimits 
         max_queued_cuts: AUDIO_MAX_QUEUED_CUTS,
         max_held_samples: AUDIO_MAX_HELD_SAMPLES,
         publish: super::segment::PUBLISH_QUEUE_LIMITS,
+        pending: super::segment::PENDING_LIMITS,
     };
 
 use media_plane::segmenter::audio::resolve_sources as resolve_with;

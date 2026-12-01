@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+
+- The un-cut hold of every segmenter is the caller's (#4379): `segmenter::PendingLimits { max_samples, max_bytes }` (no `Default`) is a required last argument of `Segmenter::new`, `StreamingTsHlsSegmenter::new`/`with_start_sequence`, `LlHlsSegmenter::with_part_target`/`with_part_target_at`, `LlSegmenter::new`, `SmoothSegmenter::new` and `Repackage::new`; `segmenter::MAX_PENDING_SAMPLES_PER_TRACK` is deleted. The bound now covers coded bytes as well as samples; a track with an empty buffer always accepts one sample. The `transmux` binary holds 7200 samples and 512 MiB as `CLI_PENDING_LIMITS`.
 - The hostile-input caps of the MP4 paths are the caller's (#4377): `Mp4DemuxConfig::new(limits)` replaces its `Default`; `CmafMuxStage::new`, `ProgressiveMuxStage::new` and `PlanPass::new` take an `isobmff::Limits`; `SegmentDemux::new(init, limits)` and `Repackage::new(duration, limits)` take one; `CencDecryptStage::new(keys, max_pending_bytes)` replaces `with_max_pending_bytes`. `build_init_segment` takes none (nothing is buffered). The `transmux` binary holds today's values as `ISOBMFF_LIMITS`.
 - `display_track::SpsTracker::observe_nals` observes a NAL list directly; the in-band display tagger no longer rewrites every AVC/HEVC sample into Annex B, and the Matroska demuxer shares a 4-byte-length Block's bytes instead of copying them (#4352).
 - `MatroskaDemuxConfig::new(limits)` replaces its `Default`: the `broadcast-matroska` caps are the caller's (`transmux::cli` states its own documented defaults) (#4385).

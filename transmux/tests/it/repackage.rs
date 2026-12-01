@@ -788,10 +788,14 @@ fn trim_with_no_leading_sync_sample() {
 /// on, never a fabricated origin.
 #[test]
 fn run_with_a_window_over_empty_input_errors() {
-    let err = Repackage::new(Duration::from_secs(1), test_harness::isobmff_limits())
-        .trim(0, 90_000)
-        .run(&[])
-        .expect_err("an empty input cannot place a window");
+    let err = Repackage::new(
+        Duration::from_secs(1),
+        test_harness::isobmff_limits(),
+        test_harness::pending_limits(),
+    )
+    .trim(0, 90_000)
+    .run(&[])
+    .expect_err("an empty input cannot place a window");
     assert!(
         matches!(err, transmux::error::Error::InvalidInput(_)),
         "an empty window is an InvalidInput, got {err:?}"
@@ -822,10 +826,14 @@ fn run_and_run_media_with_a_window_are_byte_identical() {
     let start = per_sample * 5;
     let end = total - per_sample * 5;
 
-    let streaming = Repackage::new(Duration::from_secs(1), test_harness::isobmff_limits())
-        .trim(start, end)
-        .run(&source)
-        .expect("streaming window");
+    let streaming = Repackage::new(
+        Duration::from_secs(1),
+        test_harness::isobmff_limits(),
+        test_harness::pending_limits(),
+    )
+    .trim(start, end)
+    .run(&source)
+    .expect("streaming window");
     let trimmed = round.trim(start, end).expect("trim");
     let whole = cmaf_from_media(&trimmed, Duration::from_secs(1)).expect("whole-input window");
 
@@ -869,9 +877,13 @@ fn run_and_run_media_without_a_window_are_byte_identical() {
     )
     .expect("re-demux the source CMAF");
 
-    let streaming = Repackage::new(Duration::from_secs(1), test_harness::isobmff_limits())
-        .run(&source)
-        .expect("streaming repackage");
+    let streaming = Repackage::new(
+        Duration::from_secs(1),
+        test_harness::isobmff_limits(),
+        test_harness::pending_limits(),
+    )
+    .run(&source)
+    .expect("streaming repackage");
     let from_media =
         cmaf_from_media(&whole, Duration::from_secs(1)).expect("whole-media repackage");
     assert_eq!(

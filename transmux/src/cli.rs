@@ -46,7 +46,7 @@ use crate::plan_pass::PlanPass;
 use crate::progressive::ProgressiveMuxStage;
 use crate::ps_demux::{PsDemuxLimits, StreamingPsDemux};
 use crate::segment_log::{PeriodBoundary, SegmentSummaryLog};
-use crate::segmenter::{MediaClock, Segmenter, choose_anchor};
+use crate::segmenter::{MediaClock, PendingLimits, Segmenter, choose_anchor};
 use crate::ts_demux::{StreamingTsDemux, TsDemuxLimits};
 use crate::ts_hls::StreamingTsHlsSegmenter;
 use crate::ts_mux::{DEFAULT_PSI_INTERVAL, TsMuxStage};
@@ -1161,7 +1161,8 @@ impl CliStream {
             }
             OutputFormat::Hls => {
                 let target = Duration::from_secs(u64::from(opts.segment_duration.max(1)));
-                let segmenter = Segmenter::new(specs.clone(), movie_timescale, target)?;
+                let segmenter =
+                    Segmenter::new(specs.clone(), movie_timescale, target, CLI_PENDING_LIMITS)?;
                 emit.side(HLS_INIT_FILE, &segmenter.init_segment()?)?;
                 Kind::Hls {
                     segmenter,
@@ -1172,6 +1173,7 @@ impl CliStream {
                 specs.clone(),
                 opts.segment_duration,
                 usize::MAX,
+                CLI_PENDING_LIMITS,
             )?),
             OutputFormat::Dash => Kind::Dash(Box::new(DashStream::new(
                 specs.clone(),
@@ -1484,7 +1486,7 @@ struct DashStream {
 impl DashStream {
     fn new(specs: Vec<TrackSpec>, movie_timescale: Timescale, opts: &Opts) -> CliResult<Self> {
         let target = Duration::from_secs(u64::from(opts.segment_duration.max(1)));
-        let segmenter = Segmenter::new(specs.clone(), movie_timescale, target)?;
+        let segmenter = Segmenter::new(specs.clone(), movie_timescale, target, CLI_PENDING_LIMITS)?;
         let anchor = choose_anchor(specs.iter().map(|spec| &spec.config))?;
         let anchor_ts = specs[anchor].timescale;
         let mut files = Vec::with_capacity(specs.len());
@@ -1742,6 +1744,27 @@ const CLI_TS_MAX_PES_UNIT_BYTES: core::num::NonZeroUsize =
         Some(bytes) => bytes,
         None => core::num::NonZeroUsize::MIN,
     };
+
+/// The CLI's un-cut sample bound per track: 60 s of an anchor at 120 frames a
+/// second, the figure the segmenters held before it became the caller's.
+const CLI_PENDING_MAX_SAMPLES: core::num::NonZeroUsize =
+    match core::num::NonZeroUsize::new(60 * 120) {
+        Some(samples) => samples,
+        None => core::num::NonZeroUsize::MIN,
+    };
+
+/// The CLI's un-cut byte bound per track: 512 MiB.
+const CLI_PENDING_MAX_BYTES: core::num::NonZeroUsize = match core::num::NonZeroUsize::new(512 << 20)
+{
+    Some(bytes) => bytes,
+    None => core::num::NonZeroUsize::MIN,
+};
+
+/// What every segmenter the CLI builds may hold un-cut per track.
+const CLI_PENDING_LIMITS: PendingLimits = PendingLimits {
+    max_samples: CLI_PENDING_MAX_SAMPLES,
+    max_bytes: CLI_PENDING_MAX_BYTES,
+};
 
 /// The CLI's Transport Stream bounds: a 64 MiB PES unit, 4 MiB of probe
 /// backlog per PID, 64 MiB across all PIDs and 4 MiB of payload for PIDs no

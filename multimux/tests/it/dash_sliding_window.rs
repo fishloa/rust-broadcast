@@ -118,6 +118,7 @@ async fn slide(output: Arc<dyn Output>, manifest_path: &str) {
         transmux::VIDEO_CLOCK_TIMESCALE,
         TARGET_DURATION,
         Duration::from_millis(u64::from(PART_MS)),
+        test_harness::pending_limits(),
     )
     .expect("segmenter");
     store.set_init(program, seg.init_segment().expect("init"));

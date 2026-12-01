@@ -75,7 +75,13 @@ fn video_track_b() -> TrackSpec {
 /// Timescale = 90_000 ticks/s; each sample is 45_000 ticks (0.5 s).
 /// Two sync samples → one cut (≥ target_ticks = 90_000).
 fn make_segmenter(track: TrackSpec) -> Segmenter {
-    Segmenter::new(vec![track], timescale(1000), Duration::from_secs(1)).unwrap()
+    Segmenter::new(
+        vec![track],
+        timescale(1000),
+        Duration::from_secs(1),
+        test_harness::pending_limits(),
+    )
+    .unwrap()
 }
 
 // ---------------------------------------------------------------------------

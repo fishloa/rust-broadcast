@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+
+- `segmenter::program::SegmenterLimits` and `segmenter::audio::AudioFollowerLimits` carry `pending: transmux::segmenter::PendingLimits`, the un-cut sample and byte bound of every segmenter they build (#4379).
 - `segmenter::program::SegmenterConfig` no longer implements `Default`: `SegmenterConfig::new(SegmenterLimits)` takes the IDR-hold byte cap, the start-gate valve, the caption scan window, the pump batch size and the pending-publish bounds from the caller (`PUMP_BATCH_ITEMS` is gone). `AudioFollower::try_new` takes `AudioFollowerLimits` and `SubtitleFollower::try_new` takes `PublishQueueLimits`; `publish_queue::{PENDING_PUBLISH_QUEUE_CAP, PENDING_PUBLISH_MAX_WAIT}` are replaced by `PublishQueueLimits` and `drain_publish_queue` takes it. `file_source::probe_prefix` takes the caller's `max_prefix` (`PROBE_PREFIX_MAX` is gone) (#4380).
 - `ts_session`: `ProgramTracker::new` takes `HeldLimits` and `TsIngestSession::new` takes `TsSessionLimits` (demuxer bounds, `HeldLimits`, `silent_pid_settle`); `ProgramTracker` no longer implements `Default` and `MAX_HELD_SAMPLES`, `MAX_HELD_BYTES` and `SILENT_PID_SETTLE` are gone: the pre-programme hold and the silent-PID wait are the caller's (#4380).
 - The whole-file playout reference path is gone from `file_source` (`FileIngestSession`, `ParsedFile`, `ParsedTrack`, `PublishItem`, `probe_and_demux`, `demux_identified`): it holds every sample of a file in memory and only tests used it, so it moved to `test_harness::file_playout`. `file_source::{ADJACENT_PAIR_LEN, ticks_to_duration}` are public for it. The `bounded_input` guard bans the names in production source (#4353).

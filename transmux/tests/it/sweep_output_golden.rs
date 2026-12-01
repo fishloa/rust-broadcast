@@ -678,6 +678,7 @@ fn fragment_writer_outputs_are_unchanged() {
         Duration::from_secs(2),
         5,
         transmux::segment_log::LogCapacity::Unbounded,
+        test_harness::pending_limits(),
     )
     .unwrap();
     let chunks = crate::packagers::drive_samples(&mut ll, &media).unwrap();

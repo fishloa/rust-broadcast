@@ -64,9 +64,14 @@ struct Outcome {
 }
 
 fn run(v: &Video, stream: &[Sample], bound: Option<Duration>) -> Outcome {
-    let mut seg = StreamingTsHlsSegmenter::new(vec![v.spec.clone()], TARGET_SECS, usize::MAX)
-        .expect("segmenter")
-        .with_cut_policy(SegmentCutPolicy::IdrOnly);
+    let mut seg = StreamingTsHlsSegmenter::new(
+        vec![v.spec.clone()],
+        TARGET_SECS,
+        usize::MAX,
+        test_harness::pending_limits(),
+    )
+    .expect("segmenter")
+    .with_cut_policy(SegmentCutPolicy::IdrOnly);
     if let Some(bound) = bound {
         seg = seg.with_idr_fallback(bound);
     }
