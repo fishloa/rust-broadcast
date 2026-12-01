@@ -80,7 +80,8 @@ use broadcast_hls::{
     MediaPlaylist, MediaSegment, PartSpec, Variant, cenc_ext_x_key,
 };
 use serde_json::Value;
-use transmux::cli::{Opts, Output, OutputFormat, run_bytes};
+use test_harness::cli_run::{Output, run_bytes};
+use transmux::cli::{Opts, OutputFormat};
 
 /// Hard deadline for a `--version` availability probe.
 /// Margin added to the validator's own `-t` timeout to form the hard kill

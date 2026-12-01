@@ -7,7 +7,8 @@
 //! asserts the typed error rather than skipping.
 #![cfg(feature = "cli")]
 
-use transmux::cli::{CliError, Opts, Output, OutputFormat, run_bytes};
+use test_harness::cli_run::{Output, run_bytes};
+use transmux::cli::{CliError, Opts, OutputFormat};
 use transmux::error::Error;
 
 /// Every output format the CLI writes.

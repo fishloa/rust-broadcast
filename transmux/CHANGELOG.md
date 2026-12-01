@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- The CLI core streams (#4354): `cli::Emit` (the output sink), `cli::run_seekable`, `cli::run_forward` and `cli::run_seekable_with(reader, container, total_len, opts, emit, transform, hold_limit)` are public; the whole-input, whole-output `cli::run_bytes`, `cli::run_bytes_with` and `cli::Output` are deleted and live on as test bridges in `test-harness` (`cli_run`). A `bounded_input` guard bans the names from production source.
 - `TsDemuxLimits::new` takes a fifth argument, `max_degraded_events`, and `StreamingTsDemux::with_max_degraded_events` is deleted: the cap on queued `InputDegraded` events is a required field, never unbounded (#4378). The `transmux` binary and `media-doctor` hold 1,048,576.
 - The un-cut hold of every segmenter is the caller's (#4379): `segmenter::PendingLimits { max_samples, max_bytes }` (no `Default`) is a required last argument of `Segmenter::new`, `StreamingTsHlsSegmenter::new`/`with_start_sequence`, `LlHlsSegmenter::with_part_target`/`with_part_target_at`, `LlSegmenter::new`, `SmoothSegmenter::new` and `Repackage::new`; `segmenter::MAX_PENDING_SAMPLES_PER_TRACK` is deleted. The bound now covers coded bytes as well as samples; a track with an empty buffer always accepts one sample. The `transmux` binary holds 7200 samples and 512 MiB as `CLI_PENDING_LIMITS`.
 - `Repackage::trim(start, end, max_hold_bytes)` takes the cap on the window's hold; `Repackage::window_hold` and the unbounded default are removed (#4378).

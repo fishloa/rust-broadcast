@@ -624,25 +624,8 @@ const MAX_INTERLEAVE_BYTES: u64 = 16 * 1024 * 1024;
 /// as settled (FLV declares no track set up front).
 const FLV_TRACK_SETTLE_BYTES: u64 = 1024 * 1024;
 
-/// The packaged output of a run: raw bytes for binary formats, or (for HLS/DASH)
-/// a text manifest plus the referenced media segments.
-#[derive(Debug)]
-#[non_exhaustive]
-pub enum Output {
-    /// A single binary artifact (CMAF, TS, progressive MP4).
-    Bytes(Vec<u8>),
-    /// A text manifest/playlist plus its referenced media segments
-    /// (`(filename, bytes)`). The manifest is written to the `-o` path; each
-    /// segment is written alongside it under its own name.
-    Manifest {
-        /// The playlist / MPD text.
-        text: String,
-        /// The referenced media segments as `(file_name, bytes)`.
-        segments: Vec<(String, Vec<u8>)>,
-    },
-}
-
-/// Options for [`run_bytes`] (the testable core, decoupled from clap and I/O).
+/// Options for a run (decoupled from clap and I/O): the streaming entry points
+/// [`run_seekable`], [`run_seekable_with`] and [`run_forward`] take them.
 #[derive(Debug, Clone)]
 pub struct Opts {
     /// The output packaging format.
@@ -675,80 +658,37 @@ impl Default for Opts {
     }
 }
 
-/// Where a run's `MuxOutput` goes as it arrives.
-trait Emit {
+/// Where a run's output goes as it arrives.
+///
+/// A run never holds its output: each chunk is handed to the sink as the mux
+/// stage produces it, so a sink that writes to a file, a socket or a hasher
+/// keeps the run's memory independent of the output size. A sink that collects
+/// everything (a test bridge) pays that memory itself.
+pub trait Emit {
     /// Append to the single binary output stream.
+    ///
+    /// # Errors
+    /// The sink's own failure, as a [`CliError`].
     fn append(&mut self, bytes: &[u8]) -> CliResult<()>;
-    /// Write at an absolute byte offset (progressive MP4 only).
+    /// Write at an absolute byte offset (progressive MP4 only, and only when
+    /// [`Emit::seekable`] is true).
+    ///
+    /// # Errors
+    /// The sink's own failure, as a [`CliError`].
     fn patch(&mut self, offset: u64, bytes: &[u8]) -> CliResult<()>;
     /// Write a named file beside the main output (a segment or init file).
+    ///
+    /// # Errors
+    /// The sink's own failure, as a [`CliError`].
     fn side(&mut self, name: &str, bytes: &[u8]) -> CliResult<()>;
     /// Write the run's text manifest.
+    ///
+    /// # Errors
+    /// The sink's own failure, as a [`CliError`].
     fn text(&mut self, text: &str) -> CliResult<()>;
-    /// Whether [`Emit::patch`] can work here.
+    /// Whether [`Emit::patch`] can work here; a progressive MP4 run is refused
+    /// with [`CliError::ProgressiveNeedsSeekableOutput`] when it cannot.
     fn seekable(&self) -> bool;
-}
-
-/// An in-memory [`Emit`] for [`run_bytes`].
-#[derive(Default)]
-struct MemoryEmit {
-    main: Vec<u8>,
-    side: Vec<(String, Vec<u8>)>,
-    text: Option<String>,
-}
-
-impl MemoryEmit {
-    fn output(self) -> Output {
-        match self.text {
-            Some(text) => Output::Manifest {
-                text,
-                segments: self.side,
-            },
-            None => Output::Bytes(self.main),
-        }
-    }
-}
-
-impl Emit for MemoryEmit {
-    fn append(&mut self, bytes: &[u8]) -> CliResult<()> {
-        self.main.extend_from_slice(bytes);
-        Ok(())
-    }
-
-    fn patch(&mut self, offset: u64, bytes: &[u8]) -> CliResult<()> {
-        let start = usize::try_from(offset).map_err(|_| {
-            crate::Error::InvalidInput("progressive: offset exceeds the address space")
-        })?;
-        let end = start
-            .checked_add(bytes.len())
-            .ok_or(crate::Error::InvalidInput(
-                "progressive: write overflows the address space",
-            ))?;
-        if self.main.len() < end {
-            self.main.resize(end, 0);
-        }
-        self.main
-            .get_mut(start..end)
-            .ok_or(crate::Error::InvalidInput(
-                "progressive: write outside the file",
-            ))?
-            .copy_from_slice(bytes);
-        Ok(())
-    }
-
-    fn side(&mut self, name: &str, bytes: &[u8]) -> CliResult<()> {
-        self.side.push((name.to_string(), bytes.to_vec()));
-        Ok(())
-    }
-
-    fn text(&mut self, text: &str) -> CliResult<()> {
-        self.text = Some(text.to_string());
-        Ok(())
-    }
-
-    fn seekable(&self) -> bool {
-        true
-    }
 }
 
 /// A file [`Emit`]: the main artifact at `main_path`, side files in its parent
@@ -2287,69 +2227,6 @@ fn hex_bytes(text: &str) -> Option<bytes::Bytes> {
 // The run drivers
 // ---------------------------------------------------------------------------
 
-/// Demux, interleave and mux `input` (container autodetected) into `opts.format`.
-/// Pure function over bytes: no filesystem access, so it is the unit under test.
-pub fn run_bytes(input: &[u8], opts: &Opts) -> CliResult<Output> {
-    let container = detect_container(input)?;
-    let mut cursor = std::io::Cursor::new(input);
-    let mut emit = MemoryEmit::default();
-    run_seekable(
-        &mut cursor,
-        container,
-        u64::try_from(input.len()).ok(),
-        opts,
-        &mut emit,
-        no_keys(),
-    )?;
-    Ok(emit.output())
-}
-
-/// [`run_bytes`] with `transform` inserted between the demuxer and the mux
-/// stage.
-///
-/// The caller supplies the stage; this assembly supplies the seam. The
-/// transform is fed every demux event for the tracks `opts` keeps, and its
-/// output is held until it has re-announced each of them, so the muxer's init
-/// segment, PMT or media playlist describes the transform's tracks rather than
-/// the source's. A track the caller dropped with [`Opts::tracks`] never reaches
-/// the transform.
-///
-/// It is the same assembly the binary uses for its own optional
-/// `--decrypt` stage: a stage the caller owns, standing between the demux
-/// events and the mux path. A progressive output replays the input twice
-/// against a recorded sample plan, so it cannot take a transform and says so.
-/// `hold_limit` is the most the chain holds before the transform has
-/// re-announced its tracks (see [`MuxChain::new`]).
-///
-/// # Errors
-/// [`CliError::TransformNeedsReplayableInput`] for a progressive output;
-/// otherwise as [`run_bytes`], plus the transform's own errors and
-/// [`crate::Error::TransformHoldExceeded`].
-pub fn run_bytes_with<T>(
-    input: &[u8],
-    opts: &Opts,
-    transform: T,
-    hold_limit: u64,
-) -> CliResult<Output>
-where
-    T: for<'a> Stage<In<'a> = MuxInput, Out = MuxInput, Error = crate::Error> + 'static,
-{
-    let container = detect_container(input)?;
-    let mut cursor = std::io::Cursor::new(input);
-    let mut emit = MemoryEmit::default();
-    run_seekable_with(
-        &mut cursor,
-        container,
-        u64::try_from(input.len()).ok(),
-        opts,
-        &mut emit,
-        no_keys(),
-        transform,
-        hold_limit,
-    )?;
-    Ok(emit.output())
-}
-
 /// A demux-to-mux stage chain over one run: the caller's transform, the
 /// mux stage built from the transform's track set, and the decode-order
 /// interleave between them.
@@ -2427,7 +2304,7 @@ where
 }
 
 /// Run over a seekable input.
-fn run_seekable<R: Read + Seek>(
+fn run_seekable_keyed<R: Read + Seek>(
     reader: &mut R,
     container: Container,
     total_len: Option<u64>,
@@ -2457,29 +2334,73 @@ fn run_seekable<R: Read + Seek>(
     stream.finish(emit)
 }
 
-/// [`run_seekable`] with the caller's transform in the path.
-fn run_seekable_with<R: Read + Seek, T>(
+/// Stream a seekable input through the hub into `emit`, holding no whole
+/// input and no whole output.
+///
+/// `total_len` is the input's length when the caller knows it. `container` is
+/// what [`detect_container`] reported for the input's first bytes. A
+/// progressive output replays the input, so it needs a seekable `reader` and a
+/// seekable `emit`.
+///
+/// # Errors
+/// A [`CliError`] for an unusable input or output, a refused combination, or
+/// the sink's own failure.
+pub fn run_seekable<R: Read + Seek>(
     reader: &mut R,
     container: Container,
     total_len: Option<u64>,
     opts: &Opts,
     emit: &mut dyn Emit,
-    keys: DecryptKeys,
+) -> CliResult<()> {
+    run_seekable_keyed(reader, container, total_len, opts, emit, no_keys())
+}
+
+/// Stream a forward-only input through the hub into `emit`.
+///
+/// A progressive output needs a replayable input and is refused with
+/// [`crate::Error::ProgressiveNeedsReplayableInput`].
+///
+/// # Errors
+/// As [`run_seekable`].
+pub fn run_forward<R: Read>(
+    reader: &mut R,
+    container: Container,
+    opts: &Opts,
+    emit: &mut dyn Emit,
+) -> CliResult<()> {
+    run_forward_keyed(reader, container, opts, emit, no_keys())
+}
+
+/// [`run_seekable`] with the caller's transform between the demuxer and the
+/// mux stage.
+///
+/// The caller supplies the stage; this assembly supplies the seam. The
+/// transform is fed every demux event for the tracks `opts` keeps, and its
+/// output is held until it has re-announced each of them, so the muxer's init
+/// segment, PMT or media playlist describes the transform's tracks rather than
+/// the source's. A track the caller dropped with [`Opts::tracks`] never reaches
+/// the transform. `hold_limit` is the most the chain holds before the
+/// transform has re-announced its tracks (see [`MuxChain::new`]).
+///
+/// A progressive output replays the input twice against a recorded sample
+/// plan, so it cannot take a transform.
+///
+/// # Errors
+/// [`CliError::TransformNeedsReplayableInput`] for a progressive output;
+/// otherwise as [`run_seekable`], plus the transform's own errors and
+/// [`crate::Error::TransformHoldExceeded`].
+pub fn run_seekable_with<R: Read + Seek, T>(
+    reader: &mut R,
+    container: Container,
+    total_len: Option<u64>,
+    opts: &Opts,
+    emit: &mut dyn Emit,
     transform: T,
     hold_limit: u64,
 ) -> CliResult<()>
 where
     T: for<'a> Stage<In<'a> = MuxInput, Out = MuxInput, Error = crate::Error>,
 {
-    #[cfg(feature = "cenc")]
-    if container == Container::WebM && keys.is_some() {
-        return Err(crate::Error::InvalidInput(
-            "--decrypt only applies to CENC-protected MP4/CMAF input",
-        )
-        .into());
-    }
-    #[cfg(not(feature = "cenc"))]
-    let _ = keys;
     if opts.format == OutputFormat::Progressive {
         return Err(CliError::TransformNeedsReplayableInput);
     }
@@ -2492,8 +2413,7 @@ where
     transformed.finish(opts, emit)
 }
 
-/// Run over a forward-only input.
-fn run_forward<R: Read>(
+fn run_forward_keyed<R: Read>(
     reader: &mut R,
     container: Container,
     opts: &Opts,
@@ -2945,7 +2865,7 @@ pub fn run(args: Args) -> CliResult<(Container, OutputFormat)> {
             pos: 0,
             inner: stdin,
         };
-        run_forward(&mut reader, container, &opts, &mut *emit, keys)?;
+        run_forward_keyed(&mut reader, container, &opts, &mut *emit, keys)?;
     } else {
         let mut file = File::open(&in_path)?;
         let len = file.metadata().ok().map(|metadata| metadata.len());
@@ -2959,7 +2879,7 @@ pub fn run(args: Args) -> CliResult<(Container, OutputFormat)> {
             .into());
         }
         rewind(&mut file)?;
-        run_seekable(&mut file, container, len, &opts, &mut *emit, keys)?;
+        run_seekable_keyed(&mut file, container, len, &opts, &mut *emit, keys)?;
     }
     Ok((container, format))
 }

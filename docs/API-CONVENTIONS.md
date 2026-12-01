@@ -29,7 +29,7 @@ Binding for every public API in the workspace. New code follows them; a lane tha
 - **Every limit is the caller's.** A hostile-input cap (bytes, counts, depth) and a buffering hold (how much a stage keeps before back-pressure) are both supplied by the caller: a `*Limits` type in a library crate has no `Default`, its constructor takes every limit, and no field uses `Option` to mean "unlimited" by default. Exceeding a limit is `broadcast_core::error::LimitExceeded` (checked with `len::check_limit` before anything is allocated). The application crates (`multimux`, `multimux-cli`, the CLIs in `transmux::cli`, `media-doctor`'s CLI, `dvb-tools`, `ts-fix`, `demo`) keep their own documented numbers and pass them in.
 - One constructor per role (client/server/listener) taking that config.
 - One shared type per concept across crates (timeouts, backoff, UDP options).
-- A caller-owned stage inserted into an existing assembly is a **per-call parameter**, not a builder field (`Repackage::run_transformed(fmp4, transform)`, `cli::run_bytes_with(input, opts, transform)`), so the configured driver keeps `Clone` and one instance serves several inputs. The bound on what the stage may hold is the caller's (`*_limit`), never a library-chosen number.
+- A caller-owned stage inserted into an existing assembly is a **per-call parameter**, not a builder field (`Repackage::run_transformed(fmp4, transform)`, `cli::run_seekable_with(reader, container, total_len, opts, emit, transform, hold_limit)`), so the configured driver keeps `Clone` and one instance serves several inputs. The bound on what the stage may hold is the caller's (`*_limit`), never a library-chosen number.
 
 ## Best-effort reading
 

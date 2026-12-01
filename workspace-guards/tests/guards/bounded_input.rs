@@ -49,8 +49,9 @@ const PATH_NEEDLES: &[&str] = &[
     "transmux::ir::Track",
 ];
 
-/// The whole-file playout reference path, which lives in `test_harness` and
-/// holds every sample of a file in memory.
+/// The whole-file playout reference path and the whole-input/whole-output CLI
+/// bridge (`run_bytes*`), which live in `test_harness` and hold every sample
+/// or every output byte in memory.
 const WHOLE_FILE_WORDS: &[&str] = &[
     "probe_and_demux",
     "demux_identified",
@@ -58,6 +59,9 @@ const WHOLE_FILE_WORDS: &[&str] = &[
     "FileIngestSession",
     "ParsedFile",
     "ParsedTrack",
+    "run_bytes",
+    "run_bytes_with",
+    "MemoryEmit",
 ];
 
 /// A public function taking the whole input as `source: &[u8]` (the
