@@ -50,6 +50,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
+use std::num::NonZeroUsize;
 use transmux::{ProgramNumber, TrackId};
 
 use crate::ingress::{IngestSession, ProgramId, SessionEvent};
@@ -62,14 +63,40 @@ use transmux::{DemuxEvent, StreamingTsDemux, TsDemuxLimits};
 /// Largest read a transport should hand [`TsIngestSession::feed`] at a time; the session's [`Demand`].
 pub const MAX_TS_READ: usize = 65_536;
 
-/// Most samples [`ProgramTracker`] holds for tracks the demux has announced
-/// but whose programme is not yet announced (before the first
-/// `TracksResolved`). See [`ProgramTracker`]'s "Pre-resolution backlog".
-pub const MAX_HELD_SAMPLES: usize = 65_536;
+/// The caller's bound on the samples [`ProgramTracker`] holds for tracks the
+/// demux has announced but whose programme is not yet announced (before the
+/// first `TracksResolved`); see [`ProgramTracker`]'s "Pre-resolution backlog".
+/// Whichever of the two caps is hit first applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeldLimits {
+    /// Most samples held.
+    pub samples: NonZeroUsize,
+    /// Most sample payload bytes held.
+    pub bytes: usize,
+}
 
-/// Most sample payload bytes [`ProgramTracker`] holds in that pre-resolution
-/// backlog (64 MiB). Whichever of the two caps is hit first applies.
-pub const MAX_HELD_BYTES: usize = 64 * 1024 * 1024;
+/// The caller's bounds of a [`TsIngestSession`]: the demuxer's, the
+/// pre-resolution backlog's, and how long a declared-but-silent PID is waited
+/// for.
+#[derive(Debug, Clone, Copy)]
+pub struct TsSessionLimits {
+    /// The Transport Stream demuxer's bounds: the PES ceiling, the probe
+    /// backlogs and the unattributed buffer. A transport whose bytes arrive
+    /// over a network sets a PES ceiling and gets the demux's
+    /// `BudgetExceeded` event for an access unit above it.
+    pub demux: TsDemuxLimits,
+    /// The backlog held ahead of the programme announcement.
+    pub held: HeldLimits,
+    /// Arrival time after the first byte of input past which a PID the PMT
+    /// declares but that has sent no payload packet is treated as absent
+    /// rather than late ([`StreamingTsDemux::release_silent_heads`]). Without
+    /// it such a PID holds every track, and with them `NewProgram`, back until
+    /// the demuxer's own input bound is reached: never, on a low-bitrate SPTS.
+    /// Bounded by time, not bytes, so the wait does not scale with the
+    /// bitrate. A silent PID that does send later is announced by a later
+    /// `TrackAdded`, so nothing is lost.
+    pub silent_pid_settle: std::time::Duration,
+}
 
 /// Translates [`transmux::DemuxEvent`]s into [`SessionEvent`]s and tracks
 /// which [`ProgramId`] owns each `track_id` — a plain, byte-free state
@@ -101,7 +128,7 @@ pub const MAX_HELD_BYTES: usize = 64 * 1024 * 1024;
 /// track that was already announced are held; a sample for a track the demux
 /// never announced is still dropped.
 ///
-/// The hold is bounded by [`MAX_HELD_SAMPLES`] / [`MAX_HELD_BYTES`]. On
+/// The hold is bounded by the caller's [`HeldLimits`]. On
 /// overflow (a head that never resolves, with other tracks flowing) the
 /// **oldest** held sample is dropped and counted in the
 /// backlog-drop observer ([`ProgramTracker::with_backlog_drop_observer`]), so the newest media (the
@@ -119,6 +146,7 @@ pub const MAX_HELD_BYTES: usize = 64 * 1024 * 1024;
 /// tracks. The track set is closed there: a later `TrackAdded` is ignored
 /// and its samples are dropped.
 pub struct ProgramTracker {
+    held_limits: HeldLimits,
     /// Samples for announced-but-not-yet-programmed tracks, oldest first.
     held: VecDeque<(TrackId, Sample)>,
     held_bytes: usize,
@@ -148,17 +176,12 @@ struct PerProgram {
     track_specs: BTreeMap<TrackId, TrackSpec>,
 }
 
-impl Default for ProgramTracker {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl ProgramTracker {
     /// Starts with [`SessionEvent::Established`] already queued — see the
-    /// module doc.
-    pub fn new() -> Self {
+    /// module doc. The pre-resolution backlog is bounded by `held`.
+    pub fn new(held: HeldLimits) -> Self {
         ProgramTracker {
+            held_limits: held,
             held: VecDeque::new(),
             held_bytes: 0,
             pending: VecDeque::from(vec![SessionEvent::Established]),
@@ -374,7 +397,9 @@ impl ProgramTracker {
         self.held_bytes += sample.data.len();
         self.held.push_back((track_id, sample));
         let mut dropped = 0u64;
-        while self.held.len() > MAX_HELD_SAMPLES || self.held_bytes > MAX_HELD_BYTES {
+        while self.held.len() > self.held_limits.samples.get()
+            || self.held_bytes > self.held_limits.bytes
+        {
             let Some((_, old)) = self.held.pop_front() else {
                 break;
             };
@@ -431,21 +456,11 @@ pub struct TsIngestSession {
     tracker: ProgramTracker,
     first_fed_at: Option<Timestamp>,
     silent_heads_released: bool,
+    silent_pid_settle: std::time::Duration,
     /// Stream defects the demuxer reported, waiting for
     /// [`take_reader_errors`](Self::take_reader_errors).
     reader_errors: std::collections::VecDeque<std::sync::Arc<crate::file_source::FileReaderError>>,
 }
-
-/// Arrival time after the first byte of input past which a PID the PMT
-/// declares but that has sent no payload packet is treated as absent rather
-/// than late ([`StreamingTsDemux::release_silent_heads`]). Without this bound
-/// such a PID holds every track, and with them `NewProgram`, back until
-/// 4 MiB of input has arrived (`STUCK_HEAD_INPUT_PACKETS`): never, on a
-/// low-bitrate SPTS. Bounded by time, not bytes, so the wait does not scale
-/// with the bitrate. A silent PID that does send later is announced by a
-/// later `TrackAdded`, so nothing is lost; one second is the same order as
-/// the settle `broadcast-client` allows a freshly joined stream.
-pub const SILENT_PID_SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
 
 impl TsIngestSession {
     /// Call `observer` with the number of samples dropped when the
@@ -457,17 +472,15 @@ impl TsIngestSession {
         self
     }
 
-    /// Construct a fresh session bounded by the caller's demuxer `limits`
-    /// (the PES ceiling, the probe backlogs and the unattributed buffer); a
-    /// transport whose bytes arrive over a network sets a PES ceiling and
-    /// gets the demux's `BudgetExceeded` event for an access unit above it.
-    /// Performs no I/O.
-    pub fn new(limits: TsDemuxLimits) -> Self {
+    /// Construct a fresh session bounded by the caller's `limits`. Performs
+    /// no I/O.
+    pub fn new(limits: TsSessionLimits) -> Self {
         TsIngestSession {
-            demux: StreamingTsDemux::new(limits),
-            tracker: ProgramTracker::new(),
+            demux: StreamingTsDemux::new(limits.demux),
+            tracker: ProgramTracker::new(limits.held),
             first_fed_at: None,
             silent_heads_released: false,
+            silent_pid_settle: limits.silent_pid_settle,
             reader_errors: std::collections::VecDeque::new(),
         }
     }
@@ -514,7 +527,7 @@ impl Stage for TsIngestSession {
             self.demux.feed(input)?;
             self.drain_demux();
             let first = *self.first_fed_at.get_or_insert(now);
-            if !self.silent_heads_released && now.saturating_sub(first) >= SILENT_PID_SETTLE {
+            if !self.silent_heads_released && now.saturating_sub(first) >= self.silent_pid_settle {
                 self.silent_heads_released = true;
                 self.demux.release_silent_heads()?;
                 self.drain_demux();
@@ -581,6 +594,33 @@ pub mod test_support {
 
     fn nz(n: usize) -> NonZeroUsize {
         NonZeroUsize::new(n).expect("test capacity must be non-zero")
+    }
+
+    /// The samples a test's [`HeldLimits`] allows.
+    pub const HELD_SAMPLES: usize = 65_536;
+
+    /// The payload bytes a test's [`HeldLimits`] allows.
+    pub const HELD_BYTES: usize = 64 * 1024 * 1024;
+
+    /// How long a test's session waits for a silent PID.
+    pub const SILENT_PID_SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
+
+    /// Backlog bounds large enough that no test reaches them by accident.
+    pub fn held_limits() -> super::HeldLimits {
+        super::HeldLimits {
+            samples: nz(HELD_SAMPLES),
+            bytes: HELD_BYTES,
+        }
+    }
+
+    /// Session bounds around `demux`, with [`held_limits`] and
+    /// [`crate::ts_session::test_support::SILENT_PID_SETTLE`].
+    pub fn session_limits(demux: transmux::TsDemuxLimits) -> super::TsSessionLimits {
+        super::TsSessionLimits {
+            demux,
+            held: held_limits(),
+            silent_pid_settle: crate::ts_session::test_support::SILENT_PID_SETTLE,
+        }
     }
 
     /// Mux a whole `Media` through one TS muxer stage, collecting its bytes.
@@ -745,7 +785,7 @@ mod tests {
     #[test]
     fn mpts_programs_announced_in_ascending_program_number_order() {
         for _ in 0..200 {
-            let mut tracker = ProgramTracker::new();
+            let mut tracker = ProgramTracker::new(crate::ts_session::test_support::held_limits());
             // Arrival order deliberately not sorted.
             for (pn, tid) in [(300u16, 31u32), (100, 11), (200, 21), (100, 12)] {
                 tracker.handle(DemuxEvent::TrackAdded(
@@ -783,7 +823,7 @@ mod tests {
     #[test]
     fn mid_stream_tracks_changed_is_ordered() {
         for _ in 0..200 {
-            let mut tracker = ProgramTracker::new();
+            let mut tracker = ProgramTracker::new(crate::ts_session::test_support::held_limits());
             for (pn, tid) in [(100u16, 11u32), (200, 21), (300, 31)] {
                 tracker.handle(DemuxEvent::TrackAdded(
                     track_spec(TrackId::new(tid)).with_program(ProgramNumber::new(pn)),
@@ -826,7 +866,7 @@ mod tests {
 
     #[test]
     fn first_tracks_resolved_mints_program_zero() {
-        let mut tracker = ProgramTracker::new();
+        let mut tracker = ProgramTracker::new(crate::ts_session::test_support::held_limits());
         tracker.handle(DemuxEvent::TrackAdded(track_spec(TrackId::new(1))));
         tracker.handle(DemuxEvent::tracks_resolved(0));
         assert!(matches!(tracker.poll(), Some(SessionEvent::Established)));
@@ -853,7 +893,7 @@ mod tests {
     /// the sample routes to a new program, not the first one.
     #[test]
     fn late_track_added_joins_the_same_program_not_a_new_one() {
-        let mut tracker = ProgramTracker::new();
+        let mut tracker = ProgramTracker::new(crate::ts_session::test_support::held_limits());
         tracker.handle(DemuxEvent::TrackAdded(track_spec(TrackId::new(1))));
         tracker.handle(DemuxEvent::tracks_resolved(0));
         let _established = tracker.poll();
@@ -899,7 +939,7 @@ mod tests {
     /// dropped, not panicked on or misrouted.
     #[test]
     fn sample_for_unannounced_track_is_dropped() {
-        let mut tracker = ProgramTracker::new();
+        let mut tracker = ProgramTracker::new(crate::ts_session::test_support::held_limits());
         tracker.handle(DemuxEvent::sample(TrackId::new(42), sample_at(0x01)));
         assert!(matches!(tracker.poll(), Some(SessionEvent::Established)));
         assert!(
@@ -913,7 +953,7 @@ mod tests {
     /// emits `TracksChanged` without the removed track.
     #[test]
     fn removed_track_vanishes_from_tracks_changed() {
-        let mut tracker = ProgramTracker::new();
+        let mut tracker = ProgramTracker::new(crate::ts_session::test_support::held_limits());
         tracker.handle(DemuxEvent::TrackAdded(track_spec(TrackId::new(1))));
         tracker.handle(DemuxEvent::TrackAdded(track_spec(TrackId::new(2))));
         tracker.handle(DemuxEvent::tracks_resolved(0));
@@ -979,7 +1019,9 @@ mod tests {
         use transmux::ll_hls::LlHlsSegmenter;
 
         let mut driver = IngestDriver::new(
-            TsIngestSession::new(test_harness::collect::ts_limits()),
+            TsIngestSession::new(crate::ts_session::test_support::session_limits(
+                test_harness::collect::ts_limits(),
+            )),
             crate::IngestConfig::new(handshake()).with_trunk(trunk_config()),
         );
 
@@ -1144,7 +1186,9 @@ mod tests {
         use test_support::{handshake, trunk_config};
 
         let ts = stalled_head_ts_bytes();
-        let mut session = TsIngestSession::new(test_harness::collect::ts_limits());
+        let mut session = TsIngestSession::new(crate::ts_session::test_support::session_limits(
+            test_harness::collect::ts_limits(),
+        ));
         session
             .feed(&ts, Timestamp::ZERO)
             .expect("TS feed is infallible");
@@ -1171,7 +1215,9 @@ mod tests {
 
         // And through the driver: the programme's Trunk exists.
         let mut driver = IngestDriver::new(
-            TsIngestSession::new(test_harness::collect::ts_limits()),
+            TsIngestSession::new(crate::ts_session::test_support::session_limits(
+                test_harness::collect::ts_limits(),
+            )),
             crate::IngestConfig::new(handshake()).with_trunk(trunk_config()),
         );
         driver.feed(&ts, Timestamp::ZERO);
@@ -1221,7 +1267,9 @@ mod tests {
     /// way: a `Sample` never precedes its program's `NewProgram`, and a
     /// sample's track is one the program announced.
     fn session_samples(ts: &[u8], finish: bool) -> TrackSamples {
-        let mut session = TsIngestSession::new(test_harness::collect::ts_limits());
+        let mut session = TsIngestSession::new(crate::ts_session::test_support::session_limits(
+            test_harness::collect::ts_limits(),
+        ));
         session.feed(ts, Timestamp::ZERO).expect("infallible");
         if finish {
             session.finish().expect("infallible");
@@ -1342,7 +1390,9 @@ mod tests {
         let mut damaged = bytes.clone();
         damaged.drain(victim..victim + 2 * TS_PACKET);
 
-        let mut session = TsIngestSession::new(test_harness::collect::ts_limits());
+        let mut session = TsIngestSession::new(crate::ts_session::test_support::session_limits(
+            test_harness::collect::ts_limits(),
+        ));
         session.feed(&damaged, Timestamp::ZERO).expect("infallible");
         session.finish().expect("infallible");
         let mut events = Vec::new();
@@ -1400,7 +1450,9 @@ mod tests {
     fn finish_announces_programme_for_a_silent_declared_pid_synthetic() {
         let ts = stalled_head_ts_bytes_n(100);
         // Before finish nothing is announced (the premise of the bug).
-        let mut session = TsIngestSession::new(test_harness::collect::ts_limits());
+        let mut session = TsIngestSession::new(crate::ts_session::test_support::session_limits(
+            test_harness::collect::ts_limits(),
+        ));
         session.feed(&ts, Timestamp::ZERO).expect("infallible");
         let mut announced_before = false;
         while let Some(ev) = session.poll() {
@@ -1419,7 +1471,9 @@ mod tests {
     #[test]
     fn finish_twice_emits_nothing_more() {
         let ts = stalled_head_ts_bytes_n(100);
-        let mut session = TsIngestSession::new(test_harness::collect::ts_limits());
+        let mut session = TsIngestSession::new(crate::ts_session::test_support::session_limits(
+            test_harness::collect::ts_limits(),
+        ));
         session.feed(&ts, Timestamp::ZERO).expect("infallible");
         session.finish().expect("infallible");
         let mut first = 0usize;
@@ -1455,7 +1509,7 @@ mod tests {
     /// follows them. Samples for a never-announced track are still dropped.
     #[test]
     fn pre_resolution_samples_flush_in_order_after_new_program() {
-        let mut tracker = ProgramTracker::new();
+        let mut tracker = ProgramTracker::new(crate::ts_session::test_support::held_limits());
         tracker.handle(DemuxEvent::TrackAdded(track_spec(TrackId::new(1))));
         tracker.handle(DemuxEvent::sample(TrackId::new(1), sample_at(0x01)));
         tracker.handle(DemuxEvent::TrackAdded(track_spec(TrackId::new(2))));
@@ -1500,13 +1554,13 @@ mod tests {
         out
     }
 
-    /// The hold is bounded: past `MAX_HELD_SAMPLES` the OLDEST samples are
+    /// The hold is bounded: past `crate::ts_session::test_support::HELD_SAMPLES` the OLDEST samples are
     /// dropped and the newest survive, in order.
     #[test]
     fn held_backlog_is_bounded_by_count_dropping_oldest() {
-        let mut tracker = ProgramTracker::new();
+        let mut tracker = ProgramTracker::new(crate::ts_session::test_support::held_limits());
         tracker.handle(DemuxEvent::TrackAdded(track_spec(TrackId::new(1))));
-        let total = MAX_HELD_SAMPLES + 5;
+        let total = crate::ts_session::test_support::HELD_SAMPLES + 5;
         for i in 0..total {
             let s = Sample::new(vec![0x65], Some(i as i64), Some(i as i64), Some(1), true)
                 .expect("valid timing");
@@ -1514,19 +1568,45 @@ mod tests {
         }
         tracker.handle(DemuxEvent::tracks_resolved(0));
         let got = flushed_dts(&mut tracker);
-        assert_eq!(got.len(), MAX_HELD_SAMPLES);
+        assert_eq!(got.len(), crate::ts_session::test_support::HELD_SAMPLES);
         assert_eq!(got[0], 5, "the 5 oldest were dropped");
         assert_eq!(*got.last().unwrap(), total as i64 - 1, "newest kept");
         assert!(got.windows(2).all(|w| w[0] + 1 == w[1]), "order preserved");
     }
 
+    /// The caller's own small bounds are what the hold enforces.
+    #[test]
+    fn held_backlog_follows_the_callers_limits() {
+        const SAMPLES: usize = 3;
+        const SAMPLE_BYTES: usize = 10;
+        let held = HeldLimits {
+            samples: NonZeroUsize::new(SAMPLES).expect("non-zero"),
+            bytes: SAMPLES * SAMPLE_BYTES,
+        };
+        let mut tracker = ProgramTracker::new(held);
+        tracker.handle(DemuxEvent::TrackAdded(track_spec(TrackId::new(1))));
+        for i in 0..SAMPLES + 4 {
+            let s = Sample::new(
+                vec![0u8; SAMPLE_BYTES],
+                Some(i as i64),
+                Some(i as i64),
+                Some(1),
+                true,
+            )
+            .expect("valid timing");
+            tracker.handle(DemuxEvent::sample(TrackId::new(1), s));
+        }
+        tracker.handle(DemuxEvent::tracks_resolved(0));
+        assert_eq!(flushed_dts(&mut tracker), [4, 5, 6]);
+    }
+
     /// The byte cap bounds the hold independently of the sample count.
     #[test]
     fn held_backlog_is_bounded_by_bytes_dropping_oldest() {
-        let mut tracker = ProgramTracker::new();
+        let mut tracker = ProgramTracker::new(crate::ts_session::test_support::held_limits());
         tracker.handle(DemuxEvent::TrackAdded(track_spec(TrackId::new(1))));
         const MIB: usize = 1024 * 1024;
-        let total = MAX_HELD_BYTES / MIB + 3;
+        let total = crate::ts_session::test_support::HELD_BYTES / MIB + 3;
         for i in 0..total {
             let s = Sample::new(
                 vec![0u8; MIB],
@@ -1540,7 +1620,11 @@ mod tests {
         }
         tracker.handle(DemuxEvent::tracks_resolved(0));
         let got = flushed_dts(&mut tracker);
-        assert_eq!(got.len(), MAX_HELD_BYTES / MIB, "capped at the byte budget");
+        assert_eq!(
+            got.len(),
+            crate::ts_session::test_support::HELD_BYTES / MIB,
+            "capped at the byte budget"
+        );
         assert_eq!(got[0], 3, "the 3 oldest were dropped");
         assert_eq!(*got.last().unwrap(), total as i64 - 1);
     }
@@ -1574,7 +1658,7 @@ mod tests {
     /// announces the program's complete, updated track set.
     #[test]
     fn track_updated_announces_the_new_config() {
-        let mut tracker = ProgramTracker::new();
+        let mut tracker = ProgramTracker::new(crate::ts_session::test_support::held_limits());
         tracker.handle(DemuxEvent::TrackAdded(track_spec_sized(
             TrackId::new(1),
             640,
@@ -1626,7 +1710,7 @@ mod tests {
     /// the `NewProgram` carries the latest config.
     #[test]
     fn track_updated_before_resolution_replaces_the_buffered_spec() {
-        let mut tracker = ProgramTracker::new();
+        let mut tracker = ProgramTracker::new(crate::ts_session::test_support::held_limits());
         tracker.handle(DemuxEvent::TrackAdded(track_spec_sized(
             TrackId::new(1),
             640,
@@ -1656,7 +1740,7 @@ mod tests {
     /// removed track would still be routed.
     #[test]
     fn removed_track_stops_routing_its_samples() {
-        let mut tracker = ProgramTracker::new();
+        let mut tracker = ProgramTracker::new(crate::ts_session::test_support::held_limits());
         tracker.handle(DemuxEvent::TrackAdded(track_spec(TrackId::new(1))));
         tracker.handle(DemuxEvent::tracks_resolved(0));
         let _established = tracker.poll();
@@ -1682,7 +1766,7 @@ mod tests {
     /// Two distinct `program_number`s produce two distinct `ProgramId`s.
     #[test]
     fn mpts_two_programmes_produce_two_program_ids() {
-        let mut tracker = ProgramTracker::new();
+        let mut tracker = ProgramTracker::new(crate::ts_session::test_support::held_limits());
         // Program 1: track 1
         let mut spec1 = track_spec(TrackId::new(1));
         spec1.program_number = Some(ProgramNumber::new(100));
@@ -1710,7 +1794,7 @@ mod tests {
     /// that programme's `TracksChanged`, not a new one.
     #[test]
     fn mpts_mid_stream_track_joins_correct_programme() {
-        let mut tracker = ProgramTracker::new();
+        let mut tracker = ProgramTracker::new(crate::ts_session::test_support::held_limits());
         // Program 100: track 1
         let mut spec1 = track_spec(TrackId::new(1));
         spec1.program_number = Some(ProgramNumber::new(100));
@@ -1780,7 +1864,7 @@ mod tests {
     /// collapse into one `ProgramId`.
     #[test]
     fn spts_none_programme_works_as_before() {
-        let mut tracker = ProgramTracker::new();
+        let mut tracker = ProgramTracker::new(crate::ts_session::test_support::held_limits());
         tracker.handle(DemuxEvent::TrackAdded(track_spec(TrackId::new(1))));
         tracker.handle(DemuxEvent::TrackAdded(track_spec(TrackId::new(2))));
         tracker.handle(DemuxEvent::tracks_resolved(0));
@@ -1820,15 +1904,16 @@ mod tests {
     }
 
     /// The drop observer fires only when the pre-resolution backlog actually
-    /// evicts: exactly `MAX_HELD_SAMPLES` held samples drop nothing, one more
+    /// evicts: exactly `crate::ts_session::test_support::HELD_SAMPLES` held samples drop nothing, one more
     /// drops exactly the oldest.
     #[test]
     fn backlog_overflow_calls_the_drop_observer_only_on_eviction() {
         BACKLOG_DROPS.store(0, std::sync::atomic::Ordering::SeqCst);
         BACKLOG_DROP_CALLS.store(0, std::sync::atomic::Ordering::SeqCst);
-        let mut tracker = ProgramTracker::new().with_backlog_drop_observer(count_backlog_drops);
+        let mut tracker = ProgramTracker::new(crate::ts_session::test_support::held_limits())
+            .with_backlog_drop_observer(count_backlog_drops);
         tracker.handle(DemuxEvent::TrackAdded(track_spec(TrackId::new(1))));
-        for i in 0..MAX_HELD_SAMPLES {
+        for i in 0..crate::ts_session::test_support::HELD_SAMPLES {
             tracker.handle(DemuxEvent::sample(
                 TrackId::new(1),
                 timed_sample(i64::try_from(i).expect("fits")),
@@ -1847,7 +1932,9 @@ mod tests {
 
         tracker.handle(DemuxEvent::sample(
             TrackId::new(1),
-            timed_sample(i64::try_from(MAX_HELD_SAMPLES).expect("fits")),
+            timed_sample(
+                i64::try_from(crate::ts_session::test_support::HELD_SAMPLES).expect("fits"),
+            ),
         ));
         assert_eq!(
             BACKLOG_DROP_CALLS.load(std::sync::atomic::Ordering::SeqCst),
@@ -1862,11 +1949,11 @@ mod tests {
 
         tracker.handle(DemuxEvent::tracks_resolved(0));
         let got = flushed_dts(&mut tracker);
-        assert_eq!(got.len(), MAX_HELD_SAMPLES);
+        assert_eq!(got.len(), crate::ts_session::test_support::HELD_SAMPLES);
         assert_eq!(got[0], 1, "the oldest held sample was the one dropped");
         assert_eq!(
             *got.last().expect("non-empty"),
-            i64::try_from(MAX_HELD_SAMPLES).expect("fits")
+            i64::try_from(crate::ts_session::test_support::HELD_SAMPLES).expect("fits")
         );
     }
 
@@ -1875,9 +1962,9 @@ mod tests {
     /// and evict genuine media.
     #[test]
     fn unannounced_sample_never_consumes_the_backlog_budget() {
-        let mut tracker = ProgramTracker::new();
+        let mut tracker = ProgramTracker::new(crate::ts_session::test_support::held_limits());
         tracker.handle(DemuxEvent::TrackAdded(track_spec(TrackId::new(1))));
-        for i in 0..MAX_HELD_SAMPLES {
+        for i in 0..crate::ts_session::test_support::HELD_SAMPLES {
             tracker.handle(DemuxEvent::sample(
                 TrackId::new(1),
                 timed_sample(i64::try_from(i).expect("fits")),
@@ -1886,7 +1973,7 @@ mod tests {
         tracker.handle(DemuxEvent::sample(TrackId::new(99), timed_sample(999)));
         tracker.handle(DemuxEvent::tracks_resolved(0));
         let got = flushed_dts(&mut tracker);
-        assert_eq!(got.len(), MAX_HELD_SAMPLES);
+        assert_eq!(got.len(), crate::ts_session::test_support::HELD_SAMPLES);
         assert_eq!(
             got[0], 0,
             "an undeclared track's sample must not evict the real oldest sample"
@@ -1897,7 +1984,7 @@ mod tests {
     /// it must not emit a sample, a program, or a removal.
     #[test]
     fn track_abandoned_emits_nothing() {
-        let mut tracker = ProgramTracker::new();
+        let mut tracker = ProgramTracker::new(crate::ts_session::test_support::held_limits());
         tracker.handle(DemuxEvent::TrackAdded(track_spec(TrackId::new(1))));
         tracker.handle(DemuxEvent::tracks_resolved(0));
         let _established = tracker.poll();
@@ -1917,7 +2004,7 @@ mod tests {
     /// `ProgramId`; two new numbers get two distinct ones.
     #[test]
     fn mid_stream_new_program_numbers_get_distinct_program_ids() {
-        let mut tracker = ProgramTracker::new();
+        let mut tracker = ProgramTracker::new(crate::ts_session::test_support::held_limits());
         tracker.handle(DemuxEvent::TrackAdded(track_spec(TrackId::new(1))));
         tracker.handle(DemuxEvent::tracks_resolved(0));
         assert!(matches!(tracker.poll(), Some(SessionEvent::Established)));
@@ -1962,12 +2049,14 @@ mod tests {
     #[test]
     fn ts_session_forwards_the_backlog_drop_observer() {
         SESSION_BACKLOG_DROPS.store(0, std::sync::atomic::Ordering::SeqCst);
-        let mut session = TsIngestSession::new(test_harness::collect::ts_limits())
-            .with_backlog_drop_observer(count_session_backlog_drops);
+        let mut session = TsIngestSession::new(crate::ts_session::test_support::session_limits(
+            test_harness::collect::ts_limits(),
+        ))
+        .with_backlog_drop_observer(count_session_backlog_drops);
         session
             .tracker
             .handle(DemuxEvent::TrackAdded(track_spec(TrackId::new(1))));
-        for i in 0..MAX_HELD_SAMPLES {
+        for i in 0..crate::ts_session::test_support::HELD_SAMPLES {
             session.tracker.handle(DemuxEvent::sample(
                 TrackId::new(1),
                 timed_sample(i64::try_from(i).expect("fits")),
@@ -1979,7 +2068,9 @@ mod tests {
         );
         session.tracker.handle(DemuxEvent::sample(
             TrackId::new(1),
-            timed_sample(i64::try_from(MAX_HELD_SAMPLES).expect("fits")),
+            timed_sample(
+                i64::try_from(crate::ts_session::test_support::HELD_SAMPLES).expect("fits"),
+            ),
         ));
         assert_eq!(
             SESSION_BACKLOG_DROPS.load(std::sync::atomic::Ordering::SeqCst),
@@ -1992,7 +2083,9 @@ mod tests {
     /// `take_reader_errors` and drained by it.
     #[test]
     fn reader_errors_are_surfaced_then_drained() {
-        let mut session = TsIngestSession::new(test_harness::collect::ts_limits());
+        let mut session = TsIngestSession::new(crate::ts_session::test_support::session_limits(
+            test_harness::collect::ts_limits(),
+        ));
         session.push_demux_error(transmux::Error::LargesizeBufferTooShort { need: 8, have: 0 });
         let errors = session.take_reader_errors();
         assert_eq!(errors.len(), 1);
@@ -2006,13 +2099,15 @@ mod tests {
         );
     }
 
-    /// The silent-PID release fires exactly at [`SILENT_PID_SETTLE`], never
+    /// The silent-PID release fires exactly at [`crate::ts_session::test_support::SILENT_PID_SETTLE`], never
     /// on an earlier feed.
     #[test]
     fn silent_pid_release_waits_for_the_settle_time() {
         use test_support::build_ts_bytes;
         let ts = build_ts_bytes(TrackId::new(1), 0xAB, 4);
-        let mut session = TsIngestSession::new(test_harness::collect::ts_limits());
+        let mut session = TsIngestSession::new(crate::ts_session::test_support::session_limits(
+            test_harness::collect::ts_limits(),
+        ));
         session.feed(&ts, Timestamp::ZERO).expect("infallible");
         assert!(
             !session.silent_heads_released,
@@ -2037,7 +2132,9 @@ mod tests {
     /// The session's demand is one bounded read, `MAX_TS_READ`.
     #[test]
     fn ts_session_demand_is_one_max_read() {
-        let session = TsIngestSession::new(test_harness::collect::ts_limits());
+        let session = TsIngestSession::new(crate::ts_session::test_support::session_limits(
+            test_harness::collect::ts_limits(),
+        ));
         assert_eq!(MAX_TS_READ, 65_536);
         assert_eq!(session.demand(), Demand::new(MAX_TS_READ));
     }
@@ -2060,7 +2157,8 @@ mod tests {
     /// track is declared after it, until the source resolves the set.
     #[test]
     fn deferred_establishment_holds_everything_until_resolved() {
-        let mut tracker = ProgramTracker::new().with_deferred_establishment();
+        let mut tracker = ProgramTracker::new(crate::ts_session::test_support::held_limits())
+            .with_deferred_establishment();
         assert!(tracker.poll().is_none(), "Established is withheld");
         assert!(!tracker.holds_samples());
         tracker.handle(DemuxEvent::TrackAdded(track_spec(TrackId::new(1))));
@@ -2089,7 +2187,8 @@ mod tests {
     /// samples are dropped, while an update of a known track is announced.
     #[test]
     fn deferred_establishment_closes_the_track_set() {
-        let mut tracker = ProgramTracker::new().with_deferred_establishment();
+        let mut tracker = ProgramTracker::new(crate::ts_session::test_support::held_limits())
+            .with_deferred_establishment();
         tracker.handle(DemuxEvent::TrackAdded(track_spec(TrackId::new(1))));
         tracker.tracks_resolved();
         assert_eq!(
@@ -2113,7 +2212,7 @@ mod tests {
     /// drops a sample of an undeclared track.
     #[test]
     fn immediate_establishment_is_the_default() {
-        let mut tracker = ProgramTracker::new();
+        let mut tracker = ProgramTracker::new(crate::ts_session::test_support::held_limits());
         tracker.handle(DemuxEvent::sample(TrackId::new(1), sample_at(0x01)));
         assert!(!tracker.holds_samples());
         assert_eq!(kinds(&mut tracker), vec![("established", None)]);

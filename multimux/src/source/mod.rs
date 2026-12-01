@@ -122,6 +122,40 @@ pub(crate) fn ts_demux_limits(
     )
 }
 
+/// Samples a TS-carrying input holds for tracks the demux announced before
+/// their programme is: 65 536, the value the library used to impose.
+const TS_HELD_SAMPLES: usize = 65_536;
+
+/// Payload bytes of that pre-programme hold: 64 MiB.
+const TS_HELD_BYTES: usize = 64 * 1024 * 1024;
+
+/// How long a TS-carrying input waits for a PID the PMT declares but that has
+/// sent nothing before it announces the programme without it: one second, the
+/// order of the settle `broadcast-client` allows a freshly joined stream.
+const TS_SILENT_PID_SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The pre-programme hold of every input that announces its own programme
+/// ([`media_plane::ts_session::ProgramTracker`]).
+pub(crate) fn held_limits() -> media_plane::ts_session::HeldLimits {
+    media_plane::ts_session::HeldLimits {
+        samples: core::num::NonZeroUsize::new(TS_HELD_SAMPLES)
+            .unwrap_or(core::num::NonZeroUsize::MIN),
+        bytes: TS_HELD_BYTES,
+    }
+}
+
+/// The bounds of every TS-carrying input's session: [`ts_demux_limits`],
+/// [`held_limits`] and the silent-PID settle.
+pub(crate) fn ts_session_limits(
+    max_pes_unit_bytes: Option<core::num::NonZeroUsize>,
+) -> media_plane::ts_session::TsSessionLimits {
+    media_plane::ts_session::TsSessionLimits {
+        demux: ts_demux_limits(max_pes_unit_bytes),
+        held: held_limits(),
+        silent_pid_settle: TS_SILENT_PID_SETTLE,
+    }
+}
+
 /// Sample bytes a live (continuous) pull input's session may hold queued for the host: the host
 /// drains after every read, so this only bounds a stalled drain.
 pub(crate) const LIVE_EVENT_QUEUE_BYTES: usize = 32 * 1024 * 1024;
@@ -867,7 +901,9 @@ mod advance_route_tests {
                 .with_window_segments(8),
         );
         let mut driver = IngestDriver::new(
-            TsIngestSession::new(test_harness::collect::ts_limits()),
+            TsIngestSession::new(media_plane::ts_session::test_support::session_limits(
+                test_harness::collect::ts_limits(),
+            )),
             media_plane::IngestConfig::new(handshake()).with_trunk(trunk_config()),
         );
         let mut progress = DriverProgress::new();
@@ -955,7 +991,9 @@ mod metric_tests {
             .with_trunk(pull_trunk_config(8))
         };
         let mut establishing = IngestDriver::new(
-            TsIngestSession::new(test_harness::collect::ts_limits()),
+            TsIngestSession::new(media_plane::ts_session::test_support::session_limits(
+                test_harness::collect::ts_limits(),
+            )),
             config(),
         );
         assert!(
@@ -983,7 +1021,9 @@ mod metric_tests {
         }
 
         let mut live = IngestDriver::new(
-            TsIngestSession::new(test_harness::collect::ts_limits()),
+            TsIngestSession::new(media_plane::ts_session::test_support::session_limits(
+                test_harness::collect::ts_limits(),
+            )),
             config(),
         );
         let ts_bytes = media_plane::ts_session::test_support::build_ts_bytes_with_gop(

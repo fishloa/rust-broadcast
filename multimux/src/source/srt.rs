@@ -248,7 +248,7 @@ impl Dialer for SrtDialer {
 
     fn dial(&mut self) -> core::result::Result<TsIngestSession, Infallible> {
         Ok(
-            TsIngestSession::new(crate::source::ts_demux_limits(self.max_pes_unit_bytes))
+            TsIngestSession::new(crate::source::ts_session_limits(self.max_pes_unit_bytes))
                 .with_backlog_drop_observer(crate::source::count_ts_backlog_dropped),
         )
     }

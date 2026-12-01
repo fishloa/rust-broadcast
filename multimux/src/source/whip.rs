@@ -1253,7 +1253,8 @@ impl WhipIngestSession {
             ))
             .collect(),
             announced: false,
-            tracker: ProgramTracker::new().with_deferred_establishment(),
+            tracker: ProgramTracker::new(crate::source::held_limits())
+                .with_deferred_establishment(),
             control,
             _resource: crate::webrtc_session::register_session_for_test(
                 "probe",
@@ -1318,7 +1319,8 @@ impl WhipIngestSession {
             clock_rate_by_track,
             captured,
             announced: false,
-            tracker: ProgramTracker::new().with_deferred_establishment(),
+            tracker: ProgramTracker::new(crate::source::held_limits())
+                .with_deferred_establishment(),
             control: admitted.control,
             _resource: admitted.resource,
         }
