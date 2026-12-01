@@ -72,7 +72,7 @@ impl RealTimeParametersBits {
     /// (#1129).
     pub(crate) fn to_bytes(
         self,
-    ) -> core::result::Result<[u8; RTP_LEN], broadcast_core::len::FieldOverflow> {
+    ) -> core::result::Result<[u8; RTP_LEN], broadcast_core::error::FieldOverflow> {
         let dt = broadcast_core::len::fit_bits(
             u64::from(self.delta_t),
             DELTA_T_BITS,

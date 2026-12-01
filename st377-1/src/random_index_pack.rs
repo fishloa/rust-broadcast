@@ -327,7 +327,7 @@ mod tests {
         );
         assert!(matches!(
             broadcast_core::len::fit_u32(max + 1, "Random Index Pack Length"),
-            Err(broadcast_core::len::FieldOverflow {
+            Err(broadcast_core::error::FieldOverflow {
                 field: "Random Index Pack Length",
                 ..
             })

@@ -410,7 +410,7 @@ impl Serialize for SpliceInfoSection<'_> {
         let need = self.serialized_len();
         need_out(buf, need, "SpliceInfoSection")?;
         if self.pts_adjustment > PTS_MAX {
-            return Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: "splice_info_section.pts_adjustment",
                 value: self.pts_adjustment,
                 max: PTS_MAX,
@@ -418,7 +418,7 @@ impl Serialize for SpliceInfoSection<'_> {
         }
         // `tier` is 12 bits; its maximum is the `TIER_IGNORE` value itself.
         if self.tier > TIER_IGNORE {
-            return Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: "splice_info_section.tier",
                 value: u64::from(self.tier),
                 max: u64::from(TIER_IGNORE),
@@ -430,7 +430,7 @@ impl Serialize for SpliceInfoSection<'_> {
         // must be rejected, not silently wrapped (#1129).
         let section_length_usize = need - SECTION_LENGTH_HEADER_LEN;
         if section_length_usize > SECTION_LENGTH_MAX {
-            return Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: "splice_info_section.section_length",
                 value: section_length_usize as u64,
                 max: SECTION_LENGTH_MAX as u64,
@@ -569,7 +569,7 @@ mod tests {
         let mut buf = alloc::vec![0u8; section.serialized_len()];
         assert_eq!(
             section.serialize_into(&mut buf).err(),
-            Some(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+            Some(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: "splice_info_section.section_length",
                 value: 65557,
                 max: 4093
@@ -617,7 +617,7 @@ mod tests {
         assert_eq!(
             section.serialize_into(&mut buf).err(),
             Some(crate::error::Error::FieldOverflow(
-                broadcast_core::len::FieldOverflow {
+                broadcast_core::error::FieldOverflow {
                     field: "splice_info_section.section_length",
                     value: 4114,
                     max: 4093
@@ -642,7 +642,7 @@ mod tests {
         assert_eq!(
             section.serialize_into(&mut buf).err(),
             Some(crate::error::Error::FieldOverflow(
-                broadcast_core::len::FieldOverflow {
+                broadcast_core::error::FieldOverflow {
                     field: "splice_info_section.section_length",
                     value: 65557,
                     max: 4093

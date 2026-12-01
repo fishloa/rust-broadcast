@@ -133,7 +133,7 @@ pub(crate) fn serialize_empty_apdu(
 }
 
 /// Range-check `value` against a `bits`-wide wire field before it is narrowed
-/// and written, mapping the shared [`broadcast_core::len::FieldOverflow`]
+/// and written, mapping the shared [`broadcast_core::error::FieldOverflow`]
 /// (which compares before narrowing) into this crate's [`Error::InvalidObject`]
 /// so a length/count/PID that does not fit is rejected instead of silently
 /// wrapped. `what` names the object and field (e.g. `"ca_pmt ES elementary_PID"`)

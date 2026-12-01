@@ -6,8 +6,7 @@
 //! [`FieldOverflow`] instead, so the caller's serializer maps it into its own
 //! error type rather than emitting a corrupt frame.
 
-use crate::error::LimitExceeded;
-pub use crate::error::{BufferTooShort, FieldOverflow, OutputBufferTooSmall};
+use crate::error::{BufferTooShort, FieldOverflow, LimitExceeded, OutputBufferTooSmall};
 
 /// `Ok` if `buf` holds at least `need` bytes, else [`BufferTooShort`] carrying
 /// `what` (the parse-side pre-check).

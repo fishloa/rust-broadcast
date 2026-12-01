@@ -1232,7 +1232,7 @@ impl ChunkAssembler {
                 (
                     ResolvedHeader {
                         timestamp: existing.timestamp.checked_add(timestamp_delta).ok_or(
-                            RtmpError::FieldOverflow(broadcast_core::len::FieldOverflow {
+                            RtmpError::FieldOverflow(broadcast_core::error::FieldOverflow {
                                 field: "timestamp",
                                 value: existing.timestamp.millis() as u64
                                     + delta_millis(timestamp_delta) as u64,
@@ -1264,7 +1264,7 @@ impl ChunkAssembler {
                 (
                     ResolvedHeader {
                         timestamp: existing.timestamp.checked_add(timestamp_delta).ok_or(
-                            RtmpError::FieldOverflow(broadcast_core::len::FieldOverflow {
+                            RtmpError::FieldOverflow(broadcast_core::error::FieldOverflow {
                                 field: "timestamp",
                                 value: existing.timestamp.millis() as u64
                                     + delta_millis(timestamp_delta) as u64,
@@ -1324,7 +1324,7 @@ impl ChunkAssembler {
                                 .timestamp
                                 .checked_add(existing.timestamp_delta)
                                 .ok_or(RtmpError::FieldOverflow(
-                                    broadcast_core::len::FieldOverflow {
+                                    broadcast_core::error::FieldOverflow {
                                         field: "timestamp",
                                         value: existing.timestamp.millis() as u64
                                             + delta_millis(existing.timestamp_delta) as u64,
@@ -2308,7 +2308,7 @@ mod tests {
         assert!(
             matches!(
                 err,
-                RtmpError::FieldOverflow(broadcast_core::len::FieldOverflow {
+                RtmpError::FieldOverflow(broadcast_core::error::FieldOverflow {
                     field: "message_length",
                     ..
                 })

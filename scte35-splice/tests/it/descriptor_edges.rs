@@ -57,7 +57,7 @@ fn dtmf_descriptor_holds_the_maximum_seven_characters() {
     };
     assert_eq!(
         too_many.try_to_bytes(),
-        Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+        Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
             field: "DTMF_descriptor.dtmf_count",
             value: 8,
             max: 7,
@@ -90,7 +90,7 @@ fn time_descriptor_holds_the_maximum_forty_eight_bit_tai_seconds() {
     };
     assert_eq!(
         over.try_to_bytes(),
-        Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+        Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
             field: "time_descriptor.tai_seconds",
             value: 1 << 48,
             max: (1 << 48) - 1,
@@ -128,7 +128,7 @@ fn audio_descriptor_holds_the_maximum_fifteen_components() {
     };
     assert_eq!(
         too_many.try_to_bytes(),
-        Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+        Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
             field: "audio_descriptor.audio_count",
             value: 16,
             max: 15,

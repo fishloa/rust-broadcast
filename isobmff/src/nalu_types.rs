@@ -211,7 +211,7 @@ mod tests {
         assert!(
             matches!(
                 err,
-                Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+                Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                     field: "nalUnitLength",
                     ..
                 })
@@ -242,7 +242,7 @@ mod tests {
         assert!(
             matches!(
                 err,
-                Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+                Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                     field: "numNalus",
                     ..
                 })

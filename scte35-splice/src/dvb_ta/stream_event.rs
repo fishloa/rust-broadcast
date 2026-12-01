@@ -367,7 +367,7 @@ impl Serialize for StreamEventPayload<'_> {
 
         let pdl = self.private_data_field_len();
         if pdl > u8::MAX as usize {
-            return Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: "DSM-CC_stream_event_payload_binary.private_data_length",
                 value: pdl as u64,
                 max: u64::from(u8::MAX),
@@ -389,7 +389,7 @@ impl Serialize for StreamEventPayload<'_> {
             }
             Scte35Carriage::CarouselObject(name) => {
                 if name.len() > u8::MAX as usize {
-                    return Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+                    return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                         field: "DSM-CC_stream_event_payload_binary.carousel_object_name_length",
                         value: name.len() as u64,
                         max: u64::from(u8::MAX),

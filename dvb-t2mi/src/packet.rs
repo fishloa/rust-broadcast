@@ -258,7 +258,7 @@ impl broadcast_core::Serialize for Header {
 
         if self.t2mi_stream_id > T2MI_STREAM_ID_MASK {
             return Err(crate::Error::FieldOverflow(
-                broadcast_core::len::FieldOverflow {
+                broadcast_core::error::FieldOverflow {
                     field: "t2mi_stream_id",
                     value: u64::from(self.t2mi_stream_id),
                     max: u64::from(T2MI_STREAM_ID_MASK),
@@ -267,7 +267,7 @@ impl broadcast_core::Serialize for Header {
         }
         if self.superframe_idx > SUPERFRAME_IDX_MAX {
             return Err(crate::Error::FieldOverflow(
-                broadcast_core::len::FieldOverflow {
+                broadcast_core::error::FieldOverflow {
                     field: "superframe_idx",
                     value: u64::from(self.superframe_idx),
                     max: u64::from(SUPERFRAME_IDX_MAX),
@@ -542,7 +542,7 @@ mod tests {
         assert_eq!(
             result.err(),
             Some(crate::Error::FieldOverflow(
-                broadcast_core::len::FieldOverflow {
+                broadcast_core::error::FieldOverflow {
                     field: "t2mi_stream_id",
                     value: 8,
                     max: 7
@@ -566,7 +566,7 @@ mod tests {
         assert_eq!(
             hdr.serialize_into(&mut buf).err(),
             Some(crate::Error::FieldOverflow(
-                broadcast_core::len::FieldOverflow {
+                broadcast_core::error::FieldOverflow {
                     field: "superframe_idx",
                     value: 16,
                     max: 15

@@ -1135,10 +1135,10 @@ fn flv_codec(error: RtmpError) -> FlvError {
 
 /// The `FieldOverflow` behind a shared-codec serialize error: the only failure
 /// a tag or header serializer can have is a field that did not fit.
-fn field_overflow(error: RtmpError) -> broadcast_core::len::FieldOverflow {
+fn field_overflow(error: RtmpError) -> broadcast_core::error::FieldOverflow {
     match error {
         RtmpError::FieldOverflow(overflow) => overflow,
-        _ => broadcast_core::len::FieldOverflow {
+        _ => broadcast_core::error::FieldOverflow {
             field: "FLV tag",
             value: 0,
             max: 0,
@@ -1576,7 +1576,7 @@ mod tests {
         assert!(
             matches!(
                 err,
-                FlvError::Codec(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+                FlvError::Codec(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                     field: "DataSize",
                     ..
                 }))

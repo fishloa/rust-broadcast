@@ -94,7 +94,7 @@ impl Serialize for DtmfDescriptor {
         let need = self.serialized_len();
         need_out(buf, need, "DtmfDescriptor")?;
         if self.dtmf_chars.len() > DTMF_COUNT_MAX {
-            return Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: "DTMF_descriptor.dtmf_count",
                 value: self.dtmf_chars.len() as u64,
                 max: DTMF_COUNT_MAX as u64,

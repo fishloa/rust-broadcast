@@ -196,7 +196,7 @@ mod tests {
         let d = EnhancedMessageDescriptor::new(0, 0, LangCode(*b"eng"), 32, DvbText::new(b""));
         assert!(matches!(
             d.serialize_into(&mut [0u8; 8]),
-            Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+            Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: "message_index",
                 ..
             }))

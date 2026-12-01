@@ -114,7 +114,7 @@ mod tests {
         };
         assert_eq!(
             op.try_to_bytes().err(),
-            Some(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+            Some(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: "insert_avail_descriptor.num_provider_avails",
                 value: 256,
                 max: 255

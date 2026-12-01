@@ -276,7 +276,7 @@ fn pts_adjustment_33bit_wrap_boundary() {
     assert_eq!(
         bad.serialize_into(&mut buf).err(),
         Some(scte35_splice::Error::FieldOverflow(
-            broadcast_core::len::FieldOverflow {
+            broadcast_core::error::FieldOverflow {
                 field: "splice_info_section.pts_adjustment",
                 value: PTS_MODULUS,
                 max: PTS_MAX

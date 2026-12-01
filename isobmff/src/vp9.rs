@@ -294,7 +294,7 @@ mod tests {
         assert!(
             matches!(
                 err,
-                Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+                Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                     field: "codecIntializationDataSize",
                     ..
                 })
@@ -358,7 +358,7 @@ mod tests {
         assert!(
             matches!(
                 cfg.try_to_bytes(),
-                Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+                Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                     field: "bitDepth",
                     ..
                 }))
@@ -380,7 +380,7 @@ mod tests {
         assert!(
             matches!(
                 cfg.try_to_bytes(),
-                Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+                Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                     field: "chromaSubsampling",
                     ..
                 }))

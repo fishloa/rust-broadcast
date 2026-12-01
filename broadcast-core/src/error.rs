@@ -529,7 +529,7 @@ mod tests {
     }
 
     #[test]
-    fn len_reexports_are_the_same_types() {
+    fn len_helpers_return_the_shared_kinds() {
         let e: BufferTooShort = crate::len::need_in(&[], 1, "x").unwrap_err();
         assert_eq!(
             e,
@@ -540,13 +540,13 @@ mod tests {
             }
         );
         let o: OutputBufferTooSmall =
-            crate::len::need_out(&[], 1, "len_reexports_are_the_same_types").unwrap_err();
+            crate::len::need_out(&[], 1, "len_helpers_return_the_shared_kinds").unwrap_err();
         assert_eq!(
             o,
             OutputBufferTooSmall {
                 need: 1,
                 have: 0,
-                what: "len_reexports_are_the_same_types"
+                what: "len_helpers_return_the_shared_kinds"
             }
         );
         let _: FieldOverflow = crate::len::fit_bits(256, 8, "f").unwrap_err();

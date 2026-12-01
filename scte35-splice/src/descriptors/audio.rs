@@ -125,7 +125,7 @@ impl Serialize for AudioDescriptor {
         let need = self.serialized_len();
         need_out(buf, need, "AudioDescriptor")?;
         if self.components.len() > AUDIO_COUNT_MAX {
-            return Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: "audio_descriptor.audio_count",
                 value: self.components.len() as u64,
                 max: AUDIO_COUNT_MAX as u64,

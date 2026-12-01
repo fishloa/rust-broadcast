@@ -92,7 +92,7 @@ mod tests {
         let mut out = vec![0u8; d.serialized_len()];
         assert!(matches!(
             d.serialize_into(&mut out),
-            Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+            Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: "descriptor_length",
                 ..
             }))

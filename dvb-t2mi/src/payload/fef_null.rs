@@ -235,7 +235,7 @@ impl Serialize for FefNullPayload {
         need_out(buf, self.serialized_len(), "FefNullPayload")?;
         if self.s2_field > S2_MASK {
             return Err(crate::Error::FieldOverflow(
-                broadcast_core::len::FieldOverflow {
+                broadcast_core::error::FieldOverflow {
                     field: "s2_field",
                     value: u64::from(self.s2_field),
                     max: u64::from(S2_MASK),

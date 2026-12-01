@@ -164,7 +164,7 @@ impl Serialize for SingleOperationMessage<'_> {
         let need = self.serialized_len();
         need_out(buf, need, "SingleOperationMessage")?;
         let message_size = u16::try_from(need).map_err(|_| {
-            Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+            Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: "messageSize",
                 value: need as u64,
                 max: u64::from(u16::MAX),
@@ -223,7 +223,7 @@ mod tests {
         );
         assert_eq!(
             msg.try_to_bytes().err(),
-            Some(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+            Some(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: "messageSize",
                 value: 65_543,
                 max: 65_535,

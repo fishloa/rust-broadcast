@@ -4,7 +4,7 @@
 //! Each value puts distinct data in every sub-field (including the high bits of
 //! 22-bit fields) so a shifted, masked or dropped field cannot round-trip.
 
-use broadcast_core::len::FieldOverflow;
+use broadcast_core::error::FieldOverflow;
 use broadcast_core::{Parse, Serialize};
 use dvb_t2mi::Error;
 use dvb_t2mi::payload::{

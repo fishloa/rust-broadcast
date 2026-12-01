@@ -137,7 +137,7 @@ fn bit_err(e: BitError, have: usize, what: &'static str) -> Error {
             what,
         }),
         BitError::ValueTooWide { value, bits } => {
-            Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+            Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: what,
                 value,
                 max: u64::MAX
@@ -335,21 +335,21 @@ impl Serialize for CompactTimeSignal {
             "compact_time_signal.segmentation_upid_length",
         )?;
         if self.pts_time > PTS_AND_DURATION_MASK {
-            return Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: "compact_time_signal.pts_time",
                 value: self.pts_time,
                 max: PTS_AND_DURATION_MASK,
             }));
         }
         if self.segmentation_duration > SEGMENTATION_DURATION_MASK {
-            return Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: "compact_time_signal.segmentation_duration",
                 value: self.segmentation_duration,
                 max: SEGMENTATION_DURATION_MASK,
             }));
         }
         if self.encryption_algorithm > ENCRYPTION_ALGORITHM_MAX {
-            return Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: "compact_time_signal.encryption_algorithm",
                 value: u64::from(self.encryption_algorithm),
                 max: u64::from(ENCRYPTION_ALGORITHM_MAX),
@@ -612,14 +612,14 @@ impl CompactSpliceInsert {
             None => None,
         };
         if self.pts_time > PTS_AND_DURATION_MASK {
-            return Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: "compact_splice_insert.pts_time",
                 value: self.pts_time,
                 max: PTS_AND_DURATION_MASK,
             }));
         }
         if self.duration > PTS_AND_DURATION_MASK {
-            return Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: "compact_splice_insert.duration",
                 value: self.duration,
                 max: PTS_AND_DURATION_MASK,
@@ -771,7 +771,7 @@ mod tests {
         assert_eq!(
             ts.try_to_bytes().err(),
             Some(crate::error::Error::FieldOverflow(
-                broadcast_core::len::FieldOverflow {
+                broadcast_core::error::FieldOverflow {
                     field: "compact_time_signal.pts_time",
                     value: 1u64 << 33,
                     max: PTS_AND_DURATION_MASK
@@ -786,7 +786,7 @@ mod tests {
         ts.segmentation_duration = 1u64 << 40;
         assert_eq!(
             ts.try_to_bytes().err(),
-            Some(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+            Some(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: "compact_time_signal.segmentation_duration",
                 value: 1u64 << 40,
                 max: SEGMENTATION_DURATION_MASK
@@ -847,7 +847,7 @@ mod tests {
         assert_eq!(
             si.try_to_bytes().err(),
             Some(crate::error::Error::FieldOverflow(
-                broadcast_core::len::FieldOverflow {
+                broadcast_core::error::FieldOverflow {
                     field: "compact_splice_insert.pts_time",
                     value: 1u64 << 33,
                     max: PTS_AND_DURATION_MASK
@@ -863,7 +863,7 @@ mod tests {
         assert_eq!(
             si.try_to_bytes().err(),
             Some(crate::error::Error::FieldOverflow(
-                broadcast_core::len::FieldOverflow {
+                broadcast_core::error::FieldOverflow {
                     field: "compact_splice_insert.duration",
                     value: 1u64 << 33,
                     max: PTS_AND_DURATION_MASK

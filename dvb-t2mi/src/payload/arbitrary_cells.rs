@@ -123,7 +123,7 @@ impl Serialize for ArbitraryCellsPayload<'_> {
 
         if self.start_cell_address > CELL_ADDR_MASK {
             return Err(crate::Error::FieldOverflow(
-                broadcast_core::len::FieldOverflow {
+                broadcast_core::error::FieldOverflow {
                     field: "start_cell_address",
                     value: u64::from(self.start_cell_address),
                     max: u64::from(CELL_ADDR_MASK),

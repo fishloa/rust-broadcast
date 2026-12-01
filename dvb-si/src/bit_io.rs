@@ -10,7 +10,8 @@
 use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::bits::BitBuf;
-use broadcast_core::len::{FieldOverflow, fit_bits};
+use broadcast_core::error::FieldOverflow;
+use broadcast_core::len::fit_bits;
 
 /// Bits in one byte, the width every whole-byte bit access uses.
 pub(crate) const BITS_PER_BYTE: usize = u8::BITS as usize;

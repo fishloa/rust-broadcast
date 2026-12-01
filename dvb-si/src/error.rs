@@ -103,7 +103,7 @@ pub enum Error {
     /// Returned instead of silently narrowing (`as u8`/`as u16`/masking),
     /// which would emit a misframed section (see #1129).
     #[error(transparent)]
-    FieldOverflow(#[from] broadcast_core::len::FieldOverflow),
+    FieldOverflow(#[from] broadcast_core::error::FieldOverflow),
 }
 
 impl From<mpeg_ts::Error> for Error {

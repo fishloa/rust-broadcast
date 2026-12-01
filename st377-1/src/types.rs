@@ -951,7 +951,7 @@ mod tests {
         assert_eq!(fit_u32(max, "batch count"), Ok(u32::MAX));
         assert!(matches!(
             fit_u32(max + 1, "batch count"),
-            Err(broadcast_core::len::FieldOverflow {
+            Err(broadcast_core::error::FieldOverflow {
                 field: "batch count",
                 ..
             })

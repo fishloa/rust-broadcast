@@ -224,7 +224,7 @@ impl Serialize for BreakDuration {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         need_out(buf, Self::LEN, "BreakDuration")?;
         if self.duration > PTS_MAX {
-            return Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                 field: "break_duration.duration",
                 value: self.duration,
                 max: PTS_MAX,
@@ -344,7 +344,7 @@ mod tests {
         assert_eq!(
             bd.try_to_bytes().err(),
             Some(crate::error::Error::FieldOverflow(
-                broadcast_core::len::FieldOverflow {
+                broadcast_core::error::FieldOverflow {
                     field: "break_duration.duration",
                     value: 1u64 << 33,
                     max: PTS_MAX

@@ -576,7 +576,7 @@ impl Serialize for EditListBox {
                     // stores it as i32, so the check is range membership, not an
                     // unsigned bit-width fit.
                     let media_time = i32::try_from(entry.media_time).map_err(|_| {
-                        Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+                        Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                             field: "media_time",
                             value: entry.media_time as u64,
                             max: i64::from(i32::MAX) as u64,
@@ -1697,7 +1697,7 @@ mod tests {
         assert!(
             matches!(
                 err,
-                Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+                Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                     field: "earliest_presentation_time",
                     ..
                 })
@@ -1752,7 +1752,7 @@ mod tests {
         assert!(
             matches!(
                 err,
-                Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+                Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                     field: "referenced_size",
                     ..
                 })

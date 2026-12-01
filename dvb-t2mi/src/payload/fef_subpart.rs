@@ -236,7 +236,7 @@ impl Serialize for FefSubPartPayload<'_> {
 
         if self.subpart_length > SUBPART_LENGTH_MAX {
             return Err(crate::Error::FieldOverflow(
-                broadcast_core::len::FieldOverflow {
+                broadcast_core::error::FieldOverflow {
                     field: "subpart_length",
                     value: u64::from(self.subpart_length),
                     max: u64::from(SUBPART_LENGTH_MAX),

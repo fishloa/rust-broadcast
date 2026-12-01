@@ -282,7 +282,7 @@ fn write_varint_width(
         }));
     }
     if value > MAX_DESCRIPTOR_SIZE {
-        return Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+        return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
             field: "descriptor size",
             value: value as u64,
             max: MAX_DESCRIPTOR_SIZE as u64,
@@ -3521,7 +3521,7 @@ mod tests {
         assert!(
             matches!(
                 err,
-                Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+                Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                     field: "URLstring length",
                     ..
                 })
@@ -3749,7 +3749,7 @@ mod tests {
             assert!(
                 matches!(
                     err,
-                    Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+                    Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                         field: "URLstring length",
                         ..
                     })

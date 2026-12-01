@@ -1658,7 +1658,7 @@ impl broadcast_core::Serialize for PesPacket<'_> {
 /// The `Error` for a `PES_packet_length` value that does not fit its 16-bit
 /// field (ISO/IEC 13818-1 Table 2-21).
 fn pes_length_overflow(body_len: usize) -> Error {
-    Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+    Error::FieldOverflow(broadcast_core::error::FieldOverflow {
         field: "PES_packet_length",
         value: body_len as u64,
         max: u64::from(u16::MAX),

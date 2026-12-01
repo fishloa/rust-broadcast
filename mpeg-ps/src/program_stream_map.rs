@@ -394,7 +394,7 @@ impl Serialize for ProgramStreamMap<'_> {
         // program_stream_map_length max is 1018 (0x3FA) per Table 2-41 — checked
         // in usize before any narrowing (#1129).
         if map_length > MAP_LENGTH_MAX {
-            return Err(broadcast_core::len::FieldOverflow {
+            return Err(broadcast_core::error::FieldOverflow {
                 field: "program_stream_map.program_stream_map_length",
                 value: map_length as u64,
                 max: MAP_LENGTH_MAX as u64,

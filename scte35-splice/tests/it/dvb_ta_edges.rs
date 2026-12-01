@@ -86,7 +86,7 @@ fn compact_time_signal_field_maxima_are_the_bit_widths() {
             ..max.clone()
         }
         .try_to_bytes(),
-        Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+        Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
             field: "compact_time_signal.pts_time",
             value: 1 << 33,
             max: (1 << 33) - 1,
@@ -98,7 +98,7 @@ fn compact_time_signal_field_maxima_are_the_bit_widths() {
             ..max.clone()
         }
         .try_to_bytes(),
-        Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+        Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
             field: "compact_time_signal.segmentation_duration",
             value: 1 << 40,
             max: (1 << 40) - 1,
@@ -110,7 +110,7 @@ fn compact_time_signal_field_maxima_are_the_bit_widths() {
             ..max
         }
         .try_to_bytes(),
-        Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+        Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
             field: "compact_time_signal.encryption_algorithm",
             value: 0x40,
             max: 0x3F,
@@ -229,7 +229,7 @@ fn an_over_wide_reserved_row_is_a_typed_field_overflow() {
     let mut out = vec![0u8; insert.serialized_len()];
     assert_eq!(
         insert.serialize_into(&mut out),
-        Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+        Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
             field: "compact_splice_insert",
             value: 0x7F,
             max: 0x3F,
@@ -525,7 +525,7 @@ fn private_data_and_carousel_name_maxima_are_255() {
     };
     assert_eq!(
         over_private.try_to_bytes(),
-        Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+        Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
             field: "DSM-CC_stream_event_payload_binary.private_data_length",
             value: 256,
             max: 255,
@@ -539,7 +539,7 @@ fn private_data_and_carousel_name_maxima_are_255() {
     };
     assert_eq!(
         over_name.try_to_bytes(),
-        Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+        Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
             field: "DSM-CC_stream_event_payload_binary.carousel_object_name_length",
             value: 256,
             max: 255,
