@@ -12,34 +12,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use webrtc_runtime::ice_fragment::{self, RestartPlan};
 
-/// The bounds on one WHIP/WHEP signalling listener's HTTP requests.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SignallingLimits {
-    /// Concurrent in-flight signalling requests for the listener (a shared
-    /// `GlobalConcurrencyLimitLayer` request-concurrency pool, not a TCP
-    /// connection cap). A flood of requests that never complete cannot spawn
-    /// an unbounded number of concurrent handler tasks.
-    pub max_pending_requests: usize,
-    /// Body cap for a signalling request (SDP offer/answer). A request
-    /// claiming a larger body is rejected `413` before any body byte is read.
-    pub max_body_bytes: usize,
-    /// Bounds an entire signalling request (headers + body): a peer that stops
-    /// sending mid-request is closed rather than held open indefinitely.
-    pub read_timeout: std::time::Duration,
-}
-
-const DEFAULT_MAX_PENDING_REQUESTS: usize = 256;
-const DEFAULT_MAX_BODY_BYTES: usize = 64 * 1024;
-const DEFAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
-
-/// The signalling bounds a route uses unless its configuration sets its own:
-/// 256 pending requests, a 64 KiB body and a 10 s request timeout.
-pub const DEFAULT_SIGNALLING_LIMITS: SignallingLimits = SignallingLimits {
-    max_pending_requests: DEFAULT_MAX_PENDING_REQUESTS,
-    max_body_bytes: DEFAULT_MAX_BODY_BYTES,
-    read_timeout: DEFAULT_READ_TIMEOUT,
-};
-
 /// Sleep until the transport's next scheduled timer, or forever when it has
 /// none. The instant is the transport's own
 /// ([`MediaTransport::timer_fire_at`](webrtc_runtime::media::MediaTransport::timer_fire_at)),
@@ -868,7 +840,10 @@ mod tests {
     /// a smaller cap would reject a legitimate multi-candidate offer.
     #[test]
     fn the_signalling_body_cap_is_64_kib() {
-        assert_eq!(DEFAULT_SIGNALLING_LIMITS.max_body_bytes, 65_536);
+        assert_eq!(
+            crate::config::DEFAULT_SIGNALLING_LIMITS.max_body_bytes,
+            65_536
+        );
     }
 
     /// The PATCH error mapping: 412/428/409/400 (RFC 9110, RFC 6585, RFC 9725

@@ -2660,16 +2660,44 @@ fn default_max_inflight_fetches() -> std::num::NonZeroUsize {
     non_zero(crate::source::DEFAULT_MAX_INFLIGHT_FETCHES)
 }
 
+/// The bounds on one WHIP/WHEP signalling listener's HTTP requests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SignallingLimits {
+    /// Concurrent in-flight signalling requests for the listener (a shared
+    /// request-concurrency pool, not a TCP
+    /// connection cap). A flood of requests that never complete cannot spawn
+    /// an unbounded number of concurrent handler tasks.
+    pub max_pending_requests: usize,
+    /// Body cap for a signalling request (SDP offer/answer). A request
+    /// claiming a larger body is rejected `413` before any body byte is read.
+    pub max_body_bytes: usize,
+    /// Bounds an entire signalling request (headers + body): a peer that stops
+    /// sending mid-request is closed rather than held open indefinitely.
+    pub read_timeout: std::time::Duration,
+}
+
+const DEFAULT_MAX_PENDING_REQUESTS: usize = 256;
+const DEFAULT_MAX_BODY_BYTES: usize = 64 * 1024;
+const DEFAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The signalling bounds a route uses unless its configuration sets its own:
+/// 256 pending requests, a 64 KiB body and a 10 s request timeout.
+pub const DEFAULT_SIGNALLING_LIMITS: SignallingLimits = SignallingLimits {
+    max_pending_requests: DEFAULT_MAX_PENDING_REQUESTS,
+    max_body_bytes: DEFAULT_MAX_BODY_BYTES,
+    read_timeout: DEFAULT_READ_TIMEOUT,
+};
+
 fn default_signalling_max_pending_requests() -> std::num::NonZeroUsize {
-    non_zero(crate::webrtc_session::DEFAULT_SIGNALLING_LIMITS.max_pending_requests)
+    non_zero(DEFAULT_SIGNALLING_LIMITS.max_pending_requests)
 }
 
 fn default_signalling_max_body_bytes() -> std::num::NonZeroUsize {
-    non_zero(crate::webrtc_session::DEFAULT_SIGNALLING_LIMITS.max_body_bytes)
+    non_zero(DEFAULT_SIGNALLING_LIMITS.max_body_bytes)
 }
 
 fn default_signalling_read_timeout_secs() -> Duration {
-    crate::webrtc_session::DEFAULT_SIGNALLING_LIMITS.read_timeout
+    DEFAULT_SIGNALLING_LIMITS.read_timeout
 }
 
 fn default_live_event_queue_bytes() -> std::num::NonZeroUsize {
@@ -2680,8 +2708,8 @@ impl Config {
     /// The request bounds of every WHIP and WHEP signalling listener, from
     /// this configuration.
     #[must_use]
-    pub fn signalling_limits(&self) -> crate::webrtc_session::SignallingLimits {
-        crate::webrtc_session::SignallingLimits {
+    pub fn signalling_limits(&self) -> SignallingLimits {
+        SignallingLimits {
             max_pending_requests: self.signalling_max_pending_requests.get(),
             max_body_bytes: self.signalling_max_body_bytes.get(),
             read_timeout: self.signalling_read_timeout,
@@ -3339,7 +3367,7 @@ mod tests {
     fn the_signalling_bounds_default_parse_and_reject_zero() {
         assert_eq!(
             Config::default().signalling_limits(),
-            crate::webrtc_session::DEFAULT_SIGNALLING_LIMITS
+            DEFAULT_SIGNALLING_LIMITS
         );
         let parsed: Config = serde_json::from_str(
             r#"{"routes": [], "signalling_max_pending_requests": 3,
@@ -3348,7 +3376,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             parsed.signalling_limits(),
-            crate::webrtc_session::SignallingLimits {
+            SignallingLimits {
                 max_pending_requests: 3,
                 max_body_bytes: 99,
                 read_timeout: Duration::from_secs(2),

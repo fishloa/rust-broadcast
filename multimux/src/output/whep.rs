@@ -114,10 +114,8 @@ use webrtc_runtime::whep::viewer::{
     timer_error,
 };
 
-use crate::webrtc_session::{
-    DEFAULT_SIGNALLING_LIMITS, ResourceGuard, ResourceTable, SessionControl, SignallingLimits,
-    ensure_connect_info,
-};
+use crate::config::{DEFAULT_SIGNALLING_LIMITS, SignallingLimits};
+use crate::webrtc_session::{ResourceGuard, ResourceTable, SessionControl, ensure_connect_info};
 
 use crate::error::{MultimuxError, Result};
 use crate::output::whep_socket::{Attachment, Inbound, SharedSockets};
@@ -215,7 +213,8 @@ impl WhepRoute {
         }
     }
 
-    /// Overrides [`DEFAULT_SIGNALLING_LIMITS`].
+    /// Overrides the default signalling limits: 256 pending requests, a 64 KiB
+    /// body and a 10 s request timeout.
     #[must_use]
     pub fn with_signalling_limits(mut self, signalling: SignallingLimits) -> Self {
         self.signalling = signalling;

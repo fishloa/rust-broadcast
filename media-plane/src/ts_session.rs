@@ -661,6 +661,9 @@ pub mod test_support {
     const EVENT_RING_CAPACITY: usize = 8;
     const PART_RING_CAPACITY: usize = 8;
     const WAITER_CAPACITY: usize = 4096;
+    const HANDOVER_LOG_CAPACITY: usize = 32;
+    const TRACK_CHANGE_LOG_CAPACITY: usize = 1024;
+    const STALL_INGEST_MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
     /// Frame rate of the synthetic TS stream.
     const FRAME_RATE_FPS: u32 = 30;
@@ -685,9 +688,9 @@ pub mod test_support {
             event_capacity: nz(EVENT_RING_CAPACITY),
             part_capacity: nz(PART_RING_CAPACITY),
             waiter_capacity: nz(WAITER_CAPACITY),
-            handover_log_capacity: nz(32),
-            track_change_log_capacity: nz(1024),
-            stall_ingest_max_wait: std::time::Duration::from_secs(2),
+            handover_log_capacity: nz(HANDOVER_LOG_CAPACITY),
+            track_change_log_capacity: nz(TRACK_CHANGE_LOG_CAPACITY),
+            stall_ingest_max_wait: STALL_INGEST_MAX_WAIT,
         })
     }
 

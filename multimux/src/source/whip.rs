@@ -108,15 +108,13 @@ use webrtc_runtime::media::{
     Datagram, MediaEvent, MediaTransport, MediaTransportConfig, SetupRole,
 };
 
+use crate::config::{DEFAULT_SIGNALLING_LIMITS, SignallingLimits};
 use crate::error::{MultimuxError, Result};
 use crate::route::RouteHandle;
 #[cfg(feature = "test-hooks")]
 use crate::source::handshake_policy;
 use crate::source::{DriverProgress, Source, Timeouts};
-use crate::webrtc_session::{
-    DEFAULT_SIGNALLING_LIMITS, ResourceGuard, ResourceTable, SessionControl, SignallingLimits,
-    ensure_connect_info,
-};
+use crate::webrtc_session::{ResourceGuard, ResourceTable, SessionControl, ensure_connect_info};
 use axum::response::IntoResponse as _;
 use webrtc_runtime::sdp::{
     AnswerCodec, AnswerTransport, Direction, LocalMediaIdentity, offer_codec_attributes,
@@ -345,7 +343,8 @@ impl WhipRoute {
         self
     }
 
-    /// Overrides [`DEFAULT_SIGNALLING_LIMITS`].
+    /// Overrides the default signalling limits: 256 pending requests, a 64 KiB
+    /// body and a 10 s request timeout.
     #[must_use]
     pub fn with_signalling_limits(mut self, signalling: SignallingLimits) -> Self {
         self.signalling = signalling;

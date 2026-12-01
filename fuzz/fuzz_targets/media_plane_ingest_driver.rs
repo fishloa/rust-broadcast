@@ -117,19 +117,24 @@ fuzz_target!(|data: &[u8]| {
     let session = FuzzSession {
         pending: VecDeque::new(),
     };
-    let trunk_config = TrunkConfig::default()
-        .with_timed_capacity(nz(8))
-        .with_sparse_capacity(nz(4))
-        .with_segment_capacity(nz(4))
-        .with_event_capacity(nz(4))
-        .with_part_capacity(nz(4));
+    let trunk_config = TrunkConfig::new(media_plane::trunk::TrunkLimits {
+        timed_capacity: nz(8),
+        sparse_capacity: nz(4),
+        segment_capacity: nz(4),
+        event_capacity: nz(4),
+        part_capacity: nz(4),
+        waiter_capacity: nz(64),
+        handover_log_capacity: nz(32),
+        track_change_log_capacity: nz(1024),
+        stall_ingest_max_wait: std::time::Duration::from_secs(1),
+    });
     let handshake = HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX));
     // `max_programs` (issue #803) bounds how many `Trunk`s one session may
     // mint -- the fifth unbounded-allocation vector this workspace has had.
-    // The default ceiling is what a real driver loop uses.
+    // A small ceiling is ample for one fuzz input.
     let mut driver = IngestDriver::new(
         session,
-        media_plane::IngestConfig::new(handshake).with_trunk(trunk_config),
+        media_plane::IngestConfig::new(handshake, trunk_config, nz(64)),
     );
 
     driver.feed(capped, Timestamp::ZERO);
