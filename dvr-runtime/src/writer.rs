@@ -368,6 +368,13 @@ pub enum WriterEvent {
         /// The period the temp file belonged to.
         period: PeriodNum,
     },
+    /// The feed dropped init generations, oldest first, because more than its
+    /// cap arrived while the recorder was not polling; segments of the dropped
+    /// generations are archived with a later init.
+    InitsDropped {
+        /// How many generations were dropped.
+        dropped: u64,
+    },
     /// The writer stopped permanently.
     Terminated,
     /// An fMP4 segment arrived before any init was known and was dropped.
@@ -1065,6 +1072,13 @@ impl ArchiveWriter {
     fn count_gap(&mut self, skipped: u64) {
         self.counters.gaps = self.counters.gaps.saturating_add(skipped);
         self.emit(WriterEvent::Gap { skipped });
+    }
+
+    /// Report that the feed dropped `dropped` queued init generations.
+    pub fn note_inits_dropped(&mut self, dropped: u64) {
+        if dropped > 0 {
+            self.emit(WriterEvent::InitsDropped { dropped });
+        }
     }
 
     fn terminated_step(&mut self) -> Step {
@@ -1772,7 +1786,8 @@ mod tests {
             Duration::from_secs(2),
             RetentionLimits::new().with_periods(std::num::NonZeroUsize::new(10).expect("nonzero")),
             3,
-        )
+        std::num::NonZeroUsize::MAX,
+    )
         .with_period_duration(Some(Duration::from_secs(3600)))
     }
 
@@ -2028,7 +2043,8 @@ mod tests {
                 .with_bytes(std::num::NonZeroU64::new(1650).expect("nonzero"))
                 .with_periods(std::num::NonZeroUsize::new(10).expect("nonzero")),
             3,
-        );
+        std::num::NonZeroUsize::MAX,
+    );
         let mut writer = programmed(config);
         let plan = run(&mut writer, entry(1, 100, false), 2);
         assert_rolled_with_programme(&mut writer, &plan, RollReason::ByteBudget, 2);
@@ -2050,7 +2066,8 @@ mod tests {
             Duration::from_secs(2),
             RetentionLimits::new().with_periods(std::num::NonZeroUsize::new(10).expect("nonzero")),
             3,
-        )
+        std::num::NonZeroUsize::MAX,
+    )
         .with_period_duration(Some(Duration::from_secs(3600)));
         let mut writer = programmed(config);
         writer

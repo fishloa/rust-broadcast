@@ -62,6 +62,7 @@ fn config_validation_names_each_rule() {
         Duration::from_secs(2),
         RetentionLimits::new(),
         3,
+        std::num::NonZeroUsize::MAX,
     );
     assert!(matches!(
         no_retention.validate(),
@@ -69,13 +70,13 @@ fn config_validation_names_each_rule() {
     ));
 
     let unbounded =
-        ArchiveConfig::new(ArchiveContainer::Ts, Duration::from_secs(2), retention(), 3);
+        ArchiveConfig::new(ArchiveContainer::Ts, Duration::from_secs(2), retention(), 3, std::num::NonZeroUsize::MAX);
     assert!(matches!(
         unbounded.validate(),
         Err(ConfigError::UnboundedPeriod)
     ));
 
-    let zero_target = ArchiveConfig::new(ArchiveContainer::Ts, Duration::ZERO, retention(), 3)
+    let zero_target = ArchiveConfig::new(ArchiveContainer::Ts, Duration::ZERO, retention(), 3, std::num::NonZeroUsize::MAX)
         .with_period_duration(Some(Duration::from_secs(10)));
     assert!(matches!(
         zero_target.validate(),
@@ -87,6 +88,7 @@ fn config_validation_names_each_rule() {
         Duration::from_secs(2),
         retention(),
         3,
+        std::num::NonZeroUsize::MAX,
     );
     assert!(matches!(ok.validate(), Err(ConfigError::UnboundedPeriod)));
     ok = ok.with_period_duration(Some(Duration::from_secs(10)));
@@ -97,6 +99,7 @@ fn config_validation_names_each_rule() {
         Duration::from_secs(2),
         RetentionLimits::new().with_bytes(NonZeroU64::new(1).expect("nonzero")),
         3,
+        std::num::NonZeroUsize::MAX,
     );
     byte_bounded
         .validate()

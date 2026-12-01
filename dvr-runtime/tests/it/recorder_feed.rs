@@ -30,7 +30,7 @@ fn trunk() -> Arc<Trunk> {
 
 #[test]
 fn an_init_fed_twice_is_queued_once_and_the_first_covers_earlier_segments() {
-    let feed = RecorderFeed::new(None);
+    let feed = RecorderFeed::new(None, NonZeroUsize::MAX);
     feed.on_init(SegmentSeq::new(7), Bytes::from_static(b"A"));
     feed.on_init(SegmentSeq::new(8), Bytes::from_static(b"A"));
     assert_eq!(feed.queued_inits(), 1);
@@ -74,7 +74,7 @@ fn a_late_first_poll_dates_the_backlog_from_the_newest_close() {
         name.clone(),
         config,
         &trunk,
-        RecorderFeed::new(None),
+        RecorderFeed::new(None, NonZeroUsize::MAX),
         LockRetry::new(Duration::from_secs(1), Duration::from_secs(1), 1),
     );
     let writer = trunk.segment_writer().expect("writer");
@@ -106,4 +106,29 @@ fn a_late_first_poll_dates_the_backlog_from_the_newest_close() {
         .collect();
     assert_eq!(walls, [ts_at(94), ts_at(96), ts_at(98), ts_at(100)]);
     cleanup(&root);
+}
+
+const FLAP_CAP: usize = 4;
+const FLAPS: u32 = 100_000;
+
+#[test]
+fn a_flapping_init_with_no_poll_keeps_only_the_newest_generations_and_counts_the_rest() {
+    let cap = NonZeroUsize::new(FLAP_CAP).expect("nonzero");
+    let feed = RecorderFeed::new(None, cap);
+    let init = |flap: u32| {
+        if flap % 2 == 0 {
+            Bytes::from_static(b"A")
+        } else {
+            Bytes::from_static(b"B")
+        }
+    };
+    for flap in 0..FLAPS {
+        feed.on_init(SegmentSeq::new(flap), init(flap));
+    }
+    assert_eq!(feed.queued_inits(), FLAP_CAP);
+    assert_eq!(
+        feed.inits_dropped(),
+        u64::from(FLAPS) - u64::try_from(FLAP_CAP).expect("cap fits")
+    );
+    assert_eq!(feed.current_init(), Some(init(FLAPS - 1)));
 }

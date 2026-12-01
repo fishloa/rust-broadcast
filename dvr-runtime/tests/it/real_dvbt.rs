@@ -39,7 +39,7 @@ fn trunk_config() -> TrunkConfig {
 
 fn dvr_config() -> ArchiveConfig {
     let retention = RetentionLimits::new().with_periods(nz(8));
-    ArchiveConfig::new(ArchiveContainer::Ts, Duration::from_secs(2), retention, 3)
+    ArchiveConfig::new(ArchiveContainer::Ts, Duration::from_secs(2), retention, 3, std::num::NonZeroUsize::MAX)
         .with_period_duration(Some(Duration::from_secs(4)))
 }
 
@@ -289,6 +289,7 @@ fn the_eit_transition_closes_p0_and_opens_p1_with_the_new_event() {
         Duration::from_secs(2),
         RetentionLimits::new().with_periods(nz(8)),
         3,
+        std::num::NonZeroUsize::MAX,
     )
     .with_period_duration(Some(Duration::from_secs(3600)))
     .with_programme_service(support::programme(TF1));

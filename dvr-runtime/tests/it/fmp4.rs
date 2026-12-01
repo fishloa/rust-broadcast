@@ -110,6 +110,7 @@ pub fn record_into(root: std::path::PathBuf) -> Fmp4Recording {
         Duration::from_secs(2),
         RetentionLimits::new().with_periods(nz(10)),
         3,
+        std::num::NonZeroUsize::MAX,
     )
     .with_period_duration(Some(Duration::from_secs(3600)));
     let mut recorder = FsRecorder::new(

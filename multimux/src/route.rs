@@ -777,7 +777,7 @@ impl ProgramServing {
                 cfg.final_poll_attempts
             });
         let dvr_feed = described.as_ref().map(|(_, _, config, _)| {
-            let feed = dvr_runtime::RecorderFeed::new(config.programme_service);
+            let feed = dvr_runtime::RecorderFeed::new(config.programme_service, config.max_queued_inits);
             if let Some(init) = previous.and_then(|p| p.init.clone()) {
                 feed.on_init(media_plane::ids::SegmentSeq::new(0), init);
             }

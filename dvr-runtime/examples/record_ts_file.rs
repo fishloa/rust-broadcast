@@ -38,6 +38,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Duration::from_secs(2),
         RetentionLimits::new().with_periods(std::num::NonZeroUsize::new(4).unwrap()),
         3,
+        std::num::NonZeroUsize::MAX,
     )
     .with_period_duration(Some(Duration::from_secs(4)));
     let name = ArchiveName::new("capture")?;

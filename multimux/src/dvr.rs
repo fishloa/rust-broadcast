@@ -197,6 +197,12 @@ pub const DEFAULT_FINAL_POLL_ATTEMPTS: u8 = 2;
 /// blocking pool's own ceiling so the recorder's polls always find a thread.
 pub const DEFAULT_CATCHUP_CONCURRENT_SCANS: usize = 4;
 
+/// Default [`DvrConfig::max_queued_inits`].
+pub const DEFAULT_MAX_QUEUED_INITS: NonZeroUsize = match NonZeroUsize::new(64) {
+    Some(n) => n,
+    None => NonZeroUsize::MIN,
+};
+
 /// The factor each further refusal of an archive's lock multiplies the
 /// recorder's wait by.
 const LOCK_RETRY_GROWTH: u32 = 2;
@@ -277,6 +283,12 @@ pub struct DvrConfig {
     /// at once; at least `1`. Default [`DEFAULT_CATCHUP_CONCURRENT_SCANS`].
     #[serde(default = "default_catchup_concurrent_scans")]
     pub catchup_concurrent_scans: usize,
+    /// How many fMP4 init generations a recorder keeps queued while it is not
+    /// polling (a stalled disk); the oldest beyond it are dropped and counted
+    /// as `InitsDropped` writer events. At least `1`. Default
+    /// [`DEFAULT_MAX_QUEUED_INITS`].
+    #[serde(default = "default_max_queued_inits")]
+    pub max_queued_inits: NonZeroUsize,
 }
 
 impl Default for DvrConfig {
@@ -296,6 +308,7 @@ impl Default for DvrConfig {
             lock_retry_max_ms: DEFAULT_LOCK_RETRY_MAX_MS,
             final_poll_attempts: DEFAULT_FINAL_POLL_ATTEMPTS,
             catchup_concurrent_scans: DEFAULT_CATCHUP_CONCURRENT_SCANS,
+            max_queued_inits: DEFAULT_MAX_QUEUED_INITS,
         }
     }
 }
@@ -326,6 +339,10 @@ fn default_lock_retry_max_ms() -> u64 {
 
 fn default_final_poll_attempts() -> u8 {
     DEFAULT_FINAL_POLL_ATTEMPTS
+}
+
+fn default_max_queued_inits() -> NonZeroUsize {
+    DEFAULT_MAX_QUEUED_INITS
 }
 
 fn default_catchup_concurrent_scans() -> usize {
@@ -535,6 +552,7 @@ impl DvrConfig {
             target_duration,
             self.retention(),
             self.store_retries,
+            self.max_queued_inits,
         )
         .with_period_duration(period)
         .with_overrun(self.overrun.into())
@@ -778,6 +796,7 @@ mod tests {
         assert_eq!(parsed.lock_retry_max_ms, 30_000);
         assert_eq!(parsed.final_poll_attempts, 2);
         assert_eq!(parsed.catchup_concurrent_scans, 4);
+        assert_eq!(parsed.max_queued_inits.get(), 64);
         assert_eq!(parsed, DvrConfig::default());
         let set: DvrConfig = serde_json::from_str(
             r#"{"store_retries": 0, "index_cache_entries": 8, "index_cache_segments": 64,

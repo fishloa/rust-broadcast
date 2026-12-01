@@ -338,17 +338,23 @@ pub struct ArchiveConfig {
     /// How many times the `fs` recorder retries one segment whose store
     /// failed before it drops it as a counted gap.
     pub store_retries: u8,
+    /// How many fMP4 init generations the recorder's feed keeps queued while
+    /// the recorder is not polling; the oldest beyond it are dropped and
+    /// reported as [`WriterEvent::InitsDropped`].
+    pub max_queued_inits: NonZeroUsize,
 }
 
 impl ArchiveConfig {
     /// A configuration with `None` period duration and no programme tracking,
-    /// retrying a failed segment store `store_retries` times.
+    /// retrying a failed segment store `store_retries` times and keeping at
+    /// most `max_queued_inits` init generations queued.
     #[must_use]
     pub fn new(
         container: ArchiveContainer,
         target_duration: Duration,
         retention: RetentionLimits,
         store_retries: u8,
+        max_queued_inits: NonZeroUsize,
     ) -> Self {
         Self {
             container,
@@ -359,6 +365,7 @@ impl ArchiveConfig {
             seq_offset: 0,
             programme_service: None,
             store_retries,
+            max_queued_inits,
         }
     }
 
