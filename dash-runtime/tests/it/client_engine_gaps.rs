@@ -259,6 +259,40 @@ fn a_base_url_candidate_rotates_after_two_consecutive_failures() {
 }
 
 #[test]
+fn a_base_url_candidate_rotates_after_the_callers_failure_count() {
+    let text = single_segment_mpd()
+        .replace("whole-$Number$.m4s", "chunk-stream0-0000$Number$.m4s")
+        .replace(
+        "<Period id=\"0\" start=\"PT0S\">",
+        "<BaseURL>http://dash.test/broken/</BaseURL><BaseURL>http://dash.test/timeline-ffmpeg-quirk/</BaseURL><Period id=\"0\" start=\"PT0S\">",
+    );
+    let mut origin = Origin::new()
+        .doc(URL, text.into_bytes())
+        .fault(Fault::always("/broken/", FaultKind::Status(500)));
+    let mut opts = Drive::default();
+    opts.dash.rotate_after_failures = 1;
+    let run = drive(
+        URL,
+        test_harness::dash::pull_limits(),
+        &mut origin,
+        &mut opts,
+    );
+    let urls: Vec<&str> = run.requests.iter().map(|r| r.url.as_str()).collect();
+    assert_eq!(
+        urls.get(1..4),
+        Some(
+            [
+                "http://dash.test/broken/init-stream0.m4s",
+                "http://dash.test/broken/chunk-stream0-00001.m4s",
+                "http://dash.test/timeline-ffmpeg-quirk/init-stream0.m4s",
+            ]
+            .as_slice()
+        ),
+        "the first failure rotates the candidate: {urls:?}"
+    );
+}
+
+#[test]
 fn a_segment_byte_range_that_cannot_be_a_span_names_its_cause() {
     let text = String::from(
         r#"<?xml version="1.0" encoding="utf-8"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-live:2011" type="static" mediaPresentationDuration="PT4S" minBufferTime="PT2S">

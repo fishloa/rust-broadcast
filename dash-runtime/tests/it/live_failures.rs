@@ -83,6 +83,34 @@ fn a_425_is_never_counted_and_retried_at_250ms_doubling_to_one_second() {
 }
 
 #[test]
+fn the_early_retry_cadence_stops_doubling_at_the_callers_cap() {
+    let mut dash = test_harness::dash::dash_config();
+    dash.early_retry_cap = Duration::from_millis(400);
+    let (mut sim, _geo) = sim_with(with_utc(Addressing::Number), START, dash);
+    let times = std::rc::Rc::new(std::cell::Cell::new(0u32));
+    let t = times.clone();
+    sim.fault = Some(Box::new(move |req, kind, _| {
+        if *kind == Kind::Segment && req.url.ends_with("/V/25.m4s") && t.get() < 6 {
+            t.set(t.get() + 1);
+            return Some(Outcome::Resp(HttpResp::status(425)));
+        }
+        None
+    }));
+    sim.run_for(40 * MICROS as u64);
+    no_fatal(&sim);
+    let s = sends_of(&sim, "/V/25.m4s");
+    assert_eq!(s.len(), 7, "six refusals then the segment");
+    let gaps: Vec<f64> = s
+        .windows(2)
+        .map(|w| (w[1].0 - w[0].0) as f64 / 1e6)
+        .collect();
+    let expect = [0.29, 0.44, 0.44, 0.44, 0.44, 0.44];
+    for (g, e) in gaps.iter().zip(expect) {
+        assert!((g - e).abs() < 0.02, "{gaps:?}");
+    }
+}
+
+#[test]
 fn a_segment_that_stays_425_past_its_window_is_expired_not_retried_forever() {
     let (mut sim, geo) = sim_with(
         with_utc(Addressing::Number),
