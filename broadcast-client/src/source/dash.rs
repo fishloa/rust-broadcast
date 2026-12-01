@@ -15,10 +15,11 @@ use core::time::Duration;
 use http::{HeaderMap, StatusCode};
 
 use broadcast_hls::MediaType;
+use broadcast_net::failures::Failure as CoreFailure;
 use dash_runtime::client::{
-    Action as DashAction, DashClient, DropCause, Error as CoreError, Failure as CoreFailure,
-    FailureClass, FatalKind, ManifestSelection, Notice, Output, PullLimits, Rejection, ResourceId,
-    ResponseMeta, UtcId, UtcMethod, UtcResponse,
+    Action as DashAction, DashClient, DropCause, Error as CoreError, FailureClass, FatalKind,
+    ManifestSelection, Notice, Output, PullLimits, Rejection, ResourceId, ResponseMeta, UtcId,
+    UtcMethod, UtcResponse,
 };
 use dash_runtime::error::MpdError;
 use dash_runtime::selection::DropReason;

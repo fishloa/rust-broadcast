@@ -15,8 +15,9 @@ use std::collections::BTreeMap;
 
 use broadcast_core::stage::Instant;
 
+use broadcast_net::failures::Failure;
 use dash_runtime::client::{
-    Action, DashClient, DashConfig, Error, Failure, FailureClass, Output, PullLimits, ResourceId,
+    Action, DashClient, DashConfig, Error, FailureClass, Output, PullLimits, ResourceId,
     ResponseMeta, UtcMethod, UtcResponse,
 };
 use url::Url;

@@ -630,13 +630,13 @@ fn after_a_fatal_everything_is_ignored() {
         panic!()
     };
     let class = c
-        .on_failure(now(0), id, dash_runtime::client::Failure::Transport)
+        .on_failure(now(0), id, broadcast_net::failures::Failure::Transport)
         .unwrap();
     assert_eq!(class, dash_runtime::client::FailureClass::GiveUp);
     assert!(c.poll(now(0)).is_none());
     assert_eq!(c.on_init(now(0), id, b"x"), Err(Error::Stopped));
     assert_eq!(
-        c.on_failure(now(0), id, dash_runtime::client::Failure::Transport),
+        c.on_failure(now(0), id, broadcast_net::failures::Failure::Transport),
         Err(Error::Stopped)
     );
     assert!(!c.retry(now(0), id));
@@ -766,7 +766,7 @@ fn a_switch_that_is_not_segment_aligned_is_marked_with_a_discontinuity() {
 
 #[test]
 fn a_retried_resource_is_requested_before_anything_queued_behind_it() {
-    use dash_runtime::client::Failure;
+    use broadcast_net::failures::Failure;
     let mut c = DashClient::new(dash_runtime::client::DashClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,

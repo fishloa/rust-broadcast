@@ -1,0 +1,262 @@
+//! The client owns the failure verdict: it counts consecutive failures per
+//! fetch against the caller's bounds and says whether to retry, give up or
+//! (for a live Part/Segment) that it has skipped the resource itself.
+//!
+//! Spec: RFC 8216 §6.3.4 (a client may skip a segment it cannot load),
+//! ISO/IEC 13818-1 §2.4.3.2 (TS packets).
+
+use core::num::NonZeroUsize;
+
+use broadcast_net::failures::Failure;
+use hls_runtime::client::{
+    ClientBounds, FailedFetch, FailureVerdict, HlsClient, HlsClientConfig, Output, ResourceId,
+};
+use url::Url;
+
+const URL: &str = "http://origin/v/media.m3u8";
+const LIMIT: u32 = 3;
+const SEG0: ResourceId = ResourceId::Segment {
+    msn: broadcast_hls::MediaSequence::new(0),
+};
+const SEG1: ResourceId = ResourceId::Segment {
+    msn: broadcast_hls::MediaSequence::new(1),
+};
+
+fn ts(name: &str) -> Vec<u8> {
+    std::fs::read(test_fixtures::path(&format!("hls/ts-hls/{name}"))).unwrap()
+}
+
+fn vod() -> &'static str {
+    "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n\
+     #EXTINF:2.0,\nindex0.ts\n#EXTINF:1.0,\nindex1.ts\n#EXT-X-ENDLIST\n"
+}
+
+fn live() -> &'static str {
+    "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n\
+     #EXTINF:2.0,\nindex0.ts\n#EXTINF:1.0,\nindex1.ts\n"
+}
+
+fn client(max_segment_failures: u32, max_playlist_failures: u32) -> HlsClient {
+    let mut client = HlsClient::new(HlsClientConfig::new(
+        Url::parse(URL).expect("URL"),
+        NonZeroUsize::MAX,
+        test_harness::collect::ts_limits(),
+        crate::client_bounds::limits(),
+        ClientBounds {
+            max_segment_failures,
+            max_playlist_failures,
+            ..crate::client_bounds::bounds()
+        },
+        test_harness::isobmff_limits(),
+    ));
+    while client.poll().is_some() {}
+    client
+}
+
+fn drain(client: &mut HlsClient) {
+    while client.poll().is_some() {}
+}
+
+fn outputs(client: &mut HlsClient) -> Vec<Output> {
+    std::iter::from_fn(|| client.next_output()).collect()
+}
+
+fn fail(client: &mut HlsClient, id: ResourceId, failure: Failure) -> FailureVerdict {
+    client
+        .on_failure(FailedFetch::Resource(id), failure)
+        .expect("no damage policy refuses")
+}
+
+#[test]
+fn a_live_segment_is_retried_then_skipped_at_the_callers_limit() {
+    let mut c = client(LIMIT, u32::MAX);
+    c.on_playlist(live().as_bytes()).unwrap();
+    drain(&mut c);
+    c.on_resource(SEG0, &ts("index0.ts")).unwrap();
+    let _ = outputs(&mut c);
+
+    assert_eq!(
+        fail(&mut c, SEG1, Failure::Status(503)),
+        FailureVerdict::Retry { attempt: 1 }
+    );
+    assert_eq!(
+        fail(&mut c, SEG1, Failure::Timeout),
+        FailureVerdict::Retry { attempt: 2 }
+    );
+    assert_eq!(
+        fail(&mut c, SEG1, Failure::Status(404)),
+        FailureVerdict::Skipped {
+            last: Failure::Status(404)
+        }
+    );
+    let after = outputs(&mut c);
+    assert!(
+        after.iter().any(|o| matches!(o, Output::Damage(_))),
+        "{after:?}"
+    );
+    assert_eq!(
+        after
+            .iter()
+            .filter(|o| matches!(o, Output::Discontinuity))
+            .count(),
+        1,
+        "{after:?}"
+    );
+    assert!(
+        !c.retry_resource(SEG1),
+        "a skipped segment is never retried"
+    );
+}
+
+#[test]
+fn a_vod_segment_gives_up_at_the_callers_limit_without_skipping() {
+    let mut c = client(LIMIT, u32::MAX);
+    c.on_playlist(vod().as_bytes()).unwrap();
+    drain(&mut c);
+    for attempt in 1..LIMIT {
+        assert_eq!(
+            fail(&mut c, SEG0, Failure::Transport),
+            FailureVerdict::Retry { attempt }
+        );
+        assert!(c.retry_resource(SEG0));
+        drain(&mut c);
+    }
+    assert_eq!(
+        fail(&mut c, SEG0, Failure::Status(500)),
+        FailureVerdict::GiveUp {
+            last: Failure::Status(500)
+        }
+    );
+    assert!(
+        !outputs(&mut c)
+            .iter()
+            .any(|o| matches!(o, Output::Discontinuity))
+    );
+}
+
+#[test]
+fn a_failing_playlist_reload_gives_up_at_the_callers_limit() {
+    let mut c = client(u32::MAX, 2);
+    assert_eq!(
+        c.on_failure(FailedFetch::Playlist, Failure::Timeout)
+            .unwrap(),
+        FailureVerdict::Retry { attempt: 1 }
+    );
+    assert_eq!(
+        c.on_failure(FailedFetch::Playlist, Failure::Status(502))
+            .unwrap(),
+        FailureVerdict::GiveUp {
+            last: Failure::Status(502)
+        }
+    );
+}
+
+#[test]
+fn an_accepted_playlist_restarts_the_playlist_count() {
+    let mut c = client(u32::MAX, 2);
+    assert_eq!(
+        c.on_failure(FailedFetch::Playlist, Failure::Transport)
+            .unwrap(),
+        FailureVerdict::Retry { attempt: 1 }
+    );
+    c.on_playlist(live().as_bytes()).unwrap();
+    assert_eq!(
+        c.on_failure(FailedFetch::Playlist, Failure::Transport)
+            .unwrap(),
+        FailureVerdict::Retry { attempt: 1 },
+        "the delivery reset the count"
+    );
+}
+
+#[test]
+fn two_segments_count_their_failures_independently() {
+    let mut c = client(LIMIT, u32::MAX);
+    c.on_playlist(live().as_bytes()).unwrap();
+    drain(&mut c);
+    assert_eq!(
+        fail(&mut c, SEG0, Failure::Transport),
+        FailureVerdict::Retry { attempt: 1 }
+    );
+    assert_eq!(
+        fail(&mut c, SEG1, Failure::Transport),
+        FailureVerdict::Retry { attempt: 1 }
+    );
+    assert_eq!(
+        fail(&mut c, SEG0, Failure::Transport),
+        FailureVerdict::Retry { attempt: 2 }
+    );
+    assert_eq!(
+        fail(&mut c, SEG1, Failure::Transport),
+        FailureVerdict::Retry { attempt: 2 }
+    );
+}
+
+#[test]
+fn two_renditions_count_their_failures_independently() {
+    let mut video = client(LIMIT, 2);
+    let mut audio = client(LIMIT, 2);
+    for c in [&mut video, &mut audio] {
+        c.on_playlist(live().as_bytes()).unwrap();
+        drain(c);
+    }
+    assert_eq!(
+        fail(&mut video, SEG1, Failure::Timeout),
+        FailureVerdict::Retry { attempt: 1 }
+    );
+    assert_eq!(
+        fail(&mut video, SEG1, Failure::Timeout),
+        FailureVerdict::Retry { attempt: 2 }
+    );
+    assert_eq!(
+        fail(&mut audio, SEG1, Failure::Timeout),
+        FailureVerdict::Retry { attempt: 1 },
+        "the audio rendition does not inherit the video count"
+    );
+    assert_eq!(
+        video
+            .on_failure(FailedFetch::Playlist, Failure::Timeout)
+            .unwrap(),
+        FailureVerdict::Retry { attempt: 1 }
+    );
+    assert_eq!(
+        audio
+            .on_failure(FailedFetch::Playlist, Failure::Timeout)
+            .unwrap(),
+        FailureVerdict::Retry { attempt: 1 }
+    );
+}
+
+#[test]
+fn a_delivered_segment_restarts_its_count() {
+    let mut c = client(LIMIT, u32::MAX);
+    c.on_playlist(vod().as_bytes()).unwrap();
+    drain(&mut c);
+    assert_eq!(
+        fail(&mut c, SEG0, Failure::Transport),
+        FailureVerdict::Retry { attempt: 1 }
+    );
+    assert_eq!(
+        fail(&mut c, SEG0, Failure::Transport),
+        FailureVerdict::Retry { attempt: 2 }
+    );
+    assert!(c.retry_resource(SEG0));
+    drain(&mut c);
+    c.on_resource(SEG0, &ts("index0.ts")).unwrap();
+    assert_eq!(
+        fail(&mut c, SEG0, Failure::Transport),
+        FailureVerdict::Retry { attempt: 1 },
+        "delivery cleared the earlier failures"
+    );
+}
+
+#[test]
+fn a_limit_of_zero_makes_the_first_failure_final() {
+    let mut c = client(0, 0);
+    assert_eq!(
+        c.on_failure(FailedFetch::Playlist, Failure::Timeout)
+            .unwrap(),
+        FailureVerdict::GiveUp {
+            last: Failure::Timeout
+        }
+    );
+}

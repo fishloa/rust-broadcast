@@ -22,7 +22,8 @@ use std::path::{Path, PathBuf};
 
 use broadcast_common::bounded::{Limit, read_bounded, read_file_bounded};
 use broadcast_core::stage::Instant;
-use dash_runtime::client::{Action, DashClient, Error, Failure, FailureClass, Output, ResourceId};
+use broadcast_net::failures::Failure;
+use dash_runtime::client::{Action, DashClient, Error, FailureClass, Output, ResourceId};
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use url::Url;
 

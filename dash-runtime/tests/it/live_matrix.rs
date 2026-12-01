@@ -10,11 +10,12 @@ use crate::common;
 use std::cell::Cell;
 use std::rc::Rc;
 
+use broadcast_net::failures::Failure;
 use common::checks::*;
 use common::scenario::*;
 use common::synth::{Addressing, MPD_URL};
 use common::world::{HttpReq, HttpResp, Kind, MICROS, Outcome, Sim, World};
-use dash_runtime::client::{Failure, FatalKind, Output};
+use dash_runtime::client::{FatalKind, Output};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum F {

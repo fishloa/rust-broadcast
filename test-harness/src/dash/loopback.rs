@@ -7,9 +7,9 @@ use std::collections::{BTreeMap, VecDeque};
 
 use broadcast_core::stage::Instant;
 use broadcast_core::stage::Stage;
+use broadcast_net::failures::Failure;
 use dash_runtime::client::{
-    Action, DashClient, DashConfig, Error, Failure, FailureClass, FatalKind, Output, PullLimits,
-    ResourceId,
+    Action, DashClient, DashConfig, Error, FailureClass, FatalKind, Output, PullLimits, ResourceId,
 };
 use transmux::Sample;
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};

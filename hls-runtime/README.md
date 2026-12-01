@@ -73,6 +73,8 @@ let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         demux_feed_bytes: core::num::NonZeroUsize::MIN.saturating_add(65_535),
 
         max_outstanding_resource_fetches: core::num::NonZeroUsize::MIN.saturating_add(31),
+        max_segment_failures: 8,
+        max_playlist_failures: 8,
     }, isobmff::Limits {
         max_depth: 16,
         max_moov_bytes: 1 << 20,

@@ -104,7 +104,7 @@ fn session(seed: u64) {
             1 => Outcome::Resp(HttpResp::status(425)),
             2 => Outcome::Resp(HttpResp::status(410)),
             3 => Outcome::Resp(HttpResp::status(500)),
-            4 => Outcome::Fail(dash_runtime::client::Failure::Transport),
+            4 => Outcome::Fail(broadcast_net::failures::Failure::Transport),
             5 => Outcome::Resp(HttpResp::ok(b"garbage".to_vec())),
             6 => Outcome::Hang,
             _ => resp,

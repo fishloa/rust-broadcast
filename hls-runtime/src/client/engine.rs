@@ -30,6 +30,7 @@ use super::url;
 use broadcast_core::stage::Instant;
 use broadcast_core::units::MILLIS_PER_SEC;
 use broadcast_net::abr;
+use broadcast_net::failures::{Attempts, Failure, FailureCounter, Verdict, verdict};
 use broadcast_net::weighted_queue::WeightedQueue;
 
 fn output_weight(output: &Output) -> usize {
@@ -93,6 +94,90 @@ pub struct ClientBounds {
     /// answers come back, so a long VOD or EVENT playlist is never requested
     /// all at once.
     pub max_outstanding_resource_fetches: NonZeroUsize,
+    /// Consecutive failures of one Part/Segment ([`HlsClient::on_failure`]) after
+    /// which it is given up on. `0` makes the first failure final; `u32::MAX`
+    /// retries forever.
+    pub max_segment_failures: u32,
+    /// Consecutive failures of the Media Playlist reload after which the
+    /// client gives up on the stream. `0` makes the first failure final;
+    /// `u32::MAX` retries forever.
+    pub max_playlist_failures: u32,
+}
+
+/// The fetch an [`HlsClient::on_failure`] report is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FailedFetch {
+    /// The Media Playlist reload.
+    Playlist,
+    /// A Part, a Segment or the Media Initialization Section.
+    Resource(ResourceId),
+}
+
+impl FailedFetch {
+    /// The fetch's label.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            FailedFetch::Playlist => "playlist",
+            FailedFetch::Resource(_) => "resource",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(FailedFetch);
+
+/// What the caller does after an [`HlsClient::on_failure`] report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FailureVerdict {
+    /// Back off (the caller owns the arithmetic, `Retry-After` included) and
+    /// fetch again. `attempt` is the 1-based count of consecutive failures of
+    /// this fetch.
+    Retry {
+        /// Consecutive failures including this one.
+        attempt: u32,
+    },
+    /// The failure count reached the caller's limit and nothing can be played
+    /// past it (the Playlist, or a segment of a VOD playlist): stop, reporting
+    /// `last`.
+    GiveUp {
+        /// The latest failure.
+        last: Failure,
+    },
+    /// A live Part/Segment reached the limit: the client has skipped it
+    /// ([`HlsClient::skip_resource_due_to`]), published the loss and queued
+    /// [`Output::Discontinuity`]; playback carries on with the next one.
+    Skipped {
+        /// The latest failure.
+        last: Failure,
+    },
+}
+
+const STATUS_NOT_FOUND: u16 = 404;
+const STATUS_GONE: u16 = 410;
+
+impl FailureVerdict {
+    /// The verdict's label.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            FailureVerdict::Retry { .. } => "retry",
+            FailureVerdict::GiveUp { .. } => "give up",
+            FailureVerdict::Skipped { .. } => "skipped",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(FailureVerdict);
+
+fn skip_reason(failure: Failure) -> SkipReason {
+    match failure {
+        Failure::Status(STATUS_NOT_FOUND) => SkipReason::NotFound,
+        Failure::Status(STATUS_GONE) => SkipReason::Gone,
+        Failure::Timeout => SkipReason::TimedOut,
+        _ => SkipReason::Unusable,
+    }
 }
 
 /// Where a playlist's closed segments stopped being requested for want of a
@@ -540,6 +625,13 @@ pub struct HlsClient {
     /// is paced by a wait instead of hot-looping.
     full_reload_requested: bool,
 
+    /// Consecutive failures of each Part/Segment and the latest one; a count
+    /// is cleared when the resource is accepted, when it leaves the playlist
+    /// window or when the client restarts, never by an unrelated delivery.
+    resource_failures: FailureCounter<ResourceId, Option<Failure>>,
+    /// Consecutive failures of the Media Playlist reload, cleared by a
+    /// playlist the client accepts.
+    playlist_failures: Attempts,
     requested: BTreeSet<ResourceId>,
     /// URL and byte range of every Part/Segment fetch issued, so [`Self::retry_resource`] can re-request a failed one
     /// without a playlist reload. Pruned with the other MSN-keyed records.
@@ -759,6 +851,8 @@ impl HlsClient {
             pending_keyed: Vec::new(),
             next_key_id: 0,
             full_reload_requested: false,
+            resource_failures: FailureCounter::new(),
+            playlist_failures: Attempts::default(),
             requested: BTreeSet::new(),
             resource_requests: BTreeMap::new(),
             fulfilled: BTreeSet::new(),
@@ -1081,6 +1175,14 @@ impl HlsClient {
     /// [`Error::PlaylistNotUtf8`] / [`Error::PlaylistParse`] on malformed
     /// input.
     pub fn on_playlist(&mut self, bytes: &[u8]) -> Result<()> {
+        let outcome = self.accept_playlist(bytes);
+        if outcome.is_ok() {
+            self.playlist_failures.reset();
+        }
+        outcome
+    }
+
+    fn accept_playlist(&mut self, bytes: &[u8]) -> Result<()> {
         let text = core::str::from_utf8(bytes)?;
         if PlaylistKind::of(text) == PlaylistKind::Multivariant {
             let master = MasterPlaylist::parse(text, &self.limits).map_err(Self::playlist_error)?;
@@ -1516,7 +1618,7 @@ impl HlsClient {
         self.pump_fetch_slots();
         // Flushing can only fail to rebuild a track init; the gap is reported either way.
         let _ = self.restart_ts_demux(id);
-        self.pending_outputs.push_back(Output::Discontinuity);
+        self.emit_discontinuity();
         let _ = self.maybe_emit_end_of_stream();
     }
 
@@ -1716,6 +1818,9 @@ impl HlsClient {
     /// body is reported through [`Output::FragmentDamaged`], not this error).
     pub fn on_resource(&mut self, id: ResourceId, bytes: &[u8]) -> Result<()> {
         let outcome = self.accept_resource(id, bytes);
+        if outcome.is_ok() {
+            self.resource_failures.clear(&id);
+        }
         self.issued.remove(&id);
         self.pump_fetch_slots();
         outcome
@@ -2214,8 +2319,54 @@ impl HlsClient {
             && (bytes.first() == Some(&TS_SYNC_BYTE) || segment::ts_structure(bytes))
     }
 
-    /// Report that a previously requested [`ResourceId`] (or the playlist
-    /// itself, via [`None`]) failed. Clears the id's "requested" bookkeeping
+    /// Report that a fetch failed, as the caller observed it, and learn what
+    /// to do next. The client counts consecutive failures per resource (and
+    /// of the Playlist reload) against [`ClientBounds::max_segment_failures`]
+    /// and [`ClientBounds::max_playlist_failures`]; the caller owns the retry
+    /// delay and acts on the [`FailureVerdict`]. A failed Part/Segment keeps
+    /// its fetch slot until it is retried ([`Self::retry_resource`], the next
+    /// playlist) or skipped. A Media Initialization Section failure is
+    /// counted but never given up on here: the caller's init policy governs.
+    ///
+    /// # Errors
+    /// [`Error::Damage`] when a live segment is skipped and the caller's
+    /// [`damage_policy`](HlsClientConfig::damage_policy) says that report
+    /// means stop.
+    pub fn on_failure(&mut self, fetch: FailedFetch, failure: Failure) -> Result<FailureVerdict> {
+        match fetch {
+            FailedFetch::Playlist => {
+                self.on_error(None);
+                let attempt = self.playlist_failures.bump();
+                if verdict(attempt, self.bounds.max_playlist_failures) == Verdict::GiveUp {
+                    self.playlist_failures.reset();
+                    return Ok(FailureVerdict::GiveUp { last: failure });
+                }
+                Ok(FailureVerdict::Retry { attempt })
+            }
+            FailedFetch::Resource(id) => {
+                self.on_error(Some(id));
+                let recorded = self.resource_failures.record(id, Some(failure));
+                if id == ResourceId::Init
+                    || verdict(recorded.count, self.bounds.max_segment_failures) == Verdict::Retry
+                {
+                    return Ok(FailureVerdict::Retry {
+                        attempt: recorded.count,
+                    });
+                }
+                self.resource_failures.clear(&id);
+                let last = recorded.status.unwrap_or(failure);
+                if self.saw_endlist {
+                    return Ok(FailureVerdict::GiveUp { last });
+                }
+                self.skip_resource_due_to(id, skip_reason(last))?;
+                Ok(FailureVerdict::Skipped { last })
+            }
+        }
+    }
+
+    /// End the bookkeeping of a fetch that did not complete, without counting
+    /// it as a failure (the caller dropped the connection, a reconnect
+    /// abandoned it). Clears the id's "requested" bookkeeping
     /// so the next [`Self::on_playlist`] call naturally re-requests it (no
     /// automatic retry timer — the caller drives retry cadence). A failed
     /// Part/Segment keeps its fetch slot until it is retried
@@ -3087,7 +3238,7 @@ impl HlsClient {
     /// `true` when it was emitted by this call.
     fn emit_discontinuity_if_needed(&mut self, msn: broadcast_hls::MediaSequence) -> bool {
         if self.discontinuous_msns.contains(&msn) && !self.discontinuity_emitted.contains(&msn) {
-            self.pending_outputs.push_back(Output::Discontinuity);
+            self.emit_discontinuity();
             self.discontinuity_emitted.insert(msn);
             return true;
         }
@@ -3224,6 +3375,7 @@ impl HlsClient {
         self.requested
             .retain(|id| !(below(id) && fulfilled.contains(id)));
         self.resource_requests.retain(|id, _| !below(id));
+        self.resource_failures.retain(|id| !below(id));
         self.issued.retain(|id| !below(id));
         self.fulfilled.retain(|id| !below(id));
         self.pending_keyed.retain(|(id, _)| !below(id));
@@ -3430,6 +3582,13 @@ impl HlsClient {
     /// codec configuration), and [`Output::Discontinuity`] is emitted. A
     /// response still in flight for an old id is rejected as
     /// [`Error::UnrequestedResource`].
+    /// Queue [`Output::Discontinuity`]; the timeline restarts, so the failure
+    /// counts of the old one do too.
+    fn emit_discontinuity(&mut self) {
+        self.resource_failures.clear_all();
+        self.pending_outputs.push_back(Output::Discontinuity);
+    }
+
     fn restart_after_regression(&mut self) -> Result<()> {
         // Held-back TS access units belong to the old timeline: emit them
         // before the discontinuity, then start a fresh demuxer.
@@ -3453,6 +3612,7 @@ impl HlsClient {
         self.discontinuity_emitted.clear();
         self.byte_range_cursor.clear();
         self.resource_requests.clear();
+        self.resource_failures.clear_all();
         self.last_media_sequence = None;
         self.outstanding_fetches = 0;
         self.issued.clear();
@@ -3466,7 +3626,7 @@ impl HlsClient {
         self.last_fmp4_specs = None;
         self.full_reload_requested = false;
         self.joined = false;
-        self.pending_outputs.push_back(Output::Discontinuity);
+        self.emit_discontinuity();
         Ok(())
     }
 
@@ -3525,6 +3685,8 @@ mod tests {
             reload_divisor: core::num::NonZeroU32::MIN.saturating_add(1),
             demux_feed_bytes: NonZeroUsize::MIN.saturating_add(64 * 1024 - 1),
             max_outstanding_resource_fetches: NonZeroUsize::MAX,
+            max_segment_failures: u32::MAX,
+            max_playlist_failures: u32::MAX,
         }
     }
 
