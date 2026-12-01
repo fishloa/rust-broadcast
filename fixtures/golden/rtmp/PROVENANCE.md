@@ -65,3 +65,11 @@ object whose only property held the array). The real publisher capture
 capture's data message and requires `OnMetadata::publish_body` to reproduce it
 byte for byte. The new record is the client's output with the same form; no
 other record in the file changed (reviewed diff: the `metadata` lines only).
+
+## `push-av-flv.txt` onMetaData_body line (#4477)
+
+Re-recorded a second time for the same reason as `client-publish.golden`: the
+push opened with the nested-object form of the metadata message, and the real
+publisher capture `fixtures/rtmp/obs-publish.bin` sends the property array
+directly after `onMetaData`. Only the `onMetaData_body` line changed (reviewed
+diff); the tag headers, sequence headers and first media body are untouched.
