@@ -11,7 +11,7 @@ Any-to-any media **container** muxing hub. Demux TS, fMP4/CMAF, progressive MP4,
 
 **Does not:** encode or decode media. It parses codec *config headers* (SPS/PPS/VPS, AAC `AudioSpecificConfig`, AC-3 BSI, EBML and box config — the bitstream parsers themselves live in `broadcast-bitstream`, including the AAC, AC-3/E-AC-3, DTS and MHAS ones) only far enough to build container boxes and derive metadata (dimensions, profile, sample rate, the `codecs=` string). Compressed samples are opaque `bytes::Bytes` copied through byte for byte. It also does not do ABR ladders, transcoding, DRM licence acquisition, or HLS/DASH delivery (see `hls-runtime` and `multimux`). HLS *playlist syntax* lives in `broadcast-hls`; transmux's `ts_hls` and `ll_hls` segmenters produce container bytes and playlist values and depend on it.
 
-**The one exception to any-to-any:** WebM's VP8 and Vorbis tracks have no ISOBMFF sample entry in this crate, so they cannot enter the fMP4/CMAF, progressive-MP4, DASH, HLS or Smooth mux path (`Error::UnsupportedCodec`); only `WebM -> WebM` or Matroska round-trips them. Other limits per output are in the matrix below.
+**The one exception to any-to-any:** WebM's Vorbis tracks have no published ISOBMFF carriage (the `esds` object type 0xDD layout some tools write is a de facto format with no specification, and is not implemented), so they cannot enter the fMP4/CMAF, progressive-MP4, DASH, HLS or Smooth mux path (`Error::UnsupportedCodec`); only `WebM -> WebM` or Matroska round-trips them. WebM's VP8 goes to MP4/CMAF/DASH/HLS as a `vp08` entry with `vpcC` (VP Codec ISO Media File Format Binding); a VP8 stream with hidden altref frames cannot be carried by that binding. Other limits per output are in the matrix below.
 
 ## Standards supported
 
@@ -47,7 +47,7 @@ Rows are the demux inputs, columns the mux outputs. A cell is "yes" when every c
 | fMP4/CMAF (`Mp4Demux`) | yes | yes | carriable TS codecs only (others dropped, not an error) | listed MKV codecs | yes | carriable TS codecs | yes | AVC + AAC (+ text) | AVC + AAC |
 | Progressive MP4 (`Mp4Demux`) | yes | yes | carriable TS codecs | listed MKV codecs | yes | carriable TS codecs | yes | AVC + AAC | AVC + AAC |
 | MPEG-PS (`StreamingPsDemux`) | yes | yes | yes | listed MKV codecs | yes | carriable TS codecs | yes | AVC + AAC | AVC + AAC |
-| WebM / Matroska (`MatroskaDemux`) | not VP8, Vorbis | not VP8, Vorbis | carriable TS codecs | yes (round-trips VP8 and Vorbis) | not VP8, Vorbis | carriable TS codecs | not VP8, Vorbis | AVC + AAC | AVC + AAC |
+| WebM / Matroska (`MatroskaDemux`) | not Vorbis | not Vorbis | carriable TS codecs | yes (round-trips VP8 and Vorbis) | not Vorbis | carriable TS codecs | not Vorbis | AVC + AAC | AVC + AAC |
 | FLV (`StreamingFlvDemux`) | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 | RTMP (rtmp-runtime session engine) | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 
@@ -67,7 +67,7 @@ Header parse and the container box only; no encode or decode.
 | MPEG-2 video (H.262) | `mp4v`, `esds`, sequence header | `mp4v.61` | TS, ISOBMFF outputs |
 | AV1, VP9 | `av01`/`av1C`; `vp09`/`vpcC` | `av01.…` | ISOBMFF outputs and MKV, not TS (no published TS carriage) |
 | AVS2 / AVS3 video | `avs3`/`lav3`/`avst`/`lav2`, `av3c`, `lavc`/`la2c`, `av2c` | none | box level only |
-| VP8 | WebM `V_VP8` (keyframe header dimensions) | none | WebM and MKV only |
+| VP8 | WebM `V_VP8` (keyframe header dimensions); `vp08`/`vpcC` | `vp08.PP.LL.DD` | ISOBMFF outputs and MKV, not TS |
 | AAC, HE-AAC (SBR/PS) | `mp4a`, `esds`, `AudioSpecificConfig`, ADTS | `mp4a.40.N` (`.5`, `.29` for HE) | all outputs |
 | AC-3, E-AC-3 | `ac-3`/`dac3`, `ec-3`/`dec3`; dependent substreams (7.1, Atmos) | `ac-3`, `ec-3` | TS, ISOBMFF, MKV |
 | AC-4 | `ac-4`/`dac4` | `ac-4` | ISOBMFF and TS |
@@ -124,7 +124,7 @@ the *place* a codec plugs in, so adding one later is additive:
   (`pending_limit`, unlimited by default).
 - `codec_parameters_from_track` / `track_spec_from_codec_parameters` are the
   two conversions. Both are total: a track description the seam cannot carry
-  (an MPEG audio layer, a DTS sample entry, VP8/Vorbis, a subtitle or data
+  (an MPEG audio layer, a DTS sample entry, Vorbis, a subtitle or data
   track) or a parameter set this crate cannot describe (PCM) is a typed error
   naming the missing fact, never a guess.
 

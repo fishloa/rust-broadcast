@@ -6,6 +6,8 @@
 
 - `Config::new(max_tracked_si_keys)` and `ConformanceMonitor::new(max_tracked_si_keys)` take the caller's bound (a `NonZeroUsize`); `Config::default()`, `ConformanceMonitor::default()` and the unlimited default are gone (#4365).
 
+- `rules::pcr_discontinuity_exceeds` is gone; the monitor and every other caller use `mpeg_ts::pcr::pcr_step_exceeds` (#4541).
+
 - The wire-format contract types now come from `broadcast-core`.
 
 ### Added

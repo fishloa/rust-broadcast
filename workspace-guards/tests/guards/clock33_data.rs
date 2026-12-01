@@ -66,4 +66,9 @@ pub const TABLE: &[Crate] = &[
         banned: BANNED_FULL,
         allow: &[],
     },
+    Crate {
+        name: "ts-remux",
+        banned: BANNED_FULL,
+        allow: &[],
+    },
 ];

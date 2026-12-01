@@ -153,6 +153,7 @@ pub(crate) fn video_spec(track_id: transmux::TrackId) -> transmux::pipeline::Tra
         track_id,
         timescale(90_000),
         transmux::pipeline::CodecConfig::Vp8 {
+            config: transmux::matroska_demux::webm_vpcc(),
             width: 1280,
             height: 720,
         },

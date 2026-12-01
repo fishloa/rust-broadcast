@@ -135,6 +135,8 @@ fn the_vp08_entry_is_typed() {
     let config = vp8.config();
     assert_eq!((config.profile, config.level, config.bit_depth), (1, 10, 8));
     assert_eq!(config.chroma_subsampling, 0);
+    assert_eq!(vp8.rfc6381(), "vp08.01.10.08");
+    assert_eq!(config.rfc6381(), "vp09.01.10.08");
 }
 
 #[test]

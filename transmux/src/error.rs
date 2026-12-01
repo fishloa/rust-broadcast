@@ -356,11 +356,11 @@ pub enum Error {
     },
 
     /// A [`CodecConfig`](crate::pipeline::CodecConfig) has no ISOBMFF/fMP4
-    /// carriage in this crate (e.g. the WebM-native VP8 / Vorbis codecs, which
-    /// are carried in the IR for `{WebM} → IR → {WebM}` and inspection only).
+    /// carriage in this crate (e.g. the WebM-native Vorbis codec, which
+    /// is carried in the IR for `{WebM} → IR → {WebM}` and inspection only).
     #[error("codec {codec} has no ISOBMFF/fMP4 carriage in this crate")]
     UnsupportedCodec {
-        /// The codec name (e.g. `"VP8"`, `"Vorbis"`).
+        /// The codec name (e.g. `"Vorbis"`).
         codec: &'static str,
     },
 

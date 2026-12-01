@@ -181,8 +181,6 @@ const CODECS_STPP: &str = "stpp";
 /// ISO/IEC 14496-30 §9).
 const CODECS_WVTT: &str = "wvtt";
 
-/// RFC 6381 `codecs` string for VP8 (WebM codec registration).
-const CODECS_VP8: &str = "vp8";
 /// RFC 6381 `codecs` string for Vorbis (WebM codec registration).
 const CODECS_VORBIS: &str = "vorbis";
 
@@ -668,9 +666,9 @@ impl DashPackager {
             // the ObjectTypeIndication (e.g. `mp4v.61`, `mp4a.6B`).
             CodecConfig::Mpeg2Video { esds, .. } => Ok(format!("mp4v.{:02X}", oti_of(esds))),
             CodecConfig::MpegAudio { esds, .. } => Ok(format!("mp4a.{:02X}", oti_of(esds))),
-            // WebM-native codecs (RFC 6386 VP8 / Vorbis I); the WebM codec
-            // registration uses the bare codec name.
-            CodecConfig::Vp8 { .. } => Ok(CODECS_VP8.to_string()),
+            // VP Codec ISO Media File Format Binding `vp08.PP.LL.DD`; Vorbis has
+            // only the WebM codec registration's bare name.
+            CodecConfig::Vp8 { config, .. } => Ok(config.rfc6381_for(isobmff::vp_codec::VP08)),
             CodecConfig::Vorbis { .. } => Ok(CODECS_VORBIS.to_string()),
             // Opaque PES data track: no RFC 6381 codec string can be derived
             // without decoding the payload (mirrors the fMP4 mux rejection).

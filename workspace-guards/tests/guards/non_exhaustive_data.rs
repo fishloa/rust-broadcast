@@ -211,6 +211,7 @@ pub const TABLE: &[Crate] = &[
     // the AAC/AC-3/DTS/MHAS parsers to `broadcast-bitstream`.
     runtime("transmux", &[], &[]),
     plain("ts-fix"),
+    runtime("ts-remux", &[], &[]),
     plain("ttml-subtitle"),
     plain("ule"),
     // `HttpRequest`/`HttpResponse`/`MediaTransportConfig` are the sans-IO

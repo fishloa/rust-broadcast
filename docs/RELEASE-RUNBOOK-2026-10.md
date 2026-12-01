@@ -149,7 +149,7 @@ clone **at most once per run**. The action's `mode` input selects the behaviour:
 | --- | --- | --- |
 | `checkout` (default) | every `release*.yml` lane | exactly as before: pinned checkout into the calling job, `RUST_BROADCAST_PRIVATE` + `REQUIRE_PRIVATE_FIXTURES=1` |
 | `prepare` | the single `private-fixtures` job in `ci.yml` | restores `private-fixtures-v1-<pinned sha>` from the Actions cache; only on a miss does it clone the pinned commit (sparse `fixtures`, lfs off) and save the cache |
-| `use` | the `test` shards, `test-doc`, the `test-no-default` shards, `dvb-stream`, `oracles` | restores the same cache key with `fail-on-cache-miss: true` (a miss is a job-ordering bug and FAILS), then points the tests at it |
+| `use` | the `test` shards, `test-doc`, the `test-no-default` shards, `dvb-stream`, `oracles` | restores the same cache key; on a miss (the repository cache has a size cap and can evict the entry) it checks the pinned commit out with the deploy key; then points the tests at it |
 
 Because the cache key is the pinned commit, a run whose `private` submodule pointer is
 unchanged restores the cache and never clones at all; a changed pin clones once in

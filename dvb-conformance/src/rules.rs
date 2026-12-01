@@ -15,8 +15,7 @@
 
 use core::time::Duration;
 
-use broadcast_common::clock33::{Clock27, PCR_HZ, WRAP_33BIT, pcr_signed_distance};
-use broadcast_core::units::MICROS_PER_SEC;
+use broadcast_common::clock33::{PCR_HZ, WRAP_33BIT, pcr_signed_distance};
 
 /// The `sync_byte` every TS packet starts with (ISO/IEC 13818-1 §2.4.3.3).
 pub const SYNC_BYTE: u8 = 0x47;
@@ -409,16 +408,6 @@ impl PcrDiscontinuity {
 }
 broadcast_core::impl_spec_display!(PcrDiscontinuity);
 
-/// Whether the step from `previous` to `current` PCR, in either direction and
-/// across the PCR wrap, is wider than `limit` (indicator 2.3b with a caller's
-/// threshold). The caller decides what a signalled `discontinuity_indicator`
-/// excuses.
-#[must_use]
-pub fn pcr_discontinuity_exceeds(previous: Clock27, current: Clock27, limit: Duration) -> bool {
-    let limit_ticks = (limit.as_micros() as u64).saturating_mul(PCR_HZ) / MICROS_PER_SEC;
-    previous.signed_distance_to(current).unsigned_abs() > limit_ticks
-}
-
 /// Judge one PCR against the previous one on the same PID.
 ///
 /// `previous` and `current` are 27 MHz tick counts (ISO/IEC 13818-1 §2.4.3.5,
@@ -447,31 +436,7 @@ mod tests {
     use super::*;
     use alloc::vec;
     use alloc::vec::Vec;
-    use broadcast_common::clock33::{self, PCR_WRAP_27MHZ};
-
-    #[test]
-    fn pcr_discontinuity_exceeds_is_symmetric_wrap_safe_and_strict() {
-        let at = |ms: u64| Clock27::from_27mhz(ms * PCR_TICKS_PER_MILLISECOND).expect("in range");
-        let limit = PCR_DISCONTINUITY_LIMIT;
-        assert!(!pcr_discontinuity_exceeds(at(0), at(100), limit));
-        assert!(pcr_discontinuity_exceeds(at(0), at(101), limit));
-        assert!(!pcr_discontinuity_exceeds(at(100), at(0), limit));
-        assert!(pcr_discontinuity_exceeds(at(101), at(0), limit));
-        let before_wrap =
-            Clock27::from_27mhz(PCR_WRAP_27MHZ - 10 * PCR_TICKS_PER_MILLISECOND).expect("in range");
-        assert!(!pcr_discontinuity_exceeds(before_wrap, at(50), limit));
-        assert!(pcr_discontinuity_exceeds(before_wrap, at(200), limit));
-        assert!(pcr_discontinuity_exceeds(
-            at(0),
-            at(1_000),
-            Duration::from_millis(500)
-        ));
-        assert!(!pcr_discontinuity_exceeds(
-            at(0),
-            at(1_000),
-            Duration::from_secs(1)
-        ));
-    }
+    use broadcast_common::clock33;
 
     #[test]
     fn sync_byte_error_reads_only_the_first_byte() {

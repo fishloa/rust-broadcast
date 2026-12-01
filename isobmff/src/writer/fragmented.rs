@@ -1042,10 +1042,20 @@ fn place_payload(
             .ok_or(Error::InvalidInput(
                 "a moof traf names a track this fragment has no samples for",
             ))?;
-        let delta = layout
+        let mut delta = layout
             .and_then(|layout| layout.track(track_id))
             .and_then(|track| track.tfhd.base_data_offset)
             .unwrap_or(0);
+        if traf.tfhd.base_data_offset.is_some()
+            && traf
+                .trun
+                .first()
+                .is_some_and(|run| run.data_offset.is_none())
+        {
+            delta = i64::try_from(cursor).map_err(|_| {
+                Error::InvalidInput("fragment offset is past the signed 64-bit range")
+            })?;
+        }
         if traf.tfhd.base_data_offset.is_some() {
             traf.tfhd.base_data_offset = Some(absolute_base(moof_offset, delta)?);
         }

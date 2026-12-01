@@ -68,7 +68,7 @@ const AUDIO_SAMPLE_SIZE_BITS: u16 = 16;
 ///
 /// # Errors
 /// [`Error::TranscodeUnrepresentable`] when the track's description states
-/// something the seam has no place for: a codec it does not name (VP8,
+/// something the seam has no place for: a codec it does not name (
 /// Vorbis), a non-media track (subtitle, opaque data), a zero sample rate or
 /// coded dimension, or a dimension wider than a 32-bit field.
 pub fn codec_parameters_from_track(spec: &TrackSpec) -> Result<CodecParameters> {
@@ -179,11 +179,17 @@ pub fn codec_parameters_from_track(spec: &TrackSpec) -> Result<CodecParameters> 
         } => parameters
             .with_extradata(esds_body(esds)?)
             .with_audio(audio(*channel_count, *sample_rate)?),
-        CodecConfig::Vp8 { .. } => {
-            return Err(unrepresentable("the WebM-native VP8 codec identity"));
-        }
+        CodecConfig::Vp8 {
+            config,
+            width,
+            height,
+        } => parameters
+            .with_extradata(record_bytes(config)?)
+            .with_video(video(*width, *height)?),
         CodecConfig::Vorbis { .. } => {
-            return Err(unrepresentable("the WebM-native Vorbis codec identity"));
+            return Err(unrepresentable(
+                "the Vorbis codec identity (no published Vorbis-in-ISOBMFF carriage)",
+            ));
         }
         CodecConfig::Subtitle { .. } => {
             return Err(unrepresentable("a subtitle track"));
@@ -244,7 +250,7 @@ fn codec_id(config: &CodecConfig) -> Result<CodecId> {
         CodecConfig::Flac { .. } => CodecId::Flac,
         CodecConfig::MpegAudio { .. } => CodecId::MpegAudio,
         CodecConfig::MpegH { .. } => CodecId::MpegH3dAudio,
-        CodecConfig::Vp8 { .. } => return Err(unrepresentable("the VP8 codec identity")),
+        CodecConfig::Vp8 { .. } => CodecId::Vp8,
         CodecConfig::Vorbis { .. } => return Err(unrepresentable("the Vorbis codec identity")),
         CodecConfig::Subtitle { .. } => return Err(unrepresentable("a subtitle track")),
         CodecConfig::Data { .. } => return Err(unrepresentable("an opaque data track")),
@@ -290,6 +296,14 @@ fn track_config(parameters: &CodecParameters) -> Result<CodecConfig> {
             let (width, height) = dimensions(parameters)?;
             Ok(CodecConfig::Av1 {
                 config: Av1ConfigurationBox::parse(extradata)?,
+                width,
+                height,
+            })
+        }
+        CodecId::Vp8 => {
+            let (width, height) = dimensions(parameters)?;
+            Ok(CodecConfig::Vp8 {
+                config: Vp9ConfigurationBox::parse(extradata)?,
                 width,
                 height,
             })

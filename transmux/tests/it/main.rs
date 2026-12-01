@@ -323,6 +323,7 @@ mod ts_vvc_ac4_carriage;
 mod uuid_child_roundtrip;
 mod validate;
 #[cfg(feature = "matroska")]
+mod vp8_isobmff;
 mod vp8_vorbis;
 mod vvc;
 #[path = "support/webm_build.rs"]

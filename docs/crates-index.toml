@@ -521,6 +521,14 @@ what = "A builder-driven streaming engine that takes 188-byte packets in and emi
 crates_io = true
 lifecycle = "active"
 
+[crate.ts-remux]
+domain = "servers"
+summary = "MPEG-2 TS remultiplexer: N inputs (SPTS or MPTS) to one constant-bitrate MPTS with PID remap, regenerated PAT/PMT/CAT/SDT and PCR recomputed from the output slot."
+standards = "ISO/IEC 13818-1 (H.222.0); ETSI EN 300 468; ETSI TS 101 154"
+what = "A sans-IO `Stage` that takes 188-byte packets from several inputs and emits one constant-bitrate multiplex: programme selection, an injective PID and programme-number map (keep if free, allocate otherwise, caller overrides), PAT/PMT/CAT/SDT regenerated through `dvb-si`, EIT actual forwarded with its identity fields rewritten, ECM/EMM PIDs remapped with the payload untouched, null padding to the stated rate and PCR recomputed from the output slot. Every bound and overload policy is the caller's. No input clock recovery, statistical multiplexing, seamless switching or T-STD verification. The `cli` feature builds the `ts-remux` binary."
+crates_io = false
+lifecycle = "active"
+
 [crate.compliance-probe]
 domain = "servers"
 summary = "Live TR 101 290 + PCR-drift + SCTE 35 cue-sanity probe over a media-plane Trunk, exported as metrics."

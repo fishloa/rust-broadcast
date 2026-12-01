@@ -509,8 +509,8 @@ impl EsKind {
     /// [`CodecConfig::Subtitle`] (an fMP4/CMAF-sourced `stpp`/`wvtt` track has
     /// no TS `stream_type` mapping in this crate; a DVB-subtitle/teletext PES
     /// stream is still recovered as [`CodecConfig::Data`] on the TS demux
-    /// path), and the WebM-native [`CodecConfig::Vp8`]/[`CodecConfig::Vorbis`]
-    /// (out of scope for any ISOBMFF/TS mux path — see their doc comments).
+    /// path), and [`CodecConfig::Vp8`]/[`CodecConfig::Vorbis`] (no TS
+    /// `stream_type` mapping).
     fn from_config(config: &CodecConfig) -> Option<Self> {
         match config {
             CodecConfig::Avc { .. } => Some(EsKind::Avc),

@@ -194,7 +194,7 @@ fn map_track(spec: &IrTrackSpec, number: u64) -> Result<OwnedTrack> {
             Some((u64::from(*width), u64::from(*height))),
             None,
         ),
-        CodecConfig::Vp8 { width, height } => (
+        CodecConfig::Vp8 { width, height, .. } => (
             CODEC_V_VP8,
             None,
             Some((u64::from(*width), u64::from(*height))),
@@ -988,6 +988,7 @@ mod tests {
             TrackId::new(1),
             timescale(1_000),
             CodecConfig::Vp8 {
+                config: crate::matroska_demux::webm_vpcc(),
                 width: 16,
                 height: 16,
             },
