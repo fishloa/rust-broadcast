@@ -7,6 +7,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `server::{HlsContinuation, OriginTail, ContinuationError, MAX_MEDIA_SEQUENCE_OFFSET}` and `HlsOriginConfig::with_continuation`: the media and discontinuity sequence a successor origin starts from (the previous origin's tail, never at or below an archive's numbers), moved out of multimux; an offset beyond `MAX_MEDIA_SEQUENCE_OFFSET` is a typed error instead of a clamp (#4441).
+
 ### Breaking
 
 - `HlsClientConfig::new` takes the ISO BMFF reader's `isobmff_limits` and `HlsOriginConfig::new` takes `isobmff_limits` and `init_history` (the superseded init segments kept resolvable by name), all the caller's with no default; `client::DEFAULT_ISOBMFF_LIMITS` and the origin's fixed `INIT_HISTORY` are deleted (#4489, #4387).

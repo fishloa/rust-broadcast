@@ -601,6 +601,7 @@ pub const TABLE: &[Crate] = &[
         scope: Scope::Crate,
         matcher: Matcher::Dash,
         skip: &[
+            "EpochError",
             "MpdError",
             "IngestError",
             "SessionError",
@@ -1031,6 +1032,7 @@ pub const TABLE: &[Crate] = &[
         scope: Scope::Crate,
         matcher: Matcher::Strict,
         skip: &[
+            "ContinuationError",
             "Error",
             "TokioError",
             "Output",

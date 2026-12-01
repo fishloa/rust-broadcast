@@ -15,8 +15,8 @@ use broadcast_common::Timestamp;
 use broadcast_hls::PartIndex as HlsPartIndex;
 use bytes::Bytes;
 use hls_runtime::server::{
-    BlockingQuery, DEFAULT_TRACK_ID, Generation, HlsBody, HlsOrigin, HlsOriginConfig, HlsRequest,
-    RenditionSibling, SubtitleRenditionDecl,
+    BlockingQuery, DEFAULT_TRACK_ID, Generation, HlsBody, HlsContinuation, HlsOrigin,
+    HlsOriginConfig, HlsRequest, OriginTail, RenditionSibling, SubtitleRenditionDecl,
 };
 use media_plane::egress::{AwaitPolicy, EgressResponse, ServedEgress};
 use media_plane::ids::{PartIndex, SegmentSeq};
@@ -160,6 +160,45 @@ fn the_sequence_offsets_are_reported_by_their_accessors() {
         9,
         "base 7 plus the two in-window discontinuities"
     );
+}
+
+#[test]
+fn successive_origins_continue_through_with_continuation() {
+    let mut continuation = HlsContinuation::after(None, &[]).expect("first");
+    let mut shown = Vec::new();
+    for segments in [2_u32, 3] {
+        let (trunk, writer) = new_trunk(8);
+        let o = HlsOrigin::new(
+            HlsOriginConfig::new(
+                Arc::clone(&trunk),
+                Duration::from_secs(4),
+                nz(8),
+                7,
+                16,
+                test_harness::isobmff_limits(),
+                8,
+            )
+            .with_continuation(continuation),
+        )
+        .expect("origin builds");
+        for seq in 1..=segments {
+            publish(&writer, seq, 4, true);
+        }
+        shown.push(playlist(&o));
+        continuation = HlsContinuation::after(Some(OriginTail::of(&o)), &[]).expect("continuation");
+    }
+    assert!(
+        shown[0].contains("#EXT-X-MEDIA-SEQUENCE:1\n"),
+        "{}",
+        shown[0]
+    );
+    assert!(
+        shown[1].contains("#EXT-X-MEDIA-SEQUENCE:4\n"),
+        "{}",
+        shown[1]
+    );
+    assert_eq!(continuation.media_sequence_offset(), 7);
+    assert_eq!(continuation.discontinuity_sequence(), 5);
 }
 
 #[test]

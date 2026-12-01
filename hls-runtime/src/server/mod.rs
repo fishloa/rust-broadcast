@@ -48,12 +48,14 @@
 //! `--no-default-features` (e.g. an embedded playback-only client) gets
 //! [`crate::client`] but not `server`.
 
+mod continuation;
 mod engine;
 pub mod event;
 pub mod resource;
 mod subtitle_decl;
 pub use subtitle_decl::{SUBTITLE_PLAYLIST_EXTENSION, SUBTITLE_PLAYLIST_PREFIX};
 
+pub use continuation::{ContinuationError, HlsContinuation, MAX_MEDIA_SEQUENCE_OFFSET, OriginTail};
 pub use engine::{
     AudioRenditionDecl, BLOCKING_RELOAD_TARGET_DURATIONS, BlockingQuery, CLOSED_CAPTIONS_GROUP_ID,
     ClosedCaptionDecl, ClosedSegment, DEFAULT_TRACK_ID, HOLD_COLD_PLAYLIST_DEFAULT, HlsBody,
