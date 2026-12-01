@@ -112,6 +112,9 @@ const KEY_ID_HEX_LEN: usize = KEY_ID_LEN * 2;
 /// Default LL-DASH target latency in milliseconds (`Latency@target`), used when
 /// `--ll` selects the DASH low-latency profile.
 const LL_DASH_LATENCY_TARGET: Duration = Duration::from_secs(3);
+
+/// `MPD@minBufferTime` the packager CLI declares in every MPD it writes.
+const DASH_MIN_BUFFER_TIME: Duration = Duration::from_secs(2);
 /// The wall-clock length of one interleaved progressive chunk — half a second.
 ///
 /// An interleaved file lets a player that can only read strictly forward start
@@ -1465,7 +1468,7 @@ impl DashStream {
             let mut packager = crate::ll_dash::LlDashPackager::new(
                 segment,
                 segment / LL_DASH_CHUNKS_PER_SEGMENT,
-                LL_DASH_LATENCY_TARGET,
+                LL_DASH_LATENCY_TARGET, DASH_MIN_BUFFER_TIME,
                 availability_start_time_now(),
             )?;
             packager.base.dynamic = false;
@@ -1479,7 +1482,7 @@ impl DashStream {
             if self.opts.utc_timing_url.is_some() {
                 return Err(CliError::UtcTimingNeedsLl);
             }
-            Ok(DashPackager::default().render(&self.specs, &self.log)?)
+            Ok(DashPackager::new(DASH_MIN_BUFFER_TIME).render(&self.specs, &self.log)?)
         }
     }
 }

@@ -15,7 +15,7 @@ fn demux_media() -> test_harness::collect::Collected {
 fn build_mpd() -> String {
     let media = demux_media();
     let specs: Vec<_> = media.tracks.iter().map(|t| t.spec.clone()).collect();
-    DashPackager::default()
+    DashPackager::new(core::time::Duration::from_secs(2))
         .render(&specs, &test_harness::collect::segment_log(&media))
         .expect("package")
 }

@@ -89,7 +89,7 @@ fn mp4_vp8_returns_to_matroska() {
 #[test]
 fn dash_manifest_names_the_vp08_codec() {
     let source = webm(VP8_FIXTURE);
-    let mpd = crate::packagers::dash(&DashPackager::default(), &source).expect("mpd");
+    let mpd = crate::packagers::dash(&DashPackager::new(core::time::Duration::from_secs(2)), &source).expect("mpd");
     assert!(
         mpd.contains(&format!("codecs=\"{VP08_CODEC_STRING}\"")),
         "{mpd}"

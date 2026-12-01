@@ -57,7 +57,7 @@ fn feed() -> Feed {
     let ts = test_fixtures::read("ts/h264-aac.ts");
     let media = test_harness::collect::media_from_ts(&ts[..]).expect("demux fixture");
     let specs: Vec<_> = media.tracks.iter().map(|t| t.spec.clone()).collect();
-    let mpd = DashPackager::default()
+    let mpd = DashPackager::new(core::time::Duration::from_secs(2))
         .render(&specs, &test_harness::collect::segment_log(&media))
         .expect("mpd");
     let mut reps = Vec::new();

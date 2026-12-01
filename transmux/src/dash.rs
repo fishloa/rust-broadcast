@@ -192,9 +192,6 @@ const ROLE_SCHEME: &str = "urn:mpeg:dash:role:2011";
 /// commentary / dub track-role modelling yet, so every rendition is "main".
 const ROLE_MAIN: &str = "main";
 
-/// `MPD@minBufferTime` (ISO/IEC 23009-1 §5.3.1.2 Table 3) this packager declares.
-const MIN_BUFFER_TIME: Duration = Duration::from_secs(2);
-
 /// `Period@id` of the single Period this packager emits.
 const PERIOD_ID: &str = "0";
 
@@ -449,6 +446,10 @@ pub struct TrickModeRepr {
 /// value="<id>"/>` (ISO/IEC 23009-1 §5.8.5.8) and `codingDependency="false"`.
 #[derive(Debug, Clone)]
 pub struct DashPackager {
+    /// `MPD@minBufferTime` (ISO/IEC 23009-1 §5.3.1.2 Table 3): the buffering a
+    /// client needs to play the stream at the declared bandwidth. The caller's
+    /// number; the packager supplies none.
+    pub min_buffer_time: Duration,
     /// The MPD `profiles` attribute (ISO/IEC 23009-1 §5.3.1.2).
     pub profiles: String,
     /// If `true`, emit `type="dynamic"` (live); otherwise `type="static"` (VOD).
@@ -502,9 +503,15 @@ pub struct DashPackager {
     pub trick_mode: Option<TrickModeAdaptationSet>,
 }
 
-impl Default for DashPackager {
-    fn default() -> Self {
+impl DashPackager {
+    /// A packager declaring `MPD@minBufferTime` as `min_buffer_time`, with the
+    /// live profile, one nominal duration per representation and the
+    /// conventional segment name templates; every other field is the
+    /// caller's to set.
+    #[must_use]
+    pub fn new(min_buffer_time: Duration) -> Self {
         Self {
+            min_buffer_time,
             profiles: PROFILE_ISOFF_LIVE.to_string(),
             dynamic: false,
             addressing: Addressing::Number,
@@ -897,7 +904,7 @@ impl DashPackager {
         } else {
             PresentationType::Static
         };
-        mpd.min_buffer_time = Some(MIN_BUFFER_TIME);
+        mpd.min_buffer_time = Some(self.min_buffer_time);
         if self.dynamic {
             mpd.availability_start_time = self
                 .availability_start_time

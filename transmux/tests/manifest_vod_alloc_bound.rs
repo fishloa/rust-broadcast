@@ -96,7 +96,7 @@ fn ten_thousand_segment_vod_mpd_is_constant_memory() {
         "constant-rate contiguous segments collapse into one run"
     );
 
-    let mpd = DashPackager::default()
+    let mpd = DashPackager::new(core::time::Duration::from_secs(2))
         .render(core::slice::from_ref(&spec), &log)
         .expect("render the long VOD MPD");
     assert!(

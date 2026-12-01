@@ -45,7 +45,7 @@ fn demux_media() -> test_harness::collect::Collected {
 
 fn build_mpd() -> String {
     let media = demux_media();
-    let pkg = DashPackager::default();
+    let pkg = DashPackager::new(core::time::Duration::from_secs(2));
     crate::packagers::dash(&pkg, &media).expect("package DASH MPD")
 }
 
@@ -358,7 +358,7 @@ fn bandwidth_present_and_positive() {
 #[test]
 fn empty_media_rejected() {
     let media = test_harness::collect::Collected::new(vec![], timescale(90_000));
-    let pkg = DashPackager::default();
+    let pkg = DashPackager::new(core::time::Duration::from_secs(2));
     assert!(
         matches!(
             crate::packagers::dash(&pkg, &media),
@@ -404,7 +404,7 @@ fn adaptation_sets_split_by_language_and_codec() {
     fra.spec.es_info_descriptors = lang_es_info(b"fra");
 
     let media = test_harness::collect::Collected::new(vec![video, eng, fra], timescale(90_000));
-    let pkg = DashPackager::default();
+    let pkg = DashPackager::new(core::time::Duration::from_secs(2));
     let xml = crate::packagers::dash(&pkg, &media).expect("MPD");
 
     let root = parse_xml(&xml);
@@ -471,7 +471,7 @@ fn bibliographic_and_terminology_codes_share_one_adaptation_set() {
     a2.spec.es_info_descriptors = lang_es_info(b"fra");
 
     let media = test_harness::collect::Collected::new(vec![video, a1, a2], timescale(90_000));
-    let pkg = DashPackager::default();
+    let pkg = DashPackager::new(core::time::Duration::from_secs(2));
     let xml = crate::packagers::dash(&pkg, &media).expect("MPD");
 
     let root = parse_xml(&xml);
@@ -510,7 +510,7 @@ fn adaptation_sets_merge_same_language_and_codec() {
     a2.spec.es_info_descriptors = lang_es_info(b"eng");
 
     let media = test_harness::collect::Collected::new(vec![video, a1, a2], timescale(90_000));
-    let pkg = DashPackager::default();
+    let pkg = DashPackager::new(core::time::Duration::from_secs(2));
     let xml = crate::packagers::dash(&pkg, &media).expect("MPD");
 
     let root = parse_xml(&xml);
@@ -564,7 +564,7 @@ fn adaptation_sets_have_unique_ids_and_split_by_codec_family() {
     ac3.spec.es_info_descriptors = lang_es_info(b"eng");
 
     let media = test_harness::collect::Collected::new(vec![video, aac, ac3], timescale(90_000));
-    let pkg = DashPackager::default();
+    let pkg = DashPackager::new(core::time::Duration::from_secs(2));
     let xml = crate::packagers::dash(&pkg, &media).expect("MPD");
 
     let root = parse_xml(&xml);
@@ -627,5 +627,17 @@ fn adaptation_sets_have_unique_ids_and_split_by_codec_family() {
     assert_eq!(sets[0].attr("mimeType"), Some("video/mp4"));
     for s in &audio {
         assert_eq!(s.attr("mimeType"), Some("audio/mp4"));
+    }
+}
+
+/// `MPD@minBufferTime` is the caller's number: the packager writes what it is
+/// given and none of its own.
+#[test]
+fn min_buffer_time_is_the_callers_value() {
+    let media = demux_media();
+    for (secs, expected) in [(7u64, "minBufferTime=\"PT7S\""), (2, "minBufferTime=\"PT2S\"")] {
+        let pkg = DashPackager::new(core::time::Duration::from_secs(secs));
+        let mpd = crate::packagers::dash(&pkg, &media).expect("package DASH MPD");
+        assert!(mpd.contains(expected), "{expected} not in {mpd}");
     }
 }

@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `DashPackager` has no `Default`: `DashPackager::new(min_buffer_time)` takes `MPD@minBufferTime`, and the `min_buffer_time` field is public; `LlDashPackager::new` takes it too (after `latency_target`). The packager wrote 2 s into every MPD before; callers passing 2 s render the same bytes (#4560).
+
 - `ps_demux::{MAX_PES_BYTES, PsLimits}` are no longer re-exported; use `mpeg_ps::{MAX_PES_BYTES, PsLimits}` (#4560).
 
 - `Repackage` and `RepackageOutput` (the whole-buffer `run`/`run_transformed` driver) are removed from the public API and live in `test-harness` as `test_harness::repackage`; the public form is the stage chain (`Mp4Demux`, `MuxChain`, `Segmenter`). `mux_stage::Passthrough` (crate-private) moved with it (#4560).

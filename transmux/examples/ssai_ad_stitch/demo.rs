@@ -670,7 +670,7 @@ pub fn run() -> Result<Demo, Box<dyn Error>> {
             scheme_id_uri: SCTE35_SCHEME.to_string(),
             value: None,
         }],
-        ..DashPackager::default()
+        ..DashPackager::new(core::time::Duration::from_secs(2))
     };
     let specs: Vec<transmux::TrackSpec> = spliced.iter().map(|t| t.spec.clone()).collect();
     let mpd = dash.render(&specs, &log)?;

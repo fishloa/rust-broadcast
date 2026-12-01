@@ -37,7 +37,7 @@ fn templates(mpd: &Mpd) -> Vec<(String, TemplateInfo)> {
 #[test]
 fn number_addressing_round_trip() {
     let media = media();
-    let pkg = DashPackager::default();
+    let pkg = DashPackager::new(core::time::Duration::from_secs(2));
     let specs: Vec<_> = media.tracks.iter().map(|t| t.spec.clone()).collect();
     let xml = pkg
         .render(&specs, &test_harness::collect::segment_log(&media))
@@ -106,7 +106,7 @@ fn timeline_addressing_round_trip() {
     let xml = DashPackager {
         addressing: Addressing::Timeline,
         segments,
-        ..DashPackager::default()
+        ..DashPackager::new(core::time::Duration::from_secs(2))
     }
     .render(
         &media
@@ -154,7 +154,7 @@ fn timeline_addressing_round_trip() {
 fn packager_output_truncations_all_error() {
     let media = media();
     let specs: Vec<_> = media.tracks.iter().map(|t| t.spec.clone()).collect();
-    let xml = DashPackager::default()
+    let xml = DashPackager::new(core::time::Duration::from_secs(2))
         .render(&specs, &test_harness::collect::segment_log(&media))
         .expect("mpd");
     let complete = xml.trim_end().len();
@@ -183,7 +183,7 @@ fn ll_utc_timing_escapes_scheme_and_value() {
     let mut pkg = transmux::ll_dash::LlDashPackager::new(
         std::time::Duration::from_secs(2),
         std::time::Duration::from_millis(500),
-        std::time::Duration::from_secs(3),
+        std::time::Duration::from_secs(3), core::time::Duration::from_secs(2),
         "2024-01-01T00:00:00Z",
     )
     .expect("packager");

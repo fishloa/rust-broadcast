@@ -6,6 +6,8 @@ All notable changes to dash-runtime will be documented in this file.
 
 ### Breaking
 
+- `server::render_mpd_at` and `server::PeriodDocument::new` take `min_buffer_time` (after `part_target`); the origin no longer writes a library-chosen `MPD@minBufferTime` (#4560).
+
 - The re-exports of `broadcast-dash` and `broadcast-net` items are gone: `mpd::{descriptors, inherit, model, template}` and the root MPD types, `limits::Limits`, `error::{Limit, MpdError, Unsupported}`, `address::template`, `timing::datetime`, `timing::http_date` and `timing::utc_timing::UtcScheme`. Import them from `broadcast_dash` (`xs_datetime` for `datetime`, `utc_timing::UtcScheme`) and `broadcast_net::http_date` (#4560).
 
 - The addressing and ingest numbers are the caller's: `limits::{MAX_TIMELINE_SEGMENTS, MAX_BASE_CANDIDATES}` and `timing::utc_timing::UTC_BODY_MAX_BYTES` are deleted. `limits::AddressBounds` (a plain value struct) is `PlanOptions::new`'s argument (`PlanOptions` no longer has `Default`) and a field of `DashBounds` with `utc_max_body_bytes`; `TimelineIndex::build`, `PlanInput::new`, `base_candidates`, `representation_candidates` and `sample_from_body` take the bound. `DashifIngestLimits` and `DashifIngestConfig` gain `max_buffered_samples` and `max_read_bytes` (the former `BUFFERED_SAMPLE_CAP` 64 and `MAX_TS_READ` 65 536). Refs #4560.

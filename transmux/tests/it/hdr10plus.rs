@@ -213,7 +213,7 @@ const DVB_PROPERTY: &str =
 const DVB_PROFILE: &str = "urn:dvb:dash:profile:dvb-dash:2014";
 
 fn mpd(media: &Media, profiles: Option<&str>) -> String {
-    let mut packager = transmux::DashPackager::default();
+    let mut packager = transmux::DashPackager::new(core::time::Duration::from_secs(2));
     if let Some(p) = profiles {
         packager.profiles = p.to_string();
     }

@@ -265,7 +265,7 @@ for output in &cmaf {
         log.push(segment).unwrap();
     }
 }
-let mpd = DashPackager::default().render(&specs, &log).unwrap();
+let mpd = DashPackager::new(core::time::Duration::from_secs(2)).render(&specs, &log).unwrap();
 assert!(mpd.contains("<MPD"));
 
 // And back: the TS muxer stage is the byte-level inverse of the demuxer.

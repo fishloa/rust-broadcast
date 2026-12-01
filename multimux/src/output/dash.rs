@@ -188,6 +188,9 @@ pub fn render_mpd_at(route: &RouteHandle, origin: Timestamp) -> Option<String> {
     render_mpd_at_with_flavour(route, origin, DashFlavour::Standard)
 }
 
+/// `MPD@minBufferTime` every MPD this origin renders declares.
+const MPD_MIN_BUFFER_TIME: core::time::Duration = core::time::Duration::from_secs(2);
+
 /// Render the MPD with an explicit presentation `origin` and `flavour` — the
 /// route glue around `dash_runtime::server`'s period planning, MPD assembly
 /// and Period identity rules, which do all the work.
@@ -208,6 +211,7 @@ fn render_mpd_at_with_flavour(
         origin,
         route.target_duration(),
         route.part_target(),
+        MPD_MIN_BUFFER_TIME,
         flavour,
         context
             .as_ref()
