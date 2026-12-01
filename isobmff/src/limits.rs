@@ -132,7 +132,7 @@ const KIB: usize = 1024;
 
 /// Recursion bound of the `Parse` entry points, which carry no [`Limits`]:
 /// it protects the stack, not memory, and is shaped by the deepest box nesting
-/// ISO/IEC 14496-12 defines (`moov`/`trak`/`mdia`/`minf`/`stbl`/`stsd`/sample
+/// ISO/IEC 14496-12:2026 defines (`moov`/`trak`/`mdia`/`minf`/`stbl`/`stsd`/sample
 /// entry/its child boxes), not a policy choice.
 pub(crate) const SLICE_PARSE_DEPTH: u32 = 16;
 
