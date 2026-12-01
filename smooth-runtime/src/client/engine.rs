@@ -1,5 +1,6 @@
 //! [`SmoothClient`]: the sans-IO Smooth Streaming session.
 
+use broadcast_net::failures::{Verdict, verdict};
 use std::collections::VecDeque;
 use std::time::Duration;
 
@@ -89,7 +90,7 @@ pub struct SmoothClient {
     held_bytes: usize,
     manifest: ManifestCursor,
     manifest_at: Option<u64>,
-    manifest_failures: u32,
+    manifest_failures: broadcast_net::failures::Attempts,
     next_request: u64,
     actions: VecDeque<Action>,
     outputs: WeightedQueue<Output>,
@@ -115,7 +116,7 @@ impl SmoothClient {
             held_bytes: 0,
             manifest: ManifestCursor::Idle,
             manifest_at: Some(0),
-            manifest_failures: 0,
+            manifest_failures: broadcast_net::failures::Attempts::default(),
             next_request: 0,
             actions: VecDeque::new(),
             outputs: WeightedQueue::new(output_weight),
@@ -277,7 +278,7 @@ impl SmoothClient {
                 Err(_) => return self.fragment_failed(now, si, chunk, None),
             }
         }
-        self.streams[si].failures = 0;
+        self.streams[si].failures.reset();
         self.streams[si].cursor = Cursor::Idle;
         let quality = self.streams[si].fetched.clone();
         if self.announced {
@@ -431,16 +432,15 @@ impl SmoothClient {
     }
 
     fn manifest_failed(&mut self, _now: u64, fault: ManifestFault) {
-        self.manifest_failures += 1;
-        if self.manifest_failures >= self.config.max_manifest_failures {
+        let attempt = self.manifest_failures.bump();
+        if verdict(attempt, self.config.max_manifest_failures) == Verdict::GiveUp {
             return self.fail(SmoothError::Manifest(fault));
         }
         self.dropped(Dropped::Manifest(fault));
         self.manifest_at = None;
         self.manifest = ManifestCursor::RetryWait;
-        self.outputs.push_back(Output::Retry(Retry::Manifest {
-            attempt: self.manifest_failures,
-        }));
+        self.outputs
+            .push_back(Output::Retry(Retry::Manifest { attempt }));
     }
 
     fn fragment_failed(
@@ -450,12 +450,12 @@ impl SmoothClient {
         chunk: Chunk,
         status: Option<http::StatusCode>,
     ) {
-        self.streams[si].failures += 1;
-        if self.streams[si].failures >= self.config.max_fragment_failures {
+        let attempt = self.streams[si].failures.bump();
+        if verdict(attempt, self.config.max_fragment_failures) == Verdict::GiveUp {
             if !self.is_live {
                 return self.fail(SmoothError::Fragment { status });
             }
-            self.streams[si].failures = 0;
+            self.streams[si].failures.reset();
             self.streams[si].cursor = Cursor::Idle;
             if !self.dropped(Dropped::Fragment {
                 stream: StreamId(si),
@@ -473,12 +473,12 @@ impl SmoothClient {
         self.streams[si].cursor = Cursor::RetryWait { chunk };
         self.outputs.push_back(Output::Retry(Retry::Fragment {
             stream: StreamId(si),
-            attempt: self.streams[si].failures,
+            attempt,
         }));
     }
 
     fn accept_manifest(&mut self, manifest: &SmoothManifest) {
-        self.manifest_failures = 0;
+        self.manifest_failures.reset();
         if self.started {
             return self.refresh_streams(manifest);
         }

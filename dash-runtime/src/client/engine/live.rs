@@ -1203,7 +1203,7 @@ impl DashClient {
 
     fn expired_segment(&mut self, _now: Instant, id: ResourceId, utc: i128) -> FailureClass {
         self.inflight.remove(&id);
-        self.failures.remove(&id);
+        self.failures.clear(&id);
         if let Some(live) = self.live.as_mut() {
             live.early.remove(&id);
         }
@@ -1259,7 +1259,7 @@ impl DashClient {
         status: Option<http::StatusCode>,
     ) -> FailureClass {
         self.inflight.remove(&id);
-        self.failures.remove(&id);
+        self.failures.clear(&id);
         if let Some(live) = self.live.as_mut() {
             live.early.remove(&id);
         }
@@ -1280,8 +1280,8 @@ impl DashClient {
     }
 
     pub(super) fn mpd_failed(&mut self, _now: Instant) -> u32 {
-        let first = self.mpd_failures == 0;
-        self.mpd_failures = self.mpd_failures.saturating_add(1);
+        let first = self.mpd_failures.is_zero();
+        let attempt = self.mpd_failures.bump();
         if let Some(live) = self.live.as_mut() {
             live.refresh.awaiting_retry = true;
         }
@@ -1297,7 +1297,7 @@ impl DashClient {
                 "DASH MPD refresh",
             ));
         }
-        self.mpd_failures
+        attempt
     }
 
     // Refresh ---------------------------------------------------------------------
@@ -1329,7 +1329,7 @@ impl DashClient {
         let Some(live) = self.live.as_mut() else {
             return;
         };
-        self.mpd_failures = 0;
+        self.mpd_failures.reset();
         live.refresh.awaiting_retry = false;
         let ex = live.mpd_exchange;
         let half = ex.received.saturating_sub(ex.sent) / RTT_HALVING_DIVISOR;
@@ -1667,7 +1667,7 @@ impl DashClient {
         self.reqs.clear();
         self.inflight.clear();
         self.parked.clear();
-        self.failures.clear();
+        self.failures.clear_all();
         self.done.clear();
         self.remembered_done.clear();
         self.outstanding = 0;

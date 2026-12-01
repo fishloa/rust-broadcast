@@ -34,7 +34,6 @@ use crate::playout::Source;
 use crate::source::fetch::conn::ConnAlloc;
 use crate::source::fetch::deadline;
 use crate::source::fetch::duration_us;
-use crate::source::fetch::failures::{Attempts, Verdict, verdict};
 use crate::source::fetch::inflight::{
     self, HeadRoute, InFlight, Outbox, PurposeKind, ResponseHead, TimeoutClass, Timeouts,
 };
@@ -43,6 +42,7 @@ use crate::source::fetch::retry::{Backoff, RefusedCapture, retry_after};
 use broadcast_auth::AuthState;
 use broadcast_core::stage::Instant;
 use broadcast_core::units::MICROS_PER_MILLI;
+use broadcast_net::failures::{Attempts, Verdict, verdict};
 use broadcast_net::mono_utc::MonoUtc;
 
 const STATUS_FORBIDDEN: StatusCode = StatusCode::FORBIDDEN;

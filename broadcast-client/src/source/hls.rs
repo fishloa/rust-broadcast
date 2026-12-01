@@ -21,7 +21,6 @@ use crate::events::{AUDIO_TRACK_ID_OFFSET, Action, Config, ErrorKind, Event, Sta
 use crate::source::fetch::conn::ConnAlloc;
 use crate::source::fetch::deadline;
 use crate::source::fetch::duration_us;
-use crate::source::fetch::failures::{Attempts, Failure, FailureCounter, Verdict, verdict};
 use crate::source::fetch::inflight::{
     self, HeadRoute, InFlight, Outbox, PurposeKind, ResponseHead, TimeoutClass, Timeouts,
 };
@@ -30,6 +29,7 @@ use crate::source::fetch::retry::{Backoff, RefusedCapture, RetryGate, retry_afte
 use crate::source::fetch::window::{Lane, Lanes, Window};
 use broadcast_auth::AuthState;
 use broadcast_core::stage::Instant;
+use broadcast_net::failures::{Attempts, FailureCounter, Verdict, verdict};
 use broadcast_net::mono_utc::MonoUtc;
 
 const STATUS_FORBIDDEN: StatusCode = StatusCode::FORBIDDEN;
@@ -100,7 +100,7 @@ pub(crate) struct HlsSource {
     max_key_failures: u32,
     key_failures: Attempts,
     max_segment_failures: u32,
-    seg_failures: FailureCounter<ResourceId>,
+    seg_failures: FailureCounter<ResourceId, Option<StatusCode>>,
     seg_retry: BTreeSet<ResourceId>,
     skip_error: Option<ErrorKind>,
     retry_after: Option<Duration>,
@@ -771,7 +771,8 @@ impl HlsSource {
     }
 
     fn fail_segment(&mut self, id: ResourceId, status: Option<StatusCode>, now: u64) {
-        let Failure { count, status } = self.seg_failures.record(id, status);
+        let broadcast_net::failures::Failure { count, status } =
+            self.seg_failures.record(id, status);
         if verdict(count, self.max_segment_failures) == Verdict::GiveUp {
             self.give_up_segment(id, status, now);
             return;

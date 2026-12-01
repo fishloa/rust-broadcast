@@ -39,7 +39,7 @@ pub(crate) struct Stream {
     pub(crate) track: Option<TrackId>,
     pub(crate) demux: Option<SegmentDemux>,
     pub(crate) held: Vec<HeldFragment>,
-    pub(crate) failures: u32,
+    pub(crate) failures: broadcast_net::failures::Attempts,
     pub(crate) refresh_misses: u32,
     pub(crate) abandoned: bool,
     /// Damage reports the last fragment's demux published, waiting for the
@@ -63,7 +63,7 @@ impl Stream {
             track: None,
             demux: None,
             held: Vec::new(),
-            failures: 0,
+            failures: broadcast_net::failures::Attempts::default(),
             refresh_misses: 0,
             abandoned: false,
             damage: Vec::new(),

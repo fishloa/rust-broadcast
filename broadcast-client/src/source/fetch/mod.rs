@@ -4,7 +4,6 @@
 pub(crate) mod body;
 pub(crate) mod conn;
 pub(crate) mod deadlines;
-pub(crate) mod failures;
 pub(crate) mod inactivity;
 pub(crate) mod inflight;
 pub(crate) mod resume;
