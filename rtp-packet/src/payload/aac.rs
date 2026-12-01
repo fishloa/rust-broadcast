@@ -5,6 +5,8 @@
 
 use crate::error::{Error, Result};
 use crate::header::RtpPacket;
+use alloc::format;
+use alloc::string::String;
 use alloc::vec::Vec;
 use broadcast_core::Parse;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
@@ -24,6 +26,16 @@ pub const AU_HEADERS_LENGTH_LEN: usize = 2;
 /// The AU-headers section of a packet carrying one AU: the length prefix and
 /// one AU-header.
 pub const SINGLE_AU_SECTION_LEN: usize = AU_HEADERS_LENGTH_LEN + AU_HEADER_LEN;
+
+/// The SDP `a=fmtp` value of an `AAC-hbr` stream (RFC 3640 §4.1): the payload
+/// type, then `streamtype`, `profile-level-id`, `mode`, `config` (the hex
+/// AudioSpecificConfig) and the three field widths, `; `-joined.
+#[must_use]
+pub fn fmtp(payload_type: u8, config_hex: &str) -> String {
+    format!(
+        "{payload_type} streamtype=5; profile-level-id=1; mode=AAC-hbr; config={config_hex}; sizeLength={SIZE_LENGTH}; indexLength={INDEX_LENGTH}; indexDeltaLength={INDEX_DELTA_LENGTH}"
+    )
+}
 
 /// The split of an access unit of `au_len` bytes into fragments of at most
 /// `budget` bytes (RFC 3640 §3.2.3.1), as ranges of the access unit.

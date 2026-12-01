@@ -100,14 +100,9 @@ pub enum Error {
         what: &'static str,
     },
 
-    /// A hostile-input cap was exceeded.
-    #[error("limit {limit} exceeded: {value}")]
-    LimitExceeded {
-        /// Name of the cap.
-        limit: &'static str,
-        /// The offending value.
-        value: u64,
-    },
+    /// A caller-supplied cap was exceeded.
+    #[error(transparent)]
+    LimitExceeded(#[from] broadcast_core::error::LimitExceeded),
 
     /// The reader was asked to supply bytes with no outstanding demand.
     #[error("supply without an outstanding need")]

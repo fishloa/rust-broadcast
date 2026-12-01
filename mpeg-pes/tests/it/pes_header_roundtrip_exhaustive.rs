@@ -110,7 +110,11 @@ fn pes_packets(ts: &[u8]) -> Vec<Vec<u8>> {
         if start >= PKT {
             continue;
         }
-        if let Some(v) = asms.entry(pid).or_default().feed(pusi, &p[start..]) {
+        if let Some(v) = asms
+            .entry(pid)
+            .or_insert_with(|| mpeg_pes::PesAssembler::new(1 << 24))
+            .feed(pusi, &p[start..])
+        {
             out.push(v);
         }
     }

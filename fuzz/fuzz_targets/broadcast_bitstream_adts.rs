@@ -19,5 +19,8 @@ fuzz_target!(|data: &[u8]| {
         hdr.channel_configuration(),
         hdr.frame_length(),
     );
-    assert_eq!(parse_adts_header(&rebuilt).map(|h| h.frame_length()), Ok(hdr.frame_length()));
+    assert_eq!(
+        parse_adts_header(&rebuilt).map(|h| h.frame_length()),
+        Ok(hdr.frame_length())
+    );
 });

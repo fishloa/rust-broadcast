@@ -17,7 +17,10 @@ fuzz_target!(|data: &[u8]| {
     let _ = validate_restart(&parsed, "currentufrag");
     if let Ok(plan) = plan_restart(data, "currentufrag", &[], |len| "k".repeat(len)) {
         let answer = parse_fragment(plan.answer.as_bytes()).expect("a rendered answer parses");
-        assert_eq!(answer.ufrag.as_deref(), Some(plan.restart.local_ufrag.as_str()));
+        assert_eq!(
+            answer.ufrag.as_deref(),
+            Some(plan.restart.local_ufrag.as_str())
+        );
         assert_eq!(answer.pwd.as_deref(), Some(plan.restart.local_pwd()));
     }
     let _ = render_restart_fragment("ufrag", "pwd", &parsed.candidates);

@@ -29,7 +29,7 @@ const VIDEO_STREAM_ID_MAX: u8 = 0xEF;
 /// `(pts_90k, cc_data() bytes)` per `GA94` SEI, in PES order.
 pub fn ga94_from_ts(ts: &[u8]) -> Vec<(u64, Vec<u8>)> {
     let video_pid = first_video_pid(ts).expect("a video PES stream in the capture");
-    let mut asm = PesAssembler::new();
+    let mut asm = PesAssembler::new(1 << 24);
     let mut out = Vec::new();
     for chunk in ts.chunks_exact(TS_PACKET_SIZE) {
         let pkt = TsPacket::parse(chunk).expect("TS packet");

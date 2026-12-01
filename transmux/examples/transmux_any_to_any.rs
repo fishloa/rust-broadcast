@@ -78,7 +78,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
-    let mut demux = MatroskaDemux::sequential(MatroskaDemuxConfig::new(64 << 20));
+    let mut demux = MatroskaDemux::sequential(MatroskaDemuxConfig::new(
+        broadcast_matroska::Limits::new(broadcast_matroska::LimitValues {
+            max_depth: 32,
+            max_element_bytes: 256 << 20,
+            max_children: 1_000_000,
+            max_master_bytes: 16 << 20,
+            max_tracks: 256,
+            max_lace_frames: 256,
+            max_cues: 1_000_000,
+            max_clusters: 1_000_000,
+            max_block_header_bytes: 64 << 10,
+            max_read_bytes: 1 << 20,
+            max_resync_bytes: 1 << 20,
+        }),
+        64 << 20,
+    ));
     let mut mux = CmafMuxStage::new(IR_TIMESCALE, FragmentCut::OnFlush, 1);
     let mut tracks: Vec<TrackSummary> = Vec::new();
     let mut log = SegmentSummaryLog::with_capacity(LogCapacity::Unbounded);

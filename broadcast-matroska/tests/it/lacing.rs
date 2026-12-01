@@ -11,7 +11,7 @@ use broadcast_matroska::matroska::{Block, BlockHeader, Document, Lacing, LacingK
 #[test]
 fn real_fixture_blocks_round_trip_their_lacing() {
     let bytes = test_fixtures::read("mkv/vp9-opus.webm");
-    let document = Document::parse(&bytes).unwrap();
+    let document = Document::parse_with(&bytes, &crate::caps::limits()).unwrap();
     let mut seen = 0usize;
     for cluster in document.segment().clusters() {
         for element in cluster.children() {
@@ -108,7 +108,7 @@ fn fixed_lacing_round_trips_a_real_frame() {
 /// A real coded frame from the WebM fixture.
 fn real_frame() -> Vec<u8> {
     let bytes = test_fixtures::read("mkv/vp9-opus.webm");
-    let document = Document::parse(&bytes).unwrap();
+    let document = Document::parse_with(&bytes, &crate::caps::limits()).unwrap();
     for cluster in document.segment().clusters() {
         for block in cluster.simple_blocks() {
             let block = block.unwrap();

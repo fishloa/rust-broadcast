@@ -7,7 +7,6 @@
 //! way — flushed when the next unit starts or at end of stream).
 
 use alloc::vec::Vec;
-use broadcast_common::pusi::PusiAccumulator;
 
 /// Reassembles PES packets for a single PID from successive TS payloads.
 ///
@@ -16,48 +15,59 @@ use broadcast_common::pusi::PusiAccumulator;
 /// unit starts. Call [`flush`](Self::flush) at end of stream for the last one.
 /// The returned `Vec<u8>` is ready for [`crate::PesPacket::parse`].
 ///
-/// A thin wrapper over the shared [`broadcast_common::pusi::PusiAccumulator`]
-/// so a PES that never
-/// sees another PUSI — legal for `PES_packet_length == 0` video — is bounded
-/// by [`DEFAULT_MAX_UNIT_SIZE`](broadcast_common::pusi::DEFAULT_MAX_UNIT_SIZE)
-/// rather than growing without limit (audit r01-W13, #1074). A PES past the
-/// cap is discarded, and reassembly resumes at the next PUSI.
-#[derive(Debug, Default)]
+/// Rules (ISO/IEC 13818-1 §2.4.3.2, all literal, all tested):
+/// - payload before the first PUSI is ignored (a mid-stream join must not
+///   prepend unrelated bytes to the first unit);
+/// - a PUSI packet closes the in-progress unit (returned if non-empty) and
+///   starts a new one with its own payload;
+/// - a unit that would exceed the caller's `max_unit_size` is discarded and
+///   nothing accumulates until the next PUSI restarts it. A PES with
+///   `PES_packet_length == 0` is unbounded by design (§2.4.3.7, video only),
+///   so the cap is what stops a stream that never sends another PUSI from
+///   exhausting memory; it is the caller's, with no library default;
+/// - [`flush`](Self::flush) returns the final unit, which has no following
+///   PUSI to close it.
+#[derive(Debug, Clone)]
 pub struct PesAssembler {
-    inner: PusiAccumulator,
+    buf: Vec<u8>,
+    started: bool,
+    max_unit_size: usize,
 }
 
 impl PesAssembler {
-    /// New, empty assembler with the default 16 MiB per-PES cap.
+    /// A new, empty assembler that discards any PES growing past
+    /// `max_unit_size` bytes.
     #[must_use]
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(max_unit_size: usize) -> Self {
+        Self {
+            buf: Vec::new(),
+            started: false,
+            max_unit_size,
+        }
     }
 
-    /// New assembler that discards any PES growing past `max` bytes.
+    /// The configured cap, in bytes.
     #[must_use]
-    pub fn with_max_unit_size(max: usize) -> Self {
-        Self {
-            inner: PusiAccumulator::with_max_unit_size(max),
-        }
+    pub fn max_unit_size(&self) -> usize {
+        self.max_unit_size
     }
 
     /// Bytes currently buffered in the in-progress unit.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.inner.len()
+        self.buf.len()
     }
 
     /// Whether the in-progress unit buffer is empty.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.inner.is_empty()
+        self.buf.is_empty()
     }
 
-    /// Whether a unit is currently in progress.
+    /// Whether a unit is currently in progress (started by a PUSI).
     #[must_use]
     pub fn is_started(&self) -> bool {
-        self.inner.is_started()
+        self.started
     }
 
     /// Feed one TS packet's payload for this PID.
@@ -66,13 +76,42 @@ impl PesAssembler {
     /// Returns the bytes of the now-complete previous PES packet, if any.
     #[must_use]
     pub fn feed(&mut self, payload_unit_start: bool, payload: &[u8]) -> Option<Vec<u8>> {
-        self.inner.feed(payload_unit_start, payload)
+        if payload_unit_start {
+            let completed = if self.started && !self.buf.is_empty() {
+                Some(core::mem::take(&mut self.buf))
+            } else {
+                self.buf.clear();
+                None
+            };
+            if payload.len() > self.max_unit_size {
+                self.started = false;
+            } else {
+                self.started = true;
+                self.buf.extend_from_slice(payload);
+            }
+            return completed;
+        }
+        if !self.started {
+            return None;
+        }
+        if self.buf.len().saturating_add(payload.len()) > self.max_unit_size {
+            self.buf.clear();
+            self.started = false;
+            return None;
+        }
+        self.buf.extend_from_slice(payload);
+        None
     }
 
-    /// Take the final buffered PES at end of stream, if any.
+    /// Take the final buffered PES at end of stream, if any, and reset.
     #[must_use]
     pub fn flush(&mut self) -> Option<Vec<u8>> {
-        self.inner.flush()
+        self.started = false;
+        if self.buf.is_empty() {
+            None
+        } else {
+            Some(core::mem::take(&mut self.buf))
+        }
     }
 }
 
@@ -81,9 +120,11 @@ mod tests {
     use super::*;
     use crate::PesPacket;
 
+    const TEST_CAP: usize = 1 << 24;
+
     #[test]
     fn reassembles_across_packets_and_flushes() {
-        let mut a = PesAssembler::new();
+        let mut a = PesAssembler::new(TEST_CAP);
         // PES #1 split over 2 TS payloads.
         assert_eq!(
             a.feed(true, &[0x00, 0x00, 0x01, 0xE0, 0x00, 0x00, 0x80]),
@@ -116,7 +157,7 @@ mod tests {
     /// the next PUSI restarts cleanly.
     #[test]
     fn oversized_pes_is_discarded_not_buffered_forever() {
-        let mut a = PesAssembler::with_max_unit_size(100);
+        let mut a = PesAssembler::new(100);
         assert_eq!(a.feed(true, &[0xAA; 60]), None);
         assert_eq!(a.feed(false, &[0xBB; 60]), None); // 120 > 100: discarded
         assert_eq!(a.feed(false, &[0xCC; 10]), None); // ignored, not re-started
@@ -130,7 +171,7 @@ mod tests {
 
     #[test]
     fn ignores_continuation_before_first_start() {
-        let mut a = PesAssembler::new();
+        let mut a = PesAssembler::new(TEST_CAP);
         assert_eq!(a.feed(false, &[0xDE, 0xAD]), None); // mid-stream join
         assert!(a.flush().is_none());
     }
@@ -139,7 +180,7 @@ mod tests {
     /// 16-bit maximum buffers only the bytes actually supplied.
     #[test]
     fn a_header_declaring_the_maximum_length_buffers_only_the_bytes_fed() {
-        let mut a = PesAssembler::new();
+        let mut a = PesAssembler::new(TEST_CAP);
         let header = [0x00u8, 0x00, 0x01, 0xE0, 0xFF, 0xFF, 0x80, 0x00, 0x00];
         assert_eq!(a.feed(true, &header), None);
         assert_eq!(a.len(), header.len());

@@ -28,17 +28,13 @@ use alloc::vec::Vec;
 use mpeg_ts::pid::Pid;
 
 use broadcast_bitstream::annexb::iter_annexb_nals;
+use broadcast_bitstream::nal::{AvcNalUnitType, NalCodec, nal_unit_type};
 use broadcast_bitstream::sps::decode_avc_sps;
 use dvb_si::tables::pmt::StreamType;
 
 use crate::diagnostics::codec_common::{AccessUnitScanner, pids_with_stream_type};
 use crate::report::{Finding, Location, Severity};
 use crate::{Diagnostic, DiagnosticScan, PmtStreamIndex, Report};
-
-/// H.264 `nal_unit_type` mask (ITU-T H.264 §7.3.1, bits `[4:0]`).
-const H264_NAL_TYPE_MASK: u8 = 0x1F;
-/// H.264 SPS `nal_unit_type` (ITU-T H.264 Table 7-1).
-const H264_NAL_SPS: u8 = 7;
 
 /// Surfaces AVC `frame_mbs_only_flag == 0` (interlaced coding tools enabled)
 /// on every PMT-declared H.264 PID's first decodable SPS.
@@ -113,7 +109,9 @@ fn scan_payload(
         return;
     }
     for nal in iter_annexb_nals(payload) {
-        if nal.is_empty() || nal[0] & H264_NAL_TYPE_MASK != H264_NAL_SPS {
+        if nal_unit_type(NalCodec::Avc, nal).map(AvcNalUnitType::from_u8)
+            != Some(AvcNalUnitType::Sps)
+        {
             continue;
         }
         let Ok(info) = decode_avc_sps(nal) else {

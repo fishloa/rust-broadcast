@@ -218,15 +218,8 @@ impl L1Pre {
             *crc.first_chunk::<L1PRE_CRC_BYTES>()
                 .expect("split off exactly the CRC field"),
         );
-        let computed = broadcast_common::crc32_mpeg2::compute(info);
-        if computed != expected {
-            return Err(broadcast_core::error::CrcMismatch {
-                what: "L1-pre",
-                computed,
-                expected,
-            }
-            .into());
-        }
+        broadcast_common::crc32_mpeg2::verify(info, expected, "L1-pre")
+            .map_err(crate::error::Error::CrcMismatch)?;
         L1Pre::parse(info)
     }
 
@@ -237,9 +230,10 @@ impl L1Pre {
     /// Propagates [`Self::to_bytes`]'s error (W-T2-3).
     pub fn serialize_with_crc(&self) -> crate::error::Result<Vec<u8>> {
         let mut out = Vec::with_capacity(L1PRE_WITH_CRC_BYTES);
-        let bytes = self.to_bytes()?;
-        out.extend_from_slice(&bytes);
-        out.extend_from_slice(&broadcast_common::crc32_mpeg2::compute(&bytes).to_be_bytes());
+        out.extend_from_slice(&self.to_bytes()?);
+        let crc_pos = out.len();
+        out.resize(L1PRE_WITH_CRC_BYTES, 0);
+        broadcast_common::crc32_mpeg2::seal(&mut out, crc_pos)?;
         Ok(out)
     }
 }

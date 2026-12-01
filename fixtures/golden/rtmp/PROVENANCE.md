@@ -52,3 +52,24 @@ So the recorded properties are, in order: `width`, `height`,
 `videocodecid`, `audiocodecid`, `audiosamplerate`, `stereo` — and the
 `audiochannels` key the pre-#2369 push wrote is gone. The record is never
 re-blessed again to make a change pass.
+
+## `client-publish.golden` metadata record (#4477)
+
+The `metadata` record was re-recorded once, with evidence. It had nested the
+property array one level too deep (`@setDataFrame`, `onMetaData`, then an AMF0
+object whose only property held the array). The real publisher capture
+`fixtures/rtmp/obs-publish.bin` (ffmpeg 8.1.2, see its PROVENANCE) sends
+`@setDataFrame`, `onMetaData`, then the ECMA array directly, and
+`rtmp-runtime/tests/it/flv_tags.rs`
+`the_publish_body_reproduces_a_real_publishers_metadata_message` decodes that
+capture's data message and requires `OnMetadata::publish_body` to reproduce it
+byte for byte. The new record is the client's output with the same form; no
+other record in the file changed (reviewed diff: the `metadata` lines only).
+
+## `push-av-flv.txt` onMetaData_body line (#4477)
+
+Re-recorded a second time for the same reason as `client-publish.golden`: the
+push opened with the nested-object form of the metadata message, and the real
+publisher capture `fixtures/rtmp/obs-publish.bin` sends the property array
+directly after `onMetaData`. Only the `onMetaData_body` line changed (reviewed
+diff); the tag headers, sequence headers and first media body are untouched.

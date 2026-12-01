@@ -25,7 +25,7 @@ fn subtitle_payload(raw: &[u8]) -> Option<&[u8]> {
 pub fn data_fields(max_seeds: usize) -> Vec<Vec<u8>> {
     let ts = fs::read(test_fixtures::path("ts/m6-single.ts"))
         .expect("fixture m6-single.ts must be present");
-    let mut asm = PesAssembler::new();
+    let mut asm = PesAssembler::new(1 << 24);
     let mut pes = Vec::new();
     for p in ts.chunks(PKT) {
         if p.len() != PKT || p[0] != 0x47 {

@@ -255,7 +255,6 @@ where
 /// # Panics
 /// When the bytes are not a valid EBML document this test helper can walk.
 pub fn cluster_timestamps(bytes: &[u8]) -> Vec<i64> {
-    use broadcast_matroska::Limits;
     use broadcast_matroska::ebml::ElementIter;
     use broadcast_matroska::matroska::ids;
 
@@ -270,13 +269,13 @@ pub fn cluster_timestamps(bytes: &[u8]) -> Vec<i64> {
     );
     let body = &rest[used..];
     let mut clusters = Vec::new();
-    let mut walk = ElementIter::new(body, Limits::new());
+    let mut walk = ElementIter::new(body, walk_limits());
     while let Some(element) = walk.next_element() {
         let element = element.expect("walk the Segment's children");
         if element.header().id().value() != ids::CLUSTER {
             continue;
         }
-        let mut children = ElementIter::new(element.data(), Limits::new());
+        let mut children = ElementIter::new(element.data(), walk_limits());
         let mut timestamp = None;
         while let Some(child) = children.next_element() {
             let child = child.expect("walk the Cluster's children");
@@ -386,4 +385,20 @@ pub fn assert_non_decreasing(name: &str, values: &[f64]) {
             pair[1]
         );
     }
+}
+
+fn walk_limits() -> broadcast_matroska::Limits {
+    broadcast_matroska::Limits::new(broadcast_matroska::LimitValues {
+        max_depth: 32,
+        max_element_bytes: 256 << 20,
+        max_children: 1_000_000,
+        max_master_bytes: 16 << 20,
+        max_tracks: 256,
+        max_lace_frames: 256,
+        max_cues: 1_000_000,
+        max_clusters: 1_000_000,
+        max_block_header_bytes: 64 << 10,
+        max_read_bytes: 1 << 20,
+        max_resync_bytes: 1 << 20,
+    })
 }

@@ -41,11 +41,35 @@ fn fragments_reassemble_into_the_unit_at_the_marker() {
 fn a_timestamp_change_ends_a_unit_whose_marker_packet_was_lost() {
     let packets = [
         rtp(0, 1, false, &[1, 2]),
-        rtp(2, 2, true, &[3]),
-        rtp(3, 3, false, &[4]),
+        rtp(1, 2, true, &[3]),
+        rtp(2, 3, false, &[4]),
     ];
     assert_eq!(
         reassemble(&packets).expect("reassemble"),
         [vec![1, 2], vec![3], vec![4]]
+    );
+}
+
+#[test]
+fn a_lost_middle_fragment_discards_the_unit() {
+    let packets = [
+        rtp(5, 9, false, &[1, 2]),
+        rtp(7, 9, true, &[5, 6]),
+        rtp(8, 10, true, &[7]),
+    ];
+    assert_eq!(reassemble(&packets).expect("reassemble"), [vec![7]]);
+}
+
+#[test]
+fn a_lost_first_fragment_discards_the_unit_after_a_marker() {
+    let packets = [
+        rtp(0, 1, true, &[1]),
+        rtp(2, 2, false, &[3]),
+        rtp(3, 2, true, &[4]),
+        rtp(4, 3, true, &[5]),
+    ];
+    assert_eq!(
+        reassemble(&packets).expect("reassemble"),
+        [vec![1], vec![5]]
     );
 }

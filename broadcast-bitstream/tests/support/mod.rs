@@ -20,7 +20,9 @@ pub fn pes_payloads(file: &[u8]) -> BTreeMap<u16, Vec<u8>> {
             continue;
         };
         let pid = ts.header.pid.value();
-        let assembler = assemblers.entry(pid).or_default();
+        let assembler = assemblers
+            .entry(pid)
+            .or_insert_with(|| mpeg_pes::PesAssembler::new(1 << 24));
         let Some(pes) = assembler.feed(ts.header.pusi, payload) else {
             continue;
         };

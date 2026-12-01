@@ -41,7 +41,7 @@ fn ts_payload(p: &[u8]) -> Option<(u16, bool, &[u8])> {
 
 /// Reassemble the subtitle PES packets on `pid` from a TS capture.
 pub(crate) fn subtitle_pes(ts: &[u8], pid: u16) -> Vec<Vec<u8>> {
-    let mut asm = PesAssembler::new();
+    let mut asm = PesAssembler::new(1 << 24);
     let mut out = Vec::new();
     for pkt in ts.chunks(PKT) {
         if let Some((p, pusi, payload)) = ts_payload(pkt)

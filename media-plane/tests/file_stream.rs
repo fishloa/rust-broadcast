@@ -349,7 +349,8 @@ fn a_matroska_file_streams_from_disk_ranges() {
     let bytes = test_fixtures::read("mkv/h264-aac.mkv");
     let total = u64::try_from(bytes.len()).expect("length fits u64");
     let limits = FileStreamLimits {
-        matroska: transmux::matroska_demux::MatroskaDemuxConfig::new(64 << 20)
+        matroska: FileStreamLimits::default()
+            .matroska
             .with_total_len(Some(total)),
         ..FileStreamLimits::default()
     };
