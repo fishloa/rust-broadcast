@@ -161,7 +161,10 @@ fn vvc_ts_round_trip_recovers_the_same_samples_and_a_usable_config() {
         };
         let delta = rel(ta.dts().unwrap(), &src.samples[0], src.timescale())
             - rel(tb.dts().unwrap(), &dst.samples[0], dst.timescale());
-        assert!(delta.abs() <= 1, "AU {i} dts differs by {delta} ticks of 90 kHz");
+        assert!(
+            delta.abs() <= 1,
+            "AU {i} dts differs by {delta} ticks of 90 kHz"
+        );
         assert_eq!(a.flags.is_sync, b.flags.is_sync, "AU {i} sync flag");
     }
 }
@@ -295,4 +298,199 @@ fn ac4_descriptor_without_a_dsi_stays_an_opaque_data_track() {
     let ts = ts_mux_stage::mux(&media);
     let back = test_harness::collect::media_from_ts(&ts).expect("demux");
     assert!(matches!(back.tracks[0].config(), CodecConfig::Data { .. }));
+}
+
+fn ffprobe_streams(ts: &[u8], name: &str) -> Option<serde_json::Value> {
+    use std::process::Command;
+    use std::time::Duration;
+    if !test_fixtures::process::require_tool("ffprobe", "-version", "REQUIRE_FFPROBE") {
+        return None;
+    }
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    std::fs::write(&path, ts).expect("write the TS");
+    let out = test_fixtures::process::output_bounded(
+        Command::new("ffprobe")
+            .args(["-v", "error", "-show_streams", "-of", "json"])
+            .arg(&path),
+        Duration::from_secs(60),
+    )
+    .expect("ffprobe runs");
+    assert!(
+        out.status.success(),
+        "ffprobe rejected the stream: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Some(serde_json::from_slice(&out.stdout).expect("ffprobe json"))
+}
+
+#[test]
+fn ffprobe_reads_our_vvc_transport_stream() {
+    let Some(json) = ffprobe_streams(&ts_mux_stage::mux(&vvc_media()), "carriage-vvc.ts") else {
+        return;
+    };
+    let streams = json["streams"].as_array().expect("streams");
+    assert_eq!(streams.len(), 1);
+    assert_eq!(streams[0]["codec_name"], "vvc");
+    assert_eq!(streams[0]["width"], 320);
+    assert_eq!(streams[0]["height"], 240);
+}
+
+#[test]
+fn tsduck_decodes_our_ac4_descriptor_and_its_dsi() {
+    use std::process::Command;
+    use std::time::Duration;
+    if !test_fixtures::process::require_tool_lenient("tsp", "--version", "REQUIRE_TSDUCK") {
+        return;
+    }
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("carriage-ac4.ts");
+    std::fs::write(&path, ts_mux_stage::mux(&ac4_media().0)).expect("write the TS");
+    let out = test_fixtures::process::output_bounded(
+        Command::new("tsp").args(["-I", "file"]).arg(&path).args([
+            "-P",
+            "tables",
+            "--pid",
+            "0x1000",
+            "--all-once",
+            "-O",
+            "drop",
+        ]),
+        Duration::from_secs(60),
+    )
+    .expect("tsp runs");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("type 0x06 (MPEG-2 PES private data)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Extended descriptor: AC-4 (0x15, 21)"),
+        "{text}"
+    );
+    assert!(text.contains("AC-4 TOC (in DSI) (29 bytes)"), "{text}");
+    assert!(
+        text.contains("20 A4 01 40 00 00 00 1F FF FF FF E0 01 0F F8 80"),
+        "{text}"
+    );
+}
+
+fn priority_one_findings(ts: &[u8]) -> Vec<String> {
+    use dvb_conformance::{ConformanceMonitor, Priority};
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
+    let mut now = std::time::Duration::ZERO;
+    let mut found = Vec::new();
+    for packet in ts.chunks_exact(TS) {
+        if let Ok(p) = mpeg_ts::ts::TsPacket::parse(packet)
+            && let Some(Ok(af)) = p.adaptation_field()
+            && let Some(pcr) = af.pcr
+        {
+            now = std::time::Duration::from_micros(pcr.base() * 1_000_000 / 90_000);
+        }
+        for event in monitor.feed(packet, now) {
+            if event.indicator.priority() == Priority::First {
+                found.push(format!("{:?} {}", event.indicator, event.detail));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn produced_vvc_and_ac4_streams_raise_no_first_priority_tr_101_290_error() {
+    assert_eq!(
+        priority_one_findings(&ts_mux_stage::mux(&vvc_media())),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        priority_one_findings(&ts_mux_stage::mux(&ac4_media().0)),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn vvc_ts_repackages_to_cmaf_with_a_vvcc_built_from_in_band_headers() {
+    let ts = ts_mux_stage::mux(&vvc_media());
+    let from_ts = test_harness::collect::media_from_ts(&ts).expect("demux");
+    let fmp4 = crate::cmaf::package(&from_ts).expect("package to CMAF");
+    let back = test_harness::collect::media_from_mp4(&fmp4, CollectMode::Seekable)
+        .expect("demux the CMAF");
+    let CodecConfig::Vvc {
+        config,
+        width,
+        height,
+    } = back.tracks[0].config()
+    else {
+        panic!("a VVC track");
+    };
+    assert_eq!((*width, *height), (320, 240));
+    assert!(config.config.sps().is_some());
+    assert_eq!(
+        back.tracks[0].samples.len(),
+        from_ts.tracks[0].samples.len()
+    );
+}
+
+#[test]
+fn ac4_ts_repackages_to_cmaf_with_the_dac4_from_the_descriptor() {
+    let ts = ts_mux_stage::mux(&ac4_media().0);
+    let from_ts = test_harness::collect::media_from_ts(&ts).expect("demux");
+    let fmp4 = crate::cmaf::package(&from_ts).expect("package to CMAF");
+    let back = test_harness::collect::media_from_mp4(&fmp4, CollectMode::Seekable)
+        .expect("demux the CMAF");
+    let CodecConfig::Ac4 { config, .. } = back.tracks[0].config() else {
+        panic!("an AC-4 track");
+    };
+    assert_eq!(config.ac4_dsi, test_fixtures::hex_bytes(DAC4_ORACLE));
+    for (a, b) in from_ts.tracks[0]
+        .samples
+        .iter()
+        .zip(&back.tracks[0].samples)
+    {
+        assert_eq!(a.data, b.data);
+    }
+}
+
+#[test]
+fn av1_opus_and_vp9_are_refused_with_the_reason_and_never_emitted() {
+    for (fixture, codec) in [
+        ("mp4/av1.mp4", "AV1"),
+        ("mp4/opus.mp4", "Opus"),
+        ("mp4/vp9.mp4", "VP9"),
+    ] {
+        let media = test_harness::collect::media_from_mp4(
+            &test_fixtures::read(fixture),
+            CollectMode::Seekable,
+        )
+        .expect("demux");
+        match ts_mux_stage::try_mux_with(&media, None) {
+            Err(transmux::Error::UnsupportedTsCodec {
+                codec: named,
+                reason,
+            }) => {
+                assert_eq!(named, codec);
+                assert!(!reason.is_empty());
+            }
+            other => panic!("{fixture}: expected UnsupportedTsCodec, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn ac4_random_access_frames_set_the_random_access_indicator() {
+    let (media, raws) = ac4_media();
+    let ts = ts_mux_stage::mux(&media);
+    let pid = pmt_entries(&ts)[0].1;
+    let starts: Vec<bool> = ts
+        .chunks_exact(TS)
+        .filter(|p| pid_of(p) == pid && pusi_of(p))
+        .map(|p| {
+            mpeg_ts::ts::TsPacket::parse(p)
+                .unwrap()
+                .adaptation_field()
+                .and_then(Result::ok)
+                .is_some_and(|af| af.random_access_indicator)
+        })
+        .collect();
+    assert_eq!(starts.len(), raws.len());
+    assert!(starts[0], "the sync frame opens with the indicator");
+    assert!(starts[1..].iter().all(|set| !set), "later frames do not");
 }

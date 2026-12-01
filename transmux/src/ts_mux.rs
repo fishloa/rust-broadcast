@@ -1273,12 +1273,37 @@ impl Iterator for PcrGap {
 pub(crate) fn plan_elementary_streams(specs: &[TrackSpec]) -> Result<(Vec<EsPlan>, Vec<usize>)> {
     let planned = plan_plans(specs)?;
     if planned.0.is_empty() {
+        if let Some((codec, reason)) = specs.iter().find_map(|s| refused_codec(&s.config)) {
+            return Err(Error::UnsupportedTsCodec { codec, reason });
+        }
         return Err(Error::InvalidInput(concat!(
-            "no track carries a TS-representable codec (AVC/HEVC/MPEG-2-video/AAC/",
-            "MPEG-audio/AC-3/E-AC-3/DTS/MPEG-H/Data)"
+            "no track carries a TS-representable codec (AVC/HEVC/VVC/MPEG-2-video/AAC/",
+            "MPEG-audio/AC-3/E-AC-3/AC-4/DTS/MPEG-H/Data)"
         )));
     }
     Ok(planned)
+}
+
+/// The reason a codec has no transport-stream carriage in this crate, for the
+/// codecs whose absence is a decision rather than a gap in this muxer.
+fn refused_codec(config: &CodecConfig) -> Option<(&'static str, &'static str)> {
+    match config {
+        CodecConfig::Av1 { .. } => Some((
+            "AV1",
+            "its carriage is specified only by the Alliance for Open Media's draft \
+             `Carriage of AV1 in MPEG-2 TS`, which is not a published final specification",
+        )),
+        CodecConfig::Opus { .. } => Some((
+            "Opus",
+            "its carriage is specified only by the Opus project's `Opus in MPEG2 Transport \
+             Streams (Unfinished Draft)`, which is not a published final specification",
+        )),
+        CodecConfig::Vp9 { .. } => Some((
+            "VP9",
+            "no MPEG-2 transport stream carriage of VP9 is specified anywhere",
+        )),
+        _ => None,
+    }
 }
 
 /// [`plan_elementary_streams`] without the "nothing carriable" rejection, for
