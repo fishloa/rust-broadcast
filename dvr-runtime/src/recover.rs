@@ -66,15 +66,6 @@ pub enum RecoverError {
 /// Bytes of a box header: 32-bit size, type, 64-bit largesize.
 pub const BOX_HEADER_MAX: usize = BOX_HEADER_MIN_SIZE + LARGESIZE_SIZE;
 
-/// Most fragments a scan reports unless [`Fmp4Scan::with_max_fragments`] says
-/// otherwise.
-///
-/// A period holds a bounded number of segments, hours of a few seconds each,
-/// so a million is far above any real period. Without the cap a corrupt file
-/// made of tiny `moof` boxes could grow the result list until the file's own
-/// size allowed: a 512 MiB file holds 64 million 8-byte boxes.
-pub const DEFAULT_MAX_FRAGMENTS: usize = 1 << 20;
-
 /// The span at `offset` for `len` bytes, or `None` for an empty one.
 fn span(offset: u64, len: u64) -> Option<ByteSpan> {
     NonZeroU64::new(len).map(|len| ByteSpan::new(offset, len))
@@ -116,9 +107,11 @@ pub enum ScanStep {
 /// packager split into several `moof` runs is still reported as one fragment
 /// per `moof`.
 ///
-/// The scan reports at most [`DEFAULT_MAX_FRAGMENTS`] fragments, or the cap
-/// [`with_max_fragments`](Self::with_max_fragments) sets, and refuses a file
-/// that holds more with [`RecoverError::TooManyFragments`].
+/// The scan reports at most the caller's `max_fragments` fragments and refuses
+/// a file that holds more with [`RecoverError::TooManyFragments`]. A period
+/// holds a bounded number of segments, so the caller sets it far above any
+/// real period; without the cap a corrupt file made of tiny `moof` boxes could
+/// grow the result list until the file's own size allowed.
 pub struct Fmp4Scan {
     file_len: u64,
     next: u64,
@@ -134,9 +127,10 @@ pub struct Fmp4Scan {
 }
 
 impl Fmp4Scan {
-    /// Start scanning a period media file that is `file_len` bytes long.
+    /// Start scanning a period media file that is `file_len` bytes long,
+    /// reporting at most `max_fragments` fragments.
     #[must_use]
-    pub fn new(file_len: u64) -> Self {
+    pub fn new(file_len: u64, max_fragments: usize) -> Self {
         Self {
             file_len,
             next: 0,
@@ -147,17 +141,9 @@ impl Fmp4Scan {
             lead: None,
             trailing: None,
             fragments: Vec::new(),
-            max_fragments: DEFAULT_MAX_FRAGMENTS,
+            max_fragments,
             done: false,
         }
-    }
-
-    /// Report at most `max` fragments, then fail with
-    /// [`RecoverError::TooManyFragments`].
-    #[must_use]
-    pub fn with_max_fragments(mut self, max: usize) -> Self {
-        self.max_fragments = max;
-        self
     }
 
     /// The next header to read, or the recovered spans.

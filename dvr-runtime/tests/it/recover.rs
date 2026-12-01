@@ -2,6 +2,8 @@
 
 use dvr_runtime::recover::{BOX_HEADER_MAX, Fmp4Scan, RecoverError, RecoveredBox, ScanStep};
 
+const MAX_FRAGMENTS: usize = 1 << 20;
+
 fn boxed(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
     let size = u32::try_from(8 + payload.len()).expect("size");
     let mut bytes = size.to_be_bytes().to_vec();
@@ -215,7 +217,7 @@ fn an_empty_or_broken_period_is_not_iso_bmff() {
 const MAX_STEPS: usize = 1 << 20;
 
 fn scan(data: &[u8]) -> Result<Vec<RecoveredBox>, RecoverError> {
-    scan_with(Fmp4Scan::new(data.len() as u64), data)
+    scan_with(Fmp4Scan::new(data.len() as u64, MAX_FRAGMENTS), data)
 }
 
 fn scan_with(scan: Fmp4Scan, data: &[u8]) -> Result<Vec<RecoveredBox>, RecoverError> {
@@ -224,7 +226,7 @@ fn scan_with(scan: Fmp4Scan, data: &[u8]) -> Result<Vec<RecoveredBox>, RecoverEr
 
 /// Drive a default scan over `data`.
 fn drive(data: &[u8]) -> Result<(usize, Vec<RecoveredBox>), RecoverError> {
-    drive_scan(Fmp4Scan::new(data.len() as u64), data)
+    drive_scan(Fmp4Scan::new(data.len() as u64, MAX_FRAGMENTS), data)
 }
 
 /// Drive `scan` over `data`, reporting the number of bytes it asked for as
@@ -349,7 +351,7 @@ fn a_64_bit_largesize_mdat_is_skipped_by_its_size() {
 #[test]
 fn a_stray_supply_is_typed_and_a_step_after_done_reports_an_empty_list() {
     let data = init();
-    let mut scan = Fmp4Scan::new(data.len() as u64);
+    let mut scan = Fmp4Scan::new(data.len() as u64, MAX_FRAGMENTS);
     let mut finished = None;
     for _ in 0..MAX_STEPS {
         match scan.step().expect("steps") {
@@ -392,21 +394,15 @@ fn a_file_with_more_fragments_than_the_limit_is_a_typed_error() {
         four.extend_from_slice(&pair(0xAA));
     }
     assert_eq!(
-        drive_scan(
-            Fmp4Scan::new(four.len() as u64).with_max_fragments(limit),
-            &four
-        ),
+        drive_scan(Fmp4Scan::new(four.len() as u64, limit), &four),
         Err(RecoverError::TooManyFragments { limit })
     );
     let mut three = init.clone();
     for _ in 0..3 {
         three.extend_from_slice(&pair(0xAA));
     }
-    let recovered = scan_with(
-        Fmp4Scan::new(three.len() as u64).with_max_fragments(limit),
-        &three,
-    )
-    .expect("three fragments fit the limit");
+    let recovered = scan_with(Fmp4Scan::new(three.len() as u64, limit), &three)
+        .expect("three fragments fit the limit");
     assert_eq!(recovered.len(), 4);
 }
 
@@ -418,7 +414,7 @@ fn a_file_of_tiny_boxes_cannot_grow_the_result_past_the_limit() {
         data.extend_from_slice(&boxed(b"moof", &[]));
     }
     let limit = 100;
-    let mut scan = Fmp4Scan::new(data.len() as u64).with_max_fragments(limit);
+    let mut scan = Fmp4Scan::new(data.len() as u64, limit);
     let mut needs = 0usize;
     let outcome = loop {
         match scan.step().expect("steps") {

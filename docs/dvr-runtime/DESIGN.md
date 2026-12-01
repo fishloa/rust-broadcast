@@ -501,12 +501,10 @@ pub mod layout {
 pub mod recover {
     pub enum RecoveredBox { Init(ByteSpan), Fragment(ByteSpan) }
     pub const BOX_HEADER_MAX: usize;            // a size, a type and a 64-bit largesize
-    pub const DEFAULT_MAX_FRAGMENTS: usize;     // the cap a scan refuses a corrupt file past
     pub enum ScanStep { Need { offset: u64, len: usize }, Done(Vec<RecoveredBox>) }
     pub struct Fmp4Scan { /* file length, cursor, the spans found so far */ }
     impl Fmp4Scan {
-        pub fn new(file_len: u64) -> Self;
-        pub fn with_max_fragments(self, max: usize) -> Self;
+        pub fn new(file_len: u64, max_fragments: usize) -> Self;   // the cap a scan refuses a corrupt file past
         pub fn step(&mut self) -> Result<ScanStep, RecoverError>;
         pub fn supply(&mut self, offset: u64, bytes: &[u8]) -> Result<(), RecoverError>;
     }

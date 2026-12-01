@@ -1569,14 +1569,19 @@ impl FsArchive {
         Ok(None)
     }
 
-    /// Recover a period's init and fragment spans from its media file.
+    /// Recover a period's init and fragment spans from its media file,
+    /// refusing one that holds more than `max_fragments`.
     ///
     /// # Errors
     ///
     /// [`ReadError::Gone`] when the period was evicted,
     /// [`ReadError::Recover`] when the file is not a recoverable fMP4
     /// period.
-    pub fn recover_spans(&self, period: PeriodNum) -> Result<Vec<RecoveredBox>, ReadError> {
+    pub fn recover_spans(
+        &self,
+        period: PeriodNum,
+        max_fragments: usize,
+    ) -> Result<Vec<RecoveredBox>, ReadError> {
         let path = self
             .dir
             .join(layout::media_file_name(period, self.container));
@@ -1585,7 +1590,7 @@ impl FsArchive {
             .metadata()
             .map_err(|e| ReadError::Io { kind: e.kind() })?
             .len();
-        let mut scan = Fmp4Scan::new(file_len);
+        let mut scan = Fmp4Scan::new(file_len, max_fragments);
         let mut header = [0u8; BOX_HEADER_MAX];
         loop {
             match scan.step()? {

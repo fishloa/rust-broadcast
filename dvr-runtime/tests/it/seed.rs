@@ -478,7 +478,7 @@ fn recover_spans_walks_a_recorded_period() {
 
     let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4, crate::support::CACHE);
     let recovered = archive
-        .recover_spans(dvr_runtime::PeriodNum::new(0))
+        .recover_spans(dvr_runtime::PeriodNum::new(0), 1 << 20)
         .expect("recover");
     assert_eq!(recovered.len(), 3);
     assert!(
