@@ -108,3 +108,53 @@ fn vorbis_stays_refused_with_a_typed_error() {
         Err(transmux::Error::UnsupportedCodec { codec: "Vorbis" })
     ));
 }
+
+fn ffprobe_video(path: &std::path::Path, entries: &str) -> Option<String> {
+    use std::process::Command;
+    use std::time::Duration;
+    let mut cmd = Command::new("ffprobe");
+    cmd.args(["-v", "error", "-select_streams", "v:0"])
+        .args(["-show_entries", entries, "-of", "csv=p=0"])
+        .arg(path);
+    let out = test_fixtures::process::output_bounded(&mut cmd, Duration::from_secs(30)).ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+#[test]
+fn ffprobe_reads_the_produced_mp4s_vp8_track() {
+    if !test_fixtures::process::require_tool("ffprobe", "-version", "REQUIRE_FFPROBE") {
+        eprintln!("SKIPPED: ffprobe not on PATH");
+        return;
+    }
+    let full = webm(VP8_FIXTURE);
+    let source = Media::new(vec![full.tracks[VP8_TRACK].clone()], full.movie_timescale);
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    for (label, bytes) in [
+        (
+            "progressive",
+            crate::progressive_support::package(&source, true),
+        ),
+        ("cmaf", crate::cmaf::package(&source).expect("cmaf")),
+    ] {
+        let path = dir.join(format!("vp8-isobmff-{label}.mp4"));
+        std::fs::write(&path, &bytes).expect("write mp4");
+        let stream = ffprobe_video(&path, "stream=codec_name,width,height").expect("probe stream");
+        assert_eq!(stream.trim(), "vp8,320,240", "{label}");
+        let packets = ffprobe_video(&path, "packet=size,flags").expect("probe packets");
+        let want: Vec<String> = source.tracks[VP8_TRACK]
+            .samples
+            .iter()
+            .map(|s| {
+                format!(
+                    "{},{}",
+                    s.data.len(),
+                    if s.flags.is_sync { "K__" } else { "___" }
+                )
+            })
+            .collect();
+        let got: Vec<&str> = packets.lines().map(str::trim).collect();
+        assert_eq!(got, want, "{label}: ffprobe packet sizes and key flags");
+    }
+}
