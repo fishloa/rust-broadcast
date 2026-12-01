@@ -324,6 +324,17 @@ fn source_nz(n: usize) -> std::num::NonZeroUsize {
 const LIVE_TIMED_CAPACITY: usize = 64;
 const LIVE_WAITER_CAPACITY: usize = 65_536;
 const MAX_PROGRAMS_PER_SESSION: usize = 64;
+
+/// Source reconnects a cursor may fall behind before it reports the lost
+/// discontinuity as `Lagged`: 32.
+const HANDOVER_LOG_CAPACITY: usize = 32;
+
+/// Track-change markers a trunk keeps before the oldest is evicted: 1024.
+const TRACK_CHANGE_LOG_CAPACITY: usize = 1024;
+
+/// How long a segment publish stalled behind an archive pin waits before it
+/// evicts anyway: 30 s.
+const STALL_INGEST_MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 const LIVE_SPARSE_CAPACITY: usize = 16;
 const BASE_SEGMENT_CAPACITY: usize = 8;
 const LIVE_EVENT_CAPACITY: usize = 64;
@@ -356,9 +367,12 @@ pub(crate) const BASE_TRUNK_LIMITS: media_plane::trunk::TrunkLimits =
         event_capacity: const_nz(LIVE_EVENT_CAPACITY),
         part_capacity: const_nz(LIVE_PART_CAPACITY),
         waiter_capacity: const_nz(LIVE_WAITER_CAPACITY),
+        handover_log_capacity: const_nz(HANDOVER_LOG_CAPACITY),
+        track_change_log_capacity: const_nz(TRACK_CHANGE_LOG_CAPACITY),
+        stall_ingest_max_wait: STALL_INGEST_MAX_WAIT,
     };
 
-const fn const_nz(n: usize) -> std::num::NonZeroUsize {
+pub(crate) const fn const_nz(n: usize) -> std::num::NonZeroUsize {
     match std::num::NonZeroUsize::new(n) {
         Some(n) => n,
         None => std::num::NonZeroUsize::MIN,

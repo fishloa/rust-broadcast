@@ -99,7 +99,7 @@ use transmux::{CaptionDetector, DetectedCaption, declared_caption_services};
 use crate::ids::SegmentSeq;
 use crate::segmenter::audio::AudioFollower;
 
-use crate::segmenter::audio::{LEADER_DURATION_HISTORY, LeaderDurations, leader_tracks};
+use crate::segmenter::audio::{LeaderDurations, leader_tracks};
 use crate::segmenter::subtitle::{LeaderPart, SubtitleFollower};
 use broadcast_hls::{InstreamId, PartIndex as HlsPartIndex};
 
@@ -135,6 +135,8 @@ pub struct SegmenterLimits {
     pub pending: transmux::segmenter::PendingLimits,
     /// The ring bounds of the sibling trunks a configuration starts with.
     pub trunk: crate::trunk::TrunkLimits,
+    /// Leader segment durations remembered to size gap placeholders.
+    pub leader_duration_history: usize,
 }
 
 /// Configuration for one [`ProgramSegmenter`], replaceable on route reload:
@@ -2069,7 +2071,7 @@ impl ProgramSegmenter {
             self.leader_durations
                 .insert(segment.segment_seq.value(), segment.duration);
         }
-        while self.leader_durations.len() > LEADER_DURATION_HISTORY {
+        while self.leader_durations.len() > self.config.limits.leader_duration_history {
             self.leader_durations.pop_first();
         }
     }
@@ -2261,6 +2263,9 @@ const TEST_START_GATE_MAX_VIDEO_DROPPED: u64 = 1800;
 const TEST_PUMP_BATCH_ITEMS: usize = 512;
 
 #[cfg(test)]
+const TEST_LEADER_DURATION_HISTORY: usize = 512;
+
+#[cfg(test)]
 fn test_limits() -> SegmenterLimits {
     SegmenterLimits {
         idr_hold_max_bytes: TEST_IDR_HOLD_MAX_BYTES,
@@ -2271,6 +2276,7 @@ fn test_limits() -> SegmenterLimits {
         publish: crate::publish_queue::test_publish_limits(),
         pending: test_harness::pending_limits(),
         trunk: crate::trunk::TrunkConfig::for_test_limits(),
+        leader_duration_history: TEST_LEADER_DURATION_HISTORY,
     }
 }
 
@@ -5218,7 +5224,10 @@ mod segmenter_tests {
             })
             .collect();
         segmenter.note_leader_segments(&segments);
-        assert_eq!(segmenter.leader_durations.len(), LEADER_DURATION_HISTORY);
+        assert_eq!(
+            segmenter.leader_durations.len(),
+            TEST_LEADER_DURATION_HISTORY
+        );
         assert_eq!(
             segmenter.leader_durations.keys().next().copied(),
             Some(2),

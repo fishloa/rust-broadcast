@@ -58,6 +58,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         event_capacity: std::num::NonZeroUsize::MIN.saturating_add(63),
         part_capacity: std::num::NonZeroUsize::MIN.saturating_add(63),
         waiter_capacity: std::num::NonZeroUsize::MIN.saturating_add(1023),
+        handover_log_capacity: std::num::NonZeroUsize::MIN.saturating_add(31),
+        track_change_log_capacity: std::num::NonZeroUsize::MIN.saturating_add(1023),
+        stall_ingest_max_wait: std::time::Duration::from_secs(30),
     }));
     let config = ArchiveConfig::new(
         ArchiveContainer::Ts,

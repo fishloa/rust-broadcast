@@ -57,9 +57,6 @@ pub struct AudioFollowerLimits {
     pub pending: transmux::segmenter::PendingLimits,
 }
 
-/// Leader segment durations remembered to size gap placeholders.
-pub const LEADER_DURATION_HISTORY: usize = 512;
-
 pub type LeaderDurations = BTreeMap<u32, Duration>;
 
 /// Maps each rendition to the source audio track its selector names.

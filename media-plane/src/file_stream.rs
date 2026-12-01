@@ -11,6 +11,7 @@
 
 use std::collections::HashMap;
 use std::collections::VecDeque;
+use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
 use broadcast_common::clock33::{WRAP_33BIT, unwrap_delta};
@@ -25,8 +26,8 @@ use transmux::{
 };
 
 use crate::file_source::{
-    ADJACENT_PAIR_LEN, FileReaderError, MAX_SAMPLES_PER_DRAIN, PassRange, advance_offsets,
-    secs_to_duration, ticks_to_duration,
+    ADJACENT_PAIR_LEN, FileReaderError, PassRange, advance_offsets, secs_to_duration,
+    ticks_to_duration,
 };
 use crate::ingress::{ProgramId, SessionEvent};
 use crate::trunk::RetentionClass;
@@ -95,6 +96,12 @@ pub struct FileStreamLimits {
     /// Distinct presentation times kept to measure the frame period; above
     /// the deepest decoder reorder of the streams played.
     pub pts_window: usize,
+    /// The most samples one drain of a paced session hands out before the
+    /// controller loop gets control back. A stall (a slow disk, a busy
+    /// blocking pool) makes a whole stretch of the file due at once; without
+    /// a bound a single drain could publish all of it, and any ring sized to
+    /// absorb that would have to be sized to the file.
+    pub max_samples_per_drain: NonZeroUsize,
     /// The MP4 stage's caller policy: the byte-range read window and the
     /// input's total length. A file playout sets the length so the stage can
     /// reach end of input.
@@ -858,7 +865,7 @@ impl StreamingFileSession {
     }
 
     fn next_release(&mut self) -> Option<SessionEvent> {
-        if self.pace && self.drained_this_feed >= MAX_SAMPLES_PER_DRAIN {
+        if self.pace && self.drained_this_feed >= self.limits.max_samples_per_drain.get() {
             return None;
         }
         if !self.start_window_closed() {

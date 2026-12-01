@@ -685,6 +685,9 @@ pub mod test_support {
             event_capacity: nz(EVENT_RING_CAPACITY),
             part_capacity: nz(PART_RING_CAPACITY),
             waiter_capacity: nz(WAITER_CAPACITY),
+            handover_log_capacity: nz(32),
+            track_change_log_capacity: nz(1024),
+            stall_ingest_max_wait: std::time::Duration::from_secs(2),
         })
     }
 

@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- The remaining library-chosen bounds are the caller's (#4380): `TrunkLimits` gains `handover_log_capacity`, `track_change_log_capacity` and `stall_ingest_max_wait`; `SegmenterLimits` gains `leader_duration_history` (`audio::LEADER_DURATION_HISTORY` is deleted); `FileStreamLimits` gains `max_samples_per_drain` (`file_source::MAX_SAMPLES_PER_DRAIN` and `FILE_TIMED_RING` are deleted); `RetentionDriver::new` takes `max_cold_window` and `retention::MAX_COLD_WINDOW` is deleted.
+
 - Every ring bound is the caller's (#4380): `TrunkConfig` has no `Default` and `TrunkConfig::new(TrunkLimits { .. })` takes six named capacities; `IngestConfig::new(handshake, trunk, max_programs)` takes the per-program trunk and the `max_programs` bound, and `DEFAULT_MAX_PROGRAMS` and `DEFAULT_WAITER_CAPACITY` are deleted; `segmenter::program::SegmenterLimits` carries `trunk: TrunkLimits`, the ring bounds a `SegmenterConfig` starts with. `multimux` holds today's numbers (64 timed, 16 sparse, 8 segment, 64 event, 64 part, 65,536 waiters, 64 programs).
 
 - `segmenter::program::SegmenterLimits` and `segmenter::audio::AudioFollowerLimits` carry `pending: transmux::segmenter::PendingLimits`, the un-cut sample and byte bound of every segmenter they build (#4379).

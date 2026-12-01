@@ -119,9 +119,7 @@ const STANDALONE_PROGRAM: media_plane::ingress::ProgramId = media_plane::ingress
 use broadcast_common::Stage as _;
 use broadcast_common::stage::Timestamp;
 use container_probe::DEFAULT_BUDGET;
-use media_plane::file_source::{
-    DemuxerKind, FILE_TIMED_RING, FileReaderError, ProbeStep, probe_prefix,
-};
+use media_plane::file_source::{DemuxerKind, FileReaderError, ProbeStep, probe_prefix};
 use media_plane::file_stream::{
     FileDemand, FileInput, FileStreamLimits, StreamContainer, StreamingFileSession,
 };
@@ -552,6 +550,14 @@ const FILE_PTS_WINDOW: usize = 64;
 
 /// The Transport Stream stage's probe backlog per PID and for PIDs no PMT has
 /// claimed: 4 MiB each.
+/// The most samples one drain of a paced file route hands out before the
+/// controller loop gets control back: 256.
+const FILE_MAX_SAMPLES_PER_DRAIN: usize = 256;
+
+/// The sample-ring depth a file route's `Trunk` needs: four drains' worth,
+/// independent of the file's length.
+const FILE_TIMED_RING: usize = FILE_MAX_SAMPLES_PER_DRAIN * 4;
+
 const FILE_TS_PROBE_BYTES: usize = 4 * BYTES_PER_MIB;
 
 /// Queued `InputDegraded` events a file's TS demuxer keeps before it counts
@@ -584,6 +590,7 @@ fn file_stream_limits(total_len: u64) -> FileStreamLimits {
         start_window: FILE_START_WINDOW,
         start_window_bytes: FILE_START_WINDOW_BYTES,
         pts_window: FILE_PTS_WINDOW,
+        max_samples_per_drain: crate::source::const_nz(FILE_MAX_SAMPLES_PER_DRAIN),
         mp4: mp4_config(total_len),
         matroska: matroska_config(total_len),
         ts: transmux::TsDemuxLimits::new(

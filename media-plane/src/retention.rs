@@ -266,23 +266,16 @@ struct ColdEntry {
     handed_off_at: Timestamp,
 }
 
-/// Longest `cold_window` a [`RetentionDriver`] accepts: 30 days. A longer window
-/// is refused, because the ledger cannot be held to any practical footprint and
-/// an entry whose expiry instant `handed_off_at.checked_add(cold_window)` cannot
-/// represent is never expired at all — with `Duration::MAX` nothing would ever
-/// age out, and the ledger would grow without bound.
-pub const MAX_COLD_WINDOW: Duration = Duration::from_secs(30 * 24 * 60 * 60);
-
 /// Why a [`Retention`] cannot be driven.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum RetentionConfigError {
-    /// `cold_window` is longer than [`MAX_COLD_WINDOW`].
+    /// `cold_window` is longer than the caller's `max_cold_window`.
     #[error("retention cold_window {cold_window:?} is past the {max:?} cap")]
     ColdWindowTooLong {
         /// The configured window.
         cold_window: Duration,
-        /// [`MAX_COLD_WINDOW`].
+        /// The caller's `max_cold_window`.
         max: Duration,
     },
 }
@@ -335,8 +328,12 @@ impl<S: SegmentSink> RetentionDriver<S> {
     /// Build the driver `retention` implies. `Ok(None)` for
     /// [`Retention::HotOnly`] — there is no cold tier to drive, so no
     /// [`SegmentSink`] is required and none is constructed. A `cold_window`
-    /// past [`MAX_COLD_WINDOW`] is
-    /// [`RetentionConfigError::ColdWindowTooLong`].
+    /// past the caller's `max_cold_window` is
+    /// [`RetentionConfigError::ColdWindowTooLong`]: the ledger of cold
+    /// segments is held for `cold_window`, so the caller states the longest
+    /// footprint it accepts (an expiry instant that
+    /// `handed_off_at.checked_add(cold_window)` cannot represent never ages
+    /// out, so `Duration::MAX` would grow the ledger without bound).
     ///
     /// # Errors
     /// [`RetentionConfigError::ColdWindowTooLong`].
@@ -344,6 +341,7 @@ impl<S: SegmentSink> RetentionDriver<S> {
         trunk: &Arc<Trunk>,
         retention: Retention,
         sink: S,
+        max_cold_window: Duration,
     ) -> Result<Option<Self>, RetentionConfigError> {
         match retention {
             Retention::HotOnly => Ok(None),
@@ -351,10 +349,10 @@ impl<S: SegmentSink> RetentionDriver<S> {
                 on_overrun,
                 cold_window,
             } => {
-                if cold_window > MAX_COLD_WINDOW {
+                if cold_window > max_cold_window {
                     return Err(RetentionConfigError::ColdWindowTooLong {
                         cold_window,
-                        max: MAX_COLD_WINDOW,
+                        max: max_cold_window,
                     });
                 }
                 Ok(Some(RetentionDriver {
@@ -527,6 +525,9 @@ impl<S: SegmentSink> RetentionDriver<S> {
 }
 
 #[cfg(test)]
+const TEST_MAX_COLD_WINDOW: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::trunk::{NonMonotonicSequenceNumber, TrunkConfig, wait_until_stalled};
@@ -620,9 +621,14 @@ mod tests {
             on_overrun: ArchiveOverrun::Gap,
             cold_window: Duration::from_secs(10),
         };
-        let mut driver = RetentionDriver::new(&trunk, retention, ScriptedSink::new(false))
-            .expect("Tiered must build a driver")
-            .expect("Tiered has a driver");
+        let mut driver = RetentionDriver::new(
+            &trunk,
+            retention,
+            ScriptedSink::new(false),
+            TEST_MAX_COLD_WINDOW,
+        )
+        .expect("Tiered must build a driver")
+        .expect("Tiered has a driver");
 
         let handed_off_at = Timestamp::from_nanos(1_000_000_000);
         writer.publish_segment(segment_entry(1)).unwrap();
@@ -678,9 +684,14 @@ mod tests {
             on_overrun: ArchiveOverrun::Gap,
             cold_window: Duration::from_secs(10),
         };
-        let mut driver = RetentionDriver::new(&trunk, retention, ScriptedSink::new(true))
-            .expect("Tiered must build a driver")
-            .expect("Tiered has a driver");
+        let mut driver = RetentionDriver::new(
+            &trunk,
+            retention,
+            ScriptedSink::new(true),
+            TEST_MAX_COLD_WINDOW,
+        )
+        .expect("Tiered must build a driver")
+        .expect("Tiered has a driver");
 
         // Every one of these calls returns (does not block) even though the
         // sink attached via `driver` never accepts anything.
@@ -727,9 +738,14 @@ mod tests {
             on_overrun: ArchiveOverrun::Gap,
             cold_window: Duration::from_secs(10),
         };
-        let mut driver = RetentionDriver::new(&trunk, retention, ScriptedSink::new(true))
-            .expect("Tiered must build a driver")
-            .expect("Tiered has a driver");
+        let mut driver = RetentionDriver::new(
+            &trunk,
+            retention,
+            ScriptedSink::new(true),
+            TEST_MAX_COLD_WINDOW,
+        )
+        .expect("Tiered must build a driver")
+        .expect("Tiered has a driver");
 
         // Flood: 10 segments, always-Busy sink.
         for seq in 1..=10u32 {
@@ -796,9 +812,14 @@ mod tests {
             on_overrun: ArchiveOverrun::Gap,
             cold_window: Duration::from_secs(10),
         };
-        let mut driver = RetentionDriver::new(&trunk, retention, ScriptedSink::new(false))
-            .expect("Tiered must build a driver")
-            .expect("Tiered has a driver");
+        let mut driver = RetentionDriver::new(
+            &trunk,
+            retention,
+            ScriptedSink::new(false),
+            TEST_MAX_COLD_WINDOW,
+        )
+        .expect("Tiered must build a driver")
+        .expect("Tiered has a driver");
 
         // Segment log capacity 2: publishing 3 before the driver ever
         // drives evicts seq 1 out from under the pin.
@@ -856,9 +877,14 @@ mod tests {
             on_overrun: ArchiveOverrun::StallIngest,
             cold_window: Duration::from_secs(10),
         };
-        let mut driver = RetentionDriver::new(&trunk, retention, ScriptedSink::new(false))
-            .expect("Tiered must build a driver")
-            .expect("Tiered has a driver");
+        let mut driver = RetentionDriver::new(
+            &trunk,
+            retention,
+            ScriptedSink::new(false),
+            TEST_MAX_COLD_WINDOW,
+        )
+        .expect("Tiered must build a driver")
+        .expect("Tiered has a driver");
 
         // Capacity 1: publishing the first segment fills the log; a second
         // publish would need to evict it, which StallIngest refuses to do
@@ -954,9 +980,14 @@ mod tests {
             on_overrun: ArchiveOverrun::Terminate,
             cold_window: Duration::from_secs(10),
         };
-        let mut driver = RetentionDriver::new(&trunk, retention, ScriptedSink::new(false))
-            .expect("Tiered must build a driver")
-            .expect("Tiered has a driver");
+        let mut driver = RetentionDriver::new(
+            &trunk,
+            retention,
+            ScriptedSink::new(false),
+            TEST_MAX_COLD_WINDOW,
+        )
+        .expect("Tiered must build a driver")
+        .expect("Tiered has a driver");
 
         writer.publish_segment(segment_entry(1)).unwrap();
         writer.publish_segment(segment_entry(2)).unwrap(); // evicts seq 1's pin -> Terminate fires
@@ -1006,9 +1037,14 @@ mod tests {
             on_overrun: ArchiveOverrun::Gap,
             cold_window: Duration::from_secs(10),
         };
-        let mut driver = RetentionDriver::new(&trunk, retention, ScriptedSink::new(false))
-            .expect("Tiered must build a driver")
-            .expect("Tiered has a driver");
+        let mut driver = RetentionDriver::new(
+            &trunk,
+            retention,
+            ScriptedSink::new(false),
+            TEST_MAX_COLD_WINDOW,
+        )
+        .expect("Tiered must build a driver")
+        .expect("Tiered has a driver");
 
         writer.publish_segment(segment_entry(1)).unwrap();
 
@@ -1048,9 +1084,14 @@ mod tests {
             on_overrun: ArchiveOverrun::Gap,
             cold_window: Duration::from_secs(10),
         };
-        let mut driver = RetentionDriver::new(&trunk, retention, ScriptedSink::new(true))
-            .expect("Tiered must build a driver")
-            .expect("Tiered has a driver");
+        let mut driver = RetentionDriver::new(
+            &trunk,
+            retention,
+            ScriptedSink::new(true),
+            TEST_MAX_COLD_WINDOW,
+        )
+        .expect("Tiered must build a driver")
+        .expect("Tiered has a driver");
         for seq in 1..=3u32 {
             writer.publish_segment(segment_entry(seq)).unwrap();
         }
@@ -1091,9 +1132,14 @@ mod tests {
             on_overrun: ArchiveOverrun::Gap,
             cold_window: Duration::from_secs(10),
         };
-        let mut driver = RetentionDriver::new(&trunk, retention, ScriptedSink::new(false))
-            .expect("Tiered must build a driver")
-            .expect("Tiered has a driver");
+        let mut driver = RetentionDriver::new(
+            &trunk,
+            retention,
+            ScriptedSink::new(false),
+            TEST_MAX_COLD_WINDOW,
+        )
+        .expect("Tiered must build a driver")
+        .expect("Tiered has a driver");
 
         writer.publish_segment(segment_entry(1)).unwrap();
         writer.publish_segment(segment_entry(2)).unwrap(); // evicts seq 1's pin -> Gap fires
@@ -1140,9 +1186,14 @@ mod tests {
             on_overrun: ArchiveOverrun::Gap,
             cold_window: Duration::from_secs(10),
         };
-        let mut driver = RetentionDriver::new(&trunk, retention, ScriptedSink::new(false))
-            .unwrap()
-            .unwrap();
+        let mut driver = RetentionDriver::new(
+            &trunk,
+            retention,
+            ScriptedSink::new(false),
+            TEST_MAX_COLD_WINDOW,
+        )
+        .unwrap()
+        .unwrap();
         {
             let w = trunk.segment_writer().unwrap();
             for s in 1..=5u32 {
@@ -1192,9 +1243,14 @@ mod tests {
             on_overrun: ArchiveOverrun::Gap,
             cold_window: Duration::from_secs(10),
         };
-        let mut driver = RetentionDriver::new(&trunk, retention, ScriptedSink::new(false))
-            .expect("Tiered must build a driver")
-            .expect("Tiered has a driver");
+        let mut driver = RetentionDriver::new(
+            &trunk,
+            retention,
+            ScriptedSink::new(false),
+            TEST_MAX_COLD_WINDOW,
+        )
+        .expect("Tiered must build a driver")
+        .expect("Tiered has a driver");
         assert_eq!(driver.cold_len(), 0);
         for seq in 1..=2u32 {
             writer.publish_segment(segment_entry(seq)).unwrap();
@@ -1208,7 +1264,7 @@ mod tests {
     // --- 11. A cold window past the ceiling is refused, and the ceiling's
     //         own window still expires --------------------------------------
 
-    /// MUTATION VERIFIED: dropping the `cold_window > MAX_COLD_WINDOW` check
+    /// MUTATION VERIFIED: dropping the `cold_window > TEST_MAX_COLD_WINDOW` check
     /// from `RetentionDriver::new` (accepting `Duration::MAX`) makes
     /// `a_cold_window_past_the_cap_is_refused` panic on `expect("refused")`
     /// — the constructor returned `Ok`. Recompiled and re-run to confirm the
@@ -1223,19 +1279,24 @@ mod tests {
                 .with_event_capacity(nz(8))
                 .with_part_capacity(nz(8)),
         );
-        let too_long = MAX_COLD_WINDOW + Duration::from_nanos(1);
+        let too_long = TEST_MAX_COLD_WINDOW + Duration::from_nanos(1);
         let retention = Retention::Tiered {
             on_overrun: ArchiveOverrun::Gap,
             cold_window: too_long,
         };
-        let err = RetentionDriver::new(&trunk, retention, ScriptedSink::new(false))
-            .err()
-            .expect("a window past the cap is refused");
+        let err = RetentionDriver::new(
+            &trunk,
+            retention,
+            ScriptedSink::new(false),
+            TEST_MAX_COLD_WINDOW,
+        )
+        .err()
+        .expect("a window past the cap is refused");
         assert_eq!(
             err,
             RetentionConfigError::ColdWindowTooLong {
                 cold_window: too_long,
-                max: MAX_COLD_WINDOW,
+                max: TEST_MAX_COLD_WINDOW,
             }
         );
     }
@@ -1253,11 +1314,16 @@ mod tests {
         let writer = trunk.segment_writer().unwrap();
         let retention = Retention::Tiered {
             on_overrun: ArchiveOverrun::Gap,
-            cold_window: MAX_COLD_WINDOW,
+            cold_window: TEST_MAX_COLD_WINDOW,
         };
-        let mut driver = RetentionDriver::new(&trunk, retention, ScriptedSink::new(false))
-            .expect("the cap's own window is accepted")
-            .expect("Tiered has a driver");
+        let mut driver = RetentionDriver::new(
+            &trunk,
+            retention,
+            ScriptedSink::new(false),
+            TEST_MAX_COLD_WINDOW,
+        )
+        .expect("the cap's own window is accepted")
+        .expect("Tiered has a driver");
         writer.publish_segment(segment_entry(1)).unwrap();
         driver.drive(Timestamp::from_nanos(0));
         assert_eq!(driver.cold_len(), 1);
@@ -1284,9 +1350,14 @@ mod tests {
             on_overrun: ArchiveOverrun::Gap,
             cold_window: Duration::from_secs(10),
         };
-        let mut driver = RetentionDriver::new(&trunk, retention, ScriptedSink::new(false))
-            .expect("Tiered must build a driver")
-            .expect("Tiered has a driver");
+        let mut driver = RetentionDriver::new(
+            &trunk,
+            retention,
+            ScriptedSink::new(false),
+            TEST_MAX_COLD_WINDOW,
+        )
+        .expect("Tiered must build a driver")
+        .expect("Tiered has a driver");
         for seq in 1..=64u32 {
             writer.publish_segment(segment_entry(seq)).unwrap();
         }

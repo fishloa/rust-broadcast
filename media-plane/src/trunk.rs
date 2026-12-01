@@ -715,6 +715,19 @@ pub struct TrunkConfig {
     /// bytes, so the bound is a resource-exhaustion backstop, not a viewer
     /// limit. Replace it with [`TrunkConfig::with_waiter_capacity`].
     pub waiter_capacity: NonZeroUsize,
+    /// Bound, in entry count, on the writer hand-off log: how many source
+    /// reconnects a cursor may fall behind before it reports the lost
+    /// discontinuity as ordinary `Lagged`.
+    pub handover_log_capacity: NonZeroUsize,
+    /// Bound, in entry count, on the track-change log: markers are normally
+    /// evicted by the `Timed` ring, so this only bites on pathological
+    /// flapping, where a cursor that needed an evicted marker is handed
+    /// [`SampleCursorItem::TracksLagged`].
+    pub track_change_log_capacity: NonZeroUsize,
+    /// How long a [`SegmentWriter::publish_segment`] parked on
+    /// [`ArchiveOverrun::StallIngest`] waits for the pin it is blocked on
+    /// before it gives up and evicts anyway.
+    pub stall_ingest_max_wait: Duration,
 }
 
 /// Every ring bound of a [`TrunkConfig`], named so none can be transposed.
@@ -737,6 +750,12 @@ pub struct TrunkLimits {
     pub part_capacity: NonZeroUsize,
     /// See [`TrunkConfig::waiter_capacity`].
     pub waiter_capacity: NonZeroUsize,
+    /// See [`TrunkConfig::handover_log_capacity`].
+    pub handover_log_capacity: NonZeroUsize,
+    /// See [`TrunkConfig::track_change_log_capacity`].
+    pub track_change_log_capacity: NonZeroUsize,
+    /// See [`TrunkConfig::stall_ingest_max_wait`].
+    pub stall_ingest_max_wait: Duration,
 }
 
 impl TrunkConfig {
@@ -753,6 +772,9 @@ impl TrunkConfig {
             event_capacity: limits.event_capacity,
             part_capacity: limits.part_capacity,
             waiter_capacity: limits.waiter_capacity,
+            handover_log_capacity: limits.handover_log_capacity,
+            track_change_log_capacity: limits.track_change_log_capacity,
+            stall_ingest_max_wait: limits.stall_ingest_max_wait,
         }
     }
 
@@ -766,6 +788,9 @@ impl TrunkConfig {
             event_capacity: n(64),
             part_capacity: n(64),
             waiter_capacity: n(65_536),
+            handover_log_capacity: n(WRITER_HANDOVER_LOG_CAPACITY),
+            track_change_log_capacity: n(TRACK_CHANGE_LOG_CAPACITY),
+            stall_ingest_max_wait: STALL_INGEST_MAX_WAIT,
         }
     }
 
@@ -864,6 +889,7 @@ impl ClassLog {
 /// silently swallowed: [`SampleCursor::poll`] reports it as ordinary
 /// `Lagged` instead (this crate's existing "you fell behind, resynchronise"
 /// signal), so the loss stays visible in-band rather than disappearing.
+#[cfg(test)]
 const WRITER_HANDOVER_LOG_CAPACITY: usize = 32;
 
 /// One [`TrunkWriter`] hand-off: the `Timed`/`Sparse` publish position (each
@@ -917,6 +943,7 @@ impl WriterHandoverLog {
 /// pathological flapping, where a marker is evicted while it still governs
 /// retained samples; a cursor that needed it is then handed
 /// [`SampleCursorItem::TracksLagged`].
+#[cfg(test)]
 const TRACK_CHANGE_LOG_CAPACITY: usize = 1024;
 
 /// One [`TrunkWriter::set_tracks`] call: the `Timed` publish position at the
@@ -1677,8 +1704,8 @@ impl Trunk {
                 segments: SegmentLog::new(config.segment_capacity.get()),
                 events: EventLog::new(config.event_capacity.get()),
                 parts: PartLog::new(config.part_capacity.get()),
-                handovers: WriterHandoverLog::new(WRITER_HANDOVER_LOG_CAPACITY),
-                track_changes: TrackChangeLog::new(TRACK_CHANGE_LOG_CAPACITY),
+                handovers: WriterHandoverLog::new(config.handover_log_capacity.get()),
+                track_changes: TrackChangeLog::new(config.track_change_log_capacity.get()),
                 tracks: Arc::from(Vec::new()),
                 track_generation: 0,
             }),
@@ -2658,8 +2685,6 @@ impl Drop for TrunkWriter {
 /// `retention.rs`) uses, so that test's writer unblocks via the pin
 /// actually advancing (`RetentionDriver::drive`), not via this bound
 /// expiring underneath it.
-#[cfg(not(test))]
-const STALL_INGEST_MAX_WAIT: Duration = Duration::from_secs(30);
 #[cfg(test)]
 const STALL_INGEST_MAX_WAIT: Duration = Duration::from_secs(2);
 
@@ -2766,7 +2791,7 @@ impl SegmentWriter {
                 last_published: Some(last),
             });
         }
-        let deadline = Instant::now() + STALL_INGEST_MAX_WAIT;
+        let deadline = Instant::now() + self.trunk.config.stall_ingest_max_wait;
         loop {
             if state.segments.entries.len() < state.segments.capacity {
                 // Room to push without evicting anything: no pin can be at

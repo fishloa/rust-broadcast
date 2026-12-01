@@ -59,6 +59,10 @@ pub(crate) const PUBLISH_QUEUE_MAX_SEGMENTS: usize = 8;
 /// force-expires it: 30 s.
 pub(crate) const PUBLISH_QUEUE_MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// Leader segment durations a program segmenter remembers to size gap
+/// placeholders: 512.
+const LEADER_DURATION_HISTORY: usize = 512;
+
 /// Samples one track may hold un-cut while waiting for a sync sample: 7200,
 /// 60 s of an anchor at 120 frames a second.
 const PENDING_MAX_SAMPLES: usize = 7200;
@@ -101,6 +105,7 @@ pub(crate) const SEGMENTER_LIMITS: media_plane::segmenter::program::SegmenterLim
         publish: PUBLISH_QUEUE_LIMITS,
         pending: PENDING_LIMITS,
         trunk: super::BASE_TRUNK_LIMITS,
+        leader_duration_history: LEADER_DURATION_HISTORY,
     };
 
 impl RouteHandle {

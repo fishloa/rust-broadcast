@@ -26,6 +26,7 @@ fn limits() -> FileStreamLimits {
         start_window: std::time::Duration::from_secs(10),
         start_window_bytes: 16 * MIB,
         pts_window: 64,
+        max_samples_per_drain: std::num::NonZeroUsize::MIN.saturating_add(255),
         mp4: transmux::mp4_demux::Mp4DemuxConfig::new(test_harness::isobmff_limits()),
         matroska: transmux::matroska_demux::MatroskaDemuxConfig::new(
             test_harness::collect::matroska_limits(),

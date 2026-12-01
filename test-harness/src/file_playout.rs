@@ -11,9 +11,16 @@ use std::time::Duration;
 use broadcast_common::{Demand, Stage, Timestamp};
 use container_probe::{Format, Probe};
 use media_plane::file_source::{
-    ADJACENT_PAIR_LEN, DemuxerKind, FileReaderError, MAX_SAMPLES_PER_DRAIN, PassRange,
-    advance_offsets, secs_to_duration, select_demuxer, ticks_to_duration,
+    ADJACENT_PAIR_LEN, DemuxerKind, FileReaderError, PassRange, advance_offsets, secs_to_duration,
+    select_demuxer, ticks_to_duration,
 };
+
+/// The most samples one drain of the reference session hands out.
+pub const MAX_SAMPLES_PER_DRAIN: usize = 256;
+
+/// The sample-ring depth the reference session's trunk needs.
+pub const FILE_TIMED_RING: usize = MAX_SAMPLES_PER_DRAIN * 4;
+
 use media_plane::ingress::{IngestSession, ProgramId, SessionEvent};
 use media_plane::trunk::RetentionClass;
 use transmux::{

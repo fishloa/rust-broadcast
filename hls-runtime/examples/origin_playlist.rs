@@ -58,6 +58,9 @@ fn main() {
         event_capacity: nz(4),
         part_capacity: nz(16),
         waiter_capacity: nz(1024),
+        handover_log_capacity: nz(32),
+        track_change_log_capacity: nz(1024),
+        stall_ingest_max_wait: std::time::Duration::from_secs(30),
     }));
     let writer = trunk
         .segment_writer()

@@ -115,6 +115,7 @@ pub fn record_into(root: std::path::PathBuf) -> Fmp4Recording {
         },
         pending: test_harness::pending_limits(),
         trunk: test_harness::plane::trunk_limits(),
+        leader_duration_history: 512,
     })
     .with_container(Container::Fmp4)
     .with_target_duration(Duration::from_secs(2))
