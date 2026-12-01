@@ -9,7 +9,8 @@
 //!
 //! A DVB table's maximum interval is ETSI TR 101 211 §4.4's
 //! (`private/specs-verified/dvb/dvb-si/text/tr_101_211/README.md`); a PSI
-//! table's is ETSI TS 101 154 §4.1.7's ([`PAT_MAX_INTERVAL`],
+//! table's is ETSI TS 101 154 V2.10.1 §4.1.7's
+//! (`private/specs-verified/dvb/dvb-si/tables/ts_101_154/417-program-specific-information-psi-repetition-hand-transcribed.md`; [`PAT_MAX_INTERVAL`],
 //! [`PMT_MAX_INTERVAL`]). The measurement side of the same intervals is
 //! TR 101 290 v1.4.1 Table 5.0c (`dvb_conformance::repetition`).
 
@@ -148,10 +149,10 @@ pub const MIN_SECTION_INTERVAL: Duration = Duration::from_millis(25);
 /// [`MIN_SECTION_INTERVAL`] in nanoseconds, for the `const` comparisons.
 const MIN_SECTION_INTERVAL_NANOS: u128 = 25_000_000;
 
-/// private/specs-verified/dvb/dvb-si/ §4.1.7 — PAT maximum interval (shall ≤ 100 ms).
+/// ETSI TS 101 154 V2.10.1 §4.1.7 — PAT maximum interval (100 ms; a `shall` in distribution applications).
 pub const PAT_MAX_INTERVAL: SectionInterval =
     SectionInterval::from_const(Duration::from_millis(100));
-/// private/specs-verified/dvb/dvb-si/ §4.1.7 — PMT maximum interval (shall ≤ 100 ms).
+/// ETSI TS 101 154 V2.10.1 §4.1.7 — PMT maximum interval (100 ms; a `shall` in distribution applications).
 pub const PMT_MAX_INTERVAL: SectionInterval =
     SectionInterval::from_const(Duration::from_millis(100));
 
@@ -610,7 +611,7 @@ mod tests {
         assert_eq!(TDT_MAX_INTERVAL.duration(), Duration::from_secs(30));
         assert_eq!(TOT_MAX_INTERVAL.duration(), Duration::from_secs(30));
 
-        // TS 101 154 §4.1.7
+        // TS 101 154 V2.10.1 §4.1.7
         assert_eq!(PAT_MAX_INTERVAL.duration(), Duration::from_millis(100));
         assert_eq!(PMT_MAX_INTERVAL.duration(), Duration::from_millis(100));
 
