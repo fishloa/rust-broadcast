@@ -29,6 +29,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   cause wraps the workspace's shared error kinds and is therefore write-only,
   so the enum can no longer be reconstructed from JSON. `RtmpServerConfig`
   still round-trips.
+- Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
 
 ### Added
 

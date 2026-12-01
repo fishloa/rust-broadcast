@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `From<ByteSpan> for ByteRange`, `TryFrom<ByteRange> for ByteSpan` and `ZeroLengthRange` are deleted: they moved to `broadcast_net::span_conv` (feature `hls`), so this crate no longer names `ByteSpan` (#4403).
 - The wire-format contract types now come from `broadcast-core`.
 - An `X-` client attribute may now be a lowercase hexadecimal-sequence as well as an uppercase one: §4.4.5.1's `X-` value kinds admit a producer's byte-exact spelling (`X-TITLE-UTF8=0x446965…`), and the two decode identically. `SCTE35-CMD`/`-OUT`/`-IN` still require uppercase digits (their own rule), and `set_scte35` writes the canonical uppercase spelling.
+- Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
 
 ### Added
 

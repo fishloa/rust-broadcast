@@ -59,6 +59,7 @@ All notable changes to this crate are documented here. The format follows
   header to read and `supply` answers it, so a caller seeks over the payloads
   and recovery never holds the period file (#4057).
 - `FsRecorder`/`RecorderSlot::{needs_poll, retry_at}`, `ArchiveWriter::{on_tick, on_item}` and the read-side segment `new`/`start` take and carry `broadcast_core::stage::Instant` (the type `broadcast_common::stage::Timestamp` became when `Stage` moved to `broadcast-core`) for the host's monotonic clock reading, not a `broadcast_common::stage::Timestamp`. Migration: import `Instant` from `broadcast_core::stage` (the constructors, `ZERO` and arithmetic are the same) (#4485, #4513).
+- Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
 
 ### Added
 

@@ -13,6 +13,10 @@ use crate::common::assert_table_covers_members;
 use std::collections::BTreeSet;
 use workspace_guards::src_files;
 
+/// Crates outside the error-variant rule. `broadcast-core`'s shared error kinds
+/// are reshaped by their own owner-reviewed design pass, not by this rule.
+const ERROR_VARIANTS_EXEMPT: &[&str] = &["broadcast-core"];
+
 pub struct Crate {
     pub name: &'static str,
     pub skip: &'static [&'static str],
@@ -76,6 +80,28 @@ fn enum_name(trimmed: &str) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
+fn strip_strings(line: &str) -> String {
+    let mut out = String::new();
+    let mut in_str = false;
+    let mut escaped = false;
+    for ch in line.chars() {
+        if in_str {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_str = false;
+            }
+        } else if ch == '"' {
+            in_str = true;
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 fn has_non_exhaustive_above(lines: &[&str], i: usize) -> bool {
     let start = i.saturating_sub(5);
     lines[start..i]
@@ -116,7 +142,7 @@ fn scan_enums_and_variants(
                 missing.insert(format!("{}: {path}:{}: pub enum {name}", c.name, i + 1));
             }
             let mut found = BTreeSet::new();
-            i = check_variant_non_exhaustive(&lines, i, &name, &mut found);
+            i = check_variant_non_exhaustive(&lines, i, &name, false, &mut found);
             for v in found {
                 missing_variant.insert(format!("{}: {path}: {v}", c.name));
             }
@@ -135,6 +161,7 @@ fn check_variant_non_exhaustive(
     lines: &[&str],
     enum_line: usize,
     enum_name: &str,
+    struct_only: bool,
     missing: &mut BTreeSet<String>,
 ) -> usize {
     let mut i = enum_line;
@@ -151,14 +178,22 @@ fn check_variant_non_exhaustive(
     // variant declaration therefore only appears while depth == 1 and the line
     // itself carries a `{` or `(`.
     let mut depth = 0usize;
+    let mut attr_depth = 0isize;
     while i < lines.len() {
-        let line = lines[i];
+        let line = strip_strings(lines[i]);
+        let line = line.as_str();
         let t = line.trim_start();
         let opens = line.matches('{').count();
         let closes = line.matches('}').count();
+        let in_attr = attr_depth > 0;
+        attr_depth += line.matches('[').count() as isize - line.matches(']').count() as isize;
 
-        if depth == 1 {
-            let has_field_marker = t.contains('{') || t.contains('(');
+        if depth == 1 && !in_attr {
+            let has_field_marker = if struct_only {
+                t.contains('{')
+            } else {
+                t.contains('{') || t.contains('(')
+            };
             let is_meta = t.starts_with('#')
                 || t.starts_with("///")
                 || t.starts_with("//")
@@ -183,6 +218,28 @@ fn check_variant_non_exhaustive(
     enum_line + 1
 }
 
+fn is_error_enum(name: &str) -> bool {
+    name == "Error" || name.ends_with("Error") || name.ends_with("Errors")
+}
+
+fn scan_error_variants(path: &str, content: &str, missing: &mut BTreeSet<String>) {
+    let lines: Vec<&str> = content.lines().collect();
+    let mut i = 0usize;
+    while i < lines.len() {
+        if let Some(name) = enum_name(lines[i].trim_start())
+            && is_error_enum(&name)
+        {
+            let mut found = BTreeSet::new();
+            i = check_variant_non_exhaustive(&lines, i, &name, true, &mut found);
+            for v in found {
+                missing.insert(format!("{path}: {v}"));
+            }
+            continue;
+        }
+        i += 1;
+    }
+}
+
 fn scan_structs(c: &Crate, path: &str, content: &str, missing: &mut BTreeSet<String>) {
     let lines: Vec<&str> = content.lines().collect();
     for (i, line) in lines.iter().enumerate() {
@@ -204,6 +261,7 @@ fn every_public_enum_is_non_exhaustive() {
     let mut missing = BTreeSet::new();
     let mut missing_variant = BTreeSet::new();
     let mut missing_struct = BTreeSet::new();
+    let mut missing_error_variant = BTreeSet::new();
     for c in crate::non_exhaustive_data::TABLE {
         let files = src_files(c.name);
         assert!(!files.is_empty(), "{}: no source files under src/", c.name);
@@ -215,6 +273,13 @@ fn every_public_enum_is_non_exhaustive() {
             }
             if c.structs {
                 scan_structs(c, path, content, &mut missing_struct);
+            }
+            if !ERROR_VARIANTS_EXEMPT.contains(&c.name) {
+                let mut found = BTreeSet::new();
+                scan_error_variants(path, content, &mut found);
+                for v in found {
+                    missing_error_variant.insert(format!("{}: {v}", c.name));
+                }
             }
         }
     }
@@ -232,6 +297,16 @@ fn every_public_enum_is_non_exhaustive() {
          Add `#[non_exhaustive]` immediately above the variant so its fields \
          remain non-constructible/non-matchable without `..` for downstream crates.",
         missing_variant.into_iter().collect::<Vec<_>>().join("\n")
+    );
+    assert!(
+        missing_error_variant.is_empty(),
+        "struct-like error variant(s) missing `#[non_exhaustive]`:\n{}\n\
+         Add `#[non_exhaustive]` immediately above the variant; other crates \
+         match it with `..` and build it through a constructor on the error type.",
+        missing_error_variant
+            .into_iter()
+            .collect::<Vec<_>>()
+            .join("\n")
     );
     assert!(
         missing_struct.is_empty(),
@@ -291,6 +366,15 @@ fn detector_bites() {
     );
     assert!(m.is_empty(), "{m:?}");
     assert_eq!(mv.len(), 1, "{mv:?}");
+
+    let mut me = BTreeSet::new();
+    scan_error_variants(
+        "src/e.rs",
+        "#[non_exhaustive]\npub enum DemoError {\n    Unit,\n    Tuple(u8),\n    #[non_exhaustive]\n    Ok { a: u8 },\n    Bad { a: u8 },\n}\npub enum NotErr {\n    Free { a: u8 },\n}\n",
+        &mut me,
+    );
+    assert_eq!(me.len(), 1, "{me:?}");
+    assert!(me.iter().next().unwrap().contains("DemoError::Bad"));
 
     let mut ms = BTreeSet::new();
     let s = Crate {
