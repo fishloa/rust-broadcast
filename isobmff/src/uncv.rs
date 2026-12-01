@@ -1280,6 +1280,10 @@ const CLEV_LEVEL_LEN: usize = U32_LEN + U8_LEN + U32_LEN + U32_LEN;
 const DISI_FIELDS_LEN: usize = U16_LEN * 4;
 /// The `polarization_angle` value that states no polarization filter.
 const NO_POLARIZATION_FILTER: u32 = u32::MAX;
+/// `splz`'s pattern width and height.
+const SPLZ_DIMS_LEN: usize = U16_LEN * 2;
+/// `snuc`'s image width and height.
+const SNUC_DIMS_LEN: usize = U32_LEN * 2;
 /// `snuc` states a gain table and an offset table.
 const SNUC_TABLES: usize = 2;
 
@@ -1610,7 +1614,7 @@ impl Serialize for PolarizationPatternBox {
             BOX_HEADER_MIN_SIZE
                 + FULLBOX_EXTRA_SIZE
                 + indices_len(&self.component_indices)
-                + U16_LEN * 2
+                + SPLZ_DIMS_LEN
                 + self.angles.len() * U32_LEN
                 + self.trailing.len(),
         )
@@ -1765,7 +1769,7 @@ impl Serialize for SensorNonUniformityCorrectionBox {
                 + FULLBOX_EXTRA_SIZE
                 + indices_len(&self.component_indices)
                 + U8_LEN
-                + U32_LEN * 2
+                + SNUC_DIMS_LEN
                 + (self.gains.len() + self.offsets.len()) * U32_LEN
                 + self.trailing.len(),
         )
