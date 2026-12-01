@@ -56,14 +56,6 @@ pub const TABLE: &[Crate] = &[
     // skip-list, and fails if any remaining enum has neither
     // `broadcast_core::impl_spec_display!(Name)` nor a hand-written
     // `Display` impl.
-    Crate {
-        name: "atsc3",
-        scope: Scope::Crate,
-        matcher: Matcher::Loose,
-        skip: &["Error"],
-        expected: Some(&["LlsTableId", "ServiceCategory", "SlsProtocol"]),
-        min_enums: None,
-    },
     // Drift-guard for the spec/field-enum label convention (issue #204).
     //
     // Scans this crate's `src/` for every `pub enum`, subtracts a documented

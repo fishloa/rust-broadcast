@@ -57,16 +57,15 @@ code. To change a description, edit `crates-index.toml` (or the crate's
 
 ### Python bindings
 
-Both live under [`bindings/`](../bindings/), are **not** workspace members
-(they have their own MSRV and `Cargo.lock`) and depend on the *published*
+The binding lives under [`bindings/`](../bindings/), is **not** a workspace
+member (it has its own MSRV and `Cargo.lock`) and depends on the *published*
 crates by version, not by path.
 
 | Package | What it does | Depends on (crates.io) | PyPI |
 |---|---|---|---|
 | [`dvb-si-py`](../bindings/python/) | PyO3/maturin bindings: `parse_section(bytes) -> dict`, plus `Demux` and `T2miDemux` classes. Read-only: parse, then serde JSON, then Python objects. | `dvb-si` 9, `dvb-t2mi` 9 | not found on PyPI under this name (checked 2026-10-16) |
-| [`transmux-py`](../bindings/transmux-py/) | PyO3/maturin bindings: `demux_ts(bytes) -> dict` exposing the `Media`/`Track`/`Sample` IR for ML and analysis front ends. | `transmux` 0.21, `broadcast-common` 9 | not found on PyPI under this name (checked 2026-10-16) |
 
-Both pin older majors of their Rust dependencies than the workspace currently
+It pins older majors of its Rust dependencies than the workspace currently
 builds (see the table above against the in-tree versions below).
 
 ### Docs-only directories
@@ -81,7 +80,7 @@ builds (see the table above against the in-tree versions below).
 ## The crates
 
 <!-- BEGIN GENERATED: crate-index (tools/gen-crate-index.py) -->
-**73 workspace members.** 55 are on crates.io; 50 are proven `no_std` by CI (built with `--no-default-features` for `thumbv7em-none-eabi`). Versions below are the **in-tree** versions on this branch; the badge shows what crates.io currently serves.
+**72 workspace members.** 55 are on crates.io; 49 are proven `no_std` by CI (built with `--no-default-features` for `thumbv7em-none-eabi`). Versions below are the **in-tree** versions on this branch; the badge shows what crates.io currently serves.
 
 ### Overview
 
@@ -151,7 +150,6 @@ builds (see the table above against the in-tree versions below).
 | [`st12-1`](#st12-1) | Professional media (SMPTE / AES / Dolby) | 0.8.0 | [![crates.io](https://img.shields.io/crates/v/st12-1.svg)](https://crates.io/crates/st12-1) | yes | 2 | on crates.io |
 | [`st377-1`](#st377-1) | Professional media (SMPTE / AES / Dolby) | 0.9.0 | [![crates.io](https://img.shields.io/crates/v/st377-1.svg)](https://crates.io/crates/st377-1) | yes | 2 | on crates.io |
 | [`rmt-flute`](#rmt-flute) | IP and multicast delivery over broadcast | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/rmt-flute.svg)](https://crates.io/crates/rmt-flute) | yes | 1 | on crates.io |
-| [`atsc3`](#atsc3) | IP and multicast delivery over broadcast | 0.1.0 | — | yes | 2 | archived, never published |
 | [`atsc3-route`](#atsc3-route) | IP and multicast delivery over broadcast | 0.7.0 | [![crates.io](https://img.shields.io/crates/v/atsc3-route.svg)](https://crates.io/crates/atsc3-route) | yes | 2 | archived, on crates.io |
 | [`dvb-mabr`](#dvb-mabr) | IP and multicast delivery over broadcast | 0.7.0 | [![crates.io](https://img.shields.io/crates/v/dvb-mabr.svg)](https://crates.io/crates/dvb-mabr) | yes | 2 | on crates.io |
 | [`ule`](#ule) | IP and multicast delivery over broadcast | 0.9.0 | [![crates.io](https://img.shields.io/crates/v/ule.svg)](https://crates.io/crates/ule) | yes | 3 | on crates.io |
@@ -173,7 +171,7 @@ The stable floor every wire crate builds on: the symmetric `Parse<'a>` / `ParseP
 - **Cargo description:** Frozen wire-format contract for the rust-broadcast crates: symmetric Parse/Serialize traits, checked field-width helpers, MSB-first bit I/O, reserved-bit fields, media timescales, the shared error kinds and the CENC scheme identity. no_std + alloc.
 - **Version (in-tree):** 0.1.0 · **Status:** internal, `publish = false` · **`no_std` proven in CI:** no · **Layer:** 0
 - **Depends on (workspace):** none
-- **Used by (workspace):** 66 workspace crates
+- **Used by (workspace):** 65 workspace crates
 - **Links:** [README](../broadcast-core/README.md) · [CHANGELOG](../broadcast-core/CHANGELOG.md)
 
 #### broadcast-codec
@@ -909,17 +907,6 @@ LCT headers with flag-driven field sizing, header-extension chains, ALC and FEC 
 - **Used by (workspace):** [`atsc3-route`](#atsc3-route)
 - **Links:** [README](../rmt-flute/README.md) · [CHANGELOG](../rmt-flute/CHANGELOG.md) · [crates.io](https://crates.io/crates/rmt-flute) · [docs.rs](https://docs.rs/rmt-flute)
 
-#### atsc3
-
-ATSC 3.0 work is abandoned: the market is closed and real fixtures are unobtainable. The crate still compiles and its tests run against the one real LLS/SLT fixture, but it receives no development and will not be published.
-
-- **Standards:** ATSC A/331 §6.2-§6.3
-- **Cargo description:** ATSC 3.0 (A/331) LLS binary envelope + Service List Table (SLT) parser
-- **Version (in-tree):** 0.1.0 · **Status:** archived, never published · **`no_std` proven in CI:** yes · **Layer:** 2
-- **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core)
-- **Used by (workspace):** none
-- **Links:** [README](../atsc3/README.md) · [CHANGELOG](../atsc3/CHANGELOG.md)
-
 #### atsc3-route
 
 ROUTE binary framing on top of `rmt-flute`: header-extension type constants, source/repair FEC Payload ID layouts and the codepoint semantics table. The typed extension decoders were removed because no real capture carries them. No XML, S-TSID or SLS.
@@ -1019,7 +1006,7 @@ Layer 0 has no workspace dependencies; every other crate sits one layer above it
 ```text
 layer 0: broadcast-core, test-alloc, workspace-guards
 layer 1: broadcast-codec, broadcast-common, broadcast-loudness, broadcast-matroska, cc-data, dvb-simulcrypt, dvb-subtitle, isobmff, rdd29, rmt-flute, scte104, st2022, st337, test-fixtures
-layer 2: atsc3, atsc3-route, broadcast-bitstream, broadcast-dash, broadcast-hls, broadcast-smooth, buffering-runtime, dvb-bbframe, dvb-mabr, dvb-vbi, isobmff-private-format, isobmff-tokio, mpeg-pes, mpeg-ts, st12-1, st377-1, ttml-subtitle
+layer 2: atsc3-route, broadcast-bitstream, broadcast-dash, broadcast-hls, broadcast-smooth, buffering-runtime, dvb-bbframe, dvb-mabr, dvb-vbi, isobmff-private-format, isobmff-tokio, mpeg-pes, mpeg-ts, st12-1, st377-1, ttml-subtitle
 layer 3: broadcast-net, container-probe, dvb-csa, dvb-si, dvb-t2mi, mpeg-ps, rtp-packet, scte35-splice, ssai-runtime, ule
 layer 4: broadcast-auth, dvb-ci, dvb-conformance, dvb-stream, dvb-tools, playout-runtime, rist-runtime, rtmp-runtime, srt-runtime, st291, timed-metadata, ts-remux
 layer 5: caption-convert, dvb-ci-runtime, rtsp-runtime, transmux, ts-fix, webrtc-runtime
@@ -1049,7 +1036,6 @@ flowchart BT
     st337["st337"]
   end
   subgraph L2["layer 2"]
-    atsc3["atsc3"]
     atsc3_route["atsc3-route"]
     broadcast_dash["broadcast-dash"]
     broadcast_hls["broadcast-hls"]
@@ -1119,7 +1105,6 @@ flowchart BT
   subgraph L10["layer 10"]
     multimux_cli["multimux-cli"]
   end
-  atsc3 --> broadcast_common
   atsc3_route --> rmt_flute
   broadcast_auth --> broadcast_net
   broadcast_bitstream --> isobmff

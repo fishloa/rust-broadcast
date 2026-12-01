@@ -39,7 +39,7 @@ Checks:
                        tree, not the tarball cargo publishes. `--package-no-verify`
                        skips the verify-build of each tarball (use it when a sibling
                        version of the plan is not on the index yet).
-  bindings (INFO)      bindings/python + bindings/transmux-py still pin the OLD
+  bindings (INFO)      bindings/python still pins the OLD
                        published epochs; they are bumped AFTER publish
 """
 
@@ -57,11 +57,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 DEFAULT_ROOT = HERE.parent
 LOCKSTEP = ("dvb-si", "dvb-t2mi", "dvb-bbframe", "dvb-conformance", "dvb-tools")
-BINDINGS = ("bindings/python/Cargo.toml", "bindings/transmux-py/Cargo.toml")
+BINDINGS = ("bindings/python/Cargo.toml",)
 DEP_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 
-# Not packaged: abandoned (atsc3) and the publish = false test helpers.
-PACKAGE_EXCLUDES = ("atsc3", "test-fixtures", "test-alloc", "workspace-guards")
+# Not packaged: the publish = false test helpers.
+PACKAGE_EXCLUDES = ("test-fixtures", "test-alloc", "workspace-guards")
 PACKAGE_MAX_BYTES = 10 * 1024 * 1024  # crates.io's own upload cap is 10 MiB
 
 PASS, FAIL, INFO = "PASS", "FAIL", "INFO"
