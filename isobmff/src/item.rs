@@ -1444,29 +1444,20 @@ impl ItemInfoEntry {
         need_in(body, fixed, "infe entry header")?;
         let flags = Reader::at(body, crate::box_types::FULLBOX_FLAGS_OFFSET).u24("flags")?
             & FULLBOX_FLAGS_MASK;
-        let mut cursor = FULLBOX_EXTRA_SIZE;
+        let mut cursor = Reader::at(body, FULLBOX_EXTRA_SIZE);
         let item_id = if version == INFE_VERSION_WIDE_ID {
-            let value = Reader::at(body, cursor).u32("infe item_ID")?;
-            cursor += U32_LEN;
-            ItemId::new(value)
+            ItemId::new(cursor.u32("infe item_ID")?)
         } else {
-            let value = Reader::at(body, cursor).u16("infe item_ID")?;
-            cursor += U16_LEN;
-            ItemId::new(u32::from(value))
+            ItemId::new(u32::from(cursor.u16("infe item_ID")?))
         };
-        let item_protection_index = Reader::at(body, cursor).u16("infe item_protection_index")?;
-        cursor += U16_LEN;
+        let item_protection_index = cursor.u16("infe item_protection_index")?;
         if version < INFE_VERSION_TYPED {
             let (item_name, _) =
-                crate::box_support::take_c_string_terminated(body, &mut cursor, "infe item_name")?;
-            let (content_type, mut terminated) = crate::box_support::take_c_string_terminated(
-                body,
-                &mut cursor,
-                "infe content_type",
-            )?;
-            let content_encoding = if cursor < body.len() {
+                crate::box_support::take_c_string_terminated(&mut cursor, "infe item_name")?;
+            let (content_type, mut terminated) =
+                crate::box_support::take_c_string_terminated(&mut cursor, "infe content_type")?;
+            let content_encoding = if cursor.remaining() > 0 {
                 let (encoding, encoding_terminated) = crate::box_support::take_c_string_terminated(
-                    body,
                     &mut cursor,
                     "infe content_encoding",
                 )?;
@@ -1475,13 +1466,11 @@ impl ItemInfoEntry {
             } else {
                 None
             };
-            let (extension_type, trailing) = if version == 1 && cursor + U32_LEN <= body.len() {
-                let mut fourcc = [0u8; BOX_TYPE_SIZE];
-                fourcc.copy_from_slice(&body[cursor..cursor + BOX_TYPE_SIZE]);
-                cursor += U32_LEN;
-                (Some(fourcc), body[cursor..].to_vec())
+            let (extension_type, trailing) = if version == 1 && cursor.remaining() >= U32_LEN {
+                let fourcc = cursor.fourcc("infe extension_type")?;
+                (Some(fourcc), cursor.rest().to_vec())
             } else {
-                (None, body[cursor..].to_vec())
+                (None, cursor.rest().to_vec())
             };
             return Ok(Self {
                 version,
@@ -1495,29 +1484,22 @@ impl ItemInfoEntry {
                 item_uri_type: None,
                 extension_type,
                 trailing,
-                last_string_unterminated: !terminated && cursor == body.len(),
+                last_string_unterminated: !terminated && cursor.remaining() == 0,
             });
         }
-        let mut item_type_fourcc = [0u8; BOX_TYPE_SIZE];
-        item_type_fourcc.copy_from_slice(&body[cursor..cursor + BOX_TYPE_SIZE]);
-        let item_type = ItemType::from_fourcc(item_type_fourcc);
-        cursor += BOX_TYPE_SIZE;
+        let item_type = ItemType::from_fourcc(cursor.fourcc("infe item_type")?);
         let (item_name, mut terminated) =
-            crate::box_support::take_c_string_terminated(body, &mut cursor, "infe item_name")?;
+            crate::box_support::take_c_string_terminated(&mut cursor, "infe item_name")?;
         let mut content_type = None;
         let mut content_encoding = None;
         let mut item_uri_type = None;
         if item_type.fourcc() == ITEM_TYPE_MIME {
-            let (value, value_terminated) = crate::box_support::take_c_string_terminated(
-                body,
-                &mut cursor,
-                "infe content_type",
-            )?;
+            let (value, value_terminated) =
+                crate::box_support::take_c_string_terminated(&mut cursor, "infe content_type")?;
             terminated = value_terminated;
             content_type = Some(value);
-            if cursor < body.len() {
+            if cursor.remaining() > 0 {
                 let (encoding, encoding_terminated) = crate::box_support::take_c_string_terminated(
-                    body,
                     &mut cursor,
                     "infe content_encoding",
                 )?;
@@ -1525,14 +1507,12 @@ impl ItemInfoEntry {
                 content_encoding = Some(encoding);
             }
         } else if item_type.fourcc() == ITEM_TYPE_URI {
-            let (value, value_terminated) = crate::box_support::take_c_string_terminated(
-                body,
-                &mut cursor,
-                "infe item_uri_type",
-            )?;
+            let (value, value_terminated) =
+                crate::box_support::take_c_string_terminated(&mut cursor, "infe item_uri_type")?;
             terminated = value_terminated;
             item_uri_type = Some(value);
         }
+        let last_string_unterminated = !terminated && cursor.remaining() == 0;
         Ok(Self {
             version,
             flags,
@@ -1544,8 +1524,8 @@ impl ItemInfoEntry {
             content_encoding,
             item_uri_type,
             extension_type: None,
-            trailing: body[cursor..].to_vec(),
-            last_string_unterminated: !terminated && cursor == body.len(),
+            trailing: cursor.rest().to_vec(),
+            last_string_unterminated,
         })
     }
 
@@ -3867,32 +3847,26 @@ impl FdItemInfoExtension {
 
     /// Parse the extension bytes that follow the `extension_type` field.
     pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let mut cursor = 0usize;
+        let mut cursor = Reader::new(bytes);
         let content_location =
-            crate::box_support::take_c_string(bytes, &mut cursor, "fdel content_location")?;
-        let content_md5 =
-            crate::box_support::take_c_string(bytes, &mut cursor, "fdel content_MD5")?;
-        let content_length = Reader::at(bytes, cursor).u64("fdel content_length")?;
-        cursor += core::mem::size_of::<u64>();
-        let transfer_length = Reader::at(bytes, cursor).u64("fdel transfer_length")?;
-        cursor += core::mem::size_of::<u64>();
-        need_in(bytes, cursor + 1, "fdel entry_count")?;
-        let entry_count = usize::from(bytes[cursor]);
-        cursor += 1;
+            crate::box_support::take_c_string(&mut cursor, "fdel content_location")?;
+        let content_md5 = crate::box_support::take_c_string(&mut cursor, "fdel content_MD5")?;
+        let content_length = cursor.u64("fdel content_length")?;
+        let transfer_length = cursor.u64("fdel transfer_length")?;
+        let entry_count = usize::from(cursor.u8("fdel entry_count")?);
         crate::box_support::check_entry_count(
-            bytes.len().saturating_sub(cursor),
+            cursor.remaining(),
             core::mem::size_of::<u32>(),
             entry_count,
             "fdel group_ids",
         )?;
         let mut group_ids = Vec::with_capacity(crate::box_support::bounded_entry_count(
-            bytes.len().saturating_sub(cursor),
+            cursor.remaining(),
             core::mem::size_of::<u32>(),
             entry_count,
         ));
         for _ in 0..entry_count {
-            group_ids.push(Reader::at(bytes, cursor).u32("fdel group_id")?);
-            cursor += core::mem::size_of::<u32>();
+            group_ids.push(cursor.u32("fdel group_id")?);
         }
         Ok(Self {
             content_location,

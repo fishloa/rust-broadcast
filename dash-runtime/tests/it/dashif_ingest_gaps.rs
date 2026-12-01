@@ -178,21 +178,21 @@ fn a_base_url_at_any_level_is_refused() {
         let xml = mpd_xml(mpd_extra, period_extra, set_extra, rep_extra);
         assert!(
             matches!(
-                ManifestGrouping::from_mpd(xml.as_bytes()),
+                ManifestGrouping::from_mpd(xml.as_bytes(), &test_harness::limits::dash()),
                 Err(IngestError::MpdBaseUrlPresent)
             ),
             "{xml}"
         );
     }
     let clean = mpd_xml("", "", "", "");
-    assert!(ManifestGrouping::from_mpd(clean.as_bytes()).is_ok());
+    assert!(ManifestGrouping::from_mpd(clean.as_bytes(), &test_harness::limits::dash()).is_ok());
 }
 
 #[test]
 fn the_addressing_mode_comes_from_the_media_template() {
     let number = mpd_xml("", "", "", "");
     assert_eq!(
-        ManifestGrouping::from_mpd(number.as_bytes())
+        ManifestGrouping::from_mpd(number.as_bytes(), &test_harness::limits::dash())
             .unwrap()
             .addressing,
         Addressing::Number
@@ -202,14 +202,14 @@ fn the_addressing_mode_comes_from_the_media_template() {
         "$RepresentationID$/$Time$.m4s",
     );
     assert_eq!(
-        ManifestGrouping::from_mpd(time.as_bytes())
+        ManifestGrouping::from_mpd(time.as_bytes(), &test_harness::limits::dash())
             .unwrap()
             .addressing,
         Addressing::Time
     );
     let formatted = number.replace("$Number$", "$Number%03d$");
     assert_eq!(
-        ManifestGrouping::from_mpd(formatted.as_bytes())
+        ManifestGrouping::from_mpd(formatted.as_bytes(), &test_harness::limits::dash())
             .unwrap()
             .addressing,
         Addressing::Number,
@@ -217,7 +217,7 @@ fn the_addressing_mode_comes_from_the_media_template() {
     );
     let twice = number.replace("$Number$", "$Number$-$Number$");
     assert!(matches!(
-        ManifestGrouping::from_mpd(twice.as_bytes()),
+        ManifestGrouping::from_mpd(twice.as_bytes(), &test_harness::limits::dash()),
         Err(IngestError::MpdTemplateMismatch { attr: "media" })
     ));
 }

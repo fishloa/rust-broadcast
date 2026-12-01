@@ -87,7 +87,7 @@ fuzz_target!(|data: &[u8]| {
         r#"<MPD xmlns="{NS}" type="{type_attr}" availabilityStartTime="{ast}" mediaPresentationDuration="PT{mpd_duration}S"{tsb_attr}>
            <Period start="PT{period_start}S"{pd_attr}><AdaptationSet><Representation id="r" bandwidth="1">{segment}</Representation></AdaptationSet></Period></MPD>"#
     );
-    let Ok(mpd) = Mpd::parse(xml.as_bytes()) else {
+    let Ok(mpd) = Mpd::parse(xml.as_bytes(), &test_harness::limits::dash()) else {
         return;
     };
     let Ok(planned) = plan_representation(&mpd, RepRef::at(0, 0, 0), &PlanOptions::default())

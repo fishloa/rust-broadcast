@@ -10,12 +10,12 @@ const TAIL: &str = "</MPD>";
 
 fn parse(body: &str) -> Mpd {
     let xml = format!("{HEAD}{body}{TAIL}");
-    Mpd::parse(xml.as_bytes()).unwrap_or_else(|e| panic!("{xml}: {e}"))
+    Mpd::parse(xml.as_bytes(), &crate::support::limits()).unwrap_or_else(|e| panic!("{xml}: {e}"))
 }
 
 fn error(body: &str) -> MpdError {
     let xml = format!("{HEAD}{body}{TAIL}");
-    match Mpd::parse(xml.as_bytes()) {
+    match Mpd::parse(xml.as_bytes(), &crate::support::limits()) {
         Ok(mpd) => panic!("{xml} parsed: {mpd:?}"),
         Err(e) => e,
     }

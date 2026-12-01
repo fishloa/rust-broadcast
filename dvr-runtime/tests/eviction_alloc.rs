@@ -49,6 +49,7 @@ fn bytes_to_plan_one_segment(closed_periods: u32) -> usize {
         retention,
         STORE_RETRIES,
         NonZeroUsize::MIN,
+        test_harness::limits::hls().max_playlist_bytes,
     )
     .with_period_duration(Some(Duration::from_secs(u64::MAX / 2)));
     let mut writer = ArchiveWriter::new(config).expect("writer");

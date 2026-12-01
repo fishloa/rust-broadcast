@@ -27,7 +27,24 @@ const DEFAULT_MPD: &str = "../fixtures/dash/live-number/live.mpd";
 const FALLBACK_SEGMENT: Duration = Duration::from_secs(2);
 
 /// A whole MPD, bounded by the ceiling the MPD parser itself accepts.
-const MPD_LIMIT: Limit = Limit::new("MPD", broadcast_dash::limits::MAX_MPD_BYTES as u64);
+const MPD_BYTES: u64 = 4 << 20;
+const MPD_LIMIT: Limit = Limit::new("MPD", MPD_BYTES);
+
+fn mpd_limits() -> broadcast_dash::limits::Limits {
+    broadcast_dash::limits::Limits {
+        max_bytes: MPD_BYTES as usize,
+        max_depth: 32,
+        max_elements: 100_000,
+        max_attribute_bytes: 8 * 1024,
+        max_attributes: 256,
+        max_periods: 1_000,
+        max_adaptation_sets: 1_000,
+        max_representations: 1_000,
+        max_timeline_entries: 100_000,
+        max_base_urls: 64,
+        max_segment_urls: 100_000,
+    }
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(DEFAULT_MPD);
@@ -44,7 +61,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
-    let mpd = Mpd::parse(&read_file_bounded(&path, MPD_LIMIT)?)?;
+    let mpd = Mpd::parse(&read_file_bounded(&path, MPD_LIMIT)?, &mpd_limits())?;
     if mpd.kind != PresentationType::Dynamic {
         return Err("this example needs a dynamic MPD".into());
     }

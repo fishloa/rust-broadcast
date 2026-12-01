@@ -2,7 +2,7 @@
 //! a short slice is `BufferTooShort` carrying `need`/`have`.
 
 use broadcast_core::error::BufferTooShort;
-use broadcast_core::wire::{Reader, read_u8, read_u16, read_u48};
+use broadcast_core::wire::Reader;
 
 #[test]
 fn every_reader_returns_the_value_at_the_offset() {
@@ -25,23 +25,19 @@ fn every_reader_returns_the_value_at_the_offset() {
         [0x01, 0x02, 0x03, 0x04]
     );
 
-    let mut cursor = 2usize;
-    assert_eq!(read_u8(&b, &mut cursor, "t").unwrap(), 0x03);
-    assert_eq!(read_u16(&b, &mut cursor, "t").unwrap(), 0x0405);
-    assert_eq!(cursor, 5);
-    assert_eq!(read_u16(&b, &mut cursor, "t").unwrap(), 0x0607);
-    assert_eq!(read_u8(&b, &mut cursor, "t").unwrap(), 0x08);
-    assert_eq!(cursor, 8);
+    let mut cursor = Reader::at(&b, 2);
+    assert_eq!(cursor.u8("t").unwrap(), 0x03);
+    assert_eq!(cursor.u16("t").unwrap(), 0x0405);
+    assert_eq!(cursor.position(), 5);
+    assert_eq!(cursor.u16("t").unwrap(), 0x0607);
+    assert_eq!(cursor.u8("t").unwrap(), 0x08);
+    assert_eq!(cursor.position(), 8);
 }
 
 #[test]
-fn read_u48_widens_the_six_bytes() {
+fn u48_widens_the_six_bytes() {
     let b = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06];
-    let mut cursor = 0usize;
-    assert_eq!(
-        read_u48(&b, &mut cursor, "t").unwrap(),
-        0x0000_0102_0304_0506
-    );
+    assert_eq!(Reader::new(&b).u48("t").unwrap(), 0x0000_0102_0304_0506);
 }
 
 #[test]
@@ -81,9 +77,8 @@ fn a_short_slice_reports_need_and_have() {
         }
     );
 
-    let mut cursor = 0usize;
     assert_eq!(
-        read_u8(&[], &mut cursor, "t").unwrap_err(),
+        Reader::new(&[]).u8("t").unwrap_err(),
         BufferTooShort {
             need: 1,
             have: 0,

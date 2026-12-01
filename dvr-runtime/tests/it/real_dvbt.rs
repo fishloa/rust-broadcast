@@ -45,6 +45,7 @@ fn dvr_config() -> ArchiveConfig {
         retention,
         3,
         std::num::NonZeroUsize::MAX,
+        test_harness::limits::hls().max_playlist_bytes,
     )
     .with_period_duration(Some(Duration::from_secs(4)))
 }
@@ -203,9 +204,15 @@ fn dvb_capture_records_and_reads_back() {
     for period in periods {
         let path = recording.root.join("cam").join(format!("p{period}.m3u8"));
         let text = std::fs::read_to_string(&path).expect("playlist");
-        MediaPlaylist::parse(&text).expect("a standard HLS playlist parses");
-        parse_period_playlist(period, ArchiveContainer::Ts, text.as_bytes())
-            .expect("the archive playlist parses");
+        MediaPlaylist::parse(&text, &test_harness::limits::hls())
+            .expect("a standard HLS playlist parses");
+        parse_period_playlist(
+            period,
+            ArchiveContainer::Ts,
+            text.as_bytes(),
+            &test_harness::limits::hls(),
+        )
+        .expect("the archive playlist parses");
     }
 
     let mut remuxed = Vec::new();
@@ -304,6 +311,7 @@ fn the_eit_transition_closes_p0_and_opens_p1_with_the_new_event() {
         RetentionLimits::new().with_periods(nz(8)),
         3,
         std::num::NonZeroUsize::MAX,
+        test_harness::limits::hls().max_playlist_bytes,
     )
     .with_period_duration(Some(Duration::from_secs(3600)))
     .with_programme_service(support::programme(TF1));

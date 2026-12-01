@@ -138,19 +138,20 @@ fn assert_case(case: &Case) {
     };
     match (case.kind, &case.expect) {
         (Kind::Media, Expect::Ok) => {
-            let parsed = MediaPlaylist::parse(&text)
+            let parsed = MediaPlaylist::parse(&text, &crate::support::limits())
                 .unwrap_or_else(|e| panic!("{} should parse as a Media Playlist: {e}", case.path));
             // Round-trip (issue #872): parse -> serialize -> re-parse must
             // yield an equal document. Not byte-identity — see the module
             // doc's "Round-trip invariant" section.
             let rendered = parsed.to_m3u8().unwrap();
-            let reparsed = MediaPlaylist::parse(&rendered).unwrap_or_else(|e| {
-                panic!(
-                    "{}: re-parsing this crate's own rendered output must succeed: {e}\n\
+            let reparsed = MediaPlaylist::parse(&rendered, &crate::support::limits())
+                .unwrap_or_else(|e| {
+                    panic!(
+                        "{}: re-parsing this crate's own rendered output must succeed: {e}\n\
                      rendered:\n{rendered}",
-                    case.path
-                )
-            });
+                        case.path
+                    )
+                });
             assert_eq!(
                 reparsed, parsed,
                 "{}: parse -> serialize -> re-parse must yield an equal document\n\
@@ -159,17 +160,19 @@ fn assert_case(case: &Case) {
             );
         }
         (Kind::Master, Expect::Ok) => {
-            let parsed = MasterPlaylist::parse(&text).unwrap_or_else(|e| {
-                panic!("{} should parse as a Multivariant Playlist: {e}", case.path)
-            });
+            let parsed =
+                MasterPlaylist::parse(&text, &crate::support::limits()).unwrap_or_else(|e| {
+                    panic!("{} should parse as a Multivariant Playlist: {e}", case.path)
+                });
             let rendered = parsed.to_m3u8().unwrap();
-            let reparsed = MasterPlaylist::parse(&rendered).unwrap_or_else(|e| {
-                panic!(
-                    "{}: re-parsing this crate's own rendered output must succeed: {e}\n\
+            let reparsed = MasterPlaylist::parse(&rendered, &crate::support::limits())
+                .unwrap_or_else(|e| {
+                    panic!(
+                        "{}: re-parsing this crate's own rendered output must succeed: {e}\n\
                      rendered:\n{rendered}",
-                    case.path
-                )
-            });
+                        case.path
+                    )
+                });
             assert_eq!(
                 reparsed, parsed,
                 "{}: parse -> serialize -> re-parse must yield an equal document\n\
@@ -178,7 +181,7 @@ fn assert_case(case: &Case) {
             );
         }
         (Kind::Media, Expect::Err(reason_substr)) => {
-            let err = MediaPlaylist::parse(&text).expect_err(&format!(
+            let err = MediaPlaylist::parse(&text, &crate::support::limits()).expect_err(&format!(
                 "{} is a known-unparsable spec excerpt (see module docs) and must still fail",
                 case.path
             ));
@@ -189,7 +192,7 @@ fn assert_case(case: &Case) {
             );
         }
         (Kind::Master, Expect::Err(reason_substr)) => {
-            let err = MasterPlaylist::parse(&text).expect_err(&format!(
+            let err = MasterPlaylist::parse(&text, &crate::support::limits()).expect_err(&format!(
                 "{} is a known-unparsable spec excerpt and must still fail",
                 case.path
             ));
@@ -428,8 +431,11 @@ fn handbuilt_dir_has_no_untested_m3u8_fixtures() {
 fn handbuilt_fixtures_expose_the_872_tags_as_typed_data() {
     use broadcast_hls::{Define, PlaylistType, SessionDataContent};
 
-    let mv = MasterPlaylist::parse(&read_fixture("handbuilt/multivariant-header-tags.m3u8"))
-        .expect("must parse");
+    let mv = MasterPlaylist::parse(
+        &read_fixture("handbuilt/multivariant-header-tags.m3u8"),
+        &crate::support::limits(),
+    )
+    .expect("must parse");
     assert!(mv.independent_segments, "EXT-X-INDEPENDENT-SEGMENTS");
     let start = mv.start.expect("EXT-X-START must be typed");
     assert_eq!(start.time_offset, SignedDecimalSeconds::new(-10.5).unwrap());
@@ -443,8 +449,11 @@ fn handbuilt_fixtures_expose_the_872_tags_as_typed_data() {
         "the SAMPLE-AES-CTR key's IV must decode to 16 bytes, not stay a string"
     );
 
-    let sd = MasterPlaylist::parse(&read_fixture("handbuilt/session-data-multivariant.m3u8"))
-        .expect("must parse");
+    let sd = MasterPlaylist::parse(
+        &read_fixture("handbuilt/session-data-multivariant.m3u8"),
+        &crate::support::limits(),
+    )
+    .expect("must parse");
     assert_eq!(sd.session_data.len(), 3, "all three EXT-X-SESSION-DATA");
     assert!(matches!(
         &sd.session_data[0].content,
@@ -456,8 +465,11 @@ fn handbuilt_fixtures_expose_the_872_tags_as_typed_data() {
     ));
     assert_eq!(sd.session_data[2].language.as_deref(), Some("es"));
 
-    let media = MediaPlaylist::parse(&read_fixture("handbuilt/live-vod-gap-bitrate.m3u8"))
-        .expect("must parse");
+    let media = MediaPlaylist::parse(
+        &read_fixture("handbuilt/live-vod-gap-bitrate.m3u8"),
+        &crate::support::limits(),
+    )
+    .expect("must parse");
     assert_eq!(media.playlist_type, Some(PlaylistType::Vod));
     assert!(matches!(&media.defines[..], [Define::Import { name, .. }] if name == "base"));
     assert_eq!(media.segments.len(), 3);
@@ -472,8 +484,11 @@ fn handbuilt_fixtures_expose_the_872_tags_as_typed_data() {
     // Derived from §9.10: two EXT-X-DATERANGE lines (unmodeled tags that
     // attach to the *following* segment as `pre_tags` — audit BH-W5 — so a
     // DATERANGE between two segments re-renders in place).
-    let dtrng = MediaPlaylist::parse(&read_fixture("handbuilt/daterange-scte35-media.m3u8"))
-        .expect("must parse");
+    let dtrng = MediaPlaylist::parse(
+        &read_fixture("handbuilt/daterange-scte35-media.m3u8"),
+        &crate::support::limits(),
+    )
+    .expect("must parse");
     assert_eq!(dtrng.segments.len(), 3, "three segments");
     let dateranges: Vec<&String> = dtrng.segments.iter().flat_map(|s| &s.pre_tags).collect();
     assert!(
@@ -491,9 +506,10 @@ fn handbuilt_fixtures_expose_the_872_tags_as_typed_data() {
 
     // Derived from §9.11: EXT-X-PART, EXT-X-PRELOAD-HINT,
     // EXT-X-RENDITION-REPORT, EXT-X-DISCONTINUITY, EXT-X-MAP.
-    let ll = MediaPlaylist::parse(&read_fixture(
-        "handbuilt/low-latency-parts-preload-report.m3u8",
-    ))
+    let ll = MediaPlaylist::parse(
+        &read_fixture("handbuilt/low-latency-parts-preload-report.m3u8"),
+        &crate::support::limits(),
+    )
     .expect("must parse");
     assert_eq!(ll.segments.len(), 6, "six closed segments");
     assert!(
@@ -641,7 +657,8 @@ fn unmodeled_ext_x_media_survives_master_parse_round_trip() {
 #EXT-X-STREAM-INF:BANDWIDTH=1280000,CODECS=\"avc1.64001e,mp4a.40.2\",AUDIO=\"audio\"
 low.m3u8
 ";
-    let parsed = MasterPlaylist::parse(input).expect("master with EXT-X-MEDIA must parse");
+    let parsed = MasterPlaylist::parse(input, &crate::support::limits())
+        .expect("master with EXT-X-MEDIA must parse");
 
     // EXT-X-MEDIA is now a modeled rendition on MasterPlaylist.
     assert_eq!(parsed.media.len(), 1, "EXT-X-MEDIA must be modeled");
@@ -649,12 +666,13 @@ low.m3u8
 
     // Round-trip: parse → serialize → re-parse must yield an equal document.
     let rendered = parsed.to_m3u8().unwrap();
-    let reparsed = MasterPlaylist::parse(&rendered).unwrap_or_else(|e| {
-        panic!(
-            "re-parsing this crate's own rendered output must succeed: {e}\n\
+    let reparsed =
+        MasterPlaylist::parse(&rendered, &crate::support::limits()).unwrap_or_else(|e| {
+            panic!(
+                "re-parsing this crate's own rendered output must succeed: {e}\n\
              rendered:\n{rendered}"
-        )
-    });
+            )
+        });
     assert_eq!(
         reparsed, parsed,
         "parse → serialize → re-parse must yield an equal document\n\

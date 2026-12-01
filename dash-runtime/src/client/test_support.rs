@@ -29,7 +29,7 @@ pub(crate) fn pull_limits() -> PullLimits {
     PullLimits {
         policy: broadcast_net::abr::Policy::default(),
         preferred_audio_language: None,
-        limits: broadcast_dash::limits::Limits::default(),
+        limits: test_harness::limits::dash(),
         isobmff_limits: isobmff::Limits {
             max_depth: 16,
             max_moov_bytes: 256 << 20,

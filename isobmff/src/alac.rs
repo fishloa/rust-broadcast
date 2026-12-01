@@ -16,7 +16,7 @@
 
 use alloc::vec::Vec;
 use broadcast_core::len::need_out;
-use broadcast_core::wire::{Reader, read_u8, read_u16, read_u32, take};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{OpaqueBox, put};
@@ -227,16 +227,16 @@ impl AlacChannelLayoutInfo {
                 == Some(&CHANNEL_LAYOUT_ID[..])
     }
 
-    fn read(bytes: &[u8], cursor: &mut usize) -> Result<Self> {
+    fn read(cursor: &mut Reader<'_>) -> Result<Self> {
         let what = "ALACChannelLayoutInfo";
-        let size = read_u32(bytes, cursor, what)?;
-        take(bytes, cursor, BOX_TYPE_SIZE, what)?;
+        let size = cursor.u32(what)?;
+        cursor.skip(BOX_TYPE_SIZE, what)?;
         Ok(Self {
             size,
-            version_flags: read_u32(bytes, cursor, what)?,
-            tag: AlacChannelLayoutTag::from_code(read_u32(bytes, cursor, what)?),
-            reserved1: read_u32(bytes, cursor, what)?,
-            reserved2: read_u32(bytes, cursor, what)?,
+            version_flags: cursor.u32(what)?,
+            tag: AlacChannelLayoutTag::from_code(cursor.u32(what)?),
+            reserved1: cursor.u32(what)?,
+            reserved2: cursor.u32(what)?,
         })
     }
 
@@ -406,25 +406,25 @@ impl AlacSpecificConfig {
     /// one, recognised by its `'chan'` identifier.
     pub fn parse_cookie(bytes: &[u8]) -> Result<(Self, usize)> {
         let what = "ALACSpecificConfig";
-        let mut c = 0usize;
+        let mut c = Reader::new(bytes);
         let mut config = Self {
-            frame_length: read_u32(bytes, &mut c, what)?,
-            compatible_version: read_u8(bytes, &mut c, what)?,
-            bit_depth: read_u8(bytes, &mut c, what)?,
-            pb: read_u8(bytes, &mut c, what)?,
-            mb: read_u8(bytes, &mut c, what)?,
-            kb: read_u8(bytes, &mut c, what)?,
-            num_channels: read_u8(bytes, &mut c, what)?,
-            max_run: read_u16(bytes, &mut c, what)?,
-            max_frame_bytes: read_u32(bytes, &mut c, what)?,
-            avg_bit_rate: read_u32(bytes, &mut c, what)?,
-            sample_rate: read_u32(bytes, &mut c, what)?,
+            frame_length: c.u32(what)?,
+            compatible_version: c.u8(what)?,
+            bit_depth: c.u8(what)?,
+            pb: c.u8(what)?,
+            mb: c.u8(what)?,
+            kb: c.u8(what)?,
+            num_channels: c.u8(what)?,
+            max_run: c.u16(what)?,
+            max_frame_bytes: c.u32(what)?,
+            avg_bit_rate: c.u32(what)?,
+            sample_rate: c.u32(what)?,
             channel_layout: None,
         };
-        if AlacChannelLayoutInfo::starts(bytes.get(c..).unwrap_or_default()) {
-            config.channel_layout = Some(AlacChannelLayoutInfo::read(bytes, &mut c)?);
+        if AlacChannelLayoutInfo::starts(c.clone().rest()) {
+            config.channel_layout = Some(AlacChannelLayoutInfo::read(&mut c)?);
         }
-        Ok((config, c))
+        Ok((config, c.position()))
     }
 
     /// The cookie bytes.
@@ -510,17 +510,16 @@ impl AlacSpecificBox {
     /// Parse the box body (after the box header).
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         let what = "ALAC Specific Info";
-        let mut c = 0usize;
-        let version = read_u8(body, &mut c, what)?;
-        let flags = Reader::at(take(body, &mut c, broadcast_core::wire::U24_LEN, what)?, 0)
-            .u24("u24 field")?;
-        let (config, used) = AlacSpecificConfig::parse_cookie(body.get(c..).unwrap_or_default())?;
-        c += used;
+        let mut c = Reader::new(body);
+        let version = c.u8(what)?;
+        let flags = c.u24(what)?;
+        let (config, used) = AlacSpecificConfig::parse_cookie(c.clone().rest())?;
+        c.skip(used, what)?;
         Ok(Self {
             version,
             flags,
             config,
-            trailing: body.get(c..).unwrap_or_default().to_vec(),
+            trailing: c.rest().to_vec(),
         })
     }
 

@@ -9,11 +9,11 @@ const OPEN: &str =
     r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" minBufferTime="PT1S">"#;
 
 fn parse_with(xml: &str, limits: &Limits) -> Result<Mpd, MpdError> {
-    Mpd::parse_with(xml.as_bytes(), limits)
+    Mpd::parse(xml.as_bytes(), limits)
 }
 
 fn limits(set: impl FnOnce(&mut Limits)) -> Limits {
-    let mut limits = Limits::default();
+    let mut limits = crate::support::limits();
     set(&mut limits);
     limits
 }
@@ -116,25 +116,25 @@ fn the_xml_limits_forward_every_field() {
     let doc = format!(r#"{OPEN}<Period id="0" duration="PT1S"/></MPD>"#);
     assert!(doc.len() > 100);
 
-    let mut l = Limits::default();
+    let mut l = crate::support::limits();
     let over_len = doc.len() - 1;
     l.max_bytes = over_len;
     assert_too_large(parse_with(&doc, &l), Limit::InputBytes, over_len);
 
-    let mut l = Limits::default();
+    let mut l = crate::support::limits();
     l.max_depth = 1;
     assert_too_large(parse_with(&doc, &l), Limit::Depth, 1);
 
-    let mut l = Limits::default();
+    let mut l = crate::support::limits();
     l.max_elements = 1;
     assert_too_large(parse_with(&doc, &l), Limit::Elements, 1);
 
     let long = format!(r#"{OPEN}<Period id="0123456789"/></MPD>"#);
-    let mut l = Limits::default();
+    let mut l = crate::support::limits();
     l.max_attribute_bytes = 8;
     assert_too_large(parse_with(&long, &l), Limit::AttributeBytes, 8);
 
-    let mut l = Limits::default();
+    let mut l = crate::support::limits();
     l.max_attributes = 1;
     assert_too_large(parse_with(&doc, &l), Limit::Attributes, 1);
 }
@@ -143,21 +143,21 @@ fn the_xml_limits_forward_every_field() {
 fn low_latency_is_detected_from_either_base_url_attribute() {
     let mpd = parse_with(
         &format!(r#"{OPEN}<BaseURL availabilityTimeComplete="false">http://x/</BaseURL></MPD>"#),
-        &Limits::default(),
+        &crate::support::limits(),
     )
     .unwrap();
     assert!(mpd.features.low_latency);
 
     let mpd = parse_with(
         &format!(r#"{OPEN}<BaseURL availabilityTimeOffset="0">http://x/</BaseURL></MPD>"#),
-        &Limits::default(),
+        &crate::support::limits(),
     )
     .unwrap();
     assert!(mpd.features.low_latency);
 
     let mpd = parse_with(
         &format!(r#"{OPEN}<BaseURL availabilityTimeComplete="true">http://x/</BaseURL></MPD>"#),
-        &Limits::default(),
+        &crate::support::limits(),
     )
     .unwrap();
     assert!(!mpd.features.low_latency);
@@ -170,7 +170,7 @@ fn a_segment_sequence_is_flagged_only_above_k_one() {
             r#"{OPEN}<Period id="0"><AdaptationSet mimeType="video/mp4"><SegmentTemplate media="m$Number$.m4s"><SegmentTimeline><S d="2" k="{k}"/></SegmentTimeline></SegmentTemplate></AdaptationSet></Period></MPD>"#
         )
     };
-    let mpd = parse_with(&timeline("1"), &Limits::default()).unwrap();
+    let mpd = parse_with(&timeline("1"), &crate::support::limits()).unwrap();
     let tl = mpd.periods[0].adaptation_sets[0]
         .segment
         .template
@@ -182,7 +182,7 @@ fn a_segment_sequence_is_flagged_only_above_k_one() {
         .unwrap();
     assert_eq!(tl.unsupported, None);
 
-    let mpd = parse_with(&timeline("2"), &Limits::default()).unwrap();
+    let mpd = parse_with(&timeline("2"), &crate::support::limits()).unwrap();
     let tl = mpd.periods[0].adaptation_sets[0]
         .segment
         .template
@@ -200,16 +200,16 @@ fn a_segment_sequence_is_flagged_only_above_k_one() {
 
 #[test]
 fn shared_xml_failures_map_to_their_typed_variants() {
-    let utf8 = Mpd::parse(b"\xFF<MPD/>").unwrap_err();
+    let utf8 = Mpd::parse(b"\xFF<MPD/>", &crate::support::limits()).unwrap_err();
     assert_eq!(utf8, MpdError::InvalidUtf8 { valid_up_to: 0 });
 
-    let malformed = Mpd::parse(b"<MPD").unwrap_err();
+    let malformed = Mpd::parse(b"<MPD", &crate::support::limits()).unwrap_err();
     assert!(
         matches!(&malformed, MpdError::Xml { message, .. } if !message.is_empty()),
         "{malformed:?}"
     );
 
-    let wrong_root = Mpd::parse(b"<NotMpd/>").unwrap_err();
+    let wrong_root = Mpd::parse(b"<NotMpd/>", &crate::support::limits()).unwrap_err();
     assert_eq!(
         wrong_root,
         MpdError::NotMpd {
@@ -217,10 +217,10 @@ fn shared_xml_failures_map_to_their_typed_variants() {
         }
     );
 
-    let mut l = Limits::default();
+    let mut l = crate::support::limits();
     l.max_depth = 1;
     let deep = format!("{OPEN}<Period/></MPD>");
-    let limited = Mpd::parse_with(deep.as_bytes(), &l).unwrap_err();
+    let limited = Mpd::parse(deep.as_bytes(), &l).unwrap_err();
     assert_eq!(
         limited,
         MpdError::TooLarge {

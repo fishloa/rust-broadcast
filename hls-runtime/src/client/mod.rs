@@ -42,7 +42,11 @@
 //!     Url::parse("http://origin/live/stream.m3u8").unwrap(),
 //!     core::num::NonZeroUsize::MAX,
 //!     ts_limits,
-//!     broadcast_hls::limits::Limits::default(),
+//!     broadcast_hls::limits::Limits {
+//!         max_playlist_bytes: 4 << 20,
+//!         max_segments: 1_000_000,
+//!         max_segment_bytes: 64 << 20,
+//!     },
 //!     hls_runtime::client::ClientBounds {
 //!         max_pending_keyed_bytes: 1 << 20,
 //!         max_pending_demux_bytes: 1 << 20,

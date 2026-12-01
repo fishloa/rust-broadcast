@@ -70,7 +70,8 @@ fn master(origin: &HlsOrigin) -> MasterPlaylist {
     let rendered = origin
         .master_playlist("media.m3u8")
         .expect("master renders");
-    MasterPlaylist::parse(&rendered).expect("rendered master must re-parse")
+    MasterPlaylist::parse(&rendered, &test_harness::limits::hls())
+        .expect("rendered master must re-parse")
 }
 
 fn assert_average(variant_avg: Option<u32>, bandwidth: u32, expected: u32, context: &str) {

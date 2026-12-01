@@ -270,7 +270,7 @@ async fn master_lists_closed_captions_rendition_when_video_carries_608() {
         return;
     };
     let text = rig.master_text().await;
-    let master = MasterPlaylist::parse(&text).expect("master parses");
+    let master = MasterPlaylist::parse(&text, &test_harness::limits::hls()).expect("master parses");
 
     let captions = caption_renditions(&master);
     let cc1 = captions
@@ -319,7 +319,8 @@ async fn configured_caption_name_and_language_win() {
     ) else {
         return;
     };
-    let master = MasterPlaylist::parse(&rig.master_text().await).expect("master parses");
+    let master = MasterPlaylist::parse(&rig.master_text().await, &test_harness::limits::hls())
+        .expect("master parses");
     let captions = caption_renditions(&master);
 
     let cc1 = captions
@@ -355,7 +356,7 @@ async fn route_scanned_without_captions_declares_none() {
     };
     assert!(rig.route.note_closed_captions(ProgramId(0), Vec::new()));
     let text = rig.master_text().await;
-    let master = MasterPlaylist::parse(&text).expect("master parses");
+    let master = MasterPlaylist::parse(&text, &test_harness::limits::hls()).expect("master parses");
     assert!(caption_renditions(&master).is_empty());
     assert!(!master.variants.is_empty());
     assert!(
@@ -377,7 +378,7 @@ async fn long_caption_free_stream_declares_none_after_the_scan_window() {
         return;
     };
     let text = rig.master_text().await;
-    let master = MasterPlaylist::parse(&text).expect("master parses");
+    let master = MasterPlaylist::parse(&text, &test_harness::limits::hls()).expect("master parses");
     assert!(caption_renditions(&master).is_empty(), "{text}");
     assert!(!master.variants.is_empty());
     assert!(
@@ -409,7 +410,7 @@ async fn short_caption_free_stream_claims_nothing_before_the_scan_window_ends() 
 async fn declared_instream_ids(fixture: &str, test: &str) -> Option<(String, Vec<InstreamId>)> {
     let rig = build(fixture, Vec::new(), test)?;
     let text = rig.master_text().await;
-    let master = MasterPlaylist::parse(&text).expect("master parses");
+    let master = MasterPlaylist::parse(&text, &test_harness::limits::hls()).expect("master parses");
     let ids = caption_renditions(&master)
         .iter()
         .map(|m| m.instream_id.clone().expect("INSTREAM-ID"))
@@ -427,7 +428,10 @@ async fn two_field_capture_declares_cc1_and_cc3() {
     assert_eq!(ids, [InstreamId::Cc(1), InstreamId::Cc(3)], "{text}");
     assert_eq!(
         text.matches("CLOSED-CAPTIONS=\"cc\"").count(),
-        MasterPlaylist::parse(&text).expect("parse").variants.len()
+        MasterPlaylist::parse(&text, &test_harness::limits::hls())
+            .expect("parse")
+            .variants
+            .len()
     );
     assert!(!text.contains("CLOSED-CAPTIONS=NONE"));
 }
@@ -633,7 +637,7 @@ async fn languages_of(
 ) -> Option<Vec<(InstreamId, Option<String>)>> {
     let rig = build_with(fixture, overrides, test, descriptor)?;
     let text = rig.master_text().await;
-    let master = MasterPlaylist::parse(&text).expect("master parses");
+    let master = MasterPlaylist::parse(&text, &test_harness::limits::hls()).expect("master parses");
     Some(
         caption_renditions(&master)
             .iter()

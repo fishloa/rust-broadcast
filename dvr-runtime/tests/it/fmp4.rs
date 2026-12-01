@@ -137,6 +137,7 @@ pub fn record_into(root: std::path::PathBuf) -> Fmp4Recording {
         RetentionLimits::new().with_periods(nz(10)),
         3,
         std::num::NonZeroUsize::MAX,
+        test_harness::limits::hls().max_playlist_bytes,
     )
     .with_period_duration(Some(Duration::from_secs(3600)));
     let mut recorder = FsRecorder::new(
@@ -211,14 +212,20 @@ fn a_forced_track_change_rolls_to_a_second_period() {
     for period in &recording.periods {
         let path = recording.root.join("cam").join(format!("p{period}.m3u8"));
         let text = std::fs::read_to_string(&path).expect("playlist");
-        MediaPlaylist::parse(&text).expect("a standard HLS playlist parses");
+        MediaPlaylist::parse(&text, &test_harness::limits::hls())
+            .expect("a standard HLS playlist parses");
         assert_eq!(
             text.matches("#EXT-X-MAP:").count(),
             1,
             "period {period} has one init"
         );
-        let parsed = parse_period_playlist(*period, ArchiveContainer::Fmp4, text.as_bytes())
-            .expect("the archive playlist parses");
+        let parsed = parse_period_playlist(
+            *period,
+            ArchiveContainer::Fmp4,
+            text.as_bytes(),
+            &test_harness::limits::hls(),
+        )
+        .expect("the archive playlist parses");
         assert!(!parsed.segments.is_empty());
 
         let first = parsed.segments[0];

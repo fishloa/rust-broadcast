@@ -94,8 +94,8 @@ impl ExtendedLanguageBox {
         need_in(body, FULLBOX_EXTRA_SIZE, "elng body")?;
         let version = body[0];
         let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
-        let mut cursor = FULLBOX_EXTRA_SIZE;
-        let language = take_c_string(body, &mut cursor, "elng extended_language")?;
+        let mut cursor = Reader::at(body, FULLBOX_EXTRA_SIZE);
+        let language = take_c_string(&mut cursor, "elng extended_language")?;
         Ok(Self {
             version,
             flags,
@@ -204,10 +204,10 @@ impl KindBox {
         need_in(body, FULLBOX_EXTRA_SIZE, "kind body")?;
         let version = body[0];
         let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
-        let mut cursor = FULLBOX_EXTRA_SIZE;
-        let scheme_uri = take_c_string(body, &mut cursor, "kind schemeURI")?;
-        let value = if cursor < body.len() {
-            Some(take_c_string(body, &mut cursor, "kind value")?)
+        let mut cursor = Reader::at(body, FULLBOX_EXTRA_SIZE);
+        let scheme_uri = take_c_string(&mut cursor, "kind schemeURI")?;
+        let value = if cursor.remaining() > 0 {
+            Some(take_c_string(&mut cursor, "kind value")?)
         } else {
             None
         };

@@ -1656,7 +1656,8 @@ async fn a_changed_routes_replacement_continues_numbering_with_a_discontinuity()
     // Let the first route publish a few segments, then read its playlist as the viewers see it.
     let old = loop {
         let body = wait_until_live(&client, media_addr, "live").await;
-        let playlist = broadcast_hls::MediaPlaylist::parse(&body).expect("old playlist parses");
+        let playlist = broadcast_hls::MediaPlaylist::parse(&body, &test_harness::limits::hls())
+            .expect("old playlist parses");
         if playlist.segments.len() >= 3 {
             break playlist;
         }
@@ -1706,7 +1707,8 @@ async fn a_changed_routes_replacement_continues_numbering_with_a_discontinuity()
             && let Ok(resp) = client.get(&url).send().await
             && resp.status() == reqwest::StatusCode::OK
             && let Ok(body) = resp.text().await
-            && let Ok(playlist) = broadcast_hls::MediaPlaylist::parse(&body)
+            && let Ok(playlist) =
+                broadcast_hls::MediaPlaylist::parse(&body, &test_harness::limits::hls())
             && !playlist.segments.is_empty()
         {
             break (playlist, body);
@@ -1835,7 +1837,8 @@ impl ReloadObservation {
     async fn mpd(&self) -> (broadcast_dash::Mpd, String) {
         let text = String::from_utf8(get_bytes(&self.client, &self.url("manifest.mpd")).await)
             .expect("utf-8");
-        let mpd = broadcast_dash::Mpd::parse(text.as_bytes()).expect("MPD parses");
+        let mpd = broadcast_dash::Mpd::parse(text.as_bytes(), &test_harness::limits::dash())
+            .expect("MPD parses");
         (mpd, text)
     }
 }
@@ -1949,14 +1952,17 @@ async fn observe_reload(who: &'static str, first_tag: &str, second_tag: &str) ->
         let mpd_url = format!("http://{media_addr}/reload/manifest.mpd");
         let old_playlist = loop {
             let body = wait_until_live(&client, media_addr, "reload").await;
-            let playlist = broadcast_hls::MediaPlaylist::parse(&body).expect("playlist parses");
+            let playlist = broadcast_hls::MediaPlaylist::parse(&body, &test_harness::limits::hls())
+                .expect("playlist parses");
             if playlist.segments.len() >= 2 {
                 break playlist;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         };
         let old_mpd_text = String::from_utf8(get_bytes(&client, &mpd_url).await).expect("utf-8");
-        let old_mpd = broadcast_dash::Mpd::parse(old_mpd_text.as_bytes()).expect("old MPD parses");
+        let old_mpd =
+            broadcast_dash::Mpd::parse(old_mpd_text.as_bytes(), &test_harness::limits::dash())
+                .expect("old MPD parses");
         let old_init = last_period_init(&client, media_addr, &old_mpd).await;
         let mut old_segments = Vec::new();
         for (number, segment) in (old_playlist.msn.value()..).zip(&old_playlist.segments) {
@@ -1999,7 +2005,8 @@ async fn observe_reload(who: &'static str, first_tag: &str, second_tag: &str) ->
                 && let Ok(response) = client.get(&playlist_url).send().await
                 && response.status() == reqwest::StatusCode::OK
                 && let Ok(body) = response.text().await
-                && let Ok(playlist) = broadcast_hls::MediaPlaylist::parse(&body)
+                && let Ok(playlist) =
+                    broadcast_hls::MediaPlaylist::parse(&body, &test_harness::limits::hls())
                 && !playlist.segments.is_empty()
             {
                 break playlist;
@@ -2007,7 +2014,9 @@ async fn observe_reload(who: &'static str, first_tag: &str, second_tag: &str) ->
             tokio::time::sleep(Duration::from_millis(20)).await;
         };
         let new_mpd_text = String::from_utf8(get_bytes(&client, &mpd_url).await).expect("utf-8");
-        let new_mpd = broadcast_dash::Mpd::parse(new_mpd_text.as_bytes()).expect("new MPD parses");
+        let new_mpd =
+            broadcast_dash::Mpd::parse(new_mpd_text.as_bytes(), &test_harness::limits::dash())
+                .expect("new MPD parses");
         let new_init = last_period_init(&client, media_addr, &new_mpd).await;
         let first_uri = &new_playlist.segments[0].uri;
         let new_first_segment =
@@ -2368,7 +2377,9 @@ async fn an_identical_init_reload_lists_only_served_dash_segments() {
         let mut checked_skipped_window = false;
         let mut mpd_text = text.clone();
         loop {
-            let mpd = broadcast_dash::Mpd::parse(mpd_text.as_bytes()).expect("MPD parses");
+            let mpd =
+                broadcast_dash::Mpd::parse(mpd_text.as_bytes(), &test_harness::limits::dash())
+                    .expect("MPD parses");
             validate_mpd(&mpd_text, "reload-identical-init");
             let mut oldest = u64::MAX;
             for index in 0..mpd.periods.len() {

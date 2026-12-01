@@ -291,7 +291,8 @@ pub(crate) async fn assert_dash_continues_across_a_reconnect(
         xml[at..].split('>').next().expect("tag").to_string()
     };
     assert_eq!(period(&before), "<Period id=\"0\" start=\"PT0S\"");
-    let parsed = broadcast_dash::Mpd::parse(after.as_bytes()).expect("MPD parses");
+    let parsed = broadcast_dash::Mpd::parse(after.as_bytes(), &test_harness::limits::dash())
+        .expect("MPD parses");
     assert_eq!(parsed.periods.len(), 2, "{after}");
     let (replaced, continued) = (&parsed.periods[0], &parsed.periods[1]);
     assert_eq!(replaced.id.as_deref(), Some("0"), "{after}");

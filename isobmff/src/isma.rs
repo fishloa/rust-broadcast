@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 
 use broadcast_core::bits::{BitReader, BitWriter};
 use broadcast_core::len::need_out;
-use broadcast_core::wire::{Reader, take};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{full_box_body, put, take_c_string_terminated};
@@ -129,11 +129,11 @@ impl<'a> Parse<'a> for KmsBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "iKMS";
         let (version, flags, body) = full_box_body(bytes, &IKMS, what)?;
-        let mut cursor = 0usize;
+        let mut cursor = Reader::new(body);
         let kms_id = match version {
             KMS_VERSION_URI => None,
             KMS_VERSION_EXTENDED => {
-                let fields = take(body, &mut cursor, U32_LEN + U32_LEN, what)?;
+                let fields = cursor.bytes(U32_LEN + U32_LEN, what)?;
                 Some((
                     Reader::at(fields, 0).u32("u32 field")?,
                     Reader::at(fields, U32_LEN).u32("u32 field")?,
@@ -141,14 +141,14 @@ impl<'a> Parse<'a> for KmsBox {
             }
             _ => return Err(Error::InvalidInput("iKMS version")),
         };
-        let (kms_uri, terminated) = take_c_string_terminated(body, &mut cursor, what)?;
+        let (kms_uri, terminated) = take_c_string_terminated(&mut cursor, what)?;
         Ok(Self {
             version,
             flags,
             kms_id,
             kms_uri,
             terminated,
-            trailing: body[cursor..].to_vec(),
+            trailing: cursor.rest().to_vec(),
         })
     }
 }

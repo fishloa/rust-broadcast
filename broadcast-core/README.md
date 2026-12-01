@@ -31,7 +31,7 @@ wraps in its own `Error`.
 | `reserved` | Typed runs of reserved bits that round-trip what was parsed. |
 | `timescale` (`timescale!`) | A non-zero media timescale and wrap-safe rescaling. |
 | `cenc` (`CencScheme`) | The container-independent CENC scheme identity. |
-| `wire` | Big-endian field readers over one bounds-checked `take`: the checked `read_u8`/`read_u16`/`read_u32`/`read_u48`/`be_u16`/`be_u32`/`be_u64` and the `*_at` readers for an offset the caller's own guard already covers. |
+| `wire` | The checked `Reader` cursor and `Writer`, with big-endian, little-endian, signed and 24/48-bit forms, and `field::<N>()` for an offset the caller already holds. |
 | `impl_spec_display!` | The `Display`-from-`name()` macro every public spec enum uses. |
 
 ## Feature flags

@@ -471,7 +471,7 @@ fn a_measured_fmp4_frame_rate_appears_in_the_variant() {
     let segment = test_fixtures::read("hls/cmaf-fmp4/index0.m4s");
     publish(&writer, 1, &segment);
     let body = master(&origin);
-    let parsed = MasterPlaylist::parse(&body).expect("parse master");
+    let parsed = MasterPlaylist::parse(&body, &test_harness::limits::hls()).expect("parse master");
     assert_eq!(
         parsed.variants[0]
             .frame_rate

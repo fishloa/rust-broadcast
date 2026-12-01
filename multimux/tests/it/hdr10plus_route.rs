@@ -60,7 +60,8 @@ async fn master_announces_hdr10plus_with_the_cdm4_brand_and_pq() {
         return;
     }
     let text = master_text(&route_app(HDR10PLUS)).await;
-    MasterPlaylist::parse(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    MasterPlaylist::parse(&text, &test_harness::limits::hls())
+        .unwrap_or_else(|e| panic!("{e}\n{text}"));
     assert_eq!(video_codec(&text), "hvc1.2.4.H153.90", "{text}");
     assert_eq!(
         attribute(&text, "SUPPLEMENTAL-CODECS").as_deref(),

@@ -14,7 +14,7 @@
 //! A period rolls on: the first segment; a sequence gap; a segment whose
 //! rounded duration exceeds the playlist's `EXT-X-TARGETDURATION`; the
 //! configured whole-period byte budget; a record that would push the playlist
-//! past `broadcast_hls::limits::MAX_PLAYLIST_BYTES`; an fMP4 init change; the
+//! past `ArchiveConfig::max_playlist_bytes`; an fMP4 init change; the
 //! configured period duration (on the caller's monotonic clock); and a
 //! programme transition.
 //!
@@ -298,7 +298,7 @@ pub enum RollReason {
     SequenceGap,
     /// The segment is longer than the playlist's `EXT-X-TARGETDURATION`.
     TargetDuration,
-    /// The record would push the playlist past `MAX_PLAYLIST_BYTES`.
+    /// The record would push the playlist past `ArchiveConfig::max_playlist_bytes`.
     PlaylistFull,
     /// The fMP4 init segment changed.
     InitChanged,
@@ -1405,7 +1405,7 @@ impl ArchiveWriter {
                     .playlist_len
                     .saturating_add(u64::try_from(probe.len()).unwrap_or(u64::MAX))
                     .saturating_add(u64::try_from(endlist.len()).unwrap_or(u64::MAX))
-                    > u64::try_from(broadcast_hls::limits::MAX_PLAYLIST_BYTES).unwrap_or(u64::MAX)
+                    > u64::try_from(self.config.max_playlist_bytes).unwrap_or(u64::MAX)
                 {
                     roll = Some(RollReason::PlaylistFull);
                 } else if self.init_changed(open, init.as_ref()) {
@@ -1789,6 +1789,7 @@ mod tests {
             RetentionLimits::new().with_periods(std::num::NonZeroUsize::new(10).expect("nonzero")),
             3,
             std::num::NonZeroUsize::MAX,
+            test_harness::limits::hls().max_playlist_bytes,
         )
         .with_period_duration(Some(Duration::from_secs(3600)))
     }
@@ -1841,7 +1842,8 @@ mod tests {
             )
             .expect("record");
         let endlist = writer.endlist_text().expect("endlist").len() as u64;
-        let boundary = u64::try_from(broadcast_hls::limits::MAX_PLAYLIST_BYTES).expect("limit")
+        let boundary = u64::try_from(test_harness::limits::hls().max_playlist_bytes)
+            .expect("limit")
             - endlist
             - u64::try_from(record.len()).expect("len")
             + 1;
@@ -1858,7 +1860,7 @@ mod tests {
         };
         assert!(
             matches!(plan.ops[0], StoreOp::AppendPlaylist { .. }),
-            "a record that would exceed MAX_PLAYLIST_BYTES must roll first, got {:?}",
+            "a record that would exceed the playlist byte ceiling must roll first, got {:?}",
             plan.ops.iter().map(StoreOp::kind).collect::<Vec<_>>()
         );
         writer
@@ -2046,6 +2048,7 @@ mod tests {
                 .with_periods(std::num::NonZeroUsize::new(10).expect("nonzero")),
             3,
             std::num::NonZeroUsize::MAX,
+            test_harness::limits::hls().max_playlist_bytes,
         );
         let mut writer = programmed(config);
         let plan = run(&mut writer, entry(1, 100, false), 2);
@@ -2056,7 +2059,7 @@ mod tests {
     fn a_playlist_full_roll_repeats_the_programme() {
         let mut writer = programmed(config());
         writer.open.as_mut().expect("open").playlist_len =
-            u64::try_from(broadcast_hls::limits::MAX_PLAYLIST_BYTES).expect("limit");
+            u64::try_from(test_harness::limits::hls().max_playlist_bytes).expect("limit");
         let plan = run(&mut writer, entry(1, 100, false), 2);
         assert_rolled_with_programme(&mut writer, &plan, RollReason::PlaylistFull, 2);
     }
@@ -2069,6 +2072,7 @@ mod tests {
             RetentionLimits::new().with_periods(std::num::NonZeroUsize::new(10).expect("nonzero")),
             3,
             std::num::NonZeroUsize::MAX,
+            test_harness::limits::hls().max_playlist_bytes,
         )
         .with_period_duration(Some(Duration::from_secs(3600)));
         let mut writer = programmed(config);

@@ -202,7 +202,7 @@ fn master_declares_subtitles_group_with_language() {
         assert!(l.contains("SUBTITLES=\"subs\""), "{l}");
     }
 
-    let parsed = MasterPlaylist::parse(&master).expect("parse");
+    let parsed = MasterPlaylist::parse(&master, &test_harness::limits::hls()).expect("parse");
     assert_eq!(parsed.media.len(), 1);
     let m = &parsed.media[0];
     assert_eq!(m.media_type, MediaType::Subtitles);
@@ -446,7 +446,7 @@ fn ll_origin(container: Container, trunk: &Arc<Trunk>) -> HlsOrigin {
 }
 
 fn server_control_of(text: &str) -> broadcast_hls::LowLatencyConfig {
-    broadcast_hls::MediaPlaylist::parse(text)
+    broadcast_hls::MediaPlaylist::parse(text, &test_harness::limits::hls())
         .unwrap_or_else(|e| panic!("{e}: {text}"))
         .low_latency
         .unwrap_or_else(|| panic!("no low-latency tags: {text}"))

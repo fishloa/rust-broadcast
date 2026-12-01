@@ -28,7 +28,7 @@ fn count_discontinuities(playlist: &str) -> usize {
 }
 
 fn discontinuous_segment_indices(playlist: &str) -> Vec<usize> {
-    let pl = MediaPlaylist::parse(playlist).expect("parse playlist");
+    let pl = MediaPlaylist::parse(playlist, &test_harness::limits::hls()).expect("parse playlist");
     pl.segments
         .iter()
         .enumerate()
@@ -143,7 +143,7 @@ fn audio_config_change_arms_discontinuity() {
         "discontinuities must land on segments 0 and 1"
     );
     // Parse + re-serialise is byte-stable.
-    let reparsed = MediaPlaylist::parse(&playlist).expect("parse");
+    let reparsed = MediaPlaylist::parse(&playlist, &test_harness::limits::hls()).expect("parse");
     assert_eq!(reparsed.to_m3u8().expect("reserialise"), playlist);
 }
 
@@ -223,7 +223,7 @@ fn audio_config_unchanged_is_noop() {
     ts_hls_stage::finish(&mut seg2);
     let playlist2 = seg2.playlist().expect("playlist");
     assert_eq!(count_discontinuities(&playlist2), 0);
-    let reparsed = MediaPlaylist::parse(&playlist).expect("parse");
+    let reparsed = MediaPlaylist::parse(&playlist, &test_harness::limits::hls()).expect("parse");
     assert_eq!(reparsed.to_m3u8().expect("reserialise"), playlist);
 }
 
@@ -295,7 +295,7 @@ fn video_frame_rate_change_arms_discontinuity() {
         playlist.contains("#EXT-X-DISCONTINUITY\n#EXTINF"),
         "discontinuity tag must immediately precede an #EXTINF"
     );
-    let reparsed = MediaPlaylist::parse(&playlist).expect("parse");
+    let reparsed = MediaPlaylist::parse(&playlist, &test_harness::limits::hls()).expect("parse");
     assert_eq!(reparsed.to_m3u8().expect("reserialise"), playlist);
 }
 
@@ -342,7 +342,7 @@ fn audio_non_trigger_change_is_noop() {
         0,
         "a non-trigger change must not arm a discontinuity"
     );
-    let reparsed = MediaPlaylist::parse(&playlist).expect("parse");
+    let reparsed = MediaPlaylist::parse(&playlist, &test_harness::limits::hls()).expect("parse");
     assert_eq!(reparsed.to_m3u8().expect("reserialise"), playlist);
 }
 

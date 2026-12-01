@@ -1,7 +1,6 @@
 //! Audit 21 finding 54 (issue #2949): the hostile-input caps on a fetched
 //! resource body are inclusive boundaries, asserted through the public API.
 use broadcast_hls::MediaSequence;
-use broadcast_hls::limits::Limits;
 use hls_runtime::client::{Error, HlsClient, HlsClientConfig, ResourceId};
 use url::Url;
 
@@ -46,7 +45,7 @@ fn fmp4_fragment(len: usize) -> Vec<u8> {
 
 #[test]
 fn the_resource_body_cap_is_an_inclusive_boundary() {
-    let mut limits = Limits::default();
+    let mut limits = test_harness::limits::hls();
     limits.max_segment_bytes = 400;
     let mut client = HlsClient::new(config().with_limits(limits));
     client

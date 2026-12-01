@@ -758,7 +758,8 @@ fn origin_variant_unknown_quoted_attr_round_trips_and_validates_clean() {
         "unknown quoted attribute must round-trip byte-exact, got:\n{stream_inf_line}"
     );
 
-    let reparsed = MasterPlaylist::parse(&rendered).expect("rendered output must re-parse");
+    let reparsed = MasterPlaylist::parse(&rendered, &test_harness::limits::hls())
+        .expect("rendered output must re-parse");
     assert_eq!(
         reparsed.variants[0].extra_attrs,
         master.variants[0].extra_attrs

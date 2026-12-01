@@ -35,13 +35,16 @@ fn uris(p: &MediaPlaylist) -> Vec<Option<String>> {
 
 #[test]
 fn key_applies_to_following_segments_until_next_key() {
-    let p = MediaPlaylist::parse(&playlist(&[
-        (&[KEY_A], "s0.ts"),
-        (&[], "s1.ts"),
-        (&[], "s2.ts"),
-        (&[KEY_B], "s3.ts"),
-        (&[], "s4.ts"),
-    ]))
+    let p = MediaPlaylist::parse(
+        &playlist(&[
+            (&[KEY_A], "s0.ts"),
+            (&[], "s1.ts"),
+            (&[], "s2.ts"),
+            (&[KEY_B], "s3.ts"),
+            (&[], "s4.ts"),
+        ]),
+        &crate::support::limits(),
+    )
     .unwrap();
     let a = Some("https://k/a.key".to_string());
     let b = Some("https://k/b.key".to_string());
@@ -50,12 +53,15 @@ fn key_applies_to_following_segments_until_next_key() {
 
 #[test]
 fn method_none_resets_key() {
-    let p = MediaPlaylist::parse(&playlist(&[
-        (&[KEY_A], "s0.ts"),
-        (&[], "s1.ts"),
-        (&[KEY_NONE], "s2.ts"),
-        (&[], "s3.ts"),
-    ]))
+    let p = MediaPlaylist::parse(
+        &playlist(&[
+            (&[KEY_A], "s0.ts"),
+            (&[], "s1.ts"),
+            (&[KEY_NONE], "s2.ts"),
+            (&[], "s3.ts"),
+        ]),
+        &crate::support::limits(),
+    )
     .unwrap();
     let keys = p.segment_keys().unwrap();
     assert_eq!(keys.len(), 4);
@@ -65,11 +71,14 @@ fn method_none_resets_key() {
 
 #[test]
 fn key_rotation_per_segment() {
-    let p = MediaPlaylist::parse(&playlist(&[
-        (&[KEY_A], "s0.ts"),
-        (&[KEY_B], "s1.ts"),
-        (&[KEY_A], "s2.ts"),
-    ]))
+    let p = MediaPlaylist::parse(
+        &playlist(&[
+            (&[KEY_A], "s0.ts"),
+            (&[KEY_B], "s1.ts"),
+            (&[KEY_A], "s2.ts"),
+        ]),
+        &crate::support::limits(),
+    )
     .unwrap();
     assert_eq!(
         uris(&p),
@@ -83,8 +92,11 @@ fn key_rotation_per_segment() {
 
 #[test]
 fn keyformat_other_than_identity_ignored_when_identity_present() {
-    let p =
-        MediaPlaylist::parse(&playlist(&[(&[FAIRPLAY, KEY_A], "s0.ts"), (&[], "s1.ts")])).unwrap();
+    let p = MediaPlaylist::parse(
+        &playlist(&[(&[FAIRPLAY, KEY_A], "s0.ts"), (&[], "s1.ts")]),
+        &crate::support::limits(),
+    )
+    .unwrap();
     let keys = p.segment_keys().unwrap();
     assert_eq!(keys.len(), 2);
     for k in keys {
@@ -96,14 +108,17 @@ fn keyformat_other_than_identity_ignored_when_identity_present() {
 
 #[test]
 fn keys_survive_parse_render_parse() {
-    let p = MediaPlaylist::parse(&playlist(&[
-        (&[KEY_A], "s0.ts"),
-        (&[], "s1.ts"),
-        (&[KEY_B], "s2.ts"),
-        (&[KEY_NONE], "s3.ts"),
-    ]))
+    let p = MediaPlaylist::parse(
+        &playlist(&[
+            (&[KEY_A], "s0.ts"),
+            (&[], "s1.ts"),
+            (&[KEY_B], "s2.ts"),
+            (&[KEY_NONE], "s3.ts"),
+        ]),
+        &crate::support::limits(),
+    )
     .unwrap();
-    let again = MediaPlaylist::parse(&p.to_m3u8().unwrap()).unwrap();
+    let again = MediaPlaylist::parse(&p.to_m3u8().unwrap(), &crate::support::limits()).unwrap();
     let keys = p.segment_keys().unwrap();
     assert_eq!(keys, again.segment_keys().unwrap());
     assert!(keys[0].is_some() && keys[2].is_some() && keys[3].is_none());
@@ -111,11 +126,10 @@ fn keys_survive_parse_render_parse() {
 
 #[test]
 fn method_none_ends_a_non_identity_key_format() {
-    let p = MediaPlaylist::parse(&playlist(&[
-        (&[FAIRPLAY], "a.ts"),
-        (&[KEY_NONE], "b.ts"),
-        (&[], "c.ts"),
-    ]))
+    let p = MediaPlaylist::parse(
+        &playlist(&[(&[FAIRPLAY], "a.ts"), (&[KEY_NONE], "b.ts"), (&[], "c.ts")]),
+        &crate::support::limits(),
+    )
     .unwrap();
     let r = p.segment_key_results().unwrap();
     assert_eq!(
@@ -130,11 +144,14 @@ fn method_none_ends_a_non_identity_key_format() {
 
 #[test]
 fn method_none_after_fairplay_leaves_following_segments_clear() {
-    let p = MediaPlaylist::parse(&playlist(&[
-        (&[FAIRPLAY, KEY_A], "a.ts"),
-        (&[KEY_NONE], "b.ts"),
-        (&[], "c.ts"),
-    ]))
+    let p = MediaPlaylist::parse(
+        &playlist(&[
+            (&[FAIRPLAY, KEY_A], "a.ts"),
+            (&[KEY_NONE], "b.ts"),
+            (&[], "c.ts"),
+        ]),
+        &crate::support::limits(),
+    )
     .unwrap();
     let keys = p.segment_keys().unwrap();
     assert!(keys[0].is_some());
@@ -192,7 +209,7 @@ fn segment_key_resolution_cases() {
     let wrong: Vec<_> = cases
         .into_iter()
         .filter_map(|(label, text, check)| {
-            let p = MediaPlaylist::parse(&text).unwrap();
+            let p = MediaPlaylist::parse(&text, &crate::support::limits()).unwrap();
             check(p.segment_keys())
                 .err()
                 .map(|e| format!("{label}: {e}"))

@@ -11,7 +11,7 @@ fn parse_spec_example_offset() {
 #EXTINF:6.000,\n\
 s0.m4s\n\
 #EXT-X-ENDLIST\n";
-    let pl = MediaPlaylist::parse(text).expect("parse");
+    let pl = MediaPlaylist::parse(text, &crate::support::limits()).expect("parse");
     let pdt = pl.segments[0].program_date_time.expect("pdt");
     assert_eq!(pdt.to_string(), "2010-02-19T06:54:23.031Z");
     // canonical render
@@ -27,7 +27,7 @@ fn no_zone_treated_as_utc() {
 #EXT-X-PROGRAM-DATE-TIME:2024-01-01T00:00:00\n\
 #EXTINF:6.000,\n\
 s0.m4s\n";
-    let pl = MediaPlaylist::parse(text).expect("parse");
+    let pl = MediaPlaylist::parse(text, &crate::support::limits()).expect("parse");
     let pdt = pl.segments[0].program_date_time.expect("pdt");
     assert_eq!(pdt.to_string(), "2024-01-01T00:00:00.000Z");
 }
@@ -42,7 +42,8 @@ fn an_invalid_value_is_dropped_and_reported_with_its_line() {
 #EXT-X-PROGRAM-DATE-TIME:not-a-date\n\
 #EXTINF:6.000,\n\
 s0.m4s\n";
-    let pl = MediaPlaylist::parse(text).expect("the playlist still parses");
+    let pl =
+        MediaPlaylist::parse(text, &crate::support::limits()).expect("the playlist still parses");
     assert_eq!(pl.segments.len(), 1);
     assert_eq!(pl.segments[0].program_date_time, None);
     assert_eq!(pl.diagnostics.len(), 1, "{:?}", pl.diagnostics);
@@ -67,7 +68,7 @@ s0.m4s\n\
 #EXT-X-PROGRAM-DATE-TIME:2026-10-02T10:00:06Z\n\
 #EXTINF:6.000,\n\
 s1.m4s\n";
-    let pl = MediaPlaylist::parse(text).expect("parse");
+    let pl = MediaPlaylist::parse(text, &crate::support::limits()).expect("parse");
     assert_eq!(pl.segments[0].program_date_time, None);
     assert_eq!(
         pl.segments[1]
@@ -91,7 +92,7 @@ fn a_valid_value_leaves_no_diagnostic() {
 #EXT-X-PROGRAM-DATE-TIME:2026-10-02T10:00:00Z\n\
 #EXTINF:6.000,\n\
 s0.m4s\n";
-    let pl = MediaPlaylist::parse(text).expect("parse");
+    let pl = MediaPlaylist::parse(text, &crate::support::limits()).expect("parse");
     assert!(pl.diagnostics.is_empty());
     assert!(pl.segments[0].program_date_time.is_some());
 }
@@ -110,7 +111,7 @@ fn serialize_parse_equality() {
         ..Default::default()
     };
     let out = pl.to_m3u8().unwrap();
-    let parsed = MediaPlaylist::parse(&out).expect("reparse");
+    let parsed = MediaPlaylist::parse(&out, &crate::support::limits()).expect("reparse");
     assert_eq!(parsed, pl);
 }
 
@@ -134,7 +135,7 @@ fn closed_segment_order_is_discontinuity_map_pdt_parts_extinf() {
 #EXT-X-PART:DURATION=0.5,URI=\"p0.m4s\"\n\
 #EXTINF:6.000,\n\
 s0.m4s\n";
-    let pl = MediaPlaylist::parse(text).expect("parse");
+    let pl = MediaPlaylist::parse(text, &crate::support::limits()).expect("parse");
     let out = pl.to_m3u8().unwrap();
     let d = pos(&out, "#EXT-X-DISCONTINUITY");
     let m = pos(&out, "#EXT-X-MAP:");
@@ -142,7 +143,7 @@ s0.m4s\n";
     let p = pos(&out, "#EXT-X-PART:");
     let e = pos(&out, "#EXTINF:");
     assert!(d < m && m < t && t < p && p < e, "order wrong:\n{out}");
-    let parsed = MediaPlaylist::parse(&out).expect("reparse");
+    let parsed = MediaPlaylist::parse(&out, &crate::support::limits()).expect("reparse");
     assert_eq!(parsed.segments, pl.segments);
 }
 
@@ -155,7 +156,7 @@ fn pdt_on_open_segment_precedes_its_first_part() {
 #EXT-X-PART-INF:PART-TARGET=1.0\n\
 #EXT-X-PROGRAM-DATE-TIME:2024-01-01T00:00:00.000Z\n\
 #EXT-X-PART:DURATION=1.0,URI=\"p0.m4s\"\n";
-    let pl = MediaPlaylist::parse(text).expect("parse");
+    let pl = MediaPlaylist::parse(text, &crate::support::limits()).expect("parse");
     let open = pl.open_segment.as_ref().expect("open");
     assert!(open.program_date_time.is_some());
     let out = pl.to_m3u8().unwrap();
@@ -163,7 +164,7 @@ fn pdt_on_open_segment_precedes_its_first_part() {
         pos(&out, "#EXT-X-PROGRAM-DATE-TIME:") < pos(&out, "#EXT-X-PART:"),
         "PDT must precede the open segment's first part:\n{out}"
     );
-    let reparsed = MediaPlaylist::parse(&out).expect("reparse");
+    let reparsed = MediaPlaylist::parse(&out, &crate::support::limits()).expect("reparse");
     assert_eq!(reparsed.open_segment, pl.open_segment);
 }
 

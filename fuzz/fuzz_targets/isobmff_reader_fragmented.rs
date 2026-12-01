@@ -9,7 +9,15 @@ use libfuzzer_sys::fuzz_target;
 /// Caps small enough that a hostile table cannot allocate its way out of the
 /// fuzzer's own budget.
 fn fuzz_limits() -> Limits {
-    Limits { max_depth: 8, max_moov_bytes: 1 << 20, max_samples_per_track: 1 << 16, max_sample_bytes: 1 << 20, max_fragment_bytes: 1 << 20, max_metadata_item_bytes: 1 << 20, ..isobmff_limits::base() }
+    Limits {
+        max_depth: 8,
+        max_moov_bytes: 1 << 20,
+        max_samples_per_track: 1 << 16,
+        max_sample_bytes: 1 << 20,
+        max_fragment_bytes: 1 << 20,
+        max_metadata_item_bytes: 1 << 20,
+        ..isobmff_limits::base()
+    }
 }
 
 /// A hostile file cannot describe more steps than this.

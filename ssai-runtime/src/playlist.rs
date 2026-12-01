@@ -367,6 +367,14 @@ mod tests {
     use crate::error::Error;
     use alloc::format;
 
+    fn test_limits() -> broadcast_hls::limits::Limits {
+        broadcast_hls::limits::Limits {
+            max_playlist_bytes: 4 << 20,
+            max_segments: 1_000_000,
+            max_segment_bytes: 64 << 20,
+        }
+    }
+
     const TAG: &str = "#EXT-X-DATERANGE:";
     use alloc::vec;
     use broadcast_hls::{DecimalSeconds, MediaSegment};
@@ -727,7 +735,7 @@ mod tests {
         let expected = plain.replacen("#EXTINF:", &format!("{line}\n#EXTINF:"), 1);
         assert_eq!(out, expected);
         assert_eq!(out.lines().filter(|l| l.starts_with(TAG)).count(), 1);
-        let reparsed = MediaPlaylist::parse(&out).unwrap();
+        let reparsed = MediaPlaylist::parse(&out, &test_limits()).unwrap();
         assert_eq!(reparsed.segments.len(), 3);
 
         // An injection attempt errors and appends nothing.
@@ -797,7 +805,7 @@ mod tests {
         assert_eq!(out.matches(TAG).count(), 1);
         // The PART-INF header line is not mistaken for a part.
         assert!(out.find("#EXT-X-PART-INF").is_none_or(|i| i < tag), "{out}");
-        MediaPlaylist::parse(&out).expect("the spliced LL playlist parses");
+        MediaPlaylist::parse(&out, &test_limits()).expect("the spliced LL playlist parses");
     }
 
     #[test]

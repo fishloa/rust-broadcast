@@ -366,7 +366,8 @@ impl Rig {
 
     async fn playlist(&self, path: &str) -> MediaPlaylist {
         let text = String::from_utf8(self.ok(path).await).expect("utf8 playlist");
-        MediaPlaylist::parse(&text).unwrap_or_else(|e| panic!("{path} must parse: {e}\n{text}"))
+        MediaPlaylist::parse(&text, &test_harness::limits::hls())
+            .unwrap_or_else(|e| panic!("{path} must parse: {e}\n{text}"))
     }
 }
 
@@ -845,8 +846,8 @@ async fn split_audio_off_leaves_default_route_byte_identical() {
     let a = String::from_utf8(plain.ok("media.m3u8").await).expect("utf8");
     let b = String::from_utf8(declared_only.ok("media.m3u8").await).expect("utf8");
     let (pa, pb) = (
-        MediaPlaylist::parse(&a).expect("plain parses"),
-        MediaPlaylist::parse(&b).expect("declared parses"),
+        MediaPlaylist::parse(&a, &test_harness::limits::hls()).expect("plain parses"),
+        MediaPlaylist::parse(&b, &test_harness::limits::hls()).expect("declared parses"),
     );
     assert_eq!(pa.segments.len(), pb.segments.len());
     for (x, y) in pa.segments.iter().zip(&pb.segments) {
@@ -1160,7 +1161,7 @@ fn derived_decls(n: usize) -> Vec<AudioRenditionDecl> {
 
 async fn master_of(rig: &Rig) -> (String, broadcast_hls::MasterPlaylist) {
     let text = String::from_utf8(rig.ok("master.m3u8").await).expect("utf8");
-    let parsed = broadcast_hls::MasterPlaylist::parse(&text)
+    let parsed = broadcast_hls::MasterPlaylist::parse(&text, &test_harness::limits::hls())
         .unwrap_or_else(|e| panic!("master must parse: {e}\n{text}"));
     (text, parsed)
 }
@@ -1213,7 +1214,8 @@ async fn split_master_parses_round_trips_and_lists_one_variant_per_group() {
     assert_eq!(master.variants[0].audio.as_deref(), Some("aud"));
     let again = master.to_m3u8().expect("serialize");
     assert_eq!(
-        broadcast_hls::MasterPlaylist::parse(&again).expect("reparse"),
+        broadcast_hls::MasterPlaylist::parse(&again, &test_harness::limits::hls())
+            .expect("reparse"),
         master,
         "parse -> serialize -> parse"
     );
@@ -1541,7 +1543,7 @@ async fn split_audio_delta_playlist_keeps_rendition_reports() {
         Some(DECLARED_BPS),
     );
     let text = String::from_utf8(rig.ok("media.m3u8?_HLS_skip=YES").await).expect("utf8");
-    let pl = MediaPlaylist::parse(&text).expect("parse delta");
+    let pl = MediaPlaylist::parse(&text, &test_harness::limits::hls()).expect("parse delta");
     assert!(pl.skip.is_some(), "delta skip info present");
     assert_eq!(pl.rendition_reports.len(), 3, "{text}");
 }
@@ -1558,7 +1560,7 @@ async fn split_audio_blocking_reload_audio_reports_current() {
     let (status, body) = rig.get("audio/a0.m3u8?_HLS_msn=2").await;
     assert_eq!(status, axum::http::StatusCode::OK);
     let text = String::from_utf8(body).expect("utf8");
-    let pl = MediaPlaylist::parse(&text).expect("parse");
+    let pl = MediaPlaylist::parse(&text, &test_harness::limits::hls()).expect("parse");
     assert_eq!(pl.rendition_reports.len(), 3, "{text}");
     let video = served_edge(&rig.playlist("media.m3u8").await);
     let report = pl
@@ -1756,7 +1758,7 @@ async fn split_audio_blocking_reload_returns_when_the_matching_audio_part_exists
     };
     assert_eq!(status, StatusCode::OK);
     let text = String::from_utf8(body).expect("utf8");
-    let audio = MediaPlaylist::parse(&text).expect("parse");
+    let audio = MediaPlaylist::parse(&text, &test_harness::limits::hls()).expect("parse");
     let audio_parts = parts_of(&audio);
     assert!(audio_parts.contains(&target), "{text}");
 

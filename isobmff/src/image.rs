@@ -614,13 +614,13 @@ impl<'a> Parse<'a> for AuxiliaryTypeProperty {
         let version = body[0];
         let flags = full_flags(body)?;
         body = &body[FULLBOX_EXTRA_SIZE..];
-        let mut cursor = 0;
-        let aux_type = crate::box_support::take_c_string(body, &mut cursor, "auxC aux_type")?;
+        let mut cursor = Reader::new(body);
+        let aux_type = crate::box_support::take_c_string(&mut cursor, "auxC aux_type")?;
         Ok(Self {
             version,
             flags,
             aux_type,
-            aux_subtype: body[cursor..].to_vec(),
+            aux_subtype: cursor.rest().to_vec(),
         })
     }
 }

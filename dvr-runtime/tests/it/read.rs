@@ -176,7 +176,12 @@ fn window_none_or_zero_returns_everything() {
 fn a_playlist_without_the_archive_marker_is_not_an_archive() {
     let text = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:2,\np0.m4s\n";
     assert!(matches!(
-        parse_period_playlist(PeriodNum::new(0), ArchiveContainer::Fmp4, text.as_bytes()),
+        parse_period_playlist(
+            PeriodNum::new(0),
+            ArchiveContainer::Fmp4,
+            text.as_bytes(),
+            &test_harness::limits::hls()
+        ),
         Err(PlaylistError::NotAnArchive)
     ));
 }
@@ -185,11 +190,21 @@ fn a_playlist_without_the_archive_marker_is_not_an_archive() {
 fn a_marker_for_another_period_or_container_is_rejected() {
     let golden = test_fixtures::read_to_string("golden/dvr-runtime/p4.m3u8");
     assert!(matches!(
-        parse_period_playlist(PeriodNum::new(5), ArchiveContainer::Fmp4, golden.as_bytes()),
+        parse_period_playlist(
+            PeriodNum::new(5),
+            ArchiveContainer::Fmp4,
+            golden.as_bytes(),
+            &test_harness::limits::hls()
+        ),
         Err(PlaylistError::PeriodMismatch { tag: 4, file: 5 })
     ));
     assert!(matches!(
-        parse_period_playlist(PeriodNum::new(4), ArchiveContainer::Ts, golden.as_bytes()),
+        parse_period_playlist(
+            PeriodNum::new(4),
+            ArchiveContainer::Ts,
+            golden.as_bytes(),
+            &test_harness::limits::hls()
+        ),
         Err(PlaylistError::ContainerMismatch)
     ));
     let other_version = golden.replace("VERSION=1", "VERSION=2");
@@ -197,7 +212,8 @@ fn a_marker_for_another_period_or_container_is_rejected() {
         parse_period_playlist(
             PeriodNum::new(4),
             ArchiveContainer::Fmp4,
-            other_version.as_bytes()
+            other_version.as_bytes(),
+            &test_harness::limits::hls(),
         ),
         Err(PlaylistError::UnsupportedVersion { found: 2 })
     ));
@@ -211,7 +227,8 @@ fn a_sequence_mismatch_and_a_foreign_uri_are_typed() {
         parse_period_playlist(
             PeriodNum::new(4),
             ArchiveContainer::Fmp4,
-            bad_seq.as_bytes()
+            bad_seq.as_bytes(),
+            &test_harness::limits::hls(),
         ),
         Err(PlaylistError::SequenceMismatch { index: 1 })
     ));
@@ -220,7 +237,8 @@ fn a_sequence_mismatch_and_a_foreign_uri_are_typed() {
         parse_period_playlist(
             PeriodNum::new(4),
             ArchiveContainer::Fmp4,
-            foreign.as_bytes()
+            foreign.as_bytes(),
+            &test_harness::limits::hls(),
         ),
         Err(PlaylistError::ForeignUri { index: 0 })
     ));
@@ -232,7 +250,8 @@ fn a_sequence_mismatch_and_a_foreign_uri_are_typed() {
         parse_period_playlist(
             PeriodNum::new(4),
             ArchiveContainer::Fmp4,
-            doubled.as_bytes()
+            doubled.as_bytes(),
+            &test_harness::limits::hls(),
         ),
         Err(PlaylistError::DuplicateTiming { index: 1 })
     ));
@@ -244,7 +263,8 @@ fn a_sequence_mismatch_and_a_foreign_uri_are_typed() {
         parse_period_playlist(
             PeriodNum::new(4),
             ArchiveContainer::Fmp4,
-            malformed.as_bytes()
+            malformed.as_bytes(),
+            &test_harness::limits::hls(),
         ),
         Err(PlaylistError::MalformedTiming { index: 0 | 1 })
     ));
@@ -253,7 +273,12 @@ fn a_sequence_mismatch_and_a_foreign_uri_are_typed() {
         "#EXT-X-GAP\n#EXT-X-RUSTBROADCAST-TIMING:SEQ=121",
     );
     assert!(matches!(
-        parse_period_playlist(PeriodNum::new(4), ArchiveContainer::Fmp4, gap.as_bytes()),
+        parse_period_playlist(
+            PeriodNum::new(4),
+            ArchiveContainer::Fmp4,
+            gap.as_bytes(),
+            &test_harness::limits::hls()
+        ),
         Err(PlaylistError::Unsupported {
             index: 1,
             tag: UnsupportedTag::Gap
@@ -270,7 +295,12 @@ fn a_key_is_reported_at_the_first_keyed_segment() {
         ts_record(2, 200)
     ));
     assert!(matches!(
-        parse_period_playlist(PeriodNum::new(0), ArchiveContainer::Ts, text.as_bytes()),
+        parse_period_playlist(
+            PeriodNum::new(0),
+            ArchiveContainer::Ts,
+            text.as_bytes(),
+            &test_harness::limits::hls()
+        ),
         Err(PlaylistError::Unsupported {
             index: 2,
             tag: UnsupportedTag::Key
@@ -297,8 +327,13 @@ fn torn_tail_every_byte_keeps_exactly_the_complete_records() {
     for cut in header_end..=golden.len() {
         let mut bytes = golden.as_bytes()[..cut].to_vec();
         bytes.extend_from_slice(&[0, 0, 0]);
-        let parsed = parse_period_playlist(PeriodNum::new(4), ArchiveContainer::Fmp4, &bytes)
-            .unwrap_or_else(|e| panic!("cut at {cut}: {e}"));
+        let parsed = parse_period_playlist(
+            PeriodNum::new(4),
+            ArchiveContainer::Fmp4,
+            &bytes,
+            &test_harness::limits::hls(),
+        )
+        .unwrap_or_else(|e| panic!("cut at {cut}: {e}"));
         let complete = uris.iter().filter(|end| **end <= cut).count();
         assert_eq!(
             parsed.segments.len(),
@@ -331,9 +366,13 @@ fn checked_range_rejects_a_span_the_file_cannot_back() {
 #[test]
 fn a_period_playlist_exposes_its_programmes_and_wall_times() {
     let golden = test_fixtures::read_to_string("golden/dvr-runtime/p4.m3u8");
-    let parsed =
-        parse_period_playlist(PeriodNum::new(4), ArchiveContainer::Fmp4, golden.as_bytes())
-            .expect("parses");
+    let parsed = parse_period_playlist(
+        PeriodNum::new(4),
+        ArchiveContainer::Fmp4,
+        golden.as_bytes(),
+        &test_harness::limits::hls(),
+    )
+    .expect("parses");
     assert_eq!(
         parsed.segments[0].wall,
         Some(jiff::Timestamp::from_millisecond(1_716_055_202_000).expect("ts"))
@@ -381,7 +420,12 @@ fn a_record_after_endlist_is_rejected() {
         ts_record(1, 100)
     ));
     assert!(matches!(
-        parse_period_playlist(PeriodNum::new(0), ArchiveContainer::Ts, text.as_bytes()),
+        parse_period_playlist(
+            PeriodNum::new(0),
+            ArchiveContainer::Ts,
+            text.as_bytes(),
+            &test_harness::limits::hls()
+        ),
         Err(PlaylistError::RecordAfterEndlist)
     ));
 }
@@ -393,7 +437,12 @@ fn two_endlists_are_rejected() {
         ts_record(0, 0)
     ));
     assert!(matches!(
-        parse_period_playlist(PeriodNum::new(0), ArchiveContainer::Ts, text.as_bytes()),
+        parse_period_playlist(
+            PeriodNum::new(0),
+            ArchiveContainer::Ts,
+            text.as_bytes(),
+            &test_harness::limits::hls()
+        ),
         Err(PlaylistError::DuplicateEndlist)
     ));
 }
@@ -405,7 +454,12 @@ fn a_key_is_rejected_through_the_typed_decoder() {
         ts_record(0, 0)
     ));
     assert!(matches!(
-        parse_period_playlist(PeriodNum::new(0), ArchiveContainer::Ts, text.as_bytes()),
+        parse_period_playlist(
+            PeriodNum::new(0),
+            ArchiveContainer::Ts,
+            text.as_bytes(),
+            &test_harness::limits::hls()
+        ),
         Err(PlaylistError::Unsupported {
             index: 0,
             tag: UnsupportedTag::Key
@@ -432,19 +486,12 @@ fn assert_reparses(bytes: &[u8]) -> (MediaPlaylist, String) {
     let options = ParseOptions::default().with_segment_scoped_tag(
         CustomTagName::new("EXT-X-RUSTBROADCAST-TIMING").expect("a tag name"),
     );
-    let parsed = MediaPlaylist::parse_with_options(
-        text,
-        &broadcast_hls::limits::Limits::default(),
-        &options,
-    )
-    .expect("the text parses through broadcast-hls");
+    let parsed = MediaPlaylist::parse_with_options(text, &test_harness::limits::hls(), &options)
+        .expect("the text parses through broadcast-hls");
     let rendered = parsed.to_m3u8().expect("the parsed playlist renders");
-    let again = MediaPlaylist::parse_with_options(
-        &rendered,
-        &broadcast_hls::limits::Limits::default(),
-        &options,
-    )
-    .unwrap_or_else(|e| panic!("a rendered playlist parses back: {e}\n{rendered}"));
+    let again =
+        MediaPlaylist::parse_with_options(&rendered, &test_harness::limits::hls(), &options)
+            .unwrap_or_else(|e| panic!("a rendered playlist parses back: {e}\n{rendered}"));
     let tags_of = |playlist: &MediaPlaylist| -> Vec<Vec<String>> {
         let mut tags: Vec<Vec<String>> = playlist
             .segments
@@ -503,8 +550,13 @@ fn untimed_middle() -> String {
 #[test]
 fn an_untimed_segment_between_timed_ones_is_read_and_reported() {
     let text = untimed_middle();
-    let parsed = parse_period_playlist(PeriodNum::new(4), ArchiveContainer::Fmp4, text.as_bytes())
-        .expect("an untimed segment is readable");
+    let parsed = parse_period_playlist(
+        PeriodNum::new(4),
+        ArchiveContainer::Fmp4,
+        text.as_bytes(),
+        &test_harness::limits::hls(),
+    )
+    .expect("an untimed segment is readable");
     assert_eq!(parsed.untimed_segments, 1);
     let [first, middle, last] = parsed.segments.as_slice() else {
         panic!("three segments, got {:?}", parsed.segments);
@@ -527,8 +579,13 @@ fn an_untimed_segment_between_timed_ones_is_read_and_reported() {
 #[test]
 fn catch_up_plans_over_an_untimed_segment() {
     let text = untimed_middle();
-    let parsed = parse_period_playlist(PeriodNum::new(4), ArchiveContainer::Fmp4, text.as_bytes())
-        .expect("readable");
+    let parsed = parse_period_playlist(
+        PeriodNum::new(4),
+        ArchiveContainer::Fmp4,
+        text.as_bytes(),
+        &test_harness::limits::hls(),
+    )
+    .expect("readable");
     let planned = merge::<u8>(&parsed.segments, &[]);
     let seqs: Vec<u32> = planned.iter().map(|s| s.seq.value()).collect();
     assert_eq!(seqs, [120, 121, 122]);

@@ -50,7 +50,7 @@ pub fn pull_limits() -> dash_runtime::client::PullLimits {
     dash_runtime::client::PullLimits {
         policy: broadcast_net::abr::Policy::default(),
         preferred_audio_language: None,
-        limits: broadcast_dash::limits::Limits::default(),
+        limits: crate::limits::dash(),
         isobmff_limits: crate::collect::isobmff_limits(),
         max_segment_bytes: MAX_SEGMENT_BYTES,
         max_inflight_segments: MAX_INFLIGHT_SEGMENTS,

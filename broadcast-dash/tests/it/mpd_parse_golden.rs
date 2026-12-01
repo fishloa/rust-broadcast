@@ -8,7 +8,6 @@
 use super::corpus;
 use broadcast_dash::Mpd;
 use broadcast_dash::error::MpdError;
-use broadcast_dash::limits::Limits;
 
 const GOLDEN: &str = "golden/dash/mpd-parse.golden";
 const PUBLIC_PREFIX: &str = "fixtures/";
@@ -16,7 +15,7 @@ const PRIVATE_PREFIX: &str = "private/";
 const REGENERATE: &str = "REGENERATE_MPD_PARSE_GOLDEN";
 
 fn recorded(name: &str, text: &[u8]) -> String {
-    let parsed: Result<Mpd, MpdError> = Mpd::parse_with(text, &Limits::default());
+    let parsed: Result<Mpd, MpdError> = Mpd::parse(text, &crate::support::limits());
     format!("{name}\n{parsed:#?}\n")
 }
 

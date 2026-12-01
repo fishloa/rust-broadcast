@@ -40,9 +40,9 @@ use crate::error::{Error, Result};
 use crate::nalu_types::{HevcNalArray, HevcNalUnit, VALID_LENGTH_SIZES};
 use alloc::vec::Vec;
 use broadcast_core::error::InvalidValue;
-use broadcast_core::len::{need_in, need_out};
+use broadcast_core::len::need_out;
 use broadcast_core::reserved::ReservedOnes;
-use broadcast_core::wire::{read_u8, read_u16, read_u32, read_u48};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 use core::fmt;
 
@@ -160,34 +160,30 @@ const NAL_UNIT_TYPE_MASK: u8 = 0x3F;
 /// Read `count` NAL unit arrays (`array_completeness`, reserved, `NAL_unit_type`,
 /// `numNalus`, then each `nalUnitLength`-prefixed unit) — the loop the HEVC
 /// (§8.3.3.1.2) and L-HEVC (§9.4.3) records share.
-pub(crate) fn parse_nal_arrays(
-    bytes: &[u8],
-    cursor: &mut usize,
-    count: usize,
-) -> Result<Vec<HevcNalArray>> {
+pub(crate) fn parse_nal_arrays(cursor: &mut Reader<'_>, count: usize) -> Result<Vec<HevcNalArray>> {
     // The counts are untrusted wire data: pre-allocate no more than the
     // remaining body could hold (audit r04-O4).
     let mut arrays = Vec::with_capacity(bounded_entry_count(
-        bytes.len().saturating_sub(*cursor),
+        cursor.remaining(),
         ARRAY_MIN_LEN,
         count,
     ));
     for _ in 0..count {
-        let b_arr = read_u8(bytes, cursor, "NAL array header")?;
+        let b_arr = cursor.u8("NAL array header")?;
         let array_completeness = (b_arr >> ARRAY_COMPLETENESS_SHIFT) != 0;
         let reserved = (b_arr >> ARRAY_RESERVED_SHIFT) & ARRAY_RESERVED_MASK != 0;
         let nal_unit_type = b_arr & NAL_UNIT_TYPE_MASK;
-        let num_nalus = read_u16(bytes, cursor, "numNalus")? as usize;
+        let num_nalus = cursor.u16("numNalus")? as usize;
         let mut nalus = Vec::with_capacity(bounded_entry_count(
-            bytes.len().saturating_sub(*cursor),
+            cursor.remaining(),
             NALU_MIN_LEN,
             num_nalus,
         ));
         for _ in 0..num_nalus {
-            let nal_unit_len = read_u16(bytes, cursor, "nalUnitLength")? as usize;
-            need_in(bytes, *cursor + nal_unit_len, "HEVC nalUnit")?;
-            nalus.push(HevcNalUnit(bytes[*cursor..*cursor + nal_unit_len].to_vec()));
-            *cursor += nal_unit_len;
+            let nal_unit_len = cursor.u16("nalUnitLength")? as usize;
+            nalus.push(HevcNalUnit(
+                cursor.bytes(nal_unit_len, "HEVC nalUnit")?.to_vec(),
+            ));
         }
         arrays.push(HevcNalArray {
             array_completeness,
@@ -253,59 +249,59 @@ impl<'a> Parse<'a> for HEVCDecoderConfigurationRecord {
 
 impl HEVCDecoderConfigurationRecord {
     pub(crate) fn parse_with_reserved(bytes: &[u8]) -> Result<(Self, HvcCReserved)> {
-        let mut cursor = 0usize;
+        let mut cursor = Reader::new(bytes);
 
         // configurationVersion (8)
-        let configuration_version = read_u8(bytes, &mut cursor, "HEVC configurationVersion")?;
+        let configuration_version = cursor.u8("HEVC configurationVersion")?;
 
         // general_profile_space(2) + general_tier_flag(1) + general_profile_idc(5)
-        let b1 = read_u8(bytes, &mut cursor, "general_profile_space/tier/idc")?;
+        let b1 = cursor.u8("general_profile_space/tier/idc")?;
         let general_profile_space = (b1 >> PROFILE_SPACE_SHIFT) & PROFILE_SPACE_MASK;
         let general_tier_flag = ((b1 >> TIER_FLAG_SHIFT) & TIER_FLAG_MASK) != 0;
         let general_profile_idc = b1 & PROFILE_IDC_MASK;
 
         // general_profile_compatibility_flags (32)
         let general_profile_compatibility_flags =
-            read_u32(bytes, &mut cursor, "general_profile_compatibility_flags")?;
+            cursor.u32("general_profile_compatibility_flags")?;
 
         // general_constraint_indicator_flags (48)
         let general_constraint_indicator_flags =
-            read_u48(bytes, &mut cursor, "general_constraint_indicator_flags")?;
+            cursor.u48("general_constraint_indicator_flags")?;
 
         // general_level_idc (8)
-        let general_level_idc = read_u8(bytes, &mut cursor, "general_level_idc")?;
+        let general_level_idc = cursor.u8("general_level_idc")?;
 
         // reserved(4) + min_spatial_segmentation_idc(12)
-        let msid_bytes = read_u16(bytes, &mut cursor, "min_spatial_segmentation_idc")?;
+        let msid_bytes = cursor.u16("min_spatial_segmentation_idc")?;
         let reserved_msid =
             (msid_bytes >> MIN_SPATIAL_SEGMENTATION_SHIFT) & MIN_SPATIAL_SEGMENTATION_RESERVED_MASK;
         let min_spatial_segmentation_idc = msid_bytes & MIN_SPATIAL_SEGMENTATION_MASK;
 
         // reserved(6) + parallelismType(2)
-        let b_pt = read_u8(bytes, &mut cursor, "parallelismType")?;
+        let b_pt = cursor.u8("parallelismType")?;
         let reserved_pt = (b_pt >> PARALLELISM_SHIFT) & PARALLELISM_RESERVED_MASK;
         let parallelism_type = b_pt & PARALLELISM_MASK;
 
         // reserved(6) + chroma_format_idc(2)
-        let b_cf = read_u8(bytes, &mut cursor, "chroma_format_idc")?;
+        let b_cf = cursor.u8("chroma_format_idc")?;
         let reserved_cf = (b_cf >> CHROMA_FORMAT_SHIFT) & CHROMA_FORMAT_RESERVED_MASK;
         let chroma_format_idc = b_cf & CHROMA_FORMAT_MASK;
 
         // reserved(5) + bit_depth_luma_minus8(3)
-        let b_bdl = read_u8(bytes, &mut cursor, "bit_depth_luma_minus8")?;
+        let b_bdl = cursor.u8("bit_depth_luma_minus8")?;
         let reserved_bdl = (b_bdl >> BIT_DEPTH_SHIFT) & BIT_DEPTH_RESERVED_MASK;
         let bit_depth_luma_minus8 = b_bdl & BIT_DEPTH_MASK;
 
         // reserved(5) + bit_depth_chroma_minus8(3)
-        let b_bdc = read_u8(bytes, &mut cursor, "bit_depth_chroma_minus8")?;
+        let b_bdc = cursor.u8("bit_depth_chroma_minus8")?;
         let reserved_bdc = (b_bdc >> BIT_DEPTH_SHIFT) & BIT_DEPTH_RESERVED_MASK;
         let bit_depth_chroma_minus8 = b_bdc & BIT_DEPTH_MASK;
 
         // avgFrameRate (16)
-        let avg_frame_rate = read_u16(bytes, &mut cursor, "avgFrameRate")?;
+        let avg_frame_rate = cursor.u16("avgFrameRate")?;
 
         // constantFrameRate(2) + numTemporalLayers(3) + temporalIdNested(1) + lengthSizeMinusOne(2)
-        let b_cfr = read_u8(bytes, &mut cursor, "constantFrameRate/temporal")?;
+        let b_cfr = cursor.u8("constantFrameRate/temporal")?;
         let constant_frame_rate = (b_cfr >> CONSTANT_FRAME_RATE_SHIFT) & CONSTANT_FRAME_RATE_MASK;
         let num_temporal_layers = (b_cfr >> NUM_TEMPORAL_LAYERS_SHIFT) & NUM_TEMPORAL_LAYERS_MASK;
         let temporal_id_nested =
@@ -320,9 +316,9 @@ impl HEVCDecoderConfigurationRecord {
         }
 
         // numOfArrays (8)
-        let num_arrays = read_u8(bytes, &mut cursor, "numOfArrays")? as usize;
+        let num_arrays = cursor.u8("numOfArrays")? as usize;
 
-        let arrays = parse_nal_arrays(bytes, &mut cursor, num_arrays)?;
+        let arrays = parse_nal_arrays(&mut cursor, num_arrays)?;
 
         let reserved = HvcCReserved::new(
             ReservedOnes::from_bits(u64::from(reserved_msid)),

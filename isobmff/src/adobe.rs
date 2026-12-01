@@ -23,7 +23,7 @@ use alloc::vec::Vec;
 
 use broadcast_core::bits::{BitReader, BitWriter};
 use broadcast_core::len::{fit_u8, fit_u16, fit_u32, need_out};
-use broadcast_core::wire::{Reader, take};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{
@@ -130,8 +130,8 @@ impl AdobeString {
         self.terminated
     }
 
-    fn read(bytes: &[u8], cursor: &mut usize, what: &'static str) -> Result<Self> {
-        let (value, terminated) = take_c_string_terminated(bytes, cursor, what)?;
+    fn read(cursor: &mut Reader<'_>, what: &'static str) -> Result<Self> {
+        let (value, terminated) = take_c_string_terminated(cursor, what)?;
         Ok(Self { value, terminated })
     }
 
@@ -148,13 +148,12 @@ impl AdobeString {
 }
 
 fn read_strings(
-    body: &[u8],
-    cursor: &mut usize,
+    cursor: &mut Reader<'_>,
     count: usize,
     what: &'static str,
 ) -> Result<Vec<AdobeString>> {
     (0..count)
-        .map(|_| AdobeString::read(body, cursor, what))
+        .map(|_| AdobeString::read(cursor, what))
         .collect()
 }
 
@@ -520,15 +519,15 @@ impl<'a> Parse<'a> for EncryptionInfoBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "aeib";
         let (version, flags, body) = full_box_body(bytes, &AEIB, what)?;
-        let mut cursor = 0usize;
-        let encryption_algorithm = AdobeString::read(body, &mut cursor, what)?;
-        let key_length = take(body, &mut cursor, U8_LEN, what)?[0];
+        let mut cursor = Reader::new(body);
+        let encryption_algorithm = AdobeString::read(&mut cursor, what)?;
+        let key_length = cursor.u8(what)?;
         Ok(Self {
             version,
             flags,
             encryption_algorithm,
             key_length,
-            trailing: body[cursor..].to_vec(),
+            trailing: cursor.rest().to_vec(),
         })
     }
 }
@@ -599,11 +598,11 @@ impl<'a> Parse<'a> for FlashAccessParamsBox {
         if item.four_cc() != FLXS {
             return Err(Error::InvalidInput(what));
         }
-        let mut cursor = 0usize;
-        let fmrms_v2_metadata = AdobeString::read(item.body, &mut cursor, what)?;
+        let mut cursor = Reader::new(item.body);
+        let fmrms_v2_metadata = AdobeString::read(&mut cursor, what)?;
         Ok(Self {
             fmrms_v2_metadata,
-            trailing: item.body[cursor..].to_vec(),
+            trailing: cursor.rest().to_vec(),
         })
     }
 }
@@ -961,16 +960,11 @@ impl<'a> Parse<'a> for SegmentRunTableBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "asrt";
         let (version, flags, body) = full_box_body(bytes, &ASRT, what)?;
-        let mut cursor = 0usize;
-        let quality_count = usize::from(take(body, &mut cursor, U8_LEN, what)?[0]);
-        let quality_segment_url_modifiers = read_strings(body, &mut cursor, quality_count, what)?;
-        let count = Reader::at(take(body, &mut cursor, U32_LEN, what)?, 0).u32("count")? as usize;
-        let rows = take(
-            body,
-            &mut cursor,
-            count.saturating_mul(SEGMENT_RUN_ENTRY_LEN),
-            what,
-        )?;
+        let mut cursor = Reader::new(body);
+        let quality_count = usize::from(cursor.u8(what)?);
+        let quality_segment_url_modifiers = read_strings(&mut cursor, quality_count, what)?;
+        let count = cursor.u32("count")? as usize;
+        let rows = cursor.bytes(count.saturating_mul(SEGMENT_RUN_ENTRY_LEN), what)?;
         let entries = rows
             .chunks_exact(SEGMENT_RUN_ENTRY_LEN)
             .map(|row| {
@@ -985,7 +979,7 @@ impl<'a> Parse<'a> for SegmentRunTableBox {
             flags,
             quality_segment_url_modifiers,
             entries,
-            trailing: body[cursor..].to_vec(),
+            trailing: cursor.rest().to_vec(),
         })
     }
 }
@@ -1174,23 +1168,22 @@ impl<'a> Parse<'a> for FragmentRunTableBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "afrt";
         let (version, flags, body) = full_box_body(bytes, &AFRT, what)?;
-        let mut cursor = 0usize;
-        let time_scale =
-            Reader::at(take(body, &mut cursor, U32_LEN, what)?, 0).u32("time_scale")?;
-        let quality_count = usize::from(take(body, &mut cursor, U8_LEN, what)?[0]);
-        let quality_segment_url_modifiers = read_strings(body, &mut cursor, quality_count, what)?;
-        let count = Reader::at(take(body, &mut cursor, U32_LEN, what)?, 0).u32("count")? as usize;
-        if count.saturating_mul(FRAGMENT_RUN_ENTRY_MIN_LEN) > body.len() - cursor {
+        let mut cursor = Reader::new(body);
+        let time_scale = cursor.u32("time_scale")?;
+        let quality_count = usize::from(cursor.u8(what)?);
+        let quality_segment_url_modifiers = read_strings(&mut cursor, quality_count, what)?;
+        let count = cursor.u32("count")? as usize;
+        if count.saturating_mul(FRAGMENT_RUN_ENTRY_MIN_LEN) > cursor.remaining() {
             return Err(Error::InvalidInput(
                 "afrt FragmentRunEntryCount exceeds the box",
             ));
         }
         let mut entries = Vec::with_capacity(count);
         for _ in 0..count {
-            let row = take(body, &mut cursor, FRAGMENT_RUN_ENTRY_MIN_LEN, what)?;
+            let row = cursor.bytes(FRAGMENT_RUN_ENTRY_MIN_LEN, what)?;
             let fragment_duration = Reader::at(row, U32_LEN + U64_LEN).u32("fragment_duration")?;
             let discontinuity_indicator = if fragment_duration == 0 {
-                Some(take(body, &mut cursor, U8_LEN, what)?[0])
+                Some(cursor.u8(what)?)
             } else {
                 None
             };
@@ -1208,7 +1201,7 @@ impl<'a> Parse<'a> for FragmentRunTableBox {
             time_scale,
             quality_segment_url_modifiers,
             entries,
-            trailing: body[cursor..].to_vec(),
+            trailing: cursor.rest().to_vec(),
         })
     }
 }
@@ -1272,21 +1265,15 @@ impl Serialize for FragmentRunTableBox {
 }
 
 /// Read `count` boxes of type `T` laid end to end.
-fn read_boxes<T>(
-    body: &[u8],
-    cursor: &mut usize,
-    count: usize,
-    what: &'static str,
-) -> Result<Vec<T>>
+fn read_boxes<T>(cursor: &mut Reader<'_>, count: usize, what: &'static str) -> Result<Vec<T>>
 where
     T: for<'b> Parse<'b, Error = Error>,
 {
     let mut out = Vec::new();
     for _ in 0..count {
-        let rest = body.get(*cursor..).ok_or(Error::InvalidInput(what))?;
-        let item = parse_box(rest)?.0;
+        let item = parse_box(cursor.clone().rest())?.0;
         out.push(T::parse(item.bytes)?);
-        *cursor += item.bytes.len();
+        cursor.skip(item.bytes.len(), what)?;
     }
     Ok(out)
 }
@@ -1467,10 +1454,9 @@ impl<'a> Parse<'a> for BootstrapInfoBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "abst";
         let (version, flags, body) = full_box_body(bytes, &ABST, what)?;
-        let mut cursor = 0usize;
-        let bootstrap_info_version =
-            Reader::at(take(body, &mut cursor, U32_LEN, what)?, 0).u32("bootstrap_info_version")?;
-        let mut bits = BitReader::new(take(body, &mut cursor, U8_LEN, what)?);
+        let mut cursor = Reader::new(body);
+        let bootstrap_info_version = cursor.u32("bootstrap_info_version")?;
+        let mut bits = BitReader::new(cursor.bytes(U8_LEN, what)?);
         let profile = narrow_u8(
             bits.read_bits(PROFILE_BITS, "profile")
                 .map_err(bit_error(what))?,
@@ -1483,23 +1469,20 @@ impl<'a> Parse<'a> for BootstrapInfoBox {
                 .map_err(bit_error(what))?,
             what,
         )?;
-        let time_scale =
-            Reader::at(take(body, &mut cursor, U32_LEN, what)?, 0).u32("time_scale")?;
-        let current_media_time =
-            Reader::at(take(body, &mut cursor, U64_LEN, what)?, 0).u64("current_media_time")?;
-        let smpte_time_code_offset =
-            Reader::at(take(body, &mut cursor, U64_LEN, what)?, 0).u64("smpte_time_code_offset")?;
-        let movie_identifier = AdobeString::read(body, &mut cursor, what)?;
-        let server_count = usize::from(take(body, &mut cursor, U8_LEN, what)?[0]);
-        let server_entries = read_strings(body, &mut cursor, server_count, what)?;
-        let quality_count = usize::from(take(body, &mut cursor, U8_LEN, what)?[0]);
-        let quality_entries = read_strings(body, &mut cursor, quality_count, what)?;
-        let drm_data = AdobeString::read(body, &mut cursor, what)?;
-        let meta_data = AdobeString::read(body, &mut cursor, what)?;
-        let segment_count = usize::from(take(body, &mut cursor, U8_LEN, what)?[0]);
-        let segment_run_tables = read_boxes(body, &mut cursor, segment_count, what)?;
-        let fragment_count = usize::from(take(body, &mut cursor, U8_LEN, what)?[0]);
-        let fragment_run_tables = read_boxes(body, &mut cursor, fragment_count, what)?;
+        let time_scale = cursor.u32("time_scale")?;
+        let current_media_time = cursor.u64("current_media_time")?;
+        let smpte_time_code_offset = cursor.u64("smpte_time_code_offset")?;
+        let movie_identifier = AdobeString::read(&mut cursor, what)?;
+        let server_count = usize::from(cursor.u8(what)?);
+        let server_entries = read_strings(&mut cursor, server_count, what)?;
+        let quality_count = usize::from(cursor.u8(what)?);
+        let quality_entries = read_strings(&mut cursor, quality_count, what)?;
+        let drm_data = AdobeString::read(&mut cursor, what)?;
+        let meta_data = AdobeString::read(&mut cursor, what)?;
+        let segment_count = usize::from(cursor.u8(what)?);
+        let segment_run_tables = read_boxes(&mut cursor, segment_count, what)?;
+        let fragment_count = usize::from(cursor.u8(what)?);
+        let fragment_run_tables = read_boxes(&mut cursor, fragment_count, what)?;
         Ok(Self {
             version,
             flags,
@@ -1518,7 +1501,7 @@ impl<'a> Parse<'a> for BootstrapInfoBox {
             meta_data,
             segment_run_tables,
             fragment_run_tables,
-            trailing: body[cursor..].to_vec(),
+            trailing: cursor.rest().to_vec(),
         })
     }
 }
@@ -1816,21 +1799,19 @@ impl FragmentRandomAccessBox {
         if self.long_offsets { U64_LEN } else { U32_LEN }
     }
 
-    fn read_id(&self, body: &[u8], cursor: &mut usize, what: &'static str) -> Result<u32> {
-        let field = take(body, cursor, self.id_len(), what)?;
+    fn read_id(&self, cursor: &mut Reader<'_>, what: &'static str) -> Result<u32> {
         Ok(if self.long_ids {
-            Reader::at(field, 0).u32("field")?
+            cursor.u32(what)?
         } else {
-            u32::from(Reader::at(field, 0).u16("field")?)
+            u32::from(cursor.u16(what)?)
         })
     }
 
-    fn read_offset(&self, body: &[u8], cursor: &mut usize, what: &'static str) -> Result<u64> {
-        let field = take(body, cursor, self.offset_len(), what)?;
+    fn read_offset(&self, cursor: &mut Reader<'_>, what: &'static str) -> Result<u64> {
         Ok(if self.long_offsets {
-            Reader::at(field, 0).u64("field")?
+            cursor.u64(what)?
         } else {
-            u64::from(Reader::at(field, 0).u32("field")?)
+            u64::from(cursor.u32(what)?)
         })
     }
 
@@ -1873,8 +1854,8 @@ impl<'a> Parse<'a> for FragmentRandomAccessBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "afra";
         let (version, flags, body) = full_box_body(bytes, &AFRA, what)?;
-        let mut cursor = 0usize;
-        let mut bits = BitReader::new(take(body, &mut cursor, U8_LEN, what)?);
+        let mut cursor = Reader::new(body);
+        let mut bits = BitReader::new(cursor.bytes(U8_LEN, what)?);
         let long_ids = bits.read_bool("long_ids").map_err(bit_error(what))?;
         let long_offsets = bits.read_bool("long_offsets").map_err(bit_error(what))?;
         let global_entries_present = bits
@@ -1885,8 +1866,7 @@ impl<'a> Parse<'a> for FragmentRandomAccessBox {
                 .map_err(bit_error(what))?,
             what,
         )?;
-        let time_scale =
-            Reader::at(take(body, &mut cursor, U32_LEN, what)?, 0).u32("time_scale")?;
+        let time_scale = cursor.u32("time_scale")?;
         let mut shell = Self {
             version,
             flags,
@@ -1899,32 +1879,31 @@ impl<'a> Parse<'a> for FragmentRandomAccessBox {
             global_entries: Vec::new(),
             trailing: Vec::new(),
         };
-        let count = Reader::at(take(body, &mut cursor, U32_LEN, what)?, 0).u32("count")? as usize;
-        if count.saturating_mul(U64_LEN + shell.offset_len()) > body.len() - cursor {
+        let count = cursor.u32("count")? as usize;
+        if count.saturating_mul(U64_LEN + shell.offset_len()) > cursor.remaining() {
             return Err(Error::InvalidInput("afra EntryCount exceeds the box"));
         }
         let mut entries = Vec::with_capacity(count);
         for _ in 0..count {
-            let time = Reader::at(take(body, &mut cursor, U64_LEN, what)?, 0).u64("time")?;
-            let offset = shell.read_offset(body, &mut cursor, what)?;
+            let time = cursor.u64("time")?;
+            let offset = shell.read_offset(&mut cursor, what)?;
             entries.push(AfraEntry::new(time, offset));
         }
         let mut global_entries = Vec::new();
         if global_entries_present {
-            let count =
-                Reader::at(take(body, &mut cursor, U32_LEN, what)?, 0).u32("count")? as usize;
+            let count = cursor.u32("count")? as usize;
             let min =
                 U64_LEN + shell.id_len() + shell.id_len() + shell.offset_len() + shell.offset_len();
-            if count.saturating_mul(min) > body.len() - cursor {
+            if count.saturating_mul(min) > cursor.remaining() {
                 return Err(Error::InvalidInput("afra GlobalEntryCount exceeds the box"));
             }
             global_entries.reserve(count);
             for _ in 0..count {
-                let time = Reader::at(take(body, &mut cursor, U64_LEN, what)?, 0).u64("time")?;
-                let segment = shell.read_id(body, &mut cursor, what)?;
-                let fragment = shell.read_id(body, &mut cursor, what)?;
-                let afra_offset = shell.read_offset(body, &mut cursor, what)?;
-                let offset_from_afra = shell.read_offset(body, &mut cursor, what)?;
+                let time = cursor.u64("time")?;
+                let segment = shell.read_id(&mut cursor, what)?;
+                let fragment = shell.read_id(&mut cursor, what)?;
+                let afra_offset = shell.read_offset(&mut cursor, what)?;
+                let offset_from_afra = shell.read_offset(&mut cursor, what)?;
                 global_entries.push(GlobalAfraEntry::new(
                     time,
                     segment,
@@ -1936,7 +1915,7 @@ impl<'a> Parse<'a> for FragmentRandomAccessBox {
         }
         shell.entries = entries;
         shell.global_entries = global_entries;
-        shell.trailing = body[cursor..].to_vec();
+        shell.trailing = cursor.rest().to_vec();
         Ok(shell)
     }
 }

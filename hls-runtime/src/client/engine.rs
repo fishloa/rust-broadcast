@@ -1083,8 +1083,7 @@ impl HlsClient {
     pub fn on_playlist(&mut self, bytes: &[u8]) -> Result<()> {
         let text = core::str::from_utf8(bytes)?;
         if PlaylistKind::of(text) == PlaylistKind::Multivariant {
-            let master =
-                MasterPlaylist::parse_with(text, &self.limits).map_err(Self::playlist_error)?;
+            let master = MasterPlaylist::parse(text, &self.limits).map_err(Self::playlist_error)?;
             if !master.defines.is_empty() {
                 return Err(Error::UnsupportedDefine);
             }
@@ -1159,8 +1158,7 @@ impl HlsClient {
                 }));
             return Ok(());
         }
-        let playlist =
-            MediaPlaylist::parse_with(text, &self.limits).map_err(Self::playlist_error)?;
+        let playlist = MediaPlaylist::parse(text, &self.limits).map_err(Self::playlist_error)?;
         if !playlist.defines.is_empty() {
             return Err(Error::UnsupportedDefine);
         }
@@ -3535,7 +3533,7 @@ mod tests {
             Url::parse(url).expect("test URL"),
             core::num::NonZeroUsize::MAX,
             test_harness::collect::ts_limits(),
-            Limits::default(),
+            test_harness::limits::hls(),
             tests_bounds(),
             test_harness::isobmff_limits(),
         )
@@ -4298,7 +4296,7 @@ mod tests {
     fn client_limits_bound_playlist_and_resource_bodies() {
         let text = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\nseg.ts\n\
                     #EXT-X-ENDLIST\n";
-        let mut limits = Limits::default();
+        let mut limits = test_harness::limits::hls();
         limits.max_playlist_bytes = 16;
         let mut client = HlsClient::new(config("http://example.com/p.m3u8").with_limits(limits));
         assert!(matches!(
@@ -4311,7 +4309,7 @@ mod tests {
 
         let two = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\nseg0.ts\n\
                    #EXTINF:2.0,\nseg1.ts\n#EXT-X-ENDLIST\n";
-        let mut limits = Limits::default();
+        let mut limits = test_harness::limits::hls();
         limits.max_segments = 1;
         let mut client = HlsClient::new(config("http://example.com/p.m3u8").with_limits(limits));
         assert!(matches!(
@@ -4323,7 +4321,7 @@ mod tests {
         ));
 
         let master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n";
-        let mut limits = Limits::default();
+        let mut limits = test_harness::limits::hls();
         limits.max_playlist_bytes = 16;
         let mut client =
             HlsClient::new(config("http://example.com/master.m3u8").with_limits(limits));
@@ -4332,7 +4330,7 @@ mod tests {
             Err(Error::PlaylistTooLarge { .. })
         ));
 
-        let mut limits = Limits::default();
+        let mut limits = test_harness::limits::hls();
         limits.max_segment_bytes = 4;
         let mut client = HlsClient::new(config("http://example.com/p.m3u8").with_limits(limits));
         client
@@ -4766,7 +4764,7 @@ mod tests {
     // is requestable again.
     #[test]
     fn resource_body_cap_boundary_is_inclusive() {
-        let mut limits = Limits::default();
+        let mut limits = test_harness::limits::hls();
         limits.max_segment_bytes = 400;
         let mut client = HlsClient::new(config("http://example.com/p.m3u8").with_limits(limits));
         client
@@ -4780,7 +4778,7 @@ mod tests {
             .expect("a body of exactly max_segment_bytes is accepted");
         assert_eq!(client.pending_demux.len(), 1);
 
-        let mut limits = Limits::default();
+        let mut limits = test_harness::limits::hls();
         limits.max_segment_bytes = 400;
         let mut client = HlsClient::new(config("http://example.com/p.m3u8").with_limits(limits));
         client
@@ -4813,7 +4811,7 @@ mod tests {
         let id = |msn: u64| ResourceId::Segment {
             msn: broadcast_hls::MediaSequence::new(msn),
         };
-        let mut limits = Limits::default();
+        let mut limits = test_harness::limits::hls();
         limits.max_segment_bytes = MAX_PENDING_KEYED_BYTES + 1;
         let mut client = HlsClient::new(config("http://example.com/p.m3u8").with_limits(limits));
         client
@@ -4846,7 +4844,7 @@ mod tests {
             "{err:?}"
         );
 
-        let mut limits = Limits::default();
+        let mut limits = test_harness::limits::hls();
         limits.max_segment_bytes = MAX_PENDING_KEYED_BYTES + 1;
         let mut client = HlsClient::new(config("http://example.com/p.m3u8").with_limits(limits));
         client
@@ -4873,7 +4871,7 @@ mod tests {
         let id = |msn: u64| ResourceId::Segment {
             msn: broadcast_hls::MediaSequence::new(msn),
         };
-        let mut limits = Limits::default();
+        let mut limits = test_harness::limits::hls();
         limits.max_segment_bytes = MAX_PENDING_DEMUX_BYTES + 1;
         let mut client = HlsClient::new(config("http://example.com/p.m3u8").with_limits(limits));
         client
@@ -4906,7 +4904,7 @@ mod tests {
             "{err:?}"
         );
 
-        let mut limits = Limits::default();
+        let mut limits = test_harness::limits::hls();
         limits.max_segment_bytes = MAX_PENDING_DEMUX_BYTES + 1;
         let mut client = HlsClient::new(config("http://example.com/p.m3u8").with_limits(limits));
         client

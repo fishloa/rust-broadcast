@@ -91,7 +91,7 @@ fn spec_media_playlist_computed_version_matches_the_authors_declaration() {
         let Some(text) = read_spec_fixture(name) else {
             return;
         };
-        let pl = MediaPlaylist::parse(&text)
+        let pl = MediaPlaylist::parse(&text, &crate::support::limits())
             .unwrap_or_else(|e| panic!("spec fixture {name} must parse: {e}"));
         assert_eq!(
             pl.computed_version(),
@@ -109,7 +109,7 @@ fn spec_multivariant_playlist_computed_version_matches_the_authors_declaration()
         let Some(text) = read_spec_fixture(name) else {
             return;
         };
-        let pl = MasterPlaylist::parse(&text)
+        let pl = MasterPlaylist::parse(&text, &crate::support::limits())
             .unwrap_or_else(|e| panic!("spec fixture {name} must parse: {e}"));
         assert_eq!(
             pl.computed_version(),
@@ -178,7 +178,7 @@ fn abridged_spec_fixtures_do_not_parse_because_the_rfc_elides_them() {
              a literal `...` line — that line must actually be there"
         );
         assert!(
-            MediaPlaylist::parse(&text).is_err(),
+            MediaPlaylist::parse(&text, &crate::support::limits()).is_err(),
             "{name} is excluded on the grounds that it cannot parse; if it \
              now parses, re-evaluate whether it belongs in the compared set"
         );
@@ -246,7 +246,7 @@ const HANDBUILT_MEDIA_VERSIONS: &[(&str, Option<u8>, &str)] = &[
 fn handbuilt_multivariant_computed_version_matches_the_manifest_derivation() {
     for (name, expected, why) in HANDBUILT_MULTIVARIANT_VERSIONS {
         let text = read_handbuilt_fixture(name);
-        let pl = MasterPlaylist::parse(&text)
+        let pl = MasterPlaylist::parse(&text, &crate::support::limits())
             .unwrap_or_else(|e| panic!("handbuilt fixture {name} must parse: {e}"));
         assert_eq!(
             pl.computed_version(),
@@ -262,7 +262,7 @@ fn handbuilt_multivariant_computed_version_matches_the_manifest_derivation() {
 fn handbuilt_media_computed_version_matches_the_manifest_derivation() {
     for (name, expected, why) in HANDBUILT_MEDIA_VERSIONS {
         let text = read_handbuilt_fixture(name);
-        let pl = MediaPlaylist::parse(&text)
+        let pl = MediaPlaylist::parse(&text, &crate::support::limits())
             .unwrap_or_else(|e| panic!("handbuilt fixture {name} must parse: {e}"));
         assert_eq!(
             pl.computed_version(),
@@ -366,6 +366,7 @@ fn req_attribute_on_a_modeled_tag_now_fires_row_12() {
     let unmodeled = MasterPlaylist::parse(
         "#EXTM3U\n#EXT-X-FUTURE-FEATURE:REQ-CODEC=\"av01\"\n\
          #EXT-X-STREAM-INF:BANDWIDTH=300000\nv.m3u8\n",
+        &crate::support::limits(),
     )
     .expect("must parse");
     assert_eq!(
@@ -379,6 +380,7 @@ fn req_attribute_on_a_modeled_tag_now_fires_row_12() {
     let modeled = MasterPlaylist::parse(
         "#EXTM3U\n#EXT-X-CONTENT-STEERING:SERVER-URI=\"/s\",REQ-FOO=\"bar\"\n\
          #EXT-X-STREAM-INF:BANDWIDTH=300000\nv.m3u8\n",
+        &crate::support::limits(),
     )
     .expect("must parse");
     assert_eq!(

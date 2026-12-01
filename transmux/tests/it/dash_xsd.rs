@@ -406,7 +406,8 @@ fn a_multi_period_mpd_validates_and_closes_each_period() {
         .expect("render the multi-period MPD");
     validate(&schema, "dc1-multi-period.mpd", &xml);
 
-    let mpd = broadcast_dash::Mpd::parse(xml.as_bytes()).expect("the MPD parses");
+    let mpd = broadcast_dash::Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
+        .expect("the MPD parses");
     assert!(
         mpd.periods.len() >= 2,
         "the break opens a new Period:\n{xml}"

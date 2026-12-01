@@ -15,7 +15,7 @@ const RELOAD_DIVISOR: u32 = 2;
 const FEED_BYTES: usize = 64 * 1024;
 
 pub fn limits() -> Limits {
-    Limits::default()
+    test_harness::limits::hls()
 }
 
 pub fn bounds() -> ClientBounds {

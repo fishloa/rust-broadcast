@@ -19,7 +19,9 @@ fuzz_target!(|data: &[u8]| {
     if data.len() > MAX_INPUT {
         return;
     }
-    let Ok(mpd) = Mpd::parse(data) else { return };
+    let Ok(mpd) = Mpd::parse(data, &test_harness::limits::dash()) else {
+        return;
+    };
     let _ = period_timings(&mpd);
     for (pi, period) in mpd.periods.iter().enumerate() {
         let _ = select(&mpd, pi, &Policy::default(), None);

@@ -29,7 +29,7 @@
 use alloc::vec::Vec;
 use broadcast_core::bits::{BitBuf, BitReader};
 use broadcast_core::len::need_out;
-use broadcast_core::wire::{Reader, read_u8};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{
@@ -213,8 +213,8 @@ impl WireString {
         }
     }
 
-    fn read(bytes: &[u8], c: &mut usize, what: &'static str) -> Result<Self> {
-        let (value, terminated) = take_c_string_terminated(bytes, c, what)?;
+    fn read(c: &mut Reader<'_>, what: &'static str) -> Result<Self> {
+        let (value, terminated) = take_c_string_terminated(c, what)?;
         Ok(Self { value, terminated })
     }
 
@@ -379,22 +379,22 @@ impl SceneConfigurationBox {
                     version: body[0],
                     flags: Reader::at(body, 1).u24("u24 field")?,
                 },
-                FULLBOX_EXTRA_SIZE,
+                Reader::at(body, FULLBOX_EXTRA_SIZE),
             )
         } else {
-            (SceneConfigForm::NoVersionFlags, 0)
+            (SceneConfigForm::NoVersionFlags, Reader::new(body))
         };
-        let profile = read_u8(body, &mut c, what)?;
-        let level = read_u8(body, &mut c, what)?;
-        let packed = read_u8(body, &mut c, what)?;
+        let profile = c.u8(what)?;
+        let level = c.u8(what)?;
+        let packed = c.u8(what)?;
         let packed_bytes = [packed];
         let mut reader = BitReader::new(&packed_bytes);
         let path_components = bits(&mut reader, PATH_COMPONENTS_BITS)?;
         let use_full_request_host = bits(&mut reader, 1)? != 0;
         let stream_type = DimsStreamType::from_bit(bits(&mut reader, 1)? != 0);
         let contains_redundant = bits(&mut reader, CONTAINS_REDUNDANT_BITS)?;
-        let text_encoding = WireString::read(body, &mut c, "dimC text_encoding")?;
-        let content_coding = WireString::read(body, &mut c, "dimC content_coding")?;
+        let text_encoding = WireString::read(&mut c, "dimC text_encoding")?;
+        let content_coding = WireString::read(&mut c, "dimC content_coding")?;
         Ok(Self {
             form,
             profile,
@@ -405,7 +405,7 @@ impl SceneConfigurationBox {
             contains_redundant,
             text_encoding,
             content_coding,
-            trailing: body.get(c..).unwrap_or_default().to_vec(),
+            trailing: c.rest().to_vec(),
         })
     }
 
@@ -525,11 +525,11 @@ impl DimsScriptTypesBox {
 
     /// Parse the body (after the box header).
     pub fn parse_body(body: &[u8]) -> Result<Self> {
-        let mut c = 0usize;
-        let content_script_types = WireString::read(body, &mut c, "diST content_script_types")?;
+        let mut c = Reader::new(body);
+        let content_script_types = WireString::read(&mut c, "diST content_script_types")?;
         Ok(Self {
             content_script_types,
-            trailing: body.get(c..).unwrap_or_default().to_vec(),
+            trailing: c.rest().to_vec(),
         })
     }
 }

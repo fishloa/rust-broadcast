@@ -21,7 +21,6 @@ use dash_runtime::client::{
     ResponseMeta, UtcId, UtcMethod, UtcResponse,
 };
 use dash_runtime::error::MpdError;
-use dash_runtime::limits::Limits;
 use dash_runtime::selection::DropReason;
 use hls_runtime::client::{MasterSelection, RenditionInfo, VariantInfo};
 use transmux::{TrackId, TrackSpec};
@@ -263,7 +262,7 @@ impl DashSource {
         conn_alloc: ConnAlloc,
         seed: u64,
     ) -> Result<Self, crate::Error> {
-        let mut limits = Limits::default();
+        let mut limits = config.dash_limits;
         limits.max_bytes = config.max_manifest_bytes;
         let pull = PullLimits {
             policy: config.variant_policy.clone(),
