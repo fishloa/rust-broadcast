@@ -164,7 +164,10 @@ fn an_unrepresentable_header_is_refused_not_masked() {
     for bad in [bad_number, aliased] {
         assert!(matches!(
             bad.serialize_into(&mut buf),
-            Err(Error::InvalidField(InvalidField { field: "sub_stream_id", .. }))
+            Err(Error::InvalidField(InvalidField {
+                field: "sub_stream_id",
+                ..
+            }))
         ));
     }
 

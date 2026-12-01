@@ -2263,10 +2263,7 @@ mod private1_tests {
             Codec::classify_private1(&header(0x80, 1, 1), &AC3_SYNCWORD_WIRE_BYTES),
             Some(Codec::Ac3)
         );
-        assert_eq!(
-            Codec::classify_private1(&header(0x80, 1, 1), &[0x0B]),
-            None
-        );
+        assert_eq!(Codec::classify_private1(&header(0x80, 1, 1), &[0x0B]), None);
     }
 
     /// A `picture_start_code` in the final three bytes is not a picture: the

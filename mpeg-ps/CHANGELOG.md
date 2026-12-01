@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `mpeg_ps::private_stream` (`PrivateStream1Header`, `SubstreamId`, `LpcmParameters`, `LpcmQuantization`, `LpcmSampleFrequency`, `LpcmDynamicRange`): the DVD-Video `private_stream_1` substream header (substream id, frame-header count, first-access-unit pointer, and the three LPCM parameter bytes), with `Parse`/`Serialize`, byte-exact round-trip on real AC-3, DTS and LPCM files and a fuzz target. De facto layout, recorded with its sources in the private repo (#4421).
+
 ### Changed
 
 - The CRC-32 trailer is written and checked through `broadcast_common::crc32_mpeg2::{seal, verify, verify_trailer}`; the local copies are gone, with no change in behaviour (#4408).

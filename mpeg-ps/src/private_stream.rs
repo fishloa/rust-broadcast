@@ -59,12 +59,12 @@ const RANGE_X_SHIFT: u32 = 5;
 const RANGE_X_MASK: u8 = 0x07;
 const RANGE_Y_MASK: u8 = 0x1F;
 
-const QUANTIZATION_BITS_16: u8 = 0;
-const QUANTIZATION_BITS_20: u8 = 1;
-const QUANTIZATION_BITS_24: u8 = 2;
-const BITS_16: u8 = 16;
-const BITS_20: u8 = 20;
-const BITS_24: u8 = 24;
+const QUANTIZATION_CODE_NARROW: u8 = 0;
+const QUANTIZATION_CODE_MEDIUM: u8 = 1;
+const QUANTIZATION_CODE_WIDE: u8 = 2;
+const SAMPLE_BITS_NARROW: u8 = 16;
+const SAMPLE_BITS_MEDIUM: u8 = 20;
+const SAMPLE_BITS_WIDE: u8 = 24;
 const HERTZ_48000: u32 = 48_000;
 const HERTZ_96000: u32 = 96_000;
 const FREQUENCY_48000: u8 = 0;
@@ -119,12 +119,10 @@ impl SubstreamId {
             Self::Reserved(id) => {
                 return match Self::from_wire(id) {
                     Self::Reserved(_) => Ok(id),
-                    _ => Err(Error::InvalidField(
-                        broadcast_core::error::InvalidField {
-                            field: "sub_stream_id",
-                            reason: "a reserved id lies in an assigned range",
-                        },
-                    )),
+                    _ => Err(Error::InvalidField(broadcast_core::error::InvalidField {
+                        field: "sub_stream_id",
+                        reason: "a reserved id lies in an assigned range",
+                    })),
                 };
             }
         };
@@ -176,9 +174,9 @@ impl LpcmQuantization {
     #[must_use]
     pub const fn from_wire(value: u8) -> Self {
         match value {
-            QUANTIZATION_BITS_16 => Self::Bits16,
-            QUANTIZATION_BITS_20 => Self::Bits20,
-            QUANTIZATION_BITS_24 => Self::Bits24,
+            QUANTIZATION_CODE_NARROW => Self::Bits16,
+            QUANTIZATION_CODE_MEDIUM => Self::Bits20,
+            QUANTIZATION_CODE_WIDE => Self::Bits24,
             other => Self::Reserved(other),
         }
     }
@@ -190,13 +188,13 @@ impl LpcmQuantization {
     /// assigned code or does not fit two bits.
     pub fn to_wire(self) -> Result<u8> {
         match self {
-            Self::Bits16 => Ok(QUANTIZATION_BITS_16),
-            Self::Bits20 => Ok(QUANTIZATION_BITS_20),
-            Self::Bits24 => Ok(QUANTIZATION_BITS_24),
+            Self::Bits16 => Ok(QUANTIZATION_CODE_NARROW),
+            Self::Bits20 => Ok(QUANTIZATION_CODE_MEDIUM),
+            Self::Bits24 => Ok(QUANTIZATION_CODE_WIDE),
             Self::Reserved(value) => reserved_code(
                 value,
                 QUANTIZATION_MASK,
-                QUANTIZATION_BITS_24,
+                QUANTIZATION_CODE_WIDE,
                 "quantization_word_length",
             ),
         }
@@ -206,9 +204,9 @@ impl LpcmQuantization {
     #[must_use]
     pub const fn bits(&self) -> Option<u8> {
         match self {
-            Self::Bits16 => Some(BITS_16),
-            Self::Bits20 => Some(BITS_20),
-            Self::Bits24 => Some(BITS_24),
+            Self::Bits16 => Some(SAMPLE_BITS_NARROW),
+            Self::Bits20 => Some(SAMPLE_BITS_MEDIUM),
+            Self::Bits24 => Some(SAMPLE_BITS_WIDE),
             Self::Reserved(_) => None,
         }
     }
