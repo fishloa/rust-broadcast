@@ -200,7 +200,7 @@ fn a_forward_only_source_refuses_a_backwards_seek() {
 
 /// Rewrite the top-level `Segment` and every `Cluster` to the unknown size.
 fn unknown_sizes(bytes: &[u8]) -> Vec<u8> {
-    let (_, header_used) = parse_document_start(bytes).unwrap();
+    let (_, header_used) = parse_document_start(bytes, &crate::caps::limits()).unwrap();
     let mut out = bytes[..header_used].to_vec();
     let (segment, used) = ElementHeader::parse_prefix(&bytes[header_used..]).unwrap();
     assert_eq!(segment.id().value(), ids::SEGMENT);
@@ -357,7 +357,7 @@ fn apply(writes: Vec<Write>, out: &mut Vec<u8>) {
 }
 
 fn strip_cues(bytes: &[u8]) -> Vec<u8> {
-    let (_, header_used) = parse_document_start(bytes).unwrap();
+    let (_, header_used) = parse_document_start(bytes, &crate::caps::limits()).unwrap();
     let (_segment, used) = ElementHeader::parse_prefix(&bytes[header_used..]).unwrap();
     let payload_start = header_used + used;
     let payload_end = bytes.len();
@@ -378,13 +378,12 @@ fn strip_cues(bytes: &[u8]) -> Vec<u8> {
 
 #[test]
 fn block_group_discard_padding_and_seek_pre_roll_are_reported() {
-    use broadcast_matroska::Limits;
     use broadcast_matroska::driver::{DriverStep, FileReader};
     use broadcast_matroska::reader::Mode;
     use std::fs::File;
 
     let file = File::open(test_fixtures::path("mkv/vp9-opus.webm")).expect("fixture opens");
-    let mut reader = FileReader::new(file, Mode::Strict, Limits::new()).expect("driver");
+    let mut reader = FileReader::new(file, Mode::Strict, crate::caps::limits()).expect("driver");
     let mut discard = Vec::new();
     let mut seek_pre_roll = None;
     loop {
@@ -422,7 +421,6 @@ fn block_group_discard_padding_and_seek_pre_roll_are_reported() {
 /// announced, its samples still arrive, and the damage is reported.
 #[test]
 fn a_corrupt_track_entry_child_keeps_the_track() {
-    use broadcast_matroska::Limits;
     use broadcast_matroska::reader::{Mode, Reader, Source, Step};
 
     let mut bytes = test_fixtures::read("mkv/vp9-opus.webm");
@@ -439,7 +437,7 @@ fn a_corrupt_track_entry_child_keeps_the_track() {
             len: bytes.len() as u64,
         },
         Mode::Permissive,
-        Limits::new(),
+        crate::caps::limits(),
     );
     let mut tracks = 0usize;
     let mut warnings = 0usize;
@@ -519,7 +517,6 @@ fn every_warning_converts_to_a_damage_report() {
 /// level-1 element within the input that exists.
 #[test]
 fn an_element_declaring_a_huge_size_resyncs_without_buffering_it() {
-    use broadcast_matroska::Limits;
     use broadcast_matroska::reader::{Mode, Reader, Source, Step};
 
     let mut bytes = ebml_header();
@@ -539,7 +536,11 @@ fn an_element_declaring_a_huge_size_resyncs_without_buffering_it() {
     bytes.append(&mut cluster);
     let len = u64::try_from(bytes.len()).expect("a small input");
 
-    let mut reader = Reader::new(Source::Seekable { len }, Mode::Permissive, Limits::new());
+    let mut reader = Reader::new(
+        Source::Seekable { len },
+        Mode::Permissive,
+        crate::caps::limits(),
+    );
     let mut steps = 0usize;
     let mut supplied = 0usize;
     let mut largest_need = 0u64;

@@ -27,7 +27,10 @@ fn limits() -> FileStreamLimits {
         start_window_bytes: 16 * MIB,
         pts_window: 64,
         mp4: transmux::mp4_demux::Mp4DemuxConfig::default(),
-        matroska: transmux::matroska_demux::MatroskaDemuxConfig::new(64 * MIB),
+        matroska: transmux::matroska_demux::MatroskaDemuxConfig::new(
+            test_harness::collect::matroska_limits(),
+            64 * MIB,
+        ),
         ts: transmux::TsDemuxLimits::new(None, 4 * MIB, 64 * MIB, 4 * MIB),
         ps: transmux::ps_demux::PsDemuxLimits::new(
             MIB,

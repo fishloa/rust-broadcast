@@ -1895,7 +1895,8 @@ fn drive_seekable<R: Read + Seek>(
         }
         Container::WebM => {
             let mut demux = MatroskaDemux::seekable(
-                MatroskaDemuxConfig::new(CLI_MATROSKA_MAX_HELD_BYTES).with_total_len(total_len),
+                MatroskaDemuxConfig::new(matroska_limits(), CLI_MATROSKA_MAX_HELD_BYTES)
+                    .with_total_len(total_len),
             );
             loop {
                 while let Some(event) = demux.poll() {
@@ -2011,8 +2012,10 @@ fn drive_forward<R: Read>(
             Ok(())
         }
         Container::WebM => {
-            let mut demux =
-                MatroskaDemux::sequential(MatroskaDemuxConfig::new(CLI_MATROSKA_MAX_HELD_BYTES));
+            let mut demux = MatroskaDemux::sequential(MatroskaDemuxConfig::new(
+                matroska_limits(),
+                CLI_MATROSKA_MAX_HELD_BYTES,
+            ));
             loop {
                 let read = reader.read(&mut buf)?;
                 if read == 0 {
@@ -2958,6 +2961,35 @@ fn parse_hex16(s: &str) -> Option<[u8; KEY_ID_LEN]> {
     let mut out = [0u8; KEY_ID_LEN];
     broadcast_common::hex::hex_decode_into(s.trim(), &mut out).ok()?;
     Some(out)
+}
+
+/// The Matroska hostile-input caps stated here (the library supplies none).
+const MKV_MAX_DEPTH: u32 = 32;
+const MKV_MAX_ELEMENT_BYTES: u64 = 256 * 1024 * 1024;
+const MKV_MAX_CHILDREN: u32 = 1_000_000;
+const MKV_MAX_MASTER_BYTES: u64 = 16 * 1024 * 1024;
+const MKV_MAX_TRACKS: u32 = 256;
+const MKV_MAX_LACE_FRAMES: u32 = 256;
+const MKV_MAX_CUES: u32 = 1_000_000;
+const MKV_MAX_CLUSTERS: u32 = 1_000_000;
+const MKV_MAX_BLOCK_HEADER_BYTES: u64 = 64 * 1024;
+const MKV_MAX_READ_BYTES: u64 = 1024 * 1024;
+const MKV_MAX_RESYNC_BYTES: u64 = 1024 * 1024;
+
+fn matroska_limits() -> broadcast_matroska::Limits {
+    broadcast_matroska::Limits::new(broadcast_matroska::LimitValues {
+        max_depth: MKV_MAX_DEPTH,
+        max_element_bytes: MKV_MAX_ELEMENT_BYTES,
+        max_children: MKV_MAX_CHILDREN,
+        max_master_bytes: MKV_MAX_MASTER_BYTES,
+        max_tracks: MKV_MAX_TRACKS,
+        max_lace_frames: MKV_MAX_LACE_FRAMES,
+        max_cues: MKV_MAX_CUES,
+        max_clusters: MKV_MAX_CLUSTERS,
+        max_block_header_bytes: MKV_MAX_BLOCK_HEADER_BYTES,
+        max_read_bytes: MKV_MAX_READ_BYTES,
+        max_resync_bytes: MKV_MAX_RESYNC_BYTES,
+    })
 }
 
 #[cfg(test)]

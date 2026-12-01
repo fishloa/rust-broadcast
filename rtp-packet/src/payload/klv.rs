@@ -34,7 +34,9 @@ pub fn fragments(unit_len: usize, budget: usize) -> Result<Vec<Range<usize>>> {
 /// Reassemble KLV units from whole RTP packets in arrival order.
 ///
 /// A unit is complete at the packet whose marker bit is set or, when a final
-/// packet was lost, at a timestamp change.
+/// packet was lost, at a timestamp change. A sequence-number gap (RFC 3550
+/// §5.1) discards the unit under construction and every later packet of that
+/// timestamp, so a unit with a missing fragment is never returned as complete.
 ///
 /// # Errors
 ///
@@ -43,9 +45,25 @@ pub fn reassemble(packets: &[Vec<u8>]) -> Result<Vec<Vec<u8>>> {
     let mut units: Vec<Vec<u8>> = Vec::new();
     let mut cur: Vec<u8> = Vec::new();
     let mut cur_ts: Option<u32> = None;
+    let mut last_seq: Option<u16> = None;
+    let mut discarded_ts: Option<u32> = None;
 
     for pkt in packets {
         let hdr = RtpPacket::parse(pkt)?;
+        let sequence = hdr.sequence_number.get();
+        let gap = last_seq.is_some_and(|previous| previous.wrapping_add(1) != sequence);
+        last_seq = Some(sequence);
+        if gap {
+            cur.clear();
+            discarded_ts = Some(hdr.timestamp);
+            cur_ts = None;
+        }
+        if discarded_ts == Some(hdr.timestamp) {
+            if hdr.marker {
+                discarded_ts = None;
+            }
+            continue;
+        }
         if let Some(ts) = cur_ts
             && ts != hdr.timestamp
             && !cur.is_empty()

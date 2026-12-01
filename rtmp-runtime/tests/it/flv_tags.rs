@@ -310,3 +310,44 @@ fn tags_reject_bad_previous_tag_size() {
     let walked: Vec<_> = rtmp_runtime::flv::tags(&stream, &header).collect();
     assert!(walked.iter().any(|r| r.is_err()));
 }
+
+const HANDSHAKE_BYTES: usize = 1 + 1536 + 1536;
+
+#[test]
+fn the_publish_body_reproduces_a_real_publishers_metadata_message() {
+    use rtmp_runtime::chunk::ChunkAssembler;
+    use rtmp_runtime::flv::OnMetadata;
+    use rtmp_runtime::message::{MessageTypeId, ProtocolControl};
+
+    let Some(capture) = test_fixtures::require_bytes("rtmp/obs-publish.bin", "flv_tags") else {
+        return;
+    };
+    let mut assembler = ChunkAssembler::new();
+    let mut rest: &[u8] = &capture[HANDSHAKE_BYTES..];
+    assembler.feed(rest);
+    let mut data = None;
+    while data.is_none() {
+        let message = assembler
+            .next_message()
+            .expect("the capture's chunk stream")
+            .expect("the publisher sent a data message");
+        match message.message_type_id {
+            MessageTypeId::SetChunkSize => {
+                let Some(ProtocolControl::SetChunkSize(size)) =
+                    ProtocolControl::from_message(&message).expect("set chunk size")
+                else {
+                    continue;
+                };
+                let boundary = rest.len() - assembler.pending_len();
+                assembler.set_chunk_size(size);
+                rest = rest.get(boundary..).unwrap_or_default();
+                assembler.swap_pending(rest);
+            }
+            MessageTypeId::DataAmf0 => data = Some(message),
+            _ => {}
+        }
+    }
+    let data = data.expect("a data message");
+    let metadata = OnMetadata::parse(&data.payload).expect("the publisher's onMetaData");
+    assert_eq!(metadata.publish_body().expect("publish form"), data.payload);
+}

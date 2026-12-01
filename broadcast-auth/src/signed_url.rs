@@ -357,7 +357,7 @@ mod tests {
     #[test]
     fn valid_signature_and_unexpired_is_allowed() {
         let keys = keyset();
-        let verifier = Verifier::signed_url(keyset());
+        let verifier = Verifier::signed_url(keyset(), jiff::Timestamp::now);
         let exp = far_future();
         let query = keys.sign("key-a", "/stream/media.m3u8", exp, None).unwrap();
         let uri = format!("/stream/media.m3u8?{query}");
@@ -369,7 +369,7 @@ mod tests {
     #[test]
     fn valid_signature_but_expired_is_denied() {
         let keys = keyset();
-        let verifier = Verifier::signed_url(keyset());
+        let verifier = Verifier::signed_url(keyset(), jiff::Timestamp::now);
         let exp = current_unix_time().saturating_sub(60);
         let query = keys.sign("key-a", "/stream/media.m3u8", exp, None).unwrap();
         let uri = format!("/stream/media.m3u8?{query}");
@@ -383,7 +383,7 @@ mod tests {
     #[test]
     fn signature_minted_for_one_path_is_rejected_on_another_path() {
         let keys = keyset();
-        let verifier = Verifier::signed_url(keyset());
+        let verifier = Verifier::signed_url(keyset(), jiff::Timestamp::now);
         let exp = far_future();
         let query = keys
             .sign("key-a", "/route-a/media.m3u8", exp, None)
@@ -398,7 +398,7 @@ mod tests {
     #[test]
     fn extending_exp_without_resigning_is_denied() {
         let keys = keyset();
-        let verifier = Verifier::signed_url(keyset());
+        let verifier = Verifier::signed_url(keyset(), jiff::Timestamp::now);
         let original_exp = far_future();
         let query = keys
             .sign("key-a", "/stream/media.m3u8", original_exp, None)
@@ -418,7 +418,7 @@ mod tests {
     #[test]
     fn unknown_kid_is_denied() {
         let keys = keyset();
-        let verifier = Verifier::signed_url(keyset());
+        let verifier = Verifier::signed_url(keyset(), jiff::Timestamp::now);
         let exp = far_future();
         let query = keys.sign("key-a", "/stream/media.m3u8", exp, None).unwrap();
         let tampered = query.replacen("kid=key-a", "kid=nonexistent-key", 1);
@@ -431,7 +431,7 @@ mod tests {
     #[test]
     fn ip_scoped_token_from_different_peer_is_denied() {
         let keys = keyset();
-        let verifier = Verifier::signed_url(keyset());
+        let verifier = Verifier::signed_url(keyset(), jiff::Timestamp::now);
         let exp = far_future();
         let bound_ip: IpAddr = "203.0.113.7".parse().unwrap();
         let query = keys
@@ -446,7 +446,7 @@ mod tests {
     #[test]
     fn ip_scoped_token_from_correct_peer_is_allowed() {
         let keys = keyset();
-        let verifier = Verifier::signed_url(keyset());
+        let verifier = Verifier::signed_url(keyset(), jiff::Timestamp::now);
         let exp = far_future();
         let bound_ip: IpAddr = "203.0.113.7".parse().unwrap();
         let query = keys
@@ -462,7 +462,7 @@ mod tests {
     #[test]
     fn unscoped_token_is_allowed_regardless_of_peer() {
         let keys = keyset();
-        let verifier = Verifier::signed_url(keyset());
+        let verifier = Verifier::signed_url(keyset(), jiff::Timestamp::now);
         let exp = far_future();
         let query = keys.sign("key-a", "/stream/media.m3u8", exp, None).unwrap();
         let uri = format!("/stream/media.m3u8?{query}");
@@ -475,21 +475,21 @@ mod tests {
 
     #[test]
     fn missing_sig_is_denied() {
-        let verifier = Verifier::signed_url(keyset());
+        let verifier = Verifier::signed_url(keyset(), jiff::Timestamp::now);
         let uri = format!("/stream/media.m3u8?exp={}&kid=key-a", far_future());
         assert_eq!(verifier.verify(&ctx_for(&uri)), AuthResult::Unauthorized);
     }
 
     #[test]
     fn empty_sig_is_denied() {
-        let verifier = Verifier::signed_url(keyset());
+        let verifier = Verifier::signed_url(keyset(), jiff::Timestamp::now);
         let uri = format!("/stream/media.m3u8?exp={}&kid=key-a&sig=", far_future());
         assert_eq!(verifier.verify(&ctx_for(&uri)), AuthResult::Unauthorized);
     }
 
     #[test]
     fn malformed_base64_sig_is_denied_not_panicking() {
-        let verifier = Verifier::signed_url(keyset());
+        let verifier = Verifier::signed_url(keyset(), jiff::Timestamp::now);
         let uri = format!(
             "/stream/media.m3u8?exp={}&kid=key-a&sig=not-valid-base64!!!",
             far_future()
@@ -499,21 +499,21 @@ mod tests {
 
     #[test]
     fn missing_exp_is_denied() {
-        let verifier = Verifier::signed_url(keyset());
+        let verifier = Verifier::signed_url(keyset(), jiff::Timestamp::now);
         let uri = "/stream/media.m3u8?kid=key-a&sig=AAAA".to_string();
         assert_eq!(verifier.verify(&ctx_for(&uri)), AuthResult::Unauthorized);
     }
 
     #[test]
     fn unparseable_exp_is_denied() {
-        let verifier = Verifier::signed_url(keyset());
+        let verifier = Verifier::signed_url(keyset(), jiff::Timestamp::now);
         let uri = "/stream/media.m3u8?exp=not-a-number&kid=key-a&sig=AAAA".to_string();
         assert_eq!(verifier.verify(&ctx_for(&uri)), AuthResult::Unauthorized);
     }
 
     #[test]
     fn empty_query_string_is_denied_not_panicking() {
-        let verifier = Verifier::signed_url(keyset());
+        let verifier = Verifier::signed_url(keyset(), jiff::Timestamp::now);
         assert_eq!(
             verifier.verify(&ctx_for("/stream/media.m3u8")),
             AuthResult::Unauthorized
@@ -533,7 +533,7 @@ mod tests {
         let query_a = keys.sign("key-a", "/stream/media.m3u8", exp, None).unwrap();
         let query_b = keys.sign("key-b", "/stream/media.m3u8", exp, None).unwrap();
 
-        let verifier = Verifier::signed_url(keyset());
+        let verifier = Verifier::signed_url(keyset(), jiff::Timestamp::now);
         assert_eq!(
             verifier.verify(&ctx_for(&format!("/stream/media.m3u8?{query_a}"))),
             AuthResult::Ok,
@@ -548,7 +548,7 @@ mod tests {
         // Retire key-b: a fresh keyset/verifier carrying only key-a.
         let retired_keyset =
             SignedUrlKeySet::new([("key-a".to_string(), SECRET_A.to_vec())]).unwrap();
-        let verifier_after_rotation = Verifier::signed_url(retired_keyset);
+        let verifier_after_rotation = Verifier::signed_url(retired_keyset, jiff::Timestamp::now);
         assert_eq!(
             verifier_after_rotation.verify(&ctx_for(&format!("/stream/media.m3u8?{query_a}"))),
             AuthResult::Ok,
@@ -603,8 +603,9 @@ mod tests {
     fn expiry_is_decided_by_the_injected_clock_alone() {
         const EXP: u64 = 1_893_456_000;
         let at = |secs: i64| {
-            Verifier::signed_url(keyset())
-                .with_clock(move || jiff::Timestamp::from_second(secs).unwrap())
+            Verifier::signed_url(keyset(), move || {
+                jiff::Timestamp::from_second(secs).unwrap()
+            })
         };
         let query = keyset()
             .sign("key-a", "/stream/media.m3u8", EXP, None)

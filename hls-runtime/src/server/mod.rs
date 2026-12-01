@@ -36,7 +36,7 @@
 //! ```
 //!
 //! The blocking-reload cap is [`media_plane::egress::AwaitPolicy`]; the
-//! actual `.await`/`tokio::time::timeout` lives entirely in the adapter —
+//! actual `.await` and the timeout lives entirely in the adapter —
 //! this module never assumes a clock.
 //!
 //! # `std`-only
@@ -55,13 +55,13 @@ mod subtitle_decl;
 pub use subtitle_decl::{SUBTITLE_PLAYLIST_EXTENSION, SUBTITLE_PLAYLIST_PREFIX};
 
 pub use engine::{
-    AudioRenditionDecl, BLOCKING_RELOAD_TARGET_DURATIONS, BLOCKING_RELOAD_TIMEOUT, BlockingQuery,
-    CLOSED_CAPTIONS_GROUP_ID, ClosedCaptionDecl, ClosedSegment, DEFAULT_TRACK_ID,
-    HOLD_COLD_PLAYLIST_DEFAULT, HlsBody, HlsMasterError, HlsOrigin, HlsOriginBuildError,
-    HlsOriginConfig, HlsRequest, HttpPriority, InProgressSegment, RenditionSibling,
-    SUBTITLES_GROUP_ID, SkipDirective, SubtitleRenditionDecl, master_playlist_m3u8,
-    playlist_reload_timeout, validate_audio_renditions, validate_audio_renditions_relaxed,
-    validate_closed_caption_overrides, validate_subtitle_renditions,
+    AudioRenditionDecl, BLOCKING_RELOAD_TARGET_DURATIONS, BlockingQuery, CLOSED_CAPTIONS_GROUP_ID,
+    ClosedCaptionDecl, ClosedSegment, DEFAULT_TRACK_ID, HOLD_COLD_PLAYLIST_DEFAULT, HlsBody,
+    HlsMasterError, HlsOrigin, HlsOriginBuildError, HlsOriginConfig, HlsRequest, HttpPriority,
+    InProgressSegment, RenditionSibling, SUBTITLES_GROUP_ID, SkipDirective, SubtitleRenditionDecl,
+    master_playlist_m3u8, playlist_reload_timeout, validate_audio_renditions,
+    validate_audio_renditions_relaxed, validate_closed_caption_overrides,
+    validate_subtitle_renditions,
 };
 pub use media_plane::ids::{Generation, PartIndex, SegmentSeq};
 pub use resource::{

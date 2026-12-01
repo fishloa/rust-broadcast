@@ -45,8 +45,14 @@ where
     bytes.extend_from_slice(body);
     if let Ok(value) = T::parse(&bytes) {
         let mut out = vec![0u8; value.serialized_len()];
-        let n = value.serialize_into(&mut out).expect("a parsed box serializes");
-        assert_eq!(&out[..n], &bytes[..], "a parsed box writes back to its bytes");
+        let n = value
+            .serialize_into(&mut out)
+            .expect("a parsed box serializes");
+        assert_eq!(
+            &out[..n],
+            &bytes[..],
+            "a parsed box writes back to its bytes"
+        );
     }
 }
 
@@ -117,7 +123,10 @@ fuzz_target!(|data: &[u8]| {
     if fourcc == b"alac"
         && let Ok(entry) = isobmff::AlacSampleEntry::parse(&compact)
     {
-        assert_eq!(entry.try_to_bytes().expect("alac entry serializes"), compact);
+        assert_eq!(
+            entry.try_to_bytes().expect("alac entry serializes"),
+            compact
+        );
     }
     // The timed text, DIMS and 3GPP2 speech entries keep every child and
     // every uncovered byte too, and so does one text sample.
@@ -145,12 +154,16 @@ fuzz_target!(|data: &[u8]| {
     nalu.extend_from_slice(body);
     if let Ok(Some(parsed)) = isobmff::nalu_config_ext::NaluEntryBox::parse_box(&nalu) {
         let mut out = vec![0u8; parsed.serialized_len()];
-        parsed.serialize_into(&mut out).expect("NAL-unit entry box serializes");
+        parsed
+            .serialize_into(&mut out)
+            .expect("NAL-unit entry box serializes");
         assert_eq!(out, nalu);
     }
     if let Ok(entry) = isobmff::nalu_config_ext::TileRegionGroupEntry::parse(body) {
         let mut out = vec![0u8; entry.body_len()];
-        entry.serialize_into(&mut out).expect("trif entry serializes");
+        entry
+            .serialize_into(&mut out)
+            .expect("trif entry serializes");
         assert_eq!(out, body);
     }
     if let Ok(entry) = isobmff::quicktime::QuickTimeVideoEntry::parse_box(&compact) {
@@ -158,7 +171,12 @@ fuzz_target!(|data: &[u8]| {
         for extension in entry.extensions().flatten() {
             let _ = extension.to_body();
         }
-        assert_eq!(entry.try_to_bytes().expect("QuickTime video entry serializes"), compact);
+        assert_eq!(
+            entry
+                .try_to_bytes()
+                .expect("QuickTime video entry serializes"),
+            compact
+        );
     }
     match sel % 8 {
         0 => round_trips::<isobmff::quicktime::VideoExtendedUsageBox>(body),

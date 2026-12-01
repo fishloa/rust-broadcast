@@ -150,6 +150,7 @@ impl SegmentStage {
 
     /// The reports the init segment produced, handed over once: a caller that
     /// keeps the stage reads them here instead of again in every segment.
+    #[cfg(feature = "server")]
     pub(crate) fn take_init_events(&mut self) -> Staged {
         let init = std::mem::take(&mut self.init_events);
         Staged {

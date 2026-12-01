@@ -98,8 +98,8 @@
 //! nonce was issued no later than a dropped live one is answered as stale, so
 //! a dropped pair can never be replayed.
 //!
-//! The verifier's clock defaults to [`jiff::Timestamp::now`] and can be replaced
-//! with [`Verifier::with_clock`]; a clock that steps backwards is clamped to
+//! The Digest and signed-URL verifiers take their clock as a required argument
+//! (the crate reads no clock itself); a clock that steps backwards is clamped to
 //! the latest nonce issue time seen.
 
 use std::collections::HashMap;
@@ -153,6 +153,7 @@ enum VerifierScheme {
         password: String,
         realm: String,
         nonces: DigestNonces,
+        clock: Clock,
     },
     Bearer {
         token: String,
@@ -170,6 +171,7 @@ enum VerifierScheme {
     /// query string, verified against `keys`.
     SignedUrl {
         keys: SignedUrlKeySet,
+        clock: Clock,
     },
 }
 
@@ -192,7 +194,6 @@ impl Drop for VerifierScheme {
 /// [`Credentials`] (RFC 7235 origin-side auth) — see the module docs.
 pub struct Verifier {
     scheme: VerifierScheme,
-    clock: Clock,
 }
 
 /// The time source a [`Verifier`] reads nonce ages from.
@@ -477,8 +478,8 @@ pub(crate) fn unix_secs(t: jiff::Timestamp) -> u64 {
     u64::try_from(t.as_second()).unwrap_or(0)
 }
 
-fn default_clock() -> Clock {
-    Box::new(jiff::Timestamp::now)
+fn clock_secs(clock: &Clock) -> u64 {
+    unix_secs(clock())
 }
 
 impl Verifier {
@@ -512,10 +513,7 @@ impl Verifier {
                 token: core::mem::take(token),
             },
         };
-        Ok(Verifier {
-            scheme,
-            clock: default_clock(),
-        })
+        Ok(Verifier { scheme })
     }
 
     /// Builds a Digest verifier for `username`/`password` and `realm`, with the
@@ -531,6 +529,7 @@ impl Verifier {
         password: impl Into<String>,
         realm: impl Into<String>,
         limits: DigestLimits,
+        clock: impl Fn() -> jiff::Timestamp + Send + Sync + 'static,
     ) -> crate::Result<Self> {
         Ok(Verifier {
             scheme: VerifierScheme::Digest {
@@ -538,23 +537,9 @@ impl Verifier {
                 password: password.into(),
                 realm: sanitize_realm(&realm.into()),
                 nonces: DigestNonces::new(limits)?,
+                clock: Box::new(clock),
             },
-            clock: default_clock(),
         })
-    }
-
-    /// Replaces the clock Digest nonce ages are measured against (default
-    /// [`jiff::Timestamp::now`]) — for sans-IO drivers and tests.
-    pub fn with_clock(
-        mut self,
-        clock: impl Fn() -> jiff::Timestamp + Send + Sync + 'static,
-    ) -> Self {
-        self.clock = Box::new(clock);
-        self
-    }
-
-    fn now_secs(&self) -> u64 {
-        unix_secs((self.clock)())
     }
 
     /// Builds a verifier for the reverse-proxy forwarded-auth scheme (see the
@@ -581,17 +566,21 @@ impl Verifier {
                 forwarded_for_header,
                 trusted_proxies,
             },
-            clock: default_clock(),
         }
     }
 
     /// Builds a verifier for the HMAC signed-URL scheme (issue #747) —
     /// see [`crate::signed_url`] for the wire form, canonical string, and
     /// rejection semantics.
-    pub fn signed_url(keys: SignedUrlKeySet) -> Self {
+    pub fn signed_url(
+        keys: SignedUrlKeySet,
+        clock: impl Fn() -> jiff::Timestamp + Send + Sync + 'static,
+    ) -> Self {
         Verifier {
-            scheme: VerifierScheme::SignedUrl { keys },
-            clock: default_clock(),
+            scheme: VerifierScheme::SignedUrl {
+                keys,
+                clock: Box::new(clock),
+            },
         }
     }
 
@@ -622,6 +611,7 @@ impl Verifier {
                 password,
                 realm,
                 nonces,
+                clock,
             } => ctx.header("authorization").is_some_and(|header| {
                 matches!(
                     check_digest(
@@ -631,7 +621,7 @@ impl Verifier {
                         realm,
                         nonces,
                         ctx,
-                        nonces.now(self.now_secs()),
+                        nonces.now(clock_secs(clock)),
                     ),
                     DigestCheck::Stale
                 )
@@ -644,8 +634,13 @@ impl Verifier {
     fn render_challenge(&self, stale: bool) -> String {
         match &self.scheme {
             VerifierScheme::Basic { realm, .. } => format!("Basic realm={}", quoted(realm)),
-            VerifierScheme::Digest { realm, nonces, .. } => {
-                let nonce = nonces.issue(self.now_secs());
+            VerifierScheme::Digest {
+                realm,
+                nonces,
+                clock,
+                ..
+            } => {
+                let nonce = nonces.issue(clock_secs(clock));
                 let stale = if stale { ", stale=true" } else { "" };
                 format!(
                     "Digest realm={}, nonce=\"{nonce}\", qop=\"auth\", algorithm=MD5{stale}",
@@ -701,8 +696,9 @@ impl Verifier {
                 password,
                 realm,
                 nonces,
+                clock,
             } => ctx.header("authorization").is_some_and(|header| {
-                let now = nonces.now(self.now_secs());
+                let now = nonces.now(clock_secs(clock));
                 match check_digest(header, username, password, realm, nonces, ctx, now) {
                     DigestCheck::Accept { key, stamp, nc } => nonces.record(key, stamp, nc, now),
                     DigestCheck::Stale | DigestCheck::Reject => false,
@@ -713,7 +709,9 @@ impl Verifier {
                 trusted_proxies,
                 ..
             } => verify_forwarded(ctx, user_header, trusted_proxies),
-            VerifierScheme::SignedUrl { keys } => signed_url::verify(ctx, keys, self.now_secs()),
+            VerifierScheme::SignedUrl { keys, clock } => {
+                signed_url::verify(ctx, keys, clock_secs(clock))
+            }
         };
         if ok {
             AuthResult::Ok
@@ -1210,7 +1208,8 @@ mod tests {
 
     #[test]
     fn digest_challenge_carries_realm_nonce_qop_algorithm() {
-        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST).expect("OS random source");
+        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST, jiff::Timestamp::now)
+            .expect("OS random source");
         let challenge = v.challenge();
         assert!(challenge.starts_with("Digest "), "got: {challenge}");
         for needle in [
@@ -1234,7 +1233,8 @@ mod tests {
 
     #[test]
     fn digest_challenges_issue_distinct_nonces() {
-        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST).expect("OS random source");
+        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST, jiff::Timestamp::now)
+            .expect("OS random source");
         assert_ne!(v.challenge(), v.challenge());
     }
 
@@ -1264,7 +1264,8 @@ mod tests {
 
     #[test]
     fn digest_respond_to_challenge_verifies_ok() {
-        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST).expect("OS random source");
+        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST, jiff::Timestamp::now)
+            .expect("OS random source");
         let ctx = RequestContext::new("DESCRIBE", "rtsp://cam/live");
         let header = respond(&v.challenge(), &ctx, Credentials::new("admin", "12345")).unwrap();
         assert_eq!(
@@ -1314,7 +1315,8 @@ mod tests {
 
     #[test]
     fn digest_wrong_password_is_unauthorized() {
-        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST).expect("OS random source");
+        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST, jiff::Timestamp::now)
+            .expect("OS random source");
         let ctx = RequestContext::new("DESCRIBE", "rtsp://cam/live");
         let header = respond(&v.challenge(), &ctx, Credentials::new("admin", "WRONG")).unwrap();
         assert_eq!(
@@ -1328,7 +1330,8 @@ mod tests {
         // A digest response computed for one URI must not verify against a
         // different URI the caller passes to `verify` (RFC 7616 SHOULD-check
         // that the header's `uri` matches the actual request).
-        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST).expect("OS random source");
+        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST, jiff::Timestamp::now)
+            .expect("OS random source");
         let ctx = RequestContext::new("DESCRIBE", "rtsp://cam/live");
         let header = respond(&v.challenge(), &ctx, Credentials::new("admin", "12345")).unwrap();
         assert_eq!(
@@ -1349,7 +1352,8 @@ mod tests {
     /// the true client computation.
     #[test]
     fn digest_accepts_absolute_form_client_uri_matching_request_path() {
-        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST).expect("OS random source");
+        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST, jiff::Timestamp::now)
+            .expect("OS random source");
         let client_ctx = RequestContext::new("GET", "http://cam.local/stream/media.m3u8");
         let header = respond(
             &v.challenge(),
@@ -1386,7 +1390,8 @@ mod tests {
     /// — this test must fail if that guard is ever dropped.
     #[test]
     fn digest_rejects_absolute_form_uri_with_wrong_path() {
-        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST).expect("OS random source");
+        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST, jiff::Timestamp::now)
+            .expect("OS random source");
         let client_ctx = RequestContext::new("GET", "http://cam.local/other/path");
         let header = respond(
             &v.challenge(),
@@ -1404,7 +1409,8 @@ mod tests {
     /// all): a client claiming a different path outright must be rejected.
     #[test]
     fn digest_rejects_origin_form_uri_with_wrong_path() {
-        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST).expect("OS random source");
+        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST, jiff::Timestamp::now)
+            .expect("OS random source");
         let client_ctx = RequestContext::new("GET", "/other/path");
         let header = respond(
             &v.challenge(),
@@ -1707,7 +1713,8 @@ mod tests {
                 REALM,
             )
             .expect("OS random source"),
-            Verifier::digest("u", "p", REALM, TEST_DIGEST).expect("OS random source"),
+            Verifier::digest("u", "p", REALM, TEST_DIGEST, jiff::Timestamp::now)
+                .expect("OS random source"),
         ];
         let headers: &[(&str, &str)] = &[
             ("Authorization", "Bearer tok"),
@@ -1730,7 +1737,7 @@ mod tests {
     #[test]
     fn signed_url_challenge_is_bare_scheme_name() {
         let keys = SignedUrlKeySet::new([("k".to_string(), vec![0u8; 32])]).unwrap();
-        let v = Verifier::signed_url(keys);
+        let v = Verifier::signed_url(keys, jiff::Timestamp::now);
         assert_eq!(v.challenge(), "SignedUrl");
     }
 
@@ -1738,7 +1745,7 @@ mod tests {
     fn signed_url_debug_names_scheme_and_never_leaks_secret() {
         let secret = b"super-secret-32-byte-hmac-key!!!".to_vec();
         let keys = SignedUrlKeySet::new([("k".to_string(), secret.clone())]).unwrap();
-        let v = Verifier::signed_url(keys);
+        let v = Verifier::signed_url(keys, jiff::Timestamp::now);
         let debug = format!("{v:?}");
         assert!(debug.contains("SignedUrl"), "debug: {debug}");
         assert!(
@@ -1754,7 +1761,8 @@ mod tests {
     // `verify_digest` is ever removed.
     #[test]
     fn oversized_digest_header_is_rejected_not_parsed() {
-        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST).expect("OS random source");
+        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST, jiff::Timestamp::now)
+            .expect("OS random source");
         let mut huge = String::from("Digest ");
         for i in 0..(MAX_DIGEST_FIELDS + 1) {
             if i > 0 {
@@ -1777,14 +1785,13 @@ mod tests {
         now: std::sync::Arc<std::sync::atomic::AtomicU64>,
         limits: DigestLimits,
     ) -> Verifier {
-        Verifier::digest("admin", "12345", REALM, limits)
-            .expect("OS random source")
-            .with_clock(move || {
-                jiff::Timestamp::from_second(
-                    i64::try_from(now.load(std::sync::atomic::Ordering::SeqCst)).unwrap_or(0),
-                )
-                .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
-            })
+        Verifier::digest("admin", "12345", REALM, limits, move || {
+            jiff::Timestamp::from_second(
+                i64::try_from(now.load(std::sync::atomic::Ordering::SeqCst)).unwrap_or(0),
+            )
+            .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
+        })
+        .expect("OS random source")
     }
 
     fn digest_header(challenge: &str, uri: &str) -> String {
@@ -2026,7 +2033,8 @@ mod tests {
 
     #[test]
     fn digest_nonce_with_wrong_mac_is_rejected() {
-        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST).expect("OS random source");
+        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST, jiff::Timestamp::now)
+            .expect("OS random source");
         let uri = "/stream/index.m3u8";
         let challenge = v.challenge();
         let start = challenge.find("nonce=\"").unwrap() + "nonce=\"".len();
@@ -2043,8 +2051,8 @@ mod tests {
             AuthResult::Unauthorized
         );
         // A nonce from a different verifier (different secret) is rejected too.
-        let other =
-            Verifier::digest("admin", "12345", REALM, TEST_DIGEST).expect("OS random source");
+        let other = Verifier::digest("admin", "12345", REALM, TEST_DIGEST, jiff::Timestamp::now)
+            .expect("OS random source");
         let header = digest_header(&other.challenge(), uri);
         assert_eq!(
             verify_auth(&v, Some(&header), "GET", uri),
@@ -2163,7 +2171,8 @@ mod tests {
 
     #[test]
     fn digest_replayed_request_is_rejected() {
-        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST).expect("OS random source");
+        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST, jiff::Timestamp::now)
+            .expect("OS random source");
         let ctx = RequestContext::new("GET", "/stream/index.m3u8");
         let header = respond(&v.challenge(), &ctx, Credentials::new("admin", "12345")).unwrap();
         assert_eq!(
@@ -2179,8 +2188,14 @@ mod tests {
 
     #[test]
     fn debug_never_leaks_password_or_token() {
-        let v =
-            Verifier::digest("admin", "supersecret", REALM, TEST_DIGEST).expect("OS random source");
+        let v = Verifier::digest(
+            "admin",
+            "supersecret",
+            REALM,
+            TEST_DIGEST,
+            jiff::Timestamp::now,
+        )
+        .expect("OS random source");
         let debug = format!("{v:?}");
         assert!(!debug.contains("supersecret"), "debug: {debug}");
 

@@ -1294,7 +1294,8 @@ pub fn media_from_matroska_with_policy(
 ) -> Result<Collected, transmux::Error> {
     use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
     let total_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    let config = MatroskaDemuxConfig::new(64 << 20).with_total_len(Some(total_len));
+    let config =
+        MatroskaDemuxConfig::new(matroska_limits(), 64 << 20).with_total_len(Some(total_len));
     let mut demux = match mode {
         CollectMode::Seekable => MatroskaDemux::seekable(config),
         CollectMode::Sequential { .. } => MatroskaDemux::sequential(config),
@@ -1960,4 +1961,21 @@ mod equality_tests {
         }));
         assert!(!same(&base, &m), "sample protection");
     }
+}
+
+/// The Matroska caps the test rig reads under: generous, stated here.
+pub fn matroska_limits() -> broadcast_matroska::Limits {
+    broadcast_matroska::Limits::new(broadcast_matroska::LimitValues {
+        max_depth: 32,
+        max_element_bytes: 256 << 20,
+        max_children: 1_000_000,
+        max_master_bytes: 16 << 20,
+        max_tracks: 256,
+        max_lace_frames: 256,
+        max_cues: 1_000_000,
+        max_clusters: 1_000_000,
+        max_block_header_bytes: 64 << 10,
+        max_read_bytes: 1 << 20,
+        max_resync_bytes: 1 << 20,
+    })
 }

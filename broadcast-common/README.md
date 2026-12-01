@@ -31,7 +31,7 @@ the specification each primitive follows.
 
 | Standard | Edition | Scope | Status | Notes |
 |---|---|---|---|---|
-| ITU-T H.222.0 / ISO/IEC 13818-1 | H.222.0 v9 (08/2023), verified against the vendored copy | Annex A CRC decoder model, the CRC-32 (`crc32_mpeg2`); §2.4.3.2 PUSI unit delimiting (`pusi`); §2.4.3.4/§2.4.3.7 PCR (27 MHz) and 33-bit PTS/DTS clocks and the 5-byte marker-bit timestamp field (`clock33`) | Full for the primitives listed | Higher layers (TS, PES, PSI) live in `mpeg-ts`, `mpeg-pes`, `dvb-si`. |
+| ITU-T H.222.0 / ISO/IEC 13818-1 | H.222.0 v9 (08/2023), verified against the vendored copy | Annex A CRC decoder model, the CRC-32 (`crc32_mpeg2`); §2.4.3.4/§2.4.3.7 PCR (27 MHz) and 33-bit PTS/DTS clocks and the 5-byte marker-bit timestamp field (`clock33`) | Full for the primitives listed | Higher layers (TS, PES, PSI) live in `mpeg-ts`, `mpeg-pes`, `dvb-si`. |
 | ETSI EN 300 468 | V1.20.1 (vendored; the 2038 MJD wrap rule is from this edition) | Annex A CRC-32 (same polynomial as above); Annex C MJD + BCD UTC time and BCD durations (`time`, `bcd`) | Full for the codecs | MJD range 1948-08-05 ..= 2128-01-09. Integer proleptic-Gregorian arithmetic (no closed-form Annex C formula limit). |
 | ETSI TS 102 773 | V1.4.1 | Annex A CRC-32 for T2-MI packets (same `crc32_mpeg2`) | Full for the CRC | The packet format is in `dvb-t2mi`. |
 | ETSI EN 300 706 | V1.2.1 | §8.1 odd-parity protected byte (`parity`) | Partial: parity primitive only | Also used for CEA-608 line-21 bytes. Detect-only by design. |
@@ -120,7 +120,6 @@ Runnable examples: `cargo run -p broadcast-common --example crc_and_bcd` and
 | `clock33` | `Clock33` (validated 33-bit 90 kHz sample: `try_new`, `ZERO`, `wrapping_add`, `wrapping_add_signed`, `signed_distance_to`) and `Clock27` (`base * 300 + ext` 27 MHz value: strict `from_parts`/`from_27mhz`, lossless `from_wire_parts`, checked `to_clock27`/`is_valid`, `ticks`, `signed_distance_to`), the workspace's one PTS/DTS and PCR/ESCR/SCR representation, with `ClockOutOfRange`; `WRAP_33BIT`, `unwrap_delta`, `wrapping_forward_distance`, `add`, `add_signed`, `signed_distance`; PCR: `PTS_HZ`, `PCR_HZ`, `PCR_EXT_MODULUS`, `PCR_WRAP_27MHZ`, `pcr_from_parts`, `pcr_split`, `pcr_forward_distance`, `pcr_signed_distance`; marker-bit timestamp field: `Marked`, `MARKERS_ALL_SET`, `unpack_marked`, `pack_marked`, `pack_marked_with` |
 | `error` | The shared failure kinds (`BufferTooShort`, `OutputBufferTooSmall`, `FieldOverflow`, `CrcMismatch`, `InvalidSync`, `ReservedBits`, `InvalidValue`, `InvalidField`, `UnsupportedVersion`, `LengthMismatch`) that crate error enums wrap with `#[error(transparent)]` + `#[from]` |
 | `len` | `FieldOverflow`, `fit_bits`, `fit_mask`, `fit_u8`, `fit_u16`, `fit_u24`, `fit_u32`: checked width narrowing for serializers |
-| `pusi` | `PusiAccumulator` (size-capped, `DEFAULT_MAX_UNIT_SIZE` 16 MiB): the unit splitter wrapped by `mpeg-ts` and `mpeg-pes` |
 | `parity` | `has_odd_parity`, `set_odd_parity`, `strip_parity` |
 | `hex` | `hex_encode`, `hex_encode_upper`, `hex_decode` (even-length hex of either case, else `None`), `hex_decode_into` (exactly `2 * out.len()` digits into a fixed slice, typed `HexDecodeError`) |
 | `seq` | `SeqSpace` (`add`, `diff`, `lt`/`leq`/`gt`/`geq`, `in_closed_range`), `MAX_SEQ_BITS` |

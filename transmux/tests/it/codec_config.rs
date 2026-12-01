@@ -25,7 +25,7 @@ fn demux_annexb_nals<P: AsRef<std::path::Path>>(path: P, pid: u16) -> Vec<Vec<u8
     let ts = std::fs::read(path.as_ref()).expect("fixture must exist");
     assert_eq!(ts.len() % 188, 0, "TS must be 188-byte aligned");
 
-    let mut assembler = PesAssembler::new();
+    let mut assembler = PesAssembler::new(1 << 24);
     let mut nals: Vec<Vec<u8>> = Vec::new();
 
     for chunk in ts.chunks_exact(188) {

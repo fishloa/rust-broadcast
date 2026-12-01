@@ -227,7 +227,7 @@ pub(crate) struct DashSource {
     reported: BTreeSet<&'static str>,
     features_reported: BTreeSet<&'static str>,
     drop_errors: Vec<ErrorKind>,
-    skipped_reported: BTreeSet<(Option<u32>, String)>,
+    skipped_reported: crate::report_once::ReportOnce<(Option<u32>, String)>,
     skipped_kind: Option<ErrorKind>,
     damaged_reported: bool,
     oversize_reported: BTreeSet<&'static str>,
@@ -319,7 +319,7 @@ impl DashSource {
             reported: BTreeSet::new(),
             features_reported: BTreeSet::new(),
             drop_errors: Vec::new(),
-            skipped_reported: BTreeSet::new(),
+            skipped_reported: crate::report_once::ReportOnce::new(config.max_reported_notices),
             skipped_kind: None,
             damaged_reported: false,
             oversize_reported: BTreeSet::new(),
@@ -1272,7 +1272,7 @@ impl DashSource {
                 track_id, fourcc, ..
             } => {
                 let track_id = track_id.map(TrackId::value);
-                if self.skipped_reported.insert((track_id, fourcc.clone())) {
+                if self.skipped_reported.first((track_id, fourcc.clone())) {
                     let kind = skipped_kind(track_id, fourcc);
                     self.skipped_kind.get_or_insert_with(|| kind.clone());
                     self.events.push_back(Event::Error { kind, fatal: false });

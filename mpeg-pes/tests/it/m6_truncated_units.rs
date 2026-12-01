@@ -14,7 +14,7 @@ const PES_PID: u16 = 0x0082;
 
 fn units() -> Vec<Vec<u8>> {
     let ts = test_fixtures::read("ts/m6-single.ts");
-    let mut asm = PesAssembler::new();
+    let mut asm = PesAssembler::new(1 << 24);
     let mut out = Vec::new();
     for p in ts.chunks(PKT) {
         if p.len() != PKT || p[0] != 0x47 {

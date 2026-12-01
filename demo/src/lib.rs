@@ -689,7 +689,9 @@ fn analyze_impl(bytes: &[u8]) -> AnalysisResult {
                             scte35_pids.entry(stream.elementary_pid).or_default();
                         }
                         if matches!(kind, PidRole::Video | PidRole::Audio) {
-                            pes_pids.entry(stream.elementary_pid).or_default();
+                            pes_pids
+                                .entry(stream.elementary_pid)
+                                .or_insert_with(|| PesAssembler::new(subtitle::PES_UNIT_BYTES));
                         }
                         if subtitle::stream_is_subtitle(stream) {
                             upgrade_role(

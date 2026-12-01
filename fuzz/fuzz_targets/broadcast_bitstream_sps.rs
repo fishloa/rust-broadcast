@@ -28,7 +28,11 @@ fuzz_target!(|data: &[u8]| {
     let _ = decode_vvc_sps(data);
 
     if let Ok(info) = avc {
-        let _ = rfc6381_avc1(info.profile_idc(), info.constraint_flags(), info.level_idc());
+        let _ = rfc6381_avc1(
+            info.profile_idc(),
+            info.constraint_flags(),
+            info.level_idc(),
+        );
     }
     let _ = rfc6381_mp4a(data.first().copied().unwrap_or_default());
     let _ = rfc6381_vvc1(

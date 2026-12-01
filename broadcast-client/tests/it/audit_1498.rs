@@ -58,6 +58,7 @@ fn digest_uri_is_the_origin_form_request_target_for_http() {
             nonce_lifetime: std::time::Duration::from_secs(3600),
             nc_capacity: 65_536,
         },
+        jiff::Timestamp::now,
     )
     .expect("OS random source");
     let mut session = Session::open(Url::parse(TS_URL).unwrap(), Config::default(), ts(0)).unwrap();

@@ -33,7 +33,14 @@ fn verifiers(realm: &str) -> [(&'static str, Verifier); 2] {
         ),
         (
             "Digest",
-            Verifier::digest("u", "p", realm, crate::support::DIGEST).expect("OS random source"),
+            Verifier::digest(
+                "u",
+                "p",
+                realm,
+                crate::support::DIGEST,
+                jiff::Timestamp::now,
+            )
+            .expect("OS random source"),
         ),
     ]
 }
@@ -89,8 +96,14 @@ fn a_tab_in_the_realm_is_kept() {
 #[test]
 fn a_realm_with_crlf_still_authenticates_a_digest_client() {
     use broadcast_auth::{AuthResult, RequestContext, respond};
-    let v =
-        Verifier::digest("u", "p", "a\r\nb\tc", crate::support::DIGEST).expect("OS random source");
+    let v = Verifier::digest(
+        "u",
+        "p",
+        "a\r\nb\tc",
+        crate::support::DIGEST,
+        jiff::Timestamp::now,
+    )
+    .expect("OS random source");
     let h = respond(
         &v.challenge(),
         &RequestContext::new("GET", "/x"),

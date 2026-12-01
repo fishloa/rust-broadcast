@@ -53,7 +53,7 @@ fn ts_payload(p: &[u8]) -> Option<(u16, bool, &[u8])> {
 fn extract_pes_packets() -> Vec<Vec<u8>> {
     let ts = fixture_bytes();
     assert_eq!(ts.len() % PKT, 0);
-    let mut asm = PesAssembler::new();
+    let mut asm = PesAssembler::new(1 << 24);
     let mut out = Vec::new();
     for pkt in ts.chunks(PKT) {
         if let Some((_pid, pusi, payload)) = ts_payload(pkt)

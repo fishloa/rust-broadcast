@@ -38,7 +38,7 @@ use std::time::Duration;
 let creds = Credentials::new("admin", "12345");
 // The origin states how long a nonce lives and how many it tracks.
 let limits = DigestLimits { nonce_lifetime: Duration::from_secs(60), nc_capacity: 1024 };
-let verifier = Verifier::digest("admin", "12345", "cameras", limits).unwrap();
+let verifier = Verifier::digest("admin", "12345", "cameras", limits, jiff::Timestamp::now).unwrap();
 
 // 401 response: the server renders the challenge.
 let challenge = verifier.challenge();
@@ -70,7 +70,7 @@ use broadcast_auth::{AuthResult, RequestContext, SignedUrlKeySet, Verifier};
 
 let keys = SignedUrlKeySet::new([("key-1".to_string(), vec![0u8; 32])]).unwrap();
 let query = keys.sign("key-1", "/stream/media.m3u8", 4_000_000_000, None).unwrap();
-let verifier = Verifier::signed_url(keys);
+let verifier = Verifier::signed_url(keys, jiff::Timestamp::now);
 let uri = format!("/stream/media.m3u8?{query}");
 assert_eq!(verifier.verify(&RequestContext::new("GET", &uri)), AuthResult::Ok);
 ```
@@ -80,7 +80,7 @@ Runnable programs: `cargo run -p broadcast-auth --example client_respond` and `-
 ## What is implemented
 
 - **Client:** `Credentials::new` (answers whichever of Basic or Digest the challenge advertises) and `Credentials::bearer`; `Authenticator::from_challenge` plus `authorization` for session reuse; one-shot `respond`.
-- **Server:** `Verifier::new` (scheme chosen by the `Credentials` variant: Basic, Digest or Bearer; returns `Error::RandomSource` when the OS random source is unavailable), `Verifier::forwarded_from`, `Verifier::signed_url`, `challenge` / `challenge_for`, `verify` returning `AuthResult`, `with_clock` and `with_digest_nc_capacity` for tests and tuning.
+- **Server:** `Verifier::new` (scheme chosen by the `Credentials` variant: Basic, Digest or Bearer; returns `Error::RandomSource` when the OS random source is unavailable), `Verifier::forwarded_from`, `Verifier::signed_url`, `challenge` / `challenge_for`, `verify` returning `AuthResult`; the Digest and signed-URL verifiers take their clock as a required argument.
 - **`RequestContext`:** method, URI, optional body and headers (case-insensitive `header` lookup), peer address.
 - **Security properties:** `Credentials`, `Verifier`, nonce keys and `SignedUrlKeySet` zeroize on drop; comparisons use `subtle::ConstantTimeEq`; Digest nonces are stateless-signed and replay-windowed; a `secret_debug_guard` test forbids derived `Debug` over secrets.
 

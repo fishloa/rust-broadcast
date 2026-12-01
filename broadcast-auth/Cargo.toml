@@ -60,6 +60,7 @@ cookie             = { version = "0.18", default-features = false }
 cookie_store       = { version = "~0.22.1", default-features = false }
 
 [dev-dependencies]
+workspace-guards = { path = "../workspace-guards" }
 test-fixtures = { path = "../test-fixtures" }
 
 [lints]

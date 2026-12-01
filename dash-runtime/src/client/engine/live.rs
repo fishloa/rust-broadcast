@@ -30,6 +30,7 @@ use crate::timing::utc_timing::{Exchange, UtcSample, sample_from_date_header};
 use core::time::Duration;
 
 use broadcast_common::stage::Timestamp;
+use broadcast_common::url_ref;
 use broadcast_dash::descriptors::SCHEME_RESET;
 
 /// A forced second look at the UTC clock after a segment error is taken at
@@ -552,7 +553,7 @@ impl DashClient {
                     || self
                         .doc_url
                         .as_ref()
-                        .is_none_or(|d| same_origin(d, &parsed));
+                        .is_none_or(|d| url_ref::same_origin(d, &parsed));
                 if origin_ok {
                     return Some(parsed);
                 }
@@ -733,7 +734,7 @@ impl DashClient {
             }
             if pin
                 && let Some(d) = &doc
-                && !same_origin(d, &url)
+                && !url_ref::same_origin(d, &url)
             {
                 cross = true;
                 return None;

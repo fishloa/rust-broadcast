@@ -870,6 +870,7 @@ impl OutputAuthSpec {
                 password.clone(),
                 realm,
                 crate::config::DEFAULT_DIGEST_LIMITS,
+                jiff::Timestamp::now,
             )
             .map_err(auth_error)?,
             OutputAuthSpec::Bearer { token } => {
@@ -906,7 +907,7 @@ impl OutputAuthSpec {
                     "OutputAuthSpec::validate already enforces the minimum signed-url secret \
                      length before build_verifier is ever called",
                 );
-                broadcast_auth::Verifier::signed_url(keyset)
+                broadcast_auth::Verifier::signed_url(keyset, jiff::Timestamp::now)
             }
             OutputAuthSpec::Custom { .. } => unreachable!(
                 "OutputAuthSpec::Custom cannot build a Verifier without a SchemeRegistry — \

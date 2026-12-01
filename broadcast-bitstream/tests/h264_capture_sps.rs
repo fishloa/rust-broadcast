@@ -29,7 +29,9 @@ fn first_sps(file: &[u8]) -> Option<Vec<u8>> {
         let Some(payload) = ts.payload else {
             continue;
         };
-        let assembler = assemblers.entry(ts.header.pid.value()).or_default();
+        let assembler = assemblers
+            .entry(ts.header.pid.value())
+            .or_insert_with(|| mpeg_pes::PesAssembler::new(1 << 24));
         let Some(pes) = assembler.feed(ts.header.pusi, payload) else {
             continue;
         };

@@ -86,6 +86,7 @@ required-features = ["std", "aac", "ac3"]
 
 [dev-dependencies]
 test-fixtures = { path = "../test-fixtures" }
+test-alloc = { path = "../test-alloc" }
 # The synthetic E-AC-3 syncframe builders (`test_harness::ac3`) the AC-3 tests
 # share with the demuxer suites: one copy of the §E.1.2.2 generator, never a
 # second hand-built bit layout.
@@ -95,6 +96,11 @@ test-harness = { path = "../test-harness" }
 # than a hand-built bitstream. Dev-only: the library keeps only its four deps.
 mpeg-ts = { path = "../mpeg-ts", default-features = false }
 mpeg-pes = { path = "../mpeg-pes", default-features = false }
+
+[[test]]
+name = "au_copy_linear"
+path = "tests/au_copy_linear.rs"
+required-features = ["h264"]
 
 [[test]]
 name = "annexb_fixture"

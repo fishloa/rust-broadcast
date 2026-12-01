@@ -291,14 +291,8 @@ impl<'a> Parse<'a> for SpliceInfoSection<'a> {
                     },
                 ))?;
         let expected = u32::from_be_bytes(*crc_bytes);
-        let computed = broadcast_common::crc32_mpeg2::compute(crc_region);
-        if computed != expected {
-            return Err(Error::CrcMismatch(broadcast_core::error::CrcMismatch {
-                what: "splice_info_section",
-                computed,
-                expected,
-            }));
-        }
+        broadcast_common::crc32_mpeg2::verify(crc_region, expected, "splice_info_section")
+            .map_err(Error::CrcMismatch)?;
 
         let protocol_version = bytes[PROTOCOL_VERSION_OFFSET];
         let encrypted_packet = bytes[ENCRYPTED_PACKET_OFFSET] & ENCRYPTED_PACKET_MASK != 0;
@@ -546,8 +540,7 @@ impl Serialize for SpliceInfoSection<'_> {
         }
 
         let crc_pos = need - CRC_LEN;
-        let crc = broadcast_common::crc32_mpeg2::compute(&buf[..crc_pos]);
-        buf[crc_pos..need].copy_from_slice(&crc.to_be_bytes());
+        broadcast_common::crc32_mpeg2::seal(buf, crc_pos)?;
         Ok(need)
     }
 }

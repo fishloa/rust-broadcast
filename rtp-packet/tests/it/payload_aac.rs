@@ -134,3 +134,11 @@ fn a_size_mismatch_restarts_and_a_timestamp_change_drops_a_partial_au() {
         (2, &[0xBB; 4][..])
     );
 }
+
+#[test]
+fn the_fmtp_value_carries_the_rfc_3640_aac_hbr_parameters() {
+    assert_eq!(
+        rtp_packet::payload::aac::fmtp(97, "1210"),
+        "97 streamtype=5; profile-level-id=1; mode=AAC-hbr; config=1210; sizeLength=13; indexLength=3; indexDeltaLength=3"
+    );
+}

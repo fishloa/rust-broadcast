@@ -71,12 +71,12 @@ macro_rules! master_elements {
                 }
             }
 
-            impl<'a> Parse<'a> for $ty<'a> {
-                type Error = Error;
-
-                fn parse(bytes: &'a [u8]) -> Result<Self> {
+            impl<'a> $ty<'a> {
+                /// Parse this master from the front of `bytes`, its depth,
+                /// child count and sizes bounded by `limits`.
+                pub fn parse_with(bytes: &'a [u8], limits: &Limits) -> Result<Self> {
                     let (header, children, _) =
-                        parse_master_children(bytes, ids::$konst, &Limits::new())?;
+                        parse_master_children(bytes, ids::$konst, limits)?;
                     Ok(Self::from_parts(header, children))
                 }
             }
@@ -477,10 +477,11 @@ impl<'a> Element<'a> {
     /// Parse one element at a given tree depth.
     fn parse_at_depth(bytes: &'a [u8], limits: &Limits, depth: u32) -> Result<(Self, usize)> {
         if depth > limits.max_depth() {
-            return Err(Error::LimitExceeded {
-                limit: "max_depth",
+            return Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
+                what: "max_depth",
+                limit: u64::from(limits.max_depth()),
                 value: u64::from(depth),
-            });
+            }));
         }
         let (header, header_len) = ElementHeader::parse_prefix(bytes)?;
         let id = header.id().value();
@@ -488,10 +489,11 @@ impl<'a> Element<'a> {
             return parse_unknown_sized(bytes, header, header_len, limits, depth);
         };
         if payload_len > limits.max_element_bytes() {
-            return Err(Error::LimitExceeded {
-                limit: "max_element_bytes",
+            return Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
+                what: "max_element_bytes",
+                limit: limits.max_element_bytes(),
                 value: payload_len,
-            });
+            }));
         }
         let payload_len = usize::try_from(payload_len).map_err(|_| Error::SizeOverflow)?;
         let end = header_len
@@ -611,10 +613,11 @@ fn parse_children_until<'a>(
         position = position.checked_add(used).ok_or(Error::SizeOverflow)?;
         children.push(element);
         if children.len() > limits.max_children() as usize {
-            return Err(Error::LimitExceeded {
-                limit: "max_children",
+            return Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
+                what: "max_children",
+                limit: u64::from(limits.max_children()),
                 value: children.len() as u64,
-            });
+            }));
         }
     }
     Ok((children, position))
@@ -939,14 +942,6 @@ fn write_master(header: ElementHeader, children: &[Element<'_>], buf: &mut [u8])
     Ok(used)
 }
 
-impl<'a> Parse<'a> for Element<'a> {
-    type Error = Error;
-
-    fn parse(bytes: &'a [u8]) -> Result<Self> {
-        Ok(Self::parse_at(bytes, &Limits::new())?.0)
-    }
-}
-
 impl Serialize for Element<'_> {
     type Error = Error;
 
@@ -1101,11 +1096,10 @@ impl<'a> Document<'a> {
     }
 }
 
-impl<'a> Parse<'a> for Document<'a> {
-    type Error = Error;
-
-    fn parse(bytes: &'a [u8]) -> Result<Self> {
-        let (header, used) = crate::ebml::document::parse_document_start(bytes)?;
+impl<'a> Document<'a> {
+    /// Parse an EBML header and the Segment after it, bounded by `limits`.
+    pub fn parse_with(bytes: &'a [u8], limits: &Limits) -> Result<Self> {
+        let (header, used) = crate::ebml::document::parse_document_start(bytes, limits)?;
         let rest = bytes.get(used..).ok_or(Error::BufferTooShort(
             broadcast_core::error::BufferTooShort {
                 what: "Segment",
@@ -1113,7 +1107,7 @@ impl<'a> Parse<'a> for Document<'a> {
                 have: bytes.len(),
             },
         ))?;
-        let segment = Segment::parse(rest)?;
+        let segment = Segment::parse_with(rest, limits)?;
         Ok(Self::from_parts(header, segment))
     }
 }

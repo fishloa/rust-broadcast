@@ -1,8 +1,8 @@
 #![no_main]
 
 use broadcast_auth::{DigestLimits, RequestContext, Verifier};
-use std::time::Duration;
 use libfuzzer_sys::fuzz_target;
+use std::time::Duration;
 
 // Fuzz `broadcast-auth`'s server-side Digest `Authorization` header parser:
 // RFC 7235 auth-param parsing via `http-auth`'s `ChallengeParser`, quoted-pair
@@ -20,8 +20,7 @@ fuzz_target!(|data: &[u8]| {
         DigestLimits {
             nonce_lifetime: Duration::from_secs(3600),
             nc_capacity: 65_536,
-        },
-    ) else {
+        }, jiff::Timestamp::now) else {
         return;
     };
     let headers = [("authorization", header)];

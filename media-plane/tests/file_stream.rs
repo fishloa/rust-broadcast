@@ -3,6 +3,8 @@
 //! the behaviour decisions the session owns: start window, merge order, hold
 //! bounds, loop bookkeeping and 33-bit wrap handling (issue #4057).
 
+#![cfg(feature = "std")]
+
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -31,7 +33,10 @@ fn limits() -> FileStreamLimits {
         start_window_bytes: 16 * MIB,
         pts_window: 64,
         mp4: transmux::mp4_demux::Mp4DemuxConfig::default(),
-        matroska: transmux::matroska_demux::MatroskaDemuxConfig::new(64 * MIB),
+        matroska: transmux::matroska_demux::MatroskaDemuxConfig::new(
+            test_harness::collect::matroska_limits(),
+            64 * MIB,
+        ),
         ts: transmux::TsDemuxLimits::new(None, 4 * MIB, 64 * MIB, 4 * MIB),
         ps: transmux::ps_demux::PsDemuxLimits::new(
             MIB,
@@ -363,8 +368,7 @@ fn a_matroska_file_streams_from_disk_ranges() {
     let bytes = test_fixtures::read("mkv/h264-aac.mkv");
     let total = u64::try_from(bytes.len()).expect("length fits u64");
     let limits = FileStreamLimits {
-        matroska: transmux::matroska_demux::MatroskaDemuxConfig::new(64 << 20)
-            .with_total_len(Some(total)),
+        matroska: limits().matroska.with_total_len(Some(total)),
         ..limits()
     };
     let mut session = StreamingFileSession::new(

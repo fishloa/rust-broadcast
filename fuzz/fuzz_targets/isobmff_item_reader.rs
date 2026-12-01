@@ -1,7 +1,7 @@
 #![no_main]
 
-use isobmff::item_reader::{ItemReader, ItemReaderConfig, ItemStep};
 use isobmff::Limits;
+use isobmff::item_reader::{ItemReader, ItemReaderConfig, ItemStep};
 use libfuzzer_sys::fuzz_target;
 
 fn fuzz_limits() -> Limits {

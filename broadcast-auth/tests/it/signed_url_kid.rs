@@ -34,7 +34,7 @@ fn kid_with_reserved_characters_round_trips() {
         .collect();
     assert_eq!(pairs.len(), 3, "{query}");
     assert_eq!(pairs[1], ("kid".to_string(), NASTY_KID.to_string()));
-    let verifier = Verifier::signed_url(keys(NASTY_KID));
+    let verifier = Verifier::signed_url(keys(NASTY_KID), jiff::Timestamp::now);
     assert_eq!(
         verify(&verifier, &format!("/s/m.m3u8?{query}"), None),
         AuthResult::Ok
@@ -64,7 +64,7 @@ fn ipv6_binding_round_trips_percent_encoded() {
     let k = keys("key-a");
     let query = k.sign("key-a", "/p", far_future(), Some(ip)).unwrap();
     assert!(query.contains("ip=2001%3Adb8%3A%3A1"), "{query}");
-    let verifier = Verifier::signed_url(keys("key-a"));
+    let verifier = Verifier::signed_url(keys("key-a"), jiff::Timestamp::now);
     let peer: SocketAddr = "[2001:db8::1]:443".parse().unwrap();
     assert_eq!(
         verify(&verifier, &format!("/p?{query}"), Some(peer)),
@@ -83,7 +83,7 @@ fn percent_encoded_kid_minted_elsewhere_verifies() {
     let query = k.sign("a-b", "/p", far_future(), None).unwrap();
     let hand_encoded = query.replace("kid=a-b", "kid=%61%2Db");
     assert_ne!(query, hand_encoded);
-    let verifier = Verifier::signed_url(keys("a-b"));
+    let verifier = Verifier::signed_url(keys("a-b"), jiff::Timestamp::now);
     assert_eq!(
         verify(&verifier, &format!("/p?{hand_encoded}"), None),
         AuthResult::Ok
@@ -94,7 +94,7 @@ fn percent_encoded_kid_minted_elsewhere_verifies() {
 fn duplicate_kid_first_wins_and_bare_ip_key_is_rejected() {
     let k = keys("key-a");
     let query = k.sign("key-a", "/p", far_future(), None).unwrap();
-    let verifier = Verifier::signed_url(keys("key-a"));
+    let verifier = Verifier::signed_url(keys("key-a"), jiff::Timestamp::now);
     assert_eq!(
         verify(&verifier, &format!("/p?{query}&kid=other"), None),
         AuthResult::Ok
@@ -113,7 +113,7 @@ fn legacy_literal_plus_in_kid_is_no_longer_accepted() {
     let kid = "a+b";
     let query = keys(kid).sign(kid, "/p", far_future(), None).unwrap();
     let legacy = query.replace("kid=a%2Bb", "kid=a+b");
-    let verifier = Verifier::signed_url(keys(kid));
+    let verifier = Verifier::signed_url(keys(kid), jiff::Timestamp::now);
     assert_eq!(
         verify(&verifier, &format!("/p?{query}"), None),
         AuthResult::Ok
@@ -128,7 +128,7 @@ fn legacy_literal_plus_in_kid_is_no_longer_accepted() {
 fn ip_bound_url_accepts_the_same_client_as_a_v4_mapped_v6_peer() {
     let ip: IpAddr = "192.0.2.5".parse().unwrap();
     let query = keys("k").sign("k", "/a", far_future(), Some(ip)).unwrap();
-    let verifier = Verifier::signed_url(keys("k"));
+    let verifier = Verifier::signed_url(keys("k"), jiff::Timestamp::now);
     let uri = format!("/a?{query}");
     let mapped: SocketAddr = "[::ffff:192.0.2.5]:1234".parse().unwrap();
     let other: SocketAddr = "[::ffff:192.0.2.6]:1234".parse().unwrap();
@@ -143,7 +143,7 @@ fn ip_bound_url_accepts_the_same_client_as_a_v4_mapped_v6_peer() {
 fn v4_mapped_bound_ip_accepts_the_plain_v4_peer() {
     let ip: IpAddr = "::ffff:192.0.2.5".parse().unwrap();
     let query = keys("k").sign("k", "/a", far_future(), Some(ip)).unwrap();
-    let verifier = Verifier::signed_url(keys("k"));
+    let verifier = Verifier::signed_url(keys("k"), jiff::Timestamp::now);
     let peer: SocketAddr = "192.0.2.5:1234".parse().unwrap();
     assert_eq!(
         verify(&verifier, &format!("/a?{query}"), Some(peer)),

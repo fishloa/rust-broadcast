@@ -14,7 +14,7 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let keys = SignedUrlKeySet::new([("fuzz-kid".to_string(), vec![0x42u8; 32])]).unwrap();
-    let verifier = Verifier::signed_url(keys);
+    let verifier = Verifier::signed_url(keys, jiff::Timestamp::now);
     let uri = format!("/stream/media.m3u8?{query}");
     let peer: std::net::SocketAddr = "203.0.113.7:9999".parse().unwrap();
     let ctx = RequestContext::new("GET", &uri).with_peer_addr(peer);

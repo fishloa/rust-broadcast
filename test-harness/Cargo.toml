@@ -23,6 +23,7 @@ headers = { workspace = true }
 media-plane = { path = "../media-plane", version = "0.14.0", features = ["std"] }
 isobmff = { path = "../isobmff", version = "0.1.0", default-features = false }
 transmux = { path = "../transmux", version = "0.33.0" }
+broadcast-matroska = { path = "../broadcast-matroska", version = "0.1.0" }
 mpeg-ps = { path = "../mpeg-ps", version = "0.10.0" }
 mpeg-pes = { path = "../mpeg-pes", version = "0.10.0", default-features = false }
 

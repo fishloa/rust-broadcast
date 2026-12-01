@@ -18,7 +18,7 @@ fn now() -> u64 {
 }
 
 fn verify(uri: &str) -> AuthResult {
-    Verifier::signed_url(keys()).verify(&RequestContext::new("GET", uri))
+    Verifier::signed_url(keys(), jiff::Timestamp::now).verify(&RequestContext::new("GET", uri))
 }
 
 #[test]
