@@ -277,39 +277,6 @@ fn rescale_floor(ticks: u64, from_timescale: Timescale, to_timescale: Timescale)
     )
 }
 
-/// The index of the track whose next un-fed sample has the earliest decode
-/// time, compared as exact rationals (`dts / timescale`).
-///
-/// The comparison cross-multiplies in `u128` (`a.timing.map(|t| t.dts) * b.timescale` against
-/// `b.timing.map(|t| t.dts) * a.timescale`) rather than scaling every track onto a common LCM of
-/// the timescales: the timescales come from untrusted `mdhd` boxes, and three
-/// large coprime ones make that LCM exceed `u64`, so an `a / gcd * b` fold
-/// panics in debug and wraps in release. A `u128` cross-multiply cannot
-/// overflow for any pair of `u32` timescales. A track's timescale is a
-/// [`Timescale`] (non-zero by construction), so no zero denominator ever
-/// reaches this comparison. Ties go to the **lowest track index**, so the
-/// order is deterministic. Returns `None` when every track's samples have been
-/// consumed.
-#[cfg(test)]
-fn earliest_decode_time_track(media: &Media, dts: &[u128], cursors: &[usize]) -> Option<usize> {
-    let mut best: Option<usize> = None;
-    for (ti, track) in media.tracks.iter().enumerate() {
-        if cursors[ti] >= track.samples.len() {
-            continue;
-        }
-        let Some(current) = best else {
-            best = Some(ti);
-            continue;
-        };
-        let lhs = dts[ti] * media.tracks[current].spec.timescale.get() as u128;
-        let rhs = dts[current] * track.spec.timescale.get() as u128;
-        if lhs < rhs {
-            best = Some(ti);
-        }
-    }
-    best
-}
-
 /// The one half-open presentation-time test both [`trim`] and the streaming
 /// [`Repackage::run`] window apply: `lo <= presentation < hi`.
 fn in_window(presentation: i64, lo: i64, hi: i64) -> bool {
@@ -1022,6 +989,38 @@ mod tests {
             timescales.iter().map(|&t| track(t, 4)).collect(),
             Timescale::try_new(1000).expect("non-zero timescale"),
         )
+    }
+
+    /// The index of the track whose next un-fed sample has the earliest decode
+    /// time, compared as exact rationals (`dts / timescale`).
+    ///
+    /// The comparison cross-multiplies in `u128` (`a.timing.map(|t| t.dts) * b.timescale` against
+    /// `b.timing.map(|t| t.dts) * a.timescale`) rather than scaling every track onto a common LCM of
+    /// the timescales: the timescales come from untrusted `mdhd` boxes, and three
+    /// large coprime ones make that LCM exceed `u64`, so an `a / gcd * b` fold
+    /// panics in debug and wraps in release. A `u128` cross-multiply cannot
+    /// overflow for any pair of `u32` timescales. A track's timescale is a
+    /// [`Timescale`] (non-zero by construction), so no zero denominator ever
+    /// reaches this comparison. Ties go to the **lowest track index**, so the
+    /// order is deterministic. Returns `None` when every track's samples have been
+    /// consumed.
+    fn earliest_decode_time_track(media: &Media, dts: &[u128], cursors: &[usize]) -> Option<usize> {
+        let mut best: Option<usize> = None;
+        for (ti, track) in media.tracks.iter().enumerate() {
+            if cursors[ti] >= track.samples.len() {
+                continue;
+            }
+            let Some(current) = best else {
+                best = Some(ti);
+                continue;
+            };
+            let lhs = dts[ti] * media.tracks[current].spec.timescale.get() as u128;
+            let rhs = dts[current] * track.spec.timescale.get() as u128;
+            if lhs < rhs {
+                best = Some(ti);
+            }
+        }
+        best
     }
 
     /// `dts[i]` is the running decode time *per track index*; `cursors` names

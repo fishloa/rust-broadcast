@@ -974,142 +974,6 @@ fn sdp_audio(pt: u8, clock: u32, channels: u16, asc: &[u8]) -> sdp_types::Media 
     media
 }
 
-/// The RTP timestamp modulus: the header field is 32 bits (RFC 3550 §5.1), so
-/// the media clock wraps every `2^32` ticks (at the 90 kHz video clock, ≈ 13.3
-/// hours).
-#[cfg(test)]
-#[cfg(feature = "rtp")]
-const RTP_TS_WRAP: i64 = 1 << 32;
-/// Half the 32-bit range — the classic wrap-detection threshold: a step of
-/// more than half the range is read as a wrap, not a real jump.
-#[cfg(test)]
-#[cfg(feature = "rtp")]
-const RTP_TS_WRAP_MIDPOINT: i64 = RTP_TS_WRAP / 2;
-
-/// Incremental 32-bit RTP-timestamp wrap-unroll (RFC 3550 §5.1), one access
-/// unit at a time — the RTP analogue of `ts_demux`'s 33-bit `WrapState`, and
-/// the **only** place this crate unwraps an RTP clock (media plane step 2c:
-/// unwrapped once, at the demux edge, never re-derived downstream).
-///
-/// The delta is computed on the wrapped clock and applied to an unwrapped
-/// accumulator, so ordinary small backward steps (B-frame reordering) survive
-/// and only a near-full-range jump is treated as a wrap.
-#[derive(Default)]
-#[cfg(test)]
-#[cfg(feature = "rtp")]
-struct RtpWrapState {
-    initialized: bool,
-    prev_raw: u32,
-    prev_uw: i64,
-}
-
-#[cfg(test)]
-#[cfg(feature = "rtp")]
-impl RtpWrapState {
-    /// Feed the next AU's raw 32-bit RTP timestamp, returning the unwrapped
-    /// absolute value.
-    fn push(&mut self, raw: u32) -> i64 {
-        if !self.initialized {
-            self.initialized = true;
-            self.prev_raw = raw;
-            self.prev_uw = raw as i64;
-            return self.prev_uw;
-        }
-        let mut delta = raw as i64 - self.prev_raw as i64;
-        if delta > RTP_TS_WRAP_MIDPOINT {
-            delta -= RTP_TS_WRAP; // wrapped backward across 2^32
-        } else if delta < -RTP_TS_WRAP_MIDPOINT {
-            delta += RTP_TS_WRAP; // wrapped forward across 2^32
-        }
-        let uw = self.prev_uw + delta;
-        self.prev_raw = raw;
-        self.prev_uw = uw;
-        uw
-    }
-}
-
-/// Reconstruct the IR timing pair (`dts`, `pts`) of a stream from its wire
-/// (presentation) timestamps, in wire order.
-///
-/// RTP carries exactly one timestamp per access unit and it is the *sampling /
-/// presentation* time (RFC 6184 §5.1 for H.264, RFC 3640 §3.3.1 for AAC); no
-/// decode time exists on the wire, and the sequence number carries no timing.
-/// The IR, however, wants an absolute `dts`, an exactly-representable
-/// composition offset (`pts >= dts`, always), and a non-decreasing `dts`.
-///
-/// Two cases:
-///
-/// - **Presentation order is wire order** (`pts` non-decreasing): there is no
-///   reordering, so decode time *is* presentation time and `dts = pts`
-///   unchanged. This is also the only correct answer for a variable-frame-rate
-///   or lossy stream, where the steps are not a fixed grid — laying one down
-///   would misplace every sample after the first irregular step.
-/// - **Reordered** (some `pts` earlier than one already sent — B-frames): the
-///   decode timeline is its own uniform grid, one frame period apart in wire
-///   order, starting `latch` periods *before* the first presentation instant
-///   so that `dts <= pts` holds at every sample (a frame cannot be presented
-///   before it is decoded). The frame period is the **greatest common divisor**
-///   of the presented steps: every step of a uniform grid is a whole number of
-///   periods, so the smallest *positive* step alone is wrong (a pyramid group's
-///   adjacent same-reference frames are two periods apart) while the gcd
-///   recovers the true period. `latch` is the largest number of earlier-sent
-///   frames any one frame is presented before, i.e. exactly how far the decode
-///   schedule has to run ahead.
-///
-/// The whole timeline is then translated so its first decode instant is 0 —
-/// the IR's `Track::start_decode_time` is a `u64` anchor that must equal
-/// `samples[0].timing.and_then(|t| t.dts())`, and both series shift together, so every delta, the
-/// ordering, and `dts <= pts` are preserved exactly.
-///
-/// Returns `(dts, pts)` per sample, in wire order.
-#[cfg(test)]
-#[cfg(feature = "rtp")]
-fn decode_timeline(pts: &[i64]) -> (Vec<i64>, Vec<i64>) {
-    if pts.windows(PAIR_WINDOW_LEN).all(|w| w[1] >= w[0]) {
-        return (pts.to_vec(), pts.to_vec());
-    }
-    // The decode instants are the *presentation* instants, re-laid in wire
-    // (decode) order: every frame is presented exactly once, so the set of
-    // decode times equals the set of presentation times, and only the
-    // assignment changes. That is exact for a real reordered stream — the
-    // durations come out as the encoder's own (a 23.976 fps stream at 90 kHz
-    // alternates 3753/3754 ticks, which a fixed arithmetic step cannot
-    // reproduce: the gcd of those steps is 1, so a "period" estimate would
-    // declare a 1-tick frame and every duration would be 1 or 2).
-    let mut sorted: Vec<i64> = pts.to_vec();
-    sorted.sort_unstable();
-
-    // The smallest constant delay that puts every decode instant at or before
-    // its own presentation instant: the decoder must be able to have produced
-    // the frame by the time it is presented. It is bounded by the real reorder
-    // depth, because `sorted[i] - pts[i]` is at most as large as the interval
-    // the reorder spans.
-    let latch = sorted
-        .iter()
-        .zip(pts.iter())
-        .map(|(s, p)| s.saturating_sub(*p))
-        .max()
-        .unwrap_or(0)
-        .max(0);
-
-    // The series stay on the wire's own absolute media-clock timeline — the
-    // same timeline a non-reordered track keeps (its `dts == pts == the
-    // unwrapped RTP timestamp`) — so every track in one `Media` shares one
-    // epoch. Zero-basing only the reordered tracks would put them on a
-    // different epoch from their own siblings, which is worse than either
-    // choice made consistently; a consumer wanting a zero origin feeds the
-    // samples through `crate::rebase::RebaseStage`, which shifts every track
-    // in lockstep.
-    let mut dts: Vec<i64> = Vec::with_capacity(pts.len());
-    let mut shifted_pts: Vec<i64> = Vec::with_capacity(pts.len());
-    for (s, p) in sorted.iter().zip(pts.iter()) {
-        let d = *s - latch;
-        dts.push(d);
-        shifted_pts.push((*p).max(d));
-    }
-    (dts, shifted_pts)
-}
-
 /// A reassembled access unit with its RTP presentation timestamp and a
 /// random-access (sync) flag. RFC 6184 §5.7 (video) / RFC 3640 §3.2 (audio).
 #[cfg(feature = "rtp")]
@@ -1416,6 +1280,86 @@ mod tests {
     }
 
     use super::*;
+
+    /// Reconstruct the IR timing pair (`dts`, `pts`) of a stream from its wire
+    /// (presentation) timestamps, in wire order.
+    ///
+    /// RTP carries exactly one timestamp per access unit and it is the *sampling /
+    /// presentation* time (RFC 6184 §5.1 for H.264, RFC 3640 §3.3.1 for AAC); no
+    /// decode time exists on the wire, and the sequence number carries no timing.
+    /// The IR, however, wants an absolute `dts`, an exactly-representable
+    /// composition offset (`pts >= dts`, always), and a non-decreasing `dts`.
+    ///
+    /// Two cases:
+    ///
+    /// - **Presentation order is wire order** (`pts` non-decreasing): there is no
+    ///   reordering, so decode time *is* presentation time and `dts = pts`
+    ///   unchanged. This is also the only correct answer for a variable-frame-rate
+    ///   or lossy stream, where the steps are not a fixed grid — laying one down
+    ///   would misplace every sample after the first irregular step.
+    /// - **Reordered** (some `pts` earlier than one already sent — B-frames): the
+    ///   decode timeline is its own uniform grid, one frame period apart in wire
+    ///   order, starting `latch` periods *before* the first presentation instant
+    ///   so that `dts <= pts` holds at every sample (a frame cannot be presented
+    ///   before it is decoded). The frame period is the **greatest common divisor**
+    ///   of the presented steps: every step of a uniform grid is a whole number of
+    ///   periods, so the smallest *positive* step alone is wrong (a pyramid group's
+    ///   adjacent same-reference frames are two periods apart) while the gcd
+    ///   recovers the true period. `latch` is the largest number of earlier-sent
+    ///   frames any one frame is presented before, i.e. exactly how far the decode
+    ///   schedule has to run ahead.
+    ///
+    /// The whole timeline is then translated so its first decode instant is 0 —
+    /// the IR's `Track::start_decode_time` is a `u64` anchor that must equal
+    /// `samples[0].timing.and_then(|t| t.dts())`, and both series shift together, so every delta, the
+    /// ordering, and `dts <= pts` are preserved exactly.
+    ///
+    /// Returns `(dts, pts)` per sample, in wire order.
+    fn decode_timeline(pts: &[i64]) -> (Vec<i64>, Vec<i64>) {
+        if pts.windows(PAIR_WINDOW_LEN).all(|w| w[1] >= w[0]) {
+            return (pts.to_vec(), pts.to_vec());
+        }
+        // The decode instants are the *presentation* instants, re-laid in wire
+        // (decode) order: every frame is presented exactly once, so the set of
+        // decode times equals the set of presentation times, and only the
+        // assignment changes. That is exact for a real reordered stream — the
+        // durations come out as the encoder's own (a 23.976 fps stream at 90 kHz
+        // alternates 3753/3754 ticks, which a fixed arithmetic step cannot
+        // reproduce: the gcd of those steps is 1, so a "period" estimate would
+        // declare a 1-tick frame and every duration would be 1 or 2).
+        let mut sorted: Vec<i64> = pts.to_vec();
+        sorted.sort_unstable();
+
+        // The smallest constant delay that puts every decode instant at or before
+        // its own presentation instant: the decoder must be able to have produced
+        // the frame by the time it is presented. It is bounded by the real reorder
+        // depth, because `sorted[i] - pts[i]` is at most as large as the interval
+        // the reorder spans.
+        let latch = sorted
+            .iter()
+            .zip(pts.iter())
+            .map(|(s, p)| s.saturating_sub(*p))
+            .max()
+            .unwrap_or(0)
+            .max(0);
+
+        // The series stay on the wire's own absolute media-clock timeline — the
+        // same timeline a non-reordered track keeps (its `dts == pts == the
+        // unwrapped RTP timestamp`) — so every track in one `Media` shares one
+        // epoch. Zero-basing only the reordered tracks would put them on a
+        // different epoch from their own siblings, which is worse than either
+        // choice made consistently; a consumer wanting a zero origin feeds the
+        // samples through `crate::rebase::RebaseStage`, which shifts every track
+        // in lockstep.
+        let mut dts: Vec<i64> = Vec::with_capacity(pts.len());
+        let mut shifted_pts: Vec<i64> = Vec::with_capacity(pts.len());
+        for (s, p) in sorted.iter().zip(pts.iter()) {
+            let d = *s - latch;
+            dts.push(d);
+            shifted_pts.push((*p).max(d));
+        }
+        (dts, shifted_pts)
+    }
 
     #[test]
     fn pt_allocator_hands_out_127_as_the_last_type_and_then_exhausts() {
@@ -1959,52 +1903,6 @@ mod tests {
                 .iter()
                 .all(|p| p.header.len() + p.payload.len() <= 13)
         );
-    }
-
-    #[test]
-    fn rtp_wrap_state_unrolls_across_the_32_bit_modulus() {
-        let mut w = RtpWrapState::default();
-        let base = 0xFFFF_F000u32;
-        let a = w.push(base);
-        assert_eq!(a, i64::from(base));
-        let b = w.push(base.wrapping_add(3000));
-        assert_eq!(b - a, 3000);
-        let c = w.push(base.wrapping_add(6000));
-        assert_eq!(c - b, 3000, "the 2^32 wrap keeps the 3000-tick step");
-    }
-
-    #[test]
-    fn rtp_wrap_state_initialises_on_the_raw_first_timestamp() {
-        let mut w = RtpWrapState::default();
-        assert_eq!(w.push(0x9000_0000), 0x9000_0000i64);
-
-        let mut w = RtpWrapState::default();
-        let a = w.push(0x0001_0000);
-        let b = w.push(0x0001_0000 - 3000);
-        assert_eq!(b - a, -3000, "a small backward step is not a wrap");
-    }
-
-    #[test]
-    fn rtp_wrap_state_splits_the_half_range_boundary() {
-        let mut w = RtpWrapState::default();
-        let a = w.push(0);
-        let b = w.push(0x8000_0000);
-        assert_eq!(b - a, 0x8000_0000, "exactly half the range is forward");
-
-        let mut w = RtpWrapState::default();
-        let a = w.push(0x8000_0000);
-        let b = w.push(0);
-        assert_eq!(b - a, -0x8000_0000, "exactly half the range is backward");
-
-        let mut w = RtpWrapState::default();
-        let a = w.push(1000);
-        let b = w.push(0xFFFF_F000);
-        assert_eq!(b - a, -5096, "a large positive step is a backward wrap");
-
-        let mut w = RtpWrapState::default();
-        let a = w.push(0xFFFF_F000);
-        let b = w.push(1000);
-        assert_eq!(b - a, 5096, "a large negative step is a forward wrap");
     }
 
     #[test]
