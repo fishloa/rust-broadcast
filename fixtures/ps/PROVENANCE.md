@@ -110,3 +110,17 @@
   `b6baa2955` over the files as committed. The streaming `StreamingPsDemux`
   must reproduce every line byte-for-byte, fed in 1-byte, 188-byte and 64 KiB
   chunks (`transmux/tests/it/ps_demux_baseline.rs`).
+
+- `ffmpeg-mpeg2video-lpcm.ps` — MPEG-2 video + **LPCM** (`pcm_dvd`, 48 kHz,
+  2 channels, 16 bit) in `private_stream_1`, substream id 0xA0, so the
+  seven-byte LPCM substream header is exercised by
+  `mpeg-ps/tests/it/private_stream.rs` (rust-broadcast#4421). Generated with:
+
+  ```sh
+  ffmpeg -f lavfi -i testsrc2=duration=1:size=160x120:rate=25 \
+         -f lavfi -i sine=frequency=440:duration=1:sample_rate=48000 \
+         -map 0:v -map 1:a -c:v mpeg2video -c:a pcm_dvd -ac 2 -f vob out.ps
+  ```
+
+  (ffmpeg 8.1.2, synthetic `testsrc2`/`sine` sources, `vob` muxer.) Released
+  under the workspace licence.

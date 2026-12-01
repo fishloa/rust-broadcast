@@ -22,7 +22,7 @@
 //!
 //! A `private_stream_1` `stream_id` is a *container*: it multiplexes several
 //! independent substreams (AC-3, DTS, LPCM, subpictures), told apart by the
-//! `substream_id` byte at the front of each PES payload's 4-byte substream
+//! `substream_id` byte at the front of each PES payload's substream
 //! header. Elementary streams are therefore keyed by `(stream_id,
 //! substream_id)`. A substream is carried only when its own bytes identify it
 //! as AC-3: the syncword is looked for at the header's
@@ -77,7 +77,7 @@ use broadcast_common::Stage;
 use broadcast_common::stage::Timestamp;
 use broadcast_core::damage::{ByteRange, Damage, DamageKind, DamagePolicy, Severity};
 use broadcast_core::timescale::Timescale;
-use broadcast_core::wire::u16_at;
+use mpeg_ps::private_stream::{PrivateStream1Header, SubstreamId};
 use mpeg_ps::{PsEvent, PsScanner};
 
 /// The PES scanner bounds [`PsDemuxLimits::scanner`] carries.
@@ -118,31 +118,11 @@ const STREAM_ID_VIDEO_HI: u8 = 0xEF;
 /// makes its `PES_packet_data_byte`s "user definable").
 const STREAM_ID_PRIVATE_1: u8 = 0xBD;
 
-/// Length of the `private_stream_1` substream header before the substream's own
-/// payload: `substream_id`(8) + `number_of_frames`(8) +
-/// `first_access_unit_pointer`(16) - the `private_stream_1`-specific
-/// `PES_packet_data_byte` layout (H.222.0 §2.4.3.7 leaves its *contents* to the
-/// application, but this 4-byte prologue is what the DVD/ATSC private-stream
-/// profiles this demuxer targets put there).
-const PRIVATE1_HEADER_LEN: usize = 4;
-/// Offset of the `substream_id` byte within that header.
-const PRIVATE1_SUBSTREAM_ID_OFFSET: usize = 0;
-/// Offset of `number_of_frames` within the substream header.
-const PRIVATE1_NUM_FRAMES_OFFSET: usize = 1;
-/// Offset of `first_access_unit_pointer` within the substream header.
-const PRIVATE1_FIRST_ACCESS_UNIT_POINTER_OFFSET: usize = 2;
-
-/// DVD/ATSC subpicture substream ids (`0x20..=0x3F`), never carried.
-const SUBSTREAM_ID_SUBPICTURE_RANGE: core::ops::RangeInclusive<u8> = 0x20..=0x3F;
-/// DVD/ATSC DTS substream ids (`0x88..=0x8F`), never carried.
-const SUBSTREAM_ID_DTS_RANGE: core::ops::RangeInclusive<u8> = 0x88..=0x8F;
-/// DVD/ATSC LPCM substream ids (`0xA0..=0xA7`), never carried.
-const SUBSTREAM_ID_LPCM_RANGE: core::ops::RangeInclusive<u8> = 0xA0..=0xA7;
-/// Audio substream ids start here (`0x80`); below it nothing is AC-3.
-const SUBSTREAM_ID_AUDIO_LO: u8 = 0x80;
 /// The `substream_id` value used for a `stream_id` that is not a substream
 /// container.
-const PRIVATE1_SUBSTREAM_ID_NONE: u8 = 0;
+/// Audio substream ids start here (`0x80`); below it nothing is AC-3.
+const SUBSTREAM_ID_AUDIO_LO: u8 = 0x80;
+const SUBSTREAM_ID_NONE: SubstreamId = SubstreamId::Reserved(0);
 
 /// Byte width of a start code: the `00 00 01` prefix plus its type byte.
 const START_CODE_LEN: usize = core::mem::size_of::<u32>();
@@ -247,22 +227,11 @@ impl Codec {
 
     /// Classify one `private_stream_1` substream from its header and the payload
     /// that follows it, or `None` to skip it.
-    fn classify_private1(
-        substream_id: u8,
-        header: &Private1Header,
-        payload: &[u8],
-    ) -> Option<Self> {
-        if SUBSTREAM_ID_SUBPICTURE_RANGE.contains(&substream_id)
-            || SUBSTREAM_ID_DTS_RANGE.contains(&substream_id)
-            || SUBSTREAM_ID_LPCM_RANGE.contains(&substream_id)
-        {
+    fn classify_private1(header: &PrivateStream1Header, payload: &[u8]) -> Option<Self> {
+        if skips_substream(header.substream_id) {
             return None;
         }
-        if substream_id < SUBSTREAM_ID_AUDIO_LO {
-            return None;
-        }
-        let pointer = usize::from(header.first_access_unit_pointer);
-        let offset = pointer.saturating_sub(1);
+        let offset = header.first_access_unit_offset();
         let probe = payload.get(offset..)?;
         if probe.len() < AC3_SYNCWORD_WIRE_BYTES.len()
             || !probe.starts_with(&AC3_SYNCWORD_WIRE_BYTES)
@@ -273,48 +242,13 @@ impl Codec {
     }
 }
 
-/// The 4-byte `private_stream_1` substream header that precedes each substream's
-/// own bytes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Private1Header {
-    /// `substream_id` - distinguishes the substreams sharing one 0xBD
-    /// `stream_id`.
-    substream_id: u8,
-    /// `number_of_frames` - how many complete access units start in this PES
-    /// packet (used only for header consistency).
-    number_of_frames: u8,
-    /// `first_access_unit_pointer` - byte offset, from the byte after this
-    /// field, of the first access unit that begins in this packet; 0 when none
-    /// does.
-    first_access_unit_pointer: u16,
-}
-
-impl Private1Header {
-    /// Parse the 4-byte substream header at the front of a `private_stream_1`
-    /// PES payload, returning it and the substream's own bytes.
-    fn parse(payload: &[u8]) -> Option<(Self, &[u8])> {
-        if payload.len() < PRIVATE1_HEADER_LEN {
-            return None;
-        }
-        let header = Private1Header {
-            substream_id: payload[PRIVATE1_SUBSTREAM_ID_OFFSET],
-            number_of_frames: payload[PRIVATE1_NUM_FRAMES_OFFSET],
-            first_access_unit_pointer: u16_at(payload, PRIVATE1_FIRST_ACCESS_UNIT_POINTER_OFFSET),
-        };
-        Some((header, &payload[PRIVATE1_HEADER_LEN..]))
-    }
-
-    /// True if the payload can hold the access units this header claims.
-    fn is_consistent(&self, payload_len: usize) -> bool {
-        let body_len = payload_len.saturating_sub(PRIVATE1_HEADER_LEN);
-        let pointer = usize::from(self.first_access_unit_pointer);
-        if self.number_of_frames > 0 && pointer == 0 {
-            return false;
-        }
-        if pointer > body_len.saturating_add(1) {
-            return false;
-        }
-        true
+/// True for a substream this demuxer never carries: subpictures, DTS and LPCM
+/// by their id range, and any id below the audio ids (`0x80`).
+fn skips_substream(id: SubstreamId) -> bool {
+    match id {
+        SubstreamId::Ac3(_) => false,
+        SubstreamId::Reserved(raw) => raw < SUBSTREAM_ID_AUDIO_LO,
+        _ => true,
     }
 }
 
@@ -323,9 +257,9 @@ impl Private1Header {
 struct StreamKey {
     stream_id: u8,
     /// The `private_stream_1` `substream_id`; meaningless (and
-    /// [`PRIVATE1_SUBSTREAM_ID_NONE`]) for a `stream_id` that is not a
+    /// [`SUBSTREAM_ID_NONE`]) for a `stream_id` that is not a
     /// substream container.
-    substream_id: u8,
+    substream_id: SubstreamId,
 }
 
 /// A PES-level timestamp anchored at a byte offset within a reassembled
@@ -603,7 +537,7 @@ impl DemuxState {
                 }
                 let key = StreamKey {
                     stream_id,
-                    substream_id: PRIVATE1_SUBSTREAM_ID_NONE,
+                    substream_id: SUBSTREAM_ID_NONE,
                 };
                 let index = self.stream_index(key);
                 self.streams[index].findings_base = position;
@@ -624,7 +558,7 @@ impl DemuxState {
         pts: Option<u64>,
         dts: Option<u64>,
     ) -> Result<()> {
-        let Some((header, body)) = Private1Header::parse(pes.payload) else {
+        let Ok((header, body)) = PrivateStream1Header::split(pes.payload) else {
             return Ok(());
         };
         let key = StreamKey {
@@ -634,17 +568,13 @@ impl DemuxState {
         let index = self.stream_index(key);
         let stream = &mut self.streams[index];
         if stream.codec == Codec::Private {
-            let named_skip = SUBSTREAM_ID_SUBPICTURE_RANGE.contains(&header.substream_id)
-                || SUBSTREAM_ID_DTS_RANGE.contains(&header.substream_id)
-                || SUBSTREAM_ID_LPCM_RANGE.contains(&header.substream_id)
-                || header.substream_id < SUBSTREAM_ID_AUDIO_LO;
-            if named_skip {
+            if skips_substream(header.substream_id) {
                 stream.codec = Codec::Skipped;
                 stream.resolved = true;
                 self.try_announce();
                 return Ok(());
             }
-            match Codec::classify_private1(header.substream_id, &header, body) {
+            match Codec::classify_private1(&header, body) {
                 Some(codec) => stream.codec = codec,
                 None if header.is_consistent(pes.payload.len()) => {}
                 None => {
@@ -658,9 +588,7 @@ impl DemuxState {
             return Ok(());
         }
         let body = if stream.es_len == 0 && header.is_consistent(pes.payload.len()) {
-            let prefix = usize::from(header.first_access_unit_pointer)
-                .saturating_sub(1)
-                .min(body.len());
+            let prefix = header.first_access_unit_offset().min(body.len());
             &body[prefix..]
         } else {
             body
@@ -2313,68 +2241,13 @@ mod private1_tests {
         events
     }
 
-    fn header(substream_id: u8, number_of_frames: u8, pointer: u16) -> Private1Header {
-        Private1Header {
-            substream_id,
-            number_of_frames,
+    fn header(substream_id: u8, number_of_frames: u8, pointer: u16) -> PrivateStream1Header {
+        PrivateStream1Header {
+            substream_id: SubstreamId::from_wire(substream_id),
+            number_of_frame_headers: number_of_frames,
             first_access_unit_pointer: pointer,
+            lpcm: None,
         }
-    }
-
-    /// The header's four bytes are `substream_id`, `number_of_frames` and a
-    /// **big-endian** 16-bit pointer: reading the pointer's high byte twice
-    /// equals the right value only while it is zero.
-    #[test]
-    fn parse_reads_the_pointer_big_endian() {
-        let (parsed, rest) = Private1Header::parse(&[0x80, 1, 0x01, 0x23]).expect("header");
-        assert_eq!(parsed.substream_id, 0x80);
-        assert_eq!(parsed.number_of_frames, 1);
-        assert_eq!(parsed.first_access_unit_pointer, 0x0123);
-        assert!(rest.is_empty(), "a header-only payload has no body");
-    }
-
-    /// A payload that cannot hold the whole header is refused, never indexed
-    /// past its end.
-    #[test]
-    fn a_payload_shorter_than_the_header_is_refused() {
-        assert!(Private1Header::parse(&[]).is_none());
-        assert!(Private1Header::parse(&[0x80]).is_none());
-        assert!(Private1Header::parse(&[0x80, 1]).is_none());
-        assert!(Private1Header::parse(&[0x80, 1, 2]).is_none());
-    }
-
-    /// The consistency rule (ISO/IEC 13818-1 §2.4.3.7 as the DVD/ATSC private
-    /// profiles use it): a header that claims frames must point at one, and a
-    /// pointer may address one byte past the body (an access unit that starts
-    /// at its very end) but no further.
-    #[test]
-    fn is_consistent_truth_table() {
-        for (frames, pointer, body_len, want) in [
-            (1u8, 0u16, 0usize, false),
-            (0, 0, 0, true),
-            (1, 1, 0, true),
-            (1, 2, 0, false),
-            (0, 1, 0, true),
-            (0, 0, 5, true),
-            (1, 6, 5, true),
-            (1, 7, 5, false),
-            (0, 6, 5, true),
-            (0, 7, 5, false),
-        ] {
-            assert_eq!(
-                header(0x80, frames, pointer).is_consistent(body_len + PRIVATE1_HEADER_LEN),
-                want,
-                "frames={frames} pointer={pointer} body_len={body_len}"
-            );
-        }
-    }
-
-    /// A payload shorter than the header does not underflow the body length.
-    #[test]
-    fn is_consistent_does_not_underflow_a_short_payload() {
-        assert!(header(0x80, 0, 0).is_consistent(0));
-        assert!(header(0x80, 0, 0).is_consistent(3));
-        assert!(!header(0x80, 1, 0).is_consistent(3));
     }
 
     /// The AC-3 probe: a payload whose probed bytes are not the 2-byte
@@ -2383,17 +2256,14 @@ mod private1_tests {
     #[test]
     fn classify_private1_probes_the_ac3_syncword() {
         assert_eq!(
-            Codec::classify_private1(0x80, &header(0x80, 1, 1), &[0x12, 0x34, 0x56]),
+            Codec::classify_private1(&header(0x80, 1, 1), &[0x12, 0x34, 0x56]),
             None
         );
         assert_eq!(
-            Codec::classify_private1(0x80, &header(0x80, 1, 1), &AC3_SYNCWORD_WIRE_BYTES),
+            Codec::classify_private1(&header(0x80, 1, 1), &AC3_SYNCWORD_WIRE_BYTES),
             Some(Codec::Ac3)
         );
-        assert_eq!(
-            Codec::classify_private1(0x80, &header(0x80, 1, 1), &[0x0B]),
-            None
-        );
+        assert_eq!(Codec::classify_private1(&header(0x80, 1, 1), &[0x0B]), None);
     }
 
     /// A `picture_start_code` in the final three bytes is not a picture: the
