@@ -23,6 +23,12 @@ All six must be green on a fresh run before staging a release:
 
 Bare-metal `no_std` (`thumbv7em-none-eabi`) per-lib loop is the CI no_std job — covered on each merge PR; re-confirm if any lib changed since.
 
+### 1.2 External oracles (required, partly local)
+
+The `oracles` job in `ci.yml` installs ffmpeg, GPAC, Bento4 (`mp4dump`, `mp4decrypt`), TSDuck and libsrt (`srt-tools`) and runs every oracle suite through `tools/run-oracles.sh ci`: each REQUIRE flag is set, and a `SKIP` line in any suite's output fails the step, so an oracle that did not run cannot read as green. Confirm that job green on the release commit.
+
+Apple's `mediastreamvalidator` is macOS-only and no CI job runs it. Before every tag run `tools/run-oracles.sh local` on a macOS workstation with Apple's Additional Tools for Xcode installed (it needs every tool on `PATH` and runs the `mediastreamvalidator` suites as well); a missing tool or any skip fails the run. Record the result in the release PR.
+
 ### 1.1 Dependency policy: `cargo deny check` (pre-release)
 
 Run `cargo deny --locked check` from the workspace root before staging a release. It covers advisories (RUSTSEC, yanked crates denied), licences, sources (crates.io only) and bans. Duplicate crate versions are warnings, and the accepted set is the `[bans] skip` list in `deny.toml`, one entry per old copy with the upstream root that must bump in its `reason`. A new duplicate or an unexplained warning blocks the release until it is either fixed or recorded there. The CI `cargo-deny` job is non-blocking on PRs; the nightly `deny` job is blocking.
