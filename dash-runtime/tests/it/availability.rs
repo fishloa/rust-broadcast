@@ -4,9 +4,9 @@
 
 use crate::common;
 
+use broadcast_dash::Mpd;
 use common::Rng;
 use dash_runtime::address::{PlanOptions, plan_representation};
-use dash_runtime::mpd::Mpd;
 use dash_runtime::selection::RepRef;
 use dash_runtime::timing::availability::ato_seconds;
 use dash_runtime::timing::live_edge::{join_index, newest_complete, oldest_in_window, window};

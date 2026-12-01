@@ -11,11 +11,12 @@ use common::Rng;
 use dash_runtime::timing::TimingError;
 use headers::HeaderMapExt;
 
+use broadcast_dash::utc_timing::UtcScheme;
 use dash_runtime::timing::clock::{
     AdoptReason, Anchor, ClockSource, OfferOutcome, OfferPolicy, RejectReason, UtcClock,
 };
 use dash_runtime::timing::utc_timing::{
-    Exchange, UtcSample, UtcScheme, sample_from_body, sample_from_date_header, sample_from_direct,
+    Exchange, UtcSample, sample_from_body, sample_from_date_header, sample_from_direct,
     sample_from_exchange,
 };
 

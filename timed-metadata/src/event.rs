@@ -20,7 +20,7 @@ pub struct MediaDuration(pub u64);
 impl MediaDuration {
     /// The duration in seconds.
     pub fn as_seconds_f64(self) -> f64 {
-        self.0 as f64 / crate::PTS_HZ as f64
+        self.0 as f64 / broadcast_common::clock33::PTS_HZ as f64
     }
 }
 

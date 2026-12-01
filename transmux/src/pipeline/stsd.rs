@@ -22,8 +22,8 @@ pub(super) enum MediaKind {
 impl MediaKind {
     pub(super) fn handler_type(&self) -> [u8; BOX_TYPE_SIZE] {
         match self {
-            Self::Video => *b"vide",
-            Self::Audio => *b"soun",
+            Self::Video => isobmff::registered::HandlerType::Vide.fourcc(),
+            Self::Audio => isobmff::registered::HandlerType::Soun.fourcc(),
             Self::Subtitle { handler, .. } => *handler,
         }
     }
@@ -99,7 +99,7 @@ pub(super) fn track_media(t: &TrackSpec) -> Result<TrackMedia> {
                 ..VisualSampleEntryFields::default()
             };
             let entry = SampleEntryVariant::Avc1(AVCSampleEntry {
-                codec_type: *b"avc1",
+                codec_type: isobmff::codes::AVC1,
                 visual,
                 config: config.clone(),
                 extra_boxes: avc_hevc_display_extra_boxes(
@@ -130,7 +130,7 @@ pub(super) fn track_media(t: &TrackSpec) -> Result<TrackMedia> {
             let codec_type = if dovi.is_some_and(|d| d.uses_dolby_hevc_entry()) {
                 isobmff::dovi::DVH1_FOURCC
             } else {
-                *b"hvc1"
+                isobmff::codes::HVC1
             };
             let entry = SampleEntryVariant::Hevc1(HEVCSampleEntry {
                 codec_type,
@@ -159,7 +159,7 @@ pub(super) fn track_media(t: &TrackSpec) -> Result<TrackMedia> {
             // Always emit `vvc1` (parameter sets in the sample entry) —
             // ISO/IEC 14496-15:2022 §11.3.3.
             let entry = SampleEntryVariant::Vvc(Box::new(VVCSampleEntry {
-                codec_type: *b"vvc1",
+                codec_type: isobmff::codes::VVC1,
                 visual,
                 config: config.clone(),
                 extra_boxes: vec![],
@@ -179,14 +179,14 @@ pub(super) fn track_media(t: &TrackSpec) -> Result<TrackMedia> {
         } => {
             let mut esds_full = vec![0u8; esds.serialized_len()];
             let n = esds.serialize_into(&mut esds_full)?;
-            let esds_opaque = OpaqueBox::new(*b"esds", esds_full[8..n].to_vec());
+            let esds_opaque = OpaqueBox::new(isobmff::codes::ESDS, esds_full[8..n].to_vec());
             let rate = audio_rate_carriage(*sample_rate);
             let mut config_boxes = vec![esds_opaque];
             if let Some(srat) = rate.srat {
                 config_boxes.push(srat_opaque(srat)?);
             }
             let entry = SampleEntryVariant::Mp4a(Box::new(Mp4aSampleEntry {
-                codec_type: *b"mp4a",
+                codec_type: isobmff::codes::MP4A,
                 reserved: [0u8; SAMPLE_ENTRY_RESERVED_LEN],
                 entry_version: rate.entry_version,
                 reserved_1: [0u8; SAMPLE_ENTRY_RESERVED_LEN],
@@ -210,9 +210,9 @@ pub(super) fn track_media(t: &TrackSpec) -> Result<TrackMedia> {
             let mut dac3_full =
                 vec![0u8; config.serialized_len() + isobmff::box_types::BOX_HEADER_MIN_SIZE];
             dac3_full[BOX_TYPE_SIZE..isobmff::box_types::BOX_HEADER_MIN_SIZE]
-                .copy_from_slice(b"dac3");
+                .copy_from_slice(&isobmff::codes::DAC3);
             let n = config.serialize_into(&mut dac3_full[8..])?;
-            let dac3_opaque = OpaqueBox::new(*b"dac3", dac3_full[8..8 + n].to_vec());
+            let dac3_opaque = OpaqueBox::new(isobmff::codes::DAC3, dac3_full[8..8 + n].to_vec());
             let rate = audio_rate_carriage(*sample_rate);
             let mut config_boxes = vec![dac3_opaque];
             if let Some(srat) = rate.srat {
@@ -242,9 +242,9 @@ pub(super) fn track_media(t: &TrackSpec) -> Result<TrackMedia> {
             let mut dec3_full =
                 vec![0u8; config.serialized_len() + isobmff::box_types::BOX_HEADER_MIN_SIZE];
             dec3_full[BOX_TYPE_SIZE..isobmff::box_types::BOX_HEADER_MIN_SIZE]
-                .copy_from_slice(b"dec3");
+                .copy_from_slice(&isobmff::codes::DEC3);
             let n = config.serialize_into(&mut dec3_full[8..])?;
-            let dec3_opaque = OpaqueBox::new(*b"dec3", dec3_full[8..8 + n].to_vec());
+            let dec3_opaque = OpaqueBox::new(isobmff::codes::DEC3, dec3_full[8..8 + n].to_vec());
             let rate = audio_rate_carriage(*sample_rate);
             let mut config_boxes = vec![dec3_opaque];
             if let Some(srat) = rate.srat {
@@ -277,7 +277,7 @@ pub(super) fn track_media(t: &TrackSpec) -> Result<TrackMedia> {
                 ..VisualSampleEntryFields::default()
             };
             let entry = SampleEntryVariant::Av01(Box::new(Av1SampleEntry {
-                codec_type: *b"av01",
+                codec_type: isobmff::codes::AV01,
                 visual,
                 config: config.clone(),
                 children: alloc::vec![isobmff::sample_entries::SampleEntryChild::Config],
@@ -437,7 +437,7 @@ pub(super) fn track_media(t: &TrackSpec) -> Result<TrackMedia> {
             // Carry the esds as the mp4v's first child box (body only, no header).
             let mut esds_full = vec![0u8; esds.serialized_len()];
             let n = esds.serialize_into(&mut esds_full)?;
-            let esds_opaque = OpaqueBox::new(*b"esds", esds_full[8..n].to_vec());
+            let esds_opaque = OpaqueBox::new(isobmff::codes::ESDS, esds_full[8..n].to_vec());
             let entry = SampleEntryVariant::Mp4v(Box::new(Mp4vSampleEntry {
                 visual,
                 config_boxes: vec![esds_opaque],
@@ -457,14 +457,14 @@ pub(super) fn track_media(t: &TrackSpec) -> Result<TrackMedia> {
         } => {
             let mut esds_full = vec![0u8; esds.serialized_len()];
             let n = esds.serialize_into(&mut esds_full)?;
-            let esds_opaque = OpaqueBox::new(*b"esds", esds_full[8..n].to_vec());
+            let esds_opaque = OpaqueBox::new(isobmff::codes::ESDS, esds_full[8..n].to_vec());
             let rate = audio_rate_carriage(*sample_rate);
             let mut config_boxes = vec![esds_opaque];
             if let Some(srat) = rate.srat {
                 config_boxes.push(srat_opaque(srat)?);
             }
             let entry = SampleEntryVariant::Mp4a(Box::new(Mp4aSampleEntry {
-                codec_type: *b"mp4a",
+                codec_type: isobmff::codes::MP4A,
                 reserved: [0u8; SAMPLE_ENTRY_RESERVED_LEN],
                 entry_version: rate.entry_version,
                 reserved_1: [0u8; SAMPLE_ENTRY_RESERVED_LEN],
@@ -555,28 +555,28 @@ pub(super) fn track_media(t: &TrackSpec) -> Result<TrackMedia> {
         } => {
             let (entry, media_header, handler, name): (
                 _,
-                &[u8; BOX_TYPE_SIZE],
-                &[u8; BOX_TYPE_SIZE],
+                [u8; BOX_TYPE_SIZE],
+                [u8; BOX_TYPE_SIZE],
                 &[u8],
             ) = match se {
                 SubtitleSampleEntry::Ttml(e) => (
                     SampleEntryVariant::Stpp(Box::new(e.clone())),
-                    b"sthd",
-                    b"subt",
+                    isobmff::codes::STHD,
+                    isobmff::registered::HandlerType::Subt.fourcc(),
                     b"SubtitleHandler\0",
                 ),
                 SubtitleSampleEntry::WebVtt(e) => (
                     SampleEntryVariant::Wvtt(Box::new(e.clone())),
-                    b"nmhd",
-                    b"text",
+                    isobmff::codes::NMHD,
+                    isobmff::registered::HandlerType::Text.fourcc(),
                     b"TextHandler\0",
                 ),
             };
             TrackMedia {
                 entry,
                 kind: MediaKind::Subtitle {
-                    media_header: *media_header,
-                    handler: *handler,
+                    media_header,
+                    handler,
                     name,
                 },
                 tkhd_w: 0,

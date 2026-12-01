@@ -123,13 +123,18 @@ fn parse_error_display_pins_every_remaining_variant() {
     );
     assert_eq!(
         SmoothParseError::ChunkRunTooLong {
-            count_hint: 100_001
+            count_hint: 100_001,
+            max: 100_000
         }
         .to_string(),
         "c@r repeat run exceeded max chunk count (100001 > 100000)"
     );
     assert_eq!(
-        SmoothParseError::CodecPrivateDataTooLong { len: 70_000 }.to_string(),
+        SmoothParseError::CodecPrivateDataTooLong {
+            len: 70_000,
+            max: 65_536
+        }
+        .to_string(),
         "CodecPrivateData hex length 70000 exceeds max 65536"
     );
     assert_eq!(

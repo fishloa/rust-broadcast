@@ -176,6 +176,9 @@ pub struct RemuxLimits {
     pub pcr_max_interval: Duration,
     /// Reports (damage and events) held for the caller to poll.
     pub max_pending_reports: NonZeroUsize,
+    /// Distinct "reported once" keys (and unrouted PIDs) each input remembers, so a hostile
+    /// stream cannot grow the set.
+    pub max_report_keys: usize,
 }
 
 /// The output's identity and behaviour.

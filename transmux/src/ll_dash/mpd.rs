@@ -79,7 +79,8 @@ pub const UTCTIMING_DIRECT_2014: &str = "urn:mpeg:dash:utc:direct:2014";
 impl LlDashPackager {
     /// Build an LL-DASH packager. `availability_start_time` is the wall-clock
     /// `MPD@availabilityStartTime` (ISO-8601 UTC). The `availabilityTimeOffset`
-    /// is derived as `segment_duration − chunk_duration`.
+    /// is derived as `segment_duration − chunk_duration`. `min_buffer_time` is the
+    /// caller's `MPD@minBufferTime`.
     /// `MPD@publishTime` (mandatory for a dynamic MPD, ISO/IEC 23009-1 §5.3.1.2
     /// Table 3) is not defaulted: set `base.publish_time`, and advance it on
     /// every updated MPD.
@@ -91,6 +92,7 @@ impl LlDashPackager {
         segment_duration: Duration,
         chunk_duration: Duration,
         latency_target: Duration,
+        min_buffer_time: Duration,
         availability_start_time: impl Into<String>,
     ) -> Result<Self> {
         if segment_duration.is_zero() {
@@ -107,7 +109,7 @@ impl LlDashPackager {
         let base = DashPackager {
             dynamic: true,
             availability_start_time: Some(availability_start_time.into()),
-            ..DashPackager::default()
+            ..DashPackager::new(min_buffer_time)
         };
         Ok(Self {
             base,
@@ -242,6 +244,7 @@ mod tests {
             Duration::from_secs(4),
             Duration::from_secs(1),
             Duration::from_secs(3),
+            Duration::from_secs(2),
             "2026-01-01T00:00:00Z",
         )
         .unwrap();
@@ -268,6 +271,7 @@ mod tests {
             Duration::from_secs(4),
             Duration::from_secs(1),
             Duration::from_secs(3),
+            Duration::from_secs(2),
             "2026-01-01T00:00:00Z",
         )
         .unwrap()

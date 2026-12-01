@@ -2,8 +2,8 @@
 //! microseconds and nanoseconds uses, declared once.
 //!
 //! All are `u64`; a caller that works in another integer or float width casts at the use
-//! (`NANOS_PER_SEC as i128`). [`crate::timescale::MICROS_PER_SECOND`] is the `u32` spelling of
-//! [`MICROS_PER_SEC`] the rate-conversion functions take.
+//! (`NANOS_PER_SEC as i128`). [`crate::timescale::Timescale::MICROS`] is built from
+//! [`MICROS_PER_SEC`].
 
 /// Milliseconds in a second.
 pub const MILLIS_PER_SEC: u64 = 1_000;
@@ -37,7 +37,7 @@ mod tests {
         assert_eq!((BITS_PER_BYTE, KIB, MIB), (8, 1_024, 1_048_576));
         assert_eq!(
             MICROS_PER_SEC,
-            u64::from(crate::timescale::MICROS_PER_SECOND)
+            u64::from(crate::timescale::Timescale::MICROS.get())
         );
     }
 }

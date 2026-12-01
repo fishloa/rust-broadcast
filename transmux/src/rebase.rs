@@ -322,10 +322,10 @@ impl Stage for RebaseStage {
                     }
                 }
                 let bytes = u64::try_from(sample.data.len()).unwrap_or(u64::MAX);
-                let max_bytes = match &self.mode {
-                    Mode::Window { max_bytes, .. } => *max_bytes,
-                    Mode::Exact => u64::MAX,
+                let Mode::Window { max_bytes, .. } = &self.mode else {
+                    return self.emit_sample(track, sample);
                 };
+                let max_bytes = *max_bytes;
                 if self.pending_bytes.saturating_add(bytes) > max_bytes {
                     return Err(Error::RebaseWindowOverflow { cap: max_bytes });
                 }

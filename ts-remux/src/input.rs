@@ -14,9 +14,6 @@ use mpeg_ts::ts::TS_PACKET_SIZE;
 use crate::config::{InputConfig, InputId};
 use crate::timeline::Timeline;
 
-/// Distinct "reported once" keys one input remembers, so a hostile stream cannot grow the set.
-pub(crate) const MAX_REPORT_KEYS: usize = 256;
-
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PcrMeta {
     pub(crate) value: u64,
@@ -65,6 +62,7 @@ pub(crate) struct Input {
     pub(crate) cfg: InputConfig,
     pub(crate) demux: SiDemux,
     pub(crate) gate: NonZeroUsize,
+    pub(crate) max_report_keys: usize,
     pub(crate) pat: BTreeMap<u8, PatSection>,
     pub(crate) programmes: BTreeMap<u16, Pid>,
     pub(crate) network_pid: Option<Pid>,
@@ -102,6 +100,7 @@ impl Input {
         cfg: InputConfig,
         gate: NonZeroUsize,
         pcr_limit: core::time::Duration,
+        max_report_keys: usize,
     ) -> Self {
         Self {
             id,
@@ -122,6 +121,7 @@ impl Input {
             timeline: Timeline::default(),
             cc: BTreeMap::new(),
             detector: PcrDiscDetector::new(pcr_limit),
+            max_report_keys,
             reported: BTreeSet::new(),
             unrouted: BTreeSet::new(),
             index: 0,
@@ -141,7 +141,7 @@ impl Input {
     }
 
     pub(crate) fn report_once(&mut self, pid: u16, table_id: u8) -> bool {
-        self.reported.len() < MAX_REPORT_KEYS && self.reported.insert((pid, table_id))
+        self.reported.len() < self.max_report_keys && self.reported.insert((pid, table_id))
     }
 
     pub(crate) fn override_for(&self, pid: Pid) -> Option<Pid> {
@@ -177,5 +177,30 @@ impl Input {
 
     pub(crate) fn is_pmt_pid(&self, pid: Pid) -> bool {
         self.programmes.values().any(|p| *p == pid)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{Overflow, Selection};
+
+    #[test]
+    fn report_once_stops_at_the_callers_key_bound() {
+        let gate = NonZeroUsize::new(16).expect("non-zero");
+        let mut input = Input::new(
+            InputId(0),
+            InputConfig::new(Selection::All, Overflow::Backpressure),
+            gate,
+            core::time::Duration::from_secs(1),
+            2,
+        );
+        assert!(input.report_once(0x100, 0x42));
+        assert!(!input.report_once(0x100, 0x42), "a key is reported once");
+        assert!(input.report_once(0x101, 0x42));
+        assert!(
+            !input.report_once(0x102, 0x42),
+            "the third key is past the bound of 2"
+        );
     }
 }

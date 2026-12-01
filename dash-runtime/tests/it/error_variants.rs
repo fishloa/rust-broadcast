@@ -1,8 +1,8 @@
+use broadcast_dash::Mpd;
+use broadcast_dash::inherit::InheritError;
 use dash_runtime::address::{
     AddressError, PlanError, PlanOptions, base_index, plan_representation,
 };
-use dash_runtime::mpd::Mpd;
-use dash_runtime::mpd::inherit::InheritError;
 use dash_runtime::selection::RepRef;
 
 fn mpd_full(kind: &str, period_attrs: &str, set_body: &str, representation_body: &str) -> Mpd {

@@ -40,6 +40,6 @@ fn smooth_manifest_truncations_all_error() {
     let media = test_harness::collect::media_from_ts(&ts[..]).expect("demux");
     let manifest = crate::packagers::smooth(&SmoothPackager, &media).expect("smooth");
     assert_every_truncation_errors("SmoothPackager manifest", &manifest, |xml| {
-        SmoothManifest::parse(xml, test_harness::limits::smooth_xml())
+        SmoothManifest::parse(xml, test_harness::limits::smooth_limits())
     });
 }

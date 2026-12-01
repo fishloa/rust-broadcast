@@ -81,6 +81,11 @@ let mut report = Report::with_cap(10_000);
 check_hls_playlist(
     "#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:15.0,\nseg0.ts\n#EXT-X-ENDLIST\n",
     &mut report,
+    &broadcast_hls::limits::Limits {
+        max_playlist_bytes: 1 << 20,
+        max_segments: 10_000,
+        max_segment_bytes: 1 << 30,
+    },
 );
 for f in report.findings() {
     println!("[{}] {} @ {:?}: {}", f.severity.name(), f.rule_id, f.location, f.message);
@@ -92,8 +97,8 @@ assert!(report.findings().iter().any(|f| f.rule_id == "hls-extinf-exceeds-target
 over a buffer; `DiagnosticRunner` drives them together over a packet stream
 (`PmtStreamCollector` supplies the PMT-declared set), which is what `check`
 does for a capture on disk.
-`check_dash_mpd(text, &mut report)` validates an MPD (needs `std`);
-`check_playlist` is an alias of `check_hls_playlist` kept for older callers.
+`check_dash_mpd(text, &mut report, &limits)` validates an MPD (needs `std`); both validators
+read under the parse bounds the caller passes.
 
 ## Diagnostics
 
@@ -111,7 +116,7 @@ does for a capture on disk.
 | `InterlaceCheck` | interlaced coding (`frame_mbs_only_flag == 0`) reported as a content fact |
 | `check_container_codec` | `avcC`/`hvcC` vs in-band SPS; sample-entry dims vs SPS dims (ISOBMFF/CMAF) |
 | `check_mp4_file` | the same ISOBMFF checks, streamed from an open file through `Mp4Demux` in bounded memory |
-| `check_hls_playlist` (alias `check_playlist`) | HLS validator: `hls-missing-extm3u`, `hls-missing-targetduration`, `hls-extinf-exceeds-target`, `hls-malformed-daterange` (§4.4.5.1), `hls-program-date-time-invalid` (RFC 8216 §4.3.2.6), `hls-preload-hint-with-endlist` (§4.4.5.3), `hls-skip-without-can-skip-until` (§4.4.3.8), `hls-part-duration-range` (§4.4.4.9), `hls-parse-error` (§4) |
+| `check_hls_playlist` | HLS validator: `hls-missing-extm3u`, `hls-missing-targetduration`, `hls-extinf-exceeds-target`, `hls-malformed-daterange` (§4.4.5.1), `hls-program-date-time-invalid` (RFC 8216 §4.3.2.6), `hls-preload-hint-with-endlist` (§4.4.5.3), `hls-skip-without-can-skip-until` (§4.4.3.8), `hls-part-duration-range` (§4.4.4.9), `hls-parse-error` (§4) |
 | `check_dash_mpd` | DASH validator: `dash-static-mpd-missing-duration` (§5.3.1.2), `dash-dynamic-mpd-no-availability-start`, `dash-representation-id-duplicate` (§5.3.5.2 Table 7), `dash-segment-timeline-monotonic` (§5.3.9.6.2), `dash-period-no-adaptation-sets` (§5.3.2), `dash-parse-error` |
 
 Public types: `Diagnostic` (trait), `Finding`, `Report`, `Severity`, `Location`
@@ -168,7 +173,7 @@ MISB ST 0601 one returns after the release, #4266), so the option reports that
 none is available; the library's `payload` module takes any
 `transmux::payload::PayloadDecoder`.
 
-Two runnable library examples (`std::fs`, committed fixtures, no network): `check_ts` runs the TS diagnostic harness over a capture and prints a per-rule tally; `check_playlists` lints the committed `fixtures/hls/*.m3u8` set with `check_playlist`.
+Two runnable library examples (`std::fs`, committed fixtures, no network): `check_ts` runs the TS diagnostic harness over a capture and prints a per-rule tally; `check_playlists` lints the committed `fixtures/hls/*.m3u8` set with `check_hls_playlist`.
 
 ```console
 $ cargo run -p media-doctor --example check_ts --all-features

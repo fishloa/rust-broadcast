@@ -415,7 +415,10 @@ pub fn config() -> Config {
             hls_bounds: DEFAULT_HLS_BOUNDS,
             isobmff_limits: DEFAULT_ISOBMFF_LIMITS,
             rtsp_limits: DEFAULT_RTSP_LIMITS,
-            timeline_jump: Some(Default::default()),
+            timeline_jump: Some(broadcast_client::TimelineJumpConfig::new(
+                core::time::Duration::from_secs(1),
+                core::time::Duration::from_secs(5),
+            )),
             rtmp_play: broadcast_client::bounds::RtmpPlayBounds {
                 limits: rtmp_runtime::client::ClientLimits {
                     chunk: crate::rtmp_chunk_limits(),

@@ -481,7 +481,7 @@ mod tests {
     }
 
     fn sender_report_at(msw: u32, lsw: u32, rtp_timestamp: u32) -> Vec<u8> {
-        let sr = crate::rtcp::SenderReport::new(
+        let sr = rtp_packet::rtcp::SenderReport::new(
             rtp_packet::Ssrc::new(SR_SSRC),
             msw,
             lsw,

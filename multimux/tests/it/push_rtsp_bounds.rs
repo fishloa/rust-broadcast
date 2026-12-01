@@ -9,7 +9,8 @@ fn timescale(value: u32) -> Timescale {
     Timescale::try_new(value).expect("a non-zero timescale")
 }
 
-use multimux::config::{PushFormat, ReconnectPolicy};
+use broadcast_net::backoff::ReconnectPolicy;
+use multimux::config::PushFormat;
 use multimux::push::{PushTransport, RtspTransport, RtspTransportConfig, drive_push};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};

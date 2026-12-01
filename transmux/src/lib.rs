@@ -46,7 +46,7 @@
 //!   [`SmoothPackager`] — H.264 video + AAC-LC audio only, every other codec
 //!   rejected) never see a sample: they take a track-spec slice and a
 //!   [`segment_log::SegmentSummaryLog`] and return a `String`.
-//! - **Transforms:** resegment / trim / track-select ([`Repackage`]);
+//! - **Transforms:** resegment / trim / track-select (the `test-harness` `Repackage` driver over the stages);
 //!   streaming CMAF segmentation ([`Segmenter`]); streaming classic-HLS
 //!   segmentation ([`StreamingTsHlsSegmenter`]); IR timeline conditioning —
 //!   PTS/DTS rebase and offset, discontinuity-gap insertion as sample stages
@@ -72,7 +72,7 @@
 //!   AES-128 encrypt/decrypt (`sample-aes`, [`sample_aes`]).
 //! - **RTP/RTCP:** packetise ([`RtpPacketiserStage`]),
 //!   streaming depayload ([`RtpStreamDepacketiser`]) + SDP fmtp→config helpers
-//!   ([`rtp_sdp`]); RTCP control packets ([`RtcpPacket`]).
+//!   ([`rtp_sdp`]); RTCP control packets (`rtp_packet::rtcp`).
 //! - **Display geometry:** a video track's coded size, SPS VUI sample aspect
 //!   ratio and VUI colour signalling (the coded facts themselves live in
 //!   `broadcast_bitstream::facts`) on
@@ -209,6 +209,8 @@ extern crate self as transmux;
 #[cfg(test)]
 #[path = "../../test-harness/src/collect.rs"]
 pub mod collect;
+#[cfg(feature = "matroska")]
+pub mod matroska_demux;
 pub mod nal_params;
 pub mod payload;
 pub mod pipeline;
@@ -217,17 +219,6 @@ pub mod progressive;
 #[cfg(feature = "ps")]
 pub mod ps_demux;
 pub mod rebase;
-pub mod repackage;
-pub mod segment_demux;
-pub mod segment_log;
-pub mod stitch;
-pub mod timeline;
-#[cfg(feature = "codec")]
-pub mod transcode;
-#[cfg(feature = "rtp")]
-pub use rtp_packet::rtcp;
-#[cfg(feature = "matroska")]
-pub mod matroska_demux;
 #[cfg(feature = "flv")]
 pub mod rtmp;
 pub mod rtp;
@@ -241,6 +232,8 @@ pub mod rtp_stream;
 #[cfg(feature = "sample-aes")]
 pub mod sample_aes;
 pub mod segment_cut;
+pub mod segment_demux;
+pub mod segment_log;
 pub mod segmenter;
 #[cfg(feature = "std")]
 pub mod smooth;
@@ -249,6 +242,10 @@ pub mod smooth;
 pub mod smooth_codec;
 pub mod splice;
 mod splice_timeline;
+pub mod stitch;
+pub mod timeline;
+#[cfg(feature = "codec")]
+pub mod transcode;
 pub mod trickplay;
 pub mod ts_demux;
 #[cfg(feature = "hls")]
@@ -257,8 +254,6 @@ pub mod ts_mux;
 pub(crate) mod units;
 pub mod validate;
 
-pub use broadcast_common::klv::KlvItem;
-pub use broadcast_core::CencScheme;
 #[cfg(feature = "captions")]
 pub use caption_detect::{CaptionDetector, DetectedCaption, declared_caption_services};
 #[cfg(feature = "cenc")]
@@ -320,14 +315,6 @@ pub use progressive::ProgressiveMuxStage;
 #[cfg(feature = "ps")]
 pub use ps_demux::{PsDemuxLimits, StreamingPsDemux};
 pub use rebase::{GapStage, OffsetStage, RebaseOrigin, RebaseStage};
-pub use repackage::{Repackage, RepackageOutput};
-#[cfg(feature = "rtp")]
-pub use rtcp::{
-    APP_NAME_LEN, App, Bye, CompoundPacket, PT_APP, PT_BYE, PT_RECEIVER_REPORT, PT_SENDER_REPORT,
-    PT_SOURCE_DESCRIPTION, REPORT_BLOCK_LEN, ReceiverReport, ReportBlock, RtcpPacket,
-    RtcpPacketType, SDES_CNAME, SDES_EMAIL, SDES_LOC, SDES_NAME, SDES_NOTE, SDES_PHONE, SDES_PRIV,
-    SDES_TOOL, SdesChunk, SdesItem, SdesItemType, SenderReport, SourceDescription,
-};
 #[cfg(feature = "flv")]
 pub use rtmp::{RtmpFlvError, RtmpMuxStage};
 #[cfg(feature = "std")]
@@ -365,12 +352,10 @@ pub use segment_cut::{IdrWait, SegmentCutPolicy};
 pub use segmenter::Segmenter;
 #[cfg(feature = "std")]
 pub use smooth::{
-    SMOOTH_DEFAULT_TIMESCALE, SMOOTH_TIMESCALE, SmoothCodec, SmoothOrigin, SmoothPackager,
-    SmoothSegmenter, SmoothStreamType, resolve_codec, to_smooth_ticks,
+    SmoothCodec, SmoothOrigin, SmoothPackager, SmoothSegmenter, SmoothStreamType, resolve_codec,
+    to_smooth_ticks,
 };
-pub use timeline::{
-    DEFAULT_JUMP_BACKWARD, DEFAULT_JUMP_FORWARD_SLACK, JumpDetector, TimelineJumpConfig,
-};
+pub use timeline::{JumpDetector, TimelineJumpConfig};
 // Note: `broadcast_smooth::StreamType` (the Smooth `StreamIndex@Type`) is not
 // re-exported at the crate root — it would collide with `mp4esds::StreamType`
 // (an unrelated ES descriptor field); reach it via `broadcast_smooth`.

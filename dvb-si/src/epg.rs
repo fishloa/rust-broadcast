@@ -10,19 +10,19 @@
 //!
 //! # Memory bounds
 //!
-//! The store is bounded by default to prevent memory-exhaustion from hostile
+//! The store is bounded to prevent memory-exhaustion from hostile
 //! or pathological EIT input — an attacker who controls
 //! `original_network_id`/`transport_stream_id`/`service_id`/`event_id` could
-//! otherwise grow the cache without bound. Two caps apply:
+//! otherwise grow the cache without bound. The caller supplies every cap in
+//! an [`EpgLimits`]; the library chooses none. Two caps apply to the cache:
 //!
-//! * **`max_services`** (default [`DEFAULT_MAX_SERVICES`]) — caps the number of
+//! * **`max_services`** — caps the number of
 //!   distinct [`ServiceKey`] entries. When the cap is reached, a *new* key
 //!   evicts the least-recently-touched existing service instead of being
 //!   skipped forever (r02-W5) — [`EpgStore::retain_services`] or
 //!   [`EpgStore::clear`] are still the explicit, application-defined way to
 //!   prune.
-//! * **`max_events_per_service`** (default [`DEFAULT_MAX_EVENTS_PER_SERVICE`]) —
-//!   caps the number of events stored per service. When a service's cap is
+//! * **`max_events_per_service`** — caps the number of events stored per service. When a service's cap is
 //!   reached, a *new* `event_id` evicts that service's earliest-starting
 //!   event (the one most likely already in the past) instead of being
 //!   skipped forever; existing event_ids are still updated in place on
@@ -38,12 +38,16 @@
 //! # Quickstart
 //!
 //! ```rust
-//! use dvb_si::epg::EpgStore;
+//! use dvb_si::epg::{EpgLimits, EpgStore};
 //! use dvb_si::services::ServiceKey;
 //! use dvb_si::collect::SectionSetCollector;
 //! use jiff::{civil::date, tz::TimeZone};
 //!
-//! let mut store = EpgStore::new();
+//! let mut store = EpgStore::new(EpgLimits {
+//!     max_services: 64,
+//!     max_events_per_service: 512,
+//!     collector_max_logical_keys: 64 * 17,
+//! });
 //!
 //! // Feed EIT sections (from a TS demux, file, etc.)
 //! // store.feed(&eit_section_bytes)?;
@@ -327,13 +331,6 @@ struct ServiceData {
     events: Vec<EpgEvent>,
 }
 
-/// Default cap on distinct [`ServiceKey`] entries (services with cached EPG data).
-///
-/// 1024 services is generous — a single DVB transponder typically carries 20–50
-/// services — while bounding a hostile stream that rotates `service_id` /
-/// `transport_stream_id` / `original_network_id` to force unbounded map growth.
-pub const DEFAULT_MAX_SERVICES: usize = 1024;
-
 /// Sections-map keys one EIT service can occupy in the underlying
 /// [`crate::collect::EitCollector`]: one present/following key, plus up to 16
 /// schedule table_ids for one schedule kind (`table_id` `0x50..=0x5F` or
@@ -341,18 +338,23 @@ pub const DEFAULT_MAX_SERVICES: usize = 1024;
 /// the floor named by issue #1002's remediation; a stream carrying both
 /// actual and other schedule ranges can use up to double it.
 ///
-/// [`EpgStore::with_max_services`] derives the collector's logical-key cap
-/// from this factor so the two caps never silently contradict each other —
-/// before this, the collector's independent 256-key default filled up (and
-/// walled off new services) long before `max_services` (1024) did.
-const EIT_LOGICAL_KEYS_PER_SERVICE: usize = 17;
+/// A caller sizing [`EpgLimits::collector_max_logical_keys`] multiplies its
+/// `max_services` by this factor so the two caps do not contradict each other.
+pub const EIT_LOGICAL_KEYS_PER_SERVICE: usize = 17;
 
-/// Default cap on events stored per service.
-///
-/// 8192 events (~28 days of 5-minute-granularity schedule entries) is far
-/// above real 7-day EPG depth while bounding per-service event accumulation
-/// from a hostile stream that rotates `event_id` without re-versioning.
-pub const DEFAULT_MAX_EVENTS_PER_SERVICE: usize = 8192;
+/// The caps an [`EpgStore`] works within, all chosen by the caller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EpgLimits {
+    /// Distinct [`ServiceKey`] entries cached. At the cap a new service evicts
+    /// the least-recently-touched one.
+    pub max_services: usize,
+    /// Events cached per service. At the cap a new `event_id` evicts that
+    /// service's earliest-starting event.
+    pub max_events_per_service: usize,
+    /// Logical keys of the underlying [`crate::collect::EitCollector`], see
+    /// [`EIT_LOGICAL_KEYS_PER_SERVICE`].
+    pub collector_max_logical_keys: usize,
+}
 
 /// A store for EIT data, providing high-level access to program events.
 ///
@@ -363,10 +365,8 @@ pub const DEFAULT_MAX_EVENTS_PER_SERVICE: usize = 8192;
 ///
 /// # Memory bounds
 ///
-/// The store is bounded by two configurable caps (see [module docs](self) for
-/// rationale and default values). Use [`with_max_services`](Self::with_max_services)
-/// and [`with_max_events_per_service`](Self::with_max_events_per_service) to
-/// tune them.
+/// The store is bounded by the [`EpgLimits`] passed to [`new`](Self::new) (see
+/// the [module docs](self) for rationale).
 ///
 /// # Limitations
 ///
@@ -378,10 +378,14 @@ pub const DEFAULT_MAX_EVENTS_PER_SERVICE: usize = 8192;
 /// # Example
 ///
 /// ```no_run
-/// use dvb_si::epg::EpgStore;
+/// use dvb_si::epg::{EpgLimits, EpgStore};
 /// use dvb_si::services::ServiceKey;
 ///
-/// let mut store = EpgStore::new();
+/// let mut store = EpgStore::new(EpgLimits {
+///     max_services: 64,
+///     max_events_per_service: 512,
+///     collector_max_logical_keys: 64 * 17,
+/// });
 /// // store.feed(&eit_section_bytes).unwrap();
 ///
 /// let key = ServiceKey {
@@ -410,23 +414,6 @@ pub struct EpgStore {
     max_events_per_service: usize,
 }
 
-impl Default for EpgStore {
-    fn default() -> Self {
-        Self {
-            collector: crate::collect::EitCollector::default().with_max_logical_keys(
-                DEFAULT_MAX_SERVICES.saturating_mul(EIT_LOGICAL_KEYS_PER_SERVICE),
-            ),
-            cache: BTreeMap::new(),
-            services_touch_order: BTreeMap::new(),
-            services_tick: 0,
-            services_evicted_for_capacity: 0,
-            events_evicted_for_capacity: 0,
-            max_services: DEFAULT_MAX_SERVICES,
-            max_events_per_service: DEFAULT_MAX_EVENTS_PER_SERVICE,
-        }
-    }
-}
-
 #[derive(Debug, Default)]
 struct ServiceEpg {
     service_name: Option<String>,
@@ -438,59 +425,26 @@ struct ServiceEpg {
 }
 
 impl EpgStore {
-    /// Create a new, empty EPG store with default caps
-    /// ([`DEFAULT_MAX_SERVICES`], [`DEFAULT_MAX_EVENTS_PER_SERVICE`]).
+    /// Create a new, empty EPG store working within `limits`.
     #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Replace the service-count cap (default [`DEFAULT_MAX_SERVICES`]).
-    /// When the cap is reached, a new service key evicts the
-    /// least-recently-touched existing service (see
-    /// [`services_evicted_for_capacity`](Self::services_evicted_for_capacity)).
-    ///
-    /// Also re-derives the underlying collector's logical-key cap as
-    /// `max_services * 17` (see `EIT_LOGICAL_KEYS_PER_SERVICE`), so the two
-    /// caps stay consistent (issue #1002) — call
-    /// [`with_collector_max_logical_keys`](Self::with_collector_max_logical_keys)
-    /// *after* this if you need a collector cap that does not follow
-    /// `max_services`.
-    #[must_use]
-    pub fn with_max_services(mut self, max_services: usize) -> Self {
-        self.max_services = max_services;
-        self.collector = self
-            .collector
-            .with_max_logical_keys(max_services.saturating_mul(EIT_LOGICAL_KEYS_PER_SERVICE));
-        self
-    }
-
-    /// Replace the per-service event cap (default
-    /// [`DEFAULT_MAX_EVENTS_PER_SERVICE`]). When a service reaches its cap, a
-    /// new `event_id` evicts that service's earliest-starting event (see
-    /// [`events_evicted_for_capacity`](Self::events_evicted_for_capacity));
-    /// existing event_ids are still updated in place on version churn.
-    #[must_use]
-    pub fn with_max_events_per_service(mut self, max_events_per_service: usize) -> Self {
-        self.max_events_per_service = max_events_per_service;
-        self
-    }
-
-    /// Replace the underlying collector's logical-key cap (default
-    /// [`crate::collect::DEFAULT_MAX_LOGICAL_KEYS`]). See
-    /// [`crate::collect::EitCollector::with_max_logical_keys`].
-    #[must_use]
-    pub fn with_collector_max_logical_keys(mut self, max_logical_keys: usize) -> Self {
-        self.collector = self.collector.with_max_logical_keys(max_logical_keys);
-        self
+    pub fn new(limits: EpgLimits) -> Self {
+        Self {
+            collector: crate::collect::EitCollector::new(limits.collector_max_logical_keys),
+            cache: BTreeMap::new(),
+            services_touch_order: BTreeMap::new(),
+            services_tick: 0,
+            services_evicted_for_capacity: 0,
+            events_evicted_for_capacity: 0,
+            max_services: limits.max_services,
+            max_events_per_service: limits.max_events_per_service,
+        }
     }
 
     /// Number of underlying collector section-set keys evicted so far to
     /// admit a new key at capacity (see
     /// [`crate::collect::EitCollector::sections_evicted_for_capacity`]). A
     /// nonzero, growing count on a real feed means the collector's logical-key
-    /// cap (derived from `max_services`; see
-    /// [`with_max_services`](Self::with_max_services)) is too small for the
+    /// cap (`EpgLimits::collector_max_logical_keys`) is too small for the
     /// stream's distinct-service churn.
     #[must_use]
     pub fn collector_sections_evicted_for_capacity(&self) -> u64 {
@@ -979,10 +933,6 @@ fn extract_crids(
     Vec::new()
 }
 
-/// Maximum number of changes [`PresentEventTracker::feed_ts`] retains for
-/// [`PresentEventTracker::poll_change`] before dropping the oldest.
-pub const PRESENT_CHANGE_QUEUE_CAP: usize = 16;
-
 /// The present event of a tracked service, as signalled by the EIT
 /// present/following table (ETSI EN 300 468 §5.2.4).
 #[non_exhaustive]
@@ -1041,7 +991,7 @@ pub enum PresentEventChange {
 ///   any alignment and in 188-byte, 192-byte M2TS or 204-byte framing
 ///   (`mpeg_ts::resync::TsResync`), demuxes the EIT PID, and queues each
 ///   detected change for [`poll_change`](Self::poll_change). The queue holds
-///   at most [`PRESENT_CHANGE_QUEUE_CAP`] changes; past that the oldest is
+///   at most the `queue_cap` passed to [`new`](Self::new) changes; past that the oldest is
 ///   dropped and counted in [`changes_dropped`](Self::changes_dropped).
 ///
 /// `SiDemux`'s version gate suppresses repeated sections, so a steady
@@ -1052,6 +1002,8 @@ pub struct PresentEventTracker {
     current: Option<PresentEvent>,
     pending: VecDeque<PresentEventChange>,
     changes_dropped: u64,
+    #[cfg(feature = "ts")]
+    queue_cap: core::num::NonZeroUsize,
     #[cfg(feature = "ts")]
     si_demux: crate::demux::SiDemux,
     #[cfg(feature = "ts")]
@@ -1074,11 +1026,14 @@ impl core::fmt::Debug for PresentEventTracker {
 
 impl PresentEventTracker {
     /// Track `service_id` (`table_id_extension` of its EIT p/f table).
+    /// `queue_cap` bounds the changes [`feed_ts`](Self::feed_ts) retains for
+    /// [`poll_change`](Self::poll_change) (the oldest is dropped past it),
     /// `gate_capacity` bounds the section gate of the demux that feeds it and
     /// `resync` says how [`feed_ts`](Self::feed_ts) locks onto a byte stream.
     #[must_use]
     pub fn new(
         service_id: u16,
+        #[cfg(feature = "ts")] queue_cap: core::num::NonZeroUsize,
         #[cfg(feature = "ts")] gate_capacity: core::num::NonZeroUsize,
         #[cfg(feature = "ts")] resync: mpeg_ts::resync::ResyncConfig,
     ) -> Self {
@@ -1088,6 +1043,8 @@ impl PresentEventTracker {
             current: None,
             pending: VecDeque::new(),
             changes_dropped: 0,
+            #[cfg(feature = "ts")]
+            queue_cap,
             #[cfg(feature = "ts")]
             si_demux: crate::demux::SiDemux::new(
                 crate::demux::SiDemuxConfig::new(gate_capacity)
@@ -1148,10 +1105,10 @@ impl PresentEventTracker {
     /// the resynchroniser discards carry no recoverable section and are not
     /// reported.
     #[cfg(feature = "ts")]
-    pub fn feed_ts(&mut self, ts: &[u8]) {
+    pub fn feed_ts(&mut self, chunk: &[u8]) {
         let mut packets = core::mem::take(&mut self.packets);
         packets.clear();
-        self.resync.feed_into(ts, &mut packets);
+        self.resync.feed_into(chunk, &mut packets);
         drop(self.resync.take_losses());
         let mut events = Vec::new();
         for packet in &packets {
@@ -1171,7 +1128,7 @@ impl PresentEventTracker {
 
     #[cfg(feature = "ts")]
     fn queue(&mut self, change: PresentEventChange) {
-        if self.pending.len() == PRESENT_CHANGE_QUEUE_CAP {
+        if self.pending.len() >= self.queue_cap.get() {
             self.pending.pop_front();
             self.changes_dropped += 1;
         }
@@ -1184,8 +1141,7 @@ impl PresentEventTracker {
         self.pending.pop_front()
     }
 
-    /// Changes dropped because the queue was full
-    /// ([`PRESENT_CHANGE_QUEUE_CAP`]).
+    /// Changes dropped because the queue was full.
     #[must_use]
     pub fn changes_dropped(&self) -> u64 {
         self.changes_dropped
@@ -1200,6 +1156,18 @@ impl PresentEventTracker {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "ts")]
+    const TEST_QUEUE_CAP: core::num::NonZeroUsize = core::num::NonZeroUsize::MIN.saturating_add(15);
+    const TEST_MAX_PARTIAL_KEYS: usize = 256;
+
+    fn test_limits() -> EpgLimits {
+        EpgLimits {
+            max_services: 1024,
+            max_events_per_service: 8192,
+            collector_max_logical_keys: 1024 * EIT_LOGICAL_KEYS_PER_SERVICE,
+        }
+    }
+
     #[cfg(feature = "ts")]
     fn test_resync() -> mpeg_ts::resync::ResyncConfig {
         mpeg_ts::resync::ResyncConfig::new(
@@ -1307,7 +1275,7 @@ mod tests {
 
     #[test]
     fn new_store_is_empty() {
-        let store = EpgStore::new();
+        let store = EpgStore::new(test_limits());
         assert_eq!(store.service_count(), 0);
         assert_eq!(store.event_count(), 0);
     }
@@ -1350,7 +1318,7 @@ mod tests {
 
     #[test]
     fn feed_empty_is_error() {
-        let mut store = EpgStore::new();
+        let mut store = EpgStore::new(test_limits());
         assert!(matches!(
             store.feed(&[]),
             Err(crate::collect::CollectError::Section(..))
@@ -1359,7 +1327,7 @@ mod tests {
 
     #[test]
     fn now_and_next_no_data_returns_none() {
-        let store = EpgStore::new();
+        let store = EpgStore::new(test_limits());
         let now = Timestamp::now();
         let key = ServiceKey {
             original_network_id: 1,
@@ -1621,7 +1589,7 @@ mod tests {
         };
 
         // Set up store manually (bypass feed).
-        let mut store = EpgStore::new();
+        let mut store = EpgStore::new(test_limits());
         let key = ServiceKey {
             original_network_id: 1,
             transport_stream_id: 1,
@@ -1691,7 +1659,7 @@ mod tests {
             }
         }
 
-        let mut store = EpgStore::new();
+        let mut store = EpgStore::new(test_limits());
         let key = ServiceKey {
             original_network_id: 1,
             transport_stream_id: 1,
@@ -1750,7 +1718,7 @@ mod tests {
             )],
         ));
 
-        let mut store = EpgStore::new();
+        let mut store = EpgStore::new(test_limits());
         store.feed(&eit).unwrap();
 
         let key = ServiceKey {
@@ -1843,11 +1811,11 @@ mod tests {
             buf
         };
 
-        let mut collector = SectionSetCollector::new();
+        let mut collector = SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS);
         let complete = collector.push_section(&sdt_bytes).unwrap().unwrap();
         let sdt = complete.sdt().unwrap();
 
-        let mut store = EpgStore::new();
+        let mut store = EpgStore::new(test_limits());
         store.feed_sdt(&sdt);
 
         let key = ServiceKey {
@@ -1903,12 +1871,15 @@ mod tests {
 
         fn feed_one(store: &mut EpgStore, service_id: u16, name: &[u8]) {
             let bytes = sdt_section(service_id, name);
-            let mut collector = SectionSetCollector::new();
+            let mut collector = SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS);
             let complete = collector.push_section(&bytes).unwrap().unwrap();
             store.feed_sdt(&complete.sdt().unwrap());
         }
 
-        let mut store = EpgStore::new().with_max_services(2);
+        let mut store = EpgStore::new(EpgLimits {
+            max_services: 2,
+            ..test_limits()
+        });
         feed_one(&mut store, 100, b"A");
         feed_one(&mut store, 200, b"B");
         assert_eq!(store.service_count(), 2);
@@ -1991,7 +1962,7 @@ mod tests {
             )],
         ));
 
-        let mut store = EpgStore::new();
+        let mut store = EpgStore::new(test_limits());
         store.feed(&eit1).unwrap();
         assert_eq!(store.event_count(), 1);
         store.feed(&eit2).unwrap();
@@ -2037,7 +2008,7 @@ mod tests {
             service_id,
         };
 
-        let mut store = EpgStore::new();
+        let mut store = EpgStore::new(test_limits());
         store.feed(&eit(100, b"Kept")).unwrap();
         store.feed(&eit(200, b"Dropped")).unwrap();
         assert_eq!(store.service_count(), 2);
@@ -2071,7 +2042,7 @@ mod tests {
         let t1200 = utc(2026, 6, 10, 12, 0, 0);
 
         let sec = core::time::Duration::from_secs(1800);
-        let mut store = EpgStore::new();
+        let mut store = EpgStore::new(test_limits());
         let key = ServiceKey {
             original_network_id: 1,
             transport_stream_id: 1,
@@ -2117,7 +2088,7 @@ mod tests {
         let t1200 = utc(2026, 6, 10, 12, 0, 0);
         let sec = core::time::Duration::from_secs(3600);
 
-        let mut store = EpgStore::new();
+        let mut store = EpgStore::new(test_limits());
         let key = ServiceKey {
             original_network_id: 1,
             transport_stream_id: 1,
@@ -2149,7 +2120,10 @@ mod tests {
         // Feed 3 distinct services with a cap of 2. Regression for r02-W5:
         // the least-recently-touched service (100) must be evicted to admit
         // the 3rd (300), not silently refused forever.
-        let mut store = EpgStore::new().with_max_services(2);
+        let mut store = EpgStore::new(EpgLimits {
+            max_services: 2,
+            ..test_limits()
+        });
 
         let desc = short_event_bytes(b"Test", b"");
         let key100 = ServiceKey {
@@ -2254,7 +2228,7 @@ mod tests {
         assert!(store.events(key100).is_some());
     }
 
-    /// Regression for issue #1002: before the fix, `EpgStore::new()`'s
+    /// Regression for issue #1002: before the fix, `EpgStore::new(test_limits())`'s
     /// collector used the `EitCollector` default cap (256 logical keys),
     /// entirely independent of `max_services` (1024) — "the two defaults
     /// contradict each other". A DTH multiplex carrying EIT present/following
@@ -2268,7 +2242,7 @@ mod tests {
     /// old independent 256-key default.
     #[test]
     fn default_collector_cap_covers_300_synthetic_services_without_eviction() {
-        let mut store = EpgStore::new(); // default max_services = 1024
+        let mut store = EpgStore::new(test_limits()); // default max_services = 1024
         let desc = short_event_bytes(b"E", b"");
         let sr = start_raw(2026, 6, 10, 10);
 
@@ -2315,7 +2289,10 @@ mod tests {
         // Feed 4 distinct event_ids into one service with a cap of 3.
         // Regression for r02-W5: the earliest-starting event (id 10) must be
         // evicted to admit the 4th (id 40), not silently refused forever.
-        let mut store = EpgStore::new().with_max_events_per_service(3);
+        let mut store = EpgStore::new(EpgLimits {
+            max_events_per_service: 3,
+            ..test_limits()
+        });
 
         let desc = short_event_bytes(b"Test", b"");
         let key = ServiceKey {
@@ -2443,9 +2420,11 @@ mod tests {
 
     #[test]
     fn collector_logical_key_cap_is_applied() {
-        let mut store = EpgStore::new()
-            .with_max_services(7)
-            .with_collector_max_logical_keys(1);
+        let mut store = EpgStore::new(EpgLimits {
+            max_services: 7,
+            collector_max_logical_keys: 1,
+            ..test_limits()
+        });
         for service_id in 1..=8u16 {
             feed_one_event(&mut store, service_id, service_id, 0, 10);
         }
@@ -2462,7 +2441,10 @@ mod tests {
 
     #[test]
     fn collector_capacity_evictions_are_reported_exactly() {
-        let mut store = EpgStore::new().with_collector_max_logical_keys(1);
+        let mut store = EpgStore::new(EpgLimits {
+            collector_max_logical_keys: 1,
+            ..test_limits()
+        });
         feed_one_event(&mut store, 1, 1, 0, 10);
         assert_eq!(store.collector_sections_evicted_for_capacity(), 0);
         feed_one_event(&mut store, 2, 2, 0, 10);
@@ -2475,11 +2457,14 @@ mod tests {
 
     #[test]
     fn eviction_counters_start_at_zero_and_count_every_eviction() {
-        let fresh = EpgStore::new();
+        let fresh = EpgStore::new(test_limits());
         assert_eq!(fresh.services_evicted_for_capacity(), 0);
         assert_eq!(fresh.events_evicted_for_capacity(), 0);
 
-        let mut services = EpgStore::new().with_max_services(1);
+        let mut services = EpgStore::new(EpgLimits {
+            max_services: 1,
+            ..test_limits()
+        });
         for service_id in [100u16, 200, 300] {
             feed_one_event(&mut services, service_id, 1, 0, 10);
         }
@@ -2491,7 +2476,10 @@ mod tests {
         );
         assert_eq!(services.events_evicted_for_capacity(), 0);
 
-        let mut events = EpgStore::new().with_max_events_per_service(1);
+        let mut events = EpgStore::new(EpgLimits {
+            max_events_per_service: 1,
+            ..test_limits()
+        });
         for (version, (event_id, hour)) in [(10u16, 10u32), (20, 11), (30, 12)].iter().enumerate() {
             feed_one_event(&mut events, 100, *event_id, version as u8, *hour);
         }
@@ -2512,7 +2500,7 @@ mod tests {
     #[test]
     fn serde_serializes_store_as_json() {
         let t = utc(2026, 6, 10, 20, 0, 0);
-        let mut store = EpgStore::new();
+        let mut store = EpgStore::new(test_limits());
         let key = ServiceKey {
             original_network_id: 1,
             transport_stream_id: 1,
@@ -2614,8 +2602,12 @@ mod tests {
         let first = short_event_bytes(b"First", b"first text");
         let second = short_event_bytes(b"Second", b"second text");
         let kind = crate::tables::eit::EitKind::PresentFollowingActual;
-        let mut tracker =
-            PresentEventTracker::new(0x0601, core::num::NonZeroUsize::MAX, test_resync());
+        let mut tracker = PresentEventTracker::new(
+            0x0601,
+            TEST_QUEUE_CAP,
+            core::num::NonZeroUsize::MAX,
+            test_resync(),
+        );
 
         let baseline = tracker
             .on_section(&eit_pf_section(
@@ -2669,7 +2661,12 @@ mod tests {
     fn repeated_section_or_same_event_at_a_new_version_yields_nothing() {
         let desc = short_event_bytes(b"Same", b"same text");
         let kind = crate::tables::eit::EitKind::PresentFollowingActual;
-        let mut tracker = PresentEventTracker::new(1, core::num::NonZeroUsize::MAX, test_resync());
+        let mut tracker = PresentEventTracker::new(
+            1,
+            TEST_QUEUE_CAP,
+            core::num::NonZeroUsize::MAX,
+            test_resync(),
+        );
 
         assert!(
             tracker
@@ -2711,17 +2708,22 @@ mod tests {
     fn present_tracker_picks_the_running_event_not_the_first() {
         let following = short_event_bytes(b"Following", b"");
         let present = short_event_bytes(b"Present", b"");
-        let change = PresentEventTracker::new(1, core::num::NonZeroUsize::MAX, test_resync())
-            .on_section(&eit_pf_section(
-                1,
-                1,
-                crate::tables::eit::EitKind::PresentFollowingActual,
-                vec![
-                    eit_event(200, false, &following),
-                    eit_event(201, true, &present),
-                ],
-            ))
-            .expect("the second event is the running one");
+        let change = PresentEventTracker::new(
+            1,
+            TEST_QUEUE_CAP,
+            core::num::NonZeroUsize::MAX,
+            test_resync(),
+        )
+        .on_section(&eit_pf_section(
+            1,
+            1,
+            crate::tables::eit::EitKind::PresentFollowingActual,
+            vec![
+                eit_event(200, false, &following),
+                eit_event(201, true, &present),
+            ],
+        ))
+        .expect("the second event is the running one");
         match change {
             PresentEventChange::Baseline(present) => {
                 assert_eq!(present.event.event_id, 201);
@@ -2734,8 +2736,12 @@ mod tests {
     #[test]
     fn present_tracker_ignores_other_services_and_other_ts_tables() {
         let desc = short_event_bytes(b"Event", b"");
-        let mut tracker =
-            PresentEventTracker::new(0x0601, core::num::NonZeroUsize::MAX, test_resync());
+        let mut tracker = PresentEventTracker::new(
+            0x0601,
+            TEST_QUEUE_CAP,
+            core::num::NonZeroUsize::MAX,
+            test_resync(),
+        );
 
         assert!(
             tracker
@@ -2789,9 +2795,14 @@ mod tests {
     fn feeding_more_changes_than_the_queue_cap_drops_the_oldest() {
         let desc = short_event_bytes(b"Event", b"");
         let kind = crate::tables::eit::EitKind::PresentFollowingActual;
-        let mut tracker = PresentEventTracker::new(1, core::num::NonZeroUsize::MAX, test_resync());
+        let mut tracker = PresentEventTracker::new(
+            1,
+            TEST_QUEUE_CAP,
+            core::num::NonZeroUsize::MAX,
+            test_resync(),
+        );
 
-        let total = PRESENT_CHANGE_QUEUE_CAP + 1;
+        let total = TEST_QUEUE_CAP.get() + 1;
         for i in 0..total {
             let version = u8::try_from(i).expect("version fits");
             let event_id = 100 + u16::try_from(i).expect("event id fits");
@@ -2822,7 +2833,7 @@ mod tests {
             last = Some(change);
             drained += 1;
         }
-        assert_eq!(drained, PRESENT_CHANGE_QUEUE_CAP);
+        assert_eq!(drained, TEST_QUEUE_CAP.get());
         match first.expect("queued changes") {
             PresentEventChange::Transition {
                 previous_event_id,

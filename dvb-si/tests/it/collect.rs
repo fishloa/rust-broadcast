@@ -181,7 +181,7 @@ fn nit_collector_emits_only_when_all_sections_are_present() {
         )],
     );
 
-    let mut collector = SectionSetCollector::new();
+    let mut collector = SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS);
     assert!(collector.push_section(&section0).unwrap().is_none());
 
     let complete_set = collector
@@ -203,7 +203,7 @@ fn generic_complete_table_handles_pat_sections() {
     let section0 = pat_section(0, 1, 0x0100);
     let section1 = pat_section(1, 1, 0x0101);
 
-    let mut collector = SectionSetCollector::new();
+    let mut collector = SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS);
     assert!(collector.push_section(&section1).unwrap().is_none());
 
     let complete_set = collector
@@ -227,7 +227,7 @@ fn collector_rejects_crc_mismatch() {
     let payload_byte = 10;
     section[payload_byte] ^= 0x01;
 
-    let mut collector = SectionSetCollector::new();
+    let mut collector = SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS);
     let err = collector.push_section(&section).unwrap_err();
     assert!(matches!(
         err,
@@ -240,7 +240,7 @@ fn complete_nit_exposes_typed_descriptors() {
     let network_name = [0x40, 0x02, b'A', b'B'];
     let section = nit_section(0, 0, &network_name, vec![]);
 
-    let mut collector = SectionSetCollector::new();
+    let mut collector = SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS);
     let complete_set = collector
         .push_section(&section)
         .unwrap()
@@ -265,7 +265,7 @@ fn complete_nit_merges_network_descriptors_from_every_section() {
     let section0 = nit_section(0, 1, &section0_desc, vec![]);
     let section1 = nit_section(1, 1, &section1_desc, vec![]);
 
-    let mut collector = SectionSetCollector::new();
+    let mut collector = SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS);
     assert!(collector.push_section(&section0).unwrap().is_none());
     let complete_set = collector
         .push_section(&section1)
@@ -285,7 +285,7 @@ fn eit_schedule_collector_waits_for_all_table_ids_through_last_table_id() {
     let section50 = eit_schedule_section(EIT_50, EIT_50 + 1);
     let section51 = eit_schedule_section(EIT_50 + 1, EIT_50 + 1);
 
-    let mut collector = EitCollector::new();
+    let mut collector = EitCollector::new(TEST_MAX_LOGICAL_KEYS);
     assert!(collector.push_section(&section50).unwrap().is_none());
 
     let completed = collector
@@ -309,7 +309,7 @@ fn eit_schedule_collector_allows_per_table_id_versions() {
     let section50 = eit_schedule_section_with_version(EIT_50, EIT_50 + 1, 4);
     let section51 = eit_schedule_section_with_version(EIT_50 + 1, EIT_50 + 1, 5);
 
-    let mut collector = EitCollector::new();
+    let mut collector = EitCollector::new(TEST_MAX_LOGICAL_KEYS);
     assert!(collector.push_section(&section50).unwrap().is_none());
 
     let completed = collector
@@ -333,7 +333,7 @@ fn eit_schedule_collector_allows_per_table_id_versions() {
 /// it forever.
 #[test]
 fn eit_schedule_reset_retains_already_completed_table_ids() {
-    let mut collector = EitCollector::new();
+    let mut collector = EitCollector::new(TEST_MAX_LOGICAL_KEYS);
 
     // Range 50..=51 completes and is emitted.
     let section50_v4 = eit_schedule_section_with_version(EIT_50, EIT_50 + 1, 4);
@@ -366,7 +366,7 @@ fn eit_collector_retain_logical_prunes_schedule_state() {
     let section50 = eit_schedule_section(EIT_50, EIT_50 + 1);
     let section51 = eit_schedule_section(EIT_50 + 1, EIT_50 + 1);
 
-    let mut collector = EitCollector::new();
+    let mut collector = EitCollector::new(TEST_MAX_LOGICAL_KEYS);
     assert!(collector.push_section(&section50).unwrap().is_none());
     assert!(collector.push_section(&section51).unwrap().is_some());
     assert_eq!(collector.section_set_len(), 2);
@@ -388,7 +388,7 @@ fn eit_collector_retain_logical_prunes_schedule_state() {
 /// says so.
 #[test]
 fn eit_collector_sections_cap_evicts_oldest_completed_service_instead_of_walling_off_new_ones() {
-    let mut collector = EitCollector::new().with_max_logical_keys(4);
+    let mut collector = EitCollector::new(4);
 
     // Fill the cap with 4 distinct services' p/f EITs, all completing.
     for service_id in 0..4u16 {
@@ -433,7 +433,7 @@ fn collector_emits_complete_once_then_none() {
     let section0 = pat_section(0, 1, 0x0100);
     let section1 = pat_section(1, 1, 0x0101);
 
-    let mut collector = SectionSetCollector::new();
+    let mut collector = SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS);
     assert!(collector.push_section(&section0).unwrap().is_none());
 
     // First time every section is present -> emit.
@@ -469,7 +469,7 @@ fn eit_schedule_collector_completes_sparse_segment_without_all_slots() {
     let section8 = eit_schedule_section_sparse(table_id, table_id, 8, 9, 9);
     let section9 = eit_schedule_section_sparse(table_id, table_id, 9, 9, 9);
 
-    let mut collector = EitCollector::new();
+    let mut collector = EitCollector::new(TEST_MAX_LOGICAL_KEYS);
     assert!(
         collector.push_section(&section0).unwrap().is_none(),
         "segment 0 alone (sparse, no more sections coming) must not complete the set",
@@ -518,7 +518,7 @@ fn eit_schedule_segment_completeness_uses_eight_section_segments() {
         8, // segment 1 carries only section 8
     );
 
-    let mut collector = EitCollector::new();
+    let mut collector = EitCollector::new(TEST_MAX_LOGICAL_KEYS);
     assert!(collector.push_section(&section0).unwrap().is_none());
     assert!(
         collector.push_section(&section8).unwrap().is_none(),
@@ -552,7 +552,7 @@ fn eit_schedule_segment_completeness_uses_eight_section_segments() {
 #[test]
 fn eit_schedule_other_tables_complete_from_their_first_table_id() {
     let section = eit_schedule_section_kinded(EitKind::ScheduleOther, EIT_60, 0x0100, 4, 0, 0, 0);
-    let mut collector = EitCollector::new();
+    let mut collector = EitCollector::new(TEST_MAX_LOGICAL_KEYS);
     let completed = collector
         .push_section(&section)
         .unwrap()
@@ -568,7 +568,7 @@ fn eit_schedule_other_tables_complete_from_their_first_table_id() {
 // nothing.
 #[test]
 fn eit_schedule_cap_evicts_the_oldest_logical_key() {
-    let mut collector = EitCollector::new().with_max_logical_keys(2);
+    let mut collector = EitCollector::new(2);
     for service_id in 1..=2u16 {
         let section =
             eit_schedule_section_kinded(EitKind::ScheduleActual, EIT_50, service_id, 4, 0, 0, 0);
@@ -611,7 +611,7 @@ fn collector_reemits_on_version_bump() {
     let v2_section0 = pat_section_versioned(2, 0, 1, 0x0200);
     let v2_section1 = pat_section_versioned(2, 1, 1, 0x0201);
 
-    let mut collector = SectionSetCollector::new();
+    let mut collector = SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS);
 
     assert!(collector.push_section(&v1_section0).unwrap().is_none());
     let v1 = collector
@@ -639,3 +639,7 @@ fn collector_reemits_on_version_bump() {
         "re-collected version is also emit-once (single retained entry per key)",
     );
 }
+
+const TEST_MAX_PARTIAL_KEYS: usize = 256;
+
+const TEST_MAX_LOGICAL_KEYS: usize = 256;

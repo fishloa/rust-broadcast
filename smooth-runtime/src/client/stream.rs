@@ -199,7 +199,7 @@ mod tests {
     fn manifest() -> SmoothManifest {
         SmoothManifest::parse(
             &String::from_utf8_lossy(&test_fixtures::read("smooth/av/Manifest")),
-            test_harness::limits::smooth_xml(),
+            test_harness::limits::smooth_limits(),
         )
         .expect("the committed manifest parses")
     }

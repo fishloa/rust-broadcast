@@ -158,7 +158,7 @@ fn squashed_media() -> Media {
 }
 
 #[cfg(feature = "cenc")]
-fn encrypted_media(scheme: transmux::CencScheme, kid: [u8; 16]) -> Media {
+fn encrypted_media(scheme: broadcast_core::CencScheme, kid: [u8; 16]) -> Media {
     use isobmff::cenc::TrackEncryptionBox;
     use transmux::{ConstantIvSenc, TrackProtection};
     let mut media = media();
@@ -200,7 +200,10 @@ fn dash_mpd_variants_match_golden() {
         0x00,
     ];
     let variants: Vec<(&str, DashPackager)> = vec![
-        ("default", DashPackager::default()),
+        (
+            "default",
+            DashPackager::new(core::time::Duration::from_secs(2)),
+        ),
         (
             "dynamic",
             DashPackager {
@@ -210,7 +213,7 @@ fn dash_mpd_variants_match_golden() {
                 minimum_update_period: Some("PT2S".into()),
                 time_shift_buffer_depth: Some("PT30S".into()),
                 suggested_presentation_delay: Some("PT4S".into()),
-                ..DashPackager::default()
+                ..DashPackager::new(core::time::Duration::from_secs(2))
             },
         ),
         (
@@ -218,7 +221,7 @@ fn dash_mpd_variants_match_golden() {
             DashPackager {
                 addressing: Addressing::Timeline,
                 segments: timeline_segments(&media),
-                ..DashPackager::default()
+                ..DashPackager::new(core::time::Duration::from_secs(2))
             },
         ),
         (
@@ -242,7 +245,7 @@ fn dash_mpd_variants_match_golden() {
                     scheme_id_uri: "urn:scte:scte35:2013:bin".to_string(),
                     value: None,
                 }],
-                ..DashPackager::default()
+                ..DashPackager::new(core::time::Duration::from_secs(2))
             },
         ),
         (
@@ -262,7 +265,7 @@ fn dash_mpd_variants_match_golden() {
                         total_duration: 900000,
                     },
                 }),
-                ..DashPackager::default()
+                ..DashPackager::new(core::time::Duration::from_secs(2))
             },
         ),
     ];
@@ -308,7 +311,7 @@ fn dash_mpd_element_coverage_matches_golden() {
                     value: Some("cue".to_string()),
                 }],
                 trick_mode: Some(trick.clone()),
-                ..DashPackager::default()
+                ..DashPackager::new(core::time::Duration::from_secs(2))
             },
         ),
         (
@@ -318,13 +321,29 @@ fn dash_mpd_element_coverage_matches_golden() {
                 dynamic: true,
                 publish_time: Some("2026-01-01T00:00:01Z".into()),
                 suggested_presentation_delay: Some("PT4S".into()),
-                ..DashPackager::default()
+                ..DashPackager::new(core::time::Duration::from_secs(2))
             },
         ),
-        ("languages", bilingual_media(), DashPackager::default()),
-        ("sar-par", squashed_media(), DashPackager::default()),
-        ("stpp", av_subtitle_media(), DashPackager::default()),
-        ("wvtt", wvtt_media(), DashPackager::default()),
+        (
+            "languages",
+            bilingual_media(),
+            DashPackager::new(core::time::Duration::from_secs(2)),
+        ),
+        (
+            "sar-par",
+            squashed_media(),
+            DashPackager::new(core::time::Duration::from_secs(2)),
+        ),
+        (
+            "stpp",
+            av_subtitle_media(),
+            DashPackager::new(core::time::Duration::from_secs(2)),
+        ),
+        (
+            "wvtt",
+            wvtt_media(),
+            DashPackager::new(core::time::Duration::from_secs(2)),
+        ),
     ];
     for (name, source, pkg) in variants {
         let mpd = crate::packagers::dash(&pkg, &source).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -344,7 +363,7 @@ fn dash_mpd_dvb_hdr10plus_coverage_matches_golden() {
     let mpd = crate::packagers::dash(
         &DashPackager {
             profiles: format!("{DVB_DASH_PROFILE_PREFIX}2020"),
-            ..DashPackager::default()
+            ..DashPackager::new(core::time::Duration::from_secs(2))
         },
         &media,
     )
@@ -365,8 +384,8 @@ fn dash_mpd_dvb_hdr10plus_coverage_matches_golden() {
 fn dash_mpd_cbcs_coverage_matches_golden() {
     let kid = [0x11u8; 16];
     let mpd = crate::packagers::dash(
-        &DashPackager::default(),
-        &encrypted_media(transmux::CencScheme::Cbcs, kid),
+        &DashPackager::new(core::time::Duration::from_secs(2)),
+        &encrypted_media(broadcast_core::CencScheme::Cbcs, kid),
     )
     .expect("cbcs MPD");
     check("golden/dash/dash-cover-cbcs.mpd", &mpd);
@@ -416,7 +435,7 @@ fn ll_dash_mpd_variants_match_golden() {
 fn smooth_manifest_matches_golden() {
     let manifest = crate::packagers::smooth(&SmoothPackager, &media()).expect("smooth");
     check("golden/smooth/smooth.manifest.xml", &manifest);
-    let parsed = SmoothManifest::parse(&manifest, test_harness::limits::smooth_xml())
+    let parsed = SmoothManifest::parse(&manifest, test_harness::limits::smooth_limits())
         .expect("parse own manifest");
     check("golden/smooth/smooth.parse.txt", &format!("{parsed:#?}\n"));
 }

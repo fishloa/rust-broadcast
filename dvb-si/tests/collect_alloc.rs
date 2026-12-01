@@ -41,7 +41,7 @@ fn nit_sections() -> Vec<Vec<u8>> {
 fn pushing_an_already_held_section_does_not_copy_it() {
     let sections = nit_sections();
     assert!(!sections.is_empty(), "need a real NIT section");
-    let mut c = SectionSetCollector::new();
+    let mut c = SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS);
     for s in &sections {
         let _ = c.push_section(s).expect("real NIT section");
     }
@@ -58,3 +58,5 @@ fn pushing_an_already_held_section_does_not_copy_it() {
         snap.bytes
     );
 }
+
+const TEST_MAX_PARTIAL_KEYS: usize = 256;

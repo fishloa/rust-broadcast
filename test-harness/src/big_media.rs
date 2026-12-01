@@ -444,9 +444,9 @@ const BIG_MP4_SIZE_MARKER: u32 = 1;
 /// Minor version of the generated `ftyp`.
 const BIG_MP4_FTYP_MINOR: u32 = 0;
 /// `hdlr.handler_type` of the generated video track.
-const BIG_MP4_VIDEO_HANDLER: &[u8; 4] = b"vide";
+const BIG_MP4_VIDEO_HANDLER: &[u8; 4] = &isobmff::registered::HandlerType::Vide.fourcc();
 /// `hdlr.handler_type` of the generated audio track.
-const BIG_MP4_AUDIO_HANDLER: &[u8; 4] = b"soun";
+const BIG_MP4_AUDIO_HANDLER: &[u8; 4] = &isobmff::registered::HandlerType::Soun.fourcc();
 /// The public fixture whose sample entries the generated tracks copy.
 const BIG_MP4_SOURCE_ENTRY: &str = "mp4/progressive/av-prog.mp4";
 
@@ -555,7 +555,11 @@ pub fn write_big_mp4(path: &Path, opts: &BigMp4Options) -> BigMp4 {
     let ftyp = FileTypeBox {
         major_brand: *b"iso5",
         minor_version: BIG_MP4_FTYP_MINOR,
-        compatible_brands: vec![*b"iso5", *b"iso6", *b"mp41"],
+        compatible_brands: vec![
+            isobmff::registered::Brand::Iso5.fourcc(),
+            isobmff::registered::Brand::Iso6.fourcc(),
+            isobmff::registered::Brand::Mp41.fourcc(),
+        ],
     };
     let ftyp_bytes = expect("serialize ftyp", ftyp.try_to_bytes());
     let zero_video = vec![0u64; chunk_count as usize];
@@ -1022,7 +1026,11 @@ fn write_big_fmp4_sparse(path: &Path, opts: &BigFmp4Options) -> BigFmp4 {
     let ftyp = FileTypeBox {
         major_brand: *b"iso5",
         minor_version: BIG_MP4_FTYP_MINOR,
-        compatible_brands: vec![*b"iso5", *b"iso6", *b"mp41"],
+        compatible_brands: vec![
+            isobmff::registered::Brand::Iso5.fourcc(),
+            isobmff::registered::Brand::Iso6.fourcc(),
+            isobmff::registered::Brand::Mp41.fourcc(),
+        ],
     };
     let ftyp_bytes = expect("serialize ftyp", ftyp.try_to_bytes());
 
@@ -1213,8 +1221,8 @@ const BIG_FMP4_BITS_PER_BYTE: u32 = 8;
 /// sample's variation bytes make it distinct, so a decrypt that applied the
 /// wrong IV cannot pass a hash comparison.
 fn write_big_fmp4_cenc(path: &Path, opts: &BigFmp4Options) -> BigFmp4 {
+    use broadcast_core::CencScheme;
     use broadcast_core::stage::{Instant, Stage};
-    use isobmff::cenc::CencScheme;
     use transmux::cenc_encrypt::{CencEncryptStage, EncryptConfig, SubsamplePolicy};
     use transmux::mux_stage::{MuxInput, MuxOutput};
     use transmux::{CmafMuxStage, FragmentCut, TrackId};

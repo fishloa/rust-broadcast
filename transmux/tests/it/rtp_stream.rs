@@ -1403,7 +1403,7 @@ fn wild_forward_jump_is_discarded_not_held() {
     assert!(loss.is_empty(), "the wild jump is not loss: {loss:?}");
 }
 
-use transmux::rtcp::SenderReport;
+use rtp_packet::rtcp::SenderReport;
 
 fn sender_report(rtp_ts: u32, ntp_msw: u32, ntp_lsw: u32) -> SenderReport {
     SenderReport::new(

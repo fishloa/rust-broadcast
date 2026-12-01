@@ -8,19 +8,19 @@ fn timescale(value: u32) -> Timescale {
     Timescale::try_new(value).expect("a non-zero timescale")
 }
 
-use dash_runtime::address::template::{
+use broadcast_dash::inherit::InheritError;
+use broadcast_dash::template::{
     TemplateFault, TemplateUse, scan, scan_initialization, scan_media, substitute,
 };
+use broadcast_dash::xs_datetime::parse_xs_datetime;
+use broadcast_dash::{Mpd, SegmentTimeline, TimelineEntry};
 use dash_runtime::address::timeline::TimelineIndex;
 use dash_runtime::address::{AddressError, PlanError, PlanOptions, plan_representation};
 use dash_runtime::mpd::base_url::{ResolveError, ResolvedRef};
-use dash_runtime::mpd::inherit::InheritError;
 use dash_runtime::mpd::urls::{
     append_query, base_candidates, representation_candidates, segment_url_query,
 };
-use dash_runtime::mpd::{Mpd, SegmentTimeline, TimelineEntry};
 use dash_runtime::selection::RepRef;
-use dash_runtime::timing::datetime::parse_xs_datetime;
 use dash_runtime::timing::live_edge::{
     join_time, newest_complete, oldest_in_window, presentation_delay,
 };
@@ -569,7 +569,7 @@ fn invalid_template_drops_the_representation_not_the_mpd() {
     assert!(matches!(
         plan_representation(&seq, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS)),
         Err(dash_runtime::address::PlanError::Address(
-            AddressError::Unsupported(dash_runtime::error::Unsupported::SegmentSequence)
+            AddressError::Unsupported(broadcast_dash::error::Unsupported::SegmentSequence)
         ))
     ));
 }
@@ -797,7 +797,7 @@ fn end_number_truncates_a_timeline() {
 
 #[test]
 fn utc_timing_schemes_are_classified_from_the_real_mpd() {
-    use dash_runtime::timing::utc_timing::UtcScheme;
+    use broadcast_dash::utc_timing::UtcScheme;
     let l = common::load("dash/livesim2/segtimeline_time_a.mpd");
     let u = &l.mpd.utc_timings[0];
     assert_eq!(u.scheme, UtcScheme::HttpXsdate);
@@ -855,7 +855,7 @@ fn timescale_defaults_to_one_when_no_level_declares_it() {
     assert_eq!(p.plan.get(2).unwrap().unwrap().reference, "V300/2.m4s");
 }
 
-fn period_ids(ids: &[&str]) -> Result<Mpd, dash_runtime::error::MpdError> {
+fn period_ids(ids: &[&str]) -> Result<Mpd, broadcast_dash::error::MpdError> {
     let periods: String = ids
         .iter()
         .map(|id| format!(r#"<Period id="{id}"/>"#))
@@ -866,7 +866,7 @@ fn period_ids(ids: &[&str]) -> Result<Mpd, dash_runtime::error::MpdError> {
 
 #[test]
 fn two_periods_may_not_share_an_id() {
-    use dash_runtime::error::MpdError;
+    use broadcast_dash::error::MpdError;
 
     assert!(period_ids(&["a", "b", "c"]).is_ok());
     let err = period_ids(&["a", "b", "a"]).unwrap_err();

@@ -73,14 +73,17 @@ fn dash_mpds_validate_against_iso_schema() {
     ];
 
     let variants: Vec<(&str, DashPackager)> = vec![
-        ("default", DashPackager::default()),
+        (
+            "default",
+            DashPackager::new(core::time::Duration::from_secs(2)),
+        ),
         (
             "dynamic",
             DashPackager {
                 dynamic: true,
                 availability_start_time: Some("2026-01-01T00:00:00Z".into()),
                 publish_time: Some("2026-01-01T00:00:00Z".into()),
-                ..DashPackager::default()
+                ..DashPackager::new(core::time::Duration::from_secs(2))
             },
         ),
         (
@@ -88,7 +91,7 @@ fn dash_mpds_validate_against_iso_schema() {
             DashPackager {
                 addressing: Addressing::Timeline,
                 segments: timeline_segments(&media),
-                ..DashPackager::default()
+                ..DashPackager::new(core::time::Duration::from_secs(2))
             },
         ),
         (
@@ -100,7 +103,7 @@ fn dash_mpds_validate_against_iso_schema() {
                     default_kid: Some(kid),
                     pssh: None,
                 }],
-                ..DashPackager::default()
+                ..DashPackager::new(core::time::Duration::from_secs(2))
             },
         ),
         (
@@ -120,7 +123,7 @@ fn dash_mpds_validate_against_iso_schema() {
                         total_duration: 900000,
                     },
                 }),
-                ..DashPackager::default()
+                ..DashPackager::new(core::time::Duration::from_secs(2))
             },
         ),
     ];
@@ -195,7 +198,11 @@ fn adaptation_set_ids(mpd: &str) -> Vec<String> {
 #[test]
 fn adaptation_set_ids_are_unsigned_integers_and_unique() {
     let media = media();
-    let mpd = crate::packagers::dash(&DashPackager::default(), &media).unwrap();
+    let mpd = crate::packagers::dash(
+        &DashPackager::new(core::time::Duration::from_secs(2)),
+        &media,
+    )
+    .unwrap();
     let ids = adaptation_set_ids(&mpd);
     assert!(!ids.is_empty());
     let mut seen = HashSet::new();
@@ -226,7 +233,7 @@ fn trick_mode_supplemental_property_references_existing_set() {
                 total_duration: 900000,
             },
         }),
-        ..DashPackager::default()
+        ..DashPackager::new(core::time::Duration::from_secs(2))
     };
     let mpd = crate::packagers::dash(&pkg, &media).unwrap();
 
@@ -289,7 +296,7 @@ fn trick_mode_distinct_values() {
                 total_duration: 900000,
             },
         }),
-        ..DashPackager::default()
+        ..DashPackager::new(core::time::Duration::from_secs(2))
     };
     let mpd = crate::packagers::dash(&pkg, &media).unwrap();
 
@@ -350,7 +357,7 @@ fn trick_mode_dangling_reference_errors() {
                 total_duration: 900000,
             },
         }),
-        ..DashPackager::default()
+        ..DashPackager::new(core::time::Duration::from_secs(2))
     };
     let err = crate::packagers::dash(&pkg, &media).unwrap_err();
     assert!(
@@ -401,7 +408,7 @@ fn a_multi_period_mpd_validates_and_closes_each_period() {
         log.period_boundaries().len() >= 2,
         "the break recorded a per-track period boundary"
     );
-    let xml = DashPackager::default()
+    let xml = DashPackager::new(core::time::Duration::from_secs(2))
         .render(&specs, &log)
         .expect("render the multi-period MPD");
     validate(&schema, "dc1-multi-period.mpd", &xml);

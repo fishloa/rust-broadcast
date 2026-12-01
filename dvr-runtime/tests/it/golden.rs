@@ -37,6 +37,7 @@ fn input() -> (ArchiveWriter, PresentEventTracker) {
     let tracker = PresentEventTracker::new(
         1537,
         std::num::NonZeroUsize::MAX,
+        std::num::NonZeroUsize::MAX,
         support::programme(1537).resync,
     );
     (writer, tracker)

@@ -205,7 +205,7 @@ list_services`), and the [`dvb-tools`](https://crates.io/crates/dvb-tools) CLI
 | complete section bytes of a known type | `tables::<table>::<Name>Section::parse` | e.g. `tables::sdt::SdtSection::parse` |
 | a table that spans several sections | `collect::SectionSetCollector` (`.nit()`, `.bat()`, `.sdt()`, `.eit()`, `.table::<T>()`) | `collect::EitCollector` for EIT schedules (spans table_ids) |
 | a programme guide to query | `epg::EpgStore` (`now_and_next`, `schedule`) | feature `jiff` |
-| follow one service's present programme and be told at each boundary | `epg::PresentEventTracker` (`on_section`, or `feed_ts` with feature `ts` plus `poll_change`; yields `PresentEventChange::Baseline`/`Transition`, bounded by `PRESENT_CHANGE_QUEUE_CAP`) | feature `jiff` |
+| follow one service's present programme and be told at each boundary | `epg::PresentEventTracker` (`on_section`, or `feed_ts` with feature `ts` plus `poll_change`; yields `PresentEventChange::Baseline`/`Transition`, bounded by the caller's `queue_cap`) | feature `jiff` |
 | a descriptor loop (`DescriptorLoop`) | `.iter()` → `AnyDescriptor` | unknown tags surface as `AnyDescriptor::Unknown`, never panic |
 | private / regional descriptors | `descriptors::DescriptorRegistry` + `.iter_with(&reg)` | PDS-/registration-scoped: NorDig LCN, EACEM LCN, AVS2/AVS3, China captions, ATSC captions (0x86, via `with_atsc_caption_service`), your own |
 | private extension descriptors (0x7F) | `descriptors::ExtensionRegistry` + `.iter_with_extensions` | |

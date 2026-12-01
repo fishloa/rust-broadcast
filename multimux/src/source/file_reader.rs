@@ -606,8 +606,8 @@ fn file_stream_limits(total_len: u64) -> FileStreamLimits {
             FILE_PS_HELD_SAMPLES,
             FILE_PS_HELD_BYTES,
             FILE_PS_MAX_ACCESS_UNIT_BYTES,
-            transmux::ps_demux::PsLimits {
-                max_pes_bytes: transmux::ps_demux::MAX_PES_BYTES,
+            mpeg_ps::PsLimits {
+                max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
             },
         ),
     }

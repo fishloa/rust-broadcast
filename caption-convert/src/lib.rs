@@ -98,7 +98,6 @@ pub use text::{
     TimestampError, escape_payload, format_timestamp_with, hms_ms, normalize_line_endings,
     parse_timestamp, payload_lines, unescape_payload,
 };
-pub use timed_metadata::MediaTime;
 /// The shared cue type (start/end 90 kHz [`timed_metadata::MediaTime`] plus
 /// plain display text) every WebVTT/SRT/CEA/Teletext path in this crate
 /// speaks.

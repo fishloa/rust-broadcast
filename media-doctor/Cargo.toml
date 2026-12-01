@@ -31,7 +31,6 @@ mpeg-ts          = { path = "../mpeg-ts", version = "0.10.0", default-features =
 dvb-si           = { path = "../dvb-si", version = "16.0.0", default-features = false, features = ["ts"] }
 dvb-conformance  = { path = "../dvb-conformance", version = "16.0.0", default-features = false }
 scte35-splice    = { path = "../scte35-splice", version = "8.0.0", default-features = false }
-timed-metadata   = { path = "../timed-metadata", version = "0.12.0", default-features = false }
 transmux         = { path = "../transmux", version = "0.33.0", default-features = false }
 isobmff          = { path = "../isobmff", version = "0.1.0", default-features = false }
 # The opaque sample bytes a plug-in reports back (the same crate `transmux`
@@ -80,9 +79,14 @@ metrics = ["std", "dep:metrics", "dep:metrics-exporter-prometheus"]
 net     = ["metrics", "dep:tokio", "dep:tokio-util", "dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:socket2", "dep:dvb-stream"]
 # The binary: `[[bin]] required-features = ["cli"]`. Opt-in (issue #2634) so a
 # library consumer does not pay for clap/hyper/tokio.
+# Whole-buffer entry points (`run_all`, `Diagnostic::run`, `PmtStreamIndex::from_ts`,
+# `check_container_codec`) for tests only: a real input goes through the streaming
+# `DiagnosticRunner`/`ContainerCodecChecker`. Not default, not for production use.
+test-support = ["std"]
 cli     = ["dep:clap", "dep:container-probe", "std", "net", "serde"]
 
 [dev-dependencies]
+media-doctor = { path = ".", features = ["test-support"] }
 test-fixtures = { path = "../test-fixtures" }
 # The bounded-memory MP4 check test generates its 8 GiB fixture at test time.
 test-harness = { path = "../test-harness" }

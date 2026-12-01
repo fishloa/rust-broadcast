@@ -44,6 +44,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         max_si_queue_packets: nz(1024),
         pcr_max_interval: Duration::from_millis(100),
         max_pending_reports: nz(1024),
+        max_report_keys: 256,
     };
     let range = PidAllocator::new(Pid::try_new(0x0100)?, Pid::try_new(0x1EFF)?)?;
     let config = RemuxConfig::new(

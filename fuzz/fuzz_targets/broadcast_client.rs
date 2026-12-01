@@ -706,9 +706,10 @@ fn config_from(header: &[u8]) -> Config {
     config.timeline_jump = match knob(header, 12, &[0u8, 1, 2, 3]) {
         0 => None,
         _ => Some(
-            broadcast_client::TimelineJumpConfig::default()
-                .with_backward(span_us(knob(header, 13, &JUMP_US)))
-                .with_forward_slack(span_us(knob(header, 14, &JUMP_US))),
+            broadcast_client::TimelineJumpConfig::new(
+                span_us(knob(header, 13, &JUMP_US)),
+                span_us(knob(header, 14, &JUMP_US)),
+            ),
         ),
     };
     config.playout.vod_start_lead = span_us(knob(header, 15, &LEAD_US));

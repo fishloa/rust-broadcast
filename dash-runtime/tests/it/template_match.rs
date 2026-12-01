@@ -3,7 +3,7 @@
 //! The receiver of a DASH-IF Live Media Ingest POST has only the request path
 //! and must recover which Representation/segment it names.
 
-use dash_runtime::address::template::{match_url, substitute};
+use broadcast_dash::template::{match_url, substitute};
 
 const IDS: &[&str] = &["video", "audio-en", "v1", "1080p", "7"];
 

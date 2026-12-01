@@ -118,9 +118,10 @@ thread_local! {
     static MDAT_PROBES: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
 }
 
-/// Collect every top-level `mdat`'s payload range from `file`.
+/// Collect every top-level `mdat`'s payload range from `bytes`.
 ///
-/// The convenience for a caller that holds the whole file: scan once per file
+/// The convenience for a caller that holds the buffer (one segment, or a file
+/// it already holds): scan once per buffer
 /// and hand the result to [`sample_ranges_in`]; rescanning per `traf` made
 /// demuxing O(fragments x boxes). A caller walking box headers itself (the
 /// reader) builds the same ranges with [`MdatRange::new`].
@@ -129,10 +130,10 @@ thread_local! {
 /// clamped to the file end rather than rejected: the caller may legitimately
 /// hold a cut-short recording whose early fragments are intact, which is why
 /// the walk is [`BoxIter::clamped`] and not [`BoxIter::new`].
-pub fn mdat_ranges(file: &[u8]) -> Vec<MdatRange> {
+pub fn mdat_ranges(bytes: &[u8]) -> Vec<MdatRange> {
     #[cfg(feature = "scan-counters")]
     MDAT_SCANS.with(|c| c.set(c.get() + 1));
-    BoxIter::clamped(file)
+    BoxIter::clamped(bytes)
         .filter_map(|b| b.ok())
         .filter(|b| b.header.box_type.is(b"mdat"))
         .map(|b| MdatRange::new(b.payload_start() as u64, b.end as u64))

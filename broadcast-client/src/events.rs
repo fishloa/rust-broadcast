@@ -1306,7 +1306,7 @@ pub struct Config {
     pub playout: crate::playout::PlayoutConfig,
     /// HLS and DASH variant selection policy (`max_bandwidth` and `max_height` bound the chosen
     /// Representation, `supported_codecs` filters by codec prefix).
-    pub variant_policy: hls_runtime::client::VariantPolicy,
+    pub variant_policy: broadcast_net::abr::Policy,
     /// Segment-pull sources (HLS, DASH): maximum manifest (playlist) body bytes; must be non-zero.
     pub max_manifest_bytes: usize,
     /// Segment-pull sources: maximum media resource body bytes (HLS segment or part, DASH init,
@@ -1321,7 +1321,7 @@ pub struct Config {
     /// DASH: the MPD parse bounds the sans-IO engine enforces
     /// (`broadcast_dash::limits::Limits`); [`Config::max_manifest_bytes`]
     /// replaces its `max_bytes`.
-    pub dash_limits: dash_runtime::limits::Limits,
+    pub dash_limits: broadcast_dash::limits::Limits,
     /// HLS pull: the memory and pacing bounds of the `hls-runtime` engine (pending key and demux
     /// bytes, error queue, init slots and size, diagnostic memory, reload cadence, demux piece).
     pub hls_bounds: hls_runtime::client::ClientBounds,
@@ -1560,7 +1560,7 @@ impl Config {
             auth_limits: engines.auth_limits,
             buffer,
             playout: sources.playout,
-            variant_policy: hls_runtime::client::VariantPolicy::default(),
+            variant_policy: broadcast_net::abr::Policy::default(),
             max_manifest_bytes: limits.max_manifest_bytes,
             max_segment_bytes: limits.max_segment_bytes,
             hls_limits: engines.hls_limits,

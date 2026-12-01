@@ -6,6 +6,8 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 
 ### Breaking
 
+- `caption_convert::MediaTime` is no longer re-exported; use `timed_metadata::MediaTime` (#4560).
+
 - The wire-format contract types now come from `broadcast-core`.
 - The cue side now lives in this crate instead of `timed-metadata`. The
   CEA-608/708/Teletext cue extractors, the WebVTT writer and the shared

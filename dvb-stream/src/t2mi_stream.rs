@@ -34,7 +34,7 @@ use broadcast_net::net::{MulticastInterface, MulticastJoin, UdpOptions};
 ///
 /// The adapter performs 188-byte TS packet alignment with the same
 /// [`TsDecoder`] as [`SectionStream`](crate::SectionStream) (see
-/// [`crate::resync`]).
+/// [`mpeg_ts::resync`]).
 ///
 /// # Cancellation
 ///

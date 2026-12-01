@@ -156,12 +156,16 @@ fn isobmff_limits() -> isobmff::Limits {
 
 fn tuning() -> SmoothTuning {
     SmoothTuning {
-        manifest_xml: XmlLimits {
-            max_bytes: 4 << 20,
-            max_depth: 32,
-            max_elements: 100_000,
-            max_attribute_bytes: 128 * 1024,
-            max_attributes: 256,
+        manifest: broadcast_smooth::SmoothLimits {
+            xml: XmlLimits {
+                max_bytes: 4 << 20,
+                max_depth: 32,
+                max_elements: 100_000,
+                max_attribute_bytes: 128 * 1024,
+                max_attributes: 256,
+            },
+            max_chunk_run: 100_000,
+            max_codec_private_data_hex_len: 65_536,
         },
         live_join_fragments: 2,
         max_fragment_failures: 5,

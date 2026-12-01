@@ -12,9 +12,16 @@ use http::HeaderMap;
 use http::header::SET_COOKIE;
 use url::{Origin, Url};
 
+/// The per-cookie and per-jar minimums RFC 6265 §6.1 asks a user agent to support
+/// (`private/specs-verified/ietf/specs/rfc6265_http_state_management.txt`): 4096
+/// bytes per cookie and 50 cookies per domain.
 const MAX_COOKIE_BYTES: usize = 4096;
+/// See [`MAX_COOKIE_BYTES`].
 const MAX_COOKIES: usize = 50;
+/// A `Path` attribute past this is ignored; not an RFC 6265 figure, the jar's own bound
+/// on one stored path.
 const MAX_PATH_BYTES: usize = 1024;
+/// A `Set-Cookie` header block past this is ignored; the jar's own bound.
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const SECURE_PREFIX: &str = "__secure-";
 const HOST_PREFIX: &str = "__host-";

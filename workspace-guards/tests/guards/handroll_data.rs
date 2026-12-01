@@ -181,7 +181,7 @@ pub const LINE_PATTERNS: &[Lines] = &[
         allow: &[(
             "src/metrics_server.rs",
             "sleep(",
-            "ACCEPT_ERROR_BACKOFF",
+            "config.accept_error_backoff",
             "accept-error backoff: EMFILE/ECONNABORTED must not spin the accept loop; not a wait for a condition",
         )],
     },

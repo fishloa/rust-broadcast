@@ -5,7 +5,7 @@
 //! `manifest_protection` integration test.
 
 use broadcast_common::xml_chars::{XmlLimit, XmlLimits};
-use broadcast_smooth::{SmoothManifest, SmoothParseError};
+use broadcast_smooth::{SmoothLimits, SmoothManifest, SmoothParseError};
 
 const SMOOTH: &str = r#"MajorVersion="2" MinorVersion="0" TimeScale="10000000""#;
 
@@ -57,12 +57,12 @@ fn smooth_unbound_prefix_trailing_and_depth_are_rejected() {
     ));
 }
 
-fn tight(mut limits: XmlLimits, change: impl FnOnce(&mut XmlLimits)) -> XmlLimits {
-    change(&mut limits);
+fn tight(mut limits: SmoothLimits, change: impl FnOnce(&mut XmlLimits)) -> SmoothLimits {
+    change(&mut limits.xml);
     limits
 }
 
-fn smooth_hit(xml: &str, limits: XmlLimits) -> &'static str {
+fn smooth_hit(xml: &str, limits: SmoothLimits) -> &'static str {
     match SmoothManifest::parse(xml, limits) {
         Err(SmoothParseError::TooLarge(exceeded)) => exceeded.what,
         other => panic!("expected TooLarge, got {:?}", other.map(|_| ())),

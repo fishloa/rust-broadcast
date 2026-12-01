@@ -86,7 +86,7 @@ fn dash_vod_long_and_short_track_renders_main_mpd_bytes() {
     let media = long_short_media();
     let specs = crate::packagers::specs(&media);
     let log = crate::packagers::log(&media);
-    let mpd = DashPackager::default()
+    let mpd = DashPackager::new(core::time::Duration::from_secs(2))
         .render(&specs, &log)
         .expect("render the VOD MPD");
     assert_eq!(
@@ -109,7 +109,7 @@ fn live_mpd(specs: &[TrackSpec], log: &SegmentSummaryLog) -> String {
         dynamic: true,
         availability_start_time: Some("2024-01-01T00:00:00Z".to_string()),
         publish_time: Some("2024-01-01T00:00:00Z".to_string()),
-        ..DashPackager::default()
+        ..DashPackager::new(core::time::Duration::from_secs(2))
     }
     .render(specs, log)
     .expect("render the live MPD")

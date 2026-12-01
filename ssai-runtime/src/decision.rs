@@ -112,7 +112,7 @@ pub enum AssetSource {
 /// how the client should treat it, per Appendix D §D.2.
 // `resume_offset`/`playout_limit` are `f64`, so this is `PartialEq` only (no
 // `Eq`) — the same reason `broadcast_hls::MediaPlaylist` and
-// `timed_metadata::DateRange` are `PartialEq`-only.
+// `broadcast_hls::DateRange` are `PartialEq`-only.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AdBreakDecision {

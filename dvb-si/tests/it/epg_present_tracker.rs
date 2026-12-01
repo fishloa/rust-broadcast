@@ -18,7 +18,7 @@
 
 use broadcast_core::{Parse, Serialize};
 use dvb_si::demux::{SiDemux, SiDemuxConfig};
-use dvb_si::epg::{PRESENT_CHANGE_QUEUE_CAP, PresentEventChange, PresentEventTracker};
+use dvb_si::epg::{PresentEventChange, PresentEventTracker};
 use dvb_si::tables::RunningStatus;
 use dvb_si::tables::eit::{EitSection, TABLE_ID_PF_ACTUAL};
 use mpeg_ts::mux::SectionPacketiser;
@@ -42,8 +42,12 @@ fn test_resync() -> mpeg_ts::resync::ResyncConfig {
 #[test]
 fn odd_sized_reads_report_one_baseline_and_no_transition() {
     let ts_bytes = test_fixtures::read("ts/tnt-5w-12732v-isi6-10s.ts");
-    let mut tracker =
-        PresentEventTracker::new(TF1_SERVICE_ID, core::num::NonZeroUsize::MAX, test_resync());
+    let mut tracker = PresentEventTracker::new(
+        TF1_SERVICE_ID,
+        TEST_QUEUE_CAP,
+        core::num::NonZeroUsize::MAX,
+        test_resync(),
+    );
 
     for chunk in ts_bytes.chunks(1000) {
         tracker.feed_ts(chunk);
@@ -78,7 +82,7 @@ fn odd_sized_reads_report_one_baseline_and_no_transition() {
 /// Drain the tracker's bounded change queue.
 fn drain(tracker: &mut PresentEventTracker) -> Vec<PresentEventChange> {
     let mut changes = Vec::new();
-    for _ in 0..=PRESENT_CHANGE_QUEUE_CAP {
+    for _ in 0..=TEST_QUEUE_CAP.get() {
         let Some(change) = tracker.poll_change() else {
             break;
         };
@@ -193,8 +197,12 @@ fn assert_single_baseline(tracker: &mut PresentEventTracker) {
 #[test]
 fn a_stream_starting_mid_packet_still_reports_the_baseline() {
     let ts_bytes = test_fixtures::read("ts/tnt-5w-12732v-isi6-10s.ts");
-    let mut tracker =
-        PresentEventTracker::new(TF1_SERVICE_ID, core::num::NonZeroUsize::MAX, test_resync());
+    let mut tracker = PresentEventTracker::new(
+        TF1_SERVICE_ID,
+        TEST_QUEUE_CAP,
+        core::num::NonZeroUsize::MAX,
+        test_resync(),
+    );
     feed_in_chunks(&mut tracker, &ts_bytes[100..]);
     assert_single_baseline(&mut tracker);
 }
@@ -205,8 +213,12 @@ fn an_m2ts_capture_still_reports_the_baseline() {
     let m2ts = as_m2ts(&ts_bytes);
     assert_eq!(m2ts.len() % (TS_PACKET_SIZE + M2TS_EXTRA_HEADER_LEN), 0);
 
-    let mut tracker =
-        PresentEventTracker::new(TF1_SERVICE_ID, core::num::NonZeroUsize::MAX, test_resync());
+    let mut tracker = PresentEventTracker::new(
+        TF1_SERVICE_ID,
+        TEST_QUEUE_CAP,
+        core::num::NonZeroUsize::MAX,
+        test_resync(),
+    );
     feed_in_chunks(&mut tracker, &m2ts);
     assert_single_baseline(&mut tracker);
 }
@@ -216,8 +228,12 @@ fn a_204_byte_capture_still_reports_the_baseline() {
     let ts_bytes = test_fixtures::read("ts/tnt-5w-12732v-isi6-10s.ts");
     let rs = as_rs(&ts_bytes);
 
-    let mut tracker =
-        PresentEventTracker::new(TF1_SERVICE_ID, core::num::NonZeroUsize::MAX, test_resync());
+    let mut tracker = PresentEventTracker::new(
+        TF1_SERVICE_ID,
+        TEST_QUEUE_CAP,
+        core::num::NonZeroUsize::MAX,
+        test_resync(),
+    );
     feed_in_chunks(&mut tracker, &rs);
     assert_single_baseline(&mut tracker);
 }
@@ -225,8 +241,12 @@ fn a_204_byte_capture_still_reports_the_baseline() {
 #[test]
 fn a_resignalled_following_event_is_one_transition() {
     let ts_bytes = test_fixtures::read("ts/tnt-5w-12732v-isi6-10s.ts");
-    let mut tracker =
-        PresentEventTracker::new(TF1_SERVICE_ID, core::num::NonZeroUsize::MAX, test_resync());
+    let mut tracker = PresentEventTracker::new(
+        TF1_SERVICE_ID,
+        TEST_QUEUE_CAP,
+        core::num::NonZeroUsize::MAX,
+        test_resync(),
+    );
     feed_in_chunks(&mut tracker, &ts_bytes);
     assert_single_baseline(&mut tracker);
 
@@ -269,8 +289,12 @@ fn a_resignalled_following_event_is_one_transition() {
 #[test]
 fn the_tracker_is_debug_printable() {
     let ts_bytes = test_fixtures::read("ts/tnt-5w-12732v-isi6-10s.ts");
-    let mut tracker =
-        PresentEventTracker::new(TF1_SERVICE_ID, core::num::NonZeroUsize::MAX, test_resync());
+    let mut tracker = PresentEventTracker::new(
+        TF1_SERVICE_ID,
+        TEST_QUEUE_CAP,
+        core::num::NonZeroUsize::MAX,
+        test_resync(),
+    );
     feed_in_chunks(&mut tracker, &ts_bytes);
 
     let rendered = format!("{tracker:?}");
@@ -278,3 +302,5 @@ fn the_tracker_is_debug_printable() {
     assert!(rendered.contains("event_id: 30807"), "{rendered}");
     assert!(rendered.contains("changes_dropped: 0"), "{rendered}");
 }
+
+const TEST_QUEUE_CAP: core::num::NonZeroUsize = core::num::NonZeroUsize::MIN.saturating_add(15);

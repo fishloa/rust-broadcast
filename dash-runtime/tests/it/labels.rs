@@ -1,8 +1,8 @@
 //! The stable label vocabulary of the client: every `name()` that a host, a
 //! metric or an event log matches on, pinned to its exact string.
 
+use broadcast_dash::error::Unsupported;
 use dash_runtime::client::{DropCause, FailureKind, FatalKind, Notice, Rejection, UtcMethod};
-use dash_runtime::error::Unsupported;
 use dash_runtime::ingest::{
     Addressing, IngestMethod, ManifestFormat, ObjectKind, SegmentDisposition,
 };

@@ -15,27 +15,6 @@ use super::{
     SectionSetMeta,
 };
 
-/// Default cap on the number of logical keys (in-progress AND completed
-/// section sets + schedule ranges) retained by [`EitCollector`].
-///
-/// 256 is a floor for standalone use of this collector, bounding a hostile
-/// stream that rotates `original_network_id` / `transport_stream_id` /
-/// `service_id` (or `current_next_indicator`) to force unbounded map growth —
-/// **not** a claim about real network size: EIT *other* (table_ids
-/// `0x4F`/`0x60..=0x6F`) covers the whole network, and each service can use
-/// one present/following key plus up to 16 schedule table_ids, so a
-/// multiplex with 150+ services can need thousands of keys (issue #1002). A
-/// caller with a realistic service count should size this explicitly — see
-/// [`crate::epg::EpgStore`], which derives it from `max_services`. The cap
-/// is applied independently to the sections map and the schedules map; each
-/// is limited to `max_logical_keys` entries. When a map is full, incoming
-/// sections for a *new* key evict the least-recently-touched existing key
-/// in that map (see [`EitCollector`]'s type-level docs) rather than being
-/// silently dropped; [`clear`](EitCollector::clear) or
-/// [`retain_logical`](EitCollector::retain_logical) still free capacity for
-/// an application-defined boundary.
-pub const DEFAULT_MAX_LOGICAL_KEYS: usize = 256;
-
 /// EIT-specific collector.
 ///
 /// Present/following EITs complete as one normal section set. Schedule EITs
@@ -44,8 +23,8 @@ pub const DEFAULT_MAX_LOGICAL_KEYS: usize = 256;
 ///
 /// # Memory bounds
 ///
-/// The collector is bounded by [`DEFAULT_MAX_LOGICAL_KEYS`] (configurable via
-/// [`with_max_logical_keys`](Self::with_max_logical_keys)). When the sections
+/// The collector is bounded by the `max_logical_keys` the caller passes to
+/// [`new`](Self::new). When the sections
 /// or schedules map is full, the new key evicts the least-recently-touched
 /// existing key in that same map (issue #1002) — a completed entry no
 /// longer holds capacity hostage forever; see the type-level docs on
@@ -66,8 +45,14 @@ pub struct EitCollector {
     max_logical_keys: usize,
 }
 
-impl Default for EitCollector {
-    fn default() -> Self {
+impl EitCollector {
+    /// Create an empty EIT collector holding at most `max_logical_keys` keys.
+    /// The cap is applied independently to the sections and schedules maps.
+    /// When a *new* key arrives at capacity, the least-recently-touched
+    /// existing key in that map is evicted to admit it (see the type-level
+    /// docs).
+    #[must_use]
+    pub fn new(max_logical_keys: usize) -> Self {
         Self {
             sections: BTreeMap::new(),
             sections_touch_order: BTreeMap::new(),
@@ -77,28 +62,8 @@ impl Default for EitCollector {
             schedules_touch_order: BTreeMap::new(),
             schedules_tick: 0,
             schedules_evicted_for_capacity: 0,
-            max_logical_keys: DEFAULT_MAX_LOGICAL_KEYS,
+            max_logical_keys,
         }
-    }
-}
-
-impl EitCollector {
-    /// Create an empty EIT collector with the default cap
-    /// ([`DEFAULT_MAX_LOGICAL_KEYS`]).
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Replace the logical-key cap (default [`DEFAULT_MAX_LOGICAL_KEYS`]).
-    /// The cap is applied independently to the sections and schedules maps.
-    /// When a *new* key arrives at capacity, the least-recently-touched
-    /// existing key in that map is evicted to admit it (see the type-level
-    /// docs).
-    #[must_use]
-    pub fn with_max_logical_keys(mut self, max_logical_keys: usize) -> Self {
-        self.max_logical_keys = max_logical_keys;
-        self
     }
 
     /// Number of section-set keys evicted so far to admit a new key at

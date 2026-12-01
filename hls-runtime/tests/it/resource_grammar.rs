@@ -2,9 +2,10 @@
 //! back to its kind and its instance-token class, under any served container.
 
 use hls_runtime::server::{
-    Generation, IFRAME_SEGMENT_PREFIX, InitFile, PartFile, PartIndex, ResourceFile, ResourceKind,
-    SEGMENT_PREFIX, SegmentFile,
+    IFRAME_SEGMENT_PREFIX, InitFile, PartFile, ResourceFile, ResourceKind, SEGMENT_PREFIX,
+    SegmentFile,
 };
+use media_plane::ids::{Generation, PartIndex};
 use transmux::TrackId;
 
 const TRACK: u32 = 1;

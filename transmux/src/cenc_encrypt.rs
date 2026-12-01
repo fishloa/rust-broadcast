@@ -44,7 +44,8 @@
 //! # Example
 //!
 //! ```rust
-//! use transmux::{CencEncryptStage, CencScheme, EncryptConfig, SubsamplePolicy};
+//! use broadcast_core::CencScheme;
+//! use transmux::{CencEncryptStage, EncryptConfig, SubsamplePolicy};
 //!
 //! let cfg = EncryptConfig::new(CencScheme::Cenc, [0x11; 16], SubsamplePolicy::Video);
 //! // One stage per content key: its IV counter continues across every feed.
@@ -68,10 +69,9 @@ use crate::mux_stage::MuxInput;
 use crate::pipeline::CodecConfig;
 use broadcast_bitstream::annexb::{NAL_LENGTH_SIZE, iter_length_prefixed_nals};
 use broadcast_bitstream::nal::NalCodec;
+use broadcast_core::CencScheme;
 use bytes::Bytes;
-use isobmff::cenc::{
-    CencScheme, KEY_LEN, SampleEncryptionEntry, SubSampleEntry, TrackEncryptionBox,
-};
+use isobmff::cenc::{KEY_LEN, SampleEncryptionEntry, SubSampleEntry, TrackEncryptionBox};
 
 /// Length of a constant `cbcs` IV: one AES block.
 const CONSTANT_IV_LEN: usize = 16;
@@ -780,7 +780,7 @@ mod tests {
         let bytes = test_fixtures::read("ts/h264/main.ts");
 
         let media = crate::collect::media_from_ts(bytes.as_slice()).expect("demux main.ts");
-        crate::repackage::select_tracks_by(&media, |t| {
+        crate::collect::CollectedSelectExt::select_tracks_by(&media, |t| {
             matches!(t.spec.config, CodecConfig::Avc { .. })
         })
         .expect("AVC video track present")

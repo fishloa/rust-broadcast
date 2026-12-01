@@ -21,30 +21,14 @@ use broadcast_core::timescale::Timescale;
 use broadcast_dash::PresentationType;
 use broadcast_dash::inherit::{SegmentInfo, resolve_segment_info};
 
-/// The parse bounds this validator reads with: **nothing is ever too large to validate** — a bound
-/// trip would report a well-formed manifest as unparseable. Per-rule numeric
-/// over-range is a rule's own finding (`dash-segment-timeline-r-range`), not a
-/// parse failure.
-fn relaxed_limits() -> broadcast_dash::limits::Limits {
-    broadcast_dash::limits::Limits {
-        max_bytes: usize::MAX,
-        max_depth: usize::MAX,
-        max_elements: usize::MAX,
-        max_attribute_bytes: usize::MAX,
-        max_attributes: usize::MAX,
-        max_periods: usize::MAX,
-        max_adaptation_sets: usize::MAX,
-        max_representations: usize::MAX,
-        max_timeline_entries: usize::MAX,
-        max_base_urls: usize::MAX,
-        max_segment_urls: usize::MAX,
-    }
-}
-
 /// Parse an MPD into dash-runtime's model, recording the findings a refused
 /// document earns. `None` means a finding was already recorded.
-fn parse_mpd(text: &str, report: &mut Report) -> Option<broadcast_dash::Mpd> {
-    match broadcast_dash::Mpd::parse(text.as_bytes(), &relaxed_limits()) {
+fn parse_mpd(
+    text: &str,
+    report: &mut Report,
+    limits: &broadcast_dash::limits::Limits,
+) -> Option<broadcast_dash::Mpd> {
+    match broadcast_dash::Mpd::parse(text.as_bytes(), limits) {
         Ok(mpd) => Some(mpd),
         Err(err) => {
             report.push(Finding::new(
@@ -59,8 +43,12 @@ fn parse_mpd(text: &str, report: &mut Report) -> Option<broadcast_dash::Mpd> {
 }
 
 /// Validate a DASH MPD XML text, appending findings for each violation.
-pub fn check_dash_mpd(text: &str, report: &mut Report) {
-    let mpd = match parse_mpd(text, report) {
+///
+/// `limits` are the caller's parse bounds; an MPD past one is reported as
+/// unparseable, so a caller that must validate anything it accepted passes
+/// bounds at least as large as its own input cap.
+pub fn check_dash_mpd(text: &str, report: &mut Report, limits: &broadcast_dash::limits::Limits) {
+    let mpd = match parse_mpd(text, report, limits) {
         Some(mpd) => mpd,
         None => return,
     };

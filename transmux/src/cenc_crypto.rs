@@ -67,7 +67,8 @@ use broadcast_core::error::{BufferTooShort, InvalidValue};
 use bytes::{Bytes, BytesMut};
 
 use crate::error::{Error, Result};
-use isobmff::cenc::{CencScheme, KEY_LEN, SubSampleEntry, TrackEncryptionBox};
+use broadcast_core::CencScheme;
+use isobmff::cenc::{KEY_LEN, SubSampleEntry, TrackEncryptionBox};
 
 /// Rewrite one sample's [`Bytes`] in place (media plane step 2b, G12 —
 /// `docs/superpowers/specs/2026-07-26-media-plane-architecture.md` §4).

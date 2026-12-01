@@ -1,6 +1,6 @@
+use broadcast_dash::model::{SegmentTimeline, TimelineEntry};
 use dash_runtime::address::AddressError;
 use dash_runtime::address::timeline::TimelineIndex;
-use dash_runtime::mpd::model::{SegmentTimeline, TimelineEntry};
 
 fn timeline(entries: Vec<TimelineEntry>) -> SegmentTimeline {
     let mut t = SegmentTimeline::default();

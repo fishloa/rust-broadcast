@@ -87,10 +87,7 @@ use isobmff::smooth::TfxdBox;
 use isobmff::writer::{RunSample, media_fragment_run};
 
 use broadcast_smooth::FourCc;
-/// The Smooth Streaming default manifest time scale — 10 MHz (100 ns ticks),
-/// [MS-SSTR] §2.2.2 (`SmoothStreamingMedia@TimeScale`); the single definition
-/// lives in `broadcast-smooth`, which owns the manifest syntax.
-pub use broadcast_smooth::{SMOOTH_DEFAULT_TIMESCALE, SMOOTH_TIMESCALE};
+use broadcast_smooth::{SMOOTH_DEFAULT_TIMESCALE, SMOOTH_TIMESCALE};
 
 /// `StreamIndex@Subtype` this packager writes for a text stream: `SUBT`,
 /// "Subtitles that are used for foreign-language audio" ([MS-SSTR] §2.2.2.3).
@@ -110,7 +107,7 @@ const AAC_BITS_PER_SAMPLE: u16 = 16;
 
 /// The `styp` brand emitted ahead of a self-contained Smooth fragment (kept
 /// consistent with the crate's CMAF media segments).
-const STYP_MAJOR_BRAND: [u8; 4] = *b"msdh";
+const STYP_MAJOR_BRAND: [u8; 4] = isobmff::registered::Brand::Msdh.fourcc();
 
 /// The media kind of a Smooth `StreamIndex`.
 ///
@@ -1059,7 +1056,7 @@ fn build_smooth_fragment(
     let styp = SegmentTypeBox {
         major_brand: STYP_MAJOR_BRAND,
         minor_version: 0,
-        compatible_brands: alloc::vec![STYP_MAJOR_BRAND, *b"msix"],
+        compatible_brands: alloc::vec![STYP_MAJOR_BRAND, isobmff::registered::Brand::Msix.fourcc()],
     };
 
     let (tfhd, trun) = media_fragment_run(

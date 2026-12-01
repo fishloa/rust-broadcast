@@ -19,7 +19,7 @@
 //!
 //! After the structured parse, also run a minimal set of line-based checks
 //! on the original text for rules the structured model doesn't enforce:
-//! DATERANGE well-formedness (via `timed_metadata::DateRange::parse_tag_line`).
+//! DATERANGE well-formedness (via `broadcast_hls::DateRange::parse_tag_line`).
 //!
 //! # Rule IDs
 //!
@@ -43,9 +43,13 @@ const ROUND_TO_NEAREST: f64 = 0.5;
 
 /// Validate an HLS playlist text, appending findings for each violation.
 ///
+/// `limits` are the caller's parse bounds; a playlist past one is reported as
+/// unparseable, so a caller that must validate anything it accepted passes
+/// bounds at least as large as its own input cap.
+///
 /// Line numbers in [`Location`] are 1-based; the stream is
 /// [`StreamLocator::Unknown`](crate::StreamLocator::Unknown).
-pub fn check_hls_playlist(text: &str, report: &mut Report) {
+pub fn check_hls_playlist(text: &str, report: &mut Report, limits: &broadcast_hls::limits::Limits) {
     // Always run line-based DATERANGE checks on the original text — the
     // structured parser stores DATERANGE lines verbatim in `extra_tags`
     // without validating their internal attribute structure.
@@ -60,8 +64,8 @@ pub fn check_hls_playlist(text: &str, report: &mut Report) {
     // multivariant branch, where `validate_master_playlist` had no rules and
     // reported clean (audit MD-W11).
     let signature = PlaylistSignature::of(text);
-    let media_attempt = broadcast_hls::MediaPlaylist::parse(text, &relaxed_limits());
-    let master_attempt = broadcast_hls::MasterPlaylist::parse(text, &relaxed_limits());
+    let media_attempt = broadcast_hls::MediaPlaylist::parse(text, limits);
+    let master_attempt = broadcast_hls::MasterPlaylist::parse(text, limits);
 
     match signature {
         PlaylistSignature::Media | PlaylistSignature::Both => {
@@ -288,14 +292,11 @@ fn validate_master_playlist(_pl: &broadcast_hls::MasterPlaylist, _report: &mut R
 // ---------------------------------------------------------------------------
 
 fn check_daterange_lines(text: &str, report: &mut Report) {
-    for (i, line) in text.lines().enumerate() {
-        let trimmed = line.trim();
-        if trimmed.starts_with("#EXT-X-DATERANGE:")
-            && timed_metadata::DateRange::parse_tag_line(trimmed).is_err()
-        {
+    for line in broadcast_hls::PlaylistLines::scan(text).daterange() {
+        if line.parse().is_err() {
             report.push(Finding::new(
                 Severity::Error,
-                Location::new(i + 1),
+                Location::new(line.line_no()),
                 "hls-malformed-daterange",
                 "Malformed #EXT-X-DATERANGE line — §4.4.5.1",
             ));
@@ -361,14 +362,3 @@ const HLS_PART_DURATION_MIN_FRACTION: f64 = 0.85;
 /// Tolerance for the part-duration bound comparisons, in seconds — see
 /// [`check_part_durations`].
 const PART_DURATION_EPSILON_S: f64 = 0.001;
-
-/// The parse bounds this validator reads with: nothing is ever too large to
-/// validate, because a bound trip would report a well-formed playlist as
-/// unparseable.
-fn relaxed_limits() -> broadcast_hls::limits::Limits {
-    broadcast_hls::limits::Limits {
-        max_playlist_bytes: usize::MAX,
-        max_segments: usize::MAX,
-        max_segment_bytes: usize::MAX,
-    }
-}

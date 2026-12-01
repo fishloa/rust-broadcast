@@ -70,7 +70,7 @@ for output in &outputs {
     }
 }
 let specs: Vec<_> = media.tracks.iter().map(|t| t.spec.clone()).collect();
-let mpd: String = DashPackager::default().render(&specs, &log).unwrap();
+let mpd: String = DashPackager::new(core::time::Duration::from_secs(2)).render(&specs, &log).unwrap();
 assert!(mpd.contains("<MPD"));
 
 // And back: the TS muxer stage is the byte-level inverse of TsDemux.
@@ -187,21 +187,11 @@ empties it), then `finish()` at end of stream. `Mp4Demux` is driven with
 
 ## Repackaging (select / trim / resegment)
 
-<!-- Snippet map: the doctest on `transmux::repackage::Repackage`. -->
-
-```rust
-let out = Repackage::new(core::time::Duration::from_secs(2), limits, pending) // 2-second target segments
-    .select_tracks(&[0])               // keep only track 0 (video)
-    .run(fmp4)?;
-let _init = out.init_segment;
-let _media = out.media_segments;       // Vec<Vec<u8>>
-```
-
-`Repackage::run` drives an `Mp4Demux` and a `Segmenter` in bounded memory.
-`.select_tracks(&[indices])` keeps a chosen subset and `.trim(start, end, max_hold_bytes)` is a
-window in the **movie** timescale, snapped back to a keyframe, whose hold is capped at `max_hold_bytes`; both are honoured
-during `run`. `RepackageOutput::to_contiguous()` joins the segments into one
-fragmented-MP4 stream.
+Repackaging is a chain of stages, not a call: feed `Mp4Demux` events through
+`mux_stage::MuxChain` (an optional transform) into a `Segmenter`, dropping the
+tracks and samples you do not want before the segmenter. The whole-buffer
+`Repackage` driver (select tracks, trim to a window snapped back to a keyframe,
+resegment) lives in `test-harness` as a test helper; it is not public API.
 
 ## Timeline stages
 
@@ -340,7 +330,7 @@ Input detection uses `container-probe`; an inconclusive probe is
   `Error::DataIdentityMismatch`/`UnmuxableSubtitleTrack`, the WebM-only
   VP8/Vorbis with `UnsupportedCodec`, FLV/RTMP/Smooth with their own codec
   error) or *dropped* (`TsMuxStage` drops a track with no TS mapping). Filter
-  first with `.select_tracks(&[..])` on `Repackage`, or by dropping the track's
+  first by dropping the track's
   events before the muxer;
   plan the codec set from the README input × output matrix, not by trial and
   error.

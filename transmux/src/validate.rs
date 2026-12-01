@@ -1095,7 +1095,7 @@ fn init_video_track_ids(init: &[u8]) -> Vec<TrackId> {
         let is_video = child_body(trak.body, &MDIA)
             .and_then(|mdia| child_whole(moov, mdia, &HDLR))
             .and_then(|hd| HandlerBox::parse(hd).ok())
-            .is_some_and(|h| &h.handler_type == b"vide");
+            .is_some_and(|h| h.handler_type == isobmff::registered::HandlerType::Vide.fourcc());
         if is_video {
             ids.push(track_id);
         }

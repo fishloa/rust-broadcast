@@ -6,7 +6,7 @@ use std::num::NonZeroUsize;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use broadcast_common::xml_chars::XmlLimits;
+use broadcast_smooth::SmoothLimits;
 
 use url::Url;
 
@@ -81,9 +81,9 @@ pub struct SmoothClientConfig {
     /// accumulate without bound.
     pub max_held_bytes: usize,
     /// The bounds the Manifest is read under; a body longer than
-    /// [`XmlLimits::max_bytes`] is a
+    /// [`SmoothLimits::xml`]'s `max_bytes` is a
     /// [`ManifestFault::TooLarge`](super::ManifestFault::TooLarge) manifest failure.
-    pub manifest_xml: XmlLimits,
+    pub manifest: SmoothLimits,
     /// Longest fragment body accepted; a longer one ends the session with
     /// [`SmoothError::FragmentTooLarge`](crate::SmoothError::FragmentTooLarge).
     pub max_fragment_bytes: usize,
@@ -110,8 +110,8 @@ pub struct SmoothClientConfig {
 /// chosen by this crate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SmoothTuning {
-    /// See [`SmoothClientConfig::manifest_xml`].
-    pub manifest_xml: XmlLimits,
+    /// See [`SmoothClientConfig::manifest`].
+    pub manifest: SmoothLimits,
     /// See [`SmoothClientConfig::live_join_fragments`].
     pub live_join_fragments: usize,
     /// See [`SmoothClientConfig::max_fragment_failures`].
@@ -175,7 +175,7 @@ impl SmoothClientConfig {
             max_manifest_failures: tuning.max_manifest_failures,
             max_refresh_misses: tuning.max_refresh_misses,
             max_held_bytes: tuning.max_held_bytes,
-            manifest_xml: tuning.manifest_xml,
+            manifest: tuning.manifest,
             max_fragment_bytes: tuning.max_fragment_bytes,
             max_plan_len: tuning.max_plan_len,
             isobmff_limits,
@@ -233,10 +233,10 @@ impl SmoothClientConfig {
         self
     }
 
-    /// Set [`Self::manifest_xml`].
+    /// Set [`Self::manifest`].
     #[must_use]
-    pub fn with_manifest_xml(mut self, manifest_xml: XmlLimits) -> Self {
-        self.manifest_xml = manifest_xml;
+    pub fn with_manifest(mut self, manifest: SmoothLimits) -> Self {
+        self.manifest = manifest;
         self
     }
 
@@ -289,7 +289,7 @@ mod tests {
 
     fn tuning() -> SmoothTuning {
         SmoothTuning {
-            manifest_xml: test_harness::limits::smooth_xml(),
+            manifest: test_harness::limits::smooth_limits(),
             live_join_fragments: 2,
             max_fragment_failures: 5,
             max_manifest_failures: 5,
@@ -355,7 +355,7 @@ mod tests {
         );
         assert_eq!(config.max_held_bytes, tuning.max_held_bytes);
         assert_eq!(config.max_fragment_bytes, tuning.max_fragment_bytes);
-        assert_eq!(config.manifest_xml, tuning.manifest_xml);
+        assert_eq!(config.manifest, tuning.manifest);
     }
 
     #[test]

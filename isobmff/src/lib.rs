@@ -161,6 +161,7 @@ pub mod box_types;
 pub mod cenc;
 pub mod cmaf_brands;
 pub mod codec_entry;
+pub mod codes;
 pub mod compressed;
 pub mod coverage;
 pub mod damage;

@@ -5,7 +5,7 @@ use broadcast_core::impl_spec_display;
 use broadcast_net::range::ByteSpan;
 use url::Url;
 
-use crate::timing::utc_timing::UtcScheme;
+use broadcast_dash::utc_timing::UtcScheme;
 
 /// Client-assigned identity of one Representation in one Period. Stable for
 /// the life of the client.

@@ -28,7 +28,8 @@
 use std::process::Command;
 
 use broadcast_bitstream::annexb::iter_length_prefixed_nals;
-use transmux::cenc_decrypt::{CencDecryptStage, CencScheme, KeyMap};
+use broadcast_core::CencScheme;
+use transmux::cenc_decrypt::{CencDecryptStage, KeyMap};
 use transmux::{CodecConfig, Sample};
 
 const CENC_MP4: &str = "mp4/h264-cenc.mp4";

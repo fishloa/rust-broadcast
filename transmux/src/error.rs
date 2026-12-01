@@ -106,10 +106,10 @@ pub enum Error {
     #[error("invalid input: {0}")]
     InvalidInput(&'static str),
 
-    /// A streaming [`Repackage::run`](crate::repackage::Repackage::run) window
+    /// A test-harness `Repackage::run` window
     /// held more bytes than the caller's cap before its lower edge reached a
     /// random-access point. Raise the cap with
-    /// the `max_hold_bytes` of [`Repackage::trim`](crate::repackage::Repackage::trim).
+    /// the `max_hold_bytes` of `Repackage::trim`.
     #[error(
         "repackage: a time window held more than {limit} bytes before its lower edge reached a keyframe"
     )]

@@ -3,9 +3,10 @@
 //! drops.
 #![cfg(feature = "cenc")]
 
+use broadcast_core::CencScheme;
 use transmux::KeyMap;
 use transmux::cenc_encrypt::CencEncryptStage;
-use transmux::{CencScheme, EncryptConfig, SubsamplePolicy};
+use transmux::{EncryptConfig, SubsamplePolicy};
 
 const KID: [u8; 16] = [0x11; 16];
 const KEY: [u8; 16] = [0xA5; 16];

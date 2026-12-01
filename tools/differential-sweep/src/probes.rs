@@ -985,6 +985,57 @@ fn findings_json(report: &media_doctor::Report) -> Value {
             "first": lines.iter().take(5).collect::<Vec<_>>() })
 }
 
+#[cfg(feature = "baseline")]
+fn run_diagnostics(
+    ts: &[u8],
+    diags: &[&dyn media_doctor::Diagnostic],
+    report: &mut media_doctor::Report,
+) {
+    media_doctor::run_all(ts, diags, report);
+}
+
+#[cfg(feature = "head")]
+fn run_diagnostics(
+    ts: &[u8],
+    diags: &[&dyn media_doctor::Diagnostic],
+    report: &mut media_doctor::Report,
+) {
+    let mut declared = media_doctor::PmtStreamCollector::new();
+    for packet in ts.chunks_exact(mpeg_ts::ts::TS_PACKET_SIZE) {
+        declared.feed(packet);
+    }
+    let mut runner = media_doctor::DiagnosticRunner::new(diags, &declared.finish(), report.cap());
+    for packet in ts.chunks_exact(mpeg_ts::ts::TS_PACKET_SIZE) {
+        runner.feed(packet);
+    }
+    runner.finish(report);
+}
+
+#[cfg(feature = "baseline")]
+fn check_codecs(bytes: &[u8], report: &mut media_doctor::Report) {
+    media_doctor::check_container_codec(bytes, report, ISOBMFF_LIMITS);
+}
+
+#[cfg(feature = "head")]
+fn check_codecs(bytes: &[u8], report: &mut media_doctor::Report) {
+    if !media_doctor::looks_like_isobmff(bytes) {
+        return;
+    }
+    let total_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    let config = transmux::mp4_demux::Mp4DemuxConfig::new(ISOBMFF_LIMITS)
+        .with_total_len(Some(total_len))
+        .with_mode(isobmff::Mode::Strict);
+    let mut demux = transmux::mp4_demux::Mp4Demux::seekable(config);
+    let mut checker = media_doctor::ContainerCodecChecker::new();
+    let _ = transmux::mp4_demux::drive_slice(&mut demux, bytes, |_, event| {
+        checker.event(&event, report);
+        Ok::<(), transmux::Error>(())
+    });
+    if let Some(moov) = isobmff::box_types::find_box(bytes, &isobmff::init_segment::MOOV) {
+        checker.sample_entries(moov, report);
+    }
+}
+
 pub fn media_doctor(fx: &Fixture, _: &Cfg) -> Option<Value> {
     use media_doctor::*;
     if fx.is_ts_ext() {
@@ -1007,23 +1058,29 @@ pub fn media_doctor(fx: &Fixture, _: &Cfg) -> Option<Value> {
             &fps,
             &CodecSignallingCheck,
         ];
-        run_all(&flat, &diags, &mut report);
+        run_diagnostics(&flat, &diags, &mut report);
         return Some(findings_json(&report));
     }
     if matches!(fx.ext.as_str(), "mp4" | "m4s") {
         let mut report = sweep_report();
-        check_container_codec(&fx.data, &mut report, ISOBMFF_LIMITS);
+        check_codecs(&fx.data, &mut report);
         return Some(findings_json(&report));
     }
     if fx.ext == "m3u8" {
         let text = std::str::from_utf8(&fx.data).ok()?;
         let mut report = sweep_report();
+        #[cfg(feature = "head")]
+        check_hls_playlist(text, &mut report, &hls_limits());
+        #[cfg(feature = "baseline")]
         check_hls_playlist(text, &mut report);
         return Some(findings_json(&report));
     }
     if fx.ext == "mpd" {
         let text = std::str::from_utf8(&fx.data).ok()?;
         let mut report = sweep_report();
+        #[cfg(feature = "head")]
+        check_dash_mpd(text, &mut report, &mpd_limits());
+        #[cfg(feature = "baseline")]
         check_dash_mpd(text, &mut report);
         return Some(findings_json(&report));
     }
@@ -1055,13 +1112,13 @@ fn parse_media(text: &str) -> Result<broadcast_hls::MediaPlaylist, impl std::fmt
 }
 
 #[cfg(feature = "baseline")]
-fn parse_mpd(bytes: &[u8]) -> Result<dash_runtime::mpd::Mpd, impl std::fmt::Debug> {
-    dash_runtime::mpd::Mpd::parse(bytes)
+fn parse_mpd(bytes: &[u8]) -> Result<broadcast_dash::Mpd, impl std::fmt::Debug> {
+    broadcast_dash::Mpd::parse(bytes)
 }
 
 #[cfg(feature = "head")]
-fn parse_mpd(bytes: &[u8]) -> Result<dash_runtime::mpd::Mpd, impl std::fmt::Debug> {
-    dash_runtime::mpd::Mpd::parse(bytes, &mpd_limits())
+fn parse_mpd(bytes: &[u8]) -> Result<broadcast_dash::Mpd, impl std::fmt::Debug> {
+    broadcast_dash::Mpd::parse(bytes, &mpd_limits())
 }
 
 #[cfg(feature = "head")]
@@ -1074,8 +1131,8 @@ fn hls_limits() -> broadcast_hls::limits::Limits {
 }
 
 #[cfg(feature = "head")]
-fn mpd_limits() -> dash_runtime::limits::Limits {
-    dash_runtime::limits::Limits {
+fn mpd_limits() -> broadcast_dash::limits::Limits {
+    broadcast_dash::limits::Limits {
         max_bytes: 4 << 20,
         max_depth: 32,
         max_elements: 100_000,

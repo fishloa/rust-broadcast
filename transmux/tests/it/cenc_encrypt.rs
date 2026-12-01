@@ -38,12 +38,13 @@ use broadcast_core::timescale::Timescale;
 use test_harness::collect::CollectedSelectExt;
 use transmux::TrackId;
 
+use broadcast_core::CencScheme;
 use broadcast_core::Serialize;
 use broadcast_core::stage::Stage;
 use bytes::Bytes;
 use test_harness::collect::Collected as Media;
 use test_harness::collect::CollectedTrack as Track;
-use transmux::{CencEncryptStage, CencScheme, CodecConfig, EncryptConfig, IvGen, SubsamplePolicy};
+use transmux::{CencEncryptStage, CodecConfig, EncryptConfig, IvGen, SubsamplePolicy};
 
 fn timescale(value: u32) -> Timescale {
     Timescale::try_new(value).expect("a non-zero timescale")

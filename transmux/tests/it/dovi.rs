@@ -397,7 +397,11 @@ fn p5_dash_codecs_name_the_dvh1_sample_entry() {
         transmux::rfc6381_track_codec_string(spec).unwrap(),
         expected
     );
-    let mpd = crate::packagers::dash(&transmux::DashPackager::default(), &media).unwrap();
+    let mpd = crate::packagers::dash(
+        &transmux::DashPackager::new(core::time::Duration::from_secs(2)),
+        &media,
+    )
+    .unwrap();
     assert!(
         codecs_attrs(&mpd).contains(&expected),
         "DASH codecs {:?} must contain {expected}",
@@ -433,7 +437,11 @@ fn assert_companion_dolby_set(
     let dv = record_codec(spec.dovi.as_ref().unwrap());
     let base = transmux::rfc6381_track_codec_string(spec).unwrap();
     assert!(base.starts_with("hvc1."), "{base}");
-    let mpd = crate::packagers::dash(&transmux::DashPackager::default(), &media).unwrap();
+    let mpd = crate::packagers::dash(
+        &transmux::DashPackager::new(core::time::Duration::from_secs(2)),
+        &media,
+    )
+    .unwrap();
     let video_sets: Vec<_> = adaptation_set_codecs(&mpd)
         .into_iter()
         .filter(|c| {
@@ -470,7 +478,11 @@ fn p5_dash_has_no_companion_set() {
     let Some(media) = ts_media(P5_TS) else {
         return;
     };
-    let mpd = crate::packagers::dash(&transmux::DashPackager::default(), &media).unwrap();
+    let mpd = crate::packagers::dash(
+        &transmux::DashPackager::new(core::time::Duration::from_secs(2)),
+        &media,
+    )
+    .unwrap();
     let n = adaptation_set_codecs(&mpd)
         .iter()
         .filter(|c| c.iter().any(|x| x.starts_with("dvh1.")))
@@ -512,7 +524,11 @@ fn the_p81_record_alone_emits_a_companion_set() {
     let Some(media) = ts_media(P81_TS) else {
         return;
     };
-    let mpd = crate::packagers::dash(&transmux::DashPackager::default(), &media).unwrap();
+    let mpd = crate::packagers::dash(
+        &transmux::DashPackager::new(core::time::Duration::from_secs(2)),
+        &media,
+    )
+    .unwrap();
     assert_eq!(dvh1_set_count(&mpd), 1, "{mpd}");
 }
 
@@ -539,7 +555,11 @@ fn a_non_hevc_config_suppresses_the_companion_set() {
         width: 1_920,
         height: 1_080,
     };
-    let mpd = crate::packagers::dash(&transmux::DashPackager::default(), &media).unwrap();
+    let mpd = crate::packagers::dash(
+        &transmux::DashPackager::new(core::time::Duration::from_secs(2)),
+        &media,
+    )
+    .unwrap();
     assert_eq!(dvh1_set_count(&mpd), 0, "{mpd}");
 }
 
@@ -553,7 +573,11 @@ fn a_dual_layer_record_suppresses_the_companion_set() {
         .as_mut()
         .expect("p81 record")
         .el_present = true;
-    let mpd = crate::packagers::dash(&transmux::DashPackager::default(), &media).unwrap();
+    let mpd = crate::packagers::dash(
+        &transmux::DashPackager::new(core::time::Duration::from_secs(2)),
+        &media,
+    )
+    .unwrap();
     assert_eq!(dvh1_set_count(&mpd), 0, "{mpd}");
 }
 
@@ -567,7 +591,11 @@ fn a_non_hevc_profile_suppresses_the_companion_set() {
         .as_mut()
         .expect("p81 record")
         .profile = 9;
-    let mpd = crate::packagers::dash(&transmux::DashPackager::default(), &media).unwrap();
+    let mpd = crate::packagers::dash(
+        &transmux::DashPackager::new(core::time::Duration::from_secs(2)),
+        &media,
+    )
+    .unwrap();
     assert_eq!(dvh1_set_count(&mpd), 0, "{mpd}");
 }
 
@@ -581,7 +609,11 @@ fn a_non_compatible_base_layer_suppresses_the_companion_set() {
         .as_mut()
         .expect("p81 record")
         .bl_signal_compatibility_id = DoviBlSignalCompatibilityId::None;
-    let mpd = crate::packagers::dash(&transmux::DashPackager::default(), &media).unwrap();
+    let mpd = crate::packagers::dash(
+        &transmux::DashPackager::new(core::time::Duration::from_secs(2)),
+        &media,
+    )
+    .unwrap();
     let video_sets = adaptation_set_codecs(&mpd)
         .into_iter()
         .filter(|c| {

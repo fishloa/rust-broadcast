@@ -10,12 +10,9 @@ use thiserror::Error;
 
 pub mod availability;
 pub mod clock;
-pub use broadcast_net::http_date;
 pub mod live_edge;
 pub mod period;
 pub mod utc_timing;
-
-pub use broadcast_dash::xs_datetime as datetime;
 
 /// Why a clock sample could not be built.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -43,11 +40,11 @@ pub enum TimingError {
     NotUtf8,
     /// The scheme has no body time this core can read.
     #[error("UTCTiming scheme {0} is not sampled from a response body")]
-    SchemeNotSampled(utc_timing::UtcScheme),
+    SchemeNotSampled(broadcast_dash::utc_timing::UtcScheme),
     /// An `xs:dateTime` was not accepted.
     #[error(transparent)]
-    DateTime(#[from] datetime::DateTimeError),
+    DateTime(#[from] broadcast_dash::xs_datetime::DateTimeError),
     /// An HTTP `Date` value was not accepted.
     #[error(transparent)]
-    HttpDate(#[from] http_date::HttpDateError),
+    HttpDate(#[from] broadcast_net::http_date::HttpDateError),
 }

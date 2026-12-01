@@ -590,7 +590,7 @@ async fn master_declares_teletext_subtitle_renditions() {
     );
 
     let mut report = Report::with_cap(10_000);
-    check_hls_playlist(&text, &mut report);
+    check_hls_playlist(&text, &mut report, &test_harness::limits::hls());
     assert!(
         report.is_empty(),
         "master findings: {:?}",
@@ -626,7 +626,7 @@ async fn subtitle_playlist_matches_video_segments() {
         fetch_vtt_segments(rig, &subs).await;
 
         let mut report = Report::with_cap(10_000);
-        check_hls_playlist(&text, &mut report);
+        check_hls_playlist(&text, &mut report, &test_harness::limits::hls());
         assert!(report.is_empty(), "{uri} findings: {:?}", report.findings());
     }
 }

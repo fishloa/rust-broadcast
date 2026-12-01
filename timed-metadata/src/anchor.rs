@@ -75,7 +75,7 @@ impl TimeAnchor {
         let ms = i128::from(self.utc_epoch_ms)
             + delta_ticks
                 .saturating_mul(i128::from(broadcast_core::units::MILLIS_PER_SEC))
-                .div_euclid(i128::from(crate::PTS_HZ));
+                .div_euclid(i128::from(broadcast_common::clock33::PTS_HZ));
         ms.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
     }
 

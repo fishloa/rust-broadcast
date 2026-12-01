@@ -40,7 +40,7 @@ use isobmff::writer::{FileType, Layout, MovieHeader, ProgressiveWriter, Writer};
 use isobmff::{Limits, TrackId as IsoTrackId};
 
 /// `ftyp` major brand for a progressive (non-fragmented) MP4.
-const FTYP_MAJOR_BRAND: [u8; 4] = *b"isom";
+const FTYP_MAJOR_BRAND: [u8; 4] = isobmff::registered::Brand::Isom.fourcc();
 /// `ftyp` minor version.
 const FTYP_MINOR_VERSION: u32 = 512;
 
@@ -306,7 +306,12 @@ fn file_type() -> FileType {
     FileType {
         major_brand: FTYP_MAJOR_BRAND,
         minor_version: FTYP_MINOR_VERSION,
-        compatible_brands: vec![*b"isom", *b"iso2", *b"mp41", *b"avc1"],
+        compatible_brands: vec![
+            isobmff::registered::Brand::Isom.fourcc(),
+            isobmff::registered::Brand::Iso2.fourcc(),
+            isobmff::registered::Brand::Mp41.fourcc(),
+            isobmff::registered::Brand::Avc1.fourcc(),
+        ],
         emit_ftyp: true,
     }
 }

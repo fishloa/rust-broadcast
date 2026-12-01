@@ -15,7 +15,3 @@ pub struct AddressBounds {
     /// combined across levels.
     pub max_base_candidates: usize,
 }
-
-/// The manifest reader's hostile-input bounds, re-exported so a player's
-/// configuration names one type.
-pub use broadcast_dash::limits::Limits;

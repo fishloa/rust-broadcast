@@ -1231,17 +1231,7 @@ pub fn run_dial<D: Dialer>(
     ))
 }
 
-/// Bounded retry policy for [`DialSupervisor`] — how many times
-/// [`Dialer::dial`] is retried before giving up, never how long to wait
-/// between attempts (that stays with the caller; see
-/// [Reconnect](self#reconnect-caller-chosen-backoff-never-a-hardcoded-sleep)).
-///
-/// The workspace's one reconnect policy (issue audit 18: the same concept once
-/// lived in multimux and here under the same name); a dial supervisor reads
-/// only [`ReconnectPolicy::limit`](broadcast_net::backoff::ReconnectPolicy::limit),
-/// so its backoff configuration is whatever the caller sets and a bound of
-/// `None` means "never give up".
-pub use broadcast_net::backoff::ReconnectPolicy;
+use broadcast_net::backoff::ReconnectPolicy;
 
 /// The result of one [`DialSupervisor::try_dial`] call.
 ///

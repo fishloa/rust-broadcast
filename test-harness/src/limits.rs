@@ -32,16 +32,23 @@ pub fn xml() -> broadcast_common::xml_chars::XmlLimits {
     }
 }
 
-pub fn smooth_xml() -> broadcast_common::xml_chars::XmlLimits {
-    broadcast_common::xml_chars::XmlLimits {
-        max_attribute_bytes: 2 * broadcast_smooth::MAX_CODEC_PRIVATE_DATA_HEX_LEN,
-        ..xml()
+pub const SMOOTH_MAX_CHUNK_RUN: usize = 100_000;
+pub const SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN: usize = 65_536;
+
+pub fn smooth_limits() -> broadcast_smooth::SmoothLimits {
+    broadcast_smooth::SmoothLimits {
+        xml: broadcast_common::xml_chars::XmlLimits {
+            max_attribute_bytes: 2 * SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN,
+            ..xml()
+        },
+        max_chunk_run: SMOOTH_MAX_CHUNK_RUN,
+        max_codec_private_data_hex_len: SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN,
     }
 }
 
 pub fn smooth_tuning() -> smooth_runtime::SmoothTuning {
     smooth_runtime::SmoothTuning {
-        manifest_xml: smooth_xml(),
+        manifest: smooth_limits(),
         live_join_fragments: 2,
         max_fragment_failures: 5,
         max_manifest_failures: 5,

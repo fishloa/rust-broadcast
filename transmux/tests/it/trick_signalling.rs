@@ -253,7 +253,7 @@ fn dash_trick_mode_adaptation_set() {
 
     let packager = DashPackager {
         trick_mode: Some(trick),
-        ..Default::default()
+        ..DashPackager::new(core::time::Duration::from_secs(2))
     };
 
     // Build a minimal Media to drive the packager.
@@ -298,7 +298,7 @@ fn dash_trick_mode_adaptation_set() {
     // --- Negative: plain packager has neither ---
     let plain = DashPackager {
         trick_mode: None,
-        ..Default::default()
+        ..DashPackager::new(core::time::Duration::from_secs(2))
     };
     let plain_mpd = crate::packagers::dash(&plain, &media).unwrap();
     assert!(
@@ -492,7 +492,7 @@ fn dash_trick_mode_naming_a_missing_main_adaptation_set_is_rejected() {
     };
     let packager = DashPackager {
         trick_mode: Some(trick),
-        ..Default::default()
+        ..DashPackager::new(core::time::Duration::from_secs(2))
     };
     assert_eq!(
         crate::packagers::dash(&packager, &minimal_video_media()).unwrap_err(),

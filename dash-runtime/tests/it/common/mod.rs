@@ -3,8 +3,8 @@ pub mod live_fuzz_driver;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use broadcast_dash::Mpd;
 use dash_runtime::address::{PlanOptions, PlannedRepresentation, plan_representation};
-use dash_runtime::mpd::Mpd;
 use dash_runtime::selection::RepRef;
 use url::Url;
 

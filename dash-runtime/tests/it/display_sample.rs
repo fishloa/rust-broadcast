@@ -3,8 +3,8 @@
 
 #[test]
 fn display_matches_name_for_a_sample() {
+    use broadcast_dash::utc_timing::UtcScheme;
     use dash_runtime::timing::clock::{AdoptReason, ClockSource};
-    use dash_runtime::timing::utc_timing::UtcScheme;
     assert_eq!(
         ClockSource::UtcTiming.to_string(),
         ClockSource::UtcTiming.name()

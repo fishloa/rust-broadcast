@@ -124,7 +124,7 @@ mod tests {
 
     fn assert_matches_main_golden(fixture: &str, golden_name: &str) {
         let bytes = std::fs::read(test_fixtures::path(&format!("ts/{}", fixture))).unwrap();
-        let mut state = WatchState::new();
+        let mut state = WatchState::new(crate::watch::tests::TEST_SI_GATE_CAPACITY);
         let mut clock = Duration::ZERO;
         for datagram in bytes.chunks(mpeg_ts::TS_BYTES_PER_DATAGRAM) {
             state.feed_datagram(datagram, clock);

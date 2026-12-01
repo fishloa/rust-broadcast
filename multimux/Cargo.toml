@@ -34,6 +34,7 @@ broadcast-hls     = { path = "../broadcast-hls", version = "0.9.0" }
 # The MPD model: a Period split on a gap (`output::dash`) composes the periods
 # of per-run `DashPackager` documents.
 broadcast-dash    = { path = "../broadcast-dash", version = "0.3.0" }
+broadcast-smooth  = { path = "../broadcast-smooth", version = "0.3.0" }
 smooth-runtime    = { path = "../smooth-runtime", version = "0.4.0", features = ["server"] }
 rtsp-runtime      = { path = "../rtsp-runtime",  version = "0.14.0", features = ["tokio"] }
 # RTMP push ingest (`source::rtmp`, issue #738): the `tokio` feature pulls
@@ -84,7 +85,7 @@ broadcast-core = { path = "../broadcast-core", version = "0.1.0" }
 # The media-plane ingress traits this crate's sources port onto (plan step
 # 5a): `Dialer`/`Listener`/`IngestSession`/`IngestDriver`/`ListenDriver`, and
 # the `Trunk` every ported session publishes into.
-media-plane       = { path = "../media-plane", version = "0.14.0", features = ["std", "serde"] }
+media-plane       = { path = "../media-plane", version = "0.14.0", features = ["std"] }
 bytes             = "1"
 # Shared Basic/Digest/Bearer auth model + challenge/response helper
 # (`source::http_auth`, issue #663 P3b/P3c) — the same crate `rtsp-runtime`
@@ -200,6 +201,7 @@ dvb-si            = { path = "../dvb-si", version = "16.0.0", default-features =
 # TS packet framing: the datagram and packet sizes the push transports and the
 # TS-carrying sources chunk by.
 mpeg-ts           = { path = "../mpeg-ts", version = "0.10.0" }
+mpeg-ps           = { path = "../mpeg-ps", version = "0.10.0" }
 # Canonical timed-metadata event types (issue #969): `source::scte35` /
 # `route` ingest `timed_metadata::TimedEvent` values into the trunk's event
 # log, and `origin::resource::inject_segment_events` pattern-matches on
@@ -273,7 +275,6 @@ required-features = ["whip", "whep", "test-hooks"]
 [dev-dependencies]
 broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.1.0", default-features = false, features = ["h264", "hevc", "isobmff"] }
 quick-xml         = { workspace = true }
-broadcast-smooth  = { path = "../broadcast-smooth", version = "0.3.0" }
 test-fixtures = { path = "../test-fixtures" }
 workspace-guards = { path = "../workspace-guards" }
 # Issue #4057: `tests/file_memory.rs` proves TS file playout holds a bounded

@@ -78,10 +78,7 @@ use broadcast_core::stage::Instant;
 use broadcast_core::stage::Stage;
 use broadcast_core::timescale::Timescale;
 use mpeg_ps::private_stream::{PrivateStream1Header, SubstreamId};
-use mpeg_ps::{PsEvent, PsScanner};
-
-/// The PES scanner bounds [`PsDemuxLimits::scanner`] carries.
-pub use mpeg_ps::{MAX_PES_BYTES, PsLimits};
+use mpeg_ps::{PsEvent, PsLimits, PsScanner};
 
 use crate::TrackId;
 use crate::demux_damage;
