@@ -667,10 +667,18 @@ async fn read_at(
         .await
         .map_err(|source| read_error(path, source))?;
     let mut buffer = Vec::new();
-    file.take(len as u64)
-        .read_to_end(&mut buffer)
-        .await
-        .map_err(|source| read_error(path, source))?;
+    let mut chunk = vec![0u8; FILE_READ_CHUNK];
+    while buffer.len() < len {
+        let want = chunk.len().min(len - buffer.len());
+        let read = file
+            .read(&mut chunk[..want])
+            .await
+            .map_err(|source| read_error(path, source))?;
+        if read == 0 {
+            break;
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+    }
     Ok(buffer)
 }
 
