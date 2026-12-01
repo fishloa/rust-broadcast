@@ -270,16 +270,30 @@ pub const SRT_RX_CHANNEL_CAPACITY: usize = 4096;
 /// Capacity of an SRT listener's unrouted-datagram queue.
 pub const SRT_UNROUTED_CHANNEL_CAPACITY: usize = 1024;
 
+const SRT_MTU: u32 = 1500;
+const SRT_FLOW_WINDOW: u32 = 8192;
+const SRT_HANDSHAKE_RETRANSMIT_AFTER: Duration = Duration::from_micros(83_333);
+const SRT_HANDSHAKE_MAX_RETRIES: u32 = 12;
+const SI_GATE_CAPACITY: core::num::NonZeroUsize = match core::num::NonZeroUsize::new(65_536) {
+    Some(n) => n,
+    None => core::num::NonZeroUsize::MIN,
+};
+const TRACKS_HOLD_SETTLE: Duration = Duration::from_millis(500);
+const BUFFERING_STARVE_THRESHOLD: Duration = Duration::from_millis(20);
+const BUFFERING_NODATA_AFTER: Duration = Duration::from_millis(200);
+const BUFFERING_EVENT_QUEUE_CAP: usize = 16;
+const BUFFERING_MAX_TRACKS: usize = 16;
+
 /// The SRT handshake an SRT route of this crate advertises: 120 ms latency, a 1500-byte MTU and an
 /// 8192-packet flow window, with an unanswered handshake packet re-sent every 83.333 ms for up to 12
 /// retransmissions (about a 1 s connect budget).
 pub fn srt_handshake_config() -> srt_runtime::HandshakeConfig {
     srt_runtime::HandshakeConfig::new(
         DEFAULT_LATENCY,
-        1500,
-        8192,
-        Duration::from_micros(83_333),
-        12,
+        SRT_MTU,
+        SRT_FLOW_WINDOW,
+        SRT_HANDSHAKE_RETRANSMIT_AFTER,
+        SRT_HANDSHAKE_MAX_RETRIES,
     )
 }
 
@@ -508,8 +522,8 @@ pub fn srt_caller_config() -> SrtCallerConfig {
             DEFAULT_SRT_WRITE_TIMEOUT,
         ),
         cadence: DEFAULT_CADENCE,
-        mtu: 1500,
-        max_flow_window_size: 8192,
+        mtu: SRT_MTU,
+        max_flow_window_size: SRT_FLOW_WINDOW,
         arq: SRT_ARQ_BOUNDS,
     })
 }
@@ -533,7 +547,7 @@ pub fn config() -> Config {
             parked_segments: DEFAULT_PARKED_SEGMENTS,
             tracks_hold_max_input_bytes: DEFAULT_TRACKS_HOLD_MAX_INPUT_BYTES,
             tracks_hold_quiet_input_bytes: DEFAULT_TRACKS_HOLD_QUIET_INPUT_BYTES,
-            si_gate_capacity: core::num::NonZeroUsize::new(65_536).expect("non-zero"),
+            si_gate_capacity: SI_GATE_CAPACITY,
         },
         broadcast_client::bounds::SessionTimings {
             request_timeout: DEFAULT_REQUEST_TIMEOUT,
@@ -546,7 +560,7 @@ pub fn config() -> Config {
             start_pending_track_hard_cap: DEFAULT_START_PENDING_TRACK_HARD_CAP,
             tracks_hold_max_media: Some(DEFAULT_TRACKS_HOLD_MAX_MEDIA),
             tracks_hold_max_wall: Some(DEFAULT_TRACKS_HOLD_MAX_WALL),
-            tracks_hold_settle: Duration::from_millis(500),
+            tracks_hold_settle: TRACKS_HOLD_SETTLE,
         },
         broadcast_client::bounds::RetryBounds {
             backoff: BackoffSteps {
@@ -585,10 +599,10 @@ fn controller_config() -> buffering_runtime::ControllerConfig {
     buffering_runtime::ControllerConfig::new(
         buffering_runtime::JitterConfig::DEFAULT,
         buffering_runtime::PolicyConfig::DEFAULT,
-        Duration::from_millis(20),
-        Duration::from_millis(200),
-        16,
-        16,
+        BUFFERING_STARVE_THRESHOLD,
+        BUFFERING_NODATA_AFTER,
+        BUFFERING_EVENT_QUEUE_CAP,
+        BUFFERING_MAX_TRACKS,
     )
     .expect("a valid buffering configuration")
 }

@@ -78,7 +78,7 @@ let limits = Limits {
     max_segment_urls: 100_000,
 };
 let mpd = Mpd::parse(xml.as_bytes(), &limits).unwrap();
-let planned = plan_representation(&mpd, RepRef::at(0, 0, 0), &PlanOptions::default()).unwrap();
+let planned = plan_representation(&mpd, RepRef::at(0, 0, 0), &PlanOptions::new(dash_runtime::limits::AddressBounds { max_timeline_segments: 1_000_000, max_base_candidates: 64 })).unwrap();
 for seg in planned.plan.iter() {
     println!("{} {}", seg.number, seg.reference);
 }
