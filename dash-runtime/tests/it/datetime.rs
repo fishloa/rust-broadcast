@@ -1,9 +1,9 @@
 //! The accept/reject table of `private/specs-verified/dash/docs-specs/xs-datetime-subset.md`, whose
 //! instants were hand-checked against an independent calendar implementation.
 
-use dash_runtime::timing::datetime::DateTimeError;
-use dash_runtime::timing::datetime::parse_ntp_timestamp;
-use dash_runtime::timing::datetime::parse_xs_datetime;
+use broadcast_dash::xs_datetime::DateTimeError;
+use broadcast_dash::xs_datetime::parse_ntp_timestamp;
+use broadcast_dash::xs_datetime::parse_xs_datetime;
 
 const SECOND: i64 = 1_000_000;
 
@@ -60,9 +60,9 @@ fn rejected_table() {
         assert!(
             matches!(
                 parse_xs_datetime(text),
-                Err(dash_runtime::timing::datetime::DateTimeError::Field(..)
-                    | dash_runtime::timing::datetime::DateTimeError::OutOfRange
-                    | dash_runtime::timing::datetime::DateTimeError::Syntax(..))
+                Err(broadcast_dash::xs_datetime::DateTimeError::Field(..)
+                    | broadcast_dash::xs_datetime::DateTimeError::OutOfRange
+                    | broadcast_dash::xs_datetime::DateTimeError::Syntax(..))
             ),
             "{text:?} must be rejected"
         );
@@ -106,6 +106,6 @@ fn ntp_timestamp_maps_prime_epoch() {
     );
     assert!(matches!(
         parse_ntp_timestamp(&bytes[..7]),
-        Err(dash_runtime::timing::datetime::DateTimeError::Ntp)
+        Err(broadcast_dash::xs_datetime::DateTimeError::Ntp)
     ));
 }

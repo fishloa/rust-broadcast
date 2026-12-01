@@ -595,12 +595,13 @@ use transmux::TrackId;
 use parking_lot::{Condvar, Mutex, MutexGuard};
 
 use crate::ids::{PartIndex, SegmentSeq};
+use broadcast_common::clock33::PTS_HZ;
 use broadcast_core::stage;
 use broadcast_core::units::MILLIS_PER_SEC;
 use bytes::Bytes;
 use event_listener::{Event, EventListener, Listener};
 use thiserror::Error;
-use timed_metadata::{MediaTime, PTS_HZ, TimeAnchor, TimedEvent};
+use timed_metadata::{MediaTime, TimeAnchor, TimedEvent};
 
 use transmux::{Sample, TrackSpec};
 

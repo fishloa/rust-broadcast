@@ -48,12 +48,16 @@ fn every_numeric_field_that_would_silently_drop_output_is_rejected_by_name() {
             c.buffer.track_silence_timeout = micros_as_duration(0);
         }),
         ("timeline_jump.backward", |c| {
-            c.timeline_jump =
-                Some(TimelineJumpConfig::default().with_backward(std::time::Duration::ZERO));
+            c.timeline_jump = Some(TimelineJumpConfig::new(
+                std::time::Duration::ZERO,
+                std::time::Duration::from_secs(5),
+            ));
         }),
         ("timeline_jump.forward_slack", |c| {
-            c.timeline_jump =
-                Some(TimelineJumpConfig::default().with_forward_slack(std::time::Duration::ZERO));
+            c.timeline_jump = Some(TimelineJumpConfig::new(
+                std::time::Duration::from_secs(1),
+                std::time::Duration::ZERO,
+            ));
         }),
     ];
     for (field, mutate) in cases {
@@ -76,11 +80,10 @@ fn the_smallest_valid_values_open() {
         new_config.segment_timeout = std::time::Duration::from_micros(1);
         new_config.segment_inactivity_timeout = std::time::Duration::from_micros(1);
         new_config.hls_key_timeout = std::time::Duration::from_micros(1);
-        new_config.timeline_jump = Some(
-            TimelineJumpConfig::default()
-                .with_backward(std::time::Duration::from_micros(1))
-                .with_forward_slack(std::time::Duration::from_micros(1)),
-        );
+        new_config.timeline_jump = Some(TimelineJumpConfig::new(
+            std::time::Duration::from_micros(1),
+            std::time::Duration::from_micros(1),
+        ));
         new_config
     };
     assert_eq!(field_of(config), None);
@@ -96,11 +99,10 @@ fn a_disabled_detector_and_unbounded_thresholds_open() {
     assert_eq!(field_of(disabled), None);
     let unbounded = {
         let mut new_config = test_harness::client::config();
-        new_config.timeline_jump = Some(
-            TimelineJumpConfig::default()
-                .with_backward(std::time::Duration::MAX)
-                .with_forward_slack(std::time::Duration::MAX),
-        );
+        new_config.timeline_jump = Some(TimelineJumpConfig::new(
+            std::time::Duration::MAX,
+            std::time::Duration::MAX,
+        ));
         new_config
     };
     assert_eq!(field_of(unbounded), None);

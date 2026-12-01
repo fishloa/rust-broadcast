@@ -14,8 +14,8 @@
 //! hold, so the plan must keep rejecting it (loudly, with `@d` named) rather than guess.
 //! The expectation is pinned so that adding pattern support makes this test fail and forces
 //! the transcription first.
+use broadcast_dash::Mpd;
 use dash_runtime::address::{PlanOptions, plan_representation};
-use dash_runtime::mpd::Mpd;
 use dash_runtime::selection::RepRef;
 use quick_xml::Reader;
 use quick_xml::events::Event;

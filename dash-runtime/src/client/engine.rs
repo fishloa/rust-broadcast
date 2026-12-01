@@ -21,13 +21,13 @@ use super::meta::ResponseMeta;
 use super::output::{AudioRendition, DropCause, ManifestSelection, Notice, Output, VariantInfo};
 use crate::address::base_index;
 use crate::address::{AddressError, PlanError, PlanOptions, SegmentPlan, plan_representation};
-use crate::error::Unsupported;
 use crate::mpd::urls::{BaseCandidate, append_query, representation_candidates, segment_url_query};
 use crate::selection::{RepRef, Selection, SetClass, select};
 use crate::timing::clock::UtcClock;
 use crate::timing::period::{duration_micros, period_timings};
 use broadcast_core::stage::Instant;
 use broadcast_dash::descriptors::SCHEME_PERIOD_CONTINUITY;
+use broadcast_dash::error::Unsupported;
 use broadcast_dash::inherit::{SegmentInfo, effective_common, resolve_segment_info};
 use broadcast_dash::{ByteRange, Descriptor, Mpd, PresentationType};
 use broadcast_net::failures::Failure;
@@ -2649,9 +2649,9 @@ mod fault_label_tests {
     use super::{address_name, plan_error_name, ranges_overlap};
     use crate::address::AddressError;
     use crate::address::PlanError;
-    use crate::address::template::TemplateFault;
-    use crate::error::Unsupported;
+    use broadcast_dash::error::Unsupported;
     use broadcast_dash::inherit::InheritError;
+    use broadcast_dash::template::TemplateFault;
 
     fn transmux_error() -> transmux::Error {
         transmux::Error::InvalidValue(broadcast_core::error::InvalidValue {

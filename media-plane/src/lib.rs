@@ -54,7 +54,7 @@ pub use egress::{
 pub use ingress::{
     AcceptOutcome, AdmittedDriver, DialAttempt, DialSupervisor, Dialer, HandshakePolicy,
     HealthState, IngestConfig, IngestDriver, IngestSession, ListenDriver, Listener, ProgramId,
-    ReconnectPolicy, SessionEvent, SessionId, run_dial, run_listen,
+    SessionEvent, SessionId, run_dial, run_listen,
 };
 #[cfg(feature = "std")]
 #[cfg_attr(docsrs, doc(cfg(feature = "std")))]

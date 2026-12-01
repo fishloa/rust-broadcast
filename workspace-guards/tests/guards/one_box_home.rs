@@ -36,7 +36,10 @@ pub const BOX_TYPES: &[[u8; 4]] = &[
     *b"ftyp", *b"styp", *b"moov", *b"moof", *b"mdat", *b"trak", *b"traf", *b"tfhd", *b"tfdt",
     *b"trun", *b"sidx", *b"mvhd", *b"tkhd", *b"mdia", *b"minf", *b"stbl", *b"stsd", *b"emsg",
     *b"prft", *b"free", *b"skip", *b"uuid", *b"senc", *b"saiz", *b"saio", *b"pssh", *b"sinf",
-    *b"tenc",
+    *b"tenc", *b"avc1", *b"avc3", *b"avc4", *b"hvc1", *b"hev1", *b"vvc1", *b"mp4a", *b"av01",
+    *b"avcC", *b"hvcC", *b"esds", *b"dac3", *b"dec3", *b"dOps", *b"dfLa", *b"pasp", *b"colr",
+    *b"clap", *b"nmhd", *b"sthd", *b"vide", *b"soun", *b"isom", *b"iso2", *b"mp41", *b"msdh",
+    *b"msix",
 ];
 
 /// Header size / sentinel constants `isobmff::box_types` exports; a local

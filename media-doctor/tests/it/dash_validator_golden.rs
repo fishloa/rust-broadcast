@@ -109,7 +109,7 @@ fn findings_match_the_golden_corpus() {
 /// `fixture<TAB>clean` when it has no findings.
 fn recorded(name: &str, text: &str) -> Vec<String> {
     let mut report = Report::with_cap(10_000);
-    check_dash_mpd(text, &mut report);
+    check_dash_mpd(text, &mut report, &test_harness::limits::dash());
     let mut lines: Vec<String> = report
         .findings()
         .iter()

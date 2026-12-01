@@ -7,7 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The sample-description builder spells its box, sample-entry, handler and brand four-CCs through `isobmff::codes` and `isobmff::registered`, not byte literals (#4560); no output byte changes.
+
+- Subtitle and CMAF validator citations name the published ISO/IEC 14496-14/-30 and 23000-19 editions (#4548); no behaviour change.
+
 ### Breaking
+
+- `DashPackager` has no `Default`: `DashPackager::new(min_buffer_time)` takes `MPD@minBufferTime`, and the `min_buffer_time` field is public; `LlDashPackager::new` takes it too (after `latency_target`). The packager wrote 2 s into every MPD before; callers passing 2 s render the same bytes (#4560).
+
+- `ps_demux::{MAX_PES_BYTES, PsLimits}` are no longer re-exported; use `mpeg_ps::{MAX_PES_BYTES, PsLimits}` (#4560).
+
+- `Repackage` and `RepackageOutput` (the whole-buffer `run`/`run_transformed` driver) are removed from the public API and live in `test-harness` as `test_harness::repackage`; the public form is the stage chain (`Mp4Demux`, `MuxChain`, `Segmenter`). `mux_stage::Passthrough` (crate-private) moved with it (#4560).
+
+- The root no longer re-exports `CencScheme`, `KlvItem`, the `rtcp` module and its types, `SMOOTH_TIMESCALE` or `SMOOTH_DEFAULT_TIMESCALE`, nor `cenc_decrypt::CencScheme`; import them from `broadcast_core`, `broadcast_common::klv`, `rtp_packet::rtcp` and `broadcast_smooth` (#4560).
+
+- `timeline::TimelineJumpConfig::new(backward, forward_slack)` replaces `Default`, `with_backward`, `with_forward_slack`, `DEFAULT_JUMP_BACKWARD` and `DEFAULT_JUMP_FORWARD_SLACK`; the caller supplies both thresholds (#4560).
 
 - RTMP/FLV limits are the caller's: `StreamingFlvDemux::new(Amf0Limits)` and `strict(Amf0Limits)` (no `Default`), `RtmpMuxStage::new(ChunkLimits)` and `with_chunk_size(size, ChunkLimits)` (no `Default`; the chunk and message ceilings are the peer's), and `on_metadata_body`'s `source` carries its `Amf0Limits`. The `cli` binary holds its own values.
 - `SampleProtection` gained `keyed_entry` (the keyed IVs and subsamples of a multi-key `seig` group, `Option<Arc<MultiKeySampleInfo>>`); a literal needs the field. `Error::CencKeyNotFound { track, kid }` is new (#4318).

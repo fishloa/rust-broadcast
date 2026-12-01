@@ -23,7 +23,7 @@ use dvb_si::tables::pat::{self, PatSection};
 use dvb_si::tables::pmt::{PmtSection, StreamType};
 use mpeg_pes::PesAssembler;
 use mpeg_ts::section::Section;
-use mpeg_ts::ts::{SectionReassembler, TS_PACKET_SIZE, TsPacket};
+use mpeg_ts::ts::{SectionReassembler, TsPacket};
 
 /// A PAT section that passed every gate: typed-parseable, CRC-valid, current
 /// (not a next-generation section), and not from a reserved PID.
@@ -111,9 +111,10 @@ impl PmtStreamIndex {
     /// broken PSI layer instead of panicking; other diagnostics (e.g.
     /// `PatPmtVersionCheck`) already cover PSI-layer faults.
     #[must_use]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn from_ts(ts: &[u8]) -> Self {
         let mut collector = PmtStreamCollector::new();
-        for packet in ts.chunks_exact(TS_PACKET_SIZE) {
+        for packet in ts.chunks_exact(mpeg_ts::ts::TS_PACKET_SIZE) {
             collector.feed(packet);
         }
         collector.finish()

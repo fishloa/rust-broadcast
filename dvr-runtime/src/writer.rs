@@ -1770,6 +1770,7 @@ mod tests {
         crate::ProgrammeService::new(
             service_id,
             std::num::NonZeroUsize::MAX,
+            std::num::NonZeroUsize::MAX,
             mpeg_ts::resync::ResyncConfig::new(
                 std::num::NonZeroUsize::MIN.saturating_add(mpeg_ts::resync::LOCK_CONFIRMATIONS - 1),
                 &mpeg_ts::resync::PacketStride::ALL,
@@ -1906,6 +1907,7 @@ mod tests {
         );
         dvb_si::epg::PresentEventTracker::new(
             SERVICE,
+            std::num::NonZeroUsize::MAX,
             std::num::NonZeroUsize::MAX,
             dvr_test_programme(SERVICE).resync,
         )

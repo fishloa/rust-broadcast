@@ -62,20 +62,6 @@ impl<'a> CompleteTransportStream<'a> {
     }
 }
 
-/// Default cap on the number of logical keys (in-progress AND completed)
-/// retained by [`SectionSetCollector`].
-///
-/// 256 concurrent collections is generous while bounding a hostile stream that
-/// rotates table_id / extension / current_next_indicator across PIDs to force
-/// unbounded map growth. The cap is applied to the partial-sections map
-/// (which also holds completed entries, so a repeat/duplicate section for a
-/// finished set is still recognized). When the map is full, incoming
-/// sections for a *new* key evict the least-recently-touched existing key
-/// (see [`SectionSetCollector`]'s type-level docs) rather than being
-/// silently dropped; [`clear`](SectionSetCollector::clear) still frees all
-/// capacity at once for an application-defined boundary.
-pub const DEFAULT_MAX_PARTIAL_KEYS: usize = 256;
-
 /// Result alias for collection operations.
 pub type CollectResult<T> = core::result::Result<T, CollectError>;
 
@@ -246,9 +232,7 @@ impl PartialSectionSet {
 /// Generic collector for long-form `section_number`/`last_section_number`
 /// sequences.
 ///
-/// The constructor [`SectionSetCollector::new`] uses the default cap
-/// [`DEFAULT_MAX_PARTIAL_KEYS`]; the cap is configurable via
-/// [`with_max_partial_keys`](Self::with_max_partial_keys).
+/// The partial-key cap is the caller's: [`SectionSetCollector::new`] takes it.
 ///
 /// # Capacity: LRU eviction, not a permanent wall (issue #1002)
 ///
@@ -278,39 +262,25 @@ pub struct SectionSetCollector {
     evicted_for_capacity: u64,
 }
 
-impl Default for SectionSetCollector {
-    fn default() -> Self {
+impl SectionSetCollector {
+    /// Create an empty collector holding at most `max_partial_keys` keys.
+    /// When a *new* key arrives at capacity, the least-recently-touched
+    /// existing key is evicted to admit it (see the type-level docs).
+    #[must_use]
+    pub fn new(max_partial_keys: usize) -> Self {
         Self {
             partial: BTreeMap::new(),
             touch_order: BTreeMap::new(),
             tick: 0,
-            max_partial_keys: DEFAULT_MAX_PARTIAL_KEYS,
+            max_partial_keys,
             evicted_for_capacity: 0,
         }
-    }
-}
-
-impl SectionSetCollector {
-    /// Create an empty collector with the default cap
-    /// ([`DEFAULT_MAX_PARTIAL_KEYS`]).
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Replace the partial-key cap (default [`DEFAULT_MAX_PARTIAL_KEYS`]).
-    /// When a *new* key arrives at capacity, the least-recently-touched
-    /// existing key is evicted to admit it (see the type-level docs).
-    #[must_use]
-    pub fn with_max_partial_keys(mut self, max_partial_keys: usize) -> Self {
-        self.max_partial_keys = max_partial_keys;
-        self
     }
 
     /// Number of keys evicted so far to admit a new key at capacity. A
     /// nonzero, growing count means the cap is genuinely too small for the
-    /// stream's distinct-key churn — raise it via
-    /// [`with_max_partial_keys`](Self::with_max_partial_keys).
+    /// stream's distinct-key churn — raise the cap passed to
+    /// [`new`](Self::new).
     #[must_use]
     pub fn evicted_for_capacity(&self) -> u64 {
         self.evicted_for_capacity
@@ -627,6 +597,8 @@ impl<'a> ParsedDescriptorLoop<'a> {
 
 #[cfg(test)]
 mod tests {
+    const TEST_MAX_PARTIAL_KEYS: usize = 256;
+
     use super::*;
 
     const TEST_TABLE_ID: u8 = 0x42;
@@ -648,7 +620,7 @@ mod tests {
 
     #[test]
     fn collect_single_section_is_complete() {
-        let mut c = SectionSetCollector::new();
+        let mut c = SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS);
         let sec = min_section(0);
         let result = c.push_section(&sec).unwrap();
         assert!(result.is_some());
@@ -663,7 +635,7 @@ mod tests {
     /// least-recently-touched entry (even a completed one) and succeed.
     #[test]
     fn new_key_beyond_cap_evicts_least_recently_touched_completed_entry() {
-        let mut c = SectionSetCollector::new().with_max_partial_keys(3);
+        let mut c = SectionSetCollector::new(3);
 
         // Push sections for 3 distinct extension IDs — fills the cap, all completed.
         for eid in 0..3u16 {
@@ -704,7 +676,7 @@ mod tests {
 
     #[test]
     fn partial_keys_cap_does_not_skip_existing_key() {
-        let mut c = SectionSetCollector::new().with_max_partial_keys(1);
+        let mut c = SectionSetCollector::new(1);
 
         // Fill the cap with one multi-section NIT-like extension (section 0 of 1).
         let sec0 = {
@@ -751,7 +723,7 @@ mod tests {
     }
 
     fn complete_set(section: &[u8]) -> CompleteSectionSet {
-        SectionSetCollector::new()
+        SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS)
             .push_section(section)
             .unwrap()
             .unwrap()

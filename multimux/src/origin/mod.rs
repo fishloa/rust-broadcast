@@ -3336,7 +3336,7 @@ mod tests {
         let instance = ll_hls.instance().to_string();
         let init_uri = format!(
             "/cam1/{}",
-            ll_hls.init_name(TrackId::new(1), hls_runtime::server::Generation::new(1))
+            ll_hls.init_name(TrackId::new(1), media_plane::ids::Generation::new(1))
         );
         let mut streams = HashMap::new();
         streams.insert(

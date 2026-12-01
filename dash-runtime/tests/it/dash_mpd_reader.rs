@@ -1,4 +1,4 @@
-//! `dash_runtime::mpd::Mpd` on the real DASH fixtures: the parsed structure,
+//! `broadcast_dash::Mpd` on the real DASH fixtures: the parsed structure,
 //! the SegmentTemplate each level merges in, and how an empty BaseURL drops
 //! out of the chain. Ported from transmux's second reader (issue #2340).
 
@@ -7,28 +7,28 @@ use broadcast_core::timescale::Timescale;
 fn timescale(value: u32) -> Timescale {
     Timescale::try_new(value).expect("a non-zero timescale")
 }
-use dash_runtime::mpd::PresentationType;
-use dash_runtime::mpd::inherit::SegmentInfo;
-use dash_runtime::mpd::inherit::effective_common;
-use dash_runtime::mpd::inherit::resolve_segment_info;
+use broadcast_dash::PresentationType;
+use broadcast_dash::inherit::SegmentInfo;
+use broadcast_dash::inherit::effective_common;
+use broadcast_dash::inherit::resolve_segment_info;
 
 const NS: &str = "urn:mpeg:dash:schema:mpd:2011";
 
-fn load(rel: &str) -> dash_runtime::mpd::Mpd {
+fn load(rel: &str) -> broadcast_dash::Mpd {
     let bytes = std::fs::read(test_fixtures::path(rel)).expect("fixture");
-    dash_runtime::mpd::Mpd::parse(&bytes, &test_harness::limits::dash())
+    broadcast_dash::Mpd::parse(&bytes, &test_harness::limits::dash())
         .unwrap_or_else(|e| panic!("{rel}: {e}"))
 }
 
-fn parse_str(xml: &str) -> Result<dash_runtime::mpd::Mpd, dash_runtime::error::MpdError> {
-    dash_runtime::mpd::Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
+fn parse_str(xml: &str) -> Result<broadcast_dash::Mpd, broadcast_dash::error::MpdError> {
+    broadcast_dash::Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
 }
 
 fn template(
-    period: &dash_runtime::mpd::Period,
-    set: &dash_runtime::mpd::AdaptationSet,
-    rep: &dash_runtime::mpd::Representation,
-) -> dash_runtime::mpd::inherit::TemplateInfo {
+    period: &broadcast_dash::Period,
+    set: &broadcast_dash::AdaptationSet,
+    rep: &broadcast_dash::Representation,
+) -> broadcast_dash::inherit::TemplateInfo {
     match resolve_segment_info(period, set, rep).expect("SegmentTemplate") {
         SegmentInfo::Template(t) => t,
         other => panic!("expected a SegmentTemplate, got {other:?}"),

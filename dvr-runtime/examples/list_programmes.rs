@@ -26,6 +26,12 @@ const PLAYLIST_BYTES: usize = 4 << 20;
 /// A whole archive period playlist.
 const PLAYLIST_LIMIT: Limit = Limit::new("archive period playlist", PLAYLIST_BYTES as u64);
 
+/// Programme changes held before the oldest is dropped: this example's bound.
+const CHANGE_QUEUE_CAP: std::num::NonZeroUsize = match std::num::NonZeroUsize::new(16) {
+    Some(n) => n,
+    None => std::num::NonZeroUsize::MIN,
+};
+
 /// Section-gate keys the EIT demux keeps: this example's bound.
 const GATE_CAPACITY: std::num::NonZeroUsize = match std::num::NonZeroUsize::new(1024) {
     Some(n) => n,
@@ -71,6 +77,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     .with_period_duration(Some(Duration::from_secs(3600)))
     .with_programme_service(dvr_runtime::ProgrammeService::new(
         0x0601,
+        CHANGE_QUEUE_CAP,
         GATE_CAPACITY,
         RESYNC,
     ));

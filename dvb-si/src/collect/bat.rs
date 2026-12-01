@@ -114,7 +114,7 @@ mod tests {
             &[(0x1001, 0x2002, &ts_desc)],
         );
 
-        let mut collector = SectionSetCollector::new();
+        let mut collector = SectionSetCollector::new(256);
         let set = collector.push_section(&sec).unwrap().unwrap();
         let complete = set.bat().unwrap();
 

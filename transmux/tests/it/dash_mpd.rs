@@ -22,6 +22,7 @@
 //! compile this test rather than skipping it.
 #![cfg(feature = "cenc")]
 
+use broadcast_core::CencScheme;
 use isobmff::cenc::TrackEncryptionBox;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -30,9 +31,8 @@ use test_harness::collect::CollectedSelectExt;
 use transmux::TrackId;
 use transmux::pipeline::CodecConfig;
 use transmux::{
-    Addressing, CencScheme, ConstantIvSenc, ContentProtectionSystem, DashPackager,
-    InbandEventStream, MP4_PROTECTION_SCHEME_URI, Sample, Segmenter, TrackProtection,
-    TrackSegments, TrackSpec,
+    Addressing, ConstantIvSenc, ContentProtectionSystem, DashPackager, InbandEventStream,
+    MP4_PROTECTION_SCHEME_URI, Sample, Segmenter, TrackProtection, TrackSegments, TrackSpec,
 };
 
 // ---------------------------------------------------------------------------
@@ -200,7 +200,7 @@ fn static_mpd_structure_codecs_and_number_duration_math() {
 
     let pkg = DashPackager {
         segments,
-        ..DashPackager::default()
+        ..DashPackager::new(core::time::Duration::from_secs(2))
     };
     let xml = crate::packagers::dash_with(&pkg, &media, &log).expect("package static MPD");
     let root = parse_xml(&xml);
@@ -332,7 +332,7 @@ fn segment_timeline_time_addressing_matches_tfdt() {
     let pkg = DashPackager {
         addressing: Addressing::Timeline,
         segments,
-        ..DashPackager::default()
+        ..DashPackager::new(core::time::Duration::from_secs(2))
     };
     let xml = crate::packagers::dash_with(&pkg, &media, &log).expect("package timeline MPD");
     let root = parse_xml(&xml);
@@ -403,7 +403,7 @@ fn timeline_addressing_without_segments_is_rejected() {
     let media = demux_media();
     let pkg = DashPackager {
         addressing: Addressing::Timeline,
-        ..DashPackager::default()
+        ..DashPackager::new(core::time::Duration::from_secs(2))
     };
     assert!(
         matches!(
@@ -429,7 +429,7 @@ fn dynamic_mpd_carries_live_attributes() {
         minimum_update_period: Some("PT2S".to_string()),
         time_shift_buffer_depth: Some("PT30S".to_string()),
         suggested_presentation_delay: Some("PT4S".to_string()),
-        ..DashPackager::default()
+        ..DashPackager::new(core::time::Duration::from_secs(2))
     };
     let xml = crate::packagers::dash(&pkg, &media).expect("package dynamic MPD");
     let root = parse_xml(&xml);
@@ -460,7 +460,7 @@ fn dynamic_mpd_omits_absent_live_attributes() {
         dynamic: true,
         availability_start_time: Some("2024-01-01T00:00:00Z".to_string()),
         publish_time: Some("2024-01-01T00:00:00Z".to_string()),
-        ..DashPackager::default()
+        ..DashPackager::new(core::time::Duration::from_secs(2))
     };
     let xml = crate::packagers::dash(&pkg, &media).expect("package dynamic MPD");
     let root = parse_xml(&xml);
@@ -475,7 +475,7 @@ fn dynamic_mpd_without_publish_time_is_rejected() {
     let pkg = DashPackager {
         dynamic: true,
         availability_start_time: Some("2024-01-01T00:00:00Z".to_string()),
-        ..DashPackager::default()
+        ..DashPackager::new(core::time::Duration::from_secs(2))
     };
     let err = crate::packagers::dash(&pkg, &media).unwrap_err();
     assert!(
@@ -497,7 +497,11 @@ fn dynamic_mpd_without_publish_time_is_rejected() {
 #[test]
 fn static_mpd_needs_no_publish_time() {
     let media = demux_media();
-    let xml = crate::packagers::dash(&DashPackager::default(), &media).expect("static MPD");
+    let xml = crate::packagers::dash(
+        &DashPackager::new(core::time::Duration::from_secs(2)),
+        &media,
+    )
+    .expect("static MPD");
     assert!(!parse_xml(&xml).has_attr("publishTime"));
 }
 
@@ -508,6 +512,7 @@ fn ll_dash_without_publish_time_is_rejected() {
         Duration::from_secs(2),
         Duration::from_millis(500),
         Duration::from_secs(3),
+        core::time::Duration::from_secs(2),
         "2024-01-01T00:00:00Z",
     )
     .expect("packager");
@@ -531,6 +536,7 @@ fn ll_dash_with_publish_time_carries_it() {
         Duration::from_secs(2),
         Duration::from_millis(500),
         Duration::from_secs(3),
+        core::time::Duration::from_secs(2),
         "2024-01-01T00:00:00Z",
     )
     .expect("packager");
@@ -564,7 +570,7 @@ fn content_protection_and_inband_event_stream_hooks() {
             scheme_id_uri: "urn:scte:scte35:2013:bin".to_string(),
             value: None,
         }],
-        ..DashPackager::default()
+        ..DashPackager::new(core::time::Duration::from_secs(2))
     };
     let xml = crate::packagers::dash(&pkg, &media).expect("package MPD");
     let root = parse_xml(&xml);
@@ -647,7 +653,7 @@ fn track_encryption_auto_derives_common_content_protection() {
         t.spec.protection = Some(track_protection(CencScheme::Cbcs, kid));
     }
 
-    let pkg = DashPackager::default();
+    let pkg = DashPackager::new(core::time::Duration::from_secs(2));
     let xml = crate::packagers::dash(&pkg, &media).expect("package MPD");
 
     assert_eq!(
@@ -669,7 +675,7 @@ fn track_encryption_auto_derives_common_content_protection() {
 #[test]
 fn cleartext_track_emits_no_content_protection() {
     let media = demux_media();
-    let pkg = DashPackager::default();
+    let pkg = DashPackager::new(core::time::Duration::from_secs(2));
     let xml = crate::packagers::dash(&pkg, &media).expect("package MPD");
     assert!(
         !xml.contains("ContentProtection"),
@@ -698,7 +704,7 @@ fn caller_supplied_pssh_renders_base64_cenc_pssh_child() {
             default_kid: None,
             pssh: Some(pssh_bytes),
         }],
-        ..DashPackager::default()
+        ..DashPackager::new(core::time::Duration::from_secs(2))
     };
     let xml = crate::packagers::dash(&pkg, &media).expect("package MPD");
 
@@ -745,7 +751,7 @@ fn ffprobe_reads_the_static_mpd_if_available() {
     }
 
     let media = demux_media();
-    let dash = DashPackager::default();
+    let dash = DashPackager::new(core::time::Duration::from_secs(2));
     let xml = crate::packagers::dash(&dash, &media).expect("package MPD");
 
     let dir = std::env::temp_dir().join(format!("transmux-dash-mpd-test-{}", std::process::id()));
@@ -756,10 +762,10 @@ fn ffprobe_reads_the_static_mpd_if_available() {
     // The default templates reference one **single-track** init segment plus
     // one media segment per Representation (`init-stream$RepresentationID$`,
     // `chunk-stream$RepresentationID$-1` — `startNumber` defaults to 1, and
-    // `DashPackager::default()` addresses the whole track as one segment).
+    // `DashPackager::new(core::time::Duration::from_secs(2))` addresses the whole track as one segment).
     // Build those for real via a single-track `Segmenter` with a target
     // duration longer than the whole track, so exactly one segment is cut —
-    // matching `DashPackager::default()`'s whole-track-as-one-segment model.
+    // matching `DashPackager::new(core::time::Duration::from_secs(2))`'s whole-track-as-one-segment model.
     for t in &media.tracks {
         let id = t.spec.track_id;
         let single = media

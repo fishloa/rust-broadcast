@@ -1,7 +1,7 @@
 use crate::common;
+use broadcast_dash::inherit::resolve_segment_info;
 use common::load;
 use dash_runtime::address::list;
-use dash_runtime::mpd::inherit::resolve_segment_info;
 #[test]
 fn segmentlist_expand_pins_timing() {
     let l = load("dash/segmentlist/list.mpd");
@@ -10,7 +10,7 @@ fn segmentlist_expand_pins_timing() {
     let rep = &set.representations[0];
     let info = resolve_segment_info(period, set, rep).unwrap();
     let list_info = match info {
-        dash_runtime::mpd::inherit::SegmentInfo::List(x) => x,
+        broadcast_dash::inherit::SegmentInfo::List(x) => x,
         _ => panic!("not list"),
     };
     let segs = list::expand(&list_info, None, None).unwrap();

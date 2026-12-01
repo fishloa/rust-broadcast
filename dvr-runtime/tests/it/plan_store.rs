@@ -286,6 +286,7 @@ fn a_failed_programme_transition_is_kept_and_retried() {
     let mut tracker = PresentEventTracker::new(
         1537,
         std::num::NonZeroUsize::MAX,
+        std::num::NonZeroUsize::MAX,
         support::programme(1537).resync,
     );
     let mut store = Store::default();

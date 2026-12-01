@@ -564,15 +564,10 @@ fn config_none_disables_detector() {
     )));
     assert_eq!(
         test_harness::client::config().timeline_jump,
-        Some(TimelineJumpConfig::default())
-    );
-    assert_eq!(
-        TimelineJumpConfig::default().backward,
-        Duration::from_millis(1_000)
-    );
-    assert_eq!(
-        TimelineJumpConfig::default().forward_slack,
-        Duration::from_millis(5_000)
+        Some(TimelineJumpConfig::new(
+            Duration::from_millis(1_000),
+            Duration::from_millis(5_000)
+        ))
     );
 }
 
@@ -581,20 +576,18 @@ fn config_custom_thresholds_applied() {
     let bytes = test_fixtures::read(SMALL);
     let tight = {
         let mut new_config = test_harness::client::config();
-        new_config.timeline_jump = Some(
-            TimelineJumpConfig::default()
-                .with_backward(Duration::from_millis(500))
-                .with_forward_slack(Duration::from_millis(1_000)),
-        );
+        new_config.timeline_jump = Some(TimelineJumpConfig::new(
+            Duration::from_millis(500),
+            Duration::from_millis(1_000),
+        ));
         new_config
     };
     let loose = {
         let mut new_config = test_harness::client::config();
-        new_config.timeline_jump = Some(
-            TimelineJumpConfig::default()
-                .with_backward(Duration::from_millis(2_000))
-                .with_forward_slack(Duration::from_millis(20_000)),
-        );
+        new_config.timeline_jump = Some(TimelineJumpConfig::new(
+            Duration::from_millis(2_000),
+            Duration::from_millis(20_000),
+        ));
         new_config
     };
     let back = |_: &Boundary| -(SEC_US - BACKWARD_MARGIN_US);
@@ -1322,7 +1315,7 @@ fn rtsp_jump_detected() {
         &clean,
         split,
         LONG_PAUSE_US,
-        rtsp_config(Some(TimelineJumpConfig::default())),
+        rtsp_config(Some(default_jump())),
     );
     assert!(base.discontinuities().is_empty());
     let vid = base
@@ -1346,7 +1339,7 @@ fn rtsp_jump_detected() {
         &plan,
         split,
         LONG_PAUSE_US,
-        rtsp_config(Some(TimelineJumpConfig::default())),
+        rtsp_config(Some(default_jump())),
     );
     let got = jumped.samples_of(vid);
     assert_eq!(got.len(), original.len());
@@ -1434,7 +1427,7 @@ fn multiple_video_tracks_tracked_independently() {
         from_au: 0,
         delta_ticks: us_to_ticks(100 * SEC_US, RTSP_VIDEO_TIMESCALE),
     };
-    let config = || rtsp_config(Some(TimelineJumpConfig::default()));
+    let config = || rtsp_config(Some(default_jump()));
 
     let steady = rtsp_plan(&fix, &[offset]);
     let t = play_rtsp(&fix, &steady, usize::MAX, 0, config());
@@ -1733,7 +1726,7 @@ fn only_the_first_rendered_audio_track_is_watched() {
             }],
         )
     };
-    let config = || rtsp_config(Some(TimelineJumpConfig::default()));
+    let config = || rtsp_config(Some(default_jump()));
     let clean = play_rtsp(&fix, &rtsp_plan(&fix, &[]), usize::MAX, 0, config());
     assert!(clean.discontinuities().is_empty());
     let mut ids: Vec<TrackId> = clean.tracks().into_iter().map(|(t, _)| t).collect();
@@ -1765,4 +1758,8 @@ fn only_the_first_rendered_audio_track_is_watched() {
         1,
         "rendering the second audio track watches it"
     );
+}
+
+fn default_jump() -> TimelineJumpConfig {
+    TimelineJumpConfig::new(Duration::from_millis(1_000), Duration::from_millis(5_000))
 }

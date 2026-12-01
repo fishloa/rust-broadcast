@@ -547,7 +547,7 @@ fn handbuilt_fixtures_expose_the_872_tags_as_typed_data() {
 // regression coverage; provenance in fixtures/hls/PROVENANCE.md. Four are well-formed
 // enough to parse (the deliberate defects they carry — EXTINF exceeding
 // TARGETDURATION, a DATERANGE missing its required ID — are semantic rule
-// violations that `media-doctor::check_playlist` flags, not syntax errors
+// violations that `media-doctor::check_hls_playlist` flags, not syntax errors
 // this structural parser rejects). `missing-extm3u.m3u8` is the one
 // genuinely unparsable case: it is missing the required #EXTM3U header by
 // design.

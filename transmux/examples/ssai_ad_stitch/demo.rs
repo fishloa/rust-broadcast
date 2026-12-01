@@ -8,7 +8,7 @@
 //!    `scte35_preserve` tests already use).
 //! 2. **`timed-metadata`**'s [`Timeline`] converts that cue to a
 //!    [`TimedEvent`](timed_metadata::TimedEvent), then on to an HLS
-//!    [`DateRange`](timed_metadata::DateRange) tag and a DASH `emsg` box —
+//!    [`DateRange`](broadcast_hls::DateRange) tag and a DASH `emsg` box —
 //!    the crate's whole reason to exist, reused verbatim rather than
 //!    reimplemented.
 //! 3. **`test_harness::collect::splice_insert`** drives `transmux`'s
@@ -70,6 +70,7 @@ use transmux::{SpliceIndexBuilder, SplicePlan, SpliceSample, SpliceStage, TrackI
 use broadcast_core::Serialize;
 use broadcast_core::stage::Instant as StageTimestamp;
 use broadcast_core::stage::Stage;
+use broadcast_hls::DateRange;
 use broadcast_hls::{DecimalSeconds, MediaPlaylist, MediaSegment};
 use isobmff::emsg::{EmsgBox, PresentationTime};
 use mpeg_ts::ts::{SectionReassembler, TS_PACKET_SIZE, TsPacket};
@@ -77,7 +78,7 @@ use scte35_splice::SpliceInfoSection;
 use scte35_splice::commands::{AnyCommand, ProgramSplice, SpliceInsert, SpliceMode};
 use scte35_splice::time::{BreakDuration, SpliceTime};
 use timed_metadata::convert::{EmsgConfig, SCTE35_SCHEME};
-use timed_metadata::{DateRange, TimeAnchor, Timeline};
+use timed_metadata::{TimeAnchor, Timeline};
 use transmux::ir::SampleTiming;
 use transmux::{
     Addressing, CodecConfig, DashPackager, DemuxEvent, FragmentTrackData, InbandEventStream,
@@ -432,7 +433,7 @@ pub fn run() -> Result<Demo, Box<dyn Error>> {
         .0;
 
     let at_ticks = (at_pts_90k as u128 * video.spec.timescale.get() as u128
-        / timed_metadata::PTS_HZ as u128) as u64;
+        / broadcast_common::clock33::PTS_HZ as u128) as u64;
 
     // ------------------------------------------------------------------
     // 5. The actual splice plan, then pass 2 streams the samples through it.
@@ -669,7 +670,7 @@ pub fn run() -> Result<Demo, Box<dyn Error>> {
             scheme_id_uri: SCTE35_SCHEME.to_string(),
             value: None,
         }],
-        ..DashPackager::default()
+        ..DashPackager::new(core::time::Duration::from_secs(2))
     };
     let specs: Vec<transmux::TrackSpec> = spliced.iter().map(|t| t.spec.clone()).collect();
     let mpd = dash.render(&specs, &log)?;

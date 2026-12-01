@@ -116,11 +116,12 @@ impl RouteHandle {
                 target_duration: self.target_duration(),
                 part_target: self.part_target(),
                 window_segments_cap: self.window_segments_cap(),
+                ts_idr_fallback: self.ts_idr_fallback().for_segmenter(),
+                timeline_jump: Some(crate::client_defaults::TIMELINE_JUMP),
             },
         )
         .with_container(self.container())
         .with_ts_cut_policy(self.ts_cut_policy())
-        .with_ts_idr_fallback(self.ts_idr_fallback())
         .with_route_name(self.name().to_string())
         .with_audio_rendition_sources(self.audio_rendition_sources().to_vec())
         .with_audio_profiles(self.audio_profiles_for_segmenter())

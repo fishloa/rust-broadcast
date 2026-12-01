@@ -77,7 +77,11 @@ fn wvtt_media() -> Media {
 fn dash_mpd_carries_a_stpp_adaptation_set_for_the_real_ttml_track() {
     let media = load_av_subtitle();
     assert!(media.tracks.iter().any(is_subtitle), "fixture has stpp");
-    let mpd = crate::packagers::dash(&DashPackager::default(), &media).expect("MPD");
+    let mpd = crate::packagers::dash(
+        &DashPackager::new(core::time::Duration::from_secs(2)),
+        &media,
+    )
+    .expect("MPD");
 
     let set = start_tag_containing(&mpd, "AdaptationSet", "contentType=\"text\"");
     assert!(set.contains("mimeType=\"application/mp4\""), "{set}");
@@ -99,7 +103,11 @@ fn dash_mpd_carries_a_stpp_adaptation_set_for_the_real_ttml_track() {
 
 #[test]
 fn dash_mpd_carries_a_wvtt_adaptation_set() {
-    let mpd = crate::packagers::dash(&DashPackager::default(), &wvtt_media()).expect("MPD");
+    let mpd = crate::packagers::dash(
+        &DashPackager::new(core::time::Duration::from_secs(2)),
+        &wvtt_media(),
+    )
+    .expect("MPD");
     start_tag_containing(&mpd, "AdaptationSet", "contentType=\"text\"");
     let rep = start_tag_containing(&mpd, "Representation", "codecs=\"wvtt\"");
     assert!(rep.contains("mimeType=\"application/mp4\""), "{rep}");
@@ -116,7 +124,11 @@ fn dash_still_rejects_a_subtitle_track_with_no_isobmff_sample_entry() {
         },
     );
     let media = Media::new(vec![Track::new(spec, vec![])], timescale(1000));
-    let err = crate::packagers::dash(&DashPackager::default(), &media).unwrap_err();
+    let err = crate::packagers::dash(
+        &DashPackager::new(core::time::Duration::from_secs(2)),
+        &media,
+    )
+    .unwrap_err();
     assert!(
         matches!(err, transmux::Error::UnsupportedCodec { codec: "Subtitle" }),
         "{err:?}"

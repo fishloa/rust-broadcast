@@ -16,11 +16,11 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 
 use broadcast_common::bounded::{Limit, read_bounded, read_file_bounded};
+use broadcast_dash::Mpd;
+use broadcast_dash::inherit::{SegmentInfo, resolve_segment_info};
 use dash_runtime::address::{
     AddressError, PlanError, PlanOptions, base_index, plan_representation,
 };
-use dash_runtime::mpd::Mpd;
-use dash_runtime::mpd::inherit::{SegmentInfo, resolve_segment_info};
 use dash_runtime::selection::RepRef;
 use url::Url;
 

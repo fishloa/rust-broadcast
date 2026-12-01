@@ -74,7 +74,7 @@ A table that spans sections (NIT/BAT/SDT/EIT): feed `event.bytes()` to
 `collect::SectionSetCollector`, which returns a set only when it is complete:
 
 ```rust
-let mut c = SectionSetCollector::new();
+let mut c = SectionSetCollector::new(256);
 let result = c.push_section(&sec).unwrap();
 assert!(result.is_some());
 ```

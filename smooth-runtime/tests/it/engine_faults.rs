@@ -541,9 +541,12 @@ fn a_manifest_body_one_byte_past_the_cap_is_a_too_large_fault() {
             test_harness::isobmff_limits(),
             test_harness::limits::smooth_tuning(),
         )
-        .with_manifest_xml(broadcast_common::xml_chars::XmlLimits {
-            max_bytes: body.len() - 1,
-            ..test_harness::limits::smooth_xml()
+        .with_manifest(broadcast_smooth::SmoothLimits {
+            xml: broadcast_common::xml_chars::XmlLimits {
+                max_bytes: body.len() - 1,
+                ..test_harness::limits::smooth_limits().xml
+            },
+            ..test_harness::limits::smooth_limits()
         })
         .with_max_manifest_failures(1),
     );
@@ -562,9 +565,12 @@ fn a_manifest_body_one_byte_past_the_cap_is_a_too_large_fault() {
             test_harness::isobmff_limits(),
             test_harness::limits::smooth_tuning(),
         )
-        .with_manifest_xml(broadcast_common::xml_chars::XmlLimits {
-            max_bytes: body.len(),
-            ..test_harness::limits::smooth_xml()
+        .with_manifest(broadcast_smooth::SmoothLimits {
+            xml: broadcast_common::xml_chars::XmlLimits {
+                max_bytes: body.len(),
+                ..test_harness::limits::smooth_limits().xml
+            },
+            ..test_harness::limits::smooth_limits()
         }),
     );
     accepted.route("Manifest", vec![Reply::Body(body)]);

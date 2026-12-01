@@ -8,14 +8,15 @@
 //! assertively with `!has_video`, telling us to update the interop table.
 
 #![cfg(feature = "cenc")]
+use broadcast_core::CencScheme;
 use std::path::PathBuf;
 use std::process::Command;
 use test_harness::collect::Collected as Media;
 use test_harness::collect::CollectedSelectExt;
 use transmux::cenc_segment::protect_init_segment;
 use transmux::{
-    CencEncryptStage, CencScheme, CodecConfig, ConstantIvSenc, EncryptConfig, IvGen,
-    SubsamplePolicy, TrackProtection,
+    CencEncryptStage, CodecConfig, ConstantIvSenc, EncryptConfig, IvGen, SubsamplePolicy,
+    TrackProtection,
 };
 
 const CBCS_CONSTANT_IV: [u8; 16] = [

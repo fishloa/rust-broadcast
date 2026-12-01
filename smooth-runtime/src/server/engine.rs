@@ -111,7 +111,7 @@ impl StreamKey {
 }
 
 /// One fragment a manifest advertises: its stream, absolute start time and
-/// duration in [`SMOOTH_TIMESCALE`](transmux::SMOOTH_TIMESCALE) ticks.
+/// duration in [`SMOOTH_TIMESCALE`](broadcast_smooth::SMOOTH_TIMESCALE) ticks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct FragmentLocation {
@@ -136,7 +136,7 @@ pub enum SmoothRequest {
         stream: StreamKey,
         /// The `QualityLevel@Bitrate` the request's `QualityLevels(N)` carries.
         bitrate: u64,
-        /// The requested `c@t`, in [`SMOOTH_TIMESCALE`](transmux::SMOOTH_TIMESCALE)
+        /// The requested `c@t`, in [`SMOOTH_TIMESCALE`](broadcast_smooth::SMOOTH_TIMESCALE)
         /// ticks.
         start: u64,
     },
@@ -1368,7 +1368,7 @@ mod tests {
         );
         match response {
             EgressResponse::Ready { body, .. } => {
-                SmoothManifest::parse(&body, test_harness::limits::smooth_xml())
+                SmoothManifest::parse(&body, test_harness::limits::smooth_limits())
                     .expect("manifest parses")
             }
             other => panic!("expected a rendered manifest, got {other:?}"),
@@ -1840,11 +1840,16 @@ mod tests {
         let route = publish(vec![video_spec(), audio_spec(2)]);
         let manifest = manifest(&route);
         assert!(manifest.is_live);
-        assert_eq!(manifest.timescale.as_u64(), transmux::SMOOTH_TIMESCALE);
+        assert_eq!(
+            manifest.timescale.as_u64(),
+            broadcast_smooth::SMOOTH_TIMESCALE
+        );
         let kinds: Vec<StreamType> = manifest.streams.iter().map(|s| s.stream_type).collect();
         assert_eq!(kinds, vec![StreamType::Video, StreamType::Audio]);
         for stream in &manifest.streams {
-            let chunks = stream.enumerate_chunks().expect("chunks");
+            let chunks = stream
+                .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
+                .expect("chunks");
             assert_eq!(chunks.len(), SEGMENTS as usize);
             assert!(chunks.iter().all(|(_, d)| *d > 0));
         }
@@ -1972,7 +1977,12 @@ mod tests {
             text.qualities[0].four_cc,
             broadcast_smooth::FourCc::Stpp.name()
         );
-        assert!(!text.enumerate_chunks().expect("chunks").is_empty());
+        assert!(
+            !text
+                .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
+                .expect("chunks")
+                .is_empty()
+        );
     }
 
     /// The manifest round-trips through the parser byte-for-byte, so what a
@@ -1987,7 +1997,7 @@ mod tests {
         ) else {
             panic!("manifest renders");
         };
-        let parsed = SmoothManifest::parse(&body, test_harness::limits::smooth_xml())
+        let parsed = SmoothManifest::parse(&body, test_harness::limits::smooth_limits())
             .expect("manifest parses");
         assert_eq!(parsed.to_xml().expect("manifest renders"), body);
     }
@@ -2050,7 +2060,9 @@ mod tests {
         let manifest = manifest(&route);
         let stream = &manifest.streams[0];
         let bitrate = stream.qualities[0].bitrate;
-        let chunks = stream.enumerate_chunks().expect("chunks");
+        let chunks = stream
+            .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
+            .expect("chunks");
         let first = chunks.first().expect("a first chunk").0;
         let (last_start, last_duration) = chunks.last().copied().expect("a last chunk");
         let end = last_start.checked_add(last_duration).expect("the end fits");
@@ -2165,7 +2177,9 @@ mod tests {
         let manifest = manifest(&route);
         let stream = &manifest.streams[0];
         let bitrate = stream.qualities[0].bitrate;
-        let chunks = stream.enumerate_chunks().expect("chunks");
+        let chunks = stream
+            .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
+            .expect("chunks");
         let (first, _) = chunks.first().copied().expect("a first chunk");
         let (second, duration) = chunks.get(1).copied().expect("a second chunk");
         let between = [
@@ -2439,7 +2453,10 @@ mod tests {
         let manifest = manifest(&route);
         let stream = &manifest.streams[0];
         let bitrate = stream.qualities[0].bitrate;
-        let start = stream.enumerate_chunks().expect("chunks")[0].0;
+        let start = stream
+            .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
+            .expect("chunks")[0]
+            .0;
         let key = keys(&route)[0];
         match fragment_request(&origin, key, bitrate, start) {
             EgressResponse::Ready {

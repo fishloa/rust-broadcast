@@ -25,7 +25,7 @@ fn list_from_fixture() -> ServiceList {
     let bytes = test_fixtures::read("ts/sdt-nit-two-ts-shared-service-id.ts");
     let registry = logical_channel_registry();
     let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
-    let mut collector = SectionSetCollector::new();
+    let mut collector = SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS);
     let mut list = ServiceList::new();
     for packet in bytes.chunks_exact(TS_PACKET_SIZE) {
         for event in demux.feed(packet) {
@@ -70,7 +70,7 @@ fn a_service_id_shared_by_two_transport_streams_stays_two_services_with_their_ow
 fn without_a_nit_the_services_sort_by_key_and_carry_no_lcn() {
     let bytes = test_fixtures::read("ts/sdt-nit-two-ts-shared-service-id.ts");
     let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
-    let mut collector = SectionSetCollector::new();
+    let mut collector = SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS);
     let mut list = ServiceList::new();
     for packet in bytes.chunks_exact(TS_PACKET_SIZE) {
         for event in demux.feed(packet) {
@@ -115,7 +115,7 @@ fn feed_section_builds_the_same_list_as_the_explicit_absorb_calls() {
     let bytes = test_fixtures::read("ts/sdt-nit-two-ts-shared-service-id.ts");
     let registry = logical_channel_registry();
     let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
-    let mut collector = SectionSetCollector::new();
+    let mut collector = SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS);
     let mut list = ServiceList::new();
     let (mut sdt, mut nit) = (0, 0);
     for packet in bytes.chunks_exact(TS_PACKET_SIZE) {
@@ -130,3 +130,5 @@ fn feed_section_builds_the_same_list_as_the_explicit_absorb_calls() {
     assert!(sdt >= 2 && nit >= 1, "sdt {sdt} nit {nit}");
     assert_eq!(list.sorted(), expected);
 }
+
+const TEST_MAX_PARTIAL_KEYS: usize = 256;

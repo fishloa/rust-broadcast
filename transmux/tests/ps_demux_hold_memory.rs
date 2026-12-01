@@ -9,8 +9,8 @@
 use broadcast_core::damage::DamageKind;
 use broadcast_core::stage::Instant;
 use broadcast_core::stage::Stage;
+use mpeg_ps::PsLimits;
 use test_alloc::ThreadCapped;
-use transmux::ps_demux::PsLimits;
 use transmux::{DemuxEvent, PsDemuxLimits, StreamingPsDemux};
 
 /// The live-byte budget for one thread: ten times the largest bound below.
@@ -37,7 +37,7 @@ fn limits() -> PsDemuxLimits {
         HELD_BYTES,
         UNIT,
         PsLimits {
-            max_pes_bytes: transmux::ps_demux::MAX_PES_BYTES,
+            max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
         },
     )
 }
@@ -269,7 +269,7 @@ fn junk_before_the_first_h264_start_code_is_held_once() {
         HELD_BYTES,
         WIDE_UNIT,
         PsLimits {
-            max_pes_bytes: transmux::ps_demux::MAX_PES_BYTES,
+            max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
         },
     );
     let mut fed = 0usize;

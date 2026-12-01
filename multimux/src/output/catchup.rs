@@ -68,8 +68,9 @@ use dvr_runtime::fs::FsArchive;
 use dvr_runtime::read::{
     ArchiveScan, CatchupSegment, InitRef, LiveSegment, PlaylistError, ReadError,
 };
-use hls_runtime::server::{DEFAULT_TRACK_ID, Generation, HlsBody, HlsRequest};
+use hls_runtime::server::{DEFAULT_TRACK_ID, HlsBody, HlsRequest};
 use media_plane::egress::{AwaitPolicy, EgressResponse, ServedEgress};
+use media_plane::ids::Generation;
 use serde::Deserialize;
 use transmux::Container;
 
@@ -2670,7 +2671,7 @@ mod tests {
             "{live_init}"
         );
         let origin = route.ll_hls(SPTS_PROGRAM_ID).expect("origin");
-        let init = origin.init_name(TrackId::new(1), hls_runtime::server::Generation::new(2));
+        let init = origin.init_name(TrackId::new(1), media_plane::ids::Generation::new(2));
         assert_eq!(live_init, init);
         let now = Instant::from_nanos(0);
         match origin.resolve(

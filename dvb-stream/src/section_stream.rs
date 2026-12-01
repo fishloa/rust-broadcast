@@ -49,7 +49,7 @@ use broadcast_net::net::{MulticastInterface, MulticastJoin, UdpOptions};
 /// Internally the adapter:
 /// 1. Frames `reader` into aligned 188-byte packets with a
 ///    [`FramedRead`] over [`TsDecoder`] (sync-byte resync via
-///    [`crate::resync::resync`]).
+///    [`mpeg_ts::resync::resync`]).
 /// 2. Feeds each packet into the owned [`SiDemux`].
 /// 3. Yields events from the demux's output queue before reading more.
 ///

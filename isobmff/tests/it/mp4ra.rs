@@ -398,7 +398,7 @@ fn prove_enum(kind: TypedKind, code: &str) -> std::result::Result<(), String> {
             check_code("ColourType::name", value.name(), code)
         }
         TypedKind::Scheme => {
-            if let Some(scheme) = isobmff::cenc::CencScheme::from_four_cc(&bytes) {
+            if let Some(scheme) = broadcast_core::CencScheme::from_four_cc(&bytes) {
                 return check_code("CencScheme::name", scheme.name(), code);
             }
             let value = RestrictedSchemeType::from_fourcc(bytes);
@@ -413,7 +413,7 @@ fn prove_enum(kind: TypedKind, code: &str) -> std::result::Result<(), String> {
             check_code("RestrictedSchemeType::name", value.name(), code)
         }
         TypedKind::AuxInfoType => {
-            let Some(scheme) = isobmff::cenc::CencScheme::from_four_cc(&bytes) else {
+            let Some(scheme) = broadcast_core::CencScheme::from_four_cc(&bytes) else {
                 return Err(format!("no CencScheme names {code:?}"));
             };
             check_code("CencScheme::name", scheme.name(), code)

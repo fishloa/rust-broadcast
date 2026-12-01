@@ -14,7 +14,7 @@
 
 use crate::box_support::OpaqueBox;
 use crate::box_types::{BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, FULLBOX_EXTRA_SIZE};
-use crate::cenc::{CencScheme, SubSampleEntry, TrackEncryptionBox};
+use crate::cenc::{SubSampleEntry, TrackEncryptionBox};
 use crate::emsg::EmsgBox;
 use crate::error::{Error, Result};
 use crate::init_segment::{
@@ -30,6 +30,7 @@ use crate::track_id::TrackId;
 use alloc::vec;
 use alloc::vec::Vec;
 use broadcast_core::Serialize;
+use broadcast_core::cenc::CencScheme;
 use broadcast_core::timescale::Timescale;
 
 pub mod fragmented;

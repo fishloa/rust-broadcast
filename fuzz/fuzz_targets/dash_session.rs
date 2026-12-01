@@ -426,7 +426,7 @@ fuzz_target!(|data: &[u8]| {
         Duration::from_micros(REFRESH_US[usize::from((head[4] >> 4) & 3)]);
 
     let mpd = pick_mpd(&world.mpds, head[0], head[1], head[2], &mut rest);
-    let publish = dash_runtime::mpd::Mpd::parse(&mpd, &test_harness::limits::dash())
+    let publish = broadcast_dash::Mpd::parse(&mpd, &test_harness::limits::dash())
         .ok()
         .and_then(|m| m.publish_time)
         .map(|t| t.as_microsecond())

@@ -7,12 +7,18 @@ use libfuzzer_sys::fuzz_target;
 // XML and must not panic on any input, however malformed; when it does accept
 // a document, serializing the model and parsing it again must give the same
 // model.
-const XML_LIMITS: broadcast_common::xml_chars::XmlLimits = broadcast_common::xml_chars::XmlLimits {
-    max_bytes: 4 << 20,
-    max_depth: 32,
-    max_elements: 100_000,
-    max_attribute_bytes: 2 * broadcast_smooth::MAX_CODEC_PRIVATE_DATA_HEX_LEN,
-    max_attributes: 256,
+const MAX_CODEC_PRIVATE_DATA_HEX_LEN: usize = 65_536;
+
+const XML_LIMITS: broadcast_smooth::SmoothLimits = broadcast_smooth::SmoothLimits {
+    xml: broadcast_common::xml_chars::XmlLimits {
+        max_bytes: 4 << 20,
+        max_depth: 32,
+        max_elements: 100_000,
+        max_attribute_bytes: 2 * MAX_CODEC_PRIVATE_DATA_HEX_LEN,
+        max_attributes: 256,
+    },
+    max_chunk_run: 100_000,
+    max_codec_private_data_hex_len: MAX_CODEC_PRIVATE_DATA_HEX_LEN,
 };
 
 fuzz_target!(|data: &[u8]| {

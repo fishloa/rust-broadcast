@@ -24,9 +24,10 @@ use std::collections::VecDeque;
 use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::{Rounding, Timescale, rescale_i64};
 use test_harness::collect::{CollectMode, Collected as Media, media_from_mp4};
+use test_harness::repackage::Repackage;
 use transmux::ir::SampleTiming;
 use transmux::mux_stage::MuxInput;
-use transmux::{Repackage, Sample, TrackId, TrackSpec};
+use transmux::{Sample, TrackId, TrackSpec};
 
 /// Inputs the stage holds before it announces or emits anything.
 const HOLD: usize = 3;

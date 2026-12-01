@@ -16,7 +16,7 @@ fn demux_media() -> test_harness::collect::Collected {
 fn session_basic_flow() {
     let media = demux_media();
     let specs: Vec<_> = media.tracks.iter().map(|t| t.spec.clone()).collect();
-    let mpd = DashPackager::default()
+    let mpd = DashPackager::new(core::time::Duration::from_secs(2))
         .render(&specs, &test_harness::collect::segment_log(&media))
         .expect("package");
     let grouping_check = dash_runtime::ingest::ManifestGrouping::from_mpd(
@@ -293,7 +293,7 @@ fn session_basic_flow() {
 fn session_lmsg() {
     let media = demux_media();
     let specs: Vec<_> = media.tracks.iter().map(|t| t.spec.clone()).collect();
-    let mpd = DashPackager::default()
+    let mpd = DashPackager::new(core::time::Duration::from_secs(2))
         .render(&specs, &test_harness::collect::segment_log(&media))
         .expect("package");
 

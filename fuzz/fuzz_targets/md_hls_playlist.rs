@@ -9,4 +9,12 @@ mod doctor_text;
 // `broadcast_hls::MediaPlaylist::parse` / `MasterPlaylist::parse` — on
 // arbitrary UTF-8 text. Must not panic on any input, however malformed or
 // adversarial.
-fuzz_target!(|data: &[u8]| doctor_text::check_text(data, media_doctor::check_hls_playlist));
+const LIMITS: broadcast_hls::limits::Limits = broadcast_hls::limits::Limits {
+    max_playlist_bytes: 1 << 20,
+    max_segments: 1 << 20,
+    max_segment_bytes: usize::MAX,
+};
+
+fuzz_target!(|data: &[u8]| doctor_text::check_text(data, |text, report| {
+    media_doctor::check_hls_playlist(text, report, &LIMITS)
+}));

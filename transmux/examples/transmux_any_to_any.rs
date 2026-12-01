@@ -138,7 +138,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("segment bytes: {cmaf_len} (one init + one media segment)");
 
     let specs: Vec<TrackSpec> = tracks.iter().map(|t| t.spec.clone()).collect();
-    let mpd: String = DashPackager::default().render(&specs, &log)?;
+    let mpd: String = DashPackager::new(core::time::Duration::from_secs(2)).render(&specs, &log)?;
     println!("\n--- DASH MPD ({} bytes) ---", mpd.len());
     println!("{mpd}");
 

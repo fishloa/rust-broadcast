@@ -310,7 +310,10 @@ fn push_display_boxes(
         };
         let mut body = alloc::vec![0u8; pasp.serialized_len()];
         pasp.serialize_into(&mut body)?;
-        extra_boxes.push(isobmff::box_support::OpaqueBox::new(*b"pasp", body));
+        extra_boxes.push(isobmff::box_support::OpaqueBox::new(
+            isobmff::codes::PASP,
+            body,
+        ));
     }
 
     // colr (nclx) — only when a colour description was actually signalled.
@@ -331,7 +334,10 @@ fn push_display_boxes(
         };
         let mut body = alloc::vec![0u8; colr.serialized_len()];
         colr.serialize_into(&mut body)?;
-        extra_boxes.push(isobmff::box_support::OpaqueBox::new(*b"colr", body));
+        extra_boxes.push(isobmff::box_support::OpaqueBox::new(
+            isobmff::codes::COLR,
+            body,
+        ));
     }
 
     Ok(())
@@ -692,8 +698,11 @@ pub fn build_media_segment_with_events(
 
 /// `styp` major brand of a CMAF segment or low-latency chunk (ISO/IEC 14496-12:2026
 /// §8.14.2); one brand set so chunk concatenation equals the whole segment.
-const STYP_MAJOR_BRAND: [u8; 4] = *b"msdh";
-const STYP_COMPATIBLE_BRANDS: [[u8; 4]; 2] = [*b"msdh", *b"msix"];
+const STYP_MAJOR_BRAND: [u8; 4] = isobmff::registered::Brand::Msdh.fourcc();
+const STYP_COMPATIBLE_BRANDS: [[u8; 4]; 2] = [
+    isobmff::registered::Brand::Msdh.fourcc(),
+    isobmff::registered::Brand::Msix.fourcc(),
+];
 
 /// The one `styp` brand set a CMAF segment or low-latency chunk is written
 /// under, so a streaming muxer's fragment and the batch builders agree.

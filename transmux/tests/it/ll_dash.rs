@@ -1120,6 +1120,7 @@ fn a_break_renders_a_new_period_from_the_segment_log() {
         core::time::Duration::from_secs(2),
         core::time::Duration::from_secs(1),
         core::time::Duration::from_secs(3),
+        core::time::Duration::from_secs(2),
         "2026-01-01T00:00:00Z",
     )
     .expect("LL-DASH packager");

@@ -132,7 +132,7 @@ fn pat_section(section_number: u8, last_section_number: u8) -> Vec<u8> {
 
 #[test]
 fn collector_is_empty_tracks_retained_partial_sets() {
-    let mut collector = SectionSetCollector::new();
+    let mut collector = SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS);
     assert!(collector.is_empty());
 
     collector.push_section(pat_section(0, 1)).unwrap();
@@ -163,7 +163,7 @@ fn eit_schedule_section(service_id: u16) -> Vec<u8> {
 
 #[test]
 fn eit_schedule_eviction_count_starts_at_zero_then_counts() {
-    let mut collector = EitCollector::new().with_max_logical_keys(1);
+    let mut collector = EitCollector::new(1);
     assert_eq!(collector.schedules_evicted_for_capacity(), 0);
 
     assert!(
@@ -182,3 +182,5 @@ fn eit_schedule_eviction_count_starts_at_zero_then_counts() {
     );
     assert_eq!(collector.schedules_evicted_for_capacity(), 1);
 }
+
+const TEST_MAX_PARTIAL_KEYS: usize = 256;

@@ -73,7 +73,7 @@ impl MuxInput {
     /// clock reference).
     ///
     /// The demux side's event vocabulary is wider than a muxer's, so this is
-    /// the one translation: the CLI and [`crate::Repackage`] both route their
+    /// the one translation: the CLI and the `test-harness` `Repackage` both route their
     /// demux events through it before feeding a transform.
     #[must_use]
     pub fn from_demux(event: crate::ir::DemuxEvent) -> Option<Self> {
@@ -181,35 +181,6 @@ pub struct SegmentSummary {
     /// The segment follows a timeline discontinuity.
     pub discontinuous: bool,
 }
-/// The identity stage over the mux vocabulary: every input it is fed comes
-/// straight back out.
-///
-/// A driver generic over its transform needs a concrete one where the caller
-/// supplied none, which is the only use this has.
-#[derive(Debug, Default)]
-pub(crate) struct Passthrough {
-    ready: VecDeque<MuxInput>,
-}
-
-impl Stage for Passthrough {
-    type In<'a> = MuxInput;
-    type Out = MuxInput;
-    type Error = crate::Error;
-
-    fn feed(&mut self, input: MuxInput, _now: Instant) -> Result<()> {
-        self.ready.push_back(input);
-        Ok(())
-    }
-
-    fn poll(&mut self) -> Option<MuxInput> {
-        self.ready.pop_front()
-    }
-
-    fn finish(&mut self) -> Result<()> {
-        Ok(())
-    }
-}
-
 /// A transform plus the one rule every muxer downstream of it already assumes:
 /// the track set has settled before the first sample arrives.
 ///

@@ -7,9 +7,9 @@ use transmux::{Sample, TrackId, TrackSpec};
 
 use super::action::ResourceId;
 use super::error::FatalKind;
-use crate::error::Unsupported;
 use crate::selection::{DropReason, RepRef};
 use crate::timing::clock::ClockSource;
+use broadcast_dash::error::Unsupported;
 
 /// One Representation of a selectable video AdaptationSet, in the shape a
 /// host's variant list wants (DESIGN D11).

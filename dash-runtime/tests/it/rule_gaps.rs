@@ -5,13 +5,14 @@
 
 use core::time::Duration;
 
+use broadcast_dash::Mpd;
+use broadcast_dash::utc_timing::UtcScheme;
 use broadcast_net::abr::Policy;
-use dash_runtime::mpd::Mpd;
 use dash_runtime::mpd::urls::BaseCandidate;
 use dash_runtime::selection::{DropReason, SetClass, classify, select};
 use dash_runtime::timing::live_edge::{join_time, oldest_in_window};
 use dash_runtime::timing::period::{PeriodKind, period_timings};
-use dash_runtime::timing::utc_timing::{Exchange, UtcScheme, sample_from_body};
+use dash_runtime::timing::utc_timing::{Exchange, sample_from_body};
 
 const NS: &str = "urn:mpeg:dash:schema:mpd:2011";
 const S: i128 = 1_000_000;

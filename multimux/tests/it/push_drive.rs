@@ -13,9 +13,10 @@ use std::time::Duration;
 
 use crate::support::shared_it::{HANG_GUARD, nz};
 use broadcast_core::timescale::Timescale;
+use broadcast_net::backoff::ReconnectPolicy;
 use bytes::Bytes;
 use media_plane::trunk::{RetentionClass, Trunk};
-use multimux::config::{PushFormat, ReconnectPolicy};
+use multimux::config::PushFormat;
 use multimux::push::{MuxError, PushTransport, SendMediaError, drive_push};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;

@@ -14,9 +14,10 @@
 //! to end.
 #![cfg(feature = "teletext")]
 
-use caption_convert::{Cue, MediaTime, TeletextCueExtractor, write_document};
+use caption_convert::{Cue, TeletextCueExtractor, write_document};
 use dvb_vbi::TeletextDataField;
 use std::fs;
+use timed_metadata::MediaTime;
 
 fn fixture_path() -> std::path::PathBuf {
     test_fixtures::path("subtitles/teletext-subtitle-synthetic.txt")

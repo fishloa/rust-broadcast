@@ -415,7 +415,10 @@ pub fn config() -> Config {
             hls_bounds: DEFAULT_HLS_BOUNDS,
             isobmff_limits: DEFAULT_ISOBMFF_LIMITS,
             rtsp_limits: DEFAULT_RTSP_LIMITS,
-            timeline_jump: Some(Default::default()),
+            timeline_jump: Some(transmux::TimelineJumpConfig::new(
+                core::time::Duration::from_secs(1),
+                core::time::Duration::from_secs(5),
+            )),
             rtmp_play: rtmp_play_bounds(),
         },
         crate::bounds::SourceTuning {

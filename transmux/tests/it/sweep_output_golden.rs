@@ -841,7 +841,10 @@ fn dash_mpd_output_is_unchanged() {
             continue;
         };
         let media = test_harness::collect::media_from_ts(data.as_slice()).unwrap();
-        let got = match crate::packagers::dash(&DashPackager::default(), &media) {
+        let got = match crate::packagers::dash(
+            &DashPackager::new(core::time::Duration::from_secs(2)),
+            &media,
+        ) {
             Ok(mpd) => {
                 fnv1a(strip_aspect_attrs(&restore_legacy_adaptation_set_ids(&mpd)).as_bytes())
             }

@@ -62,7 +62,7 @@ crate::impl_spec_display!(Rounding);
 /// ```
 /// let t = broadcast_core::timescale!(90_000);
 /// assert_eq!(t.get(), 90_000);
-/// let micros = ::broadcast_core::timescale!(::broadcast_core::timescale::MICROS_PER_SECOND);
+/// let micros = ::broadcast_core::timescale!(1_000_000);
 /// assert_eq!(micros, ::broadcast_core::timescale::Timescale::MICROS);
 /// ```
 #[macro_export]
@@ -91,7 +91,7 @@ pub struct Timescale(core::num::NonZeroU32);
 
 impl Timescale {
     /// Ticks per second of the microsecond timescale.
-    pub const MICROS: Self = crate::timescale!(MICROS_PER_SECOND);
+    pub const MICROS: Self = crate::timescale!(crate::units::MICROS_PER_SEC as u32);
 
     /// Ticks per second of the nanosecond timescale.
     pub const NANOS: Self = crate::timescale!(1_000_000_000);
@@ -215,9 +215,6 @@ impl From<Timescale> for usize {
         t.0.get() as usize
     }
 }
-
-/// Ticks per second of the microsecond timescale ([`Timescale::MICROS`]).
-pub const MICROS_PER_SECOND: u32 = 1_000_000;
 
 /// `ticks` rescaled from `from` to `to` ticks per second.
 #[must_use]

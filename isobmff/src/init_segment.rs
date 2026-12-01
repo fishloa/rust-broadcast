@@ -6834,7 +6834,7 @@ fn sample_entry_bytes(entry: &SampleEntryVariant) -> Result<Vec<u8>> {
 /// unchanged (issue #564).
 pub fn protect_sample_entry(
     original: &SampleEntryVariant,
-    scheme: crate::cenc::CencScheme,
+    scheme: broadcast_core::cenc::CencScheme,
     tenc: &crate::cenc::TrackEncryptionBox,
 ) -> Result<SampleEntryVariant> {
     let wrapper_fourcc: [u8; BOX_TYPE_SIZE] = match sample_entry_media_kind(original) {

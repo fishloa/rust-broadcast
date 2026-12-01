@@ -63,10 +63,49 @@ const CLI_TS_DEMUX_LIMITS: transmux::TsDemuxLimits = transmux::TsDemuxLimits::ne
     1 << 20,
 );
 
+/// Pause after a failed `accept()` on the metrics endpoint.
+/// Version gates the SI demultiplexer of `watch` holds.
+const SI_GATE_CAPACITY: core::num::NonZeroUsize = match core::num::NonZeroUsize::new(65_536) {
+    Some(n) => n,
+    None => core::num::NonZeroUsize::MIN,
+};
+
+const METRICS_ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(50);
+
+/// Bytes of one HLS playlist this binary reads.
+const PLAYLIST_BYTES: u64 = 4 << 20;
+/// Bytes of one MPD this binary reads.
+const MPD_BYTES: u64 = 4 << 20;
 /// A whole HLS playlist.
-const PLAYLIST_LIMIT: Limit = Limit::new("HLS playlist", 4 << 20);
+const PLAYLIST_LIMIT: Limit = Limit::new("HLS playlist", PLAYLIST_BYTES);
 /// A whole MPD.
-const MPD_LIMIT: Limit = Limit::new("MPD", 4 << 20);
+const MPD_LIMIT: Limit = Limit::new("MPD", MPD_BYTES);
+
+/// The parse bounds `check-hls` validates under. A playlist is read whole up
+/// to [`PLAYLIST_BYTES`] and no count in it can exceed its length, so none of
+/// these can report a readable playlist as unparseable; a byte range may name
+/// any length.
+const HLS_PARSE_LIMITS: broadcast_hls::limits::Limits = broadcast_hls::limits::Limits {
+    max_playlist_bytes: PLAYLIST_BYTES as usize,
+    max_segments: PLAYLIST_BYTES as usize,
+    max_segment_bytes: usize::MAX,
+};
+
+/// The parse bounds `check-dash` validates under: every count in an MPD read
+/// up to [`MPD_BYTES`] is bounded by its length.
+const DASH_PARSE_LIMITS: broadcast_dash::limits::Limits = broadcast_dash::limits::Limits {
+    max_bytes: MPD_BYTES as usize,
+    max_depth: MPD_BYTES as usize,
+    max_elements: MPD_BYTES as usize,
+    max_attribute_bytes: MPD_BYTES as usize,
+    max_attributes: MPD_BYTES as usize,
+    max_periods: MPD_BYTES as usize,
+    max_adaptation_sets: MPD_BYTES as usize,
+    max_representations: MPD_BYTES as usize,
+    max_timeline_entries: MPD_BYTES as usize,
+    max_base_urls: MPD_BYTES as usize,
+    max_segment_urls: MPD_BYTES as usize,
+};
 
 fn main() {
     let cli = Cli::parse();
@@ -482,14 +521,14 @@ fn emit_check_report(report: &Report, json: bool) -> Result<(), Box<dyn std::err
 fn run_check_hls(args: &CheckHlsArgs) -> Result<(), Box<dyn std::error::Error>> {
     let text = read_file_bounded_string(Path::new(&args.input), PLAYLIST_LIMIT)?;
     let mut report = Report::with_cap(args.max_findings);
-    check_hls_playlist(&text, &mut report);
+    check_hls_playlist(&text, &mut report, &HLS_PARSE_LIMITS);
     emit_report(&report, args.json)
 }
 
 fn run_check_dash(args: &CheckDashArgs) -> Result<(), Box<dyn std::error::Error>> {
     let text = read_file_bounded_string(Path::new(&args.input), MPD_LIMIT)?;
     let mut report = Report::with_cap(args.max_findings);
-    check_dash_mpd(&text, &mut report);
+    check_dash_mpd(&text, &mut report, &DASH_PARSE_LIMITS);
     emit_report(&report, args.json)
 }
 
@@ -551,10 +590,14 @@ fn run_watch(args: &WatchArgs) -> Result<(), Box<dyn std::error::Error>> {
         listener.local_addr()?
     );
 
-    let mut state = WatchState::new();
+    let mut state = WatchState::new(SI_GATE_CAPACITY);
     let (mut publisher, receiver) = metrics_server::channel(&state, PUBLISH_INTERVAL);
     let shutdown = CancellationToken::new();
-    let config = MetricsServerConfig::new(args.metrics_max_conns, args.metrics_io_timeout);
+    let config = MetricsServerConfig::new(
+        args.metrics_max_conns,
+        args.metrics_io_timeout,
+        METRICS_ACCEPT_ERROR_BACKOFF,
+    );
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;

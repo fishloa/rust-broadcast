@@ -124,6 +124,16 @@ pub fn record_into(root: std::path::PathBuf) -> Fmp4Recording {
             target_duration: Duration::from_secs(2),
             part_target: Duration::from_millis(500),
             window_segments_cap: std::num::NonZeroUsize::MIN.saturating_add(7),
+            ts_idr_fallback: media_plane::segmenter::program::TsHlsIdrFallback::After(
+                media_plane::segmenter::program::IdrWaitBound {
+                    targets: 3,
+                    floor: Duration::from_secs(6),
+                },
+            ),
+            timeline_jump: Some(transmux::TimelineJumpConfig::new(
+                Duration::from_secs(1),
+                Duration::from_secs(5),
+            )),
         },
     )
     .with_container(Container::Fmp4)

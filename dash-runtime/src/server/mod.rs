@@ -577,7 +577,9 @@ pub fn select_representable_track(specs: &[TrackSpec]) -> Option<TrackSpec> {
 /// [`DashPackager`], rather than re-deriving its (private) codec-support list
 /// here, which could silently drift from it.
 fn track_is_representable(spec: &TrackSpec) -> bool {
-    DashPackager::default()
+    // The rendered document is discarded: only whether the track packages
+    // matters, so the declared buffer time is immaterial.
+    DashPackager::new(Duration::ZERO)
         .render(
             core::slice::from_ref(spec),
             &SegmentSummaryLog::with_capacity(LogCapacity::Unbounded),
@@ -938,6 +940,7 @@ pub fn render_mpd_at(
     origin: Timestamp,
     target_duration: Duration,
     part_target: Duration,
+    min_buffer_time: Duration,
     flavour: DashFlavour,
     serving: Option<&dyn DashServing>,
     limits: &broadcast_dash::limits::Limits,
@@ -959,6 +962,7 @@ pub fn render_mpd_at(
                 origin,
                 target_duration,
                 part_target,
+                min_buffer_time,
                 flavour,
             },
             limits,
@@ -979,6 +983,7 @@ pub fn render_mpd_at(
                 origin,
                 target_duration,
                 part_target,
+                min_buffer_time,
                 flavour,
             },
             limits,
@@ -1248,6 +1253,8 @@ pub struct PeriodDocument {
     pub target_duration: Duration,
     /// The configured part target.
     pub part_target: Duration,
+    /// `MPD@minBufferTime` the document declares: the caller's number.
+    pub min_buffer_time: Duration,
     /// The flavour to render.
     pub flavour: DashFlavour,
 }
@@ -1265,6 +1272,7 @@ impl PeriodDocument {
         origin: Timestamp,
         target_duration: Duration,
         part_target: Duration,
+        min_buffer_time: Duration,
         flavour: DashFlavour,
     ) -> Self {
         PeriodDocument {
@@ -1275,6 +1283,7 @@ impl PeriodDocument {
             origin,
             target_duration,
             part_target,
+            min_buffer_time,
             flavour,
         }
     }
@@ -1313,6 +1322,7 @@ pub fn render_period_document(
         origin,
         target_duration,
         part_target,
+        min_buffer_time,
         flavour,
     } = period;
     let mut spec = select_representable_track(specs)?;
@@ -1372,7 +1382,7 @@ pub fn render_period_document(
                 }]
             })
             .unwrap_or_default(),
-        ..DashPackager::default()
+        ..DashPackager::new(min_buffer_time)
     };
     packager
         .inband_event_streams

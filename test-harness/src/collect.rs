@@ -545,7 +545,7 @@ pub const fn ps_limits() -> transmux::PsDemuxLimits {
         256 << 20,
         64 << 20,
         mpeg_ps::PsLimits {
-            max_pes_bytes: transmux::ps_demux::MAX_PES_BYTES,
+            max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
         },
     )
 }
@@ -1206,7 +1206,7 @@ fn in_window(presentation: i64, lo: i64, hi: i64) -> bool {
 pub fn cmaf_from_media(
     media: &Collected,
     target: core::time::Duration,
-) -> Result<transmux::RepackageOutput, transmux::Error> {
+) -> Result<RepackageOutput, transmux::Error> {
     let specs: Vec<_> = media.tracks.iter().map(|t| t.spec.clone()).collect();
     let mut segmenter =
         transmux::Segmenter::new(specs, media.movie_timescale, target, pending_limits())?;
@@ -1234,7 +1234,7 @@ pub fn cmaf_from_media(
             media_segments.push(segment.bytes.to_vec());
         }
     }
-    Ok(transmux::RepackageOutput {
+    Ok(RepackageOutput {
         init_segment,
         media_segments,
     })
@@ -2100,4 +2100,34 @@ pub fn matroska_limits() -> broadcast_matroska::Limits {
         max_read_bytes: 1 << 20,
         max_resync_bytes: 1 << 20,
     })
+}
+
+/// The result of a `Repackage` run: the CMAF initialization segment and the
+/// resegmented media segments, in order.
+#[derive(Debug, Clone)]
+pub struct RepackageOutput {
+    /// The `ftyp` + fragmented-init `moov` initialization segment.
+    pub init_segment: Vec<u8>,
+    /// The `styp`/`moof`/`mdat` media segments, in output order.
+    pub media_segments: Vec<Vec<u8>>,
+}
+
+impl RepackageOutput {
+    /// Concatenate the init segment and every media segment into one contiguous
+    /// fragmented-MP4 byte stream — the form the streaming MP4 stage re-parses.
+    pub fn to_contiguous(&self) -> Vec<u8> {
+        let total =
+            self.init_segment.len() + self.media_segments.iter().map(Vec::len).sum::<usize>();
+        let mut out = Vec::with_capacity(total);
+        out.extend_from_slice(&self.init_segment);
+        for seg in &self.media_segments {
+            out.extend_from_slice(seg);
+        }
+        out
+    }
+
+    /// Number of emitted media segments.
+    pub fn segment_count(&self) -> usize {
+        self.media_segments.len()
+    }
 }

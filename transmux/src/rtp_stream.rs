@@ -182,7 +182,6 @@ use crate::TrackId;
 use crate::error::{Error, Result};
 use crate::ir::SampleTiming;
 use crate::pipeline::{CodecConfig, Sample, TrackSpec};
-use crate::rtcp::SenderReport;
 use crate::rtp::{
     RTP_TIMESTAMP_SPACE, RtpMediaKind, parse_rtp_header, reassemble_audio, reassemble_video,
 };
@@ -195,6 +194,7 @@ use broadcast_core::Serialize;
 use broadcast_core::stage::{Demand, Instant, Stage};
 use broadcast_core::timescale::Timescale;
 use core::num::NonZeroUsize;
+use rtp_packet::rtcp::SenderReport;
 use rtp_packet::{MIN_SEQUENTIAL, RTP_SEQ_MOD_PLUS_ONE, ReorderBuffer, SeqValidity, SeqVerdict};
 
 /// Number of fractional-second units in the 32.32 fixed-point NTP timestamp
@@ -2020,7 +2020,7 @@ fn rtcp_well_formed(bytes: &[u8]) -> bool {
         return false;
     }
     while off < bytes.len() {
-        let Ok(packet) = crate::rtcp::RtcpPacket::parse(&bytes[off..]) else {
+        let Ok(packet) = rtp_packet::rtcp::RtcpPacket::parse(&bytes[off..]) else {
             return false;
         };
         let len = packet.serialized_len();

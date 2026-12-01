@@ -160,7 +160,7 @@ async fn fetch_first_fragments(
     let mut out = Vec::new();
     for stream in &manifest.streams {
         let chunks = stream
-            .enumerate_chunks()
+            .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
             .unwrap_or_else(|e| panic!("enumerate_chunks failed: {e:?}"));
         let Some((start_time, _)) = chunks.first() else {
             continue;
@@ -195,7 +195,7 @@ async fn fetch_first_fragments(
 #[tokio::test]
 async fn manifest_advertises_real_codecs_for_both_tracks() {
     let served = serve_smooth_until_fragment(1).await;
-    let manifest = SmoothManifest::parse(&served.manifest, test_harness::limits::smooth_xml())
+    let manifest = SmoothManifest::parse(&served.manifest, test_harness::limits::smooth_limits())
         .expect("manifest parses");
     served.shutdown();
 
@@ -235,7 +235,7 @@ async fn each_stream_index_serves_its_own_track_fragment() {
         return;
     }
     let served = serve_smooth_until_fragment(1).await;
-    let manifest = SmoothManifest::parse(&served.manifest, test_harness::limits::smooth_xml())
+    let manifest = SmoothManifest::parse(&served.manifest, test_harness::limits::smooth_limits())
         .expect("manifest parses");
     let client = crate::support::http::client();
     let base = format!("http://{}/cam", served.bind_addr);

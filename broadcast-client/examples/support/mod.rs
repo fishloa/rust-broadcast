@@ -86,12 +86,16 @@ pub const DEFAULT_ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {
 /// The Smooth engine settings `config` carries.
 pub fn smooth_tuning() -> smooth_runtime::SmoothTuning {
     smooth_runtime::SmoothTuning {
-        manifest_xml: broadcast_common::xml_chars::XmlLimits {
-            max_bytes: 4 << 20,
-            max_depth: 32,
-            max_elements: 100_000,
-            max_attribute_bytes: 128 * 1024,
-            max_attributes: 256,
+        manifest: broadcast_smooth::SmoothLimits {
+            xml: broadcast_common::xml_chars::XmlLimits {
+                max_bytes: 4 << 20,
+                max_depth: 32,
+                max_elements: 100_000,
+                max_attribute_bytes: 128 * 1024,
+                max_attributes: 256,
+            },
+            max_chunk_run: 100_000,
+            max_codec_private_data_hex_len: 65_536,
         },
         live_join_fragments: 2,
         max_fragment_failures: 5,
@@ -428,7 +432,7 @@ pub fn config() -> Config {
                 max_segments: 1_000_000,
                 max_segment_bytes: DEFAULT_MAX_SEGMENT_BYTES,
             },
-            dash_limits: dash_runtime::limits::Limits {
+            dash_limits: broadcast_dash::limits::Limits {
                 max_bytes: DEFAULT_MAX_MANIFEST_BYTES,
                 max_depth: 32,
                 max_elements: 100_000,
@@ -444,7 +448,10 @@ pub fn config() -> Config {
             hls_bounds: DEFAULT_HLS_BOUNDS,
             isobmff_limits: DEFAULT_ISOBMFF_LIMITS,
             rtsp_limits: DEFAULT_RTSP_LIMITS,
-            timeline_jump: Some(Default::default()),
+            timeline_jump: Some(broadcast_client::TimelineJumpConfig::new(
+                core::time::Duration::from_secs(1),
+                core::time::Duration::from_secs(5),
+            )),
             rtmp_play: broadcast_client::bounds::RtmpPlayBounds {
                 limits: rtmp_runtime::client::ClientLimits {
                     chunk: rtmp_runtime::chunk::ChunkLimits {

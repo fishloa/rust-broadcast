@@ -9,6 +9,7 @@ pub mod file_playout;
 pub mod fmp4_split;
 pub mod limits;
 pub mod plane;
+pub mod repackage;
 pub mod rtmp_play_peer;
 pub mod still_image;
 

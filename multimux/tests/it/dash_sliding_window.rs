@@ -24,7 +24,7 @@ use transmux::TrackId;
 
 use crate::support::origin::{body_string, get};
 use axum::http::StatusCode;
-use dash_runtime::mpd::Mpd;
+use broadcast_dash::Mpd;
 use multimux::origin::{AppState, router};
 use multimux::output::Output;
 use multimux::output::dash::DashOutput;
@@ -61,16 +61,13 @@ fn read_mpd(xml: &str) -> Edge {
         .as_ref()
         .or(set.representations[0].segment.template.as_ref())
         .expect("SegmentTemplate");
-    let info = match dash_runtime::mpd::inherit::resolve_segment_info(
-        period,
-        set,
-        &set.representations[0],
-    )
-    .expect("resolve")
-    {
-        dash_runtime::mpd::inherit::SegmentInfo::Template(info) => info,
-        _ => panic!("expected a SegmentTemplate chain"),
-    };
+    let info =
+        match broadcast_dash::inherit::resolve_segment_info(period, set, &set.representations[0])
+            .expect("resolve")
+        {
+            broadcast_dash::inherit::SegmentInfo::Template(info) => info,
+            _ => panic!("expected a SegmentTemplate chain"),
+        };
     Edge {
         start_number: info.multi.start_number,
         seg_secs: t.multi.duration.expect("@duration") as f64 / info.multi.timescale.get() as f64,
@@ -151,7 +148,7 @@ async fn slide(output: Arc<dyn Output>, manifest_path: &str) {
             let xml = body_string(resp).await;
 
             let mut report = media_doctor::Report::with_cap(10_000);
-            media_doctor::check_dash_mpd(&xml, &mut report);
+            media_doctor::check_dash_mpd(&xml, &mut report, &test_harness::limits::dash());
             assert!(
                 report.findings().is_empty(),
                 "media-doctor DASH findings after {published} segments: {:?}\n{xml}",

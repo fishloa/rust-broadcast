@@ -123,6 +123,7 @@ fn render(state: &DashState, flavour: DashFlavour) -> Option<String> {
         origin(),
         TARGET,
         PART,
+        core::time::Duration::from_secs(2),
         flavour,
         None,
         &test_harness::limits::dash(),
@@ -465,6 +466,7 @@ fn a_retained_program_keeps_its_period_listed() {
         origin(),
         TARGET,
         PART,
+        core::time::Duration::from_secs(2),
         DashFlavour::Standard,
         Some(&Retained),
         &test_harness::limits::dash(),
@@ -639,18 +641,19 @@ fn assembled_periods_keep_the_presentation_level_attributes() {
             origin(),
             TARGET,
             PART,
+            core::time::Duration::from_secs(2),
             DashFlavour::Standard,
         ),
         &test_harness::limits::dash(),
     )
     .expect("renders");
-    let template = dash_runtime::mpd::Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
-        .expect("parses");
+    let template =
+        broadcast_dash::Mpd::parse(xml.as_bytes(), &test_harness::limits::dash()).expect("parses");
     let min_buffer_time = template.min_buffer_time;
     let period = template.periods.first().expect("one Period").clone();
     let assembled = assemble_mpd(&template, vec![period], origin(), &[]).expect("assembles");
     assert_eq!(
-        dash_runtime::mpd::Mpd::parse(assembled.as_bytes(), &test_harness::limits::dash())
+        broadcast_dash::Mpd::parse(assembled.as_bytes(), &test_harness::limits::dash())
             .expect("parses")
             .min_buffer_time,
         min_buffer_time
@@ -673,6 +676,7 @@ fn the_route_serves_the_presentation_origin_after_construction_not_at_it() {
         later,
         TARGET,
         PART,
+        core::time::Duration::from_secs(2),
         DashFlavour::Standard,
         None,
         &test_harness::limits::dash(),
@@ -758,6 +762,7 @@ fn availability_start_time_is_the_presentation_origin() {
             origin,
             TARGET,
             PART,
+            core::time::Duration::from_secs(2),
             DashFlavour::Standard,
             None,
             &test_harness::limits::dash(),

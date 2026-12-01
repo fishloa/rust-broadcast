@@ -17,9 +17,9 @@ use alloc::format;
 use alloc::string::String;
 use timed_metadata::MediaTime;
 
-/// 90 kHz ticks per millisecond (`timed_metadata::PTS_HZ` / 1000): the ratio used to
+/// 90 kHz ticks per millisecond (`broadcast_common::clock33::PTS_HZ` / 1000): the ratio used to
 /// render and parse a [`MediaTime`] as a cue timestamp.
-const TICKS_PER_MS: u64 = timed_metadata::PTS_HZ / 1000;
+const TICKS_PER_MS: u64 = broadcast_common::clock33::PTS_HZ / 1000;
 /// Milliseconds per hour / minute / second, for timestamp field extraction.
 const MS_PER_HOUR: u64 = 3_600_000;
 const MS_PER_MIN: u64 = 60_000;

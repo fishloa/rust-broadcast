@@ -24,7 +24,7 @@ struct Presentation {
 fn presentation() -> Presentation {
     let ts = test_fixtures::read("ts/h264-aac.ts");
     let media = test_harness::collect::media_from_ts(&ts[..]).expect("demux");
-    let mpd = DashPackager::default()
+    let mpd = DashPackager::new(core::time::Duration::from_secs(2))
         .render(
             &media
                 .tracks

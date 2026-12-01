@@ -698,9 +698,11 @@ pub struct TsMuxStage {
     out: VecDeque<MuxOutput>,
 }
 
-/// Default PAT/PMT repetition interval, measured on the media timebase (well
-/// inside the 0.5 s bound of ETSI TR 101 290 indicators 1.3/1.5). A caller
-/// argument, not a stage default: [`TsMuxStage::new`] takes the interval.
+/// PAT/PMT repetition interval of ETSI TS 101 154 V2.10.1 §4.1.7 (100 ms,
+/// `private/specs-verified/dvb/dvb-si/tables/ts_101_154/417-program-specific-information-psi-repetition-hand-transcribed.md`),
+/// measured on the media timebase and well inside the 0.5 s bound of ETSI
+/// TR 101 290 indicators 1.3/1.5. A caller argument, not a stage default:
+/// [`TsMuxStage::new`] takes the interval.
 pub const DEFAULT_PSI_INTERVAL: Duration = Duration::from_millis(100);
 
 /// One announced track's muxing state.

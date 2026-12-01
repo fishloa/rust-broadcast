@@ -41,10 +41,17 @@ fn a_short_form_section_cannot_be_collected() {
     let tdt = [0x70, 0x70, 0x05, 0xE4, 0x09, 0x12, 0x34, 0x56];
     let expected = CollectError::ShortFormSection { table_id: 0x70 };
     assert_eq!(
-        SectionSetCollector::new().push_section(tdt).unwrap_err(),
+        SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS)
+            .push_section(tdt)
+            .unwrap_err(),
         expected
     );
-    assert_eq!(EitCollector::new().push_section(tdt).unwrap_err(), expected);
+    assert_eq!(
+        EitCollector::new(TEST_MAX_LOGICAL_KEYS)
+            .push_section(tdt)
+            .unwrap_err(),
+        expected
+    );
 }
 
 #[test]
@@ -56,7 +63,7 @@ fn a_section_number_beyond_last_section_number_is_out_of_range() {
         last_section_number: 1,
     };
     assert_eq!(
-        SectionSetCollector::new()
+        SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS)
             .push_section(&section)
             .unwrap_err(),
         expected
@@ -65,7 +72,7 @@ fn a_section_number_beyond_last_section_number_is_out_of_range() {
 
 #[test]
 fn different_bytes_for_the_same_slot_and_version_conflict() {
-    let mut collector = SectionSetCollector::new();
+    let mut collector = SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS);
     collector
         .push_section(pat_section(2, 0, 1, 0x0100))
         .unwrap();
@@ -84,7 +91,9 @@ fn different_bytes_for_the_same_slot_and_version_conflict() {
 fn an_eit_schedule_table_id_beyond_last_table_id_is_out_of_range() {
     let section = eit_schedule(EIT_50 + 1, EIT_50);
     assert_eq!(
-        EitCollector::new().push_section(&section).unwrap_err(),
+        EitCollector::new(TEST_MAX_LOGICAL_KEYS)
+            .push_section(&section)
+            .unwrap_err(),
         CollectError::EitTableIdOutOfRange {
             table_id: EIT_50 + 1,
             first_table_id: EIT_50,
@@ -105,3 +114,7 @@ fn a_ts_packet_without_the_sync_byte_converts_to_invalid_sync() {
         })
     );
 }
+
+const TEST_MAX_PARTIAL_KEYS: usize = 256;
+
+const TEST_MAX_LOGICAL_KEYS: usize = 256;

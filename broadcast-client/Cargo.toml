@@ -21,6 +21,7 @@ broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.1.0", defa
 broadcast-common  = { path = "../broadcast-common", version = "14.0.0", default-features = false, features = ["std", "jiff", "lang"] }
 broadcast-net = { path = "../broadcast-net", version = "0.1.0", default-features = false, features = ["jiff", "http-date", "url", "std"] }
 broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-features = false }
+broadcast-dash     = { path = "../broadcast-dash", version = "0.3.0" }
 broadcast-auth     = { path = "../broadcast-auth", version = "0.9.0" }
 transmux           = { path = "../transmux", version = "0.33.0", default-features = false, features = ["std", "flv", "rtp"] }
 dvb-si             = { path = "../dvb-si", version = "16.0.0", default-features = false, features = ["ts", "std"] }
@@ -48,6 +49,7 @@ thiserror          = "2"
 serde              = { version = "1", default-features = false, optional = true, features = ["derive", "alloc", "std"] }
 
 [dev-dependencies]
+broadcast-smooth = { path = "../broadcast-smooth", version = "0.3.0" }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
 srt-runtime = { path = "../srt-runtime", version = "0.12.0", features = ["tokio", "crypto"] }
