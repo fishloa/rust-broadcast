@@ -132,6 +132,12 @@ A per-crate entry in the same file is a reasoned exception for one dependency in
 - `pub` only what consumers need, and nothing that exists for a test (a test seam is behind a non-default `test-seams`/`test-hooks` feature or crate-private); no re-export aliases for removed names (delete, don't deprecate).
 - One implementation per job; no lint suppressions (`unsafe_code` excepted, pinned with `SAFETY`).
 
+## Source layout
+
+- Group a file's items by concept, not by kind: one concept's constants, types and functions sit together.
+- Within a group the order is constants, then types, then functions. A constant never follows the function that uses it.
+- Tests come last in the file.
+
 ## Enforcement
 
 Mechanical rules are `workspace-guards` families; each convention's guard lands with the lane that finishes its migration. The rest is checked in review ([CRATE-ACCEPTANCE.md](CRATE-ACCEPTANCE.md), [RELEASE-AUDIT.md](RELEASE-AUDIT.md) §3).
