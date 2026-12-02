@@ -77,8 +77,10 @@ fn unmodified_fixture_still_demuxes() {
 fn zero_width_trun_with_hostile_sample_count_is_rejected_not_allocated() {
     // flags = 0: no data_offset, no per-sample fields -> zero-width entries.
     for count in [0x1000_0000u32, 0x7FFF_FFFF, u32::MAX] {
-        let err = TrackFragmentRunBox::parse_body(&trun_box(count, 0))
-            .expect_err("hostile sample_count must be rejected");
+        let err = TrackFragmentRunBox::parse_body_budgeted(&trun_box(count, 0), &mut {
+            test_harness::isobmff_limits().max_zero_width_trun_samples
+        })
+        .expect_err("hostile sample_count must be rejected");
         assert!(
             matches!(
                 err,
@@ -94,8 +96,11 @@ fn zero_width_trun_with_hostile_sample_count_is_rejected_not_allocated() {
 
 #[test]
 fn zero_width_trun_at_the_cap_still_parses() {
-    let run = TrackFragmentRunBox::parse_body(&trun_box(MAX_ZERO_WIDTH_TRUN_SAMPLES as u32, 0))
-        .expect("a count equal to the cap is legal");
+    let run = TrackFragmentRunBox::parse_body_budgeted(
+        &trun_box(MAX_ZERO_WIDTH_TRUN_SAMPLES as u32, 0),
+        &mut { test_harness::isobmff_limits().max_zero_width_trun_samples },
+    )
+    .expect("a count equal to the cap is legal");
     assert_eq!(run.samples.len(), MAX_ZERO_WIDTH_TRUN_SAMPLES);
 }
 
@@ -119,8 +124,10 @@ fn a_duration_only_trun_is_bounded_by_the_payload_not_the_zero_width_cap() {
     body.extend_from_slice(&TRUN_SAMPLE_DURATION_PRESENT.to_be_bytes()[1..]);
     body.extend_from_slice(&0x1000_0000u32.to_be_bytes()); // sample_count
 
-    let err = TrackFragmentRunBox::parse_body(&body)
-        .expect_err("the declared samples do not fit the payload");
+    let err = TrackFragmentRunBox::parse_body_budgeted(&body, &mut {
+        test_harness::isobmff_limits().max_zero_width_trun_samples
+    })
+    .expect_err("the declared samples do not fit the payload");
     assert_eq!(
         err,
         isobmff::Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(

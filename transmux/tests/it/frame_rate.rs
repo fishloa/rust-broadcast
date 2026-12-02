@@ -48,7 +48,7 @@ fn extract_hevc_sps(path: &str) -> Vec<u8> {
         .iter()
         .find(|a| a.nal_unit_type == HEVC_SPS_NUT)
         .expect("SPS array");
-    sps_array.nalus[0].0.clone()
+    sps_array.nalus[0].get().to_vec()
 }
 
 fn hevc_config(sps: Vec<u8>) -> CodecConfig {
@@ -74,7 +74,7 @@ fn hevc_config(sps: Vec<u8>) -> CodecConfig {
             array_completeness: true,
             reserved: false,
             nal_unit_type: 33,
-            nalus: vec![HevcNalUnit(sps)],
+            nalus: vec![HevcNalUnit::new(sps)],
         }],
     };
     CodecConfig::Hevc {

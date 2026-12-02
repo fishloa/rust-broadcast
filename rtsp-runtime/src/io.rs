@@ -425,12 +425,12 @@ where
     }
 
     /// Drive the RTSP keepalive for a SEND-ONLY pusher: if the session's
-    /// keepalive deadline ([`ClientSession::poll_timeout`]) has passed, write
+    /// keepalive deadline ([`ClientSession::next_deadline`]) has passed, write
     /// the liveness ping now — a `GET_PARAMETER` (RFC 2326 §10.6). A no-op
     /// otherwise. Honours the
     /// crate's rule that **only requests we send** count as keepalive activity
     /// (inbound media/responses never do — see `next_event`), and the same
-    /// half-timeout floor inside `poll_timeout`.
+    /// half-timeout floor inside `next_deadline`.
     ///
     /// [`send_interleaved`](Self::send_interleaved) calls this automatically;
     /// call it directly from a pusher loop that sends media by any other path
@@ -440,7 +440,7 @@ where
             .framed
             .codec_mut()
             .session
-            .handle_timeout(stage::Instant::from_micros(now_us()))?
+            .on_deadline(stage::Instant::from_micros(now_us()))?
         {
             self.write(req).await?;
         }
@@ -599,7 +599,7 @@ where
     /// and their state transitions applied, but not returned here.
     ///
     /// While waiting, a keepalive is sent at half the session
-    /// timeout ([`ClientSession::poll_timeout`]), so an idle-but-healthy
+    /// timeout ([`ClientSession::next_deadline`]), so an idle-but-healthy
     /// stream does not lose its session.
     pub async fn recv_interleaved(&mut self) -> Result<Option<ClientEvent>> {
         enum Woke {
@@ -614,7 +614,7 @@ where
                 .framed
                 .codec()
                 .session
-                .poll_timeout()
+                .next_deadline()
                 .map(|due| deadline_instant(due.as_micros()));
             let woke = {
                 let next = self.next_event();
@@ -652,7 +652,7 @@ where
                         .framed
                         .codec_mut()
                         .session
-                        .handle_timeout(stage::Instant::from_micros(now_us()))?
+                        .on_deadline(stage::Instant::from_micros(now_us()))?
                     {
                         self.write(req).await?;
                     }

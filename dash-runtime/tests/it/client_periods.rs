@@ -133,7 +133,7 @@ fn restart_period_two_inits_are_requested_while_period_one_is_in_flight() {
     ));
     assert!(matches!(c.poll(now(0)), Some(Action::FetchMpd { .. })));
     let mpd = test_fixtures::read("dash/multiperiod-restart/multiperiod.mpd");
-    c.on_mpd(now(0), &mpd).unwrap();
+    c.on_mpd(&mpd, now(0)).unwrap();
     let mut urls = Vec::new();
     while let Some(a) = c.poll(now(0)) {
         urls.push(a.url().to_owned());

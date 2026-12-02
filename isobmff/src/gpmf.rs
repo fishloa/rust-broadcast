@@ -32,7 +32,7 @@ use broadcast_core::damage::{Damage, DamageKind, Severity};
 
 use broadcast_core::range::ByteRange;
 use broadcast_core::wire::Reader;
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::{ParseWith, Serialize};
 
 use crate::error::{Error, Result};
 
@@ -1000,14 +1000,6 @@ impl GpmfLimits {
             max_values: input_len,
         }
     }
-
-    fn for_slice(input_len: usize) -> Self {
-        Self {
-            max_depth: crate::limits::SLICE_PARSE_DEPTH,
-            max_entries: input_len,
-            max_values: input_len,
-        }
-    }
 }
 
 /// A GPMF stream: entries and the bytes after the last well-formed one.
@@ -1337,11 +1329,12 @@ fn find_in(entries: &[GpmfEntry], key: GpmfKey) -> Option<&GpmfEntry> {
     None
 }
 
-impl<'a> Parse<'a> for Gpmf {
+impl<'a> ParseWith<'a> for Gpmf {
+    type Limits = GpmfLimits;
     type Error = Error;
 
-    fn parse(bytes: &'a [u8]) -> Result<Self> {
-        Ok(Self::parse_report(bytes, &GpmfLimits::for_slice(bytes.len())).0)
+    fn parse_with(bytes: &'a [u8], limits: &GpmfLimits) -> Result<Self> {
+        Ok(Self::parse_report(bytes, limits).0)
     }
 }
 

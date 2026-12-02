@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `ProgramId`, `SessionId` and `SourceId` keep their numbers private: `new(n)` and `get()` replace the tuple constructor and `.0`.
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `IngestDriver::on_deadline` turns a session's `on_deadline` error into `HealthState::Failed` after dispatching what the session queued, as `feed` does.
 - `file_stream::StreamingFileSession::new` takes one `file_stream::Looping` (`Once`, `Passes(n)`, `Forever`) in place of `loop_file: bool` and `max_loops: Option<u32>`, so an unbounded replay is a stated choice, not a `None` (#4583).

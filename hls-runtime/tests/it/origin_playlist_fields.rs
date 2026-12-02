@@ -321,12 +321,18 @@ fn v2_keeps_the_daterange_on_the_first_kept_segment() {
     assert_eq!(event.id, Some(2002), "the fixture's splice_event_id");
 
     let media = trunk.writer().expect("trunk writer");
-    writer.note_segment_start(SegmentSeq::new(1), MediaTime(0));
-    media.publish_event(event.clone(), EventAnchor::Media(MediaTime(0)));
-    writer.note_segment_start(SegmentSeq::new(2), MediaTime(4 * PTS_TICKS_PER_SEC));
+    writer.note_segment_start(SegmentSeq::new(1), MediaTime::from_90khz_ticks(0));
     media.publish_event(
         event.clone(),
-        EventAnchor::Media(MediaTime(4 * PTS_TICKS_PER_SEC)),
+        EventAnchor::Media(MediaTime::from_90khz_ticks(0)),
+    );
+    writer.note_segment_start(
+        SegmentSeq::new(2),
+        MediaTime::from_90khz_ticks(4 * PTS_TICKS_PER_SEC),
+    );
+    media.publish_event(
+        event.clone(),
+        EventAnchor::Media(MediaTime::from_90khz_ticks(4 * PTS_TICKS_PER_SEC)),
     );
     for seq in 1..=7 {
         publish(&writer, seq, 4, false, &[u8::try_from(seq).unwrap(); 8]);

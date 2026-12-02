@@ -596,7 +596,7 @@ fn auth_basic_challenge_flow() {
         "a 401 without credentials is not retried"
     );
     host.session
-        .set_credentials(ts(host.now), user_credentials(PASSWORD))
+        .set_credentials(user_credentials(PASSWORD), ts(host.now))
         .unwrap();
     host.drain();
     let describes: Vec<_> = host
@@ -638,7 +638,7 @@ fn auth_digest_challenge_flow() {
         Event::AuthRequired {scheme: AuthScheme::Digest, realm: Some(r), .. } if r == REALM
     )));
     host.session
-        .set_credentials(ts(host.now), user_credentials(PASSWORD))
+        .set_credentials(user_credentials(PASSWORD), ts(host.now))
         .unwrap();
     host.drain();
     let second = host
@@ -691,7 +691,7 @@ fn credentials_rejected_emits_auth_rejected() {
     );
     host.events();
     host.session
-        .set_credentials(ts(0), user_credentials("wrong"))
+        .set_credentials(user_credentials("wrong"), ts(0))
         .unwrap();
     host.drain();
     let events = host.events();
@@ -713,7 +713,7 @@ fn credentials_rejected_emits_auth_rejected() {
     );
     assert_eq!(host.server.log.len(), sent);
     host.session
-        .set_credentials(ts(host.now), user_credentials(PASSWORD))
+        .set_credentials(user_credentials(PASSWORD), ts(host.now))
         .unwrap();
     host.drain();
     assert_eq!(
@@ -741,7 +741,7 @@ fn a_redirect_keeps_credentials_only_within_the_same_scheme_host_and_port() {
         host.drain();
         assert_eq!(host.server.count(DESCRIBE), 1, "{target}");
         host.session
-            .set_credentials(ts(host.now), user_credentials(PASSWORD))
+            .set_credentials(user_credentials(PASSWORD), ts(host.now))
             .unwrap();
         host.drain();
         let replay = host
@@ -1222,7 +1222,7 @@ fn late_callbacks_after_close_ignored() {
         ts(host.now),
     );
     host.session
-        .set_credentials(ts(host.now), user_credentials(PASSWORD))
+        .set_credentials(user_credentials(PASSWORD), ts(host.now))
         .unwrap();
     host.session.reconnect(ts(host.now));
     assert!(host.session.poll(ts(host.now + 100 * SEC)).is_none());
@@ -1234,7 +1234,7 @@ fn late_callbacks_after_close_ignored() {
 fn unknown_connection_callbacks_ignored() {
     let mut host = playing();
     host.events();
-    let unknown = ConnId::new(host.conn.expect("live").0 + 100);
+    let unknown = ConnId::new(host.conn.expect("live").get() + 100);
     host.session.on_connected(unknown);
     host.session
         .on_data(unknown, &fixture().frames()[0], ts(host.now));

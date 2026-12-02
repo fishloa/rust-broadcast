@@ -44,9 +44,9 @@ impl Timeline {
     pub fn push_scte35(&mut self, bytes: &[u8]) -> Result<TimedEvent> {
         let section = SpliceInfoSection::parse(bytes)?;
         let mut ev = TimedEvent::from_scte35(&section, bytes)?;
-        if let Some(MediaTime(pts33)) = ev.at {
-            let abs = self.unroller.unroll(pts33);
-            ev.at = Some(MediaTime(abs));
+        if let Some(at) = ev.at {
+            let abs = self.unroller.unroll(at.ticks_90khz());
+            ev.at = Some(MediaTime::from_90khz_ticks(abs));
         }
         Ok(ev)
     }

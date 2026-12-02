@@ -50,7 +50,7 @@ fn describe(
 fn drain_client(c: &mut TsHttpClient) -> (Vec<Event>, Vec<crate::tshttp::Action>, bool) {
     let mut events = Vec::new();
     let mut sampled = false;
-    while let Some(e) = c.poll_event() {
+    while let Some(e) = c.next_event() {
         sampled |= matches!(&e, Event::Demux(ev) if matches!(ev.as_ref(), transmux::DemuxEvent::Sample { .. }));
         events.push(e);
     }
@@ -84,9 +84,9 @@ fn run_client(script: &[Timed], payload: &[u8]) -> (Trace, Vec<bool>) {
                 c.feed(chunk, ts(t.at));
             }
             Step::Eof => c.on_eof(ts(t.at)),
-            Step::Error => c.on_error(ts(t.at)),
+            Step::Error => c.on_failure(ts(t.at)),
             Step::Reconnect => c.reconnect(ts(t.at)),
-            Step::Timeout => c.poll_timeout(ts(t.at)),
+            Step::Timeout => c.on_deadline(ts(t.at)),
         }
         let (mut ev, mut ac, sampled) = drain_client(&mut c);
         trace.push(describe(&mut ev, &mut ac, c.next_deadline()));
@@ -100,7 +100,7 @@ fn run_policy(script: &[Timed], sampled_per_step: &[bool]) -> Trace {
     let mut trace = Vec::new();
     let drain = |p: &mut TsHttpPolicy| {
         let mut events = Vec::new();
-        while let Some(e) = p.poll_event() {
+        while let Some(e) = p.next_event() {
             events.push(e);
         }
         let mut actions = Vec::new();
@@ -116,9 +116,9 @@ fn run_policy(script: &[Timed], sampled_per_step: &[bool]) -> Trace {
             Step::Response(status, headers) => p.on_response(*status, headers, ts(t.at)),
             Step::Chunk(len) => p.on_bytes(*len, ts(t.at), sampled_per_step[i + 1]),
             Step::Eof => p.on_eof(ts(t.at)),
-            Step::Error => p.on_error(ts(t.at)),
+            Step::Error => p.on_failure(ts(t.at)),
             Step::Reconnect => p.reconnect(ts(t.at)),
-            Step::Timeout => p.poll_timeout(ts(t.at)),
+            Step::Timeout => p.on_deadline(ts(t.at)),
         }
         let (mut ev, mut ac) = drain(&mut p);
         trace.push(describe(&mut ev, &mut ac, p.next_deadline()));

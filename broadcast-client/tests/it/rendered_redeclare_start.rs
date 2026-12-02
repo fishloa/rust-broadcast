@@ -114,7 +114,7 @@ fn run(bytes: &[u8], redeclare: bool, mut config: Config) -> Run {
             };
             at
         } else {
-            s.on_playback_position(ts(next_tick), None);
+            s.on_playback_position(None, ts(next_tick));
             let at = next_tick;
             next_tick += TICK_US;
             at
@@ -125,7 +125,7 @@ fn run(bytes: &[u8], redeclare: bool, mut config: Config) -> Run {
                 .tracks_at
                 .is_some_and(|t| now >= t + FIRST_DECLARATION_AFTER_US)
         {
-            s.set_rendered_tracks(ts(now), &[host.video.expect("tf-1 has video")]);
+            s.set_rendered_tracks(&[host.video.expect("tf-1 has video")], ts(now));
             host.first_at = Some(now);
             drain(&mut s, &mut host, now, &mut out);
         }
@@ -136,7 +136,7 @@ fn run(bytes: &[u8], redeclare: bool, mut config: Config) -> Run {
                 .is_some_and(|f| now >= f + SECOND_DECLARATION_AFTER_US)
         {
             let both = [host.video.unwrap(), host.audio.expect("tf-1 has audio")];
-            s.set_rendered_tracks(ts(now), &both);
+            s.set_rendered_tracks(&both, ts(now));
             host.second_done = true;
             drain(&mut s, &mut host, now, &mut out);
         }
@@ -257,8 +257,8 @@ fn rendered_set_rows_carry_the_session_time_of_the_call() {
     let s = &mut r.session;
     s.drain_buffer_inputs().for_each(drop);
     let t = r.start_at.expect("started") + STAMP_OFFSET_US;
-    s.set_rendered_tracks(ts(t), &[r.video]);
-    s.set_rendered_tracks(ts(t), &[r.video, r.audio]);
+    s.set_rendered_tracks(&[r.video], ts(t));
+    s.set_rendered_tracks(&[r.video, r.audio], ts(t));
     let rows: Vec<BufferInput> = s
         .drain_buffer_inputs()
         .filter(|i| {

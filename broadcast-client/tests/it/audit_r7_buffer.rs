@@ -59,14 +59,14 @@ fn start_times(bytes: &[u8], cfg: Config, ticks: Ticks) -> Vec<u64> {
         now += CHUNK_STEP_US;
         s.on_data(c, part, ts(now));
         if ticks == Ticks::EveryChunk {
-            s.on_playback_position(ts(now), None);
+            s.on_playback_position(None, ts(now));
         }
         drain(&mut s, now, &mut starts);
     }
     for _ in 0..IDLE_TICKS {
         now += IDLE_STEP_US;
         if ticks != Ticks::Never {
-            s.on_playback_position(ts(now), None);
+            s.on_playback_position(None, ts(now));
         }
         drain(&mut s, now, &mut starts);
     }

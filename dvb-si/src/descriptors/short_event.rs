@@ -54,7 +54,7 @@ impl<'a> Parse<'a> for ShortEventDescriptor<'a> {
                 reason: "short_event_descriptor body shorter than minimum 5 bytes",
             });
         }
-        let language_code = LangCode(body[..LANG_LEN].try_into().unwrap_or_default());
+        let language_code = LangCode::new(body[..LANG_LEN].try_into().unwrap_or_default());
         let name_len = body[NAME_LENGTH_OFFSET] as usize;
         let name_start = NAME_START;
         let name_end = name_start + name_len;
@@ -100,7 +100,7 @@ impl Serialize for ShortEventDescriptor<'_> {
         let len = self.serialized_len();
         need_out(buf, len, "ShortEventDescriptor")?;
         crate::descriptors::write_descriptor_header(buf, TAG, len - HEADER_LEN)?;
-        buf[HEADER_LEN..HEADER_LEN + LANG_LEN].copy_from_slice(&self.language_code.0);
+        buf[HEADER_LEN..HEADER_LEN + LANG_LEN].copy_from_slice(&self.language_code.get());
         buf[HEADER_LEN + NAME_LENGTH_OFFSET] =
             broadcast_core::len::fit_u8(self.event_name.len(), "event_name_length")?;
         let n_start = HEADER_LEN + NAME_START;
@@ -130,7 +130,7 @@ mod tests {
             TAG, 0x0C, b'e', b'n', b'g', 4, b'N', b'e', b'w', b's', 3, b'L', b'i', b'v',
         ];
         let d = ShortEventDescriptor::parse(&bytes).unwrap();
-        assert_eq!(d.language_code, LangCode(*b"eng"));
+        assert_eq!(d.language_code, LangCode::new(*b"eng"));
         assert_eq!(d.event_name.raw(), b"News");
         assert_eq!(d.text.raw(), b"Liv");
     }
@@ -174,7 +174,7 @@ mod tests {
     #[test]
     fn serialize_round_trip() {
         let d = ShortEventDescriptor {
-            language_code: LangCode(*b"fra"),
+            language_code: LangCode::new(*b"fra"),
             event_name: DvbText::new(b"Journal"),
             text: DvbText::new(b"20h"),
             trailing: Vec::new(),
@@ -188,7 +188,7 @@ mod tests {
     #[test]
     fn descriptor_length_matches_payload() {
         let d = ShortEventDescriptor {
-            language_code: LangCode(*b"eng"),
+            language_code: LangCode::new(*b"eng"),
             event_name: DvbText::new(b"ABC"),
             text: DvbText::new(b"DE"),
             trailing: Vec::new(),

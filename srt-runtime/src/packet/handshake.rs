@@ -234,9 +234,21 @@ pub const HS_EXT_FLAG_CONFIG: u16 = 0x0004;
 /// handshake, or an opaque echoed value on an INDUCTION response.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
-pub struct HandshakeExtensionFlags(pub u16);
+pub struct HandshakeExtensionFlags(u16);
 
 impl HandshakeExtensionFlags {
+    /// The extension field with the wire value `bits`.
+    #[must_use]
+    pub const fn new(bits: u16) -> Self {
+        Self(bits)
+    }
+
+    /// The wire value.
+    #[must_use]
+    pub const fn get(self) -> u16 {
+        self.0
+    }
+
     /// `HSREQ` bit set.
     pub fn hsreq(self) -> bool {
         self.0 & HS_EXT_FLAG_HSREQ != 0
@@ -365,9 +377,21 @@ pub const HS_MSG_FLAG_PACKET_FILTER: u32 = 0x0000_0080;
 /// `SRT Flags` of a Handshake Extension Message (§3.2.1.1.1, Table 6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
-pub struct HandshakeExtensionMessageFlags(pub u32);
+pub struct HandshakeExtensionMessageFlags(u32);
 
 impl HandshakeExtensionMessageFlags {
+    /// The SRT flags with the wire value `bits`.
+    #[must_use]
+    pub const fn new(bits: u32) -> Self {
+        Self(bits)
+    }
+
+    /// The wire value.
+    #[must_use]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+
     /// `TSBPDSND`: TSBPD is used for sending.
     pub fn tsbpdsnd(self) -> bool {
         self.0 & HS_MSG_FLAG_TSBPDSND != 0
@@ -440,7 +464,7 @@ impl HsExtMessage {
         }
         Ok(HsExtMessage {
             srt_version: broadcast_core::wire::Reader::at(bytes, 0).u32("srt_version")?,
-            srt_flags: HandshakeExtensionMessageFlags(
+            srt_flags: HandshakeExtensionMessageFlags::new(
                 broadcast_core::wire::Reader::at(bytes, HS_EXT_FLAGS_OFFSET).u32("srt_flags")?,
             ),
             receiver_tsbpd_delay: Duration::from_millis(u64::from(
@@ -575,7 +599,21 @@ broadcast_core::impl_spec_display!(GroupType, Reserved);
 /// is defined.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
-pub struct GroupFlags(pub u8);
+pub struct GroupFlags(u8);
+
+impl GroupFlags {
+    /// The flags with the wire value `value`.
+    #[must_use]
+    pub const fn new(value: u8) -> Self {
+        Self(value)
+    }
+
+    /// The wrapped value.
+    #[must_use]
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+}
 
 impl GroupFlags {
     const M_BIT: u8 = 0x01;
@@ -621,7 +659,7 @@ impl GroupMembershipExtension {
         Ok(GroupMembershipExtension {
             group_id,
             group_type: GroupType::from_bits((word1 >> GROUP_TYPE_SHIFT) as u8),
-            flags: GroupFlags((word1 >> GROUP_FLAGS_SHIFT) as u8),
+            flags: GroupFlags::new((word1 >> GROUP_FLAGS_SHIFT) as u8),
             weight: (word1 & GROUP_WEIGHT_MASK) as u16,
         })
     }
@@ -865,7 +903,7 @@ impl<'a> HandshakePacket<'a> {
         let version = broadcast_core::wire::Reader::at(cif, 0).u32("version")?;
         let word1 = broadcast_core::wire::Reader::at(cif, CIF_ENCRYPTION_OFFSET).u32("word1")?;
         let encryption_field = EncryptionField::from_bits((word1 >> CIF_ENCRYPTION_SHIFT) as u16);
-        let extension_field = HandshakeExtensionFlags((word1 & CIF_EXTENSION_MASK) as u16);
+        let extension_field = HandshakeExtensionFlags::new((word1 & CIF_EXTENSION_MASK) as u16);
         let initial_seq_number = broadcast_core::wire::Reader::at(cif, CIF_INITIAL_SEQ_OFFSET)
             .u32("initial_seq_number")?;
         let mtu = broadcast_core::wire::Reader::at(cif, CIF_MTU_OFFSET).u32("mtu")?;
@@ -959,7 +997,7 @@ mod tests {
             dest_socket_id: SocketId::from_wire(222),
             version: 5,
             encryption_field: EncryptionField::Aes128,
-            extension_field: HandshakeExtensionFlags(0),
+            extension_field: HandshakeExtensionFlags::new(0),
             initial_seq_number: 1000,
             mtu: 1500,
             max_flow_window_size: 8192,
@@ -993,7 +1031,7 @@ mod tests {
     fn the_tsbpd_delays_are_whole_wire_milliseconds() {
         let msg = HsExtMessage {
             srt_version: 0x0105_0000,
-            srt_flags: HandshakeExtensionMessageFlags(0),
+            srt_flags: HandshakeExtensionMessageFlags::new(0),
             receiver_tsbpd_delay: Duration::from_micros(120_999),
             sender_tsbpd_delay: Duration::from_millis(250),
         };
@@ -1009,7 +1047,7 @@ mod tests {
     fn round_trips_with_hsreq_and_sid_extensions() {
         let hs_msg = HsExtMessage {
             srt_version: 0x0105_0000,
-            srt_flags: HandshakeExtensionMessageFlags(
+            srt_flags: HandshakeExtensionMessageFlags::new(
                 HS_MSG_FLAG_TSBPDSND | HS_MSG_FLAG_TSBPDRCV | HS_MSG_FLAG_CRYPT,
             ),
             receiver_tsbpd_delay: Duration::from_millis(120),
@@ -1029,7 +1067,7 @@ mod tests {
         let wire_blocks = HandshakeExtensions::parse(&ext_bytes).unwrap();
         let mut hp = sample_no_ext();
         hp.handshake_type = HandshakeType::Conclusion;
-        hp.extension_field = HandshakeExtensionFlags(HS_EXT_FLAG_HSREQ);
+        hp.extension_field = HandshakeExtensionFlags::new(HS_EXT_FLAG_HSREQ);
         hp.extensions = wire_blocks;
 
         let pkt = ControlPacket::Handshake(hp.clone());
@@ -1072,7 +1110,7 @@ mod tests {
         let g = GroupMembershipExtension {
             group_id: 42,
             group_type: GroupType::MainBackup,
-            flags: GroupFlags(0x01),
+            flags: GroupFlags::new(0x01),
             weight: 7,
         };
         let bytes = g.to_bytes();
@@ -1100,7 +1138,7 @@ mod tests {
         ControlPacket::Handshake(hp.clone())
             .serialize_into(&mut buf)
             .unwrap();
-        hp.extension_field = HandshakeExtensionFlags(HS_EXT_FLAG_HSREQ);
+        hp.extension_field = HandshakeExtensionFlags::new(HS_EXT_FLAG_HSREQ);
         buf.extend_from_slice(&[0x00, 0x01, 0xFF, 0xFF]);
         assert!(matches!(
             ControlPacket::parse(&buf),
@@ -1143,8 +1181,8 @@ mod tests {
 
     #[test]
     fn every_flag_accessor_reads_only_its_own_bit() {
-        assert!(HandshakeExtensionFlags(HS_EXT_FLAG_HSREQ).hsreq());
-        assert!(!HandshakeExtensionFlags(HS_EXT_FLAG_KMREQ | HS_EXT_FLAG_CONFIG).hsreq());
+        assert!(HandshakeExtensionFlags::new(HS_EXT_FLAG_HSREQ).hsreq());
+        assert!(!HandshakeExtensionFlags::new(HS_EXT_FLAG_KMREQ | HS_EXT_FLAG_CONFIG).hsreq());
 
         type Accessor = fn(HandshakeExtensionMessageFlags) -> bool;
         let accessors: [(u32, Accessor); 8] = [
@@ -1179,13 +1217,13 @@ mod tests {
             assert_eq!(*bit, 1 << i, "Table 6 assigns bit {i}");
             for (j, (_, other)) in accessors.iter().enumerate() {
                 assert_eq!(
-                    other(HandshakeExtensionMessageFlags(*bit)),
+                    other(HandshakeExtensionMessageFlags::new(*bit)),
                     i == j,
                     "flag {i} read by accessor {j}"
                 );
             }
-            assert!(!accessor(HandshakeExtensionMessageFlags(!*bit)));
-            assert!(accessor(HandshakeExtensionMessageFlags(u32::MAX)));
+            assert!(!accessor(HandshakeExtensionMessageFlags::new(!*bit)));
+            assert!(accessor(HandshakeExtensionMessageFlags::new(u32::MAX)));
         }
     }
 }

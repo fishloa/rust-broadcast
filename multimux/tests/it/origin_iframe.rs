@@ -49,7 +49,7 @@ async fn iframe_master_variant_gating() {
         test_harness::pending_limits(),
     )
     .expect("segmenter builds");
-    let program = media_plane::ProgramId(0);
+    let program = media_plane::ProgramId::new(0);
     store.publish_new_program(program);
     store.set_init(program, seg.init_segment().expect("init"));
 
@@ -223,7 +223,10 @@ fn first_sample_end(seg: &[u8]) -> u64 {
         .expect("moof");
     let moof_off = found.start as u64;
     let body = &seg[found.payload_start()..found.end];
-    let moof = isobmff::movie_fragment::MovieFragmentBox::parse_body(body).expect("moof parse");
+    let moof = isobmff::movie_fragment::MovieFragmentBox::parse_body_budgeted(body, &mut {
+        test_harness::isobmff_limits().max_zero_width_trun_samples
+    })
+    .expect("moof parse");
     let mdats = isobmff::frag_offsets::mdat_ranges(seg);
     let samples = isobmff::frag_offsets::sample_ranges_in(
         moof_off,
@@ -438,7 +441,7 @@ async fn ts_hls_no_iframe() {
         )
         .with_declared_bandwidth_bps(5_000_000),
     );
-    let program = media_plane::ProgramId(0);
+    let program = media_plane::ProgramId::new(0);
     store.publish_new_program(program);
 
     let mut streams = HashMap::new();
@@ -484,7 +487,7 @@ async fn iframe_validator_clean() {
         )
         .with_declared_bandwidth_bps(5_000_000),
     );
-    let program = media_plane::ProgramId(0);
+    let program = media_plane::ProgramId::new(0);
     store.publish_new_program(program);
     let mut seg = LlHlsSegmenter::with_part_target(
         vec![video_track_spec()],
@@ -635,7 +638,7 @@ async fn iframe_scte35_emsg_shift() {
         )
         .with_declared_bandwidth_bps(5_000_000),
     );
-    let program = media_plane::ProgramId(0);
+    let program = media_plane::ProgramId::new(0);
     let trunk = store.publish_new_program(program);
 
     // Note segment boundaries up front on a short-lived segment writer.
@@ -644,8 +647,14 @@ async fn iframe_scte35_emsg_shift() {
         pts_90k: 0,
         utc_epoch_ms: 1_000_000_000_000,
     });
-    seg_writer.note_segment_start(media_plane::ids::SegmentSeq::new(1), MediaTime(0));
-    seg_writer.note_segment_start(media_plane::ids::SegmentSeq::new(2), MediaTime(90_000));
+    seg_writer.note_segment_start(
+        media_plane::ids::SegmentSeq::new(1),
+        MediaTime::from_90khz_ticks(0),
+    );
+    seg_writer.note_segment_start(
+        media_plane::ids::SegmentSeq::new(2),
+        MediaTime::from_90khz_ticks(90_000),
+    );
     drop(seg_writer);
 
     // build segmenter init
@@ -685,7 +694,7 @@ async fn iframe_scte35_emsg_shift() {
     let ev = timeline.push_scte35(&splice_bytes).unwrap();
     writer.publish_event(
         ev.clone(),
-        EventAnchor::Media(ev.at.unwrap_or(MediaTime(0))),
+        EventAnchor::Media(ev.at.unwrap_or(MediaTime::from_90khz_ticks(0))),
     );
 
     let mut streams = HashMap::new();

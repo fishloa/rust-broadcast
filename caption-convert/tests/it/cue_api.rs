@@ -9,8 +9,8 @@ use caption_convert::{
 use timed_metadata::MediaTime;
 fn cue(start: u64, end: u64, text: &str) -> Cue {
     Cue {
-        start: MediaTime(start),
-        end: MediaTime(end),
+        start: MediaTime::from_90khz_ticks(start),
+        end: MediaTime::from_90khz_ticks(end),
         text: text.to_string(),
     }
 }
@@ -29,7 +29,7 @@ fn one_cue_renders_the_same_instant_in_every_output() {
         "SRT payload is unescaped: {srt}"
     );
 
-    let segment = write_segment(&cues, MediaTime(45_000));
+    let segment = write_segment(&cues, MediaTime::from_90khz_ticks(45_000));
     assert!(segment.contains("X-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:45000"));
     assert!(
         segment.contains("00:00:00.500 --> 00:00:01.500"),
@@ -41,9 +41,15 @@ fn one_cue_renders_the_same_instant_in_every_output() {
 fn the_timestamp_grammar_round_trips_in_both_separators() {
     for ticks in [0u64, 90, 90_000, 3_600 * 90_000 + 123 * 90] {
         for separators in ['.', ','] {
-            let text = format_timestamp_with(MediaTime(ticks), separators);
-            assert_eq!(parse_timestamp(&text, separators), Ok(MediaTime(ticks)));
-            assert_eq!(hms_ms(MediaTime(ticks)).3, (ticks / 90) % 1_000);
+            let text = format_timestamp_with(MediaTime::from_90khz_ticks(ticks), separators);
+            assert_eq!(
+                parse_timestamp(&text, separators),
+                Ok(MediaTime::from_90khz_ticks(ticks))
+            );
+            assert_eq!(
+                hms_ms(MediaTime::from_90khz_ticks(ticks)).3,
+                (ticks / 90) % 1_000
+            );
         }
     }
 }

@@ -42,7 +42,7 @@ impl<'a> Parse<'a> for InfoDescriptor<'a> {
                     reason: "info_descriptor body shorter than ISO_639_language_code",
                 })?;
         Ok(Self {
-            language_code: LangCode(*lang),
+            language_code: LangCode::new(*lang),
             text: DvbText::new(text),
         })
     }
@@ -58,7 +58,7 @@ impl Serialize for InfoDescriptor<'_> {
         let len = self.serialized_len();
         need_out(buf, len, "InfoDescriptor")?;
         write_descriptor_header(buf, TAG, len - HEADER_LEN)?;
-        buf[HEADER_LEN..HEADER_LEN + LANG_LEN].copy_from_slice(&self.language_code.0);
+        buf[HEADER_LEN..HEADER_LEN + LANG_LEN].copy_from_slice(&self.language_code.get());
         buf[HEADER_LEN + LANG_LEN..len].copy_from_slice(self.text.raw());
         Ok(len)
     }
@@ -78,7 +78,7 @@ mod tests {
     fn parse_and_round_trip() {
         let bytes = [TAG, 8, b'e', b'n', b'g', b'h', b'e', b'l', b'l', b'o'];
         let d = InfoDescriptor::parse(&bytes).unwrap();
-        assert_eq!(d.language_code, LangCode(*b"eng"));
+        assert_eq!(d.language_code, LangCode::new(*b"eng"));
         assert_eq!(d.text.raw(), b"hello");
         let mut out = vec![0u8; d.serialized_len()];
         d.serialize_into(&mut out).unwrap();
@@ -97,7 +97,7 @@ mod tests {
         ));
         let big = vec![b'x'; 253];
         let d = InfoDescriptor {
-            language_code: LangCode(*b"eng"),
+            language_code: LangCode::new(*b"eng"),
             text: DvbText::new(&big),
         };
         let mut out = vec![0u8; d.serialized_len()];

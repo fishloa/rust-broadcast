@@ -203,7 +203,7 @@ fn demuxed_ir_muxes_to_fmp4_with_vp09_and_opus() {
 
     // Structurally: the leading box parses (it is a real ISOBMFF file, not noise).
     let (bx, _) = parse_box(&fmp4).expect("first box parses");
-    assert_eq!(&bx.header.box_type.0, b"ftyp", "fMP4 begins with ftyp");
+    assert_eq!(&bx.header.box_type.get(), b"ftyp", "fMP4 begins with ftyp");
 }
 
 /// Find `needle` anywhere in `haystack`.

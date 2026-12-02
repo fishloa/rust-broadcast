@@ -167,7 +167,10 @@ mod tests {
                 .with_window_segments(4),
         )
         .with_subtitles(true);
-        route.publish_program(media_plane::ProgramId(0), std::sync::Arc::clone(&trunk));
+        route.publish_program(
+            media_plane::ProgramId::new(0),
+            std::sync::Arc::clone(&trunk),
+        );
         (route, trunk)
     }
 
@@ -241,7 +244,7 @@ mod tests {
         let (route, trunk) = rig();
         resolve(&route, &trunk, &[with_entries(&base, entries.clone())]);
         let mut german = entries[1];
-        german.language_code = dvb_si::text::LangCode(*b"deu");
+        german.language_code = dvb_si::text::LangCode::new(*b"deu");
         let after = resolve(&route, &trunk, &[with_entries(&base, vec![german])]);
         assert!(served(&after).is_empty());
     }

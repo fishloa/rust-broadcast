@@ -520,7 +520,10 @@ fn a_later_largesize_or_to_end_mdat_addresses_the_same_bytes_as_the_resolver() {
             .filter_map(|item| item.ok())
             .find(|item| item.header.box_type.is(b"moof"))
             .expect("the synthetic file carries a moof");
-        let parsed = MovieFragmentBox::parse_body(moof.body).expect("moof parses");
+        let parsed = MovieFragmentBox::parse_body_budgeted(moof.body, &mut {
+            test_harness::isobmff_limits().max_zero_width_trun_samples
+        })
+        .expect("moof parses");
         let mdats = isobmff::frag_offsets::mdat_ranges(&file);
         let expected = isobmff::frag_offsets::sample_ranges_in(
             moof.start as u64,

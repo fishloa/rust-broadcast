@@ -834,6 +834,7 @@ mod tests {
     use super::{micros_to_signed, micros_to_timestamp};
     use crate::address::{PlanOptions, plan_representation};
     use crate::selection::RepRef;
+    use broadcast_core::ParseWith;
     use broadcast_dash::Mpd;
     use jiff::{SignedDuration, Timestamp};
 
@@ -843,7 +844,7 @@ mod tests {
         let xml = format!(
             r#"<?xml version="1.0"?><MPD xmlns="{NS}" type="static" mediaPresentationDuration="PT6S"><Period><AdaptationSet mimeType="video/mp4">{template}<Representation id="v" bandwidth="1"/></AdaptationSet></Period></MPD>"#
         );
-        let m = Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
+        let m = Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
             .unwrap_or_else(|e| panic!("{e}\n{xml}"));
         plan_representation(
             &m,

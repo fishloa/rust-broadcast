@@ -79,8 +79,16 @@ fn decode_to_expected_cues() {
     ];
     assert_eq!(cues.len(), expected.len(), "cues: {cues:?}");
     for (cue, (start, end, text)) in cues.iter().zip(expected.iter()) {
-        assert_eq!(cue.start, MediaTime(*start), "cue {text:?} start");
-        assert_eq!(cue.end, MediaTime(*end), "cue {text:?} end");
+        assert_eq!(
+            cue.start,
+            MediaTime::from_90khz_ticks(*start),
+            "cue {text:?} start"
+        );
+        assert_eq!(
+            cue.end,
+            MediaTime::from_90khz_ticks(*end),
+            "cue {text:?} end"
+        );
         assert_eq!(cue.text, *text);
     }
 }

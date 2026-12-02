@@ -11,6 +11,7 @@
 //! timeline continues across the break. No byte output refuses it.
 #![cfg(feature = "cli")]
 
+use broadcast_core::ParseWith;
 use test_harness::cli_run::{Output, run_bytes};
 use transmux::cli::{Opts, OutputFormat};
 use transmux::{DemuxEvent, DiscontinuityKind, StreamingTsDemux};
@@ -153,7 +154,7 @@ fn ll_dash_output_writes_a_period_per_break() {
 }
 
 fn assert_period_per_break(text: &str) {
-    let mpd = broadcast_dash::Mpd::parse(text.as_bytes(), &test_harness::limits::dash())
+    let mpd = broadcast_dash::Mpd::parse_with(text.as_bytes(), &test_harness::limits::dash())
         .expect("the rendered MPD parses");
     assert!(
         mpd.periods.len() >= 2,

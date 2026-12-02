@@ -122,7 +122,7 @@ impl SrtCaller {
             self.config.handshake_max_retries,
         )
         .with_stream_id(self.config.stream_id.clone())
-        .with_flags(HandshakeExtensionMessageFlags(
+        .with_flags(HandshakeExtensionMessageFlags::new(
             srt_runtime::packet::handshake::HS_MSG_FLAG_TLPKTDROP,
         ));
         if let Some(enc) = &self.config.encryption {
@@ -159,8 +159,9 @@ impl SrtCaller {
             return;
         }
         let mut link = Box::new(CallerLink::new(&self.params(), self.seed(), self.attempt));
-        link.connect(now_us);
-        link.flush(now_us, &mut self.out.sends);
+        let now = Instant::from_micros(now_us);
+        link.connect(now);
+        link.flush(now, &mut self.out.sends);
         self.link = Some(link);
     }
 
@@ -169,8 +170,9 @@ impl SrtCaller {
         let Some(link) = self.link.as_mut() else {
             return;
         };
-        let delivered = link.on_datagram(bytes, now_us);
-        link.flush(now_us, &mut self.out.sends);
+        let now = Instant::from_micros(now_us);
+        let delivered = link.on_datagram(bytes, now);
+        link.flush(now, &mut self.out.sends);
         self.collect(delivered);
     }
 
@@ -178,19 +180,23 @@ impl SrtCaller {
         let Some(link) = self.link.as_mut() else {
             return;
         };
-        let delivered = link.poll(now_us);
-        link.flush(now_us, &mut self.out.sends);
+        let now = Instant::from_micros(now_us);
+        let delivered = link.poll(now);
+        link.flush(now, &mut self.out.sends);
         self.collect(delivered);
     }
 
     pub(crate) fn next_deadline(&self, now_us: u64) -> Option<Instant> {
         let link = self.link.as_ref()?;
-        Some(Instant::from_micros(link.next_deadline_us(now_us)?))
+        link.next_deadline(Instant::from_micros(now_us))
     }
 
     /// The `SHUTDOWN` datagram telling the peer this side is leaving, once the connection is up.
     pub(crate) fn shutdown_datagram(&self, now_us: u64) -> Option<Vec<u8>> {
-        self.link.as_ref()?.link()?.shutdown_datagram(now_us)
+        self.link
+            .as_ref()?
+            .link()?
+            .shutdown_datagram(Instant::from_micros(now_us))
     }
 
     /// Translate what the link delivered into the caller's own vocabulary.

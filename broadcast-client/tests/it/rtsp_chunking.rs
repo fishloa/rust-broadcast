@@ -35,7 +35,7 @@ fn play_with(
         host.now += FRAME_STEP_US;
         host.deliver(frame);
         if poll_every_frame {
-            host.session.on_playback_position(ts(host.now), None);
+            host.session.on_playback_position(None, ts(host.now));
         }
         host.drain();
         collect(&mut host);
@@ -43,7 +43,7 @@ fn play_with(
     for _ in 0..IDLE_STEPS {
         host.now += FRAME_STEP_US;
         if idle_poll_every {
-            host.session.on_playback_position(ts(host.now), None);
+            host.session.on_playback_position(None, ts(host.now));
         }
         host.drain();
         collect(&mut host);

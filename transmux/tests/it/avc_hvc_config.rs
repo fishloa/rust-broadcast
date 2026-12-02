@@ -207,14 +207,14 @@ fn avcc_high_profile_with_two_sps_ext_round_trips() {
         profile_compatibility: 0,
         level_indication: 31,
         length_size_minus_one: 3,
-        sps: vec![AvcSps(vec![0x67])],
-        pps: vec![AvcPps(vec![0x68])],
+        sps: vec![AvcSps::new(vec![0x67])],
+        pps: vec![AvcPps::new(vec![0x68])],
         chroma_format: Some(1),
         bit_depth_luma_minus8: Some(0),
         bit_depth_chroma_minus8: Some(0),
         sps_ext: vec![
-            AvcSpsExt(vec![0x01, 0x02, 0x03]),
-            AvcSpsExt(vec![0x04, 0x05, 0x06, 0x07, 0x08]),
+            AvcSpsExt::new(vec![0x01, 0x02, 0x03]),
+            AvcSpsExt::new(vec![0x04, 0x05, 0x06, 0x07, 0x08]),
         ],
     };
     // 6 fixed bytes + (2 + 1) SPS + 1 numPPS + (2 + 1) PPS
@@ -248,8 +248,8 @@ fn avcc_box_written_length_and_display_are_pinned() {
         profile_compatibility: 0,
         level_indication: 31,
         length_size_minus_one: 3,
-        sps: vec![AvcSps(vec![0x67])],
-        pps: vec![AvcPps(vec![0x68])],
+        sps: vec![AvcSps::new(vec![0x67])],
+        pps: vec![AvcPps::new(vec![0x68])],
         chroma_format: None,
         bit_depth_luma_minus8: None,
         bit_depth_chroma_minus8: None,
@@ -388,7 +388,7 @@ fn the_hevc_owner_rebuilds_the_fixture_record_from_its_parameter_sets() {
             .iter()
             .find(|array| array.nal_unit_type == nal_type)
             .and_then(|array| array.nalus.first())
-            .map(|nal| nal.0.clone())
+            .map(|nal| nal.get().to_vec())
     };
     let rebuilt = broadcast_bitstream::codec_config_ext::hevc_config_from_sps_pps_vps(
         nal_of(isobmff::nalu_types::HEVC_VPS_NUT),

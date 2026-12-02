@@ -214,7 +214,7 @@ impl<'a> Parse<'a> for SubtitlingDescriptor {
             let ancillary_page_id =
                 crate::wire::be_u16(chunk, ANCILLARY_PAGE_ID_OFFSET, "subtitling")?;
             entries.push(SubtitlingEntry {
-                language_code: LangCode(chunk[..LANG_CODE_LEN].try_into().unwrap_or_default()),
+                language_code: LangCode::new(chunk[..LANG_CODE_LEN].try_into().unwrap_or_default()),
                 subtitling_type: SubtitlingType::from_u8(chunk[SUBTITLING_TYPE_OFFSET]),
                 composition_page_id,
                 ancillary_page_id,
@@ -236,7 +236,7 @@ impl Serialize for SubtitlingDescriptor {
         crate::descriptors::write_descriptor_header(buf, TAG, self.entries.len() * ENTRY_LEN)?;
         let mut pos = HEADER_LEN;
         for e in &self.entries {
-            buf[pos..pos + LANG_CODE_LEN].copy_from_slice(&e.language_code.0);
+            buf[pos..pos + LANG_CODE_LEN].copy_from_slice(&e.language_code.get());
             buf[pos + SUBTITLING_TYPE_OFFSET] = e.subtitling_type.to_u8();
             buf[pos + COMPOSITION_PAGE_ID_OFFSET..pos + ANCILLARY_PAGE_ID_OFFSET]
                 .copy_from_slice(&e.composition_page_id.to_be_bytes());
@@ -262,7 +262,7 @@ mod tests {
         let bytes = [TAG, 8, b'e', b'n', b'g', 0x10, 0x00, 0x01, 0x00, 0x02];
         let d = SubtitlingDescriptor::parse(&bytes).unwrap();
         assert_eq!(d.entries.len(), 1);
-        assert_eq!(d.entries[0].language_code, LangCode(*b"eng"));
+        assert_eq!(d.entries[0].language_code, LangCode::new(*b"eng"));
         assert_eq!(
             d.entries[0].subtitling_type,
             SubtitlingType::DvbSubtitlesNormal
@@ -293,13 +293,13 @@ mod tests {
         let d = SubtitlingDescriptor {
             entries: vec![
                 SubtitlingEntry {
-                    language_code: LangCode(*b"fra"),
+                    language_code: LangCode::new(*b"fra"),
                     subtitling_type: SubtitlingType::DvbSubtitlesNormal,
                     composition_page_id: 0x1234,
                     ancillary_page_id: 0x5678,
                 },
                 SubtitlingEntry {
-                    language_code: LangCode(*b"deu"),
+                    language_code: LangCode::new(*b"deu"),
                     subtitling_type: SubtitlingType::DvbSubtitlesHardOfHearing,
                     composition_page_id: 0,
                     ancillary_page_id: 0,

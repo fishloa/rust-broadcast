@@ -71,7 +71,9 @@ fn expected(bytes: &[u8]) -> Vec<ExpectedFragment> {
         if !item.header.box_type.is(b"moof") {
             continue;
         }
-        let Ok(moof) = MovieFragmentBox::parse_body(item.body) else {
+        let Ok(moof) = MovieFragmentBox::parse_body_budgeted(item.body, &mut {
+            test_harness::isobmff_limits().max_zero_width_trun_samples
+        }) else {
             continue;
         };
         let mut per_track = Vec::new();
@@ -1090,7 +1092,10 @@ fn first_fragment(bytes: &[u8]) -> Option<(usize, usize, MovieFragmentBox, usize
     let mdat = boxes[moof_index + 1..]
         .iter()
         .find(|item| item.four_cc() == *b"mdat")?;
-    let parsed = MovieFragmentBox::parse_body(moof.body).ok()?;
+    let parsed = MovieFragmentBox::parse_body_budgeted(moof.body, &mut {
+        test_harness::isobmff_limits().max_zero_width_trun_samples
+    })
+    .ok()?;
     Some((
         moof.start,
         moof.end - moof.start,
@@ -1147,7 +1152,10 @@ fn cmf2_shape(bytes: &[u8]) -> Option<(Vec<u8>, u64)> {
         let mut bytes_out = vec![0u8; piece.len()];
         bytes_out.copy_from_slice(&piece);
         let base = payload_start as u64;
-        let mut reparsed = MovieFragmentBox::parse_body(&bytes_out[8..]).ok()?;
+        let mut reparsed = MovieFragmentBox::parse_body_budgeted(&bytes_out[8..], &mut {
+            test_harness::isobmff_limits().max_zero_width_trun_samples
+        })
+        .ok()?;
         for traf in &mut reparsed.traf {
             traf.tfhd.base_data_offset = Some(base);
         }

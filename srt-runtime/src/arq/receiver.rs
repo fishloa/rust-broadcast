@@ -409,7 +409,7 @@ impl Receiver {
     /// `None` means a deadline past the end of the clock, which never fires
     /// (a deadline is [`Instant::checked_add`], never a saturated instant
     /// that reads as "due now" forever).
-    pub fn next_timeout(&self) -> Option<Instant> {
+    pub fn next_deadline(&self) -> Option<Instant> {
         let ack = self.last_full_ack_at.checked_add(FULL_ACK_PERIOD);
         if self.loss_list.is_empty() {
             return ack;
@@ -707,34 +707,34 @@ mod tests {
     fn next_timeout_is_the_full_ack_period_then_tracks_the_nak_interval() {
         let mut r = Receiver::new(PEER, 0, MAX_FLOW_WINDOW, TEST_MTU, TEST_BOUNDS);
         assert_eq!(
-            r.next_timeout(),
+            r.next_deadline(),
             Some(ts(FULL_ACK_PERIOD)),
             "fresh receiver: first Full ACK at 10 ms"
         );
         let _ = r.tick(ts(FULL_ACK_PERIOD));
-        assert_eq!(r.next_timeout(), Some(ts(FULL_ACK_PERIOD * 2)));
+        assert_eq!(r.next_deadline(), Some(ts(FULL_ACK_PERIOD * 2)));
         // a gap puts a NAK deadline on the table; it can only make the deadline earlier or equal
         let _ = r.feed_data(5, Instant::from_millis(11)); // 1..=4 now lost
         assert!(
-            r.next_timeout()
+            r.next_deadline()
                 .is_some_and(|t| t <= ts(FULL_ACK_PERIOD * 2))
         );
     }
 
     /// A deadline past the end of the clock never fires: at the last
     /// representable `Instant` the next Full ACK (and, with a loss, the next
-    /// NAK) cannot be scheduled, so `next_timeout` reports `None` — not a
+    /// NAK) cannot be scheduled, so `next_deadline` reports `None` — not a
     /// saturated instant equal to "now" that would re-fire forever.
     #[test]
     fn next_timeout_at_the_end_of_the_clock_is_none() {
         let mut r = Receiver::new(PEER, 0, MAX_FLOW_WINDOW, TEST_MTU, TEST_BOUNDS);
         r.last_full_ack_at = Instant::from_micros(u64::MAX);
-        assert_eq!(r.next_timeout(), None, "Full ACK deadline past the clock");
+        assert_eq!(r.next_deadline(), None, "Full ACK deadline past the clock");
 
         // A loss adds a NAK deadline too; it is equally unrepresentable.
         r.last_nak_at = Instant::from_micros(u64::MAX);
         r.loss_list.insert(0);
-        assert_eq!(r.next_timeout(), None, "NAK deadline past the clock");
+        assert_eq!(r.next_deadline(), None, "NAK deadline past the clock");
     }
 
     #[test]

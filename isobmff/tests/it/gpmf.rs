@@ -2,8 +2,9 @@
 //! the stream's structure on hand-built bytes laid out as GoPro's published
 //! description lays them out.
 
+use broadcast_core::ParseWith;
+use broadcast_core::Serialize;
 use broadcast_core::damage::DamageKind;
-use broadcast_core::{Parse, Serialize};
 use isobmff::gpmf::{
     Gpmf, GpmfBody, GpmfEntry, GpmfKey, GpmfLimits, GpmfScalar, GpmfStructure, GpmfType,
 };
@@ -72,7 +73,8 @@ fn udta_of(bytes: &[u8]) -> Udta {
             for child in item.children() {
                 let child = child.expect("moov child");
                 if child.four_cc() == *b"udta" {
-                    return Udta::parse(child.bytes).expect("udta parses");
+                    return Udta::parse_with(child.bytes, &test_harness::isobmff_limits())
+                        .expect("udta parses");
                 }
             }
         }
@@ -125,7 +127,7 @@ fn complex_entries_resolve_through_their_type_declaration() {
     };
     let mut structured = 0usize;
     for sample in gpmd_samples(&bytes) {
-        let gpmf = Gpmf::parse(&sample).expect("parses");
+        let gpmf = Gpmf::parse_with(&sample, &LIMITS).expect("parses");
         let mut all = Vec::new();
         walk(&gpmf.entries, &mut all);
         for entry in all {
@@ -278,7 +280,7 @@ fn filler_bytes_a_camera_leaves_after_a_payload_are_kept() {
     };
     let mut nonzero = 0usize;
     for sample in gpmd_samples(&bytes) {
-        let gpmf = Gpmf::parse(&sample).expect("parses");
+        let gpmf = Gpmf::parse_with(&sample, &LIMITS).expect("parses");
         let mut all = Vec::new();
         walk(&gpmf.entries, &mut all);
         nonzero += all
@@ -336,7 +338,7 @@ fn a_three_axis_sample_keeps_its_axes_and_alignment() {
         payload.extend_from_slice(&value.to_be_bytes());
     }
     let wire = entry_bytes(b"ACCL", b's', 6, 2, &payload);
-    let gpmf = Gpmf::parse(&wire).expect("parses");
+    let gpmf = Gpmf::parse_with(&wire, &LIMITS).expect("parses");
     let entry = &gpmf.entries[0];
     assert_eq!(entry.key, GpmfKey::Accl);
     assert_eq!((entry.structure_size, entry.repeat), (6, 2));
@@ -359,7 +361,7 @@ fn a_type_declaration_with_an_array_and_a_trailing_nul_resolves_a_complex_entry(
     row.extend_from_slice(&9u32.to_be_bytes());
     let mut wire = entry_bytes(b"TYPE", b'c', 1, 6, b"f[2]sL");
     wire.extend(entry_bytes(b"myDD", b'?', 14, 1, &row));
-    let gpmf = Gpmf::parse(&wire).expect("parses");
+    let gpmf = Gpmf::parse_with(&wire, &LIMITS).expect("parses");
     assert_eq!(gpmf.entries[1].key, GpmfKey::Other(*b"myDD"));
     let GpmfBody::Structured { rows, .. } = &gpmf.entries[1].body else {
         panic!("structured");
@@ -466,7 +468,7 @@ fn a_hostile_nest_does_not_recurse_without_bound() {
         }
         wire = entry_bytes(b"STRM", 0, 1, len, &wire);
     }
-    let gpmf = Gpmf::parse(&wire).expect("parses");
+    let gpmf = Gpmf::parse_with(&wire, &LIMITS).expect("parses");
     assert_eq!(gpmf.try_to_bytes().expect("writes"), wire);
 }
 

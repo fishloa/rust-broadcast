@@ -502,8 +502,8 @@ pub struct SmoothCodec {
 /// The `CodecPrivateData` bytes for a video track: start-code-prefixed
 /// SPS+PPS NAL units (§2.2.2.5).
 fn avc_codec_private_data(config: &isobmff::avc_config::AVCConfigurationBox) -> Vec<u8> {
-    let sps = config.config.sps.iter().map(|sps| sps.0.as_slice());
-    let pps = config.config.pps.iter().map(|pps| pps.0.as_slice());
+    let sps = config.config.sps.iter().map(|sps| sps.get());
+    let pps = config.config.pps.iter().map(|pps| pps.get());
     annexb::annexb_from_nals(sps.chain(pps))
 }
 
@@ -1324,8 +1324,10 @@ mod tests {
         let moof_size =
             u32::from_be_bytes(frag[styp_len..styp_len + 4].try_into().expect("moof size"))
                 as usize;
-        MovieFragmentBox::parse_body(&frag[styp_len + 8..styp_len + moof_size])
-            .expect("patched moof parses");
+        MovieFragmentBox::parse_body_budgeted(&frag[styp_len + 8..styp_len + moof_size], &mut {
+            test_harness::isobmff_limits().max_zero_width_trun_samples
+        })
+        .expect("patched moof parses");
         let mfhd_size = u32::from_be_bytes(
             frag[styp_len + 8..styp_len + 12]
                 .try_into()

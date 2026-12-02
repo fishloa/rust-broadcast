@@ -431,7 +431,7 @@ pub fn run() -> Result<Demo, Box<dyn Error>> {
     let at_pts_90k = event
         .at
         .expect("program splice_insert with an explicit pts_time")
-        .0;
+        .ticks_90khz();
 
     let at_ticks = (at_pts_90k as u128 * video.spec.timescale.get() as u128
         / broadcast_common::clock33::PTS_HZ as u128) as u64;

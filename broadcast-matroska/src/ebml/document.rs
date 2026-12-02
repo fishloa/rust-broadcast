@@ -7,7 +7,7 @@
 
 use alloc::vec::Vec;
 
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::{Parse, ParseWith, Serialize};
 
 use crate::ebml::global::{CRC32_ID, Crc32, VOID_ID, Void};
 use crate::ebml::leaf::{TextElement, Unknown, UnsignedElement};
@@ -115,9 +115,12 @@ impl EbmlHeaderChild<'_> {
     }
 }
 
-impl<'a> EbmlHeaderChild<'a> {
+impl<'a> ParseWith<'a> for EbmlHeaderChild<'a> {
+    type Limits = Limits;
+    type Error = Error;
+
     /// Parse one header child, its nested extensions bounded by `limits`.
-    pub fn parse_with(bytes: &'a [u8], limits: &Limits) -> Result<Self> {
+    fn parse_with(bytes: &'a [u8], limits: &Limits) -> Result<Self> {
         let (header, payload, _) = ElementHeader::split(bytes)?;
         parse_child(header, payload, limits, 1)
     }
@@ -187,9 +190,12 @@ impl<'a> DocTypeExtension<'a> {
     }
 }
 
-impl<'a> DocTypeExtension<'a> {
+impl<'a> ParseWith<'a> for DocTypeExtension<'a> {
+    type Limits = Limits;
+    type Error = Error;
+
     /// Parse one `DocTypeExtension`, bounded by `limits`.
-    pub fn parse_with(bytes: &'a [u8], limits: &Limits) -> Result<Self> {
+    fn parse_with(bytes: &'a [u8], limits: &Limits) -> Result<Self> {
         let (header, children, _) = parse_master(bytes, DOC_TYPE_EXTENSION_ID, limits)?;
         Ok(Self::from_parts(header, children))
     }
@@ -290,9 +296,12 @@ impl<'a> EbmlHeader<'a> {
     }
 }
 
-impl<'a> EbmlHeader<'a> {
+impl<'a> ParseWith<'a> for EbmlHeader<'a> {
+    type Limits = Limits;
+    type Error = Error;
+
     /// Parse the EBML header at the front of `bytes`, bounded by `limits`.
-    pub fn parse_with(bytes: &'a [u8], limits: &Limits) -> Result<Self> {
+    fn parse_with(bytes: &'a [u8], limits: &Limits) -> Result<Self> {
         let (header, children, _) = parse_master(bytes, EBML_ID, limits)?;
         Ok(Self::from_parts(header, children))
     }

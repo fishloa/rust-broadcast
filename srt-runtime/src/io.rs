@@ -68,6 +68,7 @@
 
 use broadcast_core::damage::{Damage, DamageError, DamagePolicy};
 use broadcast_core::error::InvalidField;
+use broadcast_core::stage::Instant as LinkInstant;
 use broadcast_net::timeouts::Timeouts;
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -1160,9 +1161,9 @@ struct Driver {
 impl Driver {
     fn new(epoch: Instant, p: ConnParams, deliver: mpsc::Sender<Delivered>) -> Self {
         #[cfg(test)]
-        let epoch_us = 0;
+        let link_epoch = LinkInstant::ZERO;
         #[cfg(not(test))]
-        let epoch_us = now_epoch_us();
+        let link_epoch = now_epoch();
         let setup = LinkSetup::new(
             p.negotiated.clone(),
             p.peer_initial_seq,
@@ -1190,7 +1191,7 @@ impl Driver {
         .with_damage_policy(p.damage_policy.clone())
         .with_max_bw(MaxBwConfig::default())
         .with_km_refresh_thresholds(p.crypto_thresholds);
-        let link = Link::new(epoch_us, &setup, &params);
+        let link = Link::new(link_epoch, &setup, &params);
         Driver {
             udp: p.udp,
             peer_addr: p.peer_addr,
@@ -1219,16 +1220,23 @@ impl Driver {
     fn poll_timeout(&self) -> Option<Instant> {
         let now = Instant::now();
         self.link
-            .next_deadline_us(self.link_now_us(now))
-            .map(|at| self.epoch + Duration::from_micros(at.saturating_sub(self.link.epoch_us())))
+            .next_deadline(self.link_now(now))
+            .map(|at| {
+                self.epoch
+                    + Duration::from_micros(
+                        at.as_micros().saturating_sub(self.link.epoch().as_micros()),
+                    )
+            })
             .map(|at| at.max(now + MIN_WAKE))
     }
 
-    /// The link's `now_us` at `now`: microseconds since its epoch.
-    fn link_now_us(&self, now: Instant) -> u64 {
-        self.link.epoch_us().saturating_add(
-            u64::try_from(now.saturating_duration_since(self.epoch).as_micros())
-                .unwrap_or(u64::MAX),
+    /// The link's clock reading at `now`: its epoch plus the time since the connection began.
+    fn link_now(&self, now: Instant) -> LinkInstant {
+        LinkInstant::from_micros(
+            self.link.epoch().as_micros().saturating_add(
+                u64::try_from(now.saturating_duration_since(self.epoch).as_micros())
+                    .unwrap_or(u64::MAX),
+            ),
         )
     }
 
@@ -1258,13 +1266,13 @@ impl Driver {
             // fills and `SrtSocket::send` waits, instead of the send buffer
             // growing without bound behind a stalled or dead peer.
             let accept_app_data = app_open && self.link.send_window_open();
-            let now_us = self.link_now_us(Instant::now());
+            let now = self.link_now(Instant::now());
 
             tokio::select! {
                 // Application handed us a payload to send.
                 maybe = app_out.recv(), if accept_app_data => {
                     match maybe {
-                        Some(payload) => self.link.send(&payload, now_us),
+                        Some(payload) => self.link.send(&payload, now),
                         None => {
                             // Handle dropped its sender — no more app data
                             // will ever arrive. Stop polling this (now
@@ -1292,9 +1300,9 @@ impl Driver {
             // Timer-driven engine work runs after EVERY wake-up: it is a pure
             // function of `now`, so an inbound packet also gets its
             // ACK/NAK/TSBPD release without waiting for a tick.
-            let now_us = self.link_now_us(Instant::now());
+            let now = self.link_now(Instant::now());
             let mut sent = Vec::new();
-            let delivered = self.link.poll_io(now_us, &mut sent);
+            let delivered = self.link.poll_io(now, &mut sent);
             self.deliver(delivered);
             #[cfg(test)]
             if let Some(counter) = &self.tick_counter {
@@ -1333,8 +1341,8 @@ impl Driver {
     /// as a view into it.
     fn ingress(&mut self, bytes: Bytes) {
         self.last_rx_at = Instant::now();
-        let now_us = self.link_now_us(self.last_rx_at);
-        let delivered = self.link.on_owned_datagram(Vec::from(bytes), now_us);
+        let now = self.link_now(self.last_rx_at);
+        let delivered = self.link.on_owned_datagram(Vec::from(bytes), now);
         self.deliver(delivered);
     }
 
@@ -1394,15 +1402,17 @@ impl Driver {
     }
 }
 
-/// The `now_us` a fresh link starts at in a host build: a link treats it as an opaque reading it
+/// The clock reading a fresh link starts at in a host build: a link treats it as an opaque reading it
 /// only ever subtracts its own epoch from, so the monotonic clock since the standard epoch serves,
 /// and it keeps every link's wire timestamps on the scale libsrt and the other hosts use. A test
 /// starts at zero and names instants as offsets from `Driver::epoch`.
 #[cfg(not(test))]
-fn now_epoch_us() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| u64::try_from(since.as_micros()).unwrap_or(0))
+fn now_epoch() -> LinkInstant {
+    LinkInstant::after_epoch(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default(),
+    )
 }
 
 /// The TSBPD time base `Driver::new` is handed (`-peer handshake timestamp`, µs) read back as the
@@ -2375,7 +2385,7 @@ fn build_encryption_rejection(
         dest_socket_id: crate::packet::SocketId::from_wire(hp.srt_socket_id),
         version: handshake_sm::HANDSHAKE_VERSION_5,
         encryption_field: EncryptionField::NoEncryption,
-        extension_field: HandshakeExtensionFlags(0),
+        extension_field: HandshakeExtensionFlags::new(0),
         initial_seq_number: 0,
         mtu: config.mtu,
         max_flow_window_size: config.max_flow_window_size,
@@ -2652,7 +2662,7 @@ mod isn_tests {
             dest_socket_id: crate::packet::SocketId::CONNECTION_REQUEST,
             version: 5,
             encryption_field: EncryptionField::NoEncryption,
-            extension_field: HandshakeExtensionFlags(0),
+            extension_field: HandshakeExtensionFlags::new(0),
             initial_seq_number,
             mtu: 1500,
             max_flow_window_size: 8192,
@@ -2742,9 +2752,9 @@ mod adapter_tests {
     /// The default peer-idle bound (libsrt's `SRTO_PEERIDLETIMEO`).
     const PEER_IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 
-    /// `epoch_us` plus `span` in microseconds.
-    fn micros_after(epoch_us: u64, span: Duration) -> u64 {
-        epoch_us + u64::try_from(span.as_micros()).expect("fits")
+    /// `epoch` plus `span`.
+    fn instant_after(epoch: LinkInstant, span: Duration) -> LinkInstant {
+        epoch.checked_add(span).expect("fits")
     }
 
     fn data_of(datagram: &[u8]) -> DataPacket<'_> {
@@ -2767,21 +2777,21 @@ mod adapter_tests {
 
     /// Advance the paused clock and run the driver's timer pass at the new instant.
     async fn tick(driver: &mut Driver) {
-        let now = driver.link_now_us(Instant::now());
+        let now = driver.link_now(Instant::now());
         let delivered = driver.link.poll(now);
         driver.deliver(delivered);
     }
 
     /// Hand one datagram to the link and collect what it delivered.
     fn ingress(driver: &mut Driver, datagram: Vec<u8>) {
-        let now = driver.link_now_us(Instant::now());
+        let now = driver.link_now(Instant::now());
         let delivered = driver.link.on_datagram(&datagram, now);
         driver.deliver(delivered);
     }
 
     /// Queue one application payload for transmission at the link's current instant.
     fn send_one(driver: &mut Driver, payload: &[u8]) {
-        let now = driver.link_now_us(Instant::now());
+        let now = driver.link_now(Instant::now());
         driver.link.send(payload, now);
     }
 
@@ -2792,7 +2802,7 @@ mod adapter_tests {
 
     /// Write everything the link holds out to the socket at the link's current instant.
     async fn flush(driver: &mut Driver) {
-        let now = driver.link_now_us(Instant::now());
+        let now = driver.link_now(Instant::now());
         let mut sent = Vec::new();
         let delivered = driver.link.poll_io(now, &mut sent);
         driver.deliver(delivered);
@@ -2833,9 +2843,9 @@ mod adapter_tests {
     /// What a test connection settled: these values on both sides, peer ISN 0.
     fn test_setup(max_flow_window: u32, tlpkt_drop: bool, peer_timestamp_us: u32) -> LinkSetup {
         let socket_id = 1;
-        let mut flags = crate::packet::HandshakeExtensionMessageFlags(0);
+        let mut flags = crate::packet::HandshakeExtensionMessageFlags::new(0);
         if tlpkt_drop {
-            flags = crate::packet::HandshakeExtensionMessageFlags(
+            flags = crate::packet::HandshakeExtensionMessageFlags::new(
                 crate::packet::handshake::HS_MSG_FLAG_TLPKTDROP,
             );
         }
@@ -2902,7 +2912,7 @@ mod adapter_tests {
             _route_cleanup: RouteCleanup(None),
             _forwarder_guard: TaskGuard(None),
             link: Link::new(
-                0,
+                LinkInstant::ZERO,
                 &test_setup(max_flow_window, tlpkt_drop, peer_timestamp_us),
                 &test_params(read_idle),
             ),
@@ -2964,7 +2974,7 @@ mod adapter_tests {
             dest_socket_id: crate::packet::SocketId::CONNECTION_REQUEST,
             version: crate::handshake_sm::HANDSHAKE_VERSION_4,
             encryption_field: crate::packet::EncryptionField::NoEncryption,
-            extension_field: HandshakeExtensionFlags(
+            extension_field: HandshakeExtensionFlags::new(
                 crate::handshake_sm::INDUCTION_LEGACY_SOCKET_TYPE,
             ),
             initial_seq_number: 0,
@@ -2990,7 +3000,7 @@ mod adapter_tests {
             dest_socket_id: crate::packet::SocketId::CONNECTION_REQUEST,
             version: crate::handshake_sm::HANDSHAKE_VERSION_5,
             encryption_field: crate::packet::EncryptionField::NoEncryption,
-            extension_field: HandshakeExtensionFlags(0),
+            extension_field: HandshakeExtensionFlags::new(0),
             initial_seq_number: 0,
             mtu: 1500,
             max_flow_window_size: 8192,
@@ -3237,7 +3247,7 @@ mod adapter_tests {
         assert!(
             driver
                 .link
-                .poll(driver.link_now_us(Instant::now()))
+                .poll(driver.link_now(Instant::now()))
                 .items()
                 .iter()
                 .any(|item| matches!(
@@ -3316,17 +3326,17 @@ mod adapter_tests {
     #[tokio::test(start_paused = true)]
     async fn the_tsbpd_release_alone_sets_the_deadline_without_an_ack_term() {
         let mut driver = quiet_driver().await;
-        let clock = driver.link_now_us(Instant::now());
+        let clock = driver.link_now(Instant::now());
         ingress(&mut driver, data_bytes(0, 0, b"p"));
-        let release = micros_after(clock, Duration::from_millis(LATENCY_MS));
+        let release = instant_after(clock, Duration::from_millis(LATENCY_MS));
         assert!(
-            driver.link.next_deadline_us(clock) <= Some(release),
+            driver.link.next_deadline(clock) <= Some(release),
             "the TSBPD release must be among the next wake-ups"
         );
         assert!(
-            driver.link.next_ack_us() < Some(release),
-            "the ACK cadence is the earlier term here: {:?} vs {release}",
-            driver.link.next_ack_us()
+            driver.link.next_ack() < Some(release),
+            "the ACK cadence is the earlier term here: {:?} vs {release:?}",
+            driver.link.next_ack()
         );
     }
 
@@ -3336,13 +3346,13 @@ mod adapter_tests {
         let mut driver = quiet_driver().await;
         assert!(pending(&mut driver).is_empty(), "nothing is queued");
         tokio::time::advance(Duration::from_millis(20)).await;
-        let clock = driver.link_now_us(Instant::now());
-        let keepalive = driver.link.epoch_us().checked_add(
-            u64::try_from(crate::test_support::DEFAULT_CADENCE.keepalive.as_micros())
-                .expect("fits"),
-        );
+        let clock = driver.link_now(Instant::now());
+        let keepalive = driver
+            .link
+            .epoch()
+            .checked_add(crate::test_support::DEFAULT_CADENCE.keepalive);
         assert!(
-            driver.link.next_deadline_us(clock) <= keepalive,
+            driver.link.next_deadline(clock) <= keepalive,
             "the keep-alive must be among the next wake-ups"
         );
     }
@@ -3353,7 +3363,7 @@ mod adapter_tests {
         let mut driver = quiet_driver().await;
         // A pacing period far beyond the 10 ms ACK cadence and the 1 s keep-alive.
         driver.link.set_max_bw(MaxBwConfig::Set(1));
-        let clock = driver.link_now_us(Instant::now());
+        let clock = driver.link_now(Instant::now());
         send_one(&mut driver, &[0u8; 100]);
         send_one(&mut driver, &[0u8; 100]);
         let mut sent = Vec::new();
@@ -3362,9 +3372,9 @@ mod adapter_tests {
             !data_sent(&sent).is_empty(),
             "the first packet goes at once"
         );
-        let slot = clock + u64::try_from(driver.link.pacing_period().as_micros()).expect("fits");
+        let slot = instant_after(clock, driver.link.pacing_period());
         assert!(
-            driver.link.next_deadline_us(clock) <= Some(slot),
+            driver.link.next_deadline(clock) <= Some(slot),
             "the pacing slot must be among the next wake-ups"
         );
     }
@@ -3374,10 +3384,10 @@ mod adapter_tests {
     async fn the_deadline_is_the_peer_idle_expiry_when_it_is_the_earliest_term() {
         let (driver, _rx, _datagrams) =
             test_driver_with_flags(8192, true, 0, Duration::from_millis(4)).await;
-        let clock = driver.link_now_us(Instant::now());
+        let clock = driver.link_now(Instant::now());
         assert!(
-            driver.link.next_deadline_us(clock).is_some_and(
-                |at| at <= micros_after(driver.link.epoch_us(), Duration::from_millis(4))
+            driver.link.next_deadline(clock).is_some_and(
+                |at| at <= instant_after(driver.link.epoch(), Duration::from_millis(4))
             ),
             "the peer-idle expiry must be among the next wake-ups"
         );
@@ -3390,24 +3400,23 @@ mod adapter_tests {
         let mut driver = quiet_driver().await;
         tokio::time::advance(Duration::from_millis(995)).await;
         assert!(pending(&mut driver).is_empty());
-        let clock = driver.link_now_us(Instant::now());
-        let keepalive = driver.link.epoch_us().checked_add(
-            u64::try_from(crate::test_support::DEFAULT_CADENCE.keepalive.as_micros())
-                .expect("fits"),
-        );
+        let clock = driver.link_now(Instant::now());
+        let keepalive = driver
+            .link
+            .epoch()
+            .checked_add(crate::test_support::DEFAULT_CADENCE.keepalive);
         assert!(
-            driver.link.next_deadline_us(clock) <= keepalive,
+            driver.link.next_deadline(clock) <= keepalive,
             "the keep-alive must be among the next wake-ups"
         );
         // ... and it is NOT a term while something is queued: the queued packet's
         // own pacing slot is due immediately, so the ACK cadence is the next term.
         send_one(&mut driver, b"queued");
-        let clock = driver.link_now_us(Instant::now());
+        let clock = driver.link_now(Instant::now());
         assert!(
-            driver.link.next_deadline_us(clock).is_some_and(|at| at
-                <= clock
-                    + u64::try_from(crate::test_support::DEFAULT_CADENCE.keepalive.as_micros())
-                        .expect("fits")),
+            driver.link.next_deadline(clock).is_some_and(
+                |at| at <= instant_after(clock, crate::test_support::DEFAULT_CADENCE.keepalive)
+            ),
             "a queued packet must not push the wake-up past the ACK cadence"
         );
     }
@@ -3670,7 +3679,7 @@ mod adapter_tests {
             crate::test_support::ARQ_BOUNDS,
             vec![7; crate::link::KEY_LEN],
         );
-        let mut link = Link::new(0, &setup, &params);
+        let mut link = Link::new(LinkInstant::ZERO, &setup, &params);
         link.set_next_message_number(crate::packet::data::MESSAGE_NUMBER_MASK - 1);
 
         // Four sends: seq goes MASK-1, MASK, 0, 1 (wrapping at 2^31); message
@@ -3680,7 +3689,7 @@ mod adapter_tests {
         // `serialize_into` path the panic was in — reaching here without
         // panicking is the test.
         for _ in 0..4 {
-            link.send(b"payload", 0);
+            link.send(b"payload", LinkInstant::ZERO);
         }
 
         assert_eq!(
@@ -3756,7 +3765,7 @@ mod adapter_tests {
         ack.serialize_into(&mut ack_bytes).expect("serialize ack");
         ingress(&mut driver, ack_bytes);
 
-        let now = driver.link_now_us(Instant::now());
+        let now = driver.link_now(Instant::now());
         let mut sent = Vec::new();
         driver.link.flush(now, &mut sent);
         assert!(
@@ -4558,17 +4567,16 @@ mod adapter_tests {
 
         // Sending it (this is the host's write, and the last packet that went
         // out) restarts the idle clock: half a second later, no more.
-        let now = driver.link_now_us(Instant::now());
+        let now = driver.link_now(Instant::now());
         let mut written = Vec::new();
         driver.link.flush(now, &mut written);
-        let clock = driver.link_now_us(Instant::now()).saturating_add(
-            u64::try_from((crate::test_support::DEFAULT_CADENCE.keepalive / 2).as_micros())
-                .expect("fits"),
-        );
+        let clock = driver
+            .link_now(Instant::now())
+            .saturating_add(crate::test_support::DEFAULT_CADENCE.keepalive / 2);
         let half = clock;
-        let before = driver.link.next_deadline_us(half);
+        let before = driver.link.next_deadline(half);
         tick(&mut driver).await;
-        let after = driver.link.next_deadline_us(half);
+        let after = driver.link.next_deadline(half);
         assert!(
             after >= before,
             "a keep-alive sent half a second ago does not move the next one earlier \
@@ -4816,8 +4824,8 @@ mod adapter_tests {
         for _ in 0..BACKLOG {
             send_one(&mut driver, &[0u8; 1316]);
         }
-        let mut clock = driver.link_now_us(Instant::now());
-        let send = |driver: &mut Driver, clock: u64| {
+        let mut clock = driver.link_now(Instant::now());
+        let send = |driver: &mut Driver, clock: LinkInstant| {
             let mut sent = Vec::new();
             driver.link.flush(clock, &mut sent);
             data_count(&sent)
@@ -4828,11 +4836,9 @@ mod adapter_tests {
         while sent_total < BACKLOG {
             // Every wake is now one pacing period after the previous send, so each
             // releases one packet (a late wake would claim the burst it is allowed).
-            clock = clock.saturating_add(
-                u64::try_from(driver.link.pacing_period().as_micros()).expect("fits"),
-            );
+            clock = clock.saturating_add(driver.link.pacing_period());
             let due = send(&mut driver, clock);
-            assert!(due > 0, "the pacing slot at {clock} releases packets");
+            assert!(due > 0, "the pacing slot at {clock:?} releases packets");
             sent_total += due;
         }
         assert!(sent_total >= BACKLOG, "the whole backlog leaves, paced");
@@ -4899,7 +4905,7 @@ mod adapter_tests {
         };
         let offered = |driver: &mut Driver| {
             let mut sent = Vec::new();
-            let now = driver.link_now_us(Instant::now());
+            let now = driver.link_now(Instant::now());
             driver.link.flush(now, &mut sent);
             data_sent(&sent)
                 .iter()
@@ -4914,12 +4920,13 @@ mod adapter_tests {
         let first = pending(&mut driver);
         assert_eq!(data_sent(&first).len(), BUFFERED as usize);
         // Let their pacing slots pass, so a retransmission is the only DATA left queued.
-        let epoch = driver.link_now_us(Instant::now());
+        let epoch = driver.link_now(Instant::now());
         for step in 1..=BUFFERED {
             let mut sent = Vec::new();
-            driver
-                .link
-                .flush(epoch.saturating_add(u64::from(step)), &mut sent);
+            driver.link.flush(
+                epoch.saturating_add(Duration::from_micros(u64::from(step))),
+                &mut sent,
+            );
         }
         assert!(data_sent(&pending(&mut driver)).is_empty());
 
@@ -5246,7 +5253,7 @@ mod adapter_tests {
             dest_socket_id: crate::packet::SocketId::CONNECTION_REQUEST,
             version: crate::handshake_sm::HANDSHAKE_VERSION_5,
             encryption_field,
-            extension_field: HandshakeExtensionFlags(0),
+            extension_field: HandshakeExtensionFlags::new(0),
             initial_seq_number: 0,
             mtu: 1500,
             max_flow_window_size: 8192,
@@ -5360,7 +5367,10 @@ mod adapter_tests {
         let caller_id = 0x0000_0778;
         core.handle_datagram(
             src,
-            &conclusion_with_extension_flags(caller_id, HandshakeExtensionFlags(HS_EXT_FLAG_KMREQ)),
+            &conclusion_with_extension_flags(
+                caller_id,
+                HandshakeExtensionFlags::new(HS_EXT_FLAG_KMREQ),
+            ),
         )
         .expect("conclusion");
         let answer = core

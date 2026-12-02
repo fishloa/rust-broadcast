@@ -16,7 +16,6 @@
 use broadcast_core::ids::TrackId;
 use std::fs;
 
-use broadcast_core::Parse;
 use isobmff::init_segment::MovieBox;
 use isobmff::movie_fragment::MovieFragmentBox;
 use test_harness::collect::Collected as Media;
@@ -24,6 +23,7 @@ use transmux::pipeline::{
     CodecConfig, FragmentTrackData, TrackSpec, build_init_segment, build_media_segment,
 };
 
+use broadcast_core::ParseWith;
 use test_harness::values::timescale;
 fn fixture() -> Vec<u8> {
     let path = test_fixtures::path("mp4/cmaf-av-subtitle/av-frag.mp4");
@@ -43,8 +43,10 @@ fn expected_counts(file: &[u8]) -> std::collections::BTreeMap<TrackId, usize> {
             break;
         }
         if ty == b"moof" {
-            let moof =
-                MovieFragmentBox::parse_body(&file[off + 8..off + size]).expect("parse moof body");
+            let moof = MovieFragmentBox::parse_body_budgeted(&file[off + 8..off + size], &mut {
+                test_harness::isobmff_limits().max_zero_width_trun_samples
+            })
+            .expect("parse moof body");
             for traf in &moof.traf {
                 let n: usize = traf.trun.iter().map(|t| t.samples.len()).sum();
                 *counts.entry(traf.tfhd.track_id).or_insert(0) += n;
@@ -215,9 +217,12 @@ fn cmaf_package_is_byte_transparent_over_build_helpers() {
         panic!("box {:?} not found", core::str::from_utf8(fourcc).unwrap());
     };
     let moov = find(&via_hub, b"moov");
-    MovieBox::parse(&moov).expect("packaged moov re-parses");
+    MovieBox::parse_with(&moov, &test_harness::isobmff_limits()).expect("packaged moov re-parses");
     let moof = find(&via_hub, b"moof");
-    MovieFragmentBox::parse_body(&moof[8..]).expect("packaged moof re-parses");
+    MovieFragmentBox::parse_body_budgeted(&moof[8..], &mut {
+        test_harness::isobmff_limits().max_zero_width_trun_samples
+    })
+    .expect("packaged moof re-parses");
 }
 
 /// A `Media` with no tracks is rejected by the packagers.

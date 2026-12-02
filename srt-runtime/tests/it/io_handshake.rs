@@ -195,7 +195,7 @@ fn rejection(to_socket_id: u32, reason: RejectionReason) -> Vec<u8> {
         dest_socket_id: SocketId::from_wire(to_socket_id),
         version: 5,
         encryption_field: EncryptionField::NoEncryption,
-        extension_field: HandshakeExtensionFlags(0),
+        extension_field: HandshakeExtensionFlags::new(0),
         initial_seq_number: 0,
         mtu: 1500,
         max_flow_window_size: 8192,

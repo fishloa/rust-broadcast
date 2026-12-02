@@ -8,6 +8,7 @@ use broadcast_auth::Credentials;
 use broadcast_client::{Action, ConnId, Event, Session, Status, TransportError};
 use broadcast_core::stage::Instant;
 use dash_runtime::client::config::DashClockPolicy;
+use broadcast_core::ParseWith;
 use libfuzzer_sys::fuzz_target;
 use test_fixtures::fuzz::{
     CAPS, DEFAULT_PUBLISH_US, DashWorld, GRACE_US, MAX_INPUT, MICROS, PIN_ORIGIN, PREFER_HOST,
@@ -414,7 +415,7 @@ fuzz_target!(|data: &[u8]| {
         Duration::from_micros(REFRESH_US[usize::from((head[4] >> 4) & 3)]);
 
     let mpd = pick_mpd(&world.mpds, head[0], head[1], head[2], &mut rest);
-    let publish = broadcast_dash::Mpd::parse(&mpd, &test_harness::limits::dash())
+    let publish = broadcast_dash::Mpd::parse_with(&mpd, &test_harness::limits::dash())
         .ok()
         .and_then(|m| m.publish_time)
         .map(|t| t.as_microsecond())
@@ -428,17 +429,14 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     if head[7] & 1 != 0 {
-        let _ = session.set_credentials(Instant::from_micros(0), Credentials::new("user", "pass"));
+        let _ = session.set_credentials(Credentials::new("user", "pass"), Instant::from_micros(0));
     }
     let give_clock = |session: &mut Session, now: u64, skew: i64| {
         let unix = publish
             .saturating_add(i64::try_from(now).unwrap_or(0))
             .saturating_add(skew);
         let read = i64::try_from(unix.max(0)).unwrap_or(i64::MAX);
-        session.set_wall_clock(
-            Instant::from_micros(now),
-            jiff::Timestamp::from_microsecond(read).unwrap_or(jiff::Timestamp::UNIX_EPOCH),
-        );
+        session.set_wall_clock(jiff::Timestamp::from_microsecond(read).unwrap_or(jiff::Timestamp::UNIX_EPOCH), Instant::from_micros(now),);
     };
     match head[5] % 4 {
         1 => give_clock(&mut session, 0, 0),
@@ -478,13 +476,10 @@ fuzz_target!(|data: &[u8]| {
         }
         match pick % 16 {
             0 => {
-                let _ = session.select_variant(Instant::from_micros(now), usize::from(aux % 4));
+                let _ = session.select_variant(usize::from(aux % 4), Instant::from_micros(now));
             }
             1 => {
-                let _ = session.select_audio_rendition(
-                    Instant::from_micros(now),
-                    Some(usize::from(aux % 3)).filter(|_| aux % 5 != 0),
-                );
+                let _ = session.select_audio_rendition(Some(usize::from(aux % 3)).filter(|_| aux % 5 != 0), Instant::from_micros(now),);
             }
             2 => session.reconnect(Instant::from_micros(now)),
             3 if aux == u8::MAX => {

@@ -8,6 +8,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- `Link`, `CallerLink` and `FileCc` take the caller's clock as `broadcast_core::stage::Instant` (`Link::new`, `connect`, `on_datagram`, `on_owned_datagram`, `poll`, `poll_io`, `flush`, `send`, `shutdown_datagram`, `next_paced_send_wait`, `FileCc::on_ack`) instead of `now_us: u64`; `next_deadline_us(now_us) -> Option<u64>` is `next_deadline(now) -> Option<Instant>`, `Link::next_ack_us` is `next_ack` (`Option<Instant>`), `Link::epoch_us` is `epoch` (`Instant`), and `arq::Receiver::next_timeout` is `next_deadline`. `FileCc::on_ack` takes its clock last.
+- `HandshakeExtensionFlags`, `HandshakeExtensionMessageFlags` and `GroupFlags` keep their bits private: build with `new(bits)`, read with `get()`.
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `link::PACING_BURST_CAP` is replaced by `arq::SenderBounds::pacing_burst_packets`, `TsbpdScheduler::new` takes `max_pending_skips` (the link passes `ReceiverBounds::max_pending_skips`), and `io::IoConfig::new` takes `send_channel_capacity` (was the private `SEND_CHANNEL_CAPACITY`, 1024). `FileCc` holds its `MAX_BW` as a `livecc::MaxBwConfig` (#4583).
 

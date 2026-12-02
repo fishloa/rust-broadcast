@@ -195,14 +195,14 @@ pub const DEFAULT_INPUT_KIND: &str = "unknown";
 /// [`crate::source::report_driver_progress`]) publishes here, so egress
 /// resolves every route uniformly through [`RouteHandle::resolve_program`].
 ///
-/// A single named constant rather than a bare `ProgramId(0)` scattered across
+/// A single named constant rather than a bare `ProgramId::new(0)` scattered across
 /// call sites: this is the SPTS default. Resolving a request to a
 /// *non-default* program (MPTS: N programs on one route) is the addressing
 /// question this module's own doc records the options for (issue #805 task
 /// 6) — when a selector is added, this constant becomes just the fallback a
 /// request with no explicit program selector resolves to, not something
 /// every call site independently hardcodes.
-pub(crate) const SPTS_PROGRAM_ID: ProgramId = ProgramId(0);
+pub(crate) const SPTS_PROGRAM_ID: ProgramId = ProgramId::new(0);
 
 /// This route's ingest health — distinct from
 /// [`media_plane::ingress::HealthState`] (generic over one session's own
@@ -3426,9 +3426,9 @@ mod program_registry_tests {
                 .with_window_segments(4),
         );
         let trunk = test_trunk();
-        route.publish_program(ProgramId(1), Arc::clone(&trunk));
+        route.publish_program(ProgramId::new(1), Arc::clone(&trunk));
 
-        match route.resolve_program(ProgramId(1)) {
+        match route.resolve_program(ProgramId::new(1)) {
             ProgramResolution::Found(resolved) => {
                 assert_eq!(Arc::as_ptr(&resolved.trunk()), Arc::as_ptr(&trunk));
             }
@@ -3456,7 +3456,7 @@ mod program_registry_tests {
                 .with_part_target(std::time::Duration::from_millis(500))
                 .with_window_segments(4),
         );
-        let result = route.resolve_program(ProgramId(1));
+        let result = route.resolve_program(ProgramId::new(1));
         assert!(
             matches!(result, ProgramResolution::NotYetAnnounced),
             "expected NotYetAnnounced with an empty registry"
@@ -3480,9 +3480,9 @@ mod program_registry_tests {
                 .with_part_target(std::time::Duration::from_millis(500))
                 .with_window_segments(4),
         );
-        route.publish_program(ProgramId(1), test_trunk());
+        route.publish_program(ProgramId::new(1), test_trunk());
 
-        let result = route.resolve_program(ProgramId(2));
+        let result = route.resolve_program(ProgramId::new(2));
         assert!(
             matches!(result, ProgramResolution::NotFound),
             "expected NotFound: program 2 was never published, but program 1 was"
@@ -3509,14 +3509,14 @@ mod program_registry_tests {
         );
         let trunk_a = test_trunk();
         let trunk_b = test_trunk();
-        route.publish_program(ProgramId(1), Arc::clone(&trunk_a));
-        route.publish_program(ProgramId(2), Arc::clone(&trunk_b));
+        route.publish_program(ProgramId::new(1), Arc::clone(&trunk_a));
+        route.publish_program(ProgramId::new(2), Arc::clone(&trunk_b));
 
-        let first = match route.resolve_program(ProgramId(1)) {
+        let first = match route.resolve_program(ProgramId::new(1)) {
             ProgramResolution::Found(s) => s,
             _ => panic!("expected ProgramResolution::Found for program 1"),
         };
-        let second = match route.resolve_program(ProgramId(2)) {
+        let second = match route.resolve_program(ProgramId::new(2)) {
             ProgramResolution::Found(s) => s,
             _ => panic!("expected ProgramResolution::Found for program 2"),
         };
@@ -3542,10 +3542,10 @@ mod program_registry_tests {
         );
         let trunk_a = test_trunk();
         let trunk_b = test_trunk();
-        route.publish_program(ProgramId(1), Arc::clone(&trunk_a));
-        route.publish_program(ProgramId(1), Arc::clone(&trunk_b));
+        route.publish_program(ProgramId::new(1), Arc::clone(&trunk_a));
+        route.publish_program(ProgramId::new(1), Arc::clone(&trunk_b));
 
-        match route.resolve_program(ProgramId(1)) {
+        match route.resolve_program(ProgramId::new(1)) {
             ProgramResolution::Found(resolved) => {
                 assert_eq!(
                     Arc::as_ptr(&resolved.trunk()),
@@ -3569,10 +3569,10 @@ mod program_registry_tests {
                 .with_window_segments(4),
         );
         let trunk = test_trunk();
-        route.publish_program(ProgramId(1), Arc::clone(&trunk));
+        route.publish_program(ProgramId::new(1), Arc::clone(&trunk));
         assert!(
             matches!(
-                route.resolve_program(ProgramId(1)),
+                route.resolve_program(ProgramId::new(1)),
                 ProgramResolution::NotYetAnnounced | ProgramResolution::NotFound
             ),
             "an unservable route must not publish the program"
@@ -3599,12 +3599,12 @@ mod program_registry_tests {
         );
         let trunk_a = test_trunk();
         let trunk_b = test_trunk();
-        route.publish_program(ProgramId(1), Arc::clone(&trunk_a));
+        route.publish_program(ProgramId::new(1), Arc::clone(&trunk_a));
 
-        route.release_program(ProgramId(1), &trunk_a);
-        route.publish_program(ProgramId(1), Arc::clone(&trunk_b));
+        route.release_program(ProgramId::new(1), &trunk_a);
+        route.publish_program(ProgramId::new(1), Arc::clone(&trunk_b));
 
-        match route.resolve_program(ProgramId(1)) {
+        match route.resolve_program(ProgramId::new(1)) {
             ProgramResolution::Found(resolved) => {
                 assert_eq!(
                     Arc::as_ptr(&resolved.trunk()),
@@ -3634,16 +3634,16 @@ mod program_registry_tests {
                 .with_part_target(std::time::Duration::from_millis(500))
                 .with_window_segments(4),
         );
-        let first_trunk = route.publish_new_program(ProgramId(1));
-        route.add_segment(ProgramId(1), info(1)).expect("add");
-        route.add_segment(ProgramId(1), info(2)).expect("add");
-        let before = route.ll_hls(ProgramId(1)).expect("origin");
+        let first_trunk = route.publish_new_program(ProgramId::new(1));
+        route.add_segment(ProgramId::new(1), info(1)).expect("add");
+        route.add_segment(ProgramId::new(1), info(2)).expect("add");
+        let before = route.ll_hls(ProgramId::new(1)).expect("origin");
         assert_eq!(before.next_media_sequence().value(), 3);
 
-        route.release_program(ProgramId(1), &first_trunk);
-        route.publish_new_program(ProgramId(1));
-        route.add_segment(ProgramId(1), info(1)).expect("add");
-        let after = route.ll_hls(ProgramId(1)).expect("replacement origin");
+        route.release_program(ProgramId::new(1), &first_trunk);
+        route.publish_new_program(ProgramId::new(1));
+        route.add_segment(ProgramId::new(1), info(1)).expect("add");
+        let after = route.ll_hls(ProgramId::new(1)).expect("replacement origin");
         // Run 1's open segment (number 3) is skipped: the first segment of the
         // replacement is shown as 4.
         assert_eq!(after.next_media_sequence().value(), 5);
@@ -3700,7 +3700,7 @@ mod program_registry_tests {
             "with no program yet, the archive floor is the only floor"
         );
         route.publish_new_service(SPTS_PROGRAM_ID, 0x0601);
-        route.publish_new_service(ProgramId(2), 1538);
+        route.publish_new_service(ProgramId::new(2), 1538);
         assert_eq!(
             route.media_sequence_floors(),
             BTreeMap::from([
@@ -3732,10 +3732,10 @@ mod program_registry_tests {
     fn a_rival_publisher_does_not_take_over_the_program() {
         let route = RouteHandle::new(RouteConfig::default());
         let first = test_trunk();
-        route.publish_program(ProgramId(1), Arc::clone(&first));
+        route.publish_program(ProgramId::new(1), Arc::clone(&first));
         let rival = test_trunk();
-        route.publish_program(ProgramId(1), Arc::clone(&rival));
-        let serving = route.serving(ProgramId(1)).expect("program published");
+        route.publish_program(ProgramId::new(1), Arc::clone(&rival));
+        let serving = route.serving(ProgramId::new(1)).expect("program published");
         assert!(
             Arc::ptr_eq(&serving.trunk(), &first),
             "the rival publisher took over a program already being received"
@@ -3881,18 +3881,19 @@ mod program_registry_tests {
         };
         let replace = |old_init: Vec<u8>, new_init: Vec<u8>| {
             let old = route();
-            old.publish_new_program(ProgramId(1));
-            old.set_init(ProgramId(1), old_init);
-            old.add_segment(ProgramId(1), info(1, 0x11)).expect("add");
+            old.publish_new_program(ProgramId::new(1));
+            old.set_init(ProgramId::new(1), old_init);
+            old.add_segment(ProgramId::new(1), info(1, 0x11))
+                .expect("add");
             let successor = route();
             successor.continue_from(&old);
-            successor.publish_new_program(ProgramId(1));
-            successor.set_init(ProgramId(1), new_init);
+            successor.publish_new_program(ProgramId::new(1));
+            successor.set_init(ProgramId::new(1), new_init);
             successor
-                .add_segment(ProgramId(1), info(1, 0x21))
+                .add_segment(ProgramId::new(1), info(1, 0x21))
                 .expect("add");
             let generation = successor
-                .window_segments(ProgramId(1))
+                .window_segments(ProgramId::new(1))
                 .first()
                 .map(|segment| segment.init_generation.value());
             (old, successor, generation)
@@ -3905,7 +3906,7 @@ mod program_registry_tests {
             "identical bytes stay in the generation the viewer already has"
         );
         let init_url = |route: &RouteHandle| {
-            advertised_names(route, ProgramId(1))
+            advertised_names(route, ProgramId::new(1))
                 .into_iter()
                 .find(|name| name.starts_with("init"))
                 .unwrap_or_else(|| panic!("no init in the playlist"))
@@ -3922,7 +3923,7 @@ mod program_registry_tests {
             init_url(&changed),
             "a new generation is a new init URL"
         );
-        let urls = advertised_names(&changed, ProgramId(1));
+        let urls = advertised_names(&changed, ProgramId::new(1));
         assert_eq!(
             urls.iter().filter(|name| name.starts_with("init")).count(),
             1,
@@ -3945,17 +3946,23 @@ mod program_registry_tests {
                 .with_part_target(std::time::Duration::from_millis(500))
                 .with_window_segments(8),
         );
-        route.publish_new_program(ProgramId(1));
-        route.set_init(ProgramId(1), vec![0xA1; 4]);
-        route.add_segment(ProgramId(1), info(1, 0x11)).expect("add");
+        route.publish_new_program(ProgramId::new(1));
+        route.set_init(ProgramId::new(1), vec![0xA1; 4]);
+        route
+            .add_segment(ProgramId::new(1), info(1, 0x11))
+            .expect("add");
         route.set_init_from(
-            ProgramId(1),
+            ProgramId::new(1),
             vec![0xB2; 4],
             media_plane::ids::SegmentSeq::new(3),
         );
-        route.add_segment(ProgramId(1), info(2, 0x12)).expect("add");
-        route.add_segment(ProgramId(1), info(3, 0x13)).expect("add");
-        let names = advertised_names(&route, ProgramId(1));
+        route
+            .add_segment(ProgramId::new(1), info(2, 0x12))
+            .expect("add");
+        route
+            .add_segment(ProgramId::new(1), info(3, 0x13))
+            .expect("add");
+        let names = advertised_names(&route, ProgramId::new(1));
         let maps: Vec<&String> = names.iter().filter(|n| n.starts_with("init")).collect();
         let segment_names: Vec<&String> = names.iter().filter(|n| n.starts_with("seg")).collect();
         assert_eq!(segment_names.len(), 3, "{names:?}");
@@ -3992,12 +3999,14 @@ mod program_registry_tests {
                 .with_part_target(std::time::Duration::from_millis(500))
                 .with_window_segments(4),
         );
-        let t1 = p1.publish_new_program(ProgramId(1));
-        p1.set_init(ProgramId(1), vec![0xA1; 4]);
-        p1.add_segment(ProgramId(1), info(1, 0x11)).expect("add");
-        p1.add_segment(ProgramId(1), info(2, 0x12)).expect("add");
+        let t1 = p1.publish_new_program(ProgramId::new(1));
+        p1.set_init(ProgramId::new(1), vec![0xA1; 4]);
+        p1.add_segment(ProgramId::new(1), info(1, 0x11))
+            .expect("add");
+        p1.add_segment(ProgramId::new(1), info(2, 0x12))
+            .expect("add");
         p1.add_part(
-            ProgramId(1),
+            ProgramId::new(1),
             transmux::ll_hls::PartInfo::new(
                 vec![0x13; 4],
                 Duration::from_millis(500),
@@ -4006,7 +4015,7 @@ mod program_registry_tests {
             )
             .with_independent(true),
         );
-        let names1 = advertised_names(&p1, ProgramId(1));
+        let names1 = advertised_names(&p1, ProgramId::new(1));
         assert!(names1.iter().any(|n| n.starts_with("part-")), "{names1:?}");
 
         // "Process" 2: same numbers from scratch, different init.
@@ -4016,12 +4025,14 @@ mod program_registry_tests {
                 .with_part_target(std::time::Duration::from_millis(500))
                 .with_window_segments(4),
         );
-        p2.publish_new_program(ProgramId(1));
-        p2.set_init(ProgramId(1), vec![0xB2; 4]);
-        p2.add_segment(ProgramId(1), info(1, 0x21)).expect("add");
-        p2.add_segment(ProgramId(1), info(2, 0x22)).expect("add");
+        p2.publish_new_program(ProgramId::new(1));
+        p2.set_init(ProgramId::new(1), vec![0xB2; 4]);
+        p2.add_segment(ProgramId::new(1), info(1, 0x21))
+            .expect("add");
+        p2.add_segment(ProgramId::new(1), info(2, 0x22))
+            .expect("add");
         p2.add_part(
-            ProgramId(1),
+            ProgramId::new(1),
             transmux::ll_hls::PartInfo::new(
                 vec![0x23; 4],
                 Duration::from_millis(500),
@@ -4030,19 +4041,20 @@ mod program_registry_tests {
             )
             .with_independent(true),
         );
-        let names2 = advertised_names(&p2, ProgramId(1));
+        let names2 = advertised_names(&p2, ProgramId::new(1));
         for n in &names2 {
             assert!(!names1.contains(n), "{n} advertised by both processes");
         }
 
         // A reconnect inside process 1: the old open segment (3) and its part
         // are not advertised again, under any name.
-        p1.release_program(ProgramId(1), &t1);
-        p1.publish_new_program(ProgramId(1));
-        p1.set_init(ProgramId(1), vec![0xC3; 4]);
-        p1.add_segment(ProgramId(1), info(1, 0x31)).expect("add");
+        p1.release_program(ProgramId::new(1), &t1);
+        p1.publish_new_program(ProgramId::new(1));
+        p1.set_init(ProgramId::new(1), vec![0xC3; 4]);
+        p1.add_segment(ProgramId::new(1), info(1, 0x31))
+            .expect("add");
         p1.add_part(
-            ProgramId(1),
+            ProgramId::new(1),
             transmux::ll_hls::PartInfo::new(
                 vec![0x32; 4],
                 Duration::from_millis(500),
@@ -4051,7 +4063,7 @@ mod program_registry_tests {
             )
             .with_independent(true),
         );
-        let names3 = advertised_names(&p1, ProgramId(1));
+        let names3 = advertised_names(&p1, ProgramId::new(1));
         for n in &names3 {
             assert!(!names1.contains(n), "{n} reissued after the reconnect");
         }
@@ -4075,12 +4087,12 @@ mod program_registry_tests {
         );
         let trunk_a = test_trunk();
         let trunk_b = test_trunk();
-        route.publish_program(ProgramId(1), Arc::clone(&trunk_a));
-        route.publish_program(ProgramId(1), Arc::clone(&trunk_b)); // rejected
+        route.publish_program(ProgramId::new(1), Arc::clone(&trunk_a));
+        route.publish_program(ProgramId::new(1), Arc::clone(&trunk_b)); // rejected
 
-        route.release_program(ProgramId(1), &trunk_b);
+        route.release_program(ProgramId::new(1), &trunk_b);
 
-        match route.resolve_program(ProgramId(1)) {
+        match route.resolve_program(ProgramId::new(1)) {
             ProgramResolution::Found(resolved) => {
                 assert_eq!(
                     Arc::as_ptr(&resolved.trunk()),
@@ -4109,7 +4121,7 @@ mod program_registry_tests {
     /// `SPTS_PROGRAM_ID` regardless of the `program` argument passed in (i.e.
     /// `self.serving(SPTS_PROGRAM_ID)` instead of `self.serving(program)`)
     /// makes this test fail — but at the **first** assertion, not the second:
-    /// this test uses `ProgramId(1)`/`ProgramId(2)` (never `ProgramId(0)` ==
+    /// this test uses `ProgramId::new(1)`/`ProgramId::new(2)` (never `ProgramId::new(0)` ==
     /// `SPTS_PROGRAM_ID`), so the mutated `set_init` resolves a program that
     /// was never published at all, and *both* `set_init` calls silently no-op
     /// (logged, not panicking — see this method's own doc). The first
@@ -4129,8 +4141,8 @@ mod program_registry_tests {
                 .with_part_target(std::time::Duration::from_millis(500))
                 .with_window_segments(8),
         );
-        let program_a = ProgramId(1);
-        let program_b = ProgramId(2);
+        let program_a = ProgramId::new(1);
+        let program_b = ProgramId::new(2);
 
         route.publish_new_program(program_a);
         route.publish_new_program(program_b);
@@ -4214,7 +4226,7 @@ mod program_registry_tests {
                 .with_window_segments(4),
         );
         assert!(matches!(
-            route.resolve_program(ProgramId(7)),
+            route.resolve_program(ProgramId::new(7)),
             ProgramResolution::NotYetAnnounced
         ));
     }
@@ -4246,7 +4258,7 @@ mod program_registry_tests {
                 .with_window_segments(4),
         );
         let err = route
-            .add_segment(ProgramId(9), seg(1, Duration::from_secs(2)))
+            .add_segment(ProgramId::new(9), seg(1, Duration::from_secs(2)))
             .expect_err("add_segment for a never-published program must return an error");
         assert!(matches!(err, AddSegmentError::ProgramNotPublished));
     }
@@ -5162,7 +5174,7 @@ mod program_registry_tests {
 
     fn publish_services(route: &RouteHandle, services: &[u16]) {
         for (ordinal, service) in services.iter().enumerate() {
-            let program = ProgramId(u32::try_from(ordinal).expect("ordinal"));
+            let program = ProgramId::new(u32::try_from(ordinal).expect("ordinal"));
             route.publish_new_service(program, *service);
             route.set_init(program, vec![0xAA; 4]);
         }
@@ -5173,7 +5185,7 @@ mod program_registry_tests {
             .iter()
             .position(|s| *s == service)
             .expect("service");
-        let program = ProgramId(u32::try_from(ordinal).expect("ordinal"));
+        let program = ProgramId::new(u32::try_from(ordinal).expect("ordinal"));
         let byte = u8::try_from(service & 0xFF).expect("byte");
         route
             .add_segment(program, program_seg(seq, byte))
@@ -5220,7 +5232,7 @@ mod program_registry_tests {
         route.drain_dvr().await;
         let titles: Vec<(u16, Option<String>)> = (0..3)
             .map(|ordinal| {
-                let serving = route.serving(ProgramId(ordinal)).expect("published");
+                let serving = route.serving(ProgramId::new(ordinal)).expect("published");
                 let guard = serving.dvr.lock();
                 let programme = guard
                     .as_ref()
@@ -5348,8 +5360,8 @@ mod program_registry_tests {
         }
         route.drain_dvr().await;
         let services = [SERVICE_A, SERVICE_B];
-        route.publish_new_service(ProgramId(1), SERVICE_B);
-        route.set_init(ProgramId(1), vec![0xAA; 4]);
+        route.publish_new_service(ProgramId::new(1), SERVICE_B);
+        route.set_init(ProgramId::new(1), vec![0xAA; 4]);
         for seq in 3..=4 {
             add_service_segment(&route, &services, SERVICE_A, seq);
         }
@@ -5381,10 +5393,10 @@ mod program_registry_tests {
             add_service_segment(&route, &early, service, 1);
         }
         route.drain_dvr().await;
-        route.publish_new_service(ProgramId(2), SERVICE_B);
-        route.set_init(ProgramId(2), vec![0xAA; 4]);
+        route.publish_new_service(ProgramId::new(2), SERVICE_B);
+        route.set_init(ProgramId::new(2), vec![0xAA; 4]);
         route
-            .add_segment(ProgramId(2), program_seg(1, 0x02))
+            .add_segment(ProgramId::new(2), program_seg(1, 0x02))
             .expect("add_segment");
         route.drain_dvr().await;
         assert_eq!(archive_dirs(&tmp), ["rl", "rl@1538", "rl@1539"]);
@@ -5413,7 +5425,7 @@ mod program_registry_tests {
         let services = [SERVICE_B, SERVICE_C];
         publish_services(&new, &services);
         assert_eq!(
-            new.serving(ProgramId(0)).expect("published").archive(),
+            new.serving(ProgramId::new(0)).expect("published").archive(),
             Some(crate::dvr::ProgramArchive::Program(SERVICE_B))
         );
         for seq in 1..=2 {
@@ -5438,7 +5450,7 @@ mod program_registry_tests {
             add_service_segment(&route, &[SERVICE_B], SERVICE_B, seq);
         }
         let services = [SERVICE_B, SERVICE_C];
-        route.publish_new_service(ProgramId(1), SERVICE_C);
+        route.publish_new_service(ProgramId::new(1), SERVICE_C);
         add_service_segment(&route, &services, SERVICE_B, 4);
         route.drain_dvr().await;
         assert_eq!(
@@ -5464,9 +5476,9 @@ mod program_registry_tests {
         }
         route.drain_dvr().await;
         let services = [SERVICE_B, SERVICE_C];
-        route.publish_new_service(ProgramId(1), SERVICE_C);
+        route.publish_new_service(ProgramId::new(1), SERVICE_C);
         add_service_segment(&route, &services, SERVICE_B, 3);
-        route.set_init(ProgramId(0), vec![0xBB; 4]);
+        route.set_init(ProgramId::new(0), vec![0xBB; 4]);
         add_service_segment(&route, &services, SERVICE_B, 4);
         route.drain_dvr().await;
         let scan = crate::testutil::scan_archive(&tmp, "pi@1538", Container::Fmp4);
@@ -5497,7 +5509,7 @@ mod program_registry_tests {
         add_service_segment(&route, &[SERVICE_B], SERVICE_B, 1);
         route.drain_dvr().await;
         let services = [SERVICE_B, SERVICE_C];
-        route.publish_new_service(ProgramId(1), SERVICE_C);
+        route.publish_new_service(ProgramId::new(1), SERVICE_C);
         add_service_segment(&route, &services, SERVICE_B, 2);
         route.drain_dvr().await;
         assert_eq!(archived_bytes(&tmp, "pf@1538"), [(1, 0x02), (2, 0x02)]);
@@ -5520,7 +5532,7 @@ mod program_registry_tests {
         }
         route.drain_dvr().await;
         for ordinal in 0..2 {
-            let program = ProgramId(ordinal);
+            let program = ProgramId::new(ordinal);
             let trunk = Arc::clone(&route.serving(program).expect("published").trunk);
             route.release_program(program, &trunk);
         }
@@ -5662,8 +5674,8 @@ mod program_registry_tests {
         let tmp = dvr_test_dir("mpts-unnumbered");
         let route = mpts_route(&tmp, "ru", None);
         route.publish_new_program(SPTS_PROGRAM_ID);
-        route.publish_new_program(ProgramId(1));
-        let unnumbered = route.serving(ProgramId(1)).expect("published");
+        route.publish_new_program(ProgramId::new(1));
+        let unnumbered = route.serving(ProgramId::new(1)).expect("published");
         assert!(!unnumbered.dvr_recording.load(Ordering::SeqCst));
         assert!(
             route
@@ -5699,7 +5711,7 @@ mod program_registry_tests {
             route.drain_dvr().await;
         }
         for (seq, init) in [(1, 0xB0), (2, 0xB1), (3, 0xB2)] {
-            route.set_init(ProgramId(1), vec![init; 4]);
+            route.set_init(ProgramId::new(1), vec![init; 4]);
             add_service_segment(&route, &services, SERVICE_B, seq);
             route.drain_dvr().await;
         }
@@ -6208,9 +6220,9 @@ mod program_registry_tests {
                 .with_window_segments(4),
         ));
         let high = test_trunk();
-        route.publish_program(ProgramId(5), Arc::clone(&high));
+        route.publish_program(ProgramId::new(5), Arc::clone(&high));
         let low = test_trunk();
-        route.publish_program(ProgramId(2), Arc::clone(&low));
+        route.publish_program(ProgramId::new(2), Arc::clone(&low));
         let first = route.await_first_trunk().await;
         assert!(Arc::ptr_eq(&first, &low), "program 2 is the first program");
 
@@ -6228,9 +6240,9 @@ mod program_registry_tests {
             tokio::spawn(async move { route.await_trunk_change(&low).await })
         };
         // The source reconnects: slot released, a fresh Trunk takes over.
-        route.release_program(ProgramId(2), &low);
+        route.release_program(ProgramId::new(2), &low);
         let replacement = test_trunk();
-        route.publish_program(ProgramId(2), Arc::clone(&replacement));
+        route.publish_program(ProgramId::new(2), Arc::clone(&replacement));
         let seen = tokio::time::timeout(std::time::Duration::from_secs(10), waiter)
             .await
             .expect("the wait completes after the replacement")

@@ -218,7 +218,7 @@ impl<'a> Parse<'a> for AVCDecoderConfigurationRecord {
         let mut sps = Vec::with_capacity(num_sps);
         for _ in 0..num_sps {
             let nalu = read_nalu_16(&mut cursor, "SPS")?;
-            sps.push(AvcSps(nalu));
+            sps.push(AvcSps::new(nalu));
         }
 
         // numOfPictureParameterSets (8)
@@ -228,7 +228,7 @@ impl<'a> Parse<'a> for AVCDecoderConfigurationRecord {
         let mut pps = Vec::with_capacity(num_pps);
         for _ in 0..num_pps {
             let nalu = read_nalu_16(&mut cursor, "PPS")?;
-            pps.push(AvcPps(nalu));
+            pps.push(AvcPps::new(nalu));
         }
 
         // High-profile extensions (optional, for profile 100/110/122/244).
@@ -272,7 +272,7 @@ impl<'a> Parse<'a> for AVCDecoderConfigurationRecord {
             sps_ext = Vec::with_capacity(num_sps_ext);
             for _ in 0..num_sps_ext {
                 let nalu = read_nalu_16(&mut cursor, "SPSExt")?;
-                sps_ext.push(AvcSpsExt(nalu));
+                sps_ext.push(AvcSpsExt::new(nalu));
             }
         }
 
@@ -299,11 +299,11 @@ impl Serialize for AVCDecoderConfigurationRecord {
         let mut len = RECORD_FIXED_HEADER_LEN;
         // SPS: each has 2-byte length prefix + data
         for sps in &self.sps {
-            len += NAL_LENGTH_PREFIX_LEN + sps.0.len();
+            len += NAL_LENGTH_PREFIX_LEN + sps.get().len();
         }
         len += 1; // numPPS
         for pps in &self.pps {
-            len += NAL_LENGTH_PREFIX_LEN + pps.0.len();
+            len += NAL_LENGTH_PREFIX_LEN + pps.get().len();
         }
         // High-profile ext: emit it iff it was actually present (`chroma_format
         // .is_some()`), not merely because the profile allows it — a
@@ -313,7 +313,7 @@ impl Serialize for AVCDecoderConfigurationRecord {
         if self.chroma_format.is_some() {
             len += HIGH_PROFILE_TRAILER_LEN;
             for sps_ext in &self.sps_ext {
-                len += NAL_LENGTH_PREFIX_LEN + sps_ext.0.len();
+                len += NAL_LENGTH_PREFIX_LEN + sps_ext.get().len();
             }
         }
         len
@@ -356,11 +356,11 @@ impl Serialize for AVCDecoderConfigurationRecord {
 
         // SPS array
         for sps in &self.sps {
-            let len = broadcast_core::len::fit_u16(sps.0.len(), "sps NALU length")?;
+            let len = broadcast_core::len::fit_u16(sps.get().len(), "sps NALU length")?;
             buf[cursor..cursor + NAL_LENGTH_PREFIX_LEN].copy_from_slice(&len.to_be_bytes());
             cursor += NAL_LENGTH_PREFIX_LEN;
-            buf[cursor..cursor + sps.0.len()].copy_from_slice(&sps.0);
-            cursor += sps.0.len();
+            buf[cursor..cursor + sps.get().len()].copy_from_slice(sps.get());
+            cursor += sps.get().len();
         }
 
         // numOfPictureParameterSets
@@ -370,11 +370,11 @@ impl Serialize for AVCDecoderConfigurationRecord {
 
         // PPS array
         for pps in &self.pps {
-            let len = broadcast_core::len::fit_u16(pps.0.len(), "pps NALU length")?;
+            let len = broadcast_core::len::fit_u16(pps.get().len(), "pps NALU length")?;
             buf[cursor..cursor + NAL_LENGTH_PREFIX_LEN].copy_from_slice(&len.to_be_bytes());
             cursor += NAL_LENGTH_PREFIX_LEN;
-            buf[cursor..cursor + pps.0.len()].copy_from_slice(&pps.0);
-            cursor += pps.0.len();
+            buf[cursor..cursor + pps.get().len()].copy_from_slice(pps.get());
+            cursor += pps.get().len();
         }
 
         // High-profile ext — mirrors `serialized_len`'s presence gate above:
@@ -405,11 +405,11 @@ impl Serialize for AVCDecoderConfigurationRecord {
 
             // SPSExt array
             for sps_ext in &self.sps_ext {
-                let len = broadcast_core::len::fit_u16(sps_ext.0.len(), "sps_ext NALU length")?;
+                let len = broadcast_core::len::fit_u16(sps_ext.get().len(), "sps_ext NALU length")?;
                 buf[cursor..cursor + NAL_LENGTH_PREFIX_LEN].copy_from_slice(&len.to_be_bytes());
                 cursor += NAL_LENGTH_PREFIX_LEN;
-                buf[cursor..cursor + sps_ext.0.len()].copy_from_slice(&sps_ext.0);
-                cursor += sps_ext.0.len();
+                buf[cursor..cursor + sps_ext.get().len()].copy_from_slice(sps_ext.get());
+                cursor += sps_ext.get().len();
             }
         }
 
@@ -539,9 +539,9 @@ mod tests {
         assert_eq!(record.level_indication, 0x1E);
         assert_eq!(record.length_size_minus_one, 3);
         assert_eq!(record.sps.len(), 1);
-        assert_eq!(record.sps[0].0, [0x67, 0x42, 0x00, 0x1E, 0xAB, 0x40]);
+        assert_eq!(record.sps[0].get(), [0x67, 0x42, 0x00, 0x1E, 0xAB, 0x40]);
         assert_eq!(record.pps.len(), 1);
-        assert_eq!(record.pps[0].0, [0x68, 0xCE, 0x3C, 0x80]);
+        assert_eq!(record.pps[0].get(), [0x68, 0xCE, 0x3C, 0x80]);
         assert!(record.chroma_format.is_none());
         assert!(record.bit_depth_luma_minus8.is_none());
         assert!(record.bit_depth_chroma_minus8.is_none());
@@ -592,7 +592,7 @@ mod tests {
         assert_eq!(record.bit_depth_luma_minus8, Some(0));
         assert_eq!(record.bit_depth_chroma_minus8, Some(0));
         assert_eq!(record.sps_ext.len(), 1);
-        assert_eq!(record.sps_ext[0].0, [0xF0, 0x00, 0x10]);
+        assert_eq!(record.sps_ext[0].get(), [0xF0, 0x00, 0x10]);
 
         let serialized = record.try_to_bytes().unwrap();
         assert_eq!(serialized, body, "high-profile avcC round-trip");
@@ -845,7 +845,7 @@ mod tests {
     /// `len_prefix == 0`, no error). Fixed code must reject it instead.
     #[test]
     fn oversized_sps_nalu_length_errors() {
-        let rec = base_record(alloc::vec![AvcSps(alloc::vec![0xAAu8; 65536])]);
+        let rec = base_record(alloc::vec![AvcSps::new(alloc::vec![0xAAu8; 65536])]);
         let err = rec.try_to_bytes().unwrap_err();
         assert!(
             matches!(
@@ -863,12 +863,12 @@ mod tests {
     /// round-trips.
     #[test]
     fn max_sps_nalu_length_round_trips() {
-        let rec = base_record(alloc::vec![AvcSps(alloc::vec![0xAAu8; 65535])]);
+        let rec = base_record(alloc::vec![AvcSps::new(alloc::vec![0xAAu8; 65535])]);
         let bytes = rec.try_to_bytes().unwrap();
         let len_prefix = u16::from_be_bytes([bytes[6], bytes[7]]);
         assert_eq!(len_prefix, 65535);
         let parsed = AVCDecoderConfigurationRecord::parse(&bytes).unwrap();
-        assert_eq!(parsed.sps[0].0.len(), 65535);
+        assert_eq!(parsed.sps[0].get().len(), 65535);
     }
 
     /// A 32-entry SPS array cannot fit the 5-bit `numOfSequenceParameterSets`
@@ -877,7 +877,7 @@ mod tests {
     /// emitted (misframed output with `Ok`).
     #[test]
     fn too_many_sps_entries_errors() {
-        let sps: Vec<AvcSps> = (0..32).map(|_| AvcSps(alloc::vec![0x67])).collect();
+        let sps: Vec<AvcSps> = (0..32).map(|_| AvcSps::new(alloc::vec![0x67])).collect();
         let rec = base_record(sps);
         let err = rec.try_to_bytes().unwrap_err();
         assert!(
@@ -896,7 +896,7 @@ mod tests {
     /// serializes and round-trips.
     #[test]
     fn max_sps_entries_round_trips() {
-        let sps: Vec<AvcSps> = (0..31).map(|_| AvcSps(alloc::vec![0x67])).collect();
+        let sps: Vec<AvcSps> = (0..31).map(|_| AvcSps::new(alloc::vec![0x67])).collect();
         let rec = base_record(sps);
         let bytes = rec.try_to_bytes().unwrap();
         let parsed = AVCDecoderConfigurationRecord::parse(&bytes).unwrap();

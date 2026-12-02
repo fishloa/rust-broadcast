@@ -363,7 +363,7 @@ fn built_sections() -> Vec<(&'static str, Vec<u8>, bool)> {
                     Some(b"dvb://x"),
                     Some(loc(true)),
                     vec![LinkItem {
-                        language_code: LangCode(*b"eng"),
+                        language_code: LangCode::new(*b"eng"),
                         promotional_text: DvbText::new(b"hi"),
                     }],
                     true,
@@ -426,7 +426,7 @@ fn built_sections() -> Vec<(&'static str, Vec<u8>, bool)> {
     v.push((
         "MPE",
         ser(&MpeDatagramSection::new(
-            MacAddress([1, 2, 3, 4, 5, 6]),
+            MacAddress::new([1, 2, 3, 4, 5, 6]),
             0,
             0,
             &[0x45, 0, 0, 20],

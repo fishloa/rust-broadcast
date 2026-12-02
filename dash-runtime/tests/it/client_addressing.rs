@@ -42,13 +42,13 @@ fn a_segment_address_error_after_the_initial_plan_drops_the_track() {
         test_harness::dash::dash_config(),
         test_harness::dash::pull_limits(),
     ));
-    client.set_wall_clock(now(0), wall_unix(1_767_225_600 * 1_000_000));
+    client.set_wall_clock(wall_unix(1_767_225_600 * 1_000_000), now(0));
     let Some(Action::FetchMpd { url, .. }) = client.poll(now(0)) else {
         panic!("first action is the MPD")
     };
     assert_eq!(url.as_str(), DOC);
     let meta = ResponseMeta::at(now(0));
-    client.on_mpd_with(now(0), mpd.as_bytes(), &meta).unwrap();
+    client.on_mpd_with(mpd.as_bytes(), &meta, now(0)).unwrap();
 
     let mut dropped = false;
     let mut fatal = false;
@@ -103,13 +103,13 @@ fn an_init_lookup_plan_error_drops_the_track() {
         test_harness::dash::dash_config(),
         test_harness::dash::pull_limits(),
     ));
-    client.set_wall_clock(now(0), wall_unix(1_767_225_600 * 1_000_000));
+    client.set_wall_clock(wall_unix(1_767_225_600 * 1_000_000), now(0));
     let Some(Action::FetchMpd { url, .. }) = client.poll(now(0)) else {
         panic!("first action is the MPD")
     };
     assert_eq!(url.as_str(), DOC);
     let meta = ResponseMeta::at(now(0));
-    client.on_mpd_with(now(0), mpd.as_bytes(), &meta).unwrap();
+    client.on_mpd_with(mpd.as_bytes(), &meta, now(0)).unwrap();
 
     let mut dropped = false;
     let mut fatal = false;

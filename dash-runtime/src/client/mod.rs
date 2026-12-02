@@ -20,7 +20,7 @@
 //!   ([`DashClient::set_wall_clock`], `UTCTiming` through
 //!   [`Action::FetchUtcTiming`], or the response `Date` in [`ResponseMeta`]),
 //!   gates every request on the segment's availability, refreshes the MPD
-//!   and reports [`Output::ClockSynced`]; see `next_wake` for timers.
+//!   and reports [`Output::ClockSynced`]; see `next_deadline` for timers.
 //! * fMP4/CMAF segments only; encrypted, MPEG-2 TS, WebM, subtitle and
 //!   trick-mode sets are reported as [`Output::TrackDropped`], never
 //!   misplayed.

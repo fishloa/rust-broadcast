@@ -36,6 +36,36 @@ pub const HEVC_PPS_NUT: u8 = 34;
 /// H.265 `SUFFIX_SEI_NUT` — ITU-T H.265 Table 7-1 (type 40).
 pub const HEVC_SUFFIX_SEI_NUT: u8 = 40;
 
+macro_rules! nal_bytes {
+    ($($name:ident),+) => {$(
+        impl $name {
+            /// The NAL unit from its raw bytes.
+            #[must_use]
+            pub const fn new(bytes: Vec<u8>) -> Self {
+                Self(bytes)
+            }
+
+            /// The raw bytes, NAL header included.
+            #[must_use]
+            pub fn get(&self) -> &[u8] {
+                &self.0
+            }
+
+            /// The raw bytes, taken out of the NAL unit.
+            #[must_use]
+            pub fn into_inner(self) -> Vec<u8> {
+                self.0
+            }
+        }
+
+        impl From<Vec<u8>> for $name {
+            fn from(bytes: Vec<u8>) -> Self {
+                Self(bytes)
+            }
+        }
+    )+};
+}
+
 // ---------------------------------------------------------------------------
 // AVC: SPS, PPS, and SPSExt NAL units (sequenceParameterSetNALUnit)
 // ---------------------------------------------------------------------------
@@ -43,24 +73,26 @@ pub const HEVC_SUFFIX_SEI_NUT: u8 = 40;
 /// A single AVC sequence parameter set (SPS) NAL unit — raw bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
-pub struct AvcSps(pub Vec<u8>);
+pub struct AvcSps(Vec<u8>);
 
 /// A single AVC picture parameter set (PPS) NAL unit — raw bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
-pub struct AvcPps(pub Vec<u8>);
+pub struct AvcPps(Vec<u8>);
 
 /// A single AVC sequence parameter set extension NAL unit — raw bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
-pub struct AvcSpsExt(pub Vec<u8>);
+pub struct AvcSpsExt(Vec<u8>);
 
 /// One AVC NAL unit of an `AVCParameterSample` (ISO/IEC 14496-15:2017
 /// §5.4.3.2) — raw bytes, NAL header included: a parameter set or a declarative
 /// SEI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
-pub struct AvcNalUnit(pub Vec<u8>);
+pub struct AvcNalUnit(Vec<u8>);
+
+nal_bytes!(AvcSps, AvcPps, AvcSpsExt, AvcNalUnit, HevcNalUnit);
 
 // ---------------------------------------------------------------------------
 // HEVC: typed NAL array entry
@@ -71,15 +103,10 @@ pub struct AvcNalUnit(pub Vec<u8>);
 /// Equivalent to the per-array loop: `nalUnitLength + nalUnit`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
-pub struct HevcNalUnit(pub Vec<u8>);
+pub struct HevcNalUnit(Vec<u8>);
 
 impl HevcNalUnit {
     const LENGTH_FIELD_SIZE: usize = 2;
-
-    /// Build a new HEVC NAL unit from raw bytes.
-    pub fn new(data: Vec<u8>) -> Self {
-        Self(data)
-    }
 }
 
 impl Serialize for HevcNalUnit {

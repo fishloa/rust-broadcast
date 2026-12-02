@@ -66,7 +66,7 @@ impl<'a> Parse<'a> for SsuEventNameDescriptor<'a> {
             return Err(bad("text_length runs past descriptor end"));
         }
         Ok(Self {
-            language_code: LangCode(body[..LANG_LEN].try_into().unwrap_or_default()),
+            language_code: LangCode::new(body[..LANG_LEN].try_into().unwrap_or_default()),
             name: DvbText::new(&body[name_start..name_end]),
             text: DvbText::new(&body[text_start..text_end]),
             trailing: &body[text_end..],
@@ -85,7 +85,7 @@ impl Serialize for SsuEventNameDescriptor<'_> {
         let name_len = broadcast_core::len::fit_u8(self.name.len(), "name_length")?;
         let text_len = broadcast_core::len::fit_u8(self.text.len(), "text_length")?;
         write_descriptor_header(buf, TAG, len - HEADER_LEN)?;
-        buf[2..5].copy_from_slice(&self.language_code.0);
+        buf[2..5].copy_from_slice(&self.language_code.get());
         buf[HEADER_LEN + NAME_LENGTH_OFFSET] = name_len;
         let n_end = HEADER_LEN + NAME_START + self.name.len();
         buf[HEADER_LEN + NAME_START..n_end].copy_from_slice(self.name.raw());
@@ -114,7 +114,7 @@ mod tests {
             TAG, 12, b'f', b'r', b'e', 3, b'S', b'S', b'U', 4, b'M', b'a', b'j', b'!',
         ];
         let d = SsuEventNameDescriptor::parse(&bytes).unwrap();
-        assert_eq!(d.language_code, LangCode(*b"fre"));
+        assert_eq!(d.language_code, LangCode::new(*b"fre"));
         assert_eq!(d.name.raw(), b"SSU");
         assert_eq!(d.text.raw(), b"Maj!");
         assert!(d.trailing.is_empty());

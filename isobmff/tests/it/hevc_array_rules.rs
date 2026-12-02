@@ -47,7 +47,7 @@ fn array(completeness: bool, nal_unit_type: u8) -> HevcNalArray {
     HevcNalArray::new(
         completeness,
         nal_unit_type,
-        vec![HevcNalUnit(vec![nal_unit_type << 1, 0x01, 0xAA])],
+        vec![HevcNalUnit::new(vec![nal_unit_type << 1, 0x01, 0xAA])],
     )
 }
 

@@ -1,3 +1,4 @@
+use broadcast_core::ParseWith;
 use broadcast_dash::Mpd;
 
 const DROPPED_SERVICE_DESCRIPTION: &str = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011"><Period><AdaptationSet><ServiceDescription id="0"/></AdaptationSet></Period></MPD>"#;
@@ -15,9 +16,9 @@ const DROPPED_XLINK_RESOLVE_TO_ZERO: &str = r#"<MPD xmlns="urn:mpeg:dash:schema:
 const RETAINED_XLINK_RESOLVE_TO_ZERO: &str = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" xmlns:xlink="http://www.w3.org/1999/xlink"><Period><AdaptationSet mimeType="video/mp4"><Representation id="r" bandwidth="1"><SegmentList xlink:href="urn:mpeg:dash:resolve-to-zero:2013"/></Representation></AdaptationSet></Period></MPD>"#;
 
 fn round_trip(xml: &str) -> (Mpd, Mpd) {
-    let mpd = Mpd::parse(xml.as_bytes(), &crate::support::limits()).expect("the MPD parses");
+    let mpd = Mpd::parse_with(xml.as_bytes(), &crate::support::limits()).expect("the MPD parses");
     let rendered = mpd.to_xml().expect("the model writes");
-    let again = Mpd::parse(rendered.as_bytes(), &crate::support::limits())
+    let again = Mpd::parse_with(rendered.as_bytes(), &crate::support::limits())
         .expect("the writer output parses");
     (mpd, again)
 }

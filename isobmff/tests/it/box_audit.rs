@@ -85,6 +85,29 @@ fn whole<T: for<'a> Parse<'a, Error = Error> + Serialize<Error = Error>>(
     T::parse(bytes)?.try_to_bytes()
 }
 
+fn whole_with<
+    T: for<'a> broadcast_core::ParseWith<'a, Limits = isobmff::Limits, Error = Error>
+        + Serialize<Error = Error>,
+>(
+    bytes: &[u8],
+) -> Result<Vec<u8>, Error> {
+    T::parse_with(bytes, &test_harness::isobmff_limits())?.try_to_bytes()
+}
+
+fn whole_with_limits_parser(fourcc: &[u8; BOX_TYPE_SIZE]) -> Option<Typed> {
+    let parser: Parser = match fourcc {
+        b"meta" => whole_with::<isobmff::metadata::Meta>,
+        b"moov" => whole_with::<isobmff::init_segment::MovieBox>,
+        b"trak" => whole_with::<isobmff::init_segment::TrackBox>,
+        b"udta" => whole_with::<isobmff::metadata::Udta>,
+        _ => return None,
+    };
+    Some(Typed {
+        parser,
+        shape: Shape::Whole,
+    })
+}
+
 /// A type whose `Parse` and `Serialize` both take the payload after the header.
 fn payload<T: for<'a> Parse<'a, Error = Error> + Serialize<Error = Error>>(
     bytes: &[u8],
@@ -192,11 +215,9 @@ rows! {
     b"mdhd" => isobmff::init_segment::MediaHeaderBox,
     b"mdia" => isobmff::init_segment::MediaBox,
     b"mehd" => isobmff::init_segment::MovieExtendsHeaderBox,
-    b"meta" => isobmff::metadata::Meta,
     b"mfra" => isobmff::timing::MovieFragmentRandomAccessBox,
     b"mfro" => isobmff::timing::MovieFragmentRandomAccessOffsetBox,
     b"minf" => isobmff::init_segment::MediaInformationBox,
-    b"moov" => isobmff::init_segment::MovieBox,
     b"mvhd" => isobmff::init_segment::MovieHeaderBox,
     b"nmhd" => isobmff::init_segment::NullMediaHeaderBox,
     b"npck" => isobmff::hint::NpckBox,
@@ -258,7 +279,6 @@ rows! {
     b"totl" => isobmff::hint::TotlBox,
     b"tpay" => isobmff::hint::TpayBox,
     b"tpyl" => isobmff::hint::TpylBox,
-    b"trak" => isobmff::init_segment::TrackBox,
     b"tref" => isobmff::track_reference::TrackReferenceBox,
     b"trep" => isobmff::index_boxes::TrackExtensionPropertiesBox,
     b"trex" => isobmff::init_segment::TrackExtendsBox,
@@ -269,7 +289,6 @@ rows! {
     b"tssy" => isobmff::hint::TimestampSynchronyBox,
     b"tsti" => isobmff::hint::TsTimingBox,
     b"tyco" => isobmff::segments::TypeCombinationBox,
-    b"udta" => isobmff::metadata::Udta,
     b"uri " => isobmff::meta_track::UriBox,
     b"uriI" => isobmff::meta_track::UriInitBox,
     b"vmhd" => isobmff::init_segment::VideoMediaHeaderBox,
@@ -367,9 +386,9 @@ fn parse_tfdt(bytes: &[u8]) -> Result<Vec<u8>, Error> {
 }
 
 fn parse_trun(bytes: &[u8]) -> Result<Vec<u8>, Error> {
-    fragment_payload(
+    moof_body(
         bytes,
-        isobmff::movie_fragment::TrackFragmentRunBox::parse_body,
+        isobmff::movie_fragment::TrackFragmentRunBox::parse_body_budgeted,
     )
 }
 
@@ -430,6 +449,7 @@ fn custom_parser(fourcc: &[u8; BOX_TYPE_SIZE]) -> Option<Typed> {
 /// The parser this audit uses for `fourcc`.
 pub(super) fn typed_parser(fourcc: &[u8; BOX_TYPE_SIZE]) -> Option<Typed> {
     whole_parser(fourcc)
+        .or_else(|| whole_with_limits_parser(fourcc))
         .or_else(|| payload_parser(fourcc))
         .or_else(|| custom_parser(fourcc))
 }

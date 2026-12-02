@@ -1042,7 +1042,7 @@ mod tests {
         use media_plane::ProgramId;
         let cases = [
             (SPTS_PROGRAM_ID, None, None, false, Some(Default)),
-            (ProgramId(1), None, None, true, None),
+            (ProgramId::new(1), None, None, true, None),
             (
                 SPTS_PROGRAM_ID,
                 Some(0x0601),
@@ -1051,14 +1051,14 @@ mod tests {
                 Some(Program(0x0601)),
             ),
             (
-                ProgramId(1),
+                ProgramId::new(1),
                 Some(0x0602),
                 Some(0x0602),
                 true,
                 Some(Default),
             ),
             (
-                ProgramId(2),
+                ProgramId::new(2),
                 Some(0x0602),
                 Some(0x0602),
                 false,
@@ -1073,7 +1073,7 @@ mod tests {
                 Some(Program(0x0601)),
             ),
             (
-                ProgramId(1),
+                ProgramId::new(1),
                 Some(0x0602),
                 None,
                 true,

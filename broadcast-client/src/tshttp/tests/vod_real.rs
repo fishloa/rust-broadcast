@@ -32,8 +32,8 @@ fn real_finite_capture() {
         &[("Content-Length".to_string(), bytes.len().to_string())],
         ts(0),
     );
-    let _ = c.poll_event();
-    let _ = c.poll_event();
+    let _ = c.next_event();
+    let _ = c.next_event();
     for chunk in bytes.chunks(1316) {
         c.feed(chunk, ts(0));
     }
@@ -42,7 +42,7 @@ fn real_finite_capture() {
     let mut samples = 0usize;
     let mut ended = false;
     let mut reconnects = 0usize;
-    while let Some(e) = c.poll_event() {
+    while let Some(e) = c.next_event() {
         if let Event::Demux(ref ev) = e
             && matches!(ev.as_ref(), transmux::DemuxEvent::Sample { .. })
         {
@@ -68,7 +68,7 @@ fn real_live_capture() {
     let mut c = TsHttpClient::with_seed("u", cfg(), ts(0), ts(0).as_millis());
     let _ = c.poll();
     c.on_response(200, &[], ts(0));
-    let _ = c.poll_event();
+    let _ = c.next_event();
     for chunk in bytes.chunks(1316) {
         c.feed(chunk, ts(0));
     }

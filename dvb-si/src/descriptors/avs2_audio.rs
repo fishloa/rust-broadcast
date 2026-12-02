@@ -232,7 +232,7 @@ impl<'a> Parse<'a> for Avs2AudioDescriptor {
             let l = c.take(LANG_LEN)?;
             let mut code = [0u8; LANG_LEN];
             code.copy_from_slice(l);
-            Some(LangCode(code))
+            Some(LangCode::new(code))
         } else {
             None
         };
@@ -300,7 +300,7 @@ impl Avs2AudioDescriptor {
             }
         }
         if let Some(l) = &self.language {
-            out.extend_from_slice(&l.0);
+            out.extend_from_slice(&l.get());
         }
         if let Some(v) = &self.version {
             let id = fit_bits(u64::from(v.audio_codec_id), NIBBLE_BITS, "audio_codec_id")? as u8;
@@ -402,7 +402,7 @@ mod tests {
         let v = bytes.to_vec();
         let d = round_trip(&v);
         assert_eq!(d.text.as_deref(), Some(&[0x41u16, 0x42][..]));
-        assert_eq!(d.language, Some(LangCode(*b"chi")));
+        assert_eq!(d.language, Some(LangCode::new(*b"chi")));
         let ver = d.version.unwrap();
         assert_eq!((ver.audio_codec_id, ver.coding_profile), (0, 2));
         let c0 = ver.codec0.unwrap();

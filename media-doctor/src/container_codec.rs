@@ -60,7 +60,7 @@
 use alloc::collections::BTreeMap;
 
 use broadcast_bitstream::iter_length_prefixed_nals_with;
-use broadcast_core::Parse;
+use broadcast_core::ParseWith;
 use broadcast_core::ids::TrackId;
 use isobmff::init_segment::{MovieBox, SampleEntryVariant, StblChild};
 #[cfg(all(test, feature = "std"))]
@@ -88,7 +88,7 @@ pub fn check_container_codec(bytes: &[u8], report: &mut Report, limits: isobmff:
     let mut checker = ContainerCodecChecker::new();
     let _ = drive_mp4(bytes, config, &mut checker, report);
     if let Some(moov) = isobmff::box_types::find_box(bytes, &isobmff::init_segment::MOOV) {
-        check_hevc_sample_entries(moov, report);
+        check_hevc_sample_entries(moov, &limits, report);
     }
 }
 
@@ -148,8 +148,8 @@ impl ContainerCodecChecker {
     }
 
     /// The `hvc1`/`hev1` sample-entry warnings, from the `moov` box.
-    pub fn sample_entries(&self, moov: &[u8], report: &mut Report) {
-        check_hevc_sample_entries(moov, report);
+    pub fn sample_entries(&self, moov: &[u8], limits: &isobmff::Limits, report: &mut Report) {
+        check_hevc_sample_entries(moov, limits, report);
     }
 }
 
@@ -176,8 +176,8 @@ fn drive_mp4(
     Ok(())
 }
 
-fn check_hevc_sample_entries(moov: &[u8], report: &mut Report) {
-    let Ok(movie) = MovieBox::parse(moov) else {
+fn check_hevc_sample_entries(moov: &[u8], limits: &isobmff::Limits, report: &mut Report) {
+    let Ok(movie) = MovieBox::parse_with(moov, limits) else {
         return;
     };
     for track in &movie.tracks {

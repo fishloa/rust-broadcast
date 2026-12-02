@@ -82,7 +82,7 @@ fn parameter_sets(record: &HEVCDecoderConfigurationRecord) -> Vec<(u8, Vec<u8>)>
     for arr in &record.arrays {
         if matches!(arr.nal_unit_type, 32..=34) {
             for nalu in &arr.nalus {
-                out.push((arr.nal_unit_type, nalu.0.clone()));
+                out.push((arr.nal_unit_type, nalu.get().to_vec()));
             }
         }
     }

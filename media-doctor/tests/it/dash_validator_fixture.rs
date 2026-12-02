@@ -1,5 +1,5 @@
 //! Fixture tests for `check_dash_mpd` — DASH MPD validation using
-//! structured model (broadcast_dash::Mpd::parse).
+//! structured model (broadcast_dash::Mpd::parse_with).
 //!
 //! Fixtures live in `fixtures/dash/`:
 //! - `manifest.mpd` — well-formed static MPD → zero findings.

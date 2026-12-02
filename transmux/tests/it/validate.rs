@@ -7,7 +7,6 @@
 //! `build_init_segment` / `build_media_segment`.
 
 use crate::box_walk::find_box_range;
-use broadcast_core::Parse;
 use broadcast_core::Serialize;
 use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
@@ -33,6 +32,7 @@ use transmux::{
 // Fixture plumbing (mirrors tests/it/pipeline.rs)
 // ---------------------------------------------------------------------------
 
+use broadcast_core::ParseWith;
 use test_harness::values::timescale;
 fn fixture() -> Vec<u8> {
     test_fixtures::read("mp4/h264-aac-frag.mp4")
@@ -136,7 +136,10 @@ fn audio_spec(moov: &MovieBox) -> TrackSpec {
 /// Extract the first moof's video samples (track index 0).
 fn video_samples(data: &[u8]) -> Vec<Sample> {
     let (moof_off, moof_bytes) = find_top_box(data, b"moof");
-    let moof = MovieFragmentBox::parse_body(&moof_bytes[8..]).expect("moof");
+    let moof = MovieFragmentBox::parse_body_budgeted(&moof_bytes[8..], &mut {
+        test_harness::isobmff_limits().max_zero_width_trun_samples
+    })
+    .expect("moof");
     let traf = &moof.traf[0];
     let trun = &traf.trun[0];
     let base = moof_off + trun.data_offset.expect("data_offset") as usize;
@@ -169,7 +172,7 @@ fn video_samples(data: &[u8]) -> Vec<Sample> {
 fn clean_init() -> Vec<u8> {
     let data = fixture();
     let (_, moov_bytes) = find_top_box(&data, b"moov");
-    let moov = MovieBox::parse(&moov_bytes).unwrap();
+    let moov = MovieBox::parse_with(&moov_bytes, &test_harness::isobmff_limits()).unwrap();
     build_init_segment(&[video_spec(&moov)], timescale(1000)).expect("build init")
 }
 
@@ -341,7 +344,11 @@ fn clean_media_has_no_errors() {
     let data = fixture();
     let samples = video_samples(&data);
     let media = clean_media(1, 0, &samples);
-    let issues = validate_media_segment(&media, SegmentOrigin::FromIr);
+    let issues = validate_media_segment(
+        &media,
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     assert!(
         errors(&issues).is_empty(),
         "clean media flagged errors: {:?}",
@@ -356,7 +363,11 @@ fn styp_brand_rule_bites() {
     let media = clean_media(1, 0, &samples);
 
     // A good styp (the builder's own msdh/msdh+msix) yields no warnings at all.
-    let clean = validate_media_segment(&media, SegmentOrigin::FromIr);
+    let clean = validate_media_segment(
+        &media,
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     assert_eq!(
         warnings(&clean),
         Vec::<&str>::new(),
@@ -365,7 +376,7 @@ fn styp_brand_rule_bites() {
 
     let validate = |major: &[u8; 4], compat: &[[u8; 4]]| {
         let seg = with_styp(&media, major, compat);
-        validate_media_segment(&seg, SegmentOrigin::FromIr)
+        validate_media_segment(&seg, SegmentOrigin::FromIr, &test_harness::isobmff_limits())
     };
 
     // (b)/(c) a DASH segment brand as the major brand is accepted.
@@ -408,7 +419,11 @@ fn styp_brand_rule_bites() {
 
     // A segment with no styp at all reports the missing box, and only that.
     let no_styp = strip_box(&media, b"styp");
-    let issues = validate_media_segment(&no_styp, SegmentOrigin::FromIr);
+    let issues = validate_media_segment(
+        &no_styp,
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     assert!(
         has_code(&issues, "media.styp.missing"),
         "no styp must be reported: {issues:?}"
@@ -434,7 +449,12 @@ fn clean_track_has_no_errors() {
         .sum();
     let seg1 = clean_media(1, 0, &samples);
     let seg2 = clean_media(2, total, &samples);
-    let issues = validate_cmaf_track(&init, &[&seg1, &seg2], SegmentOrigin::FromIr);
+    let issues = validate_cmaf_track(
+        &init,
+        &[&seg1, &seg2],
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     assert!(
         errors(&issues).is_empty(),
         "clean track flagged errors: {:?}",
@@ -454,14 +474,22 @@ fn tfdt_missing_bites() {
 
     // positive: clean media → no tfdt.missing.
     assert!(!has_code(
-        &validate_media_segment(&media, SegmentOrigin::FromIr),
+        &validate_media_segment(
+            &media,
+            SegmentOrigin::FromIr,
+            &test_harness::isobmff_limits()
+        ),
         "media.tfdt.missing"
     ));
 
     // negative: turn the tfdt into a free box (same size → offsets intact) so
     // ONLY the missing-tfdt error fires, not a flood of size-driven ones.
     let broken = rename_box(&media, b"tfdt", b"free");
-    let issues = validate_media_segment(&broken, SegmentOrigin::FromIr);
+    let issues = validate_media_segment(
+        &broken,
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     assert!(
         has_code(&issues, "media.tfdt.missing"),
         "expected media.tfdt.missing, got {:?}",
@@ -489,7 +517,11 @@ fn mdat_overrun_bites() {
 
     // positive: intact mdat → no overrun.
     assert!(!has_code(
-        &validate_media_segment(&media, SegmentOrigin::FromIr),
+        &validate_media_segment(
+            &media,
+            SegmentOrigin::FromIr,
+            &test_harness::isobmff_limits()
+        ),
         "media.mdat.overrun"
     ));
 
@@ -506,7 +538,11 @@ fn mdat_overrun_bites() {
     broken.extend_from_slice(&media[mdat_off + 8..mdat_off + mdat_size - cut]);
     // (anything after mdat is dropped)
 
-    let issues = validate_media_segment(&broken, SegmentOrigin::FromIr);
+    let issues = validate_media_segment(
+        &broken,
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     assert!(
         has_code(&issues, "media.mdat.overrun"),
         "expected media.mdat.overrun, got {:?}",
@@ -527,7 +563,11 @@ fn mdat_overrun_lower_bound_bites() {
 
     // positive: intact data_offset → no overrun.
     assert!(!has_code(
-        &validate_media_segment(&media, SegmentOrigin::FromIr),
+        &validate_media_segment(
+            &media,
+            SegmentOrigin::FromIr,
+            &test_harness::isobmff_limits()
+        ),
         "media.mdat.overrun"
     ));
 
@@ -543,7 +583,11 @@ fn mdat_overrun_lower_bound_bites() {
     let data_offset_off = trun_start + 8 + 4 + 4;
     broken[data_offset_off..data_offset_off + 4].copy_from_slice(&0i32.to_be_bytes());
 
-    let issues = validate_media_segment(&broken, SegmentOrigin::FromIr);
+    let issues = validate_media_segment(
+        &broken,
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     assert!(
         has_code(&issues, "media.mdat.overrun"),
         "expected media.mdat.overrun (lower bound), got {:?}",
@@ -558,7 +602,11 @@ fn moof_without_mdat_bites() {
     let media = clean_media(1, 0, &samples);
 
     // positive: moof+mdat present → no pairing error.
-    let clean = validate_media_segment(&media, SegmentOrigin::FromIr);
+    let clean = validate_media_segment(
+        &media,
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     assert!(!has_code(&clean, "media.mdat.missing"));
     assert!(!has_code(&clean, "media.mdat.orphan"));
 
@@ -567,7 +615,11 @@ fn moof_without_mdat_bites() {
     let (mdat_off, _, _) = *boxes.iter().find(|(_, _, t)| t == b"mdat").unwrap();
     let broken = media[..mdat_off].to_vec();
 
-    let issues = validate_media_segment(&broken, SegmentOrigin::FromIr);
+    let issues = validate_media_segment(
+        &broken,
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     assert!(
         has_code(&issues, "media.mdat.missing"),
         "expected media.mdat.missing, got {:?}",
@@ -584,7 +636,11 @@ fn moof_followed_by_a_non_mdat_box_bites() {
     // A same-size `free` where the mdat was: the moof's next box exists, but it
     // is not an mdat.
     let renamed = rename_box(&media, b"mdat", b"free");
-    let issues = validate_media_segment(&renamed, SegmentOrigin::FromIr);
+    let issues = validate_media_segment(
+        &renamed,
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     assert!(
         has_code(&issues, "media.mdat.missing"),
         "a moof followed by free must report a missing mdat, got {:?}",
@@ -600,7 +656,11 @@ fn moof_followed_by_a_non_mdat_box_bites() {
     separated.extend_from_slice(&8u32.to_be_bytes());
     separated.extend_from_slice(b"free");
     separated.extend_from_slice(&media[mdat_off..]);
-    let issues = validate_media_segment(&separated, SegmentOrigin::FromIr);
+    let issues = validate_media_segment(
+        &separated,
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     assert!(
         has_code(&issues, "media.mdat.missing"),
         "a box between moof and mdat must report a missing mdat, got {:?}",
@@ -625,7 +685,8 @@ fn mdat_orphan_bites() {
     buf.extend_from_slice(b"mdat");
     buf.extend_from_slice(&[0xAA, 0xBB, 0xCC, 0xDD]);
 
-    let issues = validate_media_segment(&buf, SegmentOrigin::FromIr);
+    let issues =
+        validate_media_segment(&buf, SegmentOrigin::FromIr, &test_harness::isobmff_limits());
     assert!(
         has_code(&issues, "media.mdat.orphan"),
         "expected media.mdat.orphan, got {:?}",
@@ -646,7 +707,12 @@ fn tfdt_continuity_bites() {
     // positive: two contiguous segments → no continuity error.
     let seg1 = clean_media(1, 0, &samples);
     let seg2_ok = clean_media(2, total, &samples);
-    let ok = validate_cmaf_track(&init, &[&seg1, &seg2_ok], SegmentOrigin::FromIr);
+    let ok = validate_cmaf_track(
+        &init,
+        &[&seg1, &seg2_ok],
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     assert!(
         !has_code(&ok, "track.tfdt.discontinuity"),
         "contiguous segments must not flag discontinuity: {:?}",
@@ -655,7 +721,12 @@ fn tfdt_continuity_bites() {
 
     // negative: segment 2 tfdt < segment 1 (rewinds) → continuity error.
     let seg2_bad = clean_media(2, 0, &samples); // same base time as seg1
-    let bad = validate_cmaf_track(&init, &[&seg1, &seg2_bad], SegmentOrigin::FromIr);
+    let bad = validate_cmaf_track(
+        &init,
+        &[&seg1, &seg2_bad],
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     assert!(
         has_code(&bad, "track.tfdt.discontinuity"),
         "expected track.tfdt.discontinuity, got {:?}",
@@ -676,7 +747,12 @@ fn mfhd_sequence_bites() {
     let seg1 = clean_media(5, 0, &samples);
     // Second segment with a NON-increasing sequence number (same as first).
     let seg2 = clean_media(5, total, &samples);
-    let issues = validate_cmaf_track(&init, &[&seg1, &seg2], SegmentOrigin::FromIr);
+    let issues = validate_cmaf_track(
+        &init,
+        &[&seg1, &seg2],
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     assert!(
         issues
             .iter()
@@ -696,7 +772,11 @@ fn zero_duration_sample_bites() {
     samples[0].timing = Some(transmux::ir::SampleTiming::timed(0, 0));
     let media = build_media_segment(1, &[FragmentTrackData::new(TrackId::new(2), 0, &samples)])
         .expect("build media");
-    let issues = validate_media_segment(&media, SegmentOrigin::External);
+    let issues = validate_media_segment(
+        &media,
+        SegmentOrigin::External,
+        &test_harness::isobmff_limits(),
+    );
     assert!(
         has_code(&issues, "media.sample.zero-duration"),
         "expected media.sample.zero-duration, got {issues:?}"
@@ -707,7 +787,8 @@ fn zero_duration_sample_bites() {
 fn ir_video_zero_span_with_init_is_a_warning_not_an_error() {
     let data = fixture();
     let (_, moov_bytes) = find_top_box(&data, b"moov");
-    let moov = MovieBox::parse(&moov_bytes).expect("fixture moov");
+    let moov =
+        MovieBox::parse_with(&moov_bytes, &test_harness::isobmff_limits()).expect("fixture moov");
     // Audio track first, video second: the handler, not the trak position,
     // decides which track is video.
     let init = build_init_segment(&[audio_spec(&moov), video_spec(&moov)], timescale(1000))
@@ -723,7 +804,12 @@ fn ir_video_zero_span_with_init_is_a_warning_not_an_error() {
         ));
     }
     let video_seg = clean_media(1, 0, &video);
-    let issues = validate_cmaf_track(&init, &[&video_seg], SegmentOrigin::FromIr);
+    let issues = validate_cmaf_track(
+        &init,
+        &[&video_seg],
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     let timing = issues
         .iter()
         .find(|i| i.code == "media.sample.timing")
@@ -745,7 +831,12 @@ fn ir_video_zero_span_with_init_is_a_warning_not_an_error() {
         .collect();
     let audio_seg = build_media_segment(1, &[FragmentTrackData::new(TrackId::new(2), 0, &audio)])
         .expect("audio media segment");
-    let issues = validate_cmaf_track(&init, &[&audio_seg], SegmentOrigin::FromIr);
+    let issues = validate_cmaf_track(
+        &init,
+        &[&audio_seg],
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     let zero = issues
         .iter()
         .find(|i| i.code == "media.sample.zero-duration")
@@ -762,7 +853,12 @@ fn ir_video_zero_span_with_init_is_a_warning_not_an_error() {
 
     // A clean init + segment pair carries no warning at all.
     let clean = clean_media(1, 0, &video_samples(&data));
-    let issues = validate_cmaf_track(&init, &[&clean], SegmentOrigin::FromIr);
+    let issues = validate_cmaf_track(
+        &init,
+        &[&clean],
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     assert_eq!(
         warnings(&issues),
         Vec::<&str>::new(),
@@ -856,7 +952,11 @@ fn init_missing_mvex_warns() {
 fn garbage_buffer_no_panic() {
     let garbage = [0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55];
     let i1 = validate_init_segment(&garbage);
-    let i2 = validate_media_segment(&garbage, SegmentOrigin::FromIr);
+    let i2 = validate_media_segment(
+        &garbage,
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     // No ftyp/moov → init errors.
     assert!(has_code(&i1, "init.ftyp.missing"));
     assert!(has_code(&i1, "init.moov.missing"));
@@ -867,9 +967,17 @@ fn garbage_buffer_no_panic() {
 #[test]
 fn empty_buffer_no_panic() {
     assert!(!validate_init_segment(&[]).is_empty());
-    assert!(!validate_media_segment(&[], SegmentOrigin::FromIr).is_empty());
+    assert!(
+        !validate_media_segment(&[], SegmentOrigin::FromIr, &test_harness::isobmff_limits())
+            .is_empty()
+    );
     // cross-segment on empties must not panic.
-    let _ = validate_cmaf_track(&[], &[&[], &[]], SegmentOrigin::FromIr);
+    let _ = validate_cmaf_track(
+        &[],
+        &[&[], &[]],
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
 }
 
 #[test]
@@ -902,7 +1010,11 @@ fn mdat_overrun_checks_every_trun_range() {
 
     // Baseline is clean.
     assert!(!has_code(
-        &validate_media_segment(&media, SegmentOrigin::FromIr),
+        &validate_media_segment(
+            &media,
+            SegmentOrigin::FromIr,
+            &test_harness::isobmff_limits()
+        ),
         "media.mdat.overrun"
     ));
 
@@ -917,7 +1029,11 @@ fn mdat_overrun_checks_every_trun_range() {
     let data_offset_off = trun_start + 8 + 4 + 4;
     broken[data_offset_off..data_offset_off + 4].copy_from_slice(&0x00FF_FFFFu32.to_be_bytes());
 
-    let issues = validate_media_segment(&broken, SegmentOrigin::FromIr);
+    let issues = validate_media_segment(
+        &broken,
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     assert!(
         has_code(&issues, "media.mdat.overrun"),
         "an out-of-range trun data_offset must be caught, got {:?}",
@@ -928,7 +1044,11 @@ fn mdat_overrun_checks_every_trun_range() {
     // clean — so the check is on the range, not merely on the presence of a
     // trun.
     assert!(!has_code(
-        &validate_media_segment(&media, SegmentOrigin::FromIr),
+        &validate_media_segment(
+            &media,
+            SegmentOrigin::FromIr,
+            &test_harness::isobmff_limits()
+        ),
         "media.mdat.overrun"
     ));
 }
@@ -1004,7 +1124,11 @@ fn non_sync_first_sample_precedence() {
     const SYNC: u32 = 0x0200_0000;
     let has = |segment: &[u8]| {
         has_code(
-            &validate_media_segment(segment, SegmentOrigin::FromIr),
+            &validate_media_segment(
+                segment,
+                SegmentOrigin::FromIr,
+                &test_harness::isobmff_limits(),
+            ),
             "media.sample.non-sync-first",
         )
     };
@@ -1045,7 +1169,11 @@ fn non_sync_first_sample_precedence() {
 fn default_base_is_moof_flag_bites() {
     let samples = video_samples(&fixture());
     let media = clean_media(1, 0, &samples);
-    let clean = validate_media_segment(&media, SegmentOrigin::FromIr);
+    let clean = validate_media_segment(
+        &media,
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     assert!(
         !has_code(&clean, "media.tfhd.default-base-is-moof"),
         "the builder sets the flag: {clean:?}"
@@ -1058,7 +1186,11 @@ fn default_base_is_moof_flag_bites() {
     broken[tfhd + 9] = 0;
     broken[tfhd + 10] = 0;
     broken[tfhd + 11] = 0;
-    let issues = validate_media_segment(&broken, SegmentOrigin::FromIr);
+    let issues = validate_media_segment(
+        &broken,
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     assert!(
         has_code(&issues, "media.tfhd.default-base-is-moof"),
         "a tfhd without default-base-is-moof must be an error: {issues:?}"
@@ -1085,7 +1217,11 @@ fn multi_traf_warning_needs_two_trafs() {
     none.extend_from_slice(&1u32.to_be_bytes());
     none.extend_from_slice(&8u32.to_be_bytes());
     none.extend_from_slice(b"mdat");
-    let issues = validate_media_segment(&none, SegmentOrigin::FromIr);
+    let issues = validate_media_segment(
+        &none,
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     assert!(
         has_code(&issues, "media.traf.missing"),
         "an empty moof must report a missing traf: {issues:?}"
@@ -1097,7 +1233,8 @@ fn multi_traf_warning_needs_two_trafs() {
 
     // One traf: no multi-track warning.
     let one = clean_media(1, 0, &samples);
-    let issues = validate_media_segment(&one, SegmentOrigin::FromIr);
+    let issues =
+        validate_media_segment(&one, SegmentOrigin::FromIr, &test_harness::isobmff_limits());
     assert!(
         !has_code(&issues, "media.moof.multi-traf"),
         "a single-traf fragment must not warn: {issues:?}"
@@ -1112,7 +1249,8 @@ fn multi_traf_warning_needs_two_trafs() {
         ],
     )
     .expect("two-track media segment");
-    let issues = validate_media_segment(&two, SegmentOrigin::FromIr);
+    let issues =
+        validate_media_segment(&two, SegmentOrigin::FromIr, &test_harness::isobmff_limits());
     assert_eq!(
         issues
             .iter()
@@ -1140,7 +1278,11 @@ fn overlapping_trun_ranges_bite() {
 
     // The builder lays the second run immediately after the first: adjacent
     // ranges (b_lo == a_hi) must not overlap.
-    let clean = validate_media_segment(&media, SegmentOrigin::FromIr);
+    let clean = validate_media_segment(
+        &media,
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     assert!(
         !has_code(&clean, "media.mdat.overlap"),
         "adjacent runs must not overlap: {clean:?}"
@@ -1157,7 +1299,11 @@ fn overlapping_trun_ranges_bite() {
     // One byte of overlap.
     let mut overlap = media.clone();
     set_trun_data_offset(&mut overlap, second, second_off - 1);
-    let issues = validate_media_segment(&overlap, SegmentOrigin::FromIr);
+    let issues = validate_media_segment(
+        &overlap,
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     assert!(
         has_code(&issues, "media.mdat.overlap"),
         "a one-byte overlap must be reported: {issues:?}"
@@ -1178,7 +1324,11 @@ fn overlapping_trun_ranges_bite() {
     );
     disjoint.extend_from_slice(&vec![0u8; gap]);
     set_trun_data_offset(&mut disjoint, second, second_off + gap as i32);
-    let issues = validate_media_segment(&disjoint, SegmentOrigin::FromIr);
+    let issues = validate_media_segment(
+        &disjoint,
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     assert!(
         !has_code(&issues, "media.mdat.overlap"),
         "disjoint runs must not overlap: {issues:?}"
@@ -1218,7 +1368,12 @@ fn multi_moof_segment_has_no_false_tfdt_discontinuity() {
         .sum();
     let seg3 = clean_media(3, dur_a + dur_b, a);
 
-    let issues = validate_cmaf_track(&clean_init(), &[&multi, &seg3], SegmentOrigin::FromIr);
+    let issues = validate_cmaf_track(
+        &clean_init(),
+        &[&multi, &seg3],
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     assert!(
         !has_code(&issues, "track.tfdt.discontinuity"),
         "a multi-moof segment must not report a false tfdt discontinuity: {:?}",
@@ -1227,7 +1382,12 @@ fn multi_moof_segment_has_no_false_tfdt_discontinuity() {
 
     // And a genuinely discontinuous next segment still bites.
     let seg_bad = clean_media(3, dur_a + dur_b + 999_999, a);
-    let issues = validate_cmaf_track(&clean_init(), &[&multi, &seg_bad], SegmentOrigin::FromIr);
+    let issues = validate_cmaf_track(
+        &clean_init(),
+        &[&multi, &seg_bad],
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     assert!(
         has_code(&issues, "track.tfdt.discontinuity"),
         "a real discontinuity must still be reported"
@@ -1244,7 +1404,12 @@ fn unknown_track_id_bites() {
     let media = build_media_segment(1, &[FragmentTrackData::new(TrackId::new(7), 0, &samples)])
         .expect("build media with an undeclared track id");
 
-    let issues = validate_cmaf_track(&clean_init(), &[&media], SegmentOrigin::FromIr);
+    let issues = validate_cmaf_track(
+        &clean_init(),
+        &[&media],
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     assert!(
         has_code(&issues, "track.tfhd.unknown-track"),
         "an undeclared tfhd.track_id must be reported: {:?}",
@@ -1269,7 +1434,11 @@ fn unknown_span_is_reported_not_conflated_with_a_zero_one() {
         Sample::from_raw(vec![0x65, 0x88], Some(0), Some(0), None).expect("timestamps, no span"),
     ];
     let media = clean_media(1, 0, &samples);
-    let issues = validate_media_segment(&media, SegmentOrigin::FromIr);
+    let issues = validate_media_segment(
+        &media,
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     let codes: Vec<&str> = issues.iter().map(|i| i.code).collect();
     assert!(
         codes.contains(&"media.sample.timing"),
@@ -1291,7 +1460,11 @@ fn untyped_zero_span_counts_every_sample() {
             .expect("timestamps, no span"),
     ];
     let media = clean_media(1, 0, &samples);
-    let issues = validate_media_segment(&media, SegmentOrigin::FromIr);
+    let issues = validate_media_segment(
+        &media,
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     let timing = issues
         .iter()
         .find(|i| i.code == "media.sample.timing")
@@ -1310,7 +1483,11 @@ fn unknown_video_span_is_reported_without_the_init_segment() {
     let mut unstated = samples.clone();
     unstated[1] = Sample::timed(unstated[1].data.clone(), 512, 512, None);
     let media = clean_media(1, 0, &unstated);
-    let issues = validate_media_segment(&media, SegmentOrigin::FromIr);
+    let issues = validate_media_segment(
+        &media,
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     assert!(
         has_code(&issues, "media.sample.timing"),
         "an unstated video span must be reported without the init segment: {issues:?}"
@@ -1363,7 +1540,12 @@ fn a_gpac_cmf2_track_meets_the_cmf2_constraints() {
         let init = cmaf(init);
         let segments: Vec<Vec<u8>> = segments.iter().map(|s| cmaf(s)).collect();
         let refs: Vec<&[u8]> = segments.iter().map(Vec::as_slice).collect();
-        let issues = validate_cmaf_track(&init, &refs, SegmentOrigin::External);
+        let issues = validate_cmaf_track(
+            &init,
+            &refs,
+            SegmentOrigin::External,
+            &test_harness::isobmff_limits(),
+        );
         let found = codes(&issues);
         assert!(
             !found
@@ -1390,6 +1572,7 @@ fn a_gpac_cmfc_track_read_as_cmf2_breaks_each_cmf2_constraint_it_does_not_meet()
         &init,
         &[&segment],
         SegmentOrigin::External,
+        &test_harness::isobmff_limits(),
     ));
     assert!(
         !found.iter().any(|c| CMF2_CODES.contains(c)),
@@ -1402,6 +1585,7 @@ fn a_gpac_cmfc_track_read_as_cmf2_breaks_each_cmf2_constraint_it_does_not_meet()
         &relabelled,
         &[&segment],
         SegmentOrigin::External,
+        &test_harness::isobmff_limits(),
     ));
     for code in [
         "init.cmf2.edit-list",
@@ -1455,10 +1639,18 @@ fn a_cmf2_styp_puts_a_standalone_segment_under_cmf2() {
         .windows(4)
         .position(|w| w == b"msdh")
         .expect("styp major brand");
-    let plain = codes(&validate_media_segment(&segment, SegmentOrigin::External));
+    let plain = codes(&validate_media_segment(
+        &segment,
+        SegmentOrigin::External,
+        &test_harness::isobmff_limits(),
+    ));
     assert!(!plain.contains(&"media.cmf2.sample-duration"), "{plain:?}");
     segment[at..at + 4].copy_from_slice(b"cmf2");
-    let found = codes(&validate_media_segment(&segment, SegmentOrigin::External));
+    let found = codes(&validate_media_segment(
+        &segment,
+        SegmentOrigin::External,
+        &test_harness::isobmff_limits(),
+    ));
     assert!(found.contains(&"media.cmf2.sample-duration"), "{found:?}");
     assert!(found.contains(&"media.cmf2.sample-flags"), "{found:?}");
     assert!(

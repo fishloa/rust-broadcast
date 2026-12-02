@@ -140,7 +140,10 @@ fn parts_are_valid_fragments_and_sum_to_segment() {
         let tys: Vec<[u8; 4]> = top_boxes(&p.bytes).iter().map(|(t, _)| *t).collect();
         assert_eq!(tys, vec![*b"moof", *b"mdat"], "part = moof+mdat");
         let moof = find_box_body(&p.bytes, b"moof").expect("part has moof");
-        let mf = MovieFragmentBox::parse_body(moof).expect("moof parses");
+        let mf = MovieFragmentBox::parse_body_budgeted(moof, &mut {
+            test_harness::isobmff_limits().max_zero_width_trun_samples
+        })
+        .expect("moof parses");
         let traf = mf.traf.first().expect("part traf");
         assert!(traf.tfdt.is_some(), "part carries a tfdt");
     }
@@ -456,7 +459,10 @@ fn part_media_matches_whole_segment_build() {
     for p in &seg1_parts {
         let moof = find_box_body(&p.bytes, b"moof").unwrap();
         let mdat = find_box_body(&p.bytes, b"mdat").unwrap();
-        let mf = MovieFragmentBox::parse_body(moof).unwrap();
+        let mf = MovieFragmentBox::parse_body_budgeted(moof, &mut {
+            test_harness::isobmff_limits().max_zero_width_trun_samples
+        })
+        .unwrap();
         // Walk trafs in order; each trun's sample sizes slice the mdat in order.
         let mut cursor = 0usize;
         for traf in &mf.traf {
@@ -489,7 +495,10 @@ fn part_media_matches_whole_segment_build() {
     // segment's sample set — proves the parts carry the real media, not stubs.
     let whole_moof = find_box_body(&whole, b"moof").unwrap();
     let whole_mdat = find_box_body(&whole, b"mdat").unwrap();
-    let whole_mf = MovieFragmentBox::parse_body(whole_moof).unwrap();
+    let whole_mf = MovieFragmentBox::parse_body_budgeted(whole_moof, &mut {
+        test_harness::isobmff_limits().max_zero_width_trun_samples
+    })
+    .unwrap();
     let mut whole_vid: Vec<Vec<u8>> = Vec::new();
     let mut whole_aud: Vec<Vec<u8>> = Vec::new();
     let mut cursor = 0usize;
@@ -525,7 +534,10 @@ fn part_media_matches_whole_segment_build() {
     // so compare the parsed sample bytes, not raw bytes.
     let seg_moof = find_box_body(&seg1.bytes, b"moof").unwrap();
     let seg_mdat = find_box_body(&seg1.bytes, b"mdat").unwrap();
-    let seg_mf = MovieFragmentBox::parse_body(seg_moof).unwrap();
+    let seg_mf = MovieFragmentBox::parse_body_budgeted(seg_moof, &mut {
+        test_harness::isobmff_limits().max_zero_width_trun_samples
+    })
+    .unwrap();
     let mut seg_vid: Vec<Vec<u8>> = Vec::new();
     let mut seg_aud: Vec<Vec<u8>> = Vec::new();
     let mut c2 = 0usize;
@@ -1292,10 +1304,12 @@ fn start_time_moves_every_tfdt_and_nothing_else() {
 
 fn mfhd_seq(bytes: &[u8]) -> u32 {
     let body = find_box_body(bytes, b"moof").expect("fragment has a moof");
-    MovieFragmentBox::parse_body(body)
-        .expect("moof parses")
-        .mfhd
-        .sequence_number
+    MovieFragmentBox::parse_body_budgeted(body, &mut {
+        test_harness::isobmff_limits().max_zero_width_trun_samples
+    })
+    .expect("moof parses")
+    .mfhd
+    .sequence_number
 }
 
 fn timed_video(dts: i64, duration: u32, sync: bool) -> Sample {

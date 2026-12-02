@@ -180,7 +180,10 @@ fn find_box_body<'a>(data: &'a [u8], fourcc: &[u8; 4]) -> Option<&'a [u8]> {
 /// Total sample count across every `traf`/`trun` in one media segment's `moof`.
 fn segment_sample_count(segment: &[u8]) -> usize {
     let moof = find_box_body(segment, b"moof").expect("segment has moof");
-    let mf = MovieFragmentBox::parse_body(moof).expect("moof parses");
+    let mf = MovieFragmentBox::parse_body_budgeted(moof, &mut {
+        test_harness::isobmff_limits().max_zero_width_trun_samples
+    })
+    .expect("moof parses");
     mf.traf
         .iter()
         .map(|traf| traf.trun.iter().map(|r| r.samples.len()).sum::<usize>())

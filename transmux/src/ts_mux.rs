@@ -552,7 +552,7 @@ fn mpeg_audio_is_mpeg2(esds: &EsdsBox) -> bool {
         .es_descriptor
         .decoder_config
         .as_ref()
-        .map(|dc| dc.object_type_indication.0)
+        .map(|dc| dc.object_type_indication.get())
         .unwrap_or(OTI_MPEG1_AUDIO);
     oti == OTI_MPEG2_AUDIO
 }
@@ -1386,10 +1386,10 @@ fn plan_plans(specs: &[TrackSpec]) -> Result<(Vec<EsPlan>, Vec<usize>)> {
                 let r = &config.config;
                 let mut sets = Vec::new();
                 for sps in &r.sps {
-                    sets.push(sps.0.clone());
+                    sets.push(sps.get().to_vec());
                 }
                 for pps in &r.pps {
-                    sets.push(pps.0.clone());
+                    sets.push(pps.get().to_vec());
                 }
                 sets
             }
@@ -1589,7 +1589,7 @@ fn hevc_parameter_sets(
             _ => continue,
         };
         for nalu in &array.nalus {
-            bucket.push(nalu.0.clone());
+            bucket.push(nalu.get().to_vec());
         }
     }
     vps.into_iter().chain(sps).chain(pps).collect()

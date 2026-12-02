@@ -74,13 +74,13 @@ impl Live {
             test_harness::dash::pull_limits(),
         ));
         let now_us = 0;
-        client.set_wall_clock(now(now_us), wall_unix((AST_UNIX_S + 60) * SECOND));
+        client.set_wall_clock(wall_unix((AST_UNIX_S + 60) * SECOND), now(now_us));
         let Some(Action::FetchMpd { url, .. }) = client.poll(now(now_us)) else {
             panic!("first action is the MPD")
         };
         assert_eq!(url.as_str(), DOC);
         client
-            .on_mpd_with(now(now_us), mpd.as_bytes(), meta)
+            .on_mpd_with(mpd.as_bytes(), meta, now(now_us))
             .unwrap();
         Self {
             client,
@@ -106,7 +106,7 @@ impl Live {
 
     fn refresh_with(&mut self, mpd: &str, meta: &ResponseMeta<'_>) {
         self.client
-            .on_mpd_with(now(self.now), mpd.as_bytes(), meta)
+            .on_mpd_with(mpd.as_bytes(), meta, now(self.now))
             .unwrap();
     }
 }
@@ -265,7 +265,7 @@ fn a_foreign_final_url_of_a_static_mpd_is_not_adopted_when_pinned() {
         panic!("mpd")
     };
     let meta = ResponseMeta::at(now(0)).with_final_url("http://evil.test/live/manifest.mpd");
-    client.on_mpd_with(now(0), mpd.as_bytes(), &meta).unwrap();
+    client.on_mpd_with(mpd.as_bytes(), &meta, now(0)).unwrap();
     let urls: Vec<String> = std::iter::from_fn(|| client.poll(now(0)))
         .map(|a| a.url().to_string())
         .collect();
@@ -287,7 +287,7 @@ fn static_urls_and_outcome(base: &str, media: &str) -> (Vec<String>, Vec<DropCau
     let Some(Action::FetchMpd { .. }) = client.poll(now(0)) else {
         panic!("mpd")
     };
-    client.on_mpd(now(0), mpd.as_bytes()).unwrap();
+    client.on_mpd(mpd.as_bytes(), now(0)).unwrap();
     let urls: Vec<String> = std::iter::from_fn(|| client.poll(now(0)))
         .map(|a| a.url().to_string())
         .collect();
@@ -339,7 +339,7 @@ fn a_data_url_init_is_never_requested() {
     let Some(Action::FetchMpd { .. }) = client.poll(now(0)) else {
         panic!("mpd")
     };
-    client.on_mpd(now(0), mpd.as_bytes()).unwrap();
+    client.on_mpd(mpd.as_bytes(), now(0)).unwrap();
     let urls: Vec<String> = std::iter::from_fn(|| client.poll(now(0)))
         .map(|a| a.url().to_string())
         .collect();

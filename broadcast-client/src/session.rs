@@ -254,7 +254,7 @@ impl Session {
         let source = TsHttpSource::with_seed(
             parsed.clone(),
             config.ts_http.clone(),
-            now_us,
+            Instant::from_micros(now_us),
             Session::jitter_seed(now_us),
             HoldLimits::from_config(&config),
         );
@@ -381,7 +381,7 @@ impl Session {
                     self.datagram_effects(now_us);
                 }
                 if !self.auth.is_waiting() {
-                    self.source.poll_timeout(now_us);
+                    self.source.on_deadline(Instant::from_micros(now_us));
                 }
                 self.drain_source();
             }
@@ -564,7 +564,8 @@ impl Session {
                 self.actions.push_back(Action::Close { conn });
             }
         }
-        self.source.on_response(status, headers, self.now_us);
+        self.source
+            .on_response(status, headers, Instant::from_micros(self.now_us));
         if status == STATUS_TOO_MANY_REQUESTS || status == STATUS_SERVICE_UNAVAILABLE {
             if self.source.refused_wants_body() {
                 self.refused_conns.insert(conn);
@@ -600,7 +601,7 @@ impl Session {
                 }
             }
             if lost {
-                self.hint(Instant::from_micros(now_us), Hint::SourceError);
+                self.hint(Hint::SourceError, Instant::from_micros(now_us));
             }
             return;
         }
@@ -637,7 +638,10 @@ impl Session {
         }
         if self.refused_conns.contains(&conn) {
             self.now_us = now_us;
-            if self.source.on_refused_body(bytes, now_us) {
+            if self
+                .source
+                .on_refused_body(bytes, Instant::from_micros(now_us))
+            {
                 self.refused_conns.remove(&conn);
                 self.source.flush_refused();
                 self.actions.push_back(Action::Close { conn });
@@ -651,7 +655,7 @@ impl Session {
         self.now_us = now_us;
         self.payload_bytes = self.payload_bytes.saturating_add(bytes.len() as u64);
         self.read_ahead.on_bytes(bytes.len());
-        self.source.on_data(bytes, now_us);
+        self.source.on_data(bytes, Instant::from_micros(now_us));
         self.drain_source();
         if !bytes.is_empty() {
             let pcr = self.source.take_last_pcr();
@@ -680,7 +684,7 @@ impl Session {
             self.flush_rtsp();
             self.settle_buffer();
             if ended {
-                self.hint(now, hint);
+                self.hint(hint, now);
             }
             return;
         }
@@ -690,7 +694,7 @@ impl Session {
             self.flush_rtmp();
             self.settle_buffer();
             if ended {
-                self.hint(now, hint);
+                self.hint(hint, now);
             }
             return;
         }
@@ -717,7 +721,8 @@ impl Session {
         }
         self.now_us = now_us;
         self.buffer.hint(now_us, hint);
-        self.source.on_closed(error.as_ref(), now_us);
+        self.source
+            .on_closed(error.as_ref(), Instant::from_micros(now_us));
         self.drain_source();
         self.settle_buffer();
     }
@@ -741,8 +746,11 @@ impl Session {
         }
         if self.datagram.is_some() && self.known_conns.contains_key(&conn) {
             self.live_conn = Some(conn);
-            self.source
-                .on_response(StatusCode::OK, &HeaderMap::new(), self.now_us);
+            self.source.on_response(
+                StatusCode::OK,
+                &HeaderMap::new(),
+                Instant::from_micros(self.now_us),
+            );
             self.drain_source();
             if let Some(d) = self.datagram.as_mut() {
                 d.on_connected(self.now_us);
@@ -858,7 +866,7 @@ impl Session {
             ReadGate::Conn(conn) => {
                 match self.rtsp.as_mut() {
                     Some(rtsp) => rtsp.set_read_paused(paused, now),
-                    None => self.source.set_read_paused(paused, now.as_micros()),
+                    None => self.source.set_read_paused(paused, now),
                 }
                 self.paused_conn = paused.then_some(conn);
                 self.actions.push_back(if paused {
@@ -875,7 +883,7 @@ impl Session {
     fn clear_read_ahead(&mut self, now: Instant) {
         let was_paused = self.paused_conn.take().is_some();
         if was_paused {
-            self.source.set_read_paused(false, now.as_micros());
+            self.source.set_read_paused(false, now);
             if let Some(rtsp) = self.rtsp.as_mut() {
                 rtsp.set_read_paused(false, now);
             }
@@ -949,7 +957,7 @@ impl Session {
         }
         for payload in &released.payloads {
             self.payload_bytes = self.payload_bytes.saturating_add(payload.len() as u64);
-            self.source.on_data(payload, now_us);
+            self.source.on_data(payload, Instant::from_micros(now_us));
             self.drain_source();
             let pcr = self.source.take_last_pcr();
             self.buffer.on_chunk(now_us, payload.len(), pcr);
@@ -1014,8 +1022,8 @@ impl Session {
     /// HTTP header; the previous credentials stay in force.
     pub fn set_credentials(
         &mut self,
-        now: Instant,
         creds: broadcast_auth::Credentials,
+        now: Instant,
     ) -> Result<(), Error> {
         if self.closed {
             return Ok(());
@@ -1039,7 +1047,7 @@ impl Session {
             return Ok(());
         }
         if was_waiting {
-            self.source.reconnect(self.now_us);
+            self.source.reconnect(Instant::from_micros(self.now_us));
             self.drain_source();
         }
         Ok(())
@@ -1063,7 +1071,7 @@ impl Session {
     /// for the DASH source, which needs a clock only for dynamic MPDs (availability and the live
     /// edge) and ranks this one below a measured `UTCTiming` unless
     /// [`dash_runtime::client::config::DashConfig::clock_policy`] says otherwise.
-    pub fn set_wall_clock(&mut self, now: Instant, unix: jiff::Timestamp) {
+    pub fn set_wall_clock(&mut self, unix: jiff::Timestamp, now: Instant) {
         self.wall = Some(MonoUtc::new(now, unix));
         if self.closed {
             return;
@@ -1107,7 +1115,7 @@ impl Session {
             self.flush_adaptive();
             return;
         }
-        self.source.reconnect(now_us);
+        self.source.reconnect(Instant::from_micros(now_us));
         self.drain_source();
         self.settle_buffer();
     }
@@ -1121,7 +1129,7 @@ impl Session {
     /// # Errors
     /// [`Error::NotHls`] for a session that is neither HLS nor DASH, [`Error::NoSuchVariant`] for an
     /// unknown index.
-    pub fn select_variant(&mut self, now: Instant, index: usize) -> Result<(), Error> {
+    pub fn select_variant(&mut self, index: usize, now: Instant) -> Result<(), Error> {
         self.now_us = now.as_micros();
         let Some(h) = self.adaptive.as_mut() else {
             return Err(Error::NotHls);
@@ -1154,8 +1162,8 @@ impl Session {
     /// an out-of-range index or when no master playlist (or MPD selection) was seen yet.
     pub fn select_audio_rendition(
         &mut self,
-        now: Instant,
         index: Option<usize>,
+        now: Instant,
     ) -> Result<(), Error> {
         self.now_us = now.as_micros();
         let Some(h) = self.adaptive.as_mut() else {
@@ -1171,7 +1179,7 @@ impl Session {
 
     /// Playback position update: the player's current presentation time on
     /// the 27 MHz clock ([`Clock27`]; `None` while it has no position yet).
-    pub fn on_playback_position(&mut self, now: Instant, position: Option<Clock27>) {
+    pub fn on_playback_position(&mut self, position: Option<Clock27>, now: Instant) {
         let now_us = now.as_micros();
         if self.closed {
             return;
@@ -1199,7 +1207,7 @@ impl Session {
     /// host that declares `[video]` and then `[video, audio]` a few ms later never gets a `Start`
     /// judged on video alone, and a host that renders video only waits at most that long. After
     /// the first `Start` a dropped track stops counting at once.
-    pub fn set_rendered_tracks(&mut self, now: Instant, tracks: &[TrackId]) {
+    pub fn set_rendered_tracks(&mut self, tracks: &[TrackId], now: Instant) {
         let now_us = now.as_micros();
         if self.closed {
             return;
@@ -1256,7 +1264,7 @@ impl Session {
 
     /// Hint passthrough. `now` is the host clock at the call, which the buffer controller reads
     /// the hint at.
-    pub fn hint(&mut self, now: Instant, h: Hint) {
+    pub fn hint(&mut self, h: Hint, now: Instant) {
         self.now_us = now.as_micros();
         if self.closed {
             return;
@@ -1657,7 +1665,7 @@ impl Session {
     }
 
     fn signal_connect_failure(&mut self) {
-        self.source.on_error(self.now_us);
+        self.source.on_failure(Instant::from_micros(self.now_us));
         self.buffer.hint(self.now_us, Hint::SourceError);
         self.drain_source();
         let evs = self.buffer.drain();
@@ -1943,7 +1951,7 @@ mod tests {
         )
         .unwrap();
         assert!(session.adaptive.is_some());
-        session.set_rendered_tracks(Instant::from_micros(1), &[TrackId::new(7)]);
+        session.set_rendered_tracks(&[TrackId::new(7)], Instant::from_micros(1));
         assert!(
             session.buffer.rendered_explicit(),
             "the adaptive branch renders the declared set, not the default"
@@ -1963,7 +1971,7 @@ mod tests {
         )
         .unwrap();
         assert!(session.rtsp.is_some());
-        session.set_rendered_tracks(Instant::from_micros(1), &[TrackId::new(7)]);
+        session.set_rendered_tracks(&[TrackId::new(7)], Instant::from_micros(1));
         assert!(
             session.buffer.rendered_explicit(),
             "the RTSP branch renders the declared set, not the default"
@@ -1978,7 +1986,7 @@ mod tests {
             Instant::ZERO,
         )
         .unwrap();
-        session.set_rendered_tracks(Instant::from_micros(1), &[TrackId::new(999)]);
+        session.set_rendered_tracks(&[TrackId::new(999)], Instant::from_micros(1));
         assert!(
             !session.buffer.is_expecting(),
             "the source declares no unresolved kind, so nothing is awaited"

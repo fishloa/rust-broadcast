@@ -48,7 +48,11 @@ fn many_zero_width_truns_in_one_moof_stay_bounded() {
     let moof_body = [mfhd, traf].concat();
     assert!(moof_body.len() < 400, "a tiny input");
 
-    let (res, snap) = ThreadCounting::measure(|| MovieFragmentBox::parse_body(&moof_body));
+    let (res, snap) = ThreadCounting::measure(|| {
+        MovieFragmentBox::parse_body_budgeted(&moof_body, &mut {
+            test_harness::isobmff_limits().max_zero_width_trun_samples
+        })
+    });
     drop(res);
     assert!(
         snap.bytes <= BUDGET,

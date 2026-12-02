@@ -4,6 +4,7 @@
 
 ### Breaking
 
+- `LangCode`, `MacAddress` and `Checksum` keep their bytes private: `new(bytes)` and `get()` replace the tuple constructor and `.0` (`MacAddress::as_bytes` and `Checksum::as_bytes` stay).
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `epg::EpgStore::new(EpgLimits)`, `collect::EitCollector::new(max_logical_keys)` and `collect::SectionSetCollector::new(max_partial_keys)` take the caller's caps; the `Default` impls, `with_max_services`, `with_max_events_per_service`, `with_collector_max_logical_keys`, `with_max_logical_keys`, `with_max_partial_keys` and the `DEFAULT_MAX_*` constants are gone. `epg::EpgLimits` is a plain literal struct; `epg::EIT_LOGICAL_KEYS_PER_SERVICE` is public so a caller can size the collector cap (#4560).
 
@@ -18,6 +19,7 @@
 - The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.
 - `SiMux::{poll, poll_into}` take `broadcast_core::stage::Instant` (the type `broadcast_common::stage::Timestamp` became when `Stage` moved to `broadcast-core`) for the host's monotonic clock reading, not a `broadcast_common::stage::Timestamp`. Migration: import `Instant` from `broadcast_core::stage` (the constructors, `ZERO` and arithmetic are the same) (#4485, #4513).
 - Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
+- `tables::AnyTableSection::parse_with` is `broadcast_core::ParseWith` over a `TableRegistry` and takes the bytes first: `AnyTableSection::parse_with(bytes, &registry)` (was `(&registry, bytes)`).
 
 ### Added
 

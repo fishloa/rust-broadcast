@@ -2,12 +2,14 @@
 //! 5.3.9.1, 5.3.7.2): a lower level wins field by field, and the lowest level
 //! that lists SegmentURLs supplies them.
 
+use broadcast_core::ParseWith;
 use broadcast_core::timescale::Timescale;
 use broadcast_dash::Mpd;
 use broadcast_dash::inherit::{SegmentInfo, effective_common, resolve_segment_info};
 
 fn parse(xml: &str) -> Mpd {
-    Mpd::parse(xml.as_bytes(), &crate::support::limits()).unwrap_or_else(|e| panic!("{xml}: {e}"))
+    Mpd::parse_with(xml.as_bytes(), &crate::support::limits())
+        .unwrap_or_else(|e| panic!("{xml}: {e}"))
 }
 
 const HEAD: &str = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" minBufferTime="PT1S" mediaPresentationDuration="PT1S"><Period id="0">"#;

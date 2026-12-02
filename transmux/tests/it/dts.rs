@@ -53,6 +53,7 @@ use transmux::{CodecConfig, TrackSpec, build_init_segment};
 //   00 03          (ChannelLayout)
 //   00             (flags)
 
+use broadcast_core::ParseWith;
 use test_harness::values::timescale;
 #[rustfmt::skip]
 const DDTS_ORACLE: [u8; DDTS_BODY_LEN] = [
@@ -239,11 +240,14 @@ fn find_ddts_body(data: &[u8]) -> Option<&[u8]> {
     for item in BoxIter::new(data) {
         let bx = item.ok()?;
         // If this is a DTS sample entry, iterate config boxes after fixed prefix.
-        if matches!(&bx.header.box_type.0, b"dtsc" | b"dtsh" | b"dtsl" | b"dtse") {
+        if matches!(
+            &bx.header.box_type.get(),
+            b"dtsc" | b"dtsh" | b"dtsl" | b"dtse"
+        ) {
             let config = &bx.body[AUDIO_ENTRY_FIXED.min(bx.body.len())..];
             for ch in BoxIter::new(config) {
                 let cb = ch.ok()?;
-                if &cb.header.box_type.0 == b"ddts" {
+                if &cb.header.box_type.get() == b"ddts" {
                     return Some(cb.body);
                 }
             }
@@ -334,7 +338,11 @@ fn stsd_round_trip_dts_entry() {
             }
             off += sz;
         }
-        MovieBox::parse(found.expect("moov must be present in init")).unwrap()
+        MovieBox::parse_with(
+            found.expect("moov must be present in init"),
+            &test_harness::isobmff_limits(),
+        )
+        .unwrap()
     };
 
     // Navigate to stsd.

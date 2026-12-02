@@ -17,7 +17,7 @@ use broadcast_core::timescale::Timescale;
 use std::vec::Vec;
 
 use broadcast_bitstream::annexb::{annexb_to_length_prefixed, iter_annexb_nals};
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::Serialize;
 use isobmff::StblChild;
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 use isobmff::init_segment::{MovieBox, SampleEntryVariant};
@@ -34,6 +34,7 @@ use transmux::pipeline::{
 
 // ---- Helpers -----------------------------------------------------------------
 
+use broadcast_core::ParseWith;
 /// Find a top-level box by type and return its full bytes (header + body).
 use test_harness::values::timescale;
 fn find_top_box<'a>(data: &'a [u8], fourcc: &[u8; 4]) -> &'a [u8] {
@@ -221,8 +222,8 @@ fn ts_to_cmaf_end_to_end() {
         profile_compatibility: sps[2],
         level_indication: sps[3],
         length_size_minus_one: 3,
-        sps: vec![isobmff::nalu_types::AvcSps(sps.clone())],
-        pps: vec![isobmff::nalu_types::AvcPps(pps.clone())],
+        sps: vec![isobmff::nalu_types::AvcSps::new(sps.clone())],
+        pps: vec![isobmff::nalu_types::AvcPps::new(pps.clone())],
         chroma_format: None,
         bit_depth_luma_minus8: None,
         bit_depth_chroma_minus8: None,
@@ -337,7 +338,8 @@ fn ts_to_cmaf_end_to_end() {
 
     // ---- Phase 7: Re-parse and verify init segment (avcC fidelity) -----------
     let init_moov = find_top_box(&init_data, b"moov");
-    let moov = MovieBox::parse(init_moov).expect("must parse moov from init segment");
+    let moov = MovieBox::parse_with(init_moov, &test_harness::isobmff_limits())
+        .expect("must parse moov from init segment");
 
     // Structure: 2 traks + mvex
     assert_eq!(moov.tracks.len(), 2, "init moov must have 2 tracks");
@@ -377,12 +379,12 @@ fn ts_to_cmaf_end_to_end() {
 
     // avcC config fidelity checks
     assert_eq!(
-        vid_avcc.sps[0].0.as_slice(),
+        vid_avcc.sps[0].get(),
         sps.as_slice(),
         "SPS must be byte-identical to the stream SPS"
     );
     assert_eq!(
-        vid_avcc.pps[0].0.as_slice(),
+        vid_avcc.pps[0].get(),
         pps.as_slice(),
         "PPS must be byte-identical to the stream PPS"
     );
@@ -445,12 +447,12 @@ fn ts_to_cmaf_end_to_end() {
         .expect("esds must have DecoderConfigDescriptor");
     assert_eq!(
         dc.object_type_indication,
-        ObjectTypeIndication(0x40),
+        ObjectTypeIndication::new(0x40),
         "OTI must be 0x40 (MPEG-4 Audio)"
     );
     assert_eq!(
         dc.stream_type,
-        StreamType(0x05),
+        StreamType::new(0x05),
         "stream_type must be 0x05 (AudioStream)"
     );
     let dsi = dc
@@ -476,8 +478,10 @@ fn ts_to_cmaf_end_to_end() {
 
     // ---- Phase 8: Re-parse and verify media segment -------------------------
     let media_moof = find_top_box(&media_data, b"moof");
-    let moof =
-        MovieFragmentBox::parse_body(&media_moof[8..]).expect("must parse moof from media segment");
+    let moof = MovieFragmentBox::parse_body_budgeted(&media_moof[8..], &mut {
+        test_harness::isobmff_limits().max_zero_width_trun_samples
+    })
+    .expect("must parse moof from media segment");
     assert_eq!(moof.traf.len(), 2, "media segment moof must have 2 traf");
 
     // Video trun: sample_count == 75

@@ -143,7 +143,11 @@ async fn end_to_end_pipeline_serves_valid_llhls() {
     assert_eq!(resp.status(), StatusCode::OK, "segment URI: {seg_uri}");
     let seg_bytes = body_bytes(resp).await;
     assert!(!seg_bytes.is_empty(), "segment body non-empty");
-    let seg_issues = validate_media_segment(&seg_bytes, SegmentOrigin::FromIr);
+    let seg_issues = validate_media_segment(
+        &seg_bytes,
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     let seg_errors = errors_only(&seg_issues);
     assert!(
         seg_errors.is_empty(),
@@ -181,7 +185,7 @@ async fn blocking_reload_resolves_when_part_arrives() {
             .with_part_target(std::time::Duration::from_millis(500))
             .with_window_segments(8),
     ));
-    let program = media_plane::ProgramId(0);
+    let program = media_plane::ProgramId::new(0);
     store.publish_new_program(program);
     store.set_init(program, vec![0xAA; 8]);
     store.add_part(program, part(1, 0));

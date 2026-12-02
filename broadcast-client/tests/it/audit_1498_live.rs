@@ -101,7 +101,7 @@ impl LiveHost {
             let t = self.next_tick;
             self.now = t;
             let p = self.position(t);
-            self.session.on_playback_position(ts(t), p);
+            self.session.on_playback_position(p, ts(t));
             self.drain();
             self.next_tick += TICK_US;
         }
@@ -453,7 +453,7 @@ fn finite_pass(
             Some((base, since)) => Clock27::from_27mhz(base + (at - since) * PCR_PER_US).ok(),
             None => position.and_then(|ticks| Clock27::from_27mhz(ticks).ok()),
         };
-        session.on_playback_position(ts(at), reported);
+        session.on_playback_position(reported, ts(at));
         session.on_data(conn, chunk, ts(at));
         while let Some(e) = session.next_event() {
             if let Event::Buffer(
@@ -522,11 +522,11 @@ fn finite_loop(file: &[u8]) {
     let end_pos = first_starts[0] + FINITE_PLAY_TICKS;
     for t in 1..=40u64 {
         session.on_playback_position(
-            ts(t * TICK_US),
             Clock27::from_27mhz(first_starts[0] + t * TICK_US * PCR_PER_US).ok(),
+            ts(t * TICK_US),
         );
     }
-    session.on_playback_position(ts(3_000_000), Clock27::from_27mhz(end_pos).ok());
+    session.on_playback_position(Clock27::from_27mhz(end_pos).ok(), ts(3_000_000));
     while session.next_event().is_some() {}
 
     session.reconnect(ts(3_100_000));

@@ -24,6 +24,7 @@ use std::time::Duration;
 
 use crate::support::origin::{body_string, get};
 use axum::http::StatusCode;
+use broadcast_core::ParseWith;
 use broadcast_dash::Mpd;
 use multimux::origin::{AppState, router};
 use multimux::output::Output;
@@ -51,7 +52,7 @@ struct Edge {
 }
 
 fn read_mpd(xml: &str) -> Edge {
-    let mpd = Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
+    let mpd = Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
         .unwrap_or_else(|e| panic!("MPD parse: {e:?}\n{xml}"));
     let period = &mpd.periods[0];
     let set = &period.adaptation_sets[0];
@@ -109,7 +110,7 @@ async fn slide(output: Arc<dyn Output>, manifest_path: &str) {
             .with_part_target(std::time::Duration::from_millis(u64::from(PART_MS)))
             .with_window_segments(WINDOW),
     ));
-    let program = media_plane::ProgramId(0);
+    let program = media_plane::ProgramId::new(0);
     store.publish_new_program(program);
     let mut seg = LlHlsSegmenter::with_part_target(
         specs.clone(),

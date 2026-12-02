@@ -1397,8 +1397,8 @@ impl VideoTiming {
         let sps = self.sps.as_ref()?;
         let pps = self.pps.as_ref()?;
         broadcast_bitstream::codec_config_ext::avc_config_from_sps_pps(
-            alloc::vec![AvcSps(sps.clone())],
-            alloc::vec![AvcPps(pps.clone())],
+            alloc::vec![AvcSps::new(sps.clone())],
+            alloc::vec![AvcPps::new(pps.clone())],
         )
         .ok()
     }
@@ -2132,8 +2132,8 @@ mod h264_config_tests {
                 _ => None,
             })
             .expect("track 0 must be AVC");
-        let sps = config.config.sps[0].0.clone();
-        let pps = config.config.pps[0].0.clone();
+        let sps = config.config.sps[0].get().to_vec();
+        let pps = config.config.pps[0].get().to_vec();
         let sample = events
             .iter()
             .find_map(|event| match event {
@@ -2179,8 +2179,8 @@ mod h264_config_tests {
         timing.scan_parameter_sets(&annexb(nals));
         let config = timing.avc_config()?;
         Some((
-            config.config.sps[0].0.clone(),
-            config.config.pps[0].0.clone(),
+            config.config.sps[0].get().to_vec(),
+            config.config.pps[0].get().to_vec(),
         ))
     }
 

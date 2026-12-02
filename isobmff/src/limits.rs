@@ -91,53 +91,25 @@ impl Limits {
             self.max_fragment_bytes
         }
     }
-
-    /// The caps for an in-memory slice parse. `Parse::parse(&[u8])` has no
-    /// place for a caller's [`Limits`], and the caller already holds the slice,
-    /// so every byte and entry count is derived from the slice's own length: a
-    /// hostile count can never make the parse allocate more than the memory the
-    /// caller handed over. Only two numbers are not derivable from the slice
-    /// and stay constants: the recursion depth ([`SLICE_PARSE_DEPTH`], shaped by
-    /// the box nesting the format defines) and the zero-width `trun` allowance
-    /// ([`SLICE_PARSE_TRUN_SAMPLES_WITHOUT_FIELDS`]). A reader or driver never
-    /// calls this: it takes the caller's [`Limits`].
-    #[must_use]
-    pub(crate) fn for_slice(input_len: usize) -> Self {
-        let bytes = u64::try_from(input_len).unwrap_or(u64::MAX);
-        let count = u32::try_from(input_len).unwrap_or(u32::MAX);
-        Self {
-            max_depth: SLICE_PARSE_DEPTH,
-            max_moov_bytes: bytes,
-            max_samples_per_track: count,
-            max_sample_bytes: count,
-            max_fragment_bytes: bytes,
-            max_metadata_item_bytes: bytes,
-            max_items: count,
-            max_properties: count,
-            max_references: count,
-            max_fragment_samples: bytes,
-            max_item_ranges: bytes,
-            max_zero_width_trun_samples: SLICE_PARSE_TRUN_SAMPLES_WITHOUT_FIELDS,
-            max_remembered_indexes: input_len,
-            max_carried_box_bytes: bytes,
-            max_resync_scan_bytes: bytes,
-            max_mdat_ranges_per_fragment: count,
-            max_top_level_boxes: bytes,
-        }
-    }
 }
 
-/// Bytes in one kibibyte.
-const KIB: usize = 1024;
-
-/// Recursion bound of the `Parse` entry points, which carry no [`Limits`]:
-/// it protects the stack, not memory, and is shaped by the deepest box nesting
-/// ISO/IEC 14496-12:2026 defines (`moov`/`trak`/`mdia`/`minf`/`stbl`/`stsd`/sample
-/// entry/its child boxes), not a policy choice.
-pub(crate) const SLICE_PARSE_DEPTH: u32 = 16;
-
-/// Zero-width `trun` allowance of the `Parse` entry points, which carry no
-/// [`Limits`]. Every such sample is zero bytes wide, so the slice length
-/// cannot bound the count; a reader takes the caller's
-/// [`Limits::max_zero_width_trun_samples`] instead.
-pub(crate) const SLICE_PARSE_TRUN_SAMPLES_WITHOUT_FIELDS: usize = KIB * KIB;
+#[cfg(test)]
+pub(crate) const TEST_LIMITS: Limits = Limits {
+    max_depth: 16,
+    max_moov_bytes: 1 << 30,
+    max_samples_per_track: 1 << 24,
+    max_sample_bytes: 1 << 28,
+    max_fragment_bytes: 1 << 30,
+    max_metadata_item_bytes: 1 << 30,
+    max_items: 1 << 24,
+    max_properties: 1 << 24,
+    max_references: 1 << 24,
+    max_fragment_samples: 1 << 30,
+    max_item_ranges: 1 << 30,
+    max_zero_width_trun_samples: 1 << 20,
+    max_remembered_indexes: 1 << 20,
+    max_carried_box_bytes: 1 << 30,
+    max_resync_scan_bytes: 1 << 30,
+    max_mdat_ranges_per_fragment: 1 << 20,
+    max_top_level_boxes: 1 << 20,
+};

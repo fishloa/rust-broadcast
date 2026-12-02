@@ -8,6 +8,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- `handshake::Version` keeps its byte private: `Version::new(byte)` and `get()`.
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - Every limit is the caller's (audit 25): `ChunkAssembler::new(ChunkLimits)` replaces `new()`/`with_limits`/`Default`, and `ChunkLimits` gains `max_chunk_size` (a peer's Set Chunk Size above it is refused through `ChunkAssembler::adopt_peer_chunk_size`, which the sessions call). `MAX_CHUNK_SIZE`, `MAX_MESSAGE_LEN`, `MAX_CSIDS`, `DEFAULT_MAX_IN_PROGRESS_BYTES`, `DEFAULT_CHUNK_LIMITS`, `MAX_AMF0_DEPTH`, `MAX_AMF0_VALUES`, `DEFAULT_AMF0_LIMITS`, `server::{DEFAULT_CHUNK_SIZE, DEFAULT_WINDOW_ACK_SIZE, DEFAULT_PEER_BANDWIDTH, MAX_COMMAND_LEN}` and `client::DEFAULT_PLAY_BUFFER` are gone; `ChunkSize::try_new` checks only the 31-bit wire field. `Parse for Amf0Value`, `Parse for OnMetadata` and `amf0_parse_values` are gone: use `Amf0Value::parse_with`, `amf0_parse_values_with`, and `OnMetadata::{parse, parse_body}(.., Amf0Limits)`; `OnMetadata::with_session` takes `Option<(&[u8], Amf0Limits)>` for its source.
 - `RtmpServerConfig::new(ServerLimits, chunk_size, window_ack_size, peer_bandwidth)` and `RtmpClientConfig::new(ClientLimits, chunk_size, window_ack_size, play_buffer)` replace their `Default`s (and `ServerSession::with_defaults`); `ServerLimits` carries `max_command_len` and `max_failed_publish_attempts`, formerly constants. The fields `chunk_limits`/`amf0_limits` are now `limits`; `with_max_in_progress_bytes` is `with_limits`. The tokio adapter's `io::RtmpServerConfig::new` and `io::RtmpClientConfig::new` take the session configuration.
@@ -31,6 +32,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   so the enum can no longer be reconstructed from JSON. `RtmpServerConfig`
   still round-trips.
 - Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
+- `Amf0Value` and `Command` implement `broadcast_core::ParseWith` over `&Amf0Limits` (by reference, was by value): `Amf0Value::parse_with(bytes, &limits)` and `Command::parse_with(payload, &limits)` replace `Command::parse(payload, limits)`, and `Command::parse_with_diagnostics` takes `&Amf0Limits`.
 
 ### Added
 

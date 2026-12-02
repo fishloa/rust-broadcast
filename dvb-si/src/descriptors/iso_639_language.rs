@@ -102,7 +102,7 @@ broadcast_core::impl_spec_display!(AudioType, UserPrivate, Reserved);
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct LanguageEntry {
-    /// Three-character ISO 639-2 language code (e.g. `LangCode(*b"eng")`).
+    /// Three-character ISO 639-2 language code (e.g. `LangCode::new(*b"eng")`).
     pub language_code: LangCode,
     /// Audio type (ETSI EN 300 468 §6.2.22).
     pub audio_type: AudioType,
@@ -136,7 +136,7 @@ impl<'a> Parse<'a> for Iso639LanguageDescriptor {
             let mut language_bytes = [0u8; LANG_CODE_LEN];
             language_bytes.copy_from_slice(&chunk[..LANG_CODE_LEN]);
             entries.push(LanguageEntry {
-                language_code: LangCode(language_bytes),
+                language_code: LangCode::new(language_bytes),
                 audio_type: AudioType::from_u8(chunk[LANG_CODE_LEN]),
             });
         }
@@ -156,7 +156,7 @@ impl Serialize for Iso639LanguageDescriptor {
         crate::descriptors::write_descriptor_header(buf, TAG, self.entries.len() * ENTRY_LEN)?;
         let mut pos = HEADER_LEN;
         for e in &self.entries {
-            buf[pos..pos + LANG_CODE_LEN].copy_from_slice(&e.language_code.0);
+            buf[pos..pos + LANG_CODE_LEN].copy_from_slice(&e.language_code.get());
             buf[pos + LANG_CODE_LEN] = e.audio_type.to_u8();
             pos += ENTRY_LEN;
         }
@@ -178,7 +178,7 @@ mod tests {
         let bytes = [TAG, 4, b'e', b'n', b'g', 0x00];
         let d = Iso639LanguageDescriptor::parse(&bytes).unwrap();
         assert_eq!(d.entries.len(), 1);
-        assert_eq!(d.entries[0].language_code, LangCode(*b"eng"));
+        assert_eq!(d.entries[0].language_code, LangCode::new(*b"eng"));
         assert_eq!(d.entries[0].audio_type, AudioType::Undefined);
     }
 
@@ -187,7 +187,7 @@ mod tests {
         let bytes = [TAG, 8, b'e', b'n', b'g', 1, b'f', b'r', b'a', 2];
         let d = Iso639LanguageDescriptor::parse(&bytes).unwrap();
         assert_eq!(d.entries.len(), 2);
-        assert_eq!(d.entries[1].language_code, LangCode(*b"fra"));
+        assert_eq!(d.entries[1].language_code, LangCode::new(*b"fra"));
         assert_eq!(d.entries[1].audio_type, AudioType::HearingImpaired);
     }
 
@@ -215,11 +215,11 @@ mod tests {
         let d = Iso639LanguageDescriptor {
             entries: vec![
                 LanguageEntry {
-                    language_code: LangCode(*b"eng"),
+                    language_code: LangCode::new(*b"eng"),
                     audio_type: AudioType::Undefined,
                 },
                 LanguageEntry {
-                    language_code: LangCode(*b"fra"),
+                    language_code: LangCode::new(*b"fra"),
                     audio_type: AudioType::CleanEffects,
                 },
             ],
@@ -234,7 +234,7 @@ mod tests {
     fn descriptor_length_matches_payload() {
         let d = Iso639LanguageDescriptor {
             entries: vec![LanguageEntry {
-                language_code: LangCode(*b"eng"),
+                language_code: LangCode::new(*b"eng"),
                 audio_type: AudioType::Undefined,
             }],
         };

@@ -230,7 +230,7 @@ impl ConformanceIssue {
 fn children(body: &[u8]) -> Vec<([u8; BOX_TYPE_SIZE], BoxItem<'_>)> {
     BoxIter::new(body)
         .map_while(|step| step.ok())
-        .map(|bx| (bx.header.box_type.0, bx))
+        .map(|bx| (bx.header.box_type.get(), bx))
         .collect()
 }
 
@@ -463,9 +463,13 @@ pub enum SegmentOrigin {
 ///
 /// Returns every structural [`ConformanceIssue`] found (empty ⇒ conformant).
 /// Malformed input is reported as issues, never a panic.
-pub fn validate_media_segment(bytes: &[u8], origin: SegmentOrigin) -> Vec<ConformanceIssue> {
+pub fn validate_media_segment(
+    bytes: &[u8],
+    origin: SegmentOrigin,
+    limits: &isobmff::Limits,
+) -> Vec<ConformanceIssue> {
     let mut issues = Vec::new();
-    validate_media_inner(bytes, origin, &[], None, &mut issues);
+    validate_media_inner(bytes, origin, &[], None, limits, &mut issues);
     issues
 }
 
@@ -478,6 +482,7 @@ fn validate_media_inner(
     origin: SegmentOrigin,
     video_tracks: &[TrackId],
     cmf2_video: Option<&[TrackId]>,
+    limits: &isobmff::Limits,
     issues: &mut Vec<ConformanceIssue>,
 ) -> Option<MediaInfo> {
     let top = children(bytes);
@@ -569,10 +574,14 @@ fn validate_media_inner(
             &|id: TrackId| video_tracks.contains(&id),
             video_tracks,
             cmf2_video,
+            limits,
             issues,
         );
         // The parsed `moof`, for the shared §8.8.7 offset resolver below.
-        let moof_parsed = MovieFragmentBox::parse_body(moof_bx.body).ok();
+        let moof_parsed = MovieFragmentBox::parse_body_budgeted(moof_bx.body, &mut {
+            limits.max_zero_width_trun_samples
+        })
+        .ok();
         // Byte offset of this `moof` in `bytes`, for the §8.8.7 resolver (which
         // needs file coordinates, not the box index).
         let base = bytes.as_ptr() as usize;
@@ -729,6 +738,7 @@ fn validate_moof(
     video_track: &dyn Fn(TrackId) -> bool,
     video_tracks: &[TrackId],
     cmf2_video: Option<&[TrackId]>,
+    limits: &isobmff::Limits,
     issues: &mut Vec<ConformanceIssue>,
 ) -> (Option<u32>, Vec<TrafInfo>) {
     let mut sequence_number = None;
@@ -794,6 +804,7 @@ fn validate_moof(
             origin,
             is_video,
             cmf2_is_video,
+            limits,
             issues,
         ));
     }
@@ -808,6 +819,7 @@ fn validate_traf(
     origin: SegmentOrigin,
     video_track: Option<bool>,
     cmf2_is_video: Option<bool>,
+    limits: &isobmff::Limits,
     issues: &mut Vec<ConformanceIssue>,
 ) -> TrafInfo {
     // tfhd (§8.8.7) — parse for default_sample_duration/size, tolerate absence.
@@ -886,7 +898,9 @@ fn validate_traf(
     let mut unstated_duration_samples: u64 = 0;
     let mut untyped_zero_duration_samples: Option<u64> = None;
     for (_, trun_bx) in &truns {
-        let Ok(run) = TrackFragmentRunBox::parse_body(trun_bx.body) else {
+        let Ok(run) = TrackFragmentRunBox::parse_body_budgeted(trun_bx.body, &mut {
+            limits.max_zero_width_trun_samples
+        }) else {
             continue;
         };
         for s in &run.samples {
@@ -931,10 +945,12 @@ fn validate_traf(
     // CMAF §7.3.2.3: the first sample of a fragment must be a sync (SAP) sample
     // — a segment opening mid-GOP publishes a random-access point that is not
     // actually random-accessible, and a player seeking to it decodes garbage.
-    if let Some(first_run) = truns
-        .first()
-        .and_then(|(_, bx)| TrackFragmentRunBox::parse_body(bx.body).ok())
-    {
+    if let Some(first_run) = truns.first().and_then(|(_, bx)| {
+        TrackFragmentRunBox::parse_body_budgeted(bx.body, &mut {
+            limits.max_zero_width_trun_samples
+        })
+        .ok()
+    }) {
         // §8.8.8.1's precedence for a sample's flags: `trun.first_sample_flags`
         // (sample 0 of the run), else the sample's own `trun.sample_flags`, else
         // the fragment-wide `tfhd.default_sample_flags`. Missing the last link
@@ -974,7 +990,12 @@ fn validate_traf(
     if let Some(is_video) = cmf2_is_video {
         let runs: Vec<TrackFragmentRunBox> = truns
             .iter()
-            .filter_map(|(_, bx)| TrackFragmentRunBox::parse_body(bx.body).ok())
+            .filter_map(|(_, bx)| {
+                TrackFragmentRunBox::parse_body_budgeted(bx.body, &mut {
+                    limits.max_zero_width_trun_samples
+                })
+                .ok()
+            })
             .collect();
         cmf2_traf_issues(tfhd.as_ref(), &runs, is_video, moof_no, traf_no, issues);
     }
@@ -1161,6 +1182,7 @@ pub fn validate_cmaf_track(
     init: &[u8],
     segments: &[&[u8]],
     origin: SegmentOrigin,
+    limits: &isobmff::Limits,
 ) -> Vec<ConformanceIssue> {
     let mut issues = validate_init_segment(init);
 
@@ -1191,6 +1213,7 @@ pub fn validate_cmaf_track(
             origin,
             &video_tracks,
             cmf2_video.as_deref(),
+            limits,
             &mut issues,
         ) {
             for track in &info.tracks {
@@ -1295,8 +1318,15 @@ mod aggregate_tests {
         multi.extend_from_slice(&second);
 
         let mut issues = Vec::new();
-        let info = validate_media_inner(&multi, SegmentOrigin::FromIr, &[], None, &mut issues)
-            .expect("the concatenation carries two moofs");
+        let info = validate_media_inner(
+            &multi,
+            SegmentOrigin::FromIr,
+            &[],
+            None,
+            &test_harness::isobmff_limits(),
+            &mut issues,
+        )
+        .expect("the concatenation carries two moofs");
         assert_eq!(info.tracks.len(), 1, "one track across both fragments");
         assert_eq!(info.tracks[0].track_id, TrackId::new(1));
         assert_eq!(info.tracks[0].total_duration, 12);

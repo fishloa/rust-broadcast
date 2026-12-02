@@ -48,7 +48,7 @@ fn play_until(
         }
         let position = pace(&media);
         host.session
-            .on_playback_position(ts(host.now), Some(clock(position)));
+            .on_playback_position(Some(clock(position)), ts(host.now));
         host.drain();
         for event in host.events() {
             media.observe(&event);
@@ -95,7 +95,7 @@ fn a_fast_rtsp_source_is_paused_at_the_time_cap() {
     host.clear_actions();
     let held = media.position_behind(cap);
     host.session
-        .on_playback_position(ts(host.now), Some(clock(held)));
+        .on_playback_position(Some(clock(held)), ts(host.now));
     host.drain();
     assert_eq!(
         host.count_actions(|action| matches!(action, Action::ResumeRead { .. })),
@@ -106,7 +106,7 @@ fn a_fast_rtsp_source_is_paused_at_the_time_cap() {
 
     let half = media.position_behind(cap / 4);
     host.session
-        .on_playback_position(ts(host.now), Some(clock(half)));
+        .on_playback_position(Some(clock(half)), ts(host.now));
     host.drain();
     assert_eq!(
         host.count_actions(|action| matches!(action, Action::ResumeRead { .. })),

@@ -73,7 +73,7 @@ fn route(audio: Option<Vec<AudioRenditionDecl>>) -> Arc<RouteHandle> {
         r = r.with_audio_renditions(a);
     }
     let r = Arc::new(r);
-    r.publish_new_program(media_plane::ProgramId(0));
+    r.publish_new_program(media_plane::ProgramId::new(0));
     r
 }
 

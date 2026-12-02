@@ -165,7 +165,10 @@ fn iframe_geometry_oracle() {
         let hdr_sz = header.header_size();
         let total = usize::try_from(header.size).expect("size");
         let body = &seg_bytes[moof_off + hdr_sz..moof_off + total];
-        let moof = MovieFragmentBox::parse_body(body).expect("moof parse");
+        let moof = MovieFragmentBox::parse_body_budgeted(body, &mut {
+            test_harness::isobmff_limits().max_zero_width_trun_samples
+        })
+        .expect("moof parse");
         let mdats = isobmff::frag_offsets::mdat_ranges(seg_bytes);
         let samples = isobmff::frag_offsets::sample_ranges_in(
             moof_off as u64,

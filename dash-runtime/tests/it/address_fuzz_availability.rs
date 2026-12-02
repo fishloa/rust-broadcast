@@ -1,3 +1,4 @@
+use broadcast_core::ParseWith;
 use broadcast_dash::Mpd;
 use dash_runtime::address::{PlanOptions, plan_representation};
 use dash_runtime::selection::RepRef;
@@ -11,7 +12,7 @@ const OVERLAPPING_NEGATIVE_REPEAT: &str = r#"<MPD xmlns="urn:mpeg:dash:schema:mp
 
 #[test]
 fn negative_repeat_cut_by_next_t_ends_where_the_next_run_starts() {
-    let mpd = Mpd::parse(
+    let mpd = Mpd::parse_with(
         OVERLAPPING_NEGATIVE_REPEAT.as_bytes(),
         &test_harness::limits::dash(),
     )

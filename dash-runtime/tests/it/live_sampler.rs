@@ -35,7 +35,7 @@ fn client_with(elements: &[String], direct: Option<i64>) -> (DashClient, Vec<Act
         test_harness::dash::pull_limits(),
     ));
     assert!(matches!(c.poll(now(0)), Some(Action::FetchMpd { .. })));
-    c.on_mpd(now(0), text.as_bytes()).unwrap();
+    c.on_mpd(text.as_bytes(), now(0)).unwrap();
     let mut actions = Vec::new();
     while let Some(a) = c.poll(now(0)) {
         actions.push(a);
@@ -93,9 +93,9 @@ fn http_head_is_tried_after_the_other_http_schemes() {
         assert_eq!(seen.len(), 1, "one candidate at a time");
         order.push((seen[0].1.clone(), seen[0].2));
         c.on_utc_failure(
-            now(0),
             utc_id(&actions),
             broadcast_net::failures::Failure::Status(500),
+            now(0),
         )
         .unwrap();
         actions = drain(&mut c);
@@ -126,7 +126,7 @@ fn a_value_with_several_urls_offers_each_in_order() {
             _ => None,
         })
         .unwrap();
-    c.on_utc_failure(now(0), id, broadcast_net::failures::Failure::Transport)
+    c.on_utc_failure(id, broadcast_net::failures::Failure::Transport, now(0))
         .unwrap();
     let mut next = Vec::new();
     while let Some(a) = c.poll(now(0)) {
@@ -184,16 +184,16 @@ fn an_answer_for_an_unknown_id_is_an_error_not_a_panic() {
         .unwrap();
     let body = xs_datetime_ms(AST_US + 41 * MICROS).into_bytes();
     let r = UtcResponse::new(now(0), now(0), &body);
-    c.on_utc_response(now(0), id, &r).unwrap();
+    c.on_utc_response(id, &r, now(0)).unwrap();
     assert!(
         matches!(
-            c.on_utc_response(now(0), id, &r),
+            c.on_utc_response(id, &r, now(0)),
             Err(dash_runtime::client::Error::UnrequestedUtc { .. })
         ),
         "answered twice"
     );
     assert!(
-        c.on_utc_failure(now(0), id, broadcast_net::failures::Failure::Timeout)
+        c.on_utc_failure(id, broadcast_net::failures::Failure::Timeout, now(0))
             .is_err()
     );
 }

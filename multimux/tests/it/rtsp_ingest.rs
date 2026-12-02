@@ -217,7 +217,7 @@ impl Pull {
 
     async fn tracks(&self) -> Vec<TrackSpec> {
         self.route_handle.await_first_trunk().await;
-        self.route_handle.track_specs(ProgramId(0))
+        self.route_handle.track_specs(ProgramId::new(0))
     }
 
     async fn stop(self) {

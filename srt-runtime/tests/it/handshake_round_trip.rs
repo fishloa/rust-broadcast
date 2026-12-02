@@ -71,7 +71,7 @@ fn caller_and_listener_converge_on_connected_with_matching_params() {
     let group = GroupMembershipExtension {
         group_id: 7,
         group_type: GroupType::Broadcast,
-        flags: GroupFlags(0x01),
+        flags: GroupFlags::new(0x01),
         weight: 3,
     };
 
@@ -156,7 +156,7 @@ fn listener_rejects_a_caller_with_the_wrong_cookie() {
         dest_socket_id: SocketId::CONNECTION_REQUEST,
         version: 4,
         encryption_field: EncryptionField::NoEncryption,
-        extension_field: HandshakeExtensionFlags(2),
+        extension_field: HandshakeExtensionFlags::new(2),
         initial_seq_number: 0,
         mtu: 1500,
         max_flow_window_size: 8192,
@@ -181,7 +181,7 @@ fn listener_rejects_a_caller_with_the_wrong_cookie() {
         dest_socket_id: SocketId::from_wire(LISTENER_SOCKET_ID),
         version: 5,
         encryption_field: EncryptionField::NoEncryption,
-        extension_field: HandshakeExtensionFlags(0x0001),
+        extension_field: HandshakeExtensionFlags::new(0x0001),
         initial_seq_number: 0,
         mtu: 1500,
         max_flow_window_size: 8192,

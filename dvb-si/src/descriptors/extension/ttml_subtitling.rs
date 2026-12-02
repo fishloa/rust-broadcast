@@ -245,7 +245,7 @@ impl Serialize for TtmlSubtitling<'_> {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
         need_out(buf, len, "TtmlSubtitling")?;
-        buf[..ISO_639_LEN].copy_from_slice(&self.iso_639_language_code.0);
+        buf[..ISO_639_LEN].copy_from_slice(&self.iso_639_language_code.get());
         // byte 3: subtitle_purpose(6) | TTS_suitability(2)
         buf[ISO_639_LEN] = (broadcast_core::len::fit_mask(
             self.subtitle_purpose,
@@ -346,7 +346,7 @@ mod tests {
         let d = ExtensionDescriptor::parse(&bytes).unwrap();
         match &d.body {
             ExtensionBody::TtmlSubtitling(b) => {
-                assert_eq!(b.iso_639_language_code, LangCode(*b"eng"));
+                assert_eq!(b.iso_639_language_code, LangCode::new(*b"eng"));
                 assert_eq!(b.subtitle_purpose, 0x10);
                 assert_eq!(b.tts_suitability, 0x01);
                 assert_eq!(b.dvb_ttml_profiles, &[0x00, 0x02]);
@@ -384,7 +384,7 @@ mod tests {
         let d = ExtensionDescriptor::parse(&bytes).unwrap();
         match &d.body {
             ExtensionBody::TtmlSubtitling(b) => {
-                assert_eq!(b.iso_639_language_code, LangCode(*b"fre"));
+                assert_eq!(b.iso_639_language_code, LangCode::new(*b"fre"));
                 assert_eq!(b.subtitle_purpose, 0);
                 assert_eq!(b.tts_suitability, 0);
                 assert!(b.dvb_ttml_profiles.is_empty());
@@ -430,7 +430,7 @@ mod tests {
     #[test]
     fn ttml_default_is_spec_value() {
         let d = TtmlSubtitling::new(
-            LangCode(*b"eng"),
+            LangCode::new(*b"eng"),
             0,
             0,
             vec![],

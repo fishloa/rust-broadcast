@@ -1803,7 +1803,7 @@ mod tolerant_senc_tests {
     }
 
     fn defects(declared: u32) -> Vec<SampleTableDefect> {
-        let limits = Limits::for_slice(1 << 20);
+        let limits = crate::limits::TEST_LIMITS;
         let (state, defects) = CursorState::tolerant(
             &stbl_with_senc(declared),
             TrackId::new(1),

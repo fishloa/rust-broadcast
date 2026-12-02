@@ -46,7 +46,7 @@ fn walk(data: &[u8], out: &mut Vec<Vec<u8>>, depth: u32) {
         let Ok(item) = item else {
             return;
         };
-        match &item.header.box_type.0 {
+        match &item.header.box_type.get() {
             b"moov" | b"trak" | b"mdia" | b"minf" | b"stbl" => walk(item.body, out, depth + 1),
             b"stsd" => {
                 let Some(count) = item

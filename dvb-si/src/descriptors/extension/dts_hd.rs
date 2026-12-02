@@ -353,7 +353,7 @@ impl Serialize for SubstreamInfo {
                     field: "iso_639_language_code",
                     reason: "language_code_flag is set but iso_639_language_code is None",
                 })?;
-                buf[pos..pos + ISO_639_LEN].copy_from_slice(&lang.0);
+                buf[pos..pos + ISO_639_LEN].copy_from_slice(&lang.get());
                 pos += ISO_639_LEN;
             }
         }
@@ -649,7 +649,7 @@ mod tests {
                 assert_eq!(a.bit_rate_or_scaled, 755);
                 assert_eq!(a.reserved.get(), 3);
                 assert_eq!(a.component_type, Some(0x42));
-                assert_eq!(a.iso_639_language_code, Some(LangCode(*b"eng")));
+                assert_eq!(a.iso_639_language_code, Some(LangCode::new(*b"eng")));
                 assert!(b.additional_info.is_empty());
             }
             other => panic!("expected DtsHd, got {other:?}"),

@@ -148,7 +148,7 @@ fn an_https_to_http_fragment_downgrade_is_never_fetched() {
     let Some(Action::FetchManifest { id, .. }) = client.poll(now(0)) else {
         panic!("the first action is the manifest fetch");
     };
-    client.on_manifest(now(0), id, &manifest);
+    client.on_manifest(id, &manifest, now(0));
     let mut fetched = Vec::new();
     let mut dropped = 0usize;
     for _ in 0..16 {

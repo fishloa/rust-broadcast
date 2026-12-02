@@ -4,6 +4,7 @@ use broadcast_dash::Mpd;
 use dash_runtime::address::{PlanOptions, plan_representation};
 use dash_runtime::selection::RepRef;
 use dash_runtime::timing::live_edge::{join_index, newest_complete, oldest_in_window, window};
+use broadcast_core::ParseWith;
 use libfuzzer_sys::fuzz_target;
 
 const NS: &str = "urn:mpeg:dash:schema:mpd:2011";
@@ -87,7 +88,7 @@ fuzz_target!(|data: &[u8]| {
         r#"<MPD xmlns="{NS}" type="{type_attr}" availabilityStartTime="{ast}" mediaPresentationDuration="PT{mpd_duration}S"{tsb_attr}>
            <Period start="PT{period_start}S"{pd_attr}><AdaptationSet><Representation id="r" bandwidth="1">{segment}</Representation></AdaptationSet></Period></MPD>"#
     );
-    let Ok(mpd) = Mpd::parse(xml.as_bytes(), &test_harness::limits::dash()) else {
+    let Ok(mpd) = Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash()) else {
         return;
     };
     let Ok(planned) = plan_representation(

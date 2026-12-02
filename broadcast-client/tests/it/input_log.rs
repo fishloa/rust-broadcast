@@ -81,7 +81,7 @@ fn run(config: Config, drain: bool) -> Run {
         } else {
             now = next_tick;
             let pos = started.then(|| clock.position(now)).flatten();
-            session.on_playback_position(ts(now), pos);
+            session.on_playback_position(pos, ts(now));
             next_tick += TICK_US;
         }
         while let Some(e) = session.next_event() {

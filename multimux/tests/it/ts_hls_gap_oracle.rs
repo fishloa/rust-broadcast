@@ -124,7 +124,7 @@ impl Rig {
             )
             .with_container(transmux::Container::MpegTs),
         );
-        route.publish_program(ProgramId(0), Arc::clone(&trunk));
+        route.publish_program(ProgramId::new(0), Arc::clone(&trunk));
         let segmenter = ProgramSegmenter::try_new_with_siblings(
             &trunk,
             route.segmenter_config(),
@@ -133,7 +133,7 @@ impl Rig {
         .0
         .expect("TS-HLS segmenter builds");
         route.set_track_specs(
-            ProgramId(0),
+            ProgramId::new(0),
             tracks.iter().map(|(spec, _)| spec.clone()).collect(),
         );
 
@@ -161,7 +161,7 @@ impl Rig {
     fn pump(&mut self) {
         multimux::source::segment::pump_segmenter(
             &mut self.segmenter,
-            ProgramId(0),
+            ProgramId::new(0),
             &self.trunk,
             &self.route,
         );
@@ -291,7 +291,7 @@ async fn ts_hls_gap_playlist_passes_mediastreamvalidator() {
     rig.writer.set_tracks(Vec::new());
     rig.pump();
     assert!(
-        !rig.route.has_active_tracks(ProgramId(0)),
+        !rig.route.has_active_tracks(ProgramId::new(0)),
         "dropping every muxable track must leave the program with no active tracks"
     );
     for _ in 0..GAP_PUMPS {
@@ -310,7 +310,7 @@ async fn ts_hls_gap_playlist_passes_mediastreamvalidator() {
     rig.writer.set_tracks(specs.clone());
     rig.pump();
     assert!(
-        rig.route.has_active_tracks(ProgramId(0)),
+        rig.route.has_active_tracks(ProgramId::new(0)),
         "re-announcing a track set must mark the program active again"
     );
     rig.feed_until_segments(rig.closed_segments() + SEGMENTS_AFTER_RESUME);

@@ -7,6 +7,7 @@ use broadcast_matroska::matroska::{Document, Element, LaceHeader, LacingKind};
 use broadcast_matroska::reader::{Mode, Reader, Source, Step};
 
 use crate::caps::limits;
+use broadcast_core::ParseWith;
 
 const FIXTURE: &str = "mkv/vp9-opus.webm";
 const FIRST_CLUSTER_AT: usize = 668;

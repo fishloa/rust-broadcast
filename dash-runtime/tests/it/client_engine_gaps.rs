@@ -36,12 +36,12 @@ fn the_max_segment_duration_is_rounded_up_to_whole_seconds() {
     let mut c = client(URL, test_harness::dash::dash_config());
     let _ = c.poll(now(0));
     let text = base_text().replace("PT1.0S", "PT2.5S");
-    c.on_mpd(now(0), text.as_bytes()).unwrap();
+    c.on_mpd(text.as_bytes(), now(0)).unwrap();
     assert_eq!(c.max_segment_duration_secs(), Some(3));
     let mut c = client(URL, test_harness::dash::dash_config());
     let _ = c.poll(now(0));
     let text = base_text().replace("PT1.0S", "PT4S");
-    c.on_mpd(now(0), text.as_bytes()).unwrap();
+    c.on_mpd(text.as_bytes(), now(0)).unwrap();
     assert_eq!(c.max_segment_duration_secs(), Some(4));
 }
 
@@ -51,7 +51,7 @@ fn the_bookkeeping_accessors_report_the_planned_presentation() {
     assert_eq!(c.state_size().periods, 0);
     assert_eq!(c.state_size().reps, 0);
     let _ = c.poll(now(0));
-    c.on_mpd(now(0), base_text().as_bytes()).unwrap();
+    c.on_mpd(base_text().as_bytes(), now(0)).unwrap();
     let size = c.state_size();
     assert_eq!(size.periods, 1);
     assert_eq!(size.reps, 2, "one video and one audio Representation");
@@ -62,7 +62,7 @@ fn the_bookkeeping_accessors_report_the_planned_presentation() {
 fn awaits_follows_the_in_flight_fetch() {
     let mut c = client(URL, test_harness::dash::dash_config());
     let _ = c.poll(now(0));
-    c.on_mpd(now(0), base_text().as_bytes()).unwrap();
+    c.on_mpd(base_text().as_bytes(), now(0)).unwrap();
     let Some(Action::FetchInit { id, .. }) = c.poll(now(0)) else {
         panic!("no init fetch");
     };
@@ -72,7 +72,7 @@ fn awaits_follows_the_in_flight_fetch() {
         number: 99,
     };
     assert!(!c.awaits(other));
-    c.on_failure(now(2_000), id, broadcast_net::failures::Failure::Transport)
+    c.on_failure(id, broadcast_net::failures::Failure::Transport, now(2_000))
         .unwrap();
     assert!(!c.awaits(id), "a failed fetch is no longer awaited");
 }

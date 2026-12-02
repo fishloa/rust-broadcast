@@ -35,8 +35,9 @@ fn avc_param_sets(rel: &str) -> ParamSets {
     let media = test_harness::collect::media_from_ts(&ts).expect("fixture demuxes");
     for track in &media.tracks {
         if let CodecConfig::Avc { config, .. } = &track.spec.config {
-            let mut nals: Vec<Vec<u8>> = config.config.sps.iter().map(|s| s.0.clone()).collect();
-            nals.extend(config.config.pps.iter().map(|p| p.0.clone()));
+            let mut nals: Vec<Vec<u8>> =
+                config.config.sps.iter().map(|s| s.get().to_vec()).collect();
+            nals.extend(config.config.pps.iter().map(|p| p.get().to_vec()));
             return ParamSets {
                 nals,
                 stream_type: StreamType::H264,
@@ -56,7 +57,7 @@ fn hevc_param_sets(rel: &str) -> ParamSets {
                 .arrays
                 .iter()
                 .filter(|a| matches!(a.nal_unit_type, 32..=34))
-                .flat_map(|a| a.nalus.iter().map(|n| n.0.clone()))
+                .flat_map(|a| a.nalus.iter().map(|n| n.get().to_vec()))
                 .collect();
             return ParamSets {
                 nals,

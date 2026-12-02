@@ -42,7 +42,7 @@ impl Stage for FuzzSession {
             if rec.len() < 5 {
                 break;
             }
-            let program = ProgramId(u16::from_le_bytes([rec[1], rec[2]]) as u32);
+            let program = ProgramId::new(u16::from_le_bytes([rec[1], rec[2]]) as u32);
             match rec[0] % 3 {
                 0 => self.pending.push_back(SessionEvent::Established),
                 1 => self.pending.push_back(SessionEvent::NewProgram {

@@ -102,8 +102,8 @@ fn is_handshake_complete(event: &MediaEvent) -> bool {
 /// time, stopping early once either side reports a completed DTLS handshake.
 ///
 /// There is no sleeping: when a round makes no progress the virtual clock jumps
-/// to the earlier of the two transports' `poll_timeout` deadlines and runs
-/// `handle_timeout` there, so the run is deterministic and takes milliseconds
+/// to the earlier of the two transports' `next_deadline` deadlines and runs
+/// `on_deadline` there, so the run is deterministic and takes milliseconds
 /// whatever the retransmission schedule is. (Both transports were built with
 /// the real `Instant::now()`, which the virtual clock starts from, so no
 /// deadline is ever behind it.)
@@ -135,7 +135,7 @@ fn pump(
             if is_dtls_datagram(&dgram.bytes) {
                 pumped.dtls_a_to_b += 1;
             }
-            match b.handle_datagram(now, a_addr, &dgram.bytes) {
+            match b.handle_datagram(a_addr, &dgram.bytes, now) {
                 Ok(events) => pumped.b_events.extend(events),
                 Err(e) => pumped.errors.push(format!("B: {e}")),
             }
@@ -145,7 +145,7 @@ fn pump(
             if is_dtls_datagram(&dgram.bytes) {
                 pumped.dtls_b_to_a += 1;
             }
-            match a.handle_datagram(now, b_addr, &dgram.bytes) {
+            match a.handle_datagram(b_addr, &dgram.bytes, now) {
                 Ok(events) => pumped.a_events.extend(events),
                 Err(e) => pumped.errors.push(format!("A: {e}")),
             }
@@ -159,15 +159,15 @@ fn pump(
         if !progressed {
             // Nothing in flight: jump the virtual clock to whichever transport
             // is due next (at least 1 ms ahead, so the loop always advances).
-            let (Some(a_next), Some(b_next)) = (a.poll_timeout(), b.poll_timeout()) else {
+            let (Some(a_next), Some(b_next)) = (a.next_deadline(), b.next_deadline()) else {
                 return pumped;
             };
             now = a
                 .stamp_of(a_next.min(b_next))
                 .checked_add(Duration::from_millis(1))
                 .map_or(now, |plus| plus.max(now));
-            pumped.a_events.extend(a.handle_timeout(now));
-            pumped.b_events.extend(b.handle_timeout(now));
+            pumped.a_events.extend(a.on_deadline(now));
+            pumped.b_events.extend(b.on_deadline(now));
         }
     }
     pumped
@@ -246,9 +246,9 @@ fn dtls_rejects_peer_with_wrong_fingerprint() {
     // datagram produces no event (and `encrypt_rtp` still errors).
     let events = a
         .handle_datagram(
-            broadcast_core::stage::Instant::from_micros(1),
             b_addr,
             &[0x80, 96, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3],
+            broadcast_core::stage::Instant::from_micros(1),
         )
         .expect("RTP before any handshake is dropped silently");
     assert!(events.is_empty(), "no SRTP may decrypt on A: {events:?}");

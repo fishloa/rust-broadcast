@@ -199,7 +199,7 @@ impl Drv {
 
     fn pos(&mut self, pts: Option<u64>) {
         let position = pts.and_then(|ticks| Clock27::from_27mhz(ticks).ok());
-        self.session.on_playback_position(ts(self.now), position);
+        self.session.on_playback_position(position, ts(self.now));
         self.pump();
     }
 }
@@ -684,7 +684,7 @@ fn feed_finite(session: &mut Session, chunk: usize, positions: bool) -> Vec<Even
         let now = i as u64 * 1_000;
         session.on_data(conn, c, ts(now));
         if positions {
-            session.on_playback_position(ts(now), None);
+            session.on_playback_position(None, ts(now));
         }
         while let Some(e) = session.next_event() {
             out.push(e);
@@ -738,7 +738,7 @@ fn live_ts_http_still_uses_buffering_runtime() {
     for (i, c) in bytes.chunks(1316).take(2_500).enumerate() {
         let now = i as u64 * 3_200;
         s.on_data(conn, c, ts(now));
-        s.on_playback_position(ts(now), None);
+        s.on_playback_position(None, ts(now));
         while let Some(e) = s.next_event() {
             events.push(e);
         }
@@ -792,7 +792,7 @@ fn renditions_drv(playout: PlayoutConfig) -> Renditions {
     let (bodies, video_end_url, audio_urls, audio_track) = rendition_bodies();
     let mut d = Drv::new(MASTER_URL, cfg(playout), bodies);
     d.session
-        .set_rendered_tracks(ts(d.now), &[tid(VIDEO), tid(audio_track)]);
+        .set_rendered_tracks(&[tid(VIDEO), tid(audio_track)], ts(d.now));
     Renditions {
         d,
         video_end_url,
@@ -937,7 +937,7 @@ fn set_rendered_tracks_audio_only_uses_audio_origin() {
         cfg(test_harness::client::playout_config()),
         ts_bodies(),
     );
-    d.session.set_rendered_tracks(ts(d.now), &[tid(AUDIO)]);
+    d.session.set_rendered_tracks(&[tid(AUDIO)], ts(d.now));
     d.serve_all_except(&[]);
     let list = nb(&d.events);
     let points = lead_points(&list, &[AUDIO]);
@@ -1019,7 +1019,7 @@ fn hls_variant_switch_resets_gate() {
     d.serve_all_except(&["http://origin.test/hls/high/index1.ts"]);
     assert_eq!(names(&d.events), vec!["start"]);
     let from = nb(&d.events).len();
-    d.session.select_variant(ts(0), 0).expect("select");
+    d.session.select_variant(0, ts(0)).expect("select");
     d.serve_all_except(&[]);
     let list = nb(&d.events);
     let disc = from
@@ -1144,7 +1144,7 @@ fn no_events_before_first_sample() {
         ts_bodies(),
     );
     d.session
-        .set_rendered_tracks(ts(d.now), &[tid(VIDEO), tid(AUDIO)]);
+        .set_rendered_tracks(&[tid(VIDEO), tid(AUDIO)], ts(d.now));
     d.serve(TS_PLAYLIST_URL);
     d.pos(Some(0));
     d.pos(None);
@@ -1212,7 +1212,7 @@ fn playout_audio_rendition_switch_does_not_pin_stale_audio_obs() {
         bodies,
     );
     r.session
-        .set_rendered_tracks(ts(r.now), &[tid(VIDEO), tid(audio_track)]);
+        .set_rendered_tracks(&[tid(VIDEO), tid(audio_track)], ts(r.now));
 
     // Serve everything except the new rendition's segments.
     let withheld_refs: Vec<&str> = withheld.iter().map(String::as_str).collect();
@@ -1220,7 +1220,7 @@ fn playout_audio_rendition_switch_does_not_pin_stale_audio_obs() {
 
     // Switch to the other audio rendition mid-play; its segments are not served.
     r.session
-        .select_audio_rendition(ts(0), Some(1))
+        .select_audio_rendition(Some(1), ts(0))
         .expect("switch");
     r.pump();
 

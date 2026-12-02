@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `ControlWord` keeps its bytes private (key material): build it with `ControlWord::from_bytes(bytes)` or `From<[u8; KEY_LEN]>`; the tuple constructor `ControlWord(bytes)` is gone. `Debug` still prints no bytes.
 - The wire-format contract types now come from `broadcast-core`.
 - Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
 

@@ -192,13 +192,12 @@ impl SmoothClient {
             .is_ok()
     }
 
-    /// The earliest instant, in microseconds, at which [`Self::poll`] has more to do
-    /// without any new input.
-    pub fn next_deadline(&self) -> Option<u64> {
+    /// The earliest instant at which [`Self::poll`] has more to do without any new input.
+    pub fn next_deadline(&self) -> Option<Instant> {
         if self.fatal || self.ended || self.output_backlogged() {
             return None;
         }
-        self.manifest_at
+        self.manifest_at.map(Instant::from_micros)
     }
 
     /// Queued [`Output`] weight: sample bytes, one for every other output.
@@ -232,7 +231,7 @@ impl SmoothClient {
     }
 
     /// A manifest body arrived for request `id`.
-    pub fn on_manifest(&mut self, now: Instant, id: RequestId, bytes: &[u8]) {
+    pub fn on_manifest(&mut self, id: RequestId, bytes: &[u8], now: Instant) {
         let now = micros_now(now);
         if !self.take_manifest(id) {
             return;
@@ -254,14 +253,14 @@ impl SmoothClient {
     }
 
     /// A fragment body arrived for request `id`.
-    pub fn on_fragment(&mut self, now: Instant, id: RequestId, bytes: &[u8]) {
+    pub fn on_fragment(&mut self, id: RequestId, bytes: &[u8], now: Instant) {
         let now = micros_now(now);
         let Some((si, chunk)) = self.take_fragment(id) else {
             return;
         };
         if bytes.len() > self.config.max_fragment_bytes {
             return self.fail(SmoothError::FragmentTooLarge {
-                stream: StreamId(si),
+                stream: StreamId::new(si),
                 bytes: bytes.len(),
                 max: self.config.max_fragment_bytes,
             });
@@ -312,16 +311,16 @@ impl SmoothClient {
             }
             Retry::Fragment { stream, .. } => {
                 if let Some(Cursor::RetryWait { chunk }) =
-                    self.streams.get(stream.0).map(|s| s.cursor)
+                    self.streams.get(stream.get()).map(|s| s.cursor)
                 {
-                    self.issue_fragment(stream.0, chunk);
+                    self.issue_fragment(stream.get(), chunk);
                 }
             }
         }
     }
 
     /// The fetch for request `id` produced no usable body.
-    pub fn on_failure(&mut self, now: Instant, id: RequestId, failure: FetchFailure) {
+    pub fn on_failure(&mut self, id: RequestId, failure: FetchFailure, now: Instant) {
         let now = micros_now(now);
         if self.take_manifest(id) {
             if failure.is_not_found() {
@@ -337,7 +336,7 @@ impl SmoothClient {
 
     fn mint(&mut self) -> RequestId {
         self.next_request += 1;
-        RequestId(self.next_request)
+        RequestId::new(self.next_request)
     }
 
     fn fail(&mut self, error: SmoothError) {
@@ -408,11 +407,11 @@ impl SmoothClient {
             self.streams[si].cursor = Cursor::Idle;
             self.outputs
                 .push_back(Output::Dropped(Dropped::FragmentUrl {
-                    stream: StreamId(si),
+                    stream: StreamId::new(si),
                 }));
             self.publish_damage(
                 Dropped::FragmentUrl {
-                    stream: StreamId(si),
+                    stream: StreamId::new(si),
                 }
                 .damage(),
             );
@@ -423,7 +422,7 @@ impl SmoothClient {
         self.streams[si].cursor = Cursor::InFlight { id, chunk };
         self.actions.push_back(Action::FetchFragment {
             id,
-            stream: StreamId(si),
+            stream: StreamId::new(si),
             start: chunk.0,
             duration: chunk.1,
             url,
@@ -457,7 +456,7 @@ impl SmoothClient {
             self.streams[si].failures.reset();
             self.streams[si].cursor = Cursor::Idle;
             if !self.dropped(Dropped::Fragment {
-                stream: StreamId(si),
+                stream: StreamId::new(si),
                 status,
             }) {
                 return;
@@ -471,7 +470,7 @@ impl SmoothClient {
         }
         self.streams[si].cursor = Cursor::RetryWait { chunk };
         self.outputs.push_back(Output::Retry(Retry::Fragment {
-            stream: StreamId(si),
+            stream: StreamId::new(si),
             attempt,
         }));
     }
@@ -600,7 +599,7 @@ impl SmoothClient {
                     self.streams[si].abandoned = true;
                     self.streams[si].plan.clear();
                     self.dropped(Dropped::StreamLost {
-                        stream: StreamId(si),
+                        stream: StreamId::new(si),
                     });
                 }
                 continue;
@@ -703,7 +702,7 @@ impl SmoothClient {
             self.streams[si].held.clear();
             abandoned = true;
             self.dropped(Dropped::StreamLost {
-                stream: StreamId(si),
+                stream: StreamId::new(si),
             });
         }
         if !abandoned || !self.streams.iter().any(|s| !s.abandoned) {
@@ -753,7 +752,7 @@ impl SmoothClient {
     ) {
         if self.streams[si].applied != *quality && !self.reconfigure(si, quality) {
             self.dropped(Dropped::Fragment {
-                stream: StreamId(si),
+                stream: StreamId::new(si),
                 status: None,
             });
             return;
@@ -796,12 +795,12 @@ impl SmoothClient {
                 }
             }
             Err(_) if reported => self.dropped_already_reported(Dropped::Fragment {
-                stream: StreamId(si),
+                stream: StreamId::new(si),
                 status: None,
             }),
             Err(_) => {
                 self.dropped(Dropped::Fragment {
-                    stream: StreamId(si),
+                    stream: StreamId::new(si),
                     status: None,
                 });
             }

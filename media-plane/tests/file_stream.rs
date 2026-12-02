@@ -112,7 +112,7 @@ fn emitted(event: SessionEvent) -> Option<Emitted> {
 fn old_path(bytes: &[u8]) -> Vec<Emitted> {
     let parsed =
         probe_and_demux(bytes, test_harness::collect::ts_limits()).expect("whole-file demux");
-    let mut session = FileIngestSession::new(parsed, ProgramId(0), true, false)
+    let mut session = FileIngestSession::new(parsed, ProgramId::new(0), true, false)
         .expect("the fixture has playable samples");
     let mut out = Vec::new();
     for _pass in 0..PASSES {
@@ -142,7 +142,7 @@ fn drive_passes(
 ) -> Vec<Emitted> {
     let mut session = StreamingFileSession::new(
         container,
-        ProgramId(0),
+        ProgramId::new(0),
         Looping::Passes(passes),
         false,
         limits(),
@@ -389,7 +389,7 @@ fn a_matroska_file_streams_from_disk_ranges() {
     };
     let mut session = StreamingFileSession::new(
         StreamContainer::Matroska,
-        ProgramId(0),
+        ProgramId::new(0),
         Looping::Once,
         false,
         limits,
@@ -582,7 +582,7 @@ fn events_start_established_then_new_program_then_samples() {
     let bytes = test_fixtures::read("ts/h264-aac.ts");
     let mut session = StreamingFileSession::new(
         StreamContainer::MpegTs,
-        ProgramId(7),
+        ProgramId::new(7),
         Looping::Once,
         false,
         limits(),
@@ -633,7 +633,7 @@ fn events_start_established_then_new_program_then_samples() {
             events.get(1)
         );
     };
-    assert_eq!(*program, ProgramId(7));
+    assert_eq!(*program, ProgramId::new(7));
     assert!(!tracks.is_empty());
     assert!(
         events[2..]
@@ -676,7 +676,7 @@ fn an_untimed_data_track_is_released_in_arrival_order_and_does_not_stall() {
     let chunk = 1 << 10;
     let mut session = StreamingFileSession::new(
         StreamContainer::MpegTs,
-        ProgramId(0),
+        ProgramId::new(0),
         Looping::Once,
         false,
         limits.clone(),
@@ -766,7 +766,7 @@ fn no_playable_samples_is_a_typed_error_after_the_first_pass() {
     let bytes = psi_only_ts();
     let mut session = StreamingFileSession::new(
         StreamContainer::MpegTs,
-        ProgramId(0),
+        ProgramId::new(0),
         Looping::Passes(2),
         false,
         limits(),
@@ -788,7 +788,7 @@ fn truncated_tail_plays_whole_samples_and_loops_cleanly() {
     let cut = bytes.len() - 100;
     let mut session = StreamingFileSession::new(
         StreamContainer::MpegTs,
-        ProgramId(0),
+        ProgramId::new(0),
         Looping::Passes(2),
         false,
         limits(),
@@ -917,7 +917,7 @@ fn demand_is_wait_once_the_read_ahead_is_full_and_bytes_after_draining() {
     let bytes = test_fixtures::read("ts/h264-aac-40s.ts");
     let mut session = StreamingFileSession::new(
         StreamContainer::MpegTs,
-        ProgramId(0),
+        ProgramId::new(0),
         Looping::Once,
         false,
         limits(),
@@ -948,7 +948,7 @@ fn a_track_set_change_between_passes_is_reannounced() {
     let second = test_fixtures::read("ts/m6-single.ts");
     let mut session = StreamingFileSession::new(
         StreamContainer::MpegTs,
-        ProgramId(0),
+        ProgramId::new(0),
         Looping::Passes(2),
         false,
         limits(),
@@ -1034,7 +1034,7 @@ fn paced_sample_is_not_released_before_it_is_due() {
     let bytes = test_fixtures::read("ts/h264-aac.ts");
     let mut session = StreamingFileSession::new(
         StreamContainer::MpegTs,
-        ProgramId(0),
+        ProgramId::new(0),
         Looping::Once,
         true,
         limits(),
@@ -1092,7 +1092,7 @@ fn paced_sample_is_not_released_before_it_is_due() {
 fn drive_mp4(bytes: &[u8], limits: FileStreamLimits) -> Vec<Emitted> {
     let mut session = StreamingFileSession::new(
         StreamContainer::Mp4,
-        ProgramId(0),
+        ProgramId::new(0),
         Looping::Once,
         false,
         limits,

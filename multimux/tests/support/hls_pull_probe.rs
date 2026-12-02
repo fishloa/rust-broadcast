@@ -162,7 +162,7 @@ pub async fn pull_samples(
     }
     let specs = tokio::time::timeout(READ, async {
         loop {
-            let specs = route_handle.track_specs(ProgramId(0));
+            let specs = route_handle.track_specs(ProgramId::new(0));
             if !specs.is_empty() {
                 return specs;
             }

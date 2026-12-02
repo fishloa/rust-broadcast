@@ -230,7 +230,11 @@ fn check_follower(audio: &Track, movie_ts: Timescale, plans: &[CutPlan]) {
         );
         assert_no_errors(
             &format!("segment {}", seg.segment_seq),
-            &validate_media_segment(&seg.bytes, SegmentOrigin::FromIr),
+            &validate_media_segment(
+                &seg.bytes,
+                SegmentOrigin::FromIr,
+                &test_harness::isobmff_limits(),
+            ),
         );
         if si > 0 {
             let first = expected[0].timing.and_then(|t| t.dts()).unwrap();
@@ -658,9 +662,11 @@ fn first_tfdt(segment: &[u8]) -> u64 {
             segment[at + 3],
         ]) as usize;
         if &segment[at + 4..at + 8] == b"moof" {
-            let moof =
-                isobmff::movie_fragment::MovieFragmentBox::parse_body(&segment[at + 8..at + size])
-                    .unwrap();
+            let moof = isobmff::movie_fragment::MovieFragmentBox::parse_body_budgeted(
+                &segment[at + 8..at + size],
+                &mut { test_harness::isobmff_limits().max_zero_width_trun_samples },
+            )
+            .unwrap();
             return moof.traf[0].tfdt.as_ref().unwrap().base_media_decode_time();
         }
         at += size;

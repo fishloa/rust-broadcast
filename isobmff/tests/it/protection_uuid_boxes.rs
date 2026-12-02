@@ -18,6 +18,7 @@ use isobmff::smooth::{TfrfBox, TfxdBox};
 use test_fixtures as fixtures;
 
 use crate::mp4ra_fixtures::{find, one};
+use broadcast_core::ParseWith;
 
 fn bytes_of<T: Serialize<Error = isobmff::error::Error>>(value: &T) -> Vec<u8> {
     let mut out = vec![0u8; value.serialized_len()];
@@ -44,7 +45,12 @@ fn scheme_info(path: &str, entry: &[u8; 4]) -> (ProtectionSchemeInfoBox, Vec<u8>
 fn trafs(path: &str) -> Vec<TrackFragmentBox> {
     all(path, b"traf")
         .iter()
-        .map(|traf| TrackFragmentBox::parse_body(&traf[8..]).expect("traf"))
+        .map(|traf| {
+            TrackFragmentBox::parse_body_budgeted(&traf[8..], &mut {
+                test_harness::isobmff_limits().max_zero_width_trun_samples
+            })
+            .expect("traf")
+        })
         .collect()
 }
 
@@ -128,7 +134,7 @@ fn gpac_piff_protection_header_in_the_movie() {
     // <PIFFProtectionSystemHeaderBox Size="52" ... Version="0" Flags="0"
     //  SystemID="0x9A04F07998404286AB92E65BE0885F95" PrivateData="0x01020304">
     let moov = one(path, b"moov");
-    let movie = MovieBox::parse(&moov).expect("moov");
+    let movie = MovieBox::parse_with(&moov, &test_harness::isobmff_limits()).expect("moov");
     let headers = movie.piff_protection_headers();
     assert_eq!(headers.len(), 1);
     assert_eq!(headers[0].system_id(), PLAYREADY_SYSTEM_ID);

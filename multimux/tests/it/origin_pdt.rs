@@ -221,7 +221,7 @@ async fn pdt_validator_clean() {
         )
         .with_program_date_time(ProgramDateTimeSource::Arrival),
     );
-    let program = media_plane::ProgramId(0);
+    let program = media_plane::ProgramId::new(0);
     store.publish_new_program(program);
     let mut seg = LlHlsSegmenter::with_part_target(
         vec![video_track_spec()],

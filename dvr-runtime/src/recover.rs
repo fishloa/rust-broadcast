@@ -242,7 +242,7 @@ impl Fmp4Scan {
             }
             return Ok(());
         }
-        if leads_a_fragment(&kind.0) {
+        if leads_a_fragment(&kind.get()) {
             self.lead.get_or_insert(offset);
         } else {
             self.lead = None;

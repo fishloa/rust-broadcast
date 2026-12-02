@@ -91,7 +91,7 @@ fn open_cue_is_reported_while_text_is_on_screen() {
         }
     }
     let open = seen.expect("open_cue must report the cue while on screen");
-    assert_eq!(open.start_pts_90k, first.start.0);
+    assert_eq!(open.start_pts_90k, first.start.ticks_90khz());
     assert_eq!(open.text, first.text);
 }
 
@@ -207,12 +207,12 @@ fn assert_times_within_one_pes_interval(pick: fn(&Cue) -> u64, field: fn(&SrtTim
 /// stream.
 #[test]
 fn cue_start_times_match_tsduck_reference_within_one_pes_interval() {
-    assert_times_within_one_pes_interval(|c| c.start.0, |t| t.start_ms);
+    assert_times_within_one_pes_interval(|c| c.start.ticks_90khz(), |t| t.start_ms);
 }
 
 /// Same time origin, reference and tolerance as the start-time test. TSDuck
 /// ends a cue 40 ms before the next page header; that is within the tolerance.
 #[test]
 fn cue_end_times_match_tsduck_reference_within_one_pes_interval() {
-    assert_times_within_one_pes_interval(|c| c.end.0, |t| t.end_ms);
+    assert_times_within_one_pes_interval(|c| c.end.ticks_90khz(), |t| t.end_ms);
 }

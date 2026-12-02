@@ -46,9 +46,21 @@ pub const TABLE_ID: u8 = 0x3E;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
-pub struct MacAddress(pub [u8; MAC_ADDRESS_LEN]);
+pub struct MacAddress([u8; MAC_ADDRESS_LEN]);
 
 impl MacAddress {
+    /// The address from its network-order bytes (MSB first).
+    #[must_use]
+    pub const fn new(bytes: [u8; MAC_ADDRESS_LEN]) -> Self {
+        Self(bytes)
+    }
+
+    /// The network-order bytes, by value.
+    #[must_use]
+    pub const fn get(self) -> [u8; MAC_ADDRESS_LEN] {
+        self.0
+    }
+
     /// Network-order bytes (MSB first).
     #[must_use]
     pub fn as_bytes(&self) -> &[u8; MAC_ADDRESS_LEN] {
@@ -77,9 +89,21 @@ impl AsRef<[u8; MAC_ADDRESS_LEN]> for MacAddress {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
-pub struct Checksum(pub [u8; CHECKSUM_LEN]);
+pub struct Checksum([u8; CHECKSUM_LEN]);
 
 impl Checksum {
+    /// The checksum from its four wire bytes.
+    #[must_use]
+    pub const fn new(bytes: [u8; CHECKSUM_LEN]) -> Self {
+        Self(bytes)
+    }
+
+    /// The four wire bytes, by value.
+    #[must_use]
+    pub const fn get(self) -> [u8; CHECKSUM_LEN] {
+        self.0
+    }
+
     /// Raw checksum bytes.
     #[must_use]
     pub fn as_bytes(&self) -> &[u8; CHECKSUM_LEN] {
@@ -222,7 +246,7 @@ impl<'a> MpeDatagramSection<'a> {
             section_number,
             last_section_number,
             payload,
-            checksum: Checksum([0; CHECKSUM_LEN]),
+            checksum: Checksum::new([0; CHECKSUM_LEN]),
             reserved_b1: ReservedOnes::FILL,
             reserved_b5: ReservedOnes::FILL,
         }
@@ -272,12 +296,12 @@ impl<'a> Parse<'a> for MpeDatagramSection<'a> {
         let mac_3 = bytes[MAC_3_OFFSET];
         let mac_2 = bytes[MAC_2_OFFSET];
         let mac_1 = bytes[MAC_1_OFFSET];
-        let mac_address = MacAddress([mac_1, mac_2, mac_3, mac_4, mac_5, mac_6]);
+        let mac_address = MacAddress::new([mac_1, mac_2, mac_3, mac_4, mac_5, mac_6]);
 
         let payload_start = HEADER_LEN + EXTENSION_LEN;
         let trailer_start = total - CRC_LEN;
         let payload = &bytes[payload_start..trailer_start];
-        let mut checksum = Checksum([0; CHECKSUM_LEN]);
+        let mut checksum = Checksum::new([0; CHECKSUM_LEN]);
         checksum
             .0
             .copy_from_slice(&bytes[trailer_start..trailer_start + CHECKSUM_LEN]);
@@ -406,19 +430,19 @@ mod tests {
     fn parse_happy_path() {
         let mac = [0x01, 0x00, 0x5E, 0x12, 0x34, 0x56];
         let payload = [0xDE, 0xAD, 0xBE, 0xEF];
-        let mut sec = MpeDatagramSection::new(MacAddress(mac), 2, 3, &payload);
+        let mut sec = MpeDatagramSection::new(MacAddress::new(mac), 2, 3, &payload);
         sec.section_syntax_indicator = false;
         sec.private_indicator = true;
         sec.payload_scrambling_control = 0b10;
         sec.address_scrambling_control = 0b01;
         sec.llc_snap_flag = true;
-        sec.checksum = Checksum([0xAA, 0xBB, 0xCC, 0xDD]);
+        sec.checksum = Checksum::new([0xAA, 0xBB, 0xCC, 0xDD]);
         let mut bytes = vec![0u8; sec.serialized_len()];
         sec.serialize_into(&mut bytes).unwrap();
         let sec = MpeDatagramSection::parse(&bytes).unwrap();
         assert!(!sec.section_syntax_indicator);
         assert!(sec.private_indicator);
-        assert_eq!(sec.mac_address, MacAddress(mac));
+        assert_eq!(sec.mac_address, MacAddress::new(mac));
         assert_eq!(sec.payload_scrambling_control, 0b10);
         assert_eq!(sec.address_scrambling_control, 0b01);
         assert!(sec.llc_snap_flag);
@@ -426,14 +450,14 @@ mod tests {
         assert_eq!(sec.section_number, 2);
         assert_eq!(sec.last_section_number, 3);
         assert_eq!(sec.payload, &payload);
-        assert_eq!(sec.checksum, Checksum([0xAA, 0xBB, 0xCC, 0xDD]));
+        assert_eq!(sec.checksum, Checksum::new([0xAA, 0xBB, 0xCC, 0xDD]));
     }
 
     #[test]
     fn mac_scatter_decoded_in_network_order() {
         // Distinct bytes per MAC position so a wrong scatter is obvious.
         let mac = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66];
-        let sec = MpeDatagramSection::new(MacAddress(mac), 0, 0, &[]);
+        let sec = MpeDatagramSection::new(MacAddress::new(mac), 0, 0, &[]);
         let mut bytes = vec![0u8; sec.serialized_len()];
         sec.serialize_into(&mut bytes).unwrap();
         // Verify the on-wire scatter directly:
@@ -444,22 +468,22 @@ mod tests {
         assert_eq!(bytes[10], 0x22, "byte 10 = MAC_2");
         assert_eq!(bytes[11], 0x11, "byte 11 = MAC_1 (MSB)");
         let sec = MpeDatagramSection::parse(&bytes).unwrap();
-        assert_eq!(sec.mac_address, MacAddress(mac));
+        assert_eq!(sec.mac_address, MacAddress::new(mac));
     }
 
     #[test]
     fn parse_empty_payload() {
-        let sec = MpeDatagramSection::new(MacAddress([0xFF; 6]), 0, 0, &[]);
+        let sec = MpeDatagramSection::new(MacAddress::new([0xFF; 6]), 0, 0, &[]);
         let mut bytes = vec![0u8; sec.serialized_len()];
         sec.serialize_into(&mut bytes).unwrap();
         let sec = MpeDatagramSection::parse(&bytes).unwrap();
         assert!(sec.payload.is_empty());
-        assert_eq!(sec.mac_address, MacAddress([0xFF; 6]));
+        assert_eq!(sec.mac_address, MacAddress::new([0xFF; 6]));
     }
 
     #[test]
     fn parse_rejects_wrong_table_id() {
-        let sec = MpeDatagramSection::new(MacAddress([0; 6]), 0, 0, &[0x01]);
+        let sec = MpeDatagramSection::new(MacAddress::new([0; 6]), 0, 0, &[0x01]);
         let mut bytes = vec![0u8; sec.serialized_len()];
         sec.serialize_into(&mut bytes).unwrap();
         bytes[0] = 0x3F; // valid DSM-CC range value, but not the MPE table_id
@@ -484,7 +508,7 @@ mod tests {
 
     #[test]
     fn parse_rejects_section_length_overflow() {
-        let sec = MpeDatagramSection::new(MacAddress([0; 6]), 0, 0, &[0xAA]);
+        let sec = MpeDatagramSection::new(MacAddress::new([0; 6]), 0, 0, &[0xAA]);
         let mut bytes = vec![0u8; sec.serialized_len()];
         sec.serialize_into(&mut bytes).unwrap();
         // Inflate declared section_length well past the actual buffer.
@@ -505,14 +529,14 @@ mod tests {
         let mac = [0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF];
         let payload = [0x45, 0x00, 0x00, 0x1C, 0x00, 0x01];
         let original = {
-            let mut __v = MpeDatagramSection::new(MacAddress(mac), 0, 0, &payload);
+            let mut __v = MpeDatagramSection::new(MacAddress::new(mac), 0, 0, &payload);
             __v.section_syntax_indicator = true;
             __v.private_indicator = false;
             __v.payload_scrambling_control = 0;
             __v.address_scrambling_control = 0;
             __v.llc_snap_flag = false;
             __v.current_next_indicator = true;
-            __v.checksum = Checksum([0; 4]);
+            __v.checksum = Checksum::new([0; 4]);
             __v
         };
         let mut buf = vec![0u8; original.serialized_len()];
@@ -520,7 +544,7 @@ mod tests {
         let parsed = MpeDatagramSection::parse(&buf).unwrap();
         // Everything but the (ignored-on-SSI=1) checksum must match.
         assert!(parsed.section_syntax_indicator);
-        assert_eq!(parsed.mac_address, MacAddress(mac));
+        assert_eq!(parsed.mac_address, MacAddress::new(mac));
         assert_eq!(parsed.payload, &payload);
         // Re-serialize the parsed value: bytes must be byte-identical.
         let mut buf2 = vec![0u8; parsed.serialized_len()];
@@ -533,8 +557,8 @@ mod tests {
         // SSI=0: the trailer is an opaque checksum preserved verbatim.
         let mac = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06];
         let payload = [0x11, 0x22, 0x33];
-        let trailer = Checksum([0x12, 0x34, 0x56, 0x78]);
-        let mut sec = MpeDatagramSection::new(MacAddress(mac), 1, 5, &payload);
+        let trailer = Checksum::new([0x12, 0x34, 0x56, 0x78]);
+        let mut sec = MpeDatagramSection::new(MacAddress::new(mac), 1, 5, &payload);
         sec.section_syntax_indicator = false;
         sec.private_indicator = true;
         sec.payload_scrambling_control = 0b11;
@@ -555,14 +579,14 @@ mod tests {
     #[test]
     fn serialize_rejects_output_buffer_too_small() {
         let sec = {
-            let mut __v = MpeDatagramSection::new(MacAddress([0; 6]), 0, 0, &[]);
+            let mut __v = MpeDatagramSection::new(MacAddress::new([0; 6]), 0, 0, &[]);
             __v.section_syntax_indicator = true;
             __v.private_indicator = false;
             __v.payload_scrambling_control = 0;
             __v.address_scrambling_control = 0;
             __v.llc_snap_flag = false;
             __v.current_next_indicator = true;
-            __v.checksum = Checksum([0; 4]);
+            __v.checksum = Checksum::new([0; 4]);
             __v
         };
         let mut buf = [0u8; 2];
@@ -575,14 +599,14 @@ mod tests {
     #[test]
     fn serialize_rejects_over_range_scrambling_control() {
         let sec = {
-            let mut __v = MpeDatagramSection::new(MacAddress([0; 6]), 0, 0, &[]);
+            let mut __v = MpeDatagramSection::new(MacAddress::new([0; 6]), 0, 0, &[]);
             __v.section_syntax_indicator = true;
             __v.private_indicator = false;
             __v.payload_scrambling_control = 0x04;
             __v.address_scrambling_control = 0;
             __v.llc_snap_flag = false;
             __v.current_next_indicator = true;
-            __v.checksum = Checksum([0; 4]);
+            __v.checksum = Checksum::new([0; 4]);
             __v
         };
         let mut buf = vec![0u8; sec.serialized_len()];
@@ -606,7 +630,7 @@ mod tests {
     fn serde_json_round_trip() {
         let payload = [0xAB, 0xCD];
         let mut sec = MpeDatagramSection::new(
-            MacAddress([0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F]),
+            MacAddress::new([0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F]),
             3,
             7,
             &payload,
@@ -616,7 +640,7 @@ mod tests {
         sec.payload_scrambling_control = 0b01;
         sec.address_scrambling_control = 0b11;
         sec.llc_snap_flag = true;
-        sec.checksum = Checksum([0xDE, 0xAD, 0xBE, 0xEF]);
+        sec.checksum = Checksum::new([0xDE, 0xAD, 0xBE, 0xEF]);
         let mut bytes = vec![0u8; sec.serialized_len()];
         sec.serialize_into(&mut bytes).unwrap();
         let sec = MpeDatagramSection::parse(&bytes).unwrap();
@@ -661,14 +685,14 @@ mod tests {
     fn serialize_rejects_payload_exceeding_section_length() {
         let payload = vec![0xAAu8; 4083];
         let mpe = {
-            let mut __v = MpeDatagramSection::new(MacAddress([0; 6]), 0, 0, &payload);
+            let mut __v = MpeDatagramSection::new(MacAddress::new([0; 6]), 0, 0, &payload);
             __v.section_syntax_indicator = true;
             __v.private_indicator = false;
             __v.payload_scrambling_control = 0;
             __v.address_scrambling_control = 0;
             __v.llc_snap_flag = false;
             __v.current_next_indicator = true;
-            __v.checksum = Checksum([0; 4]);
+            __v.checksum = Checksum::new([0; 4]);
             __v
         };
         let mut buf = vec![0u8; mpe.serialized_len()];
@@ -682,14 +706,14 @@ mod tests {
     fn serialize_accepts_payload_at_section_length_boundary() {
         let payload = vec![0xAAu8; 4082];
         let mpe = {
-            let mut __v = MpeDatagramSection::new(MacAddress([0; 6]), 0, 0, &payload);
+            let mut __v = MpeDatagramSection::new(MacAddress::new([0; 6]), 0, 0, &payload);
             __v.section_syntax_indicator = true;
             __v.private_indicator = false;
             __v.payload_scrambling_control = 0;
             __v.address_scrambling_control = 0;
             __v.llc_snap_flag = false;
             __v.current_next_indicator = true;
-            __v.checksum = Checksum([0; 4]);
+            __v.checksum = Checksum::new([0; 4]);
             __v
         };
         let mut buf = vec![0u8; mpe.serialized_len()];

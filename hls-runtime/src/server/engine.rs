@@ -616,7 +616,7 @@ impl Window {
             bytes: entry.bytes,
             duration: entry.duration,
             discontinuous,
-            start: timed_metadata::MediaTime(
+            start: timed_metadata::MediaTime::from_90khz_ticks(
                 u64::try_from(u128::from(entry.timeline_position.as_nanos()) / NANOS_PER_PTS_TICK)
                     .unwrap_or(u64::MAX),
             ),
@@ -852,13 +852,19 @@ fn channel_count_string(config: &transmux::CodecConfig) -> Option<String> {
 }
 
 /// The top-level `moof` of `segment` and its offset.
-fn first_moof(segment: &[u8]) -> Option<(u64, isobmff::movie_fragment::MovieFragmentBox)> {
+fn first_moof(
+    segment: &[u8],
+    limits: &isobmff::Limits,
+) -> Option<(u64, isobmff::movie_fragment::MovieFragmentBox)> {
     let found = isobmff::BoxIter::clamped(segment)
         .filter_map(|b| b.ok())
         .find(|b| b.header.box_type.is(&isobmff::segments::MOOF))?;
     let moof_off = found.start as u64;
     let body = &segment[found.payload_start()..found.end];
-    let moof = isobmff::movie_fragment::MovieFragmentBox::parse_body(body).ok()?;
+    let moof = isobmff::movie_fragment::MovieFragmentBox::parse_body_budgeted(body, &mut {
+        limits.max_zero_width_trun_samples
+    })
+    .ok()?;
     Some((moof_off, moof))
 }
 
@@ -907,8 +913,9 @@ fn fmp4_video_rate(
     video_track_id: TrackId,
     timescale: Timescale,
     max_millihertz: u32,
+    limits: &isobmff::Limits,
 ) -> Option<u32> {
-    let (moof_off, moof) = first_moof(segment)?;
+    let (moof_off, moof) = first_moof(segment, limits)?;
     let mdats = isobmff::frag_offsets::mdat_ranges(segment);
     let samples = isobmff::frag_offsets::sample_ranges_in(
         moof_off,
@@ -971,8 +978,12 @@ fn ts_video_rate(segment: &[u8], max_millihertz: u32) -> Option<u32> {
 /// video sample, or `None` when the segment cannot back an I-frame playlist
 /// entry (audio-first layout, non-sync first sample, parse failure, or no
 /// usable mdat/moof).
-fn compute_iframe_len(segment: &[u8], video_track_id: TrackId) -> Option<u64> {
-    let (moof_off, moof) = first_moof(segment)?;
+fn compute_iframe_len(
+    segment: &[u8],
+    video_track_id: TrackId,
+    limits: &isobmff::Limits,
+) -> Option<u64> {
+    let (moof_off, moof) = first_moof(segment, limits)?;
     let mdats = isobmff::frag_offsets::mdat_ranges(segment);
     let samples = isobmff::frag_offsets::sample_ranges_in(
         moof_off,
@@ -3066,8 +3077,9 @@ impl HlsOrigin {
         for item in polled {
             match item {
                 SegmentCursorItem::Segment(entry) => {
-                    let iframe_len = video_track_id
-                        .and_then(|track_id| compute_iframe_len(&entry.bytes, track_id));
+                    let iframe_len = video_track_id.and_then(|track_id| {
+                        compute_iframe_len(&entry.bytes, track_id, &self.isobmff_limits)
+                    });
                     let video_rate = if signalled_rate {
                         None
                     } else {
@@ -3082,6 +3094,7 @@ impl HlsOrigin {
                                         track_id,
                                         timescale,
                                         self.max_frame_rate_millihertz,
+                                        &self.isobmff_limits,
                                     )
                                 },
                             ),
@@ -3122,7 +3135,7 @@ impl HlsOrigin {
                             let dur_ms = i64::try_from(dur_ms).unwrap_or(i64::MAX);
                             let epoch_ms = now_ms.saturating_sub(dur_ms);
                             *origin = Some((
-                                timed_metadata::MediaTime(
+                                timed_metadata::MediaTime::from_90khz_ticks(
                                     u64::try_from(
                                         u128::from(entry.timeline_position.as_nanos())
                                             / NANOS_PER_PTS_TICK,
@@ -3263,7 +3276,8 @@ impl HlsOrigin {
         // (2) Arrival origin.
         let origin = *locked(&self.arrival_origin);
         if let Some((origin_start, origin_epoch_ms)) = origin {
-            let delta_ms = (i128::from(start.0) - i128::from(origin_start.0))
+            let delta_ms = (i128::from(start.ticks_90khz())
+                - i128::from(origin_start.ticks_90khz()))
                 * i128::from(MILLIS_PER_SEC)
                 / i128::from(PTS_HZ);
             let epoch_ms = i128::from(origin_epoch_ms) + delta_ms;
@@ -3631,7 +3645,7 @@ impl HlsOrigin {
             // segment yet it is omitted. The explicit-anchor path is handled
             // inside `segment_pdt` via `segment_start_time(open_seq)`.
             let open_start = window.segments.back().map(|s| {
-                timed_metadata::MediaTime(s.start.0.saturating_add(
+                timed_metadata::MediaTime::from_90khz_ticks(s.start.ticks_90khz().saturating_add(
                     u64::try_from(s.duration.as_nanos() / NANOS_PER_PTS_TICK).unwrap_or(u64::MAX),
                 ))
             });
@@ -3640,7 +3654,11 @@ impl HlsOrigin {
                 None => {
                     // No closed segment: explicit anchor only.
                     if self.trunk.time_anchor().is_some() {
-                        self.segment_pdt(open_seq, timed_metadata::MediaTime(0), None)
+                        self.segment_pdt(
+                            open_seq,
+                            timed_metadata::MediaTime::from_90khz_ticks(0),
+                            None,
+                        )
                     } else {
                         None
                     }
@@ -5018,12 +5036,12 @@ mod tests {
         let trunk_writer = trunk.writer().expect("first trunk writer");
         trunk_writer.publish_event(
             ev.clone(),
-            EventAnchor::Media(ev.at.unwrap_or(MediaTime(0))),
+            EventAnchor::Media(ev.at.unwrap_or(MediaTime::from_90khz_ticks(0))),
         );
 
         // Segment 1 spans [0, 4_000_000) — includes the cue's PTS.
-        writer.note_segment_start(SegmentSeq::new(1), MediaTime(0));
-        writer.note_segment_start(SegmentSeq::new(2), MediaTime(4_000_000));
+        writer.note_segment_start(SegmentSeq::new(1), MediaTime::from_90khz_ticks(0));
+        writer.note_segment_start(SegmentSeq::new(2), MediaTime::from_90khz_ticks(4_000_000));
         seg(&writer, 1, Duration::from_secs_f64(4.0), false);
 
         let playlist = origin
@@ -5073,13 +5091,16 @@ mod tests {
             },
         )
         .with_id(7)
-        .with_at(MediaTime(2_000_000))
-        .with_duration(MediaDuration(2_000_000));
+        .with_at(MediaTime::from_90khz_ticks(2_000_000))
+        .with_duration(MediaDuration::from_90khz_ticks(2_000_000));
         let trunk_writer = trunk.writer().expect("first trunk writer");
-        trunk_writer.publish_event(emsg_ev, EventAnchor::Media(MediaTime(2_000_000)));
+        trunk_writer.publish_event(
+            emsg_ev,
+            EventAnchor::Media(MediaTime::from_90khz_ticks(2_000_000)),
+        );
 
-        writer.note_segment_start(SegmentSeq::new(1), MediaTime(0));
-        writer.note_segment_start(SegmentSeq::new(2), MediaTime(4_000_000));
+        writer.note_segment_start(SegmentSeq::new(1), MediaTime::from_90khz_ticks(0));
+        writer.note_segment_start(SegmentSeq::new(2), MediaTime::from_90khz_ticks(4_000_000));
         seg(&writer, 1, Duration::from_secs_f64(4.0), false);
 
         let playlist = origin
@@ -6331,8 +6352,8 @@ mod tests {
     //     catch-up serving merges with its on-disk archive ---
 
     /// MUTATION VERIFIED: changing `Window::push`'s
-    /// `start: timed_metadata::MediaTime(..)` to `MediaTime(0)` makes this
-    /// test's `assert_eq!(snapshot[1].start, MediaTime(360_003))` fail — `closed_segments()` would then
+    /// `start: timed_metadata::MediaTime::from_90khz_ticks(..)` to `MediaTime::from_90khz_ticks(0)` makes this
+    /// test's `assert_eq!(snapshot[1].start, MediaTime::from_90khz_ticks(360_003))` fail — `closed_segments()` would then
     /// report every segment as starting at time zero, which is exactly the
     /// bug that would make a caller's time-based catch-up window (issue
     /// #900) unable to tell segments apart. Recompiled and re-run to
@@ -6362,10 +6383,16 @@ mod tests {
         let snapshot = origin.closed_segments();
         assert_eq!(snapshot.len(), 2);
         assert_eq!(snapshot[0].sequence_number, SegmentSeq::new(1));
-        assert_eq!(snapshot[0].start, timed_metadata::MediaTime(0));
+        assert_eq!(
+            snapshot[0].start,
+            timed_metadata::MediaTime::from_90khz_ticks(0)
+        );
         assert!(!snapshot[0].discontinuous);
         assert_eq!(snapshot[1].sequence_number, SegmentSeq::new(2));
-        assert_eq!(snapshot[1].start, timed_metadata::MediaTime(360_003));
+        assert_eq!(
+            snapshot[1].start,
+            timed_metadata::MediaTime::from_90khz_ticks(360_003)
+        );
         assert!(snapshot[1].discontinuous);
     }
 
