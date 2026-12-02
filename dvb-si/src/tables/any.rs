@@ -52,6 +52,7 @@
 //!    range entries automatically — no manual test edits needed.
 
 use alloc::boxed::Box;
+use broadcast_core::ParseWith;
 
 /// Declares [`AnyTableSection`] + its dispatcher from one range list.
 ///
@@ -339,7 +340,10 @@ declare_tables! {'a;
     MpeDatagram => crate::tables::mpe::MpeDatagramSection<'a>,
 }
 
-impl<'a> AnyTableSection<'a> {
+impl<'a> ParseWith<'a> for AnyTableSection<'a> {
+    type Limits = crate::tables::registry::TableRegistry;
+    type Error = crate::Error;
+
     /// Dispatch one complete section with custom-registry support.
     ///
     /// Precedence: (1) if the registry has a custom parser for the section's
@@ -350,9 +354,9 @@ impl<'a> AnyTableSection<'a> {
     /// # Errors
     /// - [`crate::Error::BufferTooShort`] — `bytes` is empty.
     /// - Any parse error from the dispatched type.
-    pub fn parse_with(
-        registry: &crate::tables::registry::TableRegistry,
+    fn parse_with(
         bytes: &'a [u8],
+        registry: &crate::tables::registry::TableRegistry,
     ) -> crate::Result<Self> {
         let table_id = *bytes.first().ok_or(crate::Error::BufferTooShort(
             broadcast_core::error::BufferTooShort::new(1, 0, "section table_id"),
