@@ -10,6 +10,7 @@ use broadcast_core::len::{need_in, need_out};
 use crate::PREFIX_LEN;
 use crate::error::{Error, Result};
 use broadcast_common::crc32_mpeg2;
+use broadcast_core::reserved::ReservedOnes;
 use broadcast_core::{Parse, Serialize};
 use mpeg_ts::descriptor_loop::RawDescriptorLoop;
 
@@ -39,8 +40,10 @@ const PSEUDO_DESCRIPTOR_TAG: u8 = 0x01;
 const MARKER_BIT: u8 = 0x80;
 /// 7-bit `elementary_stream_id_extension`.
 const EXTENSION_MASK: u8 = 0x7F;
-/// `flags` byte reserved bit 5 — conventionally set (Table 2-41).
-const FLAGS_RESERVED_BIT: u8 = 0x20;
+/// Position of the `reserved` bit within the flags byte (Table 2-41).
+const RESERVED_FLAG_SHIFT: u32 = 5;
+/// Position of the 7 `reserved` bits within the byte before the marker bit.
+const RESERVED_BITS_SHIFT: u32 = 1;
 /// `program_stream_map_version` width in bits (Table 2-41).
 const VERSION_BITS: u32 = 5;
 /// Mask of the 5-bit `program_stream_map_version` in the flags byte.
@@ -67,8 +70,6 @@ const PROG_INFO_OFFSET: usize = PROG_INFO_LEN_OFFSET + LENGTH_FIELD_LEN;
 const PROG_INFO_PREFIX_LEN: usize = 1 + 1 + LENGTH_FIELD_LEN;
 /// Minimum PSM packet: prefix + `program_stream_map_length` + CRC-32.
 const MIN_PSM_LEN: usize = PREFIX_LEN + LENGTH_FIELD_LEN + CRC_LEN;
-/// The reserved(7) + marker(1) byte the serializer writes (`0xFF`).
-const RESERVED_AND_MARKER_BYTE: u8 = 0xFF;
 /// `elementary_stream_id` value that carries an
 /// `elementary_stream_id_extension` when `single_extension_stream_flag == 0`
 /// (Table 2-41).
@@ -127,8 +128,14 @@ pub struct ProgramStreamMap<'a> {
     pub current_next_indicator: bool,
     /// `single_extension_stream_flag` (1 bit).
     pub single_extension_stream_flag: bool,
+    /// The `reserved` bit of the flags byte, as carried (Table 2-41).
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub reserved_flag: ReservedOnes<1>,
     /// `program_stream_map_version` (5 bits).
     pub version: u8,
+    /// The 7 `reserved` bits before the `marker_bit`, as carried (Table 2-41).
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub reserved_bits: ReservedOnes<7>,
     /// `program_stream_info` descriptor loop for the program stream itself.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub program_stream_info: RawDescriptorLoop<'a>,
@@ -244,7 +251,9 @@ impl<'a> Parse<'a> for ProgramStreamMap<'a> {
         Ok(ProgramStreamMap {
             current_next_indicator,
             single_extension_stream_flag,
+            reserved_flag: ReservedOnes::from_bits(u64::from((flags >> RESERVED_FLAG_SHIFT) & 1)),
             version,
+            reserved_bits: ReservedOnes::from_bits(u64::from(b[RESERVED_OFFSET] >> RESERVED_BITS_SHIFT)),
             program_stream_info,
             elementary_stream_map,
             crc: stored_crc,
@@ -350,13 +359,13 @@ fn write_es_loop(entries: &[EsMapEntry<'_>], out: &mut [u8]) -> Result<()> {
             // Written back as carried (§2.5.4.2 fixes a rebuilt one to tag
             // 0x01), so a non-conforming stream is not rewritten (#2744).
             dst[c] = e.pseudo_descriptor_tag.unwrap_or(PSEUDO_DESCRIPTOR_TAG);
-            // pseudo_descriptor_length: 8-bit field covering the marker+
-            // extension byte plus the descriptors. Checked in usize before
-            // narrowing — `1 + len as u8` used to overflow at 255 (#1129).
-            dst[c + PSEUDO_LENGTH_OFFSET] = broadcast_core::len::fit_u8(
-                1 + e.descriptors.len(),
-                "elementary_stream_map.pseudo_descriptor_length",
-            )?;
+            dst[c + PSEUDO_LENGTH_OFFSET] = match e.pseudo_descriptor_length {
+                Some(length) => length,
+                None => broadcast_core::len::fit_u8(
+                    1 + e.descriptors.len(),
+                    "elementary_stream_map.pseudo_descriptor_length",
+                )?,
+            };
             dst[c + PSEUDO_EXTENSION_OFFSET] = MARKER_BIT | (ext & EXTENSION_MASK);
             c += PSEUDO_DESCRIPTOR_LEN;
         }
@@ -417,7 +426,7 @@ impl Serialize for ProgramStreamMap<'_> {
         )? as u8;
         buf[FLAGS_OFFSET] = (u8::from(self.current_next_indicator) << CURRENT_NEXT_SHIFT)
             | (u8::from(self.single_extension_stream_flag) << SINGLE_EXTENSION_SHIFT)
-            | FLAGS_RESERVED_BIT
+            | ((self.reserved_flag.get() as u8) << RESERVED_FLAG_SHIFT)
             | version;
 
         // reserved(7, convention is all set) + marker_bit(1).
@@ -425,7 +434,8 @@ impl Serialize for ProgramStreamMap<'_> {
         // set) and leaves the MSB reserved bit `0` instead of the
         // conventional `1` — real encoders write this byte `0xFF`, so this
         // did not round-trip byte-identically against a real capture.
-        buf[RESERVED_OFFSET] = RESERVED_AND_MARKER_BYTE;
+        buf[RESERVED_OFFSET] =
+            ((self.reserved_bits.get() as u8) << RESERVED_BITS_SHIFT) | RESERVED_MARKER_MASK;
 
         // program_stream_info_length and elementary_stream_map_length are
         // both 16-bit fields; `map_length <= MAP_LENGTH_MAX` above already
@@ -476,6 +486,8 @@ mod tests {
         let psm = ProgramStreamMap {
             current_next_indicator: true,
             single_extension_stream_flag: false,
+            reserved_flag: Default::default(),
+            reserved_bits: Default::default(),
             version: 0x20,
             program_stream_info: RawDescriptorLoop::new(&[]),
             elementary_stream_map: vec![],
@@ -503,6 +515,8 @@ mod tests {
         let psm = ProgramStreamMap {
             current_next_indicator: true,
             single_extension_stream_flag: false,
+            reserved_flag: Default::default(),
+            reserved_bits: Default::default(),
             version: 3,
             program_stream_info: RawDescriptorLoop::new(&[]),
             elementary_stream_map: entries,
@@ -542,6 +556,8 @@ mod tests {
         let psm_mut = ProgramStreamMap {
             current_next_indicator: true,
             single_extension_stream_flag: false,
+            reserved_flag: Default::default(),
+            reserved_bits: Default::default(),
             version: 7,
             program_stream_info: RawDescriptorLoop::new(&[]),
             elementary_stream_map: vec![EsMapEntry {
@@ -573,6 +589,8 @@ mod tests {
         let psm = ProgramStreamMap {
             current_next_indicator: true,
             single_extension_stream_flag: false,
+            reserved_flag: Default::default(),
+            reserved_bits: Default::default(),
             version: 1,
             program_stream_info: RawDescriptorLoop::new(&[]),
             elementary_stream_map: entries,
@@ -610,12 +628,14 @@ mod tests {
             elementary_stream_id: 0xFD,
             stream_id_extension: Some(0x01),
             pseudo_descriptor_tag: Some(0x01),
-            pseudo_descriptor_length: Some(0x01),
+            pseudo_descriptor_length: None,
             descriptors: RawDescriptorLoop::new(&[0u8; 255]),
         }];
         let psm = ProgramStreamMap {
             current_next_indicator: true,
             single_extension_stream_flag: false,
+            reserved_flag: Default::default(),
+            reserved_bits: Default::default(),
             version: 0,
             program_stream_info: RawDescriptorLoop::new(&[]),
             elementary_stream_map: entries,
@@ -635,6 +655,8 @@ mod tests {
         let psm = ProgramStreamMap {
             current_next_indicator: true,
             single_extension_stream_flag: false,
+            reserved_flag: Default::default(),
+            reserved_bits: Default::default(),
             version: 0,
             program_stream_info: RawDescriptorLoop::new(&[0u8; 1009]),
             elementary_stream_map: vec![],
@@ -654,6 +676,8 @@ mod tests {
         let psm = ProgramStreamMap {
             current_next_indicator: true,
             single_extension_stream_flag: false,
+            reserved_flag: Default::default(),
+            reserved_bits: Default::default(),
             version: 0,
             program_stream_info: RawDescriptorLoop::new(&[0u8; 1008]),
             elementary_stream_map: vec![],
@@ -692,6 +716,8 @@ mod tests {
         let psm = ProgramStreamMap {
             current_next_indicator: true,
             single_extension_stream_flag: false,
+            reserved_flag: Default::default(),
+            reserved_bits: Default::default(),
             version: 5,
             program_stream_info: RawDescriptorLoop::new(prog_descriptor),
             elementary_stream_map: entries,
@@ -731,6 +757,8 @@ mod tests {
         let psm = ProgramStreamMap {
             current_next_indicator: false,
             single_extension_stream_flag: false,
+            reserved_flag: Default::default(),
+            reserved_bits: Default::default(),
             version: 0,
             program_stream_info: RawDescriptorLoop::new(&[]),
             elementary_stream_map: vec![],
@@ -750,6 +778,8 @@ mod tests {
         let psm = ProgramStreamMap {
             current_next_indicator: true,
             single_extension_stream_flag: false,
+            reserved_flag: Default::default(),
+            reserved_bits: Default::default(),
             version: 0,
             program_stream_info: RawDescriptorLoop::new(&[]),
             elementary_stream_map: vec![],
@@ -790,6 +820,8 @@ mod tests {
         let psm = ProgramStreamMap {
             current_next_indicator: true,
             single_extension_stream_flag: true,
+            reserved_flag: Default::default(),
+            reserved_bits: Default::default(),
             version: 1,
             program_stream_info: RawDescriptorLoop::new(&[]),
             elementary_stream_map: vec![EsMapEntry {

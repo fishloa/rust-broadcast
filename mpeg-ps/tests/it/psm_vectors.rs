@@ -24,6 +24,8 @@ pub(crate) fn psm(version: u8) -> Vec<u8> {
     ProgramStreamMap {
         current_next_indicator: true,
         single_extension_stream_flag: false,
+        reserved_flag: Default::default(),
+        reserved_bits: Default::default(),
         version,
         program_stream_info: RawDescriptorLoop::new(&[]),
         elementary_stream_map: vec![EsMapEntry {
@@ -55,6 +57,8 @@ pub(crate) fn psm_with_extension() -> Vec<u8> {
     ProgramStreamMap {
         current_next_indicator: true,
         single_extension_stream_flag: false,
+        reserved_flag: Default::default(),
+        reserved_bits: Default::default(),
         version: 1,
         program_stream_info: RawDescriptorLoop::new(&[]),
         elementary_stream_map: vec![EsMapEntry {
@@ -115,6 +119,8 @@ fn psm_descriptor_loops_walk_typed_and_keep_bytes() {
     let psm = ProgramStreamMap {
         current_next_indicator: true,
         single_extension_stream_flag: false,
+        reserved_flag: Default::default(),
+        reserved_bits: Default::default(),
         version: 1,
         program_stream_info: RawDescriptorLoop::new(&prog),
         elementary_stream_map: vec![EsMapEntry {
@@ -249,6 +255,8 @@ fn a_set_single_extension_stream_flag_decodes_the_entry_as_plain() {
     let psm = ProgramStreamMap {
         current_next_indicator: true,
         single_extension_stream_flag: true,
+        reserved_flag: Default::default(),
+        reserved_bits: Default::default(),
         version: 0x15,
         program_stream_info: RawDescriptorLoop::new(&[]),
         elementary_stream_map: vec![EsMapEntry {
@@ -304,4 +312,56 @@ fn the_minimum_length_guard_reports_its_exact_shortfall() {
         ProgramStreamMap::parse(&twelve).unwrap_err(),
         Error::map_length_overflow(0, 6)
     );
+}
+
+fn resealed(mut wire: Vec<u8>) -> Vec<u8> {
+    let crc_at = wire.len() - 4;
+    let crc = broadcast_common::crc32_mpeg2::compute(&wire[..crc_at]);
+    wire[crc_at..].copy_from_slice(&crc.to_be_bytes());
+    wire
+}
+
+#[test]
+fn a_carried_pseudo_descriptor_length_is_written_back_whatever_follows() {
+    use broadcast_core::{Parse, Serialize};
+
+    let descriptors = [0x59u8, 0x01, 0xAB];
+    for carried in [0x01u8, 0x07, 0x00] {
+        let psm = ProgramStreamMap {
+            current_next_indicator: true,
+            single_extension_stream_flag: false,
+            reserved_flag: Default::default(),
+            reserved_bits: Default::default(),
+            version: 1,
+            program_stream_info: RawDescriptorLoop::new(&[]),
+            elementary_stream_map: vec![EsMapEntry {
+                stream_type: 0x06,
+                elementary_stream_id: 0xFD,
+                stream_id_extension: Some(0x45),
+                pseudo_descriptor_tag: Some(0x01),
+                pseudo_descriptor_length: Some(carried),
+                descriptors: RawDescriptorLoop::new(&descriptors),
+            }],
+            crc: 0,
+        };
+        let wire = psm.try_to_bytes().unwrap();
+        let parsed = ProgramStreamMap::parse(&wire).unwrap();
+        assert_eq!(
+            parsed.elementary_stream_map[0].pseudo_descriptor_length,
+            Some(carried)
+        );
+        assert_eq!(parsed.try_to_bytes().unwrap(), wire, "carried {carried}");
+    }
+}
+
+#[test]
+fn zero_reserved_bits_in_a_psm_round_trip() {
+    use broadcast_core::{Parse, Serialize};
+
+    let mut wire = psm_with_extension();
+    wire[6] &= !0x20;
+    wire[7] = 0x01;
+    let wire = resealed(wire);
+    let parsed = ProgramStreamMap::parse(&wire).unwrap();
+    assert_eq!(parsed.try_to_bytes().unwrap(), wire);
 }
