@@ -37,7 +37,7 @@ use crate::error::{Error, Result};
 use crate::objects;
 use alloc::vec::Vec;
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::reserved::ReservedZero;
+use broadcast_core::reserved::{FieldValue, ReservedZero};
 use broadcast_core::{Parse, Serialize};
 use mpeg_ts::pid::Pid;
 
@@ -72,7 +72,7 @@ pub enum ConnectionState {
     /// `0x01` — Connected (interface active with a valid IP address).
     Connected,
     /// Reserved 2-bit value (`0x02`–`0x03`).
-    Reserved(u8),
+    Reserved(FieldValue<CONNECTION_STATE_BITS>),
 }
 impl ConnectionState {
     /// Decode a 2-bit `connection_state` value (low 2 bits of `v`).
@@ -81,7 +81,7 @@ impl ConnectionState {
         match v & CONNECTION_STATE_MASK {
             0x00 => Self::Disconnected,
             0x01 => Self::Connected,
-            other => Self::Reserved(other),
+            other => Self::Reserved(FieldValue::from_bits(other)),
         }
     }
     /// The 2-bit wire value.
@@ -90,7 +90,7 @@ impl ConnectionState {
         match self {
             Self::Disconnected => 0x00,
             Self::Connected => 0x01,
-            Self::Reserved(v) => v & 0x03,
+            Self::Reserved(v) => v.get(),
         }
     }
     /// Spec token, or `"reserved"`.
@@ -228,6 +228,8 @@ const INPUT_DELIVERY_PID_MASK: u16 = 0x1FFF;
 
 /// Mask of the 2-bit `connection_state`.
 const CONNECTION_STATE_MASK: u8 = 0x03;
+/// Width of `connection_state`.
+const CONNECTION_STATE_BITS: u32 = 2;
 /// Shift placing `connection_state` at the top of its byte.
 const CONNECTION_STATE_SHIFT: u32 = 6;
 /// Reserved bits beside `connection_state`.

@@ -6,6 +6,7 @@ use crate::stream_id::StreamId;
 use crate::timestamp::{self, Dts, Pts};
 use broadcast_common::clock33::{Clock27, ClockOutOfRange};
 use broadcast_core::len::{need_in, need_out};
+use broadcast_core::reserved::FieldValue;
 use broadcast_core::wire::Reader;
 
 const MIN_LEN: usize = 6; // start_code(3) + stream_id(1) + PES_packet_length(2)
@@ -68,7 +69,8 @@ const ESCR_EXT_BITS: u32 = 9;
 const P_STD_BUFFER_SIZE_BITS: u32 = 13;
 
 /// Masks of the packed fields (Table 2-21, Table 2-24).
-const SCRAMBLING_CONTROL_MASK: u8 = 0x03;
+/// Width of `PES_scrambling_control`.
+const SCRAMBLING_CONTROL_BITS: u32 = 2;
 const PTS_DTS_FLAGS_MASK: u8 = 0x03;
 /// The `PTS_DTS_flags` bit (`10`/`11`) that says a PTS follows.
 const PTS_PRESENT_FLAG: u8 = 0b10;
@@ -184,14 +186,14 @@ pub enum ScramblingControl {
     /// `00` — not scrambled.
     NotScrambled,
     /// `01`/`10`/`11` — reserved/user-defined; carries the 2-bit value.
-    Reserved(u8),
+    Reserved(FieldValue<SCRAMBLING_CONTROL_BITS>),
 }
 
 impl ScramblingControl {
     /// Decode from the 2-bit `PES_scrambling_control` value (masked to `[1:0]`).
     pub fn from_bits(bits: u8) -> Self {
-        match bits & SCRAMBLING_CONTROL_MASK {
-            0b00 => Self::NotScrambled,
+        match FieldValue::<SCRAMBLING_CONTROL_BITS>::from_bits(bits) {
+            v if v.get() == 0 => Self::NotScrambled,
             v => Self::Reserved(v),
         }
     }
@@ -201,7 +203,7 @@ impl ScramblingControl {
     pub fn to_bits(self) -> u8 {
         match self {
             Self::NotScrambled => 0b00,
-            Self::Reserved(v) => v & SCRAMBLING_CONTROL_MASK,
+            Self::Reserved(v) => v.get(),
         }
     }
 

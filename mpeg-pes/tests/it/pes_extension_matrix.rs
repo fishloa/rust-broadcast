@@ -2,6 +2,8 @@
 //! round-trips byte-exactly, every truncation and marker-bit fault is
 //! rejected, and the trick-mode byte encoding is pinned per Table 2-24.
 
+use broadcast_core::error::FieldOverflow;
+use broadcast_core::reserved::FieldValue;
 use mpeg_pes::{
     Error, Escr, PStdBuffer, PesExtension, PesExtensionField, PesHeader, PesPacket,
     ProgramPacketSequenceCounter, ScramblingControl, StreamId, TrickMode,
@@ -228,7 +230,12 @@ fn scrambling_control_values_encode_into_the_header_flag_byte() {
         let parsed = PesPacket::parse(&buf).expect("parse");
         assert_eq!(parsed, packet);
     }
-    assert_eq!(ScramblingControl::Reserved(0b100).to_bits(), 0);
-    assert_eq!(ScramblingControl::Reserved(0b111).to_bits(), 3);
     assert_eq!(ScramblingControl::NotScrambled.to_bits(), 0);
+    for byte in 0..=u8::MAX {
+        assert_eq!(ScramblingControl::from_bits(byte).to_bits(), byte & 0b11);
+    }
+    assert_eq!(
+        FieldValue::<2>::try_new(0b100, "PES_scrambling_control"),
+        Err(FieldOverflow::new("PES_scrambling_control", 0b100, 0b11))
+    );
 }

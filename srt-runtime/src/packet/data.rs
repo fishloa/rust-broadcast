@@ -12,6 +12,7 @@ pub(crate) use super::number::{MESSAGE_NUMBER_BITS, MESSAGE_NUMBER_MASK};
 use super::number::{SocketId, SrtTimestamp};
 use super::{Error, Result, SEQ_NUMBER_MASK, SRT_HEADER_LEN, put_be32};
 use broadcast_core::len::{need_in, need_out};
+use broadcast_core::reserved::FieldValue;
 
 /// The next Message Number after `n`, wrapping at the 26-bit boundary
 /// (`draft-sharabayko-srt-01` §3.1) back to `0` — analogous to
@@ -51,6 +52,8 @@ pub(crate) fn next_message_number(n: u32) -> u32 {
 /// `PP` (Packet Position Flag) wire values (§3.1).
 /// Mask of the 2-bit `PP`/`KK` fields of the second header word (§3.1).
 const FIELD_MASK: u8 = 0b11;
+/// Bit width of the `KK` field.
+const KK_BITS: u32 = 2;
 
 /// Bit width of a data packet's 31-bit Packet Sequence Number (§3.1).
 const SEQ_NUMBER_BITS: u32 = 31;
@@ -133,17 +136,18 @@ pub enum EncryptionKeyField {
     /// `10b`: encrypted with the odd key.
     Odd,
     /// `11b`: reserved — only meaningful on control packets.
-    Reserved(u8),
+    Reserved(FieldValue<KK_BITS>),
 }
 
 impl EncryptionKeyField {
     /// Decode the 2-bit `KK` field.
     pub fn from_bits(v: u8) -> Self {
-        match v & FIELD_MASK {
+        let field = FieldValue::<KK_BITS>::from_bits(v);
+        match field.get() {
             KK_NOT_ENCRYPTED => EncryptionKeyField::NotEncrypted,
             KK_EVEN => EncryptionKeyField::Even,
             KK_ODD => EncryptionKeyField::Odd,
-            other => EncryptionKeyField::Reserved(other),
+            _ => EncryptionKeyField::Reserved(field),
         }
     }
 
@@ -153,7 +157,7 @@ impl EncryptionKeyField {
             EncryptionKeyField::NotEncrypted => KK_NOT_ENCRYPTED,
             EncryptionKeyField::Even => KK_EVEN,
             EncryptionKeyField::Odd => KK_ODD,
-            EncryptionKeyField::Reserved(v) => v & FIELD_MASK,
+            EncryptionKeyField::Reserved(v) => v.get(),
         }
     }
 
@@ -429,7 +433,7 @@ mod tests {
         }
         assert_eq!(
             EncryptionKeyField::from_bits(KK_CONTROL_ONLY),
-            EncryptionKeyField::Reserved(KK_CONTROL_ONLY)
+            EncryptionKeyField::from_bits(KK_CONTROL_ONLY)
         );
     }
 

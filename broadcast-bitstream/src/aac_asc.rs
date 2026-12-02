@@ -25,6 +25,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use broadcast_core::error::InvalidValue;
 use broadcast_core::len::{need_in, need_out};
+use broadcast_core::reserved::FieldValue;
 use broadcast_core::{Parse, Serialize};
 
 /// ADTS fixed + variable header length without CRC (ISO/IEC 13818-7 §6.2, Tables 8/9: 28 + 28 bits).
@@ -111,7 +112,7 @@ pub enum AudioObjectType {
     /// AAC LTP.
     AacLtp,
     /// An object type with no Table 1.1 row (5, 10, 11, 18, 28..=31).
-    Reserved(u8),
+    Reserved(FieldValue<AOT_BITS>),
     /// AAC Scalable.
     AacScalable,
     /// TwinVQ.
@@ -160,7 +161,7 @@ impl AudioObjectType {
             Self::AacLc => 2,
             Self::AacSsr => 3,
             Self::AacLtp => 4,
-            Self::Reserved(r) => r & AOT_MASK,
+            Self::Reserved(r) => r.get(),
             Self::AacScalable => 6,
             Self::TwinVq => 7,
             Self::Celp => 8,
@@ -221,19 +222,19 @@ impl From<u8> for AudioObjectType {
             2 => Self::AacLc,
             3 => Self::AacSsr,
             4 => Self::AacLtp,
-            5 => Self::Reserved(5),
+            5 => Self::Reserved(FieldValue::from_bits(5)),
             6 => Self::AacScalable,
             7 => Self::TwinVq,
             8 => Self::Celp,
             9 => Self::Hvxc,
-            10 | 11 => Self::Reserved(raw & 0x1F),
+            10 | 11 => Self::Reserved(FieldValue::from_bits(raw)),
             12 => Self::Ttsi,
             13 => Self::MainSynthetic,
             14 => Self::WavetableSynthesis,
             15 => Self::GeneralMidi,
             16 => Self::AlgorithmicSynthesis,
             17 => Self::ErAacLc,
-            18 => Self::Reserved(18),
+            18 => Self::Reserved(FieldValue::from_bits(18)),
             19 => Self::ErAacLtp,
             20 => Self::ErAacScalable,
             21 => Self::ErTwinVq,
@@ -243,7 +244,7 @@ impl From<u8> for AudioObjectType {
             25 => Self::ErHvxc,
             26 => Self::ErHiln,
             27 => Self::ErParametric,
-            _ => Self::Reserved(raw & AOT_MASK),
+            _ => Self::Reserved(FieldValue::from_bits(raw)),
         }
     }
 }
@@ -282,7 +283,7 @@ pub enum SamplingFrequencyIndex {
     /// 7350 Hz.
     Fs7350,
     /// A reserved index (13, 14).
-    Reserved(u8),
+    Reserved(FieldValue<SFI_BITS>),
     /// The explicit-rate escape (15): a 24-bit `samplingFrequency` follows.
     Escape,
 }
@@ -330,7 +331,7 @@ impl SamplingFrequencyIndex {
             Self::Fs11025 => 0xA,
             Self::Fs8000 => 0xB,
             Self::Fs7350 => 0xC,
-            Self::Reserved(r) => r & SFI_MASK,
+            Self::Reserved(r) => r.get(),
             Self::Escape => 0xF,
         }
     }
@@ -371,9 +372,9 @@ impl From<u8> for SamplingFrequencyIndex {
             0xA => Self::Fs11025,
             0xB => Self::Fs8000,
             0xC => Self::Fs7350,
-            0xD | 0xE => Self::Reserved(raw & SFI_MASK),
+            0xD | 0xE => Self::Reserved(FieldValue::from_bits(raw)),
             0xF => Self::Escape,
-            _ => Self::Reserved(raw & SFI_MASK),
+            _ => Self::Reserved(FieldValue::from_bits(raw)),
         }
     }
 }
@@ -402,7 +403,7 @@ pub enum ChannelConfiguration {
     /// 7.1 surround — eight channels (configuration 7).
     Ch7_1,
     /// A reserved configuration (8..=15).
-    Reserved(u8),
+    Reserved(FieldValue<CHANNEL_CONFIG_FIELD_BITS>),
 }
 impl ChannelConfiguration {
     /// The 4-bit `channelConfiguration` value this variant denotes (Table 1.11).
@@ -416,7 +417,7 @@ impl ChannelConfiguration {
             Self::Ch5 => 5,
             Self::Ch5_1 => 6,
             Self::Ch7_1 => 7,
-            Self::Reserved(r) => r & CHANNEL_CONFIG_MASK,
+            Self::Reserved(r) => r.get(),
         }
     }
     /// The Table 1.11 label, or `"reserved"`.
@@ -462,7 +463,7 @@ impl From<u8> for ChannelConfiguration {
             5 => Self::Ch5,
             6 => Self::Ch5_1,
             7 => Self::Ch7_1,
-            _ => Self::Reserved(raw & CHANNEL_CONFIG_MASK),
+            _ => Self::Reserved(FieldValue::from_bits(raw)),
         }
     }
 }
@@ -592,6 +593,8 @@ const AOT_MASK: u8 = 0x1F;
 const SFI_MASK: u8 = 0x0F;
 /// Mask of the 4-bit `channelConfiguration` field (Table 1.11).
 const CHANNEL_CONFIG_MASK: u8 = 0x0F;
+/// Width of `channelConfiguration`, as the type of a [`FieldValue`].
+const CHANNEL_CONFIG_FIELD_BITS: u32 = 4;
 /// `GetAudioObjectType()` escape value 31 (Table 1.1).
 const AOT_ESCAPE: u32 = 31;
 /// Offset added to the escaped object type (Table 1.1).
@@ -1604,7 +1607,7 @@ mod tests {
             (AudioObjectType::AacLc, "AAC LC", "AAC LC"),
             (AudioObjectType::AacSsr, "AAC SSR", "AAC SSR"),
             (AudioObjectType::AacLtp, "AAC LTP", "AAC LTP"),
-            (AudioObjectType::Reserved(5), "reserved", "reserved(0x05)"),
+            (AudioObjectType::from(5), "reserved", "reserved(0x05)"),
             (AudioObjectType::AacScalable, "AAC Scalable", "AAC Scalable"),
             (AudioObjectType::TwinVq, "TwinVQ", "TwinVQ"),
             (AudioObjectType::Celp, "CELP", "CELP"),
@@ -1668,7 +1671,7 @@ mod tests {
             (SamplingFrequencyIndex::Fs8000, "8000 Hz", "8000 Hz"),
             (SamplingFrequencyIndex::Fs7350, "7350 Hz", "7350 Hz"),
             (
-                SamplingFrequencyIndex::Reserved(13),
+                SamplingFrequencyIndex::from(13),
                 "reserved",
                 "reserved(0x0D)",
             ),
@@ -1692,7 +1695,7 @@ mod tests {
             (ChannelConfiguration::Ch5_1, "5.1 surround", "5.1 surround"),
             (ChannelConfiguration::Ch7_1, "7.1 surround", "7.1 surround"),
             (
-                ChannelConfiguration::Reserved(9),
+                ChannelConfiguration::from(9),
                 "reserved",
                 "reserved(0x09)",
             ),
@@ -1712,20 +1715,20 @@ mod tests {
             AudioObjectType::AacLc,
             AudioObjectType::AacSsr,
             AudioObjectType::AacLtp,
-            AudioObjectType::Reserved(5),
+            AudioObjectType::from(5),
             AudioObjectType::AacScalable,
             AudioObjectType::TwinVq,
             AudioObjectType::Celp,
             AudioObjectType::Hvxc,
-            AudioObjectType::Reserved(10),
-            AudioObjectType::Reserved(11),
+            AudioObjectType::from(10),
+            AudioObjectType::from(11),
             AudioObjectType::Ttsi,
             AudioObjectType::MainSynthetic,
             AudioObjectType::WavetableSynthesis,
             AudioObjectType::GeneralMidi,
             AudioObjectType::AlgorithmicSynthesis,
             AudioObjectType::ErAacLc,
-            AudioObjectType::Reserved(18),
+            AudioObjectType::from(18),
             AudioObjectType::ErAacLtp,
             AudioObjectType::ErAacScalable,
             AudioObjectType::ErTwinVq,
@@ -1735,10 +1738,10 @@ mod tests {
             AudioObjectType::ErHvxc,
             AudioObjectType::ErHiln,
             AudioObjectType::ErParametric,
-            AudioObjectType::Reserved(28),
-            AudioObjectType::Reserved(29),
-            AudioObjectType::Reserved(30),
-            AudioObjectType::Reserved(31),
+            AudioObjectType::from(28),
+            AudioObjectType::from(29),
+            AudioObjectType::from(30),
+            AudioObjectType::from(31),
         ];
         for (n, &want) in expected.iter().enumerate() {
             let n = n as u8;
@@ -1746,9 +1749,9 @@ mod tests {
             assert_eq!(AudioObjectType::from(n).raw(), n, "AOT {n}");
             assert_eq!(AudioObjectType::from(n + 32), want, "AOT {:#04x}", n + 32);
         }
-        assert_eq!(AudioObjectType::Reserved(13).raw(), 13);
-        assert_eq!(AudioObjectType::Reserved(0x3D).raw(), 0x1D);
-        assert_eq!(AudioObjectType::from(0x2A), AudioObjectType::Reserved(0x0A));
+        assert_eq!(AudioObjectType::from(13).raw(), 13);
+        assert_eq!(AudioObjectType::from(0x3D).raw(), 0x1D);
+        assert_eq!(AudioObjectType::from(0x2A), AudioObjectType::from(0x0A));
     }
 
     /// Every 4-bit sampling-frequency index maps to its Table 1.10 variant and
@@ -1769,8 +1772,8 @@ mod tests {
             SamplingFrequencyIndex::Fs11025,
             SamplingFrequencyIndex::Fs8000,
             SamplingFrequencyIndex::Fs7350,
-            SamplingFrequencyIndex::Reserved(13),
-            SamplingFrequencyIndex::Reserved(14),
+            SamplingFrequencyIndex::from(13),
+            SamplingFrequencyIndex::from(14),
             SamplingFrequencyIndex::Escape,
         ];
         for (n, &want) in expected.iter().enumerate() {
@@ -1784,7 +1787,7 @@ mod tests {
                 n + 16
             );
         }
-        assert_eq!(SamplingFrequencyIndex::Reserved(0x1D).raw(), 0x0D);
+        assert_eq!(SamplingFrequencyIndex::from(0x1D).raw(), 0x0D);
     }
 
     /// Every 4-bit channel configuration maps to its Table 1.11 variant and
@@ -1815,18 +1818,18 @@ mod tests {
         for n in 8u8..=15 {
             assert_eq!(
                 ChannelConfiguration::from(n),
-                ChannelConfiguration::Reserved(n),
+                ChannelConfiguration::from(n),
                 "CC {n}"
             );
             assert_eq!(ChannelConfiguration::from(n).raw(), n, "CC {n}");
             assert_eq!(
                 ChannelConfiguration::from(n + 16),
-                ChannelConfiguration::Reserved(n),
+                ChannelConfiguration::from(n),
                 "CC {:#04x}",
                 n + 16
             );
         }
-        assert_eq!(ChannelConfiguration::Reserved(0x1D).raw(), 0x0D);
+        assert_eq!(ChannelConfiguration::from(0x1D).raw(), 0x0D);
     }
 
     /// AAC-LC 44100 stereo followed by the GA bits and a 0x2B7 SBR sync

@@ -67,6 +67,56 @@ impl<const BITS: u32, const ONES: bool> Reserved<BITS, ONES> {
     }
 }
 
+/// The value a spec enum's catch-all arm carries for a `BITS`-wide field
+/// (1..=8), so the arm cannot hold a value the field cannot encode.
+///
+/// A parser takes the field out of its byte with [`from_bits`](Self::from_bits);
+/// a hand-built value goes through [`try_new`](Self::try_new), which never
+/// masks. An encoder therefore writes [`get`](Self::get) as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", serde(transparent))]
+pub struct FieldValue<const BITS: u32>(u8);
+
+impl<const BITS: u32> FieldValue<BITS> {
+    /// Mask of the field's `BITS` bits.
+    pub const MASK: u8 = {
+        assert!(BITS >= 1 && BITS <= u8::BITS, "FieldValue is 1..=8 bits wide");
+        u8::MAX >> (u8::BITS - BITS)
+    };
+
+    /// The field's value taken from the low `BITS` bits of `byte`, the
+    /// parse-side extractor for a field that shares its byte with neighbours.
+    #[must_use]
+    pub const fn from_bits(byte: u8) -> Self {
+        Self(byte & Self::MASK)
+    }
+
+    /// The field holding `value`, or a [`FieldOverflow`] naming `field` when
+    /// `value` does not fit in `BITS` bits.
+    ///
+    /// # Errors
+    /// [`FieldOverflow`] when `value` has bits set above the field.
+    pub const fn try_new(value: u8, field: &'static str) -> Result<Self, FieldOverflow> {
+        if value & !Self::MASK != 0 {
+            return Err(FieldOverflow::new(field, value as u64, Self::MASK as u64));
+        }
+        Ok(Self(value))
+    }
+
+    /// The field value, right-aligned (`0..=MASK`).
+    #[must_use]
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+}
+
+impl<const BITS: u32> core::fmt::UpperHex for FieldValue<BITS> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        core::fmt::UpperHex::fmt(&self.0, f)
+    }
+}
+
 impl<const BITS: u32, const ONES: bool> Default for Reserved<BITS, ONES> {
     fn default() -> Self {
         Self::FILL
@@ -90,6 +140,20 @@ mod tests {
         assert_eq!(ReservedOnes::<12>::FILL.get(), 0x0FFF);
         assert_eq!(ReservedOnes::<12>::from_bits(0x1_2345).get(), 0x345);
         assert_eq!(ReservedZero::<64>::from_bits(u64::MAX).get(), u64::MAX);
+    }
+
+    #[test]
+    fn field_value_holds_every_value_of_its_width_and_refuses_the_rest() {
+        for value in 0..=u8::MAX {
+            let narrow = FieldValue::<3>::try_new(value, "f");
+            if value <= 0b111 {
+                assert_eq!(narrow.map(FieldValue::get), Ok(value));
+            } else {
+                assert_eq!(narrow, Err(FieldOverflow::new("f", u64::from(value), 0b111)));
+            }
+            assert_eq!(FieldValue::<3>::from_bits(value).get(), value & 0b111);
+            assert_eq!(FieldValue::<8>::try_new(value, "f").map(FieldValue::get), Ok(value));
+        }
     }
 
     #[test]

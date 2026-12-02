@@ -543,5 +543,5 @@ fn viewed_service_wire_and_ceiling() {
 fn activation_state_labels() {
     assert_eq!(ActivationState::StandbyActive.name(), "Standby-active");
     assert_eq!(ActivationState::On.name(), "On");
-    assert_eq!(ActivationState::Reserved(0).name(), "reserved");
+    assert_eq!(ActivationState::from_u8(0).name(), "reserved");
 }

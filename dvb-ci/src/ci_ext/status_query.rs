@@ -23,6 +23,7 @@ use crate::error::{Error, Result};
 use crate::objects;
 use alloc::vec::Vec;
 use broadcast_core::len::{need_in, need_out};
+use broadcast_core::reserved::FieldValue;
 use broadcast_core::{Parse, Serialize};
 
 /// Resource-scoped `apdu_tag`s for Status Query (Tables 37-41).
@@ -617,6 +618,9 @@ impl Serialize for ViewedService {
     }
 }
 
+/// Width of `activation_state`.
+const ACTIVATION_STATE_BITS: u32 = 3;
+
 /// `activation_state` (Table 51) — host power mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -627,17 +631,18 @@ pub enum ActivationState {
     /// `2` — On.
     On,
     /// `0` and `3`-`7` — reserved.
-    Reserved(u8),
+    Reserved(FieldValue<ACTIVATION_STATE_BITS>),
 }
 
 impl ActivationState {
     /// Decode the 3-bit `activation_state` value.
     #[must_use]
     pub fn from_u8(v: u8) -> Self {
-        match v {
+        let field = FieldValue::<ACTIVATION_STATE_BITS>::from_bits(v);
+        match field.get() {
             1 => Self::StandbyActive,
             2 => Self::On,
-            other => Self::Reserved(other),
+            _ => Self::Reserved(field),
         }
     }
     /// 3-bit wire value.
@@ -646,7 +651,7 @@ impl ActivationState {
         match self {
             Self::StandbyActive => 1,
             Self::On => 2,
-            Self::Reserved(v) => v & 0x07,
+            Self::Reserved(v) => v.get(),
         }
     }
     /// Spec token, or `"reserved"`.
@@ -710,7 +715,7 @@ impl Serialize for ActivationStatus {
         if self.event_activated {
             b |= Self::EVENT_ACTIVATED_BIT;
         }
-        b |= self.activation_state.to_u8() & Self::ACTIVATION_STATE_MASK;
+        b |= self.activation_state.to_u8();
         b |= (self.reserved & Self::RESERVED_MASK) << Self::RESERVED_SHIFT;
         buf[0] = b;
         Ok(1)
