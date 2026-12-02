@@ -283,7 +283,7 @@ pub use flv::{
     flv_sequence_header_payloads, flv_track_kind, on_metadata_body, publish_tracks,
 };
 #[cfg(feature = "flv")]
-pub use flv_stream::StreamingFlvDemux;
+pub use flv_stream::{FlvDemuxLimits, StreamingFlvDemux};
 pub use interlace::{video_picture_facts, video_scan};
 pub use ir::{
     ActiveFormat, AfdPersistence, AudioLanguage, AudioMetadata, AudioRole, AudioType,

@@ -193,8 +193,11 @@ max_codec_private_data_hex_len })`. XML readers take the caller's `XmlLimits`
 (a literal); `parse_with_limits`, `parse_str_with_limits` and `default_limits`
 are deleted in `broadcast-smooth`, `dvb-mabr` and `ttml-subtitle`.
 
-`StreamingFlvDemux::new(Amf0Limits)` and `RtmpMuxStage::new(ChunkLimits)` carry
-their limits the same way.
+`StreamingFlvDemux::new(FlvDemuxLimits::new(amf0, max_resync_bytes))` and
+`RtmpMuxStage::new(ChunkLimits)` carry their limits the same way;
+`StreamingFlvDemux::with_max_resync_bytes(Option<..>)` is deleted, and
+`FileStreamLimits::flv` and `RtmpPlayBounds::flv_max_resync_bytes` carry the
+bound onward (#4648).
 
 ## 3. Time is `Instant` and `Duration`
 

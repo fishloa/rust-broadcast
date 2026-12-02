@@ -1949,7 +1949,7 @@ pub enum RtpEntryChild {
     /// `srpp` — the SRTP algorithms (§9.1.2.2).
     SrtpProcess(SrtpProcessBox),
     /// `sinf` — the protection scheme of a protected entry (§9.4.5, §9.3.5).
-    SchemeInformation(crate::cenc::ProtectionSchemeInfoBox),
+    SchemeInformation(alloc::boxed::Box<crate::cenc::ProtectionSchemeInfoBox>),
     /// Any other child, verbatim.
     Opaque(OpaqueBox),
 }
@@ -2147,7 +2147,7 @@ fn parse_rtp_children(body: &[u8]) -> Result<Vec<RtpEntryChild>> {
             RSSR => RtpEntryChild::ReceivedSsrc(ReceivedSsrcBox::parse_body(child.payload())?),
             SRPP => RtpEntryChild::SrtpProcess(SrtpProcessBox::parse(child.bytes)?),
             fourcc if fourcc == *b"sinf" => RtpEntryChild::SchemeInformation(
-                crate::cenc::ProtectionSchemeInfoBox::parse(child.bytes)?,
+                alloc::boxed::Box::new(crate::cenc::ProtectionSchemeInfoBox::parse(child.bytes)?),
             ),
             _ => RtpEntryChild::Opaque(opaque_from_child(&child)),
         });

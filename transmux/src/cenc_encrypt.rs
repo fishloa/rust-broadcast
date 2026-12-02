@@ -359,6 +359,7 @@ impl CencEncryptStage {
         let (per_sample_iv_size, default_constant_iv) =
             tenc_iv_fields(cfg.scheme, &cfg.iv, cfg.constant_iv_senc)?;
         let tenc = TrackEncryptionBox {
+            wire: Default::default(),
             version: u8::from(matches!(scheme, CencScheme::Cbcs | CencScheme::Cens)),
             default_crypt_byte_block: pattern.0,
             default_skip_byte_block: pattern.1,

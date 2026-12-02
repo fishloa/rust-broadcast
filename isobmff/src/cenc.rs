@@ -46,6 +46,7 @@ use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::error::BufferTooShort;
 use broadcast_core::len::{fit_mask, need_in, need_out};
+use broadcast_core::reserved::ReservedZero;
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
@@ -55,6 +56,10 @@ pub const KEY_LEN: usize = 16;
 
 /// One-byte fields before `default_KID` in a `tenc` body (§12.2.2).
 const TENC_BODY_HEADER_LEN: usize = 4;
+/// Width of a `tenc` reserved byte.
+const TENC_RESERVED_BITS: u32 = 8;
+/// Width of the FullBox `flags` field.
+const TENC_FLAGS_BITS: u32 = 24;
 /// Shift of `default_crypt_byte_block` in the shared crypt/skip byte.
 const CRYPT_BLOCK_SHIFT: u32 = 4;
 /// Mask of a nibble (crypt or skip block count).
@@ -103,6 +108,32 @@ pub struct TrackEncryptionBox {
     pub default_per_sample_iv_size: u8,
     pub default_kid: [u8; crate::box_types::KEY_ID_LEN],
     pub default_constant_iv: Option<Vec<u8>>,
+    /// The box's reserved bytes, flags and trailing bytes, carried as read;
+    /// `None` when they are all zero and there are none, as in a built box.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub wire: Option<alloc::boxed::Box<TencWire>>,
+}
+
+/// What a `tenc` carries beyond its decoded fields, so a rewrite is byte-identical:
+/// the first reserved byte, the second one (version 0 only; version 1 and later
+/// use that byte for the crypt and skip block counts), the FullBox flags and
+/// any bytes after the layout the box defines.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TencWire {
+    /// The reserved byte before the second field.
+    pub reserved_first: ReservedZero<TENC_RESERVED_BITS>,
+    /// The second reserved byte of a version 0 box; unused from version 1.
+    pub reserved_second: ReservedZero<TENC_RESERVED_BITS>,
+    /// The FullBox `flags`.
+    pub flags: ReservedZero<TENC_FLAGS_BITS>,
+    /// Bytes after the layout the box defines.
+    pub trailing: Vec<u8>,
+}
+
+impl TencWire {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 impl TrackEncryptionBox {
@@ -120,10 +151,11 @@ impl TrackEncryptionBox {
         let min = TENC_BODY_HEADER_LEN + crate::box_types::KEY_ID_LEN;
         need_in(bytes, min, "tenc body")?;
         let mut offset = 0usize;
-        let _reserved = bytes[offset];
+        let reserved_first = ReservedZero::from_bits(u64::from(bytes[offset]));
         offset += 1;
+        let mut reserved_second = ReservedZero::default();
         let (crypt_byte_block, skip_byte_block) = if version == 0 {
-            let _reserved2 = bytes[offset];
+            reserved_second = ReservedZero::from_bits(u64::from(bytes[offset]));
             offset += 1;
             (0u8, 0u8)
         } else {
@@ -145,6 +177,7 @@ impl TrackEncryptionBox {
             offset += 1;
             need_in(bytes, offset + iv_len, "tenc constant_IV")?;
             let iv = bytes[offset..offset + iv_len].to_vec();
+            offset += iv_len;
             Some(iv)
         } else {
             None
@@ -157,6 +190,13 @@ impl TrackEncryptionBox {
             default_per_sample_iv_size: iv_size,
             default_kid: kid,
             default_constant_iv: constant_iv,
+            wire: Some(alloc::boxed::Box::new(TencWire {
+                reserved_first,
+                reserved_second,
+                flags: ReservedZero::default(),
+                trailing: bytes[offset..].to_vec(),
+            }))
+            .filter(|wire| !wire.is_default()),
         })
     }
 
@@ -168,8 +208,13 @@ impl TrackEncryptionBox {
             "tenc header",
         )?;
         let version = bytes[FULLBOX_VERSION_OFFSET];
-        let _flags = fullbox_flags(&bytes[FULLBOX_VERSION_OFFSET..]);
-        Self::parse_body(&bytes[BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE..], version)
+        let flags = fullbox_flags(&bytes[FULLBOX_VERSION_OFFSET..]);
+        let mut parsed =
+            Self::parse_body(&bytes[BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE..], version)?;
+        if flags != 0 {
+            parsed.wire.get_or_insert_default().flags = ReservedZero::from_bits(u64::from(flags));
+        }
+        Ok(parsed)
     }
 }
 
@@ -186,7 +231,7 @@ impl Serialize for TrackEncryptionBox {
         {
             n += 1 + iv.len();
         }
-        n
+        n + self.wire.as_ref().map_or(0, |wire| wire.trailing.len())
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
@@ -202,12 +247,15 @@ impl Serialize for TrackEncryptionBox {
             ));
         }
         let mut c = 0usize;
-        c += crate::box_types::write_full_box_header(buf, b"tenc", need, self.version, 0, true)?;
-        // reserved (8)
-        buf[c] = 0;
+        let default = TencWire::default();
+        let wire = self.wire.as_deref().unwrap_or(&default);
+        let flags = wire.flags.get() as u32;
+        c +=
+            crate::box_types::write_full_box_header(buf, b"tenc", need, self.version, flags, true)?;
+        buf[c] = wire.reserved_first.get() as u8;
         c += 1;
         if self.version == 0 {
-            buf[c] = 0;
+            buf[c] = wire.reserved_second.get() as u8;
             c += 1;
         } else {
             buf[c] = (fit_mask(
@@ -236,6 +284,8 @@ impl Serialize for TrackEncryptionBox {
             buf[c..c + iv.len()].copy_from_slice(iv);
             c += iv.len();
         }
+        buf[c..c + wire.trailing.len()].copy_from_slice(&wire.trailing);
+        c += wire.trailing.len();
         Ok(c)
     }
 }
@@ -2844,6 +2894,7 @@ mod tests {
             0xf3, 0xb8,
         ];
         let tenc = TrackEncryptionBox {
+            wire: Default::default(),
             version: 0,
             default_crypt_byte_block: 0,
             default_skip_byte_block: 0,
@@ -2900,6 +2951,7 @@ mod tests {
     /// `default_constant_IV_size` byte and the IV).
     fn tenc_v1_with_constant_iv() -> TrackEncryptionBox {
         TrackEncryptionBox {
+            wire: Default::default(),
             version: 1,
             default_crypt_byte_block: 1,
             default_skip_byte_block: 9,
@@ -3249,6 +3301,7 @@ mod tests {
     fn mutating_tenc_kid_changes_bytes() {
         let kid = [0u8; 16];
         let tenc = TrackEncryptionBox {
+            wire: Default::default(),
             version: 0,
             default_crypt_byte_block: 0,
             default_skip_byte_block: 0,
