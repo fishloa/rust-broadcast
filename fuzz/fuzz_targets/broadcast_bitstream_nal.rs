@@ -49,7 +49,7 @@ fuzz_target!(|data: &[u8]| {
         let _ = split_access_units(codec, data, &mut broadcast_bitstream::Findings::new());
         // A small caller-supplied bound: a hostile stream that never closes a
         // NAL must be rejected, not buffered without limit.
-        let mut splitter = AccessUnitSplitter::with_max_open_nal_bytes(codec, 1 << 20);
+        let mut splitter = AccessUnitSplitter::new(codec, 1 << 20);
         for chunk in data.chunks(64) {
             if splitter.push(chunk).is_err() {
                 break;

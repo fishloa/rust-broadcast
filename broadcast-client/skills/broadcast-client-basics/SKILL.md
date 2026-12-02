@@ -260,8 +260,8 @@ There is no `std` feature: the crate is `std`-only. Do not look for a
   call `set_wall_clock` (DASH live) and `set_credentials` between the two.
 - **A live TS track set is held behind the first `Event::Tracks`,
   not per stream.** Build the pipeline from that event; a sample burst may
-  follow it (bounded by `Config::tracks_hold_max_wall_us`, 1 s). Lower the hold
-  for a tight first-frame budget, `0` to take tracks as they resolve.
+  follow it (bounded by the `max_wall` of `Config::tracks_hold`, 1 s). Lower the hold
+  for a tight first-frame budget, `TracksHold::Off` to take tracks as they resolve.
 - **`Config::with_timeouts` reads `kind`.** Set `kind` first, or the bounds land
   on the wrong protocol.
 - **Wrong source kind = wrong protocol.** `SourceKind::Dash` on an `rtsp://` URL

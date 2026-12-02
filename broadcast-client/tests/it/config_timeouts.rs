@@ -155,8 +155,8 @@ fn relay_keeps_the_initial_tracks_hold_but_drops_the_start_wait_and_jump_screeni
     assert_eq!(c.start_pending_track_hard_cap, Duration::ZERO);
     assert!(c.timeline_jump.is_none());
     assert_eq!(
-        c.tracks_hold_max_wall,
-        test_harness::client::config().tracks_hold_max_wall,
+        c.tracks_hold,
+        test_harness::client::config().tracks_hold,
         "the initial-tracks hold stays for a relay"
     );
 }
