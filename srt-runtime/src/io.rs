@@ -2385,7 +2385,7 @@ fn build_encryption_rejection(
         dest_socket_id: crate::packet::SocketId::from_wire(hp.srt_socket_id),
         version: handshake_sm::HANDSHAKE_VERSION_5,
         encryption_field: EncryptionField::NoEncryption,
-        extension_field: HandshakeExtensionFlags(0),
+        extension_field: HandshakeExtensionFlags::new(0),
         initial_seq_number: 0,
         mtu: config.mtu,
         max_flow_window_size: config.max_flow_window_size,
@@ -2662,7 +2662,7 @@ mod isn_tests {
             dest_socket_id: crate::packet::SocketId::CONNECTION_REQUEST,
             version: 5,
             encryption_field: EncryptionField::NoEncryption,
-            extension_field: HandshakeExtensionFlags(0),
+            extension_field: HandshakeExtensionFlags::new(0),
             initial_seq_number,
             mtu: 1500,
             max_flow_window_size: 8192,
@@ -2843,9 +2843,9 @@ mod adapter_tests {
     /// What a test connection settled: these values on both sides, peer ISN 0.
     fn test_setup(max_flow_window: u32, tlpkt_drop: bool, peer_timestamp_us: u32) -> LinkSetup {
         let socket_id = 1;
-        let mut flags = crate::packet::HandshakeExtensionMessageFlags(0);
+        let mut flags = crate::packet::HandshakeExtensionMessageFlags::new(0);
         if tlpkt_drop {
-            flags = crate::packet::HandshakeExtensionMessageFlags(
+            flags = crate::packet::HandshakeExtensionMessageFlags::new(
                 crate::packet::handshake::HS_MSG_FLAG_TLPKTDROP,
             );
         }
@@ -2974,7 +2974,7 @@ mod adapter_tests {
             dest_socket_id: crate::packet::SocketId::CONNECTION_REQUEST,
             version: crate::handshake_sm::HANDSHAKE_VERSION_4,
             encryption_field: crate::packet::EncryptionField::NoEncryption,
-            extension_field: HandshakeExtensionFlags(
+            extension_field: HandshakeExtensionFlags::new(
                 crate::handshake_sm::INDUCTION_LEGACY_SOCKET_TYPE,
             ),
             initial_seq_number: 0,
@@ -3000,7 +3000,7 @@ mod adapter_tests {
             dest_socket_id: crate::packet::SocketId::CONNECTION_REQUEST,
             version: crate::handshake_sm::HANDSHAKE_VERSION_5,
             encryption_field: crate::packet::EncryptionField::NoEncryption,
-            extension_field: HandshakeExtensionFlags(0),
+            extension_field: HandshakeExtensionFlags::new(0),
             initial_seq_number: 0,
             mtu: 1500,
             max_flow_window_size: 8192,
@@ -5253,7 +5253,7 @@ mod adapter_tests {
             dest_socket_id: crate::packet::SocketId::CONNECTION_REQUEST,
             version: crate::handshake_sm::HANDSHAKE_VERSION_5,
             encryption_field,
-            extension_field: HandshakeExtensionFlags(0),
+            extension_field: HandshakeExtensionFlags::new(0),
             initial_seq_number: 0,
             mtu: 1500,
             max_flow_window_size: 8192,
@@ -5367,7 +5367,10 @@ mod adapter_tests {
         let caller_id = 0x0000_0778;
         core.handle_datagram(
             src,
-            &conclusion_with_extension_flags(caller_id, HandshakeExtensionFlags(HS_EXT_FLAG_KMREQ)),
+            &conclusion_with_extension_flags(
+                caller_id,
+                HandshakeExtensionFlags::new(HS_EXT_FLAG_KMREQ),
+            ),
         )
         .expect("conclusion");
         let answer = core

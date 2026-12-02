@@ -135,7 +135,7 @@ impl CallerHandshake {
             dest_socket_id: SocketId::CONNECTION_REQUEST, // §4.3.1.1: 0 is interpreted as a connection request.
             version: HANDSHAKE_VERSION_4,
             encryption_field: EncryptionField::NoEncryption,
-            extension_field: HandshakeExtensionFlags(INDUCTION_LEGACY_SOCKET_TYPE),
+            extension_field: HandshakeExtensionFlags::new(INDUCTION_LEGACY_SOCKET_TYPE),
             initial_seq_number: self.config.initial_seq_number,
             mtu: self.config.mtu,
             max_flow_window_size: self.config.max_flow_window_size,
@@ -232,7 +232,7 @@ impl CallerHandshake {
             self.state = CallerHandshakeState::Rejected;
             return Ok(vec![HandshakeOutput::Rejected(RejectionReason::Version)]);
         }
-        if hp.extension_field.0 != SRT_MAGIC_CODE {
+        if hp.extension_field.get() != SRT_MAGIC_CODE {
             // §4.3.1.1: "whether the Extension Flags contains the magic
             // value 0x4A17; otherwise the connection is rejected."
             self.state = CallerHandshakeState::Rejected;
@@ -273,7 +273,7 @@ impl CallerHandshake {
             dest_socket_id: SocketId::CONNECTION_REQUEST,
             version: HANDSHAKE_VERSION_5,
             encryption_field: self.config.encryption_field,
-            extension_field: HandshakeExtensionFlags(ext_flags),
+            extension_field: HandshakeExtensionFlags::new(ext_flags),
             initial_seq_number: self.config.initial_seq_number,
             mtu: self.config.mtu,
             max_flow_window_size: self.config.max_flow_window_size,
@@ -359,8 +359,8 @@ impl CallerHandshake {
 
         let negotiated = NegotiatedParams {
             version: HANDSHAKE_VERSION_5,
-            flags: crate::packet::HandshakeExtensionMessageFlags(
-                self.config.flags.0 & peer_msg.srt_flags.0,
+            flags: crate::packet::HandshakeExtensionMessageFlags::new(
+                self.config.flags.get() & peer_msg.srt_flags.get(),
             ),
             latency: handshake_sm::negotiate_latency(self.config.latency, &peer_msg),
             own_socket_id: self.own_socket_id,
@@ -423,7 +423,7 @@ mod tests {
             dest_socket_id: SocketId::from_wire(0xAAAA_BBBB),
             version: HANDSHAKE_VERSION_5,
             encryption_field: EncryptionField::NoEncryption,
-            extension_field: HandshakeExtensionFlags(0x0001),
+            extension_field: HandshakeExtensionFlags::new(0x0001),
             initial_seq_number: 0,
             mtu: 1500,
             max_flow_window_size: 8192,
@@ -457,7 +457,7 @@ mod tests {
             ControlPacket::Handshake(hp) => {
                 assert_eq!(hp.version, HANDSHAKE_VERSION_4);
                 assert_eq!(hp.encryption_field, EncryptionField::NoEncryption);
-                assert_eq!(hp.extension_field.0, INDUCTION_LEGACY_SOCKET_TYPE);
+                assert_eq!(hp.extension_field.get(), INDUCTION_LEGACY_SOCKET_TYPE);
                 assert_eq!(hp.handshake_type, HandshakeType::Induction);
                 assert_eq!(hp.srt_socket_id, 0xAAAA_BBBB);
                 assert_eq!(hp.syn_cookie, 0);
@@ -474,7 +474,7 @@ mod tests {
             dest_socket_id: SocketId::from_wire(0xAAAA_BBBB),
             version: HANDSHAKE_VERSION_5,
             encryption_field: EncryptionField::NoEncryption,
-            extension_field: HandshakeExtensionFlags(SRT_MAGIC_CODE),
+            extension_field: HandshakeExtensionFlags::new(SRT_MAGIC_CODE),
             initial_seq_number: 0,
             mtu: 1500,
             max_flow_window_size: 8192,
@@ -506,7 +506,10 @@ mod tests {
                 assert_eq!(hp.syn_cookie, 0xC0FF_EE00);
                 // libsrt `CUDT::processAsyncConnectRequest`; see `on_induction_response`.
                 assert_eq!(hp.dest_socket_id, SocketId::CONNECTION_REQUEST);
-                assert_eq!(hp.extension_field.0 & HS_EXT_FLAG_HSREQ, HS_EXT_FLAG_HSREQ);
+                assert_eq!(
+                    hp.extension_field.get() & HS_EXT_FLAG_HSREQ,
+                    HS_EXT_FLAG_HSREQ
+                );
                 let blocks: Vec<_> = hp.extensions.iter().collect();
                 assert_eq!(blocks.len(), 1);
                 assert_eq!(blocks[0].ext_type, ExtensionType::HsReq);
@@ -522,7 +525,7 @@ mod tests {
         c.start().unwrap();
         let mut bad = induction_response(1, 2);
         if let ControlPacket::Handshake(hp) = &mut bad {
-            hp.extension_field = HandshakeExtensionFlags(0x0000);
+            hp.extension_field = HandshakeExtensionFlags::new(0x0000);
         }
         let outputs = c.feed(&bad).unwrap();
         assert_eq!(
@@ -658,7 +661,7 @@ mod tests {
             dest_socket_id: SocketId::from_wire(0xAAAA_BBBB),
             version: HANDSHAKE_VERSION_5,
             encryption_field: EncryptionField::NoEncryption,
-            extension_field: HandshakeExtensionFlags(0x0001),
+            extension_field: HandshakeExtensionFlags::new(0x0001),
             initial_seq_number: 0,
             mtu: 1500,
             max_flow_window_size: 8192,
@@ -690,7 +693,7 @@ mod tests {
             dest_socket_id: SocketId::from_wire(0xAAAA_BBBB),
             version: HANDSHAKE_VERSION_5,
             encryption_field: EncryptionField::NoEncryption,
-            extension_field: HandshakeExtensionFlags(0x0001),
+            extension_field: HandshakeExtensionFlags::new(0x0001),
             initial_seq_number: isn,
             mtu,
             max_flow_window_size: mfw,
@@ -748,7 +751,7 @@ mod tests {
         use crate::packet::handshake::{HandshakeExtensionMessageFlags, build_extension_block};
         let hs_msg = HsExtMessage {
             srt_version: 0x0105_0000,
-            srt_flags: HandshakeExtensionMessageFlags(peer_flags),
+            srt_flags: HandshakeExtensionMessageFlags::new(peer_flags),
             receiver_tsbpd_delay: Duration::from_millis(120),
             sender_tsbpd_delay: Duration::from_millis(120),
         };
@@ -760,7 +763,7 @@ mod tests {
             dest_socket_id: SocketId::from_wire(0xAAAA_BBBB),
             version: HANDSHAKE_VERSION_5,
             encryption_field: EncryptionField::NoEncryption,
-            extension_field: HandshakeExtensionFlags(0x0001),
+            extension_field: HandshakeExtensionFlags::new(0x0001),
             initial_seq_number: 0,
             mtu: 1500,
             max_flow_window_size: 8192,
@@ -786,7 +789,8 @@ mod tests {
             | HS_MSG_FLAG_PERIODICNAK
             | HS_MSG_FLAG_REXMITFLG;
         let peer = HS_MSG_FLAG_TSBPDSND | HS_MSG_FLAG_TSBPDRCV | HS_MSG_FLAG_REXMITFLG;
-        let config = HandshakeConfig::default().with_flags(HandshakeExtensionMessageFlags(local));
+        let config =
+            HandshakeConfig::default().with_flags(HandshakeExtensionMessageFlags::new(local));
         let mut c = CallerHandshake::new(0xAAAA_BBBB, config);
         c.start().unwrap();
         c.feed(&induction_response(0xC0FF_EE00, 0x1111_2222))
@@ -794,7 +798,7 @@ mod tests {
         c.feed(&conclusion_with_peer_flags(peer)).unwrap();
         assert_eq!(
             c.negotiated().expect("connected").flags,
-            HandshakeExtensionMessageFlags(peer)
+            HandshakeExtensionMessageFlags::new(peer)
         );
     }
 
@@ -804,7 +808,7 @@ mod tests {
             HS_MSG_FLAG_TLPKTDROP, HS_MSG_FLAG_TSBPDSND, HandshakeExtensionMessageFlags,
         };
         let config = HandshakeConfig::default()
-            .with_flags(HandshakeExtensionMessageFlags(HS_MSG_FLAG_TSBPDSND));
+            .with_flags(HandshakeExtensionMessageFlags::new(HS_MSG_FLAG_TSBPDSND));
         let mut c = CallerHandshake::new(0xAAAA_BBBB, config);
         c.start().unwrap();
         c.feed(&induction_response(0xC0FF_EE00, 0x1111_2222))
@@ -815,7 +819,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             c.negotiated().expect("connected").flags,
-            HandshakeExtensionMessageFlags(HS_MSG_FLAG_TSBPDSND)
+            HandshakeExtensionMessageFlags::new(HS_MSG_FLAG_TSBPDSND)
         );
     }
 
@@ -826,7 +830,7 @@ mod tests {
         use crate::packet::handshake::HandshakeExtensionMessageFlags;
         let config = HandshakeConfig::default()
             .with_srt_version(0x0105_0003)
-            .with_flags(HandshakeExtensionMessageFlags(0x0000_0063))
+            .with_flags(HandshakeExtensionMessageFlags::new(0x0000_0063))
             .with_local_ip([10, 0, 0, 7]);
         let mut c = CallerHandshake::new(0xAAAA_BBBB, config);
         c.start().unwrap();
@@ -844,7 +848,7 @@ mod tests {
         let parsed = crate::handshake_sm::parse_peer_extensions(&hp).expect("extensions");
         let msg = parsed.hs_msg.expect("HSREQ");
         assert_eq!(msg.srt_version, 0x0105_0003);
-        assert_eq!(msg.srt_flags.0, 0x0000_0063);
+        assert_eq!(msg.srt_flags.get(), 0x0000_0063);
     }
 
     #[test]

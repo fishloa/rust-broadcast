@@ -122,7 +122,7 @@ impl SrtCaller {
             self.config.handshake_max_retries,
         )
         .with_stream_id(self.config.stream_id.clone())
-        .with_flags(HandshakeExtensionMessageFlags(
+        .with_flags(HandshakeExtensionMessageFlags::new(
             srt_runtime::packet::handshake::HS_MSG_FLAG_TLPKTDROP,
         ));
         if let Some(enc) = &self.config.encryption {

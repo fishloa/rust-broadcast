@@ -2098,7 +2098,7 @@ mod caller_link_tests {
     fn negotiated(flags: u32) -> NegotiatedParams {
         NegotiatedParams {
             version: 5,
-            flags: crate::packet::HandshakeExtensionMessageFlags(flags),
+            flags: crate::packet::HandshakeExtensionMessageFlags::new(flags),
             latency: Duration::from_millis(LATENCY_MS),
             own_socket_id: 2,
             peer_socket_id: 1,
@@ -2290,7 +2290,7 @@ mod caller_link_tests {
             dest_socket_id: SocketId::CONNECTION_REQUEST,
             version: crate::handshake_sm::HANDSHAKE_VERSION_5,
             encryption_field: EncryptionField::NoEncryption,
-            extension_field: crate::packet::HandshakeExtensionFlags(0),
+            extension_field: crate::packet::HandshakeExtensionFlags::new(0),
             initial_seq_number: 0,
             mtu: 1500,
             max_flow_window_size: 8192,
@@ -2391,7 +2391,7 @@ mod link_key_tests {
     fn test_link_with(timers: LinkTimers, seed: Vec<u8>) -> Link {
         let params = NegotiatedParams {
             version: 5,
-            flags: crate::packet::HandshakeExtensionMessageFlags(0),
+            flags: crate::packet::HandshakeExtensionMessageFlags::new(0),
             latency: Duration::from_millis(LATENCY_MS),
             own_socket_id: 2,
             peer_socket_id: 1,

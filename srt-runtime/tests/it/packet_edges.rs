@@ -132,7 +132,7 @@ fn handshake_extension_flags_read_only_their_own_bit() {
             true,
         ),
     ] {
-        let flags = HandshakeExtensionFlags(bits);
+        let flags = HandshakeExtensionFlags::new(bits);
         assert_eq!(flags.hsreq(), hsreq, "HSREQ for {bits:#06x}");
         assert_eq!(flags.kmreq(), kmreq, "KMREQ for {bits:#06x}");
         assert_eq!(flags.config(), config, "CONFIG for {bits:#06x}");
@@ -279,7 +279,7 @@ fn non_zero_reserved_control_fields_are_rejected() {
 fn hs_ext_message_serialize_length_is_twelve() {
     let msg = HsExtMessage {
         srt_version: 0x0105_0000,
-        srt_flags: HandshakeExtensionMessageFlags(0x11),
+        srt_flags: HandshakeExtensionMessageFlags::new(0x11),
         receiver_tsbpd_delay: Duration::from_millis(120),
         sender_tsbpd_delay: Duration::from_millis(250),
     };
