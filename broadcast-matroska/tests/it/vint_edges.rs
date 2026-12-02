@@ -83,3 +83,125 @@ fn element_header_round_trips_through_parse_and_serialize() {
     let written = header.write(&mut out).unwrap();
     assert_eq!(&out[..written], &bytes);
 }
+
+const ID_WIDTH_BOUNDS: [(u32, u32); 4] = [
+    (0x80, 0xFE),
+    (0x407F, 0x7FFE),
+    (0x203FFF, 0x3FFFFE),
+    (0x101F_FFFF, 0x1FFF_FFFE),
+];
+
+fn id_survives_write_then_parse(raw: u32) -> bool {
+    let Ok(id) = ElementId::try_from_raw(raw) else {
+        return true;
+    };
+    let mut out = [0u8; 4];
+    let written = id.write(&mut out).unwrap();
+    ElementId::parse_prefix(&out[..written]) == Ok((id, written))
+}
+
+#[test]
+fn an_id_whose_marker_is_not_its_width_is_refused() {
+    for raw in [0x8123u32, 0x0100, 0x2123, 0x4001_0000, 0x8000_0000, 0x0000_0000] {
+        assert!(
+            matches!(
+                ElementId::try_from_raw(raw),
+                Err(Error::InvalidElementId { value, .. }) if value == raw
+            ),
+            "0x{raw:X}"
+        );
+    }
+}
+
+#[test]
+fn id_width_boundaries_are_accepted_and_one_past_is_refused() {
+    for (low, high) in ID_WIDTH_BOUNDS {
+        assert_eq!(ElementId::try_from_raw(low).unwrap().value(), low);
+        assert_eq!(ElementId::try_from_raw(high).unwrap().value(), high);
+        assert!(ElementId::try_from_raw(high + 1).is_err(), "0x{:X}", high + 1);
+    }
+}
+
+#[test]
+fn every_constructible_id_survives_write_then_parse() {
+    for raw in 0..=0x2_0000u32 {
+        assert!(id_survives_write_then_parse(raw), "0x{raw:X}");
+    }
+    let mut state = 0x9E37_79B9u32;
+    for _ in 0..200_000 {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        assert!(id_survives_write_then_parse(state), "0x{state:X}");
+    }
+    for (low, high) in ID_WIDTH_BOUNDS {
+        for raw in [low - 1, low, low + 1, high - 1, high, high + 1] {
+            assert!(id_survives_write_then_parse(raw), "0x{raw:X}");
+        }
+    }
+}
+
+fn size_survives_write_then_parse(value: u64) -> bool {
+    let Ok(size) = VintSize::minimal(value) else {
+        return true;
+    };
+    let mut out = [0u8; 8];
+    let written = size.write(&mut out).unwrap();
+    VintSize::parse_prefix(&out[..written]) == Ok((size, written)) && size.value() == Some(value)
+}
+
+#[test]
+fn a_value_that_would_encode_as_the_unknown_marker_takes_one_more_octet() {
+    for width in 1..8usize {
+        let marker_value = (1u64 << (7 * width)) - 1;
+        assert_eq!(
+            VintSize::minimal(marker_value - 1).unwrap().width().get(),
+            width
+        );
+        assert_eq!(
+            VintSize::minimal(marker_value).unwrap().width().get(),
+            width + 1
+        );
+    }
+}
+
+#[test]
+fn the_widest_marker_value_and_beyond_have_no_known_encoding() {
+    let marker_value = (1u64 << 56) - 1;
+    assert!(VintSize::minimal(marker_value - 1).is_ok());
+    assert_eq!(VintSize::minimal(marker_value), Err(Error::SizeOverflow));
+    assert_eq!(VintSize::minimal(marker_value + 1), Err(Error::SizeOverflow));
+    assert_eq!(VintSize::minimal(u64::MAX), Err(Error::SizeOverflow));
+}
+
+#[test]
+fn a_known_size_equal_to_its_widths_marker_value_is_not_written() {
+    let mut out = [0u8; 8];
+    for width in 1..=8usize {
+        let size = VintSize::Known {
+            value: (1u64 << (7 * width)) - 1,
+            width: VintWidth::try_new(width).unwrap(),
+        };
+        assert_eq!(size.write(&mut out), Err(Error::SizeOverflow), "width {width}");
+    }
+}
+
+#[test]
+fn every_known_size_round_trips_and_never_reads_back_unknown() {
+    for value in 0..=0x2_0000u64 {
+        assert!(size_survives_write_then_parse(value), "{value}");
+    }
+    for width in 1..=8u32 {
+        let marker_value = (1u64 << (7 * width)) - 1;
+        for value in [marker_value - 2, marker_value - 1, marker_value, marker_value + 1] {
+            assert!(size_survives_write_then_parse(value), "{value}");
+        }
+    }
+    let mut state = 0x2545_F491_4F6C_DD1Du64;
+    for _ in 0..200_000 {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        for value in [state, state >> 8, state >> 24, state >> 40] {
+            assert!(size_survives_write_then_parse(value), "{value}");
+        }
+    }
+}

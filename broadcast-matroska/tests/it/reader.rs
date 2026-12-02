@@ -112,7 +112,7 @@ fn all_three_lacing_forms_yield_one_frame_each() {
             1 => Lacing::Ebml {
                 frames: frames.to_vec(),
                 first_width: VintWidth::MIN,
-                delta_width: VintWidth::MIN,
+                delta_widths: vec![VintWidth::MIN; frames.len().saturating_sub(2)],
             },
             _ => Lacing::Fixed {
                 frames: frames.to_vec(),
@@ -529,7 +529,7 @@ fn an_element_declaring_a_huge_size_resyncs_without_buffering_it() {
     write_header(
         &mut bytes,
         ids::CLUSTER,
-        VintSize::minimal((1u64 << 56) - 1).expect("an eight-octet VINT"),
+        VintSize::minimal((1u64 << 56) - 2).expect("an eight-octet VINT"),
     );
     bytes.extend_from_slice(&element_bytes(ids::TIMESTAMP, &[0]));
     let mut cluster = element_bytes(ids::TIMESTAMP, &[0]);
