@@ -133,3 +133,63 @@ fn a_multi_key_track_keeps_every_samples_keyed_entry_and_bytes_through_a_repacka
         );
     }
 }
+
+fn box_at(bytes: &[u8], fourcc: &[u8; 4], from: usize) -> usize {
+    from + bytes[from..]
+        .windows(4)
+        .position(|w| w == fourcc)
+        .unwrap_or_else(|| panic!("no {}", String::from_utf8_lossy(fourcc)))
+        - 4
+}
+
+fn grow(bytes: &mut [u8], at: usize, by: u32) {
+    let size = u32::from_be_bytes(bytes[at..at + 4].try_into().expect("size")) + by;
+    bytes[at..at + 4].copy_from_slice(&size.to_be_bytes());
+}
+
+/// Amd 1 7.2.2 prints the key index before each IV as 8 bits and the
+/// conformance files carry 16: the reader takes the width whose entries add
+/// up to the box's size. A `senc` one byte longer than either width explains
+/// is read as 16-bit and reported, with every sample still delivered.
+#[test]
+fn a_multi_key_senc_that_fits_no_key_index_width_is_reported_and_still_read() {
+    let Some(input) = load(FILES[0]) else {
+        return;
+    };
+    let source = demux(&input);
+    let mut packaged = repackaged(&source);
+    let moof = box_at(&packaged, b"moof", 0);
+    let traf = box_at(&packaged, b"traf", moof);
+    let senc = box_at(&packaged, b"senc", traf);
+    let senc_end =
+        senc + u32::from_be_bytes(packaged[senc..senc + 4].try_into().expect("size")) as usize;
+    let trun = box_at(&packaged, b"trun", traf);
+    let data_offset = trun + 8 + 4 + 4;
+    let offset = i32::from_be_bytes(
+        packaged[data_offset..data_offset + 4]
+            .try_into()
+            .expect("offset"),
+    ) + 1;
+    packaged[data_offset..data_offset + 4].copy_from_slice(&offset.to_be_bytes());
+    packaged.insert(senc_end, 0);
+    for at in [moof, traf, senc] {
+        grow(&mut packaged, at, 1);
+    }
+
+    let damaged = demux(&packaged);
+    let unsettled: Vec<_> = damaged
+        .damages
+        .iter()
+        .filter(|damage| format!("{damage}").contains("key-index-width-unsettled"))
+        .collect();
+    assert_eq!(unsettled.len(), 1, "{:?}", damaged.damages);
+    let kept = &damaged.tracks[0].samples;
+    assert_eq!(kept.len(), source.tracks[0].samples.len());
+    for (index, (a, b)) in source.tracks[0].samples.iter().zip(kept).enumerate() {
+        assert_eq!(
+            a.protection.as_deref().unwrap().keyed_entry,
+            b.protection.as_deref().unwrap().keyed_entry,
+            "sample {index}"
+        );
+    }
+}

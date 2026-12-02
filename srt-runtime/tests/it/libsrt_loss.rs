@@ -107,11 +107,77 @@ struct Relay {
     chunks_seen: Arc<AtomicU32>,
     trace: Arc<Mutex<Vec<String>>>,
     recv_buffers: String,
+    journal: Arc<Mutex<Journal>>,
     stop: Arc<AtomicBool>,
     threads: Vec<std::thread::JoinHandle<()>>,
 }
 
 const TRACE_LIMIT: usize = 400;
+
+/// The kernel's default socket receive buffer, which is what the adapter's
+/// listener socket gets: `SrtListener::bind` offers no receive-buffer option.
+fn rcvbuf_defaults() -> String {
+    std::fs::read_to_string("/proc/sys/net/core/rmem_default")
+        .map_or_else(|_| "unknown".to_owned(), |v| v.trim().to_owned())
+}
+
+#[derive(Default)]
+struct Journal {
+    chunk_seqs: std::collections::HashMap<u32, u32>,
+    events: Vec<JournalEvent>,
+    last_data_ms: f64,
+    last_control_ms: f64,
+    last_nak_ms: f64,
+}
+
+struct JournalEvent {
+    ms: f64,
+    what: &'static str,
+    first: u32,
+    last: u32,
+    dropped: bool,
+}
+
+impl Journal {
+    fn record(&mut self, ms: f64, what: &'static str, first: u32, last: u32, dropped: bool) {
+        self.events.push(JournalEvent {
+            ms,
+            what,
+            first,
+            last,
+            dropped,
+        });
+    }
+
+    fn report(&self, chunk: u32) -> String {
+        let Some(&seq) = self.chunk_seqs.get(&chunk) else {
+            return format!("chunk {chunk} was never sent by libsrt");
+        };
+        let mut out = format!(
+            "chunk {chunk} is sequence {seq:#X}; last packet from libsrt at {:.3} ms, last control packet from us at {:.3} ms, last NAK from us at {:.3} ms\n",
+            self.last_data_ms, self.last_control_ms, self.last_nak_ms
+        );
+        for e in self
+            .events
+            .iter()
+            .filter(|e| e.first <= seq && seq <= e.last)
+        {
+            out.push_str(&format!(
+                "{:>9.3} ms {} {:#X}..{:#X}{}\n",
+                e.ms,
+                e.what,
+                e.first,
+                e.last,
+                if e.dropped {
+                    " (dropped by the relay)"
+                } else {
+                    ""
+                }
+            ));
+        }
+        out
+    }
+}
 
 fn push_trace(trace: &Mutex<Vec<String>>, started: std::time::Instant, line: &str) {
     let mut lines = trace.lock().unwrap_or_else(PoisonError::into_inner);
@@ -124,6 +190,30 @@ fn push_trace(trace: &Mutex<Vec<String>>, started: std::time::Instant, line: &st
 }
 
 impl Relay {
+    fn kernel_udp_drops() -> String {
+        std::fs::read_to_string("/proc/net/udp").map_or_else(
+            |_| "no /proc/net/udp".to_owned(),
+            |table| {
+                table
+                    .lines()
+                    .enumerate()
+                    .filter(|(row, line)| {
+                        *row == 0 || line.split_whitespace().last().is_some_and(|d| d != "0")
+                    })
+                    .map(|(_, line)| line.to_owned())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            },
+        )
+    }
+
+    fn journal(&self, chunk: u32) -> String {
+        self.journal
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .report(chunk)
+    }
+
     fn trace(&self) -> String {
         format!(
             "{}\n{}",
@@ -159,6 +249,7 @@ impl Relay {
         let stop = Arc::new(AtomicBool::new(false));
         let chunks_seen = Arc::new(AtomicU32::new(0));
         let trace = Arc::new(Mutex::new(Vec::new()));
+        let journal = Arc::new(Mutex::new(Journal::default()));
         let started = std::time::Instant::now();
         // A read that merely woke up to check `stop`, or reported the ICMP
         // "port unreachable" of an earlier datagram (the server process may
@@ -171,7 +262,7 @@ impl Relay {
         };
 
         let forward = {
-            let (front, back, client, stop, dropped, oversize, trace, seen) = (
+            let (front, back, client, stop, dropped, oversize, trace, seen, journal) = (
                 Arc::clone(&front),
                 Arc::clone(&back),
                 Arc::clone(&client),
@@ -180,6 +271,7 @@ impl Relay {
                 Arc::clone(&oversize_dropped),
                 Arc::clone(&trace),
                 Arc::clone(&chunks_seen),
+                Arc::clone(&journal),
             );
             std::thread::spawn(move || {
                 let mut buf = [0u8; 2048];
@@ -191,31 +283,49 @@ impl Relay {
                                 oversize.fetch_add(1, Ordering::Relaxed);
                                 continue;
                             }
-                            if let Ok(SrtPacket::Data(d)) = SrtPacket::parse(&buf[..n])
-                                && d.retransmitted
-                            {
-                                push_trace(
-                                    &trace,
-                                    started,
-                                    &format!("fwd retransmission seq {:?}", d.seq_number),
+                            let packet = SrtPacket::parse(&buf[..n]);
+                            let ms = started.elapsed().as_secs_f64() * 1e3;
+                            let mut drop_it = false;
+                            if let Ok(SrtPacket::Data(d)) = &packet {
+                                if let Some(index) = chunk_index(d.data) {
+                                    seen.fetch_max(index + 1, Ordering::Relaxed);
+                                    drop_it = (!d.retransmitted && forward_drop(index))
+                                        || blackhole == Some(index);
+                                    if !d.retransmitted {
+                                        let mut j =
+                                            journal.lock().unwrap_or_else(PoisonError::into_inner);
+                                        j.chunk_seqs.insert(index, d.seq_number);
+                                    }
+                                }
+                                let mut j = journal.lock().unwrap_or_else(PoisonError::into_inner);
+                                j.last_data_ms = ms;
+                                j.record(
+                                    ms,
+                                    if d.retransmitted {
+                                        "retransmission"
+                                    } else {
+                                        "data"
+                                    },
+                                    d.seq_number,
+                                    d.seq_number,
+                                    drop_it,
                                 );
+                                if d.retransmitted {
+                                    drop(j);
+                                    push_trace(
+                                        &trace,
+                                        started,
+                                        &format!("fwd retransmission seq {:?}", d.seq_number),
+                                    );
+                                }
                             }
-                            if let Ok(SrtPacket::Data(d)) = SrtPacket::parse(&buf[..n])
-                                && let Some(index) = chunk_index(d.data)
-                            {
-                                seen.fetch_max(index + 1, Ordering::Relaxed);
-                            }
-                            if let Ok(SrtPacket::Data(d)) = SrtPacket::parse(&buf[..n])
-                                && let Some(index) = chunk_index(d.data)
-                                && ((!d.retransmitted && forward_drop(index))
-                                    // A blackholed chunk never gets through,
-                                    // retransmissions included.
-                                    || blackhole == Some(index))
-                            {
+                            if drop_it {
                                 dropped.fetch_add(1, Ordering::Relaxed);
                                 continue;
                             }
-                            let _ = back.send(&buf[..n]);
+                            if let Err(e) = back.send(&buf[..n]) {
+                                push_trace(&trace, started, &format!("relay send failed: {e}"));
+                            }
                         }
                         Err(e) if transient(&e) => {}
                         Err(e) => {
@@ -231,7 +341,7 @@ impl Relay {
             })
         };
         let backward = {
-            let (front, back, client, stop, dropped, oversize, trace) = (
+            let (front, back, client, stop, dropped, oversize, trace, journal) = (
                 Arc::clone(&front),
                 Arc::clone(&back),
                 Arc::clone(&client),
@@ -239,6 +349,7 @@ impl Relay {
                 Arc::clone(&backward_dropped),
                 Arc::clone(&oversize_dropped),
                 Arc::clone(&trace),
+                Arc::clone(&journal),
             );
             std::thread::spawn(move || {
                 let mut buf = [0u8; 2048];
@@ -249,15 +360,36 @@ impl Relay {
                                 oversize.fetch_add(1, Ordering::Relaxed);
                                 continue;
                             }
-                            if let Ok(SrtPacket::Control(control)) = SrtPacket::parse(&buf[..n])
-                                && !matches!(
+                            let packet = SrtPacket::parse(&buf[..n]);
+                            let ms = started.elapsed().as_secs_f64() * 1e3;
+                            let drop_it = packet.as_ref().is_ok_and(&backward_drop);
+                            if let Ok(SrtPacket::Control(control)) = &packet {
+                                let mut j = journal.lock().unwrap_or_else(PoisonError::into_inner);
+                                j.last_control_ms = ms;
+                                if let ControlPacket::Nak(nak) = control {
+                                    j.last_nak_ms = ms;
+                                    for entry in &nak.entries {
+                                        let (first, last) = match entry {
+                                            srt_runtime::packet::LossListEntry::Single(a) => {
+                                                (a.value(), a.value())
+                                            }
+                                            srt_runtime::packet::LossListEntry::Range(a, b) => {
+                                                (a.value(), b.value())
+                                            }
+                                            _ => continue,
+                                        };
+                                        j.record(ms, "NAK", first, last, drop_it);
+                                    }
+                                }
+                                drop(j);
+                                if !matches!(
                                     control,
                                     ControlPacket::Ack(_) | ControlPacket::AckAck(_)
-                                )
-                            {
-                                push_trace(&trace, started, &format!("back {control:?}"));
+                                ) {
+                                    push_trace(&trace, started, &format!("back {control:?}"));
+                                }
                             }
-                            if SrtPacket::parse(&buf[..n]).is_ok_and(|p| backward_drop(&p)) {
+                            if drop_it {
                                 dropped.fetch_add(1, Ordering::Relaxed);
                                 continue;
                             }
@@ -287,6 +419,7 @@ impl Relay {
             chunks_seen,
             trace,
             recv_buffers,
+            journal,
             stop,
             threads: vec![forward, backward],
         }
@@ -398,15 +531,25 @@ async fn relay_reaches(relay: &Relay, chunks: u32) {
     }
 }
 
+/// Spacing of the sync markers fed while a window is awaited.
+const TRAILING_MARKER_INTERVAL: Duration = Duration::from_millis(50);
+
 /// Feed numbered chunks to a libsrt caller's `udp://` source and collect them
 /// from `receiver`, windowed (a window is only followed by the next once it has
 /// been delivered), after a sync phase that waits for libsrt to be connected.
+///
+/// While a window is awaited the feeder keeps sending sync markers
+/// (`trailing_markers`). A receiver learns of a loss only from a packet that
+/// arrives after the gap, so a lost run at the very end of the feed would
+/// otherwise never be reported in a NAK and SRT promises no recovery for it; a
+/// marker arriving after the lost tail turns it into an ordinary gap.
 async fn feed_and_collect(
     src_port: u16,
     receiver: &mut SrtSocket,
     relay: &Relay,
     chunks: u32,
     window: u32,
+    trailing_markers: bool,
 ) {
     let feed = TokioUdpSocket::bind("127.0.0.1:0").await.unwrap();
     let target = ("127.0.0.1", src_port);
@@ -435,10 +578,19 @@ async fn feed_and_collect(
         }
         let mut expected = next;
         while expected < end {
-            let received = tokio::time::timeout(Duration::from_secs(20), receiver.recv()).await;
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+            let mut markers = tokio::time::interval(TRAILING_MARKER_INTERVAL);
+            let received = loop {
+                tokio::select! {
+                    _ = markers.tick(), if trailing_markers => {
+                        feed.send_to(&[SYNC_MARKER; 64], target).await.unwrap();
+                    }
+                    r = tokio::time::timeout_at(deadline, receiver.recv()) => break r,
+                }
+            };
             let diagnostics = || {
                 format!(
-                    "our stats {:?}; our SO_RCVBUF requested {RECV_BUFFER_BYTES}, granted {:?}; libsrt sent chunks up to {}; relay dropped fwd {} back {}; libsrt stderr:\n{}\nrelay trace:\n{}",
+                    "our stats {:?}; our SO_RCVBUF requested {RECV_BUFFER_BYTES}, granted {:?}; libsrt sent chunks up to {}; relay dropped fwd {} back {}; libsrt stderr:\n{}\nrelay trace:\n{}\nper-sequence record:\n{}\nsockets that dropped datagrams in the kernel:\n{}\nkernel default receive buffer: {}",
                     receiver.stats(),
                     receiver.recv_buffer_size(),
                     relay.chunks_seen.load(Ordering::Relaxed),
@@ -446,6 +598,9 @@ async fn feed_and_collect(
                     relay.backward_dropped.load(Ordering::Relaxed),
                     libsrt_stderr(src_port),
                     relay.trace(),
+                    relay.journal(expected),
+                    Relay::kernel_udp_drops(),
+                    rcvbuf_defaults(),
                 )
             };
             let payload = match received {
@@ -515,10 +670,38 @@ async fn libsrt_sender_recovers_losses_reported_in_our_naks() {
             |_| false,
         )
         .await;
-        feed_and_collect(src_port, &mut receiver, &relay, 60, 20).await;
+        feed_and_collect(src_port, &mut receiver, &relay, 60, 20, true).await;
         assert!(
             relay.forward_dropped.load(Ordering::Relaxed) > 0,
             "the relay must really have dropped data"
+        );
+    })
+    .await
+    .expect("test timed out");
+}
+
+/// The final chunks of the feed are lost on the way. A receiver detects a loss
+/// only from a later packet, so the sync markers the feeder keeps sending after
+/// the last chunk are what let the tail be reported in a NAK and recovered.
+#[tokio::test]
+async fn a_lost_tail_of_the_feed_is_recovered_once_markers_follow_it() {
+    skip_unless_tools!("srt-live-transmit" => "-version");
+    tokio::time::timeout(TEST_TIMEOUT, async {
+        const CHUNKS: u32 = 60;
+        const TAIL: u32 = 5;
+        let (mut receiver, relay, _libsrt, src_port) = our_listener_behind_a_relay(
+            crate::without_tlpktdrop(),
+            "tlpktdrop=0&latency=120",
+            None,
+            |index| index >= CHUNKS - TAIL,
+            |_| false,
+        )
+        .await;
+        feed_and_collect(src_port, &mut receiver, &relay, CHUNKS, CHUNKS, true).await;
+        assert_eq!(
+            relay.forward_dropped.load(Ordering::Relaxed),
+            usize::try_from(TAIL).unwrap(),
+            "the relay must have dropped the whole tail"
         );
     })
     .await
@@ -570,7 +753,7 @@ async fn libsrt_sender_recovers_a_hundreds_of_losses_list_from_our_periodic_nak(
             },
         )
         .await;
-        feed_and_collect(src_port, &mut receiver, &relay, CHUNKS, CHUNKS).await;
+        feed_and_collect(src_port, &mut receiver, &relay, CHUNKS, CHUNKS, true).await;
         assert_eq!(
             relay.forward_dropped.load(Ordering::Relaxed),
             usize::try_from((LAST_LOSS - FIRST_LOSS) / 2).unwrap(),

@@ -1413,7 +1413,7 @@ impl Serialize for MovieFragmentBox {
 // decryptor.
 // ---------------------------------------------------------------------------
 
-/// Number of bytes from the start of a `senc` box (ISO/IEC 23001-7 §12.3) to
+/// Number of bytes from the start of a `senc` box (Common Encryption, de facto) to
 /// its first sample's IV: 8-byte box header + 4-byte FullBox version/flags +
 /// 4-byte `sample_count`.
 pub const SENC_ENTRIES_OFFSET: u64 = 16;
@@ -1423,10 +1423,10 @@ pub const SENC_ENTRIES_OFFSET: u64 = 16;
 /// 23001-7 §12.3.2: `subsample_count` (2 bytes).
 pub const SAIZ_SUBSAMPLE_COUNT_SIZE: usize = 2;
 /// One `(bytes_of_clear_data, bytes_of_protected_data)` subsample entry:
-/// 2-byte clear count + 4-byte protected count — ISO/IEC 23001-7 §12.3.2.
+/// 2-byte clear count + 4-byte protected count — Common Encryption (de facto)
 pub const SAIZ_SUBSAMPLE_ENTRY_SIZE: usize = 6;
 
-/// The `aux_info_type` values that name a CENC scheme. ISO/IEC 23001-7 §12.3's
+/// The `aux_info_type` values that name a CENC scheme. Common Encryption (de facto)'s
 /// `aux_info_type` defaults to `cenc`, and the four-CCs below are the schemes
 /// that specification defines.
 pub const CENC_AUX_INFO_TYPES: [[u8; BOX_TYPE_SIZE]; CENC_AUX_INFO_TYPE_COUNT] =

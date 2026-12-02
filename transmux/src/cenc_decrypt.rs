@@ -16,11 +16,11 @@
 //!
 //! # Spec citations
 //!
-//! - **Sample encryption / subsamples**: ISO/IEC 23001-7 §9.
-//! - **AES-CTR (`cenc`) mode**: ISO/IEC 23001-7 §10.1 — the per-sample IV is
+//! - **Sample encryption / subsamples**: Common Encryption (de facto)
+//! - **AES-CTR (`cenc`) mode**: Common Encryption (de facto) — the per-sample IV is
 //!   the counter block (8- or 16-byte, left-justified and zero-padded to 16)
 //!   with the low 64 bits acting as the AES block counter.
-//! - **AES-CBC pattern (`cbcs`) mode**: ISO/IEC 23001-7 §10.2 — each protected
+//! - **AES-CBC pattern (`cbcs`) mode**: Common Encryption (de facto) — each protected
 //!   range CBC-decrypts `default_crypt_byte_block` blocks then skips
 //!   `default_skip_byte_block`, with the chain reset at each subsample.
 //! - **`sinf`/`frma` unwrap**: ISO/IEC 14496-12:2026 §13.4.
@@ -209,9 +209,6 @@ impl CencDecryptStage {
         match spec.protection.take() {
             Some(protection) => {
                 let scheme = protection.scheme;
-                if !matches!(scheme, CencScheme::Cenc | CencScheme::Cbcs) {
-                    return Err(Error::UnsupportedCencScheme { scheme });
-                }
                 let key = if protection.tenc.default_is_protected == 0 {
                     None
                 } else {
@@ -400,9 +397,20 @@ fn decrypt_sample(
     cenc_crypto::validate_sample_decrypt(scheme, &effective, &iv, &subsamples, sample.data.len())?;
     cenc_crypto::rewrite_in_place(&mut sample.data, |buf| match scheme {
         CencScheme::Cenc => cenc_crypto::apply_ctr(&iv, &key, &subsamples, buf),
+        CencScheme::Cens => cenc_crypto::apply_ctr_pattern(
+            &iv,
+            &key,
+            (
+                effective.default_crypt_byte_block,
+                effective.default_skip_byte_block,
+            ),
+            &subsamples,
+            buf,
+        ),
         CencScheme::Cbcs => {
             cenc_crypto::cbcs_sample(&effective, &iv, &subsamples, &key, buf, CbcsOp::Decrypt)
         }
+        CencScheme::Cbc1 => cenc_crypto::cbc1_sample(&iv, &subsamples, &key, buf, CbcsOp::Decrypt),
         other => Err(Error::UnsupportedCencScheme { scheme: other }),
     })?;
     sample.protection = None;
@@ -661,6 +669,7 @@ mod tests {
         let subs = crate::cenc_encrypt::nal_subsamples(
             broadcast_bitstream::nal::NalCodec::Avc,
             &sample.data,
+            false,
         )
         .expect("subsamples");
         cenc_crypto::rewrite_in_place(&mut sample.data, |buf| {
