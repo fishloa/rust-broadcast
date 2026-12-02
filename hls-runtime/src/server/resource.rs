@@ -342,10 +342,19 @@ mod tests {
                 "{name}"
             );
         }
-        for name in ["part-1-2-3.+0.m4s", "part-1-2-3.00.m4s", "part-1-2-03.0.m4s"] {
+        for name in [
+            "part-1-2-3.+0.m4s",
+            "part-1-2-3.00.m4s",
+            "part-1-2-03.0.m4s",
+        ] {
             assert_eq!(PartFile::parse(name, Container::Fmp4), None, "{name}");
         }
-        for name in ["init-+1.mp4", "init-01.mp4", "init-1-+2-3.mp4", "init-1-2-03.mp4"] {
+        for name in [
+            "init-+1.mp4",
+            "init-01.mp4",
+            "init-1-+2-3.mp4",
+            "init-1-2-03.mp4",
+        ] {
             assert_eq!(InitFile::parse(name, Container::Fmp4), None, "{name}");
         }
     }

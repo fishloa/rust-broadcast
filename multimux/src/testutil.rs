@@ -422,9 +422,7 @@ pub(crate) fn record_archive_run_with(
             ))
             .expect("publish");
     }
-    recorder
-        .feed()
-        .on_init(SegmentSeq::new(0), init);
+    recorder.feed().on_init(SegmentSeq::new(0), init);
     recorder
         .poll(broadcast_core::stage::Instant::ZERO, None)
         .expect("persist");

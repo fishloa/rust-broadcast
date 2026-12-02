@@ -30,7 +30,17 @@ mod tests {
         assert_eq!(decimal::<u32>("5"), Some(5));
         assert_eq!(decimal::<u32>("4294967295"), Some(u32::MAX));
         for refused in [
-            "", "+5", "-5", "005", "00", " 5", "5 ", "5_0", "0x5", "४", "4294967296",
+            "",
+            "+5",
+            "-5",
+            "005",
+            "00",
+            " 5",
+            "5 ",
+            "5_0",
+            "0x5",
+            "४",
+            "4294967296",
         ] {
             assert_eq!(decimal::<u32>(refused), None, "{refused:?}");
         }

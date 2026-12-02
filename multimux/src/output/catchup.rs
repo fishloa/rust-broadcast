@@ -858,7 +858,13 @@ mod tests {
     fn a_catchup_segment_has_one_spelling() {
         assert_eq!(parse_seg_filename("seg-5.m4s", "m4s"), Some(5));
         assert_eq!(parse_seg_filename("seg-0.m4s", "m4s"), Some(0));
-        for alias in ["seg-+5.m4s", "seg-005.m4s", "seg--5.m4s", "seg-.m4s", "seg-5.ts"] {
+        for alias in [
+            "seg-+5.m4s",
+            "seg-005.m4s",
+            "seg--5.m4s",
+            "seg-.m4s",
+            "seg-5.ts",
+        ] {
             assert_eq!(parse_seg_filename(alias, "m4s"), None, "{alias}");
         }
     }
@@ -2801,9 +2807,21 @@ mod tests {
             (format!("seg-{first}.m4s"), StatusCode::OK, Some(0x21)),
             (format!("seg-{second}.m4s"), StatusCode::OK, Some(0x22)),
             (format!("seg-{live}.m4s"), StatusCode::OK, Some(0x23)),
-            ("seg-1.m4s".to_string(), StatusCode::INTERNAL_SERVER_ERROR, None),
-            ("seg-3.m4s".to_string(), StatusCode::INTERNAL_SERVER_ERROR, None),
-            (format!("seg-{}.m4s", live + 50), StatusCode::NOT_FOUND, None),
+            (
+                "seg-1.m4s".to_string(),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                None,
+            ),
+            (
+                "seg-3.m4s".to_string(),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                None,
+            ),
+            (
+                format!("seg-{}.m4s", live + 50),
+                StatusCode::NOT_FOUND,
+                None,
+            ),
         ] {
             let (got, body) = catchup_status(&route, &file).await;
             assert_eq!(got, status, "{file}");
