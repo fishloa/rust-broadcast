@@ -11,7 +11,9 @@ use super::{
     TREX_DEFAULT_DESCRIPTION_INDEX, TrackSetup, TrexDefaults,
 };
 use crate::box_types::{BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE};
-use crate::cenc::{SAIO, SAIZ, SENC, SampleEncryptionEntry, SampleEncryptionGroupEntry};
+use crate::cenc::{
+    MultiKeySampleInfo, SAIO, SAIZ, SENC, SampleEncryptionEntry, SampleEncryptionGroupEntry,
+};
 use crate::emsg::EmsgBox;
 use crate::error::{Error, Result};
 use crate::frag_layout::{
@@ -1288,9 +1290,43 @@ pub fn media_fragment_run(
 /// The owned `senc` entry lists for one fragment's protected tracks.
 struct ProtectionSets {
     entries: Vec<Vec<SampleEncryptionEntry>>,
+    keyed: Vec<Vec<Option<MultiKeySampleInfo>>>,
     groups: Vec<Vec<Option<Arc<SampleEncryptionGroupEntry>>>>,
     track_ids: Vec<TrackId>,
     per_sample_iv_sizes: Vec<u8>,
+}
+
+fn check_keyed_aux(aux: &super::SampleAux) -> Result<()> {
+    let group_is_multi = aux
+        .encryption_group
+        .as_deref()
+        .is_some_and(SampleEncryptionGroupEntry::is_multi_key);
+    match (&aux.multi_key, group_is_multi) {
+        (Some(info), true) => {
+            let keys = aux
+                .encryption_group
+                .as_deref()
+                .map_or(&[][..], |g| g.keys());
+            for iv in &info.ivs {
+                let key = usize::from(iv.key_index)
+                    .checked_sub(1)
+                    .and_then(|position| keys.get(position))
+                    .ok_or(Error::InvalidInput(
+                        "a multi-key IV names a key its seig group does not list",
+                    ))?;
+                if usize::from(key.per_sample_iv_size()) != iv.initialization_vector.len() {
+                    return Err(Error::InvalidInput(
+                        "a multi-key IV differs in size from its key's Per_Sample_IV_Size",
+                    ));
+                }
+            }
+            Ok(())
+        }
+        (None, false) => Ok(()),
+        _ => Err(Error::InvalidInput(
+            "a sample's keyed senc entry and its seig group disagree on the multi-key form",
+        )),
+    }
 }
 
 impl ProtectionSets {
@@ -1300,6 +1336,7 @@ impl ProtectionSets {
     /// group carries the width that group states (ISO/IEC 23001-7 §12.3).
     fn build(tracks: &[FragmentTrack<'_>]) -> Result<Self> {
         let mut entries = Vec::new();
+        let mut keyed = Vec::new();
         let mut groups = Vec::new();
         let mut track_ids = Vec::new();
         let mut per_sample_iv_sizes = Vec::new();
@@ -1309,18 +1346,17 @@ impl ProtectionSets {
             }
             let mut track_entries = Vec::with_capacity(ft.samples.len());
             let mut track_groups = Vec::with_capacity(ft.samples.len());
+            let mut track_keyed = Vec::with_capacity(ft.samples.len());
             let mut iv_size: Option<usize> = None;
             let mut first_len: Option<usize> = None;
             for sample in ft.samples {
                 let aux = sample.meta.aux.as_ref().ok_or(Error::InvalidInput(
                     "every sample of a protected track must carry CENC aux",
                 ))?;
+                check_keyed_aux(aux)?;
                 let len = aux.initialization_vector.len();
-                first_len.get_or_insert(len);
-                if aux.multi_key.is_some() {
-                    return Err(Error::UnsupportedFeature(
-                        "the fragment writer does not write the senc entries of a multi-key seig group",
-                    ));
+                if aux.multi_key.is_none() {
+                    first_len.get_or_insert(len);
                 }
                 match &aux.encryption_group {
                     Some(group)
@@ -1344,6 +1380,7 @@ impl ProtectionSets {
                     },
                 }
                 track_groups.push(aux.encryption_group.clone());
+                track_keyed.push(aux.multi_key.clone());
                 track_entries.push(SampleEncryptionEntry {
                     initialization_vector: aux.initialization_vector.clone(),
                     subsamples: aux.subsamples.clone(),
@@ -1355,12 +1392,14 @@ impl ProtectionSets {
                 )
             })?;
             entries.push(track_entries);
+            keyed.push(track_keyed);
             groups.push(track_groups);
             track_ids.push(ft.track_id);
             per_sample_iv_sizes.push(size);
         }
         Ok(Self {
             entries,
+            keyed,
             groups,
             track_ids,
             per_sample_iv_sizes,
@@ -1392,6 +1431,7 @@ impl ProtectionSets {
             .map(|(i, &track_id)| FragmentKeyGroups {
                 track_id,
                 samples: &self.groups[i],
+                keyed: &self.keyed[i],
             })
             .collect()
     }
@@ -1405,6 +1445,11 @@ pub struct FragmentKeyGroups<'a> {
     /// One element per sample of this fragment in decode order; `None` where
     /// the track's `tenc` applies.
     pub samples: &'a [Option<Arc<SampleEncryptionGroupEntry>>],
+    /// One element per sample: the keyed `senc` entry of a sample whose group
+    /// is the multi-key `seig` form (ISO/IEC 23001-7:2016/Amd 1:2019 7.2.2,
+    /// `private/specs-verified/mpeg/isobmff/cenc/iso-iec-23001-7-2016-amd1-2019-preview.md`),
+    /// `None` for every other sample. Empty when no sample is multi-key.
+    pub keyed: &'a [Option<MultiKeySampleInfo>],
 }
 
 /// One protected track's per-sample CENC aux info for a single movie
@@ -1424,9 +1469,30 @@ pub struct FragmentProtection<'a> {
 
 /// The `senc`/`saiz`/`saio` triple built for one protected `traf`.
 struct CencFragmentBoxes {
-    senc: crate::cenc::SampleEncryptionBox,
+    senc: FragmentSenc,
     saiz: crate::cenc::SampleAuxInfoSizesBox,
     saio: crate::cenc::SampleAuxInfoOffsetsBox,
+}
+
+enum FragmentSenc {
+    Plain(crate::cenc::SampleEncryptionBox),
+    Keyed(crate::cenc::KeyedSampleEncryptionBox),
+}
+
+impl FragmentSenc {
+    fn serialized_len(&self) -> usize {
+        match self {
+            Self::Plain(senc) => senc.serialized_len(),
+            Self::Keyed(senc) => senc.serialized_len(),
+        }
+    }
+
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        match self {
+            Self::Plain(senc) => senc.serialize_into(buf),
+            Self::Keyed(senc) => senc.serialize_into(buf),
+        }
+    }
 }
 
 impl CencFragmentBoxes {
@@ -1451,8 +1517,17 @@ impl CencFragmentBoxes {
 /// `saio.offsets[0]` is a placeholder (`0`) — [`protect_media_segment`]
 /// back-patches it once every box's final position in the rebuilt `moof` is
 /// known.
-fn build_cenc_fragment_boxes(p: &FragmentProtection<'_>) -> Result<Option<CencFragmentBoxes>> {
-    let use_subsamples = p.entries.iter().any(|e| !e.subsamples.is_empty());
+fn build_cenc_fragment_boxes(
+    p: &FragmentProtection<'_>,
+    keyed: &[Option<MultiKeySampleInfo>],
+) -> Result<Option<CencFragmentBoxes>> {
+    if !keyed.is_empty() && keyed.len() != p.entries.len() {
+        return Err(Error::InvalidInput(
+            "protect_media_segment: keyed entries must match the fragment's sample count",
+        ));
+    }
+    let multi = keyed.iter().any(Option::is_some);
+    let use_subsamples = multi || p.entries.iter().any(|e| !e.subsamples.is_empty());
     if !use_subsamples && p.entries.iter().all(|e| e.initialization_vector.is_empty()) {
         return Ok(None);
     }
@@ -1461,18 +1536,33 @@ fn build_cenc_fragment_boxes(p: &FragmentProtection<'_>) -> Result<Option<CencFr
     } else {
         0
     };
-    let senc = crate::cenc::SampleEncryptionBox {
-        version: 0,
-        flags,
-        per_sample_iv_size: p.per_sample_iv_size,
-        entries: p.entries.to_vec(),
+    let senc = if multi {
+        let entries = keyed
+            .iter()
+            .map(|entry| {
+                entry.clone().ok_or(Error::InvalidInput(
+                    "a fragment track mixes multi-key and single-key samples, which the version 1 senc cannot state",
+                ))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        FragmentSenc::Keyed(crate::cenc::KeyedSampleEncryptionBox::new(flags, entries))
+    } else {
+        FragmentSenc::Plain(crate::cenc::SampleEncryptionBox {
+            version: 0,
+            flags,
+            per_sample_iv_size: p.per_sample_iv_size,
+            entries: p.entries.to_vec(),
+        })
     };
 
     let mut sizes = Vec::with_capacity(p.entries.len());
-    for e in p.entries {
+    for (index, e) in p.entries.iter().enumerate() {
         let mut sz = e.initialization_vector.len();
         if use_subsamples {
             sz += SAIZ_SUBSAMPLE_COUNT_SIZE + e.subsamples.len() * SAIZ_SUBSAMPLE_ENTRY_SIZE;
+        }
+        if let Some(Some(info)) = keyed.get(index) {
+            sz = info.encoded_len();
         }
         if sz > usize::from(u8::MAX) {
             return Err(Error::InvalidInput(
@@ -1486,20 +1576,22 @@ fn build_cenc_fragment_boxes(p: &FragmentProtection<'_>) -> Result<Option<CencFr
         .copied()
         .filter(|first| sizes.iter().all(|s| s == first));
     let sample_count = broadcast_core::len::fit_u32(sizes.len(), "saiz sample_count")?;
+    let aux_type = multi.then_some(0);
+    let aux_parameter = multi.then_some(crate::cenc::AUX_INFO_TYPE_PARAMETER_MULTI_KEY);
     let saiz = crate::cenc::SampleAuxInfoSizesBox::new(
         0,
-        0,
-        None,
-        None,
+        u32::from(multi),
+        aux_type,
+        aux_parameter,
         uniform.unwrap_or(0),
         sample_count,
         if uniform.is_some() { Vec::new() } else { sizes },
     );
     let saio = crate::cenc::SampleAuxInfoOffsetsBox {
         version: 0,
-        flags: 0,
-        aux_info_type: None,
-        aux_info_type_parameter: None,
+        flags: u32::from(multi),
+        aux_info_type: aux_type,
+        aux_info_type_parameter: aux_parameter,
         offsets: vec![0u64],
     };
     Ok(Some(CencFragmentBoxes { senc, saiz, saio }))
@@ -1621,7 +1713,11 @@ fn protect_within(
                 ));
             }
         }
-        built[idx] = build_cenc_fragment_boxes(p)?;
+        let keyed = key_groups
+            .iter()
+            .find(|g| g.track_id == p.track_id)
+            .map_or(&[][..], |g| g.keyed);
+        built[idx] = build_cenc_fragment_boxes(p, keyed)?;
     }
     let mut seig: Vec<
         Option<(
@@ -1838,7 +1934,7 @@ mod tests {
             per_sample_iv_size: 0,
         };
         assert!(
-            build_cenc_fragment_boxes(&protection)
+            build_cenc_fragment_boxes(&protection, &[])
                 .expect("must not error")
                 .is_none()
         );
@@ -1930,7 +2026,7 @@ mod tests {
             entries: &entries,
             per_sample_iv_size: 8,
         };
-        let built = build_cenc_fragment_boxes(&protection)
+        let built = build_cenc_fragment_boxes(&protection, &[])
             .expect("aux info sizes below the ceiling")
             .expect("subsample encryption carries a senc");
         assert_eq!(
@@ -1940,8 +2036,11 @@ mod tests {
         );
         assert_eq!(built.saiz.sample_count, 3);
         assert_eq!(built.saiz.default_sample_info_size, 0);
+        let FragmentSenc::Plain(senc) = &built.senc else {
+            panic!("single-key samples write the plain senc");
+        };
         assert_eq!(
-            built.senc.flags & SENC_FLAG_USE_SUBSAMPLE_ENCRYPTION,
+            senc.flags & SENC_FLAG_USE_SUBSAMPLE_ENCRYPTION,
             SENC_FLAG_USE_SUBSAMPLE_ENCRYPTION
         );
 
@@ -1952,7 +2051,7 @@ mod tests {
             entries: &entries,
             per_sample_iv_size: 1,
         };
-        let built = build_cenc_fragment_boxes(&at_the_ceiling)
+        let built = build_cenc_fragment_boxes(&at_the_ceiling, &[])
             .expect("255 bytes is a legal sample_info_size")
             .expect("senc present");
         assert_eq!(built.saiz.default_sample_info_size, 255);
@@ -1965,7 +2064,7 @@ mod tests {
             entries: &entries,
             per_sample_iv_size: 2,
         };
-        let err = build_cenc_fragment_boxes(&over_the_ceiling)
+        let err = build_cenc_fragment_boxes(&over_the_ceiling, &[])
             .err()
             .expect("256 bytes exceeds the u8 sample_info_size");
         assert!(

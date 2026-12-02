@@ -1985,6 +1985,8 @@ pub enum ItemProperty {
     Ndwt(NominalDiffuseWhiteProperty),
     /// `mskC`: mask configuration (11.2.2.2).
     MskC(MaskConfigurationProperty),
+    /// `ienc`: item encryption (ISO/IEC 23001-7:2016/Amd 1:2019 8.3).
+    Ienc(crate::cenc::ItemEncryptionBox),
     /// `subs`: sub-sample information (6.5.28, the `subs` box reused).
     Subs(crate::sample_groups::SubSampleInformationBox),
     /// `stvi`: stereoscopic video information (ISO/IEC 14496-12:2026 13.5.4).
@@ -2056,6 +2058,7 @@ impl ItemProperty {
             Self::Reve(_) => crate::image_props::REVE,
             Self::Ndwt(_) => crate::image_props::NDWT,
             Self::MskC(_) => crate::image_props::MSKC,
+            Self::Ienc(_) => crate::cenc::IENC,
             Self::Uncompressed(value) => value.fourcc(),
             Self::Subs(_) => *b"subs",
             Self::Stvi(_) => crate::track_desc::STVI,
@@ -2244,6 +2247,9 @@ impl ItemProperty {
             b"mskC" => Ok(Self::MskC(
                 crate::image_props::MaskConfigurationProperty::parse(item.bytes)?,
             )),
+            b"ienc" => Ok(Self::Ienc(crate::cenc::ItemEncryptionBox::parse(
+                item.bytes,
+            )?)),
             b"subs" => Ok(Self::Subs(
                 crate::sample_groups::SubSampleInformationBox::parse(item.bytes)?,
             )),
@@ -2334,6 +2340,7 @@ impl Serialize for ItemProperty {
             Self::Reve(value) => value.serialized_len(),
             Self::Ndwt(value) => value.serialized_len(),
             Self::MskC(value) => value.serialized_len(),
+            Self::Ienc(value) => value.serialized_len(),
             Self::Uncompressed(value) => value.serialized_len(),
             Self::Subs(value) => value.serialized_len(),
             Self::Stvi(value) => value.serialized_len(),
@@ -2397,6 +2404,7 @@ impl Serialize for ItemProperty {
             Self::Reve(value) => value.serialize_into(buf),
             Self::Ndwt(value) => value.serialize_into(buf),
             Self::MskC(value) => value.serialize_into(buf),
+            Self::Ienc(value) => value.serialize_into(buf),
             Self::Uncompressed(value) => value.serialize_into(buf),
             Self::Subs(value) => value.serialize_into(buf),
             Self::Stvi(value) => value.serialize_into(buf),

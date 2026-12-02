@@ -713,6 +713,7 @@ pub const TYPED_ITEM_PROPERTIES: &[TypedRow] = &[
     TypedRow { code: "fpac" },
     TypedRow { code: "hdlp" },
     TypedRow { code: "hvcC" },
+    TypedRow { code: "ienc" },
     TypedRow { code: "imir" },
     TypedRow { code: "irot" },
     TypedRow { code: "iscl" },
@@ -1772,8 +1773,8 @@ pub const TABLES: &[Table] = &[
             "clev", "disi", "ilcp", "snuc", "splz", "v3cC", "v3tp", "vutp",
         ],
         untyped_unheld: &[
-            "covi", "evcC", "fovi", "fvsi", "iaux", "ienc", "iivo", "itai", "jaih", "jxsH", "lhvC",
-            "mcrs", "mtxf", "nnrC", "ovly", "prfr", "rotn", "rwpk", "taic", "tiep", "vssn",
+            "covi", "evcC", "fovi", "fvsi", "iaux", "iivo", "itai", "jaih", "jxsH", "lhvC", "mcrs",
+            "mtxf", "nnrC", "ovly", "prfr", "rotn", "rwpk", "taic", "tiep", "vssn",
         ],
         not_applicable: &[],
     },
