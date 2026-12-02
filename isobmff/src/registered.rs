@@ -366,16 +366,16 @@ registered_code_enum! {
         Trif => b"trif", "trif", "Tile region sample group (ISO/IEC 14496-15:2017 10.3)";
         Oinf => b"oinf", "oinf", "Operating points information sample group (ISO/IEC 14496-15:2017 9.6.2)";
         Lbli => b"lbli", "lbli", "L-HEVC external base layer sample group (ISO/IEC 14496-15:2017 9.6.1)";
-        Dcfi => b"dcfi", "dcfi", "VVC decoding capability information sample group (ISO/IEC 14496-15:2022 syntax, MPEG FileFormatConformance)";
-        Minp => b"minp", "minp", "VVC mixed NAL unit type pictures sample group (ISO/IEC 14496-15:2022 syntax, MPEG FileFormatConformance)";
-        Opth => b"opth", "opth", "Operating point decode time hint sample group (ISO/IEC 14496-15:2022 syntax, MPEG FileFormatConformance)";
-        Pss1 => b"pss1", "pss1", "In-band parameter set indication sample group (ISO/IEC 14496-15:2022 syntax, MPEG FileFormatConformance)";
-        Rror => b"rror", "rror", "Rectangular region order sample group (ISO/IEC 14496-15:2022 syntax, MPEG FileFormatConformance)";
-        Spid => b"spid", "spid", "VVC subpicture ID sample group (ISO/IEC 14496-15:2022 syntax, MPEG FileFormatConformance)";
-        Spli => b"spli", "spli", "VVC subpicture level information sample group (ISO/IEC 14496-15:2022 syntax, MPEG FileFormatConformance)";
-        Spor => b"spor", "spor", "VVC subpicture order sample group (ISO/IEC 14496-15:2022 syntax, MPEG FileFormatConformance)";
-        Sulm => b"sulm", "sulm", "VVC subpicture layout map sample group (ISO/IEC 14496-15:2022 syntax, MPEG FileFormatConformance)";
-        Vopi => b"vopi", "vopi", "VVC operating points information sample group (ISO/IEC 14496-15:2022 syntax, MPEG FileFormatConformance)";
+        Dcfi => b"dcfi", "dcfi", "VVC decoding capability information sample group (named by the MPEG FileFormatConformance suite; body not typed)";
+        Minp => b"minp", "minp", "VVC mixed NAL unit type pictures sample group (named by the MPEG FileFormatConformance suite; body not typed)";
+        Opth => b"opth", "opth", "Operating point decode time hint sample group (named by the MPEG FileFormatConformance suite; body not typed)";
+        Pss1 => b"pss1", "pss1", "In-band parameter set indication sample group (named by the MPEG FileFormatConformance suite; body not typed)";
+        Rror => b"rror", "rror", "Rectangular region order sample group (named by the MPEG FileFormatConformance suite; body not typed)";
+        Spid => b"spid", "spid", "VVC subpicture ID sample group (named by the MPEG FileFormatConformance suite; body not typed)";
+        Spli => b"spli", "spli", "VVC subpicture level information sample group (named by the MPEG FileFormatConformance suite; body not typed)";
+        Spor => b"spor", "spor", "VVC subpicture order sample group (named by the MPEG FileFormatConformance suite; body not typed)";
+        Sulm => b"sulm", "sulm", "VVC subpicture layout map sample group (named by the MPEG FileFormatConformance suite; body not typed)";
+        Vopi => b"vopi", "vopi", "VVC operating points information sample group (named by the MPEG FileFormatConformance suite; body not typed)";
         Av1f => b"av1f", "av1f", "AV1 forward key frame sample group (AV1 ISOBMFF binding)";
         Av1m => b"av1m", "av1m", "AV1 multi-frame sample group (AV1 ISOBMFF binding)";
         Av1M => b"av1M", "av1M", "AV1 metadata sample group (AV1 ISOBMFF binding)";
@@ -409,13 +409,13 @@ registered_code_enum! {
         Swfr => b"swfr", "swfr", "AVC switch-from track reference (ISO/IEC 14496-15:2017)";
         Swto => b"swto", "swto", "AVC switch-to track reference (ISO/IEC 14496-15:2017)";
         Tbas => b"tbas", "tbas", "HEVC tile base track reference (ISO/IEC 14496-15:2017)";
-        Evcr => b"evcr", "evcr", "EVC slice base track reference (ISO/IEC 14496-15:2022 syntax, MPEG FileFormatConformance)";
-        Mixn => b"mixn", "mixn", "VVC mixed NAL unit type combination track reference (ISO/IEC 14496-15:2022 syntax, MPEG FileFormatConformance)";
-        Recr => b"recr", "recr", "VVC subset extraction track reference (ISO/IEC 14496-15:2022 syntax, MPEG FileFormatConformance)";
-        Subp => b"subp", "subp", "VVC subpicture track reference (ISO/IEC 14496-15:2022 syntax, MPEG FileFormatConformance)";
-        Vref => b"vref", "vref", "VVC operating points sample group track reference (ISO/IEC 14496-15:2022 syntax, MPEG FileFormatConformance)";
-        Vreg => b"vreg", "vreg", "VVC operating point entity group reference (ISO/IEC 14496-15:2022 syntax, MPEG FileFormatConformance)";
-        VvcN => b"vvcN", "vvcN", "VVC non-VCL track reference (ISO/IEC 14496-15:2022 syntax, MPEG FileFormatConformance)";
+        Evcr => b"evcr", "evcr", "EVC slice base track reference (named by the MPEG FileFormatConformance suite; body not typed)";
+        Mixn => b"mixn", "mixn", "VVC mixed NAL unit type combination track reference (named by the MPEG FileFormatConformance suite; body not typed)";
+        Recr => b"recr", "recr", "VVC subset extraction track reference (named by the MPEG FileFormatConformance suite; body not typed)";
+        Subp => b"subp", "subp", "VVC subpicture track reference (named by the MPEG FileFormatConformance suite; body not typed)";
+        Vref => b"vref", "vref", "VVC operating points sample group track reference (named by the MPEG FileFormatConformance suite; body not typed)";
+        Vreg => b"vreg", "vreg", "VVC operating point entity group reference (named by the MPEG FileFormatConformance suite; body not typed)";
+        VvcN => b"vvcN", "vvcN", "VVC non-VCL track reference (named by the MPEG FileFormatConformance suite; body not typed)";
         Tmcd => b"tmcd", "tmcd", "Timecode track reference (QuickTime File Format)";
         Cdep => b"cdep", "cdep", "Structural dependency track reference (QuickTime File Format)";
         Chap => b"chap", "chap", "Chapter list track reference (QuickTime File Format)";
@@ -439,9 +439,9 @@ registered_code_enum! {
     TrackGroupType {
         Msrc => b"msrc", "msrc", "Multi-source presentation track group (ISO/IEC 14496-12:2026 8.3.4)";
         Ster => b"ster", "ster", "Stereo pair track group (ISO/IEC 14496-12:2026 8.3.4)";
-        Alte => b"alte", "alte", "Alternative extraction source track group (ISO/IEC 14496-15:2022 syntax, MPEG FileFormatConformance)";
+        Alte => b"alte", "alte", "Alternative extraction source track group (ISO/IEC 14496-15:2019/Amd 1:2020 4.13)";
         Cstg => b"cstg", "cstg", "Complete subset track group (ISO/IEC 14496-15:2017 9.5.1)";
-        Snut => b"snut", "snut", "VVC subpicture same-NAL-unit-type track group (ISO/IEC 14496-15:2022 syntax, MPEG FileFormatConformance)";
+        Snut => b"snut", "snut", "VVC subpicture same-NAL-unit-type track group (named by the MPEG FileFormatConformance suite; body not typed)";
     }
 }
 

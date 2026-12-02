@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The VVC items (`vvcC`, `vvnC`, the `vvc1`/`vvi1`/`vvs1`/`vvcN` entries, the VVC sample groups, track references and entity groups) no longer cite a clause of ISO/IEC 14496-15:2022 (not held; the cited clause numbers did not exist in that edition, #4649): they say they are grounded on evidence, verified against GPAC and FFmpeg output and MPEG's conformance files, with the field table in `private/specs-verified/de-facto/isobmff/nal-video-isobmff.md`. `alte` cites 14496-15:2019/Amd 1:2020 clause 4.13. The sample groups, track references and entity groups are named only; their bodies are carried opaque (#4548, #4649).
+
+### Added
+
+- `fixtures/mp4/nal-video/` (44 files: the same AVC, HEVC and VVC streams muxed by GPAC, FFmpeg and Bento4) and `tests/it/nal_video_evidence.rs`: every file parses and writes back byte for byte; GPAC, Bento4 and the conformance suite's VVC dumps agree with every field; one-field changes of ours are read back by GPAC and Bento4 (in `tools/run-oracles.sh`) (#4548).
+
 ### Fixed
 
 - Tests cover the checked-width refusal of `hvcC` `bit_depth_chroma_minus8`, `tenc` crypt/skip blocks, Dolby Vision profile and level, and `ddts` fields (#4622).

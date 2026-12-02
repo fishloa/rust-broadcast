@@ -1,4 +1,13 @@
-//! VVC / H.266 decoder configuration record (`vvcC`) — ISO/IEC 14496-15:2022 §11.
+//! VVC / H.266 decoder configuration record (`vvcC`), grounded on evidence.
+//!
+//! No text of the standard that defines this record (ISO/IEC 14496-15:2022 and
+//! later) is held. The layout below rests on what GPAC `MP4Box` and
+//! FFmpeg write for the same stream, what GPAC reads back from records with one
+//! field changed, MPEG's FileFormatConformance suite (the `vvcC` syntax in its
+//! `boxes.json` and the VVC files with their GPAC dumps), and the held
+//! ITU-T H.266 for the PTL fields; the field-by-field table with tool versions is
+//! `private/specs-verified/de-facto/isobmff/nal-video-isobmff.md`.
+//! Bento4 cannot write or read `vvcC`.
 //!
 //! The `VvcDecoderConfigurationRecord` carries the DCI/OPI/VPS/SPS/PPS NAL unit
 //! arrays for H.266/VVC video, preceded by a config prefix and an optional
@@ -7,7 +16,7 @@
 //! bytes and the record is carried in a **FullBox** (a 4-byte version + flags
 //! prefix precedes the record body).
 //!
-//! # Wire layout — ISO/IEC 14496-15:2022 §11.3.2.1, `private/specs-verified/mpeg/transmux/codec/vvc-h266.md`
+//! # Wire layout
 //!
 //! ```text
 //! aligned(8) class VvcDecoderConfigurationRecord {
@@ -170,7 +179,7 @@ impl VvcNalUnitType {
     }
 
     /// Whether an array of this NAL type carries a `num_nalus` field. Per
-    /// ISO/IEC 14496-15:2022 §11.3.2.1, DCI and OPI arrays omit `num_nalus`
+    /// as the evidence shows, DCI and OPI arrays omit `num_nalus`
     /// (they carry exactly one NAL unit).
     pub fn has_num_nalus_field(self) -> bool {
         !matches!(self, VvcNalUnitType::Dci | VvcNalUnitType::Opi)
@@ -197,7 +206,7 @@ broadcast_core::impl_spec_display!(VvcNalUnitType, Other);
 // ---------------------------------------------------------------------------
 
 /// One VVC NAL array in the decoder config record — one iteration of the
-/// `num_of_arrays` loop (ISO/IEC 14496-15:2022 §11.3.2.1).
+/// `num_of_arrays` loop (evidence-grounded, see the module doc).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct VvcNalArray {
@@ -243,11 +252,11 @@ impl VvcNalArray {
 }
 
 // ---------------------------------------------------------------------------
-// VvcPtlRecord — profile/tier/level record (§11.3.2.1 VvcPTLRecord)
+// VvcPtlRecord — profile/tier/level record (`VvcPTLRecord`)
 // ---------------------------------------------------------------------------
 
 /// `VvcPTLRecord` — profile/tier/level record embedded in the config record
-/// when `ptl_present_flag` is set (ISO/IEC 14496-15:2022 §11.3.2.1).
+/// when `ptl_present_flag` is set (evidence-grounded, see the module doc).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct VvcPtlRecord {
@@ -291,7 +300,7 @@ pub struct VvcPtlRecord {
 // ---------------------------------------------------------------------------
 
 /// `VvcDecoderConfigurationRecord` — H.266/VVC decoder config
-/// (ISO/IEC 14496-15:2022 §11.3.2.1).
+/// (evidence-grounded, see the module doc).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct VvcDecoderConfigurationRecord {
@@ -358,7 +367,7 @@ impl<'a> ParsePrefix<'a> for VvcDecoderConfigurationRecord {
             return Err(Error::InvalidValue(InvalidValue::new(
                 "LengthSizeMinusOne",
                 length_size_minus_one as u64,
-                "must be 0, 1, or 3 (value 2 is invalid per ISO/IEC 14496-15:2022 §11.3.2.1)",
+                "must be 0, 1, or 3 (value 2 is invalid by the writers and the conformance files)",
             )));
         }
         let ptl_present = r.flag("ptl_present_flag")?;
@@ -574,11 +583,11 @@ impl fmt::Display for VvcDecoderConfigurationRecord {
 // ---------------------------------------------------------------------------
 
 /// The `vvcC` box is a **FullBox**: a 1-byte version + 3-byte flags precede the
-/// [`VvcDecoderConfigurationRecord`] (ISO/IEC 14496-15:2022 §11.3.2).
+/// [`VvcDecoderConfigurationRecord`] (evidence-grounded, see the module doc).
 const VVCC_VERSION: u8 = 0;
 
 /// Configuration box for VVC — wraps [`VvcDecoderConfigurationRecord`] in a
-/// FullBox `'vvcC'` (ISO/IEC 14496-15:2022 §11.3.2).
+/// FullBox `'vvcC'` (evidence-grounded, see the module doc).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct VvcConfigurationBox {
@@ -696,7 +705,7 @@ fn parse_ptl(r: &mut VvcBitReader, num_sublayers: u8) -> Result<VvcPtlRecord> {
         for _ in 0..flag_count {
             sublayer_level_present.push(r.flag("ptl_sublayer_level_present_flag[i]")?);
         }
-        // ptl_reserved_zero_bit padding to a byte boundary (§11.3.2.1).
+        // ptl_reserved_zero_bit padding to a byte boundary (evidence).
         r.align()?;
         for &present in &sublayer_level_present {
             if present {
@@ -763,7 +772,7 @@ fn write_ptl(w: &mut VvcBitWriter, ptl: &VvcPtlRecord) -> Result<()> {
 }
 
 /// Serialized length of a [`VvcPtlRecord`] in bytes. The record is byte-aligned
-/// at both ends by construction (§11.3.2.1), so its bit length is a multiple of 8.
+/// at both ends by construction (evidence), so its bit length is a multiple of 8.
 fn ptl_serialized_len(ptl: &VvcPtlRecord) -> usize {
     // reserved(2)+num_bytes_constraint_info(6)=1 byte,
     // general_profile_idc(7)+general_tier_flag(1)=1 byte, general_level_idc(8)=1 byte.
@@ -1116,7 +1125,7 @@ f56a4bc97a89422c81168412421c43425c8e54330463c50000003001000000300c1\
     #[test]
     fn test_ptl_constraint_info_wider_than_8_bytes_round_trips() {
         // `num_bytes_constraint_info` is a 6-bit field (ITU-T H.266 §7.3.3.1 /
-        // ISO/IEC 14496-15:2022 §11.3.2.1), so the payload can exceed 64 bits.
+        // the VVC record layout (evidence-grounded, see the module doc)), so the payload can exceed 64 bits.
         // 12 bytes → 94 payload bits, which previously made the reader fail
         // with `n > 64` and rejected the whole vvcC.
         let ptl = VvcPtlRecord {

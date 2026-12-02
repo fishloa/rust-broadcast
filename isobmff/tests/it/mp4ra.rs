@@ -1431,7 +1431,7 @@ fn config_bytes(code: &str) -> std::result::Result<Vec<u8>, String> {
         "hvtC" => boxed("hvtC", &[1, 0, 0, 0]),
         // 9.4.3: version, three packed field bytes, numOfArrays = 0.
         "lhvC" => boxed("lhvC", &[1, 0xF0, 0, 0xFC, 0xC3, 0]),
-        // 14496-15:2022: FullBox, reserved(6)+LengthSizeMinusOne(2).
+        // conformance suite syntax: FullBox, reserved(6)+LengthSizeMinusOne(2).
         "vvnC" => boxed("vvnC", &full(0, 0, &[0xFF])),
         // A.6.3.1.2 / 7.6.3.2.2: the body is one SEI NAL unit.
         "seib" | "vsib" | "3sib" => boxed(code, &[0x06, 0x18, 0x01, 0x80]),

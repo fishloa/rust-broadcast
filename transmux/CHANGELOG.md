@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Docs: the VVC sample-entry and config comments no longer cite 14496-15:2022 clause numbers; they cite the evidence note (#4649).
+
 ### Breaking
 
 - Follows `isobmff`: `OpusSpecificBox` and `Vp9ConfigurationBox` literals carry the new `trailing` field (#4630).

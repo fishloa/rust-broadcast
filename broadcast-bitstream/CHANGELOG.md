@@ -7,6 +7,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ## [Unreleased]
 
+### Fixed
+
+- `vvc_config_from_parameter_sets` writes `ptl_present_flag` 1 with the PTL record, chroma format, bit depth, maximum picture size and sublayer count read from the SPS, as GPAC and FFmpeg do; the old record (parameter sets only) left GPAC without profile, chroma or bit depth. An SPS with subpicture information before its bit depth keeps the old form (#4548).
+
+### Added
+
+- `VvcSpsInfo::{max_sublayers_minus1, ptl_frame_only_constraint_flag, ptl_multilayer_enabled_flag, bit_depth_minus8}`; `decode_vvc_sps` now reads through `sps_bitdepth_minus8` (an SPS that ends earlier still decodes, with no bit depth).
+
 ### Changed
 
 - `into_dac3` and `into_dec3` fill the new `isobmff` reserved fields with their zero default (#4619).
