@@ -553,7 +553,7 @@ impl TrackFragmentRunBox {
         self
     }
 
-    /// [`TrackFragmentRunBox::parse_body`] drawing every zero-width sample
+    /// Parse a `trun` body, drawing every zero-width sample
     /// (a `trun` with no per-sample fields, which the buffer length cannot
     /// bound) from `zero_width_budget`, so a caller parsing a whole `moof` (or
     /// a run of `moof`s) shares ONE [`Limits::max_zero_width_trun_samples`](crate::Limits::max_zero_width_trun_samples) allowance
@@ -1058,7 +1058,7 @@ impl TrackFragmentBox {
         }
     }
 
-    /// [`TrackFragmentBox::parse_body`] sharing `zero_width_budget` across its
+    /// Parse a `traf` body, sharing `zero_width_budget` across its
     /// `trun`s (see [`TrackFragmentRunBox::parse_body_budgeted`]).
     pub fn parse_body_budgeted(body: &[u8], zero_width_budget: &mut usize) -> Result<Self> {
         let mut budget = SampleBudget::zero_width_only(*zero_width_budget);
@@ -1271,7 +1271,7 @@ impl MovieFragmentBox {
         }
     }
 
-    /// [`MovieFragmentBox::parse_body`] drawing zero-width `trun` samples from
+    /// Parse a `moof` body, drawing zero-width `trun` samples from
     /// the caller's `zero_width_budget`: the allowance is shared by every
     /// `trun` of every `traf` of this `moof`, and a demuxer holding several
     /// `moof`s before their `mdat` passes the same budget to each.

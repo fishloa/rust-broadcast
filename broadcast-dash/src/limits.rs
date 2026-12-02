@@ -7,7 +7,7 @@
 //! because what a hostile download may cost is the application's policy, not a
 //! number a library can choose.
 
-/// The bounds applied by [`crate::Mpd::parse_with`]. A caller builds one with every
+/// The bounds applied by [`Mpd::parse_with`](broadcast_core::ParseWith::parse_with). A caller builds one with every
 /// field stated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {

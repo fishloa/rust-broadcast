@@ -3,7 +3,7 @@
 //! Every field is typed; nothing keeps source text for a later passthrough.
 //! Wall-clock instants are [`jiff::Timestamp`]; spans are [`Duration`]. Elements
 //! the core does not act on (`EventStream`, `Preselection`, ...) are still
-//! modelled so [`Mpd::to_xml`] writes back what [`Mpd::parse_with`] read.
+//! modelled so [`Mpd::to_xml`] writes back what [`Mpd::parse_with`](broadcast_core::ParseWith::parse_with) read.
 //!
 //! The base text is the fifth edition (ISO/IEC 23009-1:2022). The sixth edition (2026-07) is a published
 //! standard whose text is not held: its additions (list MPDs, segment-sequence properties, segment duration
