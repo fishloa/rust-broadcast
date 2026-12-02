@@ -1,0 +1,661 @@
+//! `rtsp-runtime`'s server session against an outside RTSP client: ffmpeg does
+//! DESCRIBE, SETUP and PLAY over TCP-interleaved and over UDP, with and without
+//! Digest, and records what it receives; ffprobe reads the recording back.
+//!
+//! The media is ffmpeg's own: a second ffmpeg packetises an x264 test pattern
+//! to RTP (`-f rtp`, which also writes the SDP DESCRIBE returns) and the test
+//! forwards each datagram over whichever transport the client negotiated. The
+//! server's Digest check is `broadcast-auth`'s `Verifier`, which the server
+//! session leaves to its host (see the crate's README); ffmpeg's Digest client
+//! is the independent party to it.
+//!
+//! Skips loudly without ffmpeg and ffprobe; a hard failure under
+//! `REQUIRE_EXTERNAL_TOOLS` (set by `tools/run-oracles.sh`).
+
+use std::net::SocketAddr;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use broadcast_auth::{AuthResult, DigestLimits, RequestContext, Verifier};
+use multimux::client_defaults::DEFAULT_RTSP_LIMITS;
+use rtsp_runtime::{
+    InterleavedFrame, LowerTransport, Method, RtspServerConfig, ServerEvent, ServerSession,
+    SessionIdSource,
+};
+use test_fixtures::process::{
+    KillOnDrop, REQUIRE_EXTERNAL_TOOLS, free_udp_port, output_bounded, require_tool, scratch_dir,
+};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream, UdpSocket};
+use tokio::sync::broadcast;
+
+use crate::support::mediamtx::Mediamtx;
+use crate::support::oracle_media::{
+    TOOL_DEADLINE, VIDEO_TICKS_PER_FRAME_25FPS, assert_decodes_a_keyframe, codec_of, packets,
+};
+
+const MEDIAMTX_READ_ATTEMPTS: usize = 20;
+const MEDIAMTX_READ_RETRY: Duration = Duration::from_millis(500);
+const RETIMED_LEAD_DELTAS: usize = 2;
+const USER: &str = "viewer";
+const PASSWORD: &str = "s3cret";
+const REALM: &str = "multimux-test";
+const RECORD_SECONDS: &str = "3";
+const SOURCE_WARMUP: Duration = Duration::from_secs(20);
+const RTP_TIMESTAMP_AT: std::ops::Range<usize> = 4..8;
+const MIN_RECEIVED_FRAMES: usize = 40;
+const SHUTDOWN_FRAME_SLACK: usize = 25;
+const NONCE_LIFETIME: Duration = Duration::from_secs(60);
+const NONCE_CAPACITY: usize = 64;
+const SERVER_RTP_PORT_GAP: u16 = 1;
+const READ_CHUNK: usize = 4096;
+const INTERLEAVED_HEADER: usize = 4;
+
+#[derive(Default)]
+struct Served {
+    methods: Vec<Method>,
+    timestamps: Vec<u32>,
+    transport: Option<LowerTransport>,
+    unauthorised: usize,
+}
+
+type Log = Arc<Mutex<Served>>;
+
+struct Request {
+    method: String,
+    uri: String,
+    cseq: String,
+    headers: Vec<(String, String)>,
+    raw: Vec<u8>,
+}
+
+fn parse_request(raw: &[u8]) -> Request {
+    let text = String::from_utf8_lossy(raw);
+    let mut lines = text.split("\r\n");
+    let start = lines.next().unwrap_or_default();
+    let mut parts = start.split(' ');
+    let method = parts.next().unwrap_or_default().to_string();
+    let uri = parts.next().unwrap_or_default().to_string();
+    let headers: Vec<(String, String)> = lines
+        .take_while(|l| !l.is_empty())
+        .filter_map(|l| {
+            let (name, value) = l.split_once(':')?;
+            Some((name.trim().to_string(), value.trim().to_string()))
+        })
+        .collect();
+    let cseq = headers
+        .iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case("cseq"))
+        .map(|(_, v)| v.clone())
+        .unwrap_or_default();
+    Request {
+        method,
+        uri,
+        cseq,
+        headers,
+        raw: raw.to_vec(),
+    }
+}
+
+fn next_item(buf: &mut Vec<u8>) -> Option<Option<Request>> {
+    if buf.first() == Some(&b'$') {
+        let len = usize::from(u16::from_be_bytes([*buf.get(2)?, *buf.get(3)?]));
+        if buf.len() < INTERLEAVED_HEADER + len {
+            return None;
+        }
+        buf.drain(..INTERLEAVED_HEADER + len);
+        return Some(None);
+    }
+    let end = buf.windows(4).position(|w| w == b"\r\n\r\n")? + 4;
+    let raw: Vec<u8> = buf.drain(..end).collect();
+    Some(Some(parse_request(&raw)))
+}
+
+fn rtp_timestamp(datagram: &[u8]) -> Option<u32> {
+    let bytes: [u8; 4] = datagram.get(RTP_TIMESTAMP_AT)?.try_into().ok()?;
+    Some(u32::from_be_bytes(bytes))
+}
+
+struct Server {
+    addr: SocketAddr,
+    log: Log,
+}
+
+#[derive(Clone)]
+struct Shared {
+    sdp: String,
+    verifier: Option<Arc<Verifier>>,
+    server_rtp: Arc<UdpSocket>,
+    server_ports: (u16, u16),
+    log: Log,
+}
+
+async fn serve(shared: Shared, media: broadcast::Sender<Vec<u8>>) -> Server {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind rtsp");
+    let addr = listener.local_addr().expect("rtsp addr");
+    let log = Arc::clone(&shared.log);
+    tokio::spawn(async move {
+        loop {
+            let Ok((stream, peer)) = listener.accept().await else {
+                return;
+            };
+            tokio::spawn(connection(stream, peer, shared.clone(), media.subscribe()));
+        }
+    });
+    Server { addr, log }
+}
+
+async fn connection(
+    mut stream: TcpStream,
+    peer: SocketAddr,
+    shared: Shared,
+    mut media: broadcast::Receiver<Vec<u8>>,
+) {
+    let Shared {
+        sdp,
+        verifier,
+        server_rtp,
+        server_ports,
+        log,
+    } = shared;
+    let config = RtspServerConfig::new(
+        DEFAULT_RTSP_LIMITS,
+        broadcast_net::timeouts::Timeouts::new(
+            Duration::from_secs(10),
+            Duration::from_secs(10),
+            Duration::from_secs(30),
+            Duration::from_secs(10),
+        ),
+    )
+    .with_session_ids(SessionIdSource::counter(1))
+    .with_describe_sdp(sdp)
+    .with_server_ports(server_ports.0, server_ports.1);
+    let mut session = ServerSession::new(config).expect("server session");
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; READ_CHUNK];
+    let mut playing: Option<rtsp_runtime::TransportSpec> = None;
+    loop {
+        tokio::select! {
+            read = stream.read(&mut chunk) => {
+                let Ok(n) = read else { return };
+                if n == 0 {
+                    return;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+                while let Some(item) = next_item(&mut buf) {
+                    let Some(request) = item else { continue };
+                    if let Some(verifier) = &verifier {
+                        let headers: Vec<(&str, &str)> = request
+                            .headers
+                            .iter()
+                            .map(|(n, v)| (n.as_str(), v.as_str()))
+                            .collect();
+                        let ctx = RequestContext::new(&request.method, &request.uri)
+                            .with_headers(&headers);
+                        if !matches!(verifier.verify(&ctx), AuthResult::Ok) {
+                            log.lock().expect("log").unauthorised += 1;
+                            let challenge = verifier.challenge_for(&ctx);
+                            let reply = format!(
+                                "RTSP/1.0 401 Unauthorized\r\nCSeq: {}\r\nWWW-Authenticate: {challenge}\r\n\r\n",
+                                request.cseq
+                            );
+                            if stream.write_all(reply.as_bytes()).await.is_err() {
+                                return;
+                            }
+                            continue;
+                        }
+                    }
+                    let Ok((reply, events)) = session.handle_request(&request.raw) else {
+                        return;
+                    };
+                    if stream.write_all(&reply).await.is_err() {
+                        return;
+                    }
+                    for event in events {
+                        match event {
+                            ServerEvent::SessionSetup { transport, .. } => {
+                                playing = transport.specs.first().cloned();
+                                if let Some(spec) = &playing {
+                                    log.lock().expect("log").transport =
+                                        Some(spec.lower_transport.unwrap_or(LowerTransport::Udp));
+                                }
+                            }
+                            ServerEvent::RequestAccepted { method, .. } => {
+                                log.lock().expect("log").methods.push(method.clone());
+                                if method == Method::Teardown {
+                                    return;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            datagram = media.recv(), if session.state() == rtsp_runtime::SessionState::Playing => {
+                let Ok(datagram) = datagram else { continue };
+                if let Some(ts) = rtp_timestamp(&datagram) {
+                    log.lock().expect("log").timestamps.push(ts);
+                }
+                let Some(spec) = &playing else { continue };
+                if spec.lower_transport == Some(LowerTransport::Tcp) {
+                    let channel = spec.interleaved.map_or(0, |(lo, _)| lo);
+                    let Ok(frame) = InterleavedFrame::new(channel, datagram).to_bytes() else {
+                        return;
+                    };
+                    if stream.write_all(&frame).await.is_err() {
+                        return;
+                    }
+                } else if let Some((rtp_port, _)) = spec.client_port {
+                    let _ = server_rtp
+                        .send_to(&datagram, SocketAddr::new(peer.ip(), rtp_port))
+                        .await;
+                }
+            }
+        }
+    }
+}
+
+async fn wait_for_sdp(path: &Path) -> String {
+    let deadline = tokio::time::Instant::now() + SOURCE_WARMUP;
+    loop {
+        if let Ok(text) = std::fs::read_to_string(path)
+            && text.contains("\nm=video")
+        {
+            return text;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "ffmpeg never wrote {path:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+fn tools_present() -> bool {
+    require_tool("ffmpeg", "-version", REQUIRE_EXTERNAL_TOOLS)
+        && require_tool("ffprobe", "-version", REQUIRE_EXTERNAL_TOOLS)
+}
+
+struct Case {
+    transport: &'static str,
+    digest: bool,
+    password: &'static str,
+    via_mediamtx: bool,
+}
+
+struct Outcome {
+    client_succeeded: bool,
+    stderr: String,
+    served: Log,
+    recorded: std::path::PathBuf,
+    relayed: bool,
+}
+
+async fn run(case: &Case) -> Outcome {
+    let dir = scratch_dir("rtsp-server-ffmpeg");
+    let source = UdpSocket::bind("127.0.0.1:0").await.expect("bind source");
+    let source_port = source.local_addr().expect("source addr").port();
+    let sdp_file = dir.join("source.sdp");
+    let _source = KillOnDrop(
+        Command::new("ffmpeg")
+            .args(["-v", "error", "-re", "-f", "lavfi", "-i"])
+            .arg("testsrc=size=320x240:rate=25")
+            .args([
+                "-pix_fmt",
+                "yuv420p",
+                "-c:v",
+                "libx264",
+                "-profile:v",
+                "baseline",
+            ])
+            .args([
+                "-bf",
+                "0",
+                "-g",
+                "25",
+                "-preset",
+                "ultrafast",
+                "-tune",
+                "zerolatency",
+            ])
+            .args(["-f", "rtp", "-sdp_file"])
+            .arg(&sdp_file)
+            .arg(format!("rtp://127.0.0.1:{source_port}"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn the RTP source"),
+    );
+    let sdp = wait_for_sdp(&sdp_file)
+        .await
+        .replace(
+            "a=framerate:25\r\n",
+            "a=framerate:25\r\na=control:streamid=0\r\n",
+        )
+        .replace("a=framerate:25\n", "a=framerate:25\na=control:streamid=0\n");
+
+    let (media, _) = broadcast::channel(1024);
+    let feeder = media.clone();
+    let feed = tokio::spawn(async move {
+        let mut buf = [0u8; 2048];
+        while let Ok((n, _)) = source.recv_from(&mut buf).await {
+            let _ = feeder.send(buf[..n].to_vec());
+        }
+    });
+
+    let rtp_port = free_udp_port();
+    let server_rtp = Arc::new(
+        UdpSocket::bind(("127.0.0.1", rtp_port))
+            .await
+            .expect("bind server rtp"),
+    );
+    let verifier = case.digest.then(|| {
+        Arc::new(
+            Verifier::digest(
+                USER,
+                PASSWORD,
+                REALM,
+                DigestLimits {
+                    nonce_lifetime: NONCE_LIFETIME,
+                    nc_capacity: NONCE_CAPACITY,
+                },
+                jiff::Timestamp::now,
+            )
+            .expect("digest verifier"),
+        )
+    });
+    let server = serve(
+        Shared {
+            sdp,
+            verifier,
+            server_rtp,
+            server_ports: (rtp_port, rtp_port.wrapping_add(SERVER_RTP_PORT_GAP)),
+            log: Arc::default(),
+        },
+        media,
+    )
+    .await;
+
+    let userinfo = if case.digest {
+        format!("{USER}:{}@", case.password)
+    } else {
+        String::new()
+    };
+    let recorded = dir.join("recorded.ts");
+    let (client_url, _mediamtx) = if case.via_mediamtx {
+        let mediamtx = Mediamtx::start(
+            "rtsp-source",
+            false,
+            &format!(
+                "  p:\n    source: rtsp://127.0.0.1:{}/live\n    rtspTransport: {}\n    sourceOnDemand: no\n",
+                server.addr.port(),
+                case.transport
+            ),
+        );
+        (mediamtx.rtsp_url("p"), Some(mediamtx))
+    } else {
+        (format!("rtsp://{userinfo}{}/live", server.addr), None)
+    };
+    let output = tokio::task::spawn_blocking({
+        let transport = if case.via_mediamtx {
+            "tcp"
+        } else {
+            case.transport
+        };
+        let recorded = recorded.clone();
+        let retries = if case.via_mediamtx {
+            MEDIAMTX_READ_ATTEMPTS
+        } else {
+            1
+        };
+        move || {
+            let mut last = None;
+            for _ in 0..retries {
+                let out = output_bounded(
+                    Command::new("ffmpeg")
+                        .args(["-v", "error", "-rtsp_transport", transport, "-i"])
+                        .arg(&client_url)
+                        .args(["-t", RECORD_SECONDS, "-map", "0:v:0", "-c", "copy", "-y"])
+                        .arg(&recorded),
+                    TOOL_DEADLINE,
+                )
+                .expect("ffmpeg rtsp client");
+                let done = out.status.success();
+                last = Some(out);
+                if done {
+                    break;
+                }
+                std::thread::sleep(MEDIAMTX_READ_RETRY);
+            }
+            last.expect("at least one attempt")
+        }
+    })
+    .await
+    .expect("client task");
+    feed.abort();
+    Outcome {
+        client_succeeded: output.status.success(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        served: server.log,
+        recorded,
+        relayed: case.via_mediamtx,
+    }
+}
+
+fn assert_received_what_was_served(outcome: &Outcome, lower: LowerTransport) {
+    assert!(
+        outcome.client_succeeded,
+        "ffmpeg failed: {}",
+        outcome.stderr
+    );
+    let served = outcome.served.lock().expect("log");
+    assert_eq!(served.transport, Some(lower), "negotiated transport");
+    for expected in [
+        Method::Describe,
+        Method::Setup,
+        Method::Play,
+        Method::Teardown,
+    ] {
+        assert!(
+            served.methods.contains(&expected),
+            "server never accepted {expected:?}: {:?}",
+            served.methods
+        );
+    }
+    let sent: Vec<u32> = {
+        let mut seen = served.timestamps.clone();
+        seen.dedup();
+        seen
+    };
+    let deltas: Vec<u32> = sent.windows(2).map(|w| w[1].wrapping_sub(w[0])).collect();
+    assert!(
+        deltas
+            .iter()
+            .all(|d| *d == VIDEO_TICKS_PER_FRAME_25FPS as u32),
+        "the source's own timestamps are not one frame apart: {deltas:?}"
+    );
+
+    drop(served);
+    assert_decodable_and_paced(outcome);
+}
+
+fn assert_decodable_and_paced(outcome: &Outcome) {
+    assert!(
+        outcome.client_succeeded,
+        "client failed: {}",
+        outcome.stderr
+    );
+    let served = outcome.served.lock().expect("log");
+    let sent: Vec<u32> = {
+        let mut seen = served.timestamps.clone();
+        seen.dedup();
+        seen
+    };
+    assert_eq!(codec_of(&outcome.recorded, "v:0"), "h264", "video codec");
+    let received = packets(&outcome.recorded, "v:0");
+    assert!(
+        received.len() >= MIN_RECEIVED_FRAMES,
+        "only {} frames received",
+        received.len()
+    );
+    eprintln!(
+        "rtsp_server_ffmpeg: served {} frames, received {}",
+        sent.len(),
+        received.len()
+    );
+    assert!(
+        received.len() <= sent.len()
+            && (outcome.relayed || sent.len() - received.len() <= SHUTDOWN_FRAME_SLACK),
+        "received {} frames of {} served",
+        received.len(),
+        sent.len()
+    );
+    let received_deltas: Vec<i64> = received.windows(2).map(|w| w[1].1 - w[0].1).collect();
+    let settled = received_deltas
+        .get(RETIMED_LEAD_DELTAS..)
+        .unwrap_or_default();
+    assert!(
+        settled.iter().all(|d| *d == VIDEO_TICKS_PER_FRAME_25FPS),
+        "received timestamps are not one frame apart: {received_deltas:?}"
+    );
+    assert_decodes_a_keyframe(&outcome.recorded);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ffmpeg_plays_over_tcp_interleaved() {
+    if !tools_present() {
+        eprintln!("SKIP rtsp_server_ffmpeg: ffmpeg and ffprobe are required");
+        return;
+    }
+    let outcome = run(&Case {
+        transport: "tcp",
+        digest: false,
+        password: PASSWORD,
+        via_mediamtx: false,
+    })
+    .await;
+    assert_received_what_was_served(&outcome, LowerTransport::Tcp);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ffmpeg_plays_over_udp() {
+    if !tools_present() {
+        eprintln!("SKIP rtsp_server_ffmpeg: ffmpeg and ffprobe are required");
+        return;
+    }
+    let outcome = run(&Case {
+        transport: "udp",
+        digest: false,
+        password: PASSWORD,
+        via_mediamtx: false,
+    })
+    .await;
+    assert_received_what_was_served(&outcome, LowerTransport::Udp);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ffmpeg_plays_over_tcp_interleaved_with_digest() {
+    if !tools_present() {
+        eprintln!("SKIP rtsp_server_ffmpeg: ffmpeg and ffprobe are required");
+        return;
+    }
+    let outcome = run(&Case {
+        transport: "tcp",
+        digest: true,
+        password: PASSWORD,
+        via_mediamtx: false,
+    })
+    .await;
+    assert!(outcome.served.lock().expect("log").unauthorised > 0);
+    assert_received_what_was_served(&outcome, LowerTransport::Tcp);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ffmpeg_plays_over_udp_with_digest() {
+    if !tools_present() {
+        eprintln!("SKIP rtsp_server_ffmpeg: ffmpeg and ffprobe are required");
+        return;
+    }
+    let outcome = run(&Case {
+        transport: "udp",
+        digest: true,
+        password: PASSWORD,
+        via_mediamtx: false,
+    })
+    .await;
+    assert!(outcome.served.lock().expect("log").unauthorised > 0);
+    assert_received_what_was_served(&outcome, LowerTransport::Udp);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ffmpeg_with_the_wrong_password_is_refused() {
+    if !tools_present() {
+        eprintln!("SKIP rtsp_server_ffmpeg: ffmpeg and ffprobe are required");
+        return;
+    }
+    let outcome = run(&Case {
+        transport: "tcp",
+        digest: true,
+        password: "wrong",
+        via_mediamtx: false,
+    })
+    .await;
+    assert!(!outcome.client_succeeded, "a wrong password was accepted");
+    let served = outcome.served.lock().expect("log");
+    assert!(
+        !served.methods.contains(&Method::Play),
+        "PLAY was accepted without valid credentials"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mediamtx_pulls_the_server_over_tcp_interleaved() {
+    if !tools_present() || !require_tool("mediamtx", "--version", REQUIRE_EXTERNAL_TOOLS) {
+        eprintln!("SKIP rtsp_server_ffmpeg: mediamtx, ffmpeg and ffprobe are required");
+        return;
+    }
+    let outcome = run(&Case {
+        transport: "tcp",
+        digest: false,
+        password: PASSWORD,
+        via_mediamtx: true,
+    })
+    .await;
+    assert_decodable_and_paced(&outcome);
+    let served = outcome.served.lock().expect("log");
+    assert_eq!(
+        served.transport,
+        Some(LowerTransport::Tcp),
+        "negotiated transport"
+    );
+    assert!(
+        served.methods.contains(&Method::Play),
+        "{:?}",
+        served.methods
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mediamtx_pulls_the_server_over_udp() {
+    if !tools_present() || !require_tool("mediamtx", "--version", REQUIRE_EXTERNAL_TOOLS) {
+        eprintln!("SKIP rtsp_server_ffmpeg: mediamtx, ffmpeg and ffprobe are required");
+        return;
+    }
+    let outcome = run(&Case {
+        transport: "udp",
+        digest: false,
+        password: PASSWORD,
+        via_mediamtx: true,
+    })
+    .await;
+    assert_decodable_and_paced(&outcome);
+    let served = outcome.served.lock().expect("log");
+    assert_eq!(
+        served.transport,
+        Some(LowerTransport::Udp),
+        "negotiated transport"
+    );
+}

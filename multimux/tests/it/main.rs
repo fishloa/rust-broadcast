@@ -67,6 +67,7 @@ mod rtmp_read_failure;
 mod rtp_ffmpeg_route;
 mod rtsp_ingest;
 mod rtsp_pull_golden;
+mod rtsp_server_ffmpeg;
 mod sdp_session;
 mod secret_hygiene;
 mod send_sync;
