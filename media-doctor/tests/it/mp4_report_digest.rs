@@ -12,6 +12,85 @@ use media_doctor::{Report, check_container_codec};
 const EXTS: &[&str] = &["mp4", "m4a", "m4v", "mov"];
 
 const TABLE: &[(&str, &[&str])] = &[
+    ("mp4/nal-video/bento4-avc-base.mp4", &[]),
+    ("mp4/nal-video/bento4-avc-high-inband.mp4", &[]),
+    ("mp4/nal-video/bento4-avc-high.mp4", &[]),
+    ("mp4/nal-video/bento4-avc-high10.mp4", &[]),
+    (
+        "mp4/nal-video/bento4-avc-high422.mp4",
+        &[
+            "[error] [container-sps-dimension-mismatch] packet=0 pid=0x0001 Sample entry declares 320x168 on track 1 but the embedded SPS decodes to 320x180 — ITU-T H.264 §7.4.2.1.1 cropped coded geometry",
+        ],
+    ),
+    (
+        "mp4/nal-video/bento4-avc-high444.mp4",
+        &[
+            "[error] [container-sps-dimension-mismatch] packet=0 pid=0x0001 Sample entry declares 320x168 on track 1 but the embedded SPS decodes to 320x180 — ITU-T H.264 §7.4.2.1.1 cropped coded geometry",
+        ],
+    ),
+    (
+        "mp4/nal-video/bento4-hevc-422-10.mp4",
+        &[
+            "[error] [container-sps-dimension-mismatch] packet=0 pid=0x0001 Sample entry declares 320x184 on track 1 but the embedded SPS decodes to 320x180 — ITU-T H.265 §7.4.3.2.1 cropped coded geometry",
+        ],
+    ),
+    (
+        "mp4/nal-video/bento4-hevc-444.mp4",
+        &[
+            "[error] [container-sps-dimension-mismatch] packet=0 pid=0x0001 Sample entry declares 320x184 on track 1 but the embedded SPS decodes to 320x180 — ITU-T H.265 §7.4.3.2.1 cropped coded geometry",
+        ],
+    ),
+    (
+        "mp4/nal-video/bento4-hevc-main-inband.mp4",
+        &[
+            "[error] [container-sps-dimension-mismatch] packet=0 pid=0x0001 Sample entry declares 320x184 on track 1 but the embedded SPS decodes to 320x180 — ITU-T H.265 §7.4.3.2.1 cropped coded geometry",
+        ],
+    ),
+    (
+        "mp4/nal-video/bento4-hevc-main.mp4",
+        &[
+            "[error] [container-sps-dimension-mismatch] packet=0 pid=0x0001 Sample entry declares 320x184 on track 1 but the embedded SPS decodes to 320x180 — ITU-T H.265 §7.4.3.2.1 cropped coded geometry",
+        ],
+    ),
+    (
+        "mp4/nal-video/bento4-hevc-main10.mp4",
+        &[
+            "[error] [container-sps-dimension-mismatch] packet=0 pid=0x0001 Sample entry declares 320x184 on track 1 but the embedded SPS decodes to 320x180 — ITU-T H.265 §7.4.3.2.1 cropped coded geometry",
+        ],
+    ),
+    ("mp4/nal-video/ffmpeg-avc-base.mp4", &[]),
+    ("mp4/nal-video/ffmpeg-avc-high-companions.mp4", &[]),
+    ("mp4/nal-video/ffmpeg-avc-high-inband.mp4", &[]),
+    ("mp4/nal-video/ffmpeg-avc-high.mp4", &[]),
+    ("mp4/nal-video/ffmpeg-avc-high10.mp4", &[]),
+    ("mp4/nal-video/ffmpeg-avc-high422.mp4", &[]),
+    ("mp4/nal-video/ffmpeg-avc-high444.mp4", &[]),
+    ("mp4/nal-video/ffmpeg-hevc-422-10.mp4", &[]),
+    ("mp4/nal-video/ffmpeg-hevc-444.mp4", &[]),
+    ("mp4/nal-video/ffmpeg-hevc-main-companions.mp4", &[]),
+    ("mp4/nal-video/ffmpeg-hevc-main-inband.mp4", &[]),
+    ("mp4/nal-video/ffmpeg-hevc-main.mp4", &[]),
+    ("mp4/nal-video/ffmpeg-hevc-main10.mp4", &[]),
+    ("mp4/nal-video/ffmpeg-vvc-main10-inband.mp4", &[]),
+    ("mp4/nal-video/ffmpeg-vvc-main10.mp4", &[]),
+    ("mp4/nal-video/gpac-avc-base.mp4", &[]),
+    ("mp4/nal-video/gpac-avc-high-companions.mp4", &[]),
+    ("mp4/nal-video/gpac-avc-high-inband.mp4", &[]),
+    ("mp4/nal-video/gpac-avc-high-len2.mp4", &[]),
+    ("mp4/nal-video/gpac-avc-high.mp4", &[]),
+    ("mp4/nal-video/gpac-avc-high10.mp4", &[]),
+    ("mp4/nal-video/gpac-avc-high422.mp4", &[]),
+    ("mp4/nal-video/gpac-avc-high444.mp4", &[]),
+    ("mp4/nal-video/gpac-hevc-422-10.mp4", &[]),
+    ("mp4/nal-video/gpac-hevc-444.mp4", &[]),
+    ("mp4/nal-video/gpac-hevc-main-companions.mp4", &[]),
+    ("mp4/nal-video/gpac-hevc-main-inband.mp4", &[]),
+    ("mp4/nal-video/gpac-hevc-main-len2.mp4", &[]),
+    ("mp4/nal-video/gpac-hevc-main.mp4", &[]),
+    ("mp4/nal-video/gpac-hevc-main10.mp4", &[]),
+    ("mp4/nal-video/gpac-vvc-main10-inband.mp4", &[]),
+    ("mp4/nal-video/gpac-vvc-main10-len2.mp4", &[]),
+    ("mp4/nal-video/gpac-vvc-main10.mp4", &[]),
     ("mp4/adobe/gpac-adobe-drm.mp4", &[]),
     ("mp4/3gpp2/gpac-evrc.mp4", &[]),
     ("mp4/3gpp2/gpac-qcelp.mp4", &[]),

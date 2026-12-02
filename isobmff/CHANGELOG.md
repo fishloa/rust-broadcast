@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixtures `fixtures/mp4/cenc-interop/` (clips protected by Bento4, GPAC and FFmpeg) and tests: the protection boxes of every tool file rewrite byte-identically; our parse of `schm`/`tenc`/`senc` agrees field by field with Bento4 `mp4dump` and GPAC `MP4Box -diso` dumps; the W3C `cenc` initialization data Note's `pssh` example round-trips.
 - `cenc::ItemEncryptionBox` (`ienc`, ISO/IEC 23001-7:2016/Amd 1:2019 8.3) as an `ItemProperty::Ienc`, with `IENC`; the MP4RA coverage table and the README count type it. `iaux` stays untyped (its syntax is not in the held pages).
 - `cenc::KeyedSampleEncryptionBox`, `SENC_VERSION_MULTI_KEY` and `AUX_INFO_TYPE_PARAMETER_MULTI_KEY`: the version 1 `senc` of a multi-key `seig` group. The fragmented writer re-emits a multi-key fragment with its group descriptions, the version 1 `senc` and a `saiz`/`saio` pair carrying `aux_info_type_parameter` 1, so a multi-key protected stream repackages without keys (#4559). `FragmentKeyGroups` gains `keyed`. A track that mixes multi-key and single-key samples is refused with `Error::InvalidInput`.
+- `fixtures/mp4/nal-video/` (44 files: the same AVC, HEVC and VVC streams muxed by GPAC, FFmpeg and Bento4) and `tests/it/nal_video_evidence.rs`: every file parses and writes back byte for byte; GPAC, Bento4 and the conformance suite's VVC dumps agree with every field; one-field changes of ours are read back by GPAC and Bento4 (in `tools/run-oracles.sh`) (#4548).
 
 ### Breaking
 
@@ -23,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The CMAF brand roles and `registered::Brand` descriptions cite the MP4RA brand table, CTA-5001-E Tables 1 to 3 and the held ISO/IEC 23000-19 previews (Amd 1:2021 Table B.2 and B.7, Amd 1:2024 Annex O) instead of clause and table numbers of a committee draft (Annex O is a 2024 amendment, not part of the third edition; its brand table number is not held) (#4548, #4649).
 - Tool-written CMAF and fragmented MP4 fixtures (`fixtures/mp4/cmaf-tools/`: GPAC, FFmpeg, Bento4) round-trip through the reader and writer; the two FFmpeg `mfra` files are listed with the reason (FFmpeg numbers the second track's `traf` 1, 14496-12:2026 8.8.10 numbers it 2) (#4548).
+- The VVC items (`vvcC`, `vvnC`, the `vvc1`/`vvi1`/`vvs1`/`vvcN` entries, the VVC sample groups, track references and entity groups) no longer cite a clause of ISO/IEC 14496-15:2022 (not held; the cited clause numbers did not exist in that edition, #4649): they say they are grounded on evidence, verified against GPAC and FFmpeg output and MPEG's conformance files, with the field table in `private/specs-verified/de-facto/isobmff/nal-video-isobmff.md`. `alte` cites 14496-15:2019/Amd 1:2020 clause 4.13. The sample groups, track references and entity groups are named only; their bodies are carried opaque (#4548, #4649).
 
 ### Fixed
 

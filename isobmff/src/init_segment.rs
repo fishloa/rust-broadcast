@@ -4001,7 +4001,7 @@ pub enum SampleEntryVariant {
     /// It parses and serializes; the IR has no track kind for it, so a demux
     /// still reports it as an unsupported sample entry.
     AvcParameterSet(Box<crate::avc_parameter_set::AVCParameterSampleEntry>),
-    /// H.266/VVC sample entry (`vvc1`/`vvi1`) — ISO/IEC 14496-15:2022 §11.3.3.
+    /// H.266/VVC sample entry (`vvc1`/`vvi1`) — VVC sample entries, evidence-grounded (`private/specs-verified/de-facto/isobmff/nal-video-isobmff.md`).
     /// The `codec_type` field on [`crate::sample_entries::VVCSampleEntry`]
     /// records which FourCC was parsed.
     Vvc(Box<crate::sample_entries::VVCSampleEntry>),

@@ -9,8 +9,35 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 This crate has never been published: there is no earlier release to migrate from, so nothing here is a breaking change for a caller, and the entries record how the first release came to be what it is.
 
+### Fixed
+
+- `vvc_config_from_parameter_sets` writes `ptl_present_flag` 1 with the PTL record, chroma format, bit depth, maximum picture size and sublayer count read from the SPS, as GPAC and FFmpeg do; the old record (parameter sets only) left GPAC without profile, chroma or bit depth. An SPS with subpicture information before its bit depth keeps the old form (#4548).
+- `AudioSpecificConfig::serialize_into` refuses an object type, sampling-frequency index, channel configuration, explicit rate or trailing bits wider than their fields with `FieldOverflow` instead of masking them (#4624).
+- `AccessUnitSplitter::push` compacts the retained open NAL in place; a push that completes nothing no longer copies it, so a large NAL fed in small pieces is copied a bounded number of times (#4348).
+- `frame` compiles under every feature combination: each framing's `FrameSync`
+  implementation, helper and import is gated on its own codec feature, so a
+  build with only `aac` and `mpeg-audio` (as `container-probe` takes) no longer
+  fails on the AC-3 and DTS modules.
+- `Ec3SyncframeInfo::parse_at` rejects a buffer that ends one byte short of the
+  syncword with `BufferTooShort` instead of panicking on the byte past its end.
+  Found by the new `broadcast_bitstream_rap` fuzz smoke run.
+- The frame walk no longer extends an E-AC-3 access unit past the buffer when a
+  dependent substream it folds in runs short: the unit is reported as the
+  unfinished tail instead. Found by the new `broadcast_bitstream_frame` fuzz
+  smoke run, whose inputs are pinned in `tests/frame_fuzz_regression.rs`.
+- `nal::hevc_sps_id`/`hevc_pps_ids` return `None` for an empty input instead of
+  panicking. Found by the new `broadcast_bitstream_rap` fuzz smoke run.
+- An MPEG-2 video `sequence_header()` carrying a zero `horizontal_size_value`
+  or `vertical_size_value` is rejected with `Error::InvalidValue` instead of
+  yielding a zero geometry no decoder can use. H.262 §6.3.3 forbids either
+  value being zero (a zero would emulate a start-code prefix).
+  `Mpeg2SeqHeader::find` and `h262::parse_sequence_at` share the check, and
+  `broadcast-bitstream/tests/mpeg2_sequence_size_zero.rs` pins it with the
+  bytes that failed the fuzz smoke run.
+
 ### Added
 
+- `VvcSpsInfo::{max_sublayers_minus1, ptl_frame_only_constraint_flag, ptl_multilayer_enabled_flag, bit_depth_minus8}`; `decode_vvc_sps` now reads through `sps_bitdepth_minus8` (an SPS that ends earlier still decodes, with no bit depth).
 - `sps::decode_hevc_reorder_depth` and `HevcReorderDepth`: the H.265 `sps_max_num_reorder_pics` per sub-layer, with `depth()` for `HighestTid` (the mandatory counterpart of `decode_avc_reorder_depth`); lower sub-layers take the highest one's value when the SPS states no per-sub-layer ordering (#4584).
 - `ac4_syncframe` (feature `ac4`, default): the AC-4 sync frame of ETSI TS 103 190-1 Annex G (`Ac4SyncHeader`, `Ac4SyncFrame`, `parse_syncframe`, `split_syncframes`, `build_syncframe`, CRC check) and `Ac4FrameTiming::from_dsi` (Table E.1 media time scale and `sample_delta`); `frame::Ac4Sync` plugs it into the frame walker.
 - `codec_config_ext::vvc_config_from_parameter_sets`: a `vvcC` from in-band VPS/SPS/PPS with `ptl_present_flag` 0; `nal::parameter_set_is_valid` accepts VVC parameter sets.
@@ -238,28 +265,3 @@ This crate has never been published: there is no earlier release to migrate from
 - `Hdr10PlusMetadata::from_hevc_sei_nal` returns `Option<Self>`: a message
   whose body does not parse is recorded in its `Findings` argument instead of
   being returned as an inner `Err`.
-
-### Fixed
-
-- `AudioSpecificConfig::serialize_into` refuses an object type, sampling-frequency index, channel configuration, explicit rate or trailing bits wider than their fields with `FieldOverflow` instead of masking them (#4624).
-- `AccessUnitSplitter::push` compacts the retained open NAL in place; a push that completes nothing no longer copies it, so a large NAL fed in small pieces is copied a bounded number of times (#4348).
-- `frame` compiles under every feature combination: each framing's `FrameSync`
-  implementation, helper and import is gated on its own codec feature, so a
-  build with only `aac` and `mpeg-audio` (as `container-probe` takes) no longer
-  fails on the AC-3 and DTS modules.
-- `Ec3SyncframeInfo::parse_at` rejects a buffer that ends one byte short of the
-  syncword with `BufferTooShort` instead of panicking on the byte past its end.
-  Found by the new `broadcast_bitstream_rap` fuzz smoke run.
-- The frame walk no longer extends an E-AC-3 access unit past the buffer when a
-  dependent substream it folds in runs short: the unit is reported as the
-  unfinished tail instead. Found by the new `broadcast_bitstream_frame` fuzz
-  smoke run, whose inputs are pinned in `tests/frame_fuzz_regression.rs`.
-- `nal::hevc_sps_id`/`hevc_pps_ids` return `None` for an empty input instead of
-  panicking. Found by the new `broadcast_bitstream_rap` fuzz smoke run.
-- An MPEG-2 video `sequence_header()` carrying a zero `horizontal_size_value`
-  or `vertical_size_value` is rejected with `Error::InvalidValue` instead of
-  yielding a zero geometry no decoder can use. H.262 §6.3.3 forbids either
-  value being zero (a zero would emulate a start-code prefix).
-  `Mpeg2SeqHeader::find` and `h262::parse_sequence_at` share the check, and
-  `broadcast-bitstream/tests/mpeg2_sequence_size_zero.rs` pins it with the
-  bytes that failed the fuzz smoke run.

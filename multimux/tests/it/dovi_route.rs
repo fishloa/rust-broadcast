@@ -234,6 +234,13 @@ async fn gpac_dumps_the_dolby_vision_configuration_box() {
     }
 }
 
+/// A part of a reordering stream is cut on a reorder-closed boundary and states its true
+/// duration (#4651), so it can exceed the part target or fall under its 85% floor; the
+/// validator rates both as advisory and the stage reports the part as `PART_TARGET_UNFIT`.
+fn is_reordered_part_bound(finding: &str) -> bool {
+    finding.contains("exceeds PART-TARGET") || finding.contains("85% of PART-TARGET")
+}
+
 const ISSUE_1602_FINDINGS: [&str; 2] = [
     "Playlist vs segment duration mismatch",
     "Playlist vs partial segment duration mismatch",
@@ -304,6 +311,7 @@ async fn mediastreamvalidator_reports_no_dolby_vision_specific_finding() {
             .iter()
             .filter(|c| !baseline.contains(c))
             .filter(|c| !(issue_1602 && ISSUE_1602_FINDINGS.contains(&c.as_str())))
+            .filter(|c| !(issue_1602 && is_reordered_part_bound(c)))
             .collect();
         assert!(
             only.is_empty(),
