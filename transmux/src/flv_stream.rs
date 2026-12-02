@@ -354,7 +354,7 @@ impl StreamingFlvDemux {
             announced: false,
             damaged: false,
             strict: false,
-            damage_policy: DamagePolicy::new(),
+            damage_policy: DamagePolicy::default(),
             header_resync_window: None,
             amf0_limits,
             on_metadata: None,

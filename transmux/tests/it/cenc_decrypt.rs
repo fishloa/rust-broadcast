@@ -12,7 +12,7 @@
 
 use crate::box_walk::{SAMPLE_TABLE_CONTAINERS, find_box_range};
 use broadcast_bitstream::annexb::iter_length_prefixed_nals;
-use broadcast_core::CencScheme;
+use broadcast_core::cenc::CencScheme;
 use test_harness::collect::Collected as Media;
 use transmux::CodecConfig;
 use transmux::cenc_decrypt::{CencDecryptStage, KeyMap};

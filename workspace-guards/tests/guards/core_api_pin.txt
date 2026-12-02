@@ -48,8 +48,6 @@ cenc::CencScheme::Cenc | Cenc
 cenc::CencScheme::from_four_cc | pub fn from_four_cc(four_cc: &[u8; FOURCC_LEN]) -> Option<Self>
 cenc::CencScheme::name | pub fn name(&self) -> &'static str
 cenc::CencScheme::to_four_cc | pub fn to_four_cc(&self) -> [u8; FOURCC_LEN]
-cenc::SCHEME_CBCS | pub const SCHEME_CBCS: [u8; FOURCC_LEN] = *b"cbcs"
-cenc::SCHEME_CENC | pub const SCHEME_CENC: [u8; FOURCC_LEN] = *b"cenc"
 cenc::impl | impl CencScheme
 damage::ByteRange | #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)] #[cfg_attr(feature = "serde", derive(serde::Serialize))] pub struct ByteRange
 damage::ByteRange::end | #[must_use] pub const fn end(self) -> u64
@@ -103,7 +101,6 @@ damage::DamagePolicy | #[non_exhaustive] #[derive(Debug, Clone, PartialEq, Eq)] 
 damage::DamagePolicy::admit | pub fn admit(&self, damage: Damage) -> Result<Damage, DamageError>
 damage::DamagePolicy::decision | #[must_use] pub fn decision(&self, damage: &Damage) -> Disposition
 damage::DamagePolicy::fail_on | #[must_use] pub fn fail_on(self, severity: Severity) -> Self
-damage::DamagePolicy::new | #[must_use] pub fn new() -> Self
 damage::DamagePolicy::set_kind | #[must_use] pub fn set_kind(mut self, kind: DamageKind, disposition: Disposition) -> Self
 damage::DamagePolicy::set_severity | #[must_use] pub fn set_severity(mut self, severity: Severity, disposition: Disposition) -> Self
 damage::Disposition | #[non_exhaustive] #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)] #[cfg_attr(feature = "serde", derive(serde::Serialize))] pub enum Disposition
@@ -277,7 +274,6 @@ stage::Instant::from_micros | pub const fn from_micros(micros: u64) -> Self
 stage::Instant::from_millis | pub const fn from_millis(millis: u64) -> Self
 stage::Instant::from_nanos | pub const fn from_nanos(nanos: u64) -> Self
 stage::Instant::saturating_add | pub fn saturating_add(self, duration: Duration) -> Self
-stage::Instant::saturating_add_nanos | pub const fn saturating_add_nanos(self, nanos: u64) -> Self
 stage::Instant::saturating_sub | pub const fn saturating_sub(self, other: Instant) -> Duration
 stage::Stage | pub trait Stage
 stage::Stage::Error | type Error
@@ -292,14 +288,6 @@ stage::Stage::poll | fn poll(&mut self) -> Option<Self::Out>
 stage::impl | #[cfg(feature = "std")] impl Instant
 stage::impl | impl Demand
 stage::impl | impl Instant
-timescale::MediaTime | #[derive(Debug, Clone, Copy)] #[cfg_attr(feature = "serde", derive(serde::Serialize))] pub struct MediaTime
-timescale::MediaTime::checked_add | #[must_use] pub fn checked_add(self, other: Self, rounding: Rounding) -> Option<Self>
-timescale::MediaTime::new | #[must_use] pub const fn new(ticks: i64, timescale: Timescale) -> Self
-timescale::MediaTime::rescale | #[must_use] pub fn rescale(self, to: Timescale, rounding: Rounding) -> Self
-timescale::MediaTime::ticks | #[must_use] pub const fn ticks(self) -> i64
-timescale::MediaTime::timescale | #[must_use] pub const fn timescale(self) -> Timescale
-timescale::MediaTime::to_duration | #[must_use] pub fn to_duration(self, rounding: Rounding) -> core::time::Duration
-timescale::MediaTime::to_micros | #[must_use] pub fn to_micros(self, rounding: Rounding) -> i64
 timescale::Rounding | #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)] #[non_exhaustive] pub enum Rounding
 timescale::Rounding::Ceil | Ceil
 timescale::Rounding::Floor | Floor
@@ -309,25 +297,16 @@ timescale::Rounding::name | pub fn name(&self) -> &'static str
 timescale::Timescale | #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)] #[cfg_attr(feature = "serde", derive(serde::Serialize))] #[cfg_attr(feature = "serde", serde(transparent))] pub struct Timescale(core::num::NonZeroU32)
 timescale::Timescale::MICROS | pub const MICROS: Self = crate::timescale!(crate::units::MICROS_PER_SEC as u32)
 timescale::Timescale::NANOS | pub const NANOS: Self = crate::timescale!(1_000_000_000)
-timescale::Timescale::as_u64 | #[must_use] pub const fn as_u64(self) -> u64
 timescale::Timescale::from_nonzero | #[must_use] pub const fn from_nonzero(value: core::num::NonZeroU32) -> Self
 timescale::Timescale::get | #[must_use] pub const fn get(self) -> u32
 timescale::Timescale::new | #[must_use] pub const fn new(value: u32) -> Option<Self>
 timescale::Timescale::try_new | pub fn try_new(value: u32) -> Result<Self, InvalidValue>
 timescale::cmp_ticks | #[must_use] pub fn cmp_ticks(a: i64, a_ts: Timescale, b: i64, b_ts: Timescale) -> core::cmp::Ordering
 timescale::from_duration | #[must_use] pub fn from_duration(duration: core::time::Duration, timescale: Timescale, rounding: Rounding) -> u64
-timescale::from_micros | #[must_use] pub fn from_micros(us: i128, timescale: Timescale, rounding: Rounding) -> i128
-timescale::impl | impl Eq for MediaTime
 timescale::impl | impl From<Timescale> for core::num::NonZeroU32
-timescale::impl | impl From<Timescale> for i128
 timescale::impl | impl From<Timescale> for u32
 timescale::impl | impl From<Timescale> for u64
-timescale::impl | impl From<Timescale> for usize
 timescale::impl | impl From<core::num::NonZeroU32> for Timescale
-timescale::impl | impl MediaTime
-timescale::impl | impl Ord for MediaTime
-timescale::impl | impl PartialEq for MediaTime
-timescale::impl | impl PartialOrd for MediaTime
 timescale::impl | impl Rounding
 timescale::impl | impl Timescale
 timescale::impl | impl TryFrom<u32> for Timescale
@@ -338,7 +317,6 @@ timescale::rescale | #[must_use] pub fn rescale(ticks: i128, from: Timescale, to
 timescale::rescale_i64 | #[must_use] pub fn rescale_i64(ticks: i64, from: Timescale, to: Timescale, rounding: Rounding) -> i64
 timescale::rescale_u64 | #[must_use] pub fn rescale_u64(ticks: u64, from: Timescale, to: Timescale, rounding: Rounding) -> u64
 timescale::to_duration | #[must_use] pub fn to_duration(ticks: u64, timescale: Timescale, rounding: Rounding) -> core::time::Duration
-timescale::to_micros | #[must_use] pub fn to_micros(ticks: i128, timescale: Timescale, rounding: Rounding) -> i128
 traits::Parse | pub trait Parse<'a>: Sized
 traits::Parse::Error | type Error
 traits::Parse::parse | fn parse(bytes: &'a [u8]) -> Result<Self, Self::Error>
@@ -360,7 +338,6 @@ units::NANOS_PER_MICRO | pub const NANOS_PER_MICRO: u64 = 1_000
 units::NANOS_PER_MILLI | pub const NANOS_PER_MILLI: u64 = NANOS_PER_MICRO * MICROS_PER_MILLI
 units::NANOS_PER_SEC | pub const NANOS_PER_SEC: u64 = NANOS_PER_MILLI * MILLIS_PER_SEC
 units::gcd | pub fn gcd(mut a: u64, mut b: u64) -> u64
-use | pub use cenc::CencScheme
 use | pub use traits::{Parse, ParsePrefix, Serialize}
 wire::FOURCC_LEN | pub const FOURCC_LEN: usize = core::mem::size_of::<u32>()
 wire::Reader | #[derive(Debug, Clone)] pub struct Reader<'a>

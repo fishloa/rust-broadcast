@@ -1841,7 +1841,7 @@ mod tests {
         let manifest = manifest(&route);
         assert!(manifest.is_live);
         assert_eq!(
-            manifest.timescale.as_u64(),
+            u64::from(manifest.timescale),
             broadcast_smooth::SMOOTH_TIMESCALE
         );
         let kinds: Vec<StreamType> = manifest.streams.iter().map(|s| s.stream_type).collect();

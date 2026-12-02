@@ -245,7 +245,7 @@ impl DashifIngestSession {
     pub fn new(config: DashifIngestConfig) -> Self {
         Self {
             config,
-            damage_policy: DamagePolicy::new(),
+            damage_policy: DamagePolicy::default(),
             grouping: None,
             rep_order: Vec::new(),
             reps: HashMap::new(),
@@ -969,7 +969,7 @@ mod tests {
     #[test]
     fn a_fail_policy_stops_the_request_with_the_report() {
         let mut s = DashifIngestSession::new(ingest_config()).with_damage_policy(
-            broadcast_core::damage::DamagePolicy::new().fail_on(Severity::Informational),
+            broadcast_core::damage::DamagePolicy::default().fail_on(Severity::Informational),
         );
         match s.feed(
             IngestObject {

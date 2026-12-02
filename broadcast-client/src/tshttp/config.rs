@@ -119,7 +119,7 @@ impl Config {
             ts_demux: bounds.ts_demux,
             rtp: bounds.rtp,
             rtp_align_held_samples: bounds.rtp_align_held_samples,
-            damage_policy: broadcast_core::damage::DamagePolicy::new(),
+            damage_policy: broadcast_core::damage::DamagePolicy::default(),
             max_reconnect_attempts: bounds.max_reconnect_attempts,
             max_retry_after: timings.max_retry_after,
             read_ahead_slice: timings.read_ahead_slice,

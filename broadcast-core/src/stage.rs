@@ -95,8 +95,8 @@ impl Instant {
 
     /// Construct from a raw nanosecond count: the whole microsecond the
     /// reading falls in, rounded **up**, so the result never precedes the
-    /// instant it names (the same rounding [`saturating_add_nanos`](Self::saturating_add_nanos)
-    /// and [`from_instant`](Self::from_instant) use).
+    /// instant it names (the same rounding
+    /// [`from_instant`](Self::from_instant) uses).
     pub const fn from_nanos(nanos: u64) -> Self {
         Instant(nanos.div_ceil(NANOS_PER_MICRO))
     }
@@ -137,13 +137,6 @@ impl Instant {
     /// `self - other`, saturating at zero instead of underflowing.
     pub const fn saturating_sub(self, other: Instant) -> Duration {
         Duration::from_micros(self.0.saturating_sub(other.0))
-    }
-
-    /// `self + nanos`, in nanoseconds: the result is the whole microsecond
-    /// the nanosecond reading falls in (rounded up), saturating at `u64::MAX`.
-    pub const fn saturating_add_nanos(self, nanos: u64) -> Self {
-        let micros = nanos.div_ceil(NANOS_PER_MICRO);
-        Instant(self.0.saturating_add(micros))
     }
 
     /// `self + span`, rounded up to the whole microsecond the span ends in (a
@@ -424,10 +417,6 @@ mod tests {
             Instant::from_micros(110)
         );
         assert_eq!(
-            Instant::from_micros(10).saturating_add_nanos(2_000),
-            Instant::from_micros(12)
-        );
-        assert_eq!(
             Instant::from_micros(10).saturating_sub(Instant::from_micros(4)),
             Duration::from_micros(6)
         );
@@ -645,8 +634,10 @@ mod tests {
         );
 
         // Adding past u64::MAX saturates rather than wrapping/panicking.
-        assert_eq!(big.saturating_add_nanos(10), Instant::from_micros(u64::MAX));
-        assert_eq!(zero.saturating_add_nanos(10), Instant::from_micros(1));
+        assert_eq!(
+            big.saturating_add(Duration::from_nanos(10)),
+            Instant::from_micros(u64::MAX)
+        );
 
         // Duration-based saturating_add, including a Duration whose
         // nanoseconds exceed u64::MAX.

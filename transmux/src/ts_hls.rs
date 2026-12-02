@@ -180,7 +180,7 @@ fn segment_duration(anchor_ticks: u64, ts_scale: Timescale) -> (Duration, u32) {
         + denom / u128::from(ROUNDING_DIVISOR))
         / denom;
     let duration = Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX));
-    let ceil_secs = anchor_ticks.div_ceil(ts_scale.as_u64()) as u32;
+    let ceil_secs = anchor_ticks.div_ceil(u64::from(ts_scale)) as u32;
     (duration, ceil_secs)
 }
 

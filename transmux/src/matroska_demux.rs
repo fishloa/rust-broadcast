@@ -667,7 +667,7 @@ impl MatroskaDemux {
             resolved: false,
             next_track_id: 1,
             poisoned: None,
-            damage_policy: DamagePolicy::new(),
+            damage_policy: DamagePolicy::default(),
         };
         if let Err(err) = demux.pump() {
             demux.poisoned = Some(err);

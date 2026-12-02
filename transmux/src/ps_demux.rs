@@ -304,7 +304,7 @@ impl StreamingPsDemux {
             state: DemuxState::new(limits),
             finished: false,
             fed: 0,
-            damage_policy: DamagePolicy::new(),
+            damage_policy: DamagePolicy::default(),
         }
     }
 

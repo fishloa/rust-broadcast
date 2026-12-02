@@ -22,7 +22,7 @@
 //! compile this test rather than skipping it.
 #![cfg(feature = "cenc")]
 
-use broadcast_core::CencScheme;
+use broadcast_core::cenc::CencScheme;
 use isobmff::cenc::TrackEncryptionBox;
 use std::collections::BTreeMap;
 use std::path::PathBuf;

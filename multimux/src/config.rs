@@ -1867,7 +1867,7 @@ impl DamagePolicyConfig {
             DamageKindConfig::TrackDropped => DamageKind::TrackDropped,
             DamageKindConfig::LimitReached => DamageKind::LimitReached,
         };
-        let mut policy = broadcast_core::damage::DamagePolicy::new()
+        let mut policy = broadcast_core::damage::DamagePolicy::default()
             .set_severity(Severity::Informational, disposition(self.informational))
             .set_severity(Severity::Degraded, disposition(self.degraded));
         for (k, d) in &self.kinds {

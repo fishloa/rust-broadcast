@@ -861,7 +861,7 @@ impl SmoothClient {
                 .map(|c| (c.1, s.timescale))
         });
         let half = last.map_or(micros(self.config.refresh_max), |(d, ts)| {
-            d.saturating_mul(MICROS_PER_SEC) / ts.as_u64() / REFRESH_DIVISOR
+            d.saturating_mul(MICROS_PER_SEC) / u64::from(ts) / REFRESH_DIVISOR
         });
         half.clamp(
             micros(self.config.refresh_min),

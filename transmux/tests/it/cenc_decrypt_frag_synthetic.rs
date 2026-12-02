@@ -7,7 +7,7 @@
 //! `ts/h264/main.ts` fixture, then patched at the box level where a specific
 //! (malformed or unusual) fragment shape is the subject under test.
 #![cfg(feature = "cenc")]
-use broadcast_core::CencScheme;
+use broadcast_core::cenc::CencScheme;
 use isobmff::movie_fragment::MovieFragmentBox;
 use isobmff::movie_fragment::TrackFragmentRunBox;
 use test_harness::collect::CollectedSelectExt;

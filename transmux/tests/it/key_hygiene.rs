@@ -3,7 +3,7 @@
 //! drops.
 #![cfg(feature = "cenc")]
 
-use broadcast_core::CencScheme;
+use broadcast_core::cenc::CencScheme;
 use transmux::KeyMap;
 use transmux::cenc_encrypt::CencEncryptStage;
 use transmux::{EncryptConfig, SubsamplePolicy};

@@ -24,7 +24,7 @@ use crate::timing::availability::{
     init_available_from, segment_available_from_ticks, segment_available_until_ticks,
     ticks_to_micros,
 };
-use broadcast_core::timescale::{Rounding, Timescale, from_micros};
+use broadcast_core::timescale::{Rounding, Timescale, rescale};
 use broadcast_dash::error::Unsupported;
 use broadcast_dash::inherit::{ListInfo, ResolvedMulti, SegmentInfo, TemplateInfo};
 use broadcast_dash::template::{self, TemplateError, TemplateFault, TemplateUse};
@@ -80,7 +80,8 @@ fn micros_to_timestamp(us: i128) -> Timestamp {
 }
 
 fn us_to_ticks_ceil(us: i128, timescale: Timescale) -> u64 {
-    u64::try_from(from_micros(us.max(0), timescale, Rounding::Ceil)).unwrap_or(u64::MAX)
+    let ticks = rescale(us.max(0), Timescale::MICROS, timescale, Rounding::Ceil);
+    u64::try_from(ticks).unwrap_or(u64::MAX)
 }
 
 /// What a dynamic MPD adds to the plan.
@@ -359,7 +360,7 @@ impl SegmentPlan {
             (Kind::Timeline(idx), cap)
         } else if let Some(d) = m.duration {
             let mut count = pd_us.map(|dur| {
-                let num = dur.saturating_mul(i128::from(ts));
+                let num = dur.saturating_mul(i128::from(ts.get()));
                 let den = i128::from(d).saturating_mul(MICROS);
                 let c = num.div_euclid(den) + i128::from(num.rem_euclid(den) != 0);
                 u64::try_from(c).unwrap_or(u64::MAX)

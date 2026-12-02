@@ -97,7 +97,7 @@ fn a_clean_interleaved_stream_reports_nothing() {
 fn the_fail_policy_ends_the_session_with_the_same_report() {
     let mut client = ClientSession::new(
         crate::support::client_config()
-            .with_damage_policy(DamagePolicy::new().fail_on(Severity::Degraded)),
+            .with_damage_policy(DamagePolicy::default().fail_on(Severity::Degraded)),
     )
     .expect("client");
     let (first, second) = frames();

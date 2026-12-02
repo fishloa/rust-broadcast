@@ -277,7 +277,7 @@ impl<'m> DecodeCursor<'m> {
         }
         Self {
             samples: &track.samples,
-            timescale: i128::from(track.spec.timescale),
+            timescale: i128::from(track.spec.timescale.get()),
             next: 0,
             decode,
         }
@@ -557,7 +557,11 @@ pub const fn ps_limits() -> transmux::PsDemuxLimits {
 /// A whole small fixture in memory is fine **here only**: this crate is a test
 /// harness. The stage itself never holds the input.
 pub fn media_from_ps(bytes: &[u8], chunk: usize) -> Result<Collected, transmux::Error> {
-    media_from_ps_with_policy(bytes, chunk, broadcast_core::damage::DamagePolicy::new())
+    media_from_ps_with_policy(
+        bytes,
+        chunk,
+        broadcast_core::damage::DamagePolicy::default(),
+    )
 }
 
 /// [`media_from_ps`] with the caller's damage policy, so a test can drive the
@@ -609,7 +613,7 @@ pub fn media_from_ts_with_afd(
         bytes,
         chunk,
         afd,
-        broadcast_core::damage::DamagePolicy::new(),
+        broadcast_core::damage::DamagePolicy::default(),
     )
 }
 
@@ -728,7 +732,11 @@ pub fn media_from_flv_chunked(
     bytes: &[u8],
     chunk: usize,
 ) -> Result<Collected, transmux::flv::FlvError> {
-    media_from_flv_with_policy(bytes, chunk, broadcast_core::damage::DamagePolicy::new())
+    media_from_flv_with_policy(
+        bytes,
+        chunk,
+        broadcast_core::damage::DamagePolicy::default(),
+    )
 }
 
 /// [`media_from_flv_chunked`] with the caller's damage policy, so a test can
@@ -1298,7 +1306,7 @@ pub fn plan_from_media(media: &Collected) -> Result<isobmff::plan::OwnedPlan, tr
 /// A whole small fixture in memory is fine **here only**: this crate is a test
 /// harness. The stage itself never holds the input.
 pub fn media_from_matroska(bytes: &[u8], mode: CollectMode) -> Result<Collected, transmux::Error> {
-    media_from_matroska_with_policy(bytes, mode, broadcast_core::damage::DamagePolicy::new())
+    media_from_matroska_with_policy(bytes, mode, broadcast_core::damage::DamagePolicy::default())
 }
 
 /// [`media_from_matroska`] with the caller's damage policy, so a test can drive

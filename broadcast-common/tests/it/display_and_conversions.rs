@@ -73,11 +73,8 @@ fn a_timescale_converts_to_each_wider_integer() {
     assert_eq!(timescale.to_string(), "90000");
     assert_eq!(format!("{timescale:?}"), "90000");
     assert_eq!(u64::from(timescale), 90_000);
-    assert_eq!(i128::from(timescale), 90_000);
-    assert_eq!(usize::from(timescale), 90_000);
     assert_eq!(u32::from(timescale), 90_000);
-    assert_eq!(timescale.as_u64(), 90_000);
-    assert_eq!(Timescale::try_new(48_000).map(usize::from), Ok(48_000));
+    assert_eq!(Timescale::try_new(48_000).map(u64::from), Ok(48_000));
 }
 
 #[test]

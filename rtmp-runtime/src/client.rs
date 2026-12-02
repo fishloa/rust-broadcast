@@ -174,7 +174,7 @@ impl RtmpClientConfig {
             stream_key: String::new(),
             tc_url: None,
             limits,
-            damage_policy: broadcast_core::damage::DamagePolicy::new(),
+            damage_policy: broadcast_core::damage::DamagePolicy::default(),
         }
     }
 }

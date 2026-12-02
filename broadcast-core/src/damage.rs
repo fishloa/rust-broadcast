@@ -503,7 +503,7 @@ crate::impl_spec_display!(Disposition);
 /// ```
 /// use broadcast_core::damage::{Damage, DamageKind, DamagePolicy, Severity};
 ///
-/// let policy = DamagePolicy::new().fail_on(Severity::Degraded);
+/// let policy = DamagePolicy::default().fail_on(Severity::Degraded);
 /// let report = Damage::new(DamageKind::MediaUnitDropped, Severity::Degraded, "PES packet");
 /// assert!(policy.admit(report).is_err());
 /// let quiet = Damage::new(DamageKind::MetadataSkipped, Severity::Informational, "tag");
@@ -529,12 +529,6 @@ impl Default for DamagePolicy {
 }
 
 impl DamagePolicy {
-    /// Every severity reports, fails on nothing (the default).
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// Set what every report of `severity` means.
     #[must_use]
     pub fn set_severity(mut self, severity: Severity, disposition: Disposition) -> Self {
@@ -694,7 +688,7 @@ mod tests {
 
     #[test]
     fn the_default_policy_reports_everything() {
-        let policy = DamagePolicy::new();
+        let policy = DamagePolicy::default();
         for severity in [Severity::Informational, Severity::Degraded] {
             let damage = Damage::new(DamageKind::MediaUnitDropped, severity, "unit");
             assert_eq!(policy.decision(&damage), Disposition::Report);
@@ -704,7 +698,7 @@ mod tests {
 
     #[test]
     fn failing_on_a_severity_stops_with_the_same_report() {
-        let policy = DamagePolicy::new().fail_on(Severity::Degraded);
+        let policy = DamagePolicy::default().fail_on(Severity::Degraded);
         let damage = dropped();
         let error = policy.admit(damage.clone()).expect_err("degraded fails");
         assert_eq!(error.damage(), &damage);
@@ -713,14 +707,15 @@ mod tests {
 
     #[test]
     fn a_kind_override_beats_the_severity_setting() {
-        let policy = DamagePolicy::new()
+        let policy = DamagePolicy::default()
             .fail_on(Severity::Degraded)
             .set_kind(DamageKind::MediaUnitDropped, Disposition::Report);
         let damage = dropped();
         assert_eq!(policy.decision(&damage), Disposition::Report);
         assert!(policy.admit(damage).is_ok());
 
-        let reverse = DamagePolicy::new().set_kind(DamageKind::MetadataSkipped, Disposition::Fail);
+        let reverse =
+            DamagePolicy::default().set_kind(DamageKind::MetadataSkipped, Disposition::Fail);
         let quiet = Damage::new(DamageKind::MetadataSkipped, Severity::Informational, "tag");
         assert!(reverse.admit(quiet).is_err());
     }
@@ -810,7 +805,7 @@ mod tests {
 
     #[test]
     fn damage_and_policy_are_cloneable_plain_data() {
-        let policy = DamagePolicy::new().fail_on(Severity::Degraded);
+        let policy = DamagePolicy::default().fail_on(Severity::Degraded);
         assert_eq!(policy.clone(), policy);
         let damage = dropped();
         assert_eq!(damage.clone(), damage);

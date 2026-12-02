@@ -1024,7 +1024,7 @@ mod tests {
 
     #[test]
     fn the_27mhz_conversions_use_the_shared_pcr_clock() {
-        assert_eq!(PCR_TIMESCALE.as_u64(), PCR_HZ);
+        assert_eq!(u64::from(PCR_TIMESCALE), PCR_HZ);
         assert_eq!(PCR_HZ, 27_000_000);
         assert_eq!(raw_27mhz(PCR_HZ as i64, PCR_TIMESCALE), i128::from(PCR_HZ));
         assert_eq!(

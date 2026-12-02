@@ -19,7 +19,7 @@
 
 use alloc::collections::BTreeMap;
 
-use broadcast_core::timescale::{Rounding, Timescale, from_micros, to_micros};
+use broadcast_core::timescale::{Rounding, Timescale, rescale};
 
 use crate::{Sample, TrackId, TrackSpec};
 
@@ -46,7 +46,7 @@ pub struct Stitcher {
 /// Uses `broadcast_core::timescale` so the conversion lives in one place;
 /// `us_to_ticks_agrees_with_the_old_arithmetic` pins the rounding.
 fn us_to_ticks(us: i128, timescale: Timescale) -> i64 {
-    let ticks = from_micros(us, timescale, Rounding::Nearest);
+    let ticks = rescale(us, Timescale::MICROS, timescale, Rounding::Nearest);
     i64::try_from(ticks.clamp(i128::from(i64::MIN), i128::from(i64::MAX))).unwrap_or(0)
 }
 
@@ -85,8 +85,13 @@ impl Stitcher {
                 self.pending = false;
                 let stitch = self.tracks.values().filter_map(|t| t.end_us).max();
                 if let Some(stitch) = stitch {
-                    self.offset_us =
-                        stitch - to_micros(i128::from(first), timescale, Rounding::TowardZero);
+                    self.offset_us = stitch
+                        - rescale(
+                            i128::from(first),
+                            timescale,
+                            Timescale::MICROS,
+                            Rounding::TowardZero,
+                        );
                     self.generation += 1;
                 }
             }
@@ -104,7 +109,12 @@ impl Stitcher {
             if let Some(dts) = sample.timing.and_then(|t| t.dts()) {
                 let dur = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
                 let end = dts.saturating_add(i64::from(dur));
-                clock.end_us = Some(to_micros(i128::from(end), timescale, Rounding::TowardZero));
+                clock.end_us = Some(rescale(
+                    i128::from(end),
+                    timescale,
+                    Timescale::MICROS,
+                    Rounding::TowardZero,
+                ));
             }
         }
     }

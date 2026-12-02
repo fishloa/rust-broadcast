@@ -45,7 +45,6 @@ pub mod traits;
 pub mod units;
 pub mod wire;
 
-pub use cenc::CencScheme;
 pub use traits::{Parse, ParsePrefix, Serialize};
 
 /// Generate a [`core::fmt::Display`] impl for a spec/field enum that delegates

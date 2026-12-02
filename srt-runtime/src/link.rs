@@ -171,7 +171,7 @@ impl CallerParams {
             arq,
             key_refresh_seed: Zeroizing::new(key_refresh_seed),
             payload_admits: admits_every_payload,
-            damage_policy: DamagePolicy::new(),
+            damage_policy: DamagePolicy::default(),
             drift_us: INITIAL_DRIFT_US,
             max_bw: MaxBwConfig::default(),
             km_refresh_thresholds: KmRefreshThresholds::RECOMMENDED,

@@ -318,7 +318,7 @@ fn damaged_files_reach_the_caller_as_damage_reports_and_can_stop_it() {
         let mut reader = RangeReader::new(
             ReaderConfig::new(test_harness::isobmff_limits())
                 .with_order(SampleOrder::File)
-                .with_damage_policy(DamagePolicy::new().fail_on(Severity::Degraded)),
+                .with_damage_policy(DamagePolicy::default().fail_on(Severity::Degraded)),
             MIN_FETCH,
         );
         let mut server = Server {

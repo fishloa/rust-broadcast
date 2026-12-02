@@ -25,7 +25,7 @@
 //!   `SAMPLE-AES-CTR`, RFC 8216bis §4.4.4.4). HLS playlist syntax lives in
 //!   the `broadcast-hls` crate
 //!   (issue #878), but both crates name the scheme with the *same*
-//!   [`broadcast_core::CencScheme`], so no conversion is needed.
+//!   [`broadcast_core::cenc::CencScheme`], so no conversion is needed.
 //!
 //! Run it with:
 //!
@@ -63,7 +63,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(feature = "cenc")]
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    use broadcast_core::CencScheme;
+    use broadcast_core::cenc::CencScheme;
     use broadcast_hls::cenc_ext_x_key;
     use transmux::{
         CencEncryptStage, CmafMuxStage, DashPackager, EncryptConfig, FragmentCut, IvGen,

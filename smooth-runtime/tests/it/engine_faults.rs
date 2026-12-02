@@ -459,7 +459,7 @@ fn the_fail_policy_ends_the_damaged_fragment_session_with_the_same_report() {
         test_harness::limits::smooth_tuning(),
     )
     .with_damage_policy(
-        broadcast_core::damage::DamagePolicy::new()
+        broadcast_core::damage::DamagePolicy::default()
             .fail_on(broadcast_core::damage::Severity::Degraded),
     );
     let mut host = av_host(config);

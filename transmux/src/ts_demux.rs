@@ -565,7 +565,7 @@ const AAC_SAMPLES_PER_FRAME: u32 = 1024;
 /// access unit that followed (r04-W48/W50 review). No real frame rate is below
 /// 1 fps, so a second is a generous ceiling that still excludes every gap,
 /// splice and clock jump this is meant to reject.
-const MAX_FRAME_PERIOD_TICKS: u64 = VIDEO_TIMESCALE.as_u64();
+const MAX_FRAME_PERIOD_TICKS: u64 = VIDEO_TIMESCALE.get() as u64;
 
 /// How many recent inter-access-unit steps
 /// [`StreamState::recent_steps`] keeps for the median estimate. Five is the
@@ -1123,7 +1123,7 @@ pub(crate) fn mpeg_audio_config(first: &MpegAudioFrameHeader, is_mpeg2: bool) ->
 pub(crate) fn audio_discontinuity_threshold_90k(sample_rate: Timescale) -> i128 {
     let one_sample_period =
         u128::from(VIDEO_TIMESCALE.get()).div_ceil(u128::from(sample_rate.get())) as i128;
-    let ms_bound = (i128::from(VIDEO_TIMESCALE) * AUDIO_REANCHOR_THRESHOLD_MS)
+    let ms_bound = (i128::from(VIDEO_TIMESCALE.get()) * AUDIO_REANCHOR_THRESHOLD_MS)
         / i128::from(broadcast_core::units::MILLIS_PER_SEC);
     ms_bound.max(one_sample_period * MIN_THRESHOLD_SAMPLE_PERIODS)
 }
@@ -2551,8 +2551,9 @@ fn emit_audio_au(
         None => true,
         Some(seed) => {
             let expected_dts_uw = seed.anchor_dts_uw
-                + ((seed.ticks_since_anchor + lead_ticks) as i128 * i128::from(VIDEO_TIMESCALE))
-                    / i128::from(sample_rate);
+                + ((seed.ticks_since_anchor + lead_ticks) as i128
+                    * i128::from(VIDEO_TIMESCALE.get()))
+                    / i128::from(sample_rate.get());
             (dts_uw - expected_dts_uw).abs() > audio_discontinuity_threshold_90k(sample_rate)
         }
     };
@@ -5069,7 +5070,7 @@ impl StreamingTsDemux {
             strict_pmt_order: false,
             limits,
             backlog_estimate: 0,
-            damage_policy: DamagePolicy::new(),
+            damage_policy: DamagePolicy::default(),
         }
     }
 

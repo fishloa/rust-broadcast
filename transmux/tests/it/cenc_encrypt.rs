@@ -37,8 +37,8 @@
 use test_harness::collect::CollectedSelectExt;
 use transmux::TrackId;
 
-use broadcast_core::CencScheme;
 use broadcast_core::Serialize;
+use broadcast_core::cenc::CencScheme;
 use broadcast_core::stage::Stage;
 use bytes::Bytes;
 use test_harness::collect::Collected as Media;

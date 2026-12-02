@@ -621,7 +621,7 @@ fn concat_and_snap_honour_a_genuine_tfdt_gap() {
 #[test]
 fn concat_rebases_unrelated_timelines_onto_the_join() {
     // a: a "programme" 10 hours into its own broadcast day (90 kHz ticks).
-    let ten_hours_ticks: u64 = 10 * 3600 * TIMESCALE.as_u64();
+    let ten_hours_ticks: u64 = 10 * 3600 * u64::from(TIMESCALE);
     let a = media_of(video_track(1, 0xA0, 5, 3000, 5), ten_hours_ticks);
     // b: an independently-demuxed asset anchored at 0 — its own file's
     // clock, unrelated to `a`'s.

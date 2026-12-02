@@ -563,7 +563,7 @@ struct ReprInfo<'a> {
     lang: Option<String>,
     /// The track's [`crate::TrackProtection::scheme`], if protected
     /// (issue #564) — drives the auto-derived "common" `ContentProtection`.
-    encryption_scheme: Option<broadcast_core::CencScheme>,
+    encryption_scheme: Option<broadcast_core::cenc::CencScheme>,
     /// The track's [`isobmff::cenc::TrackEncryptionBox::default_kid`], if
     /// protected (issue #564).
     encryption_kid: Option<[u8; KEY_ID_LEN]>,
@@ -715,7 +715,7 @@ impl DashPackager {
         let bandwidth = if total_duration > 0 {
             let bits_times_ts = total_bytes
                 .saturating_mul(u8::BITS as u64)
-                .saturating_mul(timescale.as_u64());
+                .saturating_mul(u64::from(timescale));
             div_round(bits_times_ts, total_duration)
         } else {
             0
@@ -936,7 +936,7 @@ impl DashPackager {
                 .map(|r| {
                     r.total_duration
                         .saturating_mul(broadcast_core::units::MILLIS_PER_SEC)
-                        .div_ceil(r.timescale.as_u64())
+                        .div_ceil(u64::from(r.timescale))
                 })
                 .max()
                 .unwrap_or(0);
@@ -1423,7 +1423,7 @@ fn track_slices(summary: &TrackSummary<'_>) -> Vec<SegmentSlice> {
 /// `ticks` in `timescale` as a [`Duration`], rounded down.
 fn duration_from_ticks(ticks: u64, timescale: Timescale) -> Duration {
     let nanos = u128::from(ticks).saturating_mul(broadcast_core::units::NANOS_PER_SEC as u128)
-        / u128::from(timescale.as_u64());
+        / u128::from(u64::from(timescale));
     Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))
 }
 
@@ -1459,7 +1459,7 @@ fn frame_rate_from_segments(
     if avg == 0 {
         return None;
     }
-    let num = timescale.as_u64();
+    let num = u64::from(timescale);
     let den = avg;
     let g = broadcast_core::units::gcd(num, den);
     Some(format!("{}/{}", num / g, den / g))

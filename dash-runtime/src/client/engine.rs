@@ -393,7 +393,7 @@ impl DashClientConfig {
             mpd_url,
             dash,
             limits,
-            damage_policy: broadcast_core::damage::DamagePolicy::new(),
+            damage_policy: broadcast_core::damage::DamagePolicy::default(),
         }
     }
 

@@ -892,7 +892,7 @@ fn every_cell_publishes_its_damage_report() {
 /// the stop carries that same report.
 #[test]
 fn a_failing_policy_stops_at_the_first_degraded_report() {
-    let policy = DamagePolicy::new().fail_on(Severity::Degraded);
+    let policy = DamagePolicy::default().fail_on(Severity::Degraded);
     let mut violations = Vec::new();
     for format in Format::ALL {
         let (bytes, clean_outcome) = clean(format);

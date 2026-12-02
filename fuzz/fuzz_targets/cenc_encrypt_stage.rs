@@ -4,7 +4,7 @@ use broadcast_core::stage::{Instant, Stage};
 use libfuzzer_sys::fuzz_target;
 use transmux::cenc_encrypt::{CencEncryptStage, EncryptConfig, IvGen, SubsamplePolicy};
 use transmux::mux_stage::MuxInput;
-use broadcast_core::CencScheme;
+use broadcast_core::cenc::CencScheme;
 use transmux::{CodecConfig, Sample, TrackId, TrackSpec};
 
 // Fuzz the per-sample CENC encrypt stage: arbitrary track configuration,

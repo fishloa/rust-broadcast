@@ -20,7 +20,7 @@ use std::path::PathBuf;
 use test_harness::collect::CollectedSelectExt;
 use transmux::TrackId;
 
-use broadcast_core::CencScheme;
+use broadcast_core::cenc::CencScheme;
 use broadcast_core::{Parse, Serialize};
 use isobmff::cenc::{
     ProtectionSchemeInfoBox, SampleAuxInfoOffsetsBox, SampleAuxInfoSizesBox, SampleEncryptionBox,

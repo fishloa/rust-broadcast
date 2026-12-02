@@ -131,7 +131,7 @@ impl SrtSocketConfig {
         SrtSocketConfig {
             handshake,
             io,
-            damage_policy: DamagePolicy::new(),
+            damage_policy: DamagePolicy::default(),
         }
     }
 
@@ -3138,7 +3138,7 @@ mod adapter_tests {
             udp,
             config,
             io: crate::test_support::io_config(),
-            damage_policy: DamagePolicy::new(),
+            damage_policy: DamagePolicy::default(),
             cookie_keys: CookieKeys::new(
                 Instant::now(),
                 crate::test_support::DEFAULT_COOKIE_KEY_ROTATION,

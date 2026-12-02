@@ -750,7 +750,7 @@ impl HlsClientConfig {
             isobmff_limits,
             limits,
             ts_demux,
-            damage_policy: broadcast_core::damage::DamagePolicy::new(),
+            damage_policy: broadcast_core::damage::DamagePolicy::default(),
             segment_duration_tolerance: None,
             max_queued_output_bytes,
             bounds,

@@ -1730,7 +1730,7 @@ pub struct SchemeTypeBox {
 
 impl SchemeTypeBox {
     /// The registered restricted scheme type, or `Other` for a protection
-    /// scheme ([`broadcast_core::CencScheme`]) or a scheme from a document this crate does not
+    /// scheme ([`broadcast_core::cenc::CencScheme`]) or a scheme from a document this crate does not
     /// hold.
     #[must_use]
     pub fn restricted_scheme(&self) -> crate::registered::RestrictedSchemeType {

@@ -1117,7 +1117,7 @@ mod tests {
                     duration: period.duration,
                     start_number: template.multi.start_number.expect("startNumber"),
                     presentation_time_offset: template.multi.base.presentation_time_offset,
-                    timescale: template.multi.base.timescale.expect("timescale").as_u64(),
+                    timescale: u64::from(template.multi.base.timescale.expect("timescale")),
                     template_duration: template.multi.duration.unwrap_or_default(),
                 }
             })

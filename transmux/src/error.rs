@@ -406,7 +406,7 @@ pub enum Error {
         max: u8,
     },
 
-    /// A CENC protection scheme ([`CencScheme`](broadcast_core::CencScheme))
+    /// A CENC protection scheme ([`CencScheme`](broadcast_core::cenc::CencScheme))
     /// this crate has no cipher implementation for was handed to the encrypt
     /// or decrypt path.
     ///
@@ -421,7 +421,7 @@ pub enum Error {
     #[non_exhaustive]
     UnsupportedCencScheme {
         /// The scheme that could not be applied.
-        scheme: broadcast_core::CencScheme,
+        scheme: broadcast_core::cenc::CencScheme,
     },
 
     /// A [`CencEncryptStage`](crate::cenc_encrypt::CencEncryptStage) or

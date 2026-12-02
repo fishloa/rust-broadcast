@@ -762,7 +762,7 @@ pub struct WallSkewExceeded {
 /// SR's own instant to any AU on the same RTP clock). `None` when the distance
 /// is not representable.
 fn wall_seconds(anchor: &SrAnchor, clock_rate: Timescale, au_unwrapped_ts: u64) -> Option<f64> {
-    let rate = i128::from(clock_rate);
+    let rate = i128::from(clock_rate.get());
     if rate == 0 {
         return None;
     }

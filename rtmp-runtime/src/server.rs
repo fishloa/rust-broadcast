@@ -212,7 +212,7 @@ impl RtmpServerConfig {
             peer_bandwidth,
             expected_stream_key: None,
             limits,
-            damage_policy: broadcast_core::damage::DamagePolicy::new(),
+            damage_policy: broadcast_core::damage::DamagePolicy::default(),
         }
     }
 

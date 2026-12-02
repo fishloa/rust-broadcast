@@ -8,6 +8,13 @@
 
 ### Breaking
 
+- 1.0 review, removals: `timescale::MediaTime` (no user), the free
+  `timescale::to_micros`/`from_micros` (use `rescale` with
+  `Timescale::MICROS`), `Timescale::as_u64` (use `u64::from`), `From<Timescale>`
+  for `i128` and `usize`, `stage::Instant::saturating_add_nanos`,
+  `damage::DamagePolicy::new` (use `DamagePolicy::default()`) and the root
+  `CencScheme` re-export (import `cenc::CencScheme`) are deleted;
+  `cenc::SCHEME_CENC`/`SCHEME_CBCS` are private (use `CencScheme::to_four_cc`).
 - `timescale::MICROS_PER_SECOND` is deleted: `units::MICROS_PER_SEC` is the one microseconds-per-second constant (#4560).
 
 - `len` no longer re-exports `BufferTooShort`, `FieldOverflow` or `OutputBufferTooSmall`; import them from `error`.

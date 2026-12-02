@@ -357,7 +357,7 @@ pub struct SmoothLimits {
 
 /// The Smooth default manifest time scale — 10 MHz (100 ns ticks),
 /// `SmoothStreamingMedia@TimeScale` (§2.2.2.1).
-pub const SMOOTH_TIMESCALE: u64 = SMOOTH_DEFAULT_TIMESCALE.as_u64();
+pub const SMOOTH_TIMESCALE: u64 = SMOOTH_DEFAULT_TIMESCALE.get() as u64;
 
 /// The Smooth default manifest time scale as a [`Timescale`]: the value an
 /// absent `SmoothStreamingMedia@TimeScale` resolves to.
