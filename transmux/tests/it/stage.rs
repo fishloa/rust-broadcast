@@ -44,7 +44,6 @@
 //!    covers `LlHlsSegmenter` too (previously zero `Stage` coverage at all).
 
 use crate::hub_fixtures::dummy_esds;
-use broadcast_core::timescale::Timescale;
 use core::time::Duration;
 use std::path::PathBuf;
 use transmux::TrackId;
@@ -59,10 +58,7 @@ use transmux::{
     TrackSpec,
 };
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 static FLV: std::sync::LazyLock<Vec<u8>> =
     std::sync::LazyLock::new(|| test_fixtures::read("flv/av.flv"));
 static PROGRESSIVE_MP4: std::sync::LazyLock<Vec<u8>> =

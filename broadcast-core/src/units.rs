@@ -25,9 +25,25 @@ pub const KIB: u64 = 1 << 10;
 /// Bytes in a mebibyte.
 pub const MIB: u64 = KIB << 10;
 
+/// Greatest common divisor of two values, never below 1 so a caller can always divide by it.
+pub fn gcd(mut a: u64, mut b: u64) -> u64 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a.max(1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gcd_reduces_and_is_never_zero() {
+        assert_eq!(gcd(48, 18), 6);
+        assert_eq!(gcd(7, 0), 7);
+        assert_eq!(gcd(0, 0), 1);
+        assert_eq!(gcd(90_000, 1_001), 1);
+    }
 
     #[test]
     fn the_ratios_are_the_decimal_units() {

@@ -131,14 +131,6 @@ fn dar_ratio(aspect: u8) -> Option<(u64, u64)> {
     }
 }
 
-/// Greatest common divisor of two non-zero values.
-fn gcd(mut a: u64, mut b: u64) -> u64 {
-    while b != 0 {
-        (a, b) = (b, a % b);
-    }
-    a.max(1)
-}
-
 /// Reduced sample aspect ratio from two size terms: the H.262 §6.3.3 relation
 /// reads, in width:height terms verified against real captures,
 /// `SAR = DAR_w * size_h / (DAR_h * size_w)`. Returns `None` when the result
@@ -152,7 +144,7 @@ fn derived_sar(dar: (u64, u64), size_w: u32, size_h: u32) -> Option<(u16, u16)> 
     }
     // Reduce before the `u16` bound so a large-but-reducible result (e.g.
     // 221 * 576 / 90000) is still representable.
-    let g = gcd(num, den);
+    let g = broadcast_core::units::gcd(num, den);
     let (w, h) = (num / g, den / g);
     if w > u64::from(u16::MAX) || h > u64::from(u16::MAX) {
         return None;

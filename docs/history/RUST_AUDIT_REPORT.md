@@ -1,3 +1,5 @@
+> Historical, superseded (moved to docs/history on 2026-12-01): kept as a record of its wave, not a current plan or report.
+
 # Rust Audit Report: rust-broadcast workspace
 
 Audited tree: `main` @ `29038fb0` (the 2026-10-05 de-hand-roll release), 57 crates.

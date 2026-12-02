@@ -6,7 +6,6 @@
 
 use std::fs::File;
 use std::io::Read;
-use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use broadcast_core::stage::{Instant, Stage};
@@ -27,10 +26,7 @@ const PACKET: usize = 188;
 #[global_allocator]
 static ALLOC: ThreadCapped<BUDGET> = ThreadCapped::new();
 
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("non-zero")
-}
-
+use test_harness::values::nz;
 fn target_bytes() -> u64 {
     if let Some(bytes) = std::env::var_os("RUST_BROADCAST_SOAK_BYTES")
         .and_then(|value| value.to_str().and_then(|text| text.parse::<u64>().ok()))

@@ -15,7 +15,6 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-features = false }
 thiserror        = { version = "2", default-features = false }
 # TS header / adaptation-field-control decode for locating the payload to
 # (de)scramble (ISO/IEC 13818-1 §2.4.3.3/§2.4.3.4) — reuses `TsHeader::parse`
@@ -36,7 +35,7 @@ criterion = { workspace = true, features = ["html_reports"] }
 
 [features]
 default   = ["std"]
-std       = ["broadcast-core/std", "thiserror/std", "mpeg-ts/std"]
+std       = ["thiserror/std", "mpeg-ts/std"]
 # Bitsliced batch fast path (`dvb_csa::bitsliced`). Additive: off by default.
 bitsliced = []
 

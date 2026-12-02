@@ -1,14 +1,10 @@
 //! Router-level coverage for `_HLS_skip` delivery directives (#blskip).
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
-use broadcast_core::timescale::Timescale;
 use multimux::route::RouteConfig;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
+use test_harness::values::timescale;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

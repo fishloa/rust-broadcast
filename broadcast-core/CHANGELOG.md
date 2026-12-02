@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `units::gcd`: the one greatest-common-divisor helper (never below 1), replacing four private copies.
+
 ### Breaking
 
 - `timescale::MICROS_PER_SECOND` is deleted: `units::MICROS_PER_SEC` is the one microseconds-per-second constant (#4560).

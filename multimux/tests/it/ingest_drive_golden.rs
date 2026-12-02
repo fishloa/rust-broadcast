@@ -28,8 +28,6 @@
 //! --test it ingest_drive_golden` rewrites the goldens. A plain run never
 //! writes: a mismatch is a failure carrying both documents.
 
-use std::num::NonZeroUsize;
-
 use broadcast_core::Serialize;
 use broadcast_core::stage::Instant;
 use media_plane::ingress::{HandshakePolicy, ListenDriver, SessionId};
@@ -44,10 +42,7 @@ use rtmp_runtime::server::{ServerEvent, ServerSession};
 
 const GOLDEN_DIR: &str = "golden/ingest";
 
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("test capacity must be non-zero")
-}
-
+use test_harness::values::nz;
 fn trunk_config() -> TrunkConfig {
     test_harness::plane::trunk_config()
         .with_timed_capacity(nz(64))

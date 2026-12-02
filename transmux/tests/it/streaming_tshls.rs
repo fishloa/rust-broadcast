@@ -15,7 +15,6 @@ use crate::hub_fixtures;
 use crate::hub_fixtures::dummy_avc_config;
 use crate::ts_hls_stage;
 use broadcast_core::stage::{Instant, Stage};
-use broadcast_core::timescale::Timescale;
 use test_harness::collect::Collected as Media;
 use transmux::TrackId;
 use transmux::mux_stage::SegmentOut;
@@ -24,10 +23,7 @@ use transmux::{CodecConfig, Sample, StreamingTsHlsSegmenter, TrackSpec};
 
 // ── Fixture + pipeline ───────────────────────────────────────────────────────
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn load_ts() -> Vec<u8> {
     let path = test_fixtures::path("ts/h264-aac.ts");
     std::fs::read(path).expect("h264-aac.ts fixture must exist")

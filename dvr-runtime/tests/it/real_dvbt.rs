@@ -2,7 +2,6 @@
 
 use crate::support;
 use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -24,10 +23,7 @@ const FIXTURE: &str = "ts/tnt-5w-12732v-isi6-10s.ts";
 const TS_PACKET: usize = 188;
 const SERVICES: [u16; 5] = [0x0601, 0x0606, 0x0608, 0x0609, 0x060A];
 
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("nonzero")
-}
-
+use test_harness::values::nz;
 fn trunk_config() -> TrunkConfig {
     test_harness::plane::trunk_config()
         .with_timed_capacity(nz(8))

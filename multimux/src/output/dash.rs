@@ -176,15 +176,15 @@ fn render_mpd_cached(route: &RouteHandle, flavour: DashFlavour) -> Option<String
 /// Render `route`'s current window as the low-latency flavour of the MPD with
 /// an explicit presentation `origin` for `availabilityStartTime`, so a test can
 /// freeze the wall-clock value.
-#[doc(hidden)]
-pub fn render_ll_dash_mpd_at(route: &RouteHandle, origin: Timestamp) -> Option<String> {
+#[cfg(test)]
+pub(crate) fn render_ll_dash_mpd_at(route: &RouteHandle, origin: Timestamp) -> Option<String> {
     render_mpd_at_with_flavour(route, origin, DashFlavour::LowLatency)
 }
 
 /// Render the MPD with an explicit presentation `origin` for
 /// `availabilityStartTime`, so a golden can freeze the wall-clock value.
-#[doc(hidden)]
-pub fn render_mpd_at(route: &RouteHandle, origin: Timestamp) -> Option<String> {
+#[cfg(test)]
+pub(crate) fn render_mpd_at(route: &RouteHandle, origin: Timestamp) -> Option<String> {
     render_mpd_at_with_flavour(route, origin, DashFlavour::Standard)
 }
 
@@ -250,15 +250,12 @@ impl dash_runtime::server::DashServing for RouteDash<'_> {
 mod tests {
     use super::*;
 
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("a non-zero timescale")
-    }
-
     use crate::route::RouteConfig;
     use crate::testutil::video_spec;
-    use broadcast_core::timescale::Timescale;
+
     use hls_runtime::server::DEFAULT_TRACK_ID;
     use std::time::Duration;
+    use test_harness::values::timescale;
     use transmux::CodecConfig;
     use transmux::ir::DataIdentity;
     use transmux::ll_hls::SegmentInfo;

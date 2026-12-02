@@ -1,12 +1,7 @@
 #![cfg(feature = "std")]
 //! HLS VIDEO-RANGE derivation from track display colour (Phase 4b).
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
-use broadcast_core::timescale::Timescale;
-use std::num::NonZeroUsize;
+use test_harness::values::timescale;
 
 use broadcast_bitstream::facts::{ColourDescription, VideoFormat, VideoSignalType};
 use hls_runtime::server::{HlsOrigin, HlsOriginConfig};
@@ -17,10 +12,7 @@ use transmux::{CodecConfig, TrackId, TrackSpec};
 
 use crate::dummy_avc_config::dummy_avc_config;
 
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("non-zero")
-}
-
+use test_harness::values::nz;
 fn origin() -> HlsOrigin {
     let trunk = Trunk::new(
         test_harness::plane::trunk_config()

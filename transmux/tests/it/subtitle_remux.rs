@@ -7,16 +7,12 @@
 //! available (ffmpeg cannot write it), so it is a spec-vector round trip.
 
 use broadcast_core::Serialize;
-use broadcast_core::timescale::Timescale;
 use isobmff::{VttCueBox, WvttSampleEntry};
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
 use transmux::pipeline::{CodecConfig, SubtitleFormat, SubtitleSampleEntry};
 use transmux::{Sample, TrackId, TrackSpec};
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn fixture() -> Vec<u8> {
     let path = test_fixtures::path("mp4/cmaf-av-subtitle/av-subtitle-frag.mp4");
     std::fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))

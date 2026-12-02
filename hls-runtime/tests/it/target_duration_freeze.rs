@@ -1,6 +1,5 @@
 #![cfg(feature = "std")]
 
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,10 +11,7 @@ use media_plane::egress::{AwaitPolicy, EgressResponse};
 use media_plane::ids::SegmentSeq;
 use media_plane::trunk::{SegmentEntry, SegmentWriter, Trunk};
 
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("non-zero")
-}
-
+use test_harness::values::nz;
 fn trunk_with() -> (Arc<Trunk>, SegmentWriter) {
     let trunk = Trunk::new(
         test_harness::plane::trunk_config()

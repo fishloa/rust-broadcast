@@ -1,7 +1,6 @@
 #![cfg(feature = "std")]
 //! HLS FRAME-RATE derivation from track codec config (Apple 9.15).
 
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 use test_fixtures::process::tool_available;
@@ -16,10 +15,7 @@ use media_plane::trunk::Trunk;
 use transmux::Container;
 use transmux::{CodecConfig, TrackSpec};
 
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("non-zero")
-}
-
+use test_harness::values::nz;
 fn origin() -> HlsOrigin {
     let trunk = Trunk::new(
         test_harness::plane::trunk_config()

@@ -15,7 +15,6 @@ use crate::ts_psi::{
     first_section, parse_pat, parse_pmt, payload_offset, pid_of, pusi_of, split_lp,
 };
 use broadcast_core::Serialize;
-use broadcast_core::timescale::Timescale;
 use mpeg_ts::ts::TsPacket;
 use test_fixtures::process::tool_available;
 use test_harness::collect::Collected as Media;
@@ -23,10 +22,7 @@ use transmux::TrackId;
 use transmux::ir::DataIdentity;
 use transmux::pipeline::CodecConfig;
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 // ── Fixture + pipeline ───────────────────────────────────────────────────────
 
 fn load_ts() -> Vec<u8> {

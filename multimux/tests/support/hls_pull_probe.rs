@@ -25,10 +25,7 @@ use transmux::{Sample, TrackSpec};
 const PRELOAD_HINT_TAG: &str = "#EXT-X-PRELOAD-HINT:";
 const TIMED_RING: usize = 4096;
 const RING: usize = 16;
-fn nz(n: usize) -> std::num::NonZeroUsize {
-    std::num::NonZeroUsize::new(n).expect("capacities are non-zero")
-}
-
+use test_harness::values::nz;
 const READ: Duration = Duration::from_secs(30);
 
 /// What a pull asked the origin for: blocking reloads (`_HLS_msn`/`_HLS_part` on a playlist GET)

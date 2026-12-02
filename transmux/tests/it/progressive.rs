@@ -21,10 +21,7 @@ use broadcast_core::{Parse, Serialize};
 use test_harness::collect::Collected as Media;
 use transmux::pipeline::CodecConfig;
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 // ---------------------------------------------------------------------------
 // Minimal ISOBMFF walker (test-local; no dependency on crate box parsers so
 // the tests genuinely bite the serialized bytes).

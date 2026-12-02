@@ -1472,10 +1472,7 @@ fn program_segmenter_notes_each_segments_start_media_time() {
     );
 }
 
-fn nz(n: usize) -> std::num::NonZeroUsize {
-    std::num::NonZeroUsize::new(n).expect("test capacity must be non-zero")
-}
-
+use test_harness::values::nz;
 /// A scripted two-program (MPTS) session: `Established`, then both
 /// `NewProgram` announcements, then one sample per program per feed.
 struct MptsSession {

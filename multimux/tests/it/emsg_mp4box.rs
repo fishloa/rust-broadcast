@@ -11,15 +11,12 @@
 //!
 //! Skips cleanly when `mp4dump` is not on `PATH`.
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
 use broadcast_core::timescale::Timescale;
 use multimux::route::RouteConfig;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
+use test_harness::values::timescale;
 use transmux::TrackId;
 
 use broadcast_core::Parse;

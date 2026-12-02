@@ -6,17 +6,13 @@
 #![cfg(feature = "std")]
 
 use crate::bit_writer::BitWriter;
-use broadcast_core::timescale::Timescale;
 use isobmff::{AVCConfigurationBox, AVCDecoderConfigurationRecord, AvcPps, AvcSps};
 use transmux::TrackId;
 use transmux::pipeline::CodecConfig;
 use transmux::rtp::RtpMediaKind;
 use transmux::{RtpLossEvent, RtpStreamDepacketiser, RtpStreamTrack};
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 const FRAME_PERIOD: u32 = 3600;
 const FIELD_OFFSET: u32 = FRAME_PERIOD / 2;
 const MAX_NUM_REORDER_FRAMES: u32 = 1;

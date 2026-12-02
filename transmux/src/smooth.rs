@@ -1157,14 +1157,11 @@ fn build_smooth_fragment(
 
 #[cfg(test)]
 mod tests {
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("a non-zero timescale")
-    }
-
     use super::*;
     use crate::collect::CollectedTrack as Track;
     use crate::ir::DataIdentity;
-    use broadcast_core::timescale::Timescale;
+
+    use test_harness::values::timescale;
 
     #[test]
     fn to_smooth_ticks_scales() {

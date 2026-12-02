@@ -1,6 +1,5 @@
 //! LL-HLS Playlist Delta Updates (RFC 8216bis §6.2.5.1) via `_HLS_skip`.
 
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,10 +15,7 @@ use media_plane::trunk::EventAnchor;
 use media_plane::trunk::{SegmentEntry, SegmentWriter, Trunk};
 use timed_metadata::{MediaTime, TimeAnchor};
 
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("non-zero")
-}
-
+use test_harness::values::nz;
 fn make_origin() -> (Arc<Trunk>, HlsOrigin, SegmentWriter) {
     let trunk = Trunk::new(
         test_harness::plane::trunk_config()

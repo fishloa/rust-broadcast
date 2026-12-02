@@ -1,6 +1,5 @@
 //! Dummy codec configs and track specs shared by the transmux segmenter tests.
 
-use broadcast_core::timescale::Timescale;
 use isobmff::{
     AVCConfigurationBox, AVCDecoderConfigurationRecord, DecoderConfigDescriptor,
     DecoderSpecificInfo, ESDescriptor, EsdsBox, SLConfigDescriptor,
@@ -8,10 +7,7 @@ use isobmff::{
 use transmux::TrackId;
 use transmux::pipeline::{CodecConfig, TrackSpec};
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 pub fn dummy_avc_config() -> AVCConfigurationBox {
     AVCConfigurationBox::new(AVCDecoderConfigurationRecord {
         configuration_version: 1,

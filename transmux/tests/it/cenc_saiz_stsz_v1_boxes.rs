@@ -9,16 +9,12 @@
 //! inspector (`MP4Box -diso`), never derived from this crate's own
 //! serializer.
 
-use broadcast_core::timescale::Timescale;
 use broadcast_core::{Parse, Serialize};
 use isobmff::TrackId;
 use isobmff::cenc::SampleAuxInfoSizesBox;
 use isobmff::init_segment::{MovieHeaderBox, Mp4aSampleEntry, SampleSizeBox, TrackHeaderBox};
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn fixture(name: &str) -> Vec<u8> {
     let path = test_fixtures::path(&format!("mp4/cenc-boxes/{name}"));
     std::fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))

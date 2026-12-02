@@ -11,7 +11,7 @@ use scte35_splice::descriptor_loop::SpliceDescriptorLoop;
 use scte35_splice::descriptors::AnySpliceDescriptor;
 use scte35_splice::dvb_ta::{
     CompactDas, CompactScte35, CompactSpliceInsert, DvbDasDescriptor, EquivalentSegmentationType,
-    PlacementOpportunity, Scte35Carriage, StreamEventPayload, TimelineType, base64_encode,
+    PlacementOpportunity, Scte35Carriage, StreamEventPayload, TimelineType,
 };
 
 /// The §5.3.5.11 example UPID URI.
@@ -109,11 +109,9 @@ fn stream_event_wraps_section_and_base64_inflates_by_4_3() {
     assert_eq!(back.try_to_bytes().unwrap(), bin);
 
     // base-64 (RFC 4648) inflates 3 bytes → 4 chars.
-    let b64 = base64_encode(&bin);
+    let b64 = broadcast_common::base64::base64_encode(&bin);
     assert_eq!(b64.len(), bin.len().div_ceil(3) * 4);
-    let decoded =
-        broadcast_common::base64::base64_decode_strict(core::str::from_utf8(&b64).unwrap())
-            .unwrap();
+    let decoded = broadcast_common::base64::base64_decode_strict(&b64).unwrap();
     assert_eq!(decoded, bin);
 }
 

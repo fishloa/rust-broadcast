@@ -26,10 +26,7 @@ use transmux::{Sample, TrackSpec};
 
 // ── Fixtures / oracle ───────────────────────────────────────────────────────
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn fixtures_dir() -> PathBuf {
     test_fixtures::path("ts")
 }

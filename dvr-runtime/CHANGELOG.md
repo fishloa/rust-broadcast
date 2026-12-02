@@ -8,6 +8,10 @@ All notable changes to this crate are documented here. The format follows
 
 ### Breaking
 
+- `DvrConfig::media_ext` is removed: nothing used it; read the container's extension from `ArchiveContainer`.
+
+### Breaking
+
 - `ProgrammeService::new(service_id, change_queue_cap, section_gate_capacity, resync)` takes the programme-change queue cap that `dvb_si::epg::PRESENT_CHANGE_QUEUE_CAP` used to fix at 16 (#4560).
 
 - `ArchiveConfig::new` takes `max_playlist_bytes` (the ceiling that rolls a period and bounds a read), `fs::CacheLimits::new` takes the `broadcast_hls::limits::Limits` a period playlist is read under, and `read::parse_period_playlist` takes those limits: `broadcast-hls` no longer holds a default (#4489).

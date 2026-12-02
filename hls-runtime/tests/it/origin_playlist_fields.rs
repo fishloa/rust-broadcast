@@ -8,7 +8,6 @@
 //! §6.2.5.1 (Skip Boundary >= 6x Target Duration), §4.4.4.7 (`EXT-X-GAP`),
 //! §4.3.2.3 (`EXT-X-DISCONTINUITY`), §4.4.5.4 (`EXT-X-RENDITION-REPORT`).
 
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -26,10 +25,7 @@ use timed_metadata::{MediaTime, TimeAnchor};
 const UTC_EPOCH_MS: i64 = 1_000_000_000_000;
 const PTS_TICKS_PER_SEC: u64 = 90_000;
 
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("non-zero")
-}
-
+use test_harness::values::nz;
 fn trunk_with(capacity: usize) -> (Arc<Trunk>, SegmentWriter) {
     let trunk = Trunk::new(
         test_harness::plane::trunk_config()

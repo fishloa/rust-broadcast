@@ -1,15 +1,11 @@
 //! tkhd presentation size (Phase 5): cropped output size rescaled by SAR.
 
 use broadcast_bitstream::facts::AspectRatioIdc;
-use broadcast_core::timescale::Timescale;
 use transmux::TrackSpec;
 use transmux::ir::CodecConfig;
 use transmux::pipeline;
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn spec_from_fixture(fixture: &str) -> Option<TrackSpec> {
     let data = test_fixtures::require_bytes(fixture, "display_tkhd")?;
     let media = test_harness::collect::media_from_ts(&data).ok()?;

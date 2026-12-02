@@ -11,14 +11,9 @@
 //! (b) never even attempt to carry a track FLV.as_slice() cannot hold, rather than
 //! either refusing the whole push or crashing trying to frame it?
 
-use broadcast_core::timescale::Timescale;
 use std::sync::Arc;
 use std::time::Duration;
 use transmux::TrackId;
-
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
 
 use crate::support::shared_it::nz;
 use broadcast_net::backoff::ReconnectPolicy;
@@ -26,6 +21,7 @@ use media_plane::trunk::{RetentionClass, Trunk};
 use multimux::config::PushFormat;
 use multimux::push::{RtmpTransport, RtmpTransportConfig, drive_push};
 use rtmp_runtime::server::{ServerEvent, ServerSession};
+use test_harness::values::timescale;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;

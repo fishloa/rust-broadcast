@@ -1,14 +1,9 @@
 #![cfg(feature = "std")]
 //! I-frame master playlist advertising (P2b).
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
-use broadcast_core::timescale::Timescale;
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
+use test_harness::values::timescale;
 
 use broadcast_core::stage::Instant;
 use broadcast_hls::MasterPlaylist;
@@ -21,10 +16,7 @@ use transmux::pipeline::{
     CodecConfig, FragmentTrackData, TrackSpec, build_init_segment, build_media_segment,
 };
 
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("non-zero")
-}
-
+use test_harness::values::nz;
 fn trunk_with(cap: usize) -> (Arc<Trunk>, SegmentWriter) {
     let trunk = Trunk::new(
         test_harness::plane::trunk_config()

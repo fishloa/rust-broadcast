@@ -8,7 +8,6 @@
 //! `private/specs-verified/hls/apple/hls-authoring-spec.md` ("The
 //! SUPPLEMENTAL-CODECS attribute"), RFC 8216bis §4.4.5.4, §4.3.4.2.
 
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -25,10 +24,7 @@ use media_plane::trunk::{SegmentEntry, SegmentWriter, Trunk};
 use transmux::TrackSpec;
 use transmux::ir::CodecConfig;
 
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("non-zero")
-}
-
+use test_harness::values::nz;
 fn new_trunk(capacity: usize) -> (Arc<Trunk>, SegmentWriter) {
     let trunk = Trunk::new(
         test_harness::plane::trunk_config()

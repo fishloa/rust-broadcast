@@ -1890,14 +1890,11 @@ pub fn run_listen<L: Listener>(
 
 #[cfg(test)]
 mod tests {
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("a non-zero timescale")
-    }
-
     use super::*;
     use broadcast_core::stage::Demand;
-    use broadcast_core::timescale::Timescale;
+
     use std::collections::VecDeque;
+    use test_harness::values::timescale;
     use transmux::pipeline::{CodecConfig, DataCarriage, DataIdentity};
 
     fn test_reconnect_policy() -> ReconnectPolicy {
@@ -1910,10 +1907,7 @@ mod tests {
 
     /// `NonZeroUsize` from a literal capacity — see `trunk`'s identical test
     /// helper.
-    fn nz(n: usize) -> std::num::NonZeroUsize {
-        std::num::NonZeroUsize::new(n).expect("test capacity must be non-zero")
-    }
-
+    use test_harness::values::nz;
     /// Minimal config every test's `Trunk`s share — capacities are irrelevant
     /// to these tests beyond "large enough that nothing evicts mid-test".
     fn trunk_config() -> TrunkConfig {

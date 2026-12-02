@@ -381,17 +381,14 @@ mod muxer_buffering {
 mod segmenter_cuts {
     use super::measure;
     use broadcast_core::stage::{Instant, Stage};
-    use broadcast_core::timescale::Timescale;
+
     use core::time::Duration;
     use isobmff::{AVCConfigurationBox, AVCDecoderConfigurationRecord, AvcPps, AvcSps};
     use transmux::TrackId;
     use transmux::mux_stage::{MuxInput, MuxOutput};
     use transmux::{CodecConfig, Sample, Segmenter, TrackSpec};
 
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("a non-zero timescale")
-    }
-
+    use test_harness::values::timescale;
     fn spec() -> TrackSpec {
         let record = AVCDecoderConfigurationRecord {
             configuration_version: 1,

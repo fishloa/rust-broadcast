@@ -1009,7 +1009,11 @@ pub(crate) fn overlay_sample_entry_geometry(
         if p.h_spacing == 0 || p.v_spacing == 0 {
             return None;
         }
-        let g = gcd_u32(p.h_spacing, p.v_spacing);
+        let g = u32::try_from(broadcast_core::units::gcd(
+            u64::from(p.h_spacing),
+            u64::from(p.v_spacing),
+        ))
+        .ok()?;
         let (rw, rh) = (
             u16::try_from(p.h_spacing / g).ok()?,
             u16::try_from(p.v_spacing / g).ok()?,
@@ -1224,15 +1228,6 @@ fn overlay_display_info(
     let mut info = (**raw).clone();
     info.geometry = overlay_sample_entry_geometry(info.geometry, config, extra);
     Arc::new(info)
-}
-
-fn gcd_u32(mut a: u32, mut b: u32) -> u32 {
-    while b != 0 {
-        let t = b;
-        b = a % b;
-        a = t;
-    }
-    a.max(1)
 }
 
 /// Build a [`SkippedTrack`] record for a `trak` [`track_spec_from_trak`]

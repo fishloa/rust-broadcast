@@ -7,17 +7,13 @@
 #![cfg(feature = "std")]
 
 use broadcast_core::Parse;
-use broadcast_core::timescale::Timescale;
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
 use transmux::{CodecConfig, FlvError, FlvMuxStage, Sample, TrackId, TrackSpec};
 
 use rtmp_runtime::flv::{FlvHeader, FlvTag, TagType, tags};
 use transmux::ir::DataIdentity;
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn source_media() -> Media {
     test_harness::collect::media_from_flv(test_fixtures::read("flv/av.flv").as_slice())
         .expect("demux the real av.flv fixture")

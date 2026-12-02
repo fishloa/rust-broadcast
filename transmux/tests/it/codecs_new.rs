@@ -12,7 +12,6 @@
 
 use broadcast_bitstream::AudioSpecificConfig;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
-use broadcast_core::timescale::Timescale;
 use broadcast_core::{Parse, Serialize};
 use isobmff::{
     Ac4SpecificBox, Av1ConfigurationBox, EsdsBox, FlacSpecificBox, OpusSpecificBox,
@@ -21,10 +20,7 @@ use isobmff::{
 use test_fixtures::vectors::DAC4_ORACLE;
 use transmux::TrackId;
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 /// Linear-scan for a box four-CC and return the box body (bytes after the 8-byte header).
 fn find_box_body<'a>(data: &'a [u8], four_cc: &[u8; 4]) -> &'a [u8] {
     let pos = data
@@ -57,10 +53,6 @@ fn find_full_box<'a>(data: &'a [u8], four_cc: &[u8; 4]) -> &'a [u8] {
     &data[start..start + size]
 }
 
-fn fixture(rel: &str) -> Vec<u8> {
-    test_fixtures::read(rel)
-}
-
 fn roundtrip<T: Serialize<Error = isobmff::Error>>(v: &T, oracle: &[u8]) -> Vec<u8> {
     let mut buf = vec![0u8; v.serialized_len()];
     let n = v.serialize_into(&mut buf).expect("serialize");
@@ -75,7 +67,7 @@ fn roundtrip<T: Serialize<Error = isobmff::Error>>(v: &T, oracle: &[u8]) -> Vec<
 
 #[test]
 fn av1c_round_trip_and_fields() {
-    let data = fixture("mp4/av1.mp4");
+    let data = test_fixtures::read("mp4/av1.mp4");
     let body = find_box_body(&data, b"av1C");
     assert_eq!(
         test_fixtures::hex_lower(body),
@@ -107,7 +99,7 @@ fn av1c_round_trip_and_fields() {
 /// the low nibble, so 3 serializes to `0x13` and 15 to `0x1F`.
 #[test]
 fn av1c_serializes_a_present_initial_presentation_delay() {
-    let data = fixture("mp4/av1.mp4");
+    let data = test_fixtures::read("mp4/av1.mp4");
     let body = find_box_body(&data, b"av1C");
     let mut cfg = Av1ConfigurationBox::parse(body).expect("parse av1C");
 
@@ -124,7 +116,7 @@ fn av1c_serializes_a_present_initial_presentation_delay() {
 
 #[test]
 fn av1c_mutation_changes_bytes() {
-    let data = fixture("mp4/av1.mp4");
+    let data = test_fixtures::read("mp4/av1.mp4");
     let body = find_box_body(&data, b"av1C");
     let mut cfg = Av1ConfigurationBox::parse(body).unwrap();
     cfg.seq_profile = 2;
@@ -206,7 +198,7 @@ fn av1c_each_flag_bit_individually() {
 
 #[test]
 fn dops_round_trip_and_fields() {
-    let data = fixture("mp4/opus.mp4");
+    let data = test_fixtures::read("mp4/opus.mp4");
     let body = find_box_body(&data, b"dOps");
     assert_eq!(
         test_fixtures::hex_lower(body),
@@ -229,7 +221,7 @@ fn dops_round_trip_and_fields() {
 
 #[test]
 fn dops_mutation_changes_bytes() {
-    let data = fixture("mp4/opus.mp4");
+    let data = test_fixtures::read("mp4/opus.mp4");
     let body = find_box_body(&data, b"dOps");
     let mut cfg = OpusSpecificBox::parse(body).unwrap();
     cfg.pre_skip = 0x1234;
@@ -341,7 +333,7 @@ fn dops_truncated_channel_mapping_header_errors() {
 
 #[test]
 fn dfla_round_trip_and_fields() {
-    let data = fixture("mp4/flac.mp4");
+    let data = test_fixtures::read("mp4/flac.mp4");
     let body = find_box_body(&data, b"dfLa");
 
     let cfg = FlacSpecificBox::parse(body).expect("parse dfLa");
@@ -360,7 +352,7 @@ fn dfla_round_trip_and_fields() {
 
 #[test]
 fn dfla_mutation_changes_bytes() {
-    let data = fixture("mp4/flac.mp4");
+    let data = test_fixtures::read("mp4/flac.mp4");
     let body = find_box_body(&data, b"dfLa");
     let mut cfg = FlacSpecificBox::parse(body).unwrap();
     cfg.blocks[0].data[0] ^= 0xFF;
@@ -404,7 +396,7 @@ fn dfla_without_a_last_block_and_with_a_short_tail_parses() {
 
 #[test]
 fn vpcc_round_trip_and_fields() {
-    let data = fixture("mp4/vp9.mp4");
+    let data = test_fixtures::read("mp4/vp9.mp4");
     let body = find_box_body(&data, b"vpcC");
     assert_eq!(
         test_fixtures::hex_lower(body),
@@ -434,7 +426,7 @@ fn vpcc_round_trip_and_fields() {
 
 #[test]
 fn vpcc_mutation_changes_bytes() {
-    let data = fixture("mp4/vp9.mp4");
+    let data = test_fixtures::read("mp4/vp9.mp4");
     let body = find_box_body(&data, b"vpcC");
     let mut cfg = Vp9ConfigurationBox::parse(body).unwrap();
     cfg.level = 41;
@@ -507,7 +499,7 @@ fn asc_from_esds(esds_box: &[u8]) -> Vec<u8> {
 
 #[test]
 fn heaac_v1_sbr_signaling_and_esds_round_trip() {
-    let data = fixture("ts/heaac/heaac-v1.mp4");
+    let data = test_fixtures::read("ts/heaac/heaac-v1.mp4");
     let esds_box = find_full_box(&data, b"esds");
 
     // Byte-exact esds round-trip.
@@ -552,7 +544,7 @@ fn heaac_v1_sbr_signaling_and_esds_round_trip() {
 
 #[test]
 fn heaac_v2_ps_signaling_and_esds_round_trip() {
-    let data = fixture("ts/heaac/heaac-v2.mp4");
+    let data = test_fixtures::read("ts/heaac/heaac-v2.mp4");
     let esds_box = find_full_box(&data, b"esds");
 
     let esds = EsdsBox::parse_box(esds_box).expect("parse esds v2");

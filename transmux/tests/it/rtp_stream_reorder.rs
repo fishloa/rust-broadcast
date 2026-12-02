@@ -1,14 +1,10 @@
 //! `RtpStreamDepacketiser` durations on the real B-frame stream
 //! `fixtures/ts/h264-aac.ts`, packetised in decode order with RTP timestamps
 //! equal to the presentation time (RFC 6184 §5.1).
-use broadcast_core::timescale::Timescale;
 use transmux::pipeline::CodecConfig;
 use transmux::{RtpMediaKind, RtpStreamDepacketiser, RtpStreamTrack, TrackId, VIDEO_CLOCK_RATE};
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn video_durations(skip_aus: usize) -> (Vec<(i64, u32)>, Vec<i64>) {
     let path = test_fixtures::path("ts/h264-aac.ts");
     let data = std::fs::read(path).expect("h264-aac.ts fixture must exist");

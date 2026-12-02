@@ -74,7 +74,6 @@
 //! ISO/IEC 13818-1 (= ITU-T H.222.0) §2.4.4.4 (PAT) / §2.4.4.9 (PMT).
 
 use alloc::collections::BTreeMap;
-use alloc::vec;
 use alloc::vec::Vec;
 use mpeg_ts::pid::Pid;
 
@@ -313,9 +312,7 @@ impl PsiRegenOp {
             entries,
         );
 
-        let mut buf = vec![0u8; pat.serialized_len()];
-        pat.serialize_into(&mut buf).ok()?;
-        Some(buf)
+        pat.try_to_bytes().ok()
     }
 
     /// Emit a regenerated PAT (packetised onto PID 0x0000), if a mapping

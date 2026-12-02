@@ -6897,12 +6897,9 @@ pub fn protect_sample_entry(
 
 #[cfg(test)]
 mod tests {
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("a non-zero timescale")
-    }
-
     use super::*;
     use broadcast_core::Serialize;
+    use test_harness::values::timescale;
 
     /// Build a small mvhd v0 for unit testing.
     /// Issue #4302: a zero `mdhd`/`mvhd` timescale is syntax the box layer

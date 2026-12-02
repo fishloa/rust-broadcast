@@ -260,6 +260,7 @@ units::MILLIS_PER_SEC
 units::NANOS_PER_MICRO
 units::NANOS_PER_MILLI
 units::NANOS_PER_SEC
+units::gcd
 wire::FOURCC_LEN
 wire::Reader
 wire::Reader::array

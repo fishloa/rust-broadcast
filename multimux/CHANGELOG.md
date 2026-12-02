@@ -4,6 +4,8 @@
 
 ### Breaking
 
+- The default public API carries no test seam: `origin::limit` (with `Budget` and `classify`), `origin::limit_budget_test_app` and `origin::PreboundListeners` are visible only with the non-default `test-seams` feature (or crate-private); `render_mpd_at` and `render_ll_dash_mpd_at` are crate-private.
+
 - `config::ReconnectPolicy` is no longer re-exported; use `broadcast_net::backoff::ReconnectPolicy` (#4560).
 
 - `client_defaults` names `DEFAULT_SMOOTH_MAX_CHUNK_RUN` (100 000) and `DEFAULT_SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN` (65 536), the values the Smooth library used to choose, and `MPD@minBufferTime` is 2 s in `output::dash` (#4560).

@@ -673,10 +673,7 @@ mod driver_progress_tests {
     use std::collections::HashSet;
     use transmux::TrackId;
 
-    fn nz(n: usize) -> std::num::NonZeroUsize {
-        std::num::NonZeroUsize::new(n).unwrap()
-    }
-
+    use test_harness::values::nz;
     fn trunk_config() -> TrunkConfig {
         crate::source::base_trunk_config()
             .with_timed_capacity(nz(4))
