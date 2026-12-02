@@ -1604,6 +1604,13 @@ fn protect_init(mut init: Vec<u8>, specs: &[TrackSpec]) -> crate::Result<Vec<u8>
         if let Some(protection) = &spec.protection {
             init = crate::cenc_segment::protect_init_segment(&init, spec.track_id, protection)?;
         }
+        if let Some(protection) = &spec.unrecognised_protection {
+            init = crate::cenc_segment::carry_unrecognised_protection(
+                &init,
+                spec.track_id,
+                protection,
+            )?;
+        }
     }
     Ok(init)
 }

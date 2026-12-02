@@ -146,6 +146,7 @@ enum TrackCrypto {
         scheme: CencScheme,
         tenc: TrackEncryptionBox,
         key: Option<[u8; KEY_LEN]>,
+        length_size: Option<usize>,
     },
 }
 
@@ -199,6 +200,12 @@ impl CencDecryptStage {
 
     fn on_track(&mut self, mut spec: TrackSpec) -> Result<()> {
         let id = spec.track_id;
+        if let Some(unrecognised) = &spec.unrecognised_protection {
+            return Err(Error::UnrecognisedProtectionScheme {
+                track: id,
+                scheme_type: unrecognised.scheme_type,
+            });
+        }
         match spec.protection.take() {
             Some(protection) => {
                 let scheme = protection.scheme;
@@ -213,12 +220,15 @@ impl CencDecryptStage {
                     )?)
                 };
                 restore_sample_entry(&mut spec.config);
+                let length_size = crate::media::nal_length_size(&spec.config);
+                crate::media::normalise_spec_nal_length(&mut spec);
                 self.tracks.insert(
                     id,
                     TrackCrypto::Protected {
                         scheme,
                         tenc: protection.tenc,
                         key,
+                        length_size,
                     },
                 );
             }
@@ -279,10 +289,19 @@ impl CencDecryptStage {
     }
 
     fn decrypt_and_emit(&mut self, track: TrackId, mut sample: crate::ir::Sample) -> Result<()> {
-        let Some(TrackCrypto::Protected { scheme, tenc, key }) = self.tracks.get(&track) else {
+        let Some(TrackCrypto::Protected {
+            scheme,
+            tenc,
+            key,
+            length_size,
+        }) = self.tracks.get(&track)
+        else {
             return Err(Error::CencUnannouncedTrack { track });
         };
         decrypt_sample(&self.keys, track, *scheme, tenc, key.as_ref(), &mut sample)?;
+        if let Some(length_size) = *length_size {
+            crate::media::normalise_nal_lengths(length_size, &mut sample)?;
+        }
         self.ready.push_back(MuxInput::Sample { track, sample });
         Ok(())
     }

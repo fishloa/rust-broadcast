@@ -59,6 +59,14 @@ pub struct TrackSpec {
     /// (ISO/IEC 23001-7 §12.2). Per-sample IVs and subsample maps live on
     /// [`Sample::protection`](super::Sample::protection) instead.
     pub protection: Option<TrackProtection>,
+    /// The protection of a track whose scheme this workspace does not name
+    /// (`cens`, `cbc1`, `sve1`, an unregistered four-CC), or `None`. Its
+    /// samples are ciphertext whose layout is unknown here: they pass through
+    /// a repackage untouched and the track's `sinf` is written back as read,
+    /// and a decrypt or an encrypt refuses the track
+    /// ([`Error::UnrecognisedProtectionScheme`](crate::Error::UnrecognisedProtectionScheme)).
+    /// Never set together with [`protection`](Self::protection).
+    pub unrecognised_protection: Option<UnrecognisedProtection>,
     /// The track's gapless trim, in samples per channel at the track's sample
     /// rate: the priming the encoder added before the first real sample and,
     /// when the container states it, the end padding. Defaults to
@@ -98,6 +106,9 @@ impl core::fmt::Debug for TrackSpec {
         if let Some(protection) = &self.protection {
             d.field("protection", protection);
         }
+        if let Some(protection) = &self.unrecognised_protection {
+            d.field("unrecognised_protection", protection);
+        }
         d.finish()
     }
 }
@@ -130,6 +141,7 @@ impl TrackSpec {
             dovi: None,
             hdr10plus: false,
             protection: None,
+            unrecognised_protection: None,
             padding: GaplessTrim::NONE,
             pre_roll: None,
         }
@@ -187,6 +199,20 @@ impl TrackSpec {
         self
     }
 
+    /// State the track's protection under a scheme this workspace does not
+    /// name, returning `self`.
+    pub fn with_unrecognised_protection(mut self, protection: UnrecognisedProtection) -> Self {
+        self.unrecognised_protection = Some(protection);
+        self
+    }
+
+    /// Whether the track's samples are protected under any scheme, named or
+    /// not: the one question every reader of in-sample syntax asks first.
+    #[must_use]
+    pub fn is_protected(&self) -> bool {
+        self.protection.is_some() || self.unrecognised_protection.is_some()
+    }
+
     /// State the track's gapless trim, returning `self`. It is audio-only;
     /// pass [`GaplessTrim::NONE`] for a track that states none.
     pub fn with_padding(mut self, padding: GaplessTrim) -> Self {
@@ -198,6 +224,28 @@ impl TrackSpec {
     pub fn with_pre_roll(mut self, pre_roll: Option<DecoderPreRoll>) -> Self {
         self.pre_roll = pre_roll;
         self
+    }
+}
+
+/// A track protected under a scheme this workspace does not name: its
+/// `schm.scheme_type` four-CC and the source's `sinf` box, verbatim.
+///
+/// Carried so a repackage writes the protection back exactly as it read it;
+/// see [`TrackSpec::unrecognised_protection`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct UnrecognisedProtection {
+    /// The `schm.scheme_type` four-CC, or all zero when the `sinf` states none.
+    pub scheme_type: [u8; 4],
+    /// The whole `sinf` box (ISO/IEC 14496-12:2026 §8.12.1), header included.
+    pub sinf: bytes::Bytes,
+}
+
+impl UnrecognisedProtection {
+    /// A protection from its scheme four-CC and `sinf` box.
+    #[must_use]
+    pub fn new(scheme_type: [u8; 4], sinf: bytes::Bytes) -> Self {
+        Self { scheme_type, sinf }
     }
 }
 

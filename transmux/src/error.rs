@@ -424,6 +424,22 @@ pub enum Error {
         scheme: broadcast_core::cenc::CencScheme,
     },
 
+    /// The decrypt or encrypt path was handed a track protected under a scheme
+    /// this workspace does not name ([`TrackSpec::unrecognised_protection`](crate::TrackSpec)).
+    /// Repackaging such a track is untouched; only a pass that must read or
+    /// write its ciphertext refuses.
+    #[error(
+        "cenc: track {track}: protection scheme '{}' is not one this crate decrypts or applies",
+        scheme_type.escape_ascii()
+    )]
+    #[non_exhaustive]
+    UnrecognisedProtectionScheme {
+        /// The track that carries the protection.
+        track: broadcast_core::ids::TrackId,
+        /// The `schm.scheme_type` four-CC.
+        scheme_type: [u8; 4],
+    },
+
     /// A [`CencEncryptStage`](crate::cenc_encrypt::CencEncryptStage) or
     /// [`CencDecryptStage`](crate::cenc_decrypt::CencDecryptStage) was fed a
     /// sample of a track it has not been told about.

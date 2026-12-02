@@ -800,6 +800,10 @@ impl MatroskaDemux {
             });
         }
         for index in 0..self.tracks.len() {
+            if self.tracks[index].info.is_content_encrypted() {
+                self.abandon(index, AbandonReason::ContentEncrypted);
+                continue;
+            }
             if !self.tracks[index].requires_frame_config {
                 let (config, nal_length_size) =
                     match codec_config_for(&self.tracks[index].info, &[]) {
@@ -924,6 +928,9 @@ impl MatroskaDemux {
         else {
             return Ok(());
         };
+        if self.tracks[index].info.is_content_encrypted() {
+            return Ok(());
+        }
         if !self.tracks[index].announced
             && self.tracks[index].requires_frame_config
             && (block.keyframe || self.tracks[index].info.track_type_value() == TRACK_TYPE_AUDIO)

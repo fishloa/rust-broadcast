@@ -23,7 +23,7 @@ use dvb_si::tables::pat::{self, PatSection};
 use dvb_si::tables::pmt::{PmtSection, StreamType};
 use mpeg_pes::PesAssembler;
 use mpeg_ts::section::Section;
-use mpeg_ts::ts::{SectionReassembler, TsPacket};
+use mpeg_ts::ts::{ScramblingControl, SectionReassembler, TsPacket};
 
 /// A PAT section that passed every gate: typed-parseable, CRC-valid, current
 /// (not a next-generation section), and not from a reserved PID.
@@ -286,6 +286,9 @@ impl AccessUnitScanner {
         };
         let pid = pkt.header.pid;
         if !wanted(pid) {
+            return;
+        }
+        if pkt.header.scrambling != ScramblingControl::NotScrambled {
             return;
         }
         let Some(payload) = pkt.payload else {

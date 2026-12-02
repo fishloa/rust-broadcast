@@ -26,7 +26,7 @@ fn facts_of(rel: &str) -> (VideoScan, Vec<PictureFacts>) {
     let facts = t
         .samples
         .iter()
-        .map(|s| video_picture_facts(&t.spec.config, &s.data).expect("facts for every sample"))
+        .map(|s| video_picture_facts(&t.spec.config, s).expect("facts for every sample"))
         .collect();
     (scan, facts)
 }
@@ -127,13 +127,25 @@ fn non_video_and_garbage_yield_none() {
         .iter()
         .find(|t| t.spec.config.video_scan().is_none())
         .unwrap();
-    assert!(video_picture_facts(&audio.spec.config, &audio.samples[0].data).is_none());
+    assert!(video_picture_facts(&audio.spec.config, &audio.samples[0]).is_none());
     let video = m
         .tracks
         .iter()
         .find(|t| t.spec.config.video_scan().is_some())
         .unwrap();
     // A length prefix running past the end of the sample.
-    assert!(video_picture_facts(&video.spec.config, &[0, 0, 0xFF, 0xFF, 1, 2]).is_none());
-    assert!(video_picture_facts(&video.spec.config, &[]).is_none());
+    assert!(
+        video_picture_facts(
+            &video.spec.config,
+            &transmux::Sample::timed_raw(vec![0, 0, 0xFF, 0xFF, 1, 2], 0, 0, None)
+        )
+        .is_none()
+    );
+    assert!(
+        video_picture_facts(
+            &video.spec.config,
+            &transmux::Sample::timed_raw(Vec::new(), 0, 0, None)
+        )
+        .is_none()
+    );
 }
