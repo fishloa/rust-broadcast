@@ -168,9 +168,20 @@ fn shifts_bare_field(ctx: &str) -> bool {
     false
 }
 
+/// A public getter, `pub fn x(&self) -> T`: the only input is the stored
+/// field and it returns a bare value, so a mask there extracts bits and cannot
+/// overflow a field. A serializing helper returns `Result` or takes a buffer.
+fn is_public_getter(line: &str) -> bool {
+    line.starts_with("pub ")
+        && (line.contains("(&self)") || line.contains("(self)"))
+        && line.contains("->")
+        && !line.contains("Result")
+}
+
 fn hits_in(body: &str) -> Vec<(usize, String)> {
     let prod = workspace_guards::scan::non_test_source_blanked(body);
     let mut cur_fn = String::new();
+    let mut in_getter = false;
     let mut out = Vec::new();
     // Join each statement across lines so a multi-line `x\n & MASK` is seen.
     let lines: Vec<&str> = prod.lines().collect();
@@ -187,11 +198,12 @@ fn hits_in(body: &str) -> Vec<(usize, String)> {
                 .chars()
                 .take_while(|c| c.is_alphanumeric() || *c == '_')
                 .collect();
+            in_getter = is_public_getter(line);
         }
         if line.starts_with("//") || line.contains("fit_mask") {
             continue;
         }
-        if READ_SIDE.iter().any(|p| cur_fn.starts_with(p)) {
+        if in_getter || READ_SIDE.iter().any(|p| cur_fn.starts_with(p)) {
             continue;
         }
         // Look at the line plus the previous one (rustfmt breaks `x\n & M`).
@@ -376,6 +388,16 @@ fn scanner_bites_on_header_helper_bodies() {
     assert_eq!(hits_in(reserved_field).len(), 1);
     let checked = "pub(crate) fn b5_of(reserved_b5: u8, version_number: u8) -> Result<u8> {\n    Ok((fit_mask(reserved_b5, RESERVED_2, \"r\")? << 6) | (fit_mask(version_number, B5_VERSION_MASK, \"v\")? << 1))\n}\n";
     assert!(hits_in(checked).is_empty());
+}
+
+#[test]
+fn a_public_getter_is_read_side_but_a_private_packer_is_not() {
+    let getter = "pub const fn reserved(&self) -> u8 {\n    self.flags & RESERVED_MASK\n}\n";
+    assert!(hits_in(getter).is_empty());
+    let packer = "fn encode_word(&self) -> u32 {\n    u32::from(self.a) & A_MASK\n}\n";
+    assert_eq!(hits_in(packer).len(), 1);
+    let pub_serializer = "pub fn pack(&self) -> Result<u16> {\n    Ok(self.a & A_MASK)\n}\n";
+    assert_eq!(hits_in(pub_serializer).len(), 1);
 }
 
 #[test]

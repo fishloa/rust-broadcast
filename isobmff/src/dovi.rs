@@ -9,7 +9,7 @@ use crate::box_types::BOX_TYPE_SIZE;
 use crate::error::{Error, Result};
 use alloc::string::String;
 use broadcast_core::error::InvalidValue;
-use broadcast_core::len::{need_in, need_out};
+use broadcast_core::len::{fit_mask, need_in, need_out};
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
@@ -181,12 +181,14 @@ pub fn invalid(field: &'static str, value: u64, reason: &'static str) -> Error {
 }
 
 /// Pack the profile/level/flag word of a record.
-pub fn pack_config_word(r: &DoviDecoderConfigurationRecord) -> u16 {
-    (u16::from(r.profile) << PROFILE_SHIFT)
-        | ((u16::from(r.level) & LEVEL_MASK) << LEVEL_SHIFT)
+pub fn pack_config_word(r: &DoviDecoderConfigurationRecord) -> Result<u16> {
+    let profile = fit_mask(u16::from(r.profile), (1 << PROFILE_BITS) - 1, "dv_profile")?;
+    let level = fit_mask(u16::from(r.level), LEVEL_MASK, "dv_level")?;
+    Ok((profile << PROFILE_SHIFT)
+        | (level << LEVEL_SHIFT)
         | if r.rpu_present { RPU_FLAG } else { 0 }
         | if r.el_present { EL_FLAG } else { 0 }
-        | if r.bl_present { BL_FLAG } else { 0 }
+        | if r.bl_present { BL_FLAG } else { 0 })
 }
 
 /// Unpack the profile/level/flag word into a record.
@@ -361,7 +363,7 @@ impl Serialize for DoviDecoderConfigurationRecord {
         buf[0] = self.version_major;
         buf[1] = self.version_minor;
         buf[CONFIG_WORD_OFFSET..RESERVED_OFFSET]
-            .copy_from_slice(&pack_config_word(self).to_be_bytes());
+            .copy_from_slice(&pack_config_word(self)?.to_be_bytes());
         buf[RESERVED_OFFSET..DOVI_RECORD_LEN].copy_from_slice(&self.reserved);
         buf[CCID_OFFSET] |= ccid << CCID_SHIFT;
         Ok(DOVI_RECORD_LEN)

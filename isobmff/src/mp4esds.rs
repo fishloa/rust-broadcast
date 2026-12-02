@@ -42,7 +42,7 @@ use crate::error::{Error, Result};
 use crate::sample_entries::SAMPLE_ENTRY_RESERVED_LEN;
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
-use broadcast_core::len::{need_in, need_out};
+use broadcast_core::len::{fit_mask, need_in, need_out};
 use broadcast_core::wire::{Reader, U24_LEN, Writer};
 use broadcast_core::{Parse, Serialize};
 use core::fmt;
@@ -196,6 +196,8 @@ const ID_HIGH_BITS: u32 = 6;
 const OD_URL_FLAG_BIT: u16 = 1 << OD_URL_FLAG_SHIFT;
 /// `URL_Flag`'s position in the packed pair.
 const OD_URL_FLAG_SHIFT: u32 = 5;
+/// The 10-bit `ObjectDescriptorID`.
+const OD_ID_MASK: u16 = (1 << (u16::BITS - ID_HIGH_BITS)) - 1;
 /// `includeInlineProfileLevelFlag` is the next bit down (§7.2.6.4).
 const IOD_INLINE_PROFILE_LEVEL_BIT: u16 = 1 << OD_INLINE_PROFILE_LEVEL_SHIFT;
 /// The inline flag's position in the packed pair.
@@ -746,7 +748,8 @@ impl Serialize for DecoderConfigDescriptor {
         buf[cursor] = self.object_type_indication.0;
         cursor += 1;
         // streamType(6) + upStream(1) + reserved=1(1) — one byte (14496-1 §7.2.6.6)
-        buf[cursor] = ((self.stream_type.0 & STREAM_TYPE_MASK) << STREAM_TYPE_SHIFT)
+        buf[cursor] = (fit_mask(self.stream_type.0, STREAM_TYPE_MASK, "streamType")?
+            << STREAM_TYPE_SHIFT)
             | ((self.up_stream as u8) << UP_STREAM_SHIFT)
             | RESERVED_FLAG;
         cursor += 1;
@@ -1066,7 +1069,7 @@ impl Serialize for ESDescriptor {
         cursor += core::mem::size_of::<u16>();
 
         // flags
-        let mut flags = self.stream_priority & STREAM_PRIORITY_MASK;
+        let mut flags = fit_mask(self.stream_priority, STREAM_PRIORITY_MASK, "streamPriority")?;
         if self.depends_on_es_id.is_some() {
             flags |= STREAM_DEPENDENCE_FLAG;
         }
@@ -1911,13 +1914,14 @@ impl Serialize for ObjectDescriptor {
         cursor += 1;
         write_varint_width(buf, &mut cursor, body, self.size_width)?;
         // `ObjectDescriptorID`(10) + `URL_Flag`(1) + reserved(5).
-        let packed = (self.object_descriptor_id << ID_HIGH_BITS)
+        let packed = (fit_mask(self.object_descriptor_id, OD_ID_MASK, "ObjectDescriptorID")?
+            << ID_HIGH_BITS)
             | if self.url.is_some() {
                 OD_URL_FLAG_BIT
             } else {
                 0
             }
-            | self.packed_reserved;
+            | fit_mask(self.packed_reserved, PACKED_RESERVED_MASK, "reserved")?;
         buf[cursor..cursor + OD_ID_LEN].copy_from_slice(&packed.to_be_bytes());
         cursor += OD_ID_LEN;
         self.write_tail(buf, cursor)
@@ -2171,7 +2175,8 @@ impl Serialize for InitialObjectDescriptor {
         write_varint_width(buf, &mut cursor, body, self.size_width)?;
         // `ObjectDescriptorID`(10) + `URL_Flag`(1) +
         // `includeInlineProfileLevelFlag`(1) + reserved(4).
-        let packed = (self.object_descriptor_id << ID_HIGH_BITS)
+        let packed = (fit_mask(self.object_descriptor_id, OD_ID_MASK, "ObjectDescriptorID")?
+            << ID_HIGH_BITS)
             | if self.url.is_some() {
                 OD_URL_FLAG_BIT
             } else {
@@ -2182,7 +2187,7 @@ impl Serialize for InitialObjectDescriptor {
             } else {
                 0
             }
-            | self.packed_reserved;
+            | fit_mask(self.packed_reserved, PACKED_RESERVED_MASK, "reserved")?;
         buf[cursor..cursor + OD_ID_LEN].copy_from_slice(&packed.to_be_bytes());
         cursor += OD_ID_LEN;
         match (&self.url, self.profile_level) {

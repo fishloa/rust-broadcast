@@ -18,7 +18,7 @@
 
 use alloc::vec::Vec;
 
-use broadcast_core::len::{need_in, need_out};
+use broadcast_core::len::{fit_mask, need_in, need_out};
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
@@ -486,7 +486,7 @@ impl Serialize for AudioElementDescriptionBox {
         cursor += write_c_string(buf, cursor, &self.audio_element_tag)?;
         buf[cursor] = u8::from(self.is_default_enabled) << AEDB_DEFAULT_ENABLED_SHIFT
             | u8::from(self.is_toggleable) << AEDB_TOGGLEABLE_SHIFT
-            | (self.reserved & AEDB_RESERVED_MASK);
+            | fit_mask(self.reserved, AEDB_RESERVED_MASK, "aedb reserved")?;
         cursor += 1;
         serialize_children(&self.children, buf, cursor)
     }

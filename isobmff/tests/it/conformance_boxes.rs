@@ -323,7 +323,46 @@ fn rtng_in_the_suite_round_trips() {
         let Some(bytes) = corpus(file) else { return };
         let rtng = rtng_round_trip(&bytes[box_range(&bytes, b"rtng", 0)]);
         assert_eq!(rtng.rating_info(), b"G");
+        assert_eq!(rtng.rating_entity(), *b"MPAA");
+        assert_eq!(rtng.rating_criteria(), [0; 4]);
+        assert_eq!(rtng.language(), ENG);
     }
+}
+
+const ENG: u16 = 0x15c7;
+
+#[test]
+fn rtng_fields_follow_table_8_7_of_ts_26_244() {
+    let mut body = vec![0, 0, 0, 0];
+    body.extend_from_slice(b"BBFC");
+    body.extend_from_slice(b"PG13");
+    body.extend_from_slice(&ENG.to_be_bytes());
+    body.extend_from_slice(b"G\0");
+    let rtng = rtng_round_trip(&plain(b"rtng", &body));
+    assert_eq!(rtng.rating_entity(), *b"BBFC");
+    assert_eq!(rtng.rating_criteria(), *b"PG13");
+    assert_eq!(rtng.language(), ENG);
+    assert_eq!(rtng.rating_info(), b"G");
+}
+
+#[test]
+fn clsf_fields_follow_table_8_8_of_ts_26_244() {
+    let mut body = vec![0, 0, 0, 0];
+    body.extend_from_slice(b"ENTY");
+    body.extend_from_slice(&7_u16.to_be_bytes());
+    body.extend_from_slice(&ENG.to_be_bytes());
+    body.extend_from_slice(b"drama\0");
+    let clsf = body_round_trip(&plain(b"clsf", &body), MediaClassificationBox::parse_body);
+    assert_eq!(clsf.classification_entity(), *b"ENTY");
+    assert_eq!(clsf.classification_table(), 7);
+    assert_eq!(clsf.language(), ENG);
+    assert_eq!(clsf.classification_info(), b"drama");
+}
+
+fn plain_full(fourcc: &[u8; 4], after_header: &[u8]) -> Vec<u8> {
+    let mut body = vec![0, 0, 0, 0];
+    body.extend_from_slice(after_header);
+    plain(fourcc, &body)
 }
 
 fn language_prefixed(fourcc: &[u8; 4], after_prefix: &[u8]) -> Vec<u8> {
@@ -348,17 +387,18 @@ where
 fn clsf_and_coll_keep_padding_and_read_utf16() {
     let mut clsf = b"ENTY".to_vec();
     clsf.extend_from_slice(&7_u16.to_be_bytes());
+    clsf.extend_from_slice(&ENG.to_be_bytes());
     let mut padded = clsf.clone();
     padded.extend_from_slice(b"drama\0\0\0");
     let parsed = body_round_trip(
-        &language_prefixed(b"clsf", &padded),
+        &plain_full(b"clsf", &padded),
         MediaClassificationBox::parse_body,
     );
     assert_eq!(parsed.classification_info(), b"drama");
     assert_eq!(parsed.terminator_and_padding(), [0; 3]);
     clsf.extend_from_slice(&[0xFE, 0xFF, 0, b'a', 0, 0, 0, 0]);
     let utf16 = body_round_trip(
-        &language_prefixed(b"clsf", &clsf),
+        &plain_full(b"clsf", &clsf),
         MediaClassificationBox::parse_body,
     );
     assert_eq!(utf16.classification_info(), [0xFE, 0xFF, 0, b'a']);

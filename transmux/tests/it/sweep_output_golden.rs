@@ -137,6 +137,21 @@ fn no_hvcc_reserved_debug(s: &str) -> String {
     out
 }
 
+/// `HEVCConfigurationBox::trailing`, `Ac3SpecificBox::reserved` and
+/// `Ec3Substream::reserved` (the bytes and reserved bits carried as read,
+/// #4615/#4619) render in `Debug`. The goldens were captured before they
+/// existed and every source file they read has no bytes after its `hvcC` and
+/// zero reserved bits in its `dac3`/`dec3`, so removing the empty or zero
+/// renderings keeps each hash proving the demux output itself is unchanged.
+fn no_carried_config_bits_debug(s: &str) -> String {
+    s.replace(", trailing: []", "")
+        .replace(", reserved: Reserved(0)", "")
+        .replace(
+            ", reserved: Ec3SubstreamReserved { after_bsid: Reserved(0), after_lfeon: Reserved(0), in_place_of_chan_loc: Reserved(0) }",
+            "",
+        )
+}
+
 fn media_debug(media: &test_harness::collect::Collected) -> String {
     // The collected form moved out of the library and was renamed; the goldens
     // were captured with the old type names in `Debug`, so normalise them back
@@ -144,7 +159,7 @@ fn media_debug(media: &test_harness::collect::Collected) -> String {
     let rendered = format!("{media:?}")
         .replace("CollectedTrack", "Track")
         .replace("Collected", "Media");
-    let rendered = no_hvcc_reserved_debug(&rendered);
+    let rendered = no_carried_config_bits_debug(&no_hvcc_reserved_debug(&rendered));
     let s = legacy_pcr_debug(&legacy_pid_debug(&no_track_encryption_debug(
         &no_protection_debug(&no_display_debug(&sample_timing_debug(&no_trim_debug(
             &legacy_data_config_debug(&rendered),

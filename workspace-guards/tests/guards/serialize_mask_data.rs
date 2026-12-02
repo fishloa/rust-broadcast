@@ -60,11 +60,7 @@ pub const TABLE: &[Crate] = &[
     Crate {
         name: "broadcast-matroska",
         min_files: 1,
-        allow: &[(
-            "matroska/block.rs",
-            "match self.flags & FLAG_LACING_MASK {",
-            "read-side accessor: extracts bits from a stored value, nothing is written",
-        )],
+        allow: &[],
     },
     Crate {
         name: "broadcast-net",
@@ -109,11 +105,7 @@ pub const TABLE: &[Crate] = &[
     Crate {
         name: "dvb-bbframe",
         min_files: 1,
-        allow: &[(
-            "header.rs",
-            "RollOff::from_bits(self.ext & Self::MASK_EXT)",
-            "read-side accessor: extracts bits from a stored value, nothing is written",
-        )],
+        allow: &[],
     },
     Crate {
         name: "dvb-ci",
@@ -178,11 +170,6 @@ pub const TABLE: &[Crate] = &[
                 "objects/mmi_display.rs",
                 "((g.object_cache_bytes & NIBBLE_MASK) << NIBBLE_SHIFT) | n;",
                 "low nibble of a whole u8 split across two bytes; nothing is dropped",
-            ),
-            (
-                "resource.rs",
-                "(self.0 & 0x3F) as u8",
-                "read-side accessor: extracts bits from a stored value, nothing is written",
             ),
         ],
     },
@@ -351,6 +338,11 @@ pub const TABLE: &[Crate] = &[
             "(((self.wss_data_block as u8) & WSS_LOW_BYTE_DATA_MASK)",
             "wss_data_block is fit_bits-checked to its width just above; this splits its low byte",
         )],
+    },
+    Crate {
+        name: "isobmff",
+        min_files: 100,
+        allow: &[],
     },
     Crate {
         name: "dvr-runtime",
@@ -556,18 +548,11 @@ pub const TABLE: &[Crate] = &[
     Crate {
         name: "st291",
         min_files: 1,
-        allow: &[
-            (
-                "anc_content.rs",
-                "usize::from(self.data_count & PAYLOAD_MASK)",
-                "read-side accessor: extracts bits from a stored value, nothing is written (the documented low 8 bits)",
-            ),
-            (
-                "anc_content.rs",
-                "(value.count_ones() & 1) as u8",
-                "parity bit of a popcount: 0 or 1 by construction",
-            ),
-        ],
+        allow: &[(
+            "anc_content.rs",
+            "(value.count_ones() & 1) as u8",
+            "parity bit of a popcount: 0 or 1 by construction",
+        )],
     },
     Crate {
         name: "st337",
@@ -666,9 +651,5 @@ pub const EXEMPT: &[(&str, &str)] = &[
     (
         "dvb-conformance",
         "TR 101 290 monitor with no serializer: its only hit is the 4-bit continuity-counter modular increment",
-    ),
-    (
-        "isobmff",
-        "codec-configuration serializers are being converted to fit_* by another lane (#4615); remove this entry when it lands and list the crate in TABLE",
     ),
 ];

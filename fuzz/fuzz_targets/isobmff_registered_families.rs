@@ -50,7 +50,7 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     use isobmff::{dece, dvb_file as dvb, jp2, oma_drm as oma, uncv};
-    match selector % 16 {
+    match selector % 17 {
         0 => {
             trip::<dvb::DvbSampleToGroupBox>(&boxed(b"dstg", body));
             trip::<dvb::DvbSampleGroupDescriptionBox>(&boxed(b"dsgd", body));
@@ -125,6 +125,19 @@ fuzz_target!(|data: &[u8]| {
             use isobmff::operating_points as op;
             trip::<op::OperatingPointsInformationProperty>(&boxed(b"oinf", body));
             trip::<op::OperatingPointsRecord>(body);
+        }
+        16 => {
+            use isobmff::threegpp::{MediaClassificationBox, MediaRatingBox};
+            if let Ok(rtng) = MediaRatingBox::parse_body(body) {
+                let mut out = vec![0u8; rtng.serialized_len()];
+                let n = rtng.serialize_into(&mut out).expect("a parsed rtng serializes");
+                assert_eq!(&out[..n], &boxed(b"rtng", body)[..]);
+            }
+            if let Ok(clsf) = MediaClassificationBox::parse_body(body) {
+                let mut out = vec![0u8; clsf.serialized_len()];
+                let n = clsf.serialize_into(&mut out).expect("a parsed clsf serializes");
+                assert_eq!(&out[..n], &boxed(b"clsf", body)[..]);
+            }
         }
         _ => {
             let _ = isobmff::image::ItemProperty::parse_box(body);

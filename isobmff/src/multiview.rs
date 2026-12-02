@@ -11,7 +11,7 @@
 //! Sources: `private/specs-verified/mpeg/isobmff/iso-iec-14496-15-2010.md`
 //! F.7.3 and F.8.
 
-use broadcast_core::len::{need_in, need_out};
+use broadcast_core::len::{fit_mask, need_in, need_out};
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
@@ -120,7 +120,8 @@ impl Serialize for ProfileLevelAttribute {
         let need = self.serialized_len();
         need_out(buf, need, "ProfileLevelAttribute")?;
         let mut c = write_box_header(buf, &self.box_type, need)?;
-        let word = (self.reserved << u8::BITS) | u32::from(self.indication);
+        let word = (fit_mask(self.reserved, PROFILE_LEVEL_RESERVED_MASK, "reserved")? << u8::BITS)
+            | u32::from(self.indication);
         buf[c..c + PROFILE_LEVEL_LEN].copy_from_slice(&word.to_be_bytes());
         c += PROFILE_LEVEL_LEN;
         Ok(c)
@@ -140,6 +141,8 @@ pub struct ViewArrayOrder {
 
 /// Value of the 2-bit `horizontal_order`/`vertical_order` fields.
 const VIEW_ORDER_MASK: u8 = 0b11;
+/// The 24 reserved bits above the one-byte indication.
+const PROFILE_LEVEL_RESERVED_MASK: u32 = u32::MAX >> u8::BITS;
 /// Shift of `horizontal_order` in the final byte (above `vertical_order`).
 const HORIZONTAL_ORDER_SHIFT: u32 = 2;
 /// The 4 reserved high bits of the final byte.
@@ -222,9 +225,10 @@ impl Serialize for ViewArrayOrder {
         let mut c = write_box_header(buf, &self.box_type, need)?;
         buf[c..c + VIEW_ARRAY_ORDER_LEN - 1].fill(0);
         c += VIEW_ARRAY_ORDER_LEN - 1;
-        buf[c] = (self.horizontal_order & VIEW_ORDER_MASK) << HORIZONTAL_ORDER_SHIFT
-            | (self.vertical_order & VIEW_ORDER_MASK)
-            | self.reserved;
+        buf[c] = fit_mask(self.horizontal_order, VIEW_ORDER_MASK, "horizontal_order")?
+            << HORIZONTAL_ORDER_SHIFT
+            | fit_mask(self.vertical_order, VIEW_ORDER_MASK, "vertical_order")?
+            | fit_mask(self.reserved, VIEW_ORDER_RESERVED_MASK, "reserved")?;
         Ok(c + 1)
     }
 }

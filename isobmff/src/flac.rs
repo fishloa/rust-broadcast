@@ -10,7 +10,7 @@ use crate::box_types::FULLBOX_EXTRA_SIZE;
 use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
-use broadcast_core::len::{need_in, need_out};
+use broadcast_core::len::{fit_mask, need_in, need_out};
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
@@ -148,7 +148,7 @@ impl Serialize for FlacSpecificBox {
         let mut off = FULLBOX_EXTRA_SIZE;
         for b in &self.blocks {
             buf[off] = ((b.last as u8) << LAST_METADATA_BLOCK_SHIFT)
-                | (b.block_type & METADATA_BLOCK_TYPE_MASK);
+                | fit_mask(b.block_type, METADATA_BLOCK_TYPE_MASK, "BLOCK_TYPE")?;
             let len = broadcast_core::len::fit_u24(b.data.len(), "METADATA_BLOCK_LENGTH")?;
             let lb = len.to_be_bytes();
             buf[off + METADATA_LENGTH_OFFSET..off + METADATA_BLOCK_HDR]
