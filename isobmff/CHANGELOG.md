@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `OpusSpecificBox`, `Vp9ConfigurationBox`, `FlacSpecificBox` and `MHADecoderConfigurationRecord` gain a public `trailing` field holding the bytes after the layout the box defines, so a body longer than its layout is rewritten byte-identically instead of losing its tail (#4630). `MHADecoderConfigurationRecord::new` and `from_opus_head` leave it empty.
+
 - `codec_entry::EntryChild` and `registry::RegisteredBox` are sealed, and `box_support::SerializeBox` and `box_support::serialize_container` are crate-private. `BoxDef` stays open as the `BoxRegistry` plug-in contract and says so.
 - `plan::MovieShell` gained `leading_mdats`, `frag_layout::FragmentLayout` gained `between` and `writer::Layout` gained `leading_mdats`; a literal of any of them needs the new field (#4593).
 - `registry::BoxRegistry::parse` and `parse_children` take the reader's `&Limits` (a plain `BoxDef` ignores it), so a `BoxDefWith` box is bounded by caps the caller already supplied (#4606).

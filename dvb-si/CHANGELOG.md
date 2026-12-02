@@ -4,6 +4,8 @@
 
 ### Breaking
 
+- `RunningStatus::Reserved` and `descriptors::ait::Visibility::Other` carry a `broadcast_core::reserved::FieldValue` (3 and 2 bits) instead of a `u8`: an out-of-range value is refused when the arm is built and `to_u8` no longer masks one into a different value. Build the arm with `from_u8` (#4632).
+
 - `descriptors::scoped::ScopedDescriptorLoop` is sealed (the INT/UNT/RNT loop wrappers are its only implementors). `DescriptorDef`, `TableDef` and `ExtensionBodyDef` stay open on purpose, as the bounds of `DescriptorRegistry`, `TableRegistry` and `ExtensionRegistry`; their documentation says so.
 - `LangCode`, `MacAddress` and `Checksum` keep their bytes private: `new(bytes)` and `get()` replace the tuple constructor and `.0` (`MacAddress::as_bytes` and `Checksum::as_bytes` stay).
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
