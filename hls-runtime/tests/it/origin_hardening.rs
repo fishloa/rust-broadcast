@@ -56,6 +56,7 @@ fn origin(trunk: &Arc<Trunk>, window: usize, low_latency: bool) -> HlsOrigin {
         16,
         test_harness::isobmff_limits(),
         8,
+        300_000,
     );
     if low_latency {
         b = b.with_low_latency(Duration::from_millis(500));
@@ -469,6 +470,7 @@ fn media_sequence_offset_continues_the_numbering_everywhere() {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_low_latency(Duration::from_millis(500))
         .with_media_sequence_offset(1000),
@@ -553,6 +555,7 @@ fn builder_rejects_hostile_configuration() {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
     };
     assert_eq!(
@@ -679,6 +682,7 @@ fn a_new_unparseable_init_drops_the_previous_codecs() {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_declared_bandwidth_bps(5_000_000),
     )
@@ -704,6 +708,7 @@ fn next_media_sequence_continues_into_a_replacement_origin() {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_media_sequence_offset(1000),
     )
@@ -730,6 +735,7 @@ fn next_media_sequence_continues_into_a_replacement_origin() {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_media_sequence_offset(first.next_media_sequence().value().saturating_sub(1)),
     )
@@ -1030,6 +1036,7 @@ fn the_init_history_is_the_callers() {
         16,
         test_harness::isobmff_limits(),
         KEEP,
+        300_000,
     ))
     .expect("origin builds");
     for i in 1..=5u8 {
@@ -1078,6 +1085,7 @@ fn a_replacement_origin_with_the_offset_reuses_no_segment_name() {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_media_sequence_offset(o1.next_media_sequence().value().saturating_sub(1)),
     )
@@ -1113,6 +1121,7 @@ fn a_hostile_target_duration_is_a_build_error() {
         16,
         test_harness::isobmff_limits(),
         8,
+        300_000,
     ));
     assert!(
         matches!(result, Err(HlsOriginBuildError::InvalidTargetDuration)),
@@ -1157,6 +1166,7 @@ fn fresh_origin(offset: u64) -> (Arc<Trunk>, SegmentWriter, HlsOrigin) {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_low_latency(Duration::from_millis(500))
         .with_media_sequence_offset(offset),
@@ -1280,6 +1290,7 @@ fn a_segmenter_numbering_from_above_one_renders_the_open_segments_parts() {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_low_latency(Duration::from_millis(500))
         .with_hold_cold_playlist(false),

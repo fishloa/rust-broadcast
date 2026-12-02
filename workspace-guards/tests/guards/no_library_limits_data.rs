@@ -561,11 +561,6 @@ pub const TABLE: &[Crate] = &[
                 "const UNDRAINED: u64 = u64::MAX;",
                 SENTINEL,
             ),
-            (
-                "src/server/engine.rs",
-                "const MAX_PLAUSIBLE_FRAME_RATE_MILLIHERTZ: u32 = 300 * 1000;",
-                DEBT,
-            ),
         ],
     },
     Crate {
