@@ -200,7 +200,7 @@ fuzz_target!(|data: &[u8]| {
                 if let Ok(FailureClass::Retry { .. }) =
                     client.on_failure(id, f, Instant::from_micros(now_us))
                 {
-                    client.retry(Instant::from_micros(now_us), id);
+                    client.retry(id, Instant::from_micros(now_us));
                 }
             }
             (Some(id), Answer::Body(b)) => {

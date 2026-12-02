@@ -467,7 +467,7 @@ fn storm(session: &mut Session, watch: &mut Watch, now: u64, chunk: &[u8]) {
     let byte = |i: usize| usize::from(chunk.get(i).copied().unwrap_or(0));
     if byte(3) % 3 != 0 {
         let _ =
-            session.set_credentials(Instant::from_micros(now), Credentials::new("user", "pass"));
+            session.set_credentials(Credentials::new("user", "pass"), Instant::from_micros(now));
     }
     let first = STORM_FIRST_STATUSES[byte(1) % STORM_FIRST_STATUSES.len()];
     let then = STORM_THEN_STATUSES[byte(4) % STORM_THEN_STATUSES.len()];
@@ -794,7 +794,7 @@ fn drive(url: &str, data: &[u8]) {
                 } else {
                     Credentials::new("user", "pass")
                 };
-                let _ = session.set_credentials(Instant::from_micros(now), creds);
+                let _ = session.set_credentials(creds, Instant::from_micros(now));
             }
             4 => session.reconnect(Instant::from_micros(now)),
             5 => {
@@ -849,14 +849,11 @@ fn drive(url: &str, data: &[u8]) {
             10 => player(&mut session, now, chunk),
             11 => storm(&mut session, &mut watch, now, chunk),
             _ => {
-                let _ = session.select_audio_rendition(
-                    Instant::from_micros(now),
-                    chunk
+                let _ = session.select_audio_rendition(chunk
                         .get(1)
                         .copied()
                         .filter(|b| b % 4 != 0)
-                        .map(|b| usize::from(b % 4)),
-                );
+                        .map(|b| usize::from(b % 4)), Instant::from_micros(now),);
             }
         }
         if pick == u8::MAX {
@@ -992,7 +989,7 @@ fn drive_rtsp(url: &str, data: &[u8]) {
             }
             5 => {
                 let _ =
-                    session.set_credentials(Instant::from_micros(now), Credentials::new("u", "p"));
+                    session.set_credentials(Credentials::new("u", "p"), Instant::from_micros(now));
             }
             6 => session.reconnect(Instant::from_micros(now)),
             7 => now = now.saturating_add(TIMER_JUMP_US),

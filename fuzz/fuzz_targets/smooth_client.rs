@@ -96,7 +96,7 @@ fuzz_target!(|data: &[u8]| {
                     client.on_manifest(id, &manifest, Instant::from_micros(now))
                 }
                 Action::FetchFragment { id, stream, .. } => {
-                    let base = if stream.0 == 0 {
+                    let base = if stream.get() == 0 {
                         &corpus.video
                     } else {
                         &corpus.audio

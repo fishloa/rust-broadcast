@@ -428,7 +428,7 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     if head[7] & 1 != 0 {
-        let _ = session.set_credentials(Instant::from_micros(0), Credentials::new("user", "pass"));
+        let _ = session.set_credentials(Credentials::new("user", "pass"), Instant::from_micros(0));
     }
     let give_clock = |session: &mut Session, now: u64, skew: i64| {
         let unix = publish
@@ -478,10 +478,7 @@ fuzz_target!(|data: &[u8]| {
                 let _ = session.select_variant(usize::from(aux % 4), Instant::from_micros(now));
             }
             1 => {
-                let _ = session.select_audio_rendition(
-                    Instant::from_micros(now),
-                    Some(usize::from(aux % 3)).filter(|_| aux % 5 != 0),
-                );
+                let _ = session.select_audio_rendition(Some(usize::from(aux % 3)).filter(|_| aux % 5 != 0), Instant::from_micros(now),);
             }
             2 => session.reconnect(Instant::from_micros(now)),
             3 if aux == u8::MAX => {
