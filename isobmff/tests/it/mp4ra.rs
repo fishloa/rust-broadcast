@@ -1262,6 +1262,9 @@ fn property_bytes(code: &str) -> Option<Vec<u8>> {
         )),
         "ndwt" => bytes_of(&props::NominalDiffuseWhiteProperty::new(1)),
         "mskC" => bytes_of(&props::MaskConfigurationProperty::new(8)),
+        "ienc" => bytes_of(&isobmff::cenc::ItemEncryptionBox::new(vec![
+            isobmff::cenc::SeigKey::new(8, [3; 16], None),
+        ])),
         "pasp" => boxed("pasp", &[0u8; 8]),
         "clap" => boxed("clap", &[0u8; 32]),
         "colr" => {

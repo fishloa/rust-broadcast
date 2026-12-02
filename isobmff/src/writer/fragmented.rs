@@ -2036,8 +2036,11 @@ mod tests {
         );
         assert_eq!(built.saiz.sample_count, 3);
         assert_eq!(built.saiz.default_sample_info_size, 0);
+        let FragmentSenc::Plain(senc) = &built.senc else {
+            panic!("single-key samples write the plain senc");
+        };
         assert_eq!(
-            built.senc.flags & SENC_FLAG_USE_SUBSAMPLE_ENCRYPTION,
+            senc.flags & SENC_FLAG_USE_SUBSAMPLE_ENCRYPTION,
             SENC_FLAG_USE_SUBSAMPLE_ENCRYPTION
         );
 
@@ -2048,7 +2051,7 @@ mod tests {
             entries: &entries,
             per_sample_iv_size: 1,
         };
-        let built = build_cenc_fragment_boxes(&at_the_ceiling)
+        let built = build_cenc_fragment_boxes(&at_the_ceiling, &[])
             .expect("255 bytes is a legal sample_info_size")
             .expect("senc present");
         assert_eq!(built.saiz.default_sample_info_size, 255);
@@ -2061,7 +2064,7 @@ mod tests {
             entries: &entries,
             per_sample_iv_size: 2,
         };
-        let err = build_cenc_fragment_boxes(&over_the_ceiling)
+        let err = build_cenc_fragment_boxes(&over_the_ceiling, &[])
             .err()
             .expect("256 bytes exceeds the u8 sample_info_size");
         assert!(

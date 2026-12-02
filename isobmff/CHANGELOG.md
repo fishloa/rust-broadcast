@@ -7,7 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `cenc::ItemEncryptionBox` (`ienc`, ISO/IEC 23001-7:2016/Amd 1:2019 8.3) as an `ItemProperty::Ienc`, with `IENC`; the MP4RA coverage table and the README count type it. `iaux` stays untyped (its syntax is not in the held pages).
+- `cenc::KeyedSampleEncryptionBox`, `SENC_VERSION_MULTI_KEY` and `AUX_INFO_TYPE_PARAMETER_MULTI_KEY`: the version 1 `senc` of a multi-key `seig` group. The fragmented writer re-emits a multi-key fragment with its group descriptions, the version 1 `senc` and a `saiz`/`saio` pair carrying `aux_info_type_parameter` 1, so a multi-key protected stream repackages without keys (#4559). `FragmentKeyGroups` gains `keyed`. A track that mixes multi-key and single-key samples is refused with `Error::InvalidInput`.
+
 ### Fixed
+
+- A multi-key `senc` entry always carries its 32-bit subsample count, as the version 1 syntax prints it, whatever the FullBox flags say (`MultiKeySampleInfo::parse_at`, `encoded_len` and `write_into` lose their `use_subs` argument).
+- A single-key `seig` entry with no per-sample IV reads a constant IV that exactly fills the entry even when `isProtected` is 0, and `SampleEncryptionGroupEntry::new` keeps a constant IV given with a zero IV size whatever `isProtected` says, as Amd 1 clause 6 states it.
+- The `seig` and multi-key `senc` documentation cites ISO/IEC 23001-7:2016/Amd 1:2019 for what it covers; the 16-bit key index before each IV, which the amendment prints as 8 bits and every conformance file as 16, is recorded as a resolved disagreement.
 
 - Tests cover the checked-width refusal of `hvcC` `bit_depth_chroma_minus8`, `tenc` crypt/skip blocks, Dolby Vision profile and level, and `ddts` fields (#4622).
 
