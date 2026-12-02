@@ -97,7 +97,7 @@ Runnable programs: `whip_lifecycle`, `ice_server_links` and `whip_media_smoke` (
 - **`session`:** the one engine behind both protocols, `client::Client<P>` and `server::Session<P>` over a sealed `Profile` (`Whip`, `Whep`); `WhipClient`, `WhepPlayer`, `WhipSession` and `WhepSession` are aliases of it, and `State` and `Event` are shared per role.
 - **`whep`:** `player::WhepPlayer` and `server::WhepSession`, including the counter-offer flow and the `CounterOffered` state.
 - **`ice`:** `IceServer`, `parse_ice_server_links`, `format_ice_server_links` (RFC 9725 §4.4, the `Link` header is a documented hand-rolled exception to the no-hand-roll guard because no crate parses RFC 8288 links with these parameters).
-- **`media`** (feature `media`): `MediaTransport` with `handle_datagram`, `poll_transmit`, `on_deadline`, `next_deadline`, `add_remote_candidate`, `restart_ice` (in place, keeps DTLS and SRTP), `encrypt_rtp`, `encrypt_rtcp`, `needs_rekey`, `rekey`, plus `MediaTransportConfig` and `MediaEvent`.
+- **`media`** (feature `media`): `MediaTransport` with `handle_datagram`, `poll_transmit`, `on_deadline`, `next_deadline`, `add_remote_candidate`, `restart_ice` (in place, keeps DTLS and SRTP), `encrypt_rtp`, `encrypt_rtcp`, `needs_rekey`, `rekey`, plus `MediaTransportConfig` and `MediaEvent`. A DTLS peer whose certificate uses a public-key curve `rtc-dtls` cannot verify (for example `secp224r1`) is refused by name with `MediaError::UnsupportedCertificateCurve`, not as an opaque handshake failure; P-256, P-384, Ed25519 and RSA peers are unaffected.
 - **`Error`** is `#[non_exhaustive]` and distinguishes wrong-state calls, missing or wrong preconditions (`PreconditionRequired`), bad content types and media errors.
 
 ## Design notes
