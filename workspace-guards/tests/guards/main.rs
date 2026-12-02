@@ -45,6 +45,7 @@ mod scan_self_tests;
 mod secret_debug;
 mod secret_debug_data;
 mod serialize_mask;
+mod serialize_mask_accessors;
 mod serialize_mask_data;
 mod spawn_sites;
 mod spawn_sites_data;
