@@ -1249,8 +1249,33 @@ fn run_bin(
     }
 }
 
-fn scratch_dir(tag: &str) -> test_fixtures::process::Scratch {
-    test_fixtures::process::scratch_dir(&format!("sweep-{tag}"))
+/// A scratch directory under the caller's `RUST_BROADCAST_SCRATCH` (else
+/// `TMPDIR`, else the working directory), removed when dropped. The sweep
+/// builds against old checkouts, so it cannot take the workspace helper.
+struct Scratch(std::path::PathBuf);
+
+impl std::ops::Deref for Scratch {
+    type Target = std::path::Path;
+
+    fn deref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn scratch_dir(tag: &str) -> Scratch {
+    let root = std::env::var_os("RUST_BROADCAST_SCRATCH")
+        .or_else(|| std::env::var_os("TMPDIR"))
+        .map_or_else(|| std::path::PathBuf::from("."), std::path::PathBuf::from);
+    let dir = root.join(format!("sweep-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    Scratch(dir)
 }
 
 fn exe(dir: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
