@@ -4,8 +4,8 @@
 //! The readers publish content they skipped through `Reader::step`'s
 //! [`Step::Damage`](crate::reader::Step::Damage) and `ItemReader::step`'s
 //! [`ItemStep::Damage`](crate::item_reader::ItemStep::Damage), so the channel
-//! speaks one vocabulary. [`Warning`], [`ImageFinding`], [`BrandFinding`] and
-//! [`CmafBrandFinding`] stay as the crate's typed detail and convert here into a `Damage`:
+//! speaks one vocabulary. [`Warning`], [`ImageFinding`] and [`BrandFinding`]
+//! stay as the crate's typed detail and convert here into a `Damage`:
 //!
 //! - `what` is the fault class, the same stable token the typed enum's
 //!   `name()` reports; for a box kept uninterpreted it is the parser's reason
@@ -21,10 +21,8 @@
 use broadcast_core::damage::{Damage, DamageKind, Severity};
 use broadcast_core::range::ByteRange;
 
-use crate::cmaf_brands::CmafBrandFinding;
 use crate::image_brands::{BrandFinding, ImageFinding};
 use crate::reader::Warning;
-use crate::segments::FTYP;
 
 impl Warning {
     /// This fault as the workspace's one report.
@@ -303,29 +301,6 @@ impl BrandFinding {
 
 impl From<BrandFinding> for Damage {
     fn from(finding: BrandFinding) -> Self {
-        finding.to_damage()
-    }
-}
-
-impl CmafBrandFinding {
-    /// This finding as the workspace's one report, about the brand box it
-    /// names when it names one.
-    #[must_use]
-    pub fn to_damage(self) -> Damage {
-        let damage = Damage::new(
-            DamageKind::MetadataSkipped,
-            Severity::Informational,
-            self.name(),
-        );
-        match self {
-            Self::SegmentBrandInFileType(_) => damage.with_fourcc(FTYP),
-            _ => damage,
-        }
-    }
-}
-
-impl From<CmafBrandFinding> for Damage {
-    fn from(finding: CmafBrandFinding) -> Self {
         finding.to_damage()
     }
 }

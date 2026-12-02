@@ -258,15 +258,18 @@ fn totals() -> Totals {
 /// 2053 samples.
 /// The #4258 `chan` descriptions file (`mp4/quicktime/qt-pcm-chan-descriptions.mov`)
 /// adds 1 file, 1 track and 400 samples.
+/// The tool-written CMAF and fragmented MP4 under `mp4/cmaf-tools/` (GPAC, FFmpeg and
+/// Bento4; 40 files, the init and media segments and whole files) add 40 files,
+/// 25 tracks and 774 samples.
 const EXPECTED: Totals = Totals {
-    files: 343,
-    movie_reads: 343,
+    files: 383,
+    movie_reads: 383,
     item_reads: 26,
-    tracks: 282,
-    samples: 272_098,
+    tracks: 307,
+    samples: 272_872,
     items: 56,
     properties: 217,
-    digest: 12_002_255_820_772_504_840,
+    digest: 5_308_660_544_086_121_130,
 };
 
 #[test]

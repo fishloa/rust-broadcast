@@ -587,6 +587,7 @@ only needs an index never reads media.
 
 - **Box / FullBox**: ISO/IEC 14496-12:2026 §4.2.
 - **Skip-unknown rule**: §4.2 — unknown type → ignore + skip via `size`.
+- **CMAF brands** (`cmaf_brands`, `registered::Brand`): the MP4RA brand table and CTA-5001-E name the codes and their roles; the held ISO/IEC 23000-19 previews (3rd edition contents list, Amd 1:2024, Amd 1:2021) name a few more. The text of 23000-19 is not held, so no brand carries a constraint and no clause is cited; the rules are in `private/specs-verified/de-facto/isobmff/cmaf.md`.
 - **CENC boxes**: ISO/IEC 23001-7 §12 (`tenc`, `senc`, `pssh`: the 2016 text is not held, so their layouts rest on the de facto notes and real files). Grounded on a published text: the multi-key `seig` entry, the version 1 `senc`, the multi-IV sample auxiliary information and the item encryption box `ienc`, from ISO/IEC 23001-7:2016/Amd 1:2019 clauses 6, 7.1, 7.2.2 and 8.3 (the first 11 pages of the amendment are held; `iaux` syntax and Annex A are not, so `iaux` and `sve1` are untyped). One disagreement between that text and every conformance file is resolved in favour of the files (the 16-bit key index in front of each multi-key IV).
 - **`emsg`**: ISO/IEC 23009-1 §5.10.3.3; DASH-IF IOP Part 10 §6.1.
 - **Metadata (`udta`/`meta`/`keys`/`ilst`)**: QuickTime File Format

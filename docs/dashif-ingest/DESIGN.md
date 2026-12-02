@@ -62,5 +62,5 @@ After a TCP error the source reconnects and re-POSTs the **same POST_URL** (§5.
 ## 6. Open points (must be resolved from the spec text before P1, never guessed)
 
 * §6.4 switching-set signalling and §6.5/6.6 timed text/metadata track formats: transcribed; P1 only needs grouping, tracks of any kind are passed to the demuxer, but `emsg`/timed-metadata track handling must be checked against §6.6 before P3.
-* CMAF (ISO/IEC 23000-19) box constraints are referenced, not restated, by the DASH-IF text; the receiver only requires what `Mp4Demux` already parses. No claim of CMAF conformance validation beyond `transmux`'s existing fMP4/CMAF validator.
+* CMAF box constraints are referenced, not restated, by the DASH-IF text; the receiver only requires what `Mp4Demux` already parses. No claim of CMAF conformance validation beyond `transmux`'s fMP4/CMAF validator, whose rules rest on DASH-IF IOP v4.3, CTA-5001-E and what GPAC, FFmpeg and Bento4 write (the ISO/IEC 23000-19 text is not held).
 * `Streams(...)` keyword (deprecated, §6.2.9) exact syntax is not defined in the transcribed text; support it only if a real sender emits it (decision deferred to P1 with a fixture).
