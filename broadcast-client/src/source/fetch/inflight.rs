@@ -125,7 +125,7 @@ impl<P: PurposeKind + PartialEq, X> InFlight<P, X> {
         &mut self,
         mut req: Req<P, X>,
         mut headers: Vec<(alloc::string::String, alloc::string::String)>,
-        method: &str,
+        method: http::Method,
         now: u64,
         actions: &mut VecDeque<Action>,
     ) {
@@ -150,7 +150,7 @@ impl<P: PurposeKind + PartialEq, X> InFlight<P, X> {
         let timeout = self.timeouts.of(req.purpose.timeout_class());
         actions.push_back(Action::HttpRequest {
             conn,
-            method: http::Method::from_bytes(method.as_bytes()).unwrap_or(http::Method::GET),
+            method,
             url: req.url.clone(),
             headers: crate::headers::to_header_map(&headers),
             byte_range: req.byte_range.filter(|_| resume.is_none()),
@@ -456,6 +456,27 @@ mod tests {
     }
 
     #[test]
+    fn the_request_action_carries_the_method_it_was_started_with() {
+        for method in [http::Method::GET, http::Method::HEAD, http::Method::POST] {
+            let mut flight = InFlight::<Kind, ()>::new(timeouts(), 100, ConnAlloc::new());
+            let mut actions = VecDeque::new();
+            let req = Req::new(
+                Kind::Segment,
+                Url::parse("http://a/x.ts").unwrap(),
+                None,
+                16,
+                (),
+            );
+            flight.start(req, Vec::new(), method.clone(), 0, &mut actions);
+            let sent = actions.iter().find_map(|action| match action {
+                Action::HttpRequest { method, .. } => Some(method.clone()),
+                _ => None,
+            });
+            assert_eq!(sent, Some(method));
+        }
+    }
+
+    #[test]
     fn clear_forgets_every_request_and_its_inactivity() {
         let mut flight = InFlight::<Kind, ()>::new(timeouts(), 100, ConnAlloc::new());
         let mut actions = VecDeque::new();
@@ -466,7 +487,7 @@ mod tests {
             16,
             (),
         );
-        flight.start(req, Vec::new(), "GET", 0, &mut actions);
+        flight.start(req, Vec::new(), http::Method::GET, 0, &mut actions);
         let conn = *flight.reqs.keys().next().expect("a started request");
         assert_eq!(flight.reqs.len(), 1);
         flight.clear();

@@ -42,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The SCR packer no longer masks: `encode_scr_field` range-checks both fields and is the only way to pack one (#4624).
 - A `PES_packet_length` that runs past the buffered bytes and past a
   `pack_start_code` in them is now treated as a truncated unit and
   resynchronised from its own first byte, instead of waiting for bytes that

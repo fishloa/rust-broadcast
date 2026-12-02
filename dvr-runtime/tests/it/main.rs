@@ -13,6 +13,8 @@ mod catchup_reads;
 #[cfg(feature = "fs")]
 mod family;
 #[cfg(feature = "fs")]
+mod floor_repair;
+#[cfg(feature = "fs")]
 mod fmp4;
 #[cfg(feature = "fs")]
 mod hls_oracle;

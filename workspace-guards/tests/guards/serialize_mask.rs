@@ -287,12 +287,52 @@ fn no_unchecked_field_mask_in_serializers() {
 }
 
 #[test]
-fn table_names_are_workspace_members() {
+fn table_covers_every_workspace_member() {
     let names: Vec<&str> = crate::serialize_mask_data::TABLE
         .iter()
         .map(|c| c.name)
         .collect();
-    crate::common::assert_names_are_members("serialize_mask", &names);
+    let exempt: Vec<&str> = crate::serialize_mask_data::EXEMPT
+        .iter()
+        .map(|(name, _)| *name)
+        .collect();
+    crate::common::assert_table_covers_members("serialize_mask", &names, &exempt);
+}
+
+#[test]
+fn exempt_entries_are_reasoned() {
+    for (name, reason) in crate::serialize_mask_data::EXEMPT {
+        assert!(
+            !reason.trim().is_empty(),
+            "{name}: exemption needs a reason"
+        );
+    }
+}
+
+#[test]
+fn allow_entries_are_reasoned_and_still_match_a_site() {
+    let mut problems = Vec::new();
+    for c in crate::serialize_mask_data::TABLE {
+        let files = src_files(c.name);
+        for (file, line, reason) in c.allow {
+            assert!(
+                !reason.trim().is_empty() && !line.trim().is_empty() && !file.is_empty(),
+                "{}: allow entry ({file}) needs an exact line pin and a reason",
+                c.name
+            );
+            let matched = files.iter().any(|(path, body)| {
+                path.ends_with(file) && hits_in(body).iter().any(|(_, l)| l.contains(line))
+            });
+            if !matched {
+                problems.push(format!("{}: {file}: {line}", c.name));
+            }
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "allow entries that match no flagged site (stale; delete them):\n{}",
+        problems.join("\n")
+    );
 }
 
 /// The scanner must bite: a synthetic serializer containing the bad pattern

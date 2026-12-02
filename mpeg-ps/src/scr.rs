@@ -11,8 +11,10 @@ const BASE_BITS: u32 = 33;
 /// Number of bits in the `system_clock_reference_extension` field.
 const EXT_BITS: u32 = 9;
 /// 33-bit base mask.
+#[cfg(test)]
 const BASE_MASK: u64 = (1 << BASE_BITS) - 1;
 /// 9-bit extension mask.
+#[cfg(test)]
 const EXT_MASK: u64 = (1 << EXT_BITS) - 1;
 
 /// Number of bytes in the SCR field (including the `01` prefix).
@@ -224,11 +226,11 @@ pub(crate) fn encode_scr_field(scr: Scr) -> crate::error::Result<[u8; SCR_FIELD_
 }
 
 /// Encode a 42-bit SCR into a 6-byte SCR field (without pack_start_code).
-/// Infallible and masking: callers must range-check first (see
-/// [`encode_scr_field`]).
-pub(crate) fn write_scr_field(scr: Scr) -> [u8; SCR_FIELD_LEN] {
-    let base = scr.base & BASE_MASK;
-    let extension = (scr.extension as u64) & EXT_MASK;
+/// Infallible: it packs whatever it is given, so [`encode_scr_field`] range-checks
+/// first and is the only caller outside tests.
+fn write_scr_field(scr: Scr) -> [u8; SCR_FIELD_LEN] {
+    let base = scr.base;
+    let extension = u64::from(scr.extension);
 
     let b0 = PREFIX_BITS // '01' in bits [7:6]
         | (((base >> BASE_SHIFT_HI) & u64::from(BASE_HI_MASK)) as u8) << BASE_GROUP_SHIFT // base[32:30] in bits [5:3]

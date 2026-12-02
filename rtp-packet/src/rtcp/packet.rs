@@ -425,7 +425,7 @@ impl CommonHeader {
     pub fn new(count: u8, packet_type: u8, length_words_minus_one: u16) -> Self {
         Self {
             padding: false,
-            count: count & RTCP_COUNT_MASK,
+            count,
             packet_type,
             length: length_words_minus_one,
         }
@@ -467,12 +467,25 @@ impl CommonHeader {
 
     /// Write the 4-byte header (`V=2`, given `P`/count/PT/length) to the front
     /// of `buf`, which must hold at least four bytes.
-    pub fn write(&self, buf: &mut [u8]) {
-        buf[VERSION_OFFSET] = RTCP_VERSION_FIELD
-            | (if self.padding { RTCP_PADDING_MASK } else { 0 })
-            | (self.count & RTCP_COUNT_MASK);
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidValue`] when `count` does not fit the 5-bit field.
+    pub fn write(&self, buf: &mut [u8]) -> Result<()> {
+        if self.count > RTCP_COUNT_MASK {
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "rtcp_count",
+                    u64::from(self.count),
+                    "exceeds the 5-bit RC/SC/subtype field maximum (31)",
+                ),
+            ));
+        }
+        buf[VERSION_OFFSET] =
+            RTCP_VERSION_FIELD | (if self.padding { RTCP_PADDING_MASK } else { 0 }) | self.count;
         buf[PACKET_TYPE_OFFSET] = self.packet_type;
         buf[LENGTH_OFFSET..RTCP_HEADER_LEN].copy_from_slice(&self.length.to_be_bytes());
+        Ok(())
     }
 }
 
@@ -794,7 +807,7 @@ impl Serialize for SenderReport {
         }
         let mut hdr = CommonHeader::new(rc, PT_SENDER_REPORT, length_words_minus_one(len)?);
         hdr.padding = self.padding.is_some();
-        hdr.write(&mut buf[0..RTCP_HEADER_LEN]);
+        hdr.write(&mut buf[0..RTCP_HEADER_LEN])?;
         let mut off = RTCP_HEADER_LEN;
         buf[off + SR_SSRC_OFFSET..off + SR_NTP_MSW_OFFSET]
             .copy_from_slice(&self.ssrc.get().to_be_bytes());
@@ -929,7 +942,7 @@ impl Serialize for ReceiverReport {
         }
         let mut hdr = CommonHeader::new(rc, PT_RECEIVER_REPORT, length_words_minus_one(len)?);
         hdr.padding = self.padding.is_some();
-        hdr.write(&mut buf[0..RTCP_HEADER_LEN]);
+        hdr.write(&mut buf[0..RTCP_HEADER_LEN])?;
         let mut off = RTCP_HEADER_LEN;
         buf[off..off + WORD_LEN].copy_from_slice(&self.ssrc.get().to_be_bytes());
         off += WORD_LEN;
@@ -1233,7 +1246,7 @@ impl Serialize for SourceDescription {
             length_words_minus_one(len)?,
         );
         hdr.padding = self.padding.is_some();
-        hdr.write(&mut buf[0..RTCP_HEADER_LEN]);
+        hdr.write(&mut buf[0..RTCP_HEADER_LEN])?;
         let mut off = RTCP_HEADER_LEN;
         for chunk in &self.chunks {
             let padded = chunk.padded_len();
@@ -1416,7 +1429,7 @@ impl Serialize for Bye {
             length_words_minus_one(len)?,
         );
         hdr.padding = self.padding.is_some();
-        hdr.write(&mut buf[0..RTCP_HEADER_LEN]);
+        hdr.write(&mut buf[0..RTCP_HEADER_LEN])?;
         let mut off = RTCP_HEADER_LEN;
         for src in &self.sources {
             buf[off..off + WORD_LEN].copy_from_slice(&src.to_be_bytes());
@@ -1541,7 +1554,7 @@ impl Serialize for App {
         }
         let mut hdr = CommonHeader::new(self.subtype, PT_APP, length_words_minus_one(len)?);
         hdr.padding = self.padding.is_some();
-        hdr.write(&mut buf[0..RTCP_HEADER_LEN]);
+        hdr.write(&mut buf[0..RTCP_HEADER_LEN])?;
         let mut off = RTCP_HEADER_LEN;
         buf[off..off + WORD_LEN].copy_from_slice(&self.ssrc.get().to_be_bytes());
         off += WORD_LEN;
@@ -1716,7 +1729,7 @@ impl Serialize for RtcpPacket {
                 }
                 let mut hdr = CommonHeader::new(*count, *packet_type, length_words_minus_one(len)?);
                 hdr.padding = *padding;
-                hdr.write(&mut buf[0..RTCP_HEADER_LEN]);
+                hdr.write(&mut buf[0..RTCP_HEADER_LEN])?;
                 buf[RTCP_HEADER_LEN..len].copy_from_slice(payload);
                 Ok(len)
             }
@@ -1839,7 +1852,7 @@ impl Serialize for GenericNack {
         }
         let mut hdr = CommonHeader::new(FMT_GENERIC_NACK, PT_RTPFB, length_words_minus_one(len)?);
         hdr.padding = self.padding.is_some();
-        hdr.write(&mut buf[..RTCP_HEADER_LEN]);
+        hdr.write(&mut buf[..RTCP_HEADER_LEN])?;
         buf[NACK_SENDER_SSRC_OFFSET..NACK_MEDIA_SSRC_OFFSET]
             .copy_from_slice(&self.sender_ssrc.get().to_be_bytes());
         buf[NACK_MEDIA_SSRC_OFFSET..GENERIC_NACK_FIXED_LEN]
@@ -1946,7 +1959,7 @@ impl Serialize for OtherFeedback {
         }
         let mut hdr = CommonHeader::new(self.fmt, PT_RTPFB, length_words_minus_one(len)?);
         hdr.padding = self.padding.is_some();
-        hdr.write(&mut buf[..RTCP_HEADER_LEN]);
+        hdr.write(&mut buf[..RTCP_HEADER_LEN])?;
         buf[NACK_SENDER_SSRC_OFFSET..NACK_MEDIA_SSRC_OFFSET]
             .copy_from_slice(&self.sender_ssrc.get().to_be_bytes());
         buf[NACK_MEDIA_SSRC_OFFSET..GENERIC_NACK_FIXED_LEN]
@@ -2294,7 +2307,7 @@ pub fn write_sub_packet(
     })?;
     let mut header = CommonHeader::new(count, packet_type, length_words_minus_one(total)?);
     header.padding = padding > 0;
-    header.write(buf);
+    header.write(buf)?;
     buf[RTCP_HEADER_LEN..RTCP_HEADER_LEN + body.len()].copy_from_slice(body);
     if padding > 0 {
         buf[RTCP_HEADER_LEN + body.len()..total - 1].copy_from_slice(padding_fill);

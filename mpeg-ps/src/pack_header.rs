@@ -338,7 +338,7 @@ mod tests {
             base: 0x12345678,
             extension: 0x0AA,
         };
-        let scr_enc = scr::write_scr_field(scr);
+        let scr_enc = scr::encode_scr_field(scr).unwrap();
         let mut b = vec![0u8; 14];
         b[0..4].copy_from_slice(&PACK_START_CODE.to_be_bytes());
         b[4..10].copy_from_slice(&scr_enc);
