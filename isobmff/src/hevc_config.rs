@@ -741,7 +741,7 @@ mod tests {
     fn serialize_refuses_a_field_wider_than_its_bits() {
         let base = HEVCDecoderConfigurationRecord::parse(&make_minimal_hvcc_body()).unwrap();
         type Mutate = fn(&mut HEVCDecoderConfigurationRecord);
-        let cases: [(&str, Mutate); 8] = [
+        let cases: [(&str, Mutate); 9] = [
             ("general_profile_space", |r| r.general_profile_space = 4),
             ("general_profile_idc", |r| r.general_profile_idc = 32),
             ("min_spatial_segmentation_idc", |r| {
@@ -750,6 +750,7 @@ mod tests {
             ("parallelismType", |r| r.parallelism_type = 4),
             ("chroma_format_idc", |r| r.chroma_format_idc = 5),
             ("bit_depth_luma_minus8", |r| r.bit_depth_luma_minus8 = 8),
+            ("bit_depth_chroma_minus8", |r| r.bit_depth_chroma_minus8 = 8),
             ("numTemporalLayers", |r| r.num_temporal_layers = 9),
             ("constantFrameRate", |r| r.constant_frame_rate = 4),
         ];

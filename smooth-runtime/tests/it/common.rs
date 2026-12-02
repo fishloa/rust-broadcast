@@ -52,7 +52,6 @@ fn schedule(
 pub enum Reply {
     Body(Vec<u8>),
     Status(u16),
-    Throttled(u16, u64),
     Transport,
 }
 
@@ -65,7 +64,6 @@ pub struct Host {
     routes: HashMap<String, Vec<Reply>>,
     hits: HashMap<String, usize>,
     pacing: RetrySchedule,
-    retry_after_us: u64,
     pending: Vec<(u64, Retry)>,
 }
 
@@ -92,7 +90,6 @@ impl Host {
             routes: HashMap::new(),
             hits: HashMap::new(),
             pacing: schedule(backoff, seed).expect("a test names a valid backoff"),
-            retry_after_us: 0,
             pending: Vec::new(),
         }
     }
@@ -143,14 +140,12 @@ impl Host {
         match self.reply(&decoded) {
             Reply::Body(b) if is_manifest => self.client.on_manifest(id, &b, now(self.now)),
             Reply::Body(b) => self.client.on_fragment(id, &b, now(self.now)),
-            Reply::Status(s) => self.fail(id, Some(code(s)), 0),
-            Reply::Throttled(s, wait_us) => self.fail(id, Some(code(s)), wait_us),
-            Reply::Transport => self.fail(id, None, 0),
+            Reply::Status(s) => self.fail(id, Some(code(s))),
+            Reply::Transport => self.fail(id, None),
         }
     }
 
-    fn fail(&mut self, id: RequestId, status: Option<http::StatusCode>, retry_after_us: u64) {
-        self.retry_after_us = retry_after_us;
+    fn fail(&mut self, id: RequestId, status: Option<http::StatusCode>) {
         self.client
             .on_failure(id, FetchFailure { status }, now(self.now));
     }
@@ -163,8 +158,7 @@ impl Host {
                         .pacing
                         .delay_for_attempt(retry.attempt().saturating_sub(1));
                     let step_us = u64::try_from(step.as_micros()).unwrap_or(u64::MAX);
-                    let wait = step_us.max(self.retry_after_us);
-                    self.pending.push((self.now.saturating_add(wait), retry));
+                    self.pending.push((self.now.saturating_add(step_us), retry));
                 }
                 other => self.outputs.push(other),
             }

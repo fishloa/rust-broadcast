@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Smooth pull `Retry-After` is now covered through the public `Session`: a fragment and a manifest answering 429/503 are re-requested no sooner than the header says (seconds and HTTP-date forms), clamped to `max_retry_after`, with the first backoff step as the floor (#4641).
+
 ### Breaking
 
 - `Config::tracks_hold_max_media` and `tracks_hold_max_wall` (two `Option<Duration>`, either `None` disabling the hold) are one `Config::tracks_hold: TracksHold` (and `bounds::SessionTimings::tracks_hold`): `TracksHold::Off` announces each stream as it resolves, `TracksHold::Bounded { max_media, max_wall }` holds with both bounds required.

@@ -21,6 +21,7 @@ use alloc::vec::Vec;
 
 use broadcast_core::bits::{BitReader, BitWriter};
 use broadcast_core::len::{fit_u8, fit_u16, fit_u32, need_out};
+use broadcast_core::reserved::FieldValue;
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, ParsePrefix, Serialize};
 
@@ -111,13 +112,13 @@ pub enum Accuracy {
     /// `3`: reserved, no maximum provided.
     ReservedNoMaximum,
     /// `4` to `7`: application-specific, no maximum provided.
-    ApplicationNoMaximum(u8),
+    ApplicationNoMaximum(FieldValue<ACCURACY_BITS>),
     /// `8`: maximum inaccuracy specified.
     MaximumSpecified,
     /// `9`: reserved, maximum inaccuracy provided.
     ReservedWithMaximum,
     /// `10` to `15`: application-specific, maximum inaccuracy provided.
-    ApplicationWithMaximum(u8),
+    ApplicationWithMaximum(FieldValue<ACCURACY_BITS>),
 }
 
 impl Accuracy {
@@ -130,11 +131,11 @@ impl Accuracy {
             HEURISTIC => Self::Heuristic,
             RESERVED_NO_MAXIMUM => Self::ReservedNoMaximum,
             v @ APPLICATION_NO_MAXIMUM_FIRST..=APPLICATION_NO_MAXIMUM_LAST => {
-                Self::ApplicationNoMaximum(v)
+                Self::ApplicationNoMaximum(FieldValue::from_bits(v))
             }
             MAXIMUM_SPECIFIED => Self::MaximumSpecified,
             RESERVED_WITH_MAXIMUM => Self::ReservedWithMaximum,
-            v => Self::ApplicationWithMaximum(v),
+            v => Self::ApplicationWithMaximum(FieldValue::from_bits(v)),
         }
     }
 
@@ -148,7 +149,7 @@ impl Accuracy {
             Self::ReservedNoMaximum => RESERVED_NO_MAXIMUM,
             Self::MaximumSpecified => MAXIMUM_SPECIFIED,
             Self::ReservedWithMaximum => RESERVED_WITH_MAXIMUM,
-            Self::ApplicationNoMaximum(v) | Self::ApplicationWithMaximum(v) => v & ACCURACY_MAX,
+            Self::ApplicationNoMaximum(v) | Self::ApplicationWithMaximum(v) => v.get(),
         }
     }
 
@@ -1607,7 +1608,7 @@ mod tests {
         StaticIndexInfo::Inaccuracy {
             inaccuracy: IndexInaccuracy::new(
                 Accuracy::MaximumSpecified,
-                Accuracy::ApplicationWithMaximum(12),
+                Accuracy::from_value(12),
                 Some(0x00AB_CDEF),
                 Some(0x1234_5678),
             ),
@@ -1635,7 +1636,7 @@ mod tests {
             assert_eq!(accuracy.value(), value);
             assert_eq!(accuracy.provides_maximum(), value >= 8);
         }
-        assert_eq!(Accuracy::from_value(5), Accuracy::ApplicationNoMaximum(5));
+        assert_eq!(Accuracy::from_value(5).value(), 5);
         assert_eq!(Accuracy::from_value(3), Accuracy::ReservedNoMaximum);
         assert_eq!(
             Accuracy::from_value(11).to_string(),

@@ -624,7 +624,7 @@ mod tests {
             Err(Error::InvalidField(InvalidField { field: "KK", .. }))
         ));
         assert!(matches!(
-            select_sek(EncryptionKeyField::Reserved(0b11), Some(&even), Some(&odd)),
+            select_sek(EncryptionKeyField::from_bits(0b11), Some(&even), Some(&odd)),
             Err(Error::InvalidField(InvalidField { field: "KK", .. }))
         ));
         assert!(matches!(

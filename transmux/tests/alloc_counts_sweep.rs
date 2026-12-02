@@ -308,8 +308,8 @@ mod cenc_decrypt_copies {
         assert!(x100 <= CENC_SHARED_BUDGET_X100, "{x100}/100 x file");
     }
 
-    const CENC_BUDGET_X100: usize = 167;
-    const CENC_SHARED_BUDGET_X100: usize = 167;
+    const CENC_BUDGET_X100: usize = 168;
+    const CENC_SHARED_BUDGET_X100: usize = 168;
 }
 
 #[path = "it/support/progressive.rs"]

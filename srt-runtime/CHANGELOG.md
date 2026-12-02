@@ -12,6 +12,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- `EncryptionKeyField::Reserved` carries a `broadcast_core::reserved::FieldValue<2>` instead of a `u8`: a value the field cannot hold is refused when the arm is built, and `to_bits` no longer masks one into a different value. Build the arm with `EncryptionKeyField::from_u8`/`from_bits` or `FieldValue::try_new` (#4632). The `serde` feature enables `broadcast-core/serde`.
+
 - `Link`, `CallerLink` and `FileCc` take the caller's clock as `broadcast_core::stage::Instant` (`Link::new`, `connect`, `on_datagram`, `on_owned_datagram`, `poll`, `poll_io`, `flush`, `send`, `shutdown_datagram`, `next_paced_send_wait`, `FileCc::on_ack`) instead of `now_us: u64`; `next_deadline_us(now_us) -> Option<u64>` is `next_deadline(now) -> Option<Instant>`, `Link::next_ack_us` is `next_ack` (`Option<Instant>`), `Link::epoch_us` is `epoch` (`Instant`), and `arq::Receiver::next_timeout` is `next_deadline`. `FileCc::on_ack` takes its clock last.
 - `HandshakeExtensionFlags`, `HandshakeExtensionMessageFlags` and `GroupFlags` keep their bits private: build with `new(bits)`, read with `get()`.
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.

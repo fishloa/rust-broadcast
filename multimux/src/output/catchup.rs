@@ -616,14 +616,12 @@ async fn vod_playlist(
     .await;
     let (playlist, closed) = match view {
         Ok(Ok(view)) => view,
-        Ok(Err(ReadError::Playlist(error))) => {
-            if !matches!(error, PlaylistError::NotFound) {
-                tracing::warn!(route = %route.name(), period = period.value(), %error, "catch-up: skipping an unreadable archive period");
-            }
+        Ok(Err(ReadError::Playlist(PlaylistError::NotFound))) => {
             return StatusCode::NOT_FOUND.into_response();
         }
         Ok(Err(error)) => {
-            tracing::error!(%error, "catch-up: period read failed");
+            count_archive_failure(&route);
+            tracing::error!(route = %route.name(), period = period.value(), %error, "catch-up: period read failed");
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
         Err(e) => {
@@ -713,8 +711,17 @@ async fn run_scan_on<T: Send + 'static>(
     .await?)
 }
 
-/// Answer an archive read: the bytes, `404` for an evicted period, `500`
-/// otherwise.
+fn count_archive_failure(route: &RouteHandle) {
+    metrics::counter!(
+        crate::prometheus::DVR_ARCHIVE_READ_ERRORS_TOTAL,
+        "route" => route.name().to_string(),
+    )
+    .increment(1);
+}
+
+/// Answer an archive read: the bytes, `404` for an absent or evicted period
+/// or segment, `500` (logged and counted) for anything that may hold the
+/// resource but cannot be read.
 fn archive_read_response(
     route: &RouteHandle,
     name: &str,
@@ -731,7 +738,8 @@ fn archive_read_response(
             .into_response(),
         Ok(None | Some(Err(ReadError::Gone { .. }))) => StatusCode::NOT_FOUND.into_response(),
         Ok(Some(Err(e))) => {
-            tracing::error!(error = %e, name, "catch-up: failed reading archived bytes");
+            count_archive_failure(route);
+            tracing::error!(route = %route.name(), error = %e, name, "catch-up: failed reading archived bytes");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
         Err(e) => {
@@ -823,7 +831,8 @@ fn live_resource(route: &RouteHandle, program: ProgramArchive, live_name: String
 
 /// `GET /catchup/init-p{N}.mp4`: the init of archive period `N`, the byte
 /// range its playlist's `EXT-X-MAP` names. `404` for a TS route, an unknown
-/// or evicted period, or one with no segment yet.
+/// or evicted period, or one with no segment yet; a playlist that exists but
+/// cannot be read or is rejected is a `500`, never a `404`.
 async fn catchup_init(route: &RouteHandle, program: ProgramArchive, period: PeriodNum) -> Response {
     let container = crate::dvr::archive_container(route.container());
     let Some(name) = dvr_runtime::layout::init_file_name(period, container) else {
@@ -832,25 +841,33 @@ async fn catchup_init(route: &RouteHandle, program: ProgramArchive, period: Peri
     let Some(archive) = route.catchup_archive(program) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let read = run_scan(route, move || match archive.period_init(period) {
-        Err(ReadError::Playlist(_)) => None,
-        other => other.transpose(),
-    })
-    .await;
+    let read = run_scan(route, move || archive.period_init(period).transpose()).await;
     archive_read_response(route, &name, read)
 }
 
 fn parse_seg_filename(file: &str, ext: &str) -> Option<u32> {
     let suffix = format!(".{ext}");
-    file.strip_prefix("seg-")?
-        .strip_suffix(&suffix)?
-        .parse()
-        .ok()
+    broadcast_net::canonical::decimal(file.strip_prefix("seg-")?.strip_suffix(&suffix)?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_catchup_segment_has_one_spelling() {
+        assert_eq!(parse_seg_filename("seg-5.m4s", "m4s"), Some(5));
+        assert_eq!(parse_seg_filename("seg-0.m4s", "m4s"), Some(0));
+        for alias in [
+            "seg-+5.m4s",
+            "seg-005.m4s",
+            "seg--5.m4s",
+            "seg-.m4s",
+            "seg-5.ts",
+        ] {
+            assert_eq!(parse_seg_filename(alias, "m4s"), None, "{alias}");
+        }
+    }
     use crate::dvr::{ArchiveOverrunSerde, DvrConfig};
     use crate::route::RouteConfig;
     use crate::route::SPTS_PROGRAM_ID;
@@ -2696,6 +2713,152 @@ mod tests {
                 "seg-{n}"
             );
         }
+        cleanup(&tmp);
+    }
+
+    async fn catchup_status(route: &Arc<RouteHandle>, file: &str) -> (StatusCode, Vec<u8>) {
+        let resp = catchup_resource(
+            State(route.clone()),
+            Path(file.to_string()),
+            Query(ProgramSelector::default()),
+        )
+        .await;
+        (resp.status(), body_bytes(resp).await)
+    }
+
+    fn damage_third_record(playlist: &std::path::Path) {
+        let text = std::fs::read_to_string(playlist).expect("playlist");
+        let mut seen = 0;
+        let damaged: Vec<String> = text
+            .lines()
+            .map(|line| {
+                if line == "p0.m4s" {
+                    seen += 1;
+                    if seen == 3 {
+                        return "not-this-period.bin".to_owned();
+                    }
+                }
+                line.to_owned()
+            })
+            .collect();
+        std::fs::write(playlist, damaged.join("\n") + "\n").expect("damage");
+    }
+
+    /// #4637: a restart over a damaged newest period leaves it on disk. A
+    /// number that was never in it (the new run's, and the live tail above
+    /// the repaired floor) is still served; one it may hold is a `500`, never
+    /// a `404`, and never the live tail.
+    #[tokio::test]
+    async fn a_damaged_period_does_not_hide_the_live_tail() {
+        let tmp = temp_dir();
+        let boxes = |kinds: [&[u8; 4]; 2], fill: u8| {
+            let mut bytes = Vec::new();
+            for kind in kinds {
+                bytes.extend_from_slice(&16u32.to_be_bytes());
+                bytes.extend_from_slice(kind);
+                bytes.extend_from_slice(&[fill; 8]);
+            }
+            bytes
+        };
+        crate::testutil::record_archive_run_with(
+            &tmp,
+            "damaged",
+            Container::Fmp4,
+            0,
+            &[(1, 0x11), (2, 0x12), (3, 0x13)],
+            bytes::Bytes::from(boxes([b"ftyp", b"moov"], 0x00)),
+            |fill| boxes([b"moof", b"mdat"], fill),
+        );
+        damage_third_record(&tmp.join("damaged").join("p0.m3u8"));
+        let floors = crate::dvr::archive_seq_floors(&dvr_config(&tmp), "damaged", Container::Fmp4)
+            .await
+            .expect("the damaged newest period is repaired, not fatal");
+
+        let route = Arc::new(
+            RouteHandle::new(
+                RouteConfig::default()
+                    .with_target_duration(std::time::Duration::from_secs(1))
+                    .with_part_target(std::time::Duration::from_millis(250))
+                    .with_window_segments(8),
+            )
+            .with_name("damaged")
+            .with_dvr(dvr_config(&tmp))
+            .with_archive_floors(floors),
+        );
+        route.publish_new_program(SPTS_PROGRAM_ID);
+        route.set_init(SPTS_PROGRAM_ID, vec![0xBB; 4]);
+        for (seq, byte) in [(1u32, 0x21u8), (2, 0x22)] {
+            route
+                .add_segment(SPTS_PROGRAM_ID, seg_bytes(seq, byte))
+                .expect("add_segment");
+        }
+        route.drain_dvr().await;
+        route
+            .add_segment(SPTS_PROGRAM_ID, seg_bytes(3, 0x23))
+            .expect("add_segment");
+
+        let scan = crate::testutil::scan_archive(&tmp, "damaged", Container::Fmp4);
+        let archived: Vec<u32> = scan.segments.iter().map(|s| s.seq.value()).collect();
+        assert_eq!(scan.unreadable.len(), 1, "premise: p0 stays damaged");
+        let (first, second) = (archived[0], archived[1]);
+        let live = second + 1;
+
+        for (file, status, byte) in [
+            (format!("seg-{first}.m4s"), StatusCode::OK, Some(0x21)),
+            (format!("seg-{second}.m4s"), StatusCode::OK, Some(0x22)),
+            (format!("seg-{live}.m4s"), StatusCode::OK, Some(0x23)),
+            (
+                "seg-1.m4s".to_string(),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                None,
+            ),
+            (
+                "seg-3.m4s".to_string(),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                None,
+            ),
+            (
+                format!("seg-{}.m4s", live + 50),
+                StatusCode::NOT_FOUND,
+                None,
+            ),
+        ] {
+            let (got, body) = catchup_status(&route, &file).await;
+            assert_eq!(got, status, "{file}");
+            if let Some(byte) = byte {
+                assert!(body.iter().all(|&b| b == byte), "{file}: {body:?}");
+            }
+        }
+        cleanup(&tmp);
+    }
+
+    /// #4638: a period whose playlist exists but cannot be read is a `500`
+    /// for its init and its VOD playlist; only an absent period is a `404`.
+    #[tokio::test]
+    async fn an_unreadable_period_is_a_500_never_a_404() {
+        let tmp = temp_dir();
+        crate::testutil::record_archive_run(&tmp, "broken", Container::Fmp4, 0, &[(1, 0x11)]);
+        std::fs::write(tmp.join("broken").join("p0.m3u8"), b"garbage").expect("corrupt");
+        let route = archive_route(&tmp, "broken");
+
+        let (status, _) = catchup_status(&route, "init-p0.mp4").await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "init");
+        let (status, _) = catchup_status(&route, "init-p7.mp4").await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "an absent period");
+        let resp = vod_playlist(
+            State(route.clone()),
+            Path("p0.m3u8".to_string()),
+            Query(ProgramSelector::default()),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR, "vod");
+        let resp = vod_playlist(
+            State(route),
+            Path("p7.m3u8".to_string()),
+            Query(ProgramSelector::default()),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND, "an absent vod period");
         cleanup(&tmp);
     }
 

@@ -15,7 +15,7 @@ use crate::tag::{self, ApduTag};
 use crate::traits::ApduDef;
 use alloc::vec::Vec;
 use broadcast_core::len::need_in;
-use broadcast_core::reserved::ReservedOnes;
+use broadcast_core::reserved::{FieldValue, ReservedOnes};
 use broadcast_core::{Parse, Serialize};
 use mpeg_ts::pid::Pid;
 
@@ -35,7 +35,7 @@ pub enum CaEnable {
     /// `73` — not possible (technical reasons).
     NotPossibleTechnical,
     /// Any other 7-bit value (RFU).
-    Rfu(u8),
+    Rfu(FieldValue<CA_ENABLE_BITS>),
 }
 
 impl CaEnable {
@@ -48,7 +48,7 @@ impl CaEnable {
             0x03 => Self::PossibleTechnicalDialogue,
             0x71 => Self::NotPossibleNoEntitlement,
             0x73 => Self::NotPossibleTechnical,
-            other => Self::Rfu(other),
+            other => Self::Rfu(FieldValue::from_bits(other)),
         }
     }
     /// The 7-bit wire value.
@@ -60,7 +60,7 @@ impl CaEnable {
             Self::PossibleTechnicalDialogue => 0x03,
             Self::NotPossibleNoEntitlement => 0x71,
             Self::NotPossibleTechnical => 0x73,
-            Self::Rfu(v) => v & 0x7F,
+            Self::Rfu(v) => v.get(),
         }
     }
     /// Spec token, or `"reserved"`.
@@ -136,6 +136,8 @@ const ES_LEN: usize = 3; // reserved/elem_pid(2) + flag/enable(1)
 
 /// Mask of the 7-bit `CA_enable` value in a `CA_enable` byte.
 const CA_ENABLE_MASK: u8 = 0x7F;
+/// Width of `CA_enable`.
+const CA_ENABLE_BITS: u32 = 7;
 /// Mask of the `CA_enable_flag`.
 const CA_ENABLE_FLAG_MASK: u8 = 0x80;
 /// Reserved bits in front of `elementary_PID`.
@@ -279,7 +281,7 @@ pub(crate) fn encode_enable_byte(
     reserved: ReservedOnes<CA_ENABLE_RESERVED_BITS>,
 ) -> u8 {
     match enable {
-        Some(e) => CA_ENABLE_FLAG_MASK | (e.to_u8() & CA_ENABLE_MASK),
+        Some(e) => CA_ENABLE_FLAG_MASK | e.to_u8(),
         None => reserved.get() as u8,
     }
 }

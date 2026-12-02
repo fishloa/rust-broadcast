@@ -372,6 +372,8 @@ impl DtsCoreFrameInfo {
             multi_asset_flag: false,
             lbr_duration_mod: false,
             reserved_box_present: false,
+            reserved: Default::default(),
+            trailing: Vec::new(),
         }
     }
 
@@ -471,6 +473,8 @@ mod tests {
             multi_asset_flag: false,
             lbr_duration_mod: false,
             reserved_box_present: false,
+            reserved: Default::default(),
+            trailing: Vec::new(),
         };
 
         let mut buf = [0u8; DDTS_BODY_LEN];
@@ -804,6 +808,8 @@ mod tests {
             multi_asset_flag: false,
             lbr_duration_mod: false,
             reserved_box_present: false,
+            reserved: Default::default(),
+            trailing: Vec::new(),
         };
         let mut buf = [0u8; DDTS_BODY_LEN];
         ordered.serialize_into(&mut buf).unwrap();

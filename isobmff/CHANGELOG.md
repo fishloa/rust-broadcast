@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Tests cover the checked-width refusal of `hvcC` `bit_depth_chroma_minus8`, `tenc` crypt/skip blocks, Dolby Vision profile and level, and `ddts` fields (#4622).
+
 ### Added
 
 - `plan::MovieShell::leading_mdats` records the whole `mdat` boxes of a movie that is not fragmented that sit directly before the `mdat` holding its first chunk (no chunk addresses them); `Layout::with_leading_mdats` and `ProgressiveWriter::leading_mdats` write them back, so a rewrite is byte-identical (#4593).
@@ -30,6 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `dec3` refuses a substream whose `chan_loc` disagrees with `num_dep_sub` instead of writing zero or dropping it (#4622).
 
 ### Breaking
+
+- `Ac3SpecificBox` (no longer `Copy`), `DtsSpecificBox`, `OpusSpecificBox`, `Vp9ConfigurationBox`, `FlacSpecificBox` and `MHADecoderConfigurationRecord` gain a public `trailing` field holding the bytes after the layout the box defines, and `AVCConfigurationBox` and `VvcConfigurationBox` keep them privately (`trailing()`, as `HEVCConfigurationBox` does), so a body longer than its layout is rewritten byte-identically instead of losing its tail (#4630). `AVCConfigurationBox` can no longer be built as a struct literal: use `AVCConfigurationBox::new`. `DtsSpecificBox` also gains `reserved`, the five reserved bits of its flags byte, carried as read (a literal needs `reserved: Default::default()`). `AVCDecoderConfigurationRecord` and `VvcDecoderConfigurationRecord` implement `ParsePrefix`, which reports the bytes the record took.
+- `init_segment::SampleEntryVariant::Avc1` holds a `Box<AVCSampleEntry>`, like every other large entry (#4630).
+- `dvb_file::Accuracy::ApplicationNoMaximum` and `ApplicationWithMaximum` carry a `broadcast_core::reserved::FieldValue<4>` instead of a `u8`; build the value with `Accuracy::from_value` (#4632).
 
 - `Ac3SpecificBox` and `Ec3Substream` gained `reserved` fields (a literal needs `reserved: Default::default()`), and `dovi::pack_config_word` returns a `Result`.
 - `codec_entry::EntryChild` and `registry::RegisteredBox` are sealed, and `box_support::SerializeBox` and `box_support::serialize_container` are crate-private. `BoxDef` stays open as the `BoxRegistry` plug-in contract and says so.
