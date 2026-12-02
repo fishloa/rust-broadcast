@@ -223,14 +223,13 @@ fn detect_defaults(src: &Source, hits: &mut Vec<Hit>) {
                 .find(|l| !l.starts_with("#["));
             if let Some(name) =
                 item.and_then(|l| ident_after(l, "struct ").or_else(|| ident_after(l, "enum ")))
+                && ends_with_any(name, LIMIT_TYPE_SUFFIXES)
             {
-                if ends_with_any(name, LIMIT_TYPE_SUFFIXES) {
-                    hits.push(Hit {
-                        line: i + 1,
-                        kind: KIND_DEFAULT,
-                        text: format!("derive(Default) for {name}"),
-                    });
-                }
+                hits.push(Hit {
+                    line: i + 1,
+                    kind: KIND_DEFAULT,
+                    text: format!("derive(Default) for {name}"),
+                });
             }
         }
         let Some(at) = t.find("Default for ") else {
