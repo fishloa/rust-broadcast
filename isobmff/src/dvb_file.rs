@@ -21,7 +21,7 @@ use alloc::vec::Vec;
 
 use broadcast_core::bits::{BitReader, BitWriter};
 use broadcast_core::len::{fit_u8, fit_u16, fit_u32, need_out};
-use broadcast_core::reserved::FieldValue;
+use broadcast_core::error::InvalidValue;
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, ParsePrefix, Serialize};
 
@@ -85,6 +85,7 @@ const APPLICATION_NO_MAXIMUM_FIRST: u8 = 4;
 const APPLICATION_NO_MAXIMUM_LAST: u8 = 7;
 const MAXIMUM_SPECIFIED: u8 = 8;
 const RESERVED_WITH_MAXIMUM: u8 = 9;
+const APPLICATION_WITH_MAXIMUM_FIRST: u8 = 10;
 /// The widest accuracy value.
 const ACCURACY_MAX: u8 = (1 << ACCURACY_BITS) - 1;
 /// `max_sample_inaccuracy` is 24 bits.
@@ -97,6 +98,47 @@ fn bit_error(what: &'static str) -> impl Fn(broadcast_core::bits::BitError) -> E
 // ---------------------------------------------------------------------------
 // Index inaccuracy — 5.3.2.4
 // ---------------------------------------------------------------------------
+
+/// An application-specific accuracy value, confined to the range one class of
+/// table 7 allocates (`FIRST..=LAST`), so an [`Accuracy`] arm cannot hold a
+/// value that belongs to the other class.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", serde(transparent))]
+pub struct ApplicationValue<const FIRST: u8, const LAST: u8>(u8);
+
+impl<const FIRST: u8, const LAST: u8> ApplicationValue<FIRST, LAST> {
+    /// The value, or [`Error::InvalidValue`] when it lies outside `FIRST..=LAST`.
+    pub fn new(value: u8) -> Result<Self> {
+        if value < FIRST || value > LAST {
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "accuracy",
+                value as u64,
+                "outside the range of this class of application-specific accuracy",
+            )));
+        }
+        Ok(Self(value))
+    }
+
+    /// The four-bit wire value, within `FIRST..=LAST`.
+    #[must_use]
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+}
+
+impl<const FIRST: u8, const LAST: u8> core::fmt::UpperHex for ApplicationValue<FIRST, LAST> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        core::fmt::UpperHex::fmt(&self.0, f)
+    }
+}
+
+/// An application-specific accuracy of values `4..=7`, no maximum provided.
+pub type ApplicationNoMaximumValue =
+    ApplicationValue<APPLICATION_NO_MAXIMUM_FIRST, APPLICATION_NO_MAXIMUM_LAST>;
+/// An application-specific accuracy of values `10..=15`, maximum provided.
+pub type ApplicationWithMaximumValue =
+    ApplicationValue<APPLICATION_WITH_MAXIMUM_FIRST, ACCURACY_MAX>;
 
 /// An accuracy value of the index inaccuracy structure (5.3.2.4, table 7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -112,13 +154,13 @@ pub enum Accuracy {
     /// `3`: reserved, no maximum provided.
     ReservedNoMaximum,
     /// `4` to `7`: application-specific, no maximum provided.
-    ApplicationNoMaximum(FieldValue<ACCURACY_BITS>),
+    ApplicationNoMaximum(ApplicationNoMaximumValue),
     /// `8`: maximum inaccuracy specified.
     MaximumSpecified,
     /// `9`: reserved, maximum inaccuracy provided.
     ReservedWithMaximum,
     /// `10` to `15`: application-specific, maximum inaccuracy provided.
-    ApplicationWithMaximum(FieldValue<ACCURACY_BITS>),
+    ApplicationWithMaximum(ApplicationWithMaximumValue),
 }
 
 impl Accuracy {
@@ -131,11 +173,11 @@ impl Accuracy {
             HEURISTIC => Self::Heuristic,
             RESERVED_NO_MAXIMUM => Self::ReservedNoMaximum,
             v @ APPLICATION_NO_MAXIMUM_FIRST..=APPLICATION_NO_MAXIMUM_LAST => {
-                Self::ApplicationNoMaximum(FieldValue::from_bits(v))
+                Self::ApplicationNoMaximum(ApplicationValue(v))
             }
             MAXIMUM_SPECIFIED => Self::MaximumSpecified,
             RESERVED_WITH_MAXIMUM => Self::ReservedWithMaximum,
-            v => Self::ApplicationWithMaximum(FieldValue::from_bits(v)),
+            v => Self::ApplicationWithMaximum(ApplicationValue(v)),
         }
     }
 
@@ -149,7 +191,8 @@ impl Accuracy {
             Self::ReservedNoMaximum => RESERVED_NO_MAXIMUM,
             Self::MaximumSpecified => MAXIMUM_SPECIFIED,
             Self::ReservedWithMaximum => RESERVED_WITH_MAXIMUM,
-            Self::ApplicationNoMaximum(v) | Self::ApplicationWithMaximum(v) => v.get(),
+            Self::ApplicationNoMaximum(v) => v.get(),
+            Self::ApplicationWithMaximum(v) => v.get(),
         }
     }
 
@@ -1627,6 +1670,26 @@ mod tests {
                 .with_uuid([0x5A; 16])
                 .with_any_instance_info(true),
         )
+    }
+
+    #[test]
+    fn an_application_accuracy_holds_only_its_own_range() {
+        for value in 0..=ACCURACY_MAX {
+            assert_eq!(
+                ApplicationNoMaximumValue::new(value).is_ok(),
+                (APPLICATION_NO_MAXIMUM_FIRST..=APPLICATION_NO_MAXIMUM_LAST).contains(&value),
+                "{value}"
+            );
+            assert_eq!(
+                ApplicationWithMaximumValue::new(value).is_ok(),
+                value >= APPLICATION_WITH_MAXIMUM_FIRST,
+                "{value}"
+            );
+        }
+        let wrong_class = ApplicationNoMaximumValue::new(12);
+        assert!(matches!(wrong_class, Err(Error::InvalidValue(_))));
+        let built = Accuracy::ApplicationNoMaximum(ApplicationNoMaximumValue::new(5).unwrap());
+        assert_eq!(Accuracy::from_value(built.value()), built);
     }
 
     #[test]
