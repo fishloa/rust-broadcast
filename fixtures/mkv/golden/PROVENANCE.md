@@ -22,10 +22,11 @@ H.264/HEVC, VP8/VP9 and Opus/Vorbis; see `../PROVENANCE.md`).
 
 ## Re-pinned for #4570
 
-The `mkv` line of `h264-aac.mkv.txt` (`len=60049 fnv=afacfadd19c265cf` before,
-now `len=60039 fnv=21a88382c0c6d568`) and of `hevc-aac.mkv.txt`
-(`fnv=87402685cde34c0b` before, now `fnv=582ff7e224f7284d`, same length) are
-re-recorded: `MatroskaDemux` now gives the B-frame video of those two fixtures a
+The `transmux-mkv` line of `h264-aac.mkv.txt` (it was `mkv len=60049
+fnv=afacfadd19c265cf`, now `len=60039 fnv=21a88382c0c6d568`) and of
+`hevc-aac.mkv.txt` (`fnv=87402685cde34c0b` before, now `fnv=582ff7e224f7284d`,
+same length) are re-recorded; the `mkv` line stays what `broadcast-matroska`'s
+own writer produces from its own reader, which does not derive decode times: `MatroskaDemux` now gives the B-frame video of those two fixtures a
 decode time (the reorder depth 2 timeline of `transmux/src/dts_derive.rs`) and
 the 40 ms duration of the step to the next decode time, so `MkvMuxStage`
 interleaves the two tracks by that decode time and writes the new durations.
