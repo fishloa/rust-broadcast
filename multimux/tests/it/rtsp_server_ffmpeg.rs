@@ -299,7 +299,7 @@ async fn run(case: &Case) -> Outcome {
     let source_port = source.local_addr().expect("source addr").port();
     let sdp_file = dir.join("source.sdp");
     let _source = KillOnDrop(
-        Command::new("ffmpeg")
+        Command::new(test_fixtures::process::tool("ffmpeg"))
             .args(["-v", "error", "-re", "-f", "lavfi", "-i"])
             .arg("testsrc=size=320x240:rate=25")
             .args([
@@ -415,7 +415,7 @@ async fn run(case: &Case) -> Outcome {
             let mut last = None;
             for _ in 0..retries {
                 let out = output_bounded(
-                    Command::new("ffmpeg")
+                    Command::new(test_fixtures::process::tool("ffmpeg"))
                         .args(["-v", "error", "-rtsp_transport", transport, "-i"])
                         .arg(&client_url)
                         .args(["-t", RECORD_SECONDS, "-map", "0:v:0", "-c", "copy", "-y"])

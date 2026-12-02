@@ -739,13 +739,12 @@ fn caller_supplied_pssh_renders_base64_cenc_pssh_child() {
 fn ffprobe_reads_the_static_mpd_if_available() {
     use std::process::Command;
 
-    if !ffprobe_has_dash_demuxer() {
-        eprintln!(
-            "ffprobe unavailable or built without the DASH demuxer (needs libxml2) — \
-             skipping cross-check"
-        );
+    let Some(ffprobe) = test_fixtures::process::require_capability(
+        test_fixtures::process::ffprobe_dash(),
+        test_fixtures::process::REQUIRE_FFPROBE_DASH,
+    ) else {
         return;
-    }
+    };
 
     let media = demux_media();
     let dash = DashPackager::new(core::time::Duration::from_secs(2));
@@ -795,7 +794,7 @@ fn ffprobe_reads_the_static_mpd_if_available() {
         .unwrap();
     }
 
-    let output = Command::new("ffprobe")
+    let output = Command::new(&ffprobe)
         .args([
             "-v",
             "error",
@@ -823,24 +822,4 @@ fn ffprobe_reads_the_static_mpd_if_available() {
         stdout.contains("audio"),
         "ffprobe must identify an audio stream: {stdout}"
     );
-}
-
-/// True if `ffprobe` is present **and** its build registers a demuxer named
-/// exactly `dash` with decode capability. Many distro/homebrew ffmpeg builds
-/// omit it (it needs `libxml2`) and only carry `webm_dash_manifest`, which
-/// cannot read a plain ISOBMFF-profile MPD — so probing for the binary alone
-/// is not enough to predict whether this cross-check can run.
-fn ffprobe_has_dash_demuxer() -> bool {
-    let Ok(output) = std::process::Command::new("ffprobe")
-        .args(["-v", "quiet", "-demuxers"])
-        .output()
-    else {
-        return false;
-    };
-    String::from_utf8_lossy(&output.stdout).lines().any(|line| {
-        let mut fields = line.split_whitespace();
-        let flags = fields.next().unwrap_or("");
-        let name = fields.next().unwrap_or("");
-        flags.contains('D') && name == "dash"
-    })
 }

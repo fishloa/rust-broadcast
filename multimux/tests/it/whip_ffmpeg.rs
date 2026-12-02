@@ -4,9 +4,11 @@
 //! ffprobe/ffmpeg. A 201 alone is not enough: media must cross ICE and
 //! DTLS-SRTP and come out decodable.
 //!
-//! Skips loudly without ffmpeg and ffprobe, a hard failure under
-//! `REQUIRE_EXTERNAL_TOOLS`; an ffmpeg older than 7.1 has no `whip` muxer, which is a
-//! hard failure only under `REQUIRE_FFMPEG_WHIP` (set by `tools/run-oracles.sh local`).
+//! The publisher is the ffmpeg `test_fixtures::process::ffmpeg_whip` finds
+//! (`RUST_BROADCAST_FFMPEG_WHIP`, else `RUST_BROADCAST_FFMPEG`, else `PATH`): one
+//! with the `whip` muxer (FFmpeg 7.1) built with OpenSSL alone. With none the
+//! test skips loudly, a hard failure under `REQUIRE_FFMPEG_WHIP` or
+//! `REQUIRE_EXTERNAL_TOOLS`.
 #![cfg(all(feature = "whip", feature = "test-hooks"))]
 
 use std::process::{Command, Stdio};
@@ -17,7 +19,8 @@ use multimux::dvr::DvrConfig;
 use multimux::output::OutputKind;
 use multimux::registry::SchemeRegistry;
 use test_fixtures::process::{
-    KillOnDrop, REQUIRE_EXTERNAL_TOOLS, output_bounded, require_tool, scratch_dir,
+    KillOnDrop, REQUIRE_EXTERNAL_TOOLS, REQUIRE_FFMPEG_WHIP, ffmpeg_whip, output_bounded,
+    require_capability, require_tool, scratch_dir,
 };
 
 use crate::support::listener::bind_tcp;
@@ -31,64 +34,12 @@ const MIN_VIDEO_PACKETS: usize = 25;
 const SEGMENT_WAIT: Duration = Duration::from_secs(40);
 const PROBE_DEADLINE: Duration = Duration::from_secs(10);
 
-const REQUIRE_FFMPEG_WHIP: &str = "REQUIRE_FFMPEG_WHIP";
-
-#[derive(Debug, PartialEq, Eq)]
-enum WhipSupport {
-    Usable,
-    NoMuxer,
-    NotOpenSsl,
-}
-
-/// A GnuTLS-built ffmpeg publishes with a P-224 DTLS certificate, which no
-/// WebRTC stack here can verify (the handshake dies with a key-signature
-/// mismatch), so only an OpenSSL build is a usable publisher.
-fn classify_whip(muxers: &str, buildconf: &str) -> WhipSupport {
-    if !muxers.contains("whip") {
-        WhipSupport::NoMuxer
-    } else if buildconf.contains("--enable-openssl") && !buildconf.contains("--enable-gnutls") {
-        WhipSupport::Usable
-    } else {
-        WhipSupport::NotOpenSsl
-    }
-}
-
-fn ffmpeg_output(arg: &str) -> String {
-    output_bounded(
-        Command::new("ffmpeg").args(["-hide_banner", arg]),
-        PROBE_DEADLINE,
-    )
-    .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-    .unwrap_or_default()
-}
-
-fn ffmpeg_has_whip() -> bool {
-    let support = classify_whip(&ffmpeg_output("-muxers"), &ffmpeg_output("-buildconf"));
-    let reason = match support {
-        WhipSupport::Usable => return true,
-        WhipSupport::NoMuxer => {
-            "this ffmpeg has no whip muxer (added in FFmpeg 7.1; the Ubuntu 24.04 package is 6.1)"
-        }
-        WhipSupport::NotOpenSsl => {
-            "this ffmpeg is not built with OpenSSL alone: a GnuTLS build (Homebrew's ffmpeg-full) \
-             publishes a P-224 DTLS certificate that cannot be verified; put an OpenSSL build first \
-             on PATH"
-        }
-    };
-    assert!(
-        std::env::var_os(REQUIRE_FFMPEG_WHIP).is_none(),
-        "{reason}, and {REQUIRE_FFMPEG_WHIP} is set"
-    );
-    eprintln!("SKIP whip_ffmpeg: {reason}");
-    false
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_ffmpeg_whip_publisher_is_served_as_decodable_ts_hls() {
-    if !require_tool("ffmpeg", "-version", REQUIRE_EXTERNAL_TOOLS)
-        || !require_tool("ffprobe", "-version", REQUIRE_EXTERNAL_TOOLS)
-        || !ffmpeg_has_whip()
-    {
+    let Some(ffmpeg) = require_capability(ffmpeg_whip(), REQUIRE_FFMPEG_WHIP) else {
+        return;
+    };
+    if !require_tool("ffprobe", "-version", REQUIRE_EXTERNAL_TOOLS) {
         return;
     }
     let dir = scratch_dir("whip-ffmpeg");
@@ -131,7 +82,7 @@ async fn an_ffmpeg_whip_publisher_is_served_as_decodable_ts_hls() {
     let log = dir.join("ffmpeg.log");
     let log_file = std::fs::File::create(&log).expect("ffmpeg log");
     let _publisher = KillOnDrop(
-        Command::new("ffmpeg")
+        Command::new(&ffmpeg)
             .args([
                 "-hide_banner",
                 "-loglevel",
@@ -196,39 +147,4 @@ async fn an_ffmpeg_whip_publisher_is_served_as_decodable_ts_hls() {
     assert_paced_at_25fps(&video);
     assert_decodes_a_keyframe(&served);
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[cfg(test)]
-mod classification {
-    use super::{WhipSupport, classify_whip};
-
-    const WHIP: &str = " E  whip            WHIP(WebRTC-HTTP ingestion protocol) muxer";
-
-    #[test]
-    fn a_gnutls_build_is_not_a_usable_publisher() {
-        assert_eq!(
-            classify_whip(WHIP, "    --enable-gnutls\n    --enable-libx264"),
-            WhipSupport::NotOpenSsl
-        );
-        assert_eq!(
-            classify_whip(WHIP, "--enable-openssl --enable-gnutls"),
-            WhipSupport::NotOpenSsl
-        );
-    }
-
-    #[test]
-    fn an_openssl_build_with_the_muxer_is_usable() {
-        assert_eq!(
-            classify_whip(WHIP, "    --enable-openssl\n    --enable-libx264"),
-            WhipSupport::Usable
-        );
-    }
-
-    #[test]
-    fn a_build_without_the_muxer_is_reported_first() {
-        assert_eq!(
-            classify_whip(" E  rtp  RTP output", "--enable-gnutls"),
-            WhipSupport::NoMuxer
-        );
-    }
 }

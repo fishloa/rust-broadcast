@@ -43,7 +43,7 @@ fn sender_command(
     port: u16,
     sdp: &Path,
 ) -> Command {
-    let mut cmd = Command::new("ffmpeg");
+    let mut cmd = Command::new(test_fixtures::process::tool("ffmpeg"));
     cmd.args([
         "-hide_banner",
         "-loglevel",

@@ -65,21 +65,6 @@ fn scratch_dir(name: &str) -> PathBuf {
 
 // ── External-tool availability gate ─────────────────────────────────────────
 
-/// True if `ffprobe -demuxers` lists a demuxer whose comma-separated short
-/// name list contains exactly `name` (e.g. `"dash"`, `"hls"`).
-fn ffprobe_has_demuxer(name: &str) -> bool {
-    let Ok(out) = Command::new("ffprobe").arg("-demuxers").output() else {
-        return false;
-    };
-    let text = String::from_utf8_lossy(&out.stdout);
-    text.lines().any(|line| {
-        // Format: " <flags>  <name1>,<name2>,...  <description>"
-        line.split_whitespace()
-            .nth(1)
-            .is_some_and(|names| names.split(',').any(|n| n == name))
-    })
-}
-
 /// Whether a missing oracle tool must fail the run instead of skipping it.
 /// CI sets `REQUIRE_FFPROBE=1` on the job that installs ffmpeg, so a broken
 /// output cannot ship behind a silent skip there.
@@ -111,7 +96,11 @@ macro_rules! skip_unless {
 /// JSON — at this point the tool is known to be present, so a failure here is
 /// a genuine defect in the produced media, not a missing-tool skip.
 fn ffprobe_json(path: &Path) -> Value {
-    let out = Command::new("ffprobe")
+    ffprobe_json_with(&test_fixtures::process::tool("ffprobe"), path)
+}
+
+fn ffprobe_json_with(program: &std::ffi::OsStr, path: &Path) -> Value {
+    let out = Command::new(program)
         .args([
             "-v",
             "error",
@@ -536,14 +525,12 @@ fn ts_to_dash_mpd_validated() {
 
     // ffprobe's own `dash` demuxer (needs libxml2; not every ffmpeg build has
     // it) is the strongest oracle when available: resolve the whole MPD.
-    if ffprobe_has_demuxer("dash") {
-        let mpd_probe = ffprobe_json(&mpd_path);
+    if let Some(ffprobe) = test_fixtures::process::require_capability(
+        test_fixtures::process::ffprobe_dash(),
+        test_fixtures::process::REQUIRE_FFPROBE_DASH,
+    ) {
+        let mpd_probe = ffprobe_json_with(&ffprobe, &mpd_path);
         assert_matches_source(&src_probe, &mpd_probe, "TS->DASH MPD");
-    } else {
-        eprintln!(
-            "SKIP golden_gate: local ffprobe has no `dash` demuxer; \
-             validated the structural MPD + referenced segments only"
-        );
     }
 }
 
@@ -583,7 +570,7 @@ fn mutated_cmaf_output_fails_the_gate() {
     let path = dir.join("broken.mp4");
     std::fs::write(&path, &bytes).unwrap();
 
-    let probe_ok = Command::new("ffprobe")
+    let probe_ok = Command::new(test_fixtures::process::tool("ffprobe"))
         .args([
             "-v",
             "error",

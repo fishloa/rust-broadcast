@@ -137,7 +137,7 @@ async fn every_fmp4_sample_of_the_route_keeps_its_hdr10plus_sei_byte_identical()
 }
 
 fn ffprobe_frames(file: &std::path::Path) -> String {
-    let out = std::process::Command::new("ffprobe")
+    let out = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
         .args(["-v", "error", "-show_frames", "-select_streams", "v"])
         .arg(file)
         .output()

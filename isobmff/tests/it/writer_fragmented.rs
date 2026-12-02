@@ -290,7 +290,7 @@ fn gopro_five_tracks_write_and_read_back() {
     let temp =
         std::env::temp_dir().join(format!("isobmff-writer-gopro-{}.mp4", std::process::id()));
     std::fs::write(&temp, &out).expect("write the temporary output");
-    let output = std::process::Command::new("ffprobe")
+    let output = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
         .args([
             "-v",
             "error",
