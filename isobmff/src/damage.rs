@@ -81,6 +81,13 @@ impl Warning {
                 Some(ByteRange::new(offset, 0)),
                 false,
             ),
+            Self::KeyIndexWidthUnsettled { offset } => (
+                DamageKind::MetadataUninterpreted,
+                Severity::Informational,
+                Some(*b"senc"),
+                Some(ByteRange::new(offset, 0)),
+                true,
+            ),
             Self::ZeroMovieTimescale { offset } => (
                 DamageKind::TimelineRepaired,
                 Severity::Degraded,

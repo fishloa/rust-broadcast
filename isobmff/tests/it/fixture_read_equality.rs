@@ -258,15 +258,17 @@ fn totals() -> Totals {
 /// 2053 samples.
 /// The #4258 `chan` descriptions file (`mp4/quicktime/qt-pcm-chan-descriptions.mov`)
 /// adds 1 file, 1 track and 400 samples.
+/// The 49 files under `mp4/cenc-interop/` (five clear clips and 44 clips protected
+/// by Bento4, GPAC and FFmpeg; one track each) add 49 files, 49 tracks and 1518 samples.
 const EXPECTED: Totals = Totals {
-    files: 343,
-    movie_reads: 343,
+    files: 392,
+    movie_reads: 392,
     item_reads: 26,
-    tracks: 282,
-    samples: 272_098,
+    tracks: 331,
+    samples: 273_616,
     items: 56,
     properties: 217,
-    digest: 12_002_255_820_772_504_840,
+    digest: 14_534_731_262_118_021_467,
 };
 
 #[test]

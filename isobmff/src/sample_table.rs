@@ -1166,6 +1166,7 @@ impl CursorState {
         Ok(crate::cenc::SencLayout::of(
             group.map(|entry| &**entry),
             aux.default_iv_size,
+            aux.key_index_width,
         ))
     }
 
@@ -1631,6 +1632,7 @@ pub(crate) fn stbl_key_groups(stbl: &SampleTableBox) -> Result<Option<crate::sei
 struct ProgressiveAux {
     source: AuxSource,
     default_iv_size: u8,
+    key_index_width: crate::cenc::KeyIndexWidth,
 }
 
 #[derive(Debug, Clone)]
@@ -1676,9 +1678,10 @@ fn progressive_aux(
         (None, Some(body)) => AuxSource::Track(body.into()),
         (None, None) => return Ok(None),
     };
-    let aux = ProgressiveAux {
+    let mut aux = ProgressiveAux {
         source,
         default_iv_size: per_sample_iv_size,
+        key_index_width: crate::cenc::KeyIndexWidth::Wide,
     };
     let senc = aux.senc(stbl)?;
     if senc.count() != total_samples {
@@ -1691,12 +1694,18 @@ fn progressive_aux(
             "senc declares samples but carries no per-sample data",
         ));
     }
-    let mut offset = crate::cenc::SencEntries::FIRST_ENTRY;
-    for sample in 0..total_samples {
-        let group = crate::seig::entry_for(sample, keys)?;
-        let layout = crate::cenc::SencLayout::of(group.map(|entry| &**entry), per_sample_iv_size);
-        offset = senc.skip(offset, layout)?;
-    }
+    let walk = |width: crate::cenc::KeyIndexWidth| -> Result<usize> {
+        let mut offset = crate::cenc::SencEntries::FIRST_ENTRY;
+        for sample in 0..total_samples {
+            let group = crate::seig::entry_for(sample, keys)?;
+            let layout =
+                crate::cenc::SencLayout::of(group.map(|entry| &**entry), per_sample_iv_size, width);
+            offset = senc.skip(offset, layout)?;
+        }
+        Ok(offset)
+    };
+    let (width, _) = crate::cenc::detect_key_index_width(senc.body_len(), walk)?;
+    aux.key_index_width = width;
     Ok(Some(aux))
 }
 

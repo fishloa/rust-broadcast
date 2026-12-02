@@ -37,7 +37,12 @@ fuzz_target!(|data: &[u8]| {
         if entry.is_multi_key() {
             let mut at = 0;
             while let Ok((info, next)) =
-                isobmff::cenc::MultiKeySampleInfo::parse_at(body, at, entry.keys())
+                isobmff::cenc::MultiKeySampleInfo::parse_at(
+                    body,
+                    at,
+                    entry.keys(),
+                    isobmff::cenc::KeyIndexWidth::Wide,
+                )
             {
                 let mut again = vec![0u8; info.encoded_len()];
                 let wrote = info.write_into(&mut again, 0).expect("a parsed entry writes");

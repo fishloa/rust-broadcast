@@ -840,6 +840,11 @@ impl<'a> SencEntries<'a> {
         })
     }
 
+    /// The length of the box body after the FullBox header.
+    pub(crate) fn body_len(&self) -> usize {
+        self.body.len()
+    }
+
     /// Whether each entry carries a subsample map.
     pub(crate) fn uses_subsamples(&self) -> bool {
         self.use_subs
@@ -869,8 +874,8 @@ impl<'a> SencEntries<'a> {
                 }
                 Ok(next)
             }
-            SencLayout::Multi(keys) => {
-                MultiKeySampleInfo::parse_at(self.body, offset, keys).map(|(_, next)| next)
+            SencLayout::Multi(keys, width) => {
+                MultiKeySampleInfo::parse_at(self.body, offset, keys, width).map(|(_, next)| next)
             }
         }
     }
@@ -890,15 +895,19 @@ impl<'a> SencEntries<'a> {
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum SencLayout<'a> {
     Single(usize),
-    Multi(&'a [SeigKey]),
+    Multi(&'a [SeigKey], KeyIndexWidth),
 }
 
 impl<'a> SencLayout<'a> {
     /// The layout a sample takes from its `seig` group, else from the track's
     /// default IV width.
-    pub(crate) fn of(group: Option<&'a SampleEncryptionGroupEntry>, default_iv_size: u8) -> Self {
+    pub(crate) fn of(
+        group: Option<&'a SampleEncryptionGroupEntry>,
+        default_iv_size: u8,
+        width: KeyIndexWidth,
+    ) -> Self {
         match group {
-            Some(group) if group.is_multi_key() => Self::Multi(group.keys()),
+            Some(group) if group.is_multi_key() => Self::Multi(group.keys(), width),
             Some(group) => Self::Single(usize::from(
                 group
                     .single_key()
@@ -930,8 +939,8 @@ fn read_aux_entry(
                 next,
             ))
         }
-        SencLayout::Multi(keys) => {
-            let (info, next) = MultiKeySampleInfo::parse_at(bytes, offset, keys)?;
+        SencLayout::Multi(keys, width) => {
+            let (info, next) = MultiKeySampleInfo::parse_at(bytes, offset, keys, width)?;
             Ok((
                 crate::writer::SampleAux {
                     multi_key: Some(info),
@@ -943,14 +952,51 @@ fn read_aux_entry(
     }
 }
 
+/// Which key index width a box with multi-key entries uses: the first of
+/// [`KeyIndexWidth::Wide`] and [`KeyIndexWidth::Narrow`] under which `walk`
+/// ends exactly at `body_len`, and whether one did. When neither does, the
+/// first width `walk` can read is returned with `false` (the caller reports
+/// it); when neither can be read, `walk`'s error for [`KeyIndexWidth::Wide`].
+pub(crate) fn detect_key_index_width(
+    body_len: usize,
+    walk: impl Fn(KeyIndexWidth) -> Result<usize>,
+) -> Result<(KeyIndexWidth, bool)> {
+    let wide = walk(KeyIndexWidth::Wide);
+    if matches!(wide, Ok(end) if end == body_len) {
+        return Ok((KeyIndexWidth::Wide, true));
+    }
+    let narrow = walk(KeyIndexWidth::Narrow);
+    if matches!(narrow, Ok(end) if end == body_len) {
+        return Ok((KeyIndexWidth::Narrow, true));
+    }
+    match (wide, narrow) {
+        (Ok(_), _) => Ok((KeyIndexWidth::Wide, false)),
+        (Err(_), Ok(_)) => Ok((KeyIndexWidth::Narrow, false)),
+        (Err(error), Err(_)) => Err(error),
+    }
+}
+
+/// The entries of a `senc` body read under [`read_aux_entries`], and whether the
+/// key index width of its multi-key entries was settled by the box's size.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AuxEntries {
+    pub entries: Vec<crate::writer::SampleAux>,
+    /// `false` when the box has multi-key entries and neither key index width
+    /// made them add up to the box's size.
+    pub width_settled: bool,
+}
+
 /// The first `layouts.len()` entries of a `senc` body whose entries differ in
 /// layout (IV width per `seig` group, or the multi-key form), never more than
 /// the box declares. The caller's sample count bounds the work.
+///
+/// `layouts` carry no key index width of their own: when any is multi-key the
+/// width is [`detect_key_index_width`]'s, over the whole box.
 pub(crate) fn read_aux_entries(
     bytes: &[u8],
     flags: u32,
     layouts: &[SencLayout<'_>],
-) -> Result<Vec<crate::writer::SampleAux>> {
+) -> Result<AuxEntries> {
     if (flags & SENC_FLAG_OVERRIDE_TRACK_ENCRYPTION) != 0 {
         return Err(Error::UnsupportedFeature(
             "senc flag 0x000001 (override TrackEncryptionBox parameters) is not supported: \
@@ -960,14 +1006,40 @@ pub(crate) fn read_aux_entries(
     need_in(bytes, SENC_SAMPLE_COUNT_LEN, "senc sample_count")?;
     let declared = Reader::at(bytes, 0).u32("count")? as usize;
     let use_subs = (flags & SENC_FLAG_USE_SUBSAMPLE_ENCRYPTION) != 0;
-    let mut offset = SENC_SAMPLE_COUNT_LEN;
-    let mut entries = Vec::with_capacity(declared.min(layouts.len()));
-    for layout in layouts.iter().take(declared) {
-        let (entry, next) = read_aux_entry(bytes, offset, use_subs, *layout)?;
-        offset = next;
-        entries.push(entry);
+    let read = |width: KeyIndexWidth| -> Result<(Vec<crate::writer::SampleAux>, usize)> {
+        let mut offset = SENC_SAMPLE_COUNT_LEN;
+        let mut entries = Vec::with_capacity(declared.min(layouts.len()));
+        for layout in layouts.iter().take(declared) {
+            let layout = match *layout {
+                SencLayout::Multi(keys, _) => SencLayout::Multi(keys, width),
+                single => single,
+            };
+            let (entry, next) = read_aux_entry(bytes, offset, use_subs, layout)?;
+            offset = next;
+            entries.push(entry);
+        }
+        Ok((entries, offset))
+    };
+    let multi = layouts
+        .iter()
+        .take(declared)
+        .any(|layout| matches!(layout, SencLayout::Multi(..)));
+    if !multi {
+        let (entries, _) = read(KeyIndexWidth::Wide)?;
+        return Ok(AuxEntries {
+            entries,
+            width_settled: true,
+        });
     }
-    Ok(entries)
+    let whole_box = declared <= layouts.len();
+    let (width, settled) = detect_key_index_width(bytes.len(), |width| {
+        read(width).map(|(_, end)| if whole_box { end } else { bytes.len() })
+    })?;
+    let (entries, _) = read(width)?;
+    Ok(AuxEntries {
+        entries,
+        width_settled: settled,
+    })
 }
 
 impl Serialize for SampleEncryptionBox {
@@ -1071,26 +1143,74 @@ pub struct MultiKeySampleInfo {
 
 /// Width of the IV count of a multi-key `senc` entry.
 const MULTI_KEY_IV_COUNT_LEN: usize = 2;
-/// Width of the key index in front of each IV and each subsample.
+/// Width of the key index in front of each subsample, and in front of each IV
+/// in the form the conformance files and this crate's writer use.
 const MULTI_KEY_INDEX_LEN: usize = 2;
+/// Width of the key index in front of each IV in the form Amd 1 7.2.2 prints.
+const MULTI_KEY_NARROW_INDEX_LEN: usize = 1;
 /// Width of the subsample count of a multi-key `senc` entry.
 const MULTI_KEY_SUBSAMPLE_COUNT_LEN: usize = 4;
 /// Whole width of one keyed subsample.
 const MULTI_KEY_SUBSAMPLE_LEN: usize = MULTI_KEY_INDEX_LEN + SENC_SUBSAMPLE_LEN;
 
+/// Width of the key index in front of each IV of a multi-key `senc` entry
+/// (the `multi_subindex_IV` of Amd 1 7.1 and 7.2.2). The held text prints 8
+/// bits; every multi-key file of MPEG's conformance suite carries 16. A box
+/// states neither: [`detect_key_index_width`] reads the box with each width
+/// and keeps the one whose entries add up to the box's own size, which is the
+/// sum of the sample auxiliary information sizes `saiz` states. The subsample
+/// key index is 16 bits in both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum KeyIndexWidth {
+    /// 8 bits, as Amd 1 prints `multi_subindex_IV`.
+    Narrow,
+    /// 16 bits, as the conformance files carry it; the form this crate writes.
+    Wide,
+}
+
+impl KeyIndexWidth {
+    /// The width's label.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Narrow => "8-bit",
+            Self::Wide => "16-bit",
+        }
+    }
+
+    const fn len(self) -> usize {
+        match self {
+            Self::Narrow => MULTI_KEY_NARROW_INDEX_LEN,
+            Self::Wide => MULTI_KEY_INDEX_LEN,
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(KeyIndexWidth);
+
 impl MultiKeySampleInfo {
     /// Parse the entry at `offset` of a `senc` body (after `sample_count`), for
-    /// a sample whose group has `keys`; returns it and the offset after it.
-    pub fn parse_at(bytes: &[u8], offset: usize, keys: &[SeigKey]) -> Result<(Self, usize)> {
+    /// a sample whose group has `keys`, with `width` bits in front of each IV;
+    /// returns it and the offset after it.
+    pub fn parse_at(
+        bytes: &[u8],
+        offset: usize,
+        keys: &[SeigKey],
+        width: KeyIndexWidth,
+    ) -> Result<(Self, usize)> {
         let mut c = offset;
         need_in(bytes, c + MULTI_KEY_IV_COUNT_LEN, "senc multi-key IV count")?;
         let iv_count = usize::from(Reader::at(bytes, c).u16("iv_count")?);
         c += MULTI_KEY_IV_COUNT_LEN;
         let mut ivs = Vec::with_capacity(iv_count.min(keys.len()));
         for _ in 0..iv_count {
-            need_in(bytes, c + MULTI_KEY_INDEX_LEN, "senc multi-key IV index")?;
-            let key_index = Reader::at(bytes, c).u16("key_index")?;
-            c += MULTI_KEY_INDEX_LEN;
+            need_in(bytes, c + width.len(), "senc multi-key IV index")?;
+            let key_index = match width {
+                KeyIndexWidth::Narrow => u16::from(Reader::at(bytes, c).u8("key_index")?),
+                KeyIndexWidth::Wide => Reader::at(bytes, c).u16("key_index")?,
+            };
+            c += width.len();
             let width = usize::from(
                 usize::from(key_index)
                     .checked_sub(1)
@@ -2465,7 +2585,7 @@ mod tests {
         senc[..4].copy_from_slice(&len.to_be_bytes());
         let body = &senc[BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE..];
         let layouts = [SencLayout::Single(8), SencLayout::Single(16)];
-        let parsed = read_aux_entries(body, 0, &layouts).expect("sized");
+        let parsed = read_aux_entries(body, 0, &layouts).expect("sized").entries;
         assert_eq!(parsed[0].initialization_vector, [1; 8]);
         assert_eq!(parsed[1].initialization_vector, [2; 16]);
         let rebuilt = SampleEncryptionBox {
@@ -2481,7 +2601,9 @@ mod tests {
                 .collect(),
         };
         assert_eq!(rebuilt.try_to_bytes().expect("write"), senc);
-        let first = read_aux_entries(body, 0, &layouts[..1]).expect("one");
+        let first = read_aux_entries(body, 0, &layouts[..1])
+            .expect("one")
+            .entries;
         assert_eq!(first.len(), 1, "no further than the widths given");
         let fixed = SampleEncryptionBox::parse_box(&senc, 8).expect("one width");
         assert_ne!(
@@ -2587,7 +2709,8 @@ mod tests {
         };
         let mut buf = alloc::vec![0u8; info.encoded_len()];
         assert_eq!(info.write_into(&mut buf, 0).expect("write"), buf.len());
-        let (parsed, next) = MultiKeySampleInfo::parse_at(&buf, 0, &two_keys()).expect("parse");
+        let (parsed, next) =
+            MultiKeySampleInfo::parse_at(&buf, 0, &two_keys(), KeyIndexWidth::Wide).expect("parse");
         assert_eq!((parsed.clone(), next), (info.clone(), buf.len()));
         let mut again = alloc::vec![0u8; parsed.encoded_len()];
         parsed.write_into(&mut again, 0).expect("write");
@@ -2598,10 +2721,15 @@ mod tests {
     fn multi_key_sample_entry_refuses_a_key_the_entry_lacks_and_an_oversized_count() {
         let mut named_three = alloc::vec![0, 1, 0, 3];
         named_three.extend_from_slice(&[0; 16]);
-        assert!(MultiKeySampleInfo::parse_at(&named_three, 0, &two_keys()).is_err());
+        assert!(
+            MultiKeySampleInfo::parse_at(&named_three, 0, &two_keys(), KeyIndexWidth::Wide)
+                .is_err()
+        );
         let mut hostile = alloc::vec![0, 0];
         hostile.extend_from_slice(&u32::MAX.to_be_bytes());
-        assert!(MultiKeySampleInfo::parse_at(&hostile, 0, &two_keys()).is_err());
+        assert!(
+            MultiKeySampleInfo::parse_at(&hostile, 0, &two_keys(), KeyIndexWidth::Wide).is_err()
+        );
     }
 
     /// A `seig` entry with a constant IV and trailing bytes writes back byte
@@ -3739,7 +3867,8 @@ mod tests {
         let mut bytes = alloc::vec![0, 1, 0, 1, 9, 9, 9, 9];
         bytes.extend_from_slice(&1u32.to_be_bytes());
         bytes.extend_from_slice(&[0, 1, 0, 5, 0, 0, 0, 7]);
-        let (info, next) = MultiKeySampleInfo::parse_at(&bytes, 0, &keys).expect("parse");
+        let (info, next) =
+            MultiKeySampleInfo::parse_at(&bytes, 0, &keys, KeyIndexWidth::Wide).expect("parse");
         assert_eq!(next, bytes.len());
         assert_eq!(info.ivs[0].initialization_vector, [9, 9, 9, 9]);
         assert_eq!(
@@ -3750,6 +3879,100 @@ mod tests {
                 bytes_of_protected_data: 7,
             }]
         );
+    }
+
+    fn narrow_body(samples: u32) -> Vec<u8> {
+        let mut body = samples.to_be_bytes().to_vec();
+        for _ in 0..samples {
+            body.extend_from_slice(&[0, 2]);
+            body.extend_from_slice(&[1]);
+            body.extend_from_slice(&[7; 16]);
+            body.extend_from_slice(&[2]);
+            body.extend_from_slice(&[8; 8]);
+            body.extend_from_slice(&1u32.to_be_bytes());
+            body.extend_from_slice(&[0, 1, 0, 5, 0, 0, 0, 16]);
+        }
+        body
+    }
+
+    fn wide_body(samples: u32) -> Vec<u8> {
+        let mut body = samples.to_be_bytes().to_vec();
+        for _ in 0..samples {
+            body.extend_from_slice(&[0, 2]);
+            body.extend_from_slice(&[0, 1]);
+            body.extend_from_slice(&[7; 16]);
+            body.extend_from_slice(&[0, 2]);
+            body.extend_from_slice(&[8; 8]);
+            body.extend_from_slice(&1u32.to_be_bytes());
+            body.extend_from_slice(&[0, 1, 0, 5, 0, 0, 0, 16]);
+        }
+        body
+    }
+
+    fn two_key_layouts(count: usize) -> Vec<SencLayout<'static>> {
+        let keys: &'static [SeigKey] = alloc::boxed::Box::leak(two_keys().into_boxed_slice());
+        alloc::vec![SencLayout::Multi(keys, KeyIndexWidth::Wide); count]
+    }
+
+    /// Amd 1 7.2.2 prints the key index before each IV as 8 bits; MPEG's
+    /// conformance files carry 16. The box's own size says which.
+    #[test]
+    fn the_key_index_width_is_the_one_that_adds_up_to_the_box_size() {
+        for (body, want) in [
+            (wide_body(3), KeyIndexWidth::Wide),
+            (narrow_body(3), KeyIndexWidth::Narrow),
+        ] {
+            let layouts = two_key_layouts(3);
+            let aux = read_aux_entries(&body, SENC_FLAG_USE_SUBSAMPLE_ENCRYPTION, &layouts)
+                .expect("read");
+            assert!(aux.width_settled, "{want}");
+            assert_eq!(aux.entries.len(), 3);
+            let info = aux.entries[0].multi_key.as_ref().expect("keyed");
+            assert_eq!(info.ivs[0].key_index, 1);
+            assert_eq!(info.ivs[1].key_index, 2);
+            assert_eq!(info.ivs[0].initialization_vector, [7; 16]);
+            assert_eq!(info.ivs[1].initialization_vector, [8; 8]);
+            let (width, settled) = detect_key_index_width(body.len(), |width| {
+                let mut offset = SENC_SAMPLE_COUNT_LEN;
+                for layout in two_key_layouts(3) {
+                    let SencLayout::Multi(keys, _) = layout else {
+                        unreachable!("two_key_layouts builds multi-key layouts only")
+                    };
+                    offset = MultiKeySampleInfo::parse_at(&body, offset, keys, width)?.1;
+                }
+                Ok(offset)
+            })
+            .expect("detect");
+            assert_eq!((width, settled), (want, true));
+        }
+    }
+
+    /// A box that fits neither width is read as 16-bit and reported.
+    #[test]
+    fn a_box_that_fits_neither_key_index_width_is_read_wide_and_reported() {
+        let mut body = wide_body(2);
+        body.push(0);
+        let aux = read_aux_entries(
+            &body,
+            SENC_FLAG_USE_SUBSAMPLE_ENCRYPTION,
+            &two_key_layouts(2),
+        )
+        .expect("read");
+        assert!(!aux.width_settled);
+        assert_eq!(aux.entries.len(), 2);
+        assert_eq!(
+            aux.entries[1].multi_key.as_ref().expect("keyed").ivs[0].key_index,
+            1
+        );
+    }
+
+    /// A key-less box never consults the key index width.
+    #[test]
+    fn a_box_without_multi_key_entries_needs_no_width() {
+        let mut body = 1u32.to_be_bytes().to_vec();
+        body.extend_from_slice(&[9; 8]);
+        let aux = read_aux_entries(&body, 0, &[SencLayout::Single(8)]).expect("read");
+        assert!(aux.width_settled);
     }
 
     /// A version 1 `senc` is written with its version and the keyed entries.
