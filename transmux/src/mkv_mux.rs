@@ -122,6 +122,8 @@ struct OwnedTrack {
     codec_private: Option<Vec<u8>>,
     video: Option<(u64, u64)>,
     audio: Option<(u64, f64)>,
+    codec_delay_ns: Option<u64>,
+    seek_pre_roll_ns: Option<u64>,
 }
 
 /// Convert a tick value in `timescale` units to Matroska ticks.
@@ -284,7 +286,20 @@ fn map_track(spec: &IrTrackSpec, number: u64) -> Result<OwnedTrack> {
         codec_private,
         video,
         audio,
+        codec_delay_ns: samples_to_ns(spec.padding.initial(), spec.config.audio_sample_rate()),
+        seek_pre_roll_ns: samples_to_ns(
+            spec.pre_roll.map_or(0, |pre_roll| pre_roll.samples()),
+            spec.config.audio_sample_rate(),
+        ),
     })
+}
+
+/// `samples` at `rate` as nanoseconds, for `CodecDelay` and `SeekPreRoll`
+/// (RFC 9559 §5.1.4.1.6, §5.1.4.1.7); `None` when there are none to state.
+fn samples_to_ns(samples: u32, rate: Option<u32>) -> Option<u64> {
+    let rate = u128::from(rate.filter(|rate| *rate > 0)?);
+    let ns = u128::from(samples) * u128::from(broadcast_core::units::NANOS_PER_SEC) / rate;
+    u64::try_from(ns).ok().filter(|ns| *ns > 0)
 }
 
 /// Mux a Matroska (`.mkv`) byte stream from a live sample stream.
@@ -347,6 +362,8 @@ impl MkvMuxStage {
                 codec_id: &track.codec_id,
                 codec_private: track.codec_private.as_deref(),
                 default_duration_ns: None,
+                codec_delay_ns: track.codec_delay_ns,
+                seek_pre_roll_ns: track.seek_pre_roll_ns,
                 video: track.video,
                 audio: track.audio,
             })

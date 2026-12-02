@@ -162,8 +162,8 @@ fn every_isobmff_error_maps_to_its_transmux_variant() {
                 broadcast_core::range::ByteRange::new(1, 8),
             ),
             |e| matches!(e, T::InvalidInput(_)),
-            "supplied bytes ByteRange { offset: 1, len: 8 } do not match the outstanding need \
-             ByteRange { offset: 0, len: 8 }",
+            "supplied bytes ByteRange::new(1, 8) do not match the outstanding need \
+             ByteRange::new(0, 8)",
         ),
         (
             I::no_index(broadcast_core::ids::TrackId::new(3)),

@@ -325,9 +325,8 @@ fn earliest(cursors: &[DecodeCursor<'_>]) -> Option<usize> {
 /// Fold a demux event stream into a [`Collected`].
 ///
 /// `start_decode_time` is the track's first sample's `dts` (an MP4 decode
-/// timeline starts at the anchor its first sample names, which is `0` for a
-/// progressive file). `skipped` is filled from `TrackAbandoned`, `degraded`
-/// from `InputDegraded`.
+/// timeline starts at the anchor its first sample names). `skipped` is filled
+/// from `TrackAbandoned`, `degraded` from `InputDegraded`.
 pub fn media_from_events(events: Vec<DemuxEvent>) -> Collected {
     let mut tracks: Vec<CollectedTrack> = Vec::new();
     let mut index_by_id: BTreeMap<TrackId, usize> = BTreeMap::new();
@@ -485,7 +484,6 @@ fn drive_sequential(
 fn media_from_stage(
     mut demux: transmux::mp4_demux::Mp4Demux,
 ) -> Result<Collected, transmux::Error> {
-    let fragmented = demux.is_fragmented();
     let movie_timescale = demux.movie_timescale();
     let init_order: Vec<TrackId> = demux.init_tracks().map(|spec| spec.track_id).collect();
     let mut events = Vec::new();
@@ -501,11 +499,6 @@ fn media_from_stage(
     });
     if let Some(timescale) = movie_timescale {
         media.movie_timescale = timescale;
-    }
-    if fragmented == Some(false) {
-        for track in &mut media.tracks {
-            track.start_decode_time = 0;
-        }
     }
     Ok(media)
 }
@@ -2146,4 +2139,26 @@ impl RepackageOutput {
     pub fn segment_count(&self) -> usize {
         self.media_segments.len()
     }
+}
+
+/// The presentation shift `isobmff::edit_timeline` resolves for each track
+/// the reader announced, in the track's media ticks, keyed by track id: what
+/// `Mp4Demux` adds to the reader's raw decode times.
+#[must_use]
+pub fn reader_edit_shifts(
+    infos: &[isobmff::reader::TrackInfo],
+    movie: broadcast_core::timescale::Timescale,
+) -> BTreeMap<u32, i64> {
+    let tracks: Vec<isobmff::edit_timeline::TrackEdits<'_>> = infos
+        .iter()
+        .map(|info| isobmff::edit_timeline::TrackEdits {
+            edits: &info.edits,
+            timescale: info.timescale,
+        })
+        .collect();
+    infos
+        .iter()
+        .zip(isobmff::edit_timeline::resolve_movie_edits(movie, &tracks))
+        .map(|(info, timeline)| (info.track_id.value(), timeline.shift()))
+        .collect()
 }

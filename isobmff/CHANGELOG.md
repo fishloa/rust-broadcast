@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `edit_timeline`: `resolve_edit_list` and `resolve_movie_edits` turn a track's `elst` (ISO/IEC 14496-12:2026 §8.6.6) into one presentation shift in media ticks (leading empty edits, less the media time the first media edit starts at), measured across a movie's tracks so no track starts before the stored origin. What the shift cannot express is an `EditFinding` (convertible to a `Damage`), never a refusal (#4577).
+
 ### Breaking
 
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.

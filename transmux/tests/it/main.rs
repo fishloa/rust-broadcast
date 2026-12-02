@@ -155,6 +155,7 @@ mod mp4_demux_data_tracks;
 mod mp4_demux_differential;
 mod mp4_demux_drive;
 mod mp4_demux_segments;
+mod mp4_edit_list;
 mod mpeg_legacy;
 mod mpegh;
 mod mpegh_ts;

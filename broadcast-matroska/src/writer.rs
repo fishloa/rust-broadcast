@@ -193,6 +193,14 @@ pub struct TrackSpec<'a> {
     pub codec_private: Option<&'a [u8]>,
     /// `DefaultDuration` in nanoseconds.
     pub default_duration_ns: Option<u64>,
+    /// `CodecDelay` in nanoseconds (RFC 9559 §5.1.4.1.6): the decoder fill
+    /// before the first sample a listener hears, which a reader subtracts from
+    /// every Block timestamp of the track (RFC 9559 §11.2). Opus carries its
+    /// pre-skip here.
+    pub codec_delay_ns: Option<u64>,
+    /// `SeekPreRoll` in nanoseconds (RFC 9559 §5.1.4.1.7): the media a decoder
+    /// must decode before a seek point for correct output.
+    pub seek_pre_roll_ns: Option<u64>,
     /// `Video` (`PixelWidth`, `PixelHeight`).
     pub video: Option<(u64, u64)>,
     /// `Audio` (`Channels`, `SamplingFrequency`).
@@ -229,6 +237,12 @@ fn track_entry<'a>(spec: &'a TrackSpec<'a>) -> Result<crate::matroska::TrackEntr
     ];
     if let Some(ns) = spec.default_duration_ns {
         children.push(unsigned_element(ids::DEFAULT_DURATION, ns)?);
+    }
+    if let Some(ns) = spec.codec_delay_ns {
+        children.push(unsigned_element(ids::CODEC_DELAY, ns)?);
+    }
+    if let Some(ns) = spec.seek_pre_roll_ns {
+        children.push(unsigned_element(ids::SEEK_PRE_ROLL, ns)?);
     }
     if let Some((width, height)) = spec.video {
         let video_children = vec![

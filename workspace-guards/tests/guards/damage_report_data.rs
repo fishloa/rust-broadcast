@@ -82,7 +82,8 @@ pub const READERS: &[Reader] = &[
     // `BrandFinding` convert to a `Damage`, `Reader::step` publishes
     // `Step::Damage` and `ItemReader::step` publishes `ItemStep::Damage`.
     // `CmafBrandFinding` (lane fb) converts the same way as `BrandFinding`, and
-    // so does `UncompressedYCbCrFinding` (#4258, lane g1).
+    // so does `UncompressedYCbCrFinding` (#4258, lane g1) and `EditFinding`
+    // (#4577: what an edit list states that the track timeline cannot express).
     Reader {
         name: "isobmff",
         reports: &[
@@ -91,6 +92,7 @@ pub const READERS: &[Reader] = &[
             "BrandFinding",
             "CmafBrandFinding",
             "UncompressedYCbCrFinding",
+            "EditFinding",
         ],
     },
     // Lane rz1 converted the Matroska/WebM reader: `Warning` converts to a

@@ -373,61 +373,6 @@ impl Back {
             offsets_secs,
         }
     }
-
-    fn edited(media: Collected, file: &[u8]) -> Result<Self, String> {
-        let offsets_secs = edit_offsets(file)?;
-        if offsets_secs.len() != media.tracks.len() {
-            return Err("the edit lists and the demuxed tracks disagree in number".into());
-        }
-        Ok(Self {
-            media,
-            offsets_secs,
-        })
-    }
-}
-
-/// Each track's presentation start on the movie timeline, in seconds, from its
-/// edit list (ISO/IEC 14496-12:2026 §8.6.6): an empty edit delays the track,
-/// and the media time of its first real edit is the lead-in it skips. A track
-/// with no edit list starts at its first sample. Progressive files state an
-/// inter-track offset only this way (their `stts` starts at zero).
-fn edit_offsets(bytes: &[u8]) -> Result<Vec<f64>, String> {
-    use broadcast_core::Parse;
-    use isobmff::init_segment::MovieBox;
-
-    let moov = isobmff::BoxIter::new(bytes)
-        .filter_map(Result::ok)
-        .find(|found| found.header.box_type.is(b"moov"))
-        .ok_or("the file has no moov")?;
-    let moov = MovieBox::parse(moov.bytes).map_err(|error| format!("moov: {error}"))?;
-    let movie_scale = f64::from(moov.mvhd.raw_timescale());
-    moov.tracks
-        .iter()
-        .map(|track| {
-            let media_scale = f64::from(
-                track
-                    .mdia
-                    .as_ref()
-                    .and_then(|mdia| mdia.mdhd.as_ref())
-                    .ok_or("a track has no mdhd")?
-                    .raw_timescale(),
-            );
-            let mut cursor = 0.0;
-            let entries = track
-                .edts
-                .as_ref()
-                .and_then(|edts| edts.elst.as_ref())
-                .map_or(&[][..], |elst| elst.entries.as_slice());
-            for entry in entries {
-                if entry.media_time < 0 {
-                    cursor += entry.segment_duration as f64 / movie_scale;
-                } else {
-                    return Ok(cursor - entry.media_time as f64 / media_scale);
-                }
-            }
-            Ok(cursor)
-        })
-        .collect()
 }
 
 type Files = [(String, Vec<u8>)];
@@ -474,9 +419,9 @@ fn read_back(kind: OutputKind, output: &Output) -> Result<Back, String> {
                 .map_err(|error| format!("MP4 read-back: {error}"))
         }
         (OutputFormat::Progressive, Output::Bytes(bytes)) => {
-            let media = collect::media_from_mp4(bytes, CollectMode::Seekable)
-                .map_err(|error| format!("MP4 read-back: {error}"))?;
-            Back::edited(media, bytes)
+            collect::media_from_mp4(bytes, CollectMode::Seekable)
+                .map(Back::plain)
+                .map_err(|error| format!("MP4 read-back: {error}"))
         }
         (OutputFormat::Ts, Output::Bytes(bytes)) => collect::media_from_ts(bytes)
             .map(Back::plain)
@@ -533,13 +478,15 @@ fn read_back(kind: OutputKind, output: &Output) -> Result<Back, String> {
     }
 }
 
-/// What the MPD states must cover what the files hold (ISO/IEC 23009-1
+/// What the MPD states must cover what the files hold, in the MPD's own
+/// timeline (the `tfdt` timeline the Representations share; ISO/IEC 23009-1
 /// §5.3.1.2: `mediaPresentationDuration` is the duration of the whole
-/// presentation, which the longest track fills): the stated duration is at least
-/// every track's real end (its last sample's decode time plus duration) and exceeds the longest by no more than the
-/// millisecond it is rounded to. No outside tool is needed to see a duration
-/// that ends with the shorter track, which a DASH-capable reader then cuts
-/// the longer one at.
+/// presentation): every sample of every track lies inside `[0, stated)`, where
+/// a sample occupies its presentation time (decode time plus composition
+/// offset) to that plus its duration, so a reordered video track's end is later
+/// than its last decode time. The stated duration exceeds the latest end by no
+/// more than the millisecond it is rounded to. No outside tool is needed to see
+/// a duration that ends before a track does.
 fn check_dash_timeline(mpd: &broadcast_dash::Mpd, media: &Collected) -> Result<(), String> {
     const ROUNDING_SECS: f64 = 0.001;
     let stated = mpd
@@ -553,7 +500,8 @@ fn check_dash_timeline(mpd: &broadcast_dash::Mpd, media: &Collected) -> Result<(
             .iter()
             .filter_map(|sample| {
                 let timing = sample.timing?;
-                Some((timing.dts()? + i64::from(timing.duration().unwrap_or(0))) as f64)
+                let start = timing.pts().into_iter().chain(timing.dts()).max()?;
+                Some((start + i64::from(timing.duration().unwrap_or(0))) as f64)
             })
             .fold(0.0, f64::max)
             / f64::from(track.spec.timescale.get());
@@ -1036,6 +984,7 @@ struct StreamFacts {
     height: Option<u64>,
     span_secs_millis: Option<i64>,
     start_millis: Option<i64>,
+    pts_millis: Vec<i64>,
 }
 
 const MILLIS_PER_SEC: f64 = 1000.0;
@@ -1063,6 +1012,15 @@ fn packet_span_millis(packets: &[&Value]) -> Option<i64> {
     Some(((last - first) * MILLIS_PER_SEC) as i64)
 }
 
+/// A stream's `start_millis` is its start as a listener meets it: a negative
+/// start is the `CodecDelay` an Opus track's first Block precedes time zero by,
+/// which a Matroska reader subtracts from the Block timestamp and the decoder
+/// then discards (RFC 9559 §11.2: a frame with a negative timestamp is decoded
+/// but not played; `private/specs-verified/ietf/specs/rfc9559_matroska.txt`).
+/// Some ffprobe versions report that start as -7 ms and others as 0, so it is
+/// clamped at zero; the pre-skip itself is compared where it is carried, as the
+/// `Skip Samples` / `initial_padding` of each output
+/// (`opus_pre_skip_survives_every_output`).
 type Facts = BTreeMap<String, Vec<StreamFacts>>;
 
 fn facts(probe: &Value) -> Facts {
@@ -1092,7 +1050,12 @@ fn facts(probe: &Value) -> Facts {
             start_millis: stream["start_time"]
                 .as_str()
                 .and_then(|time| time.parse::<f64>().ok())
-                .map(|secs| (secs * MILLIS_PER_SEC) as i64),
+                .map(|secs| ((secs * MILLIS_PER_SEC) as i64).max(0)),
+            pts_millis: mine
+                .iter()
+                .filter_map(|packet| packet["pts_time"].as_str()?.parse::<f64>().ok())
+                .map(|secs| (secs * MILLIS_PER_SEC).round() as i64)
+                .collect(),
         });
     }
     by_type
@@ -1152,6 +1115,70 @@ fn relative_starts(facts: &Facts) -> Option<Vec<i64>> {
     Some(starts.iter().map(|start| start - earliest).collect())
 }
 
+fn check_starts(what: &str, src: &Facts, dst: &Facts) -> Result<(), String> {
+    if let (Some(wanted), Some(found)) = (relative_starts(src), relative_starts(dst)) {
+        let offsets = wanted.len() == found.len()
+            && wanted
+                .iter()
+                .zip(&found)
+                .all(|(want, got)| (want - got).abs() <= START_TOLERANCE_MILLIS);
+        if !offsets {
+            return Err(format!(
+                "{what}: the streams start {found:?} ms after the earliest to ffprobe, the input's {wanted:?} ms"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// What FFmpeg's `dash` demuxer is expected to read of a presentation whose
+/// tracks end at different times. It picks the representation whose last
+/// delivered packet is earliest, and when that one has no more segments it
+/// returns end of stream for the whole presentation. So the earliest-ending
+/// track is read in full, and every other track is read in decode order up to
+/// and including its first packet at or after that track's last timestamp.
+/// FFmpeg's own `dash` muxer output of `mkv/h264-aac.mkv` reads back as 75 video
+/// and 130 of 131 audio packets through the same demuxer, so this is the reader's
+/// rule and not the output's. `src` is what the Representations hold, read one by
+/// one (the timeline the demuxer sees; `streams_agree` proves it equals the
+/// input); `dst` is what the demuxer delivers. At least the packets that rule
+/// delivers must be there and none may be invented.
+fn expect_dash_demuxed(what: &str, src: &Facts, dst: &Facts) -> Result<(), String> {
+    let first_end = src
+        .values()
+        .flatten()
+        .filter_map(|stream| stream.pts_millis.iter().copied().max())
+        .min();
+    for (kind, streams) in src {
+        let found = dst.get(kind).map_or(&[][..], Vec::as_slice);
+        if found.len() != streams.len() {
+            return Err(format!(
+                "{what}: ffprobe reads {} {kind} streams of the output, the input has {}",
+                found.len(),
+                streams.len()
+            ));
+        }
+        for (index, (want, got)) in streams.iter().zip(found).enumerate() {
+            let readable = first_end
+                .and_then(|end| want.pts_millis.iter().position(|pts| *pts >= end))
+                .map_or(want.packets, |position| (position + 1).max(1));
+            let same =
+                want.codec == got.codec && want.width == got.width && want.height == got.height;
+            if !same
+                || got.packets > want.packets
+                || got.packets < readable
+                || got.keyframes > want.keyframes
+            {
+                return Err(format!(
+                    "{what}: ffprobe reads {kind} stream {index} of the output as {} packets ({} keyframes); the Representation holds {} and the demuxer delivers at least {readable}",
+                    got.packets, got.keyframes, want.packets
+                ));
+            }
+        }
+    }
+    check_starts(what, src, dst)
+}
+
 fn expect_facts(what: &str, src: &Facts, dst: &Facts) -> Result<(), String> {
     let strip = |facts: &Facts| -> BTreeMap<String, Vec<Shape>> {
         facts
@@ -1172,18 +1199,7 @@ fn expect_facts(what: &str, src: &Facts, dst: &Facts) -> Result<(), String> {
             "{what}: ffprobe reads the output as {dst:?} but the input as {src:?}"
         ));
     }
-    if let (Some(wanted), Some(found)) = (relative_starts(src), relative_starts(dst)) {
-        let offsets = wanted.len() == found.len()
-            && wanted
-                .iter()
-                .zip(&found)
-                .all(|(want, got)| (want - got).abs() <= START_TOLERANCE_MILLIS);
-        if !offsets {
-            return Err(format!(
-                "{what}: the streams start {found:?} ms after the earliest to ffprobe, the input's {wanted:?} ms"
-            ));
-        }
-    }
+    check_starts(what, src, dst)?;
     for (kind, streams) in src {
         for (index, stream) in streams.iter().enumerate() {
             let Some(wanted) = stream.span_secs_millis else {
@@ -1204,7 +1220,9 @@ fn expect_facts(what: &str, src: &Facts, dst: &Facts) -> Result<(), String> {
     Ok(())
 }
 
-fn streams_agree(what: &str, dir: &Path, streams: &[Stream], src: &Facts) -> Result<(), String> {
+/// Read each Representation on its own and compare with the input; returns what
+/// the Representations hold, as ffprobe reads them.
+fn streams_agree(what: &str, dir: &Path, streams: &[Stream], src: &Facts) -> Result<Facts, String> {
     let mut merged: Facts = BTreeMap::new();
     for (index, stream) in streams.iter().enumerate() {
         let path = dir.join(format!("stream-{index}.mp4"));
@@ -1218,21 +1236,8 @@ fn streams_agree(what: &str, dir: &Path, streams: &[Stream], src: &Facts) -> Res
             merged.entry(kind).or_default().extend(found);
         }
     }
-    expect_facts(what, src, &merged)
-}
-
-/// `Mp4Demux` does not apply an edit list, so the inter-track start an MP4
-/// input states there is not on the hub's timeline and no output can carry it
-/// (#4577); a source whose edit lists delay a track is not compared by start.
-fn without_stated_starts(mut source: Facts, container: Container, input: &[u8]) -> Facts {
-    let delayed = container == Container::Mp4
-        && edit_offsets(input).is_ok_and(|offsets| offsets.iter().any(|offset| *offset != 0.0));
-    if delayed {
-        for stream in source.values_mut().flatten() {
-            stream.start_millis = None;
-        }
-    }
-    source
+    expect_facts(what, src, &merged)?;
+    Ok(merged)
 }
 
 struct Tools {
@@ -1255,8 +1260,11 @@ fn oracle_check(
         (Output::Manifest { text, segments }, OutputFormat::Smooth) => {
             streams_agree(what, &dir, &smooth_streams(text, segments)?, source_facts)?;
         }
-        (Output::Manifest { segments, .. }, OutputFormat::Dash) if !tools.dash_demuxer => {
-            streams_agree(what, &dir, &dash_streams(segments)?, source_facts)?;
+        (Output::Manifest { segments, .. }, OutputFormat::Dash) => {
+            let held = streams_agree(what, &dir, &dash_streams(segments)?, source_facts)?;
+            if tools.dash_demuxer {
+                expect_dash_demuxed(what, &held, &facts(&ffprobe(&entry)?))?;
+            }
         }
         _ => expect_facts(what, source_facts, &facts(&ffprobe(&entry)?))?,
     }
@@ -1304,7 +1312,7 @@ fn cli_matrix_outside_tools_agree() {
         let source_path = scratch("inputs").join(row.fixture.replace('/', "_"));
         std::fs::write(&source_path, &input).expect("write input");
         let source_facts = match ffprobe(&source_path) {
-            Ok(probe) => without_stated_starts(facts(&probe), row.container, &input),
+            Ok(probe) => facts(&probe),
             Err(why) => {
                 failures.push(format!("{}: {why}", row.fixture));
                 continue;
@@ -1441,4 +1449,47 @@ fn cli_matrix_formats_are_chosen_by_extension_or_flag() {
             .expect("playlist")
             .contains("#EXT-X-PART:")
     );
+}
+
+/// The Opus pre-skip (`CodecDelay` 6.5 ms, 312 samples at 48 kHz, in
+/// `fixtures/mkv/vp9-opus.webm`) and its seek pre-roll reach every output that
+/// can carry them: the Matroska output states them as `CodecDelay` and
+/// `SeekPreRoll` (it wrote neither, so a reader played 312 samples of decoder
+/// fill), the MP4 outputs in `dOps`. Read back through our own demuxers.
+#[test]
+fn opus_pre_skip_survives_every_output() {
+    let input = read("mkv/vp9-opus.webm");
+    let source = collect::media_from_matroska(&input, CollectMode::Seekable).expect("demux");
+    let opus = |media: &Collected| {
+        let track = media
+            .tracks
+            .iter()
+            .find(|track| matches!(track.spec.config, CodecConfig::Opus { .. }))
+            .expect("an Opus track");
+        (
+            track.spec.padding.initial(),
+            track.spec.pre_roll.map(|p| p.samples()),
+        )
+    };
+    let (want_padding, want_pre_roll) = opus(&source);
+    assert!(want_padding > 0, "the fixture carries a pre-skip");
+    for kind in OUTPUTS {
+        let Ok(output) = run_bytes(&input, &opts(kind)) else {
+            continue;
+        };
+        let back = match (kind.format, &output) {
+            (OutputFormat::Mkv, Output::Bytes(bytes)) => {
+                collect::media_from_matroska(bytes, CollectMode::Seekable).expect("read back")
+            }
+            (OutputFormat::Cmaf | OutputFormat::Progressive, Output::Bytes(bytes)) => {
+                collect::media_from_mp4(bytes, CollectMode::Seekable).expect("read back")
+            }
+            _ => continue,
+        };
+        let (padding, pre_roll) = opus(&back);
+        assert_eq!(padding, want_padding, "{}: the pre-skip", kind.name);
+        if kind.format == OutputFormat::Mkv {
+            assert_eq!(pre_roll, want_pre_roll, "{}: the seek pre-roll", kind.name);
+        }
+    }
 }
