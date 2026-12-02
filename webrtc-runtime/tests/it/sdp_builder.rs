@@ -5,7 +5,7 @@
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr};
 
-use sdp_types::{Media, MediaType, TransportProto};
+use broadcast_common::sdp::{SdpMedia, SdpMediaType};
 use webrtc_runtime::sdp::{
     AnswerCodec, AnswerTransport, CodecAttribute, CodecAttributeName, Direction,
     LocalMediaIdentity, offer_codec_attributes, restart_answer, session_answer,
@@ -46,8 +46,8 @@ fn candidates() -> Vec<String> {
     vec!["0 1 udp 2130706431 127.0.0.1 54321 typ host".to_string()]
 }
 
-fn offer_media() -> Media {
-    let mut media = Media::new(MediaType::Video, 9, TransportProto::UdpTlsRtpSavpf, "");
+fn offer_media() -> SdpMedia {
+    let mut media = hold_media(SdpMediaType::Video);
     media.add_attribute_with_value("ice-ufrag", "abcd");
     media.add_attribute_with_value("rtpmap", "96 H264/90000");
     media.add_attribute_with_value(
@@ -63,7 +63,14 @@ fn offer_media() -> Media {
     media
 }
 
-fn transport(media: Media, payload_type: u8) -> AnswerTransport {
+fn hold_media(media_type: SdpMediaType) -> SdpMedia {
+    let mut media = SdpMedia::rtp_avp(media_type, "");
+    media.port = 9;
+    media.protocol = "UDP/TLS/RTP/SAVPF".to_owned();
+    media
+}
+
+fn transport(media: SdpMedia, payload_type: u8) -> AnswerTransport {
     AnswerTransport {
         offer: media,
         payload_type,
@@ -95,7 +102,7 @@ fn whep_session_answer_matches_golden() {
     let codec = AnswerCodec {
         direction: Direction::Send,
         transport: transport(
-            Media::new(MediaType::Video, 9, TransportProto::UdpTlsRtpSavpf, ""),
+            hold_media(SdpMediaType::Video),
             96,
         ),
         codec_attributes: vec![
@@ -125,12 +132,11 @@ fn whip_restart_answer_matches_golden() {
     let codec = AnswerCodec {
         direction: Direction::Send,
         transport: transport(
-            Media::new(
-                MediaType::Video,
-                FRAGMENT_PORT,
-                TransportProto::UdpTlsRtpSavpf,
-                "",
-            ),
+            {
+                let mut media = hold_media(SdpMediaType::Video);
+                media.port = FRAGMENT_PORT;
+                media
+            },
             HOLD_PAYLOAD_TYPE,
         ),
         codec_attributes: Vec::new(),

@@ -14,7 +14,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use sdp_types::Media;
+use broadcast_common::sdp::{SdpMedia, SdpMediaType};
 
 use crate::error::Error;
 use crate::sdp::{
@@ -161,17 +161,11 @@ pub fn render_restart_fragment(
     let codec = AnswerCodec {
         direction: Direction::Send,
         transport: AnswerTransport {
-            offer: Media {
-                media: HOLD_MEDIA_TYPE.to_string(),
-                port: HOLD_PORT,
-                num_ports: None,
-                proto: HOLD_TRANSPORT_PROTOCOL.to_string(),
-                fmt: String::new(),
-                media_title: None,
-                connections: Vec::new(),
-                bandwidths: Vec::new(),
-                key: None,
-                attributes: Vec::new(),
+            offer: {
+                let mut media = SdpMedia::rtp_avp(SdpMediaType::from(HOLD_MEDIA_TYPE), "");
+                media.port = HOLD_PORT;
+                media.protocol = HOLD_TRANSPORT_PROTOCOL.to_string();
+                media
             },
             payload_type: HOLD_PAYLOAD_TYPE,
         },

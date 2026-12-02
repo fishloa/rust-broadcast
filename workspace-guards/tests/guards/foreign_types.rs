@@ -406,7 +406,9 @@ impl Scan<'_> {
                     self.check_header(&header, out);
                     for variant in split_top(&String::from_utf8_lossy(&s[body0..body1])) {
                         if !is_test_only_field(&variant) {
-                            self.check_header(&variant, out);
+                            let named = strip_attributes(&variant);
+                            let payload = named.trim_start().trim_start_matches(is_ident_char);
+                            self.check_header(payload, out);
                         }
                     }
                 }

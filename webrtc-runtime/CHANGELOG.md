@@ -6,6 +6,8 @@ All notable changes to this crate will be documented in this file.
 
 ### Breaking
 
+- No `sdp-types` or `headers` type is in the public API: `ParsedOffer::media` and `sdp::AnswerTransport::offer` are a `broadcast_common::sdp::SdpMedia`, `sdp::offer_codec_attributes` and `sdp::offer_mid` take one, `AnswerTransport::media` is crate-private, and `HttpRequest::content_type` and `HttpRequest::if_match` return the header's text (`Option<String>`).
+
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403). The `broadcast-common` dependency is removed.
 - `WebRtcClientConfig::new(endpoint_url, auth)` takes an `AuthBounds` (`max_replays`, the shared `broadcast_auth::AuthLimits`); the client's own `replayed` flag, challenge negotiation and Digest-only replay rules are gone and every `401` is decided by `broadcast_auth::AuthState::handle_unauthorized`. A plain (non-`stale`) re-challenge of a request that already carried credentials is now `AuthFailure::Rejected`, as for every other client (#4427).
 - `MediaTransport::new` takes a `MediaTransportBounds { epoch, max_remote_candidates }`: the clock origin the transport's timers count from is the caller's (it no longer reads `Instant::now()` at construction, #4432) and the remote-candidate cap is the caller's (`MediaTransportConfig::max_remote_candidates` and `with_max_remote_candidates` are gone, #4393). `MAX_REMOTE_CANDIDATES` remains as RFC 8445's recommended value.
