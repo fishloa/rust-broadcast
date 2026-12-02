@@ -1608,9 +1608,9 @@ impl FsArchive {
                     }
                 }
                 Err(PlaylistError::NotFound) => {}
-                Err(
-                    error @ (PlaylistError::Io { .. } | PlaylistError::TooLarge { .. }),
-                ) => return Err(error.into()),
+                Err(error @ (PlaylistError::Io { .. } | PlaylistError::TooLarge { .. })) => {
+                    return Err(error.into());
+                }
                 Err(error) => return self.repaired_floor(period, error),
             }
         }

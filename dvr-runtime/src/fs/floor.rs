@@ -103,7 +103,9 @@ impl FsArchive {
         let Some(prefix) = self.longest_valid_prefix(period, &data) else {
             return Err(cause.into());
         };
-        let media = self.dir.join(layout::media_file_name(period, self.container));
+        let media = self
+            .dir
+            .join(layout::media_file_name(period, self.container));
         let media_len = match fs::metadata(&media) {
             Ok(metadata) => metadata.len(),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(cause.into()),
@@ -124,11 +126,7 @@ impl FsArchive {
                         .count(),
                 )
                 .unwrap_or(u64::MAX);
-                (
-                    fragments.max(records),
-                    FloorBasis::FragmentCount,
-                    fragments,
-                )
+                (fragments.max(records), FloorBasis::FragmentCount, fragments)
             }
             ArchiveContainer::Ts => {
                 let unindexed = media_len.saturating_sub(prefix.indexed_end);

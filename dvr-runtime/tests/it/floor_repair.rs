@@ -127,7 +127,11 @@ fn after_restart_no_number_is_reused(root: &Path, container: ArchiveContainer, f
     assert!(scan.conflicts.is_empty(), "{:?}", scan.conflicts);
     let numbers: Vec<u32> = scan.segments.iter().map(|s| s.seq.value()).collect();
     assert_eq!(numbers, [floor + 1, floor + 2]);
-    assert_eq!(scan.unreadable.len(), 1, "the damaged period stays reported");
+    assert_eq!(
+        scan.unreadable.len(),
+        1,
+        "the damaged period stays reported"
+    );
 }
 
 fn repaired(container: ArchiveContainer) -> (std::path::PathBuf, Vec<u8>) {
@@ -276,7 +280,10 @@ fn an_unreadable_file_still_fails_the_floor() {
                 "{container:?}: {result:?}"
             ),
             _ => assert!(
-                result.expect("a TS floor needs only the media length").repair.is_some(),
+                result
+                    .expect("a TS floor needs only the media length")
+                    .repair
+                    .is_some(),
                 "{container:?}"
             ),
         }

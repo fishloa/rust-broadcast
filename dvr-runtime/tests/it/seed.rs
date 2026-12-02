@@ -142,7 +142,11 @@ fn archive_floor_is_the_highest_archived_sequence() {
     let root = temp_dir("floor");
     let name = ArchiveName::new("floor").expect("name");
     let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4, crate::support::CACHE);
-    assert_eq!(archive.seq_floor().expect("floor").floor, None, "no archive yet");
+    assert_eq!(
+        archive.seq_floor().expect("floor").floor,
+        None,
+        "no archive yet"
+    );
     record_run(&root, "floor", periods(10), 0, &[(0, 1), (1, 2), (2, 3)]);
     record_run(&root, "floor", periods(10), 3, &[(0, 4), (1, 5)]);
     assert_eq!(

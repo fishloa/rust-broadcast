@@ -97,7 +97,10 @@ fn a_missing_root_is_an_empty_family_with_an_empty_default() {
     )
     .expect("floors");
     assert_eq!(floors.len(), 1);
-    assert_eq!(floors.get(&ProgramArchive::Default).map(|f| f.floor), Some(None));
+    assert_eq!(
+        floors.get(&ProgramArchive::Default).map(|f| f.floor),
+        Some(None)
+    );
     cleanup(&root);
 }
 
