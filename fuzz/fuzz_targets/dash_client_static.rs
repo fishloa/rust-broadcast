@@ -182,7 +182,7 @@ fuzz_target!(|data: &[u8]| {
             None => Some(mpd.clone()),
             Some(_) => real_body(
                 action.url().as_str(),
-                action.byte_range().map(|s| (s.offset, s.len.get())),
+                action.byte_range().map(|s| (s.offset(), s.len())),
             ),
         };
         let reply = answer(real, mode, aux, &mut tail_data);
