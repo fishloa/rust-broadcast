@@ -1605,6 +1605,7 @@ pub fn webm_vpcc() -> Vp9ConfigurationBox {
         transfer_characteristics: CICP_UNSPECIFIED,
         matrix_coefficients: CICP_UNSPECIFIED,
         codec_initialization_data: Vec::new(),
+        trailing: Vec::new(),
     }
 }
 

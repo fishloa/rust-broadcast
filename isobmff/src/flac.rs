@@ -56,6 +56,8 @@ pub struct FlacSpecificBox {
     pub flags: u32,
     /// Metadata blocks; the first MUST be STREAMINFO (block type 0).
     pub blocks: Vec<FlacMetadataBlock>,
+    /// Bytes after the record the layout defines, kept so a rewrite is byte-identical.
+    pub trailing: Vec<u8>,
 }
 
 impl FlacSpecificBox {
@@ -126,6 +128,7 @@ impl<'a> Parse<'a> for FlacSpecificBox {
             version,
             flags,
             blocks,
+            trailing: bytes[off..].to_vec(),
         })
     }
 }
@@ -137,7 +140,7 @@ impl Serialize for FlacSpecificBox {
         for b in &self.blocks {
             n += METADATA_BLOCK_HDR + b.data.len();
         }
-        n
+        n + self.trailing.len()
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
@@ -157,6 +160,7 @@ impl Serialize for FlacSpecificBox {
             buf[off..off + b.data.len()].copy_from_slice(&b.data);
             off += b.data.len();
         }
+        buf[off..need].copy_from_slice(&self.trailing);
         Ok(need)
     }
 }
@@ -181,6 +185,7 @@ mod tests {
                 block_type: BLOCK_TYPE_STREAMINFO,
                 data: alloc::vec![0u8; 1 << 24],
             }],
+            trailing: Vec::new(),
         };
         let err = flac.try_to_bytes().unwrap_err();
         assert!(
@@ -206,6 +211,7 @@ mod tests {
                 block_type: BLOCK_TYPE_STREAMINFO,
                 data: alloc::vec![0xABu8; (1 << 24) - 1],
             }],
+            trailing: Vec::new(),
         };
         let bytes = flac.try_to_bytes().unwrap();
         let parsed = FlacSpecificBox::parse(&bytes).unwrap();
@@ -280,6 +286,7 @@ mod tests {
                     data: alloc::vec![0x22; 3],
                 },
             ],
+            trailing: Vec::new(),
         };
         let bytes = flac.try_to_bytes().unwrap();
         let parsed = FlacSpecificBox::parse(&bytes).unwrap();

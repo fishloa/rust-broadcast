@@ -76,6 +76,8 @@ pub struct OpusSpecificBox {
     /// Channel-mapping table (`StreamCount`, `CoupledCount`, `ChannelMapping[]`),
     /// present verbatim iff `channel_mapping_family != 0`.
     pub channel_mapping: Option<ChannelMappingTable>,
+    /// Bytes after the record the layout defines, kept so a rewrite is byte-identical.
+    pub trailing: Vec<u8>,
 }
 
 /// Opus channel-mapping table (present when `ChannelMappingFamily != 0`).
@@ -140,6 +142,7 @@ impl OpusSpecificBox {
             ]),
             channel_mapping_family,
             channel_mapping,
+            trailing: Vec::new(),
         })
     }
 
@@ -196,6 +199,10 @@ impl<'a> Parse<'a> for OpusSpecificBox {
         } else {
             None
         };
+        let defined_len = DOPS_FIXED_LEN
+            + channel_mapping.as_ref().map_or(0, |m| {
+                CHANNEL_MAPPING_TABLE_LEN + m.channel_mapping.len()
+            });
         Ok(Self {
             version,
             output_channel_count,
@@ -204,6 +211,7 @@ impl<'a> Parse<'a> for OpusSpecificBox {
             output_gain,
             channel_mapping_family,
             channel_mapping,
+            trailing: bytes[defined_len..].to_vec(),
         })
     }
 }
@@ -215,7 +223,7 @@ impl Serialize for OpusSpecificBox {
         if let Some(ref m) = self.channel_mapping {
             n += CHANNEL_MAPPING_TABLE_LEN + m.channel_mapping.len();
         }
-        n
+        n + self.trailing.len()
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
@@ -235,6 +243,8 @@ impl Serialize for OpusSpecificBox {
             buf[CHANNEL_MAPPING_OFFSET..CHANNEL_MAPPING_OFFSET + m.channel_mapping.len()]
                 .copy_from_slice(&m.channel_mapping);
         }
+        let defined_len = need - self.trailing.len();
+        buf[defined_len..need].copy_from_slice(&self.trailing);
         Ok(need)
     }
 }

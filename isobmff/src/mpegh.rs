@@ -87,6 +87,8 @@ pub struct MHADecoderConfigurationRecord {
     pub reference_channel_layout: u8,
     /// The opaque `mpegh3daConfig()` bytes (ISO/IEC 23008-3 §20).
     pub mpegh3da_config: Vec<u8>,
+    /// Bytes after the record the layout defines, kept so a rewrite is byte-identical.
+    pub trailing: Vec<u8>,
 }
 
 impl MHADecoderConfigurationRecord {
@@ -101,6 +103,7 @@ impl MHADecoderConfigurationRecord {
             mpegh3da_profile_level_indication,
             reference_channel_layout,
             mpegh3da_config,
+            trailing: Vec::new(),
         }
     }
 
@@ -141,6 +144,7 @@ impl<'a> Parse<'a> for MHADecoderConfigurationRecord {
             mpegh3da_profile_level_indication,
             reference_channel_layout,
             mpegh3da_config,
+            trailing: bytes[need..].to_vec(),
         })
     }
 }
@@ -149,7 +153,7 @@ impl Serialize for MHADecoderConfigurationRecord {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        MHAC_RECORD_FIXED_LEN + self.mpegh3da_config.len()
+        MHAC_RECORD_FIXED_LEN + self.mpegh3da_config.len() + self.trailing.len()
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
@@ -162,7 +166,9 @@ impl Serialize for MHADecoderConfigurationRecord {
             broadcast_core::len::fit_u16(self.mpegh3da_config.len(), "mpegh3daConfigLength")?;
         buf[MHAC_CONFIG_LENGTH_OFFSET..MHAC_CONFIG_LENGTH_OFFSET + MHAC_CONFIG_LENGTH_LEN]
             .copy_from_slice(&config_len.to_be_bytes());
-        buf[MHAC_RECORD_FIXED_LEN..need].copy_from_slice(&self.mpegh3da_config);
+        let config_end = MHAC_RECORD_FIXED_LEN + self.mpegh3da_config.len();
+        buf[MHAC_RECORD_FIXED_LEN..config_end].copy_from_slice(&self.mpegh3da_config);
+        buf[config_end..need].copy_from_slice(&self.trailing);
         Ok(need)
     }
 }
@@ -177,6 +183,7 @@ mod mhac_record_tests {
             mpegh3da_profile_level_indication: 0x0B,
             reference_channel_layout: 2,
             mpegh3da_config: alloc::vec![0x5Au8; config_len],
+            trailing: Vec::new(),
         }
     }
 

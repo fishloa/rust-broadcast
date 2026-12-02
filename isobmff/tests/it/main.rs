@@ -6,6 +6,7 @@ mod caller_limits;
 mod captions;
 mod cenc;
 mod codec_config_boxes;
+mod config_trailing;
 mod codecs_4258;
 mod conformance_boxes;
 mod conformance_reader;

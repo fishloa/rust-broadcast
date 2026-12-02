@@ -610,6 +610,7 @@ mod tests {
             output_gain: 0,
             channel_mapping_family: 0,
             channel_mapping: None,
+            trailing: Vec::new(),
         };
         let head = dops.to_opus_head();
         assert_eq!(&head[0..8], b"OpusHead");

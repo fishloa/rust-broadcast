@@ -2202,6 +2202,7 @@ mod gapless_precedence_tests {
                 output_gain: 0,
                 channel_mapping_family: 0,
                 channel_mapping: None,
+                trailing: Vec::new(),
             },
             channel_count: 2,
             sample_rate: 48_000,
