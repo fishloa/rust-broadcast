@@ -146,11 +146,7 @@ const CRASH: [u8; 2068] = [
 /// Offset of the entry's `size` field inside [`CRASH`].
 const ENTRY_SIZE_OFFSET: usize = 458;
 
-/// What a strict read of a file ends in.
-enum Outcome {
-    Refused,
-    Plan(isobmff::plan::OwnedPlan),
-}
+type Outcome = Option<isobmff::plan::OwnedPlan>;
 
 fn read(data: &[u8], mode: Mode) -> Outcome {
     let limits = Limits {
@@ -158,14 +154,14 @@ fn read(data: &[u8], mode: Mode) -> Outcome {
         ..test_harness::isobmff_limits()
     };
     let mut reader = Reader::new(
-        ReaderConfig::new(limits.clone())
+        ReaderConfig::new(limits)
             .with_total_len(Some(data.len() as u64))
             .with_order(SampleOrder::File)
             .with_mode(mode),
     );
     for _ in 0..(1 << 16) {
         let Ok(step) = reader.step() else {
-            return Outcome::Refused;
+            return None;
         };
         match step {
             Step::Need(range) => {
@@ -177,19 +173,17 @@ fn read(data: &[u8], mode: Mode) -> Outcome {
                     .supply(range.offset(), data.get(start..end).expect("range"))
                     .is_err()
                 {
-                    return Outcome::Refused;
+                    return None;
                 }
             }
             Step::Done => {
-                let Some(plan) = reader.plan() else {
-                    return Outcome::Refused;
-                };
-                return Outcome::Plan(plan.to_owned_plan(&limits).expect("owned plan"));
+                let plan = reader.plan()?;
+                return Some(plan.to_owned_plan(&limits).expect("owned plan"));
             }
             _ => {}
         }
     }
-    Outcome::Refused
+    None
 }
 
 fn write_back(plan: isobmff::plan::OwnedPlan) -> Result<(), isobmff::Error> {
@@ -222,15 +216,13 @@ fn with_entry_size(size: u32, large: Option<u64>) -> Vec<u8> {
 }
 
 fn assert_rewritable(data: &[u8], what: &str) {
-    match read(data, Mode::Strict) {
-        Outcome::Refused => {}
-        Outcome::Plan(plan) => write_back(plan)
-            .unwrap_or_else(|err| panic!("{what}: strict plan the writer refuses: {err:?}")),
+    if let Some(plan) = read(data, Mode::Strict) {
+        write_back(plan)
+            .unwrap_or_else(|err| panic!("{what}: strict plan the writer refuses: {err:?}"));
     }
-    match read(data, Mode::Permissive) {
-        Outcome::Refused => {}
-        Outcome::Plan(plan) => write_back(plan)
-            .unwrap_or_else(|err| panic!("{what}: permissive plan the writer refuses: {err:?}")),
+    if let Some(plan) = read(data, Mode::Permissive) {
+        write_back(plan)
+            .unwrap_or_else(|err| panic!("{what}: permissive plan the writer refuses: {err:?}"));
     }
 }
 
@@ -261,7 +253,7 @@ fn entry_size_zero_runs_to_the_end() {
 
 #[test]
 fn strict_read_refuses_the_overrunning_entry() {
-    assert!(matches!(read(&CRASH, Mode::Strict), Outcome::Refused));
+    assert!(read(&CRASH, Mode::Strict).is_none());
 }
 
 #[test]
