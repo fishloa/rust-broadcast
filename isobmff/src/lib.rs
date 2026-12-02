@@ -411,7 +411,8 @@ pub use visual_ext::{
 };
 pub use vp9::{VP09_FOURCC, VPCC_FOURCC, Vp9ConfigurationBox, Vp9SampleEntry};
 pub use vvc_config::{
-    VvcConfigurationBox, VvcDecoderConfigurationRecord, VvcNalArray, VvcNalUnitType, VvcPtlRecord,
+    VvcCReserved, VvcConfigurationBox, VvcDecoderConfigurationRecord, VvcNalArray, VvcNalUnitType,
+    VvcPtlRecord,
 };
 
 /// Serialize a header's wire timescale as the plain ticks-per-second integer
