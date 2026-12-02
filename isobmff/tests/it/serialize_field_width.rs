@@ -118,6 +118,8 @@ fn ddts_refuses_a_field_wider_than_its_bits() {
         multi_asset_flag: false,
         lbr_duration_mod: false,
         reserved_box_present: false,
+        reserved: Default::default(),
+        trailing: Vec::new(),
     };
     assert!(!refused(&base));
     let mut wide = base.clone();
