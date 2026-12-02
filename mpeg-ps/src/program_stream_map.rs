@@ -42,6 +42,8 @@ const MARKER_BIT: u8 = 0x80;
 const EXTENSION_MASK: u8 = 0x7F;
 /// Position of the `reserved` bit within the flags byte (Table 2-41).
 const RESERVED_FLAG_SHIFT: u32 = 5;
+/// Width of the `reserved` run before the marker bit (Table 2-41).
+pub const RESERVED_BITS_WIDTH: u32 = 7;
 /// Position of the 7 `reserved` bits within the byte before the marker bit.
 const RESERVED_BITS_SHIFT: u32 = 1;
 /// `program_stream_map_version` width in bits (Table 2-41).
@@ -135,7 +137,7 @@ pub struct ProgramStreamMap<'a> {
     pub version: u8,
     /// The 7 `reserved` bits before the `marker_bit`, as carried (Table 2-41).
     #[cfg_attr(feature = "serde", serde(skip))]
-    pub reserved_bits: ReservedOnes<7>,
+    pub reserved_bits: ReservedOnes<RESERVED_BITS_WIDTH>,
     /// `program_stream_info` descriptor loop for the program stream itself.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub program_stream_info: RawDescriptorLoop<'a>,
