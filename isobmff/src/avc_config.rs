@@ -43,7 +43,7 @@ use crate::error::{Error, Result};
 use crate::nalu_types::{AvcPps, AvcSps, AvcSpsExt, VALID_LENGTH_SIZES};
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
-use broadcast_core::len::need_out;
+use broadcast_core::len::{fit_mask, need_out};
 
 use broadcast_core::{Parse, Serialize};
 use core::fmt;
@@ -342,7 +342,12 @@ impl Serialize for AVCDecoderConfigurationRecord {
         cursor += 1;
 
         // reserved(6) + lengthSizeMinusOne(2): reserved bits = all-ones
-        buf[cursor] = LENGTH_SIZE_RESERVED_BITS | (self.length_size_minus_one & LENGTH_SIZE_MASK);
+        buf[cursor] = LENGTH_SIZE_RESERVED_BITS
+            | fit_mask(
+                self.length_size_minus_one,
+                LENGTH_SIZE_MASK,
+                "lengthSizeMinusOne",
+            )?;
         cursor += 1;
 
         // reserved(3) + numOfSequenceParameterSets(5): reserved bits = all-ones
@@ -1192,8 +1197,13 @@ impl Serialize for TranscodingInfoBox {
         let need = self.serialized_len();
         need_out(buf, need, "TranscodingInfoBox")?;
         let mut c = crate::box_types::write_box_header(buf, &TRAN, need)?;
-        let mut first = (self.reserved << TRAN_RESERVED_SHIFT) & TRAN_RESERVED_MASK;
-        first |= (self.conversion_idc & TRAN_CONVERSION_MASK) << TRAN_CONVERSION_SHIFT;
+        let mut first = fit_mask(
+            self.reserved,
+            TRAN_RESERVED_MASK >> TRAN_RESERVED_SHIFT,
+            "tran reserved",
+        )? << TRAN_RESERVED_SHIFT;
+        first |= fit_mask(self.conversion_idc, TRAN_CONVERSION_MASK, "conversion_idc")?
+            << TRAN_CONVERSION_SHIFT;
         if self.cavlc.is_some() {
             first |= TRAN_CAVLC_FLAG;
         }

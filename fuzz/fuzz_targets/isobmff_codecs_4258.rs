@@ -33,7 +33,7 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     use isobmff::{dts_uhd, event_track, ffv1, iamf, pcm, spherical, truehd, vc1, vp_codec};
-    match selector % 12 {
+    match selector % 14 {
         0 => {
             trip::<spherical::SphericalVideoBox>(&boxed(b"sv3d", body));
             trip::<spherical::Stereoscopic3dBox>(&boxed(b"st3d", body));
@@ -80,6 +80,19 @@ fuzz_target!(|data: &[u8]| {
             trip::<event_track::EventMessageInstanceBox>(&boxed(b"emib", body));
             trip::<event_track::EventMessageEmptyBox>(&boxed(b"emeb", body));
         }
-        _ => trip::<event_track::EventMessageSample>(body),
+        11 => trip::<event_track::EventMessageSample>(body),
+        12 => {
+            if let Ok(hvcc) = isobmff::HEVCConfigurationBox::parse_body(body) {
+                let mut out = vec![0u8; hvcc.serialized_len()];
+                let n = hvcc.serialize_into(&mut out).expect("a parsed hvcC serializes");
+                assert_eq!(&out[..n], &boxed(b"hvcC", body)[..]);
+            }
+        }
+        _ => {
+            if body.len() == 3 {
+                trip::<isobmff::Ac3SpecificBox>(body);
+            }
+            trip::<isobmff::Ec3SpecificBox>(body);
+        }
     }
 });

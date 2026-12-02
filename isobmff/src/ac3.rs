@@ -14,6 +14,7 @@ use alloc::vec::Vec;
 use broadcast_core::bits::{BitReader, BitWriter};
 use broadcast_core::error::InvalidValue;
 use broadcast_core::len::{need_in, need_out};
+use broadcast_core::reserved::ReservedZero;
 use broadcast_core::{Parse, Serialize};
 
 /// Width of the `fscod` field.
@@ -31,6 +32,7 @@ const DAC3_BODY_LEN: usize = 3;
 const BIT_RATE_CODE_BITS: usize = 5;
 /// Width of the `dac3` reserved field.
 const DAC3_RESERVED_BITS: usize = 5;
+const DAC3_RESERVED_WIDTH: u32 = DAC3_RESERVED_BITS as u32;
 /// Width of `num_ind_sub`.
 const NUM_IND_SUB_BITS: usize = 3;
 /// Width of `data_rate`.
@@ -43,6 +45,7 @@ const EC3_SUBSTREAM_LEN_CHAN_LOC: usize = 4;
 const DEC3_HEADER_LEN: usize = 2;
 /// Width of an `Ec3Substream` reserved field.
 const EC3_SUBSTREAM_RESERVED_BITS: usize = 3;
+const EC3_SUBSTREAM_RESERVED_WIDTH: u32 = EC3_SUBSTREAM_RESERVED_BITS as u32;
 /// Width of `num_dep_sub`.
 const NUM_DEP_SUB_BITS: usize = 4;
 /// Width of `chan_loc`.
@@ -99,6 +102,9 @@ pub struct Ac3SpecificBox {
     pub acmod: u8,
     pub lfeon: bool,
     pub bit_rate_code: u8,
+    /// The 5 reserved bits at the end of the body, carried as read.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub reserved: ReservedZero<DAC3_RESERVED_WIDTH>,
 }
 
 impl Ac3SpecificBox {
@@ -147,7 +153,7 @@ impl<'a> Parse<'a> for Ac3SpecificBox {
         let lfeon = read_bits(bytes, &mut bit_pos, 1, "lfeon")? != 0;
         let bit_rate_code =
             read_bits(bytes, &mut bit_pos, BIT_RATE_CODE_BITS, "bit_rate_code")? as u8;
-        let _reserved = read_bits(bytes, &mut bit_pos, DAC3_RESERVED_BITS, "reserved")?;
+        let reserved = read_bits(bytes, &mut bit_pos, DAC3_RESERVED_BITS, "reserved")?;
         Ok(Self {
             fscod,
             bsid,
@@ -155,6 +161,7 @@ impl<'a> Parse<'a> for Ac3SpecificBox {
             acmod,
             lfeon,
             bit_rate_code,
+            reserved: ReservedZero::from_bits(reserved),
         })
     }
 }
@@ -178,7 +185,12 @@ impl Serialize for Ac3SpecificBox {
             self.bit_rate_code as u64,
             "dac3 bit_rate_code",
         )?;
-        put_bits(&mut w, DAC3_RESERVED_BITS, 0, "dac3 reserved")?;
+        put_bits(
+            &mut w,
+            DAC3_RESERVED_BITS,
+            self.reserved.get(),
+            "dac3 reserved",
+        )?;
         Ok(DAC3_BODY_LEN)
     }
 }
@@ -198,8 +210,25 @@ pub struct Ec3Substream {
     pub acmod: u8,
     pub lfeon: bool,
     pub num_dep_sub: u8,
-    /// Present only when `num_dep_sub > 0`.
+    /// Present exactly when `num_dep_sub > 0`; the serializer refuses any other
+    /// pairing.
     pub chan_loc: Option<u16>,
+    /// The reserved bits of the substream, carried as read.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub reserved: Ec3SubstreamReserved,
+}
+
+/// The reserved runs of one [`Ec3Substream`] (ETSI TS 102 366 §F.6.1), carried
+/// as read so a box whose writer set them is written back unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct Ec3SubstreamReserved {
+    /// The bit after `bsid`.
+    pub after_bsid: ReservedZero<1>,
+    /// The three bits after `lfeon`.
+    pub after_lfeon: ReservedZero<EC3_SUBSTREAM_RESERVED_WIDTH>,
+    /// The bit that stands where `chan_loc` would, when `num_dep_sub` is 0.
+    pub in_place_of_chan_loc: ReservedZero<1>,
 }
 
 /// EC3SpecificBox (`dec3`) — ETSI TS 102 366 §F.6.
@@ -313,6 +342,7 @@ impl<'a> Parse<'a> for Ec3SpecificBox {
                     lfeon: false,
                     num_dep_sub: 0,
                     chan_loc: None,
+                    reserved: Ec3SubstreamReserved::default(),
                 });
         need_in(bytes, need_bytes, "dec3 substreams")?;
 
@@ -320,19 +350,22 @@ impl<'a> Parse<'a> for Ec3SpecificBox {
         for _ in 0..num_sub {
             let fscod = read_bits(bytes, &mut bit_pos, FSCOD_BITS, "fscod")? as u8;
             let bsid = read_bits(bytes, &mut bit_pos, BSID_BITS, "bsid")? as u8;
-            let _res1 = read_bits(bytes, &mut bit_pos, 1, "reserved")?;
+            let res_after_bsid = read_bits(bytes, &mut bit_pos, 1, "reserved")?;
             let asvc = read_bits(bytes, &mut bit_pos, 1, "asvc")? != 0;
             let bsmod = read_bits(bytes, &mut bit_pos, BSMOD_BITS, "bsmod")? as u8;
             let acmod = read_bits(bytes, &mut bit_pos, ACMOD_BITS, "acmod")? as u8;
             let lfeon = read_bits(bytes, &mut bit_pos, 1, "lfeon")? != 0;
-            let _res3 = read_bits(bytes, &mut bit_pos, EC3_SUBSTREAM_RESERVED_BITS, "reserved")?;
+            let res_after_lfeon =
+                read_bits(bytes, &mut bit_pos, EC3_SUBSTREAM_RESERVED_BITS, "reserved")?;
             let num_dep_sub =
                 read_bits(bytes, &mut bit_pos, NUM_DEP_SUB_BITS, "num_dep_sub")? as u8;
-            let chan_loc = if num_dep_sub > 0 {
-                Some(read_bits(bytes, &mut bit_pos, CHAN_LOC_BITS, "chan_loc")? as u16)
+            let (chan_loc, res_in_place) = if num_dep_sub > 0 {
+                (
+                    Some(read_bits(bytes, &mut bit_pos, CHAN_LOC_BITS, "chan_loc")? as u16),
+                    0,
+                )
             } else {
-                let _res1 = read_bits(bytes, &mut bit_pos, 1, "reserved")?;
-                None
+                (None, read_bits(bytes, &mut bit_pos, 1, "reserved")?)
             };
             substreams.push(Ec3Substream {
                 fscod,
@@ -343,6 +376,11 @@ impl<'a> Parse<'a> for Ec3SpecificBox {
                 lfeon,
                 num_dep_sub,
                 chan_loc,
+                reserved: Ec3SubstreamReserved {
+                    after_bsid: ReservedZero::from_bits(res_after_bsid),
+                    after_lfeon: ReservedZero::from_bits(res_after_lfeon),
+                    in_place_of_chan_loc: ReservedZero::from_bits(res_in_place),
+                },
             });
         }
 
@@ -387,6 +425,15 @@ impl Serialize for Ec3SpecificBox {
                 "substreams.len() must equal num_ind_sub + 1",
             )));
         }
+        for sub in &self.substreams {
+            if sub.chan_loc.is_some() != (sub.num_dep_sub > 0) {
+                return Err(Error::InvalidValue(InvalidValue::new(
+                    "dec3 chan_loc",
+                    u64::from(sub.num_dep_sub),
+                    "chan_loc is present exactly when num_dep_sub is above 0",
+                )));
+            }
+        }
         let need = self.serialized_len();
         need_out(buf, need, "Ec3SpecificBox")?;
         let mut w = BitWriter::new(buf);
@@ -405,27 +452,31 @@ impl Serialize for Ec3SpecificBox {
         for sub in &self.substreams {
             put_bits(&mut w, FSCOD_BITS, sub.fscod as u64, "dec3 fscod")?;
             put_bits(&mut w, BSID_BITS, sub.bsid as u64, "dec3 bsid")?;
-            put_bits(&mut w, 1, 0, "dec3 reserved")?;
+            put_bits(&mut w, 1, sub.reserved.after_bsid.get(), "dec3 reserved")?;
             put_bits(&mut w, 1, sub.asvc as u64, "dec3 asvc")?;
             put_bits(&mut w, BSMOD_BITS, sub.bsmod as u64, "dec3 bsmod")?;
             put_bits(&mut w, ACMOD_BITS, sub.acmod as u64, "dec3 acmod")?;
             put_bits(&mut w, 1, sub.lfeon as u64, "dec3 lfeon")?;
-            put_bits(&mut w, EC3_SUBSTREAM_RESERVED_BITS, 0, "dec3 reserved")?;
+            put_bits(
+                &mut w,
+                EC3_SUBSTREAM_RESERVED_BITS,
+                sub.reserved.after_lfeon.get(),
+                "dec3 reserved",
+            )?;
             put_bits(
                 &mut w,
                 NUM_DEP_SUB_BITS,
                 sub.num_dep_sub as u64,
                 "dec3 num_dep_sub",
             )?;
-            if sub.num_dep_sub > 0 {
-                put_bits(
+            match sub.chan_loc {
+                Some(loc) => put_bits(&mut w, CHAN_LOC_BITS, u64::from(loc), "dec3 chan_loc")?,
+                None => put_bits(
                     &mut w,
-                    CHAN_LOC_BITS,
-                    sub.chan_loc.unwrap_or(0) as u64,
-                    "dec3 chan_loc",
-                )?;
-            } else {
-                put_bits(&mut w, 1, 0, "dec3 reserved")?;
+                    1,
+                    sub.reserved.in_place_of_chan_loc.get(),
+                    "dec3 reserved",
+                )?,
             }
         }
         // §F.6.2.14 reserved tail, verbatim.
@@ -450,6 +501,7 @@ mod tests {
             acmod: 7,
             lfeon: true,
             bit_rate_code: 10,
+            reserved: ReservedZero::default(),
         }
     }
 
@@ -459,6 +511,48 @@ mod tests {
         assert!(dac3(1).serialize_into(&mut out).is_ok());
         let err = dac3(FSCOD_OVERFLOW).serialize_into(&mut out).unwrap_err();
         assert!(matches!(err, Error::FieldOverflow(_)), "{err:?}");
+    }
+
+    fn round_trip<T>(bytes: &[u8]) -> T
+    where
+        T: for<'a> Parse<'a, Error = Error> + Serialize<Error = Error>,
+    {
+        let parsed = T::parse(bytes).expect("parse");
+        let mut out = alloc::vec![0u8; parsed.serialized_len()];
+        let n = parsed.serialize_into(&mut out).expect("serialize");
+        assert_eq!(&out[..n], bytes);
+        parsed
+    }
+
+    #[test]
+    fn dac3_keeps_non_zero_reserved_bits() {
+        let parsed = round_trip::<Ac3SpecificBox>(&[0x50, 0x3D, 0x5F]);
+        assert_eq!(parsed.reserved.get(), 0x1F);
+    }
+
+    #[test]
+    fn dec3_keeps_non_zero_reserved_bits() {
+        let parsed = round_trip::<Ec3SpecificBox>(&[0x0A, 0x00, 0x45, 0x05, 0xE1]);
+        let reserved = parsed.substreams[0].reserved;
+        assert_eq!(reserved.after_bsid.get(), 1);
+        assert_eq!(reserved.after_lfeon.get(), 0b111);
+        assert_eq!(reserved.in_place_of_chan_loc.get(), 1);
+        let dependent = round_trip::<Ec3SpecificBox>(&[0x0A, 0x00, 0x45, 0x05, 0xA3, 0xFF]);
+        assert_eq!(dependent.substreams[0].reserved.after_lfeon.get(), 0b101);
+        assert_eq!(dependent.substreams[0].chan_loc, Some(0x1FF));
+    }
+
+    #[test]
+    fn dec3_refuses_chan_loc_that_disagrees_with_num_dep_sub() {
+        let base = Ec3SpecificBox::parse(&[0x0A, 0x00, 0x42, 0x1E, 0x00]).expect("parse");
+        let mut out = [0u8; 16];
+        assert!(base.serialize_into(&mut out).is_ok());
+        let mut stray = base.clone();
+        stray.substreams[0].chan_loc = Some(1);
+        assert!(stray.serialize_into(&mut out).is_err());
+        let mut missing = base;
+        missing.substreams[0].num_dep_sub = 1;
+        assert!(missing.serialize_into(&mut out).is_err());
     }
 
     #[test]
@@ -472,6 +566,7 @@ mod tests {
             lfeon: true,
             num_dep_sub: 0,
             chan_loc: None,
+            reserved: Ec3SubstreamReserved::default(),
         };
         let mut bad = sub;
         bad.bsmod = BSMOD_OVERFLOW;

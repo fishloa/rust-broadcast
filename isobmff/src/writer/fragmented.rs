@@ -929,12 +929,13 @@ fn layout_run(
         };
         let flags = match stated_flags {
             Some(&stated) if run.fields.flags => {
+                let derived = sample_flags(sample.meta.sync);
                 check_mismatch(
                     ft,
                     "sample_flags",
                     index,
                     stated & SAMPLE_FLAG_IS_NON_SYNC,
-                    sample_flags(sample.meta.sync) & SAMPLE_FLAG_IS_NON_SYNC,
+                    derived & SAMPLE_FLAG_IS_NON_SYNC,
                 )?;
                 stated
             }

@@ -90,14 +90,6 @@ const U7_BITS: usize = 7;
 const U9_BITS: usize = 9;
 const U16_BITS: usize = u16::BITS as usize;
 
-/// Masks for the fixed-width fields written below.
-const U2_MASK: u64 = 0x3;
-const U3_MASK: u64 = 0x7;
-const U5_MASK: u64 = 0x1F;
-const U6_MASK: u64 = 0x3F;
-const U7_MASK: u64 = 0x7F;
-const U9_MASK: u64 = 0x1FF;
-
 /// `'11111'` reserved pattern preceding `LengthSizeMinusOne`.
 const VVC_RESERVED_5_BITS: u64 = 0x1F;
 /// Byte width of a `num_nalus` / `nalUnitLength` field.
@@ -499,15 +491,15 @@ impl Serialize for VvcDecoderConfigurationRecord {
 
         // reserved(5)='11111' + LengthSizeMinusOne(2) + ptl_present_flag(1)
         w.bits(VVC_RESERVED_5_BITS, U5_BITS as u32)?;
-        w.bits(self.length_size_minus_one as u64 & U2_MASK, U2_BITS as u32)?;
+        w.bits(self.length_size_minus_one as u64, U2_BITS as u32)?;
         w.flag(self.ptl_present)?;
 
         if self.ptl_present {
-            w.bits(self.ols_idx as u64 & U9_MASK, U9_BITS as u32)?;
-            w.bits(self.num_sublayers as u64 & U3_MASK, U3_BITS as u32)?;
-            w.bits(self.constant_frame_rate as u64 & U2_MASK, U2_BITS as u32)?;
-            w.bits(self.chroma_format_idc as u64 & U2_MASK, U2_BITS as u32)?;
-            w.bits(self.bit_depth_minus8 as u64 & U3_MASK, U3_BITS as u32)?;
+            w.bits(self.ols_idx as u64, U9_BITS as u32)?;
+            w.bits(self.num_sublayers as u64, U3_BITS as u32)?;
+            w.bits(self.constant_frame_rate as u64, U2_BITS as u32)?;
+            w.bits(self.chroma_format_idc as u64, U2_BITS as u32)?;
+            w.bits(self.bit_depth_minus8 as u64, U3_BITS as u32)?;
             w.bits(VVC_RESERVED_5_BITS, U5_BITS as u32)?; // reserved '11111'
 
             if let Some(ptl) = &self.ptl {
@@ -519,17 +511,17 @@ impl Serialize for VvcDecoderConfigurationRecord {
             w.bits(self.avg_frame_rate as u64, u16::BITS)?;
         }
 
-        w.bits(self.arrays.len() as u64 & u64::from(u8::MAX), u8::BITS)?;
+        w.bits(self.arrays.len() as u64, u8::BITS)?;
         for arr in &self.arrays {
             w.flag(arr.array_completeness)?;
             w.bits(0, U2_BITS as u32)?; // reserved
-            w.bits(arr.nal_unit_type as u64 & U5_MASK, U5_BITS as u32)?;
+            w.bits(arr.nal_unit_type as u64, U5_BITS as u32)?;
             let kind = arr.kind();
             if kind.has_num_nalus_field() {
-                w.bits(arr.nalus.len() as u64 & u64::from(u16::MAX), u16::BITS)?;
+                w.bits(arr.nalus.len() as u64, u16::BITS)?;
             }
             for nalu in &arr.nalus {
-                w.bits(nalu.len() as u64 & u64::from(u16::MAX), u16::BITS)?;
+                w.bits(nalu.len() as u64, u16::BITS)?;
                 w.bytes(nalu)?;
             }
         }
@@ -705,11 +697,8 @@ fn parse_ptl(r: &mut VvcBitReader, num_sublayers: u8) -> Result<VvcPtlRecord> {
 
 fn write_ptl(w: &mut VvcBitWriter, ptl: &VvcPtlRecord) -> Result<()> {
     w.bits(0, U2_BITS as u32)?; // reserved
-    w.bits(
-        ptl.num_bytes_constraint_info as u64 & U6_MASK,
-        U6_BITS as u32,
-    )?;
-    w.bits(ptl.general_profile_idc as u64 & U7_MASK, U7_BITS as u32)?;
+    w.bits(ptl.num_bytes_constraint_info as u64, U6_BITS as u32)?;
+    w.bits(ptl.general_profile_idc as u64, U7_BITS as u32)?;
     w.flag(ptl.general_tier_flag)?;
     w.bits(ptl.general_level_idc as u64, u8::BITS)?;
     w.flag(ptl.ptl_frame_only_constraint_flag)?;
@@ -736,10 +725,7 @@ fn write_ptl(w: &mut VvcBitWriter, ptl: &VvcPtlRecord) -> Result<()> {
         }
     }
 
-    w.bits(
-        ptl.sub_profile_idc.len() as u64 & u64::from(u8::MAX),
-        u8::BITS,
-    )?;
+    w.bits(ptl.sub_profile_idc.len() as u64, u8::BITS)?;
     for &sp in &ptl.sub_profile_idc {
         w.bits(sp as u64, u32::BITS)?;
     }

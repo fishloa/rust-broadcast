@@ -38,9 +38,10 @@
 use crate::box_support::bounded_entry_count;
 use crate::error::{Error, Result};
 use crate::nalu_types::{HevcNalArray, HevcNalUnit, VALID_LENGTH_SIZES};
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use broadcast_core::error::InvalidValue;
-use broadcast_core::len::need_out;
+use broadcast_core::len::{fit_mask, need_out};
 use broadcast_core::reserved::ReservedOnes;
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
@@ -223,7 +224,7 @@ pub(crate) fn write_nal_arrays(
         } else {
             0
         }) | (if arr.reserved { ARRAY_RESERVED_BIT } else { 0 })
-            | (arr.nal_unit_type & NAL_UNIT_TYPE_MASK);
+            | fit_mask(arr.nal_unit_type, NAL_UNIT_TYPE_MASK, "NAL_unit_type")?;
         *cursor += 1;
         let num = broadcast_core::len::fit_u16(arr.nalus.len(), "numNalus")?;
         buf[*cursor..*cursor + core::mem::size_of::<u16>()].copy_from_slice(&num.to_be_bytes());
@@ -239,6 +240,18 @@ pub(crate) fn write_nal_arrays(
     Ok(())
 }
 
+fn check_length_size(length_size_minus_one: u8) -> Result<()> {
+    if VALID_LENGTH_SIZES.contains(&length_size_minus_one) {
+        Ok(())
+    } else {
+        Err(Error::InvalidValue(InvalidValue::new(
+            "lengthSizeMinusOne",
+            u64::from(length_size_minus_one),
+            "must be 0, 1, or 3 (value 2 is invalid per ISO/IEC 14496-15:2017 §8.3.3.1.3)",
+        )))
+    }
+}
+
 impl<'a> Parse<'a> for HEVCDecoderConfigurationRecord {
     type Error = Error;
 
@@ -248,7 +261,7 @@ impl<'a> Parse<'a> for HEVCDecoderConfigurationRecord {
 }
 
 impl HEVCDecoderConfigurationRecord {
-    pub(crate) fn parse_with_reserved(bytes: &[u8]) -> Result<(Self, HvcCReserved)> {
+    pub(crate) fn parse_with_reserved(bytes: &[u8]) -> Result<(Self, HvcCReserved, usize)> {
         let mut cursor = Reader::new(bytes);
 
         // configurationVersion (8)
@@ -307,13 +320,7 @@ impl HEVCDecoderConfigurationRecord {
         let temporal_id_nested =
             ((b_cfr >> TEMPORAL_ID_NESTED_SHIFT) & TEMPORAL_ID_NESTED_MASK) != 0;
         let length_size_minus_one = b_cfr & LENGTH_SIZE_MASK;
-        if !VALID_LENGTH_SIZES.contains(&length_size_minus_one) {
-            return Err(Error::InvalidValue(InvalidValue::new(
-                "lengthSizeMinusOne",
-                length_size_minus_one as u64,
-                "must be 0, 1, or 3 (value 2 is invalid per ISO/IEC 14496-15:2017 §8.3.3.1.3)",
-            )));
-        }
+        check_length_size(length_size_minus_one)?;
 
         // numOfArrays (8)
         let num_arrays = cursor.u8("numOfArrays")? as usize;
@@ -347,7 +354,7 @@ impl HEVCDecoderConfigurationRecord {
             length_size_minus_one,
             arrays,
         };
-        Ok((record, reserved))
+        Ok((record, reserved, cursor.position()))
     }
 
     pub(crate) fn serialize_with_reserved(
@@ -358,6 +365,7 @@ impl HEVCDecoderConfigurationRecord {
         let need = self.serialized_len();
         need_out(buf, need, "HEVCDecoderConfigurationRecord")?;
 
+        check_length_size(self.length_size_minus_one)?;
         let mut cursor = 0usize;
 
         // configurationVersion
@@ -365,13 +373,21 @@ impl HEVCDecoderConfigurationRecord {
         cursor += 1;
 
         // general_profile_space(2) + general_tier_flag(1) + general_profile_idc(5)
-        buf[cursor] = ((self.general_profile_space & PROFILE_SPACE_MASK) << PROFILE_SPACE_SHIFT)
+        buf[cursor] = (fit_mask(
+            self.general_profile_space,
+            PROFILE_SPACE_MASK,
+            "general_profile_space",
+        )? << PROFILE_SPACE_SHIFT)
             | (if self.general_tier_flag {
                 TIER_FLAG_BIT
             } else {
                 0
             })
-            | (self.general_profile_idc & PROFILE_IDC_MASK);
+            | fit_mask(
+                self.general_profile_idc,
+                PROFILE_IDC_MASK,
+                "general_profile_idc",
+            )?;
         cursor += 1;
 
         // general_profile_compatibility_flags (32)
@@ -392,28 +408,44 @@ impl HEVCDecoderConfigurationRecord {
         // reserved(4)=1s + min_spatial_segmentation_idc(12)
         let msid = ((reserved.min_spatial_segmentation().get() as u16)
             << MIN_SPATIAL_SEGMENTATION_SHIFT)
-            | (self.min_spatial_segmentation_idc & MIN_SPATIAL_SEGMENTATION_MASK);
+            | fit_mask(
+                self.min_spatial_segmentation_idc,
+                MIN_SPATIAL_SEGMENTATION_MASK,
+                "min_spatial_segmentation_idc",
+            )?;
         buf[cursor..cursor + core::mem::size_of::<u16>()].copy_from_slice(&msid.to_be_bytes());
         cursor += core::mem::size_of::<u16>();
 
         // reserved(6)=1s + parallelismType(2)
         buf[cursor] = ((reserved.parallelism().get() as u8) << PARALLELISM_SHIFT)
-            | (self.parallelism_type & PARALLELISM_MASK);
+            | fit_mask(self.parallelism_type, PARALLELISM_MASK, "parallelismType")?;
         cursor += 1;
 
         // reserved(6)=1s + chroma_format_idc(2)
         buf[cursor] = ((reserved.chroma_format().get() as u8) << CHROMA_FORMAT_SHIFT)
-            | (self.chroma_format_idc & CHROMA_FORMAT_MASK);
+            | fit_mask(
+                self.chroma_format_idc,
+                CHROMA_FORMAT_MASK,
+                "chroma_format_idc",
+            )?;
         cursor += 1;
 
         // reserved(5)=1s + bit_depth_luma_minus8(3)
         buf[cursor] = ((reserved.bit_depth_luma().get() as u8) << BIT_DEPTH_SHIFT)
-            | (self.bit_depth_luma_minus8 & BIT_DEPTH_MASK);
+            | fit_mask(
+                self.bit_depth_luma_minus8,
+                BIT_DEPTH_MASK,
+                "bit_depth_luma_minus8",
+            )?;
         cursor += 1;
 
         // reserved(5)=1s + bit_depth_chroma_minus8(3)
         buf[cursor] = ((reserved.bit_depth_chroma().get() as u8) << BIT_DEPTH_SHIFT)
-            | (self.bit_depth_chroma_minus8 & BIT_DEPTH_MASK);
+            | fit_mask(
+                self.bit_depth_chroma_minus8,
+                BIT_DEPTH_MASK,
+                "bit_depth_chroma_minus8",
+            )?;
         cursor += 1;
 
         // avgFrameRate (16)
@@ -422,15 +454,26 @@ impl HEVCDecoderConfigurationRecord {
         cursor += core::mem::size_of::<u16>();
 
         // constantFrameRate(2) + numTemporalLayers(3) + temporalIdNested(1) + lengthSizeMinusOne(2)
-        buf[cursor] = ((self.constant_frame_rate & CONSTANT_FRAME_RATE_MASK)
-            << CONSTANT_FRAME_RATE_SHIFT)
-            | ((self.num_temporal_layers & NUM_TEMPORAL_LAYERS_MASK) << NUM_TEMPORAL_LAYERS_SHIFT)
+        buf[cursor] = (fit_mask(
+            self.constant_frame_rate,
+            CONSTANT_FRAME_RATE_MASK,
+            "constantFrameRate",
+        )? << CONSTANT_FRAME_RATE_SHIFT)
+            | (fit_mask(
+                self.num_temporal_layers,
+                NUM_TEMPORAL_LAYERS_MASK,
+                "numTemporalLayers",
+            )? << NUM_TEMPORAL_LAYERS_SHIFT)
             | (if self.temporal_id_nested {
                 TEMPORAL_ID_NESTED_BIT
             } else {
                 0
             })
-            | (self.length_size_minus_one & LENGTH_SIZE_MASK);
+            | fit_mask(
+                self.length_size_minus_one,
+                LENGTH_SIZE_MASK,
+                "lengthSizeMinusOne",
+            )?;
         cursor += 1;
 
         // numOfArrays
@@ -485,6 +528,8 @@ pub struct HEVCConfigurationBox {
     pub config: HEVCDecoderConfigurationRecord,
     #[cfg_attr(feature = "serde", serde(skip))]
     reserved: HvcCReserved,
+    #[cfg_attr(feature = "serde", serde(skip))]
+    trailing: Box<[u8]>,
 }
 
 /// The five `reserved` runs of an `hvcC` record (ISO/IEC 14496-15:2017
@@ -572,8 +617,13 @@ impl HvcCReserved {
 impl HEVCConfigurationBox {
     /// Parse an hvcC box from its body bytes (after the box header).
     pub fn parse_body(body: &[u8]) -> Result<Self> {
-        let (config, reserved) = HEVCDecoderConfigurationRecord::parse_with_reserved(body)?;
-        Ok(Self { config, reserved })
+        let (config, reserved, consumed) =
+            HEVCDecoderConfigurationRecord::parse_with_reserved(body)?;
+        Ok(Self {
+            config,
+            reserved,
+            trailing: body[consumed..].into(),
+        })
     }
 
     /// Create from a pre-parsed record, with the reserved bits the clause fixes.
@@ -581,7 +631,15 @@ impl HEVCConfigurationBox {
         Self {
             config,
             reserved: HvcCReserved::default(),
+            trailing: Box::default(),
         }
+    }
+
+    /// The bytes after the last NAL unit array, kept so a record a writer padded
+    /// is written back unchanged.
+    #[must_use]
+    pub fn trailing(&self) -> &[u8] {
+        &self.trailing
     }
 
     /// The reserved bits as read.
@@ -596,7 +654,9 @@ impl Serialize for HEVCConfigurationBox {
 
     fn serialized_len(&self) -> usize {
         crate::box_types::box_len(
-            crate::box_types::BOX_HEADER_MIN_SIZE + self.config.serialized_len(),
+            crate::box_types::BOX_HEADER_MIN_SIZE
+                + self.config.serialized_len()
+                + self.trailing.len(),
         )
     }
 
@@ -608,6 +668,8 @@ impl Serialize for HEVCConfigurationBox {
         cursor += self
             .config
             .serialize_with_reserved(&self.reserved, &mut buf[cursor..])?;
+        buf[cursor..cursor + self.trailing.len()].copy_from_slice(&self.trailing);
+        cursor += self.trailing.len();
         Ok(cursor)
     }
 }
@@ -667,6 +729,74 @@ mod tests {
         body.extend_from_slice(vps);
 
         body
+    }
+
+    fn serialize_record(record: &HEVCDecoderConfigurationRecord) -> Result<Vec<u8>> {
+        let mut out = vec![0u8; record.serialized_len()];
+        record.serialize_into(&mut out)?;
+        Ok(out)
+    }
+
+    #[test]
+    fn serialize_refuses_a_field_wider_than_its_bits() {
+        let base = HEVCDecoderConfigurationRecord::parse(&make_minimal_hvcc_body()).unwrap();
+        type Mutate = fn(&mut HEVCDecoderConfigurationRecord);
+        let cases: [(&str, Mutate); 8] = [
+            ("general_profile_space", |r| r.general_profile_space = 4),
+            ("general_profile_idc", |r| r.general_profile_idc = 32),
+            ("min_spatial_segmentation_idc", |r| {
+                r.min_spatial_segmentation_idc = 0x1000
+            }),
+            ("parallelismType", |r| r.parallelism_type = 4),
+            ("chroma_format_idc", |r| r.chroma_format_idc = 5),
+            ("bit_depth_luma_minus8", |r| r.bit_depth_luma_minus8 = 8),
+            ("numTemporalLayers", |r| r.num_temporal_layers = 9),
+            ("constantFrameRate", |r| r.constant_frame_rate = 4),
+        ];
+        for (name, mutate) in cases {
+            let mut record = base.clone();
+            mutate(&mut record);
+            match serialize_record(&record) {
+                Err(Error::FieldOverflow(e)) => assert_eq!(e.field, name),
+                other => panic!("{name}: {other:?}"),
+            }
+        }
+        let mut record = base.clone();
+        record.arrays[0].nal_unit_type = 0x40;
+        assert!(matches!(
+            serialize_record(&record),
+            Err(Error::FieldOverflow(_))
+        ));
+    }
+
+    #[test]
+    fn serialize_refuses_a_length_size_parse_refuses() {
+        let base = HEVCDecoderConfigurationRecord::parse(&make_minimal_hvcc_body()).unwrap();
+        for bad in [2u8, 4, 7] {
+            let mut record = base.clone();
+            record.length_size_minus_one = bad;
+            assert!(serialize_record(&record).is_err(), "{bad}");
+        }
+        for good in [0u8, 1, 3] {
+            let mut record = base.clone();
+            record.length_size_minus_one = good;
+            let bytes = serialize_record(&record).unwrap();
+            assert_eq!(
+                HEVCDecoderConfigurationRecord::parse(&bytes).unwrap(),
+                record
+            );
+        }
+    }
+
+    #[test]
+    fn box_keeps_the_bytes_after_the_last_array() {
+        let mut body = make_minimal_hvcc_body();
+        body.extend_from_slice(&[0xDE, 0xAD]);
+        let parsed = HEVCConfigurationBox::parse_body(&body).unwrap();
+        assert_eq!(parsed.trailing(), &[0xDE, 0xAD]);
+        let mut out = vec![0u8; parsed.serialized_len()];
+        let n = parsed.serialize_into(&mut out).unwrap();
+        assert_eq!(&out[crate::box_types::BOX_HEADER_MIN_SIZE..n], &body[..]);
     }
 
     #[test]

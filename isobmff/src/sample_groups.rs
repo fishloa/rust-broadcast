@@ -41,7 +41,7 @@ use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::ids::TrackId;
-use broadcast_core::len::{need_in, need_out};
+use broadcast_core::len::{fit_mask, need_in, need_out};
 use broadcast_core::wire::Reader;
 
 use broadcast_core::{Parse, Serialize};
@@ -1676,7 +1676,7 @@ impl Serialize for SubSampleInformationBoxV2 {
         let entry_count = broadcast_core::len::fit_u32(self.entries.len(), "entry_count")?;
         buf[c..c + core::mem::size_of::<u32>()].copy_from_slice(&entry_count.to_be_bytes());
         c += core::mem::size_of::<u32>();
-        let mut cfg = self.reserved & SUBS_CFG_RESERVED_MASK;
+        let mut cfg = fit_mask(self.reserved, SUBS_CFG_RESERVED_MASK, "reserved")?;
         if self.is_size_16_bits {
             cfg |= SUBS_SIZE16_BIT;
         }

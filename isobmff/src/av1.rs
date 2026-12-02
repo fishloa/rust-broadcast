@@ -15,7 +15,7 @@
 use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::error::InvalidValue;
-use broadcast_core::len::{need_in, need_out};
+use broadcast_core::len::{fit_mask, need_in, need_out};
 use broadcast_core::{Parse, Serialize};
 
 /// FourCC of the AV1 config box.
@@ -196,21 +196,32 @@ impl Serialize for Av1ConfigurationBox {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
         need_out(buf, need, "Av1ConfigurationBox")?;
-        buf[VERSION_OFFSET] = MARKER_BIT | (self.version & VERSION_MASK);
-        buf[SEQ_PROFILE_OFFSET] = ((self.seq_profile & SEQ_PROFILE_MASK) << SEQ_PROFILE_SHIFT)
-            | (self.seq_level_idx_0 & SEQ_LEVEL_IDX_MASK);
+        buf[VERSION_OFFSET] = MARKER_BIT | fit_mask(self.version, VERSION_MASK, "version")?;
+        buf[SEQ_PROFILE_OFFSET] = (fit_mask(self.seq_profile, SEQ_PROFILE_MASK, "seq_profile")?
+            << SEQ_PROFILE_SHIFT)
+            | fit_mask(self.seq_level_idx_0, SEQ_LEVEL_IDX_MASK, "seq_level_idx_0")?;
         buf[CHROMA_OFFSET] = ((self.seq_tier_0 as u8) << SEQ_TIER_SHIFT)
             | ((self.high_bitdepth as u8) << HIGH_BITDEPTH_SHIFT)
             | ((self.twelve_bit as u8) << FULL_BITDEPTH_FLAG_SHIFT)
             | ((self.monochrome as u8) << MONOCHROME_SHIFT)
             | ((self.chroma_subsampling_x as u8) << CHROMA_SUBSAMPLING_X_SHIFT)
             | ((self.chroma_subsampling_y as u8) << CHROMA_SUBSAMPLING_Y_SHIFT)
-            | (self.chroma_sample_position & CHROMA_SAMPLE_POSITION_MASK);
+            | fit_mask(
+                self.chroma_sample_position,
+                CHROMA_SAMPLE_POSITION_MASK,
+                "chroma_sample_position",
+            )?;
         buf[IPD_OFFSET] = match self.initial_presentation_delay_minus_one {
             Some(d) => {
-                (self.reserved & IPD_RESERVED_MASK) | IPD_PRESENT_MASK | (d & IPD_DELAY_MASK)
+                fit_mask(self.reserved, IPD_RESERVED_MASK, "av1C reserved")?
+                    | IPD_PRESENT_MASK
+                    | fit_mask(d, IPD_DELAY_MASK, "initial_presentation_delay_minus_one")?
             }
-            None => self.reserved & (IPD_RESERVED_MASK | IPD_ABSENT_RESERVED_MASK),
+            None => fit_mask(
+                self.reserved,
+                IPD_RESERVED_MASK | IPD_ABSENT_RESERVED_MASK,
+                "av1C reserved",
+            )?,
         };
         buf[AV1C_FIXED_LEN..need].copy_from_slice(&self.config_obus);
         Ok(need)
