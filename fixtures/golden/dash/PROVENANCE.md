@@ -207,6 +207,16 @@ profile, the one input whose video track carries the HDR10+ flag, recorded from
 the current code at capture commit `65ec7ed6a` (the `dvb-hdr` case above is the
 AVC fixture and has no HDR property).
 
+### Re-pinned for #4586
+
+`dash-cover-cbcs`, `dash-cover-dvb-hdr`, `dash-cover-languages`,
+`dash-cover-sar-par`, `dash-default`, `dash-protected` and `dash-trick` gained
+`endNumber="1"` on the `SegmentTemplate` of each Representation that is shorter
+than the stated `mediaPresentationDuration` (re-blessed with `GOLDEN_BLESS`; no
+other byte moves). A reader derives a Representation's segment count from the
+Period duration (ISO/IEC 23009-1:2022 5.3.9.5.3), so without it the 3 s video
+against a 3.042 s presentation derived a second segment that was never written.
+
 ## `mpd-parse.golden`
 
 `Debug` dump of `Mpd::parse_with` over every committed MPD fixture — the

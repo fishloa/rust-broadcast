@@ -466,6 +466,7 @@ fn read_back(kind: OutputKind, output: &Output) -> Result<Back, String> {
             let streams = dash_streams(segments)?;
             let back = read_back_streams(streams)?;
             check_dash_timeline(&mpd, &back.media)?;
+            check_dash_addresses(&mpd, segments)?;
             Ok(back)
         }
         (OutputFormat::Smooth, Output::Manifest { text, segments }) => {
@@ -517,6 +518,82 @@ fn check_dash_timeline(mpd: &broadcast_dash::Mpd, media: &Collected) -> Result<(
         return Err(format!(
             "mediaPresentationDuration {stated} s overstates the longest track's span {longest} s"
         ));
+    }
+    Ok(())
+}
+
+/// Every segment address a reader derives from the MPD alone was written, and
+/// every written media segment is one of them. For `$Number$` addressing with
+/// `@duration` (ISO/IEC 23009-1:2022 5th edition, 5.3.9.5.3,
+/// `private/specs-verified/dash/23009-1/05-3-9-5-segment-information-derivation.md`)
+/// the Period's duration (here `Period@duration`, else
+/// `MPD@mediaPresentationDuration`) divided by `@duration` and rounded up
+/// gives the count nominally derived, numbered from `@startNumber`;
+/// `@endNumber` names the last valid number and a larger one is not valid.
+fn check_dash_addresses(mpd: &broadcast_dash::Mpd, segments: &Files) -> Result<(), String> {
+    const NANOS_PER_SEC: u128 = 1_000_000_000;
+    let mut derived_all: Vec<String> = Vec::new();
+    for period in &mpd.periods {
+        let period_nanos = period
+            .duration
+            .or(mpd.media_presentation_duration)
+            .ok_or("the MPD states no Period duration")?
+            .as_nanos();
+        for set in &period.adaptation_sets {
+            for rep in &set.representations {
+                let template = rep
+                    .segment
+                    .template
+                    .as_ref()
+                    .ok_or("a Representation has no SegmentTemplate")?;
+                let multi = &template.multi;
+                let duration = multi.duration.ok_or("a template states no @duration")?;
+                let scale = u128::from(
+                    multi
+                        .base
+                        .timescale
+                        .ok_or("a template states no @timescale")?
+                        .get(),
+                );
+                let nominal = (period_nanos * scale).div_ceil(u128::from(duration) * NANOS_PER_SEC);
+                let first = multi.start_number.unwrap_or(1);
+                let nominal_last = first + u64::try_from(nominal).map_err(|e| e.to_string())? - 1;
+                let last = multi
+                    .end_number
+                    .map_or(nominal_last, |end| end.min(nominal_last));
+                let media = template
+                    .media
+                    .as_deref()
+                    .ok_or("a template has no @media")?;
+                for number in first..=last {
+                    derived_all.push(
+                        broadcast_dash::template::substitute(
+                            media,
+                            &rep.id,
+                            Some(number),
+                            None,
+                            rep.bandwidth,
+                        )
+                        .map_err(|e| format!("{media}: {e:?}"))?,
+                    );
+                }
+            }
+        }
+    }
+    for name in &derived_all {
+        if !segments.iter().any(|(written, _)| written == name) {
+            return Err(format!(
+                "the MPD derives segment {name}, which was not written"
+            ));
+        }
+    }
+    for (written, _) in segments {
+        let is_media = written.starts_with("chunk-");
+        if is_media && !derived_all.contains(written) {
+            return Err(format!(
+                "the segment {written} was written, but the MPD derives no such address"
+            ));
+        }
     }
     Ok(())
 }
