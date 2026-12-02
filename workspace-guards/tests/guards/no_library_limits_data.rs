@@ -597,10 +597,7 @@ pub const TABLE: &[Crate] = &[
     Crate {
         name: "media-plane",
         app_paths: &[],
-        allow: &[
-            ("src/file_stream.rs", "max_due: Option<f64>,", DEBT),
-            ("src/file_stream.rs", "max_loops: Option<u32>,", DEBT),
-        ],
+        allow: &[],
     },
     Crate {
         name: "ttml-subtitle",

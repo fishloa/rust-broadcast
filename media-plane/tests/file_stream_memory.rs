@@ -12,7 +12,7 @@ use std::sync::Mutex;
 
 use broadcast_core::stage::{Instant, Stage};
 use media_plane::file_stream::{
-    FileDemand, FileInput, FileStreamLimits, StreamContainer, StreamingFileSession,
+    FileDemand, FileInput, FileStreamLimits, Looping, StreamContainer, StreamingFileSession,
 };
 use media_plane::ingress::{ProgramId, SessionEvent};
 
@@ -94,8 +94,13 @@ fn temp_dir(tag: &str) -> std::path::PathBuf {
 fn drive_from_disk(path: &Path, container: StreamContainer, chunk: usize, passes: u32) -> u64 {
     let mut file = File::open(path).expect("open generated capture");
     let len = file.metadata().expect("stat generated capture").len();
-    let mut session =
-        StreamingFileSession::new(container, ProgramId(0), true, Some(passes), false, limits());
+    let mut session = StreamingFileSession::new(
+        container,
+        ProgramId(0),
+        Looping::Passes(passes),
+        false,
+        limits(),
+    );
     let mut buffer = vec![0u8; chunk];
     let mut offset = 0u64;
     let mut emitted = 0u64;

@@ -121,7 +121,7 @@ use broadcast_core::stage::Stage as _;
 use container_probe::DEFAULT_BUDGET;
 use media_plane::file_source::{DemuxerKind, FileReaderError, ProbeStep, probe_prefix};
 use media_plane::file_stream::{
-    FileDemand, FileInput, FileStreamLimits, StreamContainer, StreamingFileSession,
+    FileDemand, FileInput, FileStreamLimits, Looping, StreamContainer, StreamingFileSession,
 };
 use media_plane::ingress::SessionEvent;
 use media_plane::trunk::{Trunk, TrunkWriter};
@@ -338,8 +338,7 @@ impl FileReader {
         let mut session = StreamingFileSession::new(
             container,
             STANDALONE_PROGRAM,
-            self.config.loop_file,
-            self.config.max_loops,
+            looping(self.config.loop_file, self.config.max_loops),
             self.config.pace,
             limits,
         );
@@ -574,6 +573,16 @@ const FILE_PS_HELD_SAMPLES: usize = 4096;
 const FILE_PS_HELD_BYTES: usize = 256 * BYTES_PER_MIB;
 
 /// The largest Program Stream access unit: 64 MiB.
+/// The session's looping from a route's `loop` flag and optional pass limit (no limit loops
+/// forever).
+fn looping(loop_file: bool, max_loops: Option<u32>) -> Looping {
+    match (loop_file, max_loops) {
+        (false, _) => Looping::Once,
+        (true, Some(passes)) => Looping::Passes(passes),
+        (true, None) => Looping::Forever,
+    }
+}
+
 const FILE_PS_MAX_ACCESS_UNIT_BYTES: usize = 64 * BYTES_PER_MIB;
 /// Duration, in 90 kHz ticks, of a Program Stream video frame whose spacing
 /// cannot be measured (25 frames per second).
@@ -953,8 +962,7 @@ impl StreamingFileIngest {
         let session = StreamingFileSession::new(
             container,
             crate::route::SPTS_PROGRAM_ID,
-            loop_file,
-            None,
+            looping(loop_file, None),
             true,
             limits,
         );
@@ -1192,8 +1200,7 @@ mod playout_tests {
         let mut session = StreamingFileSession::new(
             StreamContainer::Matroska,
             STANDALONE_PROGRAM,
-            true,
-            None,
+            Looping::Forever,
             false,
             FileStreamLimits {
                 matroska: matroska_config(total),
@@ -1223,8 +1230,7 @@ mod playout_tests {
         let mut session = StreamingFileSession::new(
             StreamContainer::Matroska,
             STANDALONE_PROGRAM,
-            false,
-            None,
+            Looping::Once,
             true,
             FileStreamLimits {
                 matroska: matroska_config(total),
