@@ -4,8 +4,9 @@
 //! ffprobe/ffmpeg. A 201 alone is not enough: media must cross ICE and
 //! DTLS-SRTP and come out decodable.
 //!
-//! Skips loudly without an ffmpeg that has the `whip` muxer; a hard failure
-//! under `REQUIRE_EXTERNAL_TOOLS` (set by `tools/run-oracles.sh`).
+//! Skips loudly without ffmpeg and ffprobe, a hard failure under
+//! `REQUIRE_EXTERNAL_TOOLS`; an ffmpeg older than 7.1 has no `whip` muxer, which is a
+//! hard failure only under `REQUIRE_FFMPEG_WHIP` (set by `tools/run-oracles.sh local`).
 #![cfg(all(feature = "whip", feature = "test-hooks"))]
 
 use std::process::{Command, Stdio};
@@ -30,6 +31,8 @@ const MIN_VIDEO_PACKETS: usize = 25;
 const SEGMENT_WAIT: Duration = Duration::from_secs(40);
 const PROBE_DEADLINE: Duration = Duration::from_secs(10);
 
+const REQUIRE_FFMPEG_WHIP: &str = "REQUIRE_FFMPEG_WHIP";
+
 fn ffmpeg_has_whip() -> bool {
     let present = output_bounded(
         Command::new("ffmpeg").args(["-hide_banner", "-muxers"]),
@@ -38,8 +41,12 @@ fn ffmpeg_has_whip() -> bool {
     .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("whip"));
     if !present {
         assert!(
-            std::env::var_os(REQUIRE_EXTERNAL_TOOLS).is_none(),
-            "ffmpeg has no `whip` muxer and {REQUIRE_EXTERNAL_TOOLS} is set"
+            std::env::var_os(REQUIRE_FFMPEG_WHIP).is_none(),
+            "this ffmpeg has no whip muxer and {REQUIRE_FFMPEG_WHIP} is set"
+        );
+        eprintln!(
+            "SKIP whip_ffmpeg: this ffmpeg has no whip muxer (added in FFmpeg 7.1; the Ubuntu 24.04 \
+             package is 6.1)"
         );
     }
     present
@@ -51,7 +58,6 @@ async fn an_ffmpeg_whip_publisher_is_served_as_decodable_ts_hls() {
         || !require_tool("ffprobe", "-version", REQUIRE_EXTERNAL_TOOLS)
         || !ffmpeg_has_whip()
     {
-        eprintln!("SKIP whip_ffmpeg: ffmpeg with the whip muxer and ffprobe are required");
         return;
     }
     let dir = scratch_dir("whip-ffmpeg");

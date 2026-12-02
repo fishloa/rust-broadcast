@@ -405,12 +405,14 @@ jobs:
   # red. Bento4 is built from source at a pinned commit because Ubuntu ships no
   # package for it; `mp4dump` is what reads the Smooth fragments.
   oracles:
-    name: external oracles (gpac, ffmpeg, Bento4, TSDuck, libsrt)
+    name: external oracles (gpac, ffmpeg, Bento4, TSDuck, libsrt, mediamtx)
     runs-on: ubuntu-24.04
     needs: [private-fixtures, mpeg-conformance, changes]
     if: needs.changes.outputs.rust == 'true'
     env:
       REQUIRE_EXTERNAL_TOOLS: "1"
+      MEDIAMTX_VERSION: v1.21.1
+      MEDIAMTX_SHA256: 653abc672a3e693f8d3b2717752492fdcfb8072291ec108d03d3dd857411b0ee
       BENTO4_SHA: dc264854d1f76c370b65b18d9f303a95f7f21ab1  # v1.6.0-641
       GPAC_SHA: a07cbfff238a331233e11e916f9fb185d5da8604  # the commit of tag v26.07.0
       TSDUCK_VERSION: 3.44-4676
@@ -474,6 +476,18 @@ jobs:
             (cd "${RUNNER_TEMP}/gpac" && ./configure --prefix="${RUNNER_TEMP}/gpac-install" --static-bin && make -j4 && make install)
           fi
           echo "${RUNNER_TEMP}/gpac-install/bin" >> "$GITHUB_PATH"
+      # mediamtx (MIT, pion) is the outside RTSP client and WebRTC server of
+      # the rtsp-runtime, WHIP and WHEP suites; the same pinned, checksummed
+      # release the rtsp e2e job fetches.
+      - name: Install mediamtx (pinned, checksum-verified)
+        run: |
+          set -euo pipefail
+          ARCHIVE="mediamtx_${MEDIAMTX_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL --retry 6 --retry-delay 10 --retry-all-errors -o "${RUNNER_TEMP}/${ARCHIVE}" "https://github.com/bluenviron/mediamtx/releases/download/${MEDIAMTX_VERSION}/${ARCHIVE}"
+          echo "${MEDIAMTX_SHA256}  ${RUNNER_TEMP}/${ARCHIVE}" | sha256sum --check
+          mkdir -p "${RUNNER_TEMP}/mediamtx-bin"
+          tar -xzf "${RUNNER_TEMP}/${ARCHIVE}" -C "${RUNNER_TEMP}/mediamtx-bin" mediamtx
+          echo "${RUNNER_TEMP}/mediamtx-bin" >> "$GITHUB_PATH"
       - name: Dolby Vision and HDR10 boxes through ffprobe and MP4Box
         timeout-minutes: 20
         run: "cargo test -p multimux --all-features --locked --test it -- dovi_route:: hdr10_route::"

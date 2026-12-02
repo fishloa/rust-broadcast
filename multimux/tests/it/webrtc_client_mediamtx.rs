@@ -4,8 +4,8 @@
 //!
 //! - WHIP: an ffmpeg-packetised x264 stream is encrypted by `MediaTransport` and published
 //!   through `WhipClient` into mediamtx; ffmpeg reads it back over RTSP.
-//! - WHEP: ffmpeg's `whip` muxer publishes into mediamtx; `WhepPlayer` plays it, the decrypted
-//!   RTP is forwarded to an ffmpeg RTP receiver, and ffprobe reads its recording.
+//! - WHEP: ffmpeg publishes into mediamtx over RTSP; `WhepPlayer` plays it, the decrypted RTP
+//!   is forwarded to an ffmpeg RTP receiver, and ffprobe reads its recording.
 //!
 //! Skips loudly without mediamtx, ffmpeg or ffprobe; a hard failure under
 //! `REQUIRE_EXTERNAL_TOOLS` (set by `tools/run-oracles.sh`).
@@ -409,13 +409,13 @@ async fn our_whep_player_plays_from_mediamtx() {
 
     let _publisher = KillOnDrop(
         x264_source(Command::new("ffmpeg").args(["-v", "error", "-re"]))
-            .args(["-f", "whip"])
-            .arg(mediamtx.whip_url("live"))
+            .args(["-rtsp_transport", "tcp", "-f", "rtsp"])
+            .arg(mediamtx.rtsp_url("live"))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .expect("spawn the ffmpeg whip publisher"),
+            .expect("spawn the ffmpeg RTSP publisher"),
     );
     tokio::time::sleep(RECEIVER_START_GRACE * 4).await;
 
