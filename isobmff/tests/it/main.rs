@@ -57,6 +57,7 @@ mod sample_table;
 mod serialize_field_width;
 mod short_buffers;
 mod structural_trailing;
+mod stsd_entry_overrun;
 mod threegpp_fixtures;
 mod tier1_boxes;
 mod tier1_fixtures;
