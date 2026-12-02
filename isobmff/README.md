@@ -215,6 +215,12 @@ Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown a
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code
 listed twice, e.g. `xml ` under ISO and JPEG 2000) count once.
 
+Grounding of the NAL-unit video boxes: `avcC`, `hvcC`, their sample entries and the L-HEVC, tile and
+operating-point structures follow the held 14496-15:2017 text; the SVC and MVC boxes follow the held 2010 text.
+`vvcC`, `vvnC` and the VVC sample entries are verified against what GPAC and FFmpeg write and read and MPEG's
+conformance files (AVC and HEVC also against Bento4); no text of a later edition is read, and the VVC sample groups,
+track references and entity groups are named with their bodies carried opaque.
+
 A `NALu Video` code added after the held ISO/IEC 14496-15:2017 edition (VVC, EVC and
 the neural-network codes) is counted as not held even though the family name matches.
 

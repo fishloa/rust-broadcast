@@ -40,7 +40,7 @@ const CHILDREN_OFFSET: usize = BOX_HEADER_MIN_SIZE + VISUAL_SAMPLE_ENTRY_SIZE;
 /// this group each carry a `VisualSampleEntry` fixed part plus codec
 /// configuration boxes exactly as its siblings do. Which entry names exist
 /// therefore comes from the registry, not from a clause: their syntax is the
-/// one this type already carries. `vvs1` and `vvcN` (ISO/IEC 14496-15:2022) are
+/// one this type already carries. `vvs1` and `vvcN` (evidence-grounded) are
 /// a `VisualSampleEntry` with a `vvnC` child, per the MPEG FileFormatConformance
 /// syntax in `third_party/mpeg-ff-conformance/data/standard_features/14496-15/codecs.json`.
 pub const NALU_VIDEO_ENTRIES: &[[u8; BOX_TYPE_SIZE]] = &[

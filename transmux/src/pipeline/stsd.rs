@@ -157,7 +157,7 @@ pub(super) fn track_media(t: &TrackSpec) -> Result<TrackMedia> {
                 ..VisualSampleEntryFields::default()
             };
             // Always emit `vvc1` (parameter sets in the sample entry) —
-            // ISO/IEC 14496-15:2022 §11.3.3.
+            // VVC sample entries, evidence-grounded (`private/specs-verified/de-facto/isobmff/nal-video-isobmff.md`).
             let entry = SampleEntryVariant::Vvc(Box::new(VVCSampleEntry {
                 codec_type: isobmff::codes::VVC1,
                 visual,

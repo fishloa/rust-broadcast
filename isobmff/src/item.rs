@@ -2488,13 +2488,13 @@ pub enum EntityGroupType {
     Pymd,
     /// `rgpa`: region partition group (Amd 1 6.8.13).
     Rgpa,
-    /// `acgl`: a group of VVC subpicture tracks with common properties (ISO/IEC 14496-15:2022 syntax, MPEG FileFormatConformance).
+    /// `acgl`: a group of VVC subpicture tracks with common properties (named by the MPEG FileFormatConformance suite; body not typed).
     Acgl,
-    /// `amgl`: a group of VVC subpicture tracks with different properties (ISO/IEC 14496-15:2022 syntax, MPEG FileFormatConformance).
+    /// `amgl`: a group of VVC subpicture tracks with different properties (named by the MPEG FileFormatConformance suite; body not typed).
     Amgl,
-    /// `swtk`: VVC switchable tracks (ISO/IEC 14496-15:2022 syntax, MPEG FileFormatConformance).
+    /// `swtk`: VVC switchable tracks (named by the MPEG FileFormatConformance suite; body not typed).
     Swtk,
-    /// `vvcb`: the tracks of one VVC bitstream (ISO/IEC 14496-15:2022 syntax, MPEG FileFormatConformance).
+    /// `vvcb`: the tracks of one VVC bitstream (named by the MPEG FileFormatConformance suite; body not typed).
     Vvcb,
     /// `eply`: items played out together (ISO/IEC 23090-10 8.2.6).
     Eply,

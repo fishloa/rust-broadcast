@@ -1959,7 +1959,7 @@ fn ll_stage(two: &crate::discontinuity::TwoSource) -> LlHlsSegmenter {
     LlHlsSegmenter::with_part_target(
         two.media.tracks.iter().map(|t| t.spec.clone()).collect(),
         timescale(1000),
-        Duration::from_secs(2),
+        Duration::from_millis(1200),
         Duration::from_millis(500),
         test_harness::pending_limits(),
     )
@@ -2111,5 +2111,261 @@ fn a_changed_track_description_after_a_break_is_refused() {
     assert!(
         matches!(&error, transmux::error::Error::InvalidInput(reason) if reason.contains("fixed")),
         "the refusal names the reason: {error:?}"
+    );
+}
+
+// ===========================================================================
+// Reordered video (issue #4651): a part is a stretch of the presentation
+// timeline, so its stated duration is its presentation span and the parts tile
+// the parent segment's.
+// ===========================================================================
+
+const FRAME: i64 = VID_DUR as i64;
+
+fn reordered_sample(index: u8, dts_frames: i64, pts_frames: i64, sync: bool) -> Sample {
+    Sample::new(
+        vec![index; 4],
+        Some(dts_frames * FRAME),
+        Some(pts_frames * FRAME),
+        Some(VID_DUR),
+        sync,
+    )
+    .expect("valid timing")
+}
+
+fn ibbp_presentation(first: i64, gops_of_three: i64) -> Vec<i64> {
+    let mut pts = vec![first];
+    for m in 0..gops_of_three {
+        let base = first + 3 * m;
+        pts.extend([base + 3, base + 1, base + 2]);
+    }
+    pts
+}
+
+fn ibp_presentation(first: i64, pairs: i64) -> Vec<i64> {
+    let mut pts = vec![first];
+    for m in 0..pairs {
+        let base = first + 2 * m;
+        pts.extend([base + 2, base + 1]);
+    }
+    pts
+}
+
+fn pyramid_presentation() -> Vec<i64> {
+    const OFFSETS: [i64; 24] = [
+        2, 5, 2, 0, 1, 3, 1, 4, 1, 1, 5, 2, 0, 1, 4, 1, 1, 5, 2, 0, 1, 4, 1, 1,
+    ];
+    OFFSETS
+        .iter()
+        .enumerate()
+        .map(|(i, offset)| i as i64 + offset)
+        .collect()
+}
+
+struct CutPart {
+    duration: Duration,
+    independent: bool,
+    samples: Vec<usize>,
+    finding: Option<broadcast_core::damage::Damage>,
+}
+
+fn cut_reordered(
+    presentation: &[i64],
+    first_dts_frames: i64,
+    segment: Duration,
+    part: Duration,
+) -> Vec<CutPart> {
+    let mut seg = LlHlsSegmenter::with_part_target(
+        vec![video_track()],
+        timescale(1000),
+        segment,
+        part,
+        test_harness::pending_limits(),
+    )
+    .unwrap();
+    for (i, pts) in presentation.iter().enumerate() {
+        seg.push(
+            TrackId::new(1),
+            reordered_sample(i as u8, first_dts_frames + i as i64, *pts, i == 0),
+        )
+        .unwrap();
+    }
+    let next_idr = presentation.iter().max().copied().unwrap() + 1;
+    seg.push(
+        TrackId::new(1),
+        reordered_sample(
+            200,
+            first_dts_frames + presentation.len() as i64,
+            next_idr,
+            true,
+        ),
+    )
+    .unwrap();
+    seg.flush().unwrap();
+    seg.take_ready_parts()
+        .into_iter()
+        .filter(|p| p.segment_seq == 1)
+        .map(|p| {
+            let mdat = find_box_body(&p.bytes, b"mdat").expect("mdat");
+            CutPart {
+                duration: p.duration,
+                independent: p.independent,
+                samples: mdat.chunks(4).map(|c| usize::from(c[0])).collect(),
+                finding: p.finding.clone(),
+            }
+        })
+        .collect()
+}
+
+fn assert_parts_tile_the_presentation(parts: &[CutPart], presentation: &[i64], context: &str) {
+    assert!(parts.len() > 1, "{context}: the segment has several parts");
+    let mut previous_end: Option<i64> = None;
+    let mut total = 0;
+    for (n, part) in parts.iter().enumerate() {
+        let first = part
+            .samples
+            .iter()
+            .map(|&i| presentation[i])
+            .min()
+            .expect("a part holds samples");
+        let last = part
+            .samples
+            .iter()
+            .map(|&i| presentation[i])
+            .max()
+            .expect("a part holds samples");
+        let span = last - first + 1;
+        let expected = Duration::from_nanos((span * FRAME) as u64 * 1_000_000_000 / 90_000);
+        assert!(
+            part.duration.abs_diff(expected) < Duration::from_micros(1),
+            "{context}: part {n} states {:?} but presents {span} frames ({expected:?})",
+            part.duration
+        );
+        assert_eq!(
+            span as usize,
+            part.samples.len(),
+            "{context}: part {n} presents a gap or an overlap"
+        );
+        if let Some(end) = previous_end {
+            assert_eq!(
+                first, end,
+                "{context}: part {n} does not start where the previous presents up to"
+            );
+        }
+        previous_end = Some(last + 1);
+        total += part.samples.len();
+    }
+    assert_eq!(
+        total,
+        presentation.len(),
+        "{context}: every sample is in a part"
+    );
+}
+
+#[test]
+fn ibbp_parts_state_their_presentation_span() {
+    let presentation = ibbp_presentation(2, 10);
+    let parts = cut_reordered(
+        &presentation,
+        0,
+        Duration::from_secs(1),
+        Duration::from_millis(400),
+    );
+    assert_parts_tile_the_presentation(&parts, &presentation, "IBBP");
+    assert!(parts[0].independent && !parts[1].independent);
+}
+
+#[test]
+fn ibp_parts_state_their_presentation_span() {
+    let presentation = ibp_presentation(1, 15);
+    let parts = cut_reordered(
+        &presentation,
+        0,
+        Duration::from_secs(1),
+        Duration::from_millis(400),
+    );
+    assert_parts_tile_the_presentation(&parts, &presentation, "IBP");
+}
+
+#[test]
+fn a_part_boundary_never_falls_between_a_frame_and_the_frames_before_it() {
+    let presentation = pyramid_presentation();
+    let parts = cut_reordered(
+        &presentation,
+        0,
+        Duration::from_millis(800),
+        Duration::from_millis(400),
+    );
+    assert_parts_tile_the_presentation(&parts, &presentation, "pyramid");
+    assert_eq!(
+        parts[0].samples.len(),
+        10,
+        "the decode order 12 cut is mid-reorder, so the part ends at the last closed boundary"
+    );
+}
+
+#[test]
+fn a_negative_first_decode_time_tiles_the_same_way() {
+    let presentation = ibbp_presentation(0, 10);
+    let parts = cut_reordered(
+        &presentation,
+        -2,
+        Duration::from_secs(1),
+        Duration::from_millis(400),
+    );
+    assert_parts_tile_the_presentation(&parts, &presentation, "negative first dts");
+}
+
+#[test]
+fn a_stream_without_reordering_cuts_where_it_always_did() {
+    let presentation: Vec<i64> = (0..31).collect();
+    let parts = cut_reordered(
+        &presentation,
+        0,
+        Duration::from_secs(1),
+        Duration::from_millis(400),
+    );
+    let sizes: Vec<usize> = parts.iter().map(|p| p.samples.len()).collect();
+    assert_eq!(
+        sizes,
+        vec![12, 12, 7],
+        "12 frames is the 400 ms part target"
+    );
+}
+
+fn closed_only_at_group_end(base: i64, len: i64) -> Vec<i64> {
+    let mut pts = vec![base + len - 1];
+    pts.extend(base..base + len - 1);
+    pts
+}
+
+#[test]
+fn a_part_is_cut_at_the_closed_boundary_below_the_target_and_reported() {
+    let mut presentation: Vec<i64> = (0..15).collect();
+    presentation.extend(closed_only_at_group_end(15, 9));
+    presentation.extend(closed_only_at_group_end(24, 11));
+    presentation.extend(35..40);
+    let parts = cut_reordered(
+        &presentation,
+        0,
+        Duration::from_millis(1200),
+        Duration::from_millis(500),
+    );
+    assert_parts_tile_the_presentation(&parts, &presentation, "closed at 60% and 130%");
+    assert!(parts[0].finding.is_none(), "{:?}", parts[0].finding);
+    assert_eq!(
+        parts[1].samples.len(),
+        9,
+        "the closed boundaries are 9 and 20 frames on, the target is 15: the nearer one below it"
+    );
+    let finding = parts[1].finding.as_ref().expect("the part is reported");
+    assert_eq!(finding.what(), transmux::ll_hls::PART_TARGET_UNFIT);
+    assert_eq!(finding.location().ordinal(), Some(1));
+    let range = finding.location().media_time().expect("part span");
+    assert_eq!(range.end() - range.start(), 9 * FRAME);
+    assert!(
+        parts[1].duration.abs_diff(Duration::from_millis(300)) < Duration::from_micros(1),
+        "{:?} is the true 9 frames, 60% of the target",
+        parts[1].duration
     );
 }
