@@ -7,7 +7,9 @@
 
 use broadcast_common::crc32_mpeg2;
 use dvb_t2mi::payload::AnyPayload;
-use dvb_t2mi::pump::{Stats, T2miPump};
+use dvb_t2mi::pump::{RawLimits, Stats, T2miPump};
+
+const HUNT_BYTES: usize = 32_808;
 use mpeg_ts::pid::Pid;
 
 // ── TS constants (duplicated from the private pump module) ───────────────────
@@ -124,7 +126,9 @@ fn feed_raw_packet_split_yields_one_event() {
     // Split after the 6-byte header.
     let (first, second) = t2mi.split_at(6);
 
-    let mut pump = T2miPump::raw();
+    let mut pump = T2miPump::raw(RawLimits {
+        hunt_bytes: HUNT_BYTES,
+    });
 
     let ev1: Vec<_> = pump.feed_raw(first).collect();
     assert_eq!(ev1.len(), 0, "first half: no complete packet yet");

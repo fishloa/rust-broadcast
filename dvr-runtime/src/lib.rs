@@ -233,7 +233,7 @@ impl std::fmt::Display for PeriodNum {
 
 /// Whole-period retention bounds. `None` disables that axis; at least one
 /// must be set, or the archive would grow without bound.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RetentionLimits {
     /// Keep at most this many closed periods.
@@ -243,10 +243,13 @@ pub struct RetentionLimits {
 }
 
 impl RetentionLimits {
-    /// Bounds with no axis set.
+    /// Bounds with no axis set: add one with [`Self::with_periods`] or [`Self::with_bytes`].
     #[must_use]
-    pub fn new() -> Self {
-        Self::default()
+    pub const fn unset() -> Self {
+        Self {
+            periods: None,
+            bytes: None,
+        }
     }
 
     /// Keep at most `periods` closed periods.

@@ -138,6 +138,7 @@ const DASH_TIMINGS: dash_runtime::client::config::DashTimings =
         min_mpd_refresh: Duration::from_secs(1),
         missing_tail_max: Duration::from_millis(50),
         forced_resync_min_gap: Duration::from_secs(30),
+        http_ntp_resolution: Duration::from_millis(1),
     };
 const DASH_BOUNDS: dash_runtime::client::config::DashBounds =
     dash_runtime::client::config::DashBounds {
@@ -281,12 +282,17 @@ pub const SRT_ARQ_BOUNDS: srt_runtime::arq::ArqBounds = srt_runtime::arq::ArqBou
     sender: srt_runtime::arq::SenderBounds {
         max_nak_seqs_per_packet: 1 << 16,
         min_retransmit_interval: Duration::from_millis(20),
+        pacing_burst_packets: 16,
     },
 };
 /// Capacity of an SRT connection's inbound-datagram channel.
 pub const SRT_RX_CHANNEL_CAPACITY: usize = 4096;
 /// Capacity of an SRT listener's unrouted-datagram queue.
 pub const SRT_UNROUTED_CHANNEL_CAPACITY: usize = 1024;
+/// Longest reason reported for a refused (429/503) response, in bytes.
+pub const MAX_REFUSED_REASON_BYTES: usize = 256;
+/// Capacity of an SRT connection's application-to-driver payload channel.
+pub const SRT_SEND_CHANNEL_CAPACITY: usize = 1024;
 
 const SRT_MTU: u32 = 1500;
 const SRT_FLOW_WINDOW: u32 = 8192;
@@ -457,8 +463,13 @@ pub const DEFAULT_TS_DEMUX: TsDemuxLimits = TsDemuxLimits::new(
 /// Default `config`: the values the RTP depacketiser used before they
 /// became the caller's. A session replaces its loss-event cap with
 /// `Config::max_queued_events`, so the cap stated here is not used.
-pub const DEFAULT_RTP: RtpStreamLimits =
-    RtpStreamLimits::new(4 * MIB, 256, 16, core::num::NonZeroUsize::MAX);
+pub const DEFAULT_RTP: RtpStreamLimits = RtpStreamLimits::new(
+    4 * MIB,
+    256,
+    16,
+    core::num::NonZeroUsize::MAX,
+    core::time::Duration::from_secs(3600),
+);
 
 /// Default `config`.
 pub const DEFAULT_RTP_ALIGN_HELD_SAMPLES: usize = 256;
@@ -492,6 +503,7 @@ pub fn ts_http_config() -> TsHttpConfig {
             max_retry_after: DEFAULT_MAX_RETRY_AFTER,
             stall_notice_repeat: DEFAULT_STALL_NOTICE_REPEAT,
             read_ahead_slice: DEFAULT_READ_AHEAD_SLICE,
+            min_span: Duration::from_millis(1),
         },
         broadcast_client::bounds::TsHttpBounds {
             backoff: BackoffSteps {
@@ -506,6 +518,7 @@ pub fn ts_http_config() -> TsHttpConfig {
             stall_notice_growth: DEFAULT_STALL_NOTICE_GROWTH,
             max_stall_notices_per_poll: DEFAULT_MAX_STALL_NOTICES_PER_POLL,
             max_reconnect_attempts: broadcast_net::backoff::RetryLimit::Forever,
+            max_refused_reason_bytes: MAX_REFUSED_REASON_BYTES,
         },
         ReadAhead::Unlimited,
     )

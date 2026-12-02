@@ -55,6 +55,7 @@ pub const ARQ_BOUNDS: srt_runtime::arq::ArqBounds = srt_runtime::arq::ArqBounds 
     sender: srt_runtime::arq::SenderBounds {
         max_nak_seqs_per_packet: 1 << 16,
         min_retransmit_interval: std::time::Duration::from_millis(20),
+        pacing_burst_packets: 16,
     },
 };
 
@@ -111,6 +112,7 @@ mod io_support {
             LISTENER,
             crate::ARQ_BOUNDS,
             4096,
+            1024,
             1024,
         )
     }

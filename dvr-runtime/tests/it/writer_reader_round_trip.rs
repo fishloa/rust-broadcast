@@ -312,7 +312,7 @@ fn a_failed_roll_leaves_the_next_period_starting_with_the_init() {
 fn retention_removes_the_files_from_disk() {
     let root = temp_dir("retention-files");
     let name = ArchiveName::new("ret").expect("name");
-    let retention = RetentionLimits::new().with_periods(nz(1));
+    let retention = RetentionLimits::unset().with_periods(nz(1));
     let base = config(ArchiveContainer::Ts, 2, retention)
         .with_period_duration(Some(Duration::from_secs(1)));
     for round in 0..4u32 {

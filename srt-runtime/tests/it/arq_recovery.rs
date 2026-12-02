@@ -21,6 +21,7 @@ const RECEIVER_BOUNDS: srt_runtime::arq::ReceiverBounds = srt_runtime::arq::Rece
 const SENDER_BOUNDS: srt_runtime::arq::SenderBounds = srt_runtime::arq::SenderBounds {
     max_nak_seqs_per_packet: 1 << 16,
     min_retransmit_interval: core::time::Duration::from_millis(20),
+    pacing_burst_packets: 16,
 };
 const MTU: u32 = 1500;
 

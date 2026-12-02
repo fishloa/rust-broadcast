@@ -7,7 +7,9 @@ use crate::support;
 use crate::support::dash_sim;
 use url::Url;
 
-use broadcast_client::{Action, Event, MAX_SERVER_REFUSED_REASON_BYTES, Session, Status};
+use broadcast_client::{Action, Event, Session, Status};
+
+const MAX_SERVER_REFUSED_REASON_BYTES: usize = 256;
 use broadcast_core::stage::Instant;
 use dash_sim::{Answer, DashSim, Logged};
 

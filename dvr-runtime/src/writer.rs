@@ -864,7 +864,7 @@ impl ArchiveWriter {
         self.last_input_consumed = false;
         match outcome {
             PlanOutcome::Done => {
-                self.commit(commit, usize::MAX, None);
+                self.commit(commit);
                 self.last_input_consumed = true;
             }
             PlanOutcome::Failed { at_op, failure } => {
@@ -1599,14 +1599,12 @@ impl ArchiveWriter {
         Ok(Step::Execute(plan))
     }
 
-    fn commit(
-        &mut self,
-        commit: Commit,
-        applied_removals: usize,
-        failed_remove: Option<PeriodNum>,
-    ) {
+    fn commit(&mut self, commit: Commit) {
         match commit {
-            Commit::Segment(post) => self.commit_segment(post, applied_removals, failed_remove),
+            Commit::Segment(post) => {
+                let removals = post.evicted.len();
+                self.commit_segment(post, removals, None);
+            }
             Commit::Close(post) => self.commit_close(post),
             Commit::Evict(evicted) => self.commit_evictions(&evicted, evicted.len(), None),
         }
@@ -1787,7 +1785,8 @@ mod tests {
         ArchiveConfig::new(
             ArchiveContainer::Ts,
             Duration::from_secs(2),
-            RetentionLimits::new().with_periods(std::num::NonZeroUsize::new(10).expect("nonzero")),
+            RetentionLimits::unset()
+                .with_periods(std::num::NonZeroUsize::new(10).expect("nonzero")),
             3,
             std::num::NonZeroUsize::MAX,
             test_harness::limits::hls().max_playlist_bytes,
@@ -2045,7 +2044,7 @@ mod tests {
         let config = ArchiveConfig::new(
             ArchiveContainer::Ts,
             Duration::from_secs(2),
-            RetentionLimits::new()
+            RetentionLimits::unset()
                 .with_bytes(std::num::NonZeroU64::new(1650).expect("nonzero"))
                 .with_periods(std::num::NonZeroUsize::new(10).expect("nonzero")),
             3,
@@ -2071,7 +2070,8 @@ mod tests {
         let config = ArchiveConfig::new(
             ArchiveContainer::Fmp4,
             Duration::from_secs(2),
-            RetentionLimits::new().with_periods(std::num::NonZeroUsize::new(10).expect("nonzero")),
+            RetentionLimits::unset()
+                .with_periods(std::num::NonZeroUsize::new(10).expect("nonzero")),
             3,
             std::num::NonZeroUsize::MAX,
             test_harness::limits::hls().max_playlist_bytes,

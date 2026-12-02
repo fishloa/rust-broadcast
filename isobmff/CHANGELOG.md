@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `sample_groups::CompactSampleToGroupBox::mapping` (an unbounded expansion) is removed: `mapping_with_limit(max_samples)` is the one lookup (#4583).
+
 - `frag_layout::RunLayout` gained `sample_flags` and `frag_layout::MfraTrackForm` gained `every_sync`, and `writer::Layout` gained `fragments_follow`; a `RunLayout` or `MfraTrackForm` literal needs the new field, and `Layout` is built with `Layout::new` (#4293).
 - `writer::SampleAux` gained `encryption_group` (the `seig` entry that replaces `tenc` for the sample); a literal needs the new field, and the reader fills it on `SampleRef::aux` (#4318).
 - `Error::LimitExceeded` is the shared `broadcast_core::error::LimitExceeded { what, limit, value }` (a tuple variant) instead of a local `{ what, limit }`, so a caller reads which value passed which limit from one type across the workspace; its message is the shared one (#4489).

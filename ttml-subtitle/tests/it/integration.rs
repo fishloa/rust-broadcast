@@ -712,7 +712,7 @@ fn reject_frame_metric_without_frame_rate() {
 
 #[test]
 fn rejects_deeply_nested_spans_exceeding_limit() {
-    // Generate XML with 65 nested spans (exceeds MAX_NESTING_DEPTH=64).
+    // Generate XML with 65 nested spans under a caller bound of 64 levels.
     let mut xml = String::from(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <tt xmlns="http://www.w3.org/ns/ttml" xml:lang="en">
@@ -734,13 +734,12 @@ fn rejects_deeply_nested_spans_exceeding_limit() {
   </body>
 </tt>"#,
     );
-    let result = Document::parse_str(&xml, crate::test_limits());
+    let mut limits = crate::test_limits();
+    limits.max_depth = 64;
+    let result = Document::parse_str(&xml, limits);
     assert!(
-        matches!(
-            &(result),
-            Err(ttml_subtitle::error::Error::ConstraintViolation { .. })
-        ),
-        "Parse should reject 65 nested spans (exceeds limit of 64)"
+        matches!(&result, Err(ttml_subtitle::error::Error::TooLarge(_))),
+        "Parse should reject 65 nested spans under a depth bound of 64"
     );
 }
 

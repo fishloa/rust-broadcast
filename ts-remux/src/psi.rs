@@ -29,7 +29,8 @@ use crate::pidwalk::{Finding, walk};
 pub(crate) struct Unbuildable;
 
 /// The longest PSI or SDT section on the wire: `section_length` is at most 1021 plus its three
-/// header bytes (H.222.0 clause 2.4.4.1; EN 300 468 clause 5.1.1).
+/// header bytes (ITU-T H.222.0 clause 2.4.4,
+/// `private/specs-verified/mpeg/mpeg-ts/tables/h222_0/psi_section.md`).
 pub(crate) const MAX_SECTION_BYTES: usize = 1024;
 
 /// Bytes of one PAT entry: `program_number` and the PID field.

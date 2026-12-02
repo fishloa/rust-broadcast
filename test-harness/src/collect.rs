@@ -506,7 +506,13 @@ fn media_from_stage(
 /// depacketiser used before they became the caller's.
 #[must_use]
 pub const fn rtp_limits() -> transmux::RtpStreamLimits {
-    transmux::RtpStreamLimits::new(4 << 20, 256, 16, core::num::NonZeroUsize::MAX)
+    transmux::RtpStreamLimits::new(
+        4 << 20,
+        256,
+        16,
+        core::num::NonZeroUsize::MAX,
+        core::time::Duration::from_secs(3600),
+    )
 }
 
 /// The RTP aligner's hold bound the test suites run with: the 256 samples it
@@ -537,6 +543,7 @@ pub const fn ps_limits() -> transmux::PsDemuxLimits {
         4096,
         256 << 20,
         64 << 20,
+        3600,
         mpeg_ps::PsLimits {
             max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
         },

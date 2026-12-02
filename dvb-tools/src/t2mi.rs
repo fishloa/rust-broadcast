@@ -12,13 +12,15 @@ use std::io::{BufWriter, Read, Write};
 use std::process::ExitCode;
 
 use dvb_t2mi::inner_ts::InnerTsRecovery;
-use dvb_t2mi::pump::T2miPump;
+use dvb_t2mi::pump::{RawLimits, T2miPump};
 
 use crate::util::{PacketReader, READ_CHUNK, open_file};
 
 /// Default T2-MI PID when none is specified (EN 302 755 V1.4.1 §5.1 — the usual
 /// data-piping PID for T2-MI in TS).
 const DEFAULT_T2MI_PID: Pid = Pid::from_const(0x0006);
+/// Raw-mode resynchronisation buffer: four maximum-size T2-MI packets of 8202 bytes.
+const RAW_HUNT_BYTES: usize = 32_808;
 
 /// `--pid` value: a TS-encapsulated target PID, or raw bytes.
 enum PidArg {
@@ -221,7 +223,9 @@ pub fn run(path: &str, pid_arg: Option<&str>, inner: bool, plp: Option<u8>) -> E
     // Default behaviour (no --inner): byte-identical to the old t2mi_dump.
     let mut pump = match pid {
         PidArg::Ts(p) => T2miPump::new(p),
-        PidArg::Raw => T2miPump::raw(),
+        PidArg::Raw => T2miPump::raw(RawLimits {
+            hunt_bytes: RAW_HUNT_BYTES,
+        }),
     };
 
     let stdout = std::io::stdout();

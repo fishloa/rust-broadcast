@@ -564,9 +564,7 @@ fn rtp_stream_depacketiser_output_is_unchanged() {
     let config = video_only.tracks[0].spec.config.clone();
     let out = crate::rtp_run::packetise(
         &video_only,
-        RtpPacketiserStage::new()
-            .with_mtu(1400)
-            .with_ssrc(0x1234_5678),
+        RtpPacketiserStage::new(1400).with_ssrc(0x1234_5678),
     );
     let stream = out
         .streams

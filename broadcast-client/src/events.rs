@@ -596,7 +596,7 @@ pub enum ErrorKind {
     /// The RTMP server answered `connect`, `createStream` or `play` with an error status. Non-fatal:
     /// the connection is closed and the connect-failure backoff follows. `code` is the status code
     /// the server sent (`NetStream.Play.Failed`, `NetConnection.Connect.Rejected`, ...), stripped of
-    /// control characters and capped at [`MAX_SERVER_REFUSED_REASON_BYTES`]. A missing stream
+    /// control characters and capped at [`crate::TsHttpConfig::max_refused_reason_bytes`]. A missing stream
     /// (`NetStream.Play.StreamNotFound`) is [`Status::NotFound`] instead.
     RtmpStatus {
         /// The server's status code.
@@ -1272,9 +1272,6 @@ impl PartialEq for Event {
 /// main playlist's track ids, which must stay below this value (a main track at or above it is
 /// dropped with [`ErrorKind::TrackIdReserved`]).
 pub const AUDIO_TRACK_ID_OFFSET: u32 = 1000;
-/// Maximum length of a [`Event::ServerRefused`] reason string, in bytes (cut on a UTF-8
-/// character boundary).
-pub const MAX_SERVER_REFUSED_REASON_BYTES: usize = 256;
 
 /// Session configuration.
 #[derive(Clone, PartialEq)]

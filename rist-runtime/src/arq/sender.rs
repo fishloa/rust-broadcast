@@ -49,7 +49,7 @@
 //! [`Sender::max_buffered`] (this sender never has more than that many
 //! distinct packets to hand back anyway); and rate-limits any single
 //! sequence number to at most one retransmission per
-//! [`MIN_RETRANSMIT_INTERVAL`], tracked in [`Sender::last_retransmitted`].
+//! `min_retransmit_interval`, tracked in [`Sender::last_retransmitted`].
 //! §5.3.3/§5.3.4 leave all of this to the implementation, so these are
 //! implementation-policy bounds, not transcribed numbers.
 
@@ -63,14 +63,6 @@ use rtp_packet::rtcp::{GenericNack, NackFci};
 
 use super::MAX_RANGE_EXPANSION;
 use super::seq;
-
-/// Minimum spacing between two retransmissions of the same sequence number
-/// (#977 continued). TR-06-1 does not state this window — a real
-/// implementation would size it from the receiver's RTT, but [`Sender`] has
-/// no RTT estimate of its own (unlike [`super::Receiver`], which carries
-/// [`super::rtt::RttEstimator`]), so this is a fixed, conservative
-/// **implementation policy** value rather than an RTT-derived one.
-const MIN_RETRANSMIT_INTERVAL: Duration = Duration::from_millis(20);
 
 /// One packet retransmitted in response to a NACK: the original sequence
 /// number and timestamp, and the original payload bytes. The caller
@@ -107,8 +99,12 @@ pub struct Sender {
     by_seq: BTreeMap<u16, SentPacket>,
     order: VecDeque<u16>,
     max_buffered: usize,
+    /// Shortest spacing between two retransmissions of the same sequence number (#977
+    /// continued). TR-06-1 does not state one, so the caller sizes it, for instance from the
+    /// receiver's RTT: this [`Sender`] has no RTT estimate of its own.
+    min_retransmit_interval: Duration,
     /// Last time (per sequence number) a retransmission was actually
-    /// handed back — the rate-limit state behind [`MIN_RETRANSMIT_INTERVAL`]
+    /// handed back — the rate-limit state behind `min_retransmit_interval`
     /// (#977 continued). Pruned alongside `by_seq`'s own eviction/overwrite
     /// so it never outgrows `max_buffered` entries.
     last_retransmitted: BTreeMap<u16, Duration>,
@@ -121,7 +117,7 @@ impl Sender {
     /// (Appendix B) — a *time*-based relationship this crate does not
     /// itself measure a sending rate to enforce, so this packet-count cap
     /// is **implementation policy**, not a transcription of that relation.
-    pub fn new(max_buffered: usize) -> Self {
+    pub fn new(max_buffered: usize, min_retransmit_interval: Duration) -> Self {
         // #1108/RIST-W1: `seq` is a `u16` (65 536 values). At `max_buffered
         // >= 32 768` (half the sequence space), a wrapped seq that's due
         // for eviction can still be within the *unwrapped* window of a
@@ -136,6 +132,7 @@ impl Sender {
             by_seq: BTreeMap::new(),
             order: VecDeque::new(),
             max_buffered,
+            min_retransmit_interval,
             last_retransmitted: BTreeMap::new(),
         }
     }
@@ -202,7 +199,7 @@ impl Sender {
     /// (bounding total work regardless of how many ranges/FCIs the caller's
     /// NACK carries), stops once [`Sender::max_buffered`] distinct
     /// retransmissions have been collected, and rate-limits each sequence
-    /// number to at most one retransmission per [`MIN_RETRANSMIT_INTERVAL`].
+    /// number to at most one retransmission per `min_retransmit_interval`.
     fn resolve<I: IntoIterator<Item = u16>>(
         &mut self,
         candidates: I,
@@ -225,7 +222,7 @@ impl Sender {
             let rate_limited = self
                 .last_retransmitted
                 .get(&s)
-                .is_some_and(|&last| now.saturating_sub(last) < MIN_RETRANSMIT_INTERVAL);
+                .is_some_and(|&last| now.saturating_sub(last) < self.min_retransmit_interval);
             if rate_limited {
                 continue;
             }
@@ -270,6 +267,8 @@ fn expand_fci(fci: NackFci) -> Vec<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const TEST_MIN_RETRANSMIT_INTERVAL: Duration = Duration::from_millis(20);
     use rtp_packet::Ssrc;
     use rtp_packet::rtcp::NackFci;
 
@@ -287,7 +286,7 @@ mod tests {
     fn max_buffered_is_clamped_and_survives_multiple_seq_wraps() {
         const REQUESTED: usize = usize::MAX;
         const CLAMP: usize = (1 << 15) - 1;
-        let mut s = Sender::new(REQUESTED);
+        let mut s = Sender::new(REQUESTED, TEST_MIN_RETRANSMIT_INTERVAL);
         for i in 0..3 * u32::from(u16::MAX) {
             let seq = i as u16; // wraps every 65536 sends, 3 times over
             s.on_sent(seq, i, b"x");
@@ -301,7 +300,7 @@ mod tests {
 
     #[test]
     fn on_sent_then_range_nack_locates_the_exact_payload() {
-        let mut s = Sender::new(16);
+        let mut s = Sender::new(16, TEST_MIN_RETRANSMIT_INTERVAL);
         s.on_sent(100, 900_000, b"packet-100");
         s.on_sent(101, 900_090, b"packet-101");
 
@@ -322,7 +321,7 @@ mod tests {
 
     #[test]
     fn range_nack_expands_a_contiguous_run() {
-        let mut s = Sender::new(16);
+        let mut s = Sender::new(16, TEST_MIN_RETRANSMIT_INTERVAL);
         for seq in 10..15u16 {
             s.on_sent(seq, u32::from(seq), b"x");
         }
@@ -341,7 +340,7 @@ mod tests {
 
     #[test]
     fn evicted_packets_are_silently_skipped() {
-        let mut s = Sender::new(1);
+        let mut s = Sender::new(1, TEST_MIN_RETRANSMIT_INTERVAL);
         s.on_sent(1, 0, b"a");
         s.on_sent(2, 0, b"b"); // evicts seq 1
         assert_eq!(s.buffered_count(), 1);
@@ -359,7 +358,7 @@ mod tests {
 
     #[test]
     fn generic_nack_bitmask_expands_pid_and_blp() {
-        let mut s = Sender::new(32);
+        let mut s = Sender::new(32, TEST_MIN_RETRANSMIT_INTERVAL);
         for seq in [100u16, 103, 117] {
             s.on_sent(seq, 0, b"x");
         }
@@ -383,7 +382,7 @@ mod tests {
 
     #[test]
     fn range_expansion_is_throttled_against_an_adversarial_additional_count() {
-        let mut s = Sender::new(1);
+        let mut s = Sender::new(1, TEST_MIN_RETRANSMIT_INTERVAL);
         let nack = RangeNack {
             ssrc_media: 1,
             // TR-06-1 §5.3.4's own called-out worst case.
@@ -413,7 +412,7 @@ mod tests {
     #[test]
     fn range_nack_lookup_stays_fast_against_a_full_depth_buffer() {
         const FULL_DEPTH: usize = (1 << 15) - 1;
-        let mut s = Sender::new(MAX_RANGE_EXPANSION);
+        let mut s = Sender::new(MAX_RANGE_EXPANSION, TEST_MIN_RETRANSMIT_INTERVAL);
         for seq in 0..=u16::MAX {
             s.on_sent(seq, u32::from(seq), b"x");
         }
@@ -446,7 +445,7 @@ mod tests {
     /// large `additional` claims.
     #[test]
     fn duplicated_full_ranges_in_one_nack_are_deduplicated_and_capped() {
-        let mut s = Sender::new(10);
+        let mut s = Sender::new(10, TEST_MIN_RETRANSMIT_INTERVAL);
         for seq in 0..10u16 {
             s.on_sent(seq, u32::from(seq), b"x");
         }
@@ -475,14 +474,14 @@ mod tests {
     }
 
     /// r08-RIST-C1 regression: the same NACK, re-delivered immediately
-    /// (before [`MIN_RETRANSMIT_INTERVAL`] has elapsed), must not trigger a
+    /// (before `min_retransmit_interval` has elapsed), must not trigger a
     /// second retransmission of sequence numbers already retransmitted a
     /// moment ago — otherwise a peer (or anyone able to inject a NACK on the
     /// 5-tuple) can replay the same small request every millisecond for
     /// unbounded egress.
     #[test]
     fn repeating_a_nack_immediately_does_not_re_retransmit_the_same_seqs() {
-        let mut s = Sender::new(10);
+        let mut s = Sender::new(10, TEST_MIN_RETRANSMIT_INTERVAL);
         for seq in 0..10u16 {
             s.on_sent(seq, u32::from(seq), b"x");
         }
@@ -498,7 +497,7 @@ mod tests {
         let first = s.on_range_nack(&nack, T0);
         assert_eq!(first.len(), 10);
 
-        // Repeated at the same instant (well under MIN_RETRANSMIT_INTERVAL).
+        // Repeated at the same instant (well under the minimum retransmit interval).
         let second = s.on_range_nack(&nack, T0);
         assert!(
             second.is_empty(),
@@ -508,7 +507,7 @@ mod tests {
 
         // Once the rate-limit window has elapsed, the same seqs are
         // eligible again.
-        let third = s.on_range_nack(&nack, T0 + MIN_RETRANSMIT_INTERVAL);
+        let third = s.on_range_nack(&nack, T0 + TEST_MIN_RETRANSMIT_INTERVAL);
         assert_eq!(third.len(), 10);
     }
 
@@ -519,7 +518,7 @@ mod tests {
     /// would fail without the rate limit rather than passing vacuously.
     #[test]
     fn rate_limit_check_is_load_bearing_against_a_zero_width_window() {
-        let mut s = Sender::new(10);
+        let mut s = Sender::new(10, TEST_MIN_RETRANSMIT_INTERVAL);
         for seq in 0..10u16 {
             s.on_sent(seq, u32::from(seq), b"x");
         }
@@ -532,11 +531,11 @@ mod tests {
             padding: Vec::new(),
         };
         s.on_range_nack(&nack, T0);
-        // `now` advanced by exactly `MIN_RETRANSMIT_INTERVAL` (not "less
+        // `now` advanced by exactly `TEST_MIN_RETRANSMIT_INTERVAL` (not "less
         // than"): the window has fully elapsed, so this is the boundary
         // case confirming the comparison is `<` (still rate-limited at
         // exactly the window) not `<=` (would wrongly still block here).
-        let at_boundary = s.on_range_nack(&nack, T0 + MIN_RETRANSMIT_INTERVAL);
+        let at_boundary = s.on_range_nack(&nack, T0 + TEST_MIN_RETRANSMIT_INTERVAL);
         assert_eq!(at_boundary.len(), 10);
     }
 
@@ -584,7 +583,7 @@ mod tests {
     /// sender never retransmits on behalf of an unset bit.
     #[test]
     fn a_sparse_blp_retransmits_only_the_named_packets() {
-        let mut s = Sender::new(16);
+        let mut s = Sender::new(16, TEST_MIN_RETRANSMIT_INTERVAL);
         for seq in 100..104u16 {
             s.on_sent(seq, u32::from(seq), b"x");
         }

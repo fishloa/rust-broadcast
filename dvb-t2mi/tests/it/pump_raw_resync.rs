@@ -6,7 +6,9 @@
 #![cfg(feature = "ts")]
 
 use broadcast_common::crc32_mpeg2;
-use dvb_t2mi::pump::T2miPump;
+use dvb_t2mi::pump::{RawLimits, T2miPump};
+
+const HUNT_BYTES: usize = 32_808;
 use mpeg_ts::pid::Pid;
 
 const TS_SYNC_BYTE: u8 = 0x47;
@@ -62,7 +64,9 @@ fn implausible_corrupt() -> Vec<u8> {
 fn a_packet_split_at_any_offset_yields_one_identical_event() {
     let packet = t2mi_packet(0x20, &[0x00u8; 11]);
     for split in 1..packet.len() {
-        let mut pump = T2miPump::raw();
+        let mut pump = T2miPump::raw(RawLimits {
+            hunt_bytes: HUNT_BYTES,
+        });
         let first: Vec<_> = pump.feed_raw(&packet[..split]).collect();
         let second: Vec<_> = pump.feed_raw(&packet[split..]).collect();
         assert_eq!(first.len() + second.len(), 1, "split at byte {split}");
@@ -81,7 +85,9 @@ fn a_packet_split_after_a_crc_failing_prefix_is_recovered_whole() {
     let mut stream = corrupt.clone();
     stream.extend_from_slice(&good[..split]);
 
-    let mut pump = T2miPump::raw();
+    let mut pump = T2miPump::raw(RawLimits {
+        hunt_bytes: HUNT_BYTES,
+    });
     let first: Vec<_> = pump.feed_raw(&stream).collect();
     assert!(first.is_empty(), "nothing valid may be emitted yet");
     assert_eq!(pump.stats().crc_failures, 1);
@@ -97,7 +103,9 @@ fn a_packet_split_after_a_crc_failing_prefix_is_recovered_whole() {
 #[test]
 fn event_packet_type_is_the_wire_header_byte() {
     for packet_type in [0x00u8, 0x20, 0x33, 0x42] {
-        let mut pump = T2miPump::raw();
+        let mut pump = T2miPump::raw(RawLimits {
+            hunt_bytes: HUNT_BYTES,
+        });
         let packet = t2mi_packet(packet_type, &[0x5A; 4]);
         let events: Vec<_> = pump.feed_raw(&packet).collect();
         assert_eq!(events.len(), 1, "packet_type {packet_type:#04x}");
@@ -110,7 +118,9 @@ fn each_raw_resync_is_counted() {
     let good = t2mi_packet(0x20, &[0x00u8; 11]);
     let (corrupt, _) = deflated_corrupt();
 
-    let mut pump = T2miPump::raw();
+    let mut pump = T2miPump::raw(RawLimits {
+        hunt_bytes: HUNT_BYTES,
+    });
     let mut first = corrupt.clone();
     first.extend_from_slice(&good);
     let events: Vec<_> = pump.feed_raw(&first).collect();
@@ -137,7 +147,9 @@ fn a_found_packet_leaves_a_private_type_neighbour_to_the_reassembler() {
     // candidate, but the reassembler still frames it and its CRC validates.
     let private = t2mi_packet(0x42, &[0x22u8; 11]);
 
-    let mut pump = T2miPump::raw();
+    let mut pump = T2miPump::raw(RawLimits {
+        hunt_bytes: HUNT_BYTES,
+    });
     let first: Vec<_> = pump.feed_raw(&corrupt).collect();
     assert!(first.is_empty());
     assert_eq!(pump.stats().crc_failures, 1);
@@ -161,7 +173,9 @@ fn a_crc_failing_tail_after_a_found_packet_is_counted() {
     let mut private_bad_crc = t2mi_packet(0x42, &[0x22u8; 11]);
     *private_bad_crc.last_mut().unwrap() ^= 0xFF;
 
-    let mut pump = T2miPump::raw();
+    let mut pump = T2miPump::raw(RawLimits {
+        hunt_bytes: HUNT_BYTES,
+    });
     assert!(pump.feed_raw(&corrupt).next().is_none());
     assert_eq!(pump.stats().crc_failures, 1);
 
@@ -196,7 +210,9 @@ fn ts_and_raw_mode_statistics_are_distinct_counters() {
     assert_eq!(stats.t2mi_packets, 0);
     assert_eq!(stats.crc_failures, 0);
 
-    let mut raw = T2miPump::raw();
+    let mut raw = T2miPump::raw(RawLimits {
+        hunt_bytes: HUNT_BYTES,
+    });
     let pkt = ts_packet(Pid::from_const(0x0006), &t2mi, true, 0, false);
     assert!(raw.feed_ts(&pkt).next().is_none());
     assert_eq!(raw.stats().malformed_packets, 1);

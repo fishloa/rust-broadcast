@@ -74,9 +74,18 @@ pub struct Config {
     /// that played before it ended does not count, so a healthy stream that reconnects is never
     /// given up on.
     pub max_reconnect_attempts: RetryLimit,
+    /// Longest [`crate::Event::ServerRefused`] reason, in bytes (cut on a UTF-8 character
+    /// boundary), and longest RTMP status code reported; shared by every source.
+    pub max_refused_reason_bytes: usize,
     /// Longest wait a `Retry-After` header is honoured for by every pull source; a larger value
     /// is clamped to it.
     pub max_retry_after: Duration,
+    /// The smallest span a timer of this configuration may have, which keeps a zero or tiny
+    /// value from spinning a host loop: [`Config::with_timeouts`] and [`Config::clamped`] raise
+    /// the start timeout, the stall notice, the read-ahead slice, the notice repeat and every
+    /// backoff entry to it, and the stall-reconnect threshold to twice it (the notice
+    /// threshold is half of that, so the two stay ordered).
+    pub min_span: Duration,
     /// Presentation time one queued read-ahead entry covers; consecutive samples in one slice
     /// share an entry, so the queue is the read-ahead window divided by this.
     pub read_ahead_slice: Duration,
@@ -93,10 +102,6 @@ pub struct Config {
     pub max_stall_notices_per_poll: u32,
 }
 
-const MIN_START_TIMEOUT: Duration = Duration::from_millis(1);
-/// Smallest stall-reconnect threshold [`Config::with_timeouts`] produces; the
-/// notice threshold is half of it, so the two stay ordered.
-const MIN_STALL_RECONNECT: Duration = Duration::from_millis(2);
 const STALL_NOTICE_DIVISOR: u32 = 2;
 
 impl Config {
@@ -122,7 +127,9 @@ impl Config {
             damage_policy: broadcast_core::damage::DamagePolicy::new(),
             max_reconnect_attempts: bounds.max_reconnect_attempts,
             max_retry_after: timings.max_retry_after,
+            max_refused_reason_bytes: bounds.max_refused_reason_bytes,
             read_ahead_slice: timings.read_ahead_slice,
+            min_span: timings.min_span,
             max_read_ahead_slices: bounds.max_read_ahead_slices,
             stall_notice_repeat: timings.stall_notice_repeat,
             stall_notice_growth: bounds.stall_notice_growth,
@@ -133,12 +140,14 @@ impl Config {
     /// Take the start timeout from `timeouts.connect` (the whole first-byte
     /// budget, bounding a connection that sends bytes but no media) and the
     /// stall-reconnect threshold from `timeouts.read_idle`, with the notice
-    /// threshold at half of it. Floors: 1 ms start, 2 ms reconnect. The backoff
+    /// threshold at half of it. Floors: `min_span` start, twice it for the reconnect. The backoff
     /// fields are left as they are.
     #[must_use]
     pub fn with_timeouts(mut self, timeouts: Timeouts) -> Self {
-        let reconnect = timeouts.read_idle.max(MIN_STALL_RECONNECT);
-        self.start_timeout = timeouts.connect.max(MIN_START_TIMEOUT);
+        let reconnect = timeouts
+            .read_idle
+            .max(self.min_span.saturating_mul(STALL_NOTICE_DIVISOR));
+        self.start_timeout = timeouts.connect.max(self.min_span);
         self.stall_notice = reconnect / STALL_NOTICE_DIVISOR;
         self.stall_reconnect = reconnect;
         self
@@ -333,29 +342,29 @@ impl Config {
 
     /// The nearest configuration that passes [`Config::validate`]: a
     /// `backoff.cap` above [`MAX_FLOOR`] (the largest retry delay) becomes it,
-    /// zero timeouts become 1 ms, a `stall_reconnect` not after the notice is
-    /// moved to one millisecond after it, an empty `backoff.steps` becomes the
-    /// single entry `backoff.cap` (at least 1 ms), a zero `backoff.steps`
-    /// entry becomes 1 ms. A valid configuration is returned unchanged.
+    /// timeouts below `min_span` become it, a `stall_reconnect` not after the notice is
+    /// moved to `min_span` after it, an empty `backoff.steps` becomes the
+    /// single entry `backoff.cap` (at least `min_span`), a `backoff.steps`
+    /// entry below it becomes it. A valid configuration is returned unchanged.
     #[must_use]
     pub fn clamped(&self) -> Self {
         let mut c = self.clone();
         c.backoff.cap = c.backoff.cap.min(MAX_FLOOR);
-        c.start_timeout = c.start_timeout.max(MIN_START_TIMEOUT);
-        c.stall_notice = c.stall_notice.max(MIN_START_TIMEOUT);
+        c.start_timeout = c.start_timeout.max(self.min_span);
+        c.stall_notice = c.stall_notice.max(self.min_span);
         c.stall_reconnect = c
             .stall_reconnect
-            .max(c.stall_notice.saturating_add(MIN_START_TIMEOUT));
-        c.read_ahead_slice = c.read_ahead_slice.max(MIN_START_TIMEOUT);
+            .max(c.stall_notice.saturating_add(self.min_span));
+        c.read_ahead_slice = c.read_ahead_slice.max(self.min_span);
         c.max_read_ahead_slices = c.max_read_ahead_slices.max(1);
-        c.stall_notice_repeat = c.stall_notice_repeat.max(MIN_START_TIMEOUT);
+        c.stall_notice_repeat = c.stall_notice_repeat.max(self.min_span);
         c.stall_notice_growth = c.stall_notice_growth.max(1);
         c.max_stall_notices_per_poll = c.max_stall_notices_per_poll.max(1);
         if c.backoff.steps.is_empty() {
-            c.backoff.steps = vec![c.backoff.cap.max(MIN_START_TIMEOUT)];
+            c.backoff.steps = vec![c.backoff.cap.max(self.min_span)];
         }
         for entry in &mut c.backoff.steps {
-            *entry = (*entry).max(MIN_START_TIMEOUT);
+            *entry = (*entry).max(self.min_span);
         }
         c
     }

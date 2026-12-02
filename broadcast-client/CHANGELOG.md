@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `MAX_SERVER_REFUSED_REASON_BYTES` is removed: `bounds::TsHttpBounds::max_refused_reason_bytes` (and `TsHttpConfig::max_refused_reason_bytes`) bounds the `Event::ServerRefused` reason and the RTMP status code. `bounds::TsHttpTimings` gains `min_span` (`TsHttpConfig::min_span`), the floor `with_timeouts` and `clamped` raise timers to; the 1 ms and 2 ms constants are gone (#4583).
+
 
 - The re-exports of other crates' types are deleted, so a release of one of them is not a release of this crate: import `Credentials` from `broadcast_auth`, `DashBounds`/`DashClockPolicy`/`DashConfig`/`DashTimings` from `dash_runtime::client::config`, `ClockSource` from `dash_runtime::timing::clock`, `TimelineJumpConfig`/`DisplayInfo`/`Sample`/`TrackId`/`TrackSpec`/`AvSync` from `transmux`, and `BufferHint`/`BufferInput`/`InputLog` from `buffering_runtime` (`Hint`, `input_log::Input`, `input_log::InputLog`).
 - The live TS-over-HTTP hold's 500 ms settle time and the 65 536-key section-gate capacity are the caller's: `SessionTimings::tracks_hold_settle`, `SessionLimits::si_gate_capacity` (and the `Config` fields of the same names; `ConfigField::TracksHoldSettle` rejects zero). Refs #4560.

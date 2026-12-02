@@ -38,6 +38,7 @@ fn origin(trunk: &Arc<Trunk>) -> HlsOrigin {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_low_latency(Duration::from_millis(500)),
     )
@@ -223,6 +224,7 @@ fn discontinuity_sequence_zero_on_iframe_playlist() {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_low_latency(Duration::from_millis(500)),
     )

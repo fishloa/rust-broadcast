@@ -751,10 +751,6 @@ const SAMPLE_FLAG_IS_NON_SYNC: u32 = 1 << 16;
 
 const MIN_SAMPLES_FOR_RATE: u64 = 2;
 
-/// Implementation-defined sanity cap (not a spec limit): a per-segment
-/// measurement above this is broken timing, not a frame rate, and is dropped
-/// so one bad segment cannot advertise it in `FRAME-RATE`.
-const MAX_PLAUSIBLE_FRAME_RATE_MILLIHERTZ: u32 = 300 * 1000;
 const SUPPLEMENTAL_CODECS_ATTR: &str = "SUPPLEMENTAL-CODECS";
 
 /// How a Dolby Vision video track is announced in the multivariant playlist.
@@ -867,7 +863,12 @@ fn first_moof(segment: &[u8]) -> Option<(u64, isobmff::movie_fragment::MovieFrag
 
 /// Mean video frame rate of one segment in millihertz, rounded to three
 /// decimal places (RFC 8216bis section 4.4.6.2): `samples * timescale / ticks`.
-fn segment_frame_rate_millihertz(samples: u64, ticks: u64, timescale: Timescale) -> Option<u32> {
+fn segment_frame_rate_millihertz(
+    samples: u64,
+    ticks: u64,
+    timescale: Timescale,
+    max_millihertz: u32,
+) -> Option<u32> {
     if samples < MIN_SAMPLES_FOR_RATE || ticks == 0 {
         return None;
     }
@@ -877,7 +878,7 @@ fn segment_frame_rate_millihertz(samples: u64, ticks: u64, timescale: Timescale)
         / ticks;
     u32::try_from(millihertz)
         .ok()
-        .filter(|mh| *mh <= MAX_PLAUSIBLE_FRAME_RATE_MILLIHERTZ)
+        .filter(|mh| *mh <= max_millihertz)
 }
 
 /// Every track spec an fMP4 Media Initialization Section announces, or `None`
@@ -900,7 +901,12 @@ fn init_track_specs(plain: &[u8], limits: isobmff::Limits) -> Option<Vec<transmu
 
 /// Mean video frame rate of an fMP4 `segment` from its `trun` durations, or
 /// `None` when the segment cannot be parsed or holds no video samples.
-fn fmp4_video_rate(segment: &[u8], video_track_id: TrackId, timescale: Timescale) -> Option<u32> {
+fn fmp4_video_rate(
+    segment: &[u8],
+    video_track_id: TrackId,
+    timescale: Timescale,
+    max_millihertz: u32,
+) -> Option<u32> {
     let (moof_off, moof) = first_moof(segment)?;
     let mdats = isobmff::frag_offsets::mdat_ranges(segment);
     let samples = isobmff::frag_offsets::sample_ranges_in(
@@ -912,13 +918,18 @@ fn fmp4_video_rate(segment: &[u8], video_track_id: TrackId, timescale: Timescale
     )
     .ok()?;
     let ticks: u64 = samples.iter().map(|r| u64::from(r.duration)).sum();
-    segment_frame_rate_millihertz(u64::try_from(samples.len()).ok()?, ticks, timescale)
+    segment_frame_rate_millihertz(
+        u64::try_from(samples.len()).ok()?,
+        ticks,
+        timescale,
+        max_millihertz,
+    )
 }
 
 /// Mean video frame rate of a self-initialising MPEG-TS `segment` from the
 /// demuxed video samples' ticks, which `StreamingTsDemux` unwraps through
 /// `broadcast_common::clock33`.
-fn ts_video_rate(segment: &[u8]) -> Option<u32> {
+fn ts_video_rate(segment: &[u8], max_millihertz: u32) -> Option<u32> {
     let whole = segment.len();
     let mut demux = transmux::StreamingTsDemux::new(transmux::TsDemuxLimits::new(
         core::num::NonZeroUsize::new(whole).unwrap_or(core::num::NonZeroUsize::MIN),
@@ -952,7 +963,7 @@ fn ts_video_rate(segment: &[u8]) -> Option<u32> {
         }
     }
     let (_, timescale) = video?;
-    segment_frame_rate_millihertz(samples, ticks, timescale)
+    segment_frame_rate_millihertz(samples, ticks, timescale, max_millihertz)
 }
 
 /// Compute the byte length of the leading I-frame slice of `segment`'s first
@@ -1487,7 +1498,7 @@ pub struct RenditionSibling {
 ///         max_resync_scan_bytes: 1 << 20,
 ///         max_mdat_ranges_per_fragment: 1 << 10,
 ///         max_top_level_boxes: 1 << 16,
-///     }, 8)
+///     }, 8, 300_000)
 ///         .with_container(Container::MpegTs),
 ///     // `.with_low_latency(..)` omitted entirely -> classic HLS.
 /// )
@@ -1507,6 +1518,7 @@ pub struct HlsOriginConfig {
     max_cached_renders: usize,
     isobmff_limits: isobmff::Limits,
     init_history: usize,
+    max_frame_rate_millihertz: u32,
     arrival_clock: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
     declared_bandwidth_bps: Option<u64>,
     audio_renditions: Vec<AudioRenditionDecl>,
@@ -1528,7 +1540,7 @@ impl HlsOriginConfig {
     /// [`media_plane::trunk::TrunkConfig::segment_capacity`], the `Trunk`'s own
     /// retention bound), the per-origin [`HlsOrigin::instance`] token
     /// `instance` and the bound `max_cached_renders` on distinct renders cached
-    /// per stamp (`0` caches none), the ISO BMFF reader's `isobmff_limits` for the init segments it reads, how many superseded init segments `init_history` stay resolvable by their versioned name (segments and playlists that name an older generation are still cached by players and CDNs after a mid-stream codec change) — and every optional setting at its default.
+    /// per stamp (`0` caches none), the ISO BMFF reader's `isobmff_limits` for the init segments it reads, how many superseded init segments `init_history` stay resolvable by their versioned name (segments and playlists that name an older generation are still cached by players and CDNs after a mid-stream codec change), the largest per-segment frame rate `max_frame_rate_millihertz` a measurement may report in `FRAME-RATE` (a reading above it is broken timing, not a frame rate, and is dropped) — and every optional setting at its default.
     /// Pass it to [`HlsOrigin::new`].
     ///
     /// `instance` must differ for every origin whose resource names a client
@@ -1543,6 +1555,7 @@ impl HlsOriginConfig {
         max_cached_renders: usize,
         isobmff_limits: isobmff::Limits,
         init_history: usize,
+        max_frame_rate_millihertz: u32,
     ) -> Self {
         HlsOriginConfig {
             trunk,
@@ -1556,6 +1569,7 @@ impl HlsOriginConfig {
             max_cached_renders,
             isobmff_limits,
             init_history,
+            max_frame_rate_millihertz,
             arrival_clock: None,
             declared_bandwidth_bps: None,
             audio_renditions: Vec::new(),
@@ -1826,6 +1840,7 @@ pub struct HlsOrigin {
     // -> `init`; `codecs` is taken alone. No `Trunk` call is made while
     // `window` is held except inside `drain` (the cursor poll).
     isobmff_limits: isobmff::Limits,
+    max_frame_rate_millihertz: u32,
     window: Mutex<Window>,
     /// The fMP4 init segment — see this module's doc for why this, alone, is
     /// not answerable by any `Trunk` ring.
@@ -2008,6 +2023,7 @@ impl HlsOrigin {
             media_sequence_offset: config.media_sequence_offset,
             instance: config.instance,
             isobmff_limits: config.isobmff_limits,
+            max_frame_rate_millihertz: config.max_frame_rate_millihertz,
             max_cached_renders: config.max_cached_renders,
             arrival_clock: config.arrival_clock,
             arrival_origin: Mutex::new(None),
@@ -3055,10 +3071,17 @@ impl HlsOrigin {
                         None
                     } else {
                         match self.container {
-                            Container::MpegTs => ts_video_rate(&entry.bytes),
+                            Container::MpegTs => {
+                                ts_video_rate(&entry.bytes, self.max_frame_rate_millihertz)
+                            }
                             _ => video_track_id.zip(video_timescale).and_then(
                                 |(track_id, timescale)| {
-                                    fmp4_video_rate(&entry.bytes, track_id, timescale)
+                                    fmp4_video_rate(
+                                        &entry.bytes,
+                                        track_id,
+                                        timescale,
+                                        self.max_frame_rate_millihertz,
+                                    )
                                 },
                             ),
                         }
@@ -4275,26 +4298,48 @@ mod tests {
     use broadcast_core::timescale::Timescale;
 
     const T90K: Timescale = broadcast_core::timescale!(90_000);
+    const TEST_MAX_MILLIHERTZ: u32 = 300_000;
+
+    #[test]
+    fn the_frame_rate_ceiling_is_the_callers() {
+        assert_eq!(
+            super::segment_frame_rate_millihertz(2, 6000, T90K, 29_999),
+            None
+        );
+        assert_eq!(
+            super::segment_frame_rate_millihertz(2, 6000, T90K, 30_000),
+            Some(30_000)
+        );
+    }
 
     #[test]
     fn a_segment_with_fewer_than_two_samples_has_no_measurable_frame_rate() {
-        assert_eq!(super::segment_frame_rate_millihertz(1, 6000, T90K), None);
         assert_eq!(
-            super::segment_frame_rate_millihertz(2, 6000, T90K),
+            super::segment_frame_rate_millihertz(1, 6000, T90K, TEST_MAX_MILLIHERTZ),
+            None
+        );
+        assert_eq!(
+            super::segment_frame_rate_millihertz(2, 6000, T90K, TEST_MAX_MILLIHERTZ),
             Some(30_000)
         );
-        assert_eq!(super::segment_frame_rate_millihertz(2, 0, T90K), None);
+        assert_eq!(
+            super::segment_frame_rate_millihertz(2, 0, T90K, TEST_MAX_MILLIHERTZ),
+            None
+        );
     }
 
     #[test]
     fn a_segment_with_broken_timing_does_not_yield_an_implausible_frame_rate() {
-        assert_eq!(super::segment_frame_rate_millihertz(2, 1, T90K), None);
         assert_eq!(
-            super::segment_frame_rate_millihertz(300, 90_000, T90K),
+            super::segment_frame_rate_millihertz(2, 1, T90K, TEST_MAX_MILLIHERTZ),
+            None
+        );
+        assert_eq!(
+            super::segment_frame_rate_millihertz(300, 90_000, T90K, TEST_MAX_MILLIHERTZ),
             Some(300_000)
         );
         assert_eq!(
-            super::segment_frame_rate_millihertz(301, 90_000, T90K),
+            super::segment_frame_rate_millihertz(301, 90_000, T90K, TEST_MAX_MILLIHERTZ),
             None
         );
     }
@@ -4345,6 +4390,7 @@ mod tests {
                     max_top_level_boxes: 1 << 16,
                 },
                 8,
+                300_000,
             )
             .with_low_latency(Duration::from_millis(500)),
         )
@@ -4410,6 +4456,7 @@ mod tests {
                     max_top_level_boxes: 1 << 16,
                 },
                 8,
+                300_000,
             )
             .with_media_sequence_offset(100),
         )
@@ -4644,6 +4691,7 @@ mod tests {
                     max_top_level_boxes: 1 << 16,
                 },
                 8,
+                300_000,
             )
             .with_low_latency(Duration::from_millis(500))
             .with_hold_cold_playlist(hold),
@@ -4720,6 +4768,7 @@ mod tests {
                 max_top_level_boxes: 1 << 16,
             },
             8,
+            300_000,
         ))
         .expect("valid configuration");
         assert!(origin.hold_cold_playlist);
@@ -4817,6 +4866,7 @@ mod tests {
                     max_top_level_boxes: 1 << 16,
                 },
                 8,
+                300_000,
             )
             .with_low_latency(Duration::from_millis(500))
             .with_hold_cold_playlist(true),
@@ -5536,6 +5586,7 @@ mod tests {
                 max_top_level_boxes: 1 << 16,
             },
             8,
+            300_000,
         ))
         .expect("valid configuration");
         assert_eq!(origin.published_target_duration(), Duration::from_secs(3));
@@ -5739,6 +5790,7 @@ mod tests {
                 max_top_level_boxes: 1 << 16,
             },
             8,
+            300_000,
         )
         .with_container(container);
         if let Some(ms) = low_latency_ms {
@@ -6225,6 +6277,7 @@ mod tests {
                 max_top_level_boxes: 1 << 16,
             },
             8,
+            300_000,
         )) {
             Err(e) => assert_eq!(e, HlsOriginBuildError::InvalidTargetDuration),
             Ok(_) => panic!("expected an error: target_duration_secs must be positive"),
@@ -6256,6 +6309,7 @@ mod tests {
                     max_top_level_boxes: 1 << 16,
                 },
                 8,
+                300_000,
             )
             .with_low_latency(Duration::ZERO),
         ) {

@@ -560,7 +560,7 @@ impl DvrConfig {
     }
 
     fn retention(&self) -> RetentionLimits {
-        let mut retention = RetentionLimits::new();
+        let mut retention = RetentionLimits::unset();
         if let Some(periods) = NonZeroUsize::new(self.retention_periods) {
             retention = retention.with_periods(periods);
         }

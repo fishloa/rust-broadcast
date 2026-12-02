@@ -401,6 +401,7 @@ pub(crate) fn record_refusal(
     head: ResponseHead<'_>,
     retry_after: Option<Duration>,
     refused_captures: &mut BTreeMap<ConnId, RefusedCapture>,
+    max_reason_bytes: usize,
     out: Outbox<'_>,
 ) {
     let ResponseHead {
@@ -412,7 +413,7 @@ pub(crate) fn record_refusal(
     let refused =
         status == StatusCode::TOO_MANY_REQUESTS || status == StatusCode::SERVICE_UNAVAILABLE;
     if refused {
-        let cap = RefusedCapture::new(status, retry_after, headers);
+        let cap = RefusedCapture::new(status, retry_after, headers, max_reason_bytes);
         if cap.wants_body() {
             refused_captures.insert(conn, cap);
             return;

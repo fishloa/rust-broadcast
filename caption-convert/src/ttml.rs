@@ -28,7 +28,7 @@ use broadcast_common::clock33::PTS_HZ;
 use broadcast_common::xml_chars::XmlLimits;
 use timed_metadata::MediaTime;
 use ttml_subtitle::Document;
-use ttml_subtitle::flatten::{Paragraph, RegionGeometry, Run, TextAlign, flatten};
+use ttml_subtitle::flatten::{FlattenLimits, Paragraph, RegionGeometry, Run, TextAlign, flatten};
 
 use crate::cue::Cue;
 use crate::error::Error;
@@ -93,15 +93,17 @@ fn ticks(ns: u128) -> Option<u64> {
 /// Parse `xml` as TTML / IMSC and flatten it to cues.
 ///
 /// `limits` bounds the XML read (the caller's numbers, as for
-/// [`ttml_subtitle::Document::parse_str`]).
+/// [`ttml_subtitle::Document::parse_str`]); its `max_depth` also bounds how deep a chain of
+/// style references is followed.
 ///
 /// # Errors
 ///
 /// [`Error::Ttml`] if the XML does not parse, or the document is on a clock
 /// time base or SMPTE drop-frame timecode (no media timeline to read it on).
 pub fn parse_ttml(xml: &str, limits: XmlLimits) -> Result<TtmlCues, Error> {
+    let max_style_depth = limits.max_depth;
     let doc = Document::parse_str(xml, limits)?;
-    let flat = flatten(&doc)?;
+    let flat = flatten(&doc, FlattenLimits { max_style_depth })?;
     let mut report = ConversionReport::default();
     for f in &flat.findings {
         report.record_many(

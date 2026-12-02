@@ -6,6 +6,8 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 
 ### Breaking
 
+- `parse_ttml` (and `ttml_to_webvtt`/`ttml_to_srt`) follow style chains as deep as the caller's `XmlLimits::max_depth`; the fixed 64-level cap is gone (#4583).
+
 - `caption_convert::MediaTime` is no longer re-exported; use `timed_metadata::MediaTime` (#4560).
 
 - The wire-format contract types now come from `broadcast-core`.

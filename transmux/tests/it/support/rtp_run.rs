@@ -31,7 +31,7 @@ pub struct RtpOutput {
 
 /// The stage configuration the RTP tests use.
 pub fn stage(mtu: usize, ssrc: u32) -> RtpPacketiserStage {
-    RtpPacketiserStage::new().with_mtu(mtu).with_ssrc(ssrc)
+    RtpPacketiserStage::new(mtu).with_ssrc(ssrc)
 }
 
 /// Drive `stage` over `media`, one track's samples at a time, and rebuild the

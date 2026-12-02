@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `file_stream::StreamingFileSession::new` takes one `file_stream::Looping` (`Once`, `Passes(n)`, `Forever`) in place of `loop_file: bool` and `max_loops: Option<u32>`, so an unbounded replay is a stated choice, not a `None` (#4583).
+
 - `ingress::ReconnectPolicy` and the root re-export are deleted; use `broadcast_net::backoff::ReconnectPolicy` (#4560).
 
 - `segmenter::program::SegmenterTargets` carries `ts_idr_fallback` and `timeline_jump` (an `Option<transmux::TimelineJumpConfig>`; `None` turns detection off): the segmenter no longer hard-wires `TimelineJumpConfig::default()` and the IDR fallback default. `TsHlsIdrFallback` is `After(IdrWaitBound)` / `Never(IdrWaitBound)` with the caller's `targets` and `floor`; `Auto`, `Targets`, `IDR_FALLBACK_TARGETS`, `IDR_FALLBACK_MIN`, `Default` and the `serde` feature (the enum was its only user) are gone (#4560).

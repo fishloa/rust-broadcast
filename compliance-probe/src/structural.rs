@@ -39,7 +39,11 @@ const STRUCTURAL_DIAGNOSTIC_COUNT: usize = 7;
 /// of the stream), recording
 /// `compliance_probe_structural_findings_total` for every [`media_doctor::Finding`]
 /// raised, then returning the full [`Report`] for direct inspection.
-pub fn run_structural_checks(window: &[u8], max_findings: usize) -> Report {
+pub fn run_structural_checks(
+    window: &[u8],
+    max_findings: usize,
+    scte35: scte35_splice::TrackerLimits,
+) -> Report {
     let checks: [&dyn Diagnostic; STRUCTURAL_DIAGNOSTIC_COUNT] = [
         &SyncByteCheck,
         &PatPmtVersionCheck,
@@ -47,7 +51,7 @@ pub fn run_structural_checks(window: &[u8], max_findings: usize) -> Report {
         &PcrCheck,
         &PtsCheck,
         &CodecSignallingCheck,
-        &Scte35Check,
+        &Scte35Check::new(scte35),
     ];
     let mut report = Report::with_cap(max_findings);
     let mut declared = media_doctor::PmtStreamCollector::new();
@@ -84,6 +88,10 @@ pub fn run_structural_checks(window: &[u8], max_findings: usize) -> Report {
 mod tests {
     use super::*;
 
+    const SCTE35_TEST_LIMITS: scte35_splice::TrackerLimits = scte35_splice::TrackerLimits {
+        max_open_events: 1024,
+    };
+
     /// A whole 188-byte packet with a bad sync byte must be flagged — proves
     /// this module is actually wired to `media-doctor`'s checks, not a stub.
     /// `SyncByteCheck` only examines whole packets (`ts.len() / 188`), so the
@@ -91,7 +99,7 @@ mod tests {
     #[test]
     fn bad_sync_byte_is_flagged() {
         let bad_packet = [0x00u8; 188];
-        let report = run_structural_checks(&bad_packet, 10_000);
+        let report = run_structural_checks(&bad_packet, 10_000, SCTE35_TEST_LIMITS);
         assert!(
             !report.findings().is_empty(),
             "expected at least one finding for a non-0x47 sync byte"
@@ -103,7 +111,7 @@ mod tests {
     /// non-crashing) empty result.
     #[test]
     fn empty_buffer_never_panics() {
-        let report = run_structural_checks(&[], 10_000);
+        let report = run_structural_checks(&[], 10_000, SCTE35_TEST_LIMITS);
         assert_eq!(report.len(), 0);
     }
 }
