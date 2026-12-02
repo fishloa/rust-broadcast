@@ -522,6 +522,7 @@ impl TimelineOrigin {
     }
 
     /// The origin as the tick count and timescale it was found in.
+    #[cfg(feature = "cli")]
     pub(crate) fn ticks(&self) -> (i64, Timescale) {
         (self.ticks, self.timescale)
     }
