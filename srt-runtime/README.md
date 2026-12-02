@@ -150,7 +150,7 @@ SRT_REQUIRE_LIBSRT=1 cargo test -p srt-runtime --all-features --locked
 
 ## Related crates
 
-Depends on `broadcast-common`. `multimux` uses it for SRT input and push. `rist-runtime` is the architectural sibling (the same ARQ-over-UDP idea for RIST). `media-plane` carries the received bytes onward.
+Depends on `broadcast-common`, `broadcast-core` and `broadcast-net`. `multimux` uses it for SRT input and push. `rist-runtime` is the architectural sibling (the same ARQ-over-UDP idea for RIST). `media-plane` carries the received bytes onward.
 
 ## MSRV and licence
 

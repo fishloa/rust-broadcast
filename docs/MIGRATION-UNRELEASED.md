@@ -1,0 +1,340 @@
+# Migrating from the 2026-11-23 releases (draft)
+
+This is the draft migration guide for the next release of the workspace. It
+describes what a caller of the crates as released on 2026-11-23 meets when it
+moves to the current `main`, grouped by theme and then by crate. It claims no
+version numbers: the numbers are chosen when the release is called. Each
+crate's `CHANGELOG.md` under `[Unreleased]` is the complete list; this page
+shows the shape of each change with a before and after.
+
+Crates that have never been published (`broadcast-core`, `broadcast-codec`,
+`broadcast-bitstream`, `broadcast-matroska`, `broadcast-net`, `isobmff`,
+`isobmff-tokio`, `ts-remux`) have no earlier release to migrate from. What
+moved into them from published crates is listed under "Types moved" below.
+
+## 1. Every limit is supplied by the caller
+
+No library type holds a limit, cap, window, queue depth or timeout of its own
+any more. A `*Limits`, `*Bounds` or `*Timings` value is a plain struct built
+as a literal (no `Default`, not `#[non_exhaustive]`), and it is a required
+argument of the constructor or parse function that uses it. Where a bound has
+no sensible "none", there is no `Option`/`None` meaning unlimited; a caller
+that really wants an unreachable bound states one. The application crates
+(`multimux`, `multimux-cli`, `transmux`'s CLI, `media-doctor`'s CLI,
+`dvb-tools`, `ts-fix`) hold today's numbers as their own documented defaults,
+so their configuration files behave as before.
+
+`broadcast-hls`: the playlist parse takes the caller's `Limits`.
+
+```rust
+// before
+let playlist = MediaPlaylist::parse(&text)?;
+// after
+use broadcast_hls::limits::Limits;
+let limits = Limits {
+    max_playlist_bytes: 1 << 20,
+    max_segments: 10_000,
+    max_segment_bytes: 1 << 20,
+};
+let playlist = MediaPlaylist::parse(&text, &limits)?;
+```
+
+`mpeg-pes`: the PES reassembly cap is the caller's.
+
+```rust
+// before
+let mut asm = PesAssembler::new();          // 16 MiB cap, with_max_unit_size to change it
+// after
+let mut asm = PesAssembler::new(max_unit_size);
+```
+
+`mpeg-ps`: `PsLimits` is a literal; `PsLimits::new`, `Default` and
+`with_max_pes_bytes` are gone. `MAX_PES_BYTES` (the protocol maximum a 16-bit
+`PES_packet_length` can describe) is exported at the crate root.
+
+```rust
+// before
+let limits = PsLimits::default().with_max_pes_bytes(1 << 20);
+// after
+let limits = PsLimits { max_pes_bytes: mpeg_ps::MAX_PES_BYTES };
+```
+
+`mpeg-ts`: `reader::PacketReader::new(reader, chunk_len, resync)` takes the
+read chunk length (`NonZeroUsize`) and a `ResyncConfig`; `READ_CHUNK_LEN` is
+gone.
+
+`broadcast-auth`: Digest verifiers state their nonce lifetime and replay
+table; the verifier's clock is an argument.
+
+```rust
+// before
+let v = Verifier::digest("admin", "pw", "cameras")?;   // 5-minute nonces, fixed table
+// after
+use broadcast_auth::DigestLimits;
+let v = Verifier::digest(
+    "admin", "pw", "cameras",
+    DigestLimits { nonce_lifetime: Duration::from_secs(300), nc_capacity: 4096 },
+    jiff::Timestamp::now,
+)?;
+```
+
+`AuthState::new` takes an `AuthLimits`; `parse_challenges` takes
+`max_challenges`; `Verifier::signed_url(keys, clock)` takes the clock and
+`Verifier::with_clock` is deleted.
+
+`dvb-si`:
+
+```rust
+// before
+let demux = SiDemux::new(SiDemuxConfig::default());          // gate capacity fixed
+let reasm = ModuleReassembler::new();
+// after
+let config = SiDemuxConfig::new(NonZeroUsize::new(65_536).unwrap());
+let reasm = ModuleReassembler::new(ReassemblerLimits {
+    max_module_size, max_total_bytes, max_slots, max_idle,
+});
+```
+
+`EitCollector::new(max_logical_keys)`, `SectionSetCollector::new(max_partial_keys)`,
+`EpgStore::new(EpgLimits)` and `PresentEventTracker::new(.., queue_cap)` take
+their caps likewise; the `with_max_*` setters and `DEFAULT_MAX_*` constants are
+deleted.
+
+`transmux`:
+
+```rust
+// before
+let demux = StreamingTsDemux::new();
+let mp4 = Mp4DemuxConfig::default();
+let pkt = RtpPacketiserStage::with_mtu(1400);
+let dash = DashPackager::default();                         // wrote minBufferTime 2 s
+// after
+let demux = StreamingTsDemux::new(TsDemuxLimits {
+    max_pes_unit_bytes,                                      // NonZeroUsize
+    max_probe_backlog_bytes, max_probe_backlog_total_bytes, max_unattributed_bytes,
+});
+let mp4 = Mp4DemuxConfig::new(isobmff_limits);
+let pkt = RtpPacketiserStage::new(mtu);
+let dash = DashPackager::new(Duration::from_secs(2));       // MPD@minBufferTime
+```
+
+Also required now: `PendingLimits { max_samples, max_bytes }` as the last
+argument of every segmenter constructor, `MatroskaDemuxConfig::new(max_held_bytes)`,
+`StreamingPsDemux::new(PsDemuxLimits)` (whose `new` takes
+`fallback_frame_duration`), `RtpStreamLimits::new` (with `max_track_wall_skew`
+and `max_loss_events`), and a capacity for `SegmentSummaryLog`.
+
+`rtmp-runtime`: `ChunkAssembler::new(ChunkLimits)`, and
+`RtmpServerConfig::new(ServerLimits, chunk_size, window_ack_size, peer_bandwidth)`
+/ `RtmpClientConfig::new(ClientLimits, chunk_size, window_ack_size, play_buffer)`
+replace the `Default`s. Every `DEFAULT_*` and `MAX_*` constant of the crate is
+gone.
+
+`hls-runtime`, `dash-runtime`, `smooth-runtime`, `broadcast-client`,
+`media-plane`, `dvr-runtime`, `srt-runtime`, `webrtc-runtime`: configuration
+types lose `Default`, and the engine numbers they used to fix become named
+fields. For example `HlsClientConfig::new(url, max_queued_output_bytes, limits,
+bounds)` takes the parser `Limits` and a `ClientBounds`;
+`DashClientConfig::new(mpd_url, max_queued_output_bytes, dash, limits)` takes a
+`DashConfig` and `PullLimits` built as literals; `media-plane`'s
+`TrunkConfig::new(TrunkLimits { .. })` takes six named ring capacities. Each
+crate's changelog names the new fields and the number the old constant held,
+which is what `multimux::client_defaults` now passes.
+
+## 2. `ParseWith` for structures that need a bound
+
+A structure whose work or nesting the caller must bound implements
+`broadcast_core::ParseWith` (`parse_with(bytes, &limits)`) and not `Parse`.
+The bytes come first.
+
+```rust
+// before
+let mpd = Mpd::parse(bytes, &limits)?;
+let section = AnyTableSection::parse_with(&registry, bytes)?;
+let cmd = Command::parse(payload, limits)?;           // limits by value
+// after
+use broadcast_core::ParseWith;
+let mpd = Mpd::parse_with(bytes, &limits)?;
+let section = AnyTableSection::parse_with(bytes, &registry)?;
+let cmd = Command::parse_with(payload, &limits)?;     // limits by reference
+```
+
+The same applies to `Amf0Value` (`rtmp-runtime`) and, in `broadcast-smooth`,
+`SmoothManifest::parse(bytes, SmoothLimits { xml, max_chunk_run,
+max_codec_private_data_hex_len })`. XML readers take the caller's `XmlLimits`
+(a literal); `parse_with_limits`, `parse_str_with_limits` and `default_limits`
+are deleted in `broadcast-smooth`, `dvb-mabr` and `ttml-subtitle`.
+
+`StreamingFlvDemux::new(Amf0Limits)` and `RtmpMuxStage::new(ChunkLimits)` carry
+their limits the same way.
+
+## 3. Time is `Instant` and `Duration`
+
+`broadcast_core::stage::Instant` replaces `broadcast_common::stage::Timestamp`.
+It counts nanoseconds; `from_nanos`, `from_micros` and `from_millis` build one
+and `as_nanos`/`as_micros` read it. `Stage::on_deadline` returns a `Result`.
+`Demand` is an enum.
+
+```rust
+// before
+use broadcast_common::stage::Timestamp;
+let now = Timestamp::from_micros(0);
+// after
+use broadcast_core::stage::Instant;
+let now = Instant::from_micros(0);
+```
+
+Every runtime input takes the clock last, as `Stage::feed` does:
+
+```rust
+// before
+client.on_mpd(bytes)?;      client.set_wall_clock(unix);
+// after
+client.on_mpd(bytes, now)?; client.set_wall_clock(unix, now);
+```
+
+Where a number of microseconds or milliseconds was passed as a bare integer,
+the field or argument is a `Duration`: `RtpStreamLimits::new(.., max_track_wall_skew:
+Duration)`, `TimelineJump` thresholds, `DashTimings::http_ntp_resolution`.
+`timed_metadata::MediaTime` and `MediaDuration` keep their tick count private:
+`MediaTime::from_90khz_ticks(ticks)` and `.ticks_90khz()` replace the tuple
+constructor and `.0`. `buffering-runtime`'s `US_PER_S` is removed; use
+`broadcast_common::units::MICROS_PER_SEC` (see "Types moved" for where `units`
+now lives).
+
+## 4. Sealed traits and non-exhaustive types
+
+Dispatch plumbing traits are sealed, so an associated item can be added later
+without breaking an implementor: `dvb_ci::traits::ApduDef`,
+`dvb_subtitle::traits::SegmentDef`, `scte104::traits::OperationDef`,
+`scte35_splice::traits::{CommandDef, SpliceDescriptorDef}` and
+`dvb_si::descriptors::scoped::ScopedDescriptorLoop`. A downstream crate that
+implemented one has nothing to migrate to: build the value through the
+crate's own types. `DescriptorDef`, `TableDef` and `ExtensionBodyDef` stay
+open on purpose (they bound the registries).
+
+Struct-like variants of public error enums are `#[non_exhaustive]`, and the
+shared error kinds are built with `Kind::new(..)`:
+
+```rust
+// before
+Err(Error::BufferTooShort { need, have, what })
+match e { Error::BufferTooShort { need, .. } => .. }
+// after
+Err(Error::BufferTooShort(BufferTooShort::new(need, have, what)))   // from another crate
+match e { Error::BufferTooShort { need, .. } => .. }                // a pattern keeps `..`
+```
+
+Several fields became private with accessors (`broadcast_client::ConnId::new(n)`
+and `get()`, `rtmp_runtime::handshake::Version::new(byte)` and `get()`).
+
+## 5. Re-exports removed
+
+A release of one crate is not a release of another, so re-exports of other
+crates' types are deleted; import from the owner.
+
+| Was | Now |
+|---|---|
+| `broadcast_hls::CencScheme` | `broadcast_core::cenc::CencScheme` |
+| `caption_convert::MediaTime` | `timed_metadata::MediaTime` |
+| `timed_metadata::DateRange` | `broadcast_hls::DateRange` |
+| `timed_metadata::PTS_HZ` | `broadcast_common::clock33::PTS_HZ` |
+| `multimux::config::ReconnectPolicy` | `broadcast_net::backoff::ReconnectPolicy` |
+| `multimux::broadcast_auth` | depend on `broadcast-auth` directly |
+| `mpeg_ps::PACKET_START_CODE_PREFIX` | `mpeg_pes::PACKET_START_CODE_PREFIX` |
+| `container_probe::BRAND_LEN` | `isobmff::BRAND_LEN` |
+| `transmux::ps_demux::{MAX_PES_BYTES, PsLimits}` | `mpeg_ps::{MAX_PES_BYTES, PsLimits}` |
+| `rtsp_runtime` re-export of `Credentials` | `broadcast_auth::Credentials` |
+| `broadcast-client` re-exports of `Credentials`, `Dash*` types | `broadcast_auth`, `dash_runtime` |
+
+`rtsp-runtime`'s public API holds no `sdp-types` type: `sdp::session_description`
+takes a `sdp::SessionOrigin`, the connection address and
+`&[broadcast_common::sdp::SdpMedia]`.
+
+## 6. Renamed engine verbs
+
+The sans-IO engines share one vocabulary, taken from `Stage`.
+
+| Was | Now |
+|---|---|
+| `DashClient::next_wake` | `DashClient::next_deadline` |
+| `HlsClient::poll_timeout(now)` | `HlsClient::next_deadline(now)` |
+| `HlsClient::on_error(id)` | `HlsClient::on_abandoned(id)` (ends a fetch's bookkeeping without counting a failure) |
+| `HlsClient::on_key_error(id)` | `HlsClient::on_key_failure(id)` |
+| `ClientSession::poll_timeout` | `ClientSession::next_deadline` |
+| `ClientSession::handle_timeout` | `ClientSession::on_deadline` |
+| `srt_runtime` `next_ack_us`/`next_timeout` | `next_deadline` returning an `Instant` |
+
+## 7. Types moved to `broadcast-core` and `broadcast-net`
+
+`broadcast-common` kept the codecs and arithmetic; the wire contract moved to
+`broadcast-core` and the runtime and HTTP helpers to `broadcast-net`.
+`broadcast-common` re-exports nothing from either.
+
+```rust
+// before
+use broadcast_common::{Parse, Serialize};
+use broadcast_common::error::BufferTooShort;
+use broadcast_common::backoff::ReconnectPolicy;
+use broadcast_common::stage::{Stage, Timestamp};
+// after
+use broadcast_core::{Parse, Serialize};
+use broadcast_core::error::BufferTooShort;
+use broadcast_net::backoff::ReconnectPolicy;
+use broadcast_core::stage::{Stage, Instant};
+```
+
+To `broadcast_core`: `traits`, `len`, `bits`, `error`, `reserved`, `timescale`,
+`cenc`, `wire` (the checked big-endian readers; the panicking `*_at` family is
+deleted), `units`, `stage`, `damage` and `ids::TrackId`. To `broadcast_net`:
+`abr`, `backoff`, `net`, `timeouts`, `range`, `range_request`, `content_range`,
+`failures`, `weighted_queue`, `http_date` (feature `http-date`), `url_ref`
+(feature `url`) and `mono_utc::MonoUtc`. In `broadcast-common` the `mux` module
+(`Unpackage`, `Package`, `Encrypt`, `Decrypt`), `pusi` and `seq` are deleted:
+sequence spaces are `broadcast_common::modular::Modulus`
+(`Modulus::new::<16>()`, `signed(from, to)`), and PUSI accumulation is
+`mpeg_pes::PesAssembler`'s.
+
+Every protocol crate's changelog carries one line for this move. `TrackId` is
+`broadcast_core::ids::TrackId`; `transmux::TrackId` and `ir::TrackId` are
+deleted.
+
+Inside the muxing hub:
+
+- Whole-input types are gone. `Media`, `Track`, `Repackage` and the
+  `Unpackage`/`Package` impls (`TsDemux`, `FlvDemux`, `RtmpDemux`, `WebmDemux`,
+  `PsDemux`, `RtpDepacketiser`) are replaced by streaming demux stages
+  (`StreamingTsDemux`, `Mp4Demux`, `StreamingPsDemux`, `MatroskaDemux`,
+  `StreamingFlvDemux`) emitting `DemuxEvent`s, and by mux stages
+  (`CmafMuxStage`, `TsMuxStage`, `MkvMuxStage`, `FlvMuxStage`, `RtmpMuxStage`,
+  `RtpPacketiserStage`) over `MuxInput`/`MuxOutput`.
+- The bitstream parsers (`sps`, `slice_header`, `hdr`, `hdr10plus`, `nalu_ext`,
+  `codec_config_ext`, `aac_asc`, `ac3_syncframe`, `dts_core`, `mhas`) are
+  imported from `broadcast_bitstream`.
+- The RTP payload formats are `rtp_packet::payload`; the SDP media model is
+  `broadcast_common::sdp::SdpMedia`.
+- The MISB ST 0601 decoder and the `motion-imagery-metadata` feature are
+  removed from `transmux` and `media-doctor`.
+- Muxers that cannot carry protected media refuse a protected track or sample
+  with `Error::ProtectionNotCarried`; decrypt first (`CencDecryptStage`).
+
+`rist-runtime`'s `RistSenderCompound`/`RistReceiverCompound` are checked layouts
+over `rtp_packet::rtcp` values: build one with `new(report, cname)` and
+`with_nack`/`with_range_nack`/`with_rtt_echo`/`with_packet`, read it with
+`report()`, `cname()`, `nacks()`, `packets()`, and convert with
+`into_compound()`/`from_compound()`. `GenericNack`, `NackFci`, `PT_RTPFB` and
+`FMT_GENERIC_NACK` are `rtp_packet::rtcp::{GenericNack, NackFci, PT_RTPFB,
+FMT_GENERIC_NACK}`.
+
+`dvr-runtime`: `DvrConfig::media_ext` is removed (read the extension from
+`ArchiveContainer`); `Fmp4Scan::new(file_len, max_fragments)` replaces
+`scan_fmp4_data`; `FsRecorder::with_cursor` and `succeed` are replaced by
+`fs::RecorderSlot`.
+
+`media-plane`: `FileReaderError::FileTooLarge` is deleted because no container
+is read whole; a multimux config no longer has `max_file_bytes`.
+
+`multimux`: `PushTransport::encode_media`/`send_media` are deleted (every
+transport frames sample by sample through its `media_muxer`, and a transport
+with none is `MuxError::NoMuxer`); the default public API carries no test seam
+(`test-seams` feature).

@@ -34,7 +34,7 @@ Use it to build a Smooth player or ingest without taking a dependency on an HTTP
 - Asks for a failed fragment to be retried (the caller owns the wait and any `Retry-After`); skips it with a discontinuity on a live presentation, ends a static one.
 
 **Does not.**
-- Perform I/O, read a clock or sleep: every instant is an argument in microseconds and `next_deadline` says when to call back.
+- Perform I/O, read a clock or sleep: every instant is a `broadcast_core::stage::Instant` argument (nanoseconds) and `next_deadline` says when to call back.
 - Decrypt, or play `text` streams.
 
 ## Example

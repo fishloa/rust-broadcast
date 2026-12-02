@@ -27,7 +27,7 @@ async fn port_is_released(addr: SocketAddr) -> bool {
 async fn dropping_an_idle_listener_releases_its_udp_port() {
     let listener = SrtListener::bind(
         "127.0.0.1:0",
-        SrtSocketConfig::new(crate::handshake_config(), crate::io_support::io_config()),
+        SrtSocketConfig::new(crate::without_tlpktdrop(), crate::io_support::io_config()),
     )
     .await
     .unwrap();
@@ -44,7 +44,7 @@ async fn dropping_an_idle_listener_releases_its_udp_port() {
 async fn an_accepted_connection_outlives_the_listener_handle_and_then_releases_the_port() {
     let mut listener = SrtListener::bind(
         "127.0.0.1:0",
-        SrtSocketConfig::new(crate::handshake_config(), crate::io_support::io_config()),
+        SrtSocketConfig::new(crate::without_tlpktdrop(), crate::io_support::io_config()),
     )
     .await
     .unwrap();
@@ -52,7 +52,7 @@ async fn an_accepted_connection_outlives_the_listener_handle_and_then_releases_t
     let accept = tokio::spawn(async move { listener.accept().await.map(|s| (s, listener)) });
     let mut caller = SrtSocket::connect(
         addr,
-        SrtSocketConfig::new(crate::handshake_config(), crate::io_support::io_config()),
+        SrtSocketConfig::new(crate::without_tlpktdrop(), crate::io_support::io_config()),
     )
     .await
     .unwrap();
@@ -90,7 +90,7 @@ async fn an_accepted_connection_outlives_the_listener_handle_and_then_releases_t
 async fn a_caller_connects_even_though_accept_is_not_being_polled() {
     let mut listener = SrtListener::bind(
         "127.0.0.1:0",
-        SrtSocketConfig::new(crate::handshake_config(), crate::io_support::io_config()),
+        SrtSocketConfig::new(crate::without_tlpktdrop(), crate::io_support::io_config()),
     )
     .await
     .unwrap();
@@ -99,7 +99,7 @@ async fn a_caller_connects_even_though_accept_is_not_being_polled() {
         Duration::from_secs(3),
         SrtSocket::connect(
             addr,
-            SrtSocketConfig::new(crate::handshake_config(), crate::io_support::io_config()),
+            SrtSocketConfig::new(crate::without_tlpktdrop(), crate::io_support::io_config()),
         ),
     )
     .await
@@ -118,7 +118,7 @@ async fn a_caller_connects_even_though_accept_is_not_being_polled() {
 async fn a_handshake_after_the_handle_is_gone_does_not_break_an_accepted_connection() {
     let mut listener = SrtListener::bind(
         "127.0.0.1:0",
-        SrtSocketConfig::new(crate::handshake_config(), crate::io_support::io_config()),
+        SrtSocketConfig::new(crate::without_tlpktdrop(), crate::io_support::io_config()),
     )
     .await
     .unwrap();
@@ -126,7 +126,7 @@ async fn a_handshake_after_the_handle_is_gone_does_not_break_an_accepted_connect
     let accept = tokio::spawn(async move { listener.accept().await.map(|s| (s, listener)) });
     let mut caller = SrtSocket::connect(
         addr,
-        SrtSocketConfig::new(crate::handshake_config(), crate::io_support::io_config()),
+        SrtSocketConfig::new(crate::without_tlpktdrop(), crate::io_support::io_config()),
     )
     .await
     .unwrap();
@@ -141,7 +141,7 @@ async fn a_handshake_after_the_handle_is_gone_does_not_break_an_accepted_connect
         Duration::from_secs(3),
         SrtSocket::connect(
             addr,
-            SrtSocketConfig::new(crate::handshake_config(), crate::io_support::io_config()),
+            SrtSocketConfig::new(crate::without_tlpktdrop(), crate::io_support::io_config()),
         ),
     )
     .await;
@@ -161,6 +161,14 @@ async fn a_handshake_after_the_handle_is_gone_does_not_break_an_accepted_connect
     assert_eq!(&got[..], b"still routed");
 }
 
+/// Every connection held open answers the peer's data with a Full ACK each 10 ms
+/// whether or not anything was sent (rule 11), so a connect's latency grows with
+/// the connections already open: 2 ms for the first and about 90 ms for the 67th
+/// on an idle machine, and seconds for the later ones on one running a whole
+/// workspace's tests. The handshake's own bound must not be what this test
+/// measures.
+const HANDSHAKE_WAIT: Duration = Duration::from_secs(60);
+
 /// The pending-accept queue holds 64; a connection that completes its handshake
 /// beyond that is dropped, and `accept_overflow_dropped` is the only trace of it.
 #[tokio::test]
@@ -175,15 +183,14 @@ async fn connections_beyond_the_accept_backlog_are_counted_and_the_backlog_is_ke
     .unwrap();
     let addr = listener.local_addr().unwrap();
     assert_eq!(listener.accept_overflow_dropped(), 0);
+    let io = crate::io_support::io_config()
+        .with_timeouts(crate::io_support::SRT_TIMEOUTS.with_handshake(HANDSHAKE_WAIT));
     let mut callers = Vec::new();
     for _ in 0..(BACKLOG as u64 + EXTRA) {
         callers.push(
-            SrtSocket::connect(
-                addr,
-                SrtSocketConfig::new(crate::handshake_config(), crate::io_support::io_config()),
-            )
-            .await
-            .unwrap(),
+            SrtSocket::connect(addr, SrtSocketConfig::new(crate::handshake_config(), io))
+                .await
+                .unwrap(),
         );
     }
     tokio::time::timeout(WAIT, async {

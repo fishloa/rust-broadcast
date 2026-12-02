@@ -22,7 +22,7 @@ async fn two_rendezvous_sockets_connect_and_exchange_data() {
             sock_a,
             b_addr,
             srt_runtime::io::SrtSocketConfig::new(
-                crate::handshake_config(),
+                crate::without_tlpktdrop(),
                 crate::io_support::io_config(),
             )
             .with_io(crate::io_support::io_config()),
@@ -31,7 +31,7 @@ async fn two_rendezvous_sockets_connect_and_exchange_data() {
             sock_b,
             a_addr,
             srt_runtime::io::SrtSocketConfig::new(
-                crate::handshake_config(),
+                crate::without_tlpktdrop(),
                 crate::io_support::io_config(),
             )
             .with_io(crate::io_support::io_config()),
@@ -88,7 +88,9 @@ async fn rendezvous_without_a_peer_times_out() {
 }
 
 /// A silent rendezvous peer gets the WAVEAHAND again only after the
-/// retransmit period (the ticker's first tick is in the future, not now).
+/// retransmit period (the ticker's first tick is in the future, not now). The
+/// clock starts before the rendezvous does, so the first WAVEAHAND cannot have
+/// left earlier and a late read by the test cannot shorten the gap it measures.
 #[tokio::test]
 async fn rendezvous_retransmits_the_wavehand_after_the_retransmit_period() {
     use srt_runtime::SrtPacket;
@@ -98,6 +100,7 @@ async fn rendezvous_retransmits_the_wavehand_after_the_retransmit_period() {
     let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let peer_addr = peer.local_addr().unwrap();
     let local = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let started_at = Instant::now();
     let task = tokio::spawn(SrtSocket::rendezvous_from_socket(
         local,
         peer_addr,
@@ -118,12 +121,11 @@ async fn rendezvous_retransmits_the_wavehand_after_the_retransmit_period() {
         Ok(SrtPacket::Control(ControlPacket::Handshake(_)))
     ));
     let first = buf[..n].to_vec();
-    let first_at = Instant::now();
     let (n2, _) = tokio::time::timeout(Duration::from_secs(5), peer.recv_from(&mut buf))
         .await
         .expect("no WAVEAHAND retransmit")
         .expect("recv_from");
-    let gap = first_at.elapsed();
+    let gap = started_at.elapsed();
     assert_eq!(
         &buf[..n2],
         first.as_slice(),
@@ -131,7 +133,7 @@ async fn rendezvous_retransmits_the_wavehand_after_the_retransmit_period() {
     );
     assert!(
         gap >= Duration::from_millis(200),
-        "the WAVEAHAND was retransmitted after {gap:?}"
+        "the WAVEAHAND was retransmitted {gap:?} after the rendezvous began"
     );
     task.abort();
 }

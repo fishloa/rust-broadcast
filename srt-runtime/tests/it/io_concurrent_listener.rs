@@ -71,7 +71,7 @@ async fn two_concurrent_callers_do_not_cross_talk() {
                 sock_a,
                 bound_addr,
                 srt_runtime::io::SrtSocketConfig::new(
-                    crate::handshake_config(),
+                    crate::without_tlpktdrop(),
                     crate::io_support::io_config()
                 )
                 .with_io(crate::io_support::io_config())
@@ -80,7 +80,7 @@ async fn two_concurrent_callers_do_not_cross_talk() {
                 sock_b,
                 bound_addr,
                 srt_runtime::io::SrtSocketConfig::new(
-                    crate::handshake_config(),
+                    crate::without_tlpktdrop(),
                     crate::io_support::io_config()
                 )
                 .with_io(crate::io_support::io_config())

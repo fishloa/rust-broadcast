@@ -269,7 +269,7 @@ pub use audio_elements::{
     AudioElementSelectionDescriptionBox, AudioRenderingIndication, AudioRenderingIndicationBox,
 };
 pub use av1::{AV01_FOURCC, AV1C_FOURCC, Av1ConfigurationBox, Av1SampleEntry};
-pub use avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
+pub use avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord, AvcCReserved};
 pub use avc_parameter_set::{AVCP_SAMPLE_ENTRY, AVCParameterSample, AVCParameterSampleEntry};
 pub use avs2::{AV2C_FOURCC, AVST_FOURCC, Avs2ConfigurationBox, LA2C_FOURCC, LAV2_FOURCC};
 pub use avs3::{
@@ -411,7 +411,8 @@ pub use visual_ext::{
 };
 pub use vp9::{VP09_FOURCC, VPCC_FOURCC, Vp9ConfigurationBox, Vp9SampleEntry};
 pub use vvc_config::{
-    VvcConfigurationBox, VvcDecoderConfigurationRecord, VvcNalArray, VvcNalUnitType, VvcPtlRecord,
+    VvcCReserved, VvcConfigurationBox, VvcDecoderConfigurationRecord, VvcNalArray, VvcNalUnitType,
+    VvcPtlRecord,
 };
 
 /// Serialize a header's wire timescale as the plain ticks-per-second integer

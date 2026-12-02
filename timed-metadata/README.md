@@ -120,7 +120,7 @@ assert_eq!(emsg_to_scte35(&emsg).unwrap(), raw);
 
 ## Related crates
 
-Depends on `scte35-splice`, `isobmff`, `broadcast-hls`, `broadcast-common`. Used
+Depends on `broadcast-common`, `broadcast-core`, `broadcast-hls`, `isobmff` and `scte35-splice`. Used
 by `caption-convert`, `transmux`, `hls-runtime`, `media-plane`, `multimux`,
 `media-doctor` and `compliance-probe`.
 

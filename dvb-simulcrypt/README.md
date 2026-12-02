@@ -117,7 +117,7 @@ Field-level transcriptions live in the crate's `docs/` directory
 
 ## Related crates
 
-Depends only on `broadcast-common`. `dvb-csa` is the scrambling cipher the
+Depends only on `broadcast-core`. `dvb-csa` is the scrambling cipher the
 control words feed; `dvb-ci` / `dvb-ci-runtime` are the receiver-side CAM
 counterpart; `dvb-si` carries the CA descriptors and CAT/PMT signalling.
 

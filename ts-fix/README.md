@@ -141,8 +141,7 @@ wrote 450 packets (84600 bytes) to keep.ts
 
 ## Related crates
 
-Depends on `broadcast-common`, `mpeg-ts`, `dvb-si`,
-`dvb-conformance`. Independently versioned. `dvb-tools pids` is a handy way to
+Depends on `broadcast-common`, `broadcast-core`, `dvb-conformance`, `dvb-si` and `mpeg-ts`. Independently versioned. `dvb-tools pids` is a handy way to
 inspect the result.
 
 ## MSRV and licence
