@@ -90,6 +90,10 @@ pub struct TrackEncryptionBox {
 }
 
 impl TrackEncryptionBox {
+    fn carries_constant_iv(&self) -> bool {
+        self.default_is_protected == 1 && self.default_per_sample_iv_size == 0
+    }
+
     /// Parse a `tenc` box from FullBox body bytes (after 12-byte header).
     pub fn parse_body(bytes: &[u8], version: u8) -> Result<Self> {
         // reserved(8) + reserved/crypt-skip(8) + is_protected(8) + iv_size(8)
@@ -161,7 +165,9 @@ impl Serialize for TrackEncryptionBox {
             + FULLBOX_EXTRA_SIZE
             + TENC_BODY_HEADER_LEN
             + crate::box_types::KEY_ID_LEN;
-        if let Some(ref iv) = self.default_constant_iv {
+        if self.carries_constant_iv()
+            && let Some(ref iv) = self.default_constant_iv
+        {
             n += 1 + iv.len();
         }
         n
@@ -170,6 +176,15 @@ impl Serialize for TrackEncryptionBox {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
         need_out(buf, need, "TrackEncryptionBox")?;
+        if self.carries_constant_iv() != self.default_constant_iv.is_some() {
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "tenc default_constant_IV",
+                    u64::from(self.default_per_sample_iv_size),
+                    "a constant IV is present exactly for a protected track with default_Per_Sample_IV_Size 0",
+                ),
+            ));
+        }
         let mut c = 0usize;
         c += crate::box_types::write_full_box_header(buf, b"tenc", need, self.version, 0, true)?;
         // reserved (8)
@@ -197,7 +212,9 @@ impl Serialize for TrackEncryptionBox {
         c += 1;
         buf[c..c + crate::box_types::KEY_ID_LEN].copy_from_slice(&self.default_kid);
         c += crate::box_types::KEY_ID_LEN;
-        if let Some(ref iv) = self.default_constant_iv {
+        if let Some(ref iv) = self.default_constant_iv
+            && self.carries_constant_iv()
+        {
             buf[c] = broadcast_core::len::fit_u8(iv.len(), "default_constant_IV_size")?;
             c += 1;
             buf[c..c + iv.len()].copy_from_slice(iv);

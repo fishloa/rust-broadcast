@@ -537,3 +537,36 @@ fn ienc_is_an_item_property() {
     assert!(matches!(property, isobmff::image::ItemProperty::Ienc(_)));
     assert_eq!(property.try_to_bytes().unwrap(), bytes);
 }
+
+fn tenc_with(version: u8, iv_size: u8, constant_iv: Option<Vec<u8>>) -> TrackEncryptionBox {
+    TrackEncryptionBox {
+        version,
+        default_crypt_byte_block: 0,
+        default_skip_byte_block: 0,
+        default_is_protected: 1,
+        default_per_sample_iv_size: iv_size,
+        default_kid: [0x11; 16],
+        default_constant_iv: constant_iv,
+    }
+}
+
+/// A constant IV is on the wire exactly when the track is protected and its
+/// per-sample IV size is 0: the condition Bento4 `mp4encrypt` and GPAC
+/// `cecrypt` both write and GPAC and Bento4 `mp4dump` both read (GPAC reports
+/// a longer box as having extra bytes). A box that holds a constant IV beside
+/// a non-zero IV size cannot be written back as it was parsed, so it is
+/// refused rather than written as a box the tools read differently.
+#[test]
+fn tenc_constant_iv_beside_a_per_sample_iv_size_is_refused_on_write() {
+    let tenc = tenc_with(1, 16, Some(vec![0xaa; 16]));
+    let mut out = vec![0u8; 64];
+    assert!(tenc.serialize_into(&mut out).is_err());
+}
+
+#[test]
+fn tenc_constant_iv_round_trips_when_the_per_sample_size_is_zero() {
+    let tenc = tenc_with(1, 0, Some(vec![0xaa; 16]));
+    let mut out = vec![0u8; tenc.serialized_len()];
+    tenc.serialize_into(&mut out).expect("serialize");
+    assert_eq!(TrackEncryptionBox::parse_box(&out).expect("parse"), tenc);
+}

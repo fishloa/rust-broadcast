@@ -450,9 +450,11 @@ fn constant_iv_under_cenc_errors() {
 }
 
 /// The companion to [`constant_iv_under_cenc_errors`]: `IvGen::Constant` under
-/// `cbcs` is unchanged and still works (it is the standard `cbcs` convention),
-/// recording the constant IV in `tenc.default_constant_IV` with
-/// `default_per_sample_iv_size == 0` and no per-sample `senc` IV.
+/// `cbcs` still works (it is the standard `cbcs` convention). With the default
+/// `ConstantIvSenc::Emit` the constant IV is carried by every `senc` entry
+/// (`default_per_sample_iv_size == 16`) and `tenc` holds no
+/// `default_constant_IV`: a constant IV beside a non-zero size is a `tenc` that
+/// GPAC reports as having extra bytes.
 #[test]
 fn constant_iv_under_cbcs_still_works() {
     let mut media = clear_video_media();
@@ -469,10 +471,7 @@ fn constant_iv_under_cbcs_still_works() {
         .expect("cbcs + constant IV is the standard convention and must be accepted");
     let enc = media.tracks[0].spec.protection.as_ref().expect("Some");
     assert_eq!(enc.tenc.default_per_sample_iv_size, 16);
-    assert_eq!(
-        enc.tenc.default_constant_iv.as_deref(),
-        Some(&CONSTANT_IV[..])
-    );
+    assert_eq!(enc.tenc.default_constant_iv, None);
     assert!(
         media.tracks[0]
             .samples

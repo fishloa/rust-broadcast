@@ -639,7 +639,15 @@ pub(crate) fn cbc1_sample(
     if !subsamples.is_empty() {
         validate_subsample_map(subsamples, data.len())?;
     }
-    cbc_ranges(key, seed_iv, (0, 0), subsamples, data, op, ChainScope::Sample);
+    cbc_ranges(
+        key,
+        seed_iv,
+        (0, 0),
+        subsamples,
+        data,
+        op,
+        ChainScope::Sample,
+    );
     Ok(())
 }
 

@@ -410,9 +410,7 @@ fn decrypt_sample(
         CencScheme::Cbcs => {
             cenc_crypto::cbcs_sample(&effective, &iv, &subsamples, &key, buf, CbcsOp::Decrypt)
         }
-        CencScheme::Cbc1 => {
-            cenc_crypto::cbc1_sample(&iv, &subsamples, &key, buf, CbcsOp::Decrypt)
-        }
+        CencScheme::Cbc1 => cenc_crypto::cbc1_sample(&iv, &subsamples, &key, buf, CbcsOp::Decrypt),
         other => Err(Error::UnsupportedCencScheme { scheme: other }),
     })?;
     sample.protection = None;
@@ -671,6 +669,7 @@ mod tests {
         let subs = crate::cenc_encrypt::nal_subsamples(
             broadcast_bitstream::nal::NalCodec::Avc,
             &sample.data,
+            false,
         )
         .expect("subsamples");
         cenc_crypto::rewrite_in_place(&mut sample.data, |buf| {

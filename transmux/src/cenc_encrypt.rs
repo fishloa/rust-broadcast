@@ -430,7 +430,11 @@ impl CencEncryptStage {
             });
         }
         let subsamples = match (self.cfg.subsample, nal) {
-            (SubsamplePolicy::Video, Some(codec)) => nal_subsamples(codec, &sample.data)?,
+            (SubsamplePolicy::Video, Some(codec)) => nal_subsamples(
+                codec,
+                &sample.data,
+                matches!(self.cfg.scheme, CencScheme::Cens | CencScheme::Cbc1),
+            )?,
             _ => Vec::new(),
         };
         self.check_ctr_range(&iv, sample.data.len(), &subsamples)?;
@@ -574,6 +578,15 @@ impl Stage for CencEncryptStage {
                         scheme_type: unrecognised.scheme_type,
                     });
                 }
+                if self.cfg.subsample == SubsamplePolicy::Video
+                    && matches!(spec.config, CodecConfig::Av1 { .. })
+                {
+                    return Err(Error::InvalidInput(concat!(
+                        "an AV1 track needs a subsample map that keeps every OBU header, frame header and ",
+                        "tile-size field clear (AV1 ISOBMFF binding 1.3.0 section 4.1), which this crate ",
+                        "does not build: use SubsamplePolicy::WholeSample to protect it in full",
+                    )));
+                }
                 let nal = nal_codec_for(&spec.config);
                 spec.protection = Some(TrackProtection::new(
                     self.cfg.scheme,
@@ -706,7 +719,16 @@ fn nal_codec_for(config: &CodecConfig) -> Option<NalCodec> {
 /// each NAL's 4-byte length prefix + `codec`'s NAL header is clear, and the
 /// remainder of the NAL (its payload) is protected — one
 /// [`SubSampleEntry`] per NAL unit (ISO/IEC 23001-7 §9.3).
-pub(crate) fn nal_subsamples(codec: NalCodec, data: &[u8]) -> Result<Vec<SubSampleEntry>> {
+///
+/// With `block_aligned` the protected range of each NAL is the whole 16-byte
+/// blocks counted back from its end, and the leading remainder joins the
+/// clear range: `cens` and `cbc1` tools write only whole blocks (a partial
+/// block under `cbc1` is not read back by Bento4 `mp4decrypt`).
+pub(crate) fn nal_subsamples(
+    codec: NalCodec,
+    data: &[u8],
+    block_aligned: bool,
+) -> Result<Vec<SubSampleEntry>> {
     let header_len: usize = match codec {
         NalCodec::Avc => 1,
         NalCodec::Hevc | NalCodec::Vvc => 2,
@@ -719,9 +741,15 @@ pub(crate) fn nal_subsamples(codec: NalCodec, data: &[u8]) -> Result<Vec<SubSamp
         // well-formed stream) is left entirely clear rather than under- or
         // over-running the header boundary.
         let clear_header = header_len.min(nal.len());
+        let payload = nal.len() - clear_header;
+        let protected = if block_aligned {
+            payload - payload % KEY_LEN
+        } else {
+            payload
+        };
         out.push(SubSampleEntry {
-            bytes_of_clear_data: (NAL_LENGTH_SIZE + clear_header) as u16,
-            bytes_of_protected_data: (nal.len() - clear_header) as u32,
+            bytes_of_clear_data: (NAL_LENGTH_SIZE + nal.len() - protected) as u16,
+            bytes_of_protected_data: protected as u32,
         });
     }
 
@@ -770,7 +798,7 @@ fn tenc_iv_fields(
 ) -> Result<(u8, Option<Vec<u8>>)> {
     match iv_gen {
         IvGen::Constant(iv) => match constant_iv_senc {
-            ConstantIvSenc::Emit => Ok((CONSTANT_IV_LEN as u8, Some(iv.to_vec()))),
+            ConstantIvSenc::Emit => Ok((CONSTANT_IV_LEN as u8, None)),
             ConstantIvSenc::Omit => Ok((0, Some(iv.to_vec()))),
         },
         IvGen::Counter => Ok((CencEncryptStage::counter_iv_size(scheme) as u8, None)),
