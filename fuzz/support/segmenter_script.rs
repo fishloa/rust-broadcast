@@ -23,6 +23,10 @@ impl<'a> Cursor<'a> {
         Self(bytes)
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     pub fn byte(&mut self) -> Option<u8> {
         let (first, rest) = self.0.split_first()?;
         self.0 = rest;
@@ -209,13 +213,17 @@ impl Script {
         loop {
             let open = clean
                 && clocks.iter().enumerate().any(|(i, k)| !k.gop_closed(video_index == Some(i), reorder));
-            if ops.len() >= MAX_OPS + if open { GOP_RESERVE } else { 0 } {
+            let past = ops.len() >= MAX_OPS;
+            if past && !open || ops.len() >= MAX_OPS + GOP_RESERVE {
                 break;
             }
-            let kind = match c.byte() {
-                Some(kind) => kind,
-                None if open => FILLER_KIND | (video_track as u8) << 4,
-                None => break,
+            let synthetic = past || open && c.is_empty();
+            let kind = if synthetic {
+                FILLER_KIND | (video_track as u8) << 4
+            } else if let Some(kind) = c.byte() {
+                kind
+            } else {
+                break;
             };
             let track = usize::from(kind >> 4) % specs.len();
             match kind & 0xf {
@@ -230,10 +238,10 @@ impl Script {
                 4 => ops.push(Op::Remove(track)),
                 _ => {
                     let (Some(step), Some(shape), Some(dur), Some(size)) = (
-                        c.byte().or(open.then_some(0)),
-                        c.byte().or(open.then_some(0)),
-                        c.byte().or(open.then_some(0)),
-                        c.byte().or(open.then_some(0)),
+                        if synthetic { Some(0) } else { c.byte().or(open.then_some(0)) },
+                        if synthetic { Some(0) } else { c.byte().or(open.then_some(0)) },
+                        if synthetic { Some(0) } else { c.byte().or(open.then_some(0)) },
+                        if synthetic { Some(0) } else { c.byte().or(open.then_some(0)) },
                     ) else {
                         break;
                     };
