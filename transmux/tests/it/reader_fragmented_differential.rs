@@ -151,9 +151,9 @@ fn candidates() -> Vec<(String, Vec<u8>)> {
     out
 }
 
-fn reader_rows(
-    bytes: &[u8],
-) -> isobmff::Result<(Vec<isobmff::TrackId>, Vec<SampleRef>, BTreeMap<u32, i64>)> {
+type ReaderRows = (Vec<isobmff::TrackId>, Vec<SampleRef>, BTreeMap<u32, i64>);
+
+fn reader_rows(bytes: &[u8]) -> isobmff::Result<ReaderRows> {
     let config = ReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(bytes.len() as u64))
         .with_order(SampleOrder::DecodeTime);
