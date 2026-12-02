@@ -24,7 +24,7 @@
 
 use std::io::ErrorKind;
 use std::net::{SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use test_fixtures::process::KillOnDrop;
@@ -81,6 +81,9 @@ struct Relay {
     backward_dropped: Arc<AtomicUsize>,
     /// Datagrams dropped for exceeding [`PATH_MTU`], in either direction.
     oversize_dropped: Arc<AtomicUsize>,
+    /// One past the highest numbered chunk index libsrt has sent through the
+    /// relay: how far libsrt has got reading the feed.
+    chunks_seen: Arc<AtomicU32>,
     trace: Arc<Mutex<Vec<String>>>,
     stop: Arc<AtomicBool>,
     threads: Vec<std::thread::JoinHandle<()>>,
@@ -124,6 +127,7 @@ impl Relay {
         let backward_dropped = Arc::new(AtomicUsize::new(0));
         let oversize_dropped = Arc::new(AtomicUsize::new(0));
         let stop = Arc::new(AtomicBool::new(false));
+        let chunks_seen = Arc::new(AtomicU32::new(0));
         let trace = Arc::new(Mutex::new(Vec::new()));
         let started = std::time::Instant::now();
         // A read that merely woke up to check `stop`, or reported the ICMP
@@ -137,7 +141,7 @@ impl Relay {
         };
 
         let forward = {
-            let (front, back, client, stop, dropped, oversize, trace) = (
+            let (front, back, client, stop, dropped, oversize, trace, seen) = (
                 Arc::clone(&front),
                 Arc::clone(&back),
                 Arc::clone(&client),
@@ -145,6 +149,7 @@ impl Relay {
                 Arc::clone(&forward_dropped),
                 Arc::clone(&oversize_dropped),
                 Arc::clone(&trace),
+                Arc::clone(&chunks_seen),
             );
             std::thread::spawn(move || {
                 let mut buf = [0u8; 2048];
@@ -164,6 +169,11 @@ impl Relay {
                                     started,
                                     &format!("fwd retransmission seq {:?}", d.seq_number),
                                 );
+                            }
+                            if let Ok(SrtPacket::Data(d)) = SrtPacket::parse(&buf[..n])
+                                && let Some(index) = chunk_index(d.data)
+                            {
+                                seen.fetch_max(index + 1, Ordering::Relaxed);
                             }
                             if let Ok(SrtPacket::Data(d)) = SrtPacket::parse(&buf[..n])
                                 && let Some(index) = chunk_index(d.data)
@@ -209,7 +219,12 @@ impl Relay {
                                 oversize.fetch_add(1, Ordering::Relaxed);
                                 continue;
                             }
-                            if let Ok(SrtPacket::Control(control)) = SrtPacket::parse(&buf[..n]) {
+                            if let Ok(SrtPacket::Control(control)) = SrtPacket::parse(&buf[..n])
+                                && !matches!(
+                                    control,
+                                    ControlPacket::Ack(_) | ControlPacket::AckAck(_)
+                                )
+                            {
                                 push_trace(&trace, started, &format!("back {control:?}"));
                             }
                             if SrtPacket::parse(&buf[..n]).is_ok_and(|p| backward_drop(&p)) {
@@ -239,6 +254,7 @@ impl Relay {
             forward_dropped,
             backward_dropped,
             oversize_dropped,
+            chunks_seen,
             trace,
             stop,
             threads: vec![forward, backward],
@@ -332,6 +348,25 @@ async fn libsrt_listener_naks_are_served_by_our_sender() {
     .expect("test timed out");
 }
 
+/// Datagrams fed to libsrt's `udp://` source between two checks that it has
+/// read them: its socket keeps the default kernel receive buffer (about 200 kB
+/// on Linux, a few hundred datagrams), and a datagram arriving to a full buffer
+/// is lost before libsrt ever sees it.
+const FEED_BATCH: u32 = 100;
+
+async fn relay_reaches(relay: &Relay, chunks: u32) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while relay.chunks_seen.load(Ordering::Relaxed) < chunks {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "libsrt sent no chunk past {} of the {chunks} fed to it; relay trace:\n{}",
+            relay.chunks_seen.load(Ordering::Relaxed),
+            relay.trace()
+        );
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+}
+
 /// Feed numbered chunks to a libsrt caller's `udp://` source and collect them
 /// from `receiver`, windowed (a window is only followed by the next once it has
 /// been delivered), after a sync phase that waits for libsrt to be connected.
@@ -363,14 +398,18 @@ async fn feed_and_collect(
         let end = (next + window).min(chunks);
         for index in next..end {
             feed.send_to(&chunk(index), target).await.unwrap();
+            if (index + 1) % FEED_BATCH == 0 {
+                relay_reaches(relay, index + 1).await;
+            }
         }
         let mut expected = next;
         while expected < end {
             let received = tokio::time::timeout(Duration::from_secs(20), receiver.recv()).await;
             let diagnostics = || {
                 format!(
-                    "our stats {:?}; relay dropped fwd {} back {}; libsrt stderr:\n{}\nrelay trace:\n{}",
+                    "our stats {:?}; libsrt sent chunks up to {}; relay dropped fwd {} back {}; libsrt stderr:\n{}\nrelay trace:\n{}",
                     receiver.stats(),
+                    relay.chunks_seen.load(Ordering::Relaxed),
                     relay.forward_dropped.load(Ordering::Relaxed),
                     relay.backward_dropped.load(Ordering::Relaxed),
                     libsrt_stderr(src_port),
