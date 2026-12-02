@@ -1959,7 +1959,7 @@ fn ll_stage(two: &crate::discontinuity::TwoSource) -> LlHlsSegmenter {
     LlHlsSegmenter::with_part_target(
         two.media.tracks.iter().map(|t| t.spec.clone()).collect(),
         timescale(1000),
-        Duration::from_secs(2),
+        Duration::from_millis(1200),
         Duration::from_millis(500),
         test_harness::pending_limits(),
     )
@@ -2166,6 +2166,7 @@ struct CutPart {
     duration: Duration,
     independent: bool,
     samples: Vec<usize>,
+    finding: Option<broadcast_core::damage::Damage>,
 }
 
 fn cut_reordered(
@@ -2210,6 +2211,7 @@ fn cut_reordered(
                 duration: p.duration,
                 independent: p.independent,
                 samples: mdat.chunks(4).map(|c| usize::from(c[0])).collect(),
+                finding: p.finding.clone(),
             }
         })
         .collect()
@@ -2328,5 +2330,42 @@ fn a_stream_without_reordering_cuts_where_it_always_did() {
         sizes,
         vec![12, 12, 7],
         "12 frames is the 400 ms part target"
+    );
+}
+
+fn closed_only_at_group_end(base: i64, len: i64) -> Vec<i64> {
+    let mut pts = vec![base + len - 1];
+    pts.extend(base..base + len - 1);
+    pts
+}
+
+#[test]
+fn a_part_is_cut_at_the_closed_boundary_below_the_target_and_reported() {
+    let mut presentation: Vec<i64> = (0..15).collect();
+    presentation.extend(closed_only_at_group_end(15, 9));
+    presentation.extend(closed_only_at_group_end(24, 11));
+    presentation.extend(35..40);
+    let parts = cut_reordered(
+        &presentation,
+        0,
+        Duration::from_millis(1200),
+        Duration::from_millis(500),
+    );
+    assert_parts_tile_the_presentation(&parts, &presentation, "closed at 60% and 130%");
+    assert!(parts[0].finding.is_none(), "{:?}", parts[0].finding);
+    assert_eq!(
+        parts[1].samples.len(),
+        9,
+        "the closed boundaries are 9 and 20 frames on, the target is 15: the nearer one below it"
+    );
+    let finding = parts[1].finding.as_ref().expect("the part is reported");
+    assert_eq!(finding.what(), transmux::ll_hls::PART_TARGET_UNFIT);
+    assert_eq!(finding.location().ordinal(), Some(1));
+    let range = finding.location().media_time().expect("part span");
+    assert_eq!(range.end() - range.start(), 9 * FRAME);
+    assert!(
+        parts[1].duration.abs_diff(Duration::from_millis(300)) < Duration::from_micros(1),
+        "{:?} is the true 9 frames, 60% of the target",
+        parts[1].duration
     );
 }

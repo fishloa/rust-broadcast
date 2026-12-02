@@ -51,6 +51,7 @@ use crate::units::ROUNDING_DIVISOR;
 use alloc::collections::VecDeque;
 use alloc::vec;
 use alloc::vec::Vec;
+use broadcast_core::damage::{Damage, DamageKind, DamageLocation, MediaTimeRange, Severity};
 use broadcast_core::ids::TrackId;
 use core::time::Duration;
 
@@ -88,6 +89,11 @@ pub struct PartInfo {
     pub segment_seq: u32,
     /// 0-based index of this part within its parent segment.
     pub part_index: broadcast_hls::PartIndex,
+    /// Set when this part's true duration misses the part target or its 85%
+    /// floor because the stream has no reorder-closed boundary in range
+    /// ([`PART_TARGET_UNFIT`]); the location names the anchor track, the part's
+    /// decode span and its index. The stated `duration` is still the true one.
+    pub finding: Option<Damage>,
 }
 
 impl PartInfo {
@@ -105,6 +111,7 @@ impl PartInfo {
             independent: false,
             segment_seq,
             part_index,
+            finding: None,
         }
     }
 
@@ -994,6 +1001,7 @@ impl LlHlsSegmenter {
             independent,
             segment_seq,
             part_index,
+            finding: None,
         }));
         Ok(true)
     }
@@ -1160,6 +1168,7 @@ impl LlHlsSegmenter {
                 independent,
                 segment_seq: seg_seq,
                 part_index,
+                finding: None,
             }));
         }
 
@@ -1497,8 +1506,9 @@ impl LlHlsSegmenter {
         take_span(t, span) >= t.pending.len()
     }
 
-    /// Where the part that starts at the anchor's `part_start` ends, at most
-    /// `limit` (an index into the anchor's `pending`).
+    /// Where the part that starts at the anchor's `part_start` ends: the
+    /// largest reorder-closed boundary at or below `limit` (an index into the
+    /// anchor's `pending`), else the first one above it.
     ///
     /// A part is a stretch of the presentation timeline, so its decode-order
     /// samples must present together: the boundary `k` is accepted only when
@@ -1507,17 +1517,18 @@ impl LlHlsSegmenter {
     /// `EXT-X-PART:DURATION` states, and the parts add up to the parent's
     /// `EXTINF` (RFC 8216bis §4.4.4.1 and §4.4.4.9: durations are of the
     /// samples' presentation; `private/specs-verified/hls/ietf/rfc8216bis-media-segment-formats.md`
-    /// section 1). The largest such `k` is chosen. A boundary is
-    /// only final once no sample still to be pushed can present before the
-    /// latest presentation time it puts in front (`PartEnd::Wait` until then),
-    /// unless `sealed`: the next sample opens a new random-access segment, or
-    /// the stream ends. A boundary must also leave the part at least 85% of
-    /// the part target unless it holds a sync sample (RFC 8216bis §4.4.4.9);
-    /// a window with no boundary meeting both is cut at `limit`, keeping the
-    /// duration floor over the presentation tiling.
+    /// section 1). A boundary is only final once no sample still to be pushed
+    /// can present before the latest presentation time it puts in front
+    /// (`PartEnd::Wait` until then), unless `sealed`: the next sample opens a
+    /// new random-access segment, or the stream ends. The duration is never
+    /// stated falsely to hold the part target or its 85% floor; a part that
+    /// misses either is reported by [`Self::unfit_part`].
     fn part_end(&self, limit: usize, sealed: bool) -> PartEnd {
         let t = &self.tracks[self.anchor];
         let window = &t.pending[t.part_start..];
+        if window.is_empty() {
+            return PartEnd::At(t.part_start);
+        }
         let span = limit.saturating_sub(t.part_start);
         let present = |s: &Sample| {
             s.timing
@@ -1531,13 +1542,9 @@ impl LlHlsSegmenter {
             };
         }
         let mut max_before: Option<i64> = None;
-        let mut best: Option<(usize, Option<i64>)> = None;
-        let mut clock = MediaClock::resumed_at(t.part_clock.last_dts());
-        let mut elapsed: u64 = 0;
-        let mut independent = false;
-        for (i, s) in window.iter().take(span).enumerate() {
-            elapsed += clock.tick(s);
-            independent |= s.flags.is_sync;
+        let mut at_or_below: Option<(usize, Option<i64>)> = None;
+        let mut above: Option<(usize, Option<i64>)> = None;
+        for (i, s) in window.iter().enumerate() {
             max_before = match (present(s), max_before) {
                 (Some(a), Some(b)) => Some(a.max(b)),
                 (a, b) => a.or(b),
@@ -1546,13 +1553,18 @@ impl LlHlsSegmenter {
                 (Some(before), Some(rest)) => before <= rest,
                 _ => true,
             };
-            let long_enough =
-                independent || elapsed * PERCENT_SCALE >= self.part_target_ticks * PART_MIN_PERCENT;
-            if closed && long_enough {
-                best = Some((i + 1, max_before));
+            if !closed {
+                continue;
+            }
+            if i < span {
+                at_or_below = Some((i + 1, max_before));
+            } else if above.is_none() {
+                above = Some((i + 1, max_before));
             }
         }
-        let (end, before) = best.unwrap_or((span, max_before));
+        let Some((end, before)) = at_or_below.or(above) else {
+            return PartEnd::Wait;
+        };
         if sealed {
             return PartEnd::At(t.part_start + end);
         }
@@ -1565,6 +1577,44 @@ impl LlHlsSegmenter {
             (Some(before), Some(horizon)) if before > horizon => PartEnd::Wait,
             _ => PartEnd::At(t.part_start + end),
         }
+    }
+
+    /// The finding for a part whose true duration `span_ticks` (anchor ticks,
+    /// starting at decode time `start`) is over the part target, or under 85%
+    /// of it where RFC 8216bis §4.4.4.9 asks for that: no reorder-closed
+    /// boundary lies in range, so the caller's part target does not fit this
+    /// stream's reorder structure (a part target that is a multiple of the
+    /// spacing of its closed boundaries does). The part is cut at the closed
+    /// boundary and states its true duration; the target is not altered.
+    fn unfit_part(
+        &self,
+        start: i64,
+        span_ticks: u64,
+        independent: bool,
+        final_part: bool,
+    ) -> Option<Damage> {
+        let over = span_ticks > self.part_target_ticks;
+        let under = !independent
+            && !final_part
+            && span_ticks * PERCENT_SCALE < self.part_target_ticks * PART_MIN_PERCENT;
+        if !(over || under) {
+            return None;
+        }
+        let timescale = self.tracks[self.anchor].spec.timescale;
+        let end = start.saturating_add(ticks_to_i64(span_ticks));
+        Some(
+            Damage::new(
+                DamageKind::LimitReached,
+                Severity::Degraded,
+                PART_TARGET_UNFIT,
+            )
+            .with_location(
+                DamageLocation::new()
+                    .with_track(self.tracks[self.anchor].spec.track_id)
+                    .with_media_time(MediaTimeRange::new(timescale, start, end))
+                    .with_ordinal(u64::from(self.next_part_index)),
+            ),
+        )
     }
 
     /// Emit one part covering the samples buffered since the last part. If
@@ -1675,6 +1725,7 @@ impl LlHlsSegmenter {
             return Ok(());
         }
         let part_duration = ticks_duration(anchor_span_ticks, self.tracks[anchor].spec.timescale);
+        let finding = self.unfit_part(part_start, anchor_span_ticks, independent, final_part);
 
         let seq = self.next_seq;
         let part_bytes = {
@@ -1732,6 +1783,7 @@ impl LlHlsSegmenter {
             independent,
             segment_seq: self.current_segment,
             part_index,
+            finding,
         }));
         if self.record_cuts {
             self.current_cuts.push(PartCut::new(
@@ -1889,6 +1941,10 @@ fn take_span(t: &TrackState, target_ticks: u64) -> usize {
     // the part target is still carried as its own part and the drain advances.
     end
 }
+
+/// The `what` of the finding on a part that misses the part target or its 85%
+/// floor because no reorder-closed boundary lies in range.
+pub const PART_TARGET_UNFIT: &str = "part-target-unfit";
 
 const PERCENT_SCALE: u64 = 100;
 
