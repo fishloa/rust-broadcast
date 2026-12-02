@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The catch-up live tail no longer passes `dvr-runtime` a segment start built from 90 kHz ticks read as nanoseconds; `LiveSegment` carries no start (see `dvr-runtime`'s changelog).
+
 ### Breaking
 
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.

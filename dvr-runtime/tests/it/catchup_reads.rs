@@ -164,7 +164,6 @@ fn a_tail_scan_reads_only_the_periods_its_window_needs() {
 
     let live = [LiveSegment::new(
         SegmentSeq::new(FIRST_SEQ + PERIODS),
-        Instant::ZERO,
         Duration::from_secs(2),
         (),
     )];
@@ -251,27 +250,20 @@ impl CatchupUris<u32> for Uris {
 fn catchup_segments() -> Vec<CatchupSegment<u32>> {
     let span =
         broadcast_net::range::ByteSpan::new(0, std::num::NonZeroU64::new(64).expect("nonzero"));
-    let archived = |seq: u32, period: u32, secs: u64| {
-        CatchupSegment::new(
-            SegmentSeq::new(seq),
-            Instant::from_nanos(secs * 1_000_000_000),
-            Duration::from_millis(2500),
-        )
-        .with_init(Some(InitRef::Archived {
-            period: PeriodNum::new(period),
-            span,
-        }))
+    let archived = |seq: u32, period: u32| {
+        CatchupSegment::new(SegmentSeq::new(seq), Duration::from_millis(2500)).with_init(Some(
+            InitRef::Archived {
+                period: PeriodNum::new(period),
+                span,
+            },
+        ))
     };
     vec![
-        archived(10, 0, 0),
-        archived(11, 0, 3),
-        archived(12, 1, 6).with_discontinuous(true),
-        CatchupSegment::new(
-            SegmentSeq::new(13),
-            Instant::from_nanos(9_000_000_000),
-            Duration::from_secs(4),
-        )
-        .with_init(Some(InitRef::Live(2))),
+        archived(10, 0),
+        archived(11, 0),
+        archived(12, 1).with_discontinuous(true),
+        CatchupSegment::new(SegmentSeq::new(13), Duration::from_secs(4))
+            .with_init(Some(InitRef::Live(2))),
     ]
 }
 

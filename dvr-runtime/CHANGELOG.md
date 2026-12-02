@@ -8,6 +8,8 @@ All notable changes to this crate are documented here. The format follows
 
 ### Breaking
 
+- `read::LiveSegment` and `read::CatchupSegment` no longer carry `start`: `merge`, `window` and `render_catchup` never read it (a segment's own start restarts after every reconnect), and the one caller filled it with 90 kHz ticks read as nanoseconds. `LiveSegment::new`, `LiveSegment::from_trunk` and `CatchupSegment::new` drop their `start` argument. An archived segment's `start` is unchanged.
+
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `RetentionLimits` no longer implements `Default` and `RetentionLimits::new()` is renamed `RetentionLimits::unset()` (no axis set; add one with `with_periods`/`with_bytes`) (#4583).
 
@@ -150,6 +152,9 @@ All notable changes to this crate are documented here. The format follows
 - `FsArchive::recover_spans` no longer reads the period file into memory: it
   opens the file, seeks between box headers and reads only those, so a large
   period costs the same memory as a small one (#4057).
+
+- `FsArchive::find` no longer reports a period whose playlist cannot be read, or is not a valid archive period, as "segment not found": when no readable period holds the number it returns that period's error (a vanished period is still skipped) (#4623).
+- `FsArchive::seq_floor` no longer skips a newest period whose playlist is rejected (not an archive, bad timing) and reads the floor from an older one, which let a restarted route reuse the unreadable period's sequence numbers; any playlist error but a vanished file now fails the floor (#4622).
 
 ## [0.1.0] - 2026-11-22
 

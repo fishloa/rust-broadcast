@@ -689,3 +689,89 @@ fn a_stale_temp_playlist_is_removed_reported_and_never_an_archive_file() {
     assert_eq!(scan.segments.len(), 1);
     cleanup(&root);
 }
+
+fn two_run_archive(tag: &str) -> (std::path::PathBuf, FsArchive) {
+    let root = temp_dir(tag);
+    record_run(&root, "route", periods(10), 0, &[(0, 1), (1, 2), (2, 3)]);
+    record_run(&root, "route", periods(10), 3, &[(0, 4), (1, 5)]);
+    let name = ArchiveName::new("route").expect("name");
+    let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4, crate::support::CACHE);
+    (root, archive)
+}
+
+#[test]
+fn find_reports_an_unreadable_period_instead_of_not_found() {
+    if running_as_root() {
+        return;
+    }
+    let (root, archive) = two_run_archive("find-playlist-chmod");
+    let newest = root.join("route").join("p1.m3u8");
+    set_mode(&newest, 0o000);
+    let held = archive.find(SegmentSeq::new(3));
+    let beyond = archive.find(SegmentSeq::new(99));
+    let older = archive.find(SegmentSeq::new(1));
+    set_mode(&newest, 0o644);
+    assert!(
+        matches!(
+            held,
+            Err(ReadError::Playlist(
+                dvr_runtime::read::PlaylistError::Io { .. }
+            ))
+        ),
+        "a segment of the unreadable period: {held:?}"
+    );
+    assert!(
+        matches!(beyond, Err(ReadError::Playlist(_))),
+        "a number no readable period holds, with one period unreadable: {beyond:?}"
+    );
+    assert_eq!(
+        older.expect("find").map(|s| s.period.value()),
+        Some(0),
+        "a readable period that holds the number still answers"
+    );
+    cleanup(&root);
+}
+
+#[test]
+fn find_reports_a_rejected_period_instead_of_not_found() {
+    let (root, archive) = two_run_archive("find-playlist-garbage");
+    std::fs::write(root.join("route").join("p1.m3u8"), b"garbage").expect("corrupt newest");
+    let held = archive.find(SegmentSeq::new(3));
+    assert!(
+        matches!(
+            held,
+            Err(ReadError::Playlist(dvr_runtime::read::PlaylistError::Hls(
+                _
+            )))
+        ),
+        "{held:?}"
+    );
+    cleanup(&root);
+}
+
+#[test]
+fn a_rejected_newest_period_fails_the_floor() {
+    let (root, archive) = two_run_archive("floor-playlist-garbage");
+    assert_eq!(
+        archive.seq_floor().expect("floor"),
+        Some(SegmentSeq::new(4))
+    );
+    std::fs::write(root.join("route").join("p1.m3u8"), b"garbage").expect("corrupt newest");
+    let floor = FsArchive::open(
+        &root,
+        &ArchiveName::new("route").expect("name"),
+        ArchiveContainer::Fmp4,
+        crate::support::CACHE,
+    )
+    .seq_floor();
+    assert!(
+        matches!(
+            floor,
+            Err(ReadError::Playlist(dvr_runtime::read::PlaylistError::Hls(
+                _
+            )))
+        ),
+        "a floor of 2 from p0 would let a restart reuse 3 and 4: {floor:?}"
+    );
+    cleanup(&root);
+}

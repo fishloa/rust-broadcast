@@ -861,13 +861,8 @@ fn the_live_tail_and_the_writer_number_a_trunk_segment_alike() {
             )
             .expect("writer");
             with_init(&mut writer, 0);
-            let live = LiveSegment::from_trunk(
-                offset,
-                SegmentSeq::new(trunk),
-                Instant::ZERO,
-                Duration::from_secs(2),
-                (),
-            );
+            let live =
+                LiveSegment::from_trunk(offset, SegmentSeq::new(trunk), Duration::from_secs(2), ());
             let step = writer.on_item(Instant::ZERO, None, &item(trunk, 100, 0, false));
             match step {
                 Ok(step) => {
