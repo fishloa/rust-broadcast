@@ -139,3 +139,7 @@ required-features = ["h264", "hevc"]
 [[test]]
 name = "rap_classification"
 required-features = ["h264", "hevc"]
+
+[[test]]
+name = "config_builders_vs_tools"
+required-features = ["isobmff", "h264", "hevc", "vvc"]

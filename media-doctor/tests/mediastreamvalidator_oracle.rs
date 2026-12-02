@@ -959,6 +959,77 @@ fn origin_low_latency_shape_validates_clean() {
     });
 }
 
+/// The validator's level-4 wording for a non-terminal part under 85% of the part target.
+const PART_FLOOR_ADVISORY: &str =
+    "#EXT-X-PART non-terminal partial segment duration must be at least 85% of PART-TARGET";
+
+/// LL-HLS parts of video with B-frames (issue #4651). The validator measures a
+/// part from its earliest presentation time, so a part cut between a frame and
+/// the frames that present before it fails "Playlist vs partial segment
+/// duration mismatch" (MUST-FIX) however its decode span adds up. Both sources
+/// reorder: `avc-aac.mp4` is H.264 with default B-frames, `hevc-ac3.mp4` HEVC.
+///
+/// A playlist never states a duration the media does not have, so a part is
+/// cut on a reorder-closed boundary even where none lies within 85 to 100% of
+/// the part target. In `hevc-ac3.mp4` the second part of the second segment has
+/// its closest boundary at 0.40 s of the 0.5 s target; it states 0.40 and the
+/// validator rates the 85% floor at requirement level 4 (advisory), asserted
+/// here for that source only. The stage reports the same part as a
+/// `part-target-unfit` finding.
+///
+/// The one MUST-level finding left out is "No rendition reports in
+/// low-latency playlist": the CLI writes a lone Media Playlist, and RFC
+/// 8216bis's Rendition Report rule asks for a report for every Media Playlist
+/// of a Multivariant Playlist other than the one carrying it
+/// (`private/specs-verified/hls/ietf/rfc8216bis-low-latency.md` section 2.5),
+/// so a single rendition owes none; the validator raises it at requirement
+/// level 1 regardless (#1595).
+#[test]
+fn cli_ll_hls_of_b_frame_video_validates_clean() {
+    skip_unless_validator_available!();
+
+    for (source, floor_advisory) in [("avc-aac", false), ("hevc-ac3", true)] {
+        let bytes = test_fixtures::read(&format!("mp4/cmaf-tools/src/{source}.mp4"));
+        let out = run_bytes(
+            &bytes,
+            &Opts {
+                format: OutputFormat::LlHls,
+                segment_duration: 1,
+                ..Opts::default()
+            },
+        )
+        .expect("run_bytes MP4 -> LL-HLS");
+        let (playlist, segments) = match out {
+            Output::Manifest { text, segments } => (text, segments),
+            _ => panic!("LL-HLS must produce a manifest + segments"),
+        };
+
+        let dir = scratch_dir(&format!("cli-ll-hls-{source}"));
+        fs::write(dir.join("out.m3u8"), &playlist).expect("write playlist");
+        for (name, bytes) in &segments {
+            fs::write(dir.join(name), bytes).expect("write segment");
+        }
+
+        let findings = run_validator(&dir, "out.m3u8", false, 30);
+        assert_zero_errors_ignoring(&findings, source, |f| {
+            f.comment == "No rendition reports in low-latency playlist"
+        });
+        let advisories: Vec<&Finding> = findings
+            .iter()
+            .filter(|f| f.comment == PART_FLOOR_ADVISORY)
+            .collect();
+        assert_eq!(
+            !advisories.is_empty(),
+            floor_advisory,
+            "{source}: the 85% floor advisory is expected for hevc-ac3 only"
+        );
+        assert!(
+            advisories.iter().all(|f| f.level == 4),
+            "{source}: the 85% floor is advisory (level 4)"
+        );
+    }
+}
+
 /// CENC/`cbcs`-encrypted CMAF (`#EXT-X-KEY` with the CENC `KEYFORMAT`).
 /// Structural coverage only (see the multivariant case above).
 #[test]
