@@ -4865,6 +4865,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "url",
+ "x509-parser 0.16.0",
 ]
 
 [[package]]

@@ -96,6 +96,7 @@
 
 mod demux;
 mod gather;
+mod peer_cert;
 mod transport;
 
 pub use demux::SocketDemux;
