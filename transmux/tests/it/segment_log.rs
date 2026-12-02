@@ -59,7 +59,9 @@ fn long_short_media() -> Media {
 
 /// The MPD `origin/main` rendered for [`long_short_media`] before manifests
 /// were built from segment summaries, captured from a worktree at
-/// `origin/main` before this change. Byte-identical is the gate.
+/// `origin/main` before this change. Byte-identical is the gate. Re-pinned for
+/// #4586: the 300 ms Representation is one segment against a 1 s Period, so it
+/// states `endNumber="1"`; no other byte moves.
 const LONG_SHORT_MPD: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-live:2011" type="static" minBufferTime="PT2S" mediaPresentationDuration="PT1S">
   <Period id="0" start="PT0S">
@@ -71,7 +73,7 @@ const LONG_SHORT_MPD: &str = r#"<?xml version="1.0" encoding="utf-8"?>
       </Representation>
       <Representation id="2" mimeType="audio/mp4" codecs="mp4a.40.2" bandwidth="640" audioSamplingRate="44100">
         <AudioChannelConfiguration schemeIdUri="urn:mpeg:dash:23003:3:audio_channel_configuration:2011" value="2"/>
-        <SegmentTemplate timescale="1000" duration="300" startNumber="1" initialization="init-stream$RepresentationID$.m4s" media="chunk-stream$RepresentationID$-$Number$.m4s"/>
+        <SegmentTemplate timescale="1000" duration="300" startNumber="1" endNumber="1" initialization="init-stream$RepresentationID$.m4s" media="chunk-stream$RepresentationID$-$Number$.m4s"/>
       </Representation>
     </AdaptationSet>
   </Period>
