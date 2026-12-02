@@ -10,13 +10,16 @@
 //!
 //! Pipeline: PS pack layer ([`mpeg_ps`]) -> per-`stream_id` PES reassembly
 //! ([`mpeg_pes`]) -> codec-config recovery (H.264 in-band SPS/PPS -> `avcC`,
-//! MPEG-2 `sequence_header()`, AC-3 syncframe BSI -> `dac3`) -> length-prefixed
-//! video / raw audio samples.
+//! MPEG-2 `sequence_header()`, AC-3 syncframe BSI -> `dac3`, MPEG audio frame
+//! header -> `esds`) -> length-prefixed video / raw audio samples.
 //!
 //! Unlike a Transport Stream, a Program Stream carries no PMT here: the fixture
 //! has no [`ProgramStreamMap`](mpeg_ps::ProgramStreamMap), so elementary streams
 //! are mapped by `stream_id` (ISO/IEC 13818-1 Table 2-22): video from the video
-//! range 0xE0-0xEF, audio from `private_stream_1` (0xBD). A PSM, when present,
+//! range 0xE0-0xEF, MPEG-1/2 audio from the audio range 0xC0-0xDF (frames
+//! carried directly in the PES payload, cut by their own frame length, the
+//! unfinished tail of at most one frame held between PES packets), other audio
+//! from `private_stream_1` (0xBD). A PSM, when present,
 //! restricts the set to the elementary streams it lists. Unknown `stream_id`s
 //! are skipped, never fatal.
 //!
@@ -85,8 +88,7 @@ use crate::demux_damage;
 use crate::display_track::{SpsTracker, TrackCodec};
 use crate::error::{Error, Result};
 use crate::ir::{
-    AUDIO_SAMPLE_SIZE_BITS, DemuxEvent, DisplayGeometry, EventProvenance, InputDegradation, Sample,
-    SampleFlags, TrackSpec,
+    DemuxEvent, DisplayGeometry, EventProvenance, InputDegradation, Sample, SampleFlags, TrackSpec,
 };
 use crate::mpeg2_display::Mpeg2DisplayTracker;
 use crate::pipeline::CodecConfig;
@@ -96,10 +98,12 @@ use broadcast_bitstream::ac3_syncframe::{
 };
 use broadcast_bitstream::annexb::iter_annexb_nals;
 use broadcast_bitstream::au::AccessUnitSplitter;
+use broadcast_bitstream::frame::{MpegAudioSync, split_frames_with_tail};
 use broadcast_bitstream::h262::mpeg2_is_sync;
 use broadcast_bitstream::nal::{
     AVC_NAL_PPS, AVC_NAL_SPS, NAL_TYPE_MASK, NalCodec, is_idr_nal, parameter_set_is_valid,
 };
+use broadcast_bitstream::{MpegAudioFrameHeader, MpegAudioVersion};
 use broadcast_common::modular::Unwrapper;
 use isobmff::avc_config::AVCConfigurationBox;
 use isobmff::nalu_types::{AvcPps, AvcSps};
@@ -110,6 +114,10 @@ use isobmff::nalu_types::{AvcPps, AvcSps};
 const STREAM_ID_VIDEO_LO: u8 = 0xE0;
 /// High bound of the video `stream_id` range.
 const STREAM_ID_VIDEO_HI: u8 = 0xEF;
+/// Low bound of the MPEG-1/2 audio `stream_id` range (`110x xxxx`, 0xC0-0xDF).
+const STREAM_ID_AUDIO_LO: u8 = 0xC0;
+/// High bound of the MPEG audio `stream_id` range.
+const STREAM_ID_AUDIO_HI: u8 = 0xDF;
 /// `private_stream_1` `stream_id` - carries user-private payloads, in practice
 /// AC-3/E-AC-3/DTS/LPCM audio and subpictures (Table 2-22; H.222.0 §2.4.3.7
 /// makes its `PES_packet_data_byte`s "user definable").
@@ -206,6 +214,9 @@ enum Codec {
     /// [`Codec::Skipped`].
     Private,
     Ac3,
+    /// A `stream_id` in the audio range (Table 2-22, 0xC0-0xDF): MPEG-1/2
+    /// audio frames carried directly in the PES payload.
+    MpegAudio,
     /// A substream this demuxer does not carry. Skipped, never fatal - it
     /// produces no track and accumulates no bytes.
     Skipped,
@@ -217,6 +228,7 @@ impl Codec {
     fn from_stream_id(stream_id: u8) -> Option<Self> {
         match stream_id {
             STREAM_ID_VIDEO_LO..=STREAM_ID_VIDEO_HI => Some(Codec::Video),
+            STREAM_ID_AUDIO_LO..=STREAM_ID_AUDIO_HI => Some(Codec::MpegAudio),
             STREAM_ID_PRIVATE_1 => Some(Codec::Private),
             _ => None,
         }
@@ -480,6 +492,8 @@ impl DemuxState {
         let index = self.streams.len();
         let (codec, body) = if key.stream_id == STREAM_ID_PRIVATE_1 {
             (Codec::Private, Body::Ac3(Ac3State::new()))
+        } else if matches!(Codec::from_stream_id(key.stream_id), Some(Codec::MpegAudio)) {
+            (Codec::MpegAudio, Body::MpegAudio(MpegAudioState::new()))
         } else {
             (Codec::Video, Body::VideoProbe(Vec::new()))
         };
@@ -539,6 +553,21 @@ impl DemuxState {
                 let index = self.stream_index(key);
                 self.streams[index].findings_base = position;
                 self.streams[index].push_video(pes.payload, pts, dts, &self.limits)?;
+                self.try_announce();
+                self.enforce_hold(index);
+                Ok(())
+            }
+            Codec::MpegAudio => {
+                if pes.payload.is_empty() {
+                    return Ok(());
+                }
+                let key = StreamKey {
+                    stream_id,
+                    substream_id: SUBSTREAM_ID_NONE,
+                };
+                let index = self.stream_index(key);
+                self.streams[index].findings_base = position;
+                self.streams[index].push_mpeg_audio(pes.payload, pts, dts, &self.limits)?;
                 self.try_announce();
                 self.enforce_hold(index);
                 Ok(())
@@ -720,10 +749,11 @@ struct Stream {
     pending: HeldSamples,
     video: VideoTiming,
     ac3_info: Option<Ac3SyncframeInfo>,
-    ac3_timescale: Timescale,
-    ac3_next_dts: Option<i64>,
-    ac3_anchor_wire90: i128,
-    ac3_ticks_since_anchor: i64,
+    mpeg_audio_info: Option<MpegAudioFrameHeader>,
+    audio_timescale: Timescale,
+    audio_next_dts: Option<i64>,
+    audio_anchor_wire90: i128,
+    audio_ticks_since_anchor: i64,
     /// Structures a bitstream parser skipped on this stream's bytes.
     findings: broadcast_bitstream::Findings,
     /// Input position of the PES whose bytes produced the current findings.
@@ -782,10 +812,11 @@ impl Stream {
             pending: HeldSamples::new(),
             video: VideoTiming::new(),
             ac3_info: None,
-            ac3_timescale: VIDEO_TIMESCALE,
-            ac3_next_dts: None,
-            ac3_anchor_wire90: 0,
-            ac3_ticks_since_anchor: 0,
+            mpeg_audio_info: None,
+            audio_timescale: VIDEO_TIMESCALE,
+            audio_next_dts: None,
+            audio_anchor_wire90: 0,
+            audio_ticks_since_anchor: 0,
             findings: broadcast_bitstream::Findings::new(),
             findings_base: 0,
             reports: Vec::new(),
@@ -844,6 +875,7 @@ impl Stream {
             Body::H264(state) => state.reanchor(offset),
             Body::Mpeg2(state) => state.reanchor(offset),
             Body::Ac3(state) => state.reanchor(offset),
+            Body::MpegAudio(state) => state.reanchor(offset),
             _ => {}
         }
     }
@@ -896,6 +928,7 @@ impl Stream {
             Body::H264(_) => self.video.sps.is_some() && self.video.pps.is_some(),
             Body::Mpeg2(_) => true,
             Body::Ac3(_) => self.ac3_info.is_some(),
+            Body::MpegAudio(_) => self.mpeg_audio_info.is_some(),
             Body::VideoProbe(_) | Body::Skipped => false,
         }
     }
@@ -927,13 +960,19 @@ impl Stream {
                 let info = self.ac3_info?;
                 Some(TrackSpec::new(
                     track_id,
-                    self.ac3_timescale,
-                    CodecConfig::Ac3 {
-                        config: info.into_dac3(),
-                        channel_count: info.channel_count() as u16,
-                        sample_rate: info.sample_rate(),
-                        sample_size: AUDIO_SAMPLE_SIZE_BITS,
-                    },
+                    self.audio_timescale,
+                    crate::ts_demux::ac3_config(&info),
+                ))
+            }
+            Body::MpegAudio(_) => {
+                let header = self.mpeg_audio_info?;
+                Some(TrackSpec::new(
+                    track_id,
+                    self.audio_timescale,
+                    crate::ts_demux::mpeg_audio_config(
+                        &header,
+                        header.version() != MpegAudioVersion::Mpeg1,
+                    ),
                 ))
             }
             Body::VideoProbe(_) | Body::Skipped => None,
@@ -1101,7 +1140,7 @@ impl Stream {
             }
             Decision::Decided(info) if self.ac3_info.is_none() => {
                 self.ac3_info = Some(info);
-                self.ac3_timescale = Timescale::try_new(info.sample_rate())?;
+                self.audio_timescale = Timescale::try_new(info.sample_rate())?;
             }
             Decision::Pending if self.ac3_info.is_none() => {
                 if let Body::Ac3(state) = &self.body {
@@ -1131,50 +1170,98 @@ impl Stream {
     }
 
     fn build_ac3_sample(&mut self, offset: u64, frame: Vec<u8>) -> Sample {
+        self.build_audio_sample(offset, frame, AC3_SAMPLES_PER_SYNCFRAME)
+    }
+
+    // -- MPEG-1/2 audio ------------------------------------------------------
+
+    fn push_mpeg_audio(
+        &mut self,
+        payload: &[u8],
+        pts: Option<u64>,
+        dts: Option<u64>,
+        limits: &PsDemuxLimits,
+    ) -> Result<()> {
+        if !matches!(self.body, Body::MpegAudio(_)) {
+            return Ok(());
+        }
+        let offset = self.es_len;
+        self.push_stamp(offset, pts, dts);
+        self.es_len += payload.len() as u64;
+        let Body::MpegAudio(state) = &mut self.body else {
+            return Ok(());
+        };
+        let had_header = state.first.is_some();
+        let frames = state.push(payload, &mut self.findings);
+        if let Some(header) = state.first
+            && self.mpeg_audio_info.is_none()
+        {
+            self.mpeg_audio_info = Some(header);
+            self.audio_timescale = Timescale::try_new(header.sample_rate())?;
+        }
+        if !had_header && state.first.is_none() && state.probed > limits.max_probe_bytes {
+            self.reports.push(Damage::new(
+                DamageKind::TrackDropped,
+                Severity::Degraded,
+                "MPEG audio stream with no frame header within the caller's probe limit",
+            ));
+            self.abandon();
+            return Ok(());
+        }
+        let base = state.base;
+        for (frame_offset, frame, samples) in frames {
+            let sample = self.build_audio_sample(frame_offset, frame, samples);
+            self.pending.push_back(sample);
+        }
+        self.prune_stamps(base);
+        Ok(())
+    }
+
+    fn build_audio_sample(
+        &mut self,
+        offset: u64,
+        frame: Vec<u8>,
+        samples_per_frame: u32,
+    ) -> Sample {
         let (pts, dts) = self.take_stamp(offset);
-        let sample_rate = self.ac3_timescale.get();
+        let sample_rate = self.audio_timescale.get();
         let rescale = |ticks_90k: i128| -> i64 {
             ((ticks_90k * i128::from(sample_rate)) / i128::from(VIDEO_TIMESCALE.get())) as i64
         };
         let stamp90 = dts.or(pts);
-        let dts = match (stamp90, self.ac3_next_dts) {
+        let dts = match (stamp90, self.audio_next_dts) {
             (Some(stamp), Some(running)) => {
-                let expected_wire90 = self.ac3_anchor_wire90
-                    + (i128::from(self.ac3_ticks_since_anchor) * i128::from(VIDEO_TIMESCALE.get()))
+                let expected_wire90 = self.audio_anchor_wire90
+                    + (i128::from(self.audio_ticks_since_anchor)
+                        * i128::from(VIDEO_TIMESCALE.get()))
                         / i128::from(sample_rate.max(1));
                 let drift = (stamp - expected_wire90).abs();
-                if drift > crate::ts_demux::audio_discontinuity_threshold_90k(self.ac3_timescale) {
-                    self.ac3_anchor_wire90 = stamp;
-                    self.ac3_ticks_since_anchor = 0;
+                if drift > crate::ts_demux::audio_discontinuity_threshold_90k(self.audio_timescale)
+                {
+                    self.audio_anchor_wire90 = stamp;
+                    self.audio_ticks_since_anchor = 0;
                     rescale(stamp)
                 } else {
                     running
                 }
             }
             (Some(stamp), None) => {
-                self.ac3_anchor_wire90 = stamp;
-                self.ac3_ticks_since_anchor = 0;
+                self.audio_anchor_wire90 = stamp;
+                self.audio_ticks_since_anchor = 0;
                 rescale(stamp)
             }
             (None, Some(running)) => running,
             (None, None) => {
                 let data = bytes::Bytes::from(frame);
-                return match Sample::from_raw(
-                    data.clone(),
-                    None,
-                    None,
-                    Some(AC3_SAMPLES_PER_SYNCFRAME),
-                ) {
+                return match Sample::from_raw(data.clone(), None, None, Some(samples_per_frame)) {
                     Ok(sample) => sample,
-                    Err(_) => {
-                        Sample::timed_raw(data, 0, 0, NonZeroU32::new(AC3_SAMPLES_PER_SYNCFRAME))
-                    }
+                    Err(_) => Sample::timed_raw(data, 0, 0, NonZeroU32::new(samples_per_frame)),
                 };
             }
         };
-        self.ac3_next_dts = Some(dts + i64::from(AC3_SAMPLES_PER_SYNCFRAME));
-        self.ac3_ticks_since_anchor += i64::from(AC3_SAMPLES_PER_SYNCFRAME);
-        Sample::timed_raw(frame, dts, dts, NonZeroU32::new(AC3_SAMPLES_PER_SYNCFRAME))
+        self.audio_next_dts = Some(dts + i64::from(samples_per_frame));
+        self.audio_ticks_since_anchor += i64::from(samples_per_frame);
+        Sample::timed_raw(frame, dts, dts, NonZeroU32::new(samples_per_frame))
     }
 
     fn finish(&mut self, limits: &PsDemuxLimits) -> Result<()> {
@@ -1192,7 +1279,9 @@ impl Stream {
                 self.video.emit_tail(h264, &mut self.pending)?;
             }
         }
-        if matches!(self.body, Body::Ac3(_)) && self.ac3_info.is_none() {
+        if matches!(self.body, Body::Ac3(_)) && self.ac3_info.is_none()
+            || matches!(self.body, Body::MpegAudio(_)) && self.mpeg_audio_info.is_none()
+        {
             self.resolved = true;
         }
         if !self.config_ready() {
@@ -1442,6 +1531,7 @@ enum Body {
     H264(H264State),
     Mpeg2(Mpeg2State),
     Ac3(Ac3State),
+    MpegAudio(MpegAudioState),
     Skipped,
 }
 
@@ -1810,6 +1900,67 @@ impl Ac3State {
     }
 }
 
+/// Incremental MPEG-1/2 audio frame splitter: the bytes of at most one
+/// unfinished frame are held between payloads.
+struct MpegAudioState {
+    buf: Vec<u8>,
+    /// Absolute ES offset of `buf[0]`.
+    base: u64,
+    /// The first frame header seen, which names the track's parameters.
+    first: Option<MpegAudioFrameHeader>,
+    /// Bytes pushed before the first frame header was found.
+    probed: usize,
+}
+
+impl MpegAudioState {
+    fn new() -> Self {
+        Self {
+            buf: Vec::new(),
+            base: 0,
+            first: None,
+            probed: 0,
+        }
+    }
+
+    fn reanchor(&mut self, offset: u64) {
+        self.buf.clear();
+        self.base = offset;
+    }
+
+    /// Append `payload` and cut every whole frame out of the buffer, as
+    /// `(ES offset, frame, samples per frame)`; the unfinished tail stays.
+    fn push(
+        &mut self,
+        payload: &[u8],
+        findings: &mut broadcast_bitstream::Findings,
+    ) -> Vec<(u64, Vec<u8>, u32)> {
+        if self.first.is_none() {
+            self.probed = self.probed.saturating_add(payload.len());
+        }
+        self.buf.extend_from_slice(payload);
+        let split = split_frames_with_tail::<MpegAudioSync>(&self.buf, findings);
+        let base = self.base;
+        let frames: Vec<(u64, Vec<u8>, u32)> = split
+            .frames()
+            .iter()
+            .map(|&(start, frame, header)| {
+                (
+                    base.saturating_add(start as u64),
+                    frame.to_vec(),
+                    header.samples_per_frame(),
+                )
+            })
+            .collect();
+        if self.first.is_none() {
+            self.first = split.frames().first().map(|&(_, _, header)| header);
+        }
+        let consumed = split.tail_start();
+        self.buf.drain(..consumed);
+        self.base = self.base.saturating_add(consumed as u64);
+        frames
+    }
+}
+
 /// Clamp an unwrapped 33-bit-derived timestamp into `Sample::timing`'s range.
 fn to_ticks(unwrapped: i128) -> i64 {
     unwrapped.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
@@ -2168,7 +2319,7 @@ mod interpolate_tests {
         let info = Ac3SyncframeInfo::from_es(&data).expect("AC-3 syncframe info");
         let mut stream = Stream::new(Codec::Ac3, Body::Ac3(Ac3State::new()));
         stream.ac3_info = Some(info);
-        stream.ac3_timescale = Timescale::try_new(info.sample_rate()).expect("sample rate");
+        stream.audio_timescale = Timescale::try_new(info.sample_rate()).expect("sample rate");
         stream.push_stamp(frames[0].0 as u64, Some(90_000), Some(90_000));
         stream.push_stamp(frames[1].0 as u64, Some(stamp90), Some(stamp90));
         (stream, frames)

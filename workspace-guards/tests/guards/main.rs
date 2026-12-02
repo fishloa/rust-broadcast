@@ -30,6 +30,8 @@ mod magic_numbers_data;
 mod msv_runner;
 mod no_dom;
 mod no_dom_data;
+mod no_library_limits;
+mod no_library_limits_data;
 mod non_exhaustive;
 mod non_exhaustive_data;
 mod one_box_home;

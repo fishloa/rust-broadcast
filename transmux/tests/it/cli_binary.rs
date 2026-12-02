@@ -15,6 +15,8 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+const AAC_FRAME_SECS: f64 = 1024.0 / 44_100.0;
+
 fn fixtures() -> PathBuf {
     test_fixtures::root()
 }
@@ -587,7 +589,10 @@ fn dash_representations_are_aligned_and_never_zero_duration() {
     );
 
     // Alignment: the tfdt of segment 2 of each Representation, in seconds via
-    // that Representation's declared timescale. MP4Box reads the tfdt out of the
+    // that Representation's declared timescale. A Representation's chunk opens
+    // on its own first sample after the shared boundary, so the two differ by
+    // less than one audio frame (the chunk's `tfdt` was the boundary itself,
+    // equal to the bit, before #4569, whatever the samples were). MP4Box reads the tfdt out of the
     // produced files (a bare media segment has no `moov`).
     match test_fixtures::process::which("MP4Box") {
         Some(mp4box) => {
@@ -614,8 +619,9 @@ fn dash_representations_are_aligned_and_never_zero_duration() {
             }
             assert_eq!(starts.len(), 2, "two Representations expected");
             assert!(
-                (starts[0] - starts[1]).abs() < 1e-9,
-                "segment 2 starts at {} s (video) but {} s (audio), not aligned",
+                (starts[0] - starts[1]).abs() <= AAC_FRAME_SECS,
+                "segment 2 starts at {} s (video) but {} s (audio), more than one \
+                 audio frame apart",
                 starts[0],
                 starts[1]
             );
@@ -798,4 +804,28 @@ fn stdin_is_a_working_input_for_a_single_pass_output() {
     );
     let bytes = std::fs::read(&out).expect("read the cmaf output");
     assert_eq!(&bytes[4..8], b"ftyp", "the output is an ISOBMFF file");
+}
+
+/// The progressive writer patches boxes it has already written (`BytesAt`)
+/// between the appends of the sample data, so a file sink must append at the
+/// end of the file, not at the cursor the patch left behind. The binary's file
+/// is byte for byte the output `run_bytes` returns for the same input.
+#[test]
+fn progressive_file_output_is_byte_identical_to_the_in_memory_output() {
+    let dir = scratch("progressive-file");
+    let input = fixtures().join("mp4/progressive/av-prog.mp4");
+    let out = dir.join("out.mp4");
+    run_cli(&input, &out, "progressive", &[]);
+    let written = std::fs::read(&out).expect("read the output file");
+    let opts = transmux::cli::Opts {
+        format: transmux::cli::OutputFormat::Progressive,
+        ..transmux::cli::Opts::default()
+    };
+    let test_harness::cli_run::Output::Bytes(in_memory) =
+        test_harness::cli_run::run_bytes(&std::fs::read(&input).expect("read input"), &opts)
+            .expect("run in memory")
+    else {
+        panic!("progressive writes one file");
+    };
+    assert!(written == in_memory, "the file sink wrote different bytes");
 }

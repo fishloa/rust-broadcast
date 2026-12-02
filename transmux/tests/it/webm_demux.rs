@@ -1244,7 +1244,7 @@ fn no_default_duration_skips_a_zero_gap_block_pair() {
 // ---------------------------------------------------------------------------
 
 /// A video track that is not VP9/VP8/AVC and an audio track that is not
-/// Opus/Vorbis must not be dispatched to the HEVC / AAC parser because a `&&`
+/// Opus/Vorbis/AAC/AC-3/E-AC-3 must not be dispatched to the HEVC / AAC parser because a `&&`
 /// became `||`. Each such track is carried as an opaque
 /// [`CodecConfig::Data`] track with its own Matroska identity (CodecID written
 /// back as given), never silently dropped. Each unsupported track carries a
@@ -1254,7 +1254,7 @@ fn unsupported_codec_ids_are_carried_as_data_tracks_not_dispatched() {
     let tracks = vec![
         crate::webm_build::track_entry(1, 1, b"V_VP9", &[]),
         crate::webm_build::track_entry(2, 1, b"V_AV1", &[]),
-        crate::webm_build::track_entry(3, 2, b"A_AC3", &[]),
+        crate::webm_build::track_entry(3, 2, b"A_DTS", &[]),
     ];
     let bytes = crate::webm_build::file(
         &tracks,
@@ -1284,7 +1284,7 @@ fn unsupported_codec_ids_are_carried_as_data_tracks_not_dispatched() {
         })
         .collect();
     assert_eq!(carried, vec!["matroska", "matroska"]);
-    for (track, codec_id) in media.tracks[1..].iter().zip(["V_AV1", "A_AC3"]) {
+    for (track, codec_id) in media.tracks[1..].iter().zip(["V_AV1", "A_DTS"]) {
         let CodecConfig::Data {
             identity: DataIdentity::Matroska { codec_id: got, .. },
         } = &track.spec.config
@@ -1294,6 +1294,25 @@ fn unsupported_codec_ids_are_carried_as_data_tracks_not_dispatched() {
         assert_eq!(got, codec_id, "the CodecID is carried verbatim");
         assert_eq!(track.samples.len(), 1, "its sample is carried too");
     }
+}
+
+/// An `A_AC3` track is read as AC-3 from its first Block. A first Block that
+/// holds no AC-3 syncframe cannot give the track a configuration, so the track
+/// is dropped (and reported) while the other track keeps playing, as an
+/// unreconstructable codec configuration is for every other mapped codec.
+#[test]
+fn an_ac3_track_whose_first_block_is_no_syncframe_is_dropped_not_carried_as_data() {
+    let tracks = vec![
+        crate::webm_build::track_entry(1, 1, b"V_VP9", &[]),
+        crate::webm_build::track_entry(2, 2, b"A_AC3", &[]),
+    ];
+    let bytes = crate::webm_build::file(&tracks, &[(1, &[0xAA, 0xBB]), (2, &[0xEE, 0xFF])]);
+    let media = demux_webm(&bytes).expect("a bad AC-3 track is not fatal beside a good one");
+    assert_eq!(media.tracks.len(), 1);
+    assert!(matches!(
+        media.tracks[0].spec.config,
+        CodecConfig::Vp9 { .. }
+    ));
 }
 
 // ---------------------------------------------------------------------------

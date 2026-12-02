@@ -1244,6 +1244,31 @@ impl LlHlsSegmenter {
         self.record_cuts = true;
     }
 
+    /// Start `track_id`'s decode clock at `base` media-timescale ticks instead
+    /// of zero, so a track that starts later than the others keeps that offset
+    /// on the one timeline every track of a programme shares: its first segment's
+    /// `tfdt` (and its first part's) is `base`. Call before the first
+    /// [`push`](Self::push); a no-op for a segmenter that already holds samples.
+    ///
+    /// # Errors
+    /// [`Error::InvalidInput`] when `track_id` is not one of the segmenter's
+    /// tracks.
+    pub fn set_start_decode_time(&mut self, track_id: TrackId, base: u64) -> Result<()> {
+        let held = self.tracks.iter().any(|t| !t.pending.is_empty());
+        let track = self
+            .tracks
+            .iter_mut()
+            .find(|t| t.spec.track_id == track_id)
+            .ok_or(Error::InvalidInput(
+                "set_start_decode_time: unknown track_id",
+            ))?;
+        if !held {
+            track.seg_base_decode = base;
+            track.part_base_decode = base;
+        }
+        Ok(())
+    }
+
     /// Start every track's decode clock at `start` instead of zero: the first
     /// segment's `tfdt` (and its first part's) is `start` in the track's own
     /// timescale, so a run that continues an earlier one (a source reconnect)

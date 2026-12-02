@@ -268,6 +268,7 @@ use crate::media::lame_padding;
 use crate::pipeline::{CodecConfig, DataCarriage, Provenance, Sample, SampleFlags, TrackSpec};
 use broadcast_bitstream::HdrStaticMetadata;
 use broadcast_bitstream::Mpeg2SeqHeader;
+use broadcast_bitstream::MpegAudioFrameHeader;
 use broadcast_bitstream::aac_asc::{
     ADTS_HEADER_SIZE, AudioSpecificConfig, SamplingFrequencyIndex, adts_header_len,
 };
@@ -1050,6 +1051,35 @@ const AUDIO_REANCHOR_THRESHOLD_MS: i128 = 20;
 
 /// Fewest intrinsic sample periods the re-anchor threshold may span.
 const MIN_THRESHOLD_SAMPLE_PERIODS: i128 = 2;
+
+/// The track configuration of an MPEG-1/2 audio stream from its first frame
+/// header; `is_mpeg2` selects the ISO/IEC 13818-3 object type over the
+/// ISO/IEC 11172-3 one.
+///
+/// maxBitrate/avgBitrate (ISO/IEC 14496-1 §7.2.6.6.1) come from the header's
+/// `bitrate_index` (constant-bitrate MPEG audio: both equal the nominal rate),
+/// so `CodecConfig::nominal_bitrate` needs no re-parse (#1162 R2).
+pub(crate) fn mpeg_audio_config(first: &MpegAudioFrameHeader, is_mpeg2: bool) -> CodecConfig {
+    let oti = if is_mpeg2 {
+        OTI_MPEG2_AUDIO
+    } else {
+        OTI_MPEG1_AUDIO
+    };
+    CodecConfig::MpegAudio {
+        esds: EsdsBox::for_stream(
+            AUDIO_ES_ID,
+            oti,
+            STREAM_TYPE_AUDIO,
+            first.bitrate_bps(),
+            first.bitrate_bps(),
+            None,
+        ),
+        layer: first.layer(),
+        channel_count: first.channels(),
+        sample_rate: first.sample_rate(),
+        sample_size: AUDIO_SAMPLE_SIZE_BITS,
+    }
+}
 
 /// Discontinuity threshold for the audio dts/pts anchor (issue B5): a wire PES
 /// timestamp further than this from where the frame-exact accumulator predicts
@@ -3560,35 +3590,10 @@ fn finalize_probe(
                 findings.push(broadcast_bitstream::ParseFinding::lame_tag(0));
             }
             let padding = lame_padding(lame_window).unwrap_or(GaplessTrim::NONE);
-            let sample_rate = first.sample_rate();
-            let timescale = Timescale::try_new(sample_rate).ok()?;
-            let channel_count = first.channels();
+            let timescale = Timescale::try_new(first.sample_rate()).ok()?;
             let samples_per_frame = first.samples_per_frame();
-            let oti = if *is_mpeg2 {
-                OTI_MPEG2_AUDIO
-            } else {
-                OTI_MPEG1_AUDIO
-            };
-            // maxBitrate/avgBitrate (ISO/IEC 14496-1 §7.2.6.6.1) from the
-            // first frame header's `bitrate_index` (constant-bitrate MPEG
-            // audio: both equal the nominal rate), so
-            // `CodecConfig::nominal_bitrate` needs no re-parse (#1162 R2).
-            let esds = EsdsBox::for_stream(
-                AUDIO_ES_ID,
-                oti,
-                STREAM_TYPE_AUDIO,
-                first.bitrate_bps(),
-                first.bitrate_bps(),
-                None,
-            );
             Some((
-                CodecConfig::MpegAudio {
-                    esds,
-                    layer: first.layer(),
-                    channel_count,
-                    sample_rate,
-                    sample_size: AUDIO_SAMPLE_SIZE_BITS,
-                },
+                mpeg_audio_config(&first, *is_mpeg2),
                 timescale,
                 LiveKind::Audio {
                     sample_rate: timescale,
@@ -3657,17 +3662,9 @@ fn finalize_probe(
         ConfigProbe::Ac3 => {
             let start = first_sync_offset::<Ac3Sync>(latest)?;
             let info = Ac3SyncframeInfo::from_es(&latest[start..]).ok()?;
-            let sample_rate = info.sample_rate();
-            let timescale = Timescale::try_new(sample_rate).ok()?;
-            let channel_count = info.channel_count() as u16;
-            let config = info.into_dac3();
+            let timescale = Timescale::try_new(info.sample_rate()).ok()?;
             Some((
-                CodecConfig::Ac3 {
-                    config,
-                    channel_count,
-                    sample_rate,
-                    sample_size: AUDIO_SAMPLE_SIZE_BITS,
-                },
+                ac3_config(&info),
                 timescale,
                 LiveKind::Audio {
                     sample_rate: timescale,
@@ -4320,7 +4317,7 @@ fn eac3_probe_result(
 ) -> Option<(CodecConfig, Timescale, LiveKind)> {
     let verified = matches!(accept, Eac3Accept::ChainVerified | Eac3Accept::BrokenChain);
     let start = first_eac3_independent_offset(latest, verified)?;
-    let mut frames: alloc::vec::Vec<Ec3SyncframeInfo> = match accept {
+    let frames: alloc::vec::Vec<Ec3SyncframeInfo> = match accept {
         Eac3Accept::Anything => Ec3SyncframeInfo::from_es_first_au(&latest[start..]),
         Eac3Accept::ChainVerified => {
             Ec3SyncframeInfo::from_es_first_au_crc_verified(&latest[start..], false)?
@@ -4332,28 +4329,10 @@ fn eac3_probe_result(
             Ec3SyncframeInfo::from_es_first_au_or_broken_chain(&latest[start..])?
         }
     };
-    for f in frames
-        .iter_mut()
-        .filter(|f| f.strmtyp() != EAC3_STRMTYP_DEPENDENT)
-    {
-        if let Some(bsmod) =
-            Ec3SyncframeInfo::first_crc_verified_bsmod(&latest[start..], f.substreamid())
-        {
-            *f = f.with_bsmod(bsmod);
-        }
-    }
-    let info = *frames.first()?;
-    let sample_rate = info.sample_rate();
-    let timescale = Timescale::try_new(sample_rate).ok()?;
-    let channel_count = info.channel_count() as u16;
-    let config = ec3_specific_box_from_syncframes(&frames).ok()?;
+    let config = eac3_config(frames, &latest[start..])?;
+    let timescale = Timescale::try_new(config.audio_sample_rate()?).ok()?;
     Some((
-        CodecConfig::Eac3 {
-            config,
-            channel_count,
-            sample_rate,
-            sample_size: AUDIO_SAMPLE_SIZE_BITS,
-        },
+        config,
         timescale,
         LiveKind::Audio {
             sample_rate: timescale,
@@ -4362,6 +4341,42 @@ fn eac3_probe_result(
             padding: GaplessTrim::NONE,
         },
     ))
+}
+
+/// The AC-3 track configuration (`dac3`) of a stream whose first syncframe is
+/// `info`.
+pub(crate) fn ac3_config(info: &Ac3SyncframeInfo) -> CodecConfig {
+    CodecConfig::Ac3 {
+        config: info.into_dac3(),
+        channel_count: u16::from(info.channel_count()),
+        sample_rate: info.sample_rate(),
+        sample_size: AUDIO_SAMPLE_SIZE_BITS,
+    }
+}
+
+/// The E-AC-3 track configuration (`dec3`) of the access unit whose syncframes
+/// are `frames` and whose bytes are `es`: each independent substream's
+/// `bsmod` is the one the stream's CRC-verified frames carry, when there is
+/// one.
+pub(crate) fn eac3_config(
+    mut frames: alloc::vec::Vec<Ec3SyncframeInfo>,
+    es: &[u8],
+) -> Option<CodecConfig> {
+    for f in frames
+        .iter_mut()
+        .filter(|f| f.strmtyp() != EAC3_STRMTYP_DEPENDENT)
+    {
+        if let Some(bsmod) = Ec3SyncframeInfo::first_crc_verified_bsmod(es, f.substreamid()) {
+            *f = f.with_bsmod(bsmod);
+        }
+    }
+    let info = *frames.first()?;
+    Some(CodecConfig::Eac3 {
+        config: ec3_specific_box_from_syncframes(&frames).ok()?,
+        channel_count: u16::from(info.channel_count()),
+        sample_rate: info.sample_rate(),
+        sample_size: AUDIO_SAMPLE_SIZE_BITS,
+    })
 }
 
 /// Offset of the first *valid* frame header in `data` (a header that parses and

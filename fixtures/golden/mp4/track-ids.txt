@@ -4,6 +4,8 @@ fixtures/dash/init-stream0.m4s: 1x0
 fixtures/dash/init-stream1.m4s: 1x0
 fixtures/flv/aac-7-1.flv: 1x11
 fixtures/flv/av.flv: 1x75 2x131
+fixtures/mkv/ac3.mkv: 1x58
+fixtures/mkv/eac3.mkv: 1x58
 fixtures/mkv/h264-aac.mkv: 1x75 2x131
 fixtures/mkv/hevc-aac.mkv: 1x15 2x25
 fixtures/mkv/vorbis.webm: 1x45
@@ -48,9 +50,9 @@ fixtures/pes/pes-pts-dts-stuffing.ts:
 fixtures/ps/ffmpeg-ac3-dts-with-fake-ac3-sync.ps: 1x50 2x58
 fixtures/ps/ffmpeg-ac3-dts.ps: 1x50 2x58
 fixtures/ps/ffmpeg-h264-noaud.ps: 1x75 2x88
-fixtures/ps/ffmpeg-mpeg2-ps.mpg: 1x5
+fixtures/ps/ffmpeg-mpeg2-ps.mpg: 1x5 2x39
 fixtures/ps/ffmpeg-mpeg2video-2xac3.ps: 1x50 2x58 3x58
-fixtures/ps/ffmpeg-mpeg2video-mp2.ps: 1x25
+fixtures/ps/ffmpeg-mpeg2video-mp2.ps: 1x25 2x39
 fixtures/ps/h264-ac3.ps: 1x75 2x88
 fixtures/scte35/dash/a48/init.mp4: 1x0
 fixtures/scte35/dash/v300/init.mp4: 2x0

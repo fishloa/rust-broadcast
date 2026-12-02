@@ -40,6 +40,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       rust: ${{ steps.classify.outputs.rust }}
+      api: ${{ steps.classify.outputs.api }}
     steps:
       - uses: actions/checkout@v5
       - name: Classify the change set
@@ -51,6 +52,7 @@ jobs:
           set -euo pipefail
           if [ "$EVENT" != "pull_request" ]; then
             echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo "api=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git fetch --no-tags --depth=1 origin "$BASE_SHA"
@@ -754,6 +756,38 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: clippy on pinned stable ${{ env.CANARY_RUST }}
         run: cargo "+$CANARY_RUST" clippy --workspace --all-features --all-targets --locked -- -D warnings
+
+  # Public-API semver check against the latest crates.io release of every
+  # publishable crate the PR touches (and its dependents), with
+  # cargo-semver-checks pinned below. A breaking change passes only when the
+  # manifest version already carries a major-class bump (0.x: a minor bump).
+  # tools/semver-check.sh runs the same thing locally and prints the table.
+  #
+  # NON-BLOCKING UNTIL THE NEXT MAJOR RELEASE: nearly every crate carries
+  # intentional breaking changes against its published version, so this reports
+  # and does not gate. POST-RELEASE SWITCH (docs/RELEASE-AUDIT.md section 4):
+  # delete the `continue-on-error: true` line below and make the job a required
+  # check, so a PR that breaks a published API without the version saying so
+  # fails CI.
+  semver-checks:
+    name: semver-checks (non-blocking until the release)
+    runs-on: ubuntu-24.04
+    needs: changes
+    if: needs.changes.outputs.api == 'true'
+    continue-on-error: true
+    env:
+      SEMVER_CHECKS_VERSION: "0.51.0"
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-semver-checks@0.51.0
+      - name: Fetch the base commit
+        run: git fetch --no-tags --depth=1 origin "$BASE_SHA"
+      - name: semver-checks against crates.io
+        run: tools/semver-check.sh --changed-from "$BASE_SHA"
 
   # Dependency policy (deny.toml): advisories, bans, licenses and sources.
   # Non-blocking on PRs and not a required check; nightly.yml runs the same

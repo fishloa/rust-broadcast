@@ -269,13 +269,12 @@ fn static_mpd_structure_codecs_and_number_duration_math() {
         );
     }
 
-    // mediaPresentationDuration, converted back to (tenth-of-a-second) ticks,
-    // must match the longest track's total duration within one rounded tenth
-    // — the "within rounding" tolerance the xs:duration tenths formatting
-    // introduces.
+    // mediaPresentationDuration covers the longest track (ISO/IEC 23009-1
+    // §5.3.1.2): the longest track's total duration, rounded up to the
+    // millisecond the xs:duration states, never below it.
     let mpd_dur = root.attr("mediaPresentationDuration").unwrap();
-    let tenths = parse_xs_duration_tenths(mpd_dur);
-    let want_tenths = recovered
+    let millis = parse_xs_duration_millis(mpd_dur);
+    let want_millis = recovered
         .iter()
         .map(|(&track_id, (durations, _))| {
             let ts = media
@@ -287,27 +286,25 @@ fn static_mpd_structure_codecs_and_number_duration_math() {
                 .timescale
                 .get() as u64;
             let total: u64 = durations.iter().sum();
-            (total * 10 + ts / 2) / ts
+            (total * 1000).div_ceil(ts)
         })
         .max()
         .unwrap();
-    assert!(
-        tenths.abs_diff(want_tenths) <= 1,
-        "mediaPresentationDuration {mpd_dur} ({tenths} tenths) must match the derived \
-         total ({want_tenths} tenths) within rounding"
+    assert_eq!(
+        millis, want_millis,
+        "mediaPresentationDuration {mpd_dur} must be the longest track's total, rounded up"
     );
 }
 
-/// Parse `PT<seconds>.<tenth>S` back into whole tenths of a second.
-fn parse_xs_duration_tenths(s: &str) -> u64 {
+fn parse_xs_duration_millis(s: &str) -> u64 {
     let inner = s
         .strip_prefix("PT")
         .and_then(|s| s.strip_suffix('S'))
         .unwrap_or_else(|| panic!("not an xs:duration seconds value: {s}"));
     let (whole, frac) = inner.split_once('.').unwrap_or((inner, "0"));
     let whole: u64 = whole.parse().unwrap();
-    let frac: u64 = frac.parse().unwrap();
-    whole * 10 + frac
+    let frac = format!("{frac:0<3}");
+    whole * 1000 + frac[..3].parse::<u64>().unwrap()
 }
 
 // ---------------------------------------------------------------------------
