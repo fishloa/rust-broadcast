@@ -3,7 +3,8 @@
 use broadcast_core::{Parse, Serialize};
 use isobmff::ac3::{Ac3SpecificBox, Ec3SpecificBox};
 use isobmff::av1::Av1ConfigurationBox;
-use isobmff::box_types::BOX_HEADER_MIN_SIZE;
+use isobmff::box_types::{BOX_HEADER_MIN_SIZE, FULLBOX_EXTRA_SIZE};
+use isobmff::cenc::TrackEncryptionBox;
 use isobmff::dts::DtsSpecificBox;
 use isobmff::{AVCConfigurationBox, HEVCConfigurationBox, VvcConfigurationBox};
 use isobmff::flac::FlacSpecificBox;
@@ -99,6 +100,15 @@ fuzz_target!(|data: &[u8]| {
             .ok()
             .and_then(|parsed| parsed.try_to_bytes().ok()),
     );
+    if let Some((&version, rest)) = body.split_first() {
+        box_body_rewrites_exactly(
+            rest,
+            BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE,
+            TrackEncryptionBox::parse_body(rest, version % 2)
+                .ok()
+                .and_then(|parsed| parsed.try_to_bytes().ok()),
+        );
+    }
     body_keeps_its_tail::<Ac3SpecificBox>(body, tail);
     body_keeps_its_tail::<Ec3SpecificBox>(body, tail);
     body_keeps_its_tail::<DtsSpecificBox>(body, tail);

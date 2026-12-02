@@ -18,7 +18,8 @@
 //!    than the saturating width conversion `try_from(..).unwrap_or(T::MAX)`;
 //! 4. an `Option` struct field named `max_*`/`*_limit`/`*_cap`/`*_timeout`, or
 //!    whose doc says unlimited, unbounded, no limit or forever (an optional
-//!    limit: `None` must not mean "no bound");
+//!    limit: `None` must not mean "no bound"), and a `with_*`/`set_*` setter named
+//!    `max_*`/`*_limit`/`*_cap`/`*_timeout` taking an `Option<..>`;
 //! 5. `.unwrap_or(<literal>)`, `.unwrap_or(Duration::from_*(..))` and a
 //!    `Duration::from_{secs,millis,micros,nanos}(<literal>)` outside a `const`
 //!    whose doc comment cites a specification.
@@ -448,6 +449,39 @@ fn detect_option_fields(src: &Source, hits: &mut Vec<Hit>) {
     }
 }
 
+fn detect_option_setters(src: &Source, hits: &mut Vec<Hit>) {
+    for (i, line) in src.code.iter().enumerate() {
+        let t = line.trim();
+        let Some(rest) = t
+            .strip_prefix("pub fn with_")
+            .or_else(|| t.strip_prefix("pub fn set_"))
+        else {
+            continue;
+        };
+        let name: String = rest
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        if !(name.starts_with("max_") || ends_with_any(&name, OPTIONAL_FIELD_SUFFIXES)) {
+            continue;
+        }
+        let mut signature = String::new();
+        for l in src.code[i..].iter().take(MAX_CHAIN_LINES) {
+            signature.push_str(l.trim());
+            if l.contains('{') || l.contains(';') {
+                break;
+            }
+        }
+        if signature.contains("Option<") {
+            hits.push(Hit {
+                line: i + 1,
+                kind: KIND_OPTION,
+                text: src.docs[i].trim().to_string(),
+            });
+        }
+    }
+}
+
 fn in_cited_const(src: &Source, line: usize) -> bool {
     for back in 0..=4 {
         let Some(i) = (line - 1).checked_sub(back) else {
@@ -504,6 +538,7 @@ pub fn detect(text: &str) -> Vec<Hit> {
     detect_consts(&src, &mut hits);
     detect_sentinels(&src, &mut hits);
     detect_option_fields(&src, &mut hits);
+    detect_option_setters(&src, &mut hits);
     detect_literal_timings(&src, &mut hits);
     hits.sort_by_key(|h| (h.line, h.kind));
     hits.dedup();
@@ -708,6 +743,30 @@ fn detector_optional_limit_field() {
             .is_empty()
     );
     assert!(kinds("fn f(max_loops: Option<u32>) {}\n").is_empty());
+}
+
+#[test]
+fn detector_optional_limit_setter() {
+    assert_eq!(
+        kinds(
+            "impl A {\n    pub fn with_max_resync_bytes(mut self, w: Option<NonZeroUsize>) -> Self {\n        self\n    }\n}\n"
+        ),
+        [KIND_OPTION]
+    );
+    assert_eq!(
+        kinds(
+            "impl A {\n    pub fn with_max_resync_bytes(\n        mut self,\n        w: Option<u64>,\n    ) -> Self {\n        self\n    }\n}\n"
+        ),
+        [KIND_OPTION]
+    );
+    assert!(
+        kinds("impl A {\n    pub fn with_max_resync_bytes(mut self, w: NonZeroUsize) -> Self {\n        self\n    }\n}\n")
+            .is_empty()
+    );
+    assert!(
+        kinds("impl A {\n    pub fn with_name(mut self, n: Option<String>) -> Self {\n        self\n    }\n}\n")
+            .is_empty()
+    );
 }
 
 #[test]

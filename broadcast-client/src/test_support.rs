@@ -457,6 +457,7 @@ pub(crate) fn rtmp_play_bounds() -> crate::bounds::RtmpPlayBounds {
         chunk_size: 4096,
         window_ack_size: 2_500_000,
         play_buffer: Duration::from_secs(3),
+        flv_max_resync_bytes: core::num::NonZeroUsize::MAX,
     }
 }
 

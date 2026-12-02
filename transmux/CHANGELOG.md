@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `StreamingFlvDemux::new` and `strict` take a `FlvDemuxLimits { amf0, max_resync_bytes }` (a `NonZeroUsize`) in place of `Amf0Limits`, and `with_max_resync_bytes(Option<NonZeroUsize>)` is deleted: the scan behind a damaged header had no bound by default. The `transmux` CLI examines at most 1 MiB per feed (#4648).
 - `Severity` gains `Info`. The CMAF checks only some writers follow are `Info`, worded as the validator's reading: `init.cmf2.edit-list`, `media.cmf2.trun-version`, `media.cmf2.sample-duration`, `media.cmf2.sample-size`, `media.cmf2.sample-flags` (were `Error`), `media.styp.missing` and `media.moof.multi-traf` (were `Warning`). `track.tfdt.discontinuity` is an `Error` only for an overlap (14496-12:2026 8.8.12.1) and a `Warning` for a gap. The `init.ftyp.cmaf-segment-brand`, `init.ftyp.cmaf-minor-version` and `media.styp.cmaf-minor-version` checks are removed with `isobmff`'s brand findings. No check cites ISO/IEC 23000-19 any more: the text is not held, and `media.tfhd.default-base-is-moof`, `media.sample.non-sync-first` and `media.tfdt.missing` cite DASH-IF IOP v4.3 and the writers' evidence (`private/specs-verified/de-facto/isobmff/cmaf.md`) (#4548, #4649).
 
 ### Fixed

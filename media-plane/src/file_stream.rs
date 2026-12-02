@@ -141,8 +141,8 @@ pub struct FileStreamLimits {
     pub ts: TsDemuxLimits,
     /// The Program Stream stage's hostile-input bounds.
     pub ps: PsDemuxLimits,
-    /// The AMF0 bounds the FLV stage reads an `onMetaData` body under.
-    pub flv: rtmp_runtime::amf0::Amf0Limits,
+    /// The FLV stage's bounds.
+    pub flv: transmux::FlvDemuxLimits,
 }
 
 /// One input to [`StreamingFileSession`]: the next file bytes, or the end of
