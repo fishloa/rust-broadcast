@@ -4836,6 +4836,76 @@ mod tests {
     }
 
     #[test]
+    fn an_srt_input_and_push_take_socket_options_as_sibling_keys() {
+        let json = r#"{
+            "routes": [
+                {
+                    "name": "cam-srt",
+                    "input": { "type": "srt", "listen": "127.0.0.1:9000", "recv_buffer_bytes": 4194304 },
+                    "outputs": [
+                        { "srt_push": { "url": "srt://127.0.0.1:9001", "recv_buffer_bytes": 2097152, "reuse_address": true } }
+                    ]
+                }
+            ]
+        }"#;
+        let cfg: Config = serde_json::from_str(json).unwrap();
+        cfg.validate().unwrap();
+        let InputSpec::Srt { socket, .. } = &cfg.routes[0].input else {
+            panic!("expected InputSpec::Srt");
+        };
+        let options = socket
+            .to_srt_options(ConfigField::RoutesInputRecvBufferBytes)
+            .unwrap();
+        assert_eq!(options.recv_buffer_bytes, NonZeroU32::new(4_194_304));
+        let OutputKind::SrtPush { socket, .. } = &cfg.routes[0].outputs[0] else {
+            panic!("expected OutputKind::SrtPush");
+        };
+        let options = socket
+            .to_srt_options(ConfigField::RoutesOutputsRecvBufferBytes)
+            .unwrap();
+        assert_eq!(options.recv_buffer_bytes, NonZeroU32::new(2_097_152));
+        assert!(options.reuse_address);
+    }
+
+    #[test]
+    fn an_srt_config_that_omits_the_socket_options_leaves_the_system_defaults() {
+        let json = r#"{
+            "routes": [
+                {
+                    "name": "cam-srt",
+                    "input": { "type": "srt", "listen": "127.0.0.1:9000" },
+                    "outputs": [ { "srt_push": { "url": "srt://127.0.0.1:9001" } } ]
+                }
+            ]
+        }"#;
+        let cfg: Config = serde_json::from_str(json).unwrap();
+        cfg.validate().unwrap();
+        let InputSpec::Srt { socket, .. } = &cfg.routes[0].input else {
+            panic!("expected InputSpec::Srt");
+        };
+        assert_eq!(
+            socket
+                .to_srt_options(ConfigField::RoutesInputRecvBufferBytes)
+                .unwrap(),
+            broadcast_net::net::UdpOptions::new()
+        );
+    }
+
+    #[test]
+    fn an_srt_socket_refuses_a_multicast_interface_and_a_zero_buffer() {
+        for key in [
+            r#""multicast_interface": "192.168.1.10""#,
+            r#""recv_buffer_bytes": 0"#,
+        ] {
+            let json = format!(
+                r#"{{ "routes": [ {{ "name": "x", "input": {{ "type": "srt", "remote": "h:9000", {key} }} }} ] }}"#
+            );
+            let cfg: Config = serde_json::from_str(&json).unwrap();
+            assert!(cfg.validate().is_err(), "{key} must be refused");
+        }
+    }
+
+    #[test]
     fn parses_json_config_with_udp_socket_options() {
         // SP1.6: the flattened socket options are sibling keys on the input.
         let json = r#"{

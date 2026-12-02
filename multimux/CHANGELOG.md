@@ -15,6 +15,9 @@
 - The catch-up live tail no longer passes `dvr-runtime` a segment start built from 90 kHz ticks read as nanoseconds; `LiveSegment` carries no start (see `dvr-runtime`'s changelog).
 ### Breaking
 
+- `InputSpec::Srt` and `OutputKind::SrtPush` gain a `socket: UdpSocketSpec` field (flattened, so the JSON keys `recv_buffer_bytes`, `reuse_address` and `reuse_port` sit beside the others); a config that omits them leaves every socket option at the system's value, as before. `multicast_interface` is refused on an SRT socket. A constructor or exhaustive pattern for either variant needs the new field. `SrtRoute::with_udp_options` and `SrtTransportConfig::with_udp` carry it. `ConfigField::RoutesOutputsRecvBufferBytes` names the push key in an error. The listener and the push log the receive buffer requested and the one the kernel granted when they bind (#4664).
+- The SRT caller input now applies its socket options: the datagram socket a broadcast-client session asks for with `UdpConnect` is bound through `broadcast_net::udp_bind` with the session's `UdpOptions`, merged over the route's (before, `UdpConnect`'s options were ignored). `UdpSocketSpec` is `Serialize` (#4664).
+
 - The `tls` feature no longer depends on `tokio-rustls` directly: `rtsps://` sources use `rtsp_runtime::tls`.
 - `output::whep::{run_whep_with_tracker, run_whep_on_probed_with_limits}` are crate-private; `run_whep_on`, `run_whep_on_probed`, `WhepProbes`, `IceCounters`, `WhepLimits` and `source::whip::WhipRouteShared` exist only under the non-default `test-hooks` feature. `ingest_golden`, `test_seam` and every `*_for_test` function were already behind `test-seams`/`test-hooks`.
 - `multimux::broadcast_auth` is no longer re-exported: a crate that registers an `AuthFactory` depends on `broadcast-auth` itself.

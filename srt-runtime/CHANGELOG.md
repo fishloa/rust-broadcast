@@ -6,11 +6,17 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The effective receive buffer is observable: `SrtListener::recv_buffer_size` and `SrtSocket::recv_buffer_size` return the `SO_RCVBUF` the kernel granted, which can differ from the request (#4664).
+
 ### Fixed
 
 - The tokio adapter stamped each payload with the time its driver loop last woke, not the time the application handed it over, so a payload sent while the loop waited carried a send time up to the wait (10 ms idle, far more on a stalled host) in the past. The receiver's TSBPD then released it early or, with TLPKTDROP negotiated, dropped it as too late (#4643).
 
 ### Breaking
+
+- `io::SrtSocketConfig::new(handshake, io, udp)` takes the socket options as a required `broadcast_net::net::UdpOptions` (new public field `udp`, setter `with_udp`), applied to every socket the adapter binds in `SrtListener::bind`, `SrtSocket::connect`, `connect_from`, `rendezvous` (before, the sockets had the system's defaults and no receive buffer could be set); pass `UdpOptions::new()` to keep that. `connect_from_socket` and `rendezvous_from_socket` keep taking a socket the caller built, unchanged. `SrtListener::bind` resolves its address once (the first one) and binds it with `socket2`, so it no longer tries each resolved address in turn. The `tokio` feature enables `broadcast-net/socket2` (#4664).
 
 - `EncryptionKeyField::Reserved` carries a `broadcast_core::reserved::FieldValue<2>` instead of a `u8`: a value the field cannot hold is refused when the arm is built, and `to_bits` no longer masks one into a different value. Build the arm with `EncryptionKeyField::from_u8`/`from_bits` or `FieldValue::try_new` (#4632). The `serde` feature enables `broadcast-core/serde`.
 - `Link`, `CallerLink` and `FileCc` take the caller's clock as `broadcast_core::stage::Instant` (`Link::new`, `connect`, `on_datagram`, `on_owned_datagram`, `poll`, `poll_io`, `flush`, `send`, `shutdown_datagram`, `next_paced_send_wait`, `FileCc::on_ack`) instead of `now_us: u64`; `next_deadline_us(now_us) -> Option<u64>` is `next_deadline(now) -> Option<Instant>`, `Link::next_ack_us` is `next_ack` (`Option<Instant>`), `Link::epoch_us` is `epoch` (`Instant`), and `arq::Receiver::next_timeout` is `next_deadline`. `FileCc::on_ack` takes its clock last.

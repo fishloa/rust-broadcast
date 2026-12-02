@@ -24,11 +24,14 @@
 
 use std::io::ErrorKind;
 use std::net::{SocketAddr, UdpSocket};
+use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use test_fixtures::process::KillOnDrop;
 
+use broadcast_net::net::UdpOptions;
+use broadcast_net::udp_bind;
 use srt_runtime::handshake_sm::HandshakeConfig;
 use srt_runtime::io::{SrtListener, SrtSocket, SrtSocketConfig};
 use srt_runtime::packet::{ControlPacket, SRT_HEADER_LEN, SrtPacket};
@@ -45,6 +48,24 @@ const PAYLOAD_LEN: usize = 256;
 /// First byte of a synchronisation datagram (never the first byte of a
 /// numbered chunk, whose first four bytes are a big-endian index < 2^24).
 const SYNC_MARKER: u8 = 0xFF;
+/// Receive buffer every socket this file owns asks for: a thousand 256-byte
+/// payloads plus their per-datagram kernel overhead fit with room to spare, so
+/// the kernel never drops what the loss pattern did not choose to drop. The
+/// kernel may grant less (or, on Linux, double it); the granted sizes are in
+/// every failure message.
+const RECV_BUFFER_BYTES: u32 = 4 * 1024 * 1024;
+
+fn udp_options() -> UdpOptions {
+    UdpOptions::new().with_recv_buffer_bytes(NonZeroU32::new(RECV_BUFFER_BYTES).unwrap())
+}
+
+fn bind_sized(what: &str) -> (UdpSocket, usize) {
+    let socket = udp_bind::bind_udp("127.0.0.1:0".parse().unwrap(), &udp_options())
+        .unwrap_or_else(|e| panic!("bind {what}: {e}"));
+    socket.set_nonblocking(false).unwrap();
+    let granted = udp_bind::recv_buffer_size(&socket).unwrap();
+    (socket, granted)
+}
 
 fn chunk(index: u32) -> Vec<u8> {
     let mut c: Vec<u8> = (0..PAYLOAD_LEN)
@@ -85,6 +106,7 @@ struct Relay {
     /// relay: how far libsrt has got reading the feed.
     chunks_seen: Arc<AtomicU32>,
     trace: Arc<Mutex<Vec<String>>>,
+    recv_buffers: String,
     stop: Arc<AtomicBool>,
     threads: Vec<std::thread::JoinHandle<()>>,
 }
@@ -103,10 +125,14 @@ fn push_trace(trace: &Mutex<Vec<String>>, started: std::time::Instant, line: &st
 
 impl Relay {
     fn trace(&self) -> String {
-        self.trace
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .join("\n")
+        format!(
+            "{}\n{}",
+            self.recv_buffers,
+            self.trace
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .join("\n")
+        )
     }
 
     fn spawn(
@@ -115,8 +141,12 @@ impl Relay {
         backward_drop: impl Fn(&SrtPacket<'_>) -> bool + Send + 'static,
         blackhole: Option<u32>,
     ) -> Self {
-        let front = Arc::new(UdpSocket::bind("127.0.0.1:0").expect("bind front"));
-        let back = Arc::new(UdpSocket::bind("127.0.0.1:0").expect("bind back"));
+        let (front, front_granted) = bind_sized("front");
+        let (back, back_granted) = bind_sized("back");
+        let (front, back) = (Arc::new(front), Arc::new(back));
+        let recv_buffers = format!(
+            "relay SO_RCVBUF requested {RECV_BUFFER_BYTES}, granted front {front_granted} back {back_granted}"
+        );
         back.connect(server).expect("connect back");
         let poll = Some(Duration::from_millis(100));
         front.set_read_timeout(poll).unwrap();
@@ -256,6 +286,7 @@ impl Relay {
             oversize_dropped,
             chunks_seen,
             trace,
+            recv_buffers,
             stop,
             threads: vec![forward, backward],
         }
@@ -308,7 +339,7 @@ async fn libsrt_listener_naks_are_served_by_our_sender() {
             format!("127.0.0.1:{}", relay.front_port)
                 .parse::<SocketAddr>()
                 .unwrap(),
-            SrtSocketConfig::new(crate::without_tlpktdrop(), crate::io_support::io_config(), broadcast_net::net::UdpOptions::new()),
+            SrtSocketConfig::new(crate::without_tlpktdrop(), crate::io_support::io_config(), udp_options()),
         )
         .await
         .expect("connect through the relay");
@@ -349,9 +380,9 @@ async fn libsrt_listener_naks_are_served_by_our_sender() {
 }
 
 /// Datagrams fed to libsrt's `udp://` source between two checks that it has
-/// read them: its socket keeps the default kernel receive buffer (about 200 kB
-/// on Linux, a few hundred datagrams), and a datagram arriving to a full buffer
-/// is lost before libsrt ever sees it.
+/// read them. That socket belongs to libsrt, so this file cannot size it: the
+/// feed is paced instead, and a datagram arriving to its full buffer would be
+/// lost before libsrt ever saw it.
 const FEED_BATCH: u32 = 100;
 
 async fn relay_reaches(relay: &Relay, chunks: u32) {
@@ -407,8 +438,9 @@ async fn feed_and_collect(
             let received = tokio::time::timeout(Duration::from_secs(20), receiver.recv()).await;
             let diagnostics = || {
                 format!(
-                    "our stats {:?}; libsrt sent chunks up to {}; relay dropped fwd {} back {}; libsrt stderr:\n{}\nrelay trace:\n{}",
+                    "our stats {:?}; our SO_RCVBUF requested {RECV_BUFFER_BYTES}, granted {:?}; libsrt sent chunks up to {}; relay dropped fwd {} back {}; libsrt stderr:\n{}\nrelay trace:\n{}",
                     receiver.stats(),
+                    receiver.recv_buffer_size(),
                     relay.chunks_seen.load(Ordering::Relaxed),
                     relay.forward_dropped.load(Ordering::Relaxed),
                     relay.backward_dropped.load(Ordering::Relaxed),
@@ -447,11 +479,7 @@ async fn our_listener_behind_a_relay(
 ) -> (SrtSocket, Relay, KillOnDrop, u16) {
     let mut listener = SrtListener::bind(
         "127.0.0.1:0".parse::<SocketAddr>().unwrap(),
-        SrtSocketConfig::new(
-            config,
-            crate::io_support::io_config(),
-            broadcast_net::net::UdpOptions::new(),
-        ),
+        SrtSocketConfig::new(config, crate::io_support::io_config(), udp_options()),
     )
     .await
     .expect("bind");

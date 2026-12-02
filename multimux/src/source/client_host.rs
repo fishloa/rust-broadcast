@@ -1027,6 +1027,27 @@ mod tests {
     use super::*;
     use crate::route::RouteConfig;
     use broadcast_client::ErrorKind;
+    use std::num::NonZeroU32;
+
+    #[tokio::test]
+    async fn a_connected_datagram_socket_applies_the_session_s_socket_options() {
+        let peer = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let port = peer.local_addr().unwrap().port();
+        let mut granted = Vec::new();
+        for request in [128 * 1024u32, 512 * 1024] {
+            let options = broadcast_net::net::UdpOptions::new()
+                .with_recv_buffer_bytes(NonZeroU32::new(request).unwrap());
+            let socket = UdpHost::default()
+                .connect("127.0.0.1", port, options)
+                .await
+                .unwrap();
+            granted.push(broadcast_net::udp_bind::recv_buffer_size(&socket).unwrap());
+        }
+        assert!(
+            granted[1] > granted[0],
+            "asked 131072 then 524288: granted {granted:?}"
+        );
+    }
 
     #[test]
     fn a_config_the_session_refuses_is_the_route_config_error_with_its_field() {
