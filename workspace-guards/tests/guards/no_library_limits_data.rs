@@ -285,7 +285,7 @@ pub const TABLE: &[Crate] = &[
     Crate {
         name: "dvb-t2mi",
         app_paths: &[],
-        allow: &[("src/pump.rs", "const RAW_HUNT_CAP: usize = 8202 * 4;", DEBT)],
+        allow: &[],
     },
     Crate {
         name: "dvb-bbframe",
