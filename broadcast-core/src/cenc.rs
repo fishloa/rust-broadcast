@@ -35,10 +35,23 @@ const SCHEME_CENC: [u8; FOURCC_LEN] = *b"cenc";
 /// protection scheme, as it appears in `schm.scheme_type`.
 const SCHEME_CBCS: [u8; FOURCC_LEN] = *b"cbcs";
 
-/// A CENC protection scheme (`schm.scheme_type`) — ISO/IEC 23001-7 §4.
+/// Four-CC identifying the `cens` (AES-128 pattern counter, CTR) protection
+/// scheme, as it appears in `schm.scheme_type`.
+const SCHEME_CENS: [u8; FOURCC_LEN] = *b"cens";
+
+/// Four-CC identifying the `cbc1` (AES-128 full-block cipher-block-chaining)
+/// protection scheme, as it appears in `schm.scheme_type`.
+const SCHEME_CBC1: [u8; FOURCC_LEN] = *b"cbc1";
+
+/// A CENC protection scheme (`schm.scheme_type`).
 ///
-/// `#[non_exhaustive]`: ISO/IEC 23001-7 also defines `cens` and `cbc1`, which
-/// this workspace does not implement yet; adding one must stay additive.
+/// The four schemes are `cenc`, `cens`, `cbc1` and `cbcs`. Their cipher rules
+/// are verified against MPEG's file-format conformance files and two
+/// independent tools, not against a held page of ISO/IEC 23001-7; the evidence
+/// is recorded in `private/specs-verified/de-facto/isobmff/cenc.md`.
+///
+/// `#[non_exhaustive]`: the 2023 edition registers further identifiers (`sve1`),
+/// which this workspace holds untyped; adding one must stay additive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -47,6 +60,10 @@ pub enum CencScheme {
     Cenc,
     /// `cbcs` — AES-128 pattern cipher-block-chaining mode.
     Cbcs,
+    /// `cens` — AES-128 counter (CTR) mode over a crypt/skip block pattern.
+    Cens,
+    /// `cbc1` — AES-128 cipher-block-chaining mode over whole blocks, no pattern.
+    Cbc1,
 }
 
 impl CencScheme {
@@ -55,6 +72,8 @@ impl CencScheme {
         match self {
             CencScheme::Cenc => "cenc",
             CencScheme::Cbcs => "cbcs",
+            CencScheme::Cens => "cens",
+            CencScheme::Cbc1 => "cbc1",
         }
     }
 
@@ -64,15 +83,19 @@ impl CencScheme {
         match self {
             CencScheme::Cenc => SCHEME_CENC,
             CencScheme::Cbcs => SCHEME_CBCS,
+            CencScheme::Cens => SCHEME_CENS,
+            CencScheme::Cbc1 => SCHEME_CBC1,
         }
     }
 
     /// Map a `schm.scheme_type` four-CC to a known scheme, or `None` if it is
-    /// one this workspace does not implement (e.g. `cens`/`cbc1`).
+    /// one this workspace does not type (e.g. `sve1`).
     pub fn from_four_cc(four_cc: &[u8; FOURCC_LEN]) -> Option<Self> {
         match *four_cc {
             SCHEME_CENC => Some(CencScheme::Cenc),
             SCHEME_CBCS => Some(CencScheme::Cbcs),
+            SCHEME_CENS => Some(CencScheme::Cens),
+            SCHEME_CBC1 => Some(CencScheme::Cbc1),
             _ => None,
         }
     }
@@ -85,54 +108,45 @@ mod tests {
     use super::*;
     use alloc::string::ToString;
 
+    const ALL: [CencScheme; 4] = [
+        CencScheme::Cenc,
+        CencScheme::Cens,
+        CencScheme::Cbc1,
+        CencScheme::Cbcs,
+    ];
+
     #[test]
     fn name_matches_the_spec_token() {
         assert_eq!(CencScheme::Cenc.name(), "cenc");
+        assert_eq!(CencScheme::Cens.name(), "cens");
+        assert_eq!(CencScheme::Cbc1.name(), "cbc1");
         assert_eq!(CencScheme::Cbcs.name(), "cbcs");
     }
 
     #[test]
     fn display_delegates_to_name() {
-        assert_eq!(CencScheme::Cenc.to_string(), "cenc");
-        assert_eq!(CencScheme::Cbcs.to_string(), "cbcs");
-    }
-
-    #[test]
-    fn four_cc_constants_map_to_their_schemes() {
-        assert_eq!(
-            CencScheme::from_four_cc(&SCHEME_CENC),
-            Some(CencScheme::Cenc)
-        );
-        assert_eq!(
-            CencScheme::from_four_cc(&SCHEME_CBCS),
-            Some(CencScheme::Cbcs)
-        );
+        for scheme in ALL {
+            assert_eq!(scheme.to_string(), scheme.name());
+        }
     }
 
     #[test]
     fn four_cc_round_trips() {
-        assert_eq!(CencScheme::Cenc.to_four_cc(), SCHEME_CENC);
-        assert_eq!(CencScheme::Cbcs.to_four_cc(), SCHEME_CBCS);
-        for scheme in [CencScheme::Cenc, CencScheme::Cbcs] {
+        for scheme in ALL {
             assert_eq!(CencScheme::from_four_cc(&scheme.to_four_cc()), Some(scheme));
         }
     }
 
     #[test]
     fn four_cc_is_the_name_bytes() {
-        // The `schm` four-CC and the spec token are the same four characters —
-        // a mismatch would mean one of the two tables drifted.
-        assert_eq!(SCHEME_CENC.as_slice(), CencScheme::Cenc.name().as_bytes());
-        assert_eq!(SCHEME_CBCS.as_slice(), CencScheme::Cbcs.name().as_bytes());
+        for scheme in ALL {
+            assert_eq!(scheme.to_four_cc().as_slice(), scheme.name().as_bytes());
+        }
     }
 
     #[test]
-    fn unimplemented_schemes_are_rejected_not_guessed() {
-        // `cens`/`cbc1` are real ISO/IEC 23001-7 schemes this workspace does
-        // not implement: they must return None, never silently map to a
-        // scheme with different crypto.
-        assert_eq!(CencScheme::from_four_cc(b"cens"), None);
-        assert_eq!(CencScheme::from_four_cc(b"cbc1"), None);
+    fn unregistered_schemes_are_rejected_not_guessed() {
+        assert_eq!(CencScheme::from_four_cc(b"sve1"), None);
         assert_eq!(CencScheme::from_four_cc(b"\0\0\0\0"), None);
     }
 }

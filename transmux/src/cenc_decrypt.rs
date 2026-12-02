@@ -209,9 +209,6 @@ impl CencDecryptStage {
         match spec.protection.take() {
             Some(protection) => {
                 let scheme = protection.scheme;
-                if !matches!(scheme, CencScheme::Cenc | CencScheme::Cbcs) {
-                    return Err(Error::UnsupportedCencScheme { scheme });
-                }
                 let key = if protection.tenc.default_is_protected == 0 {
                     None
                 } else {
@@ -400,8 +397,21 @@ fn decrypt_sample(
     cenc_crypto::validate_sample_decrypt(scheme, &effective, &iv, &subsamples, sample.data.len())?;
     cenc_crypto::rewrite_in_place(&mut sample.data, |buf| match scheme {
         CencScheme::Cenc => cenc_crypto::apply_ctr(&iv, &key, &subsamples, buf),
+        CencScheme::Cens => cenc_crypto::apply_ctr_pattern(
+            &iv,
+            &key,
+            (
+                effective.default_crypt_byte_block,
+                effective.default_skip_byte_block,
+            ),
+            &subsamples,
+            buf,
+        ),
         CencScheme::Cbcs => {
             cenc_crypto::cbcs_sample(&effective, &iv, &subsamples, &key, buf, CbcsOp::Decrypt)
+        }
+        CencScheme::Cbc1 => {
+            cenc_crypto::cbc1_sample(&iv, &subsamples, &key, buf, CbcsOp::Decrypt)
         }
         other => Err(Error::UnsupportedCencScheme { scheme: other }),
     })?;

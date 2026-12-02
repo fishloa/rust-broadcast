@@ -242,6 +242,29 @@ pub(crate) fn apply_ctr(
     subsamples: &[SubSampleEntry],
     data: &mut [u8],
 ) -> Result<()> {
+    apply_ctr_pattern(iv, key, (0, 0), subsamples, data)
+}
+
+/// Apply the `cens` pattern counter cipher to one sample's bytes in place, or
+/// the `cenc` full-range cipher when `pattern` is `(0, 0)`. Symmetric.
+///
+/// Within each subsample's protected range (or the whole sample when
+/// `subsamples` is empty) `crypt_byte_block` 16-byte blocks are keystreamed
+/// then `skip_byte_block` blocks are left clear, repeating; the pattern
+/// restarts at the start of every subsample's protected range. The counter
+/// advances only over the blocks that are encrypted, so one cipher instance
+/// spans the sample and skipped blocks never consume keystream. A trailing
+/// partial block inside a crypt run is keystreamed too (counter mode needs no
+/// padding); one inside a skip run stays clear.
+///
+/// Layout evidence: `private/specs-verified/de-facto/isobmff/cenc.md`.
+pub(crate) fn apply_ctr_pattern(
+    iv: &[u8],
+    key: &[u8; KEY_LEN],
+    pattern: (u8, u8),
+    subsamples: &[SubSampleEntry],
+    data: &mut [u8],
+) -> Result<()> {
     if iv.is_empty() {
         return Err(Error::InvalidInput(
             "cenc (AES-CTR) sample has no per-sample IV: an all-zero counter block would reuse \
@@ -250,9 +273,7 @@ pub(crate) fn apply_ctr(
         ));
     }
     check_iv_len(iv.len())?;
-    // Validate the whole subsample map before touching a byte, so a malformed
-    // map cannot leave a half-keystreamed sample behind (see
-    // `rewrite_in_place`'s contract and `validate_subsample_map`).
+    check_ctr_pattern(pattern)?;
     if !subsamples.is_empty() {
         validate_subsample_map(subsamples, data.len())?;
     }
@@ -263,24 +284,43 @@ pub(crate) fn apply_ctr(
     let mut cipher = Aes128Ctr::new(key.into(), (&counter).into());
 
     if subsamples.is_empty() {
-        // Whole-sample encryption: the entire sample is one protected range.
-        cipher.apply_keystream(data);
+        ctr_range(&mut cipher, pattern, data);
         return Ok(());
     }
 
-    // Walk the subsample map, keystreaming only the protected ranges. The
-    // CTR counter advances continuously across the protected bytes (the
-    // clear bytes are skipped, never counted), so a single cipher instance
-    // spans the whole sample. Every range below is already proven in bounds
-    // by `validate_subsample_map`, so this loop cannot fail or panic.
     let mut offset = 0usize;
     for sub in subsamples {
         offset += sub.bytes_of_clear_data as usize;
         let end = offset + sub.bytes_of_protected_data as usize;
-        cipher.apply_keystream(&mut data[offset..end]);
+        ctr_range(&mut cipher, pattern, &mut data[offset..end]);
         offset = end;
     }
     Ok(())
+}
+
+fn check_ctr_pattern(pattern: (u8, u8)) -> Result<()> {
+    if pattern.0 == 0 && pattern.1 != 0 {
+        return Err(Error::InvalidInput(
+            "cens pattern crypt_byte_block=0 with nonzero skip leaves data unprotected",
+        ));
+    }
+    Ok(())
+}
+
+fn ctr_range(cipher: &mut Aes128Ctr, pattern: (u8, u8), range: &mut [u8]) {
+    let (crypt_blocks, skip_blocks) = pattern;
+    if skip_blocks == 0 {
+        cipher.apply_keystream(range);
+        return;
+    }
+    let crypt_len = usize::from(crypt_blocks) * KEY_LEN;
+    let skip_len = usize::from(skip_blocks) * KEY_LEN;
+    let mut offset = 0usize;
+    while offset < range.len() {
+        let end = offset.saturating_add(crypt_len).min(range.len());
+        cipher.apply_keystream(&mut range[offset..end]);
+        offset = end.saturating_add(skip_len);
+    }
 }
 
 /// Run every content-dependent check the decrypt path would perform for one
@@ -336,6 +376,26 @@ pub(crate) fn validate_sample_decrypt(
                 ));
             }
             resolve_cbcs_iv(iv, tenc)?;
+            if !subsamples.is_empty() {
+                validate_subsample_map(subsamples, data_len)?;
+            }
+            Ok(())
+        }
+        CencScheme::Cens => {
+            if iv.is_empty() {
+                return Err(Error::InvalidInput(
+                    "cens (AES-CTR) sample has no per-sample IV",
+                ));
+            }
+            check_iv_len(iv.len())?;
+            check_ctr_pattern((tenc.default_crypt_byte_block, tenc.default_skip_byte_block))?;
+            if !subsamples.is_empty() {
+                validate_subsample_map(subsamples, data_len)?;
+            }
+            Ok(())
+        }
+        CencScheme::Cbc1 => {
+            cbc1_iv(iv)?;
             if !subsamples.is_empty() {
                 validate_subsample_map(subsamples, data_len)?;
             }
@@ -502,34 +562,95 @@ pub(crate) fn cbcs_sample(
         validate_subsample_map(subsamples, data.len())?;
     }
 
-    if subsamples.is_empty() {
-        let mut chain_iv = seed_iv;
-        cbcs_pattern(key, &mut chain_iv, crypt_blocks, skip_blocks, data, op);
-        return Ok(());
-    }
+    cbc_ranges(
+        key,
+        seed_iv,
+        (crypt_blocks, skip_blocks),
+        subsamples,
+        data,
+        op,
+        ChainScope::Subsample,
+    );
+    Ok(())
+}
 
-    // Every range below is already proven in bounds by
-    // `validate_subsample_map`, so this loop cannot fail or panic.
+/// Where the CBC chain restarts at the seed IV.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChainScope {
+    /// At the start of every subsample's protected range (`cbcs`).
+    Subsample,
+    /// Only at the start of the sample: the last ciphertext block of one
+    /// protected range seeds the next (`cbc1`).
+    Sample,
+}
+
+/// Walk a sample's protected ranges with [`cbcs_pattern`]. The subsample map
+/// must already have been validated against `data`.
+fn cbc_ranges(
+    key: &[u8; KEY_LEN],
+    seed_iv: [u8; KEY_LEN],
+    pattern: (u8, u8),
+    subsamples: &[SubSampleEntry],
+    data: &mut [u8],
+    op: CbcsOp,
+    scope: ChainScope,
+) {
+    let mut chain_iv = seed_iv;
+    if subsamples.is_empty() {
+        cbcs_pattern(key, &mut chain_iv, pattern.0, pattern.1, data, op);
+        return;
+    }
     let mut offset = 0usize;
     for sub in subsamples {
         offset += sub.bytes_of_clear_data as usize;
         let end = offset + sub.bytes_of_protected_data as usize;
-        // Reset the chain to the sample's seed IV at the start of every
-        // subsample's protected range (see the module docs) — within this
-        // one subsample, `cbcs_pattern` still chains correctly across its own
-        // crypt/skip runs.
-        let mut chain_iv = seed_iv;
+        if scope == ChainScope::Subsample {
+            chain_iv = seed_iv;
+        }
         cbcs_pattern(
             key,
             &mut chain_iv,
-            crypt_blocks,
-            skip_blocks,
+            pattern.0,
+            pattern.1,
             &mut data[offset..end],
             op,
         );
         offset = end;
     }
+}
+
+/// En/decrypt one sample's bytes in place under `cbc1` (AES-CBC over whole
+/// 16-byte blocks, no pattern), in the direction selected by `op`.
+///
+/// The seed is the sample's own 16-byte IV (no constant IV, and an 8-byte IV
+/// is refused: no tool agreed on how one is widened). The chain runs on from
+/// the last ciphertext block of one subsample's protected range into the
+/// next; a trailing partial block of a range stays clear.
+///
+/// Layout evidence: `private/specs-verified/de-facto/isobmff/cenc.md`.
+pub(crate) fn cbc1_sample(
+    iv: &[u8],
+    subsamples: &[SubSampleEntry],
+    key: &[u8; KEY_LEN],
+    data: &mut [u8],
+    op: CbcsOp,
+) -> Result<()> {
+    let seed_iv = cbc1_iv(iv)?;
+    if !subsamples.is_empty() {
+        validate_subsample_map(subsamples, data.len())?;
+    }
+    cbc_ranges(key, seed_iv, (0, 0), subsamples, data, op, ChainScope::Sample);
     Ok(())
+}
+
+fn cbc1_iv(iv: &[u8]) -> Result<[u8; KEY_LEN]> {
+    iv.try_into().map_err(|_| {
+        Error::InvalidValue(InvalidValue::new(
+            "cbc1 IV length",
+            iv.len() as u64,
+            "cbc1 carries a 16-byte per-sample IV",
+        ))
+    })
 }
 
 #[cfg(test)]

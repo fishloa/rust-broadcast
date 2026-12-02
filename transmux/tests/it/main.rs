@@ -30,6 +30,7 @@ mod cenc_mux;
 mod cenc_saiz_stsz_v1_boxes;
 #[path = "support/cenc.rs"]
 mod cenc_support;
+mod cenc_tool_fixtures;
 mod clap_precedence;
 mod classify_nals;
 mod cli;

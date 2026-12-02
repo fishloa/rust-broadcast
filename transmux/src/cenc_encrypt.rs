@@ -356,7 +356,7 @@ impl CencEncryptStage {
         let (per_sample_iv_size, default_constant_iv) =
             tenc_iv_fields(cfg.scheme, &cfg.iv, cfg.constant_iv_senc)?;
         let tenc = TrackEncryptionBox {
-            version: if scheme == CencScheme::Cbcs { 1 } else { 0 },
+            version: u8::from(matches!(scheme, CencScheme::Cbcs | CencScheme::Cens)),
             default_crypt_byte_block: pattern.0,
             default_skip_byte_block: pattern.1,
             default_is_protected: 1,
@@ -387,7 +387,7 @@ impl CencEncryptStage {
     /// [`CencScheme::Cbcs`] (see [`IvGen::Counter`]).
     const fn counter_iv_size(scheme: CencScheme) -> usize {
         match scheme {
-            CencScheme::Cenc => PER_SAMPLE_IV_SIZE as usize,
+            CencScheme::Cenc | CencScheme::Cens => PER_SAMPLE_IV_SIZE as usize,
             _ => KEY_LEN,
         }
     }
@@ -447,9 +447,30 @@ impl CencEncryptStage {
                     buf,
                 )
             })?,
+            CencScheme::Cens => cenc_crypto::rewrite_in_place(&mut sample.data, |buf| {
+                cenc_crypto::apply_ctr_pattern(
+                    &entry.initialization_vector,
+                    &self.key,
+                    (
+                        self.tenc.default_crypt_byte_block,
+                        self.tenc.default_skip_byte_block,
+                    ),
+                    &entry.subsamples,
+                    buf,
+                )
+            })?,
             CencScheme::Cbcs => cenc_crypto::rewrite_in_place(&mut sample.data, |buf| {
                 cenc_crypto::cbcs_sample(
                     &self.tenc,
+                    &entry.initialization_vector,
+                    &entry.subsamples,
+                    &self.key,
+                    buf,
+                    CbcsOp::Encrypt,
+                )
+            })?,
+            CencScheme::Cbc1 => cenc_crypto::rewrite_in_place(&mut sample.data, |buf| {
+                cenc_crypto::cbc1_sample(
                     &entry.initialization_vector,
                     &entry.subsamples,
                     &self.key,
@@ -485,7 +506,7 @@ impl CencEncryptStage {
         len: usize,
         subsamples: &[SubSampleEntry],
     ) -> Result<()> {
-        if self.cfg.scheme != CencScheme::Cenc || iv.is_empty() {
+        if !matches!(self.cfg.scheme, CencScheme::Cenc | CencScheme::Cens) || iv.is_empty() {
             return Ok(());
         }
         let mut counter = [0u8; KEY_LEN];
@@ -587,14 +608,21 @@ impl Stage for CencEncryptStage {
 /// Validate an [`EncryptConfig`] once, returning the effective `cbcs`
 /// pattern (zero for `cenc`) and the scheme.
 fn validate_config(cfg: &EncryptConfig) -> Result<((u8, u8), CencScheme)> {
-    if cfg.scheme == CencScheme::Cenc && matches!(cfg.iv, IvGen::Constant(_)) {
+    if matches!(cfg.scheme, CencScheme::Cenc | CencScheme::Cens)
+        && matches!(cfg.iv, IvGen::Constant(_))
+    {
         return Err(Error::InvalidInput(
-            "IvGen::Constant is cbcs-only: a constant IV under cenc (AES-CTR) derives one \
-             counter block for every sample, reusing a single keystream (two-time pad)",
+            "IvGen::Constant is cbcs-only: a constant IV under cenc or cens (AES-CTR) derives \
+             one counter block for every sample, reusing a single keystream (two-time pad)",
+        ));
+    }
+    if cfg.scheme == CencScheme::Cbc1 && matches!(cfg.iv, IvGen::Constant(_)) {
+        return Err(Error::InvalidInput(
+            "cbc1 carries a per-sample IV: no tool wrote or read a constant IV under cbc1",
         ));
     }
     let pattern = match cfg.scheme {
-        CencScheme::Cbcs => {
+        CencScheme::Cbcs | CencScheme::Cens => {
             let p = cfg.pattern.unwrap_or(DEFAULT_CBCS_PATTERN);
             if p.0 > CBCS_PATTERN_MAX || p.1 > CBCS_PATTERN_MAX {
                 return Err(Error::InvalidInput(
@@ -608,7 +636,7 @@ fn validate_config(cfg: &EncryptConfig) -> Result<((u8, u8), CencScheme)> {
             }
             p
         }
-        CencScheme::Cenc => (0, 0),
+        CencScheme::Cenc | CencScheme::Cbc1 => (0, 0),
         other => return Err(Error::UnsupportedCencScheme { scheme: other }),
     };
     if let IvGen::Explicit(ivs) = &cfg.iv {
