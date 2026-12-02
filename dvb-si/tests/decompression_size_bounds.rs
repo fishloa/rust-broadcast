@@ -80,10 +80,10 @@ fn compressed_zeros_output_is_bounded() {
     let result = decompress_zlib(&compressed);
     assert!(
         result
-            == Err(dvb_si::error::Error::TooLarge {
-                limit_name: "decompressed carousel module",
-                limit_bytes: MAX_DECOMPRESSED_MODULE_SIZE as u64,
-            }),
+            == Err(dvb_si::error::Error::too_large(
+                "decompressed carousel module",
+                MAX_DECOMPRESSED_MODULE_SIZE as u64
+            )),
         "a compressed stream inflating to {INFLATED_LEN} bytes (past \
          MAX_DECOMPRESSED_MODULE_SIZE = 64 MiB) must return Err, not silently \
          allocate and return the full output"
@@ -100,10 +100,10 @@ fn compressed_zeros_bounded_explicit_cap_is_rejected() {
         decompress_zlib_bounded(&compressed, Limit::new("explicit 1 MiB cap", 1024 * 1024));
     assert!(
         result
-            == Err(dvb_si::error::Error::TooLarge {
-                limit_name: "explicit 1 MiB cap",
-                limit_bytes: 1024 * 1024,
-            }),
+            == Err(dvb_si::error::Error::too_large(
+                "explicit 1 MiB cap",
+                1024 * 1024
+            )),
         "output exceeding an explicit 1 MiB cap must return Err"
     );
 }

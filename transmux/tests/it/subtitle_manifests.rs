@@ -130,7 +130,13 @@ fn dash_still_rejects_a_subtitle_track_with_no_isobmff_sample_entry() {
     )
     .unwrap_err();
     assert!(
-        matches!(err, transmux::Error::UnsupportedCodec { codec: "Subtitle" }),
+        matches!(
+            err,
+            transmux::Error::UnsupportedCodec {
+                codec: "Subtitle",
+                ..
+            }
+        ),
         "{err:?}"
     );
 }

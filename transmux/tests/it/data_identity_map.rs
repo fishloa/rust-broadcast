@@ -330,7 +330,9 @@ fn unmapped_mp4_data_track_is_refused_by_ts_mux() {
     let err = relay(&mut ts_mux, DataIdentityMap::new(), spec, &[sample(0)])
         .expect_err("an MP4 data track cannot be carried by a TS muxer");
     match err {
-        transmux::Error::DataIdentityMismatch { track, have, want } => {
+        transmux::Error::DataIdentityMismatch {
+            track, have, want, ..
+        } => {
             assert_eq!(track, TrackId::new(1), "the error names the track");
             assert_eq!(have, "mp4", "the error names the track's family");
             assert_eq!(want, "ts", "the error names the muxer's family");

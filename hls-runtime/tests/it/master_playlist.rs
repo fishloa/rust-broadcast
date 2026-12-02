@@ -319,7 +319,7 @@ fn select_variant_out_of_range_and_before_master_error() {
     let _ = client.next_output();
     assert!(matches!(
         client.select_variant(100),
-        Err(Error::NoSuchVariant { index: 100 })
+        Err(Error::NoSuchVariant { index: 100, .. })
     ));
 }
 
@@ -425,7 +425,7 @@ fn a_master_playlist_with_no_usable_variant_is_an_error_not_a_panic() {
         .on_playlist(master)
         .expect_err("no variant can be chosen");
     assert!(
-        matches!(err, Error::NoSuchVariant { index: 0 }),
+        matches!(err, Error::NoSuchVariant { index: 0, .. }),
         "unexpected error: {err:?}"
     );
 }

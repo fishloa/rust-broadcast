@@ -91,7 +91,10 @@ fn an_ice_restart_answer_without_an_etag_reports_the_missing_header() {
         .on_response(client::HttpResponse::new(StatusCode::OK))
         .expect_err("a 200 without an ETag cannot be applied");
     assert!(
-        matches!(err, webrtc_runtime::Error::MissingHeader { header: "ETag" }),
+        matches!(
+            err,
+            webrtc_runtime::Error::MissingHeader { header: "ETag", .. }
+        ),
         "{err:?}"
     );
 

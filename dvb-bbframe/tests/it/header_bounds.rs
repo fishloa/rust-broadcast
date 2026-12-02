@@ -52,10 +52,7 @@ fn dfl_above_the_ceiling_is_rejected_on_parse() {
         bytes[9] = crc8(&bytes[..9]);
         assert_eq!(
             Bbheader::parse(&bytes).err(),
-            Some(Error::DflOutOfRange {
-                dfl,
-                max: DFL_MAX_BITS
-            }),
+            Some(Error::dfl_out_of_range(dfl, DFL_MAX_BITS)),
             "DFL {dfl} must be rejected"
         );
     }
@@ -67,10 +64,7 @@ fn dfl_above_the_ceiling_is_rejected_on_serialize() {
         let mut buf = [0u8; BBHEADER_LEN];
         assert_eq!(
             nm_header(dfl).serialize_into(&mut buf).err(),
-            Some(Error::DflOutOfRange {
-                dfl,
-                max: DFL_MAX_BITS
-            }),
+            Some(Error::dfl_out_of_range(dfl, DFL_MAX_BITS)),
             "DFL {dfl} must not serialize"
         );
     }

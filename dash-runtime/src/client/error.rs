@@ -187,12 +187,14 @@ pub enum Error {
     /// A resource was delivered for an id the client did not request, or one
     /// it no longer waits for.
     #[error("resource {id:?} was not requested")]
+    #[non_exhaustive]
     UnrequestedResource {
         /// The id.
         id: ResourceId,
     },
     /// A second delivery of a resource already accepted.
     #[error("resource {id:?} was delivered twice")]
+    #[non_exhaustive]
     DuplicateResource {
         /// The id.
         id: ResourceId,
@@ -207,12 +209,14 @@ pub enum Error {
     /// A `UTCTiming` answer for a request the client does not wait for
     /// (answered twice, abandoned after its timeout, or never made).
     #[error("UTC request {id:?} was not requested")]
+    #[non_exhaustive]
     UnrequestedUtc {
         /// The id.
         id: UtcId,
     },
     /// A body was rejected and counted as a failure; `class` says what to do.
     #[error("resource {id:?} rejected ({reason}): {class:?}")]
+    #[non_exhaustive]
     Rejected {
         /// The resource.
         id: ResourceId,
@@ -236,6 +240,20 @@ pub enum Error {
     /// being fetched.
     #[error("the Representation cannot be switched now")]
     NotSwitchable,
+}
+
+impl Error {
+    /// Builds [`Self::DuplicateResource`].
+    #[must_use]
+    pub fn duplicate_resource(id: ResourceId) -> Self {
+        Self::DuplicateResource { id }
+    }
+
+    /// Builds [`Self::UnrequestedResource`].
+    #[must_use]
+    pub fn unrequested_resource(id: ResourceId) -> Self {
+        Self::UnrequestedResource { id }
+    }
 }
 
 /// Result alias.

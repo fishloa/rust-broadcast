@@ -72,6 +72,7 @@ pub enum FsError {
     Archive(#[from] ArchiveError),
     /// A storage operation failed.
     #[error("{op} {}: {source}", path.display())]
+    #[non_exhaustive]
     Io {
         /// The operation that failed.
         op: crate::writer::StoreOpKind,
@@ -84,6 +85,7 @@ pub enum FsError {
     /// A programme change's period roll failed; it is retried by the next
     /// poll.
     #[error("programme roll failed: {source}")]
+    #[non_exhaustive]
     Programme {
         /// What stopped the roll.
         #[source]
@@ -91,6 +93,7 @@ pub enum FsError {
     },
     /// Another recorder holds the archive directory's single-writer lock.
     #[error("archive directory {} is locked by another recorder", path.display())]
+    #[non_exhaustive]
     Locked {
         /// The lock file that is held.
         path: PathBuf,
@@ -1717,6 +1720,7 @@ pub enum FamilyError {
     /// The archive root exists but cannot be listed, so the family's
     /// membership is unknown.
     #[error("archive root {} cannot be listed: {source}", root.display())]
+    #[non_exhaustive]
     List {
         /// The archive root.
         root: PathBuf,
@@ -1727,6 +1731,7 @@ pub enum FamilyError {
     /// A member archive, or one of its period playlists, exists but cannot be
     /// read.
     #[error("archive {archive} cannot be read: {source}")]
+    #[non_exhaustive]
     Read {
         /// The member archive's directory name.
         archive: String,
@@ -1815,6 +1820,7 @@ fn playlist_read_error(error: BoundedReadError) -> PlaylistError {
         BoundedReadError::TooLarge {
             limit_name,
             limit_bytes,
+            ..
         } => PlaylistError::TooLarge {
             limit_name,
             limit_bytes,

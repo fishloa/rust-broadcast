@@ -153,11 +153,11 @@ fn mid_with_a_declared_entry_length_past_the_buffer_overflows() {
     let descriptor = descriptor_with_upid(&[0x03, 0x01, 0xAA, 0x09, 0x02], false);
     assert_eq!(
         descriptor.mid(),
-        Some(Err(Error::LengthOverflow {
-            declared: 2,
-            available: 0,
-            what: "MID() entry segmentation_upid",
-        }))
+        Some(Err(Error::length_overflow(
+            2,
+            0,
+            "MID() entry segmentation_upid"
+        )))
     );
     let exact = descriptor_with_upid(&[0x03, 0x01, 0xAA], false);
     let entries = exact.mid().unwrap().unwrap();
@@ -353,11 +353,11 @@ fn a_descriptor_cut_at_each_optional_section_is_a_typed_error() {
     ];
     assert_eq!(
         SegmentationDescriptor::parse(&short_upid),
-        Err(Error::LengthOverflow {
-            declared: 4,
-            available: 2,
-            what: "segmentation_descriptor segmentation_upid",
-        })
+        Err(Error::length_overflow(
+            4,
+            2,
+            "segmentation_descriptor segmentation_upid"
+        ))
     );
 
     // A descriptor cut inside the type/segment triplet.

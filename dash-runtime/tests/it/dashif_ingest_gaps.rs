@@ -218,7 +218,7 @@ fn the_addressing_mode_comes_from_the_media_template() {
     let twice = number.replace("$Number$", "$Number$-$Number$");
     assert!(matches!(
         ManifestGrouping::from_mpd(twice.as_bytes(), &test_harness::limits::dash()),
-        Err(IngestError::MpdTemplateMismatch { attr: "media" })
+        Err(IngestError::MpdTemplateMismatch { attr: "media", .. })
     ));
 }
 

@@ -197,7 +197,7 @@ async fn mid_body_stall_fails_with_the_stall_reason() {
     .await
     .expect("a stalled body must fail inside the ceiling, not hang");
     match result {
-        Err(MultimuxError::Connect { reason }) => {
+        Err(MultimuxError::Connect { reason, .. }) => {
             assert!(reason.contains("no data within"), "{reason}");
         }
         other => panic!("expected a stall failure, got {other:?}"),

@@ -15,6 +15,7 @@ pub enum Error {
 
     /// MODE field is neither 0 (NM) nor 1 (HEM).
     #[error("invalid MODE: {mode} (must be 0 or 1 per EN 302 755 §5.1.7)")]
+    #[non_exhaustive]
     InvalidMode {
         /// MODE value that was rejected.
         mode: u8,
@@ -22,6 +23,7 @@ pub enum Error {
 
     /// TS/GS input stream type is not supported.
     #[error("unsupported TS/GS: 0x{ts_gs:02X}")]
+    #[non_exhaustive]
     UnsupportedTsGs {
         /// The invalid TS/GS value.
         ts_gs: u8,
@@ -33,6 +35,7 @@ pub enum Error {
 
     /// A Normal-Mode per-UP stride shorter than one 188-byte user packet.
     #[error("invalid NM stride {stride}: must be 0 or at least {min} bytes (EN 302 755 §5.1.8)")]
+    #[non_exhaustive]
     InvalidStride {
         /// The rejected stride.
         stride: usize,
@@ -42,6 +45,7 @@ pub enum Error {
 
     /// ISSY form/prefix bit does not match the decoder called.
     #[error("invalid ISSY form: {reason} (EN 302 755 Annex C)")]
+    #[non_exhaustive]
     InvalidIssyForm {
         /// Why the form was rejected.
         reason: &'static str,
@@ -54,6 +58,7 @@ pub enum Error {
         "DFL={dfl} bits exceeds maximum {max} bits (EN 302 307-1 §5.1.4 S2 normal frame; \
          DVB-T2 tighter per EN 302 755 Table 2)"
     )]
+    #[non_exhaustive]
     DflOutOfRange {
         /// DFL value that was rejected.
         dfl: u16,
@@ -65,12 +70,27 @@ pub enum Error {
     /// wire (NM-only `upl`/`sync`, or HEM-only `issy_in_header`) was non-default,
     /// so `serialize_into` would silently drop it (EN 302 755 §5.1.7 Table 1).
     #[error("BBHEADER field inconsistent with mode {mode}: {reason}")]
+    #[non_exhaustive]
     InconsistentBbheaderMode {
         /// The declared mode.
         mode: crate::header::Mode,
         /// Which field was inconsistent and why.
         reason: &'static str,
     },
+}
+
+impl Error {
+    /// Builds [`Self::DflOutOfRange`].
+    #[must_use]
+    pub fn dfl_out_of_range(dfl: u16, max: u16) -> Self {
+        Self::DflOutOfRange { dfl, max }
+    }
+
+    /// Builds [`Self::UnsupportedTsGs`].
+    #[must_use]
+    pub fn unsupported_ts_gs(ts_gs: u8) -> Self {
+        Self::UnsupportedTsGs { ts_gs }
+    }
 }
 
 #[cfg(test)]

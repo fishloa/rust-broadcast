@@ -414,6 +414,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `smooth_fragment::fragment_tfxd` now use. `fragment_tfxd` returns the
   `isobmff` type, whose times are read through `fragment_absolute_time()` and
   `fragment_duration()` (#4246, #4258).
+- Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
 
 ### Added
 

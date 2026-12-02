@@ -32,6 +32,7 @@ pub enum Error {
     /// serialize) a supplied padding slice's last byte did not equal its own
     /// length.
     #[error("invalid padding: count {count} ({reason})")]
+    #[non_exhaustive]
     InvalidPadding {
         /// The padding-count byte (the last byte of the padding region).
         count: u8,
@@ -44,6 +45,7 @@ pub enum Error {
         "header extension data length {data_len} is not a multiple of 4 bytes \
          (RFC 3550 §5.3.1: length counts 32-bit words)"
     )]
+    #[non_exhaustive]
     ExtensionNotWordAligned {
         /// The offending `data.len()`.
         data_len: usize,
@@ -60,6 +62,7 @@ pub enum Error {
         "profile_id {profile_id:#06x} matches neither the RFC 8285 one-byte \
          (0xBEDE) nor two-byte (0x1000-0x100F) header-extension form"
     )]
+    #[non_exhaustive]
     NotRfc8285Extension {
         /// The offending `HeaderExtension::profile_id`.
         profile_id: u16,
@@ -81,4 +84,17 @@ pub enum Error {
          in both forms, per RFC 8285 §4.1.2/§5)"
     )]
     InvalidTwoByteExtensionId,
+}
+
+impl Error {
+    /// Builds [`Self::InvalidPadding`].
+    #[must_use]
+    pub fn invalid_padding(count: u8, reason: &'static str) -> Self {
+        Self::InvalidPadding { count, reason }
+    }
+    /// Builds [`Self::ExtensionNotWordAligned`].
+    #[must_use]
+    pub fn extension_not_word_aligned(data_len: usize) -> Self {
+        Self::ExtensionNotWordAligned { data_len }
+    }
 }

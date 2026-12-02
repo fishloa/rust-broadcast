@@ -36,6 +36,7 @@ pub enum XmlCharError {
     /// A reference to an entity that is neither predefined nor declared (no
     /// document may declare one: DOCTYPE is refused).
     #[error("undefined entity reference &{name};")]
+    #[non_exhaustive]
     UndefinedEntity {
         /// The entity name, without the `&` and `;`.
         name: String,
@@ -43,6 +44,7 @@ pub enum XmlCharError {
     /// An element or attribute name with a namespace prefix that is never
     /// declared.
     #[error("unknown namespace prefix '{prefix}'")]
+    #[non_exhaustive]
     UnknownPrefix {
         /// The prefix, without the `:`.
         prefix: String,
@@ -50,10 +52,19 @@ pub enum XmlCharError {
     /// quick-xml's own lexer refused the bytes (malformed markup, an invalid
     /// character reference, an encoding error).
     #[error("{message}")]
+    #[non_exhaustive]
     Reader {
         /// The reader's description of the fault.
         message: String,
     },
+}
+
+impl XmlCharError {
+    /// Builds [`Self::Reader`].
+    #[must_use]
+    pub fn reader(message: String) -> Self {
+        Self::Reader { message }
+    }
 }
 
 /// XML 1.0 §2.2 `Char` production ranges.

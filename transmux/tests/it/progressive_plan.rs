@@ -173,6 +173,7 @@ fn a_larger_sample_is_refused_naming_track_and_index() {
             what,
             planned,
             got,
+            ..
         } => {
             assert_eq!(mismatch, id, "the mismatch names the track");
             assert_eq!(index, 0, "the mismatch names the sample index");

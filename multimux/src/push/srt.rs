@@ -71,10 +71,8 @@ impl std::fmt::Debug for SrtTransport {
 /// is accepted, and SRT payload encryption is not implemented here, so a
 /// `passphrase` is rejected rather than silently ignored.
 fn parse_srt_url(url: &str) -> Result<(String, SrtUrl), srt_runtime::Error> {
-    let invalid = |what: &'static str| srt_runtime::Error::Io {
-        kind: std::io::ErrorKind::InvalidInput,
-        context: what,
-    };
+    let invalid =
+        |what: &'static str| srt_runtime::Error::io(std::io::ErrorKind::InvalidInput, what);
     let parsed = match SrtUrl::parse(url) {
         Ok(parsed) => parsed,
         Err(UrlRejection::LatencyTooLarge) => {
@@ -152,10 +150,10 @@ impl PushTransport for SrtTransport {
     }
 
     async fn send(&mut self, data: &[u8]) -> Result<(), Self::Error> {
-        let socket = self.socket.as_mut().ok_or(srt_runtime::Error::Io {
-            kind: std::io::ErrorKind::NotConnected,
-            context: "push send",
-        })?;
+        let socket = self.socket.as_mut().ok_or(srt_runtime::Error::io(
+            std::io::ErrorKind::NotConnected,
+            "push send",
+        ))?;
         // One SRT message is one UDP datagram (no segmentation in the
         // runtime), and the receiver drops and counts any datagram over its
         // MTU-sized cap. A muxed frame is far larger than that, so split it

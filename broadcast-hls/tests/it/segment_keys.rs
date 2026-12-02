@@ -134,9 +134,9 @@ fn method_none_ends_a_non_identity_key_format() {
     let r = p.segment_key_results().unwrap();
     assert_eq!(
         r[0],
-        Err(Error::UnsupportedKeyFormat {
-            keyformat: "com.apple.streamingkeydelivery".to_string()
-        })
+        Err(Error::unsupported_key_format(
+            "com.apple.streamingkeydelivery".to_string()
+        ))
     );
     assert_eq!(r[1], Ok(None));
     assert_eq!(r[2], Ok(None));
@@ -166,9 +166,9 @@ fn segment_key_resolution_cases() {
             "only a non-identity KEYFORMAT is an unsupported error",
             playlist(&[(&[FAIRPLAY], "s0.ts")]),
             |r| {
-                (r == Err(Error::UnsupportedKeyFormat {
-                    keyformat: "com.apple.streamingkeydelivery".to_string(),
-                }))
+                (r == Err(Error::unsupported_key_format(
+                    "com.apple.streamingkeydelivery".to_string(),
+                )))
                 .then_some(())
                 .ok_or(format!("{r:?}"))
             },
@@ -177,11 +177,9 @@ fn segment_key_resolution_cases() {
             "a key without a URI is an error",
             playlist(&[(&["#EXT-X-KEY:METHOD=AES-128"], "s0.ts")]),
             |r| {
-                (r == Err(Error::KeyWithoutUri {
-                    method: EncryptionMethod::Aes128,
-                }))
-                .then_some(())
-                .ok_or(format!("{r:?}"))
+                (r == Err(Error::key_without_uri(EncryptionMethod::Aes128)))
+                    .then_some(())
+                    .ok_or(format!("{r:?}"))
             },
         ),
         (

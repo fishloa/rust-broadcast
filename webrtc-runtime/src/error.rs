@@ -6,6 +6,7 @@
 pub enum Error {
     /// A response or request was missing a header required by the spec.
     #[error("missing required header: {header}")]
+    #[non_exhaustive]
     MissingHeader {
         /// Name of the missing header.
         header: &'static str,
@@ -13,6 +14,7 @@ pub enum Error {
 
     /// A Trickle ICE SDP fragment (`application/trickle-ice-sdpfrag`) could not be parsed.
     #[error("invalid SDP fragment: {reason}")]
+    #[non_exhaustive]
     InvalidSdpFragment {
         /// Human-readable description of why the fragment was rejected.
         reason: alloc::string::String,
@@ -23,6 +25,7 @@ pub enum Error {
     /// reported, never replaced lossily), and `reason` the writer's own
     /// message.
     #[error("failed to render the SDP document ({what}): {reason}")]
+    #[non_exhaustive]
     SdpWrite {
         /// Which step failed.
         what: &'static str,
@@ -33,6 +36,7 @@ pub enum Error {
     /// An operation was attempted while the session state machine was in an
     /// incompatible state.
     #[error("wrong session state for {operation}: currently {state}")]
+    #[non_exhaustive]
     WrongState {
         /// Name of the operation that was attempted.
         operation: &'static str,
@@ -43,6 +47,7 @@ pub enum Error {
     /// The `ETag` supplied on a request did not match the session's current
     /// resource `ETag`.
     #[error("ETag mismatch: expected {expected:?}, got {got:?}")]
+    #[non_exhaustive]
     ETagMismatch {
         /// The `ETag` the session expected.
         expected: alloc::string::String,
@@ -55,6 +60,7 @@ pub enum Error {
     /// a `PATCH` without an entity-tag with `428 Precondition Required`,
     /// RFC 6585 section 3).
     #[error("precondition required: {operation} needs an If-Match header")]
+    #[non_exhaustive]
     PreconditionRequired {
         /// Name of the operation that was attempted.
         operation: &'static str,
@@ -62,6 +68,7 @@ pub enum Error {
 
     /// A header value could not be parsed as (or built into) its typed form.
     #[error("invalid {header} header")]
+    #[non_exhaustive]
     InvalidHeader {
         /// The header name.
         header: &'static str,
@@ -76,6 +83,7 @@ pub enum Error {
     /// credentials may answer, or a second `401` for a request already
     /// replayed with credentials (RFC 9110 §15.5.2).
     #[error("unauthorized: {cause}")]
+    #[non_exhaustive]
     Unauthorized {
         /// Why the challenge was not answered.
         cause: AuthFailure,
@@ -83,6 +91,7 @@ pub enum Error {
 
     /// The remote peer returned an unexpected HTTP status code.
     #[error("HTTP error: {status}")]
+    #[non_exhaustive]
     Http {
         /// The HTTP status code returned.
         status: u16,
@@ -93,6 +102,37 @@ pub enum Error {
     #[cfg(feature = "media")]
     #[error("media transport error: {0}")]
     Media(#[from] MediaError),
+}
+
+impl Error {
+    /// Builds [`Self::Unauthorized`].
+    #[must_use]
+    pub fn unauthorized(cause: AuthFailure) -> Self {
+        Self::Unauthorized { cause }
+    }
+    /// Builds [`Self::ETagMismatch`].
+    #[must_use]
+    pub fn etag_mismatch(expected: alloc::string::String, got: alloc::string::String) -> Self {
+        Self::ETagMismatch { expected, got }
+    }
+
+    /// Builds [`Self::InvalidSdpFragment`].
+    #[must_use]
+    pub fn invalid_sdp_fragment(reason: alloc::string::String) -> Self {
+        Self::InvalidSdpFragment { reason }
+    }
+
+    /// Builds [`Self::PreconditionRequired`].
+    #[must_use]
+    pub fn precondition_required(operation: &'static str) -> Self {
+        Self::PreconditionRequired { operation }
+    }
+
+    /// Builds [`Self::WrongState`].
+    #[must_use]
+    pub fn wrong_state(operation: &'static str, state: &'static str) -> Self {
+        Self::WrongState { operation, state }
+    }
 }
 
 /// Why a `401 Unauthorized` was not answered ([`Error::Unauthorized`]).

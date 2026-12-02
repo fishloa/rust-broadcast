@@ -116,12 +116,14 @@ impl<N: Namespace> Elem<N> {
 #[non_exhaustive]
 pub enum XmlError {
     /// The bytes are not UTF-8.
+    #[non_exhaustive]
     InvalidUtf8 {
         /// Length of the valid prefix.
         valid_up_to: usize,
     },
     /// The document is not well-formed XML, or uses a construct this reader
     /// refuses (a DOCTYPE).
+    #[non_exhaustive]
     NotWellFormed {
         /// Byte offset where the reader stopped.
         position: usize,
@@ -129,12 +131,27 @@ pub enum XmlError {
         message: String,
     },
     /// The root element's local name is not `root`.
+    #[non_exhaustive]
     WrongRoot {
         /// The local name actually found.
         found: String,
     },
     /// A hostile-input bound was exceeded.
     Limit(LimitExceeded),
+}
+
+impl XmlError {
+    /// Builds [`Self::InvalidUtf8`].
+    #[must_use]
+    pub fn invalid_utf8(valid_up_to: usize) -> Self {
+        Self::InvalidUtf8 { valid_up_to }
+    }
+
+    /// Builds [`Self::NotWellFormed`].
+    #[must_use]
+    pub fn not_well_formed(position: usize, message: String) -> Self {
+        Self::NotWellFormed { position, message }
+    }
 }
 
 impl Namespace for () {

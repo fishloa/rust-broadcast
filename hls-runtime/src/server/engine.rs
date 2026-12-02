@@ -1166,6 +1166,7 @@ pub enum HlsMasterError {
     /// The measured peak segment bitrate does not fit the `u32` `BANDWIDTH`
     /// of a master playlist variant.
     #[error("measured BANDWIDTH {bandwidth} exceeds u32")]
+    #[non_exhaustive]
     BandwidthOverflow {
         /// The measured peak segment bitrate, bits per second.
         bandwidth: u64,

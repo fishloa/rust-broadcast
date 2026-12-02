@@ -353,7 +353,7 @@ fn a_fragment_over_the_cap_is_rejected_before_it_grows() {
         .expect_err("a 128-byte sample exceeds the 64-byte cap");
     assert_eq!(
         err,
-        isobmff::Error::FragmentTooLarge { limit: 64 },
+        isobmff::Error::fragment_too_large(64),
         "the push names the cap it would have exceeded"
     );
     assert!(

@@ -686,9 +686,7 @@ fn cookie_survives_reconnect() {
     ok_with_cookies(&mut s, &first, &["sid=keep; Path=/"]);
     s.on_closed(
         first.conn,
-        Some(TransportError::Other {
-            reason: "reset".to_string(),
-        }),
+        Some(TransportError::other("reset".to_string())),
         ts(SEC),
     );
     let mut found = None;

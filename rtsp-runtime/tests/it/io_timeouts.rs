@@ -73,7 +73,7 @@ async fn a_keepalive_wake_does_not_extend_the_read_idle_deadline() {
         .await
         .expect_err("a silent server must time out the whole read");
     assert!(
-        matches!(err, Error::Timeout { what: "read" }),
+        matches!(err, Error::Timeout { what: "read", .. }),
         "got {err:?}"
     );
 }
@@ -89,7 +89,7 @@ async fn a_server_that_never_answers_times_out_the_request() {
     );
     let err = c.options(URI).await.expect_err("must time out");
     assert!(
-        matches!(err, Error::Timeout { what: "read" }),
+        matches!(err, Error::Timeout { what: "read", .. }),
         "got {err:?}"
     );
 }
@@ -105,7 +105,7 @@ async fn a_peer_that_stops_reading_times_out_the_write() {
     );
     let err = c.options(URI).await.expect_err("must time out");
     assert!(
-        matches!(err, Error::Timeout { what: "write" }),
+        matches!(err, Error::Timeout { what: "write", .. }),
         "got {err:?}"
     );
 }
@@ -135,7 +135,7 @@ async fn a_response_dripped_one_byte_at_a_time_still_times_out_as_a_whole() {
         .await
         .expect_err("frame deadline, not per-byte idle");
     assert!(
-        matches!(err, Error::Timeout { what: "read" }),
+        matches!(err, Error::Timeout { what: "read", .. }),
         "got {err:?}"
     );
 }
@@ -168,7 +168,7 @@ async fn an_idle_connection_that_never_sends_a_request_times_out_at_handshake() 
     );
     let err = s.next_request().await.expect_err("handshake deadline");
     assert!(
-        matches!(err, Error::Timeout { what: "read" }),
+        matches!(err, Error::Timeout { what: "read", .. }),
         "got {err:?}"
     );
 }
@@ -193,7 +193,7 @@ async fn slow_loris_request_dripped_a_byte_every_few_seconds_times_out() {
         .await
         .expect_err("...but the whole request must finish in 10 s");
     assert!(
-        matches!(err, Error::Timeout { what: "read" }),
+        matches!(err, Error::Timeout { what: "read", .. }),
         "got {err:?}"
     );
 }

@@ -21,6 +21,7 @@
   are `dvb_si::mux::SiMux`'s.
 - The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.
 - `pusi::PusiReassembler` (with `new`, `with_max_unit_size`, `push` and `flush`) and the `DEFAULT_MAX_UNIT_SIZE` re-export are deleted: `unit::UnitReassembler` reassembles a payload unit across TS packets for every format, and `mpeg_pes::PesAssembler`, which now holds its own bounded buffer, does it for PES (`broadcast_common::pusi` is deleted with them) (#4404, #4496).
+- Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
 
 ### Added
 

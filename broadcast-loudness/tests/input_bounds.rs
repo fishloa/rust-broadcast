@@ -19,7 +19,7 @@ fn sample_rate_below_the_minimum_and_above_the_cap_are_rejected_with_the_offendi
         u32::MAX,
     ] {
         match LoudnessMeter::new(bad, ChannelLayout::Stereo) {
-            Err(Error::InvalidSampleRate { got }) => assert_eq!(got, bad),
+            Err(Error::InvalidSampleRate { got, .. }) => assert_eq!(got, bad),
             other => panic!(
                 "rate {bad}: expected InvalidSampleRate, got {:?}",
                 other.map(|_| ())
@@ -77,6 +77,7 @@ fn push_f32_slice_rejects_a_non_finite_sample_with_its_index() {
             index,
             channel,
             value,
+            ..
         }) => {
             assert_eq!((index, channel), (10 + 37, 0));
             assert!(value.is_nan());
@@ -149,7 +150,7 @@ fn every_rate_from_1_hz_to_384_khz_is_rejected_or_yields_finite_results() {
             );
             assert!(matches!(
                 LoudnessMeter::new(rate, ChannelLayout::Stereo),
-                Err(Error::InvalidSampleRate { got }) if got == rate
+                Err(Error::InvalidSampleRate { got, .. }) if got == rate
             ));
             rejected += 1;
             continue;
@@ -186,7 +187,7 @@ fn k_weighting_coeffs_rejects_rates_below_the_minimum_without_panicking() {
     use broadcast_loudness::kfilter::k_weighting_coeffs;
     for bad in [0, 1, 2_000, MIN_SAMPLE_RATE - 1] {
         assert!(
-            matches!(k_weighting_coeffs(bad), Err(Error::InvalidSampleRate { got }) if got == bad),
+            matches!(k_weighting_coeffs(bad), Err(Error::InvalidSampleRate { got, .. }) if got == bad),
             "rate {bad}"
         );
     }
@@ -197,7 +198,7 @@ fn k_weighting_coeffs_rejects_rates_below_the_minimum_without_panicking() {
 
 #[test]
 fn invalid_sample_rate_message_names_the_accepted_range() {
-    let msg = Error::InvalidSampleRate { got: 7 }.to_string();
+    let msg = Error::invalid_sample_rate(7).to_string();
     assert_eq!(
         msg,
         format!("sample rate must be between {MIN_SAMPLE_RATE} and {MAX_SAMPLE_RATE} Hz, got 7 Hz")

@@ -39,10 +39,7 @@ fn one_run_above_the_cap_is_rejected() {
         single_stream(r#"<c d="1" r="100001"/>"#)
             .enumerate_chunks(TEST_MAX_CHUNK_RUN)
             .unwrap_err(),
-        SmoothParseError::ChunkRunTooLong {
-            count_hint: 100_001,
-            max: TEST_MAX_CHUNK_RUN,
-        }
+        SmoothParseError::chunk_run_too_long(100_001, TEST_MAX_CHUNK_RUN)
     );
 }
 
@@ -52,10 +49,7 @@ fn the_cumulative_cap_rejects_several_runs_each_below_it() {
         single_stream(r#"<c d="1" r="50001"/><c d="1" r="50001"/>"#)
             .enumerate_chunks(TEST_MAX_CHUNK_RUN)
             .unwrap_err(),
-        SmoothParseError::ChunkRunTooLong {
-            count_hint: 100_002,
-            max: TEST_MAX_CHUNK_RUN,
-        }
+        SmoothParseError::chunk_run_too_long(100_002, TEST_MAX_CHUNK_RUN)
     );
 }
 
@@ -65,9 +59,6 @@ fn the_callers_bound_is_what_is_enforced() {
     assert_eq!(run.enumerate_chunks(11).unwrap().len(), 11);
     assert_eq!(
         run.enumerate_chunks(10).unwrap_err(),
-        SmoothParseError::ChunkRunTooLong {
-            count_hint: 11,
-            max: 10
-        }
+        SmoothParseError::chunk_run_too_long(11, 10)
     );
 }

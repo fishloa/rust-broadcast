@@ -52,10 +52,10 @@ fn declared_size_below_the_fullbox_header_is_invalid() {
     for size in [8u32, 9, 10, 11] {
         assert_eq!(
             EmsgBox::parse(&emsg_header(size, 0)).unwrap_err(),
-            Error::InvalidSize {
+            Error::invalid_size(
                 size,
-                reason: "size smaller than the FullBox header (0/1 large-size forms unsupported)",
-            },
+                "size smaller than the FullBox header (0/1 large-size forms unsupported)"
+            ),
             "size {size}"
         );
     }
@@ -67,10 +67,7 @@ fn size_equal_to_the_fullbox_header_is_a_valid_empty_box() {
     // parse must fail inside the body, never on the size guard.
     assert_eq!(
         EmsgBox::parse(&emsg_header(12, 0)).unwrap_err(),
-        Error::InvalidString {
-            field: "scheme_id_uri",
-            reason: "missing null terminator",
-        }
+        Error::invalid_string("scheme_id_uri", "missing null terminator")
     );
 }
 

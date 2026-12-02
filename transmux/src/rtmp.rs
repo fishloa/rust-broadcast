@@ -72,6 +72,7 @@ const CSID_DATA: u32 = 8;
 pub enum RtmpFlvError {
     /// A buffer ended before a field could be read.
     #[error("RTMP truncated while parsing {what}: need {need}, have {have}")]
+    #[non_exhaustive]
     Truncated {
         /// What was being parsed when the buffer ran out.
         what: &'static str,
@@ -87,6 +88,7 @@ pub enum RtmpFlvError {
     /// `ChunkLimits::max_chunk_size`: the muxer would otherwise announce a size the peer
     /// refuses.
     #[error("RTMP chunk size {size} is outside the allowed range")]
+    #[non_exhaustive]
     ChunkSizeTooLarge {
         /// The requested chunk size.
         size: usize,
@@ -94,6 +96,7 @@ pub enum RtmpFlvError {
     /// A tag body exceeded the caller's `ChunkLimits::max_message_len`; the message
     /// would be rejected by a peer on the other end.
     #[error("RTMP message body {len} bytes exceeds the {max}-byte message limit")]
+    #[non_exhaustive]
     MessageTooLarge {
         /// The tag body length.
         len: usize,
@@ -106,6 +109,26 @@ pub enum RtmpFlvError {
     /// A length did not fit the wire field it is written to (#1129).
     #[error("RTMP {0}")]
     FieldOverflow(broadcast_core::error::FieldOverflow),
+}
+
+impl RtmpFlvError {
+    /// Builds [`Self::ChunkSizeTooLarge`].
+    #[must_use]
+    pub fn chunk_size_too_large(size: usize) -> Self {
+        Self::ChunkSizeTooLarge { size }
+    }
+
+    /// Builds [`Self::MessageTooLarge`].
+    #[must_use]
+    pub fn message_too_large(len: usize, max: usize) -> Self {
+        Self::MessageTooLarge { len, max }
+    }
+
+    /// Builds [`Self::Truncated`].
+    #[must_use]
+    pub fn truncated(what: &'static str, need: usize, have: usize) -> Self {
+        Self::Truncated { what, need, have }
+    }
 }
 
 impl From<FlvError> for RtmpFlvError {

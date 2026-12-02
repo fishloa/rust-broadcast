@@ -85,6 +85,7 @@ fn a_mismatched_range_names_both() {
                 expected_len: 8,
                 got_offset: 99,
                 got_len: 8,
+                ..
             }
         ),
         "got {err:?}"

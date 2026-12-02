@@ -105,11 +105,17 @@ fn vorbis_stays_refused_with_a_typed_error() {
     let source = webm(VORBIS_FIXTURE);
     assert!(matches!(
         crate::cmaf::package(&source),
-        Err(transmux::Error::UnsupportedCodec { codec: "Vorbis" })
+        Err(transmux::Error::UnsupportedCodec {
+            codec: "Vorbis",
+            ..
+        })
     ));
     assert!(matches!(
         test_harness::collect::plan_from_media(&source),
-        Err(transmux::Error::UnsupportedCodec { codec: "Vorbis" })
+        Err(transmux::Error::UnsupportedCodec {
+            codec: "Vorbis",
+            ..
+        })
     ));
 }
 

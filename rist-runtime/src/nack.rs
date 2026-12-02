@@ -522,7 +522,8 @@ mod tests {
             err,
             rtp_packet::rtcp::Error::InvalidFmt {
                 expected: 1,
-                got: 2
+                got: 2,
+                ..
             }
         ));
     }
