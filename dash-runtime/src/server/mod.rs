@@ -1427,7 +1427,7 @@ pub fn render_period_document(
         latency.target = Some(u64::from(latency_target_ms));
         let mut sd = ServiceDescription::default();
         sd.id = Some(0);
-        sd.latency = Some(latency);
+        sd.latencies.push(latency);
         mpd.service_descriptions.push(sd);
     }
     mpd.to_xml().ok()

@@ -1164,6 +1164,7 @@ impl Stage for TsMuxStage {
     type Error = Error;
 
     fn feed(&mut self, input: MuxInput, _now: Instant) -> Result<()> {
+        input.require_clear("MPEG-2 TS")?;
         match input {
             MuxInput::Track(spec) => self.announce(*spec),
             MuxInput::Sample { track, sample } => self.push_sample(track, sample),

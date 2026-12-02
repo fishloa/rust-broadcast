@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The catch-up live tail no longer passes `dvr-runtime` a segment start built from 90 kHz ticks read as nanoseconds; `LiveSegment` carries no start (see `dvr-runtime`'s changelog).
+
 ### Breaking
 
 - The `tls` feature no longer depends on `tokio-rustls` directly: `rtsps://` sources use `rtsp_runtime::tls`.

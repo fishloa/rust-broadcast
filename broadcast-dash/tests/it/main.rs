@@ -13,6 +13,7 @@ mod mpd_prefixes;
 mod mpd_round_trip;
 mod mpd_xsd;
 mod parse_edges;
+mod service_description;
 mod smoke;
 mod support;
 mod template;

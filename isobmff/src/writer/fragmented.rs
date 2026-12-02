@@ -180,8 +180,8 @@ impl FragmentedWriter {
     pub fn trailer(&self) -> Result<Vec<u8>> {
         let mut out = Vec::new();
         if let Some(shell) = &self.shell {
-            for box_ in shell.top_level_at(crate::plan::BoxPosition::AfterMdat) {
-                out.extend_from_slice(&box_.try_to_bytes()?);
+            for bytes in shell.top_level_bytes(crate::plan::BoxPosition::AfterMdat)? {
+                out.extend_from_slice(&bytes);
             }
         }
         if let Some(mfra) =
@@ -649,7 +649,17 @@ pub fn fragmented_segment(
     let media_first = options
         .layout
         .is_some_and(|layout| layout.media == MediaPlacement::BeforeMoof);
-    let leading = if media_first { mdat_bytes.len() } else { 0 };
+    let mut between = Vec::new();
+    if let Some(layout) = options.layout.filter(|_| media_first) {
+        for box_ in &layout.between {
+            between.extend_from_slice(&box_.try_to_bytes()?);
+        }
+    }
+    let leading = if media_first {
+        mdat_bytes.len() + between.len()
+    } else {
+        0
+    };
     let moof_offset = options
         .position
         .checked_add(
@@ -660,7 +670,7 @@ pub fn fragmented_segment(
         .ok_or(Error::InvalidInput("fragment offset overflows the file"))?;
 
     let payload_start = if media_first {
-        let payload = i64::try_from(mdat.data.len())
+        let payload = i64::try_from(mdat.data.len() + between.len())
             .map_err(|_| Error::InvalidInput("fragment media is past the signed 64-bit range"))?;
         payload.checked_neg().ok_or(Error::InvalidInput(
             "fragment media is past the signed 64-bit range",
@@ -703,6 +713,7 @@ pub fn fragmented_segment(
     if media_first {
         moof_len = first_box_len(&moof_bytes, &MOOF)?;
         bytes.extend_from_slice(&mdat_bytes);
+        bytes.extend_from_slice(&between);
         bytes.extend_from_slice(&moof_bytes);
     } else {
         let mut body = moof_bytes;

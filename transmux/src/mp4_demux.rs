@@ -901,12 +901,15 @@ impl Mp4Demux {
             .checked_add(edit_shift)
             .ok_or(Error::InvalidInput("decode time exceeds i64"))?;
         let pts = isobmff::frag_offsets::add_offset(dts, i64::from(sref.composition_offset))?;
-        let constant_iv = self
+        let mapped_spec = self
             .tracks
             .get(index)
             .and_then(|state| state.mapped.as_ref())
-            .and_then(|mapped| mapped.spec.protection.as_ref())
+            .map(|mapped| &mapped.spec);
+        let constant_iv = mapped_spec
+            .and_then(|spec| spec.protection.as_ref())
             .is_some_and(|protection| protection.tenc.default_per_sample_iv_size == 0);
+        let unrecognised = mapped_spec.is_some_and(|spec| spec.unrecognised_protection.is_some());
         let mut sample = Sample {
             data,
             timing: Some(SampleTiming::timed_with_duration(dts, pts, sref.duration)),
@@ -915,7 +918,7 @@ impl Mp4Demux {
             display: None,
             protection: match sref.aux.as_ref() {
                 Some(aux) => Some(Arc::new(SampleProtection::from(aux))),
-                None if constant_iv || sref.encryption_group.is_some() => {
+                None if constant_iv || unrecognised || sref.encryption_group.is_some() => {
                     Some(Arc::new(SampleProtection {
                         iv: Bytes::new(),
                         subsamples: Vec::new(),

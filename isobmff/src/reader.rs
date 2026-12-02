@@ -1487,6 +1487,7 @@ struct FragmentState {
     tried_preceding: bool,
     tried_mdats: usize,
     before: Vec<crate::box_support::OpaqueBox>,
+    before_split: usize,
     layout: Option<crate::frag_layout::FragmentLayout>,
 }
 
@@ -1682,7 +1683,9 @@ pub struct Reader {
     index: crate::frag_layout::FragmentIndex,
     between: Vec<crate::box_support::OpaqueBox>,
     pre_moov_between: usize,
+    between_at_mdat: usize,
     media_lead: Option<ByteRange>,
+    leading_mdats: Option<ByteRange>,
     first_chunk: Option<u64>,
     last_mdat: Option<MdatRange>,
     earlier_mdats: alloc::collections::VecDeque<MdatRange>,
@@ -1745,7 +1748,9 @@ impl Reader {
             index: crate::frag_layout::FragmentIndex::default(),
             between: Vec::new(),
             pre_moov_between: 0,
+            between_at_mdat: 0,
             media_lead: None,
+            leading_mdats: None,
             first_chunk: None,
             last_mdat: None,
             earlier_mdats: alloc::collections::VecDeque::new(),
@@ -2106,6 +2111,7 @@ impl Reader {
                 &self.top_level,
                 &self.progressive_iv_sizes,
                 self.media_lead,
+                self.leading_mdats,
             )
         })
     }
@@ -3071,6 +3077,7 @@ impl Reader {
                 .into_iter()
                 .collect();
             self.pre_moov_between = 0;
+            let mdats_preceding = !mdats.is_empty();
             self.fragments.push_back(FragmentState {
                 offset,
                 range: fragment,
@@ -3079,6 +3086,11 @@ impl Reader {
                 tried_preceding: false,
                 tried_mdats: 0,
                 mdats,
+                before_split: if mdats_preceding {
+                    self.between_at_mdat.min(self.between.len())
+                } else {
+                    self.between.len()
+                },
                 before: core::mem::take(&mut self.between),
                 layout: None,
             });
@@ -3098,10 +3110,13 @@ impl Reader {
         if header.box_type.is(b"mdat") {
             self.saw_mdat = true;
             let payload = offset.saturating_add(header.header_size() as u64);
-            self.last_mdat = Some(MdatRange::new(payload, end));
-            self.remember_mdat(MdatRange::new(payload, end));
-            self.note_media_lead(MdatRange::new(payload, end));
-            self.push_mdat_range(MdatRange::new(payload, end))?;
+            self.between_at_mdat = self.between.len();
+            let range = MdatRange::new(payload, end).with_box_start(offset);
+            self.last_mdat = Some(range);
+            self.remember_mdat(range);
+            self.note_media_lead(range);
+            self.note_leading_mdats();
+            self.push_mdat_range(range)?;
         } else if header.box_type.is(&crate::segments::IMDA) {
             self.saw_mdat = true;
             let payload = offset.saturating_add(
@@ -3161,6 +3176,37 @@ impl Reader {
         };
         if range.start() < first && first < range.end() {
             self.media_lead = Some(ByteRange::new(range.start(), first - range.start()));
+        }
+    }
+
+    /// Note the whole `mdat` boxes that sit directly before the `mdat` holding
+    /// the first chunk of a movie that is not fragmented: no chunk can address
+    /// them, so a rewrite carries them as a source range. Bounded by the
+    /// `mdat` ranges the reader keeps (`max_mdat_ranges_per_fragment`).
+    fn note_leading_mdats(&mut self) {
+        if self.leading_mdats.is_some() {
+            return;
+        }
+        let Some(first) = self.first_chunk else {
+            return;
+        };
+        if self.movie.as_ref().is_none_or(|movie| movie.mvex.is_some()) {
+            return;
+        }
+        let Some(mut at) = self
+            .earlier_mdats
+            .iter()
+            .find(|range| range.start() <= first && first < range.end())
+            .map(MdatRange::box_start)
+        else {
+            return;
+        };
+        let main = at;
+        while let Some(previous) = self.earlier_mdats.iter().find(|range| range.end() == at) {
+            at = previous.box_start();
+        }
+        if at < main {
+            self.leading_mdats = Some(ByteRange::new(at, main - at));
         }
     }
 
@@ -3773,6 +3819,7 @@ impl Reader {
         for range in seen {
             self.note_media_lead(range);
         }
+        self.note_leading_mdats();
         let leading = core::mem::take(&mut self.pre_moov_between).min(self.between.len());
         if fragmented {
             for carried in self.between.drain(..leading) {
@@ -3897,7 +3944,10 @@ impl Reader {
                 .iter()
                 .all(|sample| sample.offset < state.offset)
         {
-            resolved.info.layout.media = crate::frag_layout::MediaPlacement::BeforeMoof;
+            let layout = &mut resolved.info.layout;
+            layout.media = crate::frag_layout::MediaPlacement::BeforeMoof;
+            let split = state.before_split.min(layout.before.len());
+            layout.between = layout.before.split_off(split);
         }
         for traf in &moof.traf {
             let track_id = traf.tfhd.track_id;
@@ -4549,7 +4599,7 @@ fn build_track_info(
             },
         };
         let registered = match registry {
-            Some(registry) => registry.parse(Some(STSD), &raw.body)?,
+            Some(registry) => registry.parse(Some(STSD), &raw.body, limits)?,
             None => None,
         };
         entries.push(SampleEntryInfo {

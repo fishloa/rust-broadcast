@@ -2101,33 +2101,14 @@ impl Reader {
         payload: ByteRange,
         bytes: &[u8],
     ) -> Result<(BlockHeader, Vec<ByteRange>)> {
-        let (header, used) = BlockHeader::parse_prefix(bytes).map_err(|error| {
-            if u64::try_from(bytes.len()).unwrap_or(u64::MAX) < payload.len() {
-                Error::LimitExceeded(broadcast_core::error::LimitExceeded::new(
-                    "max_block_header_bytes",
-                    self.limits.max_block_header_bytes(),
-                    payload.len(),
-                ))
-            } else {
-                error
-            }
-        })?;
+        let (header, used) = BlockHeader::parse_prefix(bytes)
+            .map_err(|error| self.header_window_error(error, bytes, payload))?;
         let lace = LaceHeader::parse(
             bytes.get(used..).unwrap_or(&[]),
             header.lacing_kind(),
             usize::try_from(self.limits.max_lace_frames()).unwrap_or(usize::MAX),
         )
-        .map_err(|error| {
-            if u64::try_from(bytes.len()).unwrap_or(u64::MAX) < payload.len() {
-                Error::LimitExceeded(broadcast_core::error::LimitExceeded::new(
-                    "max_block_header_bytes",
-                    self.limits.max_block_header_bytes(),
-                    payload.len(),
-                ))
-            } else {
-                error
-            }
-        })?;
+        .map_err(|error| self.header_window_error(error, bytes, payload))?;
         let data_len = payload
             .len()
             .checked_sub(u64::try_from(used).map_err(|_| Error::SizeOverflow)?)
@@ -2147,6 +2128,19 @@ impl Reader {
             offset = end;
         }
         Ok((header, frames))
+    }
+
+    fn header_window_error(&self, error: Error, bytes: &[u8], payload: ByteRange) -> Error {
+        let window_cut = u64::try_from(bytes.len()).unwrap_or(u64::MAX) < payload.len();
+        if window_cut && matches!(error, Error::BufferTooShort(_)) {
+            Error::LimitExceeded(broadcast_core::error::LimitExceeded::new(
+                "max_block_header_bytes",
+                self.limits.max_block_header_bytes(),
+                payload.len(),
+            ))
+        } else {
+            error
+        }
     }
 
     fn block_failed(
@@ -2342,7 +2336,10 @@ impl Reader {
         }
         let mut cue: Option<CueEntry> = None;
         for entry in &self.cues {
-            if entry.track == track && entry.time <= timestamp {
+            if entry.track == track
+                && entry.time <= timestamp
+                && cue.is_none_or(|best| entry.time >= best.time)
+            {
                 cue = Some(*entry);
             }
         }

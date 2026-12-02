@@ -36,6 +36,8 @@ fn the_psm_spec_length_max_is_enforced_on_both_sides() {
     let psm = ProgramStreamMap {
         current_next_indicator: true,
         single_extension_stream_flag: false,
+        reserved_flag: Default::default(),
+        reserved_bits: Default::default(),
         version: 0,
         program_stream_info: RawDescriptorLoop::new(&[0u8; 1009]),
         elementary_stream_map: vec![],

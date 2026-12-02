@@ -161,9 +161,9 @@ fn stages_that_cannot_state_a_key_per_sample_refuse_it() {
     };
     let media = demux(&input);
     let mut ts = transmux::TsMuxStage::new(Some(transmux::DEFAULT_PSI_INTERVAL), HELD_LIMIT);
-    let err = feed_all(&mut ts, &media).expect_err("TS cannot carry seig groups");
+    let err = feed_all(&mut ts, &media).expect_err("TS cannot carry protection");
     assert!(
-        matches!(err, transmux::Error::KeyRotationNotCarried { .. }),
+        matches!(err, transmux::Error::ProtectionNotCarried { .. }),
         "{err:?}"
     );
 }

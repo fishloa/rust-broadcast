@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `plan::MovieShell::leading_mdats` records the whole `mdat` boxes of a movie that is not fragmented that sit directly before the `mdat` holding its first chunk (no chunk addresses them); `Layout::with_leading_mdats` and `ProgressiveWriter::leading_mdats` write them back, so a rewrite is byte-identical (#4593).
+- `frag_layout::FragmentLayout::between` records the boxes between a media-first fragment's `mdat` and its `moof`; the writer places them there, not before the `mdat` (#4593).
+- `registry::BoxDefWith` and `BoxRegistry::register_with`/`register_with_override`: a third-party box whose parse needs a caller-supplied bound (a nested container, a counted table) implements `ParseWith` over the reader's `Limits` and registers beside the plain `BoxDef` path; serialize, round-trip and the opaque fallback are unchanged (#4606).
 - `EmsgBox::is_update` and `is_repetition` with `EMSG_FLAG_UPDATE`/`EMSG_FLAG_REPETITION`: the sixth edition of ISO/IEC 23009-1 (5.10.3.3.4) gives `emsg` `flags` bits 0 and 1 meanings; the docs called the field mandated zero.
 - The DASH brands `miss`, `dums` and `cari` (ISO/IEC 23009-1:2026 Table 1); the DASH brand labels cite the 2026 edition.
 - `init_segment::protect_sample_entry_with_sinf` wraps a sample entry around a `sinf` box carried as given, for a protection scheme this crate does not implement (#4599).
@@ -30,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `Ac3SpecificBox` and `Ec3Substream` gained `reserved` fields (a literal needs `reserved: Default::default()`), and `dovi::pack_config_word` returns a `Result`.
 - `codec_entry::EntryChild` and `registry::RegisteredBox` are sealed, and `box_support::SerializeBox` and `box_support::serialize_container` are crate-private. `BoxDef` stays open as the `BoxRegistry` plug-in contract and says so.
+- `plan::MovieShell` gained `leading_mdats`, `frag_layout::FragmentLayout` gained `between` and `writer::Layout` gained `leading_mdats`; a literal of any of them needs the new field (#4593).
+- `registry::BoxRegistry::parse` and `parse_children` take the reader's `&Limits` (a plain `BoxDef` ignores it), so a `BoxDefWith` box is bounded by caps the caller already supplied (#4606).
 - `BoxType`, `ObjectTypeIndication`, `StreamType`, `AvcSps`, `AvcPps`, `AvcSpsExt`, `AvcNalUnit` and `HevcNalUnit` keep their field private: `BoxType::from_bytes` / `get()`, `ObjectTypeIndication::new` / `get()`, `StreamType::new` / `get()`, and for the NAL unit types `new(Vec<u8>)`, `get() -> &[u8]`, `into_inner()` and `From<Vec<u8>>` replace the tuple constructor and `.0`.
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `TrackId` and `ByteRange` are deleted: use `broadcast_core::ids::TrackId` and `broadcast_core::range::ByteRange` (`offset()`, `len()`, checked `end()`). A box whose declared range ends past the largest 64-bit offset is an `InvalidValue` error. Writing a PTL into a short buffer is `OutputBufferTooSmall`.
@@ -1076,6 +1081,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   form.
 
 ### Fixed
+
+- A carried top-level box that extended to the end of the source file (`size == 0`) is written with its length unless it is the last box of the file, so it no longer swallows the `mdat` and fragments the rewrite places after it; an `stsc` run that declares more samples than the track has is trimmed to the samples that exist instead of refusing the rewrite (#4593).
 
 - A sample of this file is never yielded past the end of the input: a track that mixes local and external data references is checked per sample, a fragment run beyond the input is cut and reported, a `dref` entry too short to hold its flags is read as this file's (and reported as `unknown-data-reference`) rather than as another file, and a fragment whose `senc` cannot be read is dropped with a report instead of ending the read (#4554).
 

@@ -233,6 +233,7 @@ impl Stage for ProgressiveMuxStage {
     type Error = Error;
 
     fn feed(&mut self, input: MuxInput, _now: Instant) -> Result<()> {
+        input.require_clear("progressive MP4")?;
         match input {
             MuxInput::Track(_) => {
                 self.ensure_writer()?;
