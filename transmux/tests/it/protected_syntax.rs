@@ -450,3 +450,275 @@ fn a_matroska_track_with_content_encryption_is_not_announced_as_clear() {
     assert!(encrypted.tracks.is_empty());
     assert_eq!(encrypted.skipped.len(), 1);
 }
+
+fn cbcs_bytes_under_an_unrecognised_scheme() -> Vec<u8> {
+    let clear = video_only("ts/h264/interlaced.ts");
+    let mut encrypted = encrypt(&clear, CencScheme::Cbcs, SubsamplePolicy::WholeSample);
+    for sample in &mut encrypted.tracks[0].samples {
+        sample.protection = None;
+    }
+    let raw = crate::cmaf::package(&encrypted).expect("CmafMuxStage output");
+    let protected = protect_init_segment(
+        &raw,
+        encrypted.tracks[0].spec.track_id,
+        encrypted.tracks[0]
+            .spec
+            .protection
+            .as_ref()
+            .expect("protected track"),
+        &test_harness::isobmff_limits(),
+    )
+    .expect("sinf");
+    patch_scheme(&protected, b"zzzz")
+}
+
+fn cbcs_under_an_unrecognised_scheme() -> Media {
+    media_from_mp4(
+        &cbcs_bytes_under_an_unrecognised_scheme(),
+        CollectMode::Seekable,
+    )
+    .expect("demux")
+}
+
+#[test]
+fn an_unrecognised_scheme_track_without_auxiliary_data_passes_through_untouched() {
+    assert_unrecognised_passes_through(&cbcs_bytes_under_an_unrecognised_scheme(), *b"zzzz");
+}
+
+#[test]
+fn every_sample_of_an_unrecognised_scheme_track_carries_the_fact_without_auxiliary_data() {
+    let media = cbcs_under_an_unrecognised_scheme();
+    let track = &media.tracks[0];
+    assert!(track.spec.unrecognised_protection.is_some());
+    assert!(!track.samples.is_empty());
+    for (index, sample) in track.samples.iter().enumerate() {
+        let protection = sample
+            .protection
+            .as_deref()
+            .unwrap_or_else(|| panic!("sample {index} states its protection"));
+        assert!(protection.iv.is_empty() && protection.subsamples.is_empty());
+        assert!(
+            sample.readable_prefix().is_empty(),
+            "sample {index}: a whole-sample map leaves nothing to read"
+        );
+    }
+}
+
+#[test]
+fn a_direct_reader_of_an_unrecognised_scheme_sample_takes_the_container_flag() {
+    let media = cbcs_under_an_unrecognised_scheme();
+    let track = &media.tracks[0];
+    let length_size = NAL_LENGTH_SIZE;
+    let mut join = transmux::live_join::LiveJoin::new(NalCodec::Avc, length_size);
+    let mut joined_at = None;
+    for (index, sample) in track.samples.iter().enumerate() {
+        assert_eq!(
+            sample.opens_idr(NalCodec::Avc, length_size),
+            sample.flags.is_sync,
+            "sample {index}"
+        );
+        if matches!(
+            join.push(sample),
+            transmux::live_join::JoinDecision::JoinPoint(_)
+        ) {
+            joined_at.get_or_insert(index);
+        }
+    }
+    let first_sync = track
+        .samples
+        .iter()
+        .position(|sample| sample.flags.is_sync)
+        .expect("a sync sample");
+    assert_eq!(joined_at, Some(first_sync));
+}
+
+fn derived_alone(encrypted: &Media) -> Result<test_harness::collect::CollectedTrack, Error> {
+    test_harness::collect::derive_iframe_track(&encrypted.tracks[0])
+}
+
+#[test]
+fn trick_play_of_protected_video_stays_decryptable_sample_by_sample() {
+    for case in CASES {
+        let clear = video_only(case);
+        let keyframes: Vec<&Sample> = clear.tracks[0]
+            .samples
+            .iter()
+            .filter(|sample| sample.flags.is_sync)
+            .collect();
+        for (scheme, policy) in policies() {
+            let who = format!("{case} {scheme:?} {policy:?}");
+            let encrypted = encrypt(&clear, scheme, policy);
+            let derived = derived_alone(&encrypted).expect("derive");
+            assert!(
+                derived.spec.protection.is_some(),
+                "{who}: labelled protected"
+            );
+            assert_eq!(derived.samples.len(), keyframes.len(), "{who}");
+            let source_protection: Vec<_> = encrypted.tracks[0]
+                .samples
+                .iter()
+                .filter(|sample| sample.flags.is_sync)
+                .map(|sample| sample.protection.clone())
+                .collect();
+            for (index, sample) in derived.samples.iter().enumerate() {
+                assert!(sample.protection.is_some(), "{who}: sample {index}");
+                assert_eq!(sample.protection, source_protection[index], "{who}");
+            }
+            let decrypted = decrypt(
+                &Media::new(vec![derived], encrypted.movie_timescale),
+                keys(),
+            )
+            .expect("decrypt the derived track");
+            for (index, (have, want)) in decrypted.tracks[0]
+                .samples
+                .iter()
+                .zip(&keyframes)
+                .enumerate()
+            {
+                assert_eq!(
+                    have.data, want.data,
+                    "{who}: keyframe {index} decrypts to the clear one"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn trick_play_labelling_protected_samples_as_clear_is_refused() {
+    let clear = video_only(CASES[0]);
+    let mut encrypted = encrypt(&clear, CencScheme::Cenc, SubsamplePolicy::Video);
+    encrypted.tracks[0].spec.protection = None;
+    let source = encrypted.tracks[0].spec.track_id;
+    match derived_alone(&encrypted) {
+        Err(Error::CencUnexpectedSampleProtection { track, .. }) => assert_eq!(track, source),
+        other => panic!(
+            "expected a typed refusal, got {:?}",
+            other.map(|t| t.samples.len())
+        ),
+    }
+}
+
+#[test]
+fn trick_play_of_an_unrecognised_scheme_track_carries_the_fact() {
+    let media = cbcs_under_an_unrecognised_scheme();
+    let derived = derived_alone(&media).expect("derive");
+    assert_eq!(
+        derived.spec.unrecognised_protection,
+        media.tracks[0].spec.unrecognised_protection
+    );
+    assert!(!derived.samples.is_empty());
+    for (index, sample) in derived.samples.iter().enumerate() {
+        assert!(
+            sample.protection.is_some(),
+            "sample {index} states its protection"
+        );
+        assert!(sample.readable_prefix().is_empty());
+    }
+}
+
+fn protected_video() -> Media {
+    encrypt(
+        &video_only(CASES[0]),
+        CencScheme::Cenc,
+        SubsamplePolicy::Video,
+    )
+}
+
+fn assert_refused(error: &Error, track: broadcast_core::ids::TrackId, output: &str) {
+    match error {
+        Error::ProtectionNotCarried {
+            track: refused,
+            output: from,
+            ..
+        } => assert_eq!((*refused, *from), (track, output)),
+        other => panic!("{output}: expected ProtectionNotCarried, got {other:?}"),
+    }
+}
+
+fn cli_refusal(file: &str, format: transmux::cli::OutputFormat) -> Error {
+    use transmux::cli::{CliError, Opts};
+    let opts = Opts {
+        format,
+        segment_duration: 1,
+        ..Opts::default()
+    };
+    match test_harness::cli_run::run_bytes(&test_fixtures::read(file), &opts) {
+        Err(CliError::Transmux(error)) => error,
+        Err(CliError::Flv(transmux::FlvError::Codec(error))) => error,
+        other => panic!(
+            "{format}: expected a typed refusal, got {:?}",
+            other.map(|_| ())
+        ),
+    }
+}
+
+#[test]
+fn cli_outputs_without_carriage_for_common_encryption_refuse_protected_input() {
+    use transmux::cli::OutputFormat;
+    let names = [
+        (OutputFormat::Ts, "MPEG-2 TS"),
+        (OutputFormat::TsHls, "TS HLS"),
+        (OutputFormat::Progressive, "progressive MP4"),
+        (OutputFormat::Mkv, "Matroska"),
+        (OutputFormat::Flv, "FLV"),
+        (OutputFormat::Smooth, "Smooth Streaming"),
+    ];
+    for file in ["mp4/h264-cenc.mp4", "mp4/h264-cbcs.mp4", "mp4/cenc.mp4"] {
+        for (format, output) in names {
+            let error = cli_refusal(file, format);
+            assert_refused(&error, broadcast_core::ids::TrackId::new(1), output);
+        }
+    }
+}
+
+#[test]
+fn cmaf_outputs_carry_protected_input() {
+    use transmux::cli::{Opts, OutputFormat};
+    for format in [
+        OutputFormat::Cmaf,
+        OutputFormat::Hls,
+        OutputFormat::LlHls,
+        OutputFormat::Dash,
+    ] {
+        let opts = Opts {
+            format,
+            segment_duration: 1,
+            ..Opts::default()
+        };
+        test_harness::cli_run::run_bytes(&test_fixtures::read("mp4/h264-cenc.mp4"), &opts)
+            .unwrap_or_else(|error| panic!("{format}: {error}"));
+    }
+}
+
+#[test]
+fn rtp_and_rtmp_refuse_a_protected_track_and_a_protected_sample() {
+    use broadcast_core::stage::{Instant, Stage};
+    use transmux::mux_stage::MuxInput;
+    let media = protected_video();
+    let track = &media.tracks[0];
+    let id = track.spec.track_id;
+    let announce = || MuxInput::Track(Box::new(track.spec.clone()));
+    let mut rtp = transmux::RtpPacketiserStage::new(1200);
+    let error = rtp.feed(announce(), Instant::ZERO).expect_err("refused");
+    assert_refused(&error, id, "the RTP packetiser");
+    let mut rtmp = transmux::RtmpMuxStage::new(test_harness::rtmp_chunk_limits());
+    match rtmp.feed(announce(), Instant::ZERO) {
+        Err(transmux::RtmpFlvError::Flv(transmux::FlvError::Codec(error))) => {
+            assert_refused(&error, id, "RTMP");
+        }
+        other => panic!("RTMP: expected a typed refusal, got {other:?}"),
+    }
+    let mut clear_spec = track.spec.clone();
+    clear_spec.protection = None;
+    let mut clear = transmux::RtpPacketiserStage::new(1200);
+    clear
+        .feed(MuxInput::Track(Box::new(clear_spec)), Instant::ZERO)
+        .expect("a clear track is announced");
+    let sample = track.samples[0].clone();
+    assert!(sample.protection.is_some());
+    let error = clear
+        .feed(MuxInput::Sample { track: id, sample }, Instant::ZERO)
+        .expect_err("a protected sample is refused");
+    assert_refused(&error, id, "the RTP packetiser");
+}

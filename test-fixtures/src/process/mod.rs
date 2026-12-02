@@ -19,11 +19,14 @@
 //! `test-fixtures` crate, which takes no workspace-sibling deps, so a path-only
 //! dev-dependency on it never appears in a published manifest.
 
+use std::collections::hash_map::RandomState;
 use std::fs::{self, File};
+use std::hash::{BuildHasher, Hasher};
 use std::io;
 use std::net::{SocketAddr, TcpListener, UdpSocket};
 use std::path::PathBuf;
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -239,21 +242,29 @@ pub async fn wait_for_port(addr: SocketAddr) {
 /// `bind("127.0.0.1:0")` can never be given a port reserved here.
 const UDP_RANGE_START: u16 = 20_000;
 const UDP_RANGE_LEN: u16 = 12_000;
-const UDP_PID_STRIDE: u32 = 211;
 
 static UDP_NEXT: AtomicU32 = AtomicU32::new(0);
+static UDP_SEED: OnceLock<u32> = OnceLock::new();
 
 /// A UDP port that was free on loopback a moment ago, never handed out twice
 /// within this process and never inside the OS ephemeral range, so neither a
 /// sibling test calling this nor one binding port 0 can be given it before the
 /// caller's external process binds it.
 ///
+/// The first port is drawn at random per process, so copies of one test binary
+/// running at once do not walk the same sequence. Another process can still
+/// take the port between this check and the tool's bind: a caller whose tool
+/// binds the port retries that start on the tool's own bind error.
+///
 /// # Panics
 /// If no port of the range can be bound.
 #[must_use]
 pub fn free_udp_port() -> u16 {
     let span = u32::from(UDP_RANGE_LEN);
-    let seed = std::process::id().wrapping_mul(UDP_PID_STRIDE) % span;
+    let seed = *UDP_SEED.get_or_init(|| {
+        u32::try_from(RandomState::new().build_hasher().finish() % u64::from(span))
+            .expect("below span")
+    });
     for _ in 0..span {
         let step = UDP_NEXT.fetch_add(1, Ordering::Relaxed);
         let port = UDP_RANGE_START + u16::try_from((seed + step) % span).expect("below span");

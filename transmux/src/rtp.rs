@@ -533,6 +533,7 @@ impl Stage for RtpPacketiserStage {
     type Error = Error;
 
     fn feed(&mut self, input: MuxInput, _now: stage::Instant) -> Result<()> {
+        input.require_clear("the RTP packetiser")?;
         let (track, sample) = match input {
             MuxInput::Track(spec) => return self.announce(*spec),
             MuxInput::Sample { track, sample } => {
