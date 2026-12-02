@@ -53,6 +53,7 @@ impl Serialize for CaInfoEnq {
         super::serialize_empty_apdu(tag::CA_INFO_ENQ, self.length_form, buf)
     }
 }
+impl crate::traits::sealed::Sealed for CaInfoEnq {}
 impl ApduDef<'_> for CaInfoEnq {
     const TAG: ApduTag = tag::CA_INFO_ENQ;
     const NAME: &'static str = "CA_INFO_ENQ";
@@ -97,6 +98,8 @@ impl Serialize for CaInfo {
         Ok(pos)
     }
 }
+
+impl crate::traits::sealed::Sealed for CaInfo {}
 
 impl ApduDef<'_> for CaInfo {
     const TAG: ApduTag = tag::CA_INFO;

@@ -594,10 +594,11 @@ use std::time::{Duration, Instant};
 
 use parking_lot::{Condvar, Mutex, MutexGuard};
 
-use crate::ids::{PartIndex, SegmentSeq};
+use crate::ids::SegmentSeq;
 use broadcast_common::clock33::PTS_HZ;
 use broadcast_core::stage;
 use broadcast_core::units::MILLIS_PER_SEC;
+use broadcast_hls::PartIndex;
 use bytes::Bytes;
 use event_listener::{Event, EventListener, Listener};
 use thiserror::Error;

@@ -202,8 +202,8 @@ pub fn first_nal_start(data: &[u8]) -> Option<usize> {
 pub struct AccessUnitSplitter {
     codec: NalCodec,
     /// Caller-supplied bound on one still-open NAL and one assembled access
-    /// unit; `None` is unlimited.
-    max_open_nal_bytes: Option<usize>,
+    /// unit.
+    max_open_nal_bytes: usize,
     /// Unconsumed Annex B bytes; begins at a start code once primed.
     buf: Vec<u8>,
     /// Whether the first start code has been located (leading junk dropped).
@@ -232,11 +232,18 @@ pub struct AccessUnitSplitter {
 }
 
 impl AccessUnitSplitter {
-    /// Create a splitter for `codec`.
-    pub fn new(codec: NalCodec) -> Self {
+    /// Create a splitter for `codec` that rejects a still-open NAL, or an
+    /// assembled access unit, larger than `max_open_nal_bytes`.
+    ///
+    /// A NAL only completes when the *next* start code arrives, so a stream
+    /// that never emits one — or one whose declared picture runs to gigabytes
+    /// — would otherwise grow without bound. The bound is the caller's; a
+    /// conformant stream never reaches one chosen above the largest real coded
+    /// picture.
+    pub fn new(codec: NalCodec, max_open_nal_bytes: usize) -> Self {
         Self {
             codec,
-            max_open_nal_bytes: None,
+            max_open_nal_bytes,
             buf: Vec::new(),
             primed: false,
             first_start: None,
@@ -248,20 +255,6 @@ impl AccessUnitSplitter {
             #[cfg(test)]
             scanned_bytes: 0,
         }
-    }
-
-    /// Create a splitter that rejects a still-open NAL, or an assembled access
-    /// unit, larger than `max_open_nal_bytes`.
-    ///
-    /// A NAL only completes when the *next* start code arrives, so a stream
-    /// that never emits one — or one whose declared picture runs to gigabytes
-    /// — would otherwise grow without bound. The bound is the caller's; a
-    /// conformant stream never reaches one chosen above the largest real coded
-    /// picture.
-    pub fn with_max_open_nal_bytes(codec: NalCodec, max_open_nal_bytes: usize) -> Self {
-        let mut splitter = Self::new(codec);
-        splitter.max_open_nal_bytes = Some(max_open_nal_bytes);
-        splitter
     }
 
     /// Append `bytes` of the Annex B stream and split off any access units that
@@ -357,9 +350,7 @@ impl AccessUnitSplitter {
     /// Reject a stream whose open NAL or assembled access unit has grown past
     /// the caller's bound without completing.
     fn check_open_nal_cap(&self) -> AuResult<()> {
-        let Some(max) = self.max_open_nal_bytes else {
-            return Ok(());
-        };
+        let max = self.max_open_nal_bytes;
         for (len, what) in [
             (self.buf.len(), "Annex B NAL"),
             (self.au.len(), "access unit"),
@@ -486,7 +477,7 @@ fn start_code_len(nal_with_code: &[u8]) -> usize {
 /// Convenience wrapper over [`AccessUnitSplitter`] for a buffer already held in
 /// full (feeds it, finishes, and collects every access unit).
 pub fn split_access_units(codec: NalCodec, annexb: &[u8], findings: &mut Findings) -> Vec<Vec<u8>> {
-    let mut s = AccessUnitSplitter::new(codec);
+    let mut s = AccessUnitSplitter::new(codec, annexb.len());
     // The one-shot convenience wrapper has no way to surface a mid-stream
     // error, and its buffer is the caller's whole stream; stop the feed on an
     // error and still flush what was assembled.
@@ -514,14 +505,14 @@ mod tests {
 
     #[test]
     fn the_first_start_offset_counts_the_junk_and_the_zero_prefix() {
-        let mut splitter = AccessUnitSplitter::new(NalCodec::Avc);
+        let mut splitter = AccessUnitSplitter::new(NalCodec::Avc, usize::MAX);
         assert_eq!(splitter.first_start_offset(), None);
         splitter.push(&[0xAA; 5]).expect("junk");
         assert_eq!(splitter.first_start_offset(), None);
         splitter.push(&avc_sps()).expect("sps");
         assert_eq!(splitter.first_start_offset(), Some(5));
 
-        let mut aligned = AccessUnitSplitter::new(NalCodec::Avc);
+        let mut aligned = AccessUnitSplitter::new(NalCodec::Avc, usize::MAX);
         aligned.push(&avc_sps()).expect("sps");
         assert_eq!(aligned.first_start_offset(), Some(0));
     }
@@ -626,7 +617,7 @@ mod tests {
         ]);
         let whole = split_access_units(NalCodec::Avc, &stream, &mut Findings::new());
         // Feed one byte at a time — the hardest chunk boundary case.
-        let mut s = AccessUnitSplitter::new(NalCodec::Avc);
+        let mut s = AccessUnitSplitter::new(NalCodec::Avc, usize::MAX);
         let mut chunked = Vec::new();
         for &b in &stream {
             s.push(&[b]).unwrap();
@@ -800,7 +791,7 @@ mod tests {
         // Feed in small chunks: 512 bytes is well inside the long filler NALs,
         // so a stale cursor lands mid-NAL on the next push.
         for chunk_size in [1usize, 2, 3, 7, 64, 511, 512, 513, 1316] {
-            let mut s = AccessUnitSplitter::new(NalCodec::Avc);
+            let mut s = AccessUnitSplitter::new(NalCodec::Avc, usize::MAX);
             let mut chunked = Vec::new();
             for chunk in stream.chunks(chunk_size) {
                 s.push(chunk).unwrap();
@@ -833,7 +824,7 @@ mod tests {
 
         // 1316 bytes is the classic TS/RTMP payload size; the pre-fix splitter
         // rescanned the whole buffer on every one of these pushes.
-        let mut s = AccessUnitSplitter::new(NalCodec::Avc);
+        let mut s = AccessUnitSplitter::new(NalCodec::Avc, usize::MAX);
         let mut chunked = Vec::new();
         for chunk in stream.chunks(1316) {
             s.push(chunk).unwrap();
@@ -864,7 +855,7 @@ mod tests {
 
         // 1316 bytes is the classic TS/RTMP payload size: ~150 pushes over a
         // 200 KB buffer. Rescanning from zero each time walks ~15 MB.
-        let mut s = AccessUnitSplitter::new(NalCodec::Avc);
+        let mut s = AccessUnitSplitter::new(NalCodec::Avc, usize::MAX);
         for chunk in stream.chunks(1316) {
             s.push(chunk).unwrap();
             while s.pop().is_some() {}
@@ -877,7 +868,7 @@ mod tests {
             stream.len()
         );
         // And the O(n) scan produces exactly the one-shot result.
-        let mut s2 = AccessUnitSplitter::new(NalCodec::Avc);
+        let mut s2 = AccessUnitSplitter::new(NalCodec::Avc, usize::MAX);
         let mut chunked = Vec::new();
         for chunk in stream.chunks(1316) {
             s2.push(chunk).unwrap();
@@ -899,7 +890,7 @@ mod tests {
     /// runs past the cap) must be rejected, not buffered without limit.
     #[test]
     fn an_unterminated_nal_is_rejected_at_the_cap() {
-        let mut s = AccessUnitSplitter::with_max_open_nal_bytes(NalCodec::Avc, TEST_CAP);
+        let mut s = AccessUnitSplitter::new(NalCodec::Avc, TEST_CAP);
         s.push(&avc_aud()).unwrap();
         // Feed well past the cap in modest chunks: the open NAL never closes.
         let chunk = vec![0x55u8; 1 << 20];
@@ -931,7 +922,7 @@ mod tests {
             filler.extend_from_slice(&alloc::vec![0xffu8; 2000]);
             ok.extend_from_slice(&filler);
         }
-        let mut s2 = AccessUnitSplitter::new(NalCodec::Avc);
+        let mut s2 = AccessUnitSplitter::new(NalCodec::Avc, usize::MAX);
         for chunk in ok.chunks(4096) {
             s2.push(chunk)
                 .expect("conformant stream must not be rejected");
@@ -959,7 +950,7 @@ mod tests {
     /// Exactly the cap is accepted; one byte more is rejected.
     #[test]
     fn the_open_nal_cap_is_exclusive() {
-        let mut s = AccessUnitSplitter::with_max_open_nal_bytes(NalCodec::Avc, TEST_CAP);
+        let mut s = AccessUnitSplitter::new(NalCodec::Avc, TEST_CAP);
         s.push(&[0x00, 0x00, 0x00, 0x01]).unwrap();
         let at_cap = vec![0x55u8; TEST_CAP.saturating_sub(4)];
         s.push(&at_cap)
@@ -1067,7 +1058,7 @@ mod tests {
     /// flushing the leading junk would emit a bogus one.
     #[test]
     fn finish_on_an_unprimed_stream_emits_nothing() {
-        let mut s = AccessUnitSplitter::new(NalCodec::Avc);
+        let mut s = AccessUnitSplitter::new(NalCodec::Avc, usize::MAX);
         s.push(&[0xAA, 0xBB, 0xCC]).unwrap();
         s.finish();
         assert!(s.pop().is_none(), "leading junk must not become an AU");

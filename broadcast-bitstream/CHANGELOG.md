@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Breaking
 
+- `AccessUnitSplitter::new(codec, max_open_nal_bytes)` takes the bound a still-open NAL or assembled access unit may reach; the unlimited `new(codec)` is gone and `with_max_open_nal_bytes` is deleted (it is `new`).
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `annexb::normalise_nal_length_size` returns `Cow<'_, [u8]>`: a 4-byte-length access unit is borrowed after its framing is validated, not copied (#4352).
 - `bitreader::bit_error`, `bitreader::bytes_needed` and
@@ -30,6 +31,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Added
 
+- `sps::decode_hevc_reorder_depth` and `HevcReorderDepth`: the H.265 `sps_max_num_reorder_pics` per sub-layer, with `depth()` for `HighestTid` (the mandatory counterpart of `decode_avc_reorder_depth`); lower sub-layers take the highest one's value when the SPS states no per-sub-layer ordering (#4584).
 - `ac4_syncframe` (feature `ac4`, default): the AC-4 sync frame of ETSI TS 103 190-1 Annex G (`Ac4SyncHeader`, `Ac4SyncFrame`, `parse_syncframe`, `split_syncframes`, `build_syncframe`, CRC check) and `Ac4FrameTiming::from_dsi` (Table E.1 media time scale and `sample_delta`); `frame::Ac4Sync` plugs it into the frame walker.
 - `codec_config_ext::vvc_config_from_parameter_sets`: a `vvcC` from in-band VPS/SPS/PPS with `ptl_present_flag` 0; `nal::parameter_set_is_valid` accepts VVC parameter sets.
 - `nal::pps_pic_parameter_set_id(codec, nal)`: the whole `pic_parameter_set_id` of an H.264 or H.265 PPS as a `u64`, for a caller that keys by the id a damaged stream may code above the legal range (#4420).

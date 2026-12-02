@@ -311,6 +311,9 @@ impl Stage for RtmpMuxStage {
     type Error = RtmpFlvError;
 
     fn feed(&mut self, input: MuxInput, _now: Instant) -> Result<(), RtmpFlvError> {
+        input
+            .require_clear("RTMP")
+            .map_err(|error| RtmpFlvError::Flv(FlvError::Codec(error)))?;
         match input {
             MuxInput::Track(spec) => {
                 if self.opened {

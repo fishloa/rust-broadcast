@@ -416,6 +416,11 @@ fn progressive_part(
         &bytes[start..start + usize::try_from(range.len()).expect("length")]
     });
     let layout = layout.with_media_lead(lead.map_or(0, |bytes| bytes.len() as u64));
+    let leading = shell.leading_mdats.map(|range| {
+        let start = usize::try_from(range.offset()).expect("offset");
+        &bytes[start..start + usize::try_from(range.len()).expect("length")]
+    });
+    let layout = layout.with_leading_mdats(leading.map_or(0, |bytes| bytes.len() as u64));
     let header = MovieHeader::with_times(
         shell.mvhd.timescale.expect("a non-zero timescale"),
         shell.mvhd.creation_time,
@@ -435,6 +440,12 @@ fn progressive_part(
     }
     if let Some(lead) = lead {
         place(&mut out, &writer.media_lead(lead).expect("media lead"));
+    }
+    if let Some(leading) = leading {
+        place(
+            &mut out,
+            &writer.leading_mdats(leading).expect("leading mdats"),
+        );
     }
     for sample in table_samples(run) {
         for write in writer
@@ -1178,4 +1189,171 @@ fn an_explicit_base_follows_the_payload_when_the_moof_changes_size() {
     let written = rebuild(&source, &run);
     let read_back = drive(&written);
     assert_eq!(sample_map(&written, &read_back), sample_map(&source, &run));
+}
+
+const FREE_BOX: [u8; 8] = [0, 0, 0, 8, b'f', b'r', b'e', b'e'];
+const LEADING_MDAT: [u8; 16] = [
+    0, 0, 0, 16, b'm', b'd', b'a', b't', 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5,
+];
+
+fn add_to_chunk_offsets(bytes: &mut [u8], delta: u32) {
+    let moov = top_boxes(bytes)
+        .into_iter()
+        .find(|span| &span.fourcc == b"moov")
+        .expect("moov");
+    let mut tables = Vec::new();
+    for trak in children(bytes, moov.start + moov.header, moov.start + moov.size)
+        .into_iter()
+        .filter(|span| &span.fourcc == b"trak")
+    {
+        let stbl = find_child(bytes, &trak, b"mdia")
+            .and_then(|mdia| find_child(bytes, &mdia, b"minf"))
+            .and_then(|minf| find_child(bytes, &minf, b"stbl"))
+            .expect("stbl");
+        tables.extend(
+            children(bytes, stbl.start + stbl.header, stbl.start + stbl.size)
+                .into_iter()
+                .filter(|span| &span.fourcc == b"stco" || &span.fourcc == b"co64"),
+        );
+    }
+    for table in tables {
+        let wide = &table.fourcc == b"co64";
+        let width = if wide { 8 } else { 4 };
+        let body = table.start + table.header + 4;
+        let count = u32::from_be_bytes(bytes[body..body + 4].try_into().expect("count")) as usize;
+        for entry in 0..count {
+            let at = body + 4 + entry * width;
+            if wide {
+                let value = u64::from_be_bytes(bytes[at..at + 8].try_into().expect("co64"));
+                bytes[at..at + 8].copy_from_slice(&(value + u64::from(delta)).to_be_bytes());
+            } else {
+                let value = u32::from_be_bytes(bytes[at..at + 4].try_into().expect("stco"));
+                bytes[at..at + 4].copy_from_slice(&(value + delta).to_be_bytes());
+            }
+        }
+    }
+}
+
+fn assert_byte_identical(name: &str, source: &[u8]) {
+    let run = drive(source);
+    let written = rebuild(source, &run);
+    if written != source {
+        let at = written
+            .iter()
+            .zip(source)
+            .position(|(a, b)| a != b)
+            .unwrap_or_else(|| written.len().min(source.len()));
+        panic!(
+            "{name}: not byte-identical at {at} (written {} bytes, source {} bytes)",
+            written.len(),
+            source.len()
+        );
+    }
+}
+
+/// Issue #4593 (1): an `mdat` that no chunk addresses, directly before the
+/// `mdat` the chunks live in, is carried by the rewrite. Built from two real
+/// files by inserting a 16-byte `mdat` before their media and shifting every
+/// chunk offset by its length.
+#[test]
+fn a_leading_mdat_no_chunk_references_is_carried_byte_for_byte() {
+    for name in [
+        "mp4/progressive/av-prog.mp4",
+        "mp4/progressive/av-faststart.mp4",
+    ] {
+        let original = test_fixtures::read(name);
+        let main = top_boxes(&original)
+            .into_iter()
+            .find(|span| &span.fourcc == b"mdat")
+            .expect("mdat");
+        let mut source = original[..main.start].to_vec();
+        source.extend_from_slice(&LEADING_MDAT);
+        source.extend_from_slice(&original[main.start..]);
+        add_to_chunk_offsets(&mut source, LEADING_MDAT.len() as u32);
+        let run = drive(&source);
+        let carried = run
+            .plan
+            .shell()
+            .expect("shell")
+            .leading_mdats
+            .expect("the unreferenced mdat is recorded");
+        assert_eq!(carried.offset(), main.start as u64, "{name}");
+        assert_eq!(carried.len(), LEADING_MDAT.len() as u64, "{name}");
+        assert_byte_identical(name, &source);
+    }
+}
+
+/// Issue #4593 (2): a box between a media-first fragment's `mdat` and its
+/// `moof` stays there. Built from the conformance file `10_fragments.mp4`
+/// (every `moof` addresses the `mdat` before it through an absolute
+/// `base_data_offset`) by inserting a `free` box before its last `moof`, which
+/// moves no offset any fragment states.
+#[test]
+fn a_box_between_a_media_first_mdat_and_its_moof_is_reproduced() {
+    let Some(original) = conformance_file("10_fragments.mp4") else {
+        return;
+    };
+    let last_moof = top_boxes(&original)
+        .into_iter()
+        .rfind(|span| &span.fourcc == b"moof")
+        .expect("moof");
+    let mut source = original[..last_moof.start].to_vec();
+    source.extend_from_slice(&FREE_BOX);
+    source.extend_from_slice(&original[last_moof.start..]);
+    let run = drive(&source);
+    let last = run.fragments.last().expect("fragment");
+    assert_eq!(
+        last.layout.media,
+        isobmff::frag_layout::MediaPlacement::BeforeMoof
+    );
+    assert_eq!(last.layout.between.len(), 1, "the free box is recorded");
+    assert_byte_identical("10_fragments.mp4 with a free before its last moof", &source);
+}
+
+/// `isobmff_whole_file` input: a movie with a top-level box of unknown type
+/// that extends to the end of the file (`size == 0`) before the fragment. The
+/// rewrite wrote that form in front of its own `mdat` and `moof`, so the box
+/// swallowed them and the fragment was lost.
+#[test]
+fn a_carried_box_that_extended_to_the_end_does_not_swallow_what_follows() {
+    let source = fuzz_regression("regress-4593-carried-to-end-box");
+    let run = drive(&source);
+    let written = rebuild(&source, &run);
+    let read_back = drive(&written);
+    assert_eq!(read_back.samples.len(), run.samples.len(), "sample count");
+    assert_eq!(read_back.fragments.len(), run.fragments.len(), "fragments");
+}
+
+/// `isobmff_whole_file` input: an `stsc` whose last run declares more samples
+/// per chunk than the track has left. Built from a real file by raising that
+/// count; the rewrite must trim the run to the samples that exist.
+#[test]
+fn a_sample_to_chunk_run_longer_than_the_track_is_trimmed_by_the_rewrite() {
+    let mut source = test_fixtures::read("mp4/progressive/av-prog.mp4");
+    let moov = top_boxes(&source)
+        .into_iter()
+        .find(|span| &span.fourcc == b"moov")
+        .expect("moov");
+    let mut patched = 0;
+    for trak in children(&source, moov.start + moov.header, moov.start + moov.size)
+        .into_iter()
+        .filter(|span| &span.fourcc == b"trak")
+        .collect::<Vec<_>>()
+    {
+        let stbl = find_child(&source, &trak, b"mdia")
+            .and_then(|mdia| find_child(&source, &mdia, b"minf"))
+            .and_then(|minf| find_child(&source, &minf, b"stbl"))
+            .expect("stbl");
+        let stsc = find_child(&source, &stbl, b"stsc").expect("stsc");
+        let body = stsc.start + stsc.header + 4;
+        let count = u32::from_be_bytes(source[body..body + 4].try_into().expect("count")) as usize;
+        let last_run = body + 4 + (count - 1) * 12 + 4;
+        source[last_run..last_run + 4].copy_from_slice(&0x00ff_ffffu32.to_be_bytes());
+        patched += 1;
+    }
+    assert!(patched > 0);
+    let run = drive(&source);
+    let written = rebuild(&source, &run);
+    let read_back = drive(&written);
+    assert_eq!(read_back.samples.len(), run.samples.len(), "sample count");
 }

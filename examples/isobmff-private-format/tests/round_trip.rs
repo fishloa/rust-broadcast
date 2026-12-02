@@ -17,7 +17,7 @@ use isobmff::writer::{
 };
 use isobmff::{Limits, Reader, ReaderConfig, SampleOrder, Step, TrackInfo, parse_box};
 use isobmff_private_format::{
-    AcmeCalibrationBox, AcmeTelemetryEntry, CALIBRATION_FOURCC, TELEMETRY_FOURCC,
+    AcmeCalibrationBox, AcmeTagTable, AcmeTelemetryEntry, CALIBRATION_FOURCC, TELEMETRY_FOURCC,
     TELEMETRY_HANDLER, acme_registry,
 };
 
@@ -169,7 +169,7 @@ fn udta_payload(bytes: &[u8]) -> Vec<u8> {
 fn registered<T: isobmff::registry::BoxDef>(value: &T) -> isobmff::registry::RegisteredEntry {
     let bytes = broadcast_core::Serialize::try_to_bytes(value).expect("box bytes");
     acme_registry()
-        .parse(T::PARENT, &bytes)
+        .parse(T::PARENT, &bytes, &limits())
         .expect("parse")
         .expect("registered")
 }
@@ -375,7 +375,7 @@ fn telemetry_track(tracks: &[TrackInfo]) -> &TrackInfo {
 
 fn typed_calibration(udta: &[u8]) -> Option<AcmeCalibrationBox> {
     acme_registry()
-        .parse_children(*b"udta", udta)
+        .parse_children(*b"udta", udta, &limits())
         .filter_map(|child| child.ok())
         .find(|child| child.fourcc == CALIBRATION_FOURCC)
         .and_then(|child| {
@@ -389,7 +389,7 @@ fn typed_calibration(udta: &[u8]) -> Option<AcmeCalibrationBox> {
 /// Whether the calibration atom is present and unparsed (no registry).
 fn opaque_calibration(udta: &[u8]) -> bool {
     isobmff::registry::BoxRegistry::new()
-        .parse_children(*b"udta", udta)
+        .parse_children(*b"udta", udta, &limits())
         .filter_map(|child| child.ok())
         .any(|child| child.fourcc == CALIBRATION_FOURCC && child.registered.is_none())
 }
@@ -544,4 +544,41 @@ fn the_fragmented_file_round_trips_too() {
     }
     out.extend_from_slice(&writer.trailer().expect("trailer"));
     assert_eq!(out, fragmented, "fragmented file is byte-identical");
+}
+
+fn tag_table_bytes(tags: &[u8]) -> Vec<u8> {
+    use broadcast_core::Serialize;
+    AcmeTagTable {
+        tags: tags.to_vec(),
+    }
+    .try_to_bytes()
+    .expect("atab bytes")
+}
+
+fn parse_tag_table(bytes: &[u8], limits: &Limits) -> Result<Option<AcmeTagTable>, isobmff::Error> {
+    let parsed = acme_registry().parse(Some(*b"udta"), bytes, limits)?;
+    Ok(parsed.and_then(|entry| entry.downcast_ref::<AcmeTagTable>().cloned()))
+}
+
+#[test]
+fn a_limit_bounded_box_registers_round_trips_and_is_bounded_by_the_readers_limits() {
+    let bytes = tag_table_bytes(&[1, 2, 3, 4]);
+    let roomy = limits();
+    let parsed = parse_tag_table(&bytes, &roomy).expect("within the limit");
+    assert_eq!(
+        parsed,
+        Some(AcmeTagTable {
+            tags: vec![1, 2, 3, 4]
+        })
+    );
+    assert_eq!(tag_table_bytes(&parsed.expect("typed").tags), bytes);
+
+    let tight = Limits {
+        max_items: 3,
+        ..roomy
+    };
+    assert!(
+        parse_tag_table(&bytes, &tight).is_err(),
+        "four tags must exceed max_items = 3"
+    );
 }

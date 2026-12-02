@@ -3,7 +3,7 @@
 //! [`crate::ContentStorage`], [`crate::EssenceContainerData`]).
 //!
 //! Every typed Set is an **owned** struct (no borrowed lifetime — these are
-//! small, KB-scale structures, unlike the essence payload [`crate::KlvItem`]
+//! small, KB-scale structures, unlike the essence payload [`broadcast_common::klv::KlvItem`]
 //! walks zero-copy) built by decoding known local tags out of a parsed
 //! [`crate::LocalSet`] into typed fields, and preserving every other tag
 //! (including "dyn"-tagged optional properties this first pass does not

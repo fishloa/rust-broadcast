@@ -85,6 +85,8 @@ impl Serialize for Tune {
     }
 }
 
+impl crate::traits::sealed::Sealed for Tune {}
+
 impl ApduDef<'_> for Tune {
     const TAG: ApduTag = tag::TUNE;
     const NAME: &'static str = "TUNE";
@@ -190,6 +192,8 @@ impl Serialize for Replace {
     }
 }
 
+impl crate::traits::sealed::Sealed for Replace {}
+
 impl ApduDef<'_> for Replace {
     const TAG: ApduTag = tag::REPLACE;
     const NAME: &'static str = "REPLACE";
@@ -239,6 +243,8 @@ impl Serialize for ClearReplace {
     }
 }
 
+impl crate::traits::sealed::Sealed for ClearReplace {}
+
 impl ApduDef<'_> for ClearReplace {
     const TAG: ApduTag = tag::CLEAR_REPLACE;
     const NAME: &'static str = "CLEAR_REPLACE";
@@ -272,6 +278,8 @@ impl Serialize for AskRelease {
         super::serialize_empty_apdu(tag::ASK_RELEASE, self.length_form, buf)
     }
 }
+
+impl crate::traits::sealed::Sealed for AskRelease {}
 
 impl ApduDef<'_> for AskRelease {
     const TAG: ApduTag = tag::ASK_RELEASE;

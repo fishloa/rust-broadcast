@@ -76,6 +76,8 @@ impl Serialize for InjectSectionData<'_> {
     }
 }
 
+impl<'a> crate::traits::sealed::Sealed for InjectSectionData<'a> {}
+
 impl<'a> OperationDef<'a> for InjectSectionData<'a> {
     const OP_ID: u16 = OP_ID;
     const NAME: &'static str = "INJECT_SECTION_DATA";

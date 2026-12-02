@@ -44,6 +44,8 @@ impl Serialize for InsertTier {
     }
 }
 
+impl crate::traits::sealed::Sealed for InsertTier {}
+
 impl OperationDef<'_> for InsertTier {
     const OP_ID: u16 = OP_ID;
     const NAME: &'static str = "INSERT_TIER";

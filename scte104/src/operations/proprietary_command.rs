@@ -58,6 +58,8 @@ impl Serialize for ProprietaryCommand<'_> {
     }
 }
 
+impl<'a> crate::traits::sealed::Sealed for ProprietaryCommand<'a> {}
+
 impl<'a> OperationDef<'a> for ProprietaryCommand<'a> {
     const OP_ID: u16 = OP_ID;
     const NAME: &'static str = "PROPRIETARY_COMMAND";

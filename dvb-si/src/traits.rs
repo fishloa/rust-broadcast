@@ -5,6 +5,10 @@ use broadcast_core::Parse;
 
 /// Implemented by every typed descriptor; drives [`crate::descriptors::AnyDescriptor`]
 /// dispatch. `TAG` is the wire descriptor_tag this type parses.
+///
+/// Open on purpose: an outside crate implements it for a private-tag descriptor and
+/// registers it with [`DescriptorRegistry`][crate::descriptors::DescriptorRegistry].
+/// A new item on this trait always has a default.
 pub trait DescriptorDef<'a>: Parse<'a, Error = crate::error::Error> {
     /// Wire descriptor_tag.
     const TAG: u8;
@@ -18,8 +22,9 @@ pub trait DescriptorDef<'a>: Parse<'a, Error = crate::error::Error> {
 /// [`crate::tables::AnyTableSection`] dispatch. `TABLE_ID_RANGES` lists the
 /// inclusive `(lo, hi)` table_id ranges this type accepts.
 ///
-/// Third-party types may implement this trait to register private table_ids
-/// via [`TableRegistry`][crate::tables::TableRegistry].
+/// Open on purpose: third-party types implement this trait to register private
+/// table_ids via [`TableRegistry`][crate::tables::TableRegistry]. A new item on
+/// this trait always has a default.
 pub trait TableDef<'a>: broadcast_core::Parse<'a, Error = crate::error::Error> {
     /// Inclusive `(lo, hi)` table_id ranges this type parses.
     ///

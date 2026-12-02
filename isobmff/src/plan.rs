@@ -32,6 +32,7 @@ use crate::sample_table::{
 use crate::timing::{CompositionOffsetBox, EditListEntry, TimeToSampleBox};
 use crate::writer::{SampleEntry, TrackSetup};
 use alloc::vec::Vec;
+use broadcast_core::Serialize;
 use broadcast_core::ids::TrackId;
 use broadcast_core::range::ByteRange;
 
@@ -48,6 +49,7 @@ pub struct SamplePlan<'a> {
     top_level: &'a [TopLevelBox],
     progressive_iv_sizes: &'a [Option<u8>],
     media_lead: Option<ByteRange>,
+    leading_mdats: Option<ByteRange>,
 }
 
 impl<'a> SamplePlan<'a> {
@@ -58,6 +60,7 @@ impl<'a> SamplePlan<'a> {
         top_level: &'a [TopLevelBox],
         progressive_iv_sizes: &'a [Option<u8>],
         media_lead: Option<ByteRange>,
+        leading_mdats: Option<ByteRange>,
     ) -> Self {
         Self {
             movie,
@@ -66,6 +69,7 @@ impl<'a> SamplePlan<'a> {
             top_level,
             progressive_iv_sizes,
             media_lead,
+            leading_mdats,
         }
     }
 
@@ -155,6 +159,7 @@ impl<'a> SamplePlan<'a> {
             order: self.movie.order.clone(),
             top_level: self.top_level.to_vec(),
             media_lead: self.media_lead,
+            leading_mdats: self.leading_mdats,
         };
         Ok(OwnedPlan::new(tracks).with_shell(shell))
     }
@@ -265,6 +270,14 @@ pub struct MovieShell {
     /// after sizing the layout with
     /// [`Layout::with_media_lead`](crate::writer::Layout::with_media_lead).
     pub media_lead: Option<ByteRange>,
+    /// The whole `mdat` boxes (headers included) that sit directly before the
+    /// `mdat` holding the first chunk of a movie that is not fragmented, as a
+    /// range of the source file: no chunk addresses them. A rewrite that wants
+    /// them back reads the range and writes it through
+    /// [`ProgressiveWriter::leading_mdats`](crate::writer::ProgressiveWriter::leading_mdats)
+    /// after sizing the layout with
+    /// [`Layout::with_leading_mdats`](crate::writer::Layout::with_leading_mdats).
+    pub leading_mdats: Option<ByteRange>,
 }
 
 impl MovieShell {
@@ -274,6 +287,28 @@ impl MovieShell {
             .iter()
             .filter(move |carried| carried.position == position)
             .map(|carried| &carried.data)
+    }
+
+    /// The carried top-level boxes at one position as the wire bytes a
+    /// rewrite places there. A box that extended to the end of the source file
+    /// (`size == 0`, §4.2) keeps that form only as the last box of
+    /// [`BoxPosition::AfterMdat`]; anywhere else it would swallow what the
+    /// writer places after it, so its length is written out.
+    pub fn top_level_bytes(&self, position: BoxPosition) -> Result<Vec<Vec<u8>>> {
+        let last = self.top_level_at(position).count().saturating_sub(1);
+        self.top_level_at(position)
+            .enumerate()
+            .map(|(index, carried)| {
+                let keeps_end = position == BoxPosition::AfterMdat && index == last;
+                if carried.to_end && !keeps_end {
+                    let mut sized = carried.clone();
+                    sized.to_end = false;
+                    sized.try_to_bytes()
+                } else {
+                    carried.try_to_bytes()
+                }
+            })
+            .collect()
     }
 }
 
