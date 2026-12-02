@@ -510,7 +510,7 @@ fn gulli_colr_no_pasp() {
 }
 #[test]
 fn ffprobe_oracle_real_captures() {
-    if std::process::Command::new("ffprobe")
+    if std::process::Command::new(test_fixtures::process::tool("ffprobe"))
         .arg("-version")
         .output()
         .is_err()
@@ -556,7 +556,7 @@ fn ffprobe_oracle_real_captures() {
             std::process::id()
         ));
         std::fs::write(&tmp, &out).expect("write");
-        let output = std::process::Command::new("ffprobe")
+        let output = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
             .args([
                 "-v",
                 "error",
@@ -625,7 +625,7 @@ fn ffprobe_oracle_real_captures() {
         let out = build(track.spec.clone());
         let tmp = std::env::temp_dir().join(format!("gulli_oracle_{}.mp4", std::process::id()));
         std::fs::write(&tmp, &out).expect("write");
-        let output = std::process::Command::new("ffprobe")
+        let output = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
             .args([
                 "-v",
                 "error",

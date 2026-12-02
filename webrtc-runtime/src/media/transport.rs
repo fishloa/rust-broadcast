@@ -1531,6 +1531,12 @@ impl MediaTransport {
         if self.selected_pair_addr != Some(peer) {
             return Ok(());
         }
+        if let Some(curve) = super::peer_cert::unsupported_curve_in_datagram(data) {
+            self.dtls.stop(now, peer);
+            return Err(Error::Media(MediaError::UnsupportedCertificateCurve {
+                curve,
+            }));
+        }
         let dtls_events =
             match self
                 .dtls
@@ -3561,6 +3567,45 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    #[test]
+    fn peer_flight_with_p224_certificate_is_refused_by_curve_name() {
+        let local = reserve_loopback_addr();
+        let peer = reserve_loopback_addr();
+        let cert = Certificate::generate_self_signed(
+            vec!["localhost".to_string()],
+            test_crypto().crypto(),
+        )
+        .unwrap();
+        let mut transport = transport_with_certificate(
+            MediaTransportConfig {
+                local_addr: local,
+                local_ice_ufrag: "p224a0ufrag".into(),
+                local_ice_pwd: "p224a-ice-password-0000000".into(),
+                remote_ice_ufrag: "p224b0ufrag".into(),
+                remote_ice_pwd: "p224b-ice-password-0000000".into(),
+                is_controlling: false,
+                local_setup: SetupRole::Active,
+                stun_server: None,
+                remote_fingerprint: format!("sha-256 {}", "00:".repeat(31) + "00"),
+            },
+            cert,
+            MAX_REMOTE_CANDIDATES,
+        );
+        transport.selected_pair_addr = Some(peer);
+        let flight = super::super::peer_cert::certificate_flight(&test_fixtures::read(
+            "webrtc/p224-self-signed.der",
+        ));
+        let err = transport
+            .handle_datagram(peer, &flight, test_now())
+            .unwrap_err();
+        assert_eq!(
+            err,
+            Error::Media(MediaError::UnsupportedCertificateCurve {
+                curve: "secp224r1".to_string()
+            })
+        );
     }
 
     fn loopback_pair_with_max_remote(cap: usize) -> LoopbackPair {

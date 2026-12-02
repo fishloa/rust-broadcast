@@ -391,7 +391,7 @@ async fn ffmpeg_opens_a_cold_stream() {
 
     let probe = url.clone();
     let output = tokio::task::spawn_blocking(move || {
-        let mut cmd = Command::new("ffmpeg");
+        let mut cmd = Command::new(test_fixtures::process::tool("ffmpeg"));
         cmd.args(["-nostdin", "-v", "error", "-i", &probe]).args([
             "-t",
             FFMPEG_READ_SECS,

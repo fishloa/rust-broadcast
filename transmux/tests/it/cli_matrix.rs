@@ -1029,7 +1029,11 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 fn ffprobe(path: &Path) -> Result<Value, String> {
-    let output = Command::new("ffprobe")
+    ffprobe_with(&test_fixtures::process::tool("ffprobe"), path)
+}
+
+fn ffprobe_with(program: &std::ffi::OsStr, path: &Path) -> Result<Value, String> {
+    let output = Command::new(program)
         .args([
             "-v",
             "error",
@@ -1161,19 +1165,6 @@ fn write_output(dir: &Path, kind: OutputKind, output: &Output) -> PathBuf {
         }
         _ => panic!("unexpected output shape"),
     }
-}
-
-fn ffprobe_has_demuxer(name: &str) -> bool {
-    Command::new("ffprobe")
-        .arg("-demuxers")
-        .output()
-        .is_ok_and(|out| {
-            String::from_utf8_lossy(&out.stdout).lines().any(|line| {
-                line.split_whitespace()
-                    .nth(1)
-                    .is_some_and(|names| names.split(',').any(|n| n == name))
-            })
-        })
 }
 
 type Shape = (String, usize, usize, Option<u64>, Option<u64>);
@@ -1320,7 +1311,7 @@ fn streams_agree(what: &str, dir: &Path, streams: &[Stream], src: &Facts) -> Res
 }
 
 struct Tools {
-    dash_demuxer: bool,
+    dash_ffprobe: Option<std::ffi::OsString>,
     msv: bool,
 }
 
@@ -1341,8 +1332,8 @@ fn oracle_check(
         }
         (Output::Manifest { segments, .. }, OutputFormat::Dash) => {
             let held = streams_agree(what, &dir, &dash_streams(segments)?, source_facts)?;
-            if tools.dash_demuxer {
-                expect_dash_demuxed(what, &held, &facts(&ffprobe(&entry)?))?;
+            if let Some(dash_ffprobe) = &tools.dash_ffprobe {
+                expect_dash_demuxed(what, &held, &facts(&ffprobe_with(dash_ffprobe, &entry)?))?;
             }
         }
         _ => expect_facts(what, source_facts, &facts(&ffprobe(&entry)?))?,
@@ -1376,7 +1367,10 @@ fn cli_matrix_outside_tools_agree() {
         return;
     }
     let tools = Tools {
-        dash_demuxer: ffprobe_has_demuxer("dash"),
+        dash_ffprobe: test_fixtures::process::require_capability(
+            test_fixtures::process::ffprobe_dash(),
+            test_fixtures::process::REQUIRE_FFPROBE_DASH,
+        ),
         msv: test_fixtures::process::msv::available(),
     };
     if !tools.msv {

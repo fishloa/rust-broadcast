@@ -372,7 +372,7 @@ fn second_field_after_a_timestamp_jump_is_not_merged() {
 fn ffmpeg_decodes_the_generated_and_demuxed_streams_to_the_expected_frames() {
     // Oracle: the generator's stream is valid (decodes to the woven yuv), and the
     // paired samples re-muxed to TS still decode to exactly the same frames.
-    let Ok(ver) = std::process::Command::new("ffmpeg")
+    let Ok(ver) = std::process::Command::new(test_fixtures::process::tool("ffmpeg"))
         .arg("-version")
         .output()
     else {
@@ -386,7 +386,7 @@ fn ffmpeg_decodes_the_generated_and_demuxed_streams_to_the_expected_frames() {
     let decode = |name: &str, bytes: &[u8]| -> Vec<u8> {
         let input = dir.join(name);
         std::fs::write(&input, bytes).unwrap();
-        let out = std::process::Command::new("ffmpeg")
+        let out = std::process::Command::new(test_fixtures::process::tool("ffmpeg"))
             .args(["-v", "error", "-i"])
             .arg(&input)
             .args([

@@ -38,6 +38,7 @@ mod one_box_home;
 mod one_box_home_data;
 mod one_ebml_home;
 mod one_ebml_home_data;
+mod oracle_tool_runner;
 mod panic_idioms;
 mod panic_idioms_data;
 mod public_fields;

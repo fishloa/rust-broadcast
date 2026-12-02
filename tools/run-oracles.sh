@@ -1,10 +1,21 @@
-#!/usr/bin/env bash
 # Runs every external-oracle suite with each REQUIRE flag set and fails when a
 # suite skipped for want of a tool. An oracle that skips proves nothing, so a
 # `SKIP` line in the output is a failure here. The soak opt-ins are allowed in
 # both modes; the macOS-only `mediastreamvalidator` skips are allowed in `ci`
-# only, where no such tool can exist; the Homebrew ffmpeg's missing `dash` demuxer is allowed in `local` only, because the Ubuntu one has it and `ci` must exercise it; the Ubuntu ffmpeg's missing `whip` muxer (FFmpeg 7.1) is allowed in `ci` only, and `local` requires it (REQUIRE_FFMPEG_WHIP). Only cargo's own exit status marks a suite
+# only, where no such tool can exist. Only cargo's own exit status marks a suite
 # failed, so an expected-panic test that passed is never misread.
+#
+# Outside tools are picked by variable, never by PATH order (issue #4610). Every
+# tool honours RUST_BROADCAST_<TOOL> (FFMPEG, FFPROBE, MEDIAMTX,
+# SRT_LIVE_TRANSMIT, ...), and two capabilities have their own variable because
+# one machine can hold two builds of a tool:
+#   RUST_BROADCAST_FFPROBE_DASH  an ffprobe with the `dash` demuxer (libxml2)
+#   RUST_BROADCAST_FFMPEG_WHIP   an OpenSSL-only ffmpeg 7.1+ with the `whip` muxer
+#                                (a GnuTLS build publishes a P-224 DTLS certificate)
+# This script keeps a value you set (and fails, naming it, when that build lacks
+# the capability), else discovers one from PATH, the Homebrew prefixes and the
+# generic RUST_BROADCAST_FFPROBE / RUST_BROADCAST_FFMPEG, exports it for the
+# tests, and fails naming the variable when no tool qualifies.
 #
 # Usage: tools/run-oracles.sh [ci|local]
 #   ci     the lane the `oracles` job in ci.yml runs on a Linux runner
@@ -19,23 +30,69 @@ case "$mode" in ci | local) ;; *) echo "usage: $0 [ci|local]" >&2; exit 2 ;; esa
 
 export REQUIRE_EXTERNAL_TOOLS=1 REQUIRE_FFPROBE=1 REQUIRE_FFMPEG=1 REQUIRE_TSDUCK=1
 export SRT_REQUIRE_LIBSRT=1 MULTIMUX_ALLOW_ORACLE_SKIP=
-[ "$mode" = local ] && export REQUIRE_FFMPEG_WHIP=1
+export REQUIRE_FFMPEG_WHIP=1 REQUIRE_FFPROBE_DASH=1
+
+tool_var() { printf 'RUST_BROADCAST_%s' "$(printf '%s' "$1" | tr 'a-z-' 'A-Z_')"; }
+
+tool_program() {
+  local var
+  var="$(tool_var "$1")"
+  if [ -n "${!var:-}" ]; then printf '%s' "${!var}"; else command -v "$1" 2>/dev/null || true; fi
+}
+
+whip_capable() {
+  local ffmpeg="$1" muxers buildconf
+  muxers="$("$ffmpeg" -hide_banner -muxers 2>/dev/null)" || return 1
+  buildconf="$("$ffmpeg" -hide_banner -buildconf 2>/dev/null)" || return 1
+  printf '%s\n' "$muxers" | grep -qE '^ *E[A-Za-z. ]* +whip +' || return 1
+  printf '%s\n' "$buildconf" | grep -q -- '--enable-openssl' || return 1
+  ! printf '%s\n' "$buildconf" | grep -q -- '--enable-gnutls'
+}
+
+dash_capable() {
+  "$1" -hide_banner -demuxers 2>/dev/null | grep -qE '^ *D[A-Za-z. ]* +dash +'
+}
+
+# resolve_capability <capability var> <generic tool> <check fn> <fallback paths...>
+resolve_capability() {
+  local var="$1" generic="$2" check="$3" candidate
+  shift 3
+  if [ -n "${!var:-}" ]; then
+    "$check" "${!var}" && return 0
+    echo "run-oracles: $var=${!var} does not have the required capability" >&2
+    return 1
+  fi
+  for candidate in "$(tool_program "$generic")" "$@"; do
+    if [ -n "$candidate" ] && "$check" "$candidate"; then
+      export "$var=$candidate"
+      echo "run-oracles: $var=$candidate"
+      return 0
+    fi
+  done
+  echo "run-oracles: no ${generic} qualifies: set $var to one that has the capability" >&2
+  return 1
+}
+
+capability_failed=0
+resolve_capability RUST_BROADCAST_FFMPEG_WHIP ffmpeg whip_capable \
+  /opt/homebrew/bin/ffmpeg /usr/local/bin/ffmpeg || capability_failed=1
+resolve_capability RUST_BROADCAST_FFPROBE_DASH ffprobe dash_capable \
+  /opt/homebrew/opt/ffmpeg-full/bin/ffprobe /opt/homebrew/bin/ffprobe /usr/local/bin/ffprobe || capability_failed=1
+[ "$capability_failed" -eq 0 ] || exit 1
 
 tools=(ffprobe ffmpeg MP4Box mp4dump mp4decrypt tsp tsanalyze srt-live-transmit xmllint mediamtx)
 [ "$mode" = local ] && tools+=(mediastreamvalidator)
 missing=()
-for t in "${tools[@]}"; do command -v "$t" >/dev/null 2>&1 || missing+=("$t"); done
+for t in "${tools[@]}"; do
+  [ -n "$(tool_program "$t")" ] || missing+=("$t ($(tool_var "$t"))")
+done
 if [ "${#missing[@]}" -gt 0 ]; then
-  echo "run-oracles: missing oracle tools on PATH: ${missing[*]}" >&2
+  echo "run-oracles: missing oracle tools (on PATH, or named by the variable in brackets): ${missing[*]}" >&2
   exit 1
 fi
 
 allowed_skip='RUST_BROADCAST_SOAK'
-if [ "$mode" = ci ]; then
-  allowed_skip="$allowed_skip|mediastreamvalidator|has no whip muxer"
-else
-  allowed_skip="$allowed_skip|has no .?dash.? demuxer"
-fi
+[ "$mode" = ci ] && allowed_skip="$allowed_skip|mediastreamvalidator"
 skip_pattern='(^|[[:space:]:])SKIP(PED)?([[:space:]:]|$)'
 
 log_dir="$(mktemp -d "${TMPDIR:-/tmp}/run-oracles.XXXXXX")"

@@ -597,7 +597,7 @@ fn small_durations_stay_version_0() {
 /// streams. Skips cleanly when `ffprobe` is absent.
 #[test]
 fn version_1_headers_are_ffprobe_readable() {
-    if std::process::Command::new("ffprobe")
+    if std::process::Command::new(test_fixtures::process::tool("ffprobe"))
         .arg("-version")
         .output()
         .is_err()
@@ -609,7 +609,7 @@ fn version_1_headers_are_ffprobe_readable() {
     let out = crate::progressive_support::package(&media, true);
     let path = std::env::temp_dir().join(format!("transmux-w24-{}.mp4", std::process::id()));
     std::fs::write(&path, &out).expect("write");
-    let probe = std::process::Command::new("ffprobe")
+    let probe = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
         .args([
             "-v",
             "error",
@@ -713,7 +713,7 @@ fn mdat_is_interleaved_across_tracks() {
 /// same sample count as the one-chunk layout did. Skips without `ffprobe`.
 #[test]
 fn interleaved_output_is_ffprobe_readable() {
-    if std::process::Command::new("ffprobe")
+    if std::process::Command::new(test_fixtures::process::tool("ffprobe"))
         .arg("-version")
         .output()
         .is_err()
@@ -724,7 +724,7 @@ fn interleaved_output_is_ffprobe_readable() {
     let out = package(true);
     let path = std::env::temp_dir().join(format!("transmux-w25-{}.mp4", std::process::id()));
     std::fs::write(&path, &out).expect("write");
-    let probe = std::process::Command::new("ffprobe")
+    let probe = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
         .args([
             "-v",
             "error",
@@ -760,11 +760,11 @@ fn interleaved_output_is_ffprobe_readable() {
 /// chunk layout. Skips cleanly when ffmpeg/ffprobe are absent.
 #[test]
 fn interleaved_chunk_contents_match_the_reference() {
-    if std::process::Command::new("ffprobe")
+    if std::process::Command::new(test_fixtures::process::tool("ffprobe"))
         .arg("-version")
         .output()
         .is_err()
-        || std::process::Command::new("ffmpeg")
+        || std::process::Command::new(test_fixtures::process::tool("ffmpeg"))
             .arg("-version")
             .output()
             .is_err()
@@ -788,7 +788,7 @@ fn interleaved_chunk_contents_match_the_reference() {
     let ts_path = dir.join("src.ts");
     std::fs::write(&ts_path, &ts).expect("write ts");
     let ref_path = dir.join("ref.mp4");
-    let status = std::process::Command::new("ffmpeg")
+    let status = std::process::Command::new(test_fixtures::process::tool("ffmpeg"))
         .args(["-v", "error", "-y", "-i"])
         .arg(&ts_path)
         .args(["-c", "copy", "-map", "0:v:0"])
@@ -798,7 +798,7 @@ fn interleaved_chunk_contents_match_the_reference() {
     assert!(status.success(), "ffmpeg reference mux failed");
 
     let hashes = |path: &std::path::Path| -> Vec<String> {
-        let out = std::process::Command::new("ffprobe")
+        let out = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
             .args([
                 "-v",
                 "error",
@@ -842,7 +842,7 @@ fn interleaved_chunk_contents_match_the_reference() {
 /// really read (a truncated one would come back as a wrapped, tiny value).
 #[test]
 fn promoted_v1_duration_is_read_by_ffprobe() {
-    if std::process::Command::new("ffprobe")
+    if std::process::Command::new(test_fixtures::process::tool("ffprobe"))
         .arg("-version")
         .output()
         .is_err()
@@ -854,7 +854,7 @@ fn promoted_v1_duration_is_read_by_ffprobe() {
     let out = crate::progressive_support::package(&media, true);
     let path = std::env::temp_dir().join(format!("transmux-h8b-{}.mp4", std::process::id()));
     std::fs::write(&path, &out).expect("write");
-    let probe = std::process::Command::new("ffprobe")
+    let probe = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
         .args([
             "-v",
             "error",

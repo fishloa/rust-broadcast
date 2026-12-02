@@ -1732,6 +1732,9 @@ fn read_one<S: DatagramIo>(
                         }
                         // A per-datagram failure is NOT session-fatal; an
                         // unauthenticated datagram is logged and skipped.
+                        Err(e) if crate::webrtc_session::note_unsupported_certificate_curve("whip", &e) => {
+                            ReadOutcome::TransportError(e.to_string())
+                        }
                         Err(e) => {
                             tracing::debug!(error = %e, %peer, "whip: datagram rejected, skipping");
                             let outbound = drain_transmit(&mut media);

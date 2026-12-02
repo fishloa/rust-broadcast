@@ -269,7 +269,7 @@ fn progressive_output_continues_across_the_break() {
         std::process::id()
     ));
     std::fs::write(&path, &bytes).expect("write the progressive file");
-    let mut command = std::process::Command::new("ffprobe");
+    let mut command = std::process::Command::new(test_fixtures::process::tool("ffprobe"));
     command
         .args([
             "-v",

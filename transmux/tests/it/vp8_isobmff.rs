@@ -126,7 +126,7 @@ fn ffprobe_video(path: &std::path::Path, entries: &str) -> Option<String> {
 fn ffprobe_stream(path: &std::path::Path, select: &str, entries: &str) -> Option<String> {
     use std::process::Command;
     use std::time::Duration;
-    let mut cmd = Command::new("ffprobe");
+    let mut cmd = Command::new(test_fixtures::process::tool("ffprobe"));
     cmd.args(["-v", "error", "-select_streams", select])
         .args(["-show_entries", entries, "-of", "csv=p=0"])
         .arg(path);

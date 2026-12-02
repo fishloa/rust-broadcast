@@ -701,7 +701,7 @@ mod tests {
     /// when `ffprobe` is absent.
     #[test]
     fn negative_timeline_and_backward_jump_are_ffprobe_readable() {
-        if std::process::Command::new("ffprobe")
+        if std::process::Command::new(test_fixtures::process::tool("ffprobe"))
             .arg("-version")
             .output()
             .is_err()
@@ -757,7 +757,7 @@ mod tests {
                 label.replace(' ', "_")
             ));
             std::fs::write(&path, &out).expect("write");
-            let probe = std::process::Command::new("ffprobe")
+            let probe = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
                 .args([
                     "-v",
                     "error",
@@ -877,7 +877,7 @@ mod tests {
             data.as_ptr() as usize
         ));
         std::fs::write(&path, data).expect("write probe input");
-        let out = std::process::Command::new("ffprobe")
+        let out = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
             .args([
                 "-v",
                 "error",
@@ -921,7 +921,7 @@ mod tests {
     /// property of *that* input, not a general rule).
     #[test]
     fn multiple_backward_steps_are_ffprobe_readable() {
-        if std::process::Command::new("ffprobe")
+        if std::process::Command::new(test_fixtures::process::tool("ffprobe"))
             .arg("-version")
             .output()
             .is_err()

@@ -64,6 +64,9 @@ sdp-types   = { workspace = true }
 url         = { version = "2" }
 # Constant-time DTLS fingerprint comparison (issue #1142 / audit r09-O1).
 subtle      = { version = "2", default-features = false, optional = true }
+# The peer certificate's public-key curve (issue #4610); the version `rtc-dtls`
+# already builds, so the graph keeps one.
+x509-parser = { version = "0.16", default-features = false, optional = true }
 
 [features]
 default = ["std"]
@@ -90,6 +93,7 @@ media = [
     "dep:bytes",
     "dep:sha2",
     "dep:subtle",
+    "dep:x509-parser",
 ]
 
 [dev-dependencies]

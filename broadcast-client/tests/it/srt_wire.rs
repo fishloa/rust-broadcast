@@ -114,7 +114,7 @@ fn libsrt_stream_is_intact(passphrase: Option<&str>, key_length: SrtKeyLength, t
     let srt_port = free_udp_port();
     let src = UdpSocket::bind("127.0.0.1:0").unwrap();
     let src_port = free_udp_port();
-    let mut cmd = Command::new("srt-live-transmit");
+    let mut cmd = Command::new(test_fixtures::process::tool("srt-live-transmit"));
     let mut listen = format!("srt://:{srt_port}?latency={LOCAL_SRT_LATENCY_MS}");
     if let Some(p) = passphrase {
         listen.push_str(&format!(
@@ -213,7 +213,7 @@ fn a_wrong_passphrase_is_refused_by_libsrt() {
     let srt_port = free_udp_port();
     let src_port = free_udp_port();
     let _libsrt = KillOnDrop(
-        Command::new("srt-live-transmit")
+        Command::new(test_fixtures::process::tool("srt-live-transmit"))
             .arg("-loglevel:error")
             .arg(format!("udp://:{src_port}"))
             .arg(format!(
@@ -335,7 +335,7 @@ fn libsrt_retransmissions_repair_a_lossy_link() {
     let src = UdpSocket::bind("127.0.0.1:0").unwrap();
     let src_port = free_udp_port();
     let _libsrt = KillOnDrop(
-        Command::new("srt-live-transmit")
+        Command::new(test_fixtures::process::tool("srt-live-transmit"))
             .arg("-loglevel:error")
             .arg(format!("-chunk:{}", PAYLOAD_PACKETS * TS_PACKET))
             .arg(format!("udp://:{src_port}"))
