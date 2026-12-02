@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use broadcast_core::Parse;
-use isobmff::TrackId;
+use broadcast_core::ids::TrackId;
 use isobmff::init_segment::{MOOV, MovieBox, SampleTableBox, StblChild, TrackBox};
 use isobmff::sample_table::TrackCursor;
 

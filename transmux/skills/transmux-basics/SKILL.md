@@ -168,7 +168,7 @@ samples-in path; `CmafMuxStage` emits exactly that pair, one fragment at a time.
 let mut seg = Segmenter::new(vec![spec()], broadcast_core::timescale::Timescale::try_new(1000).expect("non-zero timescale"), core::time::Duration::from_secs(2), pending).unwrap();
 let init = seg.init_segment().unwrap();      // ftyp + moov
 assert_eq!(&init[4..8], b"ftyp");
-let sample = |sync| MuxInput::Sample { track: transmux::TrackId::new(1), sample: au(sync) };
+let sample = |sync| MuxInput::Sample { track: broadcast_core::ids::TrackId::new(1), sample: au(sync) };
 seg.feed(sample(true), Instant::ZERO).unwrap();      // keyframe
 seg.feed(sample(false), Instant::ZERO).unwrap();
 assert!(seg.poll().is_none());               // still buffering: no cut yet
@@ -202,7 +202,8 @@ demux edge.
 <!-- Snippet map: the `transmux::rebase` module doctest. -->
 
 ```rust
-use transmux::{GapStage, OffsetStage, RebaseOrigin, RebaseStage, TrackId};
+use broadcast_core::ids::TrackId;
+use transmux::{GapStage, OffsetStage, RebaseOrigin, RebaseStage};
 
 // Exact per-track origins, as a sample plan supplies them.
 let rebase = RebaseStage::with_origin(

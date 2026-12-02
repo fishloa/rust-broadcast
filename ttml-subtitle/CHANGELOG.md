@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - The fixed 64-level span, metadata and style nesting caps are gone: span and metadata nesting is bounded by the caller's `XmlLimits::max_depth` (a deeper document is `Error::TooLarge`), and `flatten::flatten` takes `FlattenLimits { max_style_depth }` (#4583).
 
 - `Document::parse_str` and the free `parse` take the caller's `XmlLimits`; `parse_str_with_limits`, `default_limits` and the `MAX_TTML_*` constants are deleted (#4489).

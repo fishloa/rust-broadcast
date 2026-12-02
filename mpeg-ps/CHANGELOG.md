@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 
 - `PACKET_START_CODE_PREFIX` is no longer re-exported from `mpeg-pes`: import it from there.
 - `PsLimits` is a plain literal struct: `PsLimits::new`, `Default` and `with_max_pes_bytes` are deleted and `#[non_exhaustive]` is dropped. The caller states `max_pes_bytes`; `MAX_PES_BYTES` (the `6 + 65535` a 16-bit `PES_packet_length` can describe, ISO/IEC 13818-1 §2.4.3.7) is exported at the crate root for a caller that wants the protocol maximum (#4489).- `mpeg_ps::descriptor_loop` (`DescriptorLoop`, `DescriptorEntry`, `DescriptorEntryIter`, `DESCRIPTOR_HEADER_LEN`) moved to `mpeg_ts::descriptor_loop::RawDescriptorLoop` and friends, which `ProgramStreamMap::program_stream_info` and `EsMapEntry::descriptors` now use; `mpeg-ps` depends on `mpeg-ts`. `Error::DescriptorHeaderTruncated` and `DescriptorBodyTruncated` are replaced by `Error::Descriptor(mpeg_ts::Error)` carrying the same `mpeg_ts::Error` variants (#4238).

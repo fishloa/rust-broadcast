@@ -11,8 +11,8 @@
 //! the crate itself computes, not hardcoded literals.
 #![cfg(feature = "std")]
 
+use broadcast_core::ids::TrackId;
 use std::path::PathBuf;
-use transmux::TrackId;
 
 use broadcast_bitstream::aac_asc::AudioSpecificConfig;
 use broadcast_bitstream::rfc6381::rfc6381_avc1;

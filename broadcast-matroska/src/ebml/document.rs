@@ -374,11 +374,13 @@ fn parse_children<'a>(
     depth: u32,
 ) -> Result<Vec<EbmlHeaderChild<'a>>> {
     if depth > limits.max_depth() {
-        return Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
-            what: "max_depth",
-            limit: u64::from(limits.max_depth()),
-            value: u64::from(depth),
-        }));
+        return Err(Error::LimitExceeded(
+            broadcast_core::error::LimitExceeded::new(
+                "max_depth",
+                u64::from(limits.max_depth()),
+                u64::from(depth),
+            ),
+        ));
     }
     let mut children = Vec::new();
     let mut iterator = ElementIter::new(payload, *limits);
@@ -391,11 +393,13 @@ fn parse_children<'a>(
             depth,
         )?);
         if children.len() > limits.max_children() as usize {
-            return Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
-                what: "max_children",
-                limit: u64::from(limits.max_children()),
-                value: children.len() as u64,
-            }));
+            return Err(Error::LimitExceeded(
+                broadcast_core::error::LimitExceeded::new(
+                    "max_children",
+                    u64::from(limits.max_children()),
+                    children.len() as u64,
+                ),
+            ));
         }
     }
     Ok(children)
@@ -414,11 +418,11 @@ fn write_master<T: Serialize<Error = Error>>(
     for child in children {
         let have = buf.len();
         let rest = buf.get_mut(used..).ok_or(Error::OutputBufferTooSmall(
-            broadcast_core::error::OutputBufferTooSmall {
-                need: used + child.serialized_len(),
+            broadcast_core::error::OutputBufferTooSmall::new(
+                used + child.serialized_len(),
                 have,
-                what: "write_master",
-            },
+                "write_master",
+            ),
         ))?;
         used += child.serialize_into(rest)?;
     }

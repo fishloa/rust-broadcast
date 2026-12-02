@@ -151,7 +151,11 @@ fn candidates() -> Vec<(String, Vec<u8>)> {
     out
 }
 
-type ReaderRows = (Vec<isobmff::TrackId>, Vec<SampleRef>, BTreeMap<u32, i64>);
+type ReaderRows = (
+    Vec<broadcast_core::ids::TrackId>,
+    Vec<SampleRef>,
+    BTreeMap<u32, i64>,
+);
 
 fn reader_rows(bytes: &[u8]) -> isobmff::Result<ReaderRows> {
     let config = ReaderConfig::new(test_harness::isobmff_limits())
@@ -164,9 +168,9 @@ fn reader_rows(bytes: &[u8]) -> isobmff::Result<ReaderRows> {
     loop {
         match reader.step()? {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).unwrap_or(usize::MAX);
-                let end = usize::try_from(range.end()).unwrap_or(usize::MAX);
-                reader.supply(range.offset, bytes.get(start..end).unwrap_or(&[]))?;
+                let start = usize::try_from(range.offset()).unwrap_or(usize::MAX);
+                let end = usize::try_from(range.end().expect("range end")).unwrap_or(usize::MAX);
+                reader.supply(range.offset(), bytes.get(start..end).unwrap_or(&[]))?;
             }
             Step::Fragment(_) => {}
             Step::Sample(sample) => samples.push(sample),
@@ -455,7 +459,7 @@ fn synthetic_init() -> Vec<u8> {
     // fragment samples, not sample-entry parsing.
     let entry_body = box_bytes(b"raw1", &[0u8; 78]);
     let setup = TrackSetup::new(
-        isobmff::TrackId::new(SYNTH_TRACK),
+        broadcast_core::ids::TrackId::new(SYNTH_TRACK),
         *b"vide",
         vec![],
         Timescale::try_new(1_000).expect("timescale"),
@@ -521,7 +525,7 @@ fn a_later_largesize_or_to_end_mdat_addresses_the_same_bytes_as_the_resolver() {
         let expected = isobmff::frag_offsets::sample_ranges_in(
             moof.start as u64,
             &parsed,
-            isobmff::TrackId::new(SYNTH_TRACK),
+            broadcast_core::ids::TrackId::new(SYNTH_TRACK),
             &mdats,
             isobmff::frag_offsets::sample_bytes_budget(file.len() as u64),
         )

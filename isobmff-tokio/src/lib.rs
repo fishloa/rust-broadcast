@@ -134,7 +134,7 @@ impl<R: AsyncRead + AsyncSeek + Unpin> AsyncFileReader<R> {
     /// timescale.
     pub async fn seek_to(
         &mut self,
-        track: isobmff::TrackId,
+        track: broadcast_core::ids::TrackId,
         decode_time: u64,
     ) -> Result<(), DriverError> {
         self.reader.seek_to(track, decode_time)?;
@@ -158,14 +158,14 @@ impl<R: AsyncRead + AsyncSeek + Unpin> AsyncFileReader<R> {
         self.inner
     }
 
-    async fn serve(&mut self, range: isobmff::ByteRange) -> Result<(), DriverError> {
+    async fn serve(&mut self, range: broadcast_core::range::ByteRange) -> Result<(), DriverError> {
         let len = need_read_len(range, self.config.total_len(), self.config.limits())?;
         self.buffer.clear();
         if len > 0 {
-            self.inner.seek(SeekFrom::Start(range.offset)).await?;
+            self.inner.seek(SeekFrom::Start(range.offset())).await?;
             read_exactly(&mut self.inner, &mut self.buffer, len).await?;
         }
-        self.reader.supply(range.offset, &self.buffer)?;
+        self.reader.supply(range.offset(), &self.buffer)?;
         Ok(())
     }
 }

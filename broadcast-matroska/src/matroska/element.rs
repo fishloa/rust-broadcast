@@ -477,11 +477,13 @@ impl<'a> Element<'a> {
     /// Parse one element at a given tree depth.
     fn parse_at_depth(bytes: &'a [u8], limits: &Limits, depth: u32) -> Result<(Self, usize)> {
         if depth > limits.max_depth() {
-            return Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
-                what: "max_depth",
-                limit: u64::from(limits.max_depth()),
-                value: u64::from(depth),
-            }));
+            return Err(Error::LimitExceeded(
+                broadcast_core::error::LimitExceeded::new(
+                    "max_depth",
+                    u64::from(limits.max_depth()),
+                    u64::from(depth),
+                ),
+            ));
         }
         let (header, header_len) = ElementHeader::parse_prefix(bytes)?;
         let id = header.id().value();
@@ -489,11 +491,13 @@ impl<'a> Element<'a> {
             return parse_unknown_sized(bytes, header, header_len, limits, depth);
         };
         if payload_len > limits.max_element_bytes() {
-            return Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
-                what: "max_element_bytes",
-                limit: limits.max_element_bytes(),
-                value: payload_len,
-            }));
+            return Err(Error::LimitExceeded(
+                broadcast_core::error::LimitExceeded::new(
+                    "max_element_bytes",
+                    limits.max_element_bytes(),
+                    payload_len,
+                ),
+            ));
         }
         let payload_len = usize::try_from(payload_len).map_err(|_| Error::SizeOverflow)?;
         let end = header_len
@@ -519,11 +523,7 @@ fn parse_unknown_sized<'a>(
 ) -> Result<(Element<'a>, usize)> {
     let id = header.id().value();
     let rest = bytes.get(header_len..).ok_or(Error::BufferTooShort(
-        broadcast_core::error::BufferTooShort {
-            what: "unknown-size element",
-            need: header_len,
-            have: bytes.len(),
-        },
+        broadcast_core::error::BufferTooShort::new(header_len, bytes.len(), "unknown-size element"),
     ))?;
     if id == ids::SEGMENT {
         let (children, used) = parse_children_until(rest, limits, depth + 1, &[])?;
@@ -566,11 +566,11 @@ fn parse_master_children<'a>(
             return Err(Error::UnknownSizeNotAllowed { id: expected_id });
         }
         let rest = bytes.get(header_len..).ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                what: "unknown-size master",
-                need: header_len,
-                have: bytes.len(),
-            },
+            broadcast_core::error::BufferTooShort::new(
+                header_len,
+                bytes.len(),
+                "unknown-size master",
+            ),
         ))?;
         let (children, used) = parse_children_until(rest, limits, 1, stop_ids)?;
         return Ok((header, children, header_len + used));
@@ -605,19 +605,20 @@ fn parse_children_until<'a>(
         }
         let (element, used) = Element::parse_at_depth(rest, limits, depth)?;
         if used == 0 {
-            return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                field: "element",
-                reason: "zero-length advance",
-            }));
+            return Err(Error::InvalidField(
+                broadcast_core::error::InvalidField::new("element", "zero-length advance"),
+            ));
         }
         position = position.checked_add(used).ok_or(Error::SizeOverflow)?;
         children.push(element);
         if children.len() > limits.max_children() as usize {
-            return Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
-                what: "max_children",
-                limit: u64::from(limits.max_children()),
-                value: children.len() as u64,
-            }));
+            return Err(Error::LimitExceeded(
+                broadcast_core::error::LimitExceeded::new(
+                    "max_children",
+                    u64::from(limits.max_children()),
+                    children.len() as u64,
+                ),
+            ));
         }
     }
     Ok((children, position))
@@ -902,12 +903,12 @@ fn dispatch<'a>(
                 header,
                 Binary::parse(payload)?,
             ))),
-            Some(ids::ElementKind::Master) => {
-                Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                    field: "element",
-                    reason: "master element with no typed variant",
-                }))
-            }
+            Some(ids::ElementKind::Master) => Err(Error::InvalidField(
+                broadcast_core::error::InvalidField::new(
+                    "element",
+                    "master element with no typed variant",
+                ),
+            )),
             None => Ok(Element::Unknown(Unknown::new(header, payload))),
         },
     }
@@ -932,11 +933,11 @@ fn write_master(header: ElementHeader, children: &[Element<'_>], buf: &mut [u8])
     for child in children {
         let have = buf.len();
         let rest = buf.get_mut(used..).ok_or(Error::OutputBufferTooSmall(
-            broadcast_core::error::OutputBufferTooSmall {
-                need: used + child.serialized_len(),
+            broadcast_core::error::OutputBufferTooSmall::new(
+                used + child.serialized_len(),
                 have,
-                what: "write_master",
-            },
+                "write_master",
+            ),
         ))?;
         used += child.serialize_into(rest)?;
     }
@@ -1102,11 +1103,7 @@ impl<'a> Document<'a> {
     pub fn parse_with(bytes: &'a [u8], limits: &Limits) -> Result<Self> {
         let (header, used) = crate::ebml::document::parse_document_start(bytes, limits)?;
         let rest = bytes.get(used..).ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                what: "Segment",
-                need: used,
-                have: bytes.len(),
-            },
+            broadcast_core::error::BufferTooShort::new(used, bytes.len(), "Segment"),
         ))?;
         let segment = Segment::parse_with(rest, limits)?;
         Ok(Self::from_parts(header, segment))
@@ -1124,11 +1121,11 @@ impl Serialize for Document<'_> {
         let used = self.header.serialize_into(buf)?;
         let have = buf.len();
         let rest = buf.get_mut(used..).ok_or(Error::OutputBufferTooSmall(
-            broadcast_core::error::OutputBufferTooSmall {
-                need: used + self.segment.serialized_len(),
+            broadcast_core::error::OutputBufferTooSmall::new(
+                used + self.segment.serialized_len(),
                 have,
-                what: "Document",
-            },
+                "Document",
+            ),
         ))?;
         Ok(used + self.segment.serialize_into(rest)?)
     }

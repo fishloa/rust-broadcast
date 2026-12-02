@@ -9,11 +9,11 @@
 //! walkers (no crate box/PES parsers) still assert the same values.
 #![cfg(feature = "std")]
 
+use broadcast_core::ids::TrackId;
 use core::time::Duration;
 use std::path::PathBuf;
 use std::process::Command;
 use test_fixtures::process::tool_available;
-use transmux::TrackId;
 
 use crate::ts_mux_stage;
 use test_harness::collect::Collected as Media;

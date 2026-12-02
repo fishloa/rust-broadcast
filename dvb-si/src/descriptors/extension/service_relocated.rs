@@ -32,11 +32,11 @@ impl<'a> Parse<'a> for ServiceRelocated {
         let (hdr, rest) =
             sel.split_first_chunk::<SERVICE_RELOCATED_LEN>()
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: SERVICE_RELOCATED_LEN,
-                        have: sel.len(),
-                        what: "service_relocated body",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        SERVICE_RELOCATED_LEN,
+                        sel.len(),
+                        "service_relocated body",
+                    ),
                 ))?;
         if !rest.is_empty() {
             return Err(Error::InvalidDescriptor {

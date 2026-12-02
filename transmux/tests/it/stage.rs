@@ -44,11 +44,11 @@
 //!    covers `LlHlsSegmenter` too (previously zero `Stage` coverage at all).
 
 use crate::hub_fixtures::dummy_esds;
+use broadcast_core::ids::TrackId;
 use core::time::Duration;
 use std::path::PathBuf;
-use transmux::TrackId;
 
-use broadcast_core::stage::{Instant, Stage};
+use broadcast_core::stage::{Demand, Instant, Stage};
 use test_harness::collect::Collected as Media;
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 use transmux::mux_stage::{MuxInput, MuxOutput, SegmentOut};
@@ -321,8 +321,8 @@ fn generic_drive_helper_unifies_ts_flv_and_progressive_demuxers() {
 /// the one bound this demuxer actually enforces end-to-end, the
 /// never-claimed-PID `unattributed` replay buffer. Flood a PID that never
 /// appears in any PAT/PMT (so every packet lands in `unattributed`) until the
-/// buffer is packed to its cap, and confirm `demand().saturated` flips to
-/// `true` — a real `Limits`-bound transition, not a fabricated one.
+/// buffer is packed to its cap, and confirm `demand()` turns `Demand::Saturated`
+/// — a real `Limits`-bound transition, not a fabricated one.
 #[test]
 fn demand_saturated_flips_true_at_the_unattributed_bytes_bound() {
     const NEVER_CLAIMED_PID: u16 = 0x0234;
@@ -347,14 +347,14 @@ fn demand_saturated_flips_true_at_the_unattributed_bytes_bound() {
         cc = cc.wrapping_add(1);
         Stage::feed(&mut demux, &pkt, Instant::ZERO).expect("feed never errors");
         while Stage::poll(&mut demux).is_some() {} // drain — no PMT ever resolves this PID
-        if Stage::demand(&demux).saturated {
+        if matches!(Stage::demand(&demux), Demand::Saturated) {
             saw_saturated = true;
             break;
         }
     }
     assert!(
         saw_saturated,
-        "demand().saturated must flip true once the unattributed replay buffer hits its cap"
+        "demand() must turn Demand::Saturated once the unattributed replay buffer hits its cap"
     );
 }
 
@@ -382,7 +382,7 @@ fn sequential_stage_rejects_input_past_its_byte_cap() {
     let mut err = None;
     let mut saw_saturated = false;
     for _ in 0..(usize::try_from(MAX_BYTES).unwrap() / CHUNK + 4) {
-        if Stage::demand(&demux).saturated {
+        if matches!(Stage::demand(&demux), Demand::Saturated) {
             saw_saturated = true;
         }
         if let Err(e) = Stage::feed(&mut demux, Mp4Input::Next(&chunk), Instant::ZERO) {
@@ -392,7 +392,7 @@ fn sequential_stage_rejects_input_past_its_byte_cap() {
     }
     assert!(
         saw_saturated,
-        "demand().saturated must flip true before the cap is actually exceeded"
+        "demand() must turn Demand::Saturated before the cap is actually exceeded"
     );
     match err.expect("feed must eventually reject input past the byte cap") {
         transmux::Error::LimitExceeded(broadcast_core::error::LimitExceeded { limit, .. }) => {
@@ -404,7 +404,7 @@ fn sequential_stage_rejects_input_past_its_byte_cap() {
 
 /// A driver that honours [`Demand`] never sees the cap error and never lets the
 /// stage hold more than the cap: over a real init plus media segment larger
-/// than the cap, every feed is sized by `demand().want_bytes`.
+/// than the cap, every feed is sized by the `Demand::Next` hint.
 #[test]
 fn a_driver_honouring_demand_never_exceeds_the_sequential_cap() {
     const CAP: u64 = 4096;
@@ -432,14 +432,15 @@ fn a_driver_honouring_demand_never_exceeds_the_sequential_cap() {
             "the stage held {} bytes against a {CAP}-byte cap",
             demux.buffered().0
         );
-        let demand = Stage::demand(&demux);
-        if demand.saturated {
-            break;
-        }
+        let hint = match Stage::demand(&demux) {
+            Demand::Saturated => break,
+            Demand::Next { hint } => hint,
+            _ => 0,
+        };
         if offset >= bytes.len() {
             break;
         }
-        let want = demand.want_bytes.max(1).min(bytes.len() - offset);
+        let want = hint.max(1).min(bytes.len() - offset);
         Stage::feed(
             &mut demux,
             Mp4Input::Next(&bytes[offset..offset + want]),

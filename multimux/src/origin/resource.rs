@@ -1703,7 +1703,9 @@ mod tests {
         route.publish_new_program(program);
         route.set_track_specs(
             program,
-            vec![crate::testutil::video_spec(transmux::TrackId::new(1))],
+            vec![crate::testutil::video_spec(
+                broadcast_core::ids::TrackId::new(1),
+            )],
         );
         let first_init = vec![0xAA; 8];
         let second_init = vec![0xBB; 8];

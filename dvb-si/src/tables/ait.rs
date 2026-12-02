@@ -394,11 +394,11 @@ impl<'a> Parse<'a> for AitSection<'a> {
         // byte-identical).
         if app_loop_actual_end != app_loop_end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: app_loop_end - app_loop_actual_end,
-                    have: 0,
-                    what: "AitSection trailing bytes after application loop",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    app_loop_end - app_loop_actual_end,
+                    0,
+                    "AitSection trailing bytes after application loop",
+                ),
             ));
         }
 
@@ -436,11 +436,11 @@ impl<'a> Parse<'a> for AitSection<'a> {
 
         if pos != app_loop_actual_end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: app_loop_actual_end - pos,
-                    have: 0,
-                    what: "AitSection trailing application bytes",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    app_loop_actual_end - pos,
+                    0,
+                    "AitSection trailing application bytes",
+                ),
             ));
         }
 

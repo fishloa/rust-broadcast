@@ -26,6 +26,7 @@
 //! 10-hour offset), a controlled composition-offset pattern, a 4-deep splice
 //! chain with non-exact-dividing rescales, or an untimed section-carried
 //! track — each needs values chosen to make the property observable.
+use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
 use core::time::Duration;
 use isobmff::box_types::parse_box;
@@ -33,7 +34,6 @@ use isobmff::movie_fragment::MovieFragmentBox;
 use isobmff::{AVCConfigurationBox, AVCDecoderConfigurationRecord, AvcPps, AvcSps};
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
 use test_harness::collect::{concat, splice_index, splice_insert};
-use transmux::TrackId;
 use transmux::ir::DataIdentity;
 use transmux::pipeline::DataCarriage;
 use transmux::{CodecConfig, Sample, Segmenter, TrackSpec, snap_to_preceding_sync};
@@ -621,7 +621,7 @@ fn concat_and_snap_honour_a_genuine_tfdt_gap() {
 #[test]
 fn concat_rebases_unrelated_timelines_onto_the_join() {
     // a: a "programme" 10 hours into its own broadcast day (90 kHz ticks).
-    let ten_hours_ticks: u64 = 10 * 3600 * TIMESCALE.as_u64();
+    let ten_hours_ticks: u64 = 10 * 3600 * u64::from(TIMESCALE);
     let a = media_of(video_track(1, 0xA0, 5, 3000, 5), ten_hours_ticks);
     // b: an independently-demuxed asset anchored at 0 — its own file's
     // clock, unrelated to `a`'s.

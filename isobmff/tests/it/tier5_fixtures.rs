@@ -228,10 +228,10 @@ fn reader_tracks(file: &[u8]) -> Vec<isobmff::TrackInfo> {
     loop {
         match reader.step().expect("reader step") {
             isobmff::Step::Need(range) => {
-                let start = usize::try_from(range.offset).expect("range start");
-                let end = usize::try_from(range.end()).expect("range end");
+                let start = usize::try_from(range.offset()).expect("range start");
+                let end = usize::try_from(range.end().expect("range end")).expect("range end");
                 reader
-                    .supply(range.offset, &file[start..end])
+                    .supply(range.offset(), &file[start..end])
                     .expect("supply");
             }
             isobmff::Step::Tracks(list) => tracks = list.to_vec(),

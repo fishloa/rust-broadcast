@@ -7,9 +7,9 @@ use broadcast_auth::Credentials;
 use broadcast_client::{
     Action, BufferEvent, Config, ConnId, ErrorKind, Event, Session, SourceKind, Status,
 };
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
 use support::hls_host::*;
-use transmux::TrackId;
 
 /// The harness's microsecond clock as the session's `now`.
 fn ts(us: u64) -> Instant {

@@ -97,11 +97,9 @@ const FMTP_CONFIG_SLOT: usize = 3;
 const HEX_RADIX: u32 = 16;
 
 fn bad(field: &'static str, value: u64, reason: &'static str) -> Error {
-    Error::InvalidValue(broadcast_core::error::InvalidValue {
-        field,
-        value,
-        reason,
-    })
+    Error::InvalidValue(broadcast_core::error::InvalidValue::new(
+        field, value, reason,
+    ))
 }
 
 /// `audio_codec_id == 0` header (general high-rate): Table A.6 fields in wire order.
@@ -1095,11 +1093,7 @@ mod tests {
         assert_eq!(
             AatfFrame::parse(&[0xFF, 0xE0, 0, 0]).err(),
             Some(crate::error::Error::InvalidValue(
-                broadcast_core::error::InvalidValue {
-                    field: "syncword",
-                    value: 0xFFE,
-                    reason: "must be 0xFFF"
-                }
+                broadcast_core::error::InvalidValue::new("syncword", 0xFFE, "must be 0xFFF")
             )),
             "wrong syncword"
         );
@@ -1153,11 +1147,11 @@ mod tests {
         assert_eq!(
             ga(0, GaContent::ReservedProfile(0), Some(0)).serialize_into(&mut buf),
             Err(crate::error::Error::InvalidValue(
-                broadcast_core::error::InvalidValue {
-                    field: "coding_profile",
-                    value: 0,
-                    reason: "does not match the content variant",
-                }
+                broadcast_core::error::InvalidValue::new(
+                    "coding_profile",
+                    0,
+                    "does not match the content variant"
+                )
             ))
         );
         // over-wide field

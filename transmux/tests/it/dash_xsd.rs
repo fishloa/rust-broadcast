@@ -1,10 +1,10 @@
 #![cfg(feature = "std")]
 
+use broadcast_core::ids::TrackId;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use test_harness::collect::Collected as Media;
-use transmux::TrackId;
 use transmux::dash::{
     Addressing, ContentProtectionSystem, DashPackager, TrackSegments, TrickModeAdaptationSet,
     TrickModeRepr,

@@ -22,11 +22,7 @@ fn all_prefixes_err<'a, T: Parse<'a, Error = Error>>(full: &'a [u8], what: &'sta
         assert_eq!(
             T::parse(&full[..n]).err(),
             Some(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need,
-                    have: n,
-                    what
-                }
+                broadcast_core::error::BufferTooShort::new(need, n, what)
             )),
             "prefix len {n}"
         );
@@ -76,11 +72,11 @@ fn pat_truncated_is_err() {
     let declared = buf.len() - 3;
     for n in 0..buf.len() {
         let expected = if n < 12 {
-            Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-                need: 12,
-                have: n,
-                what: "PatSection",
-            })
+            Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+                12,
+                n,
+                "PatSection",
+            ))
         } else {
             Error::section_length_overflow(declared, n - 3)
         };

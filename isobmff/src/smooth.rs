@@ -506,7 +506,7 @@ fn moof_is_encrypted(moof_body: &[u8]) -> Option<bool> {
 /// # Errors
 /// [`Error::UnexpectedBox`] when the fragment has no `moof` or its `moof` no
 /// `traf`; the box parser's own error for a malformed box.
-pub fn fragment_track_id(fragment: &[u8]) -> Result<crate::TrackId> {
+pub fn fragment_track_id(fragment: &[u8]) -> Result<broadcast_core::ids::TrackId> {
     for item in BoxIter::new(fragment) {
         let item = item?;
         if item.header.box_type.is(&MOOF) {

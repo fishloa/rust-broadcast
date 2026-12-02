@@ -6,13 +6,13 @@
 //! PMT section parsing, or an adaptation-field scan) — never against the
 //! `TsDemux` internals under test.
 
+use broadcast_core::ids::TrackId;
 use mpeg_pes::PesAssembler;
 use mpeg_ts::pid::Pid;
 use mpeg_ts::ts::{SectionReassembler, TsPacket};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use test_harness::collect::CollectedSelectExt;
-use transmux::TrackId;
 
 use broadcast_bitstream::Ec3SyncframeInfo;
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};

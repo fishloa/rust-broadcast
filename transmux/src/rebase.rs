@@ -29,7 +29,8 @@
 //! # Example
 //!
 //! ```rust
-//! use transmux::{GapStage, OffsetStage, RebaseOrigin, RebaseStage, TrackId};
+//! use broadcast_core::ids::TrackId;
+//! use transmux::{GapStage, OffsetStage, RebaseOrigin, RebaseStage};
 //!
 //! // Exact per-track origins, as a sample plan supplies them.
 //! let rebase = RebaseStage::with_origin(
@@ -51,10 +52,10 @@ use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::{Rounding, Timescale, cmp_ticks, rescale_i64};
 
-use crate::TrackId;
 use crate::error::{Error, Result};
 use crate::ir::{Sample, TrackSpec};
 use crate::mux_stage::MuxInput;
+use broadcast_core::ids::TrackId;
 
 /// One exact decode-time origin per track, in that track's own media
 /// timescale ticks — the form a sample plan supplies to [`RebaseStage`].
@@ -360,13 +361,11 @@ impl Stage for RebaseStage {
         if self.released { None } else { self.deadline }
     }
 
-    fn on_deadline(&mut self, now: Instant) {
+    fn on_deadline(&mut self, now: Instant) -> Result<()> {
         if self.deadline.is_some_and(|deadline| now >= deadline) {
-            // `release` only fails on a sample that precedes the origin, which
-            // a driver cannot report from `on_deadline`; such a stream is
-            // reported from `feed` before the deadline can matter.
-            let _ = self.release();
+            self.release()?;
         }
+        Ok(())
     }
 }
 
@@ -753,7 +752,9 @@ mod tests {
             .feed(timed(early, 5000, 100), Instant::ZERO)
             .expect("feed");
         let deadline = stage.next_deadline().expect("a window has a deadline");
-        stage.on_deadline(deadline);
+        stage
+            .on_deadline(deadline)
+            .expect("release at the deadline");
         stage
             .feed(timed(late, 6000, 100), deadline)
             .expect("a late track uses the chosen origin");
@@ -788,7 +789,9 @@ mod tests {
             .feed(timed(early, 5000, 100), Instant::ZERO)
             .expect("feed");
         let deadline = stage.next_deadline().expect("a window has a deadline");
-        stage.on_deadline(deadline);
+        stage
+            .on_deadline(deadline)
+            .expect("release at the deadline");
         let err = stage
             .feed(timed(late, 4000, 100), deadline)
             .expect_err("earlier than the origin must be reported");

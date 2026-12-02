@@ -5,7 +5,7 @@
 //! must not combine an `Instant` with a span by saturation. Scans every
 //! `src/**/*.rs` outside `#[cfg(test)]` items and fails on:
 //!
-//! - `saturating_add` / `saturating_add_nanos` with an `Instant` operand
+//! - `saturating_add` with an `Instant` operand
 //!   (`now.saturating_add(span)`, `Instant::from_micros(at).saturating_add(..)`,
 //!   `t.saturating_add(Duration::..)`, `.saturating_add(TS_WAKE_TICK)`), and
 //! - `saturating_duration_since(timestamp)` on a span (a span clamps instead of
@@ -31,10 +31,6 @@ pub struct Crate {
 
 /// The needles, and for each the shape of operand that makes it a deadline.
 const SATURATING_ADD: &str = "saturating_add";
-const SATURATING_ADD_NANOS: &str = "saturating_add_nanos";
-
-/// What follows [`SATURATING_ADD`] in [`SATURATING_ADD_NANOS`].
-const NANOS_SUFFIX: &str = "_nanos";
 
 const SATURATING_DURATION_SINCE: &str = "saturating_duration_since";
 
@@ -120,11 +116,6 @@ fn saturates_a_deadline(line: &str) -> bool {
     }
     line.match_indices(SATURATING_ADD).any(|(i, _)| {
         let after = &line[i + SATURATING_ADD.len()..];
-        // `saturating_add_nanos` exists only on `Instant`, so any call is a
-        // saturating clock deadline whatever the receiver is named.
-        if after.starts_with(NANOS_SUFFIX) {
-            return true;
-        }
         let Some(opening) = after.find('(') else {
             return false;
         };
@@ -146,14 +137,10 @@ fn problems_in(c: &Crate, files: &[(String, String)]) -> Vec<String> {
             if !saturates_a_deadline(&line) {
                 continue;
             }
-            let needle = [
-                SATURATING_DURATION_SINCE,
-                SATURATING_ADD_NANOS,
-                SATURATING_ADD,
-            ]
-            .into_iter()
-            .find(|n| line.contains(n))
-            .unwrap_or(SATURATING_ADD);
+            let needle = [SATURATING_DURATION_SINCE, SATURATING_ADD]
+                .into_iter()
+                .find(|n| line.contains(n))
+                .unwrap_or(SATURATING_ADD);
             if let Some(i) = c
                 .allow
                 .iter()
@@ -209,12 +196,11 @@ fn scanner_catches_deadline_shapes_and_skips_test_code_and_plain_counters() {
         "let at = t.saturating_add(Duration::from_millis(50));",
         "let at = now.saturating_add(TS_WAKE_TICK);",
         "let over = duration.saturating_duration_since(open_at);",
-        ".map(|due| due.max(now.saturating_add_nanos(1)));",
     ]
     .into_iter()
     .filter(|src| saturates_a_deadline(&code_line(src)))
     .collect();
-    assert_eq!(hits.len(), 5, "{hits:?}");
+    assert_eq!(hits.len(), 4, "{hits:?}");
     for line in [
         "self.dropped = self.dropped.saturating_add(1);",
         "self.attempts = self.attempts.saturating_add(1);",

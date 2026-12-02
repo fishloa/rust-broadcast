@@ -424,11 +424,11 @@ impl<'a> Parse<'a> for S2Xv2SatelliteDeliverySystem<'a> {
         let (dsid_bytes, _) =
             sel.split_first_chunk::<{ FREQUENCY_LEN }>()
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: S2XV2_CORE_LEN,
-                        have: sel.len(),
-                        what: "S2Xv2 body",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        S2XV2_CORE_LEN,
+                        sel.len(),
+                        "S2Xv2 body",
+                    ),
                 ))?;
         let delivery_system_id = u32::from_be_bytes(*dsid_bytes);
         // Byte 4: S2Xv2_mode(4) | multiple_input_stream_flag(1) | roll_off(3).
@@ -469,22 +469,14 @@ impl<'a> Parse<'a> for S2Xv2SatelliteDeliverySystem<'a> {
         let (freq_bytes, _) = sel[FREQUENCY_OFFSET..]
             .split_first_chunk::<{ FREQUENCY_LEN }>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: S2XV2_CORE_LEN,
-                    have: sel.len(),
-                    what: "S2Xv2 body",
-                },
+                broadcast_core::error::BufferTooShort::new(S2XV2_CORE_LEN, sel.len(), "S2Xv2 body"),
             ))?;
         let frequency = u32::from_be_bytes(*freq_bytes);
         // Bytes 14–17: symbol_rate (32 bits).
         let (sr_bytes, _) = sel[SYMBOL_RATE_OFFSET..]
             .split_first_chunk::<{ SYMBOL_RATE_LEN }>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: S2XV2_CORE_LEN,
-                    have: sel.len(),
-                    what: "S2Xv2 body",
-                },
+                broadcast_core::error::BufferTooShort::new(S2XV2_CORE_LEN, sel.len(), "S2Xv2 body"),
             ))?;
         let symbol_rate = u32::from_be_bytes(*sr_bytes);
         let mut pos = S2XV2_CORE_LEN;
@@ -552,11 +544,11 @@ impl<'a> Parse<'a> for S2Xv2SatelliteDeliverySystem<'a> {
                     .get(pos..)
                     .and_then(|s| s.split_first_chunk::<{ SECONDARY_DS_ID_LEN }>())
                     .ok_or(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: pos + SECONDARY_DS_ID_LEN,
-                            have: sel.len(),
-                            what: "S2Xv2 body (secondary_delivery_system_id)",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            pos + SECONDARY_DS_ID_LEN,
+                            sel.len(),
+                            "S2Xv2 body (secondary_delivery_system_id)",
+                        ),
                     ))?;
                 let id = u32::from_be_bytes(*id_bytes);
                 ids.push(id);
@@ -613,11 +605,11 @@ impl<'a> Parse<'a> for S2Xv2SatelliteDeliverySystem<'a> {
                     .get(pos..)
                     .and_then(|s| s.split_first_chunk::<{ BH_PLAN_ID_LEN }>())
                     .ok_or(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: pos + BH_PLAN_ID_LEN,
-                            have: sel.len(),
-                            what: "S2Xv2 body (beamhopping_time_plan_id)",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            pos + BH_PLAN_ID_LEN,
+                            sel.len(),
+                            "S2Xv2 body (beamhopping_time_plan_id)",
+                        ),
                     ))?;
                 let id = u32::from_be_bytes(*bh_bytes);
                 pos += BH_PLAN_ID_LEN;

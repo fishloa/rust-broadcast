@@ -190,11 +190,11 @@ impl<'a> Parse<'a> for AtscCaptionServiceDescriptor {
         )?;
         let Some(&head) = body.first() else {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: COUNT_BYTE_LEN,
-                    have: 0,
-                    what: "AtscCaptionServiceDescriptor",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    COUNT_BYTE_LEN,
+                    0,
+                    "AtscCaptionServiceDescriptor",
+                ),
             ));
         };
         let n = usize::from(head & COUNT_MASK);

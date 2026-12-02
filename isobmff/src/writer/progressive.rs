@@ -33,12 +33,12 @@ use crate::plan::{BoxPosition, MovieShell, OwnedPlan, PlannedTrack, SampleSizes}
 use crate::sample_table::build_stsc_with_descriptions;
 use crate::segments::{FileTypeBox, MDAT};
 use crate::timing::{EditListBox, EditListEntry};
-use crate::track_id::TrackId;
 use alloc::borrow::Cow;
 use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
 use broadcast_core::Serialize;
+use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::{Rounding, Timescale, rescale_i64, rescale_u64};
 
 /// Milliseconds per second, for a caller's chunk length in milliseconds.
@@ -1119,12 +1119,8 @@ fn build_moov(
         max_presentation = max_presentation.max(track.presentation_duration);
         tracks.push(trak);
     }
-    let next_track_id = plan
-        .tracks()
-        .iter()
-        .map(|track| track.setup.track_id)
-        .max()
-        .map_or(TrackId::new(1), TrackId::next);
+    let next_track_id =
+        super::next_track_id(plan.tracks().iter().map(|track| track.setup.track_id));
     let moov = match plan.shell() {
         Some(shell) => {
             let mut mvhd = shell.mvhd.clone();

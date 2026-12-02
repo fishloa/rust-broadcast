@@ -463,7 +463,7 @@ fn a_measured_fmp4_frame_rate_appears_in_the_variant() {
     // timescale makes the division non-integral, so the half-tick rounding
     // decides the last millihertz.
     let spec = TrackSpec::new(
-        transmux::TrackId::new(1),
+        broadcast_core::ids::TrackId::new(1),
         broadcast_core::timescale::Timescale::try_new(90_009).expect("timescale"),
         CodecConfig::Avc {
             config: crate::dummy_avc_config::dummy_avc_config(),
@@ -490,10 +490,10 @@ fn a_later_dolby_vision_track_keeps_its_own_base_codec() {
     let (trunk, _writer) = new_trunk(8);
     let origin = origin(&trunk, 8);
     let mut first = hevc_spec();
-    first.track_id = transmux::TrackId::new(1);
+    first.track_id = broadcast_core::ids::TrackId::new(1);
     first.dovi = None;
     let mut second = hevc_spec();
-    second.track_id = transmux::TrackId::new(2);
+    second.track_id = broadcast_core::ids::TrackId::new(2);
     second.dovi = Some(record(5, false, isobmff::DoviBlSignalCompatibilityId::None));
     origin.set_track_specs(&[first, second]).expect("specs");
     let body = master(&origin);

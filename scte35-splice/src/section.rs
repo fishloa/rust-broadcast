@@ -228,10 +228,12 @@ fn derive_command_length(command_type: u8, payload: &[u8]) -> Result<usize> {
             return Ok(n);
         }
     }
-    Err(Error::InvalidField(broadcast_core::error::InvalidField {
-        field: "splice_info_section.splice_command_length",
-        reason: "0xFFF sentinel and the command's extent cannot be derived from its structure",
-    }))
+    Err(Error::InvalidField(
+        broadcast_core::error::InvalidField::new(
+            "splice_info_section.splice_command_length",
+            "0xFFF sentinel and the command's extent cannot be derived from its structure",
+        ),
+    ))
 }
 
 /// `section_syntax_indicator` (bit 7) and `private_indicator` (bit 6) of the byte after
@@ -250,10 +252,12 @@ impl<'a> Parse<'a> for SpliceInfoSection<'a> {
             return Err(Error::UnexpectedTableId { table_id: bytes[0] });
         }
         if bytes[1] & SYNTAX_AND_PRIVATE_INDICATOR_MASK != 0 {
-            return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                field: "splice_info_section.section_syntax_indicator/private_indicator",
-                reason: "must be 0 (§9.6.1, Table 5)",
-            }));
+            return Err(Error::InvalidField(
+                broadcast_core::error::InvalidField::new(
+                    "splice_info_section.section_syntax_indicator/private_indicator",
+                    "must be 0 (§9.6.1, Table 5)",
+                ),
+            ));
         }
         let sap_type = (bytes[SAP_TYPE_OFFSET] >> SAP_TYPE_SHIFT) & SAP_TYPE_MASK;
         let section_length = (u16::from(bytes[SAP_TYPE_OFFSET] & NIBBLE_MASK)
@@ -272,11 +276,11 @@ impl<'a> Parse<'a> for SpliceInfoSection<'a> {
         // computing crc_pos so that section_length == 0 doesn't underflow (#216).
         if total < FIXED_HEADER_LEN + CRC_LEN {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: FIXED_HEADER_LEN + CRC_LEN,
-                    have: total,
-                    what: "splice_info_section body + CRC",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    FIXED_HEADER_LEN + CRC_LEN,
+                    total,
+                    "splice_info_section body + CRC",
+                ),
             ));
         }
         let crc_pos = total - CRC_LEN;
@@ -284,11 +288,11 @@ impl<'a> Parse<'a> for SpliceInfoSection<'a> {
             bytes[..total]
                 .split_last_chunk::<CRC_LEN>()
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: FIXED_HEADER_LEN + CRC_LEN,
-                        have: bytes.len(),
-                        what: "splice_info_section header",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        FIXED_HEADER_LEN + CRC_LEN,
+                        bytes.len(),
+                        "splice_info_section header",
+                    ),
                 ))?;
         let expected = u32::from_be_bytes(*crc_bytes);
         broadcast_common::crc32_mpeg2::verify(crc_region, expected, "splice_info_section")
@@ -367,11 +371,11 @@ impl<'a> Parse<'a> for SpliceInfoSection<'a> {
             .get(dll_pos..)
             .and_then(|s| s.split_first_chunk::<DESCRIPTOR_LOOP_LENGTH_LEN>())
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: 1 + scl + DESCRIPTOR_LOOP_LENGTH_LEN,
-                    have: payload.len(),
-                    what: "splice_info_section command + descriptor_loop_length",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    1 + scl + DESCRIPTOR_LOOP_LENGTH_LEN,
+                    payload.len(),
+                    "splice_info_section command + descriptor_loop_length",
+                ),
             ))?;
         let descriptor_loop_length = usize::from(u16::from_be_bytes(*dll_bytes));
         let loop_start = dll_pos + DESCRIPTOR_LOOP_LENGTH_LEN;
@@ -410,19 +414,23 @@ impl Serialize for SpliceInfoSection<'_> {
         let need = self.serialized_len();
         need_out(buf, need, "SpliceInfoSection")?;
         if self.pts_adjustment > PTS_MAX {
-            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field: "splice_info_section.pts_adjustment",
-                value: self.pts_adjustment,
-                max: PTS_MAX,
-            }));
+            return Err(Error::FieldOverflow(
+                broadcast_core::error::FieldOverflow::new(
+                    "splice_info_section.pts_adjustment",
+                    self.pts_adjustment,
+                    PTS_MAX,
+                ),
+            ));
         }
         // `tier` is 12 bits; its maximum is the `TIER_IGNORE` value itself.
         if self.tier > TIER_IGNORE {
-            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field: "splice_info_section.tier",
-                value: u64::from(self.tier),
-                max: u64::from(TIER_IGNORE),
-            }));
+            return Err(Error::FieldOverflow(
+                broadcast_core::error::FieldOverflow::new(
+                    "splice_info_section.tier",
+                    u64::from(self.tier),
+                    u64::from(TIER_IGNORE),
+                ),
+            ));
         }
 
         // section_length counts the bytes after byte 2 up to and including CRC.
@@ -430,11 +438,13 @@ impl Serialize for SpliceInfoSection<'_> {
         // must be rejected, not silently wrapped (#1129).
         let section_length_usize = need - SECTION_LENGTH_HEADER_LEN;
         if section_length_usize > SECTION_LENGTH_MAX {
-            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field: "splice_info_section.section_length",
-                value: section_length_usize as u64,
-                max: SECTION_LENGTH_MAX as u64,
-            }));
+            return Err(Error::FieldOverflow(
+                broadcast_core::error::FieldOverflow::new(
+                    "splice_info_section.section_length",
+                    section_length_usize as u64,
+                    SECTION_LENGTH_MAX as u64,
+                ),
+            ));
         }
         let section_length = section_length_usize as u16;
 
@@ -532,10 +542,12 @@ impl Serialize for SpliceInfoSection<'_> {
                     ((self.tier % TIER_NIBBLE_MODULUS) as u8) << TIER_SHIFT;
                 buf[SPLICE_COMMAND_LENGTH_LOW_OFFSET] = 0;
                 // No command/payload: splice_command_type would be missing.
-                return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                    field: "splice_info_section",
-                    reason: "neither a clear command nor an encrypted payload is present",
-                }));
+                return Err(Error::InvalidField(
+                    broadcast_core::error::InvalidField::new(
+                        "splice_info_section",
+                        "neither a clear command nor an encrypted payload is present",
+                    ),
+                ));
             }
         }
 
@@ -569,11 +581,13 @@ mod tests {
         let mut buf = alloc::vec![0u8; section.serialized_len()];
         assert_eq!(
             section.serialize_into(&mut buf).err(),
-            Some(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field: "splice_info_section.section_length",
-                value: 65557,
-                max: 4093
-            }))
+            Some(Error::FieldOverflow(
+                broadcast_core::error::FieldOverflow::new(
+                    "splice_info_section.section_length",
+                    65557,
+                    4093
+                )
+            ))
         );
     }
 
@@ -617,11 +631,11 @@ mod tests {
         assert_eq!(
             section.serialize_into(&mut buf).err(),
             Some(crate::error::Error::FieldOverflow(
-                broadcast_core::error::FieldOverflow {
-                    field: "splice_info_section.section_length",
-                    value: 4114,
-                    max: 4093
-                }
+                broadcast_core::error::FieldOverflow::new(
+                    "splice_info_section.section_length",
+                    4114,
+                    4093
+                )
             ))
         );
     }
@@ -642,11 +656,11 @@ mod tests {
         assert_eq!(
             section.serialize_into(&mut buf).err(),
             Some(crate::error::Error::FieldOverflow(
-                broadcast_core::error::FieldOverflow {
-                    field: "splice_info_section.section_length",
-                    value: 65557,
-                    max: 4093
-                }
+                broadcast_core::error::FieldOverflow::new(
+                    "splice_info_section.section_length",
+                    65557,
+                    4093
+                )
             ))
         );
     }

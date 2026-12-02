@@ -1,10 +1,11 @@
 use std::collections::HashMap;
 
 use broadcast_client::Event;
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Stage;
 use transmux::CodecConfig;
 use transmux::ts_hls::StreamingTsHlsSegmenter;
-use transmux::{Sample, TrackId, TrackSpec};
+use transmux::{Sample, TrackSpec};
 
 use super::hls_host::*;
 
@@ -116,7 +117,7 @@ pub fn samples_of(events: &[Event], pick: impl Fn(TrackId) -> bool) -> Vec<Sampl
 /// Feed one sample to the segmenter's muxer vocabulary.
 fn feed_sample(
     seg: &mut StreamingTsHlsSegmenter,
-    track: transmux::TrackId,
+    track: broadcast_core::ids::TrackId,
     sample: transmux::Sample,
 ) {
     Stage::feed(

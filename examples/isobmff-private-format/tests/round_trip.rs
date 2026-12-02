@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use broadcast_core::timescale::Timescale;
 
+use broadcast_core::ids::TrackId;
 use isobmff::box_support::OpaqueBox;
 use isobmff::plan::{MovieShell, OwnedPlan, PlanBuilder, PlanSample};
 use isobmff::sample_table::SampleRef;
@@ -14,7 +15,7 @@ use isobmff::writer::{
     FileType, Interleave, Layout, MovieHeader, SampleEntry, SampleMeta, Sink, TrackSetup, Write,
     Writer,
 };
-use isobmff::{Limits, Reader, ReaderConfig, SampleOrder, Step, TrackId, TrackInfo, parse_box};
+use isobmff::{Limits, Reader, ReaderConfig, SampleOrder, Step, TrackInfo, parse_box};
 use isobmff_private_format::{
     AcmeCalibrationBox, AcmeTelemetryEntry, CALIBRATION_FOURCC, TELEMETRY_FOURCC,
     TELEMETRY_HANDLER, acme_registry,
@@ -107,10 +108,12 @@ fn drive_with(bytes: &[u8], registry: Option<isobmff::registry::BoxRegistry>) ->
     loop {
         match reader.step().expect("reader step") {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let end = usize::try_from(range.end()).expect("end").min(bytes.len());
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("end"))
+                    .expect("end")
+                    .min(bytes.len());
                 reader
-                    .supply(range.offset, &bytes[start..end])
+                    .supply(range.offset(), &bytes[start..end])
                     .expect("supply");
             }
             Step::Tracks(step_tracks) => tracks = step_tracks.to_vec(),

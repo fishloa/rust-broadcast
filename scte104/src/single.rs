@@ -124,11 +124,11 @@ impl<'a> Parse<'a> for SingleOperationMessage<'a> {
         // messageSize must be at least HEADER_LEN (ANSI/SCTE 104 2023 §8.2.2).
         if (message_size as usize) < HEADER_LEN {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: HEADER_LEN,
-                    have: message_size as usize,
-                    what: "messageSize too small",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    HEADER_LEN,
+                    message_size as usize,
+                    "messageSize too small",
+                ),
             ));
         }
 
@@ -164,11 +164,11 @@ impl Serialize for SingleOperationMessage<'_> {
         let need = self.serialized_len();
         need_out(buf, need, "SingleOperationMessage")?;
         let message_size = u16::try_from(need).map_err(|_| {
-            Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field: "messageSize",
-                value: need as u64,
-                max: u64::from(u16::MAX),
-            })
+            Error::FieldOverflow(broadcast_core::error::FieldOverflow::new(
+                "messageSize",
+                need as u64,
+                u64::from(u16::MAX),
+            ))
         })?;
         buf[0..2].copy_from_slice(&self.op_id.to_be_bytes());
         buf[2..4].copy_from_slice(&message_size.to_be_bytes());
@@ -223,11 +223,9 @@ mod tests {
         );
         assert_eq!(
             msg.try_to_bytes().err(),
-            Some(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field: "messageSize",
-                value: 65_543,
-                max: 65_535,
-            }))
+            Some(Error::FieldOverflow(
+                broadcast_core::error::FieldOverflow::new("messageSize", 65_543, 65_535)
+            ))
         );
     }
 
@@ -241,11 +239,7 @@ mod tests {
         assert_eq!(
             result.err(),
             Some(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: 13,
-                    have: 5,
-                    what: "messageSize too small"
-                }
+                broadcast_core::error::BufferTooShort::new(13, 5, "messageSize too small")
             )),
             "parse should reject messageSize < HEADER_LEN"
         );

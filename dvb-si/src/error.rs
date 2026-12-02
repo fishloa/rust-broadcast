@@ -159,11 +159,11 @@ impl From<mpeg_ts::Error> for Error {
                 available,
             },
             // mpeg_ts::Error is #[non_exhaustive]; catch future variants generically.
-            _ => Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-                need: 0,
-                have: 0,
-                what: "mpeg_ts (unknown error)",
-            }),
+            _ => Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+                0,
+                0,
+                "mpeg_ts (unknown error)",
+            )),
         }
     }
 }

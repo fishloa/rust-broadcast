@@ -40,11 +40,11 @@ fn splice_info_section_sap_type_and_encryption_algorithm_widths() {
     assert_eq!(
         over.try_to_bytes().err(),
         Some(scte35_splice::error::Error::FieldOverflow(
-            broadcast_core::error::FieldOverflow {
-                field: "splice_info_section.encryption_algorithm",
-                value: 64,
-                max: 63
-            }
+            broadcast_core::error::FieldOverflow::new(
+                "splice_info_section.encryption_algorithm",
+                64,
+                63
+            )
         )),
         "encryption_algorithm 64 must not wrap to 0"
     );

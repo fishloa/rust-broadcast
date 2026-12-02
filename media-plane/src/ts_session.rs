@@ -48,10 +48,11 @@
 //! PMT resolving is a per-*program* one that `NewProgram` already carries
 //! (see `SessionEvent::Established`'s "Why not called `TracksResolved`").
 
+use broadcast_core::ids::TrackId;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
 use std::num::NonZeroUsize;
-use transmux::{ProgramNumber, TrackId};
+use transmux::ProgramNumber;
 
 use crate::ingress::{IngestSession, ProgramId, SessionEvent};
 use crate::trunk::RetentionClass;
@@ -253,7 +254,7 @@ impl ProgramTracker {
         let program = damage
             .location()
             .track()
-            .and_then(|track| self.track_program.get(&TrackId::new(track)).copied());
+            .and_then(|track| self.track_program.get(&track).copied());
         self.pending
             .push_back(SessionEvent::Damage { program, damage });
     }
@@ -541,7 +542,9 @@ impl Stage for TsIngestSession {
             self.demux.feed(input)?;
             self.drain_demux();
             let first = *self.first_fed_at.get_or_insert(now);
-            if !self.silent_heads_released && now.saturating_sub(first) >= self.silent_pid_settle {
+            if !self.silent_heads_released
+                && now.saturating_duration_since(first) >= self.silent_pid_settle
+            {
                 self.silent_heads_released = true;
                 self.demux.release_silent_heads()?;
                 self.drain_demux();
@@ -575,7 +578,9 @@ impl Stage for TsIngestSession {
     }
 
     fn demand(&self) -> Demand {
-        Demand::new(self.read_bytes.get())
+        Demand::Next {
+            hint: self.read_bytes.get(),
+        }
     }
 }
 
@@ -597,7 +602,7 @@ impl IngestSession for TsIngestSession {
 pub mod test_support {
     use crate::ingress::HandshakePolicy;
     use crate::trunk::TrunkConfig;
-    use transmux::TrackId;
+    use broadcast_core::ids::TrackId;
 
     use broadcast_core::stage::Instant;
     #[cfg(test)]
@@ -2161,7 +2166,9 @@ mod tests {
         ));
         assert_eq!(
             session.demand(),
-            Demand::new(crate::ts_session::test_support::TEST_READ_BYTES)
+            Demand::Next {
+                hint: crate::ts_session::test_support::TEST_READ_BYTES
+            }
         );
     }
 

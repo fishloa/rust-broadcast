@@ -95,7 +95,6 @@ use mpeg_ts::ts::{
     TS_PACKET_SIZE, TsHeader,
 };
 
-use crate::TrackId;
 #[cfg(test)]
 use crate::collect::Collected as Media;
 use crate::error::{Error, Result};
@@ -107,6 +106,7 @@ use broadcast_bitstream::annexb::{
 };
 use broadcast_bitstream::codec_config_ext::EsdsBoxCodecInfo;
 use broadcast_bitstream::nal::{AVC_NAL_SPS, NAL_TYPE_MASK, NalCodec, nal_unit_type};
+use broadcast_core::ids::TrackId;
 use isobmff::mp4esds::{EsdsBox, OTI_MPEG1_AUDIO, OTI_MPEG2_AUDIO};
 use isobmff::nalu_types::HEVC_SPS_NUT;
 use mpeg_ts::descriptor_loop::{DESCRIPTOR_HEADER_LEN, RawDescriptorLoop};
@@ -2181,11 +2181,11 @@ fn build_es_payload(plan: &EsPlan, sample: &Sample) -> Result<Vec<u8>> {
                 .ok_or(Error::InvalidInput("AAC ES has no AudioSpecificConfig"))?;
             let frame_len_usize = sample.data.len() + ADTS_HEADER_SIZE;
             let frame_len: u16 = frame_len_usize.try_into().map_err(|_| {
-                Error::InvalidValue(InvalidValue {
-                    field: "frame_len",
-                    value: frame_len_usize as u64,
-                    reason: "exceeds ADTS 13-bit frame_length maximum (8191)",
-                })
+                Error::InvalidValue(InvalidValue::new(
+                    "frame_len",
+                    frame_len_usize as u64,
+                    "exceeds ADTS 13-bit frame_length maximum (8191)",
+                ))
             })?;
             let header = asc.to_adts_header(frame_len)?;
             let mut out = Vec::with_capacity(header.len() + sample.data.len());

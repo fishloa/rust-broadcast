@@ -6,6 +6,7 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 
 ### Breaking
 
+- Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `parse_ttml` (and `ttml_to_webvtt`/`ttml_to_srt`) follow style chains as deep as the caller's `XmlLimits::max_depth`; the fixed 64-level cap is gone (#4583).
 
 - `caption_convert::MediaTime` is no longer re-exported; use `timed_metadata::MediaTime` (#4560).

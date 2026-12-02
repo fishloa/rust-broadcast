@@ -40,10 +40,10 @@ fn reserved_timeline_aliasing_temi_needs_temi_fields() {
             .try_to_bytes()
             .err(),
         Some(scte35_splice::error::Error::InvalidField(
-            broadcast_core::error::InvalidField {
-                field: "DSM-CC_stream_event_payload_binary.temi",
-                reason: "temi_* fields must be present exactly when timeline_type is 0x2 (TEMI)"
-            }
+            broadcast_core::error::InvalidField::new(
+                "DSM-CC_stream_event_payload_binary.temi",
+                "temi_* fields must be present exactly when timeline_type is 0x2 (TEMI)"
+            )
         ))
     );
     let ok = payload(TimelineType::Reserved(2), Some((1, 2)), &[]);
@@ -85,10 +85,10 @@ fn compact_splice_insert_e_crc_must_match_encrypted_flag() {
     assert_eq!(
         si.try_to_bytes().err(),
         Some(scte35_splice::error::Error::InvalidField(
-            broadcast_core::error::InvalidField {
-                field: "e_crc_32",
-                reason: "must be Some exactly when encrypted_packet is set"
-            }
+            broadcast_core::error::InvalidField::new(
+                "e_crc_32",
+                "must be Some exactly when encrypted_packet is set"
+            )
         ))
     );
     si.encrypted_packet = true;
@@ -98,10 +98,10 @@ fn compact_splice_insert_e_crc_must_match_encrypted_flag() {
     assert_eq!(
         si.try_to_bytes().err(),
         Some(scte35_splice::Error::InvalidField(
-            broadcast_core::error::InvalidField {
-                field: "e_crc_32",
-                reason: "must be Some exactly when encrypted_packet is set"
-            }
+            broadcast_core::error::InvalidField::new(
+                "e_crc_32",
+                "must be Some exactly when encrypted_packet is set"
+            )
         ))
     );
 }

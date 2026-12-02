@@ -33,8 +33,8 @@ fn main() {
     let item = source.item(primary).expect("primary item");
     let mut payload = Vec::new();
     for range in item.data_ranges() {
-        let start = usize::try_from(range.offset).expect("offset");
-        let end = start + usize::try_from(range.len).expect("length");
+        let start = usize::try_from(range.offset()).expect("offset");
+        let end = start + usize::try_from(range.len()).expect("length");
         payload.extend_from_slice(bytes.get(start..end).expect("item data inside the file"));
     }
     let mut writer = ItemWriter::new(*b"avif").with_compatible_brands(AVIF_BRANDS.to_vec());
@@ -80,10 +80,10 @@ fn load(bytes: &[u8]) -> StillImage {
     loop {
         match reader.step().expect("read the file") {
             ItemStep::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let len = usize::try_from(range.len).expect("length");
+                let start = usize::try_from(range.offset()).expect("offset");
+                let len = usize::try_from(range.len()).expect("length");
                 reader
-                    .supply(range.offset, &bytes[start..start + len])
+                    .supply(range.offset(), &bytes[start..start + len])
                     .expect("supply the demanded range");
             }
             ItemStep::Loaded(image) => return image.clone(),

@@ -44,7 +44,7 @@
 //! # Example
 //!
 //! ```rust
-//! use broadcast_core::CencScheme;
+//! use broadcast_core::cenc::CencScheme;
 //! use transmux::{CencEncryptStage, EncryptConfig, SubsamplePolicy};
 //!
 //! let cfg = EncryptConfig::new(CencScheme::Cenc, [0x11; 16], SubsamplePolicy::Video);
@@ -64,12 +64,13 @@ use broadcast_core::stage::{Instant, Stage};
 
 use crate::cenc_crypto::{self, CbcsOp};
 use crate::error::{Error, Result};
-use crate::ir::{SampleProtection, TrackId, TrackProtection};
+use crate::ir::{SampleProtection, TrackProtection};
 use crate::mux_stage::MuxInput;
 use crate::pipeline::CodecConfig;
 use broadcast_bitstream::annexb::{NAL_LENGTH_SIZE, iter_length_prefixed_nals};
 use broadcast_bitstream::nal::NalCodec;
-use broadcast_core::CencScheme;
+use broadcast_core::cenc::CencScheme;
+use broadcast_core::ids::TrackId;
 use bytes::Bytes;
 use isobmff::cenc::{KEY_LEN, SampleEncryptionEntry, SubSampleEntry, TrackEncryptionBox};
 

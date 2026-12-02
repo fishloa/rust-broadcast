@@ -40,8 +40,9 @@ use broadcast_core::stage::{Instant, Stage};
 use bytes::Bytes;
 
 use crate::error::{Error, Result};
-use crate::ir::{CodecConfig, TrackId};
+use crate::ir::CodecConfig;
 use crate::mux_stage::MuxInput;
+use broadcast_core::ids::TrackId;
 
 /// AES-128-CBC encryptor (NIST SP 800-38A).
 type Aes128CbcEnc = cbc::Encryptor<aes::Aes128>;

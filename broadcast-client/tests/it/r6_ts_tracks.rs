@@ -1,9 +1,9 @@
 use crate::support;
 
 use broadcast_client::{Config, Event};
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
 use support::ts_host::Host;
-use transmux::TrackId;
 
 /// The harness's microsecond clock as the session's `now`.
 fn ts(us: u64) -> Instant {

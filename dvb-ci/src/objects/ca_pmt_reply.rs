@@ -201,11 +201,7 @@ pub(crate) fn parse_reply_streams(
     while pos < body.len() {
         if pos + ES_LEN > body.len() {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: pos + ES_LEN,
-                    have: body.len(),
-                    what,
-                },
+                broadcast_core::error::BufferTooShort::new(pos + ES_LEN, body.len(), what),
             ));
         }
         let elementary_pid = Pid::from_wire_masked(

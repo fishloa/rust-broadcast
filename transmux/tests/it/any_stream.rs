@@ -42,12 +42,12 @@
 //! plus a hand-rolled PMT-body walk) — never the crate's own PMT parser
 //! under test (mirrors `tests/it/ir_timing.rs`'s `collect_pmt_es`).
 
+use broadcast_core::ids::TrackId;
 use mpeg_ts::pid::Pid;
 use mpeg_ts::ts::{SectionReassembler, TsPacket};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use test_harness::collect::CollectedSelectExt;
-use transmux::TrackId;
 
 use crate::ts_hls_stage;
 use crate::ts_mux_stage;
@@ -609,7 +609,8 @@ fn ts_to_fmp4_errors_naming_data_track_then_succeeds_once_filtered() {
         .iter()
         .map(|t| t.spec.track_id)
         .max()
-        .map_or(TrackId::new(1), TrackId::next);
+        .map_or(Some(TrackId::new(1)), TrackId::checked_next)
+        .expect("a track id after the largest");
     data_track.spec.track_id = data_track_id;
     assert!(
         matches!(

@@ -604,11 +604,11 @@ impl UserControl {
             UserControl::SetBufferLength { stream_id, buffer } => {
                 data[0..CONTROL_FIELD_LEN].copy_from_slice(&stream_id.to_be_bytes());
                 let millis = u32::try_from(buffer.as_millis()).map_err(|_| {
-                    RtmpError::FieldOverflow(broadcast_core::error::FieldOverflow {
-                        field: "set_buffer_length.buffer",
-                        value: buffer.as_millis() as u64,
-                        max: u64::from(u32::MAX),
-                    })
+                    RtmpError::FieldOverflow(broadcast_core::error::FieldOverflow::new(
+                        "set_buffer_length.buffer",
+                        buffer.as_millis() as u64,
+                        u64::from(u32::MAX),
+                    ))
                 })?;
                 data[CONTROL_FIELD_LEN..2 * CONTROL_FIELD_LEN]
                     .copy_from_slice(&millis.to_be_bytes());
@@ -712,11 +712,11 @@ impl Serialize for UserControl {
             }
             UserControl::SetBufferLength { stream_id, buffer } => {
                 let millis = u32::try_from(buffer.as_millis()).map_err(|_| {
-                    RtmpError::FieldOverflow(broadcast_core::error::FieldOverflow {
-                        field: "set_buffer_length.buffer",
-                        value: buffer.as_millis() as u64,
-                        max: u64::from(u32::MAX),
-                    })
+                    RtmpError::FieldOverflow(broadcast_core::error::FieldOverflow::new(
+                        "set_buffer_length.buffer",
+                        buffer.as_millis() as u64,
+                        u64::from(u32::MAX),
+                    ))
                 })?;
                 data[0..CONTROL_FIELD_LEN].copy_from_slice(&stream_id.to_be_bytes());
                 data[CONTROL_FIELD_LEN..2 * CONTROL_FIELD_LEN]

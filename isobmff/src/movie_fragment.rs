@@ -11,7 +11,6 @@
 //! on the wire. The serializer recomputes every size from the logical fields
 //! (no `self.raw`).
 
-use crate::TrackId;
 use crate::box_types::{
     BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, FULLBOX_EXTRA_SIZE, FULLBOX_FLAGS_MASK, LARGESIZE_SIZE,
     box_len, write_full_box_header,
@@ -20,6 +19,7 @@ use crate::error::{Error, Result};
 use crate::init_segment::TrackExtendsBox;
 use alloc::vec::Vec;
 use broadcast_core::error::BufferTooShort;
+use broadcast_core::ids::TrackId;
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
@@ -1127,11 +1127,11 @@ impl TrackFragmentBox {
                 order.push(TrafChild::Opaque(OpaqueChild::from_child(&child)));
             }
         }
-        let tfhd = tfhd.ok_or(Error::BufferTooShort(BufferTooShort {
-            need: 1,
-            have: 0,
-            what: "traf missing tfhd",
-        }))?;
+        let tfhd = tfhd.ok_or(Error::BufferTooShort(BufferTooShort::new(
+            1,
+            0,
+            "traf missing tfhd",
+        )))?;
         // A `traf` with zero `trun`s is legal: §8.8.3/§8.8.8 require none, and
         // the `tfhd` `duration-is-empty` flag (`TFHD_DURATION_IS_EMPTY`) exists
         // precisely to declare a fragment that carries no samples for this
@@ -1328,17 +1328,17 @@ impl MovieFragmentBox {
                 order.push(MoofChild::Opaque(OpaqueChild::from_child(&child)));
             }
         }
-        let mfhd = mfhd.ok_or(Error::BufferTooShort(BufferTooShort {
-            need: 1,
-            have: 0,
-            what: "moof missing mfhd",
-        }))?;
+        let mfhd = mfhd.ok_or(Error::BufferTooShort(BufferTooShort::new(
+            1,
+            0,
+            "moof missing mfhd",
+        )))?;
         if traf.is_empty() {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: 1,
-                have: 0,
-                what: "moof missing traf",
-            }));
+            return Err(Error::BufferTooShort(BufferTooShort::new(
+                1,
+                0,
+                "moof missing traf",
+            )));
         }
         Ok(MovieFragmentBox { mfhd, traf, order })
     }
@@ -2317,11 +2317,7 @@ mod tests {
                     .expect_err("a field cut short must be rejected");
                 assert_eq!(
                     err,
-                    Error::BufferTooShort(BufferTooShort {
-                        need: 8,
-                        have: 4 + extra,
-                        what,
-                    }),
+                    Error::BufferTooShort(BufferTooShort::new(8, 4 + extra, what)),
                     "flags {flags:#x} with {extra} field bytes"
                 );
             }

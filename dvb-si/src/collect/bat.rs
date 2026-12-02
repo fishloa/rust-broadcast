@@ -30,11 +30,7 @@ impl<'a> CompleteBat<'a> {
     ) -> crate::Result<Self> {
         let sections: Vec<bat::BatSection<'a>> = set.parse_sections()?;
         let first = sections.first().ok_or(crate::Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1,
-                have: 0,
-                what: "CompleteBat sections",
-            },
+            broadcast_core::error::BufferTooShort::new(1, 0, "CompleteBat sections"),
         ))?;
         let transport_streams = CompleteTransportStream::collect(
             sections.iter().flat_map(|section| {

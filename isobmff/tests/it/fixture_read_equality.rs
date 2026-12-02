@@ -49,9 +49,9 @@ fn movie(bytes: &[u8]) -> Result<(usize, usize, u64), Error> {
     loop {
         match reader.step()? {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let len = usize::try_from(range.len).expect("length");
-                reader.supply(range.offset, &bytes[start..start + len])?;
+                let start = usize::try_from(range.offset()).expect("offset");
+                let len = usize::try_from(range.len()).expect("length");
+                reader.supply(range.offset(), &bytes[start..start + len])?;
             }
             Step::Tracks(list) => {
                 tracks = list.len();
@@ -93,9 +93,9 @@ fn item(bytes: &[u8]) -> Result<(usize, usize, u64), Error> {
     loop {
         match reader.step()? {
             ItemStep::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let len = usize::try_from(range.len).expect("length");
-                reader.supply(range.offset, &bytes[start..start + len])?;
+                let start = usize::try_from(range.offset()).expect("offset");
+                let len = usize::try_from(range.len()).expect("length");
+                reader.supply(range.offset(), &bytes[start..start + len])?;
             }
             ItemStep::Loaded(image) => model = Some(image.clone()),
             ItemStep::Done => break,
@@ -111,8 +111,8 @@ fn item(bytes: &[u8]) -> Result<(usize, usize, u64), Error> {
         hash.bytes(item.item_name());
         hash.u64(u64::try_from(item.data_ranges().len()).unwrap_or(u64::MAX));
         for range in item.data_ranges() {
-            hash.u64(range.offset);
-            hash.u64(range.len);
+            hash.u64(range.offset());
+            hash.u64(range.len());
         }
         properties += item.properties().len();
         for property in item.properties() {

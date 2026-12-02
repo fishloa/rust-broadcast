@@ -71,22 +71,22 @@ fn an_element_may_carry_exactly_the_attribute_cap() {
     );
     assert_eq!(
         read_with(&with_attributes(5), &limits).err(),
-        Some(XmlError::Limit(LimitExceeded {
-            what: XmlLimit::Attributes.name(),
-            limit: 4,
-            value: 5,
-        }))
+        Some(XmlError::Limit(LimitExceeded::new(
+            XmlLimit::Attributes.name(),
+            4,
+            5
+        )))
     );
     let mut default_limits = test_limits();
     default_limits.max_attributes = 256;
     assert!(read_with(&with_attributes(256), &default_limits).is_ok());
     assert_eq!(
         read_with(&with_attributes(257), &default_limits).err(),
-        Some(XmlError::Limit(LimitExceeded {
-            what: XmlLimit::Attributes.name(),
-            limit: 256,
-            value: 257,
-        }))
+        Some(XmlError::Limit(LimitExceeded::new(
+            XmlLimit::Attributes.name(),
+            256,
+            257
+        )))
     );
 }
 
@@ -100,11 +100,11 @@ fn an_attribute_value_may_be_exactly_the_byte_cap() {
     );
     assert_eq!(
         read_with(&with_attribute_value(9), &limits).err(),
-        Some(XmlError::Limit(LimitExceeded {
-            what: XmlLimit::AttributeBytes.name(),
-            limit: 8,
-            value: 9,
-        }))
+        Some(XmlError::Limit(LimitExceeded::new(
+            XmlLimit::AttributeBytes.name(),
+            8,
+            9
+        )))
     );
 }
 

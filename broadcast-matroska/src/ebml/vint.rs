@@ -107,11 +107,7 @@ impl ElementId {
         let width = self.octets();
         let have = out.len();
         let target = out.get_mut(..width).ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                what: "Element ID output",
-                need: width,
-                have,
-            },
+            broadcast_core::error::BufferTooShort::new(width, have, "Element ID output"),
         ))?;
         for (index, slot) in target.iter_mut().enumerate() {
             let shift = OCTET_BITS * (width - index - 1) as u32;
@@ -128,11 +124,7 @@ impl<'a> ParsePrefix<'a> for ElementId {
     /// octets consumed.
     fn parse_prefix(bytes: &'a [u8]) -> Result<(Self, usize)> {
         let first = *bytes.first().ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                what: "Element ID",
-                need: 1,
-                have: 0,
-            },
+            broadcast_core::error::BufferTooShort::new(1, 0, "Element ID"),
         ))?;
         if first == 0 {
             return Err(Error::VintZeroStart);
@@ -142,11 +134,7 @@ impl<'a> ParsePrefix<'a> for ElementId {
             return Err(Error::ElementIdWidth { width });
         }
         let taken = bytes.get(..width).ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                what: "Element ID",
-                need: width,
-                have: bytes.len(),
-            },
+            broadcast_core::error::BufferTooShort::new(width, bytes.len(), "Element ID"),
         ))?;
         let mut value = 0u32;
         for &octet in taken {
@@ -243,11 +231,7 @@ impl VintSize {
         let octets = width.get();
         let have = out.len();
         let target = out.get_mut(..octets).ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                what: "Element Data Size output",
-                need: octets,
-                have,
-            },
+            broadcast_core::error::BufferTooShort::new(octets, have, "Element Data Size output"),
         ))?;
         let raw = match self {
             Self::Known { value, .. } => {
@@ -276,22 +260,18 @@ impl<'a> ParsePrefix<'a> for VintSize {
     /// the octets consumed.
     fn parse_prefix(bytes: &'a [u8]) -> Result<(Self, usize)> {
         let first = *bytes.first().ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                what: "Element Data Size",
-                need: 1,
-                have: 0,
-            },
+            broadcast_core::error::BufferTooShort::new(1, 0, "Element Data Size"),
         ))?;
         if first == 0 {
             return Err(Error::VintZeroStart);
         }
         let width = VintWidth::try_new(vint_width_from_first(first))?;
         let taken = bytes.get(..width.get()).ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                what: "Element Data Size",
-                need: width.get(),
-                have: bytes.len(),
-            },
+            broadcast_core::error::BufferTooShort::new(
+                width.get(),
+                bytes.len(),
+                "Element Data Size",
+            ),
         ))?;
         let first_data = first & (VINT_FIRST_DATA_MASK >> (width.get() - 1));
         let mut value = u64::from(first_data);

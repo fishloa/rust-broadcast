@@ -55,11 +55,11 @@ impl<'a> Parse<'a> for AuxIqPayload<'a> {
 
         if !(AUX_ID_MIN..=AUX_ID_MAX).contains(&aux_id) {
             return Err(crate::Error::InvalidValue(
-                broadcast_core::error::InvalidValue {
-                    field: "aux_id",
-                    value: u64::from(aux_id),
-                    reason: "aux_id out of range 1..=15",
-                },
+                broadcast_core::error::InvalidValue::new(
+                    "aux_id",
+                    u64::from(aux_id),
+                    "aux_id out of range 1..=15",
+                ),
             ));
         }
 
@@ -68,11 +68,11 @@ impl<'a> Parse<'a> for AuxIqPayload<'a> {
             | (bytes[AUX_RFU_BYTE_OFFSET] as u16);
         if rfu != 0 {
             return Err(crate::Error::ReservedBits(
-                broadcast_core::error::ReservedBits {
-                    field: "byte 1 [3:0] + byte 2",
-                    expected: 0,
-                    found: u64::from(rfu),
-                },
+                broadcast_core::error::ReservedBits::new(
+                    "byte 1 [3:0] + byte 2",
+                    0,
+                    u64::from(rfu),
+                ),
             ));
         }
 
@@ -101,11 +101,11 @@ impl Serialize for AuxIqPayload<'_> {
 
         if !(AUX_ID_MIN..=AUX_ID_MAX).contains(&self.aux_id) {
             return Err(crate::Error::InvalidValue(
-                broadcast_core::error::InvalidValue {
-                    field: "aux_id",
-                    value: u64::from(self.aux_id),
-                    reason: "aux_id out of range 1..=15",
-                },
+                broadcast_core::error::InvalidValue::new(
+                    "aux_id",
+                    u64::from(self.aux_id),
+                    "aux_id out of range 1..=15",
+                ),
             ));
         }
 
@@ -139,11 +139,7 @@ mod tests {
         assert_eq!(
             result.err(),
             Some(crate::Error::InvalidValue(
-                broadcast_core::error::InvalidValue {
-                    field: "aux_id",
-                    value: 0,
-                    reason: "aux_id out of range 1..=15"
-                }
+                broadcast_core::error::InvalidValue::new("aux_id", 0, "aux_id out of range 1..=15")
             ))
         );
     }
@@ -163,11 +159,7 @@ mod tests {
         assert_eq!(
             result.err(),
             Some(crate::Error::ReservedBits(
-                broadcast_core::error::ReservedBits {
-                    field: "byte 1 [3:0] + byte 2",
-                    expected: 0,
-                    found: 4095
-                }
+                broadcast_core::error::ReservedBits::new("byte 1 [3:0] + byte 2", 0, 4095)
             ))
         );
     }
@@ -186,11 +178,7 @@ mod tests {
         assert_eq!(
             AuxIqPayload::parse(&[0x00]).err(),
             Some(crate::Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: 3,
-                    have: 1,
-                    what: "AuxIqPayload header"
-                }
+                broadcast_core::error::BufferTooShort::new(3, 1, "AuxIqPayload header")
             ))
         );
         assert!(matches!(
@@ -223,11 +211,7 @@ mod tests {
         assert_eq!(
             payload.serialize_into(&mut buf).err(),
             Some(crate::Error::InvalidValue(
-                broadcast_core::error::InvalidValue {
-                    field: "aux_id",
-                    value: 0,
-                    reason: "aux_id out of range 1..=15"
-                }
+                broadcast_core::error::InvalidValue::new("aux_id", 0, "aux_id out of range 1..=15")
             ))
         );
     }

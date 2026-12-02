@@ -10,8 +10,9 @@ use std::collections::BTreeMap;
 use std::env;
 use std::fs::File;
 
+use broadcast_core::ids::TrackId;
 use isobmff::driver::{DriverStep, FileReader};
-use isobmff::{ReaderConfig, SampleOrder, TrackId};
+use isobmff::{ReaderConfig, SampleOrder};
 
 fn main() {
     let path = env::args().nth(1).unwrap_or_else(|| {

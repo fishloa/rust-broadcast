@@ -1,12 +1,12 @@
 //! The resource-name grammar as a table: every name an origin builds parses
 //! back to its kind and its instance-token class, under any served container.
 
+use broadcast_core::ids::TrackId;
 use hls_runtime::server::{
     IFRAME_SEGMENT_PREFIX, InitFile, PartFile, ResourceFile, ResourceKind, SEGMENT_PREFIX,
     SegmentFile,
 };
 use media_plane::ids::{Generation, PartIndex};
-use transmux::TrackId;
 
 const TRACK: u32 = 1;
 const INSTANCE: u64 = 42;

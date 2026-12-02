@@ -72,11 +72,7 @@ fn short_output_is_output_buffer_too_small() {
     assert_eq!(
         Serialize::serialize_into(&fdt, &mut [0u8; 2]),
         Err(Error::OutputBufferTooSmall(
-            broadcast_core::error::OutputBufferTooSmall {
-                need: 3,
-                have: 2,
-                what: "ExtFdt"
-            }
+            broadcast_core::error::OutputBufferTooSmall::new(3, 2, "ExtFdt")
         ))
     );
 }

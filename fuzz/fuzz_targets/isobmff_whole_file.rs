@@ -14,6 +14,7 @@ mod isobmff_limits;
 
 use std::collections::BTreeMap;
 
+use broadcast_core::ids::TrackId;
 use isobmff::frag_layout::{FragmentIndex, FragmentLayout, MediaPlacement};
 use isobmff::plan::OwnedPlan;
 use isobmff::sample_table::SampleRef;
@@ -21,7 +22,7 @@ use isobmff::writer::{
     FileType, FragmentedWriter, Interleave, Layout, MovieHeader, ProgressiveWriter, SampleEntry,
     SampleMeta, Sink, TrackSetup, Write, Writer,
 };
-use isobmff::{Limits, Reader, ReaderConfig, SampleOrder, Step, TrackId, TrackInfo};
+use isobmff::{Limits, Reader, ReaderConfig, SampleOrder, Step, TrackInfo};
 use libfuzzer_sys::fuzz_target;
 
 /// A hostile input cannot describe more steps than this.
@@ -77,9 +78,11 @@ fn drive(data: &[u8]) -> Option<Run> {
     for _ in 0..MAX_STEPS {
         match reader.step().ok()? {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).ok()?;
-                let end = usize::try_from(range.end()).ok()?.min(data.len());
-                reader.supply(range.offset, data.get(start..end)?).ok()?;
+                let start = usize::try_from(range.offset()).ok()?;
+                let end = usize::try_from(range.end().expect("range end"))
+                    .ok()?
+                    .min(data.len());
+                reader.supply(range.offset(), data.get(start..end)?).ok()?;
             }
             Step::Tracks(step_tracks) => tracks = step_tracks.to_vec(),
             Step::Fragment(info) => fragments.push(Fragment {
@@ -216,8 +219,8 @@ fn progressive_part(data: &[u8], run: &Run) -> Option<(ProgressiveWriter, Vec<u8
     };
     let lead = match shell.media_lead {
         Some(range) => {
-            let start = usize::try_from(range.offset).ok()?;
-            let end = start.checked_add(usize::try_from(range.len).ok()?)?;
+            let start = usize::try_from(range.offset()).ok()?;
+            let end = start.checked_add(usize::try_from(range.len()).ok()?)?;
             Some(data.get(start..end)?)
         }
         None => None,

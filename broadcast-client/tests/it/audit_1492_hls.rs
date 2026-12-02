@@ -1,9 +1,10 @@
 use crate::support;
 
 use broadcast_client::{AUDIO_TRACK_ID_OFFSET, Event};
+use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
 use support::hls_host::{Host, Reply, SEC, full, hls_config, ts_segment};
-use transmux::{CmafMuxStage, FragmentCut, TrackId, build_init_segment};
+use transmux::{CmafMuxStage, FragmentCut, build_init_segment};
 
 const PLAYLIST_URL: &str = "http://origin.test/hls/index.m3u8";
 const BLOCKING_URL: &str = "http://origin.test/hls/index.m3u8?_HLS_msn=3&_HLS_part=0";

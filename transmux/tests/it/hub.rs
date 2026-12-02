@@ -13,8 +13,8 @@
 //! 3. `CmafMuxStage` bytes == `build_init_segment ++ build_media_segment`
 //!    for the equivalent input (the wrapper is byte-transparent).
 
+use broadcast_core::ids::TrackId;
 use std::fs;
-use transmux::TrackId;
 
 use broadcast_core::Parse;
 use isobmff::init_segment::MovieBox;
@@ -47,7 +47,7 @@ fn expected_counts(file: &[u8]) -> std::collections::BTreeMap<TrackId, usize> {
                 MovieFragmentBox::parse_body(&file[off + 8..off + size]).expect("parse moof body");
             for traf in &moof.traf {
                 let n: usize = traf.trun.iter().map(|t| t.samples.len()).sum();
-                *counts.entry(traf.tfhd.track_id.into()).or_insert(0) += n;
+                *counts.entry(traf.tfhd.track_id).or_insert(0) += n;
             }
         }
         off += size;

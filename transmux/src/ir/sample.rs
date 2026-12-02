@@ -16,9 +16,9 @@
 //! container's raw (pre-unwrap) wire stamps survive only as debug-only
 //! [`Provenance`], which no mux/demux logic in this crate reads back.
 
-use crate::TrackId;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::{Rounding, rescale_i64};
 use bytes::Bytes;
 use core::num::NonZeroU32;

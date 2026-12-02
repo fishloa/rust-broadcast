@@ -775,10 +775,10 @@ fn trailing_partial_parameter_header_is_buffer_too_short() {
     ];
     assert_eq!(
         SimulcryptMessage::parse_on(Interface::EcmgScs, wire).unwrap_err(),
-        dvb_simulcrypt::Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-            need: PARAMETER_HEADER_LEN,
-            have: 3,
-            what: "parameter TLV header",
-        })
+        dvb_simulcrypt::Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+            PARAMETER_HEADER_LEN,
+            3,
+            "parameter TLV header"
+        ))
     );
 }

@@ -34,10 +34,13 @@ fn drive(data: &[u8], mode: Mode, order: SampleOrder, source: Source) {
     for _ in 0..MAX_STEPS {
         match reader.step() {
             Ok(Step::Need(range)) => {
-                let start = usize::try_from(range.offset).unwrap_or(usize::MAX);
-                let end = usize::try_from(range.end()).unwrap_or(usize::MAX);
+                let Some(range_end) = range.end() else {
+                    break;
+                };
+                let start = usize::try_from(range.offset()).unwrap_or(usize::MAX);
+                let end = usize::try_from(range_end).unwrap_or(usize::MAX);
                 if reader
-                    .supply(range.offset, data.get(start..end).unwrap_or(&[]))
+                    .supply(range.offset(), data.get(start..end).unwrap_or(&[]))
                     .is_err()
                 {
                     break;

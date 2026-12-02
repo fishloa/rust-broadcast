@@ -30,9 +30,9 @@
 //!     type Error = dvb_t2mi::Error;
 //!     fn parse(bytes: &'a [u8]) -> dvb_t2mi::Result<Self> {
 //!         if bytes.is_empty() {
-//!             return Err(dvb_t2mi::Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-//!                 need: 1, have: 0, what: "MyPrivate",
-//!             }));
+//!             return Err(dvb_t2mi::Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+//!                 1, 0, "MyPrivate",
+//!             )));
 //!         }
 //!         Ok(Self { x: bytes[0] })
 //!     }
@@ -171,11 +171,7 @@ mod tests {
         fn parse(bytes: &'a [u8]) -> crate::Result<Self> {
             if bytes.is_empty() {
                 return Err(crate::Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: 1,
-                        have: 0,
-                        what: "TestPayload",
-                    },
+                    broadcast_core::error::BufferTooShort::new(1, 0, "TestPayload"),
                 ));
             }
             Ok(Self { val: bytes[0] })

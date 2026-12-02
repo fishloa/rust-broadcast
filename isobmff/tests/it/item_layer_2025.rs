@@ -62,10 +62,10 @@ fn load_bytes(bytes: &[u8], config: ItemReaderConfig) -> StillImage {
     loop {
         match reader.step().expect("step") {
             ItemStep::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let len = usize::try_from(range.len).expect("length");
+                let start = usize::try_from(range.offset()).expect("offset");
+                let len = usize::try_from(range.len()).expect("length");
                 reader
-                    .supply(range.offset, &bytes[start..start + len])
+                    .supply(range.offset(), &bytes[start..start + len])
                     .expect("supply");
             }
             ItemStep::Loaded(image) => {
@@ -899,9 +899,9 @@ fn item_limits_still_bound_a_third_edition_file() {
     let outcome = loop {
         match reader.step() {
             Ok(ItemStep::Need(range)) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let len = usize::try_from(range.len).expect("length");
-                if let Err(err) = reader.supply(range.offset, &bytes[start..start + len]) {
+                let start = usize::try_from(range.offset()).expect("offset");
+                let len = usize::try_from(range.len()).expect("length");
+                if let Err(err) = reader.supply(range.offset(), &bytes[start..start + len]) {
                     break Some(err);
                 }
             }

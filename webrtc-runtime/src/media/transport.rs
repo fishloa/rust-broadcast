@@ -769,9 +769,7 @@ pub struct MediaTransport {
 /// whose `now` precedes the epoch has no representable instant; it clamps to the epoch, which only
 /// makes an overdue timer fire at once.
 fn instant_at(epoch: Instant, now: stage::Instant) -> Instant {
-    epoch
-        .checked_add(Duration::from_micros(now.as_micros()))
-        .unwrap_or(epoch)
+    epoch.checked_add(now.since_epoch()).unwrap_or(epoch)
 }
 
 /// The [`stage::Instant`] an `Instant` names, counted from this transport's `epoch`. An instant before
@@ -3625,7 +3623,7 @@ mod tests {
         let mut now = t0;
         let mut a_dtls_datagrams = Vec::new();
         let (mut a_done, mut b_done) = (false, false);
-        while now.saturating_sub(t0) <= budget && !(a_done && b_done) {
+        while now.saturating_duration_since(t0) <= budget && !(a_done && b_done) {
             let mut progressed = false;
             while let Some(dgram) = pair.a.poll_transmit() {
                 if dgram.bytes.first().is_some_and(|&b| (20..=63).contains(&b)) {
@@ -3780,7 +3778,7 @@ mod tests {
         // Pump on virtual time until each side reports ICE connected again.
         let mut now = t0;
         let (mut a_ice, mut b_ice) = (false, false);
-        while now.saturating_sub(t0) <= Duration::from_secs(8) && !(a_ice && b_ice) {
+        while now.saturating_duration_since(t0) <= Duration::from_secs(8) && !(a_ice && b_ice) {
             let mut progressed = false;
             while let Some(d) = pair.a.poll_transmit() {
                 for e in pair.b.handle_datagram(now, pair.a_addr, &d.bytes).unwrap() {
@@ -4053,7 +4051,7 @@ mod tests {
         let mut now = start;
         let mut guard_error = None;
         let mut second_done = false;
-        while now.saturating_sub(start) <= Duration::from_secs(8)
+        while now.saturating_duration_since(start) <= Duration::from_secs(8)
             && guard_error.is_none()
             && !second_done
         {

@@ -970,10 +970,7 @@ impl AlternativeStartupSequencePropertiesBox {
         }
         if version != 1 {
             return Err(Error::UnsupportedVersion(
-                broadcast_core::error::UnsupportedVersion {
-                    what: "assp",
-                    found: u32::from(version),
-                },
+                broadcast_core::error::UnsupportedVersion::new("assp", u32::from(version)),
             ));
         }
         let count = Reader::at(body, cursor).u32("assp num_entries")? as usize;

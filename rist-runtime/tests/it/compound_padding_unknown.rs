@@ -564,11 +564,11 @@ fn trailing_bytes_below_a_common_header_are_a_buffer_too_short() {
         receiver_bytes.extend_from_slice(&vec![0; n]);
         assert_eq!(
             RistReceiverCompound::parse(&receiver_bytes).unwrap_err(),
-            Error::BufferTooShort(BufferTooShort {
-                need: RTCP_HEADER_LEN,
-                have: n,
-                what: "RTCP common header",
-            })
+            Error::BufferTooShort(BufferTooShort::new(
+                RTCP_HEADER_LEN,
+                n,
+                "RTCP common header"
+            ))
         );
 
         let mut sender_bytes = sr_bytes(&[]);
@@ -576,11 +576,11 @@ fn trailing_bytes_below_a_common_header_are_a_buffer_too_short() {
         sender_bytes.extend_from_slice(&vec![0; n]);
         assert_eq!(
             RistSenderCompound::parse(&sender_bytes).unwrap_err(),
-            Error::BufferTooShort(BufferTooShort {
-                need: RTCP_HEADER_LEN,
-                have: n,
-                what: "RTCP common header",
-            })
+            Error::BufferTooShort(BufferTooShort::new(
+                RTCP_HEADER_LEN,
+                n,
+                "RTCP common header"
+            ))
         );
     }
 }

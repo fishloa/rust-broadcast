@@ -64,6 +64,9 @@ const LIMIT_NAME_INFIXES: &[&str] = &["_TIMEOUT", "_INTERVAL"];
 const NARROW_FIELD_TYPES: &[&str] = &["u8", "u16", "i8", "i16"];
 const FIELD_NAME_SUFFIXES: &[&str] = &["_BITS", "_BIT", "_SHIFT", "_MASK", "_OFFSET", "_DIVISOR"];
 const ERROR_REPORT_FIELDS: &[&str] = &["need:", "have:", "got:", "found:"];
+/// The shared shortfall kinds whose first constructor argument is the `need`
+/// an [`ERROR_REPORT_FIELDS`] label names in a struct literal.
+const NEED_FIRST_CONSTRUCTORS: &[&str] = &["BufferTooShort::new(", "OutputBufferTooSmall::new("];
 const MAX_CHAIN_LINES: usize = 3;
 const CONVERSION_CALLS: &[&str] = &["try_from", "checked_", "ring_offset", "try_into"];
 const UNLIMITED_WORDS: &[&str] = &["unlimited", "unbounded", "no limit", "forever"];
@@ -354,8 +357,16 @@ fn is_width_idiom(src: &Source, line: usize, at: usize, len: usize) -> bool {
         || COMPARISONS.iter().any(|c| before.ends_with(c))
         || COMPARISONS.iter().any(|c| after.starts_with(c))
         || ERROR_REPORT_FIELDS.iter().any(|f| before.ends_with(f))
+        || is_need_argument(src, line, before)
         || before.ends_with(".notify(")
         || (is_fallback(before) && converts_nearby(src, line))
+}
+
+/// The value is the `need` (first) argument of a shortfall constructor, on
+/// the call's line or alone on the line after it.
+fn is_need_argument(src: &Source, line: usize, before: &str) -> bool {
+    let opens = |text: &str| NEED_FIRST_CONSTRUCTORS.iter().any(|c| text.ends_with(c));
+    opens(before) || (before.is_empty() && line > 0 && opens(src.code[line - 1].trim_end()))
 }
 
 fn is_fallback(before: &str) -> bool {
@@ -661,6 +672,14 @@ fn detector_limit_named_const_needs_a_citation() {
 #[test]
 fn detector_max_sentinel_but_not_a_saturating_conversion() {
     assert_eq!(kinds("let cap = usize::MAX;\n"), [KIND_SENTINEL]);
+    assert!(kinds("Err(BufferTooShort::new(usize::MAX, have, \"x\"))\n").is_empty());
+    assert!(
+        kinds("Err(BufferTooShort::new(\n    usize::MAX,\n    have,\n    \"x\",\n))\n").is_empty()
+    );
+    assert_eq!(
+        kinds("Err(BufferTooShort::new(need, usize::MAX, \"x\"))\n"),
+        [KIND_SENTINEL]
+    );
     assert_eq!(kinds("let cap = NonZeroU32::MAX;\n"), [KIND_SENTINEL]);
     assert_eq!(kinds("let cap = NonZeroUsize::MAX;\n"), [KIND_SENTINEL]);
     assert_eq!(kinds("f(u64::MAX);\n"), [KIND_SENTINEL]);

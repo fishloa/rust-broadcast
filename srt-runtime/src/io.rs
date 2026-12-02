@@ -131,7 +131,7 @@ impl SrtSocketConfig {
         SrtSocketConfig {
             handshake,
             io,
-            damage_policy: DamagePolicy::new(),
+            damage_policy: DamagePolicy::default(),
         }
     }
 
@@ -700,10 +700,10 @@ impl SrtSocket {
                         // indistinguishable from a genuine ISN of 0 and would
                         // seed ARQ/TSBPD sequence tracking wrong for the life
                         // of the connection.
-                        let received = received.ok_or(Error::InvalidField(InvalidField {
-                            field: "handshake",
-                            reason: "Connected without a received datagram",
-                        }))?;
+                        let received = received.ok_or(Error::InvalidField(InvalidField::new(
+                            "handshake",
+                            "Connected without a received datagram",
+                        )))?;
                         let peer_hs = peer_handshake(&received)?;
                         return Self::established(
                             socket,
@@ -923,10 +923,11 @@ impl SrtSocket {
                         send_bounded(&socket, &bytes, peer, io.timeouts.write, "send hs").await?;
                     }
                     HandshakeOutput::Connected(params) => {
-                        let peer_hs = last_peer_hs.ok_or(Error::InvalidField(InvalidField {
-                            field: "handshake",
-                            reason: "Connected without having received a peer Handshake packet",
-                        }))?;
+                        let peer_hs =
+                            last_peer_hs.ok_or(Error::InvalidField(InvalidField::new(
+                                "handshake",
+                                "Connected without having received a peer Handshake packet",
+                            )))?;
                         return Self::established(
                             socket,
                             peer,
@@ -2016,10 +2017,10 @@ impl ListenerCore {
         let entry = self
             .pending
             .get_mut(&src)
-            .ok_or(Error::InvalidField(InvalidField {
-                field: "pending",
-                reason: "no pending entry",
-            }))?;
+            .ok_or(Error::InvalidField(InvalidField::new(
+                "pending",
+                "no pending entry",
+            )))?;
 
         if let ControlPacket::Handshake(hp) = &ctrl
             && hp.handshake_type == HandshakeType::Conclusion
@@ -2190,10 +2191,10 @@ impl ListenerCore {
         // `Connected` entries always carry negotiated parameters, but a
         // missing one must not panic the accept loop.
         let Some(negotiated) = entry.handshake.negotiated() else {
-            return Some(Err(Error::InvalidField(InvalidField {
-                field: "listener handshake",
-                reason: "Connected without negotiated parameters",
-            })));
+            return Some(Err(Error::InvalidField(InvalidField::new(
+                "listener handshake",
+                "Connected without negotiated parameters",
+            ))));
         };
         let peer_initial_seq = entry.peer_initial_seq;
         // The peer's negotiated SRT Socket ID (distinct from its ISN above).
@@ -2587,11 +2588,11 @@ fn peer_handshake(bytes: &[u8]) -> Result<PeerHandshake> {
             initial_seq_number: hp.initial_seq_number,
             timestamp_us: hp.timestamp.value(),
         }),
-        _ => Err(Error::InvalidField(InvalidField {
-            field: "peer handshake",
-            reason: "handshake reached Connected but its final packet did not re-parse as a \
+        _ => Err(Error::InvalidField(InvalidField::new(
+            "peer handshake",
+            "handshake reached Connected but its final packet did not re-parse as a \
                      Handshake control packet; refusing to seed ARQ/TSBPD with a fabricated ISN",
-        })),
+        ))),
     }
 }
 
@@ -3141,7 +3142,7 @@ mod adapter_tests {
             udp,
             config,
             io: crate::test_support::io_config(),
-            damage_policy: DamagePolicy::new(),
+            damage_policy: DamagePolicy::default(),
             cookie_keys: CookieKeys::new(
                 Instant::now(),
                 crate::test_support::DEFAULT_COOKIE_KEY_ROTATION,

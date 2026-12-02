@@ -39,10 +39,12 @@ fn entries_of(file: &str) -> Vec<SampleEntryInfo> {
     loop {
         match reader.step().expect("read") {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).unwrap();
-                let end = usize::try_from(range.end()).unwrap().min(bytes.len());
+                let start = usize::try_from(range.offset()).unwrap();
+                let end = usize::try_from(range.end().expect("range end"))
+                    .unwrap()
+                    .min(bytes.len());
                 reader
-                    .supply(range.offset, &bytes[start..end])
+                    .supply(range.offset(), &bytes[start..end])
                     .expect("supply");
             }
             Step::Tracks(tracks) => {

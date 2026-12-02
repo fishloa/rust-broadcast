@@ -73,40 +73,21 @@ fn a_timescale_converts_to_each_wider_integer() {
     assert_eq!(timescale.to_string(), "90000");
     assert_eq!(format!("{timescale:?}"), "90000");
     assert_eq!(u64::from(timescale), 90_000);
-    assert_eq!(i128::from(timescale), 90_000);
-    assert_eq!(usize::from(timescale), 90_000);
     assert_eq!(u32::from(timescale), 90_000);
-    assert_eq!(timescale.as_u64(), 90_000);
-    assert_eq!(Timescale::try_new(48_000).map(usize::from), Ok(48_000));
+    assert_eq!(Timescale::try_new(48_000).map(u64::from), Ok(48_000));
 }
 
 #[test]
-fn a_bit_error_renders_each_condition() {
+fn a_bit_error_renders_the_kind_it_carries() {
+    let short = broadcast_core::error::BufferTooShort::new(1, 0, "field");
     assert_eq!(
-        BitError::OutOfBounds {
-            what: "field",
-            needed_bits: 5,
-            remaining_bits: 3
-        }
-        .to_string(),
-        "bit buffer out of bounds: need 5 bit(s), 3 remaining"
+        BitError::BufferTooShort(short).to_string(),
+        short.to_string()
     );
+    let overflow = broadcast_core::error::FieldOverflow::new("field", 0x1ff, 0xff);
     assert_eq!(
-        BitError::TooManyBits {
-            what: "field",
-            requested: 65
-        }
-        .to_string(),
-        "requested 65 bits exceeds the 64-bit carrier"
-    );
-    assert_eq!(
-        BitError::ValueTooWide {
-            what: "field",
-            value: 0x1ff,
-            bits: 8
-        }
-        .to_string(),
-        "value 0x1ff does not fit in 8 bit(s)"
+        BitError::FieldOverflow(overflow).to_string(),
+        overflow.to_string()
     );
 }
 
@@ -131,31 +112,19 @@ fn a_klv_error_wrapping_a_shared_kind_renders_it_without_a_source() {
     use broadcast_core::error::{BufferTooShort, InvalidValue, OutputBufferTooSmall};
     use core::error::Error as _;
 
-    let short = KlvError::BufferTooShort(BufferTooShort {
-        need: 4,
-        have: 1,
-        what: "KLV",
-    });
+    let short = KlvError::BufferTooShort(BufferTooShort::new(4, 1, "KLV"));
     assert_eq!(
         short.to_string(),
         "buffer too short: need 4 bytes, have 1 (while parsing KLV)"
     );
     assert!(short.source().is_none());
-    let small = KlvError::OutputBufferTooSmall(OutputBufferTooSmall {
-        need: 4,
-        have: 1,
-        what: "klv",
-    });
+    let small = KlvError::OutputBufferTooSmall(OutputBufferTooSmall::new(4, 1, "klv"));
     assert_eq!(
         small.to_string(),
         "output buffer too small: need 4, have 1 (while serializing klv)"
     );
     assert!(small.source().is_none());
-    let invalid = KlvError::InvalidLength(InvalidValue {
-        field: "length",
-        value: 7,
-        reason: "bad",
-    });
+    let invalid = KlvError::InvalidLength(InvalidValue::new("length", 7, "bad"));
     assert_eq!(invalid.to_string(), "field length value 7 invalid: bad");
     assert!(invalid.source().is_none());
 }

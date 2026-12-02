@@ -210,11 +210,7 @@ impl<'a> Parse<'a> for AudioPreselection<'a> {
     fn parse(sel: &'a [u8]) -> Result<Self> {
         if sel.is_empty() {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: 1,
-                    have: sel.len(),
-                    what: "audio_preselection body",
-                },
+                broadcast_core::error::BufferTooShort::new(1, sel.len(), "audio_preselection body"),
             ));
         }
         let num_preselections = sel[0] >> NUM_PRESELECTIONS_SHIFT;
@@ -254,11 +250,11 @@ impl<'a> Parse<'a> for AudioPreselection<'a> {
             let message_id = if text_label_present {
                 if pos >= sel.len() {
                     return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: pos + 1,
-                            have: sel.len(),
-                            what: "audio_preselection body",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            pos + 1,
+                            sel.len(),
+                            "audio_preselection body",
+                        ),
                     ));
                 }
                 let id = sel[pos];
@@ -273,11 +269,11 @@ impl<'a> Parse<'a> for AudioPreselection<'a> {
             let aux_component_tags = if multi_stream_info_present {
                 if pos >= sel.len() {
                     return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: pos + 1,
-                            have: sel.len(),
-                            what: "audio_preselection body",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            pos + 1,
+                            sel.len(),
+                            "audio_preselection body",
+                        ),
                     ));
                 }
                 let num_aux = sel[pos] >> AUX_COUNT_SHIFT;
@@ -294,11 +290,11 @@ impl<'a> Parse<'a> for AudioPreselection<'a> {
             let future_ext = if future_extension {
                 if pos >= sel.len() {
                     return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: pos + 1,
-                            have: sel.len(),
-                            what: "audio_preselection body",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            pos + 1,
+                            sel.len(),
+                            "audio_preselection body",
+                        ),
                     ));
                 }
                 let ext_len = (sel[pos] & EXTENSION_LENGTH_MASK) as usize;

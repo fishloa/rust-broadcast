@@ -153,10 +153,10 @@ fn drive(bytes: &[u8]) -> Reader {
     loop {
         match reader.step().expect("step") {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).unwrap_or(usize::MAX);
-                let end = usize::try_from(range.end()).unwrap_or(usize::MAX);
+                let start = usize::try_from(range.offset()).unwrap_or(usize::MAX);
+                let end = usize::try_from(range.end().expect("range end")).unwrap_or(usize::MAX);
                 reader
-                    .supply(range.offset, bytes.get(start..end).unwrap_or(&[]))
+                    .supply(range.offset(), bytes.get(start..end).unwrap_or(&[]))
                     .expect("supply");
             }
             Step::Done => break,
@@ -302,10 +302,10 @@ fn the_reader_addresses_samples_through_an_identified_media_data_box() {
     loop {
         match reader.step().expect("step") {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).unwrap_or(usize::MAX);
-                let end = usize::try_from(range.end()).unwrap_or(usize::MAX);
+                let start = usize::try_from(range.offset()).unwrap_or(usize::MAX);
+                let end = usize::try_from(range.end().expect("range end")).unwrap_or(usize::MAX);
                 reader
-                    .supply(range.offset, file.get(start..end).unwrap_or(&[]))
+                    .supply(range.offset(), file.get(start..end).unwrap_or(&[]))
                     .expect("supply");
             }
             Step::Sample(sample) => samples.push(sample),
@@ -316,8 +316,8 @@ fn the_reader_addresses_samples_through_an_identified_media_data_box() {
     }
     assert_eq!(identified.len(), 1);
     assert_eq!(identified[0].identifier(), 7);
-    assert_eq!(identified[0].payload().offset, payload_start);
-    assert_eq!(identified[0].payload().len, payload.len() as u64);
+    assert_eq!(identified[0].payload().offset(), payload_start);
+    assert_eq!(identified[0].payload().len(), payload.len() as u64);
     assert_eq!(samples.len(), 1);
     assert_eq!(samples[0].offset, payload_start);
     assert_eq!(samples[0].size, payload.len() as u32);

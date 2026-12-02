@@ -33,10 +33,10 @@ fn load_item(bytes: &[u8]) -> (StillImage, Vec<Damage>) {
     loop {
         match reader.step().expect("step") {
             ItemStep::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let len = usize::try_from(range.len).expect("length");
+                let start = usize::try_from(range.offset()).expect("offset");
+                let len = usize::try_from(range.len()).expect("length");
                 reader
-                    .supply(range.offset, &bytes[start..start + len])
+                    .supply(range.offset(), &bytes[start..start + len])
                     .expect("supply");
             }
             ItemStep::Loaded(image) => {
@@ -77,9 +77,9 @@ fn read_movie(bytes: &[u8], mode: Mode) -> Result<Vec<Damage>, isobmff::Error> {
     loop {
         match reader.step()? {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let len = usize::try_from(range.len).expect("length");
-                reader.supply(range.offset, &bytes[start..start + len])?;
+                let start = usize::try_from(range.offset()).expect("offset");
+                let len = usize::try_from(range.len()).expect("length");
+                reader.supply(range.offset(), &bytes[start..start + len])?;
             }
             Step::Damage(damage) => warnings.push(damage),
             Step::Done => break,
@@ -143,7 +143,7 @@ fn a_derived_item_body_that_cannot_be_typed_keeps_the_item() {
         .iter()
         .find(|item| item.item_type() == isobmff::item::ItemType::Tmap)
         .expect("a tone-map item");
-    let offset = tmap.data_ranges()[0].offset as usize;
+    let offset = tmap.data_ranges()[0].offset() as usize;
     let mut bytes = original.clone();
     bytes[offset] = 0xFF;
     let (image, damages) = load_item(&bytes);

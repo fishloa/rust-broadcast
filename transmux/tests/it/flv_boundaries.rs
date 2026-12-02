@@ -7,8 +7,9 @@
 #![cfg(feature = "std")]
 
 use broadcast_core::Parse;
+use broadcast_core::ids::TrackId;
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
-use transmux::{CodecConfig, FlvError, FlvMuxStage, Sample, TrackId, TrackSpec};
+use transmux::{CodecConfig, FlvError, FlvMuxStage, Sample, TrackSpec};
 
 use rtmp_runtime::flv::{FlvHeader, FlvTag, TagType, tags};
 use transmux::ir::DataIdentity;
@@ -396,11 +397,7 @@ fn a_header_shorter_than_nine_bytes_is_a_header_short_read() {
         };
         assert_eq!(
             short,
-            broadcast_core::error::BufferTooShort {
-                need: 9,
-                have: len,
-                what: "FLV header",
-            },
+            broadcast_core::error::BufferTooShort::new(9, len, "FLV header"),
             "len {len}"
         );
     }

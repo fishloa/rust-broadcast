@@ -102,19 +102,23 @@ impl<'a> HeaderExtension<'a> {
     /// [`EXTENSION_UNIT_LEN`], or longer than [`MAX_EXTENSION_UNITS`] units.
     pub fn new(bytes: &'a [u8]) -> Result<Self> {
         if bytes.is_empty() || !bytes.len().is_multiple_of(EXTENSION_UNIT_LEN) {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "extension",
-                value: bytes.len() as u64,
-                reason: "must be a non-zero multiple of 4 octets",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "extension",
+                    bytes.len() as u64,
+                    "must be a non-zero multiple of 4 octets",
+                ),
+            ));
         }
         let units = bytes.len() / EXTENSION_UNIT_LEN;
         if units > MAX_EXTENSION_UNITS as usize {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "extension",
-                value: units as u64,
-                reason: "Ext is a 4-bit field: extension may be at most 15 * 4 = 60 octets",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "extension",
+                    units as u64,
+                    "Ext is a 4-bit field: extension may be at most 15 * 4 = 60 octets",
+                ),
+            ));
         }
         Ok(Self { bytes })
     }
@@ -163,11 +167,11 @@ impl<'a> Iterator for ExtensionItems<'a> {
         let Some((&len, after_len)) = after_tag.split_first() else {
             self.rest = &[];
             return Some(Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: EXTENSION_TLV_HEADER_LEN,
-                    have: 1,
-                    what: "header extension TLV length",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    EXTENSION_TLV_HEADER_LEN,
+                    1,
+                    "header extension TLV length",
+                ),
             )));
         };
         let len = usize::from(len);
@@ -175,11 +179,7 @@ impl<'a> Iterator for ExtensionItems<'a> {
             let have = after_len.len();
             self.rest = &[];
             return Some(Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: len,
-                    have,
-                    what: "header extension TLV value",
-                },
+                broadcast_core::error::BufferTooShort::new(len, have, "header extension TLV value"),
             )));
         }
         let (value, rest) = after_len.split_at(len);
@@ -229,11 +229,11 @@ fn be<const N: usize>(bytes: &[u8], offset: usize) -> Result<[u8; N]> {
         .and_then(|s| s.first_chunk::<N>())
         .copied()
         .ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: offset + N,
-                have: bytes.len(),
-                what: "fixed-width big-endian field",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                offset + N,
+                bytes.len(),
+                "fixed-width big-endian field",
+            ),
         ))
 }
 
@@ -1041,64 +1041,78 @@ impl<'a> PayloadHeader<'a> {
         if let VideoSourceId::Reserved(v) = self.vsid
             && v > VSID_MASK
         {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "vsid",
-                value: u64::from(v),
-                reason: "must be a 3-bit value (0..=7)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "vsid",
+                    u64::from(v),
+                    "must be a 3-bit value (0..=7)",
+                ),
+            ));
         }
         if let TimestampRef::Reserved(v) = self.timestamp_ref
             && u16::from(v) > R_MASK
         {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "timestamp_ref",
-                value: u64::from(v),
-                reason: "must be a 2-bit value (0..=3)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "timestamp_ref",
+                    u64::from(v),
+                    "must be a 2-bit value (0..=3)",
+                ),
+            ));
         }
         if let Scrambling::Reserved(v) = self.scrambling
             && u16::from(v) > S_MASK
         {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "scrambling",
-                value: u64::from(v),
-                reason: "must be a 2-bit value (0..=3)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "scrambling",
+                    u64::from(v),
+                    "must be a 2-bit value (0..=3)",
+                ),
+            ));
         }
         if let FecUsage::Reserved(v) = self.fec_usage
             && u16::from(v) > FEC_MASK
         {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "fec_usage",
-                value: u64::from(v),
-                reason: "must be a 3-bit value (0..=7)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "fec_usage",
+                    u64::from(v),
+                    "must be a 3-bit value (0..=7)",
+                ),
+            ));
         }
         if let ClockFrequency::Reserved(v) = self.clock_frequency
             && u16::from(v) > CF_MASK
         {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "clock_frequency",
-                value: u64::from(v),
-                reason: "must be a 4-bit value (0..=15)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "clock_frequency",
+                    u64::from(v),
+                    "must be a 4-bit value (0..=15)",
+                ),
+            ));
         }
         if self.reserve > MAX_RESERVE {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "reserve",
-                value: u64::from(self.reserve),
-                reason: "must be a 5-bit value (0..=31)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "reserve",
+                    u64::from(self.reserve),
+                    "must be a 5-bit value (0..=31)",
+                ),
+            ));
         }
         if let Some(ref vsf) = self.video_source_format {
             if let MapStructure::Reserved(v) = vsf.map
                 && u32::from(v) > MAP_MASK
             {
-                return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                    field: "video_source_format.map",
-                    value: u64::from(v),
-                    reason: "must be a 4-bit value (0..=15)",
-                }));
+                return Err(Error::InvalidValue(
+                    broadcast_core::error::InvalidValue::new(
+                        "video_source_format.map",
+                        u64::from(v),
+                        "must be a 4-bit value (0..=15)",
+                    ),
+                ));
             }
             // No range check for `FrameStructure::Reserved`/`FrameRate::Reserved` here:
             // both fields are 8 bits wide (`FRAME_MASK`/`FRATE_MASK` == 0xFF) and the
@@ -1107,11 +1121,13 @@ impl<'a> PayloadHeader<'a> {
             if let SampleStructure::Reserved(v) = vsf.sample
                 && u32::from(v) > SAMPLE_MASK
             {
-                return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                    field: "video_source_format.sample",
-                    value: u64::from(v),
-                    reason: "must be a 4-bit value (0..=15)",
-                }));
+                return Err(Error::InvalidValue(
+                    broadcast_core::error::InvalidValue::new(
+                        "video_source_format.sample",
+                        u64::from(v),
+                        "must be a 4-bit value (0..=15)",
+                    ),
+                ));
             }
         }
         // r13-S22-W2 (#1115): `Reserved(code)` must carry a genuinely
@@ -1121,11 +1137,13 @@ impl<'a> PayloadHeader<'a> {
         macro_rules! canonical {
             ($field:expr, $ty:ty, $name:literal) => {
                 if <$ty>::from_bits($field.to_bits()) != $field {
-                    return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                        field: $name,
-                        value: u64::from($field.to_bits()),
-                        reason: "Reserved(..) carries a defined code; use the named variant",
-                    }));
+                    return Err(Error::InvalidValue(
+                        broadcast_core::error::InvalidValue::new(
+                            $name,
+                            u64::from($field.to_bits()),
+                            "Reserved(..) carries a defined code; use the named variant",
+                        ),
+                    ));
                 }
             };
         }
@@ -1303,11 +1321,11 @@ mod tests {
         assert_eq!(
             header.serialize_into(&mut out),
             Err(Error::OutputBufferTooSmall(
-                broadcast_core::error::OutputBufferTooSmall {
-                    need: FIXED_HEADER_LEN,
-                    have: FIXED_HEADER_LEN - 1,
-                    what: "PayloadHeader"
-                }
+                broadcast_core::error::OutputBufferTooSmall::new(
+                    FIXED_HEADER_LEN,
+                    FIXED_HEADER_LEN - 1,
+                    "PayloadHeader"
+                )
             ))
         );
     }

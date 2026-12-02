@@ -15,11 +15,11 @@
 //! 3. **No-sync error**: a track with no sync samples returns
 //!    [`Error::InvalidInput`] rather than producing an empty track.
 
+use broadcast_core::ids::TrackId;
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 use std::fs;
 use test_harness::collect::CollectedTrack as Track;
 use test_harness::collect::derive_iframe_track;
-use transmux::TrackId;
 use transmux::error::Error;
 use transmux::pipeline::{CodecConfig, Sample, TrackSpec};
 

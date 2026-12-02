@@ -441,10 +441,10 @@ impl ChannelLayoutBox {
             trailing: Vec::new(),
         };
         if version > CHNL_VERSION_MAX {
-            return Err(Error::UnsupportedVersion(UnsupportedVersion {
-                what: "chnl",
-                found: u32::from(version),
-            }));
+            return Err(Error::UnsupportedVersion(UnsupportedVersion::new(
+                "chnl",
+                u32::from(version),
+            )));
         }
         if version == CHNL_VERSION_BYTE {
             layout.stream_structure = wire_bits(

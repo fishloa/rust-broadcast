@@ -12,9 +12,9 @@ use crate::support::ts_shift::{Shift, shift_pes};
 use buffering_runtime::{instant_micros, micros_as_duration};
 
 use broadcast_client::{BufferEvent, Config, Event, Session};
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
 use buffering_runtime::input_log::Input as BufferInput;
-use transmux::TrackId;
 
 /// The harness's microsecond clock as the session's `now`.
 fn ts(us: u64) -> Instant {

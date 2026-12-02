@@ -880,38 +880,38 @@ pub(crate) fn parse_peer_extensions<'a>(
         match block.ext_type {
             ExtensionType::HsReq | ExtensionType::HsRsp => {
                 let msg = block.as_hs_ext_message().map_err(|_| {
-                    Error::InvalidField(InvalidField {
-                        field: "handshake extension message",
-                        reason: "malformed HSREQ/HSRSP contents",
-                    })
+                    Error::InvalidField(InvalidField::new(
+                        "handshake extension message",
+                        "malformed HSREQ/HSRSP contents",
+                    ))
                 })?;
                 out.hs_msg = Some(msg);
             }
             ExtensionType::Sid => {
                 let sid = block.as_stream_id().map_err(|_| {
-                    Error::InvalidField(InvalidField {
-                        field: "stream ID extension",
-                        reason: "malformed or non-UTF-8 contents",
-                    })
+                    Error::InvalidField(InvalidField::new(
+                        "stream ID extension",
+                        "malformed or non-UTF-8 contents",
+                    ))
                 })?;
                 out.stream_id = Some(sid);
             }
             ExtensionType::Group => {
                 let g = block.as_group_membership().map_err(|_| {
-                    Error::InvalidField(InvalidField {
-                        field: "group membership extension",
-                        reason: "malformed contents",
-                    })
+                    Error::InvalidField(InvalidField::new(
+                        "group membership extension",
+                        "malformed contents",
+                    ))
                 })?;
                 out.group = Some(g);
             }
             #[cfg(feature = "crypto")]
             ExtensionType::KmReq | ExtensionType::KmRsp => {
                 let km = block.as_key_material().map_err(|_| {
-                    Error::InvalidField(InvalidField {
-                        field: "key material extension",
-                        reason: "malformed contents",
-                    })
+                    Error::InvalidField(InvalidField::new(
+                        "key material extension",
+                        "malformed contents",
+                    ))
                 })?;
                 out.km = Some(km);
             }
@@ -1005,10 +1005,10 @@ pub(crate) fn recover_sek(
     kek_cache: &mut crate::crypto::KekCache,
 ) -> Result<RecoveredSek> {
     if km.salt.len() != crate::crypto::SALT_LEN {
-        return Err(Error::InvalidField(InvalidField {
-            field: "Key Material Salt",
-            reason: "must be 16 bytes (the only Salt length this crate's codec accepts)",
-        }));
+        return Err(Error::InvalidField(InvalidField::new(
+            "Key Material Salt",
+            "must be 16 bytes (the only Salt length this crate's codec accepts)",
+        )));
     }
     let mut salt = [0u8; crate::crypto::SALT_LEN];
     salt.copy_from_slice(km.salt);
@@ -1031,16 +1031,16 @@ pub(crate) fn recover_both_seks(
     kek_cache: &mut crate::crypto::KekCache,
 ) -> Result<(SecretBytes, SecretBytes, [u8; crate::crypto::SALT_LEN])> {
     let Some(o_sek) = km.o_sek.filter(|_| km.kk == KmKeyFlag::Both) else {
-        return Err(Error::InvalidField(InvalidField {
-            field: "Key Material KK",
-            reason: "expected both an even and an odd SEK",
-        }));
+        return Err(Error::InvalidField(InvalidField::new(
+            "Key Material KK",
+            "expected both an even and an odd SEK",
+        )));
     };
     if km.salt.len() != crate::crypto::SALT_LEN {
-        return Err(Error::InvalidField(InvalidField {
-            field: "Key Material Salt",
-            reason: "must be 16 bytes (the only Salt length this crate's codec accepts)",
-        }));
+        return Err(Error::InvalidField(InvalidField::new(
+            "Key Material Salt",
+            "must be 16 bytes (the only Salt length this crate's codec accepts)",
+        )));
     }
     let mut salt = [0u8; crate::crypto::SALT_LEN];
     salt.copy_from_slice(km.salt);

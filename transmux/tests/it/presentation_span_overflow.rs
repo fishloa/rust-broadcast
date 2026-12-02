@@ -10,11 +10,11 @@
 //! it comes out as `inf`. Either way the old code handed the value to
 //! `DecimalSeconds::new` and panicked.
 
+use broadcast_core::ids::TrackId;
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 use isobmff::frag_offsets::FragmentSampleRange;
 use isobmff::nalu_types::{AvcPps, AvcSps};
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
-use transmux::TrackId;
 use transmux::ir::SampleTiming;
 use transmux::media::HlsPackager;
 use transmux::pipeline::{CodecConfig, Sample, TrackSpec};

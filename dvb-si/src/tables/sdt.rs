@@ -210,11 +210,11 @@ impl<'a> Parse<'a> for SdtSection<'a> {
                 .get(pos..)
                 .and_then(|s| s.split_first_chunk::<SERVICE_ID_LEN>())
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + SERVICE_ID_LEN,
-                        have: services_end,
-                        what: "SdtSection service_id",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + SERVICE_ID_LEN,
+                        services_end,
+                        "SdtSection service_id",
+                    ),
                 ))?;
             let service_id = u16::from_be_bytes(*b2);
             let flags = bytes[pos + SERVICE_FLAGS_OFFSET];
@@ -250,11 +250,11 @@ impl<'a> Parse<'a> for SdtSection<'a> {
 
         if pos != services_end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: services_end - pos,
-                    have: 0,
-                    what: "SdtSection trailing service bytes",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    services_end - pos,
+                    0,
+                    "SdtSection trailing service bytes",
+                ),
             ));
         }
 

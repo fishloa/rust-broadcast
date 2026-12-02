@@ -19,8 +19,8 @@
 //! (e.g. an RTMP `RtmpSource`, #738's T11b) would: `feed` then drain with
 //! `poll_event` in a loop — the uniform pull idiom shared with
 //! [`transmux::StreamingTsDemux`].
+use broadcast_core::ids::TrackId;
 use bytes::Bytes;
-use transmux::TrackId;
 use transmux::{CodecConfig, DemuxEvent, FlvError, StreamingFlvDemux};
 
 static FLV: std::sync::LazyLock<Vec<u8>> =
@@ -253,7 +253,12 @@ fn summarize(events: &[DemuxEvent]) -> Vec<TrackSummary> {
 
 fn sample_tuples(
     events: &[DemuxEvent],
-) -> Vec<(transmux::TrackId, bytes::Bytes, Option<i64>, bool)> {
+) -> Vec<(
+    broadcast_core::ids::TrackId,
+    bytes::Bytes,
+    Option<i64>,
+    bool,
+)> {
     events
         .iter()
         .filter_map(|e| match e {

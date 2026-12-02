@@ -436,11 +436,11 @@ impl AVCSampleEntry {
             let config = if avcc.len() > BOX_HEADER_MIN_SIZE {
                 AVCConfigurationBox::parse_body(crate::box_types::parse_box(avcc)?.0.body)?
             } else {
-                return Err(Error::BufferTooShort(BufferTooShort {
-                    need: BOX_HEADER_MIN_SIZE,
-                    have: avcc.len(),
-                    what: "avcC body",
-                }));
+                return Err(Error::BufferTooShort(BufferTooShort::new(
+                    BOX_HEADER_MIN_SIZE,
+                    avcc.len(),
+                    "avcC body",
+                )));
             };
             // Every sibling box (colr/pasp/btrt/clli/mdcv/dvcC/dvvC …) — a
             // box *before* the config is kept too, not only the ones after it.
@@ -453,11 +453,11 @@ impl AVCSampleEntry {
                 config_position: extra_boxes_before(config_region, &[b"avcC"], b"avcC"),
             })
         } else {
-            Err(Error::BufferTooShort(BufferTooShort {
-                need: 0,
-                have: 0,
-                what: "avc1 missing avcC",
-            }))
+            Err(Error::BufferTooShort(BufferTooShort::new(
+                0,
+                0,
+                "avc1 missing avcC",
+            )))
         }
     }
 
@@ -662,11 +662,11 @@ impl HEVCSampleEntry {
             let config = if hvcc.len() > BOX_HEADER_MIN_SIZE {
                 HEVCConfigurationBox::parse_body(crate::box_types::parse_box(hvcc)?.0.body)?
             } else {
-                return Err(Error::BufferTooShort(BufferTooShort {
-                    need: BOX_HEADER_MIN_SIZE,
-                    have: hvcc.len(),
-                    what: "hvcC body",
-                }));
+                return Err(Error::BufferTooShort(BufferTooShort::new(
+                    BOX_HEADER_MIN_SIZE,
+                    hvcc.len(),
+                    "hvcC body",
+                )));
             };
             // Keep every sibling box (colr/pasp/btrt/clli/mdcv/dvcC/dvvC …):
             // dropping them loses HDR and Dolby Vision signalling on an
@@ -679,11 +679,11 @@ impl HEVCSampleEntry {
                 config_position: extra_boxes_before(config_region, &[b"hvcC"], b"hvcC"),
             })
         } else {
-            Err(Error::BufferTooShort(BufferTooShort {
-                need: 0,
-                have: 0,
-                what: "hvc1 missing hvcC",
-            }))
+            Err(Error::BufferTooShort(BufferTooShort::new(
+                0,
+                0,
+                "hvc1 missing hvcC",
+            )))
         }
     }
 
@@ -803,11 +803,11 @@ impl VVCSampleEntry {
             let config = if vvcc.len() > BOX_HEADER_MIN_SIZE {
                 VvcConfigurationBox::parse_body(crate::box_types::parse_box(vvcc)?.0.body)?
             } else {
-                return Err(Error::BufferTooShort(BufferTooShort {
-                    need: BOX_HEADER_MIN_SIZE,
-                    have: vvcc.len(),
-                    what: "vvcC body",
-                }));
+                return Err(Error::BufferTooShort(BufferTooShort::new(
+                    BOX_HEADER_MIN_SIZE,
+                    vvcc.len(),
+                    "vvcC body",
+                )));
             };
             // As for HEVC: keep every sibling box (colr/pasp/btrt/clli/mdcv …),
             // not just the config (r04-W37).
@@ -819,11 +819,11 @@ impl VVCSampleEntry {
                 config_position: extra_boxes_before(config_region, &[b"vvcC"], b"vvcC"),
             })
         } else {
-            Err(Error::BufferTooShort(BufferTooShort {
-                need: 0,
-                have: 0,
-                what: "vvc1 missing vvcC",
-            }))
+            Err(Error::BufferTooShort(BufferTooShort::new(
+                0,
+                0,
+                "vvc1 missing vvcC",
+            )))
         }
     }
 

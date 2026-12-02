@@ -85,16 +85,16 @@ use broadcast_core::Parse;
 use broadcast_core::damage::{Damage, DamageKind, DamagePolicy, Severity};
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::len::need_in;
+use broadcast_core::range::ByteRange;
 use broadcast_core::stage::Stage;
 use broadcast_core::stage::{Demand, Instant};
 use broadcast_core::timescale::{Rounding, Timescale, rescale_i64, rescale_u64};
 use broadcast_matroska::Limits;
 use broadcast_matroska::reader::{
-    BlockStep, ByteRange, Mode, Reader, SegmentInfo, Source, Step, TrackInfo, Warning,
+    BlockStep, Mode, Reader, SegmentInfo, Source, Step, TrackInfo, Warning,
 };
 use bytes::{Bytes, BytesMut};
 
-use crate::TrackId;
 use crate::demux_damage;
 use crate::dts_derive::{DecodeStepDurations, DepthExceeded, DtsDeriver, MAX_REORDER_DEPTH};
 use crate::error::{Error, Result};
@@ -105,6 +105,7 @@ use crate::ir::{
 use crate::rtp_sdp::aac_config_from_asc_bytes;
 use broadcast_bitstream::ac3_syncframe::{Ac3SyncframeInfo, Ec3SyncframeInfo};
 use broadcast_bitstream::annexb::{NAL_LENGTH_SIZE_MINUS_ONE, normalise_nal_length_size};
+use broadcast_core::ids::TrackId;
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 use isobmff::hevc_config::{HEVCConfigurationBox, HEVCDecoderConfigurationRecord};
 use isobmff::opus::OpusSpecificBox;
@@ -220,7 +221,7 @@ enum SourceMode {
 #[non_exhaustive]
 #[derive(Debug)]
 pub enum MatroskaInput<'a> {
-    /// The bytes at `offset`, answering a [`Demand::at`] request. `bytes` may
+    /// The bytes at `offset`, answering a [`Demand::At`] request. `bytes` may
     /// be shorter than requested only when the input ends there.
     At {
         /// Absolute input offset of the first byte.
@@ -417,7 +418,7 @@ impl TrackState {
                 pts,
                 block.keyframe,
                 self.total_frames,
-                block.frame.offset,
+                block.frame.offset(),
                 block.discard_padding,
             ));
         }
@@ -509,11 +510,11 @@ impl TrackState {
                         ));
                         out.push_back(DemuxEvent::damage(
                             Damage::new(DamageKind::MediaUnitDropped, Severity::Degraded, "Block")
-                                .at_byte_range(broadcast_core::damage::ByteRange::new(
+                                .with_byte_range(broadcast_core::range::ByteRange::new(
                                     block.offset,
                                     0,
                                 ))
-                                .for_track(id.value()),
+                                .with_track(id),
                         ));
                         continue;
                     }
@@ -587,7 +588,7 @@ impl TrackState {
                     Severity::Degraded,
                     "video reorders deeper than its decode timeline assumed",
                 )
-                .for_track(id.value()),
+                .with_track(id),
             ));
         }
         let mut timed = Vec::new();
@@ -667,7 +668,7 @@ impl MatroskaDemux {
             resolved: false,
             next_track_id: 1,
             poisoned: None,
-            damage_policy: DamagePolicy::new(),
+            damage_policy: DamagePolicy::default(),
         };
         if let Err(err) = demux.pump() {
             demux.poisoned = Some(err);
@@ -719,7 +720,7 @@ impl MatroskaDemux {
     fn pump_inner(&mut self) -> Result<()> {
         loop {
             if let Some(block) = self.frame {
-                if block.frame.len == 0 {
+                if block.frame.is_empty() {
                     self.on_frame(block, Bytes::new())?;
                     self.frame = None;
                     continue;
@@ -731,8 +732,8 @@ impl MatroskaDemux {
                 return Ok(());
             }
             if let Some(range) = self.need {
-                if range.len == 0 {
-                    self.reader.supply(range.offset, &[])?;
+                if range.is_empty() {
+                    self.reader.supply(range.offset(), &[])?;
                     self.need = None;
                     continue;
                 }
@@ -1051,14 +1052,14 @@ impl MatroskaDemux {
 
 impl MatroskaDemux {
     fn covered(&self, range: ByteRange) -> Option<u64> {
-        if range.offset < self.buf_start {
+        if range.offset() < self.buf_start {
             return None;
         }
-        let rel = range.offset - self.buf_start;
+        let rel = range.offset() - self.buf_start;
         let available = u64::try_from(self.buf.len())
             .unwrap_or(u64::MAX)
             .saturating_sub(rel);
-        Some(available.min(range.len))
+        Some(available.min(range.len()))
     }
 
     fn serve_need(&mut self, range: ByteRange) -> Result<bool> {
@@ -1067,32 +1068,32 @@ impl MatroskaDemux {
                 let Some((offset, bytes)) = self.at.take() else {
                     return Ok(false);
                 };
-                if offset != range.offset {
+                if offset != range.offset() {
                     return Err(Error::InvalidInput(
                         "matroska: supplied offset does not match the reader's need",
                     ));
                 }
-                let len = usize::try_from(range.len).unwrap_or(usize::MAX);
+                let len = usize::try_from(range.len()).unwrap_or(usize::MAX);
                 let slice = if bytes.len() > len {
                     &bytes[..len]
                 } else {
                     &bytes[..]
                 };
-                self.reader.supply(range.offset, slice)?;
+                self.reader.supply(range.offset(), slice)?;
                 Ok(true)
             }
             SourceMode::Sequential => {
                 let eof = self.eof;
                 let available = self.covered(range);
                 let answer = match available {
-                    Some(available) if available == range.len || eof => available,
+                    Some(available) if available == range.len() || eof => available,
                     _ => return Ok(false),
                 };
-                let rel = usize::try_from(range.offset - self.buf_start).unwrap_or(usize::MAX);
+                let rel = usize::try_from(range.offset() - self.buf_start).unwrap_or(usize::MAX);
                 let take = usize::try_from(answer).unwrap_or(usize::MAX);
                 let slice = self.buf.get(rel..rel.saturating_add(take)).unwrap_or(&[]);
-                self.reader.supply(range.offset, slice)?;
-                self.prune(range.offset);
+                self.reader.supply(range.offset(), slice)?;
+                self.prune(range.offset());
                 Ok(true)
             }
         }
@@ -1104,17 +1105,17 @@ impl MatroskaDemux {
                 let Some((offset, bytes)) = self.at.take() else {
                     return Ok(false);
                 };
-                if offset != block.frame.offset {
+                if offset != block.frame.offset() {
                     return Err(Error::InvalidInput(
                         "matroska: supplied offset does not match the frame's range",
                     ));
                 }
-                if u64::try_from(bytes.len()).unwrap_or(u64::MAX) < block.frame.len {
-                    self.push_truncated(block.frame.offset);
+                if u64::try_from(bytes.len()).unwrap_or(u64::MAX) < block.frame.len() {
+                    self.push_truncated(block.frame.offset());
                     self.done = true;
                     return Ok(true);
                 }
-                let len = usize::try_from(block.frame.len).unwrap_or(usize::MAX);
+                let len = usize::try_from(block.frame.len()).unwrap_or(usize::MAX);
                 let data = if bytes.len() > len {
                     bytes.slice(..len)
                 } else {
@@ -1131,23 +1132,23 @@ impl MatroskaDemux {
                         "matroska: a frame lies behind the sequential buffer",
                     ));
                 };
-                if available < block.frame.len && !eof {
+                if available < block.frame.len() && !eof {
                     return Ok(false);
                 }
-                if available < block.frame.len {
-                    self.push_truncated(block.frame.offset);
+                if available < block.frame.len() {
+                    self.push_truncated(block.frame.offset());
                     self.done = true;
                     return Ok(true);
                 }
                 let rel =
-                    usize::try_from(block.frame.offset - self.buf_start).unwrap_or(usize::MAX);
-                let take = usize::try_from(block.frame.len).unwrap_or(usize::MAX);
+                    usize::try_from(block.frame.offset() - self.buf_start).unwrap_or(usize::MAX);
+                let take = usize::try_from(block.frame.len()).unwrap_or(usize::MAX);
                 let slice = self
                     .buf
                     .get(rel..rel.saturating_add(take))
                     .ok_or(Error::InvalidInput("matroska: frame range is not buffered"))?;
                 let data = Bytes::copy_from_slice(slice);
-                self.prune(block.frame.offset);
+                self.prune(block.frame.offset());
                 self.on_frame(block, data)?;
                 Ok(true)
             }
@@ -1233,7 +1234,7 @@ impl MatroskaDemux {
                 }
                 self.buf.extend_from_slice(data);
                 if let Some(range) = self.need {
-                    self.prune(range.offset);
+                    self.prune(range.offset());
                 }
                 self.pump()
             }
@@ -1273,31 +1274,31 @@ impl Stage for MatroskaDemux {
 
     fn demand(&self) -> Demand {
         if self.poisoned.is_some() || self.finished || self.done || self.eof {
-            return Demand::saturated();
+            return Demand::Saturated;
         }
         match self.source {
             SourceMode::Seekable => {
                 if let Some(block) = self.frame {
-                    if block.frame.len == 0 {
-                        return Demand::saturated();
+                    if block.frame.is_empty() {
+                        return Demand::Saturated;
                     }
-                    return Demand::at(
-                        block.frame.offset,
-                        usize::try_from(block.frame.len).unwrap_or(usize::MAX),
-                    );
+                    return Demand::At {
+                        offset: block.frame.offset(),
+                        len: usize::try_from(block.frame.len()).unwrap_or(usize::MAX),
+                    };
                 }
                 if let Some(range) = self.need {
-                    if range.len == 0 {
-                        return Demand::saturated();
+                    if range.is_empty() {
+                        return Demand::Saturated;
                     }
-                    return Demand::at(
-                        range.offset,
-                        usize::try_from(range.len).unwrap_or(usize::MAX),
-                    );
+                    return Demand::At {
+                        offset: range.offset(),
+                        len: usize::try_from(range.len()).unwrap_or(usize::MAX),
+                    };
                 }
-                Demand::saturated()
+                Demand::Saturated
             }
-            SourceMode::Sequential => Demand::new(0),
+            SourceMode::Sequential => Demand::Next { hint: 0 },
         }
     }
 }
@@ -1316,8 +1317,8 @@ impl MatroskaDemux {
             }
             let position = self
                 .frame
-                .map(|block| block.frame.offset)
-                .or(self.need.map(|range| range.offset))
+                .map(|block| block.frame.offset())
+                .or(self.need.map(|range| range.offset()))
                 .unwrap_or(self.buf_start);
             self.frame = None;
             self.need = None;
@@ -1470,21 +1471,21 @@ fn hevc_config(info: &TrackInfo) -> Result<(CodecConfig, Option<usize>)> {
 fn vp8_config(first_frame: &[u8]) -> Result<CodecConfig> {
     need_in(first_frame, VP8_KEYFRAME_HEADER_LEN, "VP8 key-frame header")?;
     if first_frame[0] & VP8_KEYFRAME_TAG_BIT != 0 {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: "VP8 key_frame",
-            value: u64::from(first_frame[0] & VP8_KEYFRAME_TAG_BIT),
-            reason: "first VP8 frame is not a key frame (key_frame bit != 0)",
-        }));
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "VP8 key_frame",
+            u64::from(first_frame[0] & VP8_KEYFRAME_TAG_BIT),
+            "first VP8 frame is not a key frame (key_frame bit != 0)",
+        )));
     }
     let start = &first_frame[VP8_FRAME_TAG_LEN..VP8_FRAME_TAG_LEN + VP8_START_CODE.len()];
     if start != VP8_START_CODE {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: "VP8 start code",
-            value: start
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "VP8 start code",
+            start
                 .iter()
                 .fold(0u32, |acc, &b| (acc << u8::BITS) | u32::from(b)) as u64,
-            reason: "VP8 key-frame start code is not 0x9D012A",
-        }));
+            "VP8 key-frame start code is not 0x9D012A",
+        )));
     }
     let d = VP8_FRAME_TAG_LEN + VP8_START_CODE.len();
     let width = u16::from_le_bytes([first_frame[d], first_frame[d + 1]]) & VP8_DIMENSION_MASK;
@@ -1506,11 +1507,11 @@ fn vorbis_config(info: &TrackInfo) -> Result<CodecConfig> {
     let id = vorbis_id_header(cp)?;
     need_in(id, VORBIS_ID_MIN_LEN, "Vorbis identification header")?;
     if id[0] != VORBIS_ID_HEADER_TYPE {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: "Vorbis header packet type",
-            value: u64::from(id[0]),
-            reason: "first Vorbis header is not the identification header (type 0x01)",
-        }));
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "Vorbis header packet type",
+            u64::from(id[0]),
+            "first Vorbis header is not the identification header (type 0x01)",
+        )));
     }
     if &id[1..1 + VORBIS_SIGNATURE.len()] != VORBIS_SIGNATURE {
         return Err(Error::InvalidInput(
@@ -1536,21 +1537,23 @@ fn vorbis_config(info: &TrackInfo) -> Result<CodecConfig> {
 fn vorbis_id_header(cp: &[u8]) -> Result<&[u8]> {
     need_in(cp, 1, "Vorbis CodecPrivate (Xiph lacing count)")?;
     if cp[0] != VORBIS_LACE_COUNT {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: "Vorbis CodecPrivate lacing count",
-            value: u64::from(cp[0]),
-            reason: "expected numPackets-1 == 2 (three Xiph-laced Vorbis headers)",
-        }));
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "Vorbis CodecPrivate lacing count",
+            u64::from(cp[0]),
+            "expected numPackets-1 == 2 (three Xiph-laced Vorbis headers)",
+        )));
     }
     let mut pos = 1usize;
     let mut lengths = [0usize; VORBIS_LACING_LEN_FIELDS];
     for len in lengths.iter_mut() {
         loop {
-            let byte = *cp.get(pos).ok_or(Error::BufferTooShort(BufferTooShort {
-                need: pos + 1,
-                have: cp.len(),
-                what: "Vorbis CodecPrivate Xiph lacing length",
-            }))?;
+            let byte = *cp
+                .get(pos)
+                .ok_or(Error::BufferTooShort(BufferTooShort::new(
+                    pos + 1,
+                    cp.len(),
+                    "Vorbis CodecPrivate Xiph lacing length",
+                )))?;
             pos += 1;
             *len += usize::from(byte);
             if byte != XIPH_LACE_CONTINUATION {
@@ -1562,11 +1565,11 @@ fn vorbis_id_header(cp: &[u8]) -> Result<&[u8]> {
     let id_end = id_start
         .checked_add(lengths[0])
         .filter(|&end| end <= cp.len())
-        .ok_or(Error::BufferTooShort(BufferTooShort {
-            need: id_start + lengths[0],
-            have: cp.len(),
-            what: "Vorbis identification header body",
-        }))?;
+        .ok_or(Error::BufferTooShort(BufferTooShort::new(
+            id_start + lengths[0],
+            cp.len(),
+            "Vorbis identification header body",
+        )))?;
     Ok(&cp[id_start..id_end])
 }
 
@@ -1784,11 +1787,11 @@ mod tests {
         let mut demux = MatroskaDemux::seekable(test_config().with_total_len(Some(total)));
         loop {
             let demand = demux.demand();
-            let Some(offset) = demand.offset else {
+            let Demand::At { offset, len } = demand else {
                 break;
             };
             let start = usize::try_from(offset).unwrap_or(usize::MAX);
-            let end = start.saturating_add(demand.want_bytes).min(bytes.len());
+            let end = start.saturating_add(len).min(bytes.len());
             let slice = bytes.get(start..end).unwrap_or(&[]);
             demux
                 .feed(

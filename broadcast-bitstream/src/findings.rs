@@ -13,8 +13,9 @@
 //! not want the findings passes a collector it drops.
 
 use alloc::vec::Vec;
-use broadcast_core::damage::{ByteRange, Damage, DamageKind, Severity};
+use broadcast_core::damage::{Damage, DamageKind, Severity};
 use broadcast_core::error::WireError;
+use broadcast_core::range::ByteRange;
 use core::fmt;
 
 use crate::error::Error;
@@ -154,32 +155,32 @@ impl From<ParseFinding> for Damage {
             }
             ParseFinding::MalformedSei { offset } => {
                 Damage::new(DamageKind::MetadataSkipped, Severity::Informational, "SEI")
-                    .at_byte_range(at(offset))
+                    .with_byte_range(at(offset))
             }
             ParseFinding::HdrMetadata { offset } => Damage::new(
                 DamageKind::MetadataSkipped,
                 Severity::Informational,
                 "HDR metadata",
             )
-            .at_byte_range(at(offset)),
+            .with_byte_range(at(offset)),
             ParseFinding::AccessUnit { offset } => Damage::new(
                 DamageKind::Resynchronised,
                 Severity::Degraded,
                 "access unit",
             )
-            .at_byte_range(at(offset)),
+            .with_byte_range(at(offset)),
             ParseFinding::AudioFrameHeader { offset } => Damage::new(
                 DamageKind::MediaUnitDropped,
                 Severity::Degraded,
                 "audio frame",
             )
-            .at_byte_range(at(offset)),
+            .with_byte_range(at(offset)),
             ParseFinding::LameTag { offset } => Damage::new(
                 DamageKind::MetadataSkipped,
                 Severity::Informational,
                 "LAME tag",
             )
-            .at_byte_range(at(offset)),
+            .with_byte_range(at(offset)),
         }
     }
 }

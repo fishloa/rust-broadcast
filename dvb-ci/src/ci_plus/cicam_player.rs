@@ -376,22 +376,18 @@ impl Serialize for PlayerVerifyReq<'_> {
 fn parse_service_location<'a>(body: &'a [u8], what: &'static str) -> Result<&'a [u8]> {
     if body.len() < SERVICE_LOCATION_PREFIX {
         return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: SERVICE_LOCATION_PREFIX,
-                have: body.len(),
-                what,
-            },
+            broadcast_core::error::BufferTooShort::new(SERVICE_LOCATION_PREFIX, body.len(), what),
         ));
     }
     let len = broadcast_core::wire::Reader::at(body, 0).u16("len")? as usize;
     let end = SERVICE_LOCATION_PREFIX + len;
     if body.len() < end {
         return Err(Error::LengthMismatch(
-            broadcast_core::error::LengthMismatch {
+            broadcast_core::error::LengthMismatch::new(
                 what,
-                declared: len,
-                actual: body.len().saturating_sub(SERVICE_LOCATION_PREFIX),
-            },
+                len,
+                body.len().saturating_sub(SERVICE_LOCATION_PREFIX),
+            ),
         ));
     }
     // `service_location` is the last field of both objects using this helper.
@@ -692,11 +688,11 @@ impl<'a> Parse<'a> for PlayerStartReq<'a> {
         let end = START_REQ_PREFIX + pmt_length;
         if body.len() < end {
             return Err(Error::LengthMismatch(
-                broadcast_core::error::LengthMismatch {
-                    what: "CICAM_player_start_req PMT",
-                    declared: pmt_length,
-                    actual: body.len().saturating_sub(START_REQ_PREFIX),
-                },
+                broadcast_core::error::LengthMismatch::new(
+                    "CICAM_player_start_req PMT",
+                    pmt_length,
+                    body.len().saturating_sub(START_REQ_PREFIX),
+                ),
             ));
         }
         objects::reject_trailing_body(body, end, "CICAM_player_start_req")?;
@@ -1139,11 +1135,7 @@ fn parse_lts_id_body(
     let (length_form, body) = objects::parse_apdu_header(bytes, expected, what)?;
     if body.len() < LTS_ID_BODY {
         return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: LTS_ID_BODY,
-                have: body.len(),
-                what,
-            },
+            broadcast_core::error::BufferTooShort::new(LTS_ID_BODY, body.len(), what),
         ));
     }
     objects::reject_trailing_body(body, LTS_ID_BODY, what)?;
@@ -1401,11 +1393,11 @@ impl<'a> Parse<'a> for PlayerUpdateReq<'a> {
         let end = UPDATE_REQ_PREFIX + pmt_length;
         if body.len() < end {
             return Err(Error::LengthMismatch(
-                broadcast_core::error::LengthMismatch {
-                    what: "CICAM_player_update_req PMT",
-                    declared: pmt_length,
-                    actual: body.len().saturating_sub(UPDATE_REQ_PREFIX),
-                },
+                broadcast_core::error::LengthMismatch::new(
+                    "CICAM_player_update_req PMT",
+                    pmt_length,
+                    body.len().saturating_sub(UPDATE_REQ_PREFIX),
+                ),
             ));
         }
         objects::reject_trailing_body(body, end, "CICAM_player_update_req")?;

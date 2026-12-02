@@ -10,8 +10,10 @@
 
 use std::collections::BTreeMap;
 
-use broadcast_core::damage::{ByteRange, DamageKind, Severity};
-use transmux::TrackId;
+use broadcast_core::damage::{DamageKind, Severity};
+
+use broadcast_core::ids::TrackId;
+use broadcast_core::range::ByteRange;
 use transmux::ir::SampleTiming;
 use transmux::pipeline::CodecConfig;
 use transmux::ts_demux::{DemuxEvent, DiscontinuityKind, StreamingTsDemux};
@@ -191,7 +193,7 @@ fn a_doubled_capture_reports_one_break_per_track_that_stepped() {
         assert_eq!(repair.kind(), DamageKind::TimelineRepaired);
         assert_eq!(repair.severity(), Severity::Informational);
         assert_eq!(repair.what(), "decode timestamp");
-        assert_eq!(repair.location().track(), Some(track.value()));
+        assert_eq!(repair.location().track(), Some(track));
         assert_eq!(
             repair.location().byte_range(),
             Some(ByteRange::new(position, 0)),

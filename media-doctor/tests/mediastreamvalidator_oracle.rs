@@ -75,7 +75,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use broadcast_core::CencScheme;
+use broadcast_core::cenc::CencScheme;
 use broadcast_hls::{
     AttrValue, DecimalSeconds, IFrameVariant, LowLatencyConfig, MasterPlaylist, MediaPlaylist,
     MediaSegment, PartSpec, Variant, cenc_ext_x_key,

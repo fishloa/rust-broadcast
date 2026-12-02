@@ -108,11 +108,11 @@ impl Ac4SyncHeader {
             SYNC_WORD_NO_CRC => false,
             SYNC_WORD_CRC => true,
             other => {
-                return Err(Error::InvalidValue(InvalidValue {
-                    field: "AC-4 sync_word",
-                    value: u64::from(other),
-                    reason: "not 0xAC40 or 0xAC41",
-                }));
+                return Err(Error::InvalidValue(InvalidValue::new(
+                    "AC-4 sync_word",
+                    u64::from(other),
+                    "not 0xAC40 or 0xAC41",
+                )));
             }
         };
         let short = r.u16("AC-4 frame_size")?;
@@ -168,11 +168,11 @@ pub fn parse_syncframe(data: &[u8]) -> Result<Ac4SyncFrame<'_>> {
     let raw_end = raw_start + header.frame_size();
     let total_len = header.total_len();
     if data.len() < total_len {
-        return Err(Error::BufferTooShort(BufferTooShort {
-            what: "AC-4 sync frame",
-            need: total_len,
-            have: data.len(),
-        }));
+        return Err(Error::BufferTooShort(BufferTooShort::new(
+            total_len,
+            data.len(),
+            "AC-4 sync frame",
+        )));
     }
     let (crc, crc_valid) = if header.has_crc() {
         let word = u16::from_be_bytes([data[raw_end], data[raw_end + 1]]);
@@ -209,11 +209,11 @@ pub fn split_syncframes(payload: &[u8]) -> Vec<Ac4SyncFrame<'_>> {
 /// `raw` is longer than the 24-bit `frame_size` can express.
 pub fn build_syncframe(raw: &[u8]) -> Result<Vec<u8>> {
     if raw.len() > MAX_FRAME_SIZE {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: "AC-4 frame_size",
-            value: raw.len() as u64,
-            reason: "exceeds the 24-bit frame_size",
-        }));
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "AC-4 frame_size",
+            raw.len() as u64,
+            "exceeds the 24-bit frame_size",
+        )));
     }
     let mut out = Vec::with_capacity(WORD_LEN + WORD_LEN + EXTENDED_FRAME_SIZE_LEN + raw.len());
     out.extend_from_slice(&SYNC_WORD_NO_CRC.to_be_bytes());
@@ -274,12 +274,13 @@ impl Ac4FrameTiming {
         let fs_index = read_bits(dsi, &mut pos, DSI_FS_INDEX_BITS, "fs_index")? as u8;
         let frame_rate_index =
             read_bits(dsi, &mut pos, DSI_FRAME_RATE_INDEX_BITS, "frame_rate_index")? as u8;
-        let (timescale, sample_delta) =
-            timing_row(fs_index, frame_rate_index).ok_or(Error::InvalidValue(InvalidValue {
-                field: "frame_rate_index",
-                value: u64::from(frame_rate_index),
-                reason: "reserved in Table E.1 for this fs_index",
-            }))?;
+        let (timescale, sample_delta) = timing_row(fs_index, frame_rate_index).ok_or(
+            Error::InvalidValue(InvalidValue::new(
+                "frame_rate_index",
+                u64::from(frame_rate_index),
+                "reserved in Table E.1 for this fs_index",
+            )),
+        )?;
         Ok(Self {
             bitstream_version,
             fs_index,

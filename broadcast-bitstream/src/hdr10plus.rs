@@ -750,11 +750,11 @@ fn read_lut(r: &mut BitReader<'_>, what: &'static str) -> Result<PeakLuminanceTa
     let rows = read(r, LUT_DIMENSION_BITS, what)? as u8;
     let columns = read(r, LUT_DIMENSION_BITS, what)? as u8;
     if rows > LUT_MAX_DIMENSION || columns > LUT_MAX_DIMENSION {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: what,
-            value: u64::from(rows.max(columns)),
-            reason: "more than 25 rows or columns (ST 2094-40 clause 7.2)",
-        }));
+        return Err(Error::InvalidValue(InvalidValue::new(
+            what,
+            u64::from(rows.max(columns)),
+            "more than 25 rows or columns (ST 2094-40 clause 7.2)",
+        )));
     }
     let count = usize::from(rows) * usize::from(columns);
     let mut values = Vec::with_capacity(count);
@@ -785,11 +785,11 @@ fn write_lut(
         || l.columns > LUT_MAX_DIMENSION
         || l.values.len() != usize::from(l.rows) * usize::from(l.columns)
     {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: what,
-            value: l.values.len() as u64,
-            reason: "table size disagrees with rows x columns or exceeds 25x25",
-        }));
+        return Err(Error::InvalidValue(InvalidValue::new(
+            what,
+            l.values.len() as u64,
+            "table size disagrees with rows x columns or exceeds 25x25",
+        )));
     }
     w.write_field::<Error>(u64::from(l.rows), LUT_DIMENSION_BITS, what)?;
     w.write_field::<Error>(u64::from(l.columns), LUT_DIMENSION_BITS, what)?;
@@ -1164,36 +1164,36 @@ impl<'a> Parse<'a> for Hdr10PlusMetadata {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, T35_HEADER_LEN, "HDR10+ T.35 header")?;
         if bytes[..T35_PREFIX_LEN] != T35_HEADER_V1[..T35_PREFIX_LEN] {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "itu_t_t35 header",
-                value: u64::from(bytes[0]),
-                reason: "not the HDR10+ country/provider/oriented code",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "itu_t_t35 header",
+                u64::from(bytes[0]),
+                "not the HDR10+ country/provider/oriented code",
+            )));
         }
         if bytes[APPLICATION_IDENTIFIER_OFFSET] != APPLICATION_IDENTIFIER {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "application_identifier",
-                value: u64::from(bytes[APPLICATION_IDENTIFIER_OFFSET]),
-                reason: "ST 2094-40 clause 5 requires 4",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "application_identifier",
+                u64::from(bytes[APPLICATION_IDENTIFIER_OFFSET]),
+                "ST 2094-40 clause 5 requires 4",
+            )));
         }
         let application_version = bytes[APPLICATION_VERSION_OFFSET];
         if application_version > APPLICATION_VERSION_MAX {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "application_version",
-                value: u64::from(application_version),
-                reason: "ST 2094-40 clause 5 allows 0 or 1",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "application_version",
+                u64::from(application_version),
+                "ST 2094-40 clause 5 allows 0 or 1",
+            )));
         }
 
         let mut r = BitReader::new(&bytes[T35_HEADER_LEN..]);
         let num_windows = read(&mut r, NUM_WINDOWS_BITS, "num_windows")? as usize;
         if !(MIN_WINDOWS..=MAX_WINDOWS).contains(&num_windows) {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "num_windows",
-                value: num_windows as u64,
-                reason: "ST 2094-40 clause 9.2 allows 1 to 3 windows",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "num_windows",
+                num_windows as u64,
+                "ST 2094-40 clause 9.2 allows 1 to 3 windows",
+            )));
         }
         let mut regions = Vec::with_capacity(num_windows - 1);
         for _ in 1..num_windows {
@@ -1237,21 +1237,21 @@ impl<'a> Parse<'a> for Hdr10PlusMetadata {
 
         let pad = r.bits_remaining();
         if pad >= u8::BITS as usize {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "HDR10+ payload",
-                value: (pad / u8::BITS as usize) as u64,
-                reason: "trailing bytes after the defined syntax",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "HDR10+ payload",
+                (pad / u8::BITS as usize) as u64,
+                "trailing bytes after the defined syntax",
+            )));
         }
         let alignment_padding = read(&mut r, pad as u32, "alignment padding")? as u8;
 
         let mut transforms = transforms.into_iter();
         let Some(primary_window) = transforms.next() else {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "num_windows",
-                value: 0,
-                reason: "at least one window is required",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "num_windows",
+                0,
+                "at least one window is required",
+            )));
         };
         let additional_windows = regions
             .into_iter()
@@ -1284,18 +1284,18 @@ impl Serialize for Hdr10PlusMetadata {
         let need = self.serialized_len();
         need_out(buf, need, "Hdr10PlusMetadata")?;
         if self.application_version > APPLICATION_VERSION_MAX {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "application_version",
-                value: u64::from(self.application_version),
-                reason: "ST 2094-40 clause 5 allows 0 or 1",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "application_version",
+                u64::from(self.application_version),
+                "ST 2094-40 clause 5 allows 0 or 1",
+            )));
         }
         if self.num_windows() > MAX_WINDOWS {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "num_windows",
-                value: self.num_windows() as u64,
-                reason: "ST 2094-40 clause 9.2 allows 1 to 3 windows",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "num_windows",
+                self.num_windows() as u64,
+                "ST 2094-40 clause 9.2 allows 1 to 3 windows",
+            )));
         }
         buf[..T35_HEADER_LEN - 1].copy_from_slice(&T35_HEADER_V1[..T35_HEADER_LEN - 1]);
         buf[T35_HEADER_LEN - 1] = self.application_version;
@@ -1331,11 +1331,11 @@ impl Serialize for Hdr10PlusMetadata {
         if pad > 0 {
             w.write_field::<Error>(u64::from(self.alignment_padding), pad, "alignment padding")?;
         } else if self.alignment_padding != 0 {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "alignment padding",
-                value: u64::from(self.alignment_padding),
-                reason: "payload is byte aligned, there are no padding bits",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "alignment padding",
+                u64::from(self.alignment_padding),
+                "payload is byte aligned, there are no padding bits",
+            )));
         }
         Ok(need)
     }

@@ -56,11 +56,11 @@ fn an_m6_unit_shorter_than_its_declared_length_is_a_truncated_packet() {
         truncated += 1;
         assert_eq!(
             PesPacket::parse(&raw).unwrap_err(),
-            Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-                need: 6 + declared,
-                have: raw.len(),
-                what: "PES_packet_length",
-            }),
+            Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+                6 + declared,
+                raw.len(),
+                "PES_packet_length"
+            )),
             "the strict parse reports a truncated unit, never returns it short"
         );
         // The lenient entry returns the same unit's bytes, reported short.

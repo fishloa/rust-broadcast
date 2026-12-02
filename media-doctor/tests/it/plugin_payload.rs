@@ -10,13 +10,14 @@
 use std::process::Command;
 use std::time::Duration;
 
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
 use broadcast_core::timescale::Timescale;
 use media_doctor::payload::decode_ts;
 use test_harness::collect::drive;
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
 use transmux::TsMuxStage;
-use transmux::ir::{CodecConfig, DataCarriage, DataIdentity, Sample, TrackId, TrackSpec};
+use transmux::ir::{CodecConfig, DataCarriage, DataIdentity, Sample, TrackSpec};
 use transmux::mux_stage::MuxOutput;
 use transmux::payload::{PayloadDecoder, PayloadRegistry, PayloadScalar, PayloadValue};
 

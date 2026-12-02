@@ -52,11 +52,11 @@ fn arbitrary_cells_cell_address_overflow_is_rejected() {
     payload.start_cell_address = 0x40_0000;
     assert_eq!(
         payload.serialize_into(&mut buf).err(),
-        Some(Error::FieldOverflow(FieldOverflow {
-            field: "start_cell_address",
-            value: 0x40_0000,
-            max: 0x3F_FFFF,
-        }))
+        Some(Error::FieldOverflow(FieldOverflow::new(
+            "start_cell_address",
+            0x40_0000,
+            0x3F_FFFF
+        )))
     );
 }
 
@@ -66,11 +66,9 @@ fn arbitrary_cells_rfu_reports_the_combined_value() {
     let buf = [0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00];
     assert_eq!(
         ArbitraryCellsPayload::parse(&buf).err(),
-        Some(Error::ReservedBits(broadcast_core::error::ReservedBits {
-            field: "18-bit RFU",
-            expected: 0,
-            found: 4,
-        }))
+        Some(Error::ReservedBits(
+            broadcast_core::error::ReservedBits::new("18-bit RFU", 0, 4)
+        ))
     );
 }
 
@@ -140,11 +138,9 @@ fn fef_iq_rfu_reports_the_combined_nine_bit_value() {
     let buf = [0x00, 0x00, 0x80];
     assert_eq!(
         FefIqPayload::parse(&buf).err(),
-        Some(Error::ReservedBits(broadcast_core::error::ReservedBits {
-            field: "9-bit rfu",
-            expected: 0,
-            found: 1,
-        }))
+        Some(Error::ReservedBits(
+            broadcast_core::error::ReservedBits::new("9-bit rfu", 0, 1)
+        ))
     );
 }
 
@@ -182,11 +178,9 @@ fn fef_null_rfu_reports_the_combined_nine_bit_value() {
     let buf = [0x00, 0x00, 0x80];
     assert_eq!(
         FefNullPayload::parse(&buf).err(),
-        Some(Error::ReservedBits(broadcast_core::error::ReservedBits {
-            field: "9-bit rfu",
-            expected: 0,
-            found: 1,
-        }))
+        Some(Error::ReservedBits(
+            broadcast_core::error::ReservedBits::new("9-bit rfu", 0, 1)
+        ))
     );
 }
 
@@ -252,11 +246,11 @@ fn fef_sub_part_length_overflow_is_rejected() {
     payload.subpart_length = 0x40_0000;
     assert_eq!(
         payload.serialize_into(&mut buf).err(),
-        Some(Error::FieldOverflow(FieldOverflow {
-            field: "subpart_length",
-            value: 0x40_0000,
-            max: 0x3F_FFFF,
-        }))
+        Some(Error::FieldOverflow(FieldOverflow::new(
+            "subpart_length",
+            0x40_0000,
+            0x3F_FFFF
+        )))
     );
 }
 
@@ -286,11 +280,9 @@ fn p2_bias_rfu_reports_the_combined_seventeen_bit_value() {
     let buf = [0x00, 0x00, 0x40, 0x00, 0x00];
     assert_eq!(
         P2BiasPayload::parse(&buf).err(),
-        Some(Error::ReservedBits(broadcast_core::error::ReservedBits {
-            field: "17-bit RFU",
-            expected: 0,
-            found: 0x80,
-        }))
+        Some(Error::ReservedBits(
+            broadcast_core::error::ReservedBits::new("17-bit RFU", 0, 0x80)
+        ))
     );
 }
 

@@ -42,11 +42,9 @@ pub const FORMAT_IDENTIFIER: [u8; 4] = *b"DOVI";
 pub const REGISTRATION_SCOPE: u32 = u32::from_be_bytes(FORMAT_IDENTIFIER);
 
 fn invalid(field: &'static str, value: u64, reason: &'static str) -> Error {
-    Error::InvalidValue(broadcast_core::error::InvalidValue {
-        field,
-        value,
-        reason,
-    })
+    Error::InvalidValue(broadcast_core::error::InvalidValue::new(
+        field, value, reason,
+    ))
 }
 
 const TS_DESCRIPTOR_BASE_LEN: usize = 5;

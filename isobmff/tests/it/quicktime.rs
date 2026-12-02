@@ -12,7 +12,7 @@ use isobmff::quicktime::{
     GmhdAtom, GminAtom, TcmiAtom, TimecodeEntry, TrackApertureModeDimensionsBox, WaveAtom,
     timecode_from_sample,
 };
-use isobmff::reader::{ByteRange, Reader, ReaderConfig, SampleOrder, Step, TrackInfo};
+use isobmff::reader::{Reader, ReaderConfig, SampleOrder, Step, TrackInfo};
 use isobmff::sample_table::SampleRef;
 use isobmff::segments::FileTypeBox;
 
@@ -35,7 +35,8 @@ fn drive(data: &[u8], config: ReaderConfig) -> isobmff::Result<Drive> {
     };
     loop {
         match reader.step()? {
-            Step::Need(ByteRange { offset, len }) => {
+            Step::Need(range) => {
+                let (offset, len) = (range.offset(), range.len());
                 let start = usize::try_from(offset).expect("offset");
                 let end = usize::try_from(offset + len).expect("end").min(data.len());
                 reader.supply(offset, &data[start..end])?;

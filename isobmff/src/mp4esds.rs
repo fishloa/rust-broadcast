@@ -220,22 +220,22 @@ fn parse_varint(cursor: &mut Reader<'_>) -> Result<(usize, usize)> {
         value = (value << VARINT_BITS_PER_BYTE) | usize::from(b & VARINT_VALUE_MASK);
         let bytes_so_far = cursor.position() - start;
         if bytes_so_far > MAX_VARINT_BYTES {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "descriptor size varint",
-                value: bytes_so_far as u64,
-                reason: "varint longer than 4 bytes",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "descriptor size varint",
+                bytes_so_far as u64,
+                "varint longer than 4 bytes",
+            )));
         }
         if (b & VARINT_CONTINUATION_BIT) == 0 {
             break;
         }
     }
     if value > MAX_DESCRIPTOR_SIZE {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: "descriptor size",
-            value: value as u64,
-            reason: "exceeds maximum descriptor size (2^28-1)",
-        }));
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "descriptor size",
+            value as u64,
+            "exceeds maximum descriptor size (2^28-1)",
+        )));
     }
     Ok((value, cursor.position() - start))
 }
@@ -267,25 +267,27 @@ fn write_varint_width(
     width: usize,
 ) -> Result<()> {
     if !(1..=MAX_VARINT_BYTES).contains(&width) {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: "descriptor size varint width",
-            value: width as u64,
-            reason: "varint width must be 1..=4 bytes",
-        }));
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "descriptor size varint width",
+            width as u64,
+            "varint width must be 1..=4 bytes",
+        )));
     }
     if value > MAX_DESCRIPTOR_SIZE {
-        return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-            field: "descriptor size",
-            value: value as u64,
-            max: MAX_DESCRIPTOR_SIZE as u64,
-        }));
+        return Err(Error::FieldOverflow(
+            broadcast_core::error::FieldOverflow::new(
+                "descriptor size",
+                value as u64,
+                MAX_DESCRIPTOR_SIZE as u64,
+            ),
+        ));
     }
     if varint_width(value) > width {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: "descriptor size varint width",
-            value: width as u64,
-            reason: "value does not fit the recorded varint width",
-        }));
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "descriptor size varint width",
+            width as u64,
+            "value does not fit the recorded varint width",
+        )));
     }
     need_out(buf, *cursor + width, "write_varint_width")?;
     for i in 0..width {
@@ -836,11 +838,11 @@ impl<'a> Parse<'a> for ESDescriptor {
         let mut tag_cursor = Reader::new(bytes);
         let tag = tag_cursor.u8("ES_Descriptor tag")?;
         if tag != Self::TAG {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "descriptor_tag",
-                value: tag as u64,
-                reason: "expected ES_DescrTag (0x03)",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "descriptor_tag",
+                tag as u64,
+                "expected ES_DescrTag (0x03)",
+            )));
         }
         let (size, size_width) = parse_varint(&mut tag_cursor)?;
         // The varint size is wire-controlled; bound it before slicing (r04-C4).
@@ -872,11 +874,11 @@ impl<'a> Parse<'a> for ESDescriptor {
             // so invalid bytes are a structured error — a lossy decode would
             // silently break the byte-identical round trip (#1148 E).
             let u = core::str::from_utf8(url_bytes).map_err(|eve| {
-                Error::InvalidValue(InvalidValue {
-                    field: "URLstring",
-                    value: url_bytes[eve.valid_up_to()] as u64,
-                    reason: "URLstring must be UTF-8 (ISO/IEC 14496-1 §7.2.6.5)",
-                })
+                Error::InvalidValue(InvalidValue::new(
+                    "URLstring",
+                    url_bytes[eve.valid_up_to()] as u64,
+                    "URLstring must be UTF-8 (ISO/IEC 14496-1 §7.2.6.5)",
+                ))
             })?;
             Some(alloc::string::String::from(u))
         } else {
@@ -988,25 +990,25 @@ impl Serialize for ESDescriptor {
         // Deriving it the other way — writing from the flags — is not possible
         // without inventing a value, so a disagreement is an error.
         if self.stream_dependence_flag != self.depends_on_es_id.is_some() {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "ES_Descriptor.streamDependenceFlag",
-                value: self.stream_dependence_flag as u64,
-                reason: "streamDependenceFlag disagrees with depends_on_es_id",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "ES_Descriptor.streamDependenceFlag",
+                self.stream_dependence_flag as u64,
+                "streamDependenceFlag disagrees with depends_on_es_id",
+            )));
         }
         if self.url_flag != self.url.is_some() {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "ES_Descriptor.URL_Flag",
-                value: self.url_flag as u64,
-                reason: "URL_Flag disagrees with url",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "ES_Descriptor.URL_Flag",
+                self.url_flag as u64,
+                "URL_Flag disagrees with url",
+            )));
         }
         if self.ocr_stream_flag != self.ocr_es_id.is_some() {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "ES_Descriptor.OCRstreamFlag",
-                value: self.ocr_stream_flag as u64,
-                reason: "OCRstreamFlag disagrees with ocr_es_id",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "ES_Descriptor.OCRstreamFlag",
+                self.ocr_stream_flag as u64,
+                "OCRstreamFlag disagrees with ocr_es_id",
+            )));
         }
 
         let mut body_size = core::mem::size_of::<u16>() + ES_FLAGS_LEN;
@@ -1436,11 +1438,11 @@ impl Serialize for Descriptor {
 fn parse_descriptor(bytes: &[u8]) -> Result<Descriptor> {
     let (&tag, _) = bytes
         .split_first()
-        .ok_or(Error::BufferTooShort(BufferTooShort {
-            need: 1,
-            have: 0,
-            what: "descriptor tag",
-        }))?;
+        .ok_or(Error::BufferTooShort(BufferTooShort::new(
+            1,
+            0,
+            "descriptor tag",
+        )))?;
     Ok(match tag {
         TAG_OBJECT_DESCRIPTOR | TAG_MP4_OBJECT_DESCRIPTOR => {
             Descriptor::Object(ObjectDescriptor::parse(bytes)?)
@@ -1493,17 +1495,17 @@ fn descriptor_header(bytes: &[u8]) -> Result<(usize, usize)> {
 fn descriptor_body(bytes: &[u8], expected: u8) -> Result<&[u8]> {
     let (&tag, _) = bytes
         .split_first()
-        .ok_or(Error::BufferTooShort(BufferTooShort {
-            need: 1,
-            have: 0,
-            what: "descriptor tag",
-        }))?;
+        .ok_or(Error::BufferTooShort(BufferTooShort::new(
+            1,
+            0,
+            "descriptor tag",
+        )))?;
     if tag != expected {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: "descriptor_tag",
-            value: u64::from(tag),
-            reason: "unexpected descriptor tag",
-        }));
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "descriptor_tag",
+            u64::from(tag),
+            "unexpected descriptor tag",
+        )));
     }
     let mut cursor = Reader::at(bytes, 1usize);
     let (size, _) = parse_varint(&mut cursor)?;
@@ -1550,11 +1552,11 @@ impl ObjectDescriptorMember {
     fn parse(bytes: &[u8]) -> Result<Self> {
         let (&tag, _) = bytes
             .split_first()
-            .ok_or(Error::BufferTooShort(BufferTooShort {
-                need: 1,
-                have: 0,
-                what: "object-descriptor member tag",
-            }))?;
+            .ok_or(Error::BufferTooShort(BufferTooShort::new(
+                1,
+                0,
+                "object-descriptor member tag",
+            )))?;
         let mut cursor = Reader::at(bytes, 1usize);
         let (size, width) = parse_varint(&mut cursor)?;
         let body = cursor.bytes(size, "object-descriptor member body")?;
@@ -1606,13 +1608,14 @@ struct ObjectDescriptorHead<'a> {
 impl<'a> ObjectDescriptorHead<'a> {
     /// Read the layout from the whole descriptor bytes (tag, size, body).
     fn parse(bytes: &'a [u8], iod: bool) -> Result<Self> {
-        let (&tag_byte, _) = bytes
-            .split_first()
-            .ok_or(Error::BufferTooShort(BufferTooShort {
-                need: 1,
-                have: 0,
-                what: "object descriptor tag",
-            }))?;
+        let (&tag_byte, _) =
+            bytes
+                .split_first()
+                .ok_or(Error::BufferTooShort(BufferTooShort::new(
+                    1,
+                    0,
+                    "object descriptor tag",
+                )))?;
         let tag = DescriptorTag::from_byte(tag_byte);
         let wanted: &[DescriptorTag] = if iod {
             &[
@@ -1626,11 +1629,11 @@ impl<'a> ObjectDescriptorHead<'a> {
             ]
         };
         if !wanted.contains(&tag) {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "descriptor_tag",
-                value: u64::from(tag_byte),
-                reason: "expected an object or initial object descriptor tag",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "descriptor_tag",
+                u64::from(tag_byte),
+                "expected an object or initial object descriptor tag",
+            )));
         }
         let mut cursor = Reader::at(bytes, 1usize);
         let (size, size_width) = parse_varint(&mut cursor)?;
@@ -1809,11 +1812,11 @@ impl ObjectDescriptor {
             let (&url_len, tail) =
                 head.payload
                     .split_first()
-                    .ok_or(Error::BufferTooShort(BufferTooShort {
-                        need: OD_ID_LEN + 1,
-                        have: OD_ID_LEN,
-                        what: "ObjectDescriptor URLlength",
-                    }))?;
+                    .ok_or(Error::BufferTooShort(BufferTooShort::new(
+                        OD_ID_LEN + 1,
+                        OD_ID_LEN,
+                        "ObjectDescriptor URLlength",
+                    )))?;
             let len = usize::from(url_len);
             need_in(tail, len, "ObjectDescriptor URLstring")?;
             return Ok(Self {
@@ -2064,11 +2067,11 @@ impl InitialObjectDescriptor {
             let (&url_len, tail) =
                 head.payload
                     .split_first()
-                    .ok_or(Error::BufferTooShort(BufferTooShort {
-                        need: OD_ID_LEN + 1,
-                        have: OD_ID_LEN,
-                        what: "InitialObjectDescriptor URLlength",
-                    }))?;
+                    .ok_or(Error::BufferTooShort(BufferTooShort::new(
+                        OD_ID_LEN + 1,
+                        OD_ID_LEN,
+                        "InitialObjectDescriptor URLlength",
+                    )))?;
             let len = usize::from(url_len);
             need_in(tail, len, "InitialObjectDescriptor URLstring")?;
             return Ok(Self {
@@ -2255,11 +2258,11 @@ impl EsdsBox {
     pub fn parse_box(data: &[u8]) -> Result<Self> {
         let header = BoxHeader::parse(data)?;
         if !header.box_type.is(b"esds") {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "box_type",
-                value: header.box_type.to_u32() as u64,
-                reason: "expected 'esds'",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "box_type",
+                header.box_type.to_u32() as u64,
+                "expected 'esds'",
+            )));
         }
         // ISO/IEC 14496-12:2026 §4.2: size == 0 means the box extends to the end of
         // the enclosing data; a declared size past `data` is rejected (r04-C4).
@@ -2271,11 +2274,11 @@ impl EsdsBox {
         // where the box does, never at the enclosing container's end.
         let body =
             data.get(header.header_size()..end.min(data.len()))
-                .ok_or(Error::BufferTooShort(BufferTooShort {
-                    need: end,
-                    have: data.len(),
-                    what: "esds box body",
-                }))?;
+                .ok_or(Error::BufferTooShort(BufferTooShort::new(
+                    end,
+                    data.len(),
+                    "esds box body",
+                )))?;
         Self::parse_body(body)
     }
 
@@ -3939,11 +3942,14 @@ mod tests {
                     need: got_need,
                     have,
                     what: got_what,
-                })) => assert_eq!(
-                    (got_need, have, got_what),
-                    (need, n, what),
-                    "truncated at {n}"
-                ),
+                    ..
+                })) => {
+                    assert_eq!(
+                        (got_need, have, got_what),
+                        (need, n, what),
+                        "truncated at {n}"
+                    )
+                }
                 other => panic!("truncated at {n}: expected BufferTooShort, got {other:?}"),
             }
         }
@@ -3970,6 +3976,7 @@ mod tests {
                     need: 142,
                     have: 17,
                     what: "DecoderConfigDescriptor sub_descriptor body",
+                    ..
                 })
             ),
             "{err:?}"
@@ -4014,11 +4021,14 @@ mod tests {
                     need: got_need,
                     have,
                     what: got_what,
-                })) => assert_eq!(
-                    (got_need, have, got_what),
-                    (need, n, what),
-                    "truncated at {n}"
-                ),
+                    ..
+                })) => {
+                    assert_eq!(
+                        (got_need, have, got_what),
+                        (need, n, what),
+                        "truncated at {n}"
+                    )
+                }
                 other => panic!("truncated at {n}: expected BufferTooShort, got {other:?}"),
             }
         }
@@ -4084,6 +4094,7 @@ mod tests {
                     need: 2,
                     have: 1,
                     what: "descriptor size varint",
+                    ..
                 })
             ),
             "{err:?}"

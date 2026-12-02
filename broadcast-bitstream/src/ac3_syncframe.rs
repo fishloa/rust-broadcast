@@ -721,11 +721,11 @@ impl Ec3SyncframeInfo {
     fn from_ac3_independent(data: &[u8], off: usize) -> Result<Self> {
         let ac3 = Ac3SyncframeInfo::parse_at(data, off)?;
         let words = ac3_frame_words(ac3.fscod, ac3.frmsizecod).ok_or(Error::InvalidValue(
-            InvalidValue {
-                field: "AC-3 frmsizecod/fscod",
-                value: u64::from(ac3.frmsizecod),
-                reason: "reserved fscod or frmsizecod (Tables 4.1 / 4.13)",
-            },
+            InvalidValue::new(
+                "AC-3 frmsizecod/fscod",
+                u64::from(ac3.frmsizecod),
+                "reserved fscod or frmsizecod (Tables 4.1 / 4.13)",
+            ),
         ))?;
         // E-AC-3 payload is full of `0B 77` pairs and a header-shaped 5 bytes is
         // cheap to hit after a resync, so once the whole frame is in hand require
@@ -735,11 +735,11 @@ impl Ec3SyncframeInfo {
         if let Some(frame) = data.get(off..off + len)
             && ac3_crc16(&frame[AC3_SYNCWORD_BYTES..]) != 0
         {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "AC-3 crc2",
-                value: u64::from(ac3_crc16(&frame[AC3_SYNCWORD_BYTES..])),
-                reason: "syncframe CRC does not check out (false sync or damaged frame)",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "AC-3 crc2",
+                u64::from(ac3_crc16(&frame[AC3_SYNCWORD_BYTES..])),
+                "syncframe CRC does not check out (false sync or damaged frame)",
+            )));
         }
         Ok(Ec3SyncframeInfo::with_fields(
             EAC3_STRMTYP_INDEPENDENT,
@@ -1301,11 +1301,11 @@ fn skip_eac3_mixdata2(es: &[u8], bit_pos: &mut usize) -> Result<()> {
 fn skip_eac3_bits(es: &[u8], bit_pos: &mut usize, n: usize) -> Result<()> {
     let end = bit_pos.saturating_add(n);
     if end > es.len() * u8::BITS as usize {
-        return Err(Error::BufferTooShort(BufferTooShort {
-            need: end.div_ceil(u8::BITS as usize),
-            have: es.len(),
-            what: "E-AC-3 bsi",
-        }));
+        return Err(Error::BufferTooShort(BufferTooShort::new(
+            end.div_ceil(u8::BITS as usize),
+            es.len(),
+            "E-AC-3 bsi",
+        )));
     }
     *bit_pos = end;
     Ok(())
@@ -1474,11 +1474,11 @@ pub fn ec3_specific_box_from_syncframes(frames: &[Ec3SyncframeInfo]) -> Result<E
         .map(|f| f.substreamid)
         .next_back()
     else {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: "dec3 num_ind_sub",
-            value: frames.len() as u64,
-            reason: "an E-AC-3 access unit must contain an independent frame",
-        }));
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "dec3 num_ind_sub",
+            frames.len() as u64,
+            "an E-AC-3 access unit must contain an independent frame",
+        )));
     };
     // §F.6.1 makes `num_ind_sub` 3 bits and `data_rate` 13: a value that
     // does not fit is a real (if improbable) stream this box cannot
@@ -1492,11 +1492,11 @@ pub fn ec3_specific_box_from_syncframes(frames: &[Ec3SyncframeInfo]) -> Result<E
     // contiguous from 0 (e.g. 0 then 5); describing that would build a box
     // that cannot be serialized (issue #1171), so reject it here.
     if substreams.len() != usize::from(num_ind_sub) + 1 {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: "dec3 num_ind_sub",
-            value: u64::from(num_ind_sub),
-            reason: "independent substreams must be numbered contiguously from 0",
-        }));
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "dec3 num_ind_sub",
+            u64::from(num_ind_sub),
+            "independent substreams must be numbered contiguously from 0",
+        )));
     }
     let data_rate =
         broadcast_core::len::fit_bits(data_rate as u64, DATA_RATE_BITS as u32, "dec3 data_rate")?

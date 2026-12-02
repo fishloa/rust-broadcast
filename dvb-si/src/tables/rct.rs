@@ -674,21 +674,21 @@ fn parse_locator(data: &[u8]) -> Result<(DvbBinaryLocator, usize)> {
         .get(pos..)
         .and_then(|s| s.split_first_chunk::<WORD_LEN>())
         .ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: pos + LOCATOR_TIME_FIELDS_LEN,
-                have: data.len(),
-                what: "RctSection dvb_binary_locator start_time/duration",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                pos + LOCATOR_TIME_FIELDS_LEN,
+                data.len(),
+                "RctSection dvb_binary_locator start_time/duration",
+            ),
         ))?;
     let start_time = u16::from_be_bytes(*b2);
     let (b2, _) = rest
         .split_first_chunk::<WORD_LEN>()
         .ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: pos + LOCATOR_TIME_FIELDS_LEN,
-                have: data.len(),
-                what: "RctSection dvb_binary_locator start_time/duration",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                pos + LOCATOR_TIME_FIELDS_LEN,
+                data.len(),
+                "RctSection dvb_binary_locator start_time/duration",
+            ),
         ))?;
     let duration = u16::from_be_bytes(*b2);
     pos += LOCATOR_TIME_FIELDS_LEN;
@@ -705,11 +705,11 @@ fn parse_locator(data: &[u8]) -> Result<(DvbBinaryLocator, usize)> {
                 .get(pos..)
                 .and_then(|s| s.split_first_chunk::<WORD_LEN>())
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + WORD_LEN,
-                        have: data.len(),
-                        what: "RctSection dvb_binary_locator event_id",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + WORD_LEN,
+                        data.len(),
+                        "RctSection dvb_binary_locator event_id",
+                    ),
                 ))?;
             let event_id = u16::from_be_bytes(*b2);
             pos += WORD_LEN;
@@ -725,11 +725,11 @@ fn parse_locator(data: &[u8]) -> Result<(DvbBinaryLocator, usize)> {
                 .get(pos..)
                 .and_then(|s| s.split_first_chunk::<WORD_LEN>())
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + WORD_LEN,
-                        have: data.len(),
-                        what: "RctSection dvb_binary_locator TVA_id (EIT)",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + WORD_LEN,
+                        data.len(),
+                        "RctSection dvb_binary_locator TVA_id (EIT)",
+                    ),
                 ))?;
             let tva_id = u16::from_be_bytes(*b2);
             pos += WORD_LEN;
@@ -745,11 +745,11 @@ fn parse_locator(data: &[u8]) -> Result<(DvbBinaryLocator, usize)> {
                 .get(pos..)
                 .and_then(|s| s.split_first_chunk::<WORD_LEN>())
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + LOCATOR_TVA_PES_LEN,
-                        have: data.len(),
-                        what: "RctSection dvb_binary_locator TVA_id (PES)",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + LOCATOR_TVA_PES_LEN,
+                        data.len(),
+                        "RctSection dvb_binary_locator TVA_id (PES)",
+                    ),
                 ))?;
             let tva_id = u16::from_be_bytes(*b2);
             let component = data[pos + TVA_PES_COMPONENT_OFFSET];
@@ -761,11 +761,11 @@ fn parse_locator(data: &[u8]) -> Result<(DvbBinaryLocator, usize)> {
     let windows = if identifier_type == IdentifierType::None && scheduled_time_reliability {
         if pos >= data.len() {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: pos + 1,
-                    have: data.len(),
-                    what: "RctSection dvb_binary_locator windows",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    pos + 1,
+                    data.len(),
+                    "RctSection dvb_binary_locator windows",
+                ),
             ));
         }
         let wb = data[pos];
@@ -918,22 +918,22 @@ fn parse_link_info(data: &[u8], link_info_length: usize) -> Result<LinkInfo<'_>>
     let media_uri = if link_type == LinkType::UriString || link_type == LinkType::Both {
         if pos >= end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: pos + 1,
-                    have: end,
-                    what: "RctSection media_uri_length",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    pos + 1,
+                    end,
+                    "RctSection media_uri_length",
+                ),
             ));
         }
         let uri_len = data[pos] as usize;
         pos += 1;
         if pos + uri_len > end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: pos + uri_len,
-                    have: end,
-                    what: "RctSection media_uri",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    pos + uri_len,
+                    end,
+                    "RctSection media_uri",
+                ),
             ));
         }
         let uri = &data[pos..pos + uri_len];
@@ -947,11 +947,11 @@ fn parse_link_info(data: &[u8], link_info_length: usize) -> Result<LinkInfo<'_>>
     {
         if pos >= end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: pos + 1,
-                    have: end,
-                    what: "RctSection dvb_binary_locator",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    pos + 1,
+                    end,
+                    "RctSection dvb_binary_locator",
+                ),
             ));
         }
         let (loc, consumed) = parse_locator(&data[pos..end])?;
@@ -963,11 +963,7 @@ fn parse_link_info(data: &[u8], link_info_length: usize) -> Result<LinkInfo<'_>>
 
     if pos >= end {
         return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: pos + 1,
-                have: end,
-                what: "RctSection number_items",
-            },
+            broadcast_core::error::BufferTooShort::new(pos + 1, end, "RctSection number_items"),
         ));
     }
     let ni_byte = data[pos];
@@ -978,11 +974,11 @@ fn parse_link_info(data: &[u8], link_info_length: usize) -> Result<LinkInfo<'_>>
     for _ in 0..number_items {
         if pos + LINK_ITEM_HEADER_LEN > end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: pos + LINK_ITEM_HEADER_LEN,
-                    have: end,
-                    what: "RctSection link_item",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    pos + LINK_ITEM_HEADER_LEN,
+                    end,
+                    "RctSection link_item",
+                ),
             ));
         }
         let language_code = LangCode([
@@ -994,11 +990,11 @@ fn parse_link_info(data: &[u8], link_info_length: usize) -> Result<LinkInfo<'_>>
         pos += LOCATOR_TIME_FIELDS_LEN;
         if pos + text_len > end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: pos + text_len,
-                    have: end,
-                    what: "RctSection promotional_text",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    pos + text_len,
+                    end,
+                    "RctSection promotional_text",
+                ),
             ));
         }
         let promotional_text = DvbText::new(&data[pos..pos + text_len]);
@@ -1011,11 +1007,7 @@ fn parse_link_info(data: &[u8], link_info_length: usize) -> Result<LinkInfo<'_>>
 
     if pos + WORD_LEN > end {
         return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: pos + WORD_LEN,
-                have: end,
-                what: "RctSection icon/desc",
-            },
+            broadcast_core::error::BufferTooShort::new(pos + WORD_LEN, end, "RctSection icon/desc"),
         ));
     }
     let default_icon_flag = (data[pos] & ICON_FLAG_MASK) != 0;
@@ -1037,11 +1029,11 @@ fn parse_link_info(data: &[u8], link_info_length: usize) -> Result<LinkInfo<'_>>
     // equivalent trailing slack.
     if desc_end != end {
         return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: end - desc_end,
-                have: 0,
-                what: "RctSection link_info trailing bytes",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                end - desc_end,
+                0,
+                "RctSection link_info trailing bytes",
+            ),
         ));
     }
     let descriptors = DescriptorLoop::new(&data[desc_start..desc_end]);
@@ -1167,11 +1159,11 @@ impl<'a> Parse<'a> for RctSection<'a> {
         for _ in 0..link_count {
             if pos + LINK_ENTRY_HEADER_LEN > payload_end {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + LINK_ENTRY_HEADER_LEN,
-                        have: payload_end,
-                        what: "RctSection link_entry header",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + LINK_ENTRY_HEADER_LEN,
+                        payload_end,
+                        "RctSection link_entry header",
+                    ),
                 ));
             }
             let link_info_length = super::desc_loop_len_of(bytes[pos], bytes[pos + 1]);
@@ -1193,11 +1185,11 @@ impl<'a> Parse<'a> for RctSection<'a> {
 
         if pos + DESC_LOOP_LEN_FIELD > payload_end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: pos + DESC_LOOP_LEN_FIELD,
-                    have: payload_end,
-                    what: "RctSection descriptor_loop_length field",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    pos + DESC_LOOP_LEN_FIELD,
+                    payload_end,
+                    "RctSection descriptor_loop_length field",
+                ),
             ));
         }
         let descriptor_loop_length = super::desc_loop_len_of(bytes[pos], bytes[pos + 1]);
@@ -1215,11 +1207,11 @@ impl<'a> Parse<'a> for RctSection<'a> {
         // trailing slack.
         if desc_end != payload_end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: payload_end - desc_end,
-                    have: 0,
-                    what: "RctSection trailing bytes after descriptor loop",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    payload_end - desc_end,
+                    0,
+                    "RctSection trailing bytes after descriptor loop",
+                ),
             ));
         }
         let descriptors = DescriptorLoop::new(&bytes[desc_start..desc_end]);

@@ -287,11 +287,11 @@ fn rejects_extension_flag_without_the_four_byte_prefix() {
     assert_eq!(
         RtpPacket::parse(&bytes),
         Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 16,
-                have: 12,
-                what: "header extension profile-id/length",
-            }
+            broadcast_core::error::BufferTooShort::new(
+                16,
+                12,
+                "header extension profile-id/length"
+            )
         ))
     );
 }

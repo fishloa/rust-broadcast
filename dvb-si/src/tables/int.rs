@@ -222,11 +222,11 @@ impl<'a> Parse<'a> for IntSection<'a> {
         while pos < payload_end {
             if pos + LOOP_LEN_FIELD > payload_end {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + LOOP_LEN_FIELD,
-                        have: payload_end,
-                        what: "IntSection target_descriptor_loop length",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + LOOP_LEN_FIELD,
+                        payload_end,
+                        "IntSection target_descriptor_loop length",
+                    ),
                 ));
             }
             let target_len = super::desc_loop_len_of(bytes[pos], bytes[pos + 1]);
@@ -245,11 +245,11 @@ impl<'a> Parse<'a> for IntSection<'a> {
 
             if pos + LOOP_LEN_FIELD > payload_end {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + LOOP_LEN_FIELD,
-                        have: payload_end,
-                        what: "IntSection operational_descriptor_loop length",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + LOOP_LEN_FIELD,
+                        payload_end,
+                        "IntSection operational_descriptor_loop length",
+                    ),
                 ));
             }
             let op_len = super::desc_loop_len_of(bytes[pos], bytes[pos + 1]);

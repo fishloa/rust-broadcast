@@ -122,11 +122,11 @@ impl<'a> Parse<'a> for MHADecoderConfigurationRecord {
         )?;
         let configuration_version = bytes[0];
         if configuration_version != MHAC_CONFIGURATION_VERSION {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "configurationVersion",
-                value: configuration_version as u64,
-                reason: "must be 1 (ISO/IEC 23008-3 §20)",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "configurationVersion",
+                configuration_version as u64,
+                "must be 1 (ISO/IEC 23008-3 §20)",
+            )));
         }
         let mpegh3da_profile_level_indication = bytes[1];
         let reference_channel_layout = bytes[MHAC_REFERENCE_CHANNEL_LAYOUT_OFFSET];

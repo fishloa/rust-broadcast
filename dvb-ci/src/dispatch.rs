@@ -52,11 +52,7 @@ macro_rules! declare_resource_apdus {
             /// Parse an APDU, dispatching on the leading `apdu_tag`.
             pub fn parse(body: & $($lt)? [u8]) -> $crate::error::Result<Self> {
                 if body.len() < $crate::objects::APDU_TAG_LEN {
-                    return Err($crate::error::Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-                        need: $crate::objects::APDU_TAG_LEN,
-                        have: body.len(),
-                        what: concat!($what, " apdu_tag"),
-                    }));
+                    return Err($crate::error::Error::BufferTooShort(broadcast_core::error::BufferTooShort::new($crate::objects::APDU_TAG_LEN, body.len(), concat!($what, " apdu_tag"))));
                 }
                 let t = $crate::tag::ApduTag::from_bytes(
                     body[0],

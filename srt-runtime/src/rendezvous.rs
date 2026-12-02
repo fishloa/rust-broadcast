@@ -277,19 +277,19 @@ fn parse_peer_hs_ext(hp: &HandshakePacket<'_>) -> Result<PeerHsExt> {
         match block.ext_type {
             ExtensionType::HsReq => {
                 let msg = block.as_hs_ext_message().map_err(|_| {
-                    Error::InvalidField(InvalidField {
-                        field: "HSREQ extension message",
-                        reason: "malformed contents",
-                    })
+                    Error::InvalidField(InvalidField::new(
+                        "HSREQ extension message",
+                        "malformed contents",
+                    ))
                 })?;
                 found = PeerHsExt::HsReq(msg);
             }
             ExtensionType::HsRsp => {
                 let msg = block.as_hs_ext_message().map_err(|_| {
-                    Error::InvalidField(InvalidField {
-                        field: "HSRSP extension message",
-                        reason: "malformed contents",
-                    })
+                    Error::InvalidField(InvalidField::new(
+                        "HSRSP extension message",
+                        "malformed contents",
+                    ))
                 })?;
                 found = PeerHsExt::HsRsp(msg);
             }
@@ -751,10 +751,10 @@ impl RendezvousHandshake {
     /// [`cookie_contest`].
     fn resolve_role(&self, peer_cookie: u32) -> Result<RendezvousRole> {
         if peer_cookie == self.own_cookie {
-            return Err(Error::InvalidField(InvalidField {
-                field: "rendezvous cookie",
-                reason: "identical to the peer's cookie (collision, L2119-2124)",
-            }));
+            return Err(Error::InvalidField(InvalidField::new(
+                "rendezvous cookie",
+                "identical to the peer's cookie (collision, L2119-2124)",
+            )));
         }
         Ok(cookie_contest(self.own_cookie, peer_cookie))
     }

@@ -156,11 +156,11 @@ impl<'a> Parse<'a> for TtmlSubtitling<'a> {
                 .get(pos..)
                 .and_then(|s| s.split_first_chunk::<{ QUALIFIER_LEN }>())
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + QUALIFIER_LEN,
-                        have: sel.len(),
-                        what: "TTML_subtitling body",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + QUALIFIER_LEN,
+                        sel.len(),
+                        "TTML_subtitling body",
+                    ),
                 ))?;
             let q = u32::from_be_bytes(*b);
             pos += QUALIFIER_LEN;
@@ -173,11 +173,11 @@ impl<'a> Parse<'a> for TtmlSubtitling<'a> {
         let font_ids = if essential_font_usage_flag != 0 {
             if sel.len() <= pos {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + 1,
-                        have: sel.len(),
-                        what: "TTML_subtitling body",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + 1,
+                        sel.len(),
+                        "TTML_subtitling body",
+                    ),
                 ));
             }
             let font_count = sel[pos] as usize;
@@ -201,11 +201,11 @@ impl<'a> Parse<'a> for TtmlSubtitling<'a> {
         // text run
         if sel.len() <= pos {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: pos + 1,
-                    have: sel.len(),
-                    what: "TTML_subtitling body",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    pos + 1,
+                    sel.len(),
+                    "TTML_subtitling body",
+                ),
             ));
         }
         let text_length = sel[pos] as usize;

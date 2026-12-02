@@ -96,7 +96,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Instant::from_micros(now),
             )?;
         }
-        remux.on_deadline(Instant::from_micros(now));
+        remux.on_deadline(Instant::from_micros(now))?;
         let before = released;
         while let Some(out) = remux.poll() {
             if let Out::Packets { bytes, .. } = out {

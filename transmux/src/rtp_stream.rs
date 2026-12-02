@@ -178,7 +178,6 @@
 //! that is a decision for whoever builds that cross-container layer, not one
 //! this module should presume.
 
-use crate::TrackId;
 use crate::dts_derive::{DecodeStepDurations, DtsDeriver, MAX_REORDER_DEPTH};
 use crate::error::{Error, Result};
 use crate::pipeline::{CodecConfig, Sample, TrackSpec};
@@ -190,6 +189,7 @@ use alloc::vec::Vec;
 use broadcast_bitstream::slice_header::{AvcParamSets, AvcPicture};
 use broadcast_core::Parse;
 use broadcast_core::Serialize;
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Demand, Instant, Stage};
 use broadcast_core::timescale::Timescale;
 use core::num::NonZeroUsize;
@@ -770,7 +770,7 @@ pub struct WallSkewExceeded {
 /// SR's own instant to any AU on the same RTP clock). `None` when the distance
 /// is not representable.
 fn wall_seconds(anchor: &SrAnchor, clock_rate: Timescale, au_unwrapped_ts: u64) -> Option<f64> {
-    let rate = i128::from(clock_rate);
+    let rate = i128::from(clock_rate.get());
     if rate == 0 {
         return None;
     }
@@ -1906,7 +1906,7 @@ impl Stage for RtpStreamDepacketiser {
             .map(|(_, st)| st.cur_bytes >= st.limits.max_au_bytes)
             .unwrap_or(false);
         if saturated {
-            Demand::saturated()
+            Demand::Saturated
         } else {
             Demand::default()
         }

@@ -190,11 +190,11 @@ impl<'a> Parse<'a> for GroupInfoIndication<'a> {
         let (b, _) = bytes
             .split_first_chunk::<GII_NUMBER_OF_GROUPS_LEN>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: GII_NUMBER_OF_GROUPS_LEN,
-                    have: bytes.len(),
-                    what: "GroupInfoIndication NumberOfGroups",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    GII_NUMBER_OF_GROUPS_LEN,
+                    bytes.len(),
+                    "GroupInfoIndication NumberOfGroups",
+                ),
             ))?;
         let number_of_groups = u16::from_be_bytes(*b) as usize;
         let mut pos = GII_NUMBER_OF_GROUPS_LEN;
@@ -205,11 +205,11 @@ impl<'a> Parse<'a> for GroupInfoIndication<'a> {
             let (hdr, _) = bytes[pos..end]
                 .split_first_chunk::<GII_GROUP_FIXED_LEN>()
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + GII_GROUP_FIXED_LEN,
-                        have: end,
-                        what: "GroupInfo GroupId/GroupSize",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + GII_GROUP_FIXED_LEN,
+                        end,
+                        "GroupInfo GroupId/GroupSize",
+                    ),
                 ))?;
             let group_id = crate::wire::be_u32(hdr, 0, "GroupInfo GroupId")?;
             let group_size = crate::wire::be_u32(hdr, GII_GROUP_ID_LEN, "GroupInfo GroupSize")?;
@@ -222,11 +222,11 @@ impl<'a> Parse<'a> for GroupInfoIndication<'a> {
             let (bc, _) = bytes[pos..end]
                 .split_first_chunk::<COMPAT_DESC_LEN_FIELD>()
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + COMPAT_DESC_LEN_FIELD,
-                        have: end,
-                        what: "GroupCompatibility length field",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + COMPAT_DESC_LEN_FIELD,
+                        end,
+                        "GroupCompatibility length field",
+                    ),
                 ))?;
             let compat_len = u16::from_be_bytes(*bc) as usize;
             let compat_total = COMPAT_DESC_LEN_FIELD + compat_len;
@@ -244,11 +244,11 @@ impl<'a> Parse<'a> for GroupInfoIndication<'a> {
             let (bgi, _) = bytes[pos..end]
                 .split_first_chunk::<GII_GROUP_INFO_LEN_FIELD>()
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + GII_GROUP_INFO_LEN_FIELD,
-                        have: end,
-                        what: "GroupInfo GroupInfoLength",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + GII_GROUP_INFO_LEN_FIELD,
+                        end,
+                        "GroupInfo GroupInfoLength",
+                    ),
                 ))?;
             let group_info_len = u16::from_be_bytes(*bgi) as usize;
             pos += GII_GROUP_INFO_LEN_FIELD;
@@ -265,11 +265,11 @@ impl<'a> Parse<'a> for GroupInfoIndication<'a> {
             let (bpd, _) = bytes[pos..end]
                 .split_first_chunk::<GII_PRIVATE_DATA_LEN_FIELD>()
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + GII_PRIVATE_DATA_LEN_FIELD,
-                        have: end,
-                        what: "GroupInfo PrivateDataLength",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + GII_PRIVATE_DATA_LEN_FIELD,
+                        end,
+                        "GroupInfo PrivateDataLength",
+                    ),
                 ))?;
             let private_data_len = u16::from_be_bytes(*bpd) as usize;
             pos += GII_PRIVATE_DATA_LEN_FIELD;
@@ -483,25 +483,25 @@ fn parse_header<'a>(bytes: &'a [u8], what: &'static str) -> Result<(u16, u32, &'
     let (hdr, _) = bytes
         .split_first_chunk::<MESSAGE_HEADER_LEN>()
         .ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: MESSAGE_HEADER_LEN,
-                have: bytes.len(),
-                what,
-            },
+            broadcast_core::error::BufferTooShort::new(MESSAGE_HEADER_LEN, bytes.len(), what),
         ))?;
     if hdr[0] != PROTOCOL_DISCRIMINATOR {
-        return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-            field: "protocolDiscriminator",
-            value: u64::from(hdr[0]),
-            reason: "must be 0x11",
-        }));
+        return Err(Error::InvalidValue(
+            broadcast_core::error::InvalidValue::new(
+                "protocolDiscriminator",
+                u64::from(hdr[0]),
+                "must be 0x11",
+            ),
+        ));
     }
     if hdr[1] != DSMCC_TYPE_UN_DOWNLOAD {
-        return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-            field: "dsmccType",
-            value: u64::from(hdr[1]),
-            reason: "must be 0x03 (U-N download)",
-        }));
+        return Err(Error::InvalidValue(
+            broadcast_core::error::InvalidValue::new(
+                "dsmccType",
+                u64::from(hdr[1]),
+                "must be 0x03 (U-N download)",
+            ),
+        ));
     }
     let message_id = crate::wire::be_u16(hdr, MESSAGE_ID_OFFSET, "messageId")?;
     let id = crate::wire::be_u32(hdr, TRANSACTION_ID_OFFSET, "transactionId/downloadId")?;
@@ -566,11 +566,11 @@ fn length_prefixed(bytes: &[u8], pos: usize, end: usize) -> Result<(&[u8], usize
     let (b, _) = bytes[pos..end]
         .split_first_chunk::<LENGTH_FIELD_LEN>()
         .ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: pos + LENGTH_FIELD_LEN,
-                have: end,
-                what: "DSM-CC 16-bit length field",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                pos + LENGTH_FIELD_LEN,
+                end,
+                "DSM-CC 16-bit length field",
+            ),
         ))?;
     let len = u16::from_be_bytes(*b) as usize;
     let start = pos + LENGTH_FIELD_LEN;
@@ -594,11 +594,11 @@ fn parse_compat_block(
     let (b, _) = payload[offset..]
         .split_first_chunk::<COMPAT_DESC_LEN_FIELD>()
         .ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: offset + COMPAT_DESC_LEN_FIELD,
-                have: end,
-                what: "compatibilityDescriptor in DSM-CC message",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                offset + COMPAT_DESC_LEN_FIELD,
+                end,
+                "compatibilityDescriptor in DSM-CC message",
+            ),
         ))?;
     let compat_desc_len = u16::from_be_bytes(*b) as usize;
     let compat_end = offset + COMPAT_DESC_LEN_FIELD + compat_desc_len;
@@ -623,11 +623,7 @@ impl<'a> Parse<'a> for UnMessage<'a> {
             MESSAGE_ID_DSI => {
                 if end < SERVER_ID_LEN {
                     return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: SERVER_ID_LEN,
-                            have: end,
-                            what: "Dsi body",
-                        },
+                        broadcast_core::error::BufferTooShort::new(SERVER_ID_LEN, end, "Dsi body"),
                     ));
                 }
                 let mut server_id = [0u8; SERVER_ID_LEN];
@@ -648,11 +644,11 @@ impl<'a> Parse<'a> for UnMessage<'a> {
                     payload
                         .split_first_chunk::<DII_FIXED_LEN>()
                         .ok_or(Error::BufferTooShort(
-                            broadcast_core::error::BufferTooShort {
-                                need: DII_FIXED_LEN,
-                                have: end,
-                                what: "Dii body",
-                            },
+                            broadcast_core::error::BufferTooShort::new(
+                                DII_FIXED_LEN,
+                                end,
+                                "Dii body",
+                            ),
                         ))?;
                 let download_id =
                     crate::wire::be_u32(dii_hdr, DII_DOWNLOAD_ID_OFFSET, "downloadId")?;
@@ -669,11 +665,11 @@ impl<'a> Parse<'a> for UnMessage<'a> {
                     .get(pos..)
                     .and_then(|s| s.split_first_chunk::<LENGTH_FIELD_LEN>())
                     .ok_or(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: pos + LENGTH_FIELD_LEN,
-                            have: end,
-                            what: "Dii numberOfModules",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            pos + LENGTH_FIELD_LEN,
+                            end,
+                            "Dii numberOfModules",
+                        ),
                     ))?;
                 let number_of_modules = u16::from_be_bytes(*bnm) as usize;
                 pos += LENGTH_FIELD_LEN;
@@ -683,11 +679,11 @@ impl<'a> Parse<'a> for UnMessage<'a> {
                         .get(pos..)
                         .and_then(|s| s.split_first_chunk::<MODULE_HEADER_LEN>())
                         .ok_or(Error::BufferTooShort(
-                            broadcast_core::error::BufferTooShort {
-                                need: pos + MODULE_HEADER_LEN,
-                                have: end,
-                                what: "Dii module entry",
-                            },
+                            broadcast_core::error::BufferTooShort::new(
+                                pos + MODULE_HEADER_LEN,
+                                end,
+                                "Dii module entry",
+                            ),
                         ))?;
                     let module_id = crate::wire::be_u16(mhdr, MODULE_ID_OFFSET, "moduleId")?;
                     let module_size = crate::wire::be_u32(mhdr, MODULE_SIZE_OFFSET, "moduleSize")?;
@@ -723,11 +719,13 @@ impl<'a> Parse<'a> for UnMessage<'a> {
                     private_data,
                 }))
             }
-            _ => Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "messageId",
-                value: u64::from(message_id),
-                reason: "expected 0x1002 (DII) or 0x1006 (DSI) on table_id 0x3B",
-            })),
+            _ => Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "messageId",
+                    u64::from(message_id),
+                    "expected 0x1002 (DII) or 0x1006 (DSI) on table_id 0x3B",
+                ),
+            )),
         }
     }
 }
@@ -866,21 +864,23 @@ impl<'a> Parse<'a> for DownloadDataBlock<'a> {
         let (message_id, download_id, adaptation, payload) =
             parse_header(bytes, "DownloadDataBlock header")?;
         if message_id != MESSAGE_ID_DDB {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "messageId",
-                value: u64::from(message_id),
-                reason: "expected 0x1003 (DDB) on table_id 0x3C",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "messageId",
+                    u64::from(message_id),
+                    "expected 0x1003 (DDB) on table_id 0x3C",
+                ),
+            ));
         }
         let (ddb_hdr, _) =
             payload
                 .split_first_chunk::<DDB_FIXED_LEN>()
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: DDB_FIXED_LEN,
-                        have: payload.len(),
-                        what: "DownloadDataBlock body",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        DDB_FIXED_LEN,
+                        payload.len(),
+                        "DownloadDataBlock body",
+                    ),
                 ))?;
         Ok(DownloadDataBlock {
             download_id,
@@ -1093,11 +1093,11 @@ mod tests {
         buf[0] = 0x12;
         assert_eq!(
             UnMessage::parse(&buf).unwrap_err(),
-            Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "protocolDiscriminator",
-                value: 0x12,
-                reason: "must be 0x11",
-            })
+            Error::InvalidValue(broadcast_core::error::InvalidValue::new(
+                "protocolDiscriminator",
+                0x12,
+                "must be 0x11"
+            ))
         );
     }
 
@@ -1110,11 +1110,11 @@ mod tests {
         buf[3] = 0x01; // 0x1001 DownloadInfoRequest — not valid broadcast-side
         assert_eq!(
             UnMessage::parse(&buf).unwrap_err(),
-            Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "messageId",
-                value: 0x1001,
-                reason: "expected 0x1002 (DII) or 0x1006 (DSI) on table_id 0x3B",
-            })
+            Error::InvalidValue(broadcast_core::error::InvalidValue::new(
+                "messageId",
+                0x1001,
+                "expected 0x1002 (DII) or 0x1006 (DSI) on table_id 0x3B"
+            ))
         );
     }
 
@@ -1160,11 +1160,11 @@ mod tests {
         msg.serialize_into(&mut buf).unwrap();
         assert_eq!(
             DownloadDataBlock::parse(&buf).unwrap_err(),
-            Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "messageId",
-                value: 0x1006,
-                reason: "expected 0x1003 (DDB) on table_id 0x3C",
-            })
+            Error::InvalidValue(broadcast_core::error::InvalidValue::new(
+                "messageId",
+                0x1006,
+                "expected 0x1003 (DDB) on table_id 0x3C"
+            ))
         );
     }
 

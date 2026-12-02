@@ -59,22 +59,22 @@ impl<'a> Parse<'a> for DtmfDescriptor {
         let (identifier, body) = header::descriptor_body(bytes, TAG, "DTMF_descriptor")?;
         if body.len() < DTMF_HEADER_LEN {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: HEADER_LEN + DTMF_HEADER_LEN,
-                    have: bytes.len(),
-                    what: "DTMF_descriptor preroll/count",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    HEADER_LEN + DTMF_HEADER_LEN,
+                    bytes.len(),
+                    "DTMF_descriptor preroll/count",
+                ),
             ));
         }
         let preroll = body[0];
         let dtmf_count = (body[DTMF_COUNT_OFFSET] >> DTMF_COUNT_SHIFT) as usize; // 3-bit count, 5 reserved
         if body.len() < DTMF_HEADER_LEN + dtmf_count {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: HEADER_LEN + DTMF_HEADER_LEN + dtmf_count,
-                    have: bytes.len(),
-                    what: "DTMF_descriptor chars",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    HEADER_LEN + DTMF_HEADER_LEN + dtmf_count,
+                    bytes.len(),
+                    "DTMF_descriptor chars",
+                ),
             ));
         }
         Ok(Self {
@@ -94,11 +94,13 @@ impl Serialize for DtmfDescriptor {
         let need = self.serialized_len();
         need_out(buf, need, "DtmfDescriptor")?;
         if self.dtmf_chars.len() > DTMF_COUNT_MAX {
-            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field: "DTMF_descriptor.dtmf_count",
-                value: self.dtmf_chars.len() as u64,
-                max: DTMF_COUNT_MAX as u64,
-            }));
+            return Err(Error::FieldOverflow(
+                broadcast_core::error::FieldOverflow::new(
+                    "DTMF_descriptor.dtmf_count",
+                    self.dtmf_chars.len() as u64,
+                    DTMF_COUNT_MAX as u64,
+                ),
+            ));
         }
         header::write_header(
             buf,

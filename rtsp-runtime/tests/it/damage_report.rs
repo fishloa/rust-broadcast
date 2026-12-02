@@ -58,7 +58,7 @@ fn junk_between_frames_is_one_report_and_the_frames_still_decode() {
         .location()
         .byte_range()
         .expect("the junk's byte range");
-    assert_eq!(range.start(), first.len() as u64);
+    assert_eq!(range.offset(), first.len() as u64);
     assert_eq!(range.len(), 8);
     assert_eq!(
         media(&outcome.events),
@@ -97,7 +97,7 @@ fn a_clean_interleaved_stream_reports_nothing() {
 fn the_fail_policy_ends_the_session_with_the_same_report() {
     let mut client = ClientSession::new(
         crate::support::client_config()
-            .with_damage_policy(DamagePolicy::new().fail_on(Severity::Degraded)),
+            .with_damage_policy(DamagePolicy::default().fail_on(Severity::Degraded)),
     )
     .expect("client");
     let (first, second) = frames();

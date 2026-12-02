@@ -506,7 +506,7 @@ pub struct BigMp4 {
 /// a real `ftyp`, a real `moov` with two tracks and full sample tables, and a
 /// sparse `mdat` whose body is never written.
 pub fn write_big_mp4(path: &Path, opts: &BigMp4Options) -> BigMp4 {
-    use isobmff::TrackId;
+    use broadcast_core::ids::TrackId;
     use isobmff::init_segment::{MovieBox, MovieHeaderBox};
     use isobmff::sample_table::{build_stsc, build_stts};
     use isobmff::segments::FileTypeBox;
@@ -657,12 +657,13 @@ struct BigMp4Track<'a> {
 }
 
 fn big_mp4_track(spec: BigMp4Track<'_>) -> isobmff::init_segment::TrackBox {
+    use broadcast_core::ids::TrackId;
+    use isobmff::SampleDescriptionBox;
     use isobmff::init_segment::{
         ChunkLargeOffsetBox, DataEntry, DataEntryUrlBox, DataInformationBox, DataReferenceBox,
         HandlerBox, MediaBox, MediaHeaderBox, MediaInformationBox, SampleSizeBox, SampleTableBox,
         SoundMediaHeaderBox, StblChild, TrackBox, TrackHeaderBox, VideoMediaHeaderBox,
     };
-    use isobmff::{SampleDescriptionBox, TrackId};
 
     let stbl = SampleTableBox {
         children: vec![
@@ -947,6 +948,7 @@ pub fn write_big_fmp4(path: &Path, opts: &BigFmp4Options) -> BigFmp4 {
 }
 
 fn write_big_fmp4_sparse(path: &Path, opts: &BigFmp4Options) -> BigFmp4 {
+    use broadcast_core::ids::TrackId;
     use isobmff::init_segment::{MovieExtendsBox, TrackExtendsBox};
     use isobmff::movie_fragment::{
         MovieFragmentBox, MovieFragmentHeaderBox, SAMPLE_FLAGS_SYNC, TFHD_DEFAULT_BASE_IS_MOOF,
@@ -960,7 +962,7 @@ fn write_big_fmp4_sparse(path: &Path, opts: &BigFmp4Options) -> BigFmp4 {
         MovieFragmentRandomAccessBox, MovieFragmentRandomAccessOffsetBox,
         TrackFragmentRandomAccessBox, TrackFragmentRandomAccessEntry,
     };
-    use isobmff::{MovieBox, MovieHeaderBox, TrackId};
+    use isobmff::{MovieBox, MovieHeaderBox};
 
     let (video_entry, audio_entry) = big_mp4_source_entries();
     let _ = &audio_entry;
@@ -1221,11 +1223,12 @@ const BIG_FMP4_BITS_PER_BYTE: u32 = 8;
 /// sample's variation bytes make it distinct, so a decrypt that applied the
 /// wrong IV cannot pass a hash comparison.
 fn write_big_fmp4_cenc(path: &Path, opts: &BigFmp4Options) -> BigFmp4 {
-    use broadcast_core::CencScheme;
+    use broadcast_core::cenc::CencScheme;
+    use broadcast_core::ids::TrackId;
     use broadcast_core::stage::{Instant, Stage};
     use transmux::cenc_encrypt::{CencEncryptStage, EncryptConfig, SubsamplePolicy};
     use transmux::mux_stage::{MuxInput, MuxOutput};
-    use transmux::{CmafMuxStage, FragmentCut, TrackId};
+    use transmux::{CmafMuxStage, FragmentCut};
 
     let timescale = expect(
         "generated video timescale",
@@ -1854,10 +1857,10 @@ mod big_mp4_tests {
         loop {
             match reader.step().expect("reader step") {
                 Step::Need(range) => {
-                    let start = usize::try_from(range.offset).expect("offset");
-                    let end = usize::try_from(range.end()).expect("end");
+                    let start = usize::try_from(range.offset()).expect("offset");
+                    let end = usize::try_from(range.end().expect("range end")).expect("end");
                     reader
-                        .supply(range.offset, bytes.get(start..end).unwrap_or(&[]))
+                        .supply(range.offset(), bytes.get(start..end).unwrap_or(&[]))
                         .expect("supply");
                 }
                 Step::Sample(sample) => samples.push(sample),

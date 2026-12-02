@@ -31,11 +31,11 @@ impl<'a> Parse<'a> for InsertAlternateBreakDuration {
         let (head, _) = bytes
             .split_first_chunk::<LEN>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: LEN,
-                    have: bytes.len(),
-                    what: "insert_alternate_break_duration",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    LEN,
+                    bytes.len(),
+                    "insert_alternate_break_duration",
+                ),
             ))?;
         Ok(Self {
             alternate_break_duration: u32::from_be_bytes(*head),

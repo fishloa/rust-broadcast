@@ -113,7 +113,7 @@ use alloc::vec::Vec;
 use core::time::Duration;
 
 use crate::error::{Error, Result};
-use crate::ir::{TrackId, TrackSpec};
+use crate::ir::TrackSpec;
 use crate::pipeline::CodecConfig;
 use crate::segment_log::{PeriodBoundary, SegmentSummaryLog, TrackSummary};
 use broadcast_bitstream::aac_asc::AudioSpecificConfig;
@@ -122,6 +122,7 @@ use broadcast_bitstream::codec_config_ext::{HevcRecordCodecInfo, VvcRecordCodecI
 use broadcast_bitstream::nalu_ext::AvcSpsCodecInfo;
 use broadcast_bitstream::rfc6381::rfc6381_avc1;
 use broadcast_core::error::InvalidField;
+use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::{Rounding, Timescale, rescale_i64};
 use broadcast_dash::{
     AdaptationSet, Descriptor, Mpd, Period, PresentationType, Representation, SegmentTemplate,
@@ -563,7 +564,7 @@ struct ReprInfo<'a> {
     lang: Option<String>,
     /// The track's [`crate::TrackProtection::scheme`], if protected
     /// (issue #564) — drives the auto-derived "common" `ContentProtection`.
-    encryption_scheme: Option<broadcast_core::CencScheme>,
+    encryption_scheme: Option<broadcast_core::cenc::CencScheme>,
     /// The track's [`isobmff::cenc::TrackEncryptionBox::default_kid`], if
     /// protected (issue #564).
     encryption_kid: Option<[u8; KEY_ID_LEN]>,
@@ -715,7 +716,7 @@ impl DashPackager {
         let bandwidth = if total_duration > 0 {
             let bits_times_ts = total_bytes
                 .saturating_mul(u8::BITS as u64)
-                .saturating_mul(timescale.as_u64());
+                .saturating_mul(u64::from(timescale));
             div_round(bits_times_ts, total_duration)
         } else {
             0
@@ -889,10 +890,10 @@ impl DashPackager {
     /// Build the MPD model for the resolved representations.
     fn render_mpd(&self, periods: &[PeriodReprs<'_>]) -> Result<Mpd> {
         if self.dynamic && self.publish_time.is_none() {
-            return Err(Error::InvalidField(InvalidField {
-                field: "MPD@publishTime",
-                reason: "shall be present for MPD@type='dynamic' (ISO/IEC 23009-1 §5.3.1.2 Table 3)",
-            }));
+            return Err(Error::InvalidField(InvalidField::new(
+                "MPD@publishTime",
+                "shall be present for MPD@type='dynamic' (ISO/IEC 23009-1 §5.3.1.2 Table 3)",
+            )));
         }
 
         let mut mpd = Mpd::default();
@@ -936,7 +937,7 @@ impl DashPackager {
                 .map(|r| {
                     r.total_duration
                         .saturating_mul(broadcast_core::units::MILLIS_PER_SEC)
-                        .div_ceil(r.timescale.as_u64())
+                        .div_ceil(u64::from(r.timescale))
                 })
                 .max()
                 .unwrap_or(0);
@@ -1423,7 +1424,7 @@ fn track_slices(summary: &TrackSummary<'_>) -> Vec<SegmentSlice> {
 /// `ticks` in `timescale` as a [`Duration`], rounded down.
 fn duration_from_ticks(ticks: u64, timescale: Timescale) -> Duration {
     let nanos = u128::from(ticks).saturating_mul(broadcast_core::units::NANOS_PER_SEC as u128)
-        / u128::from(timescale.as_u64());
+        / u128::from(u64::from(timescale));
     Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))
 }
 
@@ -1459,7 +1460,7 @@ fn frame_rate_from_segments(
     if avg == 0 {
         return None;
     }
-    let num = timescale.as_u64();
+    let num = u64::from(timescale);
     let den = avg;
     let g = broadcast_core::units::gcd(num, den);
     Some(format!("{}/{}", num / g, den / g))
@@ -1594,22 +1595,13 @@ fn content_protection(cp: &ContentProtectionSystem) -> Descriptor {
 fn parse_instant(field: &'static str, value: &str) -> Result<jiff::Timestamp> {
     broadcast_dash::xs_datetime::parse_xs_datetime(value)
         .map(|t| t.unix)
-        .map_err(|_| {
-            Error::InvalidField(InvalidField {
-                field,
-                reason: "not a valid xs:dateTime",
-            })
-        })
+        .map_err(|_| Error::InvalidField(InvalidField::new(field, "not a valid xs:dateTime")))
 }
 
 /// Parse a caller-supplied `xs:duration` into the model's [`Duration`].
 fn parse_span(field: &'static str, value: &str) -> Result<Duration> {
-    broadcast_dash::duration::parse_iso8601_duration(value).map_err(|_| {
-        Error::InvalidField(InvalidField {
-            field,
-            reason: "not a valid xs:duration",
-        })
-    })
+    broadcast_dash::duration::parse_iso8601_duration(value)
+        .map_err(|_| Error::InvalidField(InvalidField::new(field, "not a valid xs:duration")))
 }
 
 /// Format a 16-byte key ID as the canonical dashed-hex UUID form

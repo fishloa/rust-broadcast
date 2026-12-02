@@ -162,11 +162,7 @@ wire_enum! {
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
     pub enum SatTableId: u8, error(crate::error::Error), invalid(value) => crate::error::Error::InvalidValue(
-        broadcast_core::error::InvalidValue {
-            field: "satellite_table_id",
-            value: u64::from(value),
-            reason: "reserved (EN 300 468 §5.2.11.1 Table 11b)",
-        },
+        broadcast_core::error::InvalidValue::new("satellite_table_id", u64::from(value), "reserved (EN 300 468 §5.2.11.1 Table 11b)"),
     ),
     {
         /// `satellite_position_v2_info` — TLE/SGP4 orbital elements (§5.2.11.2).
@@ -1296,11 +1292,11 @@ fn sat_body_parse(sat_table_id: u8, data: &[u8]) -> Result<SatBody> {
     let used = sat_body_serialized_len(&body);
     if used != data.len() {
         return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: data.len().saturating_sub(used),
-                have: 0,
-                what: "SatSection trailing body bytes after the last whole entry",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                data.len().saturating_sub(used),
+                0,
+                "SatSection trailing body bytes after the last whole entry",
+            ),
         ));
     }
     Ok(body)
@@ -1318,11 +1314,11 @@ fn sat_body_parse_entries(sat_table_id: u8, data: &[u8]) -> Result<SatBody> {
             3 => SatBody::BeamhoppingTimePlan(BeamhoppingTimePlanBody { plans: Vec::new() }),
             _ => {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: 1,
-                        have: 0,
-                        what: "SatSection body (non-loop type requires data)",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        1,
+                        0,
+                        "SatSection body (non-loop type requires data)",
+                    ),
                 ));
             }
         });
@@ -1347,11 +1343,11 @@ fn sat_parse_position_v2(r: &mut BitReader<'_>) -> Result<SatBody> {
         let position = if position_system == 0 {
             if r.remaining_bits() < ORBITAL_BITS {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: (ORBITAL_BITS).div_ceil(u8::BITS as usize),
-                        have: r.remaining_bits() / u8::BITS as usize,
-                        what: "SatSection PositionV2 Orbital fields",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        (ORBITAL_BITS).div_ceil(u8::BITS as usize),
+                        r.remaining_bits() / u8::BITS as usize,
+                        "SatSection PositionV2 Orbital fields",
+                    ),
                 ));
             }
             let orbital_position = r.bits64(ORBITAL_POSITION_BITS)? as u16;
@@ -1365,11 +1361,11 @@ fn sat_parse_position_v2(r: &mut BitReader<'_>) -> Result<SatBody> {
         } else {
             if r.remaining_bits() < SGP4_BITS {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: (SGP4_BITS).div_ceil(u8::BITS as usize),
-                        have: r.remaining_bits() / u8::BITS as usize,
-                        what: "SatSection PositionV2 SGP4 fields",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        (SGP4_BITS).div_ceil(u8::BITS as usize),
+                        r.remaining_bits() / u8::BITS as usize,
+                        "SatSection PositionV2 SGP4 fields",
+                    ),
                 ));
             }
             let epoch_year = r.bits64(YEAR_BITS)? as u8;
@@ -1418,11 +1414,11 @@ fn sat_parse_cell_fragment(r: &mut BitReader<'_>) -> Result<SatBody> {
         let centre = if first_occurrence {
             if r.remaining_bits() < CELL_CENTRE_BITS {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: (CELL_CENTRE_BITS).div_ceil(u8::BITS as usize),
-                        have: r.remaining_bits() / u8::BITS as usize,
-                        what: "SatSection CellFragment centre",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        (CELL_CENTRE_BITS).div_ceil(u8::BITS as usize),
+                        r.remaining_bits() / u8::BITS as usize,
+                        "SatSection CellFragment centre",
+                    ),
                 ));
             }
             let center_r4 = r.bits64(RESERVED_FIELD_BITS)? as u8;
@@ -1446,11 +1442,11 @@ fn sat_parse_cell_fragment(r: &mut BitReader<'_>) -> Result<SatBody> {
         let dsid_count = r.bits64(LOOP_COUNT_BITS)? as usize;
         if r.remaining_bits() < dsid_count * usize::from(WORD_BITS) {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: (dsid_count * usize::from(WORD_BITS)).div_ceil(u8::BITS as usize),
-                    have: r.remaining_bits() / u8::BITS as usize,
-                    what: "SatSection CellFragment delivery_system_ids",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    (dsid_count * usize::from(WORD_BITS)).div_ceil(u8::BITS as usize),
+                    r.remaining_bits() / u8::BITS as usize,
+                    "SatSection CellFragment delivery_system_ids",
+                ),
             ));
         }
         let mut delivery_system_ids =
@@ -1462,11 +1458,11 @@ fn sat_parse_cell_fragment(r: &mut BitReader<'_>) -> Result<SatBody> {
         let nds_count = r.bits64(LOOP_COUNT_BITS)? as usize;
         if r.remaining_bits() < nds_count * DELIVERY_SYSTEM_ENTRY_BITS {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: (nds_count * DELIVERY_SYSTEM_ENTRY_BITS).div_ceil(u8::BITS as usize),
-                    have: r.remaining_bits() / u8::BITS as usize,
-                    what: "SatSection CellFragment new_delivery_systems",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    (nds_count * DELIVERY_SYSTEM_ENTRY_BITS).div_ceil(u8::BITS as usize),
+                    r.remaining_bits() / u8::BITS as usize,
+                    "SatSection CellFragment new_delivery_systems",
+                ),
             ));
         }
         let mut new_delivery_systems =
@@ -1487,11 +1483,11 @@ fn sat_parse_cell_fragment(r: &mut BitReader<'_>) -> Result<SatBody> {
         let ods_count = r.bits64(LOOP_COUNT_BITS)? as usize;
         if r.remaining_bits() < ods_count * DELIVERY_SYSTEM_ENTRY_BITS {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: (ods_count * DELIVERY_SYSTEM_ENTRY_BITS).div_ceil(u8::BITS as usize),
-                    have: r.remaining_bits() / u8::BITS as usize,
-                    what: "SatSection CellFragment obsolescent_delivery_systems",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    (ods_count * DELIVERY_SYSTEM_ENTRY_BITS).div_ceil(u8::BITS as usize),
+                    r.remaining_bits() / u8::BITS as usize,
+                    "SatSection CellFragment obsolescent_delivery_systems",
+                ),
             ));
         }
         let mut obsolescent_delivery_systems =
@@ -1527,11 +1523,11 @@ fn sat_parse_cell_fragment(r: &mut BitReader<'_>) -> Result<SatBody> {
 fn sat_parse_time_association(r: &mut BitReader<'_>) -> Result<SatBody> {
     if r.remaining_bits() < TIME_ASSOC_MIN_BITS {
         return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: (TIME_ASSOC_MIN_BITS).div_ceil(u8::BITS as usize),
-                have: r.remaining_bits() / u8::BITS as usize,
-                what: "SatSection TimeAssociation body",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                (TIME_ASSOC_MIN_BITS).div_ceil(u8::BITS as usize),
+                r.remaining_bits() / u8::BITS as usize,
+                "SatSection TimeAssociation body",
+            ),
         ));
     }
     let association_type = AssociationType::from_u8(r.bits64(ASSOCIATION_TYPE_BITS)? as u8);
@@ -1585,11 +1581,11 @@ fn sat_parse_beamhopping_time_plan(r: &mut BitReader<'_>, data: &[u8]) -> Result
             TimePlanMode::DwellOnTime => {
                 if r.remaining_bits() < MODE0_BITS {
                     return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: (MODE0_BITS).div_ceil(u8::BITS as usize),
-                            have: r.remaining_bits() / u8::BITS as usize,
-                            what: "SatSection Beamhopping Mode0",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            (MODE0_BITS).div_ceil(u8::BITS as usize),
+                            r.remaining_bits() / u8::BITS as usize,
+                            "SatSection Beamhopping Mode0",
+                        ),
                     ));
                 }
                 let dwell_duration_base = r.bits64(BASE_BITS)?;
@@ -1612,11 +1608,11 @@ fn sat_parse_beamhopping_time_plan(r: &mut BitReader<'_>, data: &[u8]) -> Result
             TimePlanMode::Bitmap => {
                 if r.remaining_bits() < MODE1_HEADER_BITS {
                     return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: (MODE1_HEADER_BITS).div_ceil(u8::BITS as usize),
-                            have: r.remaining_bits() / u8::BITS as usize,
-                            what: "SatSection Beamhopping Mode1 header",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            (MODE1_HEADER_BITS).div_ceil(u8::BITS as usize),
+                            r.remaining_bits() / u8::BITS as usize,
+                            "SatSection Beamhopping Mode1 header",
+                        ),
                     ));
                 }
                 let m1_size_r = r.bits64(1)? as u8;
@@ -1625,11 +1621,11 @@ fn sat_parse_beamhopping_time_plan(r: &mut BitReader<'_>, data: &[u8]) -> Result
                 let current_slot = r.bits64(BIT_MAP_BITS)? as u16;
                 if r.remaining_bits() < bit_map_size as usize {
                     return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: (bit_map_size as usize).div_ceil(u8::BITS as usize),
-                            have: r.remaining_bits() / u8::BITS as usize,
-                            what: "SatSection Beamhopping Mode1 bitmap",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            (bit_map_size as usize).div_ceil(u8::BITS as usize),
+                            r.remaining_bits() / u8::BITS as usize,
+                            "SatSection Beamhopping Mode1 bitmap",
+                        ),
                     ));
                 }
                 let mut slot_transmission_on =
@@ -1650,11 +1646,11 @@ fn sat_parse_beamhopping_time_plan(r: &mut BitReader<'_>, data: &[u8]) -> Result
             TimePlanMode::GridRevisitSleep => {
                 if r.remaining_bits() < MODE2_BITS {
                     return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: (MODE2_BITS).div_ceil(u8::BITS as usize),
-                            have: r.remaining_bits() / u8::BITS as usize,
-                            what: "SatSection Beamhopping Mode2",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            (MODE2_BITS).div_ceil(u8::BITS as usize),
+                            r.remaining_bits() / u8::BITS as usize,
+                            "SatSection Beamhopping Mode2",
+                        ),
                     ));
                 }
                 let grid_size_base = r.bits64(BASE_BITS)?;
@@ -1707,11 +1703,11 @@ fn sat_parse_beamhopping_time_plan(r: &mut BitReader<'_>, data: &[u8]) -> Result
         // (r02-W14) — reject it instead.
         if r.bits_consumed() > plan_end_bits {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: r.bits_consumed() - plan_end_bits,
-                    have: 0,
-                    what: "SatSection Beamhopping plan_length shorter than plan fields",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    r.bits_consumed() - plan_end_bits,
+                    0,
+                    "SatSection Beamhopping plan_length shorter than plan fields",
+                ),
             ));
         }
         r.seek_forward(plan_end_bits);
@@ -1737,11 +1733,11 @@ fn sat_parse_beamhopping_time_plan(r: &mut BitReader<'_>, data: &[u8]) -> Result
 fn sat_parse_position_v3(r: &mut BitReader<'_>) -> Result<SatBody> {
     if r.remaining_bits() < POS_V3_HEADER_BITS {
         return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: (POS_V3_HEADER_BITS).div_ceil(u8::BITS as usize),
-                have: r.remaining_bits() / u8::BITS as usize,
-                what: "SatSection PositionV3 body header",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                (POS_V3_HEADER_BITS).div_ceil(u8::BITS as usize),
+                r.remaining_bits() / u8::BITS as usize,
+                "SatSection PositionV3 body header",
+            ),
         ));
     }
     let oem_version_major = r.bits64(OEM_VERSION_BITS)? as u8;
@@ -1766,11 +1762,11 @@ fn sat_parse_position_v3(r: &mut BitReader<'_>) -> Result<SatBody> {
         let metadata = if metadata_flag {
             if r.remaining_bits() < METADATA_FIXED_BITS {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: (METADATA_FIXED_BITS).div_ceil(u8::BITS as usize),
-                        have: r.remaining_bits() / u8::BITS as usize,
-                        what: "SatSection PositionV3 metadata",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        (METADATA_FIXED_BITS).div_ceil(u8::BITS as usize),
+                        r.remaining_bits() / u8::BITS as usize,
+                        "SatSection PositionV3 metadata",
+                    ),
                 ));
             }
             let total_start_time_year = r.bits64(YEAR_BITS)? as u8;
@@ -1789,11 +1785,11 @@ fn sat_parse_position_v3(r: &mut BitReader<'_>) -> Result<SatBody> {
             let usable_start_time = if usable_start_time_flag {
                 if r.remaining_bits() < USABLE_TIME_BITS {
                     return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: (USABLE_TIME_BITS).div_ceil(u8::BITS as usize),
-                            have: r.remaining_bits() / u8::BITS as usize,
-                            what: "SatSection PositionV3 usable_start_time",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            (USABLE_TIME_BITS).div_ceil(u8::BITS as usize),
+                            r.remaining_bits() / u8::BITS as usize,
+                            "SatSection PositionV3 usable_start_time",
+                        ),
                     ));
                 }
                 let year = r.bits64(YEAR_BITS)? as u8;
@@ -1812,11 +1808,11 @@ fn sat_parse_position_v3(r: &mut BitReader<'_>) -> Result<SatBody> {
             let usable_stop_time = if usable_stop_time_flag {
                 if r.remaining_bits() < USABLE_TIME_BITS {
                     return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: (USABLE_TIME_BITS).div_ceil(u8::BITS as usize),
-                            have: r.remaining_bits() / u8::BITS as usize,
-                            what: "SatSection PositionV3 usable_stop_time",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            (USABLE_TIME_BITS).div_ceil(u8::BITS as usize),
+                            r.remaining_bits() / u8::BITS as usize,
+                            "SatSection PositionV3 usable_stop_time",
+                        ),
                     ));
                 }
                 let year = r.bits64(YEAR_BITS)? as u8;
@@ -1870,11 +1866,11 @@ fn sat_parse_position_v3(r: &mut BitReader<'_>) -> Result<SatBody> {
         for _ in 0..ephemeris_data_count {
             if r.remaining_bits() < entry_bits {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: (entry_bits).div_ceil(u8::BITS as usize),
-                        have: r.remaining_bits() / u8::BITS as usize,
-                        what: "SatSection PositionV3 ephemeris_data entry",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        (entry_bits).div_ceil(u8::BITS as usize),
+                        r.remaining_bits() / u8::BITS as usize,
+                        "SatSection PositionV3 ephemeris_data entry",
+                    ),
                 ));
             }
             let epoch_year = r.bits64(YEAR_BITS)? as u8;
@@ -1913,11 +1909,11 @@ fn sat_parse_position_v3(r: &mut BitReader<'_>) -> Result<SatBody> {
         let covariance = if covariance_flag {
             if r.remaining_bits() < COV_BITS {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: (COV_BITS).div_ceil(u8::BITS as usize),
-                        have: r.remaining_bits() / u8::BITS as usize,
-                        what: "SatSection PositionV3 covariance",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        (COV_BITS).div_ceil(u8::BITS as usize),
+                        r.remaining_bits() / u8::BITS as usize,
+                        "SatSection PositionV3 covariance",
+                    ),
                 ));
             }
             let covariance_epoch_year = r.bits64(YEAR_BITS)? as u8;

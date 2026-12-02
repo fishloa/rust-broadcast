@@ -222,11 +222,13 @@ impl<'a> Parse<'a> for BedDefinition1 {
         let remaining_bits = r.bits_remaining() as u64;
         let provable_ceiling = remaining_bits / BITS_PER_CHANNEL_DESCRIPTION;
         if channel_count > provable_ceiling {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "BedDefinition1.ChannelCount",
-                value: channel_count,
-                reason: "exceeds the bits remaining in the element",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "BedDefinition1.ChannelCount",
+                    channel_count,
+                    "exceeds the bits remaining in the element",
+                ),
+            ));
         }
         let mut channels = Vec::with_capacity(channel_count as usize);
         for _ in 0..channel_count {

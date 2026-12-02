@@ -216,11 +216,7 @@ impl<'a> Parse<'a> for ClearReplace {
         let (length_form, body) =
             super::parse_apdu_header(bytes, tag::CLEAR_REPLACE, "clear_replace")?;
         let replacement_ref = *body.first().ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1,
-                have: 0,
-                what: "clear_replace replacement_ref",
-            },
+            broadcast_core::error::BufferTooShort::new(1, 0, "clear_replace replacement_ref"),
         ))?;
         super::reject_trailing_body(body, 1, "clear_replace")?;
         Ok(Self {

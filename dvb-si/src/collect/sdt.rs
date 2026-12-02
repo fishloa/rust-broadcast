@@ -48,11 +48,7 @@ impl<'a> CompleteSdt<'a> {
     ) -> crate::Result<Self> {
         let sections: Vec<sdt::SdtSection<'a>> = set.parse_sections()?;
         let first = sections.first().ok_or(crate::Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1,
-                have: 0,
-                what: "CompleteSdt sections",
-            },
+            broadcast_core::error::BufferTooShort::new(1, 0, "CompleteSdt sections"),
         ))?;
         let mut services = Vec::new();
         for section in &sections {

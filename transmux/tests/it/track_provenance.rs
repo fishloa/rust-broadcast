@@ -15,10 +15,10 @@
 //! the comparison is a real oracle, not a tautology.
 
 use crate::ts_psi::{payload_offset, pid_of, pusi_of};
+use broadcast_core::ids::TrackId;
 use mpeg_ts::pid::Pid;
 use std::collections::BTreeMap;
 use test_harness::collect::Collected as Media;
-use transmux::TrackId;
 use transmux::ir::DataIdentity;
 use transmux::pipeline::CodecConfig;
 use transmux::{DemuxEvent, StreamingTsDemux};

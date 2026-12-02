@@ -5,12 +5,15 @@ use std::sync::OnceLock;
 use url::Url;
 
 use broadcast_auth::Credentials;
-use dash_runtime::client::config::DashClockPolicy;
-use transmux::TrackId;
-use buffering_runtime::Hint as BufferHint;
-use broadcast_client::{Action, ClientIdentity, Config, ConnId, Event, Session, SourceKind, SrtEntropySeed, TransportError};
+use broadcast_client::{
+    Action, ClientIdentity, Config, ConnId, Event, Session, SourceKind, SrtEntropySeed,
+    TransportError,
+};
 use broadcast_common::clock33::Clock27;
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
+use buffering_runtime::Hint as BufferHint;
+use dash_runtime::client::config::DashClockPolicy;
 use libfuzzer_sys::fuzz_target;
 
 const URLS: [&str; 5] = [
@@ -368,7 +371,7 @@ fn seed_tracks(bytes: &[u8]) -> Vec<SeedTrack> {
     demux.feed(bytes).expect("feed the TS seed");
     demux.finish().expect("finish the TS seed");
     let mut tracks: Vec<SeedTrack> = Vec::new();
-    let mut index: std::collections::BTreeMap<transmux::TrackId, usize> =
+    let mut index: std::collections::BTreeMap<broadcast_core::ids::TrackId, usize> =
         std::collections::BTreeMap::new();
     while let Some(event) = demux.poll_event() {
         match event {
@@ -704,12 +707,10 @@ fn config_from(header: &[u8]) -> Config {
     config.tracks_hold_max_input_bytes = knob(header, 11, &HOLD_MAX_BYTES).max(quiet);
     config.timeline_jump = match knob(header, 12, &[0u8, 1, 2, 3]) {
         0 => None,
-        _ => Some(
-            transmux::TimelineJumpConfig::new(
-                span_us(knob(header, 13, &JUMP_US)),
-                span_us(knob(header, 14, &JUMP_US)),
-            ),
-        ),
+        _ => Some(transmux::TimelineJumpConfig::new(
+            span_us(knob(header, 13, &JUMP_US)),
+            span_us(knob(header, 14, &JUMP_US)),
+        )),
     };
     config.playout.vod_start_lead = span_us(knob(header, 15, &LEAD_US));
     config.playout.live_start_lead = span_us(knob(header, 16, &LEAD_US));

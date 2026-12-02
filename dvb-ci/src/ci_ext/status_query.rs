@@ -703,11 +703,7 @@ impl Serialize for ActivationStatus {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         if buf.is_empty() {
             return Err(Error::OutputBufferTooSmall(
-                broadcast_core::error::OutputBufferTooSmall {
-                    need: 1,
-                    have: 0,
-                    what: "ActivationStatus",
-                },
+                broadcast_core::error::OutputBufferTooSmall::new(1, 0, "ActivationStatus"),
             ));
         }
         let mut b = 0u8;

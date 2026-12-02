@@ -64,11 +64,11 @@ impl<'a> Parse<'a> for TimeDescriptor {
         let (identifier, body) = header::descriptor_body(bytes, TAG, "time_descriptor")?;
         if body.len() < BODY_LEN {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: HEADER_LEN + BODY_LEN,
-                    have: bytes.len(),
-                    what: "time_descriptor body",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    HEADER_LEN + BODY_LEN,
+                    bytes.len(),
+                    "time_descriptor body",
+                ),
             ));
         }
         let tai_seconds = (u64::from(body[TAI_SECONDS_BYTE_TOP]) << TAI_SECONDS_TOP_SHIFT)
@@ -97,11 +97,13 @@ impl Serialize for TimeDescriptor {
         let need = self.serialized_len();
         need_out(buf, need, "TimeDescriptor")?;
         if self.tai_seconds > TAI_SECONDS_MAX {
-            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field: "time_descriptor.tai_seconds",
-                value: self.tai_seconds,
-                max: TAI_SECONDS_MAX,
-            }));
+            return Err(Error::FieldOverflow(
+                broadcast_core::error::FieldOverflow::new(
+                    "time_descriptor.tai_seconds",
+                    self.tai_seconds,
+                    TAI_SECONDS_MAX,
+                ),
+            ));
         }
         header::write_header(buf, TAG, self.identifier, BODY_LEN)?;
         let s = self.tai_seconds;
