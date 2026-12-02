@@ -66,7 +66,7 @@ pub fn check_dash_mpd(text: &str, report: &mut Report, limits: &broadcast_dash::
             Severity::Error,
             Location::new(1),
             "dash-static-mpd-missing-duration",
-            "MPD has no @mediaPresentationDuration, no @minimumUpdatePeriod and no last Period@duration — ISO/IEC 23009-1:2026 §5.3.1.2 Table 3 (@mediaPresentationDuration shall then be present)",
+            "Static MPD is missing required @mediaPresentationDuration — ISO/IEC 23009-1:2012 §5.3.1.2 Table 3 (CM: mandatory for @type='static')",
         ));
     }
 
@@ -262,7 +262,7 @@ fn validate_segment_timeline(
                 Location::new(s_idx + 1),
                 "dash-segment-timeline-r-range",
                 alloc::format!(
-                    "SegmentTimeline {r_key}: <S r={}> is out of range — Table 24 defines                      @r >= -1 (with -1 meaning repeat until the next S element or the end                      of the Period)",
+                    "SegmentTimeline {r_key}: <S r={}> is out of range — Table 17 defines                      @r >= -1 (with -1 meaning repeat until the next S element or the end                      of the Period)",
                     s.r,
                 ),
             ));

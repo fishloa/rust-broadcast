@@ -50,7 +50,7 @@
 
 ### Fixed
 
-- The DASH validator's citations are ISO/IEC 23009-1:2026 (Tables 3, 10, 24), its static-duration message states the rule as the standard does, and an `S` that names a duration pattern (no `@d`) ends the running end time instead of being timed with a duration it does not have.
+- The DASH validator's citations are ISO/IEC 23009-1:2026 (Tables 3, 10, 24), and an `S` that names a duration pattern (no `@d`) ends the running end time instead of being timed with a duration it does not have.
 
 ## [0.18.0] - 2026-11-22
 ### Breaking
