@@ -13,6 +13,7 @@ use isobmff::oma_drm::{
 use isobmff::registered::{Brand, RestrictedSchemeType};
 
 use crate::mp4ra_fixtures::one;
+use broadcast_core::ParseWith;
 
 fn bytes_of<T: Serialize<Error = isobmff::error::Error>>(value: &T) -> Vec<u8> {
     let mut out = vec![0u8; value.serialized_len()];
@@ -136,7 +137,7 @@ fn bento4_dcf_container() {
     assert_eq!(file_type.minor_version, 2);
     let raw = one(path, b"odrm");
     assert_eq!(raw.len(), 20 + 2203);
-    let odrm = ContainerBox::parse(&raw).expect("odrm");
+    let odrm = ContainerBox::parse_with(&raw, &test_harness::isobmff_limits()).expect("odrm");
     assert!(odrm.largesize() && odrm.content().largesize());
     let odhe = odrm.headers();
     assert_eq!(odhe.content_type(), b"image/jpeg");
@@ -182,7 +183,7 @@ fn dcf_with_every_optional_box() {
     //   <FreeSpaceBox Size="24" Type="free" ... dataSize="16">
     let path = "mp4/oma/dcf-full.odf";
     let raw = one(path, b"odrm");
-    let odrm = ContainerBox::parse(&raw).expect("odrm");
+    let odrm = ContainerBox::parse_with(&raw, &test_harness::isobmff_limits()).expect("odrm");
     assert_eq!(bytes_of(&odrm), raw);
     let odhe = odrm.headers();
     assert_eq!(odhe.flags(), 1);

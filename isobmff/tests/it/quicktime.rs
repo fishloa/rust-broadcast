@@ -4,6 +4,7 @@
 //! Fixtures live in `private/fixtures/mp4/quicktime/` and `camera/`; they are
 //! loaded only through `test_fixtures`.
 
+use broadcast_core::ParseWith;
 use broadcast_core::{Parse, Serialize};
 use isobmff::MovieBox;
 use isobmff::init_segment::{SampleEntryVariant, TrackBox};
@@ -70,7 +71,9 @@ fn entry<'a>(track: &'a TrackInfo, fourcc: &[u8; 4]) -> &'a SampleEntryVariant {
 
 fn moov_tracks(data: &[u8]) -> Vec<TrackBox> {
     let at = find_top(data, b"moov").expect("moov");
-    MovieBox::parse(&data[at..]).expect("moov parse").tracks
+    MovieBox::parse_with(&data[at..], &test_harness::isobmff_limits())
+        .expect("moov parse")
+        .tracks
 }
 
 fn find_top(data: &[u8], fourcc: &[u8; 4]) -> Option<usize> {
@@ -471,7 +474,8 @@ fn track_info_bodies_match_the_file() {
         let tracks = moov_tracks(&data);
         assert_eq!(tracks.len(), drive.tracks.len(), "{rel}");
         for (trak, info) in tracks.iter().zip(&drive.tracks) {
-            let built = TrackInfo::from_trak(trak).expect("track info");
+            let built =
+                TrackInfo::from_trak(trak, &test_harness::isobmff_limits()).expect("track info");
             assert_eq!(built.entries.len(), info.entries.len(), "{rel}");
             for (built_entry, raw) in built.entries.iter().zip(&info.entries) {
                 assert!(

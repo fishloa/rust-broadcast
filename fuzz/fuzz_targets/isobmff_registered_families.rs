@@ -1,6 +1,9 @@
 #![no_main]
 
-use broadcast_core::{Parse, Serialize};
+#[path = "../support/isobmff_limits.rs"]
+mod isobmff_limits;
+
+use broadcast_core::{Parse, ParseWith, Serialize};
 use libfuzzer_sys::fuzz_target;
 
 // The registered-code families typed from the DVB File Format, OMA DRM DCF,
@@ -20,6 +23,20 @@ where
     T: for<'a> Parse<'a, Error = isobmff::Error> + Serialize<Error = isobmff::Error>,
 {
     if let Ok(value) = T::parse(bytes) {
+        let mut out = vec![0u8; value.serialized_len()];
+        let n = value
+            .serialize_into(&mut out)
+            .expect("a parsed box serializes");
+        assert_eq!(&out[..n], bytes, "a parsed box writes back to its bytes");
+    }
+}
+
+fn trip_with<T>(bytes: &[u8])
+where
+    T: for<'a> ParseWith<'a, Limits = isobmff::Limits, Error = isobmff::Error>
+        + Serialize<Error = isobmff::Error>,
+{
+    if let Ok(value) = T::parse_with(bytes, &isobmff_limits::base()) {
         let mut out = vec![0u8; value.serialized_len()];
         let n = value
             .serialize_into(&mut out)
@@ -48,9 +65,9 @@ fuzz_target!(|data: &[u8]| {
             trip::<oma::KmsBox>(&boxed(b"odkm", body));
         }
         3 => {
-            trip::<oma::ContainerBox>(&boxed(b"odrm", body));
+            trip_with::<oma::ContainerBox>(&boxed(b"odrm", body));
             trip::<oma::MutableDrmInformationBox>(&boxed(b"mdri", body));
-            trip::<oma::DiscreteHeadersBox>(&boxed(b"odhe", body));
+            trip_with::<oma::DiscreteHeadersBox>(&boxed(b"odhe", body));
         }
         4 => {
             trip::<dece::ContentInformationBox>(&boxed(b"coin", body));

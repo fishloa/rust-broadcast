@@ -3850,8 +3850,10 @@ mod segmenter_tests {
         let moof = isobmff::box_types::find_box(segment, &isobmff::segments::MOOF)
             .expect("an fMP4 segment carries a moof box");
         let body = isobmff::box_types::box_body(moof, 0, "moof").expect("moof has a header");
-        let moof = isobmff::movie_fragment::MovieFragmentBox::parse_body(body)
-            .expect("an fMP4 segment carries a parsable moof");
+        let moof = isobmff::movie_fragment::MovieFragmentBox::parse_body_budgeted(body, &mut {
+            test_harness::isobmff_limits().max_zero_width_trun_samples
+        })
+        .expect("an fMP4 segment carries a parsable moof");
         moof.traf[0]
             .tfdt
             .as_ref()

@@ -392,7 +392,10 @@ fn child<'a>(bytes: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
 
 fn first_tfdt(segment: &[u8]) -> (u32, u64) {
     let moof = child(segment, b"moof").expect("moof");
-    let moof = isobmff::movie_fragment::MovieFragmentBox::parse_body(moof).expect("moof parses");
+    let moof = isobmff::movie_fragment::MovieFragmentBox::parse_body_budgeted(moof, &mut {
+        test_harness::isobmff_limits().max_zero_width_trun_samples
+    })
+    .expect("moof parses");
     let traf = moof.traf.first().expect("traf");
     let tfdt = traf.tfdt.as_ref().expect("tfdt").base_media_decode_time();
     (traf.tfhd.track_id.value(), tfdt)
@@ -497,14 +500,22 @@ async fn check_rendition(
         );
         assert_clean(
             &format!("{uri} seg {seq}"),
-            validate_media_segment(&abytes, SegmentOrigin::FromIr),
+            validate_media_segment(
+                &abytes,
+                SegmentOrigin::FromIr,
+                &test_harness::isobmff_limits(),
+            ),
         );
         for part in &a.parts {
             let (status, pbytes) = rig.get(&part.uri).await;
             assert_eq!(status, StatusCode::OK, "{uri}: part {}", part.uri);
             assert_clean(
                 &format!("{uri} part {}", part.uri),
-                validate_media_segment(&pbytes, SegmentOrigin::FromIr),
+                validate_media_segment(
+                    &pbytes,
+                    SegmentOrigin::FromIr,
+                    &test_harness::isobmff_limits(),
+                ),
             );
         }
     }
@@ -2035,7 +2046,10 @@ async fn every_part_is_within_its_own_playlists_part_target() {
 
 fn trun_secs(part: &[u8], timescale: f64) -> f64 {
     let moof = child(part, b"moof").expect("moof");
-    let moof = isobmff::movie_fragment::MovieFragmentBox::parse_body(moof).expect("moof parses");
+    let moof = isobmff::movie_fragment::MovieFragmentBox::parse_body_budgeted(moof, &mut {
+        test_harness::isobmff_limits().max_zero_width_trun_samples
+    })
+    .expect("moof parses");
     let traf = moof.traf.first().expect("traf");
     let default = traf.tfhd.default_sample_duration;
     let ticks: u64 = traf

@@ -53,7 +53,10 @@ fn find_box_body<'a>(data: &'a [u8], fourcc: &[u8; 4]) -> Option<&'a [u8]> {
 fn moof_summary(segment: &[u8]) -> Vec<(TrackId, u64, usize, u32)> {
     let moof = find_box_body(segment, b"moof").expect("segment has moof");
     // find_box_body gave us the moof *body*; MovieFragmentBox::parse_body wants that.
-    let mf = MovieFragmentBox::parse_body(moof).expect("moof parses");
+    let mf = MovieFragmentBox::parse_body_budgeted(moof, &mut {
+        test_harness::isobmff_limits().max_zero_width_trun_samples
+    })
+    .expect("moof parses");
     mf.traf
         .iter()
         .map(|traf| {
@@ -147,7 +150,10 @@ fn synthetic_cuts_are_exact_and_lossless() {
         // The mfhd sequence number increments once per cut, starting at 1
         // (ISO/IEC 14496-12:2026 §8.8.2): [1, 2, 3] for the three segments.
         let moof = find_box_body(s, b"moof").expect("moof body");
-        let mf = MovieFragmentBox::parse_body(moof).expect("moof parses");
+        let mf = MovieFragmentBox::parse_body_budgeted(moof, &mut {
+            test_harness::isobmff_limits().max_zero_width_trun_samples
+        })
+        .expect("moof parses");
         assert_eq!(
             mf.mfhd.sequence_number,
             u32::try_from(si).unwrap() + 1,

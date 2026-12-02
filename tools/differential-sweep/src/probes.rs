@@ -1032,7 +1032,7 @@ fn check_codecs(bytes: &[u8], report: &mut media_doctor::Report) {
         Ok::<(), transmux::Error>(())
     });
     if let Some(moov) = isobmff::box_types::find_box(bytes, &isobmff::init_segment::MOOV) {
-        checker.sample_entries(moov, report);
+        checker.sample_entries(moov, &ISOBMFF_LIMITS, report);
     }
 }
 

@@ -267,7 +267,10 @@ fn tfdts(segments: &[Vec<u8>]) -> Vec<u64> {
         while offset + 8 <= seg.len() {
             let (bx, consumed) = parse_box(&seg[offset..]).expect("parse box");
             if &bx.header.box_type.0 == b"moof" {
-                let moof = MovieFragmentBox::parse_body(bx.body).expect("parse moof");
+                let moof = MovieFragmentBox::parse_body_budgeted(bx.body, &mut {
+                    test_harness::isobmff_limits().max_zero_width_trun_samples
+                })
+                .expect("parse moof");
                 let tfdt = moof.traf[0]
                     .tfdt
                     .as_ref()

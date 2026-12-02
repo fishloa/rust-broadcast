@@ -162,7 +162,11 @@ fn ts_to_cmaf_validates_with_hvc1_sample_entry() {
         "init segment must have zero errors, got {init_errors:?}"
     );
 
-    let media_issues = validate_media_segment(&cmaf, SegmentOrigin::FromIr);
+    let media_issues = validate_media_segment(
+        &cmaf,
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     let media_errors: Vec<_> = media_issues
         .iter()
         .filter(|i| i.severity == Severity::Error)

@@ -5,6 +5,7 @@
 //! the historical panic before it can reach the typed error the parser now
 //! returns.
 
+use broadcast_core::ParseWith;
 use broadcast_core::{Parse, Serialize};
 use isobmff::Error;
 use isobmff::audio_elements::{
@@ -140,7 +141,8 @@ fn udta_to_end_child_keeps_its_header_form() {
     // `isobmff_metadata` crash-2f504d53: a `udta` child declared with
     // `size == 0` (extends to the end of `udta`, ISO/IEC 14496-12:2026 §4.2).
     let wire = [0, 0, 0, 16, 117, 100, 116, 97, 0, 0, 0, 0, 16, 100, 116, 97];
-    let udta = isobmff::metadata::Udta::parse(&wire).expect("udta parses");
+    let udta = isobmff::metadata::Udta::parse_with(&wire, &test_harness::isobmff_limits())
+        .expect("udta parses");
     let out = udta.try_to_bytes().expect("udta serializes");
     assert_eq!(out, wire, "the to-end child keeps its header form");
 }
@@ -154,7 +156,8 @@ fn udta_to_end_meta_child_keeps_its_header_form() {
         0, 0, 0, 46, 117, 100, 116, 97, 0, 0, 0, 8, 16, 0, 0, 0, 0, 0, 0, 0, 109, 101, 116, 97,
         254, 255, 0, 0, 0, 0, 0, 10, 109, 97, 8, 16, 20, 0, 0, 0, 0, 0, 0, 0, 0, 200,
     ];
-    let udta = isobmff::metadata::Udta::parse(&wire).expect("udta parses");
+    let udta = isobmff::metadata::Udta::parse_with(&wire, &test_harness::isobmff_limits())
+        .expect("udta parses");
     let out = udta.try_to_bytes().expect("udta serializes");
     assert_eq!(out, wire, "the to-end meta child keeps its header form");
 }
@@ -167,7 +170,8 @@ fn udta_plain_text_atom_keeps_its_terminator_state() {
     let wire = [
         0, 0, 0, 16, 117, 100, 116, 97, 0, 0, 0, 8, 110, 97, 109, 101,
     ];
-    let udta = isobmff::metadata::Udta::parse(&wire).expect("udta parses");
+    let udta = isobmff::metadata::Udta::parse_with(&wire, &test_harness::isobmff_limits())
+        .expect("udta parses");
     let out = udta.try_to_bytes().expect("udta serializes");
     assert_eq!(out, wire, "a plain text atom keeps its terminator state");
 }
@@ -343,10 +347,11 @@ const UDTA_TSEL_TAIL: [u8; 131] = [
 
 #[test]
 fn udta_keeps_a_child_the_typed_form_would_rewrite() {
-    use broadcast_core::{Parse, Serialize};
+    use broadcast_core::Serialize;
 
     let data = &UDTA_TSEL_TAIL;
-    let udta = isobmff::metadata::Udta::parse(data).expect("udta parses");
+    let udta = isobmff::metadata::Udta::parse_with(data, &test_harness::isobmff_limits())
+        .expect("udta parses");
     assert_eq!(
         udta.try_to_bytes().expect("re-emit"),
         data,

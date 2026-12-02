@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 
+use broadcast_core::ParseWith;
 use broadcast_core::{Parse, Serialize};
 use isobmff::metadata::{Chpl, GoProAtom, Ilst, ItemKey, Keys, Meta, Metadata, MetadataItem, Udta};
 use isobmff::{MovieBox, Reader, ReaderConfig, SampleOrder, Step};
@@ -19,7 +20,10 @@ fn movie(bytes: &[u8]) -> MovieBox {
     for item in isobmff::BoxIter::new(bytes) {
         let item = item.expect("top-level box");
         if item.four_cc() == *b"moov" {
-            found = Some(MovieBox::parse(item.bytes).expect("moov parses"));
+            found = Some(
+                MovieBox::parse_with(item.bytes, &test_harness::isobmff_limits())
+                    .expect("moov parses"),
+            );
         }
     }
     found.expect("fixture has a moov")
@@ -179,7 +183,11 @@ fn iphone_keyed_metadata_is_mdta_and_parses_location() {
     };
     let movie = movie(&bytes);
     let (_, metas) = metadata_boxes(&bytes);
-    let meta = Meta::parse(metas.first().expect("a meta box")).expect("meta parses");
+    let meta = Meta::parse_with(
+        metas.first().expect("a meta box"),
+        &test_harness::isobmff_limits(),
+    )
+    .expect("meta parses");
     assert_eq!(meta.handler(), Some(*b"mdta"));
     let metadata = movie
         .metadata(&test_harness::isobmff_limits())
@@ -299,7 +307,8 @@ fn every_udta_and_meta_box_round_trips_byte_exactly() {
             "{name}: no metadata box"
         );
         for udta in udtas {
-            let parsed = Udta::parse(&udta).expect("udta parses");
+            let parsed =
+                Udta::parse_with(&udta, &test_harness::isobmff_limits()).expect("udta parses");
             assert_eq!(
                 parsed.try_to_bytes().expect("udta writes"),
                 udta,
@@ -307,7 +316,8 @@ fn every_udta_and_meta_box_round_trips_byte_exactly() {
             );
         }
         for meta in metas {
-            let parsed = Meta::parse(&meta).expect("meta parses");
+            let parsed =
+                Meta::parse_with(&meta, &test_harness::isobmff_limits()).expect("meta parses");
             assert_eq!(
                 parsed.try_to_bytes().expect("meta writes"),
                 meta,
@@ -453,7 +463,7 @@ fn a_data_atom_claiming_four_gib_is_a_typed_error() {
     data.extend_from_slice(&0u32.to_be_bytes());
     let item = boxed(*b"\xa9nam", &data);
     let ilst = boxed(*b"ilst", &item);
-    assert!(Ilst::parse(&ilst).is_err());
+    assert!(Ilst::parse_with(&ilst, &test_harness::isobmff_limits()).is_err());
 }
 
 #[test]
@@ -505,7 +515,8 @@ fn metadata_writes_back_to_a_udta_box() {
         },
     });
     let written = metadata.to_udta_bytes().expect("metadata writes");
-    let udta = Udta::parse(&written).expect("the written udta parses");
+    let udta = Udta::parse_with(&written, &test_harness::isobmff_limits())
+        .expect("the written udta parses");
     let read = Metadata::from_udta(&udta);
     assert_eq!(text(&read, b"\xa9nam"), "Written");
     assert_eq!(pair(&read, b"trkn"), (3, 12));
@@ -514,7 +525,7 @@ fn metadata_writes_back_to_a_udta_box() {
 
 /// Every `ilst` item box of a `udta` box's bytes, header included, in order.
 fn ilst_item_bytes(udta: &[u8]) -> Vec<Vec<u8>> {
-    let udta = Udta::parse(udta).expect("udta parses");
+    let udta = Udta::parse_with(udta, &test_harness::isobmff_limits()).expect("udta parses");
     let meta = udta
         .children
         .iter()
@@ -672,7 +683,10 @@ fn setting_the_title_changes_only_that_item() {
     assert_eq!(changed.len(), 1, "exactly one item changed: {changed:?}");
     let index = changed[0];
     assert_eq!(&after[index][4..8], b"\xa9nam", "the title item changed");
-    let read = Metadata::from_udta(&Udta::parse(&written).expect("the written udta parses"));
+    let read = Metadata::from_udta(
+        &Udta::parse_with(&written, &test_harness::isobmff_limits())
+            .expect("the written udta parses"),
+    );
     assert_eq!(read.title(), Some("Written"));
     assert_eq!(read.artist(), Some("rust-broadcast"));
     assert_eq!(read.track(), Some((3, 12)));
@@ -716,7 +730,10 @@ fn the_setters_replace_or_append_one_item() {
     assert_eq!(metadata.text(&ItemKey::COMPOSER), Some("Nobody"));
     assert_eq!(metadata.items.len(), order.len());
     let written = metadata.to_udta_bytes().expect("metadata writes");
-    let read = Metadata::from_udta(&Udta::parse(&written).expect("the written udta parses"));
+    let read = Metadata::from_udta(
+        &Udta::parse_with(&written, &test_harness::isobmff_limits())
+            .expect("the written udta parses"),
+    );
     assert_eq!(read.track(), Some((9, 10)));
     assert_eq!(read.disc(), Some((2, 3)));
     assert_eq!(read.comment(), None);

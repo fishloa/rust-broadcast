@@ -3,7 +3,7 @@
 #[path = "../support/isobmff_limits.rs"]
 mod isobmff_limits;
 
-use broadcast_core::Parse;
+use broadcast_core::ParseWith;
 use broadcast_core::ids::TrackId;
 use isobmff::movie_fragment::MovieFragmentBox;
 use isobmff::writer::{SampleEntry, SampleMeta, TrackSetup, Writer};
@@ -44,8 +44,9 @@ fuzz_target!(|data: &[u8]| {
     let mut writer =
         Writer::fragmented(setups, timescale(), isobmff_limits::base()).expect("writer");
     let init = writer.init().expect("init segment");
-    let moov = isobmff::init_segment::MovieBox::parse(
+    let moov = isobmff::init_segment::MovieBox::parse_with(
         isobmff::box_types::find_box(&init, b"moov").expect("moov"),
+        &isobmff_limits::base(),
     )
     .expect("parse moov");
     assert_eq!(moov.tracks.len(), track_count);
@@ -103,7 +104,10 @@ fuzz_target!(|data: &[u8]| {
         .filter_map(|b| b.ok())
         .find(|b| b.four_cc() == *b"moof")
         .expect("moof");
-    let moof = MovieFragmentBox::parse_body(moof_item.body).expect("parse moof");
+    let moof = MovieFragmentBox::parse_body_budgeted(
+        moof_item.body,
+        &mut { isobmff_limits::base().max_zero_width_trun_samples },
+    ).expect("parse moof");
 
     // A track that never received a sample was never activated, so it has no
     // `traf`; every track we did push into has exactly one.

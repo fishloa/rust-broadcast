@@ -1324,8 +1324,10 @@ mod tests {
         let moof_size =
             u32::from_be_bytes(frag[styp_len..styp_len + 4].try_into().expect("moof size"))
                 as usize;
-        MovieFragmentBox::parse_body(&frag[styp_len + 8..styp_len + moof_size])
-            .expect("patched moof parses");
+        MovieFragmentBox::parse_body_budgeted(&frag[styp_len + 8..styp_len + moof_size], &mut {
+            test_harness::isobmff_limits().max_zero_width_trun_samples
+        })
+        .expect("patched moof parses");
         let mfhd_size = u32::from_be_bytes(
             frag[styp_len + 8..styp_len + 12]
                 .try_into()

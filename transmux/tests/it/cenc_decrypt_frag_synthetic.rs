@@ -96,7 +96,13 @@ fn protect_all(media: &Media) -> Vec<u8> {
             .protection
             .as_ref()
             .expect("TrackSpec::protection populated by CencEncryptStage");
-        out = protect_init_segment(&out, track.spec.track_id, enc).expect("protect_init_segment");
+        out = protect_init_segment(
+            &out,
+            track.spec.track_id,
+            enc,
+            &test_harness::isobmff_limits(),
+        )
+        .expect("protect_init_segment");
     }
     out
 }
@@ -106,7 +112,10 @@ fn protect_all(media: &Media) -> Vec<u8> {
 fn traf_range(file: &[u8], track_id: u32) -> (usize, usize) {
     let (moof_off, moof_size) = find_top(file, b"moof");
     let moof_body = &file[moof_off + 8..moof_off + moof_size];
-    let moof = MovieFragmentBox::parse_body(moof_body).expect("parse moof");
+    let moof = MovieFragmentBox::parse_body_budgeted(moof_body, &mut {
+        test_harness::isobmff_limits().max_zero_width_trun_samples
+    })
+    .expect("parse moof");
     let index = moof
         .traf
         .iter()
@@ -359,7 +368,10 @@ fn trun_sample_flags_drive_is_sync_after_decryption() {
         .into_iter()
         .find(|(_, _, ty)| ty == b"trun")
         .expect("trun present");
-    let trun = TrackFragmentRunBox::parse_body(&traf[trun_off + 8..trun_off + trun_size])
+    let trun =
+        TrackFragmentRunBox::parse_body_budgeted(&traf[trun_off + 8..trun_off + trun_size], &mut {
+            test_harness::isobmff_limits().max_zero_width_trun_samples
+        })
         .expect("parse trun");
     let raw_flags: Vec<u32> = trun
         .samples

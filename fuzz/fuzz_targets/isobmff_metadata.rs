@@ -1,6 +1,9 @@
 #![no_main]
 
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::{ParseWith, Serialize};
+
+#[path = "../support/isobmff_limits.rs"]
+mod isobmff_limits;
 use libfuzzer_sys::fuzz_target;
 
 /// The parse must accept only a complete, compact box (`size` outside the
@@ -51,13 +54,13 @@ fuzz_target!(|data: &[u8]| {
     }
     match &data[4..8] {
         b"udta" => {
-            if let Ok(udta) = isobmff::metadata::Udta::parse(data) {
+            if let Ok(udta) = isobmff::metadata::Udta::parse_with(data, &isobmff_limits::base()) {
                 let bytes = udta.try_to_bytes().expect("udta serialises");
                 assert_eq!(bytes, data, "udta round trip");
             }
         }
         b"meta" => {
-            if let Ok(meta) = isobmff::metadata::Meta::parse(data) {
+            if let Ok(meta) = isobmff::metadata::Meta::parse_with(data, &isobmff_limits::base()) {
                 let bytes = meta.try_to_bytes().expect("meta serialises");
                 assert_eq!(bytes, data, "meta round trip");
             }

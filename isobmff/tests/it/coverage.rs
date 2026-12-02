@@ -65,7 +65,7 @@ fn pinned_untyped() -> BTreeSet<String> {
 #[test]
 fn each_typed_row_proves_itself() {
     for row in TYPED_BOXES {
-        (row.proves)().unwrap_or_else(|err| {
+        (row.proves)(&test_harness::isobmff_limits()).unwrap_or_else(|err| {
             panic!("{} ({}) does not parse: {err:?}", row.name, row.rust_type)
         });
     }

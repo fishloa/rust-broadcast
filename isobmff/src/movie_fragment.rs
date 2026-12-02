@@ -553,12 +553,6 @@ impl TrackFragmentRunBox {
         self
     }
 
-    pub fn parse_body(body: &[u8]) -> Result<Self> {
-        Self::parse_body_budgeted(body, &mut {
-            crate::limits::SLICE_PARSE_TRUN_SAMPLES_WITHOUT_FIELDS
-        })
-    }
-
     /// [`TrackFragmentRunBox::parse_body`] drawing every zero-width sample
     /// (a `trun` with no per-sample fields, which the buffer length cannot
     /// bound) from `zero_width_budget`, so a caller parsing a whole `moof` (or
@@ -1064,12 +1058,6 @@ impl TrackFragmentBox {
         }
     }
 
-    pub fn parse_body(body: &[u8]) -> Result<Self> {
-        Self::parse_body_budgeted(body, &mut {
-            crate::limits::SLICE_PARSE_TRUN_SAMPLES_WITHOUT_FIELDS
-        })
-    }
-
     /// [`TrackFragmentBox::parse_body`] sharing `zero_width_budget` across its
     /// `trun`s (see [`TrackFragmentRunBox::parse_body_budgeted`]).
     pub fn parse_body_budgeted(body: &[u8], zero_width_budget: &mut usize) -> Result<Self> {
@@ -1281,12 +1269,6 @@ impl MovieFragmentBox {
             traf,
             order: Vec::new(),
         }
-    }
-
-    pub fn parse_body(body: &[u8]) -> Result<Self> {
-        Self::parse_body_budgeted(body, &mut {
-            crate::limits::SLICE_PARSE_TRUN_SAMPLES_WITHOUT_FIELDS
-        })
     }
 
     /// [`MovieFragmentBox::parse_body`] drawing zero-width `trun` samples from
@@ -1904,7 +1886,10 @@ mod tests {
             trailing: Vec::new(),
         };
         let b = trun.try_to_bytes().unwrap();
-        let p = TrackFragmentRunBox::parse_body(&b[8..]).unwrap();
+        let p = TrackFragmentRunBox::parse_body_budgeted(&b[8..], &mut {
+            crate::limits::TEST_LIMITS.max_zero_width_trun_samples
+        })
+        .unwrap();
         assert_eq!(p.data_offset, Some(716), "data_offset must survive");
         assert_eq!(
             TrackFragmentRunBox::record_stride(p.tr_flags),
@@ -1968,7 +1953,10 @@ mod tests {
         assert_eq!(trun.effective_flags(), reserved);
         let b = trun.try_to_bytes().expect("serialize");
         assert_eq!(b.len(), 16, "header, FullBox and sample_count only");
-        let p = TrackFragmentRunBox::parse_body(&b[8..]).expect("parse");
+        let p = TrackFragmentRunBox::parse_body_budgeted(&b[8..], &mut {
+            crate::limits::TEST_LIMITS.max_zero_width_trun_samples
+        })
+        .expect("parse");
         assert_eq!(p.tr_flags, reserved, "no stale presence bit is written");
         assert_eq!(TrackFragmentRunBox::record_stride(p.tr_flags), 0);
         assert_eq!(p.samples.len(), 1);
@@ -2005,7 +1993,10 @@ mod tests {
             &[0x80, 0x00, 0x00, 0x01],
             "the raw unsigned bytes are preserved"
         );
-        let p = TrackFragmentRunBox::parse_body(&b[8..]).expect("parse");
+        let p = TrackFragmentRunBox::parse_body_budgeted(&b[8..], &mut {
+            crate::limits::TEST_LIMITS.max_zero_width_trun_samples
+        })
+        .expect("parse");
         assert_eq!(p.version, 0, "a non-negative offset keeps version 0");
         assert_eq!(p.samples[0].sample_composition_time_offset, Some(offset));
         assert_eq!(b, p.try_to_bytes().unwrap(), "byte-identical round trip");
@@ -2030,7 +2021,10 @@ mod tests {
         };
         let b = neg.try_to_bytes().expect("serialize v1");
         assert_eq!(b[8], 1, "stays version 1");
-        let p = TrackFragmentRunBox::parse_body(&b[8..]).expect("parse");
+        let p = TrackFragmentRunBox::parse_body_budgeted(&b[8..], &mut {
+            crate::limits::TEST_LIMITS.max_zero_width_trun_samples
+        })
+        .expect("parse");
         assert_eq!(p.samples[0].sample_composition_time_offset, Some(-1));
 
         // A v1 request with an offset past `i32::MAX` cannot be written.
@@ -2074,7 +2068,10 @@ mod tests {
             trailing: Vec::new(),
         };
         let b = trun.try_to_bytes().expect("serialize");
-        let p = TrackFragmentRunBox::parse_body(&b[8..]).expect("parse");
+        let p = TrackFragmentRunBox::parse_body_budgeted(&b[8..], &mut {
+            crate::limits::TEST_LIMITS.max_zero_width_trun_samples
+        })
+        .expect("parse");
         assert_eq!(p.version, 1, "a negative offset forces version 1");
         assert_eq!(p.samples[0].sample_composition_time_offset, Some(-1));
 
@@ -2091,7 +2088,11 @@ mod tests {
             }],
             trailing: Vec::new(),
         };
-        let p = TrackFragmentRunBox::parse_body(&trun.try_to_bytes().unwrap()[8..]).unwrap();
+        let p =
+            TrackFragmentRunBox::parse_body_budgeted(&trun.try_to_bytes().unwrap()[8..], &mut {
+                crate::limits::TEST_LIMITS.max_zero_width_trun_samples
+            })
+            .unwrap();
         assert_eq!(p.version, 0, "a non-negative offset keeps version 0");
     }
 
@@ -2112,7 +2113,10 @@ mod tests {
             trailing: Vec::new(),
         };
         let b = trun.try_to_bytes().expect("serialize");
-        let p = TrackFragmentRunBox::parse_body(&b[8..]).expect("parse");
+        let p = TrackFragmentRunBox::parse_body_budgeted(&b[8..], &mut {
+            crate::limits::TEST_LIMITS.max_zero_width_trun_samples
+        })
+        .expect("parse");
         assert!(p.samples.is_empty());
         assert_eq!(
             p.tr_flags, tr_flags,
@@ -2198,7 +2202,10 @@ mod tests {
             trailing: Vec::new(),
         };
         let b = tr.try_to_bytes().unwrap();
-        let p = TrackFragmentRunBox::parse_body(&b[8..]).unwrap();
+        let p = TrackFragmentRunBox::parse_body_budgeted(&b[8..], &mut {
+            crate::limits::TEST_LIMITS.max_zero_width_trun_samples
+        })
+        .unwrap();
         assert_eq!(p.samples.len(), 2);
         assert_eq!(p.samples[0].sample_size, Some(3933));
         assert_eq!(p.samples[0].sample_composition_time_offset, Some(1024));
@@ -2228,7 +2235,10 @@ mod tests {
         body.extend_from_slice(&0x0A0B_0C0Du32.to_be_bytes()); // sample_flags
         body.extend_from_slice(&0x0001_0203u32.to_be_bytes()); // composition offset
 
-        let run = TrackFragmentRunBox::parse_body(&body).expect("six-field v1 trun");
+        let run = TrackFragmentRunBox::parse_body_budgeted(&body, &mut {
+            crate::limits::TEST_LIMITS.max_zero_width_trun_samples
+        })
+        .expect("six-field v1 trun");
         assert_eq!(run.version, 1);
         assert_eq!(run.tr_flags, flags);
         assert_eq!(run.data_offset, Some(0x1122_3344));
@@ -2248,7 +2258,10 @@ mod tests {
         body.extend_from_slice(&TRUN_SAMPLE_COMPOSITION_TIME_OFFSET_PRESENT.to_be_bytes()[1..]);
         body.extend_from_slice(&1u32.to_be_bytes()); // sample_count
         body.extend_from_slice(&0x0102_0304u32.to_be_bytes()); // composition offset
-        let run = TrackFragmentRunBox::parse_body(&body).expect("v0 composition offset");
+        let run = TrackFragmentRunBox::parse_body_budgeted(&body, &mut {
+            crate::limits::TEST_LIMITS.max_zero_width_trun_samples
+        })
+        .expect("v0 composition offset");
         assert_eq!(run.version, 0);
         assert_eq!(
             run.samples[0].sample_composition_time_offset,
@@ -2313,8 +2326,10 @@ mod tests {
                 body.extend_from_slice(&flags.to_be_bytes()); // version 0, flags
                 body.extend_from_slice(&1u32.to_be_bytes()); // sample_count
                 body.extend_from_slice(&[0x5A; 3][..extra]);
-                let err = TrackFragmentRunBox::parse_body(&body)
-                    .expect_err("a field cut short must be rejected");
+                let err = TrackFragmentRunBox::parse_body_budgeted(&body, &mut {
+                    crate::limits::TEST_LIMITS.max_zero_width_trun_samples
+                })
+                .expect_err("a field cut short must be rejected");
                 assert_eq!(
                     err,
                     Error::BufferTooShort(BufferTooShort::new(8, 4 + extra, what)),
@@ -2403,7 +2418,10 @@ mod tests {
         };
         let traf = TrackFragmentBox::new(tfhd, Some(tfdt), vec![trun]);
         let b = traf.try_to_bytes().unwrap();
-        let p = TrackFragmentBox::parse_body(&b[8..]).unwrap();
+        let p = TrackFragmentBox::parse_body_budgeted(&b[8..], &mut {
+            crate::limits::TEST_LIMITS.max_zero_width_trun_samples
+        })
+        .unwrap();
         assert_eq!(p.tfhd.track_id, TrackId::new(1));
         assert!(p.tfdt.is_some());
         assert_eq!(p.trun.len(), 1);
@@ -2447,7 +2465,10 @@ mod tests {
         let traf = TrackFragmentBox::new(tfhd, Some(tfdt), vec![trun]);
         let moof = MovieFragmentBox::new(mfhd, vec![traf]);
         let b = moof.try_to_bytes().unwrap();
-        let p = MovieFragmentBox::parse_body(&b[8..]).unwrap();
+        let p = MovieFragmentBox::parse_body_budgeted(&b[8..], &mut {
+            crate::limits::TEST_LIMITS.max_zero_width_trun_samples
+        })
+        .unwrap();
         assert_eq!(p.mfhd.sequence_number, 1);
         assert_eq!(p.traf.len(), 1);
         assert_eq!(b, p.try_to_bytes().unwrap());
@@ -2470,7 +2491,10 @@ mod tests {
             0, 0x01, 0x00, 0x00, // version 0, flags = duration-is-empty
             0, 0, 0, 7, // track_ID
         ];
-        let traf = TrackFragmentBox::parse_body(body).expect("trun is optional");
+        let traf = TrackFragmentBox::parse_body_budgeted(body, &mut {
+            crate::limits::TEST_LIMITS.max_zero_width_trun_samples
+        })
+        .expect("trun is optional");
         assert_eq!(traf.tfhd.track_id, TrackId::new(7));
         assert_eq!(traf.tfhd.flags, TFHD_DURATION_IS_EMPTY);
         assert!(traf.trun.is_empty());
@@ -2493,7 +2517,10 @@ mod tests {
             0, 0, 0, 20, b's', b'g', b'p', b'd', 0, 0, 0, 0, b'r', b'o', b'l', b'l', 0, 0, 0, 0, 0,
             0, 0, 16, b't', b'r', b'u', b'n', 0, 0, 0, 0, 0, 0, 0, 0,
         ];
-        let traf = TrackFragmentBox::parse_body(body).expect("parses");
+        let traf = TrackFragmentBox::parse_body_budgeted(body, &mut {
+            crate::limits::TEST_LIMITS.max_zero_width_trun_samples
+        })
+        .expect("parses");
         assert_eq!(traf.tfhd.track_id, TrackId::new(1));
         assert_eq!(traf.trun.len(), 1);
         assert_eq!(traf.order.len(), 3);
@@ -2511,7 +2538,10 @@ mod tests {
             0, 0, 0, 24, b't', b'r', b'a', b'f', // traf
             0, 0, 0, 16, b't', b'f', b'h', b'd', 0, 0, 0, 0, 0, 0, 0, 1,
         ];
-        let moof = MovieFragmentBox::parse_body(body).expect("parses");
+        let moof = MovieFragmentBox::parse_body_budgeted(body, &mut {
+            crate::limits::TEST_LIMITS.max_zero_width_trun_samples
+        })
+        .expect("parses");
         assert_eq!(moof.mfhd.sequence_number, 3);
         assert_eq!(moof.traf.len(), 1);
         assert_eq!(moof.order.len(), 3);
@@ -2528,7 +2558,10 @@ mod tests {
             let (bx, consumed) = parse_box(remaining).unwrap();
             if bx.header.box_type.is(b"moof") {
                 let moof_bytes = &remaining[..consumed];
-                let parsed = MovieFragmentBox::parse_body(bx.body).unwrap();
+                let parsed = MovieFragmentBox::parse_body_budgeted(bx.body, &mut {
+                    crate::limits::TEST_LIMITS.max_zero_width_trun_samples
+                })
+                .unwrap();
                 assert_eq!(parsed.mfhd.sequence_number, 1);
                 assert_eq!(parsed.traf.len(), 2);
                 assert_eq!(parsed.traf[0].tfhd.track_id, TrackId::new(1));

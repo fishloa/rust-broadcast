@@ -53,6 +53,7 @@ use transmux::{CodecConfig, TrackSpec, build_init_segment};
 //   00 03          (ChannelLayout)
 //   00             (flags)
 
+use broadcast_core::ParseWith;
 use test_harness::values::timescale;
 #[rustfmt::skip]
 const DDTS_ORACLE: [u8; DDTS_BODY_LEN] = [
@@ -334,7 +335,11 @@ fn stsd_round_trip_dts_entry() {
             }
             off += sz;
         }
-        MovieBox::parse(found.expect("moov must be present in init")).unwrap()
+        MovieBox::parse_with(
+            found.expect("moov must be present in init"),
+            &test_harness::isobmff_limits(),
+        )
+        .unwrap()
     };
 
     // Navigate to stsd.

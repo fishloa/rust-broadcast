@@ -222,7 +222,8 @@ fn ts_round_trip_recovers_timing_config_and_builds_fmp4() {
 
     for (label, seg) in [("part 1", &seg1), ("part 2", &seg2)] {
         assert!(!seg.is_empty(), "{label} segment non-empty");
-        let issues = validate_media_segment(seg, SegmentOrigin::FromIr);
+        let issues =
+            validate_media_segment(seg, SegmentOrigin::FromIr, &test_harness::isobmff_limits());
         assert!(
             errors(&issues).is_empty(),
             "{label} segment must validate clean: {:?}",

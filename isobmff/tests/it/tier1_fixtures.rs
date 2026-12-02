@@ -7,6 +7,7 @@
 //! the tool version for each file. Every typed box is serialized back and
 //! compared byte-for-byte with the bytes in the fixture.
 
+use broadcast_core::ParseWith;
 use broadcast_core::{Parse, Serialize};
 use isobmff::metadata::{Udta, UdtaChild};
 use isobmff::reader::TrackInfo;
@@ -48,7 +49,7 @@ fn one_child(parent: &[u8], fourcc: [u8; 4]) -> Vec<u8> {
 fn track_description_fixture_carries_elng_kind_and_trgr() {
     let file = test_fixtures::read("mp4/boxes/track-description.mp4");
     let moov = moov_of(&file);
-    let movie = MovieBox::parse(&moov).expect("moov parses");
+    let movie = MovieBox::parse_with(&moov, &test_harness::isobmff_limits()).expect("moov parses");
     assert_eq!(movie.tracks.len(), 2);
 
     let traks = children(&moov, *b"trak");
@@ -69,7 +70,7 @@ fn track_description_fixture_carries_elng_kind_and_trgr() {
 
     // mp4dump: `[kind] size=8+33`; scheme URI and value as written.
     let udta_bytes = one_child(audio_trak, *b"udta");
-    let udta = Udta::parse(&udta_bytes).expect("udta parses");
+    let udta = Udta::parse_with(&udta_bytes, &test_harness::isobmff_limits()).expect("udta parses");
     let kind = udta
         .children
         .iter()
@@ -102,7 +103,7 @@ fn track_description_fixture_carries_elng_kind_and_trgr() {
 fn gpac_ster_group_without_the_flag_word_round_trips() {
     let file = test_fixtures::read("mp4/boxes/track-group-ster.mp4");
     let moov = moov_of(&file);
-    let movie = MovieBox::parse(&moov).expect("moov parses");
+    let movie = MovieBox::parse_with(&moov, &test_harness::isobmff_limits()).expect("moov parses");
     let track = &movie.tracks[0];
     let group = &track.trgr.as_ref().expect("trgr").groups()[0];
     assert_eq!(group.group_type(), *b"ster");
@@ -177,13 +178,14 @@ fn reader_surfaces_the_fragment_subsegment_index() {
 fn chnl_fixture_carries_both_wire_forms_ffmpeg_writes() {
     let file = test_fixtures::read("mp4/boxes/chnl-ipcm.mp4");
     let moov = moov_of(&file);
-    let movie = MovieBox::parse(&moov).expect("moov parses");
+    let movie = MovieBox::parse_with(&moov, &test_harness::isobmff_limits()).expect("moov parses");
     assert_eq!(movie.tracks.len(), 2);
 
     let mut layouts = Vec::new();
     let mut channel_counts = Vec::new();
     for track in &movie.tracks {
-        let info = TrackInfo::from_trak(track).expect("track info");
+        let info =
+            TrackInfo::from_trak(track, &test_harness::isobmff_limits()).expect("track info");
         let entry = info.entries.first().expect("one stsd entry");
         assert_eq!(entry.fourcc, *b"ipcm");
         let chnl = BoxIter::new(&entry.body[AUDIO_ENTRY_CHILDREN_OFFSET..])
@@ -230,11 +232,12 @@ fn chnl_fixture_carries_both_wire_forms_ffmpeg_writes() {
 fn tsel_fixture_is_the_switch_group_mp4box_writes() {
     let file = test_fixtures::read("mp4/boxes/tsel.mp4");
     let moov = moov_of(&file);
-    let movie = MovieBox::parse(&moov).expect("moov parses");
+    let movie = MovieBox::parse_with(&moov, &test_harness::isobmff_limits()).expect("moov parses");
     let traks = children(&moov, *b"trak");
     assert_eq!(movie.tracks.len(), 2);
 
-    let selected = TrackInfo::from_trak(&movie.tracks[0]).expect("track 0");
+    let selected =
+        TrackInfo::from_trak(&movie.tracks[0], &test_harness::isobmff_limits()).expect("track 0");
     let tsel = selected.track_selection.expect("tsel on track 1");
     assert_eq!(tsel.switch_group(), 7);
     assert_eq!(tsel.attributes(), &[*b"cdec", *b"scsz"]);
@@ -243,7 +246,8 @@ fn tsel_fixture_is_the_switch_group_mp4box_writes() {
         one_child(&one_child(&traks[0], *b"udta"), *b"tsel")
     );
 
-    let other = TrackInfo::from_trak(&movie.tracks[1]).expect("track 1");
+    let other =
+        TrackInfo::from_trak(&movie.tracks[1], &test_harness::isobmff_limits()).expect("track 1");
     assert!(
         other.track_selection.is_none(),
         "the second track joins no switch group"
@@ -254,10 +258,11 @@ fn tsel_fixture_is_the_switch_group_mp4box_writes() {
 fn ludt_fixture_carries_apples_track_loudness() {
     let file = test_fixtures::read("mp4/boxes/loudness.m4a");
     let moov = moov_of(&file);
-    let movie = MovieBox::parse(&moov).expect("moov parses");
+    let movie = MovieBox::parse_with(&moov, &test_harness::isobmff_limits()).expect("moov parses");
     assert_eq!(movie.tracks.len(), 1);
 
-    let info = TrackInfo::from_trak(&movie.tracks[0]).expect("track info");
+    let info = TrackInfo::from_trak(&movie.tracks[0], &test_harness::isobmff_limits())
+        .expect("track info");
     let loudness = info.loudness.expect("ludt under trak/udta");
     assert!(loudness.album().is_empty(), "Apple writes only tlou");
     assert_eq!(loudness.track().len(), 1);

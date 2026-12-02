@@ -1619,7 +1619,7 @@ mod largesize_tests {
     use super::*;
     use crate::init_segment::MovieBox;
     use crate::movie_fragment::MovieFragmentBox;
-    use broadcast_core::{Parse, Serialize};
+    use broadcast_core::{ParseWith, Serialize};
 
     const FOUR_GIB: u64 = 1 << 32;
 
@@ -1737,7 +1737,7 @@ mod largesize_tests {
     fn moov_round_trips_through_the_largesize_form() {
         let data = fixture("h264-aac-prog.mp4");
         let orig = top_box(&data, b"moov");
-        let moov = MovieBox::parse(orig).unwrap();
+        let moov = MovieBox::parse_with(orig, &crate::limits::TEST_LIMITS).unwrap();
 
         let forced = {
             let _g = ForceLargesize::on();
@@ -1770,7 +1770,8 @@ mod largesize_tests {
         let (hdlr_large, _) = count_large(&forced, b"hdlr");
         assert!(hdlr_large >= 2, "typed hdlr boxes use largesize");
 
-        let reparsed = MovieBox::parse(&forced).expect("largesize moov parses");
+        let reparsed = MovieBox::parse_with(&forced, &crate::limits::TEST_LIMITS)
+            .expect("largesize moov parses");
         assert_eq!(reparsed, moov, "typed tree identical after largesize trip");
         assert_eq!(
             reparsed.try_to_bytes().unwrap(),
@@ -1784,7 +1785,10 @@ mod largesize_tests {
     fn moof_round_trips_through_the_largesize_form() {
         let data = fixture("h264-aac-frag.mp4");
         let orig = top_box(&data, b"moof");
-        let moof = MovieFragmentBox::parse_body(parse_box(orig).unwrap().0.body).unwrap();
+        let moof = MovieFragmentBox::parse_body_budgeted(parse_box(orig).unwrap().0.body, &mut {
+            crate::limits::TEST_LIMITS.max_zero_width_trun_samples
+        })
+        .unwrap();
         let forced = {
             let _g = ForceLargesize::on();
             moof.try_to_bytes().unwrap()
@@ -1794,7 +1798,10 @@ mod largesize_tests {
             let (large, all) = count_large(&forced, cc);
             assert!(all > 0 && large == all, "{cc:?}: {large}/{all}");
         }
-        let reparsed = MovieFragmentBox::parse_body(parse_box(&forced).unwrap().0.body)
+        let reparsed =
+            MovieFragmentBox::parse_body_budgeted(parse_box(&forced).unwrap().0.body, &mut {
+                crate::limits::TEST_LIMITS.max_zero_width_trun_samples
+            })
             .expect("largesize moof parses");
         assert_eq!(reparsed, moof);
         assert_eq!(reparsed.try_to_bytes().unwrap(), orig);
@@ -1831,14 +1838,15 @@ mod largesize_tests {
                 continue;
             };
             checked += 1;
-            let moov = MovieBox::parse(orig).unwrap_or_else(|e| panic!("{rel}: {e}"));
+            let moov = MovieBox::parse_with(orig, &crate::limits::TEST_LIMITS)
+                .unwrap_or_else(|e| panic!("{rel}: {e}"));
             let forced = {
                 let _g = ForceLargesize::on();
                 moov.try_to_bytes().unwrap()
             };
             assert_eq!(&forced[..4], &[0, 0, 0, 1], "{rel}");
-            let reparsed =
-                MovieBox::parse(&forced).unwrap_or_else(|e| panic!("{rel}: largesize: {e}"));
+            let reparsed = MovieBox::parse_with(&forced, &crate::limits::TEST_LIMITS)
+                .unwrap_or_else(|e| panic!("{rel}: largesize: {e}"));
             assert_eq!(reparsed, moov, "{rel}: tree changed through largesize");
             assert_eq!(
                 reparsed.try_to_bytes().unwrap(),
@@ -1870,14 +1878,20 @@ mod largesize_tests {
                 continue;
             };
             checked += 1;
-            let moof = MovieFragmentBox::parse_body(parse_box(orig).unwrap().0.body).unwrap();
+            let moof =
+                MovieFragmentBox::parse_body_budgeted(parse_box(orig).unwrap().0.body, &mut {
+                    crate::limits::TEST_LIMITS.max_zero_width_trun_samples
+                })
+                .unwrap();
             let forced = {
                 let _g = ForceLargesize::on();
                 moof.try_to_bytes().unwrap()
             };
             let body = parse_box(&forced).unwrap().0.body;
-            let reparsed = MovieFragmentBox::parse_body(body)
-                .unwrap_or_else(|e| panic!("{rel}: largesize: {e}"));
+            let reparsed = MovieFragmentBox::parse_body_budgeted(body, &mut {
+                crate::limits::TEST_LIMITS.max_zero_width_trun_samples
+            })
+            .unwrap_or_else(|e| panic!("{rel}: largesize: {e}"));
             assert_eq!(reparsed, moof, "{rel}");
             assert_eq!(reparsed.try_to_bytes().unwrap(), orig, "{rel}");
         }
