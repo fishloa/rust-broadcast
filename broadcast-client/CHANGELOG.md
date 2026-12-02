@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- The `Session` inputs take the clock last, as `Stage::feed` does: `set_wall_clock(unix, now)`, `select_variant(index, now)`, `on_playback_position(position, now)`, `set_rendered_tracks(tracks, now)`, `hint(hint, now)`, `set_credentials(creds, now)`, `select_audio_rendition(index, now)` (was `now` first).
+- `ConnId` keeps its number private: `ConnId::new(n)` and `get()` (the public tuple field is gone).
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - The sources' microsecond timers round a deadline up to the whole microsecond, so a retry never fires before it.
 - `MAX_SERVER_REFUSED_REASON_BYTES` is removed: `bounds::TsHttpBounds::max_refused_reason_bytes` (and `TsHttpConfig::max_refused_reason_bytes`) bounds the `Event::ServerRefused` reason and the RTMP status code. `bounds::TsHttpTimings` gains `min_span` (`TsHttpConfig::min_span`), the floor `with_timeouts` and `clamped` raise timers to; the 1 ms and 2 ms constants are gone (#4583).
