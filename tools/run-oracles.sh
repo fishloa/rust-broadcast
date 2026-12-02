@@ -130,7 +130,8 @@ suite transmux -p transmux "${common[@]}" --test it -- "${nocap[@]}" \
   display_demux display_mux paff_pairing progressive uuid_child_roundtrip \
   dash_mpd fmp4_frag_layouts hdr10plus
 suite isobmff -p isobmff "${common[@]}" --test it -- "${nocap[@]}" \
-  ffprobe_agreement quicktime_write writer_fragmented container_child_order
+  ffprobe_agreement quicktime_write writer_fragmented container_child_order \
+  schm_tenc_and_senc_fields
 suite mpeg-ts -p mpeg-ts "${common[@]}" --tests -- "${nocap[@]}"
 suite ts-fix -p ts-fix "${common[@]}" --tests -- "${nocap[@]}"
 suite ts-remux -p ts-remux "${common[@]}" --tests -- "${nocap[@]}"

@@ -655,3 +655,166 @@ fn the_w3c_common_system_id_pssh_example_round_trips() {
     assert!(parsed.data.is_empty());
     assert_eq!(parsed.to_vec().expect("write"), EXAMPLE);
 }
+
+fn attribute<'a>(line: &'a str, name: &str) -> Option<&'a str> {
+    let key = format!(" {name}=\"");
+    let start = line.find(&key)? + key.len();
+    let end = line[start..].find('"')?;
+    Some(&line[start..start + end])
+}
+
+fn hex_of(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02X}")).collect()
+}
+
+/// Our parse of the `schm`, `tenc` and the first `senc` entry of every tool
+/// file agrees field by field with two other readers' dumps: Bento4 `mp4dump`
+/// (JSON) and GPAC `MP4Box -diso` (XML). A tool that is not installed skips
+/// its half loudly; `REQUIRE_EXTERNAL_TOOLS` makes that a failure.
+#[test]
+fn schm_tenc_and_senc_fields_agree_with_the_mp4dump_and_mp4box_dumps() {
+    let dump =
+        test_fixtures::process::require_tool_lenient("mp4dump", "--version", "REQUIRE_MP4DUMP");
+    let diso = test_fixtures::process::require_tool("MP4Box", "-version", "REQUIRE_MP4BOX");
+    if !(dump || diso) {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("cenc_dump_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    for path in interop_files() {
+        let data = std::fs::read(&path).expect("read");
+        let name = path.display().to_string();
+        let Some(schm_bytes) = boxes_named(&data, b"schm").first().copied() else {
+            continue;
+        };
+        let flags = u32::from_be_bytes([0, schm_bytes[9], schm_bytes[10], schm_bytes[11]]);
+        let schm =
+            SchemeTypeBox::parse_body(&schm_bytes[12..], schm_bytes[8], flags).expect("schm");
+        let Some(tenc_bytes) = boxes_named(&data, b"tenc").first().copied() else {
+            continue;
+        };
+        let tenc = TrackEncryptionBox::parse_box(tenc_bytes).expect("tenc");
+        let scheme = String::from_utf8(schm.scheme_type.to_vec()).expect("scheme");
+        let kid = hex_of(&tenc.default_kid);
+
+        if dump {
+            let out = test_fixtures::process::output_bounded(
+                std::process::Command::new(test_fixtures::process::tool("mp4dump"))
+                    .args(["--format", "json", "--verbosity", "3"])
+                    .arg(&path),
+                std::time::Duration::from_secs(60),
+            )
+            .expect("mp4dump");
+            let text = String::from_utf8_lossy(&out.stdout).into_owned();
+            assert!(
+                text.contains(&format!("\"scheme_type\": \"{scheme}\"")),
+                "{name}: scheme"
+            );
+            assert!(
+                text.contains(&format!(
+                    "\"default_Per_Sample_IV_Size\": {}",
+                    tenc.default_per_sample_iv_size
+                )),
+                "{name}: IV size"
+            );
+            let kid_spaced: Vec<String> = kid
+                .as_bytes()
+                .chunks(2)
+                .map(|c| String::from_utf8_lossy(c).to_lowercase())
+                .collect();
+            assert!(
+                text.contains(&format!("\"default_KID\": \"[{}]\"", kid_spaced.join(" "))),
+                "{name}: KID"
+            );
+            if tenc.version == 1 {
+                assert!(
+                    text.contains(&format!(
+                        "\"default_crypt_byte_block\": {}",
+                        tenc.default_crypt_byte_block
+                    )),
+                    "{name}: crypt"
+                );
+                assert!(
+                    text.contains(&format!(
+                        "\"default_skip_byte_block\": {}",
+                        tenc.default_skip_byte_block
+                    )),
+                    "{name}: skip"
+                );
+            }
+        }
+        if diso {
+            let xml = dir.join("dump.xml");
+            let out = test_fixtures::process::output_bounded(
+                std::process::Command::new(test_fixtures::process::tool("MP4Box"))
+                    .arg("-diso")
+                    .arg(&path)
+                    .arg("-out")
+                    .arg(&xml),
+                std::time::Duration::from_secs(60),
+            )
+            .expect("MP4Box");
+            assert!(out.status.success(), "{name}");
+            let text = std::fs::read_to_string(&xml).expect("xml");
+            let tenc_line = text
+                .lines()
+                .find(|line| line.contains("<TrackEncryptionBox"))
+                .unwrap_or_else(|| panic!("{name}: a tenc in the dump"));
+            assert_eq!(
+                attribute(tenc_line, "KID"),
+                Some(format!("0x{kid}").as_str()),
+                "{name}: KID"
+            );
+            assert_eq!(
+                attribute(tenc_line, "isEncrypted").and_then(|v| v.parse::<u8>().ok()),
+                Some(tenc.default_is_protected),
+                "{name}: isEncrypted"
+            );
+            if tenc.default_per_sample_iv_size != 0 {
+                assert_eq!(
+                    attribute(tenc_line, "IV_size").and_then(|v| v.parse::<u8>().ok()),
+                    Some(tenc.default_per_sample_iv_size),
+                    "{name}: IV_size"
+                );
+            }
+            if tenc.version == 1 {
+                assert_eq!(
+                    attribute(tenc_line, "crypt_byte_block").and_then(|v| v.parse::<u8>().ok()),
+                    Some(tenc.default_crypt_byte_block),
+                    "{name}: crypt"
+                );
+                assert_eq!(
+                    attribute(tenc_line, "skip_byte_block").and_then(|v| v.parse::<u8>().ok()),
+                    Some(tenc.default_skip_byte_block),
+                    "{name}: skip"
+                );
+            }
+            let schm_line = text
+                .lines()
+                .find(|line| line.contains("<SchemeTypeBox"))
+                .unwrap_or_else(|| panic!("{name}: a schm in the dump"));
+            assert_eq!(
+                attribute(schm_line, "scheme_type"),
+                Some(scheme.as_str()),
+                "{name}: scheme"
+            );
+            let senc = boxes_named(&data, b"senc");
+            if !senc.is_empty() && tenc.default_per_sample_iv_size != 0 && !name.contains("mkey") {
+                let entry =
+                    SampleEncryptionBox::parse_box(senc[0], tenc.default_per_sample_iv_size)
+                        .expect("senc");
+                let first = &entry.entries[0];
+                let entry_line = text
+                    .lines()
+                    .find(|line| line.contains("<SampleEncryptionEntry sampleNumber=\"1\""))
+                    .unwrap_or_else(|| panic!("{name}: a senc entry in the dump"));
+                assert_eq!(
+                    attribute(entry_line, "IV"),
+                    Some(format!("0x{}", hex_of(&first.initialization_vector)).as_str()),
+                    "{name}: first IV"
+                );
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
