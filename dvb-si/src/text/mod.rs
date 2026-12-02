@@ -360,7 +360,7 @@ impl core::fmt::Display for LangCode {
 
 impl core::fmt::Debug for LangCode {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(f, "LangCode::new({})", self.as_str())
+        write!(f, "LangCode({})", self.as_str())
     }
 }
 

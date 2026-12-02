@@ -44,7 +44,7 @@ fn lang_code_renders_its_three_bytes() {
     assert_eq!(&*lang, b"fra");
     assert_eq!(lang.as_str(), "fra");
     assert_eq!(format!("{lang}"), "fra");
-    assert_eq!(format!("{lang:?}"), "LangCode::new(fra)");
+    assert_eq!(format!("{lang:?}"), "LangCode(fra)");
 }
 
 /// `DvbText`'s Debug is the decoded string, not the raw selector bytes.

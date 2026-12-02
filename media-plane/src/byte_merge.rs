@@ -932,7 +932,7 @@ mod tests {
         );
         assert_eq!(
             out_of_range,
-            "failover source out of range: primary SourceId::new(0), secondary SourceId::new(9) for 2 sources"
+            "failover source out of range: primary SourceId(0), secondary SourceId(9) for 2 sources"
         );
     }
 }

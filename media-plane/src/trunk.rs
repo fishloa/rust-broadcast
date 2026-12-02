@@ -5621,7 +5621,7 @@ mod tests {
         assert_eq!(resolved[0].event.id, Some(7));
         assert!(
             matches!(resolved[0].anchor, EventAnchor::Media(t) if t.ticks_90khz() == 360_000),
-            "expected MediaTime::from_90khz_ticks(360_000), got {:?}",
+            "expected MediaTime(360_000), got {:?}",
             resolved[0].anchor
         );
     }

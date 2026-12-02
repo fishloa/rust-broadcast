@@ -868,9 +868,7 @@ mod custom_dispatch_driver_backed {
                     break;
                 }
                 if tokio::time::Instant::now() >= deadline {
-                    panic!(
-                        "track_specs for ProgramId::new(0) never populated within hang guard (10 s)"
-                    );
+                    panic!("track_specs for ProgramId(0) never populated within hang guard (10 s)");
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
@@ -882,22 +880,22 @@ mod custom_dispatch_driver_backed {
         assert_eq!(
             specs_p0.len(),
             1,
-            "ProgramId::new(0) must carry its own track spec (track_id=1), not empty: {specs_p0:?}"
+            "ProgramId(0) must carry its own track spec (track_id=1), not empty: {specs_p0:?}"
         );
         assert!(
             specs_p0.iter().any(|s| s.track_id == TrackId::new(1)),
-            "ProgramId::new(0) must name track_id=1 — its assigned track, not the other's: {specs_p0:?}"
+            "ProgramId(0) must name track_id=1 — its assigned track, not the other's: {specs_p0:?}"
         );
 
         assert_eq!(
             specs_p1.len(),
             1,
-            "ProgramId::new(1) must carry its own track spec (track_id=7), not empty — \
+            "ProgramId(1) must carry its own track spec (track_id=7), not empty — \
              a per-ProgramId bug that syncs only SPTS_PROGRAM_ID would leave this empty: {specs_p1:?}"
         );
         assert!(
             specs_p1.iter().any(|s| s.track_id == TrackId::new(7)),
-            "ProgramId::new(1) must name track_id=7 — its assigned track, not the other's: {specs_p1:?}"
+            "ProgramId(1) must name track_id=7 — its assigned track, not the other's: {specs_p1:?}"
         );
 
         // Also verify the SPTS manifest works (the DASH renderer only uses
