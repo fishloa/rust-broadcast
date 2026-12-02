@@ -6,6 +6,11 @@ All notable changes to this crate are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `ebml::ElementIter` no longer repeats an error: after one it is finished (`FusedIterator`), except an element over `max_element_bytes` that the slice holds whole, which is skipped and the walk continues; a header that does not parse, an unknown size and a size past the slice end the walk. A loop that skips errors terminates (#4639).
+- `Reader::seek_to` without Cues takes the Cluster with the latest timestamp not after the target instead of stopping at the first later one: RFC 9559 does not require Clusters in timestamp order (#4622).
+
 ### Added
 
 - `reader::TrackInfo::is_content_encrypted`: whether the track's `ContentEncodings` hold a `ContentEncryption` (#4599).

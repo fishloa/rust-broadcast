@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Tests cover the checked-width refusal of `hvcC` `bit_depth_chroma_minus8`, `tenc` crypt/skip blocks, Dolby Vision profile and level, and `ddts` fields (#4622).
+
 ### Added
 
 - `plan::MovieShell::leading_mdats` records the whole `mdat` boxes of a movie that is not fragmented that sit directly before the `mdat` holding its first chunk (no chunk addresses them); `Layout::with_leading_mdats` and `ProgressiveWriter::leading_mdats` write them back, so a rewrite is byte-identical (#4593).

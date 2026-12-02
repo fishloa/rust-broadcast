@@ -35,6 +35,10 @@
 //! - `multimux_dvr_si_errors_total` (`DVR_SI_ERRORS_TOTAL`) — counter, labels
 //!   `route`: an EIT programme change the DVR recorder could not act on (the
 //!   recorder retries it on the next feed; each failed attempt counts).
+//! - `multimux_dvr_archive_read_errors_total`
+//!   (`DVR_ARCHIVE_READ_ERRORS_TOTAL`) — counter, labels `route`: a catch-up
+//!   request answered `500` because an archive period that may hold the
+//!   resource could not be read.
 //! - `multimux_dvr_archive_locked_total` (`DVR_ARCHIVE_LOCKED_TOTAL`),
 //!   `multimux_dvr_gap_segments_total` (`DVR_GAP_SEGMENTS_TOTAL`) and
 //!   `multimux_dvr_predecessor_flush_failed_total`
@@ -123,6 +127,11 @@ pub(crate) const DVR_PIN_REARMED_TOTAL: &str = "multimux_dvr_pin_rearmed_total";
 /// roll that errored); the recorder keeps the change and retries it on the
 /// next feed, and every failed attempt counts. Labels: `route`.
 pub(crate) const DVR_SI_ERRORS_TOTAL: &str = "multimux_dvr_si_errors_total";
+
+/// Counter: catch-up requests answered `500` because an archive period that
+/// may hold the resource could not be read (an I/O failure or a rejected
+/// playlist), as opposed to a resource that is absent. Labels: `route`.
+pub(crate) const DVR_ARCHIVE_READ_ERRORS_TOTAL: &str = "multimux_dvr_archive_read_errors_total";
 
 /// Counter: total times a route's DVR recorder was abandoned because a panic
 /// during persist left its multi-step state suspect — continuing to persist

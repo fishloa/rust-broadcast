@@ -1441,18 +1441,24 @@ impl FsArchive {
     /// The archived segment numbered `seq`, if any. Newest periods are tried
     /// first, so a recent segment reads no older playlist.
     ///
-    /// `None` means every period was read and none holds `seq`. A period
-    /// whose playlist cannot be read or is not a valid archive period may
-    /// hold it, so when no readable period does, that period's error is
-    /// returned instead; only a period that vanished between the listing and
-    /// the read (evicted) is skipped.
+    /// A lookup has three outcomes. `Ok(Some(_))`: found. `Ok(None)`: `seq`
+    /// is provably in no period, so it is above every readable period and
+    /// above the upper bound of every period whose playlist is rejected (the
+    /// floor [`SeqFloor::repair`] rebuilds for it; sequence numbers rise with
+    /// the period number, so a number above that bound was never in it).
+    /// `Err`: some period whose playlist cannot be read, or whose damage
+    /// leaves no provable bound, may hold `seq`. A period that vanished
+    /// between the listing and the read (evicted) is skipped.
+    ///
+    /// A damaged period therefore never makes a number that was never in it
+    /// unreachable: a live tail above the repaired floor is `Ok(None)`.
     ///
     /// # Errors
     ///
-    /// As [`Self::scan`], and [`ReadError::Playlist`] as [`Self::period`] for
-    /// the newest unreadable period when no readable one holds `seq`.
+    /// As [`Self::scan`], and the newest unreadable period's error when no
+    /// readable period holds `seq` and that period may.
     pub fn find(&self, seq: SegmentSeq) -> Result<Option<ArchivedSegment>, ReadError> {
-        let mut unreadable = None;
+        let mut unreadable: Option<ReadError> = None;
         for period in self.periods()?.into_iter().rev() {
             match self.period(period) {
                 Ok(playlist) => {
@@ -1461,13 +1467,25 @@ impl FsArchive {
                     }
                 }
                 Err(PlaylistError::NotFound) => {}
-                Err(error) => {
-                    unreadable.get_or_insert(error);
+                Err(error @ (PlaylistError::Io { .. } | PlaylistError::TooLarge { .. })) => {
+                    unreadable.get_or_insert(error.into());
                 }
+                Err(error) => match self.repaired_floor(period, error) {
+                    Ok(SeqFloor { floor, repair }) => {
+                        if let Some(repair) = repair
+                            && floor.is_none_or(|bound| seq <= bound)
+                        {
+                            unreadable.get_or_insert(repair.cause.into());
+                        }
+                    }
+                    Err(error) => {
+                        unreadable.get_or_insert(error);
+                    }
+                },
             }
         }
         match unreadable {
-            Some(error) => Err(error.into()),
+            Some(error) => Err(error),
             None => Ok(None),
         }
     }

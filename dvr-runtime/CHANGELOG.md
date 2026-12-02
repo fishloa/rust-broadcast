@@ -6,6 +6,11 @@ All notable changes to this crate are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `FsArchive::find` no longer reports a damaged period's error for a number that was never in it: a period whose playlist is rejected is bounded above by its rebuilt floor, so a number above that bound (the live tail after a restart over damage) is `Ok(None)`, while a number the period may hold, an unreadable period (I/O, oversize) and a damage with no provable bound stay errors. The rule is in `docs/dvr-runtime/DESIGN.md` (#4637).
+- `layout::parse_init_file_name` and the period parse share `broadcast_net::canonical::decimal` (#4622).
+
 ### Breaking
 
 - `FsArchive::seq_floor` returns `fs::SeqFloor { floor, repair }` (was `Option<SegmentSeq>`) and `fs::family_seq_floors` maps each archive to a `SeqFloor`. A rejected newest period no longer fails the floor when one can be shown: it is rebuilt from the longest playlist prefix that parses and the media file (fMP4: the fragment count from box headers; TS: one segment per unindexed byte, an upper bound), never lower than the true last sequence, and reported as `fs::FloorRepair` / `LifecycleEvent::FloorRepaired`. The damaged playlist is left untouched. An unreadable playlist or media file, or a header that cannot be read, still fails (#4626).

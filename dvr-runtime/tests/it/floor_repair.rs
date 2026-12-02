@@ -290,3 +290,41 @@ fn an_unreadable_file_still_fails_the_floor() {
         cleanup(&root);
     }
 }
+
+#[test]
+fn a_damaged_period_only_blocks_the_numbers_it_may_hold() {
+    for container in [ArchiveContainer::Fmp4, ArchiveContainer::Ts] {
+        let (root, _) = repaired(container);
+        let floor = archive(&root, container)
+            .seq_floor()
+            .expect("floor")
+            .floor
+            .expect("some")
+            .value();
+        let find = |root: &Path, seq: u32| archive(root, container).find(SegmentSeq::new(seq));
+
+        assert!(
+            matches!(find(&root, 3), Err(ReadError::Playlist(_))),
+            "{container:?}: a number inside the damaged period's range"
+        );
+        assert_eq!(
+            find(&root, floor + 1).expect("above the bound"),
+            None,
+            "{container:?}: the live tail before any new period exists"
+        );
+
+        record(&root, container, u64::from(floor) + 1, 2);
+        let found = find(&root, floor + 1).expect("find").expect("archived");
+        assert_eq!(found.seq.value(), floor + 1, "{container:?}");
+        assert_eq!(
+            find(&root, floor + 3).expect("live tail"),
+            None,
+            "{container:?}: above every period, readable or not"
+        );
+        assert!(
+            matches!(find(&root, 2), Err(ReadError::Playlist(_))),
+            "{container:?}: still inside the damaged range"
+        );
+        cleanup(&root);
+    }
+}

@@ -1,4 +1,5 @@
 mod caps;
+mod element_iter;
 mod ids_drift;
 mod lacing;
 mod limits;

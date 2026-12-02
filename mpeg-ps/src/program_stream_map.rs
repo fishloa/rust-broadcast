@@ -40,6 +40,8 @@ const PSEUDO_DESCRIPTOR_TAG: u8 = 0x01;
 const MARKER_BIT: u8 = 0x80;
 /// 7-bit `elementary_stream_id_extension`.
 const EXTENSION_MASK: u8 = 0x7F;
+/// Width of `elementary_stream_id_extension` (Table 2-41).
+const EXTENSION_BITS: u32 = 7;
 /// Position of the `reserved` bit within the flags byte (Table 2-41).
 const RESERVED_FLAG_SHIFT: u32 = 5;
 /// Width of the `reserved` run before the marker bit (Table 2-41).
@@ -347,9 +349,17 @@ pub(crate) fn program_stream_map_wire_len(data: &[u8]) -> Result<usize> {
 /// Write the elementary-stream loop straight into `out` (exactly the sum of
 /// [`es_entry_len`], checked by the caller), no intermediate owned copies
 /// (audit r14-MPS-O1).
-fn write_es_loop(entries: &[EsMapEntry<'_>], out: &mut [u8]) -> Result<()> {
+fn write_es_loop(entries: &[EsMapEntry<'_>], single_flag: bool, out: &mut [u8]) -> Result<()> {
     let mut at = 0usize;
     for e in entries {
+        let extension_form = e.elementary_stream_id == STREAM_ID_EXTENSION_TRIGGER && !single_flag;
+        if extension_form != e.stream_id_extension.is_some() {
+            return Err(broadcast_core::error::InvalidField::new(
+                "elementary_stream_map.stream_id_extension",
+                "present exactly when elementary_stream_id is 0xFD and single_extension_stream_flag is 0",
+            )
+            .into());
+        }
         let entry_len = es_entry_len(e);
         let dst = &mut out[at..at + entry_len];
         dst[ES_STREAM_TYPE_OFFSET] = e.stream_type;
@@ -370,7 +380,12 @@ fn write_es_loop(entries: &[EsMapEntry<'_>], out: &mut [u8]) -> Result<()> {
                     "elementary_stream_map.pseudo_descriptor_length",
                 )?,
             };
-            dst[c + PSEUDO_EXTENSION_OFFSET] = MARKER_BIT | (ext & EXTENSION_MASK);
+            let ext = broadcast_core::len::fit_bits(
+                u64::from(ext),
+                EXTENSION_BITS,
+                "elementary_stream_map.elementary_stream_id_extension",
+            )? as u8;
+            dst[c + PSEUDO_EXTENSION_OFFSET] = MARKER_BIT | ext;
             c += PSEUDO_DESCRIPTOR_LEN;
         }
         dst[c..].copy_from_slice(e.descriptors.raw());
@@ -469,6 +484,7 @@ impl Serialize for ProgramStreamMap<'_> {
         let es_start = es_len_start + LENGTH_FIELD_LEN;
         write_es_loop(
             &self.elementary_stream_map,
+            self.single_extension_stream_flag,
             &mut buf[es_start..es_start + es_loop_len],
         )?;
 
@@ -502,6 +518,92 @@ mod tests {
             psm.serialize_into(&mut buf),
             Err(Error::FieldOverflow(_))
         ));
+    }
+
+    fn one_entry_map<'a>(
+        single: bool,
+        id: u8,
+        extension: Option<u8>,
+        descriptors: &'a [u8],
+    ) -> ProgramStreamMap<'a> {
+        ProgramStreamMap {
+            current_next_indicator: true,
+            single_extension_stream_flag: single,
+            reserved_flag: Default::default(),
+            reserved_bits: Default::default(),
+            version: 1,
+            program_stream_info: RawDescriptorLoop::new(&[]),
+            elementary_stream_map: vec![EsMapEntry {
+                stream_type: 0x02,
+                elementary_stream_id: id,
+                stream_id_extension: extension,
+                pseudo_descriptor_tag: None,
+                pseudo_descriptor_length: None,
+                descriptors: RawDescriptorLoop::new(descriptors),
+            }],
+            crc: 0,
+        }
+    }
+
+    #[test]
+    fn every_seven_bit_extension_round_trips_and_no_wider_one_is_written() {
+        for extension in 0..=u8::MAX {
+            let psm = one_entry_map(
+                false,
+                STREAM_ID_EXTENSION_TRIGGER,
+                Some(extension),
+                &[0x0A, 0x00],
+            );
+            let mut buf = vec![0u8; psm.serialized_len()];
+            let written = psm.serialize_into(&mut buf);
+            if extension <= EXTENSION_MASK {
+                assert_eq!(written, Ok(buf.len()), "{extension}");
+                let parsed = ProgramStreamMap::parse(&buf).unwrap();
+                assert_eq!(
+                    parsed.elementary_stream_map[0].stream_id_extension,
+                    Some(extension)
+                );
+                let mut again = vec![0u8; parsed.serialized_len()];
+                parsed.serialize_into(&mut again).unwrap();
+                assert_eq!(again, buf, "{extension}");
+            } else {
+                assert!(
+                    matches!(written, Err(Error::FieldOverflow(_))),
+                    "{extension}: {written:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_extension_form_is_written_only_where_parse_reads_it() {
+        let incoherent = [
+            one_entry_map(false, 0xE0, Some(1), &[]),
+            one_entry_map(
+                false,
+                STREAM_ID_EXTENSION_TRIGGER,
+                None,
+                &[0x0A, 0x00, 0x01],
+            ),
+            one_entry_map(true, STREAM_ID_EXTENSION_TRIGGER, Some(1), &[]),
+        ];
+        for psm in &incoherent {
+            let mut buf = vec![0u8; psm.serialized_len()];
+            assert!(
+                matches!(psm.serialize_into(&mut buf), Err(Error::InvalidField(_))),
+                "{:?}",
+                psm.elementary_stream_map
+            );
+        }
+        for psm in [
+            one_entry_map(true, STREAM_ID_EXTENSION_TRIGGER, None, &[0x0A, 0x00]),
+            one_entry_map(false, 0xE0, None, &[0x0A, 0x00]),
+        ] {
+            let mut buf = vec![0u8; psm.serialized_len()];
+            psm.serialize_into(&mut buf).unwrap();
+            let parsed = ProgramStreamMap::parse(&buf).unwrap();
+            assert_eq!(parsed.elementary_stream_map, psm.elementary_stream_map);
+        }
     }
 
     /// Build a valid PSM programmatically and verify round-trip.
