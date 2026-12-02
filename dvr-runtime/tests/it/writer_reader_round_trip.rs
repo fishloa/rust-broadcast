@@ -14,7 +14,7 @@ use dvr_runtime::{ArchiveConfig, ArchiveContainer, ArchiveName, RetentionLimits}
 use media_plane::ids::SegmentSeq;
 use media_plane::trunk::{SegmentEntry, SegmentWriter, Trunk};
 
-use crate::support::{cleanup, config, periods, temp_dir};
+use crate::support::{config, periods, scratch};
 
 use test_harness::values::nz;
 fn trunk() -> Arc<Trunk> {
@@ -56,7 +56,7 @@ fn recorder(
 
 #[test]
 fn fs_recorder_output_reads_back_exactly() {
-    let root = temp_dir("round-trip-fmp4");
+    let root = scratch("round-trip-fmp4");
     let trunk = trunk();
     let writer = trunk.segment_writer().expect("writer");
     let mut config = config(ArchiveContainer::Fmp4, 2, periods(10));
@@ -139,12 +139,11 @@ fn fs_recorder_output_reads_back_exactly() {
     let p0 = std::fs::read_to_string(root.join("cam").join("p0.m3u8")).expect("p0");
     assert!(p0.ends_with("#EXT-X-ENDLIST\n"), "{p0}");
     assert_eq!(p0.matches("#EXT-X-MAP:").count(), 1);
-    cleanup(&root);
 }
 
 #[test]
 fn fs_recorder_ts_periods_read_back_exactly() {
-    let root = temp_dir("round-trip-ts");
+    let root = scratch("round-trip-ts");
     let trunk = trunk();
     let writer = trunk.segment_writer().expect("writer");
     let mut config = config(ArchiveContainer::Ts, 2, periods(10));
@@ -170,12 +169,11 @@ fn fs_recorder_ts_periods_read_back_exactly() {
     assert_eq!(scan.segments[0].period.value(), 0);
     assert_eq!(scan.segments[1].period.value(), 1);
     assert_eq!(scan.segments[1].span.offset, 0);
-    cleanup(&root);
 }
 
 #[test]
 fn a_stale_offset_resyncs_and_the_segment_retries() {
-    let root = temp_dir("stale");
+    let root = scratch("stale");
     let trunk = trunk();
     let writer = trunk.segment_writer().expect("writer");
     let mut config = config(ArchiveContainer::Ts, 2, periods(10));
@@ -212,12 +210,11 @@ fn a_stale_offset_resyncs_and_the_segment_retries() {
     assert_eq!(scan.segments.len(), 2);
     let bytes = archive.read(&scan.segments[1]).expect("read");
     assert_eq!(bytes, Bytes::from(vec![0x22u8; 100]));
-    cleanup(&root);
 }
 
 #[test]
 fn a_partial_playlist_append_truncates_and_retries() {
-    let root = temp_dir("playlist-retry");
+    let root = scratch("playlist-retry");
     let trunk = trunk();
     let writer = trunk.segment_writer().expect("writer");
     let mut config = config(ArchiveContainer::Ts, 2, periods(10));
@@ -252,12 +249,11 @@ fn a_partial_playlist_append_truncates_and_retries() {
     let scan = archive.scan().expect("scan");
     assert_eq!(scan.segments.len(), 2);
     assert_eq!(scan.segments[1].seq, SegmentSeq::new(1));
-    cleanup(&root);
 }
 
 #[test]
 fn a_failed_roll_leaves_the_next_period_starting_with_the_init() {
-    let root = temp_dir("failed-roll");
+    let root = scratch("failed-roll");
     let trunk = trunk();
     let writer = trunk.segment_writer().expect("writer");
     let mut config = config(ArchiveContainer::Fmp4, 2, periods(10));
@@ -305,12 +301,11 @@ fn a_failed_roll_leaves_the_next_period_starting_with_the_init() {
         !root.join("r").join("p2.m4s").exists(),
         "the failed roll consumed no period"
     );
-    cleanup(&root);
 }
 
 #[test]
 fn retention_removes_the_files_from_disk() {
-    let root = temp_dir("retention-files");
+    let root = scratch("retention-files");
     let name = ArchiveName::new("ret").expect("name");
     let retention = RetentionLimits::unset().with_periods(nz(1));
     let base = config(ArchiveContainer::Ts, 2, retention)
@@ -351,13 +346,12 @@ fn retention_removes_the_files_from_disk() {
     assert_eq!(scan.segments[0].seq, SegmentSeq::new(2));
     assert_eq!(scan.segments[1].seq, SegmentSeq::new(3));
     assert!(scan.conflicts.is_empty());
-    cleanup(&root);
 }
 
 #[test]
 fn a_persistently_failing_item_becomes_a_counted_gap() {
     use dvr_runtime::writer::WriterEvent;
-    let root = temp_dir("retry-budget");
+    let root = scratch("retry-budget");
     let trunk = trunk();
     let mut config = config(ArchiveContainer::Ts, 2, periods(10));
     config.period_duration = Some(Duration::from_secs(86400));
@@ -387,14 +381,13 @@ fn a_persistently_failing_item_becomes_a_counted_gap() {
         "{events:?}"
     );
     recorder.poll(Instant::ZERO, None).expect("nothing left");
-    cleanup(&root);
 }
 
 /// The retry budget is the caller's `ArchiveConfig::store_retries`: with
 /// one retry the item is a counted gap after its second failure.
 #[test]
 fn the_retry_budget_is_the_configured_store_retries() {
-    let root = temp_dir("retry-configured");
+    let root = scratch("retry-configured");
     let trunk = trunk();
     let mut config = config(ArchiveContainer::Ts, 2, periods(10));
     config.period_duration = Some(Duration::from_secs(86400));
@@ -421,12 +414,11 @@ fn the_retry_budget_is_the_configured_store_retries() {
     assert_eq!(recorder.writer().counters().gaps, 1);
     recorder.poll(Instant::ZERO, None).expect("nothing left");
     assert!(!root.join("one").join("p0.ts").exists());
-    cleanup(&root);
 }
 
 #[test]
 fn a_store_failure_keeps_the_os_error_it_saw() {
-    let root = temp_dir("io-source");
+    let root = scratch("io-source");
     let trunk = trunk();
     let mut config = config(ArchiveContainer::Ts, 2, periods(10));
     config.period_duration = Some(Duration::from_secs(86400));
@@ -455,5 +447,4 @@ fn a_store_failure_keeps_the_os_error_it_saw() {
         }
         other => panic!("expected an I/O error, got {other:?}"),
     }
-    cleanup(&root);
 }

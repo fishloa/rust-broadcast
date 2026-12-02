@@ -468,6 +468,7 @@ dependencies = [
  "quick-xml",
  "serde",
  "test-alloc",
+ "test-fixtures",
  "thiserror 2.0.21",
 ]
 
@@ -538,7 +539,9 @@ dependencies = [
  "broadcast-hls",
  "jiff",
  "serde",
+ "socket2",
  "thiserror 2.0.21",
+ "tracing",
  "url",
 ]
 
@@ -1243,6 +1246,7 @@ dependencies = [
  "mpeg-ts",
  "rustix",
  "test-alloc",
+ "test-fixtures",
  "thiserror 2.0.21",
 ]
 
@@ -1332,7 +1336,6 @@ dependencies = [
  "test-fixtures",
  "tokio",
  "tokio-util",
- "tracing",
 ]
 
 [[package]]
@@ -2387,7 +2390,6 @@ dependencies = [
  "container-probe",
  "dvb-conformance",
  "dvb-si",
- "dvb-stream",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -2592,7 +2594,6 @@ dependencies = [
  "dash-runtime",
  "dvb-conformance",
  "dvb-si",
- "dvb-stream",
  "dvr-runtime",
  "flate2",
  "futures-util",
@@ -2652,6 +2653,7 @@ version = "0.19.0"
 dependencies = [
  "clap",
  "multimux",
+ "test-fixtures",
  "tokio",
  "tracing-subscriber",
 ]
@@ -5067,6 +5069,7 @@ version = "0.1.0"
 dependencies = [
  "broadcast-core",
  "serde_json",
+ "test-fixtures",
 ]
 
 [[package]]

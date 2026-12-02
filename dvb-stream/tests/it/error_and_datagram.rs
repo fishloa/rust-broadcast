@@ -104,7 +104,7 @@ async fn udp_multicast_stream_does_not_truncate_oversized_datagram() {
     // in one datagram and check all 10 are counted, not just 7.
     let group = Ipv4Addr::new(239, 209, 7, 1);
     let join = MulticastJoin::new(IpAddr::V4(group));
-    let std_socket = match dvb_stream::udp::bind_udp(
+    let std_socket = match broadcast_net::udp_bind::bind_udp(
         SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0)),
         &UdpOptions::new().with_join(join),
     ) {

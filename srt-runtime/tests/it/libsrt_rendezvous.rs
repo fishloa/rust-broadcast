@@ -116,6 +116,7 @@ async fn our_rendezvous_completes_real_handshake_and_data_with_libsrt() {
                     srt_runtime::io::SrtSocketConfig::new(
                         patient_config(),
                         crate::io_support::io_config(),
+                        broadcast_net::net::UdpOptions::new(),
                     )
                     .with_io(patient_io()),
                 ),
@@ -170,7 +171,7 @@ async fn real_libsrt_rendezvous_sender_delivers_data_to_our_rendezvous_side() {
                 Duration::from_secs(60),
                 SrtSocket::rendezvous_from_socket(our_sock, format!("127.0.0.1:{lib_port}")
                         .parse::<SocketAddr>()
-                        .unwrap(), srt_runtime::io::SrtSocketConfig::new(patient_receiving_config(), crate::io_support::io_config()).with_io(patient_io())),
+                        .unwrap(), srt_runtime::io::SrtSocketConfig::new(patient_receiving_config(), crate::io_support::io_config(), broadcast_net::net::UdpOptions::new()).with_io(patient_io())),
             )
             .await
             .unwrap_or_else(|_| panic!("iteration {iteration}: rendezvous never completed"))

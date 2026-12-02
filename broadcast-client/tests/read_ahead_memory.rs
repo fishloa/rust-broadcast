@@ -178,11 +178,7 @@ fn play(
 fn a_big_ts_plays_in_bounded_memory_with_backpressure() {
     let _window = WINDOW.lock().unwrap();
     let honour_pause = std::env::var_os("READ_AHEAD_IGNORE_PAUSE").is_none();
-    let dir = std::env::temp_dir().join(format!(
-        "broadcast-client-read-ahead-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let dir = test_fixtures::process::scratch_dir("broadcast-client-read-ahead");
     let path = dir.join("big.ts");
     let made = test_harness::big_media::write_big_ts(
         &path,
@@ -212,11 +208,7 @@ fn a_big_ts_plays_in_bounded_memory_with_backpressure() {
 fn a_big_ts_plays_in_bounded_memory_with_only_the_byte_cap() {
     let _window = WINDOW.lock().unwrap();
     let honour_pause = std::env::var_os("READ_AHEAD_IGNORE_PAUSE").is_none();
-    let dir = std::env::temp_dir().join(format!(
-        "broadcast-client-read-ahead-bytes-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let dir = test_fixtures::process::scratch_dir("broadcast-client-read-ahead-bytes");
     let path = dir.join("big.ts");
     let made = test_harness::big_media::write_big_ts(
         &path,

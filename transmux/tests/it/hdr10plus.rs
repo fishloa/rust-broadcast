@@ -270,8 +270,7 @@ fn ffprobe_reports_hdr10plus_side_data_on_every_frame_of_our_ts_output() {
     let Some((media, _)) = source_media() else {
         return;
     };
-    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/hdr10plus-ts");
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = test_fixtures::process::scratch_dir("hdr10plus-ts");
     let file = dir.join("out.ts");
     std::fs::write(&file, ts_mux_stage::mux(&media)).unwrap();
     let Some(text) = ffprobe_frames(&file) else {

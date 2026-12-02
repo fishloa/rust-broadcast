@@ -35,7 +35,8 @@ fn soak() -> bool {
 
 #[test]
 fn a_progressive_mp4_remuxed_to_ts_holds_one_window_not_the_file() {
-    let path = std::env::temp_dir().join(format!("transmux-mp4-to-ts-{}.mp4", std::process::id()));
+    let path_scratch = test_fixtures::process::scratch_dir("transmux-mp4-to-ts");
+    let path = path_scratch.join("file.mp4");
     let defaults = BigMp4Options::default();
     let written = write_big_mp4(
         &path,

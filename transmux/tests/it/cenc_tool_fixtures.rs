@@ -282,8 +282,7 @@ fn our_encrypted_files_are_decrypted_by_bento4_gpac_and_ffmpeg() {
     if !(b4 || gp || ff) {
         return;
     }
-    let dir = std::env::temp_dir().join(format!("cenc_tool_live_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("temp dir");
+    let dir = test_fixtures::process::scratch_dir("cenc_tool_live");
     let key_arg = format!("{}:{}", hex(&KID), hex(&KEY));
     for scheme in [
         CencScheme::Cenc,
@@ -368,9 +367,6 @@ fn our_encrypted_files_are_decrypted_by_bento4_gpac_and_ffmpeg() {
                 assert!(plain_samples(&output) == clear, "FFmpeg {label}");
             }
         }
-    }
-    if std::env::var_os("CENC_KEEP").is_none() {
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

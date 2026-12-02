@@ -73,6 +73,7 @@ fn the_caller_plays_a_srt_runtime_listener_stream_exactly() {
                     )
                     .with_latency(Duration::from_millis(u64::from(LOCAL_SRT_LATENCY_MS))),
                     srt_io_config(),
+                    broadcast_net::net::UdpOptions::new(),
                 ),
             )
             .await

@@ -51,13 +51,8 @@ fn input_media() -> Media {
     test_harness::collect::media_from_ts(bytes.as_slice()).expect("demux")
 }
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = test_fixtures::root()
-        .join("../target/timeline-oracle-tmp")
-        .join(name);
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("scratch dir");
-    dir
+fn scratch(name: &str) -> test_fixtures::process::Scratch {
+    test_fixtures::process::scratch_dir(&format!("timeline-oracle-{name}"))
 }
 
 /// ffprobe `start_time` (seconds) per `codec_type` of `path`.

@@ -4,6 +4,7 @@
 
 ### Breaking
 
+- `udp::bind_udp`, `udp::check_udp` and `udp::recv_buffer_size` are deleted: the one applier of `UdpOptions` is `broadcast_net::udp_bind` (feature `socket2`, same names and behaviour; `recv_buffer_size` takes any `AsFd` socket). The `udp` feature enables `broadcast-net/socket2` and no longer depends on `socket2` or `tracing` itself (#4664).
 - `udp::bind_udp` returns a non-blocking `std::net::UdpSocket` instead of a `socket2::Socket`, so a `socket2` release is not a release of this crate; `udp::recv_buffer_size(&UdpSocket)` reads the kernel's `SO_RCVBUF` back.
 - The `resync` module (a re-export of `mpeg_ts::resync` and the TS packet constants) is deleted; use `mpeg_ts::resync` and `mpeg_ts::ts` (#4560).
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403). The `broadcast-common` dependency is removed.

@@ -104,6 +104,11 @@ pub enum OutputKind {
         format: Option<crate::config::PushFormat>,
         #[serde(default)]
         reconnect: Option<broadcast_net::backoff::ReconnectPolicy>,
+        /// Socket options for the push's UDP socket, as sibling keys
+        /// (`recv_buffer_bytes`, `reuse_address`, `reuse_port`); omitted keeps
+        /// every option at the system's value.
+        #[serde(default, flatten)]
+        socket: crate::config::UdpSocketSpec,
     },
     /// Push to a remote RTMP server (client publish). Issue #744.
     #[serde(rename = "rtmp_push")]
@@ -175,11 +180,13 @@ impl std::fmt::Debug for OutputKind {
                 url,
                 format,
                 reconnect,
+                socket,
             } => f
                 .debug_struct("SrtPush")
                 .field("url", &crate::redact::redact_destination(url))
                 .field("format", format)
                 .field("reconnect", reconnect)
+                .field("socket", socket)
                 .finish(),
             OutputKind::RtmpPush {
                 url,
@@ -357,6 +364,7 @@ mod tests {
     fn is_push_is_true_for_exactly_the_push_kinds() {
         let push = |kind: fn(String) -> OutputKind| kind("x://h".to_string()).is_push();
         assert!(push(|url| OutputKind::SrtPush {
+            socket: crate::config::UdpSocketSpec::default(),
             url,
             format: None,
             reconnect: None
@@ -393,6 +401,7 @@ mod tests {
             reconnect: None,
         };
         let srt = OutputKind::SrtPush {
+            socket: crate::config::UdpSocketSpec::default(),
             url: "srt://host:9000?streamid=secret-stream".to_string(),
             format: None,
             reconnect: None,

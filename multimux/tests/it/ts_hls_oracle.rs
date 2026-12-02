@@ -22,7 +22,6 @@
 //! run it on macOS for the genuine check.
 #![cfg(feature = "test-seams")]
 
-use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -155,14 +154,8 @@ async fn serve_ts_hls_until_extinf() -> Served {
     }
 }
 
-fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "multimux-ts-hls-oracle-{tag}-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("create temp dir");
-    dir
+fn fresh_scratch(tag: &str) -> test_fixtures::process::Scratch {
+    test_fixtures::process::scratch_dir(&format!("multimux-ts-hls-oracle-{tag}"))
 }
 
 #[tokio::test]
@@ -208,7 +201,7 @@ async fn ffprobe_recognises_served_segment_as_mpegts() {
     let playlist = served.playlist.clone();
     let client = crate::support::http::client();
 
-    let dir = temp_dir("ffprobe");
+    let dir = fresh_scratch("ffprobe");
     // Write a whole playlist tree the validator can read from disk: the
     // media playlist plus every segment it references.
     let seg_uri = first_segment_uri(&playlist);
@@ -270,7 +263,7 @@ async fn mediastreamvalidator_accepts_served_ts_hls_playlist() {
     let playlist = served.playlist.clone();
     let client = crate::support::http::client();
 
-    let dir = temp_dir("msv");
+    let dir = fresh_scratch("msv");
     std::fs::write(dir.join("media.m3u8"), playlist.as_bytes()).expect("write playlist");
     // Fetch every segment the playlist references so the validator can read
     // the whole tree from disk.

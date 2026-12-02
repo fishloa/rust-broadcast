@@ -30,8 +30,11 @@
 //! Run it with:
 //!
 //! ```text
-//! cargo run -p transmux --example cenc_encrypt --features cenc
+//! cargo run -p transmux --example cenc_encrypt --features cenc -- [output.mp4]
 //! ```
+//!
+//! Without an output path the file goes to a scratch directory that is
+//! removed when the example ends.
 
 /// Size of one bounded read from the input file.
 const READ_BUF: usize = 64 * 1024;
@@ -99,7 +102,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
-    let out_path = std::env::temp_dir().join("transmux_cenc_encrypt_example.mp4");
+    let scratch;
+    let out_path = match std::env::args_os().nth(1) {
+        Some(path) => std::path::PathBuf::from(path),
+        None => {
+            scratch = test_fixtures::process::scratch_dir("transmux-cenc-encrypt-example");
+            scratch.join("encrypted.mp4")
+        }
+    };
     let cfg = EncryptConfig::new(CencScheme::Cbcs, KID, SubsamplePolicy::Video)
         .with_iv(IvGen::Constant(CONSTANT_IV))
         .with_pattern((1, 9));

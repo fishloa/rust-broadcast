@@ -1,7 +1,6 @@
 //! A throw-away `mediamtx` (MIT, an independent RTSP and WebRTC implementation) on ephemeral
 //! loopback ports, killed on drop. Every protocol except the ones a test asks for is off.
 
-use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
@@ -14,7 +13,7 @@ pub struct Mediamtx {
     child: Child,
     pub rtsp_port: u16,
     pub webrtc_port: u16,
-    dir: PathBuf,
+    dir: test_fixtures::process::Scratch,
 }
 
 impl Mediamtx {
@@ -115,8 +114,5 @@ impl Drop for Mediamtx {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        if !std::thread::panicking() {
-            let _ = std::fs::remove_dir_all(&self.dir);
-        }
     }
 }

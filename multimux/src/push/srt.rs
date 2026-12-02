@@ -12,6 +12,8 @@
 use crate::push::PushTransport;
 use srt_runtime::HandshakeConfig;
 use srt_runtime::SrtUrl;
+use std::num::NonZeroU32;
+
 use srt_runtime::io::{SrtSocket, SrtSocketConfig};
 use srt_runtime::url::{SrtMode, UrlRejection};
 
@@ -23,17 +25,28 @@ pub struct SrtTransportConfig {
     /// The SRT handshake configuration used for
     /// [`SrtSocket::connect`](srt_runtime::io::SrtSocket::connect).
     pub srt_config: HandshakeConfig,
+    /// The socket options for the push's UDP socket (`SO_RCVBUF`, reuse). The
+    /// default leaves every option at the system's value.
+    pub udp: broadcast_net::net::UdpOptions,
 }
 
 impl Default for SrtTransportConfig {
     fn default() -> Self {
         Self {
             srt_config: crate::client_defaults::srt_handshake_config(),
+            udp: broadcast_net::net::UdpOptions::new(),
         }
     }
 }
 
 impl SrtTransportConfig {
+    /// Set the socket options for the push's UDP socket.
+    #[must_use]
+    pub fn with_udp(mut self, udp: broadcast_net::net::UdpOptions) -> Self {
+        self.udp = udp;
+        self
+    }
+
     /// Set the SRT handshake configuration.
     #[must_use]
     pub fn with_srt_config(mut self, srt_config: HandshakeConfig) -> Self {
@@ -136,9 +149,21 @@ impl PushTransport for SrtTransport {
         }
         let socket = SrtSocket::connect(
             addr,
-            SrtSocketConfig::new(srt_config, crate::source::srt::io_config()),
+            SrtSocketConfig::new(
+                srt_config,
+                crate::source::srt::io_config(),
+                config.udp.clone(),
+            ),
         )
         .await?;
+        match socket.recv_buffer_size() {
+            Ok(granted) => tracing::info!(
+                recv_buffer_requested = config.udp.recv_buffer_bytes.map(NonZeroU32::get),
+                recv_buffer_granted = granted,
+                "SRT push socket receive buffer"
+            ),
+            Err(e) => tracing::warn!(error = %e, "SRT push socket receive buffer unreadable"),
+        }
         Ok(Self {
             socket: Some(socket),
             ts_mux: crate::push::TsPushMux::new(),
@@ -275,6 +300,7 @@ mod tests {
             SrtSocketConfig::new(
                 crate::client_defaults::srt_handshake_config(),
                 crate::source::srt::io_config(),
+                broadcast_net::net::UdpOptions::new(),
             ),
         )
         .await
@@ -427,6 +453,7 @@ mod tests {
             SrtSocketConfig::new(
                 crate::client_defaults::srt_handshake_config(),
                 crate::source::srt::io_config(),
+                broadcast_net::net::UdpOptions::new(),
             ),
         )
         .await

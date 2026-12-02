@@ -736,7 +736,7 @@ fn check_golden(fixture: &str) {
 /// have written the golden and exited green).
 #[test]
 fn a_smooth_pull_bless_is_refused_under_ci() {
-    let dir = std::env::temp_dir().join(format!("smooth-bless-refused-{}", std::process::id()));
+    let dir = test_fixtures::process::scratch_dir("smooth-bless-refused");
     let out = std::process::Command::new(std::env::current_exe().expect("test binary"))
         .args([
             "smooth_pull::smooth_pull_golden_av",

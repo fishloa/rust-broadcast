@@ -35,7 +35,7 @@ Typical users: an SRT ingest or contribution endpoint (`multimux` builds its SRT
 | `std` | yes | Links the standard library. Without it the crate is `#![no_std]` and needs only `alloc`; the packet codecs and sans-IO engines are fully `no_std`. Also adds `url::SrtUrl`, the typed `srt://` URL (host/port, `streamid`, `latency`, `mode`, `passphrase`), which parses with the `url` crate. |
 | `serde` | no | `Serialize` on the public wire types. |
 | `crypto` | no | `crypto` (AES-CTR, RFC 3394 key wrap, PBKDF2/HMAC-SHA1), `handshake_sm::CryptoConfig` key exchange in the handshake, `km_refresh::KmRefreshDriver` (§6.1.6). Std-only dependencies; secrets are wiped on drop and compared in constant time. |
-| `tokio` | no | `io::SrtSocket` and `io::SrtListener` over UDP (implies `std`): each connection sleeps until its own next deadline, datagrams are `bytes::Bytes`, `io::IoConfig` sets timeouts and `max_datagram`, rendezvous via `SrtSocket::rendezvous`. Randomised ISN and socket id. |
+| `tokio` | no | `io::SrtSocket` and `io::SrtListener` over UDP (implies `std`): each connection sleeps until its own next deadline, datagrams are `bytes::Bytes`, `io::IoConfig` sets timeouts and `max_datagram`, rendezvous via `SrtSocket::rendezvous`, socket options (`SO_RCVBUF`, reuse) from the config's `UdpOptions` and the granted receive buffer from `recv_buffer_size`. Randomised ISN and socket id. |
 
 ## Quick start
 
@@ -113,6 +113,20 @@ assert_eq!(caller.negotiated().unwrap().latency, Duration::from_millis(250));
 ```
 
 Runnable programs: `handshake_loopback` and `arq_loss_recovery` (`cargo run -p srt-runtime --example <name>`).
+
+## Sizing the receive buffer
+
+With the `tokio` feature every `io::SrtSocketConfig` carries a required `broadcast_net::net::UdpOptions` (`SrtSocketConfig::new(handshake, io, udp)`), applied to every socket the adapter binds (`SrtListener::bind`, `SrtSocket::connect`, `connect_from`, `rendezvous`). The library chooses no size: `UdpOptions::new()` says, explicitly, "leave every option at the system's value". A socket you built yourself goes in through `SrtSocket::connect_from_socket` or `rendezvous_from_socket` and keeps the options you gave it.
+
+The kernel holds datagrams in the socket's receive buffer until the adapter reads them, and a datagram that arrives to a full buffer is dropped before this crate sees it. A drop at the tail of a burst cannot even be reported as a gap until a later packet arrives. The buffer therefore has to hold everything that can arrive while the application is not reading:
+
+```text
+receive buffer >= bitrate (bytes per second) x longest time the reader can be late (seconds)
+```
+
+then add headroom for the per-datagram overhead the kernel accounts against the buffer (a small datagram is charged for more than its payload), and for retransmissions arriving on top of the live stream. The longest lateness is the application's own figure: a scheduler pause, a slow consumer or a garbage-collection style stall. Measure it rather than assume it.
+
+The kernel may grant less than was asked (it clamps to a system maximum) or more (Linux doubles the request for its own bookkeeping), so read back the result with `SrtListener::recv_buffer_size` or `SrtSocket::recv_buffer_size` and log it at start-up. If the granted size is below the figure you computed, raise the system maximum (`net.core.rmem_max` on Linux, `kern.ipc.maxsockbuf` on macOS) rather than lowering the bitrate.
 
 ## What is implemented
 

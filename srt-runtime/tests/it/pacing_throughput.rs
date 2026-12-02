@@ -89,7 +89,11 @@ async fn sustained_volume_clears_twice_the_pre_fix_pacing_ceiling() {
         let config = crate::without_tlpktdrop().with_latency(LATENCY);
         let mut listener = SrtListener::bind(
             listener_addr,
-            SrtSocketConfig::new(config.clone(), crate::io_support::io_config()),
+            SrtSocketConfig::new(
+                config.clone(),
+                crate::io_support::io_config(),
+                broadcast_net::net::UdpOptions::new(),
+            ),
         )
         .await
         .expect("listener bind");
@@ -98,7 +102,11 @@ async fn sustained_volume_clears_twice_the_pre_fix_pacing_ceiling() {
         let accept_jh = tokio::spawn(async move { listener.accept().await.expect("accept") });
         let mut caller = SrtSocket::connect(
             bound_addr,
-            SrtSocketConfig::new(config, crate::io_support::io_config()),
+            SrtSocketConfig::new(
+                config,
+                crate::io_support::io_config(),
+                broadcast_net::net::UdpOptions::new(),
+            ),
         )
         .await
         .expect("caller connect");

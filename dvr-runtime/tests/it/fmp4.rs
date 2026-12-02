@@ -26,7 +26,7 @@ use media_plane::trunk::{RetentionClass, Trunk, TrunkConfig};
 use transmux::Container;
 use transmux::pipeline::{Sample, TrackSpec};
 
-use crate::support::{cleanup, temp_dir};
+use crate::support::scratch;
 
 use test_harness::values::nz;
 fn trunk_config() -> TrunkConfig {
@@ -57,7 +57,7 @@ fn load() -> Vec<Source> {
 }
 
 pub struct Fmp4Recording {
-    pub root: std::path::PathBuf,
+    pub root: test_fixtures::process::Scratch,
     pub archive: FsArchive,
     pub periods: Vec<PeriodNum>,
 }
@@ -96,7 +96,7 @@ fn poll(
     recorder.poll(now, None).expect("poll");
 }
 
-pub fn record_into(root: std::path::PathBuf) -> Fmp4Recording {
+pub fn record_into(root: test_fixtures::process::Scratch) -> Fmp4Recording {
     let mut sources = load();
     assert!(sources.len() >= 2, "the fixture carries video and audio");
     let video = sources.remove(0);
@@ -213,7 +213,7 @@ pub fn record_into(root: std::path::PathBuf) -> Fmp4Recording {
 
 #[test]
 fn a_forced_track_change_rolls_to_a_second_period() {
-    let recording = record_into(temp_dir("fmp4"));
+    let recording = record_into(scratch("fmp4"));
     assert!(
         recording.periods.len() >= 2,
         "the init change must roll to another period, got {:?}",
@@ -262,5 +262,4 @@ fn a_forced_track_change_rolls_to_a_second_period() {
         let total = scan.segments.iter().filter(|s| s.period == *period).count();
         assert_eq!(parsed.segments.len(), total);
     }
-    cleanup(&recording.root);
 }

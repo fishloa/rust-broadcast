@@ -26,7 +26,6 @@ broadcast-common = { path = "../broadcast-common", version = "14.0.0", default-f
 broadcast-net = { path = "../broadcast-net", version = "0.1.0", default-features = false }
 broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-features = false }
 mpeg-pes         = { path = "../mpeg-pes", version = "0.10.0", default-features = false }
-dvb-stream       = { path = "../dvb-stream", version = "0.11.0", default-features = false, features = ["udp"], optional = true }
 mpeg-ts          = { path = "../mpeg-ts", version = "0.10.0", default-features = false }
 dvb-si           = { path = "../dvb-si", version = "16.0.0", default-features = false, features = ["ts"] }
 dvb-conformance  = { path = "../dvb-conformance", version = "16.0.0", default-features = false }
@@ -57,13 +56,12 @@ metrics                     = { workspace = true, optional = true }
 metrics-exporter-prometheus = { workspace = true, optional = true }
 # `watch` metrics server (de-hand-roll W1-P, SP2.3 / SP1.6): hyper does the HTTP
 # framing; tokio-util owns the connection tasks and the shutdown token;
-# socket2 binds the UDP socket (`udp`).
+# `broadcast-net`'s `socket2` feature binds the UDP socket (`udp`).
 tokio                       = { version = "1", default-features = false, features = ["rt", "net", "time", "sync", "macros"], optional = true }
 tokio-util                  = { version = "0.7", default-features = false, features = ["rt"], optional = true }
 hyper                       = { version = "1", default-features = false, features = ["server", "http1"], optional = true }
 hyper-util                  = { version = "0.1", default-features = false, features = ["tokio"], optional = true }
 http-body-util              = { version = "0.1", optional = true }
-socket2                     = { workspace = true, optional = true, features = ["all"] }
 
 [features]
 default = ["std"]
@@ -76,7 +74,7 @@ serde   = ["dep:serde", "dep:serde_json"]
 # (metrics facade + Prometheus exporter), `net` (tokio + hyper + socket2 HTTP
 # endpoint) and `cli` (clap binary) all imply `std`.
 metrics = ["std", "dep:metrics", "dep:metrics-exporter-prometheus"]
-net     = ["metrics", "dep:tokio", "dep:tokio-util", "dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:socket2", "dep:dvb-stream"]
+net     = ["metrics", "dep:tokio", "dep:tokio-util", "dep:hyper", "dep:hyper-util", "dep:http-body-util", "broadcast-net/socket2"]
 # The binary: `[[bin]] required-features = ["cli"]`. Opt-in (issue #2634) so a
 # library consumer does not pay for clap/hyper/tokio.
 # Whole-buffer entry points (`run_all`, `Diagnostic::run`, `PmtStreamIndex::from_ts`,
@@ -87,6 +85,7 @@ cli     = ["dep:clap", "dep:container-probe", "std", "net", "serde"]
 
 [dev-dependencies]
 media-doctor = { path = ".", features = ["test-support"] }
+socket2 = { workspace = true }
 test-fixtures = { path = "../test-fixtures" }
 # The bounded-memory MP4 check test generates its 8 GiB fixture at test time.
 test-harness = { path = "../test-harness" }

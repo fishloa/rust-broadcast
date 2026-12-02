@@ -15,6 +15,7 @@ mod io_listener_lifecycle;
 mod io_loopback;
 mod io_loss_recovery;
 mod io_rendezvous;
+mod io_udp_options;
 mod km_refresh;
 mod libsrt_crypto_interop;
 mod libsrt_fixtures;
@@ -119,6 +120,10 @@ mod io_support {
     }
 
     pub fn socket_config() -> SrtSocketConfig {
-        SrtSocketConfig::new(crate::without_tlpktdrop(), io_config())
+        SrtSocketConfig::new(
+            crate::without_tlpktdrop(),
+            io_config(),
+            broadcast_net::net::UdpOptions::new(),
+        )
     }
 }

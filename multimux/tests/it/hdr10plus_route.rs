@@ -125,7 +125,8 @@ async fn every_fmp4_sample_of_the_route_keeps_its_hdr10plus_sei_byte_identical()
         hdr10plus_seis_by_pts(&test_harness::collect::media_from_ts(&bytes).unwrap())
     };
     assert_eq!(source.len(), FRAMES);
-    let file = joined_mp4(&route_app(HDR10PLUS), &scratch("hdr10plus-passthrough")).await;
+    let file_dir = scratch("hdr10plus-passthrough");
+    let file = joined_mp4(&route_app(HDR10PLUS), &file_dir).await;
     let served = test_harness::collect::media_from_mp4(
         &std::fs::read(file).unwrap(),
         test_harness::collect::CollectMode::Seekable,
@@ -156,13 +157,15 @@ async fn ffprobe_reports_hdr10plus_side_data_on_every_frame_of_our_output() {
         );
         return;
     }
-    let with = joined_mp4(&route_app(HDR10PLUS), &scratch("hdr10plus-ffprobe")).await;
+    let with_dir = scratch("hdr10plus-ffprobe");
+    let with = joined_mp4(&route_app(HDR10PLUS), &with_dir).await;
     let text = ffprobe_frames(&with);
     assert_eq!(text.matches("[FRAME]").count(), FRAMES, "{text}");
     assert_eq!(text.matches(HDR10PLUS_SIDE_DATA).count(), FRAMES);
+    let control_dir = scratch("hdr10plus-ffprobe-control");
     let control = joined_mp4(
         &route_app_from(strip_hdr10plus_sei(load(HDR10PLUS))),
-        &scratch("hdr10plus-ffprobe-control"),
+        &control_dir,
     )
     .await;
     let control_text = ffprobe_frames(&control);

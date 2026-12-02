@@ -59,8 +59,7 @@ fn remux_bytes() -> u64 {
 
 #[test]
 fn a_four_gib_matroska_remux_holds_one_block_not_the_stream() {
-    let dir = std::env::temp_dir().join(format!("transmux-mkv-remux-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("create scratch dir");
+    let dir = test_fixtures::process::scratch_dir("transmux-mkv-remux");
     let path = dir.join("big.mkv");
     let target = remux_bytes();
     let source = test_fixtures::path("mkv/h264-aac.mkv");
@@ -155,5 +154,4 @@ fn a_four_gib_matroska_remux_holds_one_block_not_the_stream() {
         out_bytes,
         ThreadCapped::<BUDGET>::peak()
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }

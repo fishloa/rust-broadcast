@@ -92,14 +92,6 @@ impl Drop for Tool {
     }
 }
 
-struct Scratch(PathBuf);
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 fn on_path(name: &str) -> Option<PathBuf> {
     test_fixtures::process::tool_path(name)
 }
@@ -415,12 +407,10 @@ fn run_case(label: &str, reencode_video: Option<&[&str]>, expect_reorder: bool) 
         bail("mediamtx and ffmpeg must both be on PATH");
         return;
     };
-    let dir =
-        Scratch(std::env::temp_dir().join(format!("e2e-mediamtx-rtsp-{}", std::process::id())));
-    fs::create_dir_all(&dir.0).expect("scratch dir");
+    let dir = test_fixtures::process::scratch_dir("e2e-mediamtx-rtsp");
     let port = free_tcp_port();
-    let config = write_config(&dir.0, port);
-    let _server = spawn_quiet(Command::new(mediamtx).arg(&config), &dir.0);
+    let config = write_config(&dir, port);
+    let _server = spawn_quiet(Command::new(mediamtx).arg(&config), &dir);
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -431,7 +421,7 @@ fn run_case(label: &str, reencode_video: Option<&[&str]>, expect_reorder: bool) 
 
     let url = format!("rtsp://127.0.0.1:{port}/{STREAM_PATH}");
     let fixture = test_fixtures::path(FIXTURE);
-    let source = dir.0.join("source.mkv");
+    let source = dir.join("source.mkv");
     let mut encode = Command::new(&ffmpeg);
     encode
         .args(["-v", "error", "-y", "-stream_loop", SOURCE_LOOPS, "-i"])
@@ -449,7 +439,7 @@ fn run_case(label: &str, reencode_video: Option<&[&str]>, expect_reorder: bool) 
         bail("ffmpeg could not build the test source (libx264 missing?)");
         return;
     }
-    let truth_ts = dir.0.join("truth.ts");
+    let truth_ts = dir.join("truth.ts");
     let status = Command::new(&ffmpeg)
         .args(["-v", "error", "-y", "-i"])
         .arg(&source)
@@ -468,7 +458,7 @@ fn run_case(label: &str, reencode_video: Option<&[&str]>, expect_reorder: bool) 
         .arg(&source)
         .args(["-c", "copy", "-f", "rtsp", "-rtsp_transport", "tcp"])
         .arg(&url);
-    let _publisher = spawn_quiet(&mut publisher, &dir.0);
+    let _publisher = spawn_quiet(&mut publisher, &dir);
     thread::sleep(PUBLISHER_WARMUP);
 
     let started = Instant::now();

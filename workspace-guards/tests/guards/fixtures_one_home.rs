@@ -451,27 +451,23 @@ fn detector_bites_third_party_copy() {
 
 #[test]
 fn detector_bites_fixture_topic_dir() {
-    let tmp = std::env::temp_dir().join("fixtures_one_home_bite_topic");
-    let _ = fs::remove_dir_all(&tmp);
+    let tmp = test_fixtures::process::scratch_dir("fixtures_one_home_bite_topic");
     fs::create_dir_all(tmp.join("fixtures/ts")).unwrap();
     fs::create_dir_all(tmp.join("fixtures/transmux")).unwrap();
     fs::create_dir_all(tmp.join("private/fixtures/csa")).unwrap();
     let bad = scan_fixture_topic_dirs(&tmp);
     assert_eq!(bad, ["fixtures/transmux", "private/fixtures/csa"]);
-    let _ = fs::remove_dir_all(&tmp);
 }
 
 #[test]
 fn detector_bites_tests_golden_path() {
-    let tmp = std::env::temp_dir().join("fixtures_one_home_bite_golden");
-    let _ = fs::remove_dir_all(&tmp);
+    let tmp = test_fixtures::process::scratch_dir("fixtures_one_home_bite_golden");
     fs::create_dir_all(tmp.join("foo/tests/golden")).unwrap();
     fs::write(tmp.join("foo/tests/golden/x.txt"), b"x").unwrap();
     fs::create_dir_all(tmp.join("fixtures/golden/hls")).unwrap();
     fs::write(tmp.join("fixtures/golden/hls/y.txt"), b"y").unwrap();
     let bad = scan_tests_golden_paths(&tmp);
     assert_eq!(bad, ["foo/tests/golden/x.txt"]);
-    let _ = fs::remove_dir_all(&tmp);
 }
 
 #[test]
@@ -484,32 +480,27 @@ fn table_covers_every_workspace_member() {
 
 #[test]
 fn detector_bites_tests_fixtures_dir() {
-    let tmp = std::env::temp_dir().join("fixtures_one_home_bite1");
-    let _ = fs::remove_dir_all(&tmp);
+    let tmp = test_fixtures::process::scratch_dir("fixtures_one_home_bite1");
     let dir = tmp.join("foo/tests/fixtures");
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("x.bin"), b"x").unwrap();
     let bad = scan_tests_fixtures_dirs(&tmp);
     assert_eq!(bad.len(), 1);
     assert!(bad[0].contains("tests/fixtures"));
-    let _ = fs::remove_dir_all(&tmp);
 }
 
 #[test]
 fn detector_bites_dot_test_streams() {
-    let tmp = std::env::temp_dir().join("fixtures_one_home_bite2");
-    let _ = fs::remove_dir_all(&tmp);
+    let tmp = test_fixtures::process::scratch_dir("fixtures_one_home_bite2");
     fs::create_dir_all(tmp.join("foo/src")).unwrap();
     fs::write(tmp.join("foo/src/lib.rs"), "let x = \".test-streams\";").unwrap();
     let bad = scan_dot_test_streams(&tmp);
     assert_eq!(bad.len(), 1);
-    let _ = fs::remove_dir_all(&tmp);
 }
 
 #[test]
 fn detector_bites_include_bytes_fixtures() {
-    let tmp = std::env::temp_dir().join("fixtures_one_home_bite3");
-    let _ = fs::remove_dir_all(&tmp);
+    let tmp = test_fixtures::process::scratch_dir("fixtures_one_home_bite3");
     fs::create_dir_all(tmp.join("foo/src")).unwrap();
     fs::write(
         tmp.join("foo/src/lib.rs"),
@@ -518,13 +509,11 @@ fn detector_bites_include_bytes_fixtures() {
     .unwrap();
     let bad = scan_include_bytes_fixtures(&tmp);
     assert_eq!(bad.len(), 1);
-    let _ = fs::remove_dir_all(&tmp);
 }
 
 #[test]
 fn detector_bites_concat_manifest_fixtures() {
-    let tmp = std::env::temp_dir().join("fixtures_one_home_bite5");
-    let _ = fs::remove_dir_all(&tmp);
+    let tmp = test_fixtures::process::scratch_dir("fixtures_one_home_bite5");
     fs::create_dir_all(tmp.join("foo/src")).unwrap();
     fs::write(
         tmp.join("foo/src/lib.rs"),
@@ -541,13 +530,11 @@ fn detector_bites_concat_manifest_fixtures() {
     .unwrap();
     let bad = scan_handbuilt_fixture_paths(&tmp);
     assert_eq!(bad.len(), 1);
-    let _ = fs::remove_dir_all(&tmp);
 }
 
 #[test]
 fn detector_bites_join_tests_fixtures() {
-    let tmp = std::env::temp_dir().join("fixtures_one_home_bite6");
-    let _ = fs::remove_dir_all(&tmp);
+    let tmp = test_fixtures::process::scratch_dir("fixtures_one_home_bite6");
     fs::create_dir_all(tmp.join("foo/src")).unwrap();
     fs::write(
         tmp.join("foo/src/lib.rs"),
@@ -561,13 +548,11 @@ fn detector_bites_join_tests_fixtures() {
     .unwrap();
     let bad = scan_handbuilt_fixture_paths(&tmp);
     assert_eq!(bad.len(), 1);
-    let _ = fs::remove_dir_all(&tmp);
 }
 
 #[test]
 fn detector_bites_join_fixtures() {
-    let tmp = std::env::temp_dir().join("fixtures_one_home_bite7");
-    let _ = fs::remove_dir_all(&tmp);
+    let tmp = test_fixtures::process::scratch_dir("fixtures_one_home_bite7");
     fs::create_dir_all(tmp.join("foo/src")).unwrap();
     fs::write(
         tmp.join("foo/src/lib.rs"),
@@ -576,13 +561,11 @@ fn detector_bites_join_fixtures() {
     .unwrap();
     let bad = scan_handbuilt_fixture_paths(&tmp);
     assert_eq!(bad.len(), 1);
-    let _ = fs::remove_dir_all(&tmp);
 }
 
 #[test]
 fn detector_ignores_clean_include_bytes() {
-    let tmp = std::env::temp_dir().join("fixtures_one_home_bite4");
-    let _ = fs::remove_dir_all(&tmp);
+    let tmp = test_fixtures::process::scratch_dir("fixtures_one_home_bite4");
     fs::create_dir_all(tmp.join("foo/src")).unwrap();
     fs::write(
         tmp.join("foo/src/lib.rs"),
@@ -591,5 +574,4 @@ fn detector_ignores_clean_include_bytes() {
     .unwrap();
     let bad = scan_include_bytes_fixtures(&tmp);
     assert!(bad.is_empty());
-    let _ = fs::remove_dir_all(&tmp);
 }

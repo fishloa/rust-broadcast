@@ -5,7 +5,7 @@
 
 use std::fs::File;
 use std::io::{Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use dvr_runtime::fs::FsArchive;
 use dvr_runtime::layout;
@@ -39,7 +39,7 @@ const RECOVERED_BOXES: usize = FRAGMENTS as usize + 1;
 
 #[test]
 fn recovering_a_large_period_reads_only_headers() {
-    let root = temp_dir("recover-memory");
+    let root = scratch("recover-memory");
     let name = ArchiveName::new("large").expect("name");
     let dir = layout::route_dir(&root, &name);
     std::fs::create_dir_all(&dir).expect("route dir");
@@ -72,8 +72,6 @@ fn recovering_a_large_period_reads_only_headers() {
         expected.push((init_len + index * FRAGMENT_BYTES, FRAGMENT_BYTES));
     }
     assert_eq!(spans(&recovered), expected);
-
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 fn spans(boxes: &[RecoveredBox]) -> Vec<(u64, u64)> {
@@ -123,23 +121,6 @@ fn boxed(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
     bytes
 }
 
-fn temp_dir(tag: &str) -> PathBuf {
-    let base = match std::env::var_os("CARGO_TARGET_DIR") {
-        Some(dir) if Path::new(&dir).is_absolute() => PathBuf::from(dir),
-        Some(dir) => PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join(dir),
-        None => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target"),
-    };
-    let dir = base.join("dvr-runtime-tests").join(format!(
-        "{tag}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_nanos())
-            .unwrap_or(0)
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("scratch dir");
-    dir
+fn scratch(tag: &str) -> test_fixtures::process::Scratch {
+    test_fixtures::process::scratch_dir(&format!("dvr-runtime-{tag}"))
 }

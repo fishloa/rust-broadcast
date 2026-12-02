@@ -187,6 +187,7 @@ async fn push_over_srt(media: &Media, samples: &[(usize, Sample)]) -> (Vec<u8>, 
         SrtSocketConfig::new(
             multimux::client_defaults::srt_handshake_config(),
             srt_io_config(),
+            broadcast_net::net::UdpOptions::new(),
         ),
     )
     .await
