@@ -511,7 +511,7 @@ pub const TABLE: &[Crate] = &[
                 DEBT,
             ),
             (
-                "src/rtp_stream.rs",
+                "src/dts_derive.rs",
                 "pub(crate) const MAX_REORDER_DEPTH: usize = 16;",
                 DEBT,
             ),
