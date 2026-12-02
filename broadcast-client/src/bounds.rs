@@ -121,6 +121,9 @@ pub struct RtmpPlayBounds {
     pub window_ack_size: u32,
     /// Playback buffer length announced before `play` (§6.7 SetBufferLength).
     pub play_buffer: Duration,
+    /// Most bytes the FLV demuxer examines per feed looking for a tag chain
+    /// behind a damaged header.
+    pub flv_max_resync_bytes: core::num::NonZeroUsize,
 }
 
 /// The per-source parts of a [`crate::Config`], each built from its own groups.

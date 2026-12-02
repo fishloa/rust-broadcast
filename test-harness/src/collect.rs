@@ -748,7 +748,7 @@ pub fn media_from_flv_with_policy(
     chunk: usize,
     policy: broadcast_core::damage::DamagePolicy,
 ) -> Result<Collected, transmux::flv::FlvError> {
-    let mut demux = StreamingFlvDemux::new(amf0_limits()).with_damage_policy(policy);
+    let mut demux = StreamingFlvDemux::new(flv_demux_limits()).with_damage_policy(policy);
     for piece in bytes.chunks(chunk.max(1)) {
         demux.feed(piece)?;
     }
@@ -1659,6 +1659,10 @@ pub const fn amf0_limits() -> rtmp_runtime::amf0::Amf0Limits {
     }
 }
 
+pub const fn flv_demux_limits() -> transmux::FlvDemuxLimits {
+    transmux::FlvDemuxLimits::new(amf0_limits(), FLV_MAX_RESYNC_BYTES)
+}
+
 pub const fn rtmp_chunk_limits() -> rtmp_runtime::chunk::ChunkLimits {
     rtmp_runtime::chunk::ChunkLimits {
         max_chunk_size: RTMP_MAX_CHUNK_SIZE,
@@ -1700,6 +1704,7 @@ const RTMP_CHUNK_SIZE: u32 = 4096;
 const RTMP_WINDOW_ACK_SIZE: u32 = 2_500_000;
 const RTMP_PEER_BANDWIDTH: u32 = 2_500_000;
 const RTMP_PLAY_BUFFER: core::time::Duration = core::time::Duration::from_secs(3);
+const FLV_MAX_RESYNC_BYTES: core::num::NonZeroUsize = core::num::NonZeroUsize::MAX;
 const AMF0_MAX_DEPTH: usize = 32;
 const AMF0_MAX_VALUES: usize = 4096;
 const RTMP_MAX_CHUNK_SIZE: u32 = 16 * 1024 * 1024;

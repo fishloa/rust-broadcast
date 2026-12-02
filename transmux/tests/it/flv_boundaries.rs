@@ -422,7 +422,7 @@ fn a_nine_byte_header_alone_is_a_tag_short_read() {
 fn a_bad_signature_is_reported_with_its_bytes() {
     let mut bytes = flv_prefix();
     bytes[..3].copy_from_slice(b"XYZ");
-    let mut demux = transmux::StreamingFlvDemux::strict(test_harness::amf0_limits());
+    let mut demux = transmux::StreamingFlvDemux::strict(test_harness::flv_demux_limits());
     assert_eq!(
         demux.feed(&bytes).unwrap_err(),
         FlvError::BadSignature(*b"XYZ")
@@ -447,7 +447,7 @@ fn a_header_data_offset_past_the_buffer_is_a_short_read() {
 fn a_header_data_offset_below_the_header_is_named() {
     let mut bytes = flv_prefix();
     bytes[5..9].copy_from_slice(&4u32.to_be_bytes());
-    let mut demux = transmux::StreamingFlvDemux::strict(test_harness::amf0_limits());
+    let mut demux = transmux::StreamingFlvDemux::strict(test_harness::flv_demux_limits());
     assert_eq!(
         demux.feed(&bytes).unwrap_err(),
         FlvError::Header(rtmp_runtime::RtmpError::malformed("FLV header DataOffset"))

@@ -1906,6 +1906,17 @@ const CLI_AMF0_LIMITS: rtmp_runtime::amf0::Amf0Limits = rtmp_runtime::amf0::Amf0
     max_values: 4096,
 };
 
+/// The most bytes the CLI examines per feed looking for a tag chain behind a
+/// damaged FLV header: 1 MiB.
+const CLI_FLV_MAX_RESYNC_BYTES: core::num::NonZeroUsize =
+    match core::num::NonZeroUsize::new(1 << 20) {
+        Some(bytes) => bytes,
+        None => core::num::NonZeroUsize::MIN,
+    };
+/// The bounds the CLI's FLV demuxer runs under.
+const CLI_FLV_LIMITS: crate::FlvDemuxLimits =
+    crate::FlvDemuxLimits::new(CLI_AMF0_LIMITS, CLI_FLV_MAX_RESYNC_BYTES);
+
 /// The CLI's PES unit ceiling for a Transport Stream: 64 MiB, the figure the
 /// Program Stream path already holds one access unit to.
 const CLI_TS_MAX_PES_UNIT_BYTES: core::num::NonZeroUsize =
@@ -2074,7 +2085,7 @@ fn drive_seekable<R: Read + Seek>(
             Ok(())
         }
         Container::Flv => {
-            let mut demux = StreamingFlvDemux::new(CLI_AMF0_LIMITS);
+            let mut demux = StreamingFlvDemux::new(CLI_FLV_LIMITS);
             loop {
                 let read = reader.read(&mut buf)?;
                 if read == 0 {
@@ -2184,7 +2195,7 @@ fn drive_forward<R: Read>(
             Ok(())
         }
         Container::Flv => {
-            let mut demux = StreamingFlvDemux::new(CLI_AMF0_LIMITS);
+            let mut demux = StreamingFlvDemux::new(CLI_FLV_LIMITS);
             loop {
                 let read = reader.read(&mut buf)?;
                 if read == 0 {

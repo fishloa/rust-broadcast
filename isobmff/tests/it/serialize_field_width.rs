@@ -55,6 +55,7 @@ fn flac_refuses_a_block_type_wider_than_seven_bits() {
 #[test]
 fn tenc_refuses_a_crypt_or_skip_block_wider_than_a_nibble() {
     let base = TrackEncryptionBox {
+        wire: Default::default(),
         version: 1,
         default_crypt_byte_block: 1,
         default_skip_byte_block: 9,

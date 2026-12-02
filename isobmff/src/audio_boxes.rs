@@ -901,13 +901,13 @@ impl DownMixInstruction {
         &self.coefficients
     }
 
-    fn coefficient_bits(&self, version: u8) -> u32 {
+    fn coefficient_bits(&self, version: u8) -> usize {
         let per = if version == 0 {
             DMIX_COEFF_V0_BITS
         } else {
             DMIX_COEFF_V1_BITS
         };
-        per * u32::from(self.target_channel_count)
+        per as usize * self.coefficients.len()
     }
 }
 
@@ -916,7 +916,9 @@ impl DownMixInstruction {
 /// `baseChannelCount` is not carried in the box (it comes from the audio
 /// sample entry / `chnl` layout), so parsing a box whose coefficients are
 /// out of stream requires it: use
-/// [`DownMixInstructionsBox::parse_body_with_base_channel_count`].
+/// [`DownMixInstructionsBox::parse_body_with_base_channel_count`]. A box parsed
+/// without it (`Parse::parse`) is refused when an instruction's coefficients
+/// are out of stream, since their count cannot be known.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
@@ -972,6 +974,10 @@ impl DownMixInstructionsBox {
     /// Parse the payload after the 8-byte box header, given the sample entry's
     /// `baseChannelCount`.
     pub fn parse_body_with_base_channel_count(body: &[u8], base: u8) -> Result<Self> {
+        Self::parse_body_inner(body, Some(base))
+    }
+
+    fn parse_body_inner(body: &[u8], base: Option<u8>) -> Result<Self> {
         need_in(body, FULLBOX_EXTRA_SIZE, "dmix body")?;
         let version = body[0];
         let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
@@ -1005,6 +1011,11 @@ impl DownMixInstructionsBox {
                 coefficients: Vec::new(),
             };
             if !in_stream {
+                let Some(base) = base.or((target_channel_count == 0).then_some(0)) else {
+                    return Err(invalid(
+                        "dmix coefficients out of stream need the sample entry's baseChannelCount",
+                    ));
+                };
                 if version == 0 {
                     let total = usize::from(target_channel_count) * usize::from(base);
                     for _ in 0..total {
@@ -1048,7 +1059,7 @@ impl<'a> Parse<'a> for DownMixInstructionsBox {
             return Err(invalid("expected dmix"));
         }
         let body = crate::box_types::box_body(bytes, FULLBOX_EXTRA_SIZE, "dmix box")?;
-        Self::parse_body_with_base_channel_count(body, 0)
+        Self::parse_body_inner(body, None)
     }
 }
 
@@ -1069,12 +1080,11 @@ impl Serialize for DownMixInstructionsBox {
                 + DMIX_ID_BITS as usize;
             if self.version != 0 {
                 if !instruction.in_stream {
-                    bits += DMIX_OFFSET_BITS as usize
-                        + instruction.coefficient_bits(self.version) as usize;
+                    bits += DMIX_OFFSET_BITS as usize + instruction.coefficient_bits(self.version);
                     bits = round_up(bits, BITS_PER_BYTE);
                 }
             } else if !instruction.in_stream {
-                bits += instruction.coefficient_bits(self.version) as usize;
+                bits += instruction.coefficient_bits(self.version);
             }
         }
         box_len(
@@ -1380,6 +1390,8 @@ pub struct LoudnessBaseBox {
     entries: Vec<LoudnessEntry>,
     #[cfg_attr(feature = "serde", serde(skip))]
     reserved: ReservedRuns,
+    #[cfg_attr(feature = "serde", serde(skip))]
+    trailing: Vec<u8>,
 }
 
 impl LoudnessBaseBox {
@@ -1395,6 +1407,7 @@ impl LoudnessBaseBox {
             mae_group_preset_id: None,
             entries: Vec::new(),
             reserved: ReservedRuns::default(),
+            trailing: Vec::new(),
         }
     }
 
@@ -1484,6 +1497,7 @@ impl LoudnessBaseBox {
             mae_group_preset_id: None,
             entries: Vec::new(),
             reserved: ReservedRuns::default(),
+            trailing: Vec::new(),
         };
         let mut reserved = ReservedRuns::default();
         let count = if version >= LOUDNESS_INFO_VERSION {
@@ -1526,6 +1540,7 @@ impl LoudnessBaseBox {
             entries.push(parse_loudness_entry(version, &mut reader, &mut reserved)?);
         }
         reserved.take_alignment(&mut reader)?;
+        box_.trailing = body[FULLBOX_EXTRA_SIZE + reader.bits_read() / BITS_PER_BYTE..].to_vec();
         box_.entries = entries;
         box_.reserved = reserved.finish();
         Ok(box_)
@@ -1617,7 +1632,8 @@ impl LoudnessBaseBox {
         reserved.put_alignment(&mut writer)?;
         let bytes = writer.as_bytes();
         buf[..bytes.len()].copy_from_slice(bytes);
-        Ok(bytes.len())
+        buf[bytes.len()..bytes.len() + self.trailing.len()].copy_from_slice(&self.trailing);
+        Ok(bytes.len() + self.trailing.len())
     }
 }
 
@@ -1851,7 +1867,8 @@ macro_rules! loudness_wrapper {
                 let need = box_len(
                     BOX_HEADER_MIN_SIZE
                         + FULLBOX_EXTRA_SIZE
-                        + self.inner.body_bits().div_ceil(BITS_PER_BYTE),
+                        + self.inner.body_bits().div_ceil(BITS_PER_BYTE)
+                        + self.inner.trailing.len(),
                 );
                 need
             }

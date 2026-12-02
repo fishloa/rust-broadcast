@@ -811,7 +811,7 @@ fn streaming_aac_channel_count_uses_table_1_19() {
     static FLV_7_1: std::sync::LazyLock<Vec<u8>> =
         std::sync::LazyLock::new(|| test_fixtures::read("flv/aac-7-1.flv"));
 
-    let mut demux = transmux::StreamingFlvDemux::new(test_harness::amf0_limits());
+    let mut demux = transmux::StreamingFlvDemux::new(test_harness::flv_demux_limits());
     demux.feed(FLV_7_1.as_slice()).expect("feed aac-7-1.flv");
     let mut channels = None;
     while let Some(ev) = demux.poll_event() {
@@ -892,7 +892,7 @@ fn streaming_oversized_avc_dimensions_are_rejected() {
     static OVERSIZE: std::sync::LazyLock<Vec<u8>> =
         std::sync::LazyLock::new(|| test_fixtures::read("flv/oversize-dims.flv"));
 
-    let mut demux = transmux::StreamingFlvDemux::new(test_harness::amf0_limits());
+    let mut demux = transmux::StreamingFlvDemux::new(test_harness::flv_demux_limits());
     let err = demux
         .feed(OVERSIZE.as_slice())
         .expect_err("a 65 536-wide SPS must be rejected, not truncated");
@@ -980,7 +980,7 @@ fn truncated_tail_is_reported_through_the_public_api() {
     // The flag is a property of the stream end, so one demuxer drives one
     // stream: a fresh instance per input reports each stream correctly.
     let truncated = |bytes: &[u8]| {
-        let mut demux = StreamingFlvDemux::new(test_harness::amf0_limits());
+        let mut demux = StreamingFlvDemux::new(test_harness::flv_demux_limits());
         demux.feed(bytes).expect("feed the stream");
         demux.finish().expect("the fixture is complete");
         demux.ended_inside_a_tag()
@@ -1022,7 +1022,7 @@ fn tag_missing_only_its_previous_tag_size_is_accepted() {
         (full_video, full_audio + 1),
         "every sample, including the new final tag's, is kept"
     );
-    let mut demux = StreamingFlvDemux::new(test_harness::amf0_limits());
+    let mut demux = StreamingFlvDemux::new(test_harness::flv_demux_limits());
     demux.feed(body_only).expect("feed the stream");
     demux.finish().expect("the fixture is complete");
     assert!(

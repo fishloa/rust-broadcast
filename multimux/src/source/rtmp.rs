@@ -619,7 +619,7 @@ impl RtmpIngestSession {
         RtmpIngestSession {
             conn: Mutex::new(Some(conn)),
             app,
-            demux: StreamingFlvDemux::new(crate::client_defaults::RTMP_AMF0_LIMITS),
+            demux: StreamingFlvDemux::new(crate::client_defaults::RTMP_FLV_LIMITS),
             events: FlvEvents::default(),
         }
     }
@@ -1089,7 +1089,7 @@ mod tests {
     /// it never reaches the capture's own close.
     fn fixture_offset_after_first_sample_with_both_tracks(fixture: &[u8]) -> usize {
         let mut session = ServerSession::new(crate::client_defaults::rtmp_server_session_config());
-        let mut demux = StreamingFlvDemux::new(crate::client_defaults::RTMP_AMF0_LIMITS);
+        let mut demux = StreamingFlvDemux::new(crate::client_defaults::RTMP_FLV_LIMITS);
         let mut tracks = 0usize;
         for (i, byte) in fixture.iter().enumerate() {
             let (_, events) = session
@@ -1594,7 +1594,7 @@ mod tests {
         let (first_track_offset, _second_track_offset) = {
             let mut session =
                 ServerSession::new(crate::client_defaults::rtmp_server_session_config());
-            let mut demux = StreamingFlvDemux::new(crate::client_defaults::RTMP_AMF0_LIMITS);
+            let mut demux = StreamingFlvDemux::new(crate::client_defaults::RTMP_FLV_LIMITS);
             let mut offsets = Vec::new();
             for (i, byte) in fixture.iter().enumerate() {
                 let (_, events) = session
@@ -2002,7 +2002,7 @@ mod tests {
     /// Every demux event a committed real FLV publish produces.
     fn real_demux_events() -> Vec<DemuxEvent> {
         let flv = test_fixtures::read("flv/av.flv");
-        let mut demux = StreamingFlvDemux::new(crate::client_defaults::RTMP_AMF0_LIMITS);
+        let mut demux = StreamingFlvDemux::new(crate::client_defaults::RTMP_FLV_LIMITS);
         demux.feed(&flv).expect("feed the FLV fixture");
         std::iter::from_fn(|| demux.poll_event()).collect()
     }

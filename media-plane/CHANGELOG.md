@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `file_stream::FileStreamLimits::flv` is a `transmux::FlvDemuxLimits` (the AMF0 bounds and the damaged-header resync bound) in place of `Amf0Limits` (#4648).
 - `ids::PartIndex` is deleted: a part's index within its segment is `broadcast_hls::PartIndex` (RFC 8216bis §4.4.4.9, the type the playlist model and `hls-runtime` already used), so `Trunk::part_bytes`, `PartEntry::part_index`, `PartInfo` and the part ring take that type and no conversion between two part-index types remains. `broadcast-hls` is the owner because the concept is the playlist's; this crate only numbers it.
 - `ProgramId`, `SessionId` and `SourceId` keep their numbers private: `new(n)` and `get()` replace the tuple constructor and `.0`.
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
