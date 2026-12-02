@@ -14,7 +14,7 @@ use dvr_runtime::{ArchiveContainer, ArchiveName, PeriodNum};
 use media_plane::ids::SegmentSeq;
 use media_plane::trunk::Trunk;
 
-use crate::support::{cleanup, config, periods, recorder_of, segment_at, temp_dir, write_archive};
+use crate::support::{config, periods, recorder_of, scratch, segment_at, write_archive};
 
 const PERIODS: u32 = 40;
 const FIRST_SEQ: u32 = 100;
@@ -28,8 +28,8 @@ fn open(root: &std::path::Path, name: &str) -> FsArchive {
     )
 }
 
-fn long_archive(tag: &str) -> (std::path::PathBuf, FsArchive) {
-    let root = temp_dir(tag);
+fn long_archive(tag: &str) -> (test_fixtures::process::Scratch, FsArchive) {
+    let root = scratch(tag);
     write_archive(&root, "cam", ArchiveContainer::Fmp4, FIRST_SEQ, PERIODS);
     write_archive(&root, "cam@7", ArchiveContainer::Fmp4, 5000, PERIODS);
     let archive = open(&root, "cam");
@@ -48,7 +48,6 @@ fn the_fixture_archive_has_one_period_per_segment_and_two_programmes() {
         other.scan().expect("scan").segments[0].seq,
         SegmentSeq::new(5000)
     );
-    cleanup(&root);
 }
 
 #[test]
@@ -70,12 +69,11 @@ fn a_period_view_parses_one_playlist_whatever_the_archive_length() {
     let whole = open(&root, "cam");
     whole.scan().expect("scan");
     assert_eq!(whole.cached_periods(), PERIODS as usize);
-    cleanup(&root);
 }
 
 #[test]
 fn a_missing_period_has_no_init_and_no_view() {
-    let (root, archive) = long_archive("reads-missing");
+    let (_root, archive) = long_archive("reads-missing");
     assert_eq!(
         archive.period_init(PeriodNum::new(900)).expect("init"),
         None
@@ -84,12 +82,11 @@ fn a_missing_period_has_no_init_and_no_view() {
         archive.period(PeriodNum::new(900)),
         Err(dvr_runtime::read::PlaylistError::NotFound)
     ));
-    cleanup(&root);
 }
 
 #[test]
 fn a_ts_period_has_no_init() {
-    let root = temp_dir("reads-ts");
+    let root = scratch("reads-ts");
     write_archive(&root, "cam", ArchiveContainer::Ts, 1, 3);
     let archive = FsArchive::open(
         &root,
@@ -98,21 +95,19 @@ fn a_ts_period_has_no_init() {
         crate::support::CACHE,
     );
     assert_eq!(archive.period_init(PeriodNum::new(0)).expect("init"), None);
-    cleanup(&root);
 }
 
 #[test]
 fn a_period_is_closed_by_endlist_or_by_a_later_period() {
-    let (root, archive) = long_archive("reads-closed");
+    let (_root, archive) = long_archive("reads-closed");
     assert!(archive.period_is_closed(PeriodNum::new(0)).expect("closed"));
     let newest = PeriodNum::new(PERIODS - 1);
     assert!(!archive.period_is_closed(newest).expect("open"));
-    cleanup(&root);
 }
 
 #[test]
 fn a_period_the_writer_closed_before_the_next_segment_is_closed() {
-    let root = temp_dir("reads-endlist");
+    let root = scratch("reads-endlist");
     let capacity = std::num::NonZeroUsize::new(8).expect("nonzero");
     let trunk = Trunk::new(
         test_harness::plane::trunk_config()
@@ -143,7 +138,6 @@ fn a_period_the_writer_closed_before_the_next_segment_is_closed() {
     assert!(!root.join("cam").join("p1.m3u8").exists());
     assert!(archive.period(PeriodNum::new(0)).expect("period").closed);
     assert!(archive.period_is_closed(PeriodNum::new(0)).expect("closed"));
-    cleanup(&root);
 }
 
 #[test]
@@ -178,7 +172,6 @@ fn a_tail_scan_reads_only_the_periods_its_window_needs() {
         PERIODS as usize
     );
     assert_eq!(unbounded.cached_periods(), PERIODS as usize);
-    cleanup(&root);
 }
 
 #[test]
@@ -191,12 +184,11 @@ fn the_floor_reads_the_newest_period_only() {
         Some(SegmentSeq::new(FIRST_SEQ + PERIODS - 1))
     );
     assert_eq!(archive.cached_periods(), 1);
-    cleanup(&root);
 }
 
 #[test]
 fn a_segment_lookup_of_a_recent_segment_reads_the_newest_period_first() {
-    let (root, archive) = long_archive("reads-find");
+    let (_root, archive) = long_archive("reads-find");
     let newest = FIRST_SEQ + PERIODS - 1;
     let segment = archive
         .find(SegmentSeq::new(newest))
@@ -205,12 +197,11 @@ fn a_segment_lookup_of_a_recent_segment_reads_the_newest_period_first() {
     assert_eq!(segment.period, PeriodNum::new(PERIODS - 1));
     assert_eq!(archive.cached_periods(), 1);
     assert_eq!(archive.find(SegmentSeq::new(1)).expect("find"), None);
-    cleanup(&root);
 }
 
 #[test]
 fn an_archive_is_shared_across_threads_without_an_outer_lock() {
-    let (root, archive) = long_archive("reads-shared");
+    let (_root, archive) = long_archive("reads-shared");
     let archive = Arc::new(archive);
     std::thread::scope(|scope| {
         let scans = scope.spawn(|| {
@@ -228,7 +219,6 @@ fn an_archive_is_shared_across_threads_without_an_outer_lock() {
         scans.join().expect("scans");
         finds.join().expect("finds");
     });
-    cleanup(&root);
 }
 
 struct Uris;
@@ -358,5 +348,4 @@ fn a_segment_read_completes_while_a_playlist_read_is_in_progress() {
         Ok(100),
         "the segment read waited on the playlist read"
     );
-    cleanup(&root);
 }

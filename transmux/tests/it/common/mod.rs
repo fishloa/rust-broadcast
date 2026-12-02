@@ -34,9 +34,8 @@ pub struct Bounded {
 /// process cannot be spawned; panics (failing the test) when the deadline is
 /// exceeded, after killing the child.
 pub fn run_bounded(mut cmd: Command, deadline: Duration, label: &str) -> std::io::Result<Bounded> {
-    let dir = std::env::temp_dir().join(format!(
-        "transmux-bounded-{}-{}",
-        std::process::id(),
+    let dir = test_fixtures::process::scratch_dir(&format!(
+        "transmux-bounded-{}",
         label.replace(|c: char| !c.is_ascii_alphanumeric(), "_")
     ));
     std::fs::create_dir_all(&dir).expect("bounded scratch dir");

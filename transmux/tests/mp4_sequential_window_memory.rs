@@ -32,8 +32,8 @@ const READ_CHUNK: usize = 64 << 10;
 
 #[test]
 fn a_forward_only_progressive_mp4_emits_within_the_read_window() {
-    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("mp4-sequential-window-{}.mp4", std::process::id()));
+    let scratch = test_fixtures::process::scratch_dir("mp4-sequential-window");
+    let path = scratch.join("window.mp4");
     let options = BigMp4Options {
         target_bytes: FILE_BYTES,
         sample_count: 20_000,

@@ -679,8 +679,7 @@ fn schm_tenc_and_senc_fields_agree_with_the_mp4dump_and_mp4box_dumps() {
     if !(dump || diso) {
         return;
     }
-    let dir = std::env::temp_dir().join(format!("cenc_dump_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("dir");
+    let dir = test_fixtures::process::scratch_dir("cenc_dump");
     for path in interop_files() {
         let data = std::fs::read(&path).expect("read");
         let name = path.display().to_string();
@@ -816,5 +815,4 @@ fn schm_tenc_and_senc_fields_agree_with_the_mp4dump_and_mp4box_dumps() {
             }
         }
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }

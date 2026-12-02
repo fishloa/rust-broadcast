@@ -1758,12 +1758,7 @@ mod tests {
     /// VERIFIED: without `spawn_route`'s check the outside path is accepted.
     #[tokio::test]
     async fn add_route_rejects_a_path_outside_the_allowed_roots() {
-        let root = std::env::temp_dir().join(format!(
-            "multimux-admin-allowed-roots-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).expect("allowed root");
+        let root = test_fixtures::process::scratch_dir("multimux-admin-allowed-roots");
         let mut ctx = ctx_for_tests();
         ctx.allowed_roots = vec![root.canonicalize().expect("canonical root")];
         let registry = RouteRegistry::new(ctx, None);
@@ -1795,7 +1790,6 @@ mod tests {
             .add_route(inside)
             .await
             .expect("a path inside the allowed roots is accepted");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// The floor a replacement numbers above comes from the route's on-disk
@@ -1803,12 +1797,7 @@ mod tests {
     /// route without DVR has floor 0 (nothing to continue above).
     #[tokio::test]
     async fn archive_floor_of_reads_the_archive_and_is_zero_without_dvr() {
-        let root = std::env::temp_dir().join(format!(
-            "multimux-admin-archive-floor-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).expect("temp dir");
+        let root = test_fixtures::process::scratch_dir("multimux-admin-archive-floor");
         let dvr = DvrConfig::default()
             .with_enabled(true)
             .with_archive_root(root.to_string_lossy().to_string())
@@ -1831,7 +1820,6 @@ mod tests {
 
         let plain = rtsp_route("cam", "rtsp://host/cam");
         assert_eq!(archive_floor_of(&plain).await.expect("floor"), floors(&[]));
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn dvr_route(root: &std::path::Path, name: &str) -> Route {
@@ -1867,9 +1855,7 @@ mod tests {
     /// period never got its endlist and the last segment was lost.
     #[tokio::test]
     async fn removing_a_recording_route_closes_its_open_period() {
-        let root =
-            std::env::temp_dir().join(format!("multimux-admin-remove-dvr-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = test_fixtures::process::scratch_dir("multimux-admin-remove-dvr");
         let registry = RouteRegistry::new(ctx_for_tests(), None);
         registry
             .add_route(dvr_route(&root, "rec"))
@@ -1887,7 +1873,6 @@ mod tests {
         let p0 = period_playlist(&root, "rec");
         assert!(p0.ends_with("#EXT-X-ENDLIST\n"), "{p0}");
         assert_eq!(archived(&root, "rec"), [1, 2]);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// A route removed while an archive poll holds its recorder waits for
@@ -1895,11 +1880,7 @@ mod tests {
     /// final flush, and never runs it concurrently with the poll.
     #[tokio::test]
     async fn a_route_removed_during_a_poll_still_closes_its_period() {
-        let root = std::env::temp_dir().join(format!(
-            "multimux-admin-remove-polling-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = test_fixtures::process::scratch_dir("multimux-admin-remove-polling");
         let registry = Arc::new(RouteRegistry::new(ctx_for_tests(), None));
         registry
             .add_route(dvr_route(&root, "busy"))
@@ -1937,7 +1918,6 @@ mod tests {
         let p0 = period_playlist(&root, "busy");
         assert!(p0.ends_with("#EXT-X-ENDLIST\n"), "{p0}");
         assert_eq!(archived(&root, "busy"), [1, 2]);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// An archive no program records any more (the default archive after an
@@ -1946,12 +1926,7 @@ mod tests {
     /// archive kept every period for ever.
     #[tokio::test]
     async fn an_archive_no_program_records_is_pruned_when_the_route_starts() {
-        let root = std::env::temp_dir().join(format!(
-            "multimux-admin-orphan-prune-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).expect("temp dir");
+        let root = test_fixtures::process::scratch_dir("multimux-admin-orphan-prune");
         let container = transmux::Container::Fmp4;
         for run in 0..4u8 {
             let seq = u32::from(run) + 1;
@@ -1973,7 +1948,6 @@ mod tests {
         archive_floor_of(&route).await.expect("floors");
         assert_eq!(archived(&root, "moved"), [3, 4], "two periods kept");
         assert_eq!(archived(&root, "moved@1538"), [1]);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// #3950: every program archive of a route has its own floor, and a
@@ -1983,12 +1957,7 @@ mod tests {
     /// archives is ignored.
     #[tokio::test]
     async fn each_program_archive_has_its_own_floor_across_a_restart() {
-        let root = std::env::temp_dir().join(format!(
-            "multimux-admin-program-floors-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).expect("temp dir");
+        let root = test_fixtures::process::scratch_dir("multimux-admin-program-floors");
         let container = transmux::Container::Fmp4;
         crate::testutil::record_archive_run(&root, "cam", container, 0, &[(1, 1), (2, 2)]);
         crate::testutil::record_archive_run(
@@ -2024,7 +1993,6 @@ mod tests {
         };
         assert_eq!(offset(0), 2);
         assert_eq!(offset(1), 5);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// #3950: on a case-insensitive filesystem a route renamed only in case
@@ -2033,9 +2001,7 @@ mod tests {
     /// spelling, never matched case-sensitively against the listing.
     #[tokio::test]
     async fn a_case_only_rename_reads_the_program_archive_floor() {
-        let root =
-            std::env::temp_dir().join(format!("multimux-admin-case-floors-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = test_fixtures::process::scratch_dir("multimux-admin-case-floors");
         std::fs::create_dir_all(root.join("probe")).expect("temp dir");
         if !root.join("PROBE").exists() {
             eprintln!(
@@ -2061,7 +2027,6 @@ mod tests {
             archive_floor_of(&route).await.expect("floors"),
             floors(&[(0, 0), (1538, 3)])
         );
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// A restarted route numbers above its archive floor, so the archive never
@@ -2070,12 +2035,7 @@ mod tests {
     /// would report every one of its segments as a conflict.
     #[tokio::test]
     async fn a_restarted_route_numbers_above_its_floor_and_never_conflicts() {
-        let root = std::env::temp_dir().join(format!(
-            "multimux-admin-restart-floor-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).expect("temp dir");
+        let root = test_fixtures::process::scratch_dir("multimux-admin-restart-floor");
         let mut route = rtsp_route("cam", "rtsp://host/cam");
         route.dvr = DvrConfig::default()
             .with_enabled(true)
@@ -2111,7 +2071,6 @@ mod tests {
             1,
             "a run without the floor does conflict, so the check above bites"
         );
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// A router rebuild keeps the same ordinary concurrency pool: a permit an
@@ -2438,7 +2397,7 @@ mod tests {
             ),
         ];
         cases.push((
-            serde_json::json!({ "type": "file", "path": "/tmp/x.ts" }),
+            serde_json::json!({ "type": "file", "path": "/srv/x.ts" }),
             "file",
         ));
         #[cfg(feature = "whip")]
@@ -2510,10 +2469,7 @@ mod tests {
     async fn a_parked_request_follows_at_most_max_redispatch_replacements() {
         use crate::registry::{InputCtx, InputFactory};
 
-        let dir =
-            std::env::temp_dir().join(format!("multimux-admin-redispatch-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("temp dir");
+        let dir = test_fixtures::process::scratch_dir("multimux-admin-redispatch");
         let config_path = dir.join("config.json");
         let mut ctx = ctx_for_tests();
         ctx.scheme_registry.register_input(
@@ -2605,7 +2561,6 @@ mod tests {
             "a replacement past the cap was followed again: {log:?}"
         );
         call.abort();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// MUTATION VERIFIED: changing `add_route`'s validation call from
@@ -2651,8 +2606,7 @@ mod tests {
     /// draining it.
     #[tokio::test]
     async fn a_reload_planned_before_a_concurrent_add_does_not_leak_the_added_runtime() {
-        let dir = std::env::temp_dir().join(format!("audit14-reload-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_fixtures::process::scratch_dir("audit14-reload");
         let path = dir.join("config.json");
         std::fs::write(
             &path,
@@ -2714,8 +2668,7 @@ mod tests {
     /// installed, so the new runtime can number below a segment the old one still writes.
     #[tokio::test]
     async fn a_changed_route_reads_its_archive_floor_only_after_the_old_runtime_drained() {
-        let dir = std::env::temp_dir().join(format!("audit14-changed-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_fixtures::process::scratch_dir("audit14-changed");
         let path = dir.join("config.json");
         std::fs::write(
             &path,

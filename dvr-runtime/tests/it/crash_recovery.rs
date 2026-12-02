@@ -485,7 +485,7 @@ fn a_sequence_claimed_by_two_periods_is_scanned_once_from_the_earlier_period() {
     run(&mut writer, &mut store, &seg(2, 5));
     run(&mut writer, &mut store, &seg(3, 5));
 
-    let root = crate::support::temp_dir("seq-conflict");
+    let root = crate::support::scratch("seq-conflict");
     let name = ArchiveName::new("route").expect("name");
     let dir = layout::route_dir(&root, &name);
     std::fs::create_dir_all(&dir).expect("dir");
@@ -518,5 +518,4 @@ fn a_sequence_claimed_by_two_periods_is_scanned_once_from_the_earlier_period() {
         assert_eq!(bytes.len(), 100 + segment.seq.value() as usize);
         assert!(bytes.iter().all(|b| u32::from(*b) == segment.seq.value()));
     }
-    crate::support::cleanup(&root);
 }

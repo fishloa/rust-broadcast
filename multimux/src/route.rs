@@ -4289,11 +4289,8 @@ mod program_registry_tests {
             use std::sync::atomic::{AtomicU64, Ordering};
             static COUNTER: AtomicU64 = AtomicU64::new(0);
             let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-            let dir = std::env::temp_dir().join(format!(
-                "multimux-dvr-fail-closed-{}-{}",
-                std::process::id(),
-                n
-            ));
+            let dir =
+                test_fixtures::process::scratch_dir(&format!("multimux-dvr-fail-closed-{}", n));
             let _ = std::fs::create_dir_all(&dir);
             dir
         };
@@ -4446,12 +4443,8 @@ mod program_registry_tests {
         }
     }
 
-    fn dvr_test_dir(name: &str) -> std::path::PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("multimux-dvr-route-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("temp dir");
-        dir
+    fn dvr_test_dir(name: &str) -> test_fixtures::process::Scratch {
+        test_fixtures::process::scratch_dir(&format!("multimux-dvr-route-{name}"))
     }
 
     /// An init generation is queued for the archive only while recording AND

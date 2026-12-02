@@ -1705,9 +1705,7 @@ async fn utc_timing_requests_carry_no_credentials_but_every_other_request_does()
 #[tokio::test]
 async fn bltrackid_multi_period_audio_only_middle_keeps_track_ids_stable() {
     let src = test_fixtures::path("dash/multiperiod-restart");
-    let dir = std::env::temp_dir().join(format!("bltrackid-pin-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("mkdir");
+    let dir = test_fixtures::process::scratch_dir("bltrackid-pin");
     for entry in std::fs::read_dir(&src).expect("read src") {
         let entry = entry.expect("entry");
         if entry.file_type().expect("ft").is_file() {
@@ -1751,7 +1749,7 @@ async fn bltrackid_multi_period_audio_only_middle_keeps_track_ids_stable() {
 "#;
     std::fs::write(dir.join("bltrackid.mpd"), mpd).expect("write mpd");
 
-    let origin = serve_files(dir.clone(), None, None, false).await;
+    let origin = serve_files(dir.to_path_buf(), None, None, false).await;
     let (delivered, result) = Pull::start(route(origin.url("bltrackid.mpd")), SkewedClock::new(0))
         .finish()
         .await;

@@ -137,8 +137,7 @@ fn round_tripped_uuid_is_mp4dump_readable() {
 
     let mut rebuilt = data.clone();
     rebuilt[offset..offset + out.len()].copy_from_slice(&out);
-    let dir = std::env::temp_dir().join(format!("transmux-uuid-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("temp dir");
+    let dir = test_fixtures::process::scratch_dir("transmux-uuid");
     let file = dir.join("rebuilt.mp4");
     std::fs::write(&file, &rebuilt).expect("write");
     let dump = std::process::Command::new("mp4dump")

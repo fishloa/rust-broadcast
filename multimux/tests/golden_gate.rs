@@ -68,7 +68,7 @@ fn fixture_path() -> PathBuf {
     test_fixtures::path("ts/h264-aac.ts")
 }
 
-fn scratch_dir(name: &str) -> PathBuf {
+fn scratch_dir(name: &str) -> test_fixtures::process::Scratch {
     test_fixtures::process::scratch_dir(&format!("golden-gate-{name}"))
 }
 

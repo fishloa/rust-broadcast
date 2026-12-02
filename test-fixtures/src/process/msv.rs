@@ -191,12 +191,9 @@ impl<'a> MsvRun<'a> {
         let mut attempts_diag: Vec<MsvAttempt> = Vec::new();
         let run = |attempt: u32| -> Option<String> {
             let call_id = CALL_COUNTER.fetch_add(1, Ordering::Relaxed);
-            let out_json = std::env::temp_dir().join(format!(
-                "mediastreamvalidator-oracle-{}-{}-{}.json",
-                std::process::id(),
-                call_id,
-                attempt
-            ));
+            let out_dir =
+                super::scratch_dir(&format!("mediastreamvalidator-oracle-{call_id}-{attempt}"));
+            let out_json = out_dir.join("out.json");
             let mut cmd = Command::new("mediastreamvalidator");
             cmd.current_dir(self.dir);
             if self.parse_only {

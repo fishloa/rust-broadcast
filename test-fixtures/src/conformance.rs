@@ -115,8 +115,7 @@ mod tests {
 
     #[test]
     fn a_pointer_file_is_not_media() {
-        let dir = std::env::temp_dir().join("test_fixtures_lfs_pointer");
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = crate::scratch::scratch_dir("test_fixtures_lfs_pointer");
         let pointer = dir.join("pointer.mp4");
         std::fs::write(
             &pointer,
@@ -128,6 +127,6 @@ mod tests {
         assert!(is_lfs_pointer(&pointer));
         assert!(!is_lfs_pointer(&media));
         assert!(!is_lfs_pointer(&dir.join("absent.mp4")));
-        assert_eq!(first_pointer(&dir), Some(pointer));
+        assert_eq!(first_pointer(dir.path()), Some(pointer));
     }
 }

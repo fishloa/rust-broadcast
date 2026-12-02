@@ -211,10 +211,9 @@ fn assert_matches_bento4_reference(fixture_rel: &str, tag: &str) {
         return;
     }
 
-    let out_path = std::env::temp_dir().join(format!(
-        "cenc_fragmented_fixture_{tag}_{}.mp4",
-        std::process::id()
-    ));
+    let out_path_scratch =
+        test_fixtures::process::scratch_dir(&format!("cenc_fragmented_fixture_{tag}"));
+    let out_path = out_path_scratch.join("file.mp4");
     // `mp4decrypt --key <id>:<k>` takes a KID-or-track-ID and the AES-128
     // *content key* — unlike `mp4encrypt`, it takes no IV argument at all (the
     // IV is self-describing, recovered from each sample's own `senc` entry).

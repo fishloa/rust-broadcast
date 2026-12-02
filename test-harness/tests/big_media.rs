@@ -6,18 +6,13 @@ const WRITER_BUDGET: usize = 32 << 20;
 
 static PEAK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn temp_dir(tag: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "test-harness-big-media-{}-{tag}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn fresh_scratch(tag: &str) -> test_fixtures::process::Scratch {
+    test_fixtures::process::scratch_dir(&format!("test-harness-big-media-{tag}"))
 }
 
 #[test]
 fn big_ts_is_written_incrementally_and_reaches_its_size() {
-    let dir = temp_dir("ts");
+    let dir = fresh_scratch("ts");
     let out = dir.join("big.ts");
     let _serial = PEAK_LOCK.lock().unwrap();
     let (peak, made) = A.peak_during(|| {
@@ -27,12 +22,11 @@ fn big_ts_is_written_incrementally_and_reaches_its_size() {
     assert_eq!(std::fs::metadata(&out).unwrap().len(), made.bytes);
     assert_eq!(made.bytes % 188, 0);
     assert!(peak < WRITER_BUDGET, "writer held {peak}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn big_flv_is_written_incrementally_and_reaches_its_size() {
-    let dir = temp_dir("flv");
+    let dir = fresh_scratch("flv");
     let out = dir.join("big.flv");
     let source = test_fixtures::find("flv/av.flv").expect("flv fixture").0;
     let _serial = PEAK_LOCK.lock().unwrap();
@@ -42,13 +36,12 @@ fn big_flv_is_written_incrementally_and_reaches_its_size() {
     assert_eq!(std::fs::metadata(&out).unwrap().len(), made.bytes);
     assert_eq!(made.samples_per_track.len(), 2);
     assert!(peak < WRITER_BUDGET, "writer held {peak}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn written_big_files_demux_back_to_every_sample() {
     let _serial = PEAK_LOCK.lock().unwrap();
-    let dir = temp_dir("demux");
+    let dir = fresh_scratch("demux");
     let ts_path = dir.join("round-trip.ts");
     let ts = test_harness::big_media::write_big_ts(
         &ts_path,
@@ -105,7 +98,6 @@ fn written_big_files_demux_back_to_every_sample() {
         .collect();
     assert_eq!(flv_counts, flv.samples_per_track);
     assert!(flv.duration > std::time::Duration::ZERO);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 const DRIFT_TARGET: u64 = 32 << 20;
@@ -171,7 +163,7 @@ fn assert_no_drift(
 #[test]
 fn tracks_do_not_drift_apart_across_passes() {
     let _serial = PEAK_LOCK.lock().unwrap();
-    let dir = temp_dir("drift");
+    let dir = fresh_scratch("drift");
     let ts_source = test_fixtures::path("ts/h264-aac.ts");
     let ts_out = dir.join("drift.ts");
     let ts_made = test_harness::big_media::write_big_ts(&ts_out, &ts_source, DRIFT_TARGET);
@@ -190,8 +182,6 @@ fn tracks_do_not_drift_apart_across_passes() {
     let flv_bytes = std::fs::read(&flv_out).unwrap();
     let flv_written = test_harness::collect::media_from_flv(flv_bytes.as_slice()).unwrap();
     assert_no_drift(&flv_written, &flv_source_media, &flv_made, "flv");
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Every pack and PES of a generated Program Stream carries the source's
@@ -202,7 +192,7 @@ fn big_ps_shifts_every_stamp_by_its_pass_on_one_wrapping_timeline() {
     use broadcast_common::clock33::{PCR_EXT_MODULUS, PCR_WRAP_27MHZ, WRAP_33BIT, add};
     use test_harness::big_media::{ps_pass_shift_90k, ps_pass_span_90k, write_ps_from};
 
-    let dir = temp_dir("ps-shift");
+    let dir = fresh_scratch("ps-shift");
     let out = dir.join("shift.ps");
     let source_path = test_fixtures::path("ps/h264-ac3.ps");
     let source = std::fs::read(&source_path).unwrap();
@@ -263,5 +253,4 @@ fn big_ps_shifts_every_stamp_by_its_pass_on_one_wrapping_timeline() {
     }
     assert!(stamps > 0, "the fixture carries stamps");
     assert!(below_start > 0, "the passes cross the 2^33 wrap");
-    let _ = std::fs::remove_dir_all(&dir);
 }

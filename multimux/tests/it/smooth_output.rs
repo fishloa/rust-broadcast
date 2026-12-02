@@ -957,11 +957,8 @@ async fn w13_one_segment_is_one_fragment() {
 
 /// `mp4dump --verbosity 2` output for `fragment`, written to a temp file.
 fn mp4dump(fragment: &[u8]) -> String {
-    let dir = std::env::temp_dir().join(format!(
-        "multimux-w13-mp4dump-{}-{}",
-        std::process::id(),
-        fragment.len()
-    ));
+    let dir =
+        test_fixtures::process::scratch_dir(&format!("multimux-w13-mp4dump-{}", fragment.len()));
     let _ = std::fs::create_dir_all(&dir);
     let path = dir.join("f.mp4");
     std::fs::write(&path, fragment).expect("write fragment");

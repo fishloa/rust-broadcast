@@ -43,6 +43,8 @@ mod panic_idioms;
 mod panic_idioms_data;
 mod public_fields;
 mod scan_self_tests;
+mod scratch;
+mod scratch_data;
 mod secret_debug;
 mod secret_debug_data;
 mod serialize_mask;

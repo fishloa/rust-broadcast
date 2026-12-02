@@ -9,6 +9,7 @@ publish = false
 description = "Workspace-wide lexical guard tests with per-crate data tables (unpublished)."
 
 [dev-dependencies]
+test-fixtures = { path = "../test-fixtures" }
 broadcast-core = { path = "../broadcast-core", version = "0.1.0" }
 serde_json = { workspace = true }
 

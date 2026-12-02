@@ -488,8 +488,7 @@ const GENERATED_SECONDS: &str = "12";
 const GENERATED_LOOPS: &str = "6";
 
 fn three_b_frame_fixture() -> Option<(MediaFixture, test_harness::collect::Collected)> {
-    let dir = std::env::temp_dir().join(format!("rtsp-avsync-3b-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("scratch dir");
+    let dir = test_fixtures::process::scratch_dir("rtsp-avsync-3b");
     let out: PathBuf = dir.join("source.ts");
     let status = Command::new(test_fixtures::process::tool("ffmpeg"))
         .args(["-v", "error", "-y", "-stream_loop", GENERATED_LOOPS, "-i"])

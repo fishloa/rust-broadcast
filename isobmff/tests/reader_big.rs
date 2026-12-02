@@ -105,11 +105,11 @@ fn mdat_payload(path: &std::path::Path) -> (u64, u64) {
 fn a_multi_gigabyte_mp4_costs_only_its_headers() {
     let base = test_harness::big_media::BigMp4Options::default();
     for moov_first in [true, false] {
-        let path = std::env::temp_dir().join(format!(
-            "isobmff-reader-big-{}-{}.mp4",
-            std::process::id(),
+        let path_scratch = test_fixtures::process::scratch_dir(&format!(
+            "isobmff-reader-big-{}",
             if moov_first { "first" } else { "last" }
         ));
+        let path = path_scratch.join("file.mp4");
         let mut options = base.clone();
         options.moov_first = moov_first;
         let written = test_harness::big_media::write_big_mp4(&path, &options);
@@ -191,10 +191,8 @@ fn drive_fragments(path: &std::path::Path) -> (u64, u64, u64, Vec<ByteRange>) {
 #[test]
 fn a_multi_gigabyte_fragmented_mp4_holds_one_moof() {
     let options = test_harness::big_media::BigFmp4Options::default();
-    let path = std::env::temp_dir().join(format!(
-        "isobmff-reader-big-frag-{}.mp4",
-        std::process::id()
-    ));
+    let path_scratch = test_fixtures::process::scratch_dir("isobmff-reader-big-frag");
+    let path = path_scratch.join("file.mp4");
     let written = test_harness::big_media::write_big_fmp4(&path, &options);
     PEAK.reset();
     let (peak, (samples, fragments, requested, requests)) =

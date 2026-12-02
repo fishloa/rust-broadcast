@@ -95,7 +95,9 @@ allowed_skip='RUST_BROADCAST_SOAK'
 [ "$mode" = ci ] && allowed_skip="$allowed_skip|mediastreamvalidator"
 skip_pattern='(^|[[:space:]:])SKIP(PED)?([[:space:]:]|$)'
 
-log_dir="$(mktemp -d "${TMPDIR:-/tmp}/run-oracles.XXXXXX")"
+scratch_root="${RUST_BROADCAST_SCRATCH:-${TMPDIR:-/tmp}}"
+mkdir -p "$scratch_root"
+log_dir="$(mktemp -d "$scratch_root/run-oracles.XXXXXX")"
 failed=0
 skipped=0
 
@@ -155,8 +157,9 @@ if [ "$mode" = local ]; then
   suite dvr-runtime-msv -p dvr-runtime "${common[@]}" --test it -- "${nocap[@]}" hls_oracle
 fi
 
-echo "run-oracles: logs in $log_dir"
 if [ "$failed" -ne 0 ] || [ "$skipped" -ne 0 ]; then
+  echo "run-oracles: logs kept in $log_dir"
   exit 1
 fi
+rm -rf "$log_dir"
 echo "run-oracles: every oracle suite ran and passed"

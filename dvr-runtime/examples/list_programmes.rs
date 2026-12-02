@@ -2,8 +2,11 @@
 //! programme boundaries the archive holds.
 //!
 //! ```text
-//! cargo run -p dvr-runtime --example list_programmes --all-features -- <input.ts>
+//! cargo run -p dvr-runtime --example list_programmes --all-features -- <input.ts> [archive-dir]
 //! ```
+//!
+//! Without an archive directory the archive goes to a scratch directory that
+//! is removed when the example ends.
 
 use mpeg_ts::ts::TS_PACKET_SIZE;
 use std::fs::File;
@@ -49,8 +52,14 @@ const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::new
 );
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let root = std::env::temp_dir().join("dvr-runtime-example-programmes");
-    let _ = std::fs::remove_dir_all(&root);
+    let scratch;
+    let root = match std::env::args_os().nth(2) {
+        Some(dir) => std::path::PathBuf::from(dir),
+        None => {
+            scratch = test_fixtures::process::scratch_dir("dvr-runtime-example-programmes");
+            scratch.path().to_path_buf()
+        }
+    };
     let input = std::env::args()
         .nth(1)
         .ok_or("usage: list_programmes <input.ts>")?;

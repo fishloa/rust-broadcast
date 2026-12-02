@@ -751,11 +751,11 @@ mod tests {
             let mut media = base.clone();
             mutate(&mut media);
             let out = super::mux_for_test(&media);
-            let path = std::env::temp_dir().join(format!(
-                "transmux-h7-{}-{}.mkv",
-                std::process::id(),
+            let path_scratch = test_fixtures::process::scratch_dir(&format!(
+                "transmux-h7-{}",
                 label.replace(' ', "_")
             ));
+            let path = path_scratch.join("file.mkv");
             std::fs::write(&path, &out).expect("write");
             let probe = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
                 .args([
@@ -871,11 +871,11 @@ mod tests {
         alloc::collections::BTreeMap<usize, alloc::vec::Vec<alloc::string::String>>,
         alloc::string::String,
     ) {
-        let path = std::env::temp_dir().join(format!(
-            "transmux-h8-probe-{}-{}.mkv",
-            std::process::id(),
+        let path_scratch = test_fixtures::process::scratch_dir(&format!(
+            "transmux-h8-probe-{}",
             data.as_ptr() as usize
         ));
+        let path = path_scratch.join("file.mkv");
         std::fs::write(&path, data).expect("write probe input");
         let out = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
             .args([

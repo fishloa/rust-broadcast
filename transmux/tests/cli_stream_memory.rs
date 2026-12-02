@@ -21,13 +21,8 @@ const STREAMING_BUDGET: usize = 64 * 1024 * 1024;
 /// Generated input size, at least the issue's 1 GiB.
 const INPUT_BYTES: u64 = 1 << 30;
 
-fn scratch(name: &str) -> std::path::PathBuf {
-    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../target/cli-stream-memory")
-        .join(name);
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("create scratch dir");
-    dir
+fn scratch(name: &str) -> test_fixtures::process::Scratch {
+    test_fixtures::process::scratch_dir(&format!("cli-stream-memory-{name}"))
 }
 
 fn args(input: &std::path::Path, output: &std::path::Path, format: &str) -> transmux::cli::Args {

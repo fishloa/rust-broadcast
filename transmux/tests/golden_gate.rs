@@ -37,7 +37,7 @@
 // (e.g. the MSRV job) don't fail to compile on the missing `transmux::cli`.
 #![cfg(feature = "cli")]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use test_fixtures::process::tool_available;
 
@@ -52,16 +52,7 @@ fn ts_fixture() -> Vec<u8> {
     std::fs::read(path).expect("h264-aac.ts fixture must exist")
 }
 
-/// A fresh, empty scratch directory under the workspace `target/` (already
-/// gitignored) for one test case's output artefacts.
-fn scratch_dir(name: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../target/golden-gate-tmp")
-        .join(name);
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("create golden-gate scratch dir");
-    dir
-}
+use test_fixtures::process::scratch_dir;
 
 // ── External-tool availability gate ─────────────────────────────────────────
 

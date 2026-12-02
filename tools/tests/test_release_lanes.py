@@ -6,10 +6,8 @@ import fnmatch
 import importlib.util
 import pathlib
 import re
-import shutil
 import subprocess
 import sys
-import tempfile
 
 import pytest
 import yaml
@@ -78,9 +76,6 @@ def test_side_workspace_dry_run_names_the_manifest(capsys):
         assert f"refreshes {manifest_dir}/Cargo.lock" in out
 
 
-SCRATCH = (REPO.parents[1] if REPO.parent.name == ".worktrees" else REPO) / ".delegate" / "scratch"
-
-
 def _write(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
@@ -95,13 +90,11 @@ def _side_workspace(root, name, member_dep):
     _write(root / name / "src" / "main.rs", "fn main() {}\n")
 
 
-def test_bump_refreshes_the_sweep_lock_even_when_another_side_lock_fails(monkeypatch, request):
+def test_bump_refreshes_the_sweep_lock_even_when_another_side_lock_fails(monkeypatch, tmp_path):
     """Issue #2892: the 2026-11-17 prep left tools/differential-sweep/Cargo.lock naming
     the old versions because demo/'s lock had drifted, its guarded refresh failed, and
     that aborted the loop before the sweep lock was touched."""
-    SCRATCH.mkdir(parents=True, exist_ok=True)
-    root = pathlib.Path(tempfile.mkdtemp(prefix="side-lock-", dir=SCRATCH))
-    request.addfinalizer(lambda: shutil.rmtree(root, ignore_errors=True))
+    root = tmp_path
     _write(root / "Cargo.toml", '[workspace]\nmembers = ["alpha"]\nresolver = "2"\n')
     _write(root / "alpha" / "Cargo.toml", '[package]\nname = "alpha"\nversion = "1.0.0"\nedition = "2021"\n')
     _write(root / "alpha" / "src" / "lib.rs", "")

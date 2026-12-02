@@ -59,15 +59,6 @@ const GAP_TAG: &str = "#EXT-X-GAP";
 const DISCONTINUITY_TAG: &str = "#EXT-X-DISCONTINUITY";
 const MUST_LEVEL: i64 = 1;
 
-/// The scratch directory `scratch_dir` created, removed when the test ends.
-struct Scratch(std::path::PathBuf);
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 type Track = (transmux::TrackSpec, Vec<Sample>);
 
 struct Rig {
@@ -267,9 +258,8 @@ fn segment_uris(playlist: &str) -> Vec<String> {
         .collect()
 }
 
-fn scratch_dir(tag: &str) -> Scratch {
-    let dir = test_fixtures::process::scratch_dir(&format!("ts-hls-gap-{tag}"));
-    Scratch(dir)
+fn scratch_dir(tag: &str) -> test_fixtures::process::Scratch {
+    test_fixtures::process::scratch_dir(&format!("ts-hls-gap-{tag}"))
 }
 
 #[tokio::test]
@@ -329,7 +319,7 @@ async fn ts_hls_gap_playlist_passes_mediastreamvalidator() {
     );
 
     let scratch = scratch_dir("validator");
-    let dir = scratch.0.as_path();
+    let dir = scratch.path();
     std::fs::write(dir.join(MEDIA), playlist.as_bytes()).expect("write media playlist");
     for uri in segment_uris(&playlist) {
         let Some(bytes) = rig.fetch_bytes(&uri).await else {

@@ -28,12 +28,13 @@ const FRAGMENTS: u32 = 1024;
 
 const PLAYLIST_URL: &str = "http://fixture/index.m3u8";
 
-fn temp_path() -> std::path::PathBuf {
-    std::env::temp_dir().join(format!("hls-runtime-alloc-{}.mp4", std::process::id()))
+fn scratch() -> test_fixtures::process::Scratch {
+    test_fixtures::process::scratch_dir("hls-runtime-alloc")
 }
 
 fn generated() -> (Vec<u8>, Vec<u8>) {
-    let path = temp_path();
+    let scratch = scratch();
+    let path = scratch.join("generated.mp4");
     write_big_fmp4(
         &path,
         &BigFmp4Options {
@@ -45,7 +46,6 @@ fn generated() -> (Vec<u8>, Vec<u8>) {
         },
     );
     let bytes = std::fs::read(&path).expect("read the generated fMP4");
-    let _ = std::fs::remove_file(&path);
     let Split { init, segments } = split(&bytes).expect("split the generated fMP4");
     let mut segment = Vec::new();
     for fragment in &segments {

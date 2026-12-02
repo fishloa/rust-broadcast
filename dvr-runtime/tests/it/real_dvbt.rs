@@ -17,7 +17,7 @@ use media_plane::ingress::{HandshakePolicy, IngestDriver, ProgramId};
 use media_plane::trunk::{SegmentEntry, Trunk, TrunkConfig};
 use media_plane::ts_session::TsIngestSession;
 
-use crate::support::{cleanup, temp_dir};
+use crate::support::scratch;
 
 const FIXTURE: &str = "ts/tnt-5w-12732v-isi6-10s.ts";
 const TS_PACKET: usize = 188;
@@ -70,14 +70,14 @@ fn services_in(ts: &[u8]) -> BTreeSet<u16> {
 }
 
 pub struct Recording {
-    pub root: std::path::PathBuf,
+    pub root: test_fixtures::process::Scratch,
     pub scan: dvr_runtime::read::ArchiveScan,
     pub closed: BTreeMap<u32, Bytes>,
     pub archive: FsArchive,
     pub programs: usize,
 }
 
-pub fn record_into(root: std::path::PathBuf) -> Recording {
+pub fn record_into(root: test_fixtures::process::Scratch) -> Recording {
     let bytes = test_fixtures::read(FIXTURE);
     let mut driver = IngestDriver::new(
         TsIngestSession::new(media_plane::ts_session::TsSessionLimits {
@@ -157,7 +157,7 @@ pub fn record_into(root: std::path::PathBuf) -> Recording {
 
 #[test]
 fn dvb_capture_records_and_reads_back() {
-    let recording = record_into(temp_dir("real-dvbt"));
+    let recording = record_into(scratch("real-dvbt"));
     assert!(
         recording.scan.unreadable.is_empty(),
         "{:?}",
@@ -226,7 +226,6 @@ fn dvb_capture_records_and_reads_back() {
         archived_services, source_services,
         "re-demuxing the archived bytes finds the same five services"
     );
-    cleanup(&recording.root);
     let _ = PeriodNum::new(0);
 }
 
@@ -298,7 +297,7 @@ fn the_eit_transition_closes_p0_and_opens_p1_with_the_new_event() {
         packets.extend_from_slice(packet);
     }
 
-    let root = temp_dir("real-eit");
+    let root = scratch("real-eit");
     let trunk = Arc::new(Trunk::new(trunk_config()));
     let writer = trunk.segment_writer().expect("writer");
     let config = ArchiveConfig::new(
@@ -384,5 +383,4 @@ fn the_eit_transition_closes_p0_and_opens_p1_with_the_new_event() {
     );
     assert_eq!(p1.matches("#EXT-X-DATERANGE:").count(), 1);
     assert!(!p1.contains("#EXT-X-ENDLIST"));
-    cleanup(&root);
 }

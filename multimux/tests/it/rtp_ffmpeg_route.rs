@@ -9,7 +9,7 @@
 //! `REQUIRE_EXTERNAL_TOOLS` (set by `tools/run-oracles.sh`).
 #![cfg(feature = "test-seams")]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -86,7 +86,7 @@ fn merged_sdp(video: &str, audio: &str) -> String {
     format!("{video}{audio_section}")
 }
 
-fn scratch(tag: &str) -> PathBuf {
+fn scratch(tag: &str) -> test_fixtures::process::Scratch {
     test_fixtures::process::scratch_dir(&format!("rtp-ffmpeg-{tag}"))
 }
 
@@ -204,5 +204,4 @@ async fn an_ffmpeg_rtp_sender_is_served_as_decodable_ts_hls() {
         span(&audio)
     );
     assert_decodes_a_keyframe(&served);
-    let _ = std::fs::remove_dir_all(&dir);
 }
