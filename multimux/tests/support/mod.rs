@@ -2,6 +2,8 @@ pub mod hdr_route;
 pub mod hls_pull_probe;
 pub mod http;
 pub mod listener;
+pub mod mediamtx;
+pub mod oracle_media;
 pub mod origin;
 pub mod raw_http;
 pub mod segmenter_feed;

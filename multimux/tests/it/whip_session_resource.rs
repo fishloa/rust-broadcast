@@ -52,10 +52,9 @@ async fn post_offer_body(addr: std::net::SocketAddr, body: &str) -> Resp {
 fn resource_path(resp: &Resp) -> String {
     assert_eq!(resp.status, 201, "{}", resp.body);
     let loc = resp.header("location").expect("201 carries a Location");
-    // The `Location` is absolute on the server's own placeholder origin; only its path names
-    // the resource.
+    // The `Location` is a path relative to the endpoint that was posted to.
     let id = loc
-        .strip_prefix("https://whip.invalid/whip/session/")
+        .strip_prefix("/whip/session/")
         .unwrap_or_else(|| panic!("Location must be a per-session resource: {loc}"));
     assert_eq!(id.len(), 32, "an unguessable 32-char resource id: {loc}");
     assert!(

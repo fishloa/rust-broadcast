@@ -51,6 +51,15 @@ Multi-input, multi-output just-in-time repackaging origin. It pulls or receives 
 | ISO/IEC 13818-1 MPEG-2 TS | 08/2023 (vendored) | TS over UDP, HTTP and SRT; TS output via `ts_hls` and push | Full for carriable codecs | |
 | IETF RFC 7617 / 7616 / 6750 / 7235 | Not vendored, unverified here | Pull-side client auth and output-side verify, via `broadcast-auth` | Full | Digest is MD5 `qop=auth` only |
 
+## Checked against outside implementations
+
+These routes are exercised against tools that share no code with this workspace, and each test skips loudly when its tool is missing (a hard failure under `tools/run-oracles.sh`):
+
+- `rtp` input: ffmpeg's RTP muxer (video and AAC, with its own SDP) served as TS-HLS and read back by ffprobe (`rtp_ffmpeg_route`).
+- `whip` input: ffmpeg's `whip` muxer (FFmpeg 7.1 or later) over ICE and DTLS-SRTP (`whip_ffmpeg`), and a headless browser where Playwright is installed (`whip_ingest`).
+- `whep` output: mediamtx's WHEP source over ICE and DTLS-SRTP (`whep_mediamtx`), and a headless browser (`whep_egress`). `webrtc-runtime`'s WHIP client and WHEP player are checked against mediamtx as the server (`webrtc_client_mediamtx`).
+- `rtsp-runtime`'s server session: ffmpeg and mediamtx as RTSP clients (`rtsp_server_ffmpeg`); `rtsp_push` against mediamtx as the server (`push_rtsp`).
+
 ## Inputs x outputs
 
 Every input feeds one `Trunk` per program; every output reads from it, so any input can feed any allowed output set. Limits come from the input's container and codec support, and from the output.

@@ -1,6 +1,6 @@
 //! Reading a WHIP publisher's or WHEP viewer's SDP offer for the one case
 //! both routes support: a single `m=video` section naming an H.264 payload
-//! type. [`ParsedOffer::parse`] returns the ICE credentials, DTLS
+//! type, beside any other sections, which the answer declines in place. [`ParsedOffer::parse`] returns the ICE credentials, DTLS
 //! fingerprint, candidates and codec payload the answer is built from, and
 //! [`negotiate_setup`] picks this side's DTLS role (RFC 8842 §4.1).
 
@@ -12,7 +12,7 @@ use sdp_types::{Media, Session};
 
 use crate::media::SetupRole;
 use crate::media::parse_remote_fingerprint;
-use crate::sdp::offer_mid;
+use crate::sdp::{DeclinedMedia, offer_mid};
 
 /// Bytes of the ICE ufrag an answer advertises (RFC 8445 §5.3, RFC 8839 §5.1).
 pub const ICE_UFRAG_BYTES: usize = 8;
@@ -40,7 +40,7 @@ pub enum Error {
     Parse(String),
     /// The offer has something other than exactly one `m=video` section.
     #[error(
-        "this route accepts exactly one video media section and nothing else; offer had \
+        "this route carries exactly one video media section; offer had \
          {sections} total section(s), {video} of them video"
     )]
     #[non_exhaustive]
@@ -97,6 +97,9 @@ pub struct ParsedOffer {
     /// The chosen `m=video` media section, so the answer reconstructs
     /// `m=`/`c=`/codec attributes from the typed offer.
     pub media: SdpMedia,
+    /// Every other media section of the offer (typically `audio`), which the
+    /// answer declines in place (RFC 3264 §6).
+    pub declined: Vec<DeclinedMedia>,
 }
 
 /// Manual `Debug`: the ICE password is a secret and never renders.
@@ -130,7 +133,14 @@ impl ParsedOffer {
             Session::parse(offer.as_bytes()).map_err(|error| Error::Parse(error.to_string()))?;
         let video = session.medias.iter().filter(|m| m.media == VIDEO).count();
         let sections = session.medias.len();
-        let (1, Some(media)) = (sections, session.medias.iter().find(|m| m.media == VIDEO)) else {
+        let (1, Some((video_position, media))) = (
+            video,
+            session
+                .medias
+                .iter()
+                .enumerate()
+                .find(|(_, m)| m.media == VIDEO),
+        ) else {
             return Err(Error::Sections { sections, video });
         };
         let remote_ufrag = ice_attribute(&session, media, ICE_UFRAG)
@@ -160,6 +170,13 @@ impl ParsedOffer {
             payload_type,
             rtpmap: rtpmap.to_string(),
             media: section,
+            declined: session
+                .medias
+                .iter()
+                .enumerate()
+                .filter(|(position, _)| *position != video_position)
+                .map(|(position, other)| declined_media(position, other))
+                .collect(),
         })
     }
 }
@@ -174,6 +191,30 @@ pub fn negotiate_setup(offer_setup: Option<&str>) -> SetupRole {
         Some("passive") => SetupRole::Active,
         _ => SetupRole::Passive,
     }
+}
+
+fn declined_media(position: usize, media: &Media) -> DeclinedMedia {
+    let format = media
+        .fmt
+        .split_whitespace()
+        .next()
+        .map_or_else(|| media.fmt.clone(), str::to_string);
+    let rtpmap = media.attributes.iter().find_map(|a| {
+        let value = a.value.as_deref()?;
+        (a.attribute == RTPMAP && value.split_whitespace().next() == Some(format.as_str()))
+            .then(|| value.to_string())
+    });
+    DeclinedMedia::new(
+        position,
+        media.media.clone(),
+        media.proto.clone(),
+        format,
+        rtpmap,
+        media
+            .get_first_attribute_value("mid")
+            .flatten()
+            .map(str::to_string),
+    )
 }
 
 fn ice_attribute<'a>(session: &'a Session, media: &'a Media, name: &'a str) -> Option<&'a str> {

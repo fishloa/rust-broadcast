@@ -93,6 +93,15 @@ const SLEEP_ALLOW: &[&str] = &[
     "cold_playlist_hold.rs",
     // Catch-up e2e: bounded condition polls on archive/period availability.
     "catchup_e2e.rs",
+    // Outside-peer tests: bounded polls on state another process owns (a file an ffmpeg
+    // writes, a mediamtx path a source has not yet announced, a port a child has not yet
+    // bound) with no event the test can await; every wait has a deadline.
+    "mediamtx.rs",
+    "oracle_media.rs",
+    "rtp_ffmpeg_route.rs",
+    "rtsp_server_ffmpeg.rs",
+    "webrtc_client_mediamtx.rs",
+    "whep_mediamtx.rs",
 ];
 
 fn test_files() -> Vec<(String, String)> {

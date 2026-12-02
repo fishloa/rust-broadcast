@@ -121,3 +121,92 @@ fn whip_restart_fragment_matches_golden() {
     .expect("plan a restart");
     check("golden/webrtc/whip-restart-fragment.sdpfrag", &answer);
 }
+
+fn whip_answer_setup(offer_setup: &str) -> String {
+    let offer = OFFER.replace("a=setup:actpass", &format!("a=setup:{offer_setup}"));
+    let answer = render_answer_for_test(
+        &offer,
+        LOCAL_ADDR.parse().expect("local address"),
+        LOCAL_UFRAG,
+        LOCAL_PWD,
+        FINGERPRINT,
+        &candidates(),
+    )
+    .expect("render the answer");
+    answer
+        .lines()
+        .find_map(|l| l.strip_prefix("a=setup:"))
+        .expect("the answer carries a=setup")
+        .to_string()
+}
+
+#[test]
+fn a_whip_answer_takes_the_role_the_offer_leaves() {
+    assert_eq!(whip_answer_setup("actpass"), "passive");
+    assert_eq!(whip_answer_setup("passive"), "active");
+    assert_eq!(whip_answer_setup("active"), "passive");
+}
+
+const AUDIO_SECTION: &str = "m=audio 9 UDP/TLS/RTP/SAVPF 111 9\r\n\
+a=mid:1\r\n\
+a=rtpmap:111 opus/48000/2\r\n\
+a=rtpmap:9 G722/8000\r\n";
+
+fn media_lines(answer: &str) -> Vec<&str> {
+    answer.lines().filter(|l| l.starts_with("m=")).collect()
+}
+
+#[test]
+fn a_whip_answer_declines_audio_in_the_offers_order() {
+    let offer = OFFER.replace("m=video", &format!("{AUDIO_SECTION}m=video"));
+    let answer = render_answer_for_test(
+        &offer,
+        LOCAL_ADDR.parse().expect("local address"),
+        LOCAL_UFRAG,
+        LOCAL_PWD,
+        FINGERPRINT,
+        &candidates(),
+    )
+    .expect("render the answer");
+    assert_eq!(
+        media_lines(&answer),
+        [
+            "m=audio 0 UDP/TLS/RTP/SAVPF 111",
+            "m=video 9 UDP/TLS/RTP/SAVPF 96"
+        ]
+    );
+    assert!(
+        answer.contains("a=rtpmap:111 opus/48000/2\r\na=mid:1\r\n"),
+        "{answer}"
+    );
+}
+
+#[test]
+fn a_whep_answer_declines_audio_after_the_video_and_announces_its_ssrc() {
+    let offer = format!("{OFFER}{AUDIO_SECTION}");
+    let answer = render_whep_answer_for_test(
+        &offer,
+        WhepAnswerParams::new(
+            LOCAL_ADDR.parse().expect("local address"),
+            LOCAL_UFRAG,
+            LOCAL_PWD,
+            SetupRole::Active,
+            &config(),
+            FINGERPRINT,
+            &candidates(),
+        )
+        .with_ssrc(0x1234_5679),
+    )
+    .expect("render the answer");
+    assert_eq!(
+        media_lines(&answer),
+        [
+            "m=video 9 UDP/TLS/RTP/SAVPF 96",
+            "m=audio 0 UDP/TLS/RTP/SAVPF 111"
+        ]
+    );
+    assert!(
+        answer.contains("a=ssrc:305419897 cname:multimux\r\n"),
+        "{answer}"
+    );
+}

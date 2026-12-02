@@ -36,6 +36,7 @@ use tokio::net::UdpSocket as TokioUdpSocket;
 
 include!("support/skip.rs");
 include!("support/libsrt_spawn.rs");
+include!("support/libsrt_stderr.rs");
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(90);
 /// Small payloads, so that a thousand of them fit a kernel UDP buffer in one
@@ -80,11 +81,31 @@ struct Relay {
     backward_dropped: Arc<AtomicUsize>,
     /// Datagrams dropped for exceeding [`PATH_MTU`], in either direction.
     oversize_dropped: Arc<AtomicUsize>,
+    trace: Arc<Mutex<Vec<String>>>,
     stop: Arc<AtomicBool>,
     threads: Vec<std::thread::JoinHandle<()>>,
 }
 
+const TRACE_LIMIT: usize = 400;
+
+fn push_trace(trace: &Mutex<Vec<String>>, started: std::time::Instant, line: &str) {
+    let mut lines = trace.lock().unwrap_or_else(PoisonError::into_inner);
+    if lines.len() < TRACE_LIMIT {
+        lines.push(format!(
+            "{:>8.3} ms {line}",
+            started.elapsed().as_secs_f64() * 1e3
+        ));
+    }
+}
+
 impl Relay {
+    fn trace(&self) -> String {
+        self.trace
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .join("\n")
+    }
+
     fn spawn(
         server: SocketAddr,
         forward_drop: impl Fn(u32) -> bool + Send + 'static,
@@ -103,6 +124,8 @@ impl Relay {
         let backward_dropped = Arc::new(AtomicUsize::new(0));
         let oversize_dropped = Arc::new(AtomicUsize::new(0));
         let stop = Arc::new(AtomicBool::new(false));
+        let trace = Arc::new(Mutex::new(Vec::new()));
+        let started = std::time::Instant::now();
         // A read that merely woke up to check `stop`, or reported the ICMP
         // "port unreachable" of an earlier datagram (the server process may
         // not have bound its port yet), is not the end of the relay.
@@ -114,13 +137,14 @@ impl Relay {
         };
 
         let forward = {
-            let (front, back, client, stop, dropped, oversize) = (
+            let (front, back, client, stop, dropped, oversize, trace) = (
                 Arc::clone(&front),
                 Arc::clone(&back),
                 Arc::clone(&client),
                 Arc::clone(&stop),
                 Arc::clone(&forward_dropped),
                 Arc::clone(&oversize_dropped),
+                Arc::clone(&trace),
             );
             std::thread::spawn(move || {
                 let mut buf = [0u8; 2048];
@@ -131,6 +155,15 @@ impl Relay {
                             if n + IP_UDP_HEADERS > PATH_MTU {
                                 oversize.fetch_add(1, Ordering::Relaxed);
                                 continue;
+                            }
+                            if let Ok(SrtPacket::Data(d)) = SrtPacket::parse(&buf[..n])
+                                && d.retransmitted
+                            {
+                                push_trace(
+                                    &trace,
+                                    started,
+                                    &format!("fwd retransmission seq {:?}", d.seq_number),
+                                );
                             }
                             if let Ok(SrtPacket::Data(d)) = SrtPacket::parse(&buf[..n])
                                 && let Some(index) = chunk_index(d.data)
@@ -145,19 +178,27 @@ impl Relay {
                             let _ = back.send(&buf[..n]);
                         }
                         Err(e) if transient(&e) => {}
-                        Err(_) => break,
+                        Err(e) => {
+                            push_trace(
+                                &trace,
+                                started,
+                                &format!("forward relay thread ended: {e}"),
+                            );
+                            break;
+                        }
                     }
                 }
             })
         };
         let backward = {
-            let (front, back, client, stop, dropped, oversize) = (
+            let (front, back, client, stop, dropped, oversize, trace) = (
                 Arc::clone(&front),
                 Arc::clone(&back),
                 Arc::clone(&client),
                 Arc::clone(&stop),
                 Arc::clone(&backward_dropped),
                 Arc::clone(&oversize_dropped),
+                Arc::clone(&trace),
             );
             std::thread::spawn(move || {
                 let mut buf = [0u8; 2048];
@@ -167,6 +208,9 @@ impl Relay {
                             if n + IP_UDP_HEADERS > PATH_MTU {
                                 oversize.fetch_add(1, Ordering::Relaxed);
                                 continue;
+                            }
+                            if let Ok(SrtPacket::Control(control)) = SrtPacket::parse(&buf[..n]) {
+                                push_trace(&trace, started, &format!("back {control:?}"));
                             }
                             if SrtPacket::parse(&buf[..n]).is_ok_and(|p| backward_drop(&p)) {
                                 dropped.fetch_add(1, Ordering::Relaxed);
@@ -178,7 +222,14 @@ impl Relay {
                             }
                         }
                         Err(e) if transient(&e) => {}
-                        Err(_) => break,
+                        Err(e) => {
+                            push_trace(
+                                &trace,
+                                started,
+                                &format!("backward relay thread ended: {e}"),
+                            );
+                            break;
+                        }
                     }
                 }
             })
@@ -188,6 +239,7 @@ impl Relay {
             forward_dropped,
             backward_dropped,
             oversize_dropped,
+            trace,
             stop,
             threads: vec![forward, backward],
         }
@@ -222,11 +274,14 @@ async fn libsrt_listener_naks_are_served_by_our_sender() {
         let discard_port = discard.local_addr().unwrap().port();
         let (libsrt, listen_port) = spawn_libsrt_ready(&[LIBSRT_BOUND_LINE], |port| {
             vec![
-                format!("srt://:{port}?tlpktdrop=0"),
+                // libsrt 1.5.x busy-loops its TSBPD thread, starving its own
+                // receive worker, once a gap outlives its latency with
+                // TLPKTDROP off; a latency above any host stall avoids it.
+                format!("srt://:{port}?tlpktdrop=0&latency=3000"),
                 format!("udp://127.0.0.1:{discard_port}"),
             ]
         });
-        let _libsrt = KillOnDrop(libsrt);
+        let mut _libsrt = KillOnDrop(libsrt);
         let relay = Relay::spawn(
             format!("127.0.0.1:{listen_port}").parse().unwrap(),
             drop_pattern,
@@ -249,7 +304,21 @@ async fn libsrt_listener_naks_are_served_by_our_sender() {
         for index in 0..CHUNKS {
             let n = tokio::time::timeout(Duration::from_secs(15), discard.recv(&mut buf))
                 .await
-                .unwrap_or_else(|_| panic!("chunk {index} never recovered after the relay's loss"))
+                .unwrap_or_else(|_| {
+                    let mut late = Vec::new();
+                    while let Ok(n) = discard.try_recv(&mut buf) {
+                        late.push(chunk_index(&buf[..n]));
+                    }
+                    panic!(
+                        "chunk {index} never recovered after the relay's loss; libsrt exit {:?}; still readable {late:?}; our stats {:?}; relay dropped fwd {} back {}; libsrt stderr:\n{}\nrelay trace:\n{}",
+                        _libsrt.0.try_wait(),
+                        caller.stats(),
+                        relay.forward_dropped.load(Ordering::Relaxed),
+                        relay.backward_dropped.load(Ordering::Relaxed),
+                        libsrt_stderr(listen_port),
+                        relay.trace(),
+                    )
+                })
                 .expect("recv");
             assert_eq!(&buf[..n], chunk(index).as_slice(), "chunk {index}");
         }
@@ -266,7 +335,13 @@ async fn libsrt_listener_naks_are_served_by_our_sender() {
 /// Feed numbered chunks to a libsrt caller's `udp://` source and collect them
 /// from `receiver`, windowed (a window is only followed by the next once it has
 /// been delivered), after a sync phase that waits for libsrt to be connected.
-async fn feed_and_collect(src_port: u16, receiver: &mut SrtSocket, chunks: u32, window: u32) {
+async fn feed_and_collect(
+    src_port: u16,
+    receiver: &mut SrtSocket,
+    relay: &Relay,
+    chunks: u32,
+    window: u32,
+) {
     let feed = TokioUdpSocket::bind("127.0.0.1:0").await.unwrap();
     let target = ("127.0.0.1", src_port);
     // libsrt drops what its UDP source sees until its SRT side has connected.
@@ -291,11 +366,29 @@ async fn feed_and_collect(src_port: u16, receiver: &mut SrtSocket, chunks: u32, 
         }
         let mut expected = next;
         while expected < end {
-            let payload = tokio::time::timeout(Duration::from_secs(20), receiver.recv())
-                .await
-                .unwrap_or_else(|_| panic!("chunk {expected} was never delivered"))
-                .expect("recv")
-                .expect("connection ended");
+            let received = tokio::time::timeout(Duration::from_secs(20), receiver.recv()).await;
+            let diagnostics = || {
+                format!(
+                    "our stats {:?}; relay dropped fwd {} back {}; libsrt stderr:\n{}\nrelay trace:\n{}",
+                    receiver.stats(),
+                    relay.forward_dropped.load(Ordering::Relaxed),
+                    relay.backward_dropped.load(Ordering::Relaxed),
+                    libsrt_stderr(src_port),
+                    relay.trace(),
+                )
+            };
+            let payload = match received {
+                Err(_) => panic!("chunk {expected} was never delivered; {}", diagnostics()),
+                Ok(Ok(Some(payload))) => payload,
+                Ok(Ok(None)) => panic!(
+                    "connection ended before chunk {expected}; {}",
+                    diagnostics()
+                ),
+                Ok(Err(e)) => panic!(
+                    "recv failed before chunk {expected}: {e}; {}",
+                    diagnostics()
+                ),
+            };
             if payload.first() == Some(&SYNC_MARKER) {
                 continue; // a late sync datagram
             }
@@ -351,7 +444,7 @@ async fn libsrt_sender_recovers_losses_reported_in_our_naks() {
             |_| false,
         )
         .await;
-        feed_and_collect(src_port, &mut receiver, 60, 20).await;
+        feed_and_collect(src_port, &mut receiver, &relay, 60, 20).await;
         assert!(
             relay.forward_dropped.load(Ordering::Relaxed) > 0,
             "the relay must really have dropped data"
@@ -406,7 +499,7 @@ async fn libsrt_sender_recovers_a_hundreds_of_losses_list_from_our_periodic_nak(
             },
         )
         .await;
-        feed_and_collect(src_port, &mut receiver, CHUNKS, CHUNKS).await;
+        feed_and_collect(src_port, &mut receiver, &relay, CHUNKS, CHUNKS).await;
         assert_eq!(
             relay.forward_dropped.load(Ordering::Relaxed),
             usize::try_from((LAST_LOSS - FIRST_LOSS) / 2).unwrap(),
