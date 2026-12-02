@@ -69,6 +69,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The libsrt interop tests start `srt-live-transmit` on a port picked beforehand, which another copy of the tests could bind first. Such a start is now retried on another port only when libsrt's own output says the bind failed (`Address already in use` or a failed `srt_bind`); any other early exit fails the test with libsrt's stderr (#4594).
 - A key refresh that cannot be announced was skipped silently, leaving the session on the old key; it is now counted in `LinkCounts::key_refresh_failed`, reported as damage, and retried on the next send. Refreshed keys derive from the caller's seed, so a seeded run is deterministic.
 
 ## [0.12.0] - 2026-11-22
