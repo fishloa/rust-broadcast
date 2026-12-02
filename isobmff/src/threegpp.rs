@@ -24,7 +24,7 @@
 
 use alloc::vec::Vec;
 use broadcast_core::bits::{BitReader, BitWriter};
-use broadcast_core::len::{need_in, need_out};
+use broadcast_core::len::{fit_mask, need_in, need_out};
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
@@ -100,8 +100,21 @@ struct LanguagePrefix {
 
 impl LanguagePrefix {
     fn parse<'a>(body: &'a [u8], what: &'static str) -> Result<(Self, &'a [u8])> {
-        need_in(body, FULLBOX_EXTRA_SIZE + LANGUAGE_LEN, what)?;
-        let padded = Reader::at(body, FULLBOX_EXTRA_SIZE).u16("padded")?;
+        let (prefix, _, rest) = Self::parse_after(body, 0, what)?;
+        Ok((prefix, rest))
+    }
+
+    /// The pair that follows `fixed` bytes of fields after the FullBox header
+    /// (§8.2 tables 8.7 and 8.8 put the entity fields first). Returns those
+    /// fields and the bytes after the pair.
+    fn parse_after<'a>(
+        body: &'a [u8],
+        fixed: usize,
+        what: &'static str,
+    ) -> Result<(Self, &'a [u8], &'a [u8])> {
+        let pair_at = FULLBOX_EXTRA_SIZE + fixed;
+        need_in(body, pair_at + LANGUAGE_LEN, what)?;
+        let padded = Reader::at(body, pair_at).u16("padded")?;
         Ok((
             Self {
                 version: body[0],
@@ -109,7 +122,8 @@ impl LanguagePrefix {
                 pad: padded >> PAD_SHIFT != 0,
                 language: padded & LANGUAGE_MASK,
             },
-            &body[FULLBOX_EXTRA_SIZE + LANGUAGE_LEN..],
+            &body[FULLBOX_EXTRA_SIZE..pair_at],
+            &body[pair_at + LANGUAGE_LEN..],
         ))
     }
 
@@ -118,8 +132,21 @@ impl LanguagePrefix {
     }
 
     fn write(self, buf: &mut [u8], fourcc: &[u8; BOX_TYPE_SIZE], need: usize) -> Result<usize> {
+        self.write_after(buf, fourcc, need, &[])
+    }
+
+    fn write_after(
+        self,
+        buf: &mut [u8],
+        fourcc: &[u8; BOX_TYPE_SIZE],
+        need: usize,
+        fixed: &[u8],
+    ) -> Result<usize> {
         let mut c = write_full_box_header(buf, fourcc, need, self.version, self.flags, false)?;
-        let padded = u16::from(self.pad) << PAD_SHIFT | self.language;
+        buf[c..c + fixed.len()].copy_from_slice(fixed);
+        c += fixed.len();
+        let padded =
+            u16::from(self.pad) << PAD_SHIFT | fit_mask(self.language, LANGUAGE_MASK, "Language")?;
         buf[c..c + LANGUAGE_LEN].copy_from_slice(&padded.to_be_bytes());
         c += LANGUAGE_LEN;
         Ok(c)
@@ -1555,16 +1582,15 @@ impl MediaClassificationBox {
 
     /// Parse the payload after the box header.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
-        let (prefix, rest) = LanguagePrefix::parse(body, "clsf")?;
-        need_in(rest, BOX_TYPE_SIZE + U16_LEN, "clsf")?;
-        let text = &rest[BOX_TYPE_SIZE + U16_LEN..];
+        let (prefix, fixed, text) =
+            LanguagePrefix::parse_after(body, BOX_TYPE_SIZE + U16_LEN, "clsf")?;
         let (info, tail) = text.split_at(text_len(text));
         let mut entity = [0u8; BOX_TYPE_SIZE];
-        entity.copy_from_slice(&rest[..BOX_TYPE_SIZE]);
+        entity.copy_from_slice(&fixed[..BOX_TYPE_SIZE]);
         Ok(Self {
             prefix,
             classification_entity: entity,
-            classification_table: Reader::at(rest, BOX_TYPE_SIZE).u16("clsf table")?,
+            classification_table: Reader::at(fixed, BOX_TYPE_SIZE).u16("clsf table")?,
             classification_info: info.to_vec(),
             terminator_and_padding: tail.to_vec(),
         })
@@ -1586,11 +1612,10 @@ impl Serialize for MediaClassificationBox {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
         need_out(buf, need, "MediaClassificationBox")?;
-        let mut c = self.prefix.write(buf, &CLSF, need)?;
-        buf[c..c + BOX_TYPE_SIZE].copy_from_slice(&self.classification_entity);
-        c += BOX_TYPE_SIZE;
-        buf[c..c + U16_LEN].copy_from_slice(&self.classification_table.to_be_bytes());
-        c += U16_LEN;
+        let mut fixed = [0u8; BOX_TYPE_SIZE + U16_LEN];
+        fixed[..BOX_TYPE_SIZE].copy_from_slice(&self.classification_entity);
+        fixed[BOX_TYPE_SIZE..].copy_from_slice(&self.classification_table.to_be_bytes());
+        let mut c = self.prefix.write_after(buf, &CLSF, need, &fixed)?;
         buf[c..c + self.classification_info.len()].copy_from_slice(&self.classification_info);
         c += self.classification_info.len();
         buf[c..c + self.terminator_and_padding.len()].copy_from_slice(&self.terminator_and_padding);
@@ -1865,13 +1890,11 @@ impl MediaRatingBox {
 
     /// Parse the payload after the box header.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
-        let (prefix, rest) = LanguagePrefix::parse(body, "rtng")?;
-        need_in(rest, U64_LEN, "rtng")?;
+        let (prefix, fixed, text) = LanguagePrefix::parse_after(body, U64_LEN, "rtng")?;
         let mut entity = [0u8; BOX_TYPE_SIZE];
-        entity.copy_from_slice(&rest[..BOX_TYPE_SIZE]);
+        entity.copy_from_slice(&fixed[..BOX_TYPE_SIZE]);
         let mut criteria = [0u8; BOX_TYPE_SIZE];
-        criteria.copy_from_slice(&rest[BOX_TYPE_SIZE..U64_LEN]);
-        let text = &rest[U64_LEN..];
+        criteria.copy_from_slice(&fixed[BOX_TYPE_SIZE..]);
         let (info, tail) = text.split_at(text_len(text));
         Ok(Self {
             prefix,
@@ -1897,11 +1920,10 @@ impl Serialize for MediaRatingBox {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
         need_out(buf, need, "MediaRatingBox")?;
-        let mut c = self.prefix.write(buf, &RTNG, need)?;
-        buf[c..c + BOX_TYPE_SIZE].copy_from_slice(&self.rating_entity);
-        c += BOX_TYPE_SIZE;
-        buf[c..c + BOX_TYPE_SIZE].copy_from_slice(&self.rating_criteria);
-        c += BOX_TYPE_SIZE;
+        let mut fixed = [0u8; U64_LEN];
+        fixed[..BOX_TYPE_SIZE].copy_from_slice(&self.rating_entity);
+        fixed[BOX_TYPE_SIZE..].copy_from_slice(&self.rating_criteria);
+        let mut c = self.prefix.write_after(buf, &RTNG, need, &fixed)?;
         buf[c..c + self.rating_info.len()].copy_from_slice(&self.rating_info);
         c += self.rating_info.len();
         buf[c..c + self.terminator_and_padding.len()].copy_from_slice(&self.terminator_and_padding);

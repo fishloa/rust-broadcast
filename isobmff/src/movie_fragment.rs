@@ -1446,7 +1446,8 @@ pub fn aux_info_type_of(
         return None;
     }
     let version = payload[0];
-    let flags = Reader::at(payload, 0).u32("aux_info_type").ok()? & FULLBOX_FLAGS_MASK;
+    let version_and_flags = Reader::at(payload, 0).u32("aux_info_type").ok()?;
+    let flags = version_and_flags & FULLBOX_FLAGS_MASK;
     if version == 0 && flags & AUX_INFO_TYPE_PRESENT_FLAG == 0 {
         return None;
     }

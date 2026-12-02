@@ -27,7 +27,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use broadcast_core::len::{fit_u8, fit_u16, fit_u32, need_in, need_out};
+use broadcast_core::len::{fit_mask, fit_u8, fit_u16, fit_u32, need_in, need_out};
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
@@ -1627,7 +1627,7 @@ impl LctHeaderTemplate {
             LCT_FLAG_OBJECT_CLOSE
         } else {
             0
-        } | (self.reserved & LCT_RESERVED_MASK);
+        } | fit_mask(self.reserved, LCT_RESERVED_MASK, "LCT reserved")?;
         buf[*cursor] = flags;
         *cursor += U8_LEN;
         buf[*cursor..*cursor + U16_LEN]

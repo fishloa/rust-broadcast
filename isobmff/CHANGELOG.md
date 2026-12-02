@@ -17,8 +17,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `edit_timeline`: `resolve_edit_list` and `resolve_movie_edits` turn a track's `elst` (ISO/IEC 14496-12:2026 §8.6.6) into one presentation shift in media ticks (leading empty edits, less the media time the first media edit starts at), measured across a movie's tracks so no track starts before the stored origin. What the shift cannot express is an `EditFinding` (convertible to a `Damage`), never a refusal (#4577).
 
+### Fixed
+
+- `hvcC` (`HEVCDecoderConfigurationRecord`) refuses a field wider than its bits (`general_profile_space`, `general_profile_idc`, `min_spatial_segmentation_idc`, `parallelismType`, `chroma_format_idc`, both bit depths, `constantFrameRate`, `numTemporalLayers`, `NAL_unit_type`) and a `lengthSizeMinusOne` outside 0, 1 and 3 with a typed error instead of masking it, so a record `parse` refuses can no longer be written (#4615).
+- The same masking is removed from every other serializer that packed a field with `& MASK` or a bare shift: `av1C`, `avcC` (`lengthSizeMinusOne`, `tran`), `tenc`, `ddts`, `dvcC`/`dvvC` (`pack_config_word`), `dfLa`, `aedb`, `iloc`, `esds`/`iods` descriptors, the hint boxes (`tssy`, `tsti`, section and RTP packet fields), `padb`, `subs`, `vvcC` (its writer now relies on the checked bit writer), the multiview and `ster` reserved runs and the LCT header; an over-range value is `Error::FieldOverflow`.
+- The `hvcC` box keeps the bytes after its last NAL array (`HEVCConfigurationBox::trailing`) and writes them back (#4622).
+- The 3GPP `rtng` and `clsf` boxes read and write the language word after the entity, criteria and table fields, as Tables 8.7 and 8.8 of TS 26.244 lay them out; `language()`, `rating_entity()`, `rating_criteria()`, `classification_entity()` and `classification_table()` returned the wrong bytes before. The language word is written through `fit_mask` (a value above 15 bits no longer clobbers the pad bit) (#4616).
+- `dac3` and `dec3` carry their reserved bits (`Ac3SpecificBox::reserved`, `Ec3Substream::reserved`) so a box whose reserved bits are set is written back byte for byte (#4619).
+- `dec3` refuses a substream whose `chan_loc` disagrees with `num_dep_sub` instead of writing zero or dropping it (#4622).
+
 ### Breaking
 
+- `Ac3SpecificBox` and `Ec3Substream` gained `reserved` fields (a literal needs `reserved: Default::default()`), and `dovi::pack_config_word` returns a `Result`.
 - `BoxType`, `ObjectTypeIndication`, `StreamType`, `AvcSps`, `AvcPps`, `AvcSpsExt`, `AvcNalUnit` and `HevcNalUnit` keep their field private: `BoxType::from_bytes` / `get()`, `ObjectTypeIndication::new` / `get()`, `StreamType::new` / `get()`, and for the NAL unit types `new(Vec<u8>)`, `get() -> &[u8]`, `into_inner()` and `From<Vec<u8>>` replace the tuple constructor and `.0`.
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `TrackId` and `ByteRange` are deleted: use `broadcast_core::ids::TrackId` and `broadcast_core::range::ByteRange` (`offset()`, `len()`, checked `end()`). A box whose declared range ends past the largest 64-bit offset is an `InvalidValue` error. Writing a PTL into a short buffer is `OutputBufferTooSmall`.

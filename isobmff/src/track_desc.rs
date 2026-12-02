@@ -15,7 +15,7 @@
 
 use alloc::vec::Vec;
 
-use broadcast_core::len::{fit_u32, need_in, need_out};
+use broadcast_core::len::{fit_mask, fit_u32, need_in, need_out};
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
@@ -42,6 +42,8 @@ pub const TRACK_GROUP_MSRC: [u8; BOX_TYPE_SIZE] = *b"msrc";
 pub const TRACK_GROUP_STER: [u8; BOX_TYPE_SIZE] = *b"ster";
 
 /// Bits of `single_view_allowed`.
+/// The 31 reserved bits of a `ster` body.
+const STER_RESERVED_MASK: u32 = u32::MAX >> 1;
 const STVI_SINGLE_VIEW_BITS: u32 = 2;
 /// Mask of the two `single_view_allowed` bits.
 const STVI_SINGLE_VIEW_MASK: u32 = (1 << STVI_SINGLE_VIEW_BITS) - 1;
@@ -418,7 +420,7 @@ impl TrackGroupTypeBox {
         c += core::mem::size_of::<u32>();
         if self.group_type == TRACK_GROUP_STER && self.left_view_flag.is_some() {
             let left = u32::from(self.left_view_flag.unwrap_or(false));
-            let word = (self.reserved << 1) | left;
+            let word = (fit_mask(self.reserved, STER_RESERVED_MASK, "reserved")? << 1) | left;
             buf[c..c + core::mem::size_of::<u32>()].copy_from_slice(&word.to_be_bytes());
             c += core::mem::size_of::<u32>();
         } else {

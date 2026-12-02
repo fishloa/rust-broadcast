@@ -777,8 +777,9 @@ fn push_data(key: &ItemKey, data: &Data, items: &mut Vec<MetadataItem>) {
     if data.data_type == ilst::DATA_TYPE_UTF8
         && let Ok(value) = core::str::from_utf8(&data.value)
     {
-        let country = (data.locale >> LOCALE_LANGUAGE_BITS) as u16;
-        let language = (data.locale & LOCALE_LANGUAGE_MASK) as u16;
+        let locale = data.locale;
+        let country = (locale >> LOCALE_LANGUAGE_BITS) as u16;
+        let language = (locale & LOCALE_LANGUAGE_MASK) as u16;
         items.push(MetadataItem::Text {
             key: key.clone(),
             value: String::from(value),

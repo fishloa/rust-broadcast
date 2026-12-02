@@ -18,7 +18,7 @@
 
 use alloc::vec::Vec;
 use broadcast_core::bits::{BitReader, BitWriter};
-use broadcast_core::len::{need_in, need_out};
+use broadcast_core::len::{fit_mask, need_in, need_out};
 use broadcast_core::wire::{Reader, Writer};
 use broadcast_core::{Parse, Serialize};
 
@@ -965,9 +965,14 @@ impl TierInfoBox {
         cursor += U16_LEN;
         Writer::at(out, cursor).u16(self.visual_height, "NAL substream visual height")?;
         cursor += U16_LEN;
-        out[cursor] = (self.discardable << DISCARDABLE_SHIFT)
-            | (self.constant_frame_rate << CONSTANT_FRAME_RATE_SHIFT)
-            | self.reserved_frames;
+        out[cursor] = (fit_mask(self.discardable, DISCARDABLE_MAX, "discardable")?
+            << DISCARDABLE_SHIFT)
+            | (fit_mask(
+                self.constant_frame_rate,
+                DISCARDABLE_MAX,
+                "constantFrameRate",
+            )? << CONSTANT_FRAME_RATE_SHIFT)
+            | fit_mask(self.reserved_frames, RESERVED_FRAME_BITS_MAX, "reserved")?;
         cursor += U8_LEN;
         Writer::at(out, cursor).u16(self.frame_rate, "NAL substream frame rate")?;
         cursor += U16_LEN;

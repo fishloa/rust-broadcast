@@ -6,7 +6,7 @@
 
 use crate::box_types::BOX_TYPE_SIZE;
 use crate::error::{Error, Result};
-use broadcast_core::len::{need_in, need_out};
+use broadcast_core::len::{fit_mask, need_in, need_out};
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
@@ -153,18 +153,33 @@ impl DtsSpecificBox {
     /// `[24]` `core_lfe_present`, `[23:18]` `core_layout`,
     /// `[17:4]` `core_size`, `[3]` `stereo_downmix`,
     /// `[2:0]` `representation_type`.
-    fn encode_packed_word(&self) -> u32 {
+    fn encode_packed_word(&self) -> Result<u32> {
         let mut w: u32 = 0;
-        w |= (u32::from(self.frame_duration) & DDTS_FRAME_DURATION_MASK)
-            << DDTS_FRAME_DURATION_SHIFT;
-        w |= (u32::from(self.stream_construction) & DDTS_STREAM_CONSTRUCTION_MASK)
-            << DDTS_STREAM_CONSTRUCTION_SHIFT;
+        w |= fit_mask(
+            u32::from(self.frame_duration),
+            DDTS_FRAME_DURATION_MASK,
+            "FrameDuration",
+        )? << DDTS_FRAME_DURATION_SHIFT;
+        w |= fit_mask(
+            u32::from(self.stream_construction),
+            DDTS_STREAM_CONSTRUCTION_MASK,
+            "StreamConstruction",
+        )? << DDTS_STREAM_CONSTRUCTION_SHIFT;
         w |= u32::from(self.core_lfe_present) << DDTS_CORE_LFE_PRESENT_SHIFT;
-        w |= (u32::from(self.core_layout) & DDTS_CORE_LAYOUT_MASK) << DDTS_CORE_LAYOUT_SHIFT;
-        w |= (u32::from(self.core_size) & DDTS_CORE_SIZE_MASK) << DDTS_CORE_SIZE_SHIFT;
+        w |= fit_mask(
+            u32::from(self.core_layout),
+            DDTS_CORE_LAYOUT_MASK,
+            "CoreLayout",
+        )? << DDTS_CORE_LAYOUT_SHIFT;
+        w |= fit_mask(u32::from(self.core_size), DDTS_CORE_SIZE_MASK, "CoreSize")?
+            << DDTS_CORE_SIZE_SHIFT;
         w |= u32::from(self.stereo_downmix) << DDTS_STEREO_DOWNMIX_SHIFT;
-        w |= u32::from(self.representation_type) & DDTS_REPRESENTATION_TYPE_MASK;
-        w
+        w |= fit_mask(
+            u32::from(self.representation_type),
+            DDTS_REPRESENTATION_TYPE_MASK,
+            "RepresentationType",
+        )?;
+        Ok(w)
     }
 
     /// Decode the packed 32-bit word produced by [`encode_packed_word`].
@@ -271,7 +286,7 @@ impl Serialize for DtsSpecificBox {
             .copy_from_slice(&self.avg_bitrate.to_be_bytes());
         buf[DDTS_PCM_SAMPLE_DEPTH_OFFSET] = self.pcm_sample_depth;
         buf[DDTS_PACKED_OFFSET..DDTS_CHANNEL_LAYOUT_OFFSET]
-            .copy_from_slice(&self.encode_packed_word().to_be_bytes());
+            .copy_from_slice(&self.encode_packed_word()?.to_be_bytes());
         buf[DDTS_CHANNEL_LAYOUT_OFFSET..DDTS_FLAGS_OFFSET]
             .copy_from_slice(&self.channel_layout.to_be_bytes());
         buf[DDTS_FLAGS_OFFSET] = self.encode_flags_byte();

@@ -262,10 +262,8 @@ pub(crate) fn expect_type(
 }
 
 pub(crate) fn full_flags(body: &[u8]) -> Result<u32> {
-    Ok(
-        Reader::at(body, crate::box_types::FULLBOX_FLAGS_OFFSET).u24("full box flags")?
-            & FULLBOX_FLAGS_MASK,
-    )
+    let flags = Reader::at(body, crate::box_types::FULLBOX_FLAGS_OFFSET).u24("full box flags")?;
+    Ok(flags & FULLBOX_FLAGS_MASK)
 }
 
 /// Image Spatial Extents property (`ispe`) — ISO/IEC 23008-12:2025 6.5.3.

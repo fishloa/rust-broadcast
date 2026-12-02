@@ -6,7 +6,7 @@
 use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::Serialize;
-use broadcast_core::len::need_out;
+use broadcast_core::len::{fit_mask, need_out};
 
 /// `lengthSizeMinusOne` of an AVC/HEVC/VVC decoder configuration record must be 0, 1, or 3
 /// (value 2 is invalid).
@@ -207,7 +207,7 @@ impl Serialize for HevcNalArray {
             ARRAY_RESERVED_FLAG
         } else {
             0
-        }) | (self.nal_unit_type & HEVC_NAL_TYPE_MASK);
+        }) | fit_mask(self.nal_unit_type, HEVC_NAL_TYPE_MASK, "NAL_unit_type")?;
         buf[cursor] = first_byte;
         cursor += 1;
 
