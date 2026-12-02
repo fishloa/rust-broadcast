@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Table and clause citations in the DASH packagers follow ISO/IEC 23009-1:2026 (a Table 5 citation named the AdaptationSet table of the fifth edition; it is Table 6 in the sixth).
+
 - A static `DashPackager` / `LlDashPackager` MPD with `$Number$` addressing states `@endNumber` on the `SegmentTemplate` of every Representation that is shorter than the Period, so a reader deriving the segment count from the Period duration (ISO/IEC 23009-1:2022 5.3.9.5.3) no longer derives a segment number that was never written (a 3.000 s video against a 3.042 s presentation derived four segments where three were written). The CLI matrix now checks, without an outside tool, that every segment address derivable from each DASH MPD was written and every written media segment is derivable (#4586).
 - `Mp4Demux` applies each track's edit list to the `dts` and `pts` it emits, so the inter-track start an MP4 states (a leading empty edit, the media time the first media edit skips) is on the hub and survives every output: `fixtures/mp4/progressive/av-prog.mp4` demuxes with its video 23 ms after the audio, and the CLI reads back the same offset for all 11 outputs. A fragmented movie's `moov` list applies to the whole track. An edit list the shift cannot express (a non-continuous media edit, a rate other than one, a dwell) is reported as `DemuxEvent::Damage` and the rest still applies; a file with no edit list is unchanged (#4577).
 
