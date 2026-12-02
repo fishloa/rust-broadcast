@@ -12,6 +12,7 @@ All notable changes to this crate are documented here. The format follows
 
 ### Breaking
 
+- `Lacing::Ebml::delta_width: VintWidth` is `delta_widths: Vec<VintWidth>`, one width per delta (#4617).
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `reader::ByteRange` is deleted: use `broadcast_core::range::ByteRange` (accessors, checked `end()`). An element whose range ends past the largest 64-bit offset is an `InvalidValue` error.
 - `writer::TrackSpec` has two more fields, `codec_delay_ns` and `seek_pre_roll_ns` (`CodecDelay` and `SeekPreRoll`, RFC 9559 §5.1.4.1.6 and §5.1.4.1.7); a literal needs `None` for each. `tracks_element` writes them when set.
@@ -121,6 +122,11 @@ All notable changes to this crate are documented here. The format follows
 ### Fixed
 
 - `LaceHeader::frame_sizes` accepts a zero-length laced frame, as `Block::parse` always did (RFC 9559 does not forbid it): the reader delivers it as an empty frame range and the block round-trips byte for byte. The tests that pinned the refusal now assert the empty range (#4622).
+- EBML lacing reads and writes every valid signed delta (RFC 9559 §10.3.3): the all-ones pattern is the largest positive delta of its width, and each delta keeps its own width, so a lace of mixed widths is no longer refused (#4617).
+- `VintSize::minimal`, `resized` and `write` never produce the all-ones unknown-size marker for a known value: the value takes one more octet, and one with no known encoding is `SizeOverflow` (#4617).
+- `ElementId::try_from_raw` accepts only a value whose written octets parse back to the same id (marker bit at the width's position); `0` and `0x8123` are refused (#4618).
+- `Reader::seek_to` picks the Cues entry with the greatest time not after the target, whatever the file order of the points.
+- A Block whose header or lace table is invalid is reported as `InvalidBlock` even when the block is larger than `max_block_header_bytes`; only a window too short to hold the header is the limit error.
 - `Writer::push_block` takes the frame as `bytes::Bytes` and holds it as handed over instead of copying it, and a Cluster's output buffer is sized for its header too, so a frame is copied once (into its Cluster) rather than three times (#4363). Breaking: the `frame` parameter was `&[u8]`; `bytes` is a new dependency.
 - A forward-only `Reader` no longer indexes Cluster headers for a cue-less seek it can never perform; `Limits::max_clusters` bounds the index of a seekable source only (`Reader::indexed_clusters` reports it) (#4342).
 - `ForwardReader` keeps only the last rewind bytes of what it read, not a copy of every whole frame (#4343).

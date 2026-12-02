@@ -76,6 +76,10 @@ impl ElementId {
         if octets > MAX_ELEMENT_ID_OCTETS {
             return Err(Error::ElementIdWidth { width: octets });
         }
+        let top_octet = value >> (OCTET_BITS * (octets as u32 - 1));
+        if vint_width_from_first(top_octet as u8) != octets {
+            return Err(Error::InvalidElementId { value });
+        }
         let mask = data_mask(width);
         let data = u64::from(value) & mask;
         if data == mask {
@@ -169,6 +173,9 @@ impl VintSize {
     /// The size at the narrowest width that holds `value`.
     pub fn minimal(value: u64) -> Result<Self> {
         let width = VintWidth::try_new(minimal_width_for_value(value))?;
+        if value >= data_mask(width) {
+            return Err(Error::SizeOverflow);
+        }
         Ok(Self::Known { value, width })
     }
 
@@ -211,7 +218,7 @@ impl VintSize {
             Self::Known { width, .. } => {
                 let needed = VintWidth::try_new(minimal_width_for_value(value))?;
                 let width = if needed > width { needed } else { width };
-                if value == data_mask(width) {
+                if value >= data_mask(width) {
                     return Err(Error::SizeOverflow);
                 }
                 Ok(Self::Known { value, width })
@@ -235,7 +242,7 @@ impl VintSize {
         ))?;
         let raw = match self {
             Self::Known { value, .. } => {
-                if value > data_mask(width) {
+                if value >= data_mask(width) {
                     return Err(Error::SizeOverflow);
                 }
                 value
