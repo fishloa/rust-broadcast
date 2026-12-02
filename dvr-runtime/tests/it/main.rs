@@ -12,6 +12,7 @@ mod writer;
 mod catchup_reads;
 #[cfg(feature = "fs")]
 mod family;
+#[cfg(feature = "fs")]
 mod floor_repair;
 #[cfg(feature = "fs")]
 mod fmp4;
