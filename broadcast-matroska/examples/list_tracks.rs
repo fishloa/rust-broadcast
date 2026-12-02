@@ -13,6 +13,7 @@ use std::process::ExitCode;
 
 use broadcast_common::bounded::{Limit, read_bounded};
 
+use broadcast_core::ParseWith;
 use broadcast_matroska::driver::{DriverStep, FileReader};
 use broadcast_matroska::matroska::Tracks;
 use broadcast_matroska::reader::Mode;

@@ -2,6 +2,7 @@
 //! actually receives (defect 8) and the write bound on a stalled peer.
 use std::time::Duration;
 
+use broadcast_core::ParseWith;
 use multimux::push::{PushTransport, RtmpTransport, RtmpTransportConfig};
 use rtmp_runtime::amf0::{Amf0Value, Command};
 use rtmp_runtime::chunk::ChunkAssembler;
@@ -80,7 +81,7 @@ fn captured_tc_url(raw: &[u8]) -> String {
         .iter()
         .filter(|m| m.message_type_id == MSG_COMMAND_AMF0)
     {
-        let cmd = Command::parse(&m.payload, multimux::client_defaults::RTMP_AMF0_LIMITS)
+        let cmd = Command::parse_with(&m.payload, &multimux::client_defaults::RTMP_AMF0_LIMITS)
             .expect("amf0 command");
         if cmd.name != "connect" {
             continue;

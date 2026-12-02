@@ -2,6 +2,7 @@
 
 use crate::common;
 
+use broadcast_core::ParseWith;
 use broadcast_dash::Mpd;
 use broadcast_net::abr::Policy;
 use common::load;
@@ -13,7 +14,7 @@ fn mpd(period_body: &str) -> Mpd {
     let xml = format!(
         r#"<MPD xmlns="{NS}" xmlns:cenc="urn:mpeg:cenc:2013" type="static" mediaPresentationDuration="PT10S"><Period>{period_body}</Period></MPD>"#
     );
-    Mpd::parse(xml.as_bytes(), &test_harness::limits::dash()).unwrap_or_else(|e| panic!("{e}"))
+    Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash()).unwrap_or_else(|e| panic!("{e}"))
 }
 
 const TPL: &str =
@@ -65,8 +66,8 @@ fn every_fixture_selects_without_panicking_and_never_selects_text() {
             if p.is_dir() {
                 stack.push(p);
             } else if p.extension().is_some_and(|x| x == "mpd") {
-                let m =
-                    Mpd::parse(&std::fs::read(&p).unwrap(), &test_harness::limits::dash()).unwrap();
+                let m = Mpd::parse_with(&std::fs::read(&p).unwrap(), &test_harness::limits::dash())
+                    .unwrap();
                 for pi in 0..m.periods.len() {
                     let sel = select(&m, pi, &Policy::default(), None);
                     for v in &sel.variants {

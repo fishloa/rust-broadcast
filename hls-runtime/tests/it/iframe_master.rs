@@ -62,7 +62,10 @@ fn compute_iframe_len(segment: &[u8], video_track_id: TrackId) -> Option<u64> {
         .find(|b| b.header.box_type.is(b"moof"))?;
     let moof_off = found.start as u64;
     let body = &segment[found.payload_start()..found.end];
-    let moof = isobmff::movie_fragment::MovieFragmentBox::parse_body(body).ok()?;
+    let moof = isobmff::movie_fragment::MovieFragmentBox::parse_body_budgeted(body, &mut {
+        test_harness::isobmff_limits().max_zero_width_trun_samples
+    })
+    .ok()?;
 
     let mdats = isobmff::frag_offsets::mdat_ranges(segment);
     let samples = isobmff::frag_offsets::sample_ranges_in(

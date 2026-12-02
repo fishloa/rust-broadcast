@@ -3,6 +3,7 @@
 
 use crate::common;
 
+use broadcast_core::ParseWith;
 use broadcast_dash::error::{Limit, MpdError};
 use broadcast_dash::{Mpd, PresentationType};
 use broadcast_net::abr::Policy;
@@ -17,7 +18,7 @@ fn wrap(inner: &str) -> String {
 }
 
 fn parse(s: &str) -> Result<Mpd, MpdError> {
-    Mpd::parse(s.as_bytes(), &test_harness::limits::dash())
+    Mpd::parse_with(s.as_bytes(), &test_harness::limits::dash())
 }
 
 fn too_large(r: Result<Mpd, MpdError>) -> Limit {
@@ -97,22 +98,22 @@ fn caller_limits_override_each_xml_bound() {
     assert_eq!(too_large(parse(&deep)), Limit::Depth);
     let mut limits = test_harness::limits::dash();
     limits.max_depth = 200;
-    assert!(Mpd::parse(deep.as_bytes(), &limits).is_ok());
+    assert!(Mpd::parse_with(deep.as_bytes(), &limits).is_ok());
     limits.max_depth = 5;
     assert_eq!(
-        too_large(Mpd::parse(nest(5).as_bytes(), &limits)),
+        too_large(Mpd::parse_with(nest(5).as_bytes(), &limits)),
         Limit::Depth
     );
     let mut tight = test_harness::limits::dash();
     tight.max_elements = 2;
     assert_eq!(
-        too_large(Mpd::parse(wrap("<A/><B/>").as_bytes(), &tight)),
+        too_large(Mpd::parse_with(wrap("<A/><B/>").as_bytes(), &tight)),
         Limit::Elements
     );
     let mut tight = test_harness::limits::dash();
     tight.max_attributes = 1;
     assert_eq!(
-        too_large(Mpd::parse(
+        too_large(Mpd::parse_with(
             format!(r#"<MPD xmlns="{NS}" type="static" x="1"/>"#).as_bytes(),
             &tight
         )),
@@ -121,7 +122,7 @@ fn caller_limits_override_each_xml_bound() {
     let mut tight = test_harness::limits::dash();
     tight.max_attribute_bytes = 3;
     assert_eq!(
-        too_large(Mpd::parse(
+        too_large(Mpd::parse_with(
             format!(r#"<MPD xmlns="{NS}" type="static" x="1234"/>"#).as_bytes(),
             &tight
         )),
@@ -171,7 +172,7 @@ fn structure_bounds() {
         r#"<Period><AdaptationSet><Representation id="r" bandwidth="1"><SegmentTemplate media="$Number$" duration="1"><SegmentTimeline>{}</SegmentTimeline></SegmentTemplate></Representation></AdaptationSet></Period>"#,
         r#"<S d="1"/>"#.repeat(100_001)
     );
-    let r = Mpd::parse(wrap(&tl).as_bytes(), &test_harness::limits::dash());
+    let r = Mpd::parse_with(wrap(&tl).as_bytes(), &test_harness::limits::dash());
     assert!(matches!(
         r,
         Err(MpdError::TooLarge {
@@ -183,7 +184,7 @@ fn structure_bounds() {
     loose_elements.max_elements = 200_000;
     loose_elements.max_timeline_entries = 100_000;
     assert_eq!(
-        too_large(Mpd::parse(wrap(&tl).as_bytes(), &loose_elements)),
+        too_large(Mpd::parse_with(wrap(&tl).as_bytes(), &loose_elements)),
         Limit::TimelineEntries
     );
     let urls = format!(
@@ -191,7 +192,7 @@ fn structure_bounds() {
         r#"<SegmentURL media="a"/>"#.repeat(100_001)
     );
     assert!(matches!(
-        Mpd::parse(wrap(&urls).as_bytes(), &test_harness::limits::dash()),
+        Mpd::parse_with(wrap(&urls).as_bytes(), &test_harness::limits::dash()),
         Err(MpdError::TooLarge {
             limit: Limit::SegmentUrls | Limit::Elements,
             ..
@@ -201,7 +202,7 @@ fn structure_bounds() {
     loose_elements.max_elements = 200_000;
     loose_elements.max_segment_urls = 100_000;
     assert_eq!(
-        too_large(Mpd::parse(wrap(&urls).as_bytes(), &loose_elements)),
+        too_large(Mpd::parse_with(wrap(&urls).as_bytes(), &loose_elements)),
         Limit::SegmentUrls
     );
 }
@@ -210,7 +211,7 @@ fn structure_bounds() {
 fn input_size_bound_and_custom_limits() {
     let big = vec![b' '; 4 * 1024 * 1024 + 1];
     assert!(matches!(
-        Mpd::parse(&big, &test_harness::limits::dash()),
+        Mpd::parse_with(&big, &test_harness::limits::dash()),
         Err(MpdError::TooLarge {
             limit: Limit::InputBytes,
             ..
@@ -219,7 +220,7 @@ fn input_size_bound_and_custom_limits() {
     let mut tight = test_harness::limits::dash();
     tight.max_periods = 1;
     assert!(matches!(
-        Mpd::parse(wrap("<Period/><Period/>").as_bytes(), &tight),
+        Mpd::parse_with(wrap("<Period/><Period/>").as_bytes(), &tight),
         Err(MpdError::TooLarge {
             limit: Limit::Periods,
             max: 1,
@@ -231,7 +232,7 @@ fn input_size_bound_and_custom_limits() {
 #[test]
 fn byte_level_garbage() {
     assert!(matches!(
-        Mpd::parse(
+        Mpd::parse_with(
             &[b'<', b'M', 0xff, 0xfe, b'>'],
             &test_harness::limits::dash()
         ),
@@ -447,7 +448,7 @@ fn mutated_fixtures_never_panic() {
         let src = std::fs::read(f).unwrap();
         for _ in 0..400 {
             let m = mutate(&mut rng, &src);
-            let Ok(mpd) = Mpd::parse(&m, &test_harness::limits::dash()) else {
+            let Ok(mpd) = Mpd::parse_with(&m, &test_harness::limits::dash()) else {
                 continue;
             };
             parsed += 1;

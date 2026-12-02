@@ -12,11 +12,11 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::http::StatusCode;
-use broadcast_core::Parse;
 use broadcast_hls::{MasterPlaylist, MediaPlaylist};
 use isobmff::MovieBox;
 use isobmff::movie_fragment::MovieFragmentBox;
 
+use broadcast_core::ParseWith;
 use multimux::config::Config;
 use transmux::audio_profile::{AudioProfile, AudioProfileOverride, AudioTrackSelector};
 
@@ -243,7 +243,8 @@ async fn heaac_route_init_mdhd_uses_output_rate() {
         .find(|(cc, _)| cc == b"moov")
         .expect("moov")
         .1;
-    let moov = MovieBox::parse(moov_bytes).expect("moov parses");
+    let moov =
+        MovieBox::parse_with(moov_bytes, &test_harness::isobmff_limits()).expect("moov parses");
     let audio = moov
         .tracks
         .iter()
@@ -276,7 +277,10 @@ async fn heaac_route_init_mdhd_uses_output_rate() {
         .into_iter()
         .filter(|(cc, _)| cc == b"moof")
     {
-        let moof = MovieFragmentBox::parse_body(&moof_bytes[BOX_HEADER_LEN..]).expect("moof");
+        let moof = MovieFragmentBox::parse_body_budgeted(&moof_bytes[BOX_HEADER_LEN..], &mut {
+            test_harness::isobmff_limits().max_zero_width_trun_samples
+        })
+        .expect("moof");
         for traf in moof
             .traf
             .iter()

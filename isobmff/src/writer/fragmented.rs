@@ -710,10 +710,11 @@ pub fn fragmented_segment(
         let body = if protections.is_empty() {
             body
         } else {
-            protect_media_segment_grouped(
+            protect_within(
                 &body,
                 &protections.protections(),
                 &protections.key_groups(),
+                tracks.iter().map(|track| track.samples.len()).sum(),
             )?
         };
         moof_len = first_box_len(&body, &MOOF)?;
@@ -1515,8 +1516,9 @@ fn build_cenc_fragment_boxes(p: &FragmentProtection<'_>) -> Result<Option<CencFr
 pub fn protect_media_segment(
     media_segment: &[u8],
     protections: &[FragmentProtection<'_>],
+    limits: &Limits,
 ) -> Result<Vec<u8>> {
-    protect_media_segment_grouped(media_segment, protections, &[])
+    protect_media_segment_grouped(media_segment, protections, &[], limits)
 }
 
 /// [`protect_media_segment`] for a track under key rotation: each track named
@@ -1528,6 +1530,21 @@ pub fn protect_media_segment_grouped(
     media_segment: &[u8],
     protections: &[FragmentProtection<'_>],
     key_groups: &[FragmentKeyGroups<'_>],
+    limits: &Limits,
+) -> Result<Vec<u8>> {
+    protect_within(
+        media_segment,
+        protections,
+        key_groups,
+        limits.max_zero_width_trun_samples,
+    )
+}
+
+fn protect_within(
+    media_segment: &[u8],
+    protections: &[FragmentProtection<'_>],
+    key_groups: &[FragmentKeyGroups<'_>],
+    zero_width_budget: usize,
 ) -> Result<Vec<u8>> {
     if protections.is_empty() {
         return Ok(media_segment.to_vec());
@@ -1548,7 +1565,10 @@ pub fn protect_media_segment_grouped(
     let moof_bytes = &media_segment[prefix_len..prefix_len + moof_len];
     let suffix = &media_segment[prefix_len + moof_len..];
 
-    let mut moof = MovieFragmentBox::parse_body(crate::box_types::parse_box(moof_bytes)?.0.body)?;
+    let mut moof = MovieFragmentBox::parse_body_budgeted(
+        crate::box_types::parse_box(moof_bytes)?.0.body,
+        &mut { zero_width_budget },
+    )?;
 
     let mut built: Vec<Option<CencFragmentBoxes>> = (0..moof.traf.len()).map(|_| None).collect();
     for p in protections {
@@ -1861,14 +1881,18 @@ mod tests {
             per_sample_iv_size: 0,
         };
 
-        let protected = protect_media_segment(&unprotected, &[protection])
-            .expect("must not error on a constant-IV whole-sample track");
+        let protected =
+            protect_media_segment(&unprotected, &[protection], &crate::limits::TEST_LIMITS)
+                .expect("must not error on a constant-IV whole-sample track");
         assert_eq!(
             protected, unprotected,
             "no senc/saiz/saio bytes must be appended when there is nothing for them to carry"
         );
 
-        let reparsed = MovieFragmentBox::parse_body(&protected[BOX_HEADER_MIN_SIZE..])
+        let reparsed =
+            MovieFragmentBox::parse_body_budgeted(&protected[BOX_HEADER_MIN_SIZE..], &mut {
+                crate::limits::TEST_LIMITS.max_zero_width_trun_samples
+            })
             .expect("protected output must still parse as a valid moof");
         assert_eq!(reparsed.traf.len(), 1);
         assert_eq!(reparsed.traf[0].trun[0].samples.len(), 2);

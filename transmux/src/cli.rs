@@ -1602,7 +1602,12 @@ struct DashStream {
 fn protect_init(mut init: Vec<u8>, specs: &[TrackSpec]) -> crate::Result<Vec<u8>> {
     for spec in specs {
         if let Some(protection) = &spec.protection {
-            init = crate::cenc_segment::protect_init_segment(&init, spec.track_id, protection)?;
+            init = crate::cenc_segment::protect_init_segment(
+                &init,
+                spec.track_id,
+                protection,
+                &ISOBMFF_LIMITS,
+            )?;
         }
     }
     Ok(init)
@@ -3012,8 +3017,10 @@ fn segment_secs(segment: &[u8], specs: &[TrackSpec]) -> CliResult<f64> {
         let (bx, consumed) = parse_box(remaining)
             .map_err(|_| crate::Error::InvalidInput("media segment box could not be parsed"))?;
         if bx.header.box_type.is(&isobmff::segments::MOOF) {
-            let moof = MovieFragmentBox::parse_body(bx.body)
-                .map_err(|_| crate::Error::InvalidInput("moof box could not be parsed"))?;
+            let moof = MovieFragmentBox::parse_body_budgeted(bx.body, &mut {
+                ISOBMFF_LIMITS.max_zero_width_trun_samples
+            })
+            .map_err(|_| crate::Error::InvalidInput("moof box could not be parsed"))?;
             let mut longest = 0.0f64;
             for traf in &moof.traf {
                 let scale = specs
@@ -3086,8 +3093,10 @@ fn segment_ticks(segment: &[u8]) -> CliResult<u64> {
         let (bx, consumed) = parse_box(remaining)
             .map_err(|_| crate::Error::InvalidInput("media segment box could not be parsed"))?;
         if bx.header.box_type.is(&isobmff::segments::MOOF) {
-            let moof = MovieFragmentBox::parse_body(bx.body)
-                .map_err(|_| crate::Error::InvalidInput("moof box could not be parsed"))?;
+            let moof = MovieFragmentBox::parse_body_budgeted(bx.body, &mut {
+                ISOBMFF_LIMITS.max_zero_width_trun_samples
+            })
+            .map_err(|_| crate::Error::InvalidInput("moof box could not be parsed"))?;
             let mut longest = 0u64;
             for traf in &moof.traf {
                 let mut ticks = 0u64;

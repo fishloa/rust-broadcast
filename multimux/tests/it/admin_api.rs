@@ -45,6 +45,7 @@ use transmux::pipeline::{CodecConfig, Sample, TrackSpec};
 
 use crate::support::listener;
 use crate::support::shared_it::{nz, poll_until_extinf};
+use broadcast_core::ParseWith;
 use listener::bind_tcp;
 use test_fixtures::process::wait_for_port;
 
@@ -1837,7 +1838,7 @@ impl ReloadObservation {
     async fn mpd(&self) -> (broadcast_dash::Mpd, String) {
         let text = String::from_utf8(get_bytes(&self.client, &self.url("manifest.mpd")).await)
             .expect("utf-8");
-        let mpd = broadcast_dash::Mpd::parse(text.as_bytes(), &test_harness::limits::dash())
+        let mpd = broadcast_dash::Mpd::parse_with(text.as_bytes(), &test_harness::limits::dash())
             .expect("MPD parses");
         (mpd, text)
     }
@@ -1961,7 +1962,7 @@ async fn observe_reload(who: &'static str, first_tag: &str, second_tag: &str) ->
         };
         let old_mpd_text = String::from_utf8(get_bytes(&client, &mpd_url).await).expect("utf-8");
         let old_mpd =
-            broadcast_dash::Mpd::parse(old_mpd_text.as_bytes(), &test_harness::limits::dash())
+            broadcast_dash::Mpd::parse_with(old_mpd_text.as_bytes(), &test_harness::limits::dash())
                 .expect("old MPD parses");
         let old_init = last_period_init(&client, media_addr, &old_mpd).await;
         let mut old_segments = Vec::new();
@@ -2015,7 +2016,7 @@ async fn observe_reload(who: &'static str, first_tag: &str, second_tag: &str) ->
         };
         let new_mpd_text = String::from_utf8(get_bytes(&client, &mpd_url).await).expect("utf-8");
         let new_mpd =
-            broadcast_dash::Mpd::parse(new_mpd_text.as_bytes(), &test_harness::limits::dash())
+            broadcast_dash::Mpd::parse_with(new_mpd_text.as_bytes(), &test_harness::limits::dash())
                 .expect("new MPD parses");
         let new_init = last_period_init(&client, media_addr, &new_mpd).await;
         let first_uri = &new_playlist.segments[0].uri;
@@ -2378,7 +2379,7 @@ async fn an_identical_init_reload_lists_only_served_dash_segments() {
         let mut mpd_text = text.clone();
         loop {
             let mpd =
-                broadcast_dash::Mpd::parse(mpd_text.as_bytes(), &test_harness::limits::dash())
+                broadcast_dash::Mpd::parse_with(mpd_text.as_bytes(), &test_harness::limits::dash())
                     .expect("MPD parses");
             validate_mpd(&mpd_text, "reload-identical-init");
             let mut oldest = u64::MAX;

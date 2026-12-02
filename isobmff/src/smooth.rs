@@ -14,6 +14,7 @@
 
 use alloc::vec::Vec;
 
+use broadcast_core::error::BufferTooShort;
 use broadcast_core::len::{fit_u8, need_out};
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
@@ -24,7 +25,7 @@ use crate::box_support::{
 use crate::box_types::{BOX_HEADER_MIN_SIZE, BOX_TYPE_OFFSET, BoxIter, UUID, UUID_TYPE_SIZE};
 use crate::cenc::{SAIO, SAIZ, SENC};
 use crate::error::{Error, Result};
-use crate::movie_fragment::{MovieFragmentBox, TRAF};
+use crate::movie_fragment::{TFHD, TRAF, TrackFragmentHeaderBox};
 use crate::piff::PIFF_SAMPLE_ENCRYPTION_UUID;
 use crate::segments::MOOF;
 
@@ -504,18 +505,34 @@ fn moof_is_encrypted(moof_body: &[u8]) -> Option<bool> {
 /// taken from the first fragment fetched.
 ///
 /// # Errors
-/// [`Error::UnexpectedBox`] when the fragment has no `moof` or its `moof` no
+/// [`Error::UnexpectedBox`] when the fragment has no `moof`, a short-input error when its `moof` has no
 /// `traf`; the box parser's own error for a malformed box.
 pub fn fragment_track_id(fragment: &[u8]) -> Result<broadcast_core::ids::TrackId> {
     for item in BoxIter::new(fragment) {
         let item = item?;
         if item.header.box_type.is(&MOOF) {
-            let moof = MovieFragmentBox::parse_body(item.body)?;
-            let traf = moof
-                .traf
-                .first()
-                .ok_or(Error::UnexpectedBox { expected: "traf" })?;
-            return Ok(traf.tfhd.track_id);
+            for child in BoxIter::new(item.body) {
+                let child = child?;
+                if !child.header.box_type.is(&TRAF) {
+                    continue;
+                }
+                for grandchild in BoxIter::new(child.body) {
+                    let grandchild = grandchild?;
+                    if grandchild.header.box_type.is(&TFHD) {
+                        return Ok(TrackFragmentHeaderBox::parse_body(grandchild.body)?.track_id);
+                    }
+                }
+                return Err(Error::BufferTooShort(BufferTooShort::new(
+                    1,
+                    0,
+                    "traf missing tfhd",
+                )));
+            }
+            return Err(Error::BufferTooShort(BufferTooShort::new(
+                1,
+                0,
+                "moof missing traf",
+            )));
         }
     }
     Err(Error::UnexpectedBox { expected: "moof" })

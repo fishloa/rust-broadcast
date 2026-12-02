@@ -8,6 +8,7 @@ use broadcast_auth::Credentials;
 use broadcast_client::{Action, ConnId, Event, Session, Status, TransportError};
 use broadcast_core::stage::Instant;
 use dash_runtime::client::config::DashClockPolicy;
+use broadcast_core::ParseWith;
 use libfuzzer_sys::fuzz_target;
 use test_fixtures::fuzz::{
     CAPS, DEFAULT_PUBLISH_US, DashWorld, GRACE_US, MAX_INPUT, MICROS, PIN_ORIGIN, PREFER_HOST,
@@ -414,7 +415,7 @@ fuzz_target!(|data: &[u8]| {
         Duration::from_micros(REFRESH_US[usize::from((head[4] >> 4) & 3)]);
 
     let mpd = pick_mpd(&world.mpds, head[0], head[1], head[2], &mut rest);
-    let publish = broadcast_dash::Mpd::parse(&mpd, &test_harness::limits::dash())
+    let publish = broadcast_dash::Mpd::parse_with(&mpd, &test_harness::limits::dash())
         .ok()
         .and_then(|m| m.publish_time)
         .map(|t| t.as_microsecond())

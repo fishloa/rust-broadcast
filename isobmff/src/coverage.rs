@@ -14,10 +14,11 @@ use alloc::vec::Vec;
 
 pub mod mp4ra;
 
-use broadcast_core::Parse;
+use broadcast_core::{Parse, ParseWith};
 
 use crate::box_types::{BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE};
 use crate::error::Result;
+use crate::limits::Limits;
 
 /// One typed box: its registry four-CC, the Rust type that parses it, and the
 /// proof that a minimal box of that type parses.
@@ -29,7 +30,7 @@ pub struct TypedBox {
     /// The Rust type that carries the parse.
     pub rust_type: &'static str,
     /// Parse a minimal box of this type through the real parser.
-    pub proves: fn() -> Result<()>,
+    pub proves: fn(&Limits) -> Result<()>,
 }
 
 /// Whether this crate types `fourcc`.
@@ -110,7 +111,7 @@ fn boxed(fourcc: [u8; BOX_TYPE_SIZE], body: &[u8]) -> Vec<u8> {
 macro_rules! leaf {
     ($( $fn_name:ident : $fourcc:literal , $ty:ty , $body:expr ; )*) => {
         $(
-            fn $fn_name() -> Result<()> {
+            fn $fn_name(_limits: &Limits) -> Result<()> {
                 let bytes = boxed(*$fourcc, $body);
                 <$ty as Parse>::parse(&bytes).map(|_| ())
             }
@@ -133,7 +134,6 @@ leaf! {
     p_keys: b"keys", crate::metadata::Keys, &MINIMAL_BODY[..8];
     p_mdhd: b"mdhd", crate::init_segment::MediaHeaderBox, &TIMESCALE_AT_12;
     p_mdia: b"mdia", crate::init_segment::MediaBox, &[];
-    p_meta: b"meta", crate::metadata::Meta, &MINIMAL_BODY;
     p_mfro: b"mfro", crate::timing::MovieFragmentRandomAccessOffsetBox, &MINIMAL_BODY;
     p_minf: b"minf", crate::init_segment::MediaInformationBox, &[];
     p_mvhd: b"mvhd", crate::init_segment::MovieHeaderBox, &TIMESCALE_AT_12;
@@ -158,7 +158,6 @@ leaf! {
     p_tfra: b"tfra", crate::timing::TrackFragmentRandomAccessBox, &MINIMAL_BODY[..16];
     p_tkhd: b"tkhd", crate::init_segment::TrackHeaderBox, &MINIMAL_BODY;
     p_trex: b"trex", crate::init_segment::TrackExtendsBox, &MINIMAL_BODY;
-    p_udta: b"udta", crate::metadata::Udta, &[];
     p_vmhd: b"vmhd", crate::init_segment::VideoMediaHeaderBox, &MINIMAL_BODY;
     p_chnl: b"chnl", crate::audio_boxes::ChannelLayoutBox, &MINIMAL_BODY[..5];
     p_dmix: b"dmix", crate::audio_boxes::DownMixInstructionsBox, &MINIMAL_BODY;
@@ -260,130 +259,141 @@ leaf! {
 
 // Body-only visual extensions: their `Parse` takes the box payload, not the
 // header.
-fn p_mdat() -> Result<()> {
+fn p_mdat(_limits: &Limits) -> Result<()> {
     crate::segments::MediaDataBox::parse_box(&boxed(*b"mdat", &MINIMAL_BODY)).map(|_| ())
 }
 
-fn p_saio() -> Result<()> {
+fn p_saio(_limits: &Limits) -> Result<()> {
     crate::cenc::SampleAuxInfoOffsetsBox::parse_box(&boxed(*b"saio", &MINIMAL_BODY[..8]))
         .map(|_| ())
 }
 
-fn p_saiz() -> Result<()> {
+fn p_saiz(_limits: &Limits) -> Result<()> {
     crate::cenc::SampleAuxInfoSizesBox::parse_box(&boxed(*b"saiz", &MINIMAL_BODY[..9])).map(|_| ())
 }
 
-fn p_schm() -> Result<()> {
+fn p_schm(_limits: &Limits) -> Result<()> {
     crate::cenc::SchemeTypeBox::parse_body(&MINIMAL_BODY, 0, 0).map(|_| ())
 }
 
-fn p_clli() -> Result<()> {
+fn p_clli(_limits: &Limits) -> Result<()> {
     crate::hdr_boxes::ContentLightLevel::parse(&MINIMAL_BODY[..4]).map(|_| ())
 }
 
-fn p_mdcv() -> Result<()> {
+fn p_mdcv(_limits: &Limits) -> Result<()> {
     crate::hdr_boxes::MasteringDisplayColourVolume::parse(&MINIMAL_BODY[..24]).map(|_| ())
 }
 
-fn p_pasp() -> Result<()> {
+fn p_pasp(_limits: &Limits) -> Result<()> {
     crate::visual_ext::PixelAspectRatioBox::parse(&MINIMAL_BODY[..8]).map(|_| ())
 }
 
-fn p_clap() -> Result<()> {
+fn p_clap(_limits: &Limits) -> Result<()> {
     crate::visual_ext::CleanApertureBox::parse(&MINIMAL_BODY[..32]).map(|_| ())
 }
 
-fn p_colr() -> Result<()> {
+fn p_colr(_limits: &Limits) -> Result<()> {
     const COLR_NCLX_BODY_LEN: usize = 11;
     let mut body = [0u8; COLR_NCLX_BODY_LEN];
     body[..4].copy_from_slice(b"nclx");
     crate::visual_ext::ColourInformationBox::parse(&body).map(|_| ())
 }
 
-fn p_ipco() -> Result<()> {
+fn p_ipco(_limits: &Limits) -> Result<()> {
     crate::item::ItemPropertyContainerBox::parse_box(&boxed(*b"ipco", &[])).map(|_| ())
 }
 
-fn p_iprp() -> Result<()> {
+fn p_iprp(_limits: &Limits) -> Result<()> {
     let inner = boxed(*b"ipco", &[]);
     crate::item::ItemPropertiesBox::parse(&boxed(*b"iprp", &inner)).map(|_| ())
 }
 
-fn p_edts() -> Result<()> {
+fn p_edts(_limits: &Limits) -> Result<()> {
     let inner = boxed(*b"elst", &MINIMAL_BODY);
     crate::init_segment::EditBox::parse(&boxed(*b"edts", &inner)).map(|_| ())
 }
 
-fn p_trak() -> Result<()> {
+fn p_meta(limits: &Limits) -> Result<()> {
+    let bytes = boxed(*b"meta", &MINIMAL_BODY);
+    crate::metadata::Meta::parse_with(&bytes, limits).map(|_| ())
+}
+
+fn p_udta(limits: &Limits) -> Result<()> {
+    let bytes = boxed(*b"udta", &[]);
+    crate::metadata::Udta::parse_with(&bytes, limits).map(|_| ())
+}
+
+fn p_trak(limits: &Limits) -> Result<()> {
     let inner = boxed(*b"tkhd", &MINIMAL_BODY);
-    crate::init_segment::TrackBox::parse(&boxed(*b"trak", &inner)).map(|_| ())
+    crate::init_segment::TrackBox::parse_with(&boxed(*b"trak", &inner), limits).map(|_| ())
 }
 
-fn p_moov() -> Result<()> {
+fn p_moov(limits: &Limits) -> Result<()> {
     let inner = boxed(*b"mvhd", &TIMESCALE_AT_12);
-    crate::init_segment::MovieBox::parse(&boxed(*b"moov", &inner)).map(|_| ())
+    crate::init_segment::MovieBox::parse_with(&boxed(*b"moov", &inner), limits).map(|_| ())
 }
 
-fn p_tref() -> Result<()> {
+fn p_tref(_limits: &Limits) -> Result<()> {
     let inner = boxed(*b"hint", &MINIMAL_BODY);
     crate::track_reference::TrackReferenceBox::parse(&boxed(*b"tref", &inner)).map(|_| ())
 }
 
-fn p_mfra() -> Result<()> {
+fn p_mfra(_limits: &Limits) -> Result<()> {
     let body = boxed(*b"mfro", &MINIMAL_BODY);
     crate::timing::MovieFragmentRandomAccessBox::parse(&boxed(*b"mfra", &body)).map(|_| ())
 }
 
-fn p_sinf() -> Result<()> {
+fn p_sinf(_limits: &Limits) -> Result<()> {
     let mut body = boxed(*b"frma", &MINIMAL_BODY).to_vec();
     body.extend_from_slice(&boxed(*b"schm", &MINIMAL_BODY));
     crate::cenc::ProtectionSchemeInfoBox::parse(&boxed(*b"sinf", &body)).map(|_| ())
 }
 
-fn p_mfhd() -> Result<()> {
+fn p_mfhd(_limits: &Limits) -> Result<()> {
     crate::movie_fragment::MovieFragmentHeaderBox::parse_body(&MINIMAL_BODY[..8]).map(|_| ())
 }
 
-fn p_tfhd() -> Result<()> {
+fn p_tfhd(_limits: &Limits) -> Result<()> {
     crate::movie_fragment::TrackFragmentHeaderBox::parse_body(&MINIMAL_BODY[..8]).map(|_| ())
 }
 
-fn p_tfdt() -> Result<()> {
+fn p_tfdt(_limits: &Limits) -> Result<()> {
     crate::movie_fragment::TrackFragmentBaseMediaDecodeTimeBox::parse_body(&MINIMAL_BODY[..8])
         .map(|_| ())
 }
 
-fn p_trun() -> Result<()> {
-    crate::movie_fragment::TrackFragmentRunBox::parse_body(&MINIMAL_BODY[..8]).map(|_| ())
+fn p_trun(_limits: &Limits) -> Result<()> {
+    crate::movie_fragment::TrackFragmentRunBox::parse_body_budgeted(&MINIMAL_BODY[..8], &mut 0)
+        .map(|_| ())
 }
 
-fn p_moof() -> Result<()> {
+fn p_moof(_limits: &Limits) -> Result<()> {
     let mut body = boxed(*b"mfhd", &MINIMAL_BODY);
     body.extend_from_slice(&boxed(*b"traf", &boxed(*b"tfhd", &MINIMAL_BODY[..8])));
-    let mut budget = crate::limits::SLICE_PARSE_TRUN_SAMPLES_WITHOUT_FIELDS;
+    let mut budget = 0;
     crate::movie_fragment::MovieFragmentBox::parse_body_budgeted(&body, &mut budget).map(|_| ())
 }
 
-fn p_traf() -> Result<()> {
+fn p_traf(_limits: &Limits) -> Result<()> {
     let body = boxed(*b"tfhd", &MINIMAL_BODY[..8]);
-    let mut budget = crate::limits::SLICE_PARSE_TRUN_SAMPLES_WITHOUT_FIELDS;
+    let mut budget = 0;
     crate::movie_fragment::TrackFragmentBox::parse_body_budgeted(&body, &mut budget).map(|_| ())
 }
 
-fn p_amve() -> Result<()> {
+fn p_amve(_limits: &Limits) -> Result<()> {
     crate::visual_ext::AmbientViewingEnvironmentBox::parse(&MINIMAL_BODY[..8]).map(|_| ())
 }
 
-fn p_cclv() -> Result<()> {
+fn p_cclv(_limits: &Limits) -> Result<()> {
     crate::visual_ext::ContentColourVolumeBox::parse(&MINIMAL_BODY).map(|_| ())
 }
 
-fn p_etyp() -> Result<()> {
+fn p_etyp(_limits: &Limits) -> Result<()> {
     let body = boxed(*b"tyco", &MINIMAL_BODY);
     crate::segments::ExtendedTypeBox::parse(&boxed(*b"etyp", &body)).map(|_| ())
 }
 
-fn p_otyp() -> Result<()> {
+fn p_otyp(_limits: &Limits) -> Result<()> {
     let mut body = boxed(*b"ftyp", &MINIMAL_BODY);
     body.extend_from_slice(&boxed(*b"etyp", &boxed(*b"tyco", &MINIMAL_BODY)));
     crate::segments::OriginalFileTypeBox::parse(&boxed(*b"otyp", &body)).map(|_| ())
@@ -392,32 +402,32 @@ fn p_otyp() -> Result<()> {
 /// `schm` fixed body: version/flags plus `scheme_type` and `scheme_version`.
 const SCHM_FULL_BODY_LEN: usize = 12;
 
-fn p_rinf() -> Result<()> {
+fn p_rinf(_limits: &Limits) -> Result<()> {
     let body = boxed(*b"schm", &[0u8; SCHM_FULL_BODY_LEN]);
     crate::scheme::RestrictedSchemeInfoBox::parse(&boxed(*b"rinf", &body)).map(|_| ())
 }
 
-fn p_scrb() -> Result<()> {
+fn p_scrb(_limits: &Limits) -> Result<()> {
     let body = boxed(*b"schm", &[0u8; SCHM_FULL_BODY_LEN]);
     crate::scheme::ScrambleSchemeInfoBox::parse(&boxed(*b"scrb", &body)).map(|_| ())
 }
 
-fn p_cinf() -> Result<()> {
+fn p_cinf(_limits: &Limits) -> Result<()> {
     let body = boxed(*b"frma", b"mp4v");
     crate::scheme::CompleteTrackInfoBox::parse(&boxed(*b"cinf", &body)).map(|_| ())
 }
 
-fn p_strk() -> Result<()> {
+fn p_strk(_limits: &Limits) -> Result<()> {
     let body = boxed(*b"stri", &MINIMAL_BODY);
     crate::track_desc::SubTrackBox::parse(&boxed(*b"strk", &body)).map(|_| ())
 }
 
-fn p_paen() -> Result<()> {
+fn p_paen(_limits: &Limits) -> Result<()> {
     let inner = boxed(*b"fpar", &MINIMAL_BODY);
     crate::file_delivery::PartitionEntryBox::parse(&boxed(*b"paen", &inner)).map(|_| ())
 }
 
-fn p_fdsa() -> Result<()> {
+fn p_fdsa(_limits: &Limits) -> Result<()> {
     let inner = boxed(*b"fdpa", &MINIMAL_BODY);
     crate::file_delivery::FdSample::parse(&inner).map(|_| ())
 }
@@ -617,7 +627,7 @@ mod tests {
     fn every_row_proves_its_type_parses() {
         let mut failures = alloc::string::String::new();
         for row in TYPED_BOXES {
-            if let Err(err) = (row.proves)() {
+            if let Err(err) = (row.proves)(&crate::limits::TEST_LIMITS) {
                 let _ = core::fmt::Write::write_fmt(
                     &mut failures,
                     format_args!("\n{} ({}): {err:?}", row.name, row.rust_type),

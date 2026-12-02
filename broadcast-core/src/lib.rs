@@ -13,7 +13,7 @@
 //! [`Instant`](stage::Instant) it is driven on) and the decimal time-unit
 //! ratios ([`units`]). Everything here is `no_std` + `alloc` and depends on
 //! nothing but an optional `serde` derive (`std` adds only
-//! `Instant::from_instant`). The root re-exports the three traits and nothing
+//! `Instant::from_instant`). The root re-exports the four traits and nothing
 //! else.
 //!
 //! The API of this crate is **meant to be frozen** at `1.0`: it is the stable
@@ -47,7 +47,7 @@ pub mod traits;
 pub mod units;
 pub mod wire;
 
-pub use traits::{Parse, ParsePrefix, Serialize};
+pub use traits::{Parse, ParsePrefix, ParseWith, Serialize};
 
 /// Generate a [`core::fmt::Display`] impl for a spec/field enum that delegates
 /// to an inherent `fn name(&self) -> &'static str`.

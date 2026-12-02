@@ -17,7 +17,7 @@ use broadcast_core::timescale::Timescale;
 use std::vec::Vec;
 
 use broadcast_bitstream::annexb::{annexb_to_length_prefixed, iter_annexb_nals};
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::Serialize;
 use isobmff::StblChild;
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 use isobmff::init_segment::{MovieBox, SampleEntryVariant};
@@ -34,6 +34,7 @@ use transmux::pipeline::{
 
 // ---- Helpers -----------------------------------------------------------------
 
+use broadcast_core::ParseWith;
 /// Find a top-level box by type and return its full bytes (header + body).
 use test_harness::values::timescale;
 fn find_top_box<'a>(data: &'a [u8], fourcc: &[u8; 4]) -> &'a [u8] {
@@ -337,7 +338,8 @@ fn ts_to_cmaf_end_to_end() {
 
     // ---- Phase 7: Re-parse and verify init segment (avcC fidelity) -----------
     let init_moov = find_top_box(&init_data, b"moov");
-    let moov = MovieBox::parse(init_moov).expect("must parse moov from init segment");
+    let moov = MovieBox::parse_with(init_moov, &test_harness::isobmff_limits())
+        .expect("must parse moov from init segment");
 
     // Structure: 2 traks + mvex
     assert_eq!(moov.tracks.len(), 2, "init moov must have 2 tracks");
@@ -476,8 +478,10 @@ fn ts_to_cmaf_end_to_end() {
 
     // ---- Phase 8: Re-parse and verify media segment -------------------------
     let media_moof = find_top_box(&media_data, b"moof");
-    let moof =
-        MovieFragmentBox::parse_body(&media_moof[8..]).expect("must parse moof from media segment");
+    let moof = MovieFragmentBox::parse_body_budgeted(&media_moof[8..], &mut {
+        test_harness::isobmff_limits().max_zero_width_trun_samples
+    })
+    .expect("must parse moof from media segment");
     assert_eq!(moof.traf.len(), 2, "media segment moof must have 2 traf");
 
     // Video trun: sample_count == 75

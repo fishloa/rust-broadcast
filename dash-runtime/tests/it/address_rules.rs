@@ -3,6 +3,7 @@
 //! the next `S@t`, `@presentationTimeOffset`, the dynamic availability window
 //! and the per-level `@timeShiftBufferDepth`.
 
+use broadcast_core::ParseWith;
 use broadcast_dash::xs_datetime::parse_xs_datetime;
 use broadcast_dash::{Mpd, SegmentTimeline, TimelineEntry};
 use dash_runtime::address::timeline::TimelineIndex;
@@ -13,7 +14,7 @@ const NS: &str = "urn:mpeg:dash:schema:mpd:2011";
 
 fn mpd(attrs: &str, body: &str) -> Mpd {
     let xml = format!(r#"<?xml version="1.0"?><MPD xmlns="{NS}" {attrs}>{body}</MPD>"#);
-    Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
+    Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
         .unwrap_or_else(|e| panic!("{e}\n{xml}"))
 }
 

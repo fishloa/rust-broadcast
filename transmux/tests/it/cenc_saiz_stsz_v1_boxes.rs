@@ -247,7 +247,8 @@ fn protect_media_segment_anchors_each_saio_at_its_own_senc() {
             per_sample_iv_size: 8,
         },
     ];
-    let out = protect_media_segment(&moof, &protections).expect("protect both trafs");
+    let out = protect_media_segment(&moof, &protections, &test_harness::isobmff_limits())
+        .expect("protect both trafs");
     assert_eq!(out[4..8], *b"moof");
 
     // Walk the rebuilt moof's children by hand so the expected offsets come

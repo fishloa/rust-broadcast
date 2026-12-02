@@ -1,6 +1,7 @@
 //! The crate's public entry points reachable from outside it: one MPD parsed
 //! by path, one template rendered, one duration read back.
 
+use broadcast_core::ParseWith;
 use broadcast_dash::duration::parse_iso8601_duration;
 use broadcast_dash::template::{scan_media, substitute};
 use broadcast_dash::{Mpd, PresentationType};
@@ -10,7 +11,8 @@ use test_fixtures as fixtures;
 #[test]
 fn a_committed_mpd_parses_and_describes_its_segments() {
     let text = fixtures::read_to_string("dash/annex-g/example-F1.mpd");
-    let mpd = Mpd::parse(text.as_bytes(), &crate::support::limits()).expect("example F1 parses");
+    let mpd =
+        Mpd::parse_with(text.as_bytes(), &crate::support::limits()).expect("example F1 parses");
     assert_eq!(mpd.kind, PresentationType::Static);
     let set = &mpd.periods[0].adaptation_sets[0];
     assert_eq!(set.common.mime_type.as_deref(), Some("video/mp4"));

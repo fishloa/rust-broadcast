@@ -34,6 +34,7 @@ const PART_TARGET: Duration = Duration::from_millis(300);
 const WINDOW_SEGMENTS: usize = 16;
 const RING: usize = 1 << 16;
 
+use broadcast_core::ParseWith;
 use test_harness::values::nz;
 /// The committed capture, demuxed once, video track only.
 fn source_video() -> (TrackSpec, Vec<Sample>) {
@@ -251,7 +252,7 @@ fn assert_periods(name: &str, xml: &str) {
         test_fixtures::process::xsd::validate(&schema, name, xml)
             .unwrap_or_else(|error| panic!("xmllint rejected {name}:\n{error}"));
     }
-    let mpd = broadcast_dash::Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
+    let mpd = broadcast_dash::Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
         .expect("the MPD parses");
     assert!(
         mpd.periods.len() >= 2,

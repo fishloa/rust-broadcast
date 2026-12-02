@@ -4,7 +4,7 @@
 //! standard's editors (electronic inserts of the standard, kept private). Every one validates
 //! against the same directory's `DASH-MPD.xsd`, so they are an oracle that is NOT our own
 //! writer round-tripping itself. For each example this test asserts that
-//! [`Mpd::parse`] accepts it and that the number of `Period`,
+//! [`Mpd::parse_with`] accepts it and that the number of `Period`,
 //! `AdaptationSet` and `Representation` elements it extracts equals an independent count of
 //! those start tags (quick-xml, no shared code with the parser).
 //!
@@ -14,6 +14,7 @@
 //! hold, so the plan must keep rejecting it (loudly, with `@d` named) rather than guess.
 //! The expectation is pinned so that adding pattern support makes this test fail and forces
 //! the transcription first.
+use broadcast_core::ParseWith;
 use broadcast_dash::Mpd;
 use dash_runtime::address::{PlanOptions, plan_representation};
 use dash_runtime::selection::RepRef;
@@ -87,7 +88,7 @@ fn every_supported_iso_example_parses_with_the_independent_element_counts() {
         if UNSUPPORTED_SIXTH_EDITION.contains(&name.as_str()) {
             continue;
         }
-        let mpd = Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
+        let mpd = Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         let (periods, sets, reps) = independent_counts(xml);
         let got_sets: usize = mpd.periods.iter().map(|p| p.adaptation_sets.len()).sum();
@@ -113,9 +114,10 @@ fn the_sixth_edition_segment_timeline_pattern_example_is_rejected_not_guessed() 
             .iter()
             .find(|(n, _)| n == name)
             .unwrap_or_else(|| panic!("{name} missing from the corpus"));
-        let rejected_at_parse = Mpd::parse(xml.as_bytes(), &test_harness::limits::dash()).is_err();
-        let rejected_at_plan =
-            Mpd::parse(xml.as_bytes(), &test_harness::limits::dash()).is_ok_and(|mpd| {
+        let rejected_at_parse =
+            Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash()).is_err();
+        let rejected_at_plan = Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
+            .is_ok_and(|mpd| {
                 plan_representation(&mpd, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS))
                     .is_err()
             });

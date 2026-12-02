@@ -53,6 +53,7 @@ Use it to build a DASH player or repackager without taking a dependency on an HT
 ```rust
 use dash_runtime::address::{PlanOptions, plan_representation};
 use broadcast_dash::limits::Limits;
+use broadcast_core::ParseWith;
 use broadcast_dash::Mpd;
 use dash_runtime::selection::RepRef;
 
@@ -77,7 +78,7 @@ let limits = Limits {
     max_base_urls: 64,
     max_segment_urls: 100_000,
 };
-let mpd = Mpd::parse(xml.as_bytes(), &limits).unwrap();
+let mpd = Mpd::parse_with(xml.as_bytes(), &limits).unwrap();
 let planned = plan_representation(&mpd, RepRef::at(0, 0, 0), &PlanOptions::new(dash_runtime::limits::AddressBounds { max_timeline_segments: 1_000_000, max_base_candidates: 64 })).unwrap();
 for seg in planned.plan.iter() {
     println!("{} {}", seg.number, seg.reference);

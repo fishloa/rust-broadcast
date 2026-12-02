@@ -11,6 +11,7 @@
 use broadcast_core::ids::TrackId;
 use isobmff::Error;
 
+use broadcast_core::ParseWith;
 use broadcast_core::error::InvalidValue;
 use broadcast_core::{Parse, Serialize};
 use isobmff::avc_parameter_set::{AVCP_SAMPLE_ENTRY, AVCParameterSample, AVCParameterSampleEntry};
@@ -34,7 +35,8 @@ fn find_box<'a>(data: &'a [u8], fourcc: &[u8; 4]) -> &'a [u8] {
 #[test]
 fn real_tref_boxes_parse_and_round_trip() {
     let file = test_fixtures::read(TREF_FILE);
-    let moov = MovieBox::parse(find_box(&file, b"moov")).expect("moov");
+    let moov = MovieBox::parse_with(find_box(&file, b"moov"), &test_harness::isobmff_limits())
+        .expect("moov");
     assert_eq!(moov.tracks.len(), 2);
 
     let video = moov.tracks[0]

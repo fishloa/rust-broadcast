@@ -13,6 +13,7 @@ use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::process::ExitCode;
 
+use broadcast_core::ParseWith;
 use broadcast_matroska::ebml::ElementHeader;
 use broadcast_matroska::ebml::document::EbmlHeader;
 use broadcast_matroska::matroska::ids;

@@ -22,7 +22,7 @@ use broadcast_core::ids::TrackId;
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::timescale::Timescale;
 use broadcast_core::wire::Reader;
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::{Parse, ParseWith, Serialize};
 
 use crate::box_support::{
     ChildOrder, FLAT_TABLE_COUNT_OFFSET, FLAT_TABLE_FLAGS_OFFSET, FLAT_TABLE_HEADER_LEN,
@@ -6002,10 +6002,11 @@ impl TrackBox {
     }
 }
 
-impl<'a> Parse<'a> for TrackBox {
+impl<'a> ParseWith<'a> for TrackBox {
+    type Limits = Limits;
     type Error = Error;
-    fn parse(bytes: &'a [u8]) -> Result<Self> {
-        Self::parse_notes(bytes, None, &Limits::for_slice(bytes.len()))
+    fn parse_with(bytes: &'a [u8], limits: &Limits) -> Result<Self> {
+        Self::parse_notes(bytes, None, limits)
     }
 }
 
@@ -6696,10 +6697,11 @@ impl MovieBox {
     }
 }
 
-impl<'a> Parse<'a> for MovieBox {
+impl<'a> ParseWith<'a> for MovieBox {
+    type Limits = Limits;
     type Error = Error;
-    fn parse(bytes: &'a [u8]) -> Result<Self> {
-        Self::parse_notes(bytes, None, &Limits::for_slice(bytes.len()))
+    fn parse_with(bytes: &'a [u8], limits: &Limits) -> Result<Self> {
+        Self::parse_notes(bytes, None, limits)
     }
 }
 
@@ -7077,7 +7079,7 @@ mod tests {
         let hand_built = MovieBox::new(sample_mvhd_v0(), alloc::vec![], None, alloc::vec![]);
         assert!(hand_built.order.is_empty(), "hand-built moov has no order");
         let bytes = hand_built.try_to_bytes().unwrap();
-        let parsed = MovieBox::parse(&bytes).unwrap();
+        let parsed = MovieBox::parse_with(&bytes, &crate::limits::TEST_LIMITS).unwrap();
         assert!(
             !parsed.order.is_empty(),
             "a parsed moov must record the wire order it read"
@@ -7840,7 +7842,7 @@ mod compact_size_and_dependency_tests {
             let mut notes = alloc::vec::Vec::new();
             let movie = {
                 let mut sink = crate::box_support::Notes::new(&moov, 0, true, &mut notes);
-                MovieBox::parse_notes(&moov, Some(&mut sink), &Limits::for_slice(moov.len()))
+                MovieBox::parse_notes(&moov, Some(&mut sink), &crate::limits::TEST_LIMITS)
             }
             .unwrap_or_else(|e| panic!("{fixture}: degraded parse: {e}"));
             assert_eq!(
@@ -7858,12 +7860,12 @@ mod compact_size_and_dependency_tests {
                 // strict refusal is the metadata view the reader asks for.
                 let track = &movie.tracks[0];
                 assert!(
-                    track.metadata(&Limits::for_slice(moov.len())).is_err(),
+                    track.metadata(&crate::limits::TEST_LIMITS).is_err(),
                     "{fixture}: the strict metadata view still refuses it"
                 );
             } else {
                 assert!(
-                    MovieBox::parse(&moov).is_err(),
+                    MovieBox::parse_with(&moov, &crate::limits::TEST_LIMITS).is_err(),
                     "{fixture}: the strict parse still refuses it"
                 );
             }

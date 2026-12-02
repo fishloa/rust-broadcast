@@ -167,20 +167,22 @@ fn tfdts(segment: &[u8]) -> Vec<(TrackId, u64)> {
         }
         off += size;
     };
-    MovieFragmentBox::parse_body(moof)
-        .expect("moof parses")
-        .traf
-        .iter()
-        .map(|t| {
-            (
-                t.tfhd.track_id,
-                t.tfdt
-                    .as_ref()
-                    .map(|b| b.base_media_decode_time())
-                    .unwrap_or(0),
-            )
-        })
-        .collect()
+    MovieFragmentBox::parse_body_budgeted(moof, &mut {
+        test_harness::isobmff_limits().max_zero_width_trun_samples
+    })
+    .expect("moof parses")
+    .traf
+    .iter()
+    .map(|t| {
+        (
+            t.tfhd.track_id,
+            t.tfdt
+                .as_ref()
+                .map(|b| b.base_media_decode_time())
+                .unwrap_or(0),
+        )
+    })
+    .collect()
 }
 
 // ── C1: a `duration` of Some(0) on the anchor must still cut segments ───────

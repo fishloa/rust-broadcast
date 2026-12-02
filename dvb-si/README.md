@@ -201,7 +201,7 @@ list_services`), and the [`dvb-tools`](https://crates.io/crates/dvb-tools) CLI
 | You have … | Use | Notes |
 |---|---|---|
 | a TS file / UDP feed / tuner | [`demux::SiDemux`](https://docs.rs/dvb-si/latest/dvb_si/demux/struct.SiDemux.html) → `SectionEvent::table_section()` | feature `ts`; CRC-checked, version-gated, follows the PAT |
-| complete section bytes of unknown type | `tables::AnyTableSection::parse` | `AnyTableSection::parse_with(&TableRegistry, …)` adds private table_ids |
+| complete section bytes of unknown type | `tables::AnyTableSection::parse` | `AnyTableSection::parse_with(bytes, &TableRegistry)` adds private table_ids |
 | complete section bytes of a known type | `tables::<table>::<Name>Section::parse` | e.g. `tables::sdt::SdtSection::parse` |
 | a table that spans several sections | `collect::SectionSetCollector` (`.nit()`, `.bat()`, `.sdt()`, `.eit()`, `.table::<T>()`) | `collect::EitCollector` for EIT schedules (spans table_ids) |
 | a programme guide to query | `epg::EpgStore` (`now_and_next`, `schedule`) | feature `jiff` |

@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use broadcast_core::Parse;
+use broadcast_core::ParseWith;
 use broadcast_core::ids::TrackId;
 use isobmff::init_segment::{MOOV, MovieBox, SampleTableBox, StblChild, TrackBox};
 use isobmff::sample_table::TrackCursor;
@@ -111,7 +111,7 @@ fn track_rows(file: &[u8], trak: &TrackBox) -> Option<Vec<Row>> {
 
 fn file_digest(file: &[u8]) -> Option<(u32, u64)> {
     let moov_bytes = isobmff::box_types::find_box(file, &MOOV)?;
-    let moov = MovieBox::parse(moov_bytes).ok()?;
+    let moov = MovieBox::parse_with(moov_bytes, &test_harness::isobmff_limits()).ok()?;
     let mut hash = FNV_OFFSET;
     let mut count = 0u32;
     let mut included = 0usize;

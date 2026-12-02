@@ -6,6 +6,7 @@ use dash_runtime::address::{PlanOptions, plan_representation};
 use dash_runtime::selection::{RepRef, select};
 use dash_runtime::timing::live_edge::{join_index, newest_complete, window};
 use dash_runtime::timing::period::period_timings;
+use broadcast_core::ParseWith;
 use libfuzzer_sys::fuzz_target;
 use test_fixtures::fuzz::MAX_INPUT;
 
@@ -19,7 +20,7 @@ fuzz_target!(|data: &[u8]| {
     if data.len() > MAX_INPUT {
         return;
     }
-    let Ok(mpd) = Mpd::parse(data, &test_harness::limits::dash()) else {
+    let Ok(mpd) = Mpd::parse_with(data, &test_harness::limits::dash()) else {
         return;
     };
     let _ = period_timings(&mpd);
