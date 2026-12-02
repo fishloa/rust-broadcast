@@ -5,8 +5,9 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
+use broadcast_core::ids::TrackId;
 use isobmff::driver::{DriverError, DriverStep, FileReader, ForwardReader};
-use isobmff::{Error, ReaderConfig, SampleOrder, TrackId};
+use isobmff::{Error, ReaderConfig, SampleOrder};
 
 #[global_allocator]
 static PEAK: test_alloc::ProcessPeak = test_alloc::ProcessPeak::new();

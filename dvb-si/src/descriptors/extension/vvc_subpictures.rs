@@ -92,11 +92,7 @@ impl<'a> Parse<'a> for VvcSubpictures<'a> {
     fn parse(sel: &'a [u8]) -> Result<Self> {
         if sel.is_empty() {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: 1,
-                    have: sel.len(),
-                    what: "vvc_subpictures body",
-                },
+                broadcast_core::error::BufferTooShort::new(1, sel.len(), "vvc_subpictures body"),
             ));
         }
         let byte0 = sel[0];

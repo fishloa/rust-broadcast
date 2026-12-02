@@ -29,9 +29,9 @@
 //!     type Error = dvb_si::Error;
 //!     fn parse(bytes: &'a [u8]) -> dvb_si::Result<Self> {
 //!         if bytes.len() < 2 {
-//!             return Err(dvb_si::Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-//!                 need: 2, have: bytes.len(), what: "MyPrivate",
-//!             }));
+//!             return Err(dvb_si::Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+//!                 2, bytes.len(), "MyPrivate",
+//!             )));
 //!         }
 //!         Ok(Self { x: bytes[1] })
 //!     }
@@ -175,11 +175,7 @@ mod tests {
         fn parse(bytes: &'a [u8]) -> crate::Result<Self> {
             if bytes.is_empty() {
                 return Err(crate::Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: 1,
-                        have: 0,
-                        what: "CustomTable",
-                    },
+                    broadcast_core::error::BufferTooShort::new(1, 0, "CustomTable"),
                 ));
             }
             Ok(Self {
@@ -210,11 +206,7 @@ mod tests {
         fn parse(bytes: &'a [u8]) -> crate::Result<Self> {
             if bytes.is_empty() {
                 return Err(crate::Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: 1,
-                        have: 0,
-                        what: "MultiRangeTable",
-                    },
+                    broadcast_core::error::BufferTooShort::new(1, 0, "MultiRangeTable"),
                 ));
             }
             Ok(Self { table_id: bytes[0] })
@@ -238,11 +230,7 @@ mod tests {
         fn parse(bytes: &'a [u8]) -> crate::Result<Self> {
             if bytes.is_empty() {
                 return Err(crate::Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: 1,
-                        have: 0,
-                        what: "OverridePat",
-                    },
+                    broadcast_core::error::BufferTooShort::new(1, 0, "OverridePat"),
                 ));
             }
             Ok(Self { table_id: bytes[0] })

@@ -22,13 +22,13 @@
 //! compile this test rather than skipping it.
 #![cfg(feature = "cenc")]
 
-use broadcast_core::CencScheme;
+use broadcast_core::cenc::CencScheme;
+use broadcast_core::ids::TrackId;
 use isobmff::cenc::TrackEncryptionBox;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use test_harness::collect::Collected as Media;
 use test_harness::collect::CollectedSelectExt;
-use transmux::TrackId;
 use transmux::pipeline::CodecConfig;
 use transmux::{
     Addressing, ConstantIvSenc, ContentProtectionSystem, DashPackager, InbandEventStream,

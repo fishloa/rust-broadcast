@@ -35,7 +35,7 @@ fn seal(mut bytes: Vec<u8>) -> Vec<u8> {
 }
 
 fn too_short(need: usize, have: usize, what: &'static str) -> Error {
-    Error::BufferTooShort(broadcast_core::error::BufferTooShort { need, have, what })
+    Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(need, have, what))
 }
 
 fn overflow(declared: usize, available: usize) -> Error {

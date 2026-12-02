@@ -50,11 +50,13 @@ impl<'a> AudioDataDlc<'a> {
     /// 16-bit field can address (§5.5.1: max 65535 bytes).
     pub fn new(audio_data_id: u32, payload: &'a [u8]) -> Result<Self> {
         if payload.len() > usize::from(u16::MAX) {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "AudioDataDLC.DLCSize",
-                value: payload.len() as u64,
-                reason: "DLCSize is a 16-bit field, max 65535 bytes",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "AudioDataDLC.DLCSize",
+                    payload.len() as u64,
+                    "DLCSize is a 16-bit field, max 65535 bytes",
+                ),
+            ));
         }
         Ok(Self {
             audio_data_id,
@@ -77,21 +79,25 @@ impl<'a> Parse<'a> for AudioDataDlc<'a> {
         let payload_start = r.bits_read() / BITS_PER_BYTE;
         let payload_end = payload_start
             .checked_add(dlc_size)
-            .ok_or(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "AudioDataDLC.DLCSize",
-                value: dlc_size as u64,
-                reason: "DLCSize overflowed usize",
-            }))?;
+            .ok_or(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "AudioDataDLC.DLCSize",
+                    dlc_size as u64,
+                    "DLCSize overflowed usize",
+                ),
+            ))?;
         need_in(bytes, payload_end, "AudioDataDLC.payload")?;
         if payload_end != bytes.len() {
             // §5.5.1: "DLCSize shall indicate the size in bytes of the
             // remainder of the AudioDataDLC Element" — i.e. it must consume
             // exactly the rest of this element's ElementSize-bounded body.
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "AudioDataDLC.DLCSize",
-                value: dlc_size as u64,
-                reason: "must equal exactly the remainder of the element body (§5.5.1)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "AudioDataDLC.DLCSize",
+                    dlc_size as u64,
+                    "must equal exactly the remainder of the element body (§5.5.1)",
+                ),
+            ));
         }
         Ok(Self {
             audio_data_id,

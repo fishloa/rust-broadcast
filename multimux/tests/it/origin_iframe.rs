@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use test_harness::values::timescale;
 
-use transmux::TrackId;
+use broadcast_core::ids::TrackId;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -228,7 +228,7 @@ fn first_sample_end(seg: &[u8]) -> u64 {
     let samples = isobmff::frag_offsets::sample_ranges_in(
         moof_off,
         &moof,
-        TrackId::new(1).into(),
+        TrackId::new(1),
         &mdats,
         isobmff::frag_offsets::sample_bytes_budget(seg.len() as u64),
     )

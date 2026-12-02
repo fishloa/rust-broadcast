@@ -130,11 +130,11 @@ impl<'a> Parse<'a> for RstSection {
         }
         if !section_length.is_multiple_of(ENTRY_LEN) {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: (section_length / ENTRY_LEN + 1) * ENTRY_LEN,
-                    have: section_length,
-                    what: "RstSection entry alignment",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    (section_length / ENTRY_LEN + 1) * ENTRY_LEN,
+                    section_length,
+                    "RstSection entry alignment",
+                ),
             ));
         }
         let mut entries = Vec::with_capacity(section_length / ENTRY_LEN);

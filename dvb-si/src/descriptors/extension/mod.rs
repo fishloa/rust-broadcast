@@ -516,11 +516,11 @@ pub(crate) fn invalid(reason: &'static str) -> Error {
 pub(crate) fn validate_and_split(bytes: &[u8]) -> Result<(u8, &[u8])> {
     if bytes.len() < HEADER_LEN {
         return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: HEADER_LEN,
-                have: bytes.len(),
-                what: "ExtensionDescriptor header",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                HEADER_LEN,
+                bytes.len(),
+                "ExtensionDescriptor header",
+            ),
         ));
     }
     if bytes[0] != TAG {
@@ -533,11 +533,11 @@ pub(crate) fn validate_and_split(bytes: &[u8]) -> Result<(u8, &[u8])> {
     let end = HEADER_LEN + length;
     if bytes.len() < end {
         return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: end,
-                have: bytes.len(),
-                what: "ExtensionDescriptor body",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                end,
+                bytes.len(),
+                "ExtensionDescriptor body",
+            ),
         ));
     }
     if length < MIN_BODY_LEN {
@@ -573,11 +573,11 @@ impl Serialize for ExtensionDescriptor<'_> {
         let len = self.serialized_len();
         if buf.len() < len {
             return Err(Error::OutputBufferTooSmall(
-                broadcast_core::error::OutputBufferTooSmall {
-                    need: len,
-                    have: buf.len(),
-                    what: "ExtensionDescriptor",
-                },
+                broadcast_core::error::OutputBufferTooSmall::new(
+                    len,
+                    buf.len(),
+                    "ExtensionDescriptor",
+                ),
             ));
         }
         let body_len = len - HEADER_LEN;

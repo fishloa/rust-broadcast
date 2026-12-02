@@ -791,8 +791,8 @@ fn names_the_damage(format: Format, at: usize, damage: Damage, report: &Report) 
     let at = u64::try_from(at).unwrap_or(u64::MAX);
     let reach = report_reach(format);
     let start = damage_run(damage);
-    range.start() <= at.saturating_add(start).saturating_add(reach)
-        && range.end().saturating_add(reach) >= at.saturating_sub(start)
+    range.offset() <= at.saturating_add(start).saturating_add(reach)
+        && range.end().expect("range end").saturating_add(reach) >= at.saturating_sub(start)
 }
 
 /// A report a lost media unit always produces: the loss itself, never only a
@@ -836,7 +836,7 @@ fn every_cell_publishes_its_damage_report() {
                     violations.push(format!("{cell}: a report names no structure"));
                 }
                 if let Some(range) = damage.location().byte_range()
-                    && range.end() > total
+                    && range.end().expect("range end") > total
                 {
                     violations.push(format!(
                         "{cell}: report range {range} runs past the {total}-byte input"
@@ -892,7 +892,7 @@ fn every_cell_publishes_its_damage_report() {
 /// the stop carries that same report.
 #[test]
 fn a_failing_policy_stops_at_the_first_degraded_report() {
-    let policy = DamagePolicy::new().fail_on(Severity::Degraded);
+    let policy = DamagePolicy::default().fail_on(Severity::Degraded);
     let mut violations = Vec::new();
     for format in Format::ALL {
         let (bytes, clean_outcome) = clean(format);

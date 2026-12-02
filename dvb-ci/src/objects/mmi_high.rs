@@ -88,11 +88,11 @@ impl<'a> ParsePrefix<'a> for Text<'a> {
         let body_end = body_start + len_value;
         if bytes.len() < body_end {
             return Err(Error::LengthMismatch(
-                broadcast_core::error::LengthMismatch {
-                    what: "text component",
-                    declared: len_value,
-                    actual: bytes.len().saturating_sub(body_start),
-                },
+                broadcast_core::error::LengthMismatch::new(
+                    "text component",
+                    len_value,
+                    bytes.len().saturating_sub(body_start),
+                ),
             ));
         }
         Ok((
@@ -113,11 +113,7 @@ impl<'a> Parse<'a> for Text<'a> {
         // The whole APDU must be exactly this component.
         if consumed != bytes.len() {
             return Err(Error::LengthMismatch(
-                broadcast_core::error::LengthMismatch {
-                    what: "text",
-                    declared: consumed,
-                    actual: bytes.len(),
-                },
+                broadcast_core::error::LengthMismatch::new("text", consumed, bytes.len()),
             ));
         }
         Ok(t)
@@ -288,11 +284,7 @@ impl<'a> Parse<'a> for Answ<'a> {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let (length_form, body) = super::parse_apdu_header(bytes, tag::ANSW, "answ")?;
         let id_byte = *body.first().ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1,
-                have: 0,
-                what: "answ answ_id",
-            },
+            broadcast_core::error::BufferTooShort::new(1, 0, "answ answ_id"),
         ))?;
         let answ_id = AnswId::from_u8(id_byte);
         let text_chars = if answ_id == AnswId::Answer {
@@ -410,11 +402,7 @@ impl<'a> Menu<'a> {
         let more = expected == tag::MENU_MORE || expected == tag::LIST_MORE;
         let (length_form, body) = super::parse_apdu_header(bytes, expected, what)?;
         let choice_nb = *body.first().ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1,
-                have: 0,
-                what,
-            },
+            broadcast_core::error::BufferTooShort::new(1, 0, what),
         ))?;
         let mut pos = 1usize;
         let (title, n) = Text::parse_prefix(&body[pos..])?;
@@ -559,11 +547,7 @@ impl<'a> Parse<'a> for MenuAnsw {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let (length_form, body) = super::parse_apdu_header(bytes, tag::MENU_ANSW, "menu_answ")?;
         let choice_ref = *body.first().ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1,
-                have: 0,
-                what: "menu_answ choice_ref",
-            },
+            broadcast_core::error::BufferTooShort::new(1, 0, "menu_answ choice_ref"),
         ))?;
         super::reject_trailing_body(body, 1, "menu_answ")?;
         Ok(Self {

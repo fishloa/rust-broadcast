@@ -30,8 +30,8 @@ use crate::item::{
     ReferenceType, SingleItemTypeReferenceBox,
 };
 use crate::item_reader::{META, MetaChild, MetaRecord, PICT_HANDLER};
-use crate::reader::ByteRange;
 use crate::segments::FileTypeBox;
+use broadcast_core::range::ByteRange;
 
 /// Four-CC of a media data box (ISO/IEC 14496-12:2026 §8.2.1).
 pub const MDAT: [u8; BOX_TYPE_SIZE] = *b"mdat";
@@ -117,9 +117,9 @@ impl ItemWriter {
         source: &[u8],
         range: ByteRange,
     ) -> Result<ItemId> {
-        let start = usize::try_from(range.offset)
+        let start = usize::try_from(range.offset())
             .map_err(|_| Error::InvalidInput("item data range offset"))?;
-        let len = usize::try_from(range.len)
+        let len = usize::try_from(range.len())
             .map_err(|_| Error::InvalidInput("item data range length"))?;
         let bytes = source
             .get(start..start.saturating_add(len))

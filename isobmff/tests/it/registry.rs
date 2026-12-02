@@ -4,6 +4,7 @@
 
 use broadcast_core::{Parse, Serialize};
 
+use broadcast_core::ids::TrackId;
 use isobmff::box_support::{ChildOrder, OpaqueBox};
 use isobmff::box_types::{BOX_HEADER_MIN_SIZE, write_box_header, write_full_box_header};
 use isobmff::init_segment::MovieHeaderBox;
@@ -12,7 +13,7 @@ use isobmff::registry::{BoxDef, BoxRegistry, RegisteredEntry};
 use isobmff::writer::{
     FileType, Interleave, Layout, MovieHeader, SampleEntry, Sink, TrackSetup, Writer,
 };
-use isobmff::{Error, Reader, ReaderConfig, SampleOrder, Step, TrackId, TrackInfo, parse_box};
+use isobmff::{Error, Reader, ReaderConfig, SampleOrder, Step, TrackInfo, parse_box};
 
 const ACME_SAMPLE_ENTRY: [u8; 4] = *b"actm";
 const ACME_CALIBRATION: [u8; 4] = *b"acal";
@@ -177,6 +178,7 @@ fn shell() -> MovieShell {
         opaque: vec![OpaqueBox::new(*b"udta", calibration)],
         order,
         top_level: Vec::new(),
+        media_lead: None,
     }
 }
 
@@ -201,10 +203,12 @@ fn read_all(
     loop {
         match reader.step().expect("reader step") {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let end = usize::try_from(range.end()).expect("end").min(bytes.len());
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end"))
+                    .expect("end")
+                    .min(bytes.len());
                 reader
-                    .supply(range.offset, &bytes[start..end])
+                    .supply(range.offset(), &bytes[start..end])
                     .expect("supply");
             }
             Step::Tracks(step_tracks) => tracks = step_tracks.to_vec(),

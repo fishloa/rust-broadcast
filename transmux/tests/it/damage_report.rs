@@ -59,7 +59,7 @@ fn payload_offset(bytes: &[u8], offset: usize) -> Option<usize> {
 
 /// The track carrying the most bytes (the video track), with its PID and
 /// media timescale.
-fn busiest_track(events: &[DemuxEvent]) -> (transmux::TrackId, u16, Timescale) {
+fn busiest_track(events: &[DemuxEvent]) -> (broadcast_core::ids::TrackId, u16, Timescale) {
     let mut bytes: BTreeMap<u32, usize> = BTreeMap::new();
     for event in events {
         if let DemuxEvent::Sample {
@@ -81,7 +81,7 @@ fn busiest_track(events: &[DemuxEvent]) -> (transmux::TrackId, u16, Timescale) {
         })
         .expect("the busiest track was announced");
     let pid = spec.source_pid.expect("a TS track names its PID").value();
-    (transmux::TrackId::new(id), pid, spec.timescale)
+    (broadcast_core::ids::TrackId::new(id), pid, spec.timescale)
 }
 
 fn damages(events: &[DemuxEvent]) -> Vec<&Damage> {
@@ -94,7 +94,7 @@ fn damages(events: &[DemuxEvent]) -> Vec<&Damage> {
         .collect()
 }
 
-fn sample_pts(events: &[DemuxEvent], track: transmux::TrackId) -> Vec<i64> {
+fn sample_pts(events: &[DemuxEvent], track: broadcast_core::ids::TrackId) -> Vec<i64> {
     events
         .iter()
         .filter_map(|event| match event {
@@ -147,13 +147,13 @@ fn deleted_packets_reach_the_caller_with_place_track_and_time() {
         .find(|damage| {
             damage.kind() == DamageKind::MediaUnitDropped
                 && damage.severity() == Severity::Degraded
-                && damage.location().track() == Some(track.value())
+                && damage.location().track() == Some(track)
         })
         .unwrap_or_else(|| panic!("no track-attributed report: {:?}", damages(&events)));
 
     let range = report.location().byte_range().expect("a byte range");
     assert_eq!(
-        range.start(),
+        range.offset(),
         victim as u64,
         "the loss is named at the offset that revealed it in the delivered input"
     );
@@ -223,12 +223,12 @@ fn a_corrupted_pes_is_reported_instead_of_silently_dropped() {
     assert_eq!(report.severity(), Severity::Degraded);
     let range = report.location().byte_range().expect("a byte range");
     assert_eq!(
-        range.start(),
+        range.offset(),
         victim as u64,
         "the dropped unit's first packet"
     );
     assert!(!range.is_empty(), "the dropped unit's bytes are named");
-    assert_eq!(report.location().track(), Some(track.value()));
+    assert_eq!(report.location().track(), Some(track));
     assert!(report.location().media_time().is_some());
 
     // The stream carries on: later samples of the same track still arrive.
@@ -266,7 +266,7 @@ fn a_truncated_tail_is_reported() {
     let range = report.location().byte_range().expect("a byte range");
     assert_eq!(
         range.end(),
-        cut.len() as u64,
+        Some(cut.len() as u64),
         "the truncated tail ends with the input"
     );
     assert!(

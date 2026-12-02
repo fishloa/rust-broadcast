@@ -234,20 +234,20 @@
 //! - **Byte-stream resynchronisation**: ISO/IEC 13818-1 §2.4.3.2, via
 //!   [`mpeg_ts::resync::TsResync`] (also strips 204-byte Reed-Solomon FEC).
 
+use crate::ProgramNumber;
 use crate::display_track::{ActivationOutcome, SpsTracker, TrackCodec};
 use crate::ir::{
     AUDIO_SAMPLE_SIZE_BITS, AfdPersistence, DisplayChangeSet, DisplayInfo, GaplessTrim,
 };
 use crate::mpeg2_display::{Mpeg2DisplayTracker, Mpeg2Outcome};
-use crate::{ProgramNumber, TrackId};
 use alloc::boxed::Box;
 use alloc::collections::btree_map::Entry;
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use broadcast_core::damage::{
-    ByteRange, Damage, DamageKind, DamagePolicy, MediaTimeRange, Severity,
-};
+use broadcast_core::damage::{Damage, DamageKind, DamagePolicy, MediaTimeRange, Severity};
+use broadcast_core::ids::TrackId;
+use broadcast_core::range::ByteRange;
 use broadcast_core::timescale::Timescale;
 use core::num::NonZeroUsize;
 use mpeg_ts::descriptor_loop::RawDescriptorLoop;
@@ -565,7 +565,7 @@ const AAC_SAMPLES_PER_FRAME: u32 = 1024;
 /// access unit that followed (r04-W48/W50 review). No real frame rate is below
 /// 1 fps, so a second is a generous ceiling that still excludes every gap,
 /// splice and clock jump this is meant to reject.
-const MAX_FRAME_PERIOD_TICKS: u64 = VIDEO_TIMESCALE.as_u64();
+const MAX_FRAME_PERIOD_TICKS: u64 = VIDEO_TIMESCALE.get() as u64;
 
 /// How many recent inter-access-unit steps
 /// [`StreamState::recent_steps`] keeps for the median estimate. Five is the
@@ -1123,7 +1123,7 @@ pub(crate) fn mpeg_audio_config(first: &MpegAudioFrameHeader, is_mpeg2: bool) ->
 pub(crate) fn audio_discontinuity_threshold_90k(sample_rate: Timescale) -> i128 {
     let one_sample_period =
         u128::from(VIDEO_TIMESCALE.get()).div_ceil(u128::from(sample_rate.get())) as i128;
-    let ms_bound = (i128::from(VIDEO_TIMESCALE) * AUDIO_REANCHOR_THRESHOLD_MS)
+    let ms_bound = (i128::from(VIDEO_TIMESCALE.get()) * AUDIO_REANCHOR_THRESHOLD_MS)
         / i128::from(broadcast_core::units::MILLIS_PER_SEC);
     ms_bound.max(one_sample_period * MIN_THRESHOLD_SAMPLE_PERIODS)
 }
@@ -1803,8 +1803,12 @@ fn events_dropped_unit(
     unit: &[u8],
     events: &mut VecDeque<DemuxEvent>,
 ) {
-    let range = unit_start
-        .map(|start| ByteRange::new(start.start(), u64::try_from(unit.len()).unwrap_or(u64::MAX)));
+    let range = unit_start.map(|start| {
+        ByteRange::new(
+            start.offset(),
+            u64::try_from(unit.len()).unwrap_or(u64::MAX),
+        )
+    });
     events.push_back(DemuxEvent::damage(stream.damage(
         DamageKind::MediaUnitDropped,
         Severity::Degraded,
@@ -1827,10 +1831,10 @@ fn timeline_repair_damage(
         Severity::Informational,
         "decode timestamp",
     )
-    .for_track(track_id.value())
-    .at_media_time(media_time);
+    .with_track(track_id)
+    .with_media_time(media_time);
     if let Some(index) = provenance.packet_index {
-        damage = damage.at_byte_range(ByteRange::new(index.saturating_mul(TS_PACKET_BYTES), 0));
+        damage = damage.with_byte_range(ByteRange::new(index.saturating_mul(TS_PACKET_BYTES), 0));
     }
     damage
 }
@@ -1872,12 +1876,12 @@ fn report_parse_findings(
         let offset = finding
             .offset()
             .map_or(base, |offset| base.saturating_add(offset as u64));
-        let mut damage = Damage::from(finding).at_byte_range(ByteRange::new(offset, 0));
+        let mut damage = Damage::from(finding).with_byte_range(ByteRange::new(offset, 0));
         if let Some(track) = track {
-            damage = damage.for_track(track.value());
+            damage = damage.with_track(track);
         }
         if let Some(time) = media_time {
-            damage = damage.at_media_time(time);
+            damage = damage.with_media_time(time);
         }
         events.push_back(DemuxEvent::damage(damage));
     }
@@ -1947,13 +1951,13 @@ impl StreamState {
     ) -> Damage {
         let mut damage = Damage::new(kind, severity, what);
         if let Some(range) = range {
-            damage = damage.at_byte_range(range);
+            damage = damage.with_byte_range(range);
         }
         if let Some(track) = self.live_track() {
-            damage = damage.for_track(track.value());
+            damage = damage.with_track(track);
         }
         if let Some(media) = self.media_time() {
-            damage = damage.at_media_time(media);
+            damage = damage.with_media_time(media);
         }
         damage
     }
@@ -2551,8 +2555,9 @@ fn emit_audio_au(
         None => true,
         Some(seed) => {
             let expected_dts_uw = seed.anchor_dts_uw
-                + ((seed.ticks_since_anchor + lead_ticks) as i128 * i128::from(VIDEO_TIMESCALE))
-                    / i128::from(sample_rate);
+                + ((seed.ticks_since_anchor + lead_ticks) as i128
+                    * i128::from(VIDEO_TIMESCALE.get()))
+                    / i128::from(sample_rate.get());
             (dts_uw - expected_dts_uw).abs() > audio_discontinuity_threshold_90k(sample_rate)
         }
     };
@@ -2764,7 +2769,7 @@ fn flush_audio_carry(
     let mut plan = plan_audio_frames(kind, &carry, 0, &mut findings);
     for finding in findings.into_vec() {
         events.push_back(DemuxEvent::damage(
-            Damage::from(finding).for_track(track_id.value()),
+            Damage::from(finding).with_track(track_id),
         ));
     }
     scale_plan_durations(&mut plan, anchor.duration_scale);
@@ -4505,7 +4510,7 @@ fn on_completed_pes(
     let Ok((pes, truncation)) = PesPacket::parse_unit(pes_bytes) else {
         let range = unit_start.map(|start| {
             ByteRange::new(
-                start.start(),
+                start.offset(),
                 u64::try_from(pes_bytes.len()).unwrap_or(u64::MAX),
             )
         });
@@ -5072,7 +5077,7 @@ impl StreamingTsDemux {
             strict_pmt_order: false,
             limits,
             backlog_estimate: 0,
-            damage_policy: DamagePolicy::new(),
+            damage_policy: DamagePolicy::default(),
         }
     }
 
@@ -6348,7 +6353,7 @@ impl StreamingTsDemux {
                         backlog,
                     } = *boxed;
                     let track_id = self.next_track_id;
-                    self.next_track_id = track_id.next();
+                    self.next_track_id = crate::ir::following_track_id(track_id)?;
                     // `Track::start_decode_time` is no longer carried by this
                     // event (issue #774 reshape dropped it along with
                     // `samples`/`encryption` when `TrackAdded` became
@@ -7026,9 +7031,11 @@ impl Stage for StreamingTsDemux {
         if self.unattributed_bytes.saturating_add(TS_MAX_PAYLOAD_BYTES)
             > self.limits.max_unattributed_bytes
         {
-            Demand::saturated()
+            Demand::Saturated
         } else {
-            Demand::new(TS_PACKET_SIZE)
+            Demand::Next {
+                hint: TS_PACKET_SIZE,
+            }
         }
     }
 }
@@ -16208,9 +16215,15 @@ pub(crate) mod tests {
     fn demand_saturates_one_packet_before_the_cap() {
         let mut demux = StreamingTsDemux::new(test_limits());
         demux.unattributed_bytes = MAX_UNATTRIBUTED_BYTES - TS_MAX_PAYLOAD_BYTES;
-        assert!(!broadcast_core::stage::Stage::demand(&demux).saturated);
+        assert!(!matches!(
+            broadcast_core::stage::Stage::demand(&demux),
+            broadcast_core::stage::Demand::Saturated
+        ));
         demux.unattributed_bytes = MAX_UNATTRIBUTED_BYTES - TS_MAX_PAYLOAD_BYTES + 1;
-        assert!(broadcast_core::stage::Stage::demand(&demux).saturated);
+        assert!(matches!(
+            broadcast_core::stage::Stage::demand(&demux),
+            broadcast_core::stage::Demand::Saturated
+        ));
     }
 
     #[test]

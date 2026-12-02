@@ -118,18 +118,18 @@ impl<'a> ParsePrefix<'a> for RandomIndexPack {
         // truncates it on a 32-bit target instead of rejecting an
         // over-range value.
         let len = usize::try_from(len).map_err(|_| {
-            Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-                need: usize::MAX,
-                have: bytes.len(),
-                what: "Random Index Pack value (length exceeds platform usize)",
-            })
+            Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+                usize::MAX,
+                bytes.len(),
+                "Random Index Pack value (length exceeds platform usize)",
+            ))
         })?;
         let value_end = value_start.checked_add(len).ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: usize::MAX,
-                have: bytes.len(),
-                what: "Random Index Pack value (length overflow)",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                usize::MAX,
+                bytes.len(),
+                "Random Index Pack value (length overflow)",
+            ),
         ))?;
         need_in(bytes, value_end, "Random Index Pack value")?;
         let v = &bytes[value_start..value_end];
@@ -183,11 +183,11 @@ impl<'a> Parse<'a> for RandomIndexPack {
         let (rip, consumed) = Self::parse_prefix(bytes)?;
         if consumed != bytes.len() {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: consumed,
-                    have: bytes.len(),
-                    what: "Random Index Pack (trailing bytes after exact-fit parse)",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    consumed,
+                    bytes.len(),
+                    "Random Index Pack (trailing bytes after exact-fit parse)",
+                ),
             ));
         }
         Ok(rip)

@@ -8,6 +8,8 @@
 
 ### Breaking
 
+- Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
+- `MonoUtc` maps between the clocks in nanoseconds.
 - `http_date::date_to_epoch_us` is deleted: it took a `headers::Date`, so a `headers` release was a release of this crate. `parse_http_date(&str)` is the one reader; the `http-date` feature no longer pulls in `headers` or `http`.
 
 - `backoff::RetryLimit` (`Forever` or `AtMost(NonZeroU32)`) replaces `ReconnectPolicy::max_attempts: Option<NonZeroU32>`: `ReconnectPolicy::new(backoff, limit)` and `doubling(initial, max, limit)` take it, `with_max_attempts` is `with_limit`, and the field is `limit`. With `serde` it is still spelled `max_attempts` (`null` or absent for `Forever`), so a config file reads as before.

@@ -85,21 +85,17 @@ pub fn sample_from_exchange(
     if exchange.received < exchange.sent {
         return Err(TimingError::ExchangeReversed);
     }
-    let rtt = exchange.received.saturating_sub(exchange.sent);
+    let rtt = exchange.received.saturating_duration_since(exchange.sent);
     if rtt > max_rtt {
         return Err(TimingError::RttTooLarge { rtt, max: max_rtt });
     }
     let half = rtt / RTT_HALVING_DIVISOR;
-    let mono = Instant::from_micros(exchange.sent.as_micros() + micros(half));
+    let mono = exchange.sent.saturating_add(half);
     Ok(UtcSample {
         mono,
         utc: server_utc,
         uncertainty: half.saturating_add(resolution),
     })
-}
-
-fn micros(d: Duration) -> u64 {
-    u64::try_from(d.as_micros()).unwrap_or(u64::MAX)
 }
 
 /// Sample from the body of an `http-xsdate`, `http-iso` or `http-ntp`

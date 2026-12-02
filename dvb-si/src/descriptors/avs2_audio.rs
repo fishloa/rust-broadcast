@@ -192,11 +192,7 @@ impl Cursor<'_> {
     fn take(&mut self, n: usize) -> Result<&[u8]> {
         let end = self.pos + n;
         let s = self.body.get(self.pos..end).ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: end,
-                have: self.body.len(),
-                what: "Avs2AudioDescriptor",
-            },
+            broadcast_core::error::BufferTooShort::new(end, self.body.len(), "Avs2AudioDescriptor"),
         ))?;
         self.pos = end;
         Ok(s)

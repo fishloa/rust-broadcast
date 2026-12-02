@@ -64,12 +64,12 @@
 //! every built-in source's own loopback tests.
 #![cfg(feature = "test-seams")]
 
+use broadcast_core::ids::TrackId;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use transmux::TrackId;
 
 use multimux::config::{Config, DEFAULT_HEALTHY_CONNECTION, InputSpec, Route};
 use multimux::dvr::DvrConfig;
@@ -471,7 +471,7 @@ mod custom_dispatch_driver_backed {
         type Error = Infallible;
 
         fn demand(&self) -> Demand {
-            Demand::new(1)
+            Demand::Next { hint: 1 }
         }
 
         fn feed(&mut self, _input: &[u8], _now: stage::Instant) -> Result<(), Infallible> {
@@ -701,7 +701,7 @@ mod custom_dispatch_driver_backed {
             type Error = Infallible;
 
             fn demand(&self) -> Demand {
-                Demand::new(1)
+                Demand::Next { hint: 1 }
             }
 
             fn feed(&mut self, _input: &[u8], _now: stage::Instant) -> Result<(), Infallible> {

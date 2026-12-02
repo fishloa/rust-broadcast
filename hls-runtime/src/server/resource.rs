@@ -10,8 +10,9 @@
 //!
 //! [`HlsOrigin::resolve`]: super::HlsOrigin
 
+use broadcast_core::ids::TrackId;
 use media_plane::ids::{Generation, PartIndex};
-use transmux::{Container, TrackId};
+use transmux::Container;
 
 /// The prefix of a whole segment resource.
 pub const SEGMENT_PREFIX: &str = "seg-";

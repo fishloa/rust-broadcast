@@ -67,11 +67,7 @@ const GA_TAIL_HOA_BITS: u32 = 2;
 const GA_TAIL_OTHER_BITS: u32 = 6;
 
 fn short(what: &'static str) -> Error {
-    Error::BufferTooShort(BufferTooShort {
-        need: 0,
-        have: 0,
-        what,
-    })
+    Error::BufferTooShort(BufferTooShort::new(0, 0, what))
 }
 
 /// `content_type` (4 bits) and its dependent fields — A.4.2.1 / Table A.2.
@@ -379,11 +375,13 @@ fn parse_ll(r: &mut BitReader<'_>) -> Result<Avs3AudioLlConfig> {
 impl<'a> Parse<'a> for Ca3SpecificBox {
     type Error = Error;
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        let first = *bytes.first().ok_or(Error::BufferTooShort(BufferTooShort {
-            need: 1,
-            have: 0,
-            what: "dca3 body",
-        }))?;
+        let first = *bytes
+            .first()
+            .ok_or(Error::BufferTooShort(BufferTooShort::new(
+                1,
+                0,
+                "dca3 body",
+            )))?;
         let id = first >> AUDIO_CODEC_ID_SHIFT;
         let mut r = BitReader::new(bytes);
         r.skip_bits(AUDIO_CODEC_ID_BITS as usize, "dca3 body")

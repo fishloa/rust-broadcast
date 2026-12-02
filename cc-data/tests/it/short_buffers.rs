@@ -44,10 +44,10 @@ fn cc_data_rejects_every_short_buffer() {
 fn a_one_byte_cc_data_is_a_missing_header() {
     assert_eq!(
         <CcData as broadcast_core::Parse>::parse(&[0x40]).unwrap_err(),
-        Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-            need: 2,
-            have: 1,
-            what: "cc_data header",
-        })
+        Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+            2,
+            1,
+            "cc_data header"
+        ))
     );
 }

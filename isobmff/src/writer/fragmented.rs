@@ -15,8 +15,8 @@ use crate::cenc::{SAIO, SAIZ, SENC, SampleEncryptionEntry, SampleEncryptionGroup
 use crate::emsg::EmsgBox;
 use crate::error::{Error, Result};
 use crate::frag_layout::{
-    FragmentIndex, FragmentLayout, MfraForm, MfraTrackForm, SegmentIndexForm, TfraLengthSizes,
-    sample_flags,
+    FragmentIndex, FragmentLayout, MediaPlacement, MfraForm, MfraTrackForm, SegmentIndexForm,
+    TfraLengthSizes, sample_flags,
 };
 use crate::limits::Limits;
 use crate::movie_fragment::{
@@ -29,11 +29,11 @@ use crate::movie_fragment::{
     TrackFragmentRunBox, TrafChild, TrunSample, aux_info_type_of,
 };
 use crate::segments::{MOOF, MediaDataBox, SegmentTypeBox};
-use crate::track_id::TrackId;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use broadcast_core::Serialize;
+use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
 
 /// The per-sample overhead a buffered fragment reserves for its `trun` record
@@ -636,28 +636,49 @@ pub fn fragmented_segment(
         prefix.extend_from_slice(&bytes);
     }
     prefix.extend_from_slice(&emsg_bytes);
-    let moof_offset = options
-        .position
-        .checked_add(u64::try_from(prefix.len()).map_err(|_| {
-            Error::InvalidInput("fragment prefix is past the 64-bit file offset range")
-        })?)
-        .ok_or(Error::InvalidInput("fragment offset overflows the file"))?;
-
-    place_payload(&mut moof, tracks, moof_offset, options.layout)?;
     let mut mdat_data = Vec::new();
     fill_mdat(&moof, tracks, &mut mdat_data)?;
-
     let mdat = MediaDataBox {
         data: mdat_data,
         largesize: false,
         to_end: false,
     };
-    let mut body = vec![0u8; moof.serialized_len()];
-    let written = moof.serialize_into(&mut body)?;
-    body.truncate(written);
     let mut mdat_bytes = vec![0u8; mdat.serialized_len()];
     let n = mdat.serialize_into(&mut mdat_bytes)?;
-    body.extend_from_slice(&mdat_bytes[..n]);
+    mdat_bytes.truncate(n);
+    let media_first = options
+        .layout
+        .is_some_and(|layout| layout.media == MediaPlacement::BeforeMoof);
+    let leading = if media_first { mdat_bytes.len() } else { 0 };
+    let moof_offset = options
+        .position
+        .checked_add(
+            u64::try_from(prefix.len().saturating_add(leading)).map_err(|_| {
+                Error::InvalidInput("fragment prefix is past the 64-bit file offset range")
+            })?,
+        )
+        .ok_or(Error::InvalidInput("fragment offset overflows the file"))?;
+
+    let payload_start = if media_first {
+        let payload = i64::try_from(mdat.data.len())
+            .map_err(|_| Error::InvalidInput("fragment media is past the signed 64-bit range"))?;
+        payload.checked_neg().ok_or(Error::InvalidInput(
+            "fragment media is past the signed 64-bit range",
+        ))?
+    } else {
+        i64::try_from(moof.serialized_len() + BOX_HEADER_MIN_SIZE)
+            .map_err(|_| Error::InvalidInput("fragment offset is past the signed 64-bit range"))?
+    };
+    place_payload(
+        &mut moof,
+        tracks,
+        moof_offset,
+        options.layout,
+        payload_start,
+    )?;
+    let mut moof_bytes = vec![0u8; moof.serialized_len()];
+    let written = moof.serialize_into(&mut moof_bytes)?;
+    moof_bytes.truncate(written);
 
     if options.layout.is_some() {
         // A recorded layout reproduces the source's own protection boxes; the
@@ -672,15 +693,32 @@ pub fn fragmented_segment(
         }
     }
     let protections = ProtectionSets::build(tracks)?;
-    let body = if protections.is_empty() {
-        body
-    } else {
-        protect_media_segment_grouped(&body, &protections.protections(), &protections.key_groups())?
-    };
-    let moof_len = first_box_len(&body, &MOOF)?;
-
+    if media_first && !protections.is_empty() {
+        return Err(Error::InvalidInput(
+            "a fragment whose media precedes its moof cannot be protected",
+        ));
+    }
+    let moof_len;
     let mut bytes = prefix;
-    bytes.extend_from_slice(&body);
+    if media_first {
+        moof_len = first_box_len(&moof_bytes, &MOOF)?;
+        bytes.extend_from_slice(&mdat_bytes);
+        bytes.extend_from_slice(&moof_bytes);
+    } else {
+        let mut body = moof_bytes;
+        body.extend_from_slice(&mdat_bytes);
+        let body = if protections.is_empty() {
+            body
+        } else {
+            protect_media_segment_grouped(
+                &body,
+                &protections.protections(),
+                &protections.key_groups(),
+            )?
+        };
+        moof_len = first_box_len(&body, &MOOF)?;
+        bytes.extend_from_slice(&body);
+    }
     Ok(Fragment {
         bytes,
         moof_len,
@@ -1025,8 +1063,9 @@ fn place_payload(
     tracks: &[FragmentTrack<'_>],
     moof_offset: u64,
     layout: Option<&crate::frag_layout::FragmentLayout>,
+    payload_start: i64,
 ) -> Result<()> {
-    let mut cursor = moof.serialized_len() + BOX_HEADER_MIN_SIZE;
+    let mut cursor = payload_start;
     for child in moof.child_order_for_rewrite() {
         let MoofChild::Traf(index) = child else {
             continue;
@@ -1052,9 +1091,7 @@ fn place_payload(
                 .first()
                 .is_some_and(|run| run.data_offset.is_none())
         {
-            delta = i64::try_from(cursor).map_err(|_| {
-                Error::InvalidInput("fragment offset is past the signed 64-bit range")
-            })?;
+            delta = cursor;
         }
         if traf.tfhd.base_data_offset.is_some() {
             traf.tfhd.base_data_offset = Some(absolute_base(moof_offset, delta)?);
@@ -1068,7 +1105,10 @@ fn place_payload(
                 let sample = ft.samples.get(next).ok_or(Error::InvalidInput(
                     "a trun states more samples than the fragment carries",
                 ))?;
-                cursor = cursor.saturating_add(sample.data.len());
+                cursor =
+                    cursor.saturating_add(i64::try_from(sample.data.len()).map_err(|_| {
+                        Error::InvalidInput("sample is past the signed 64-bit range")
+                    })?);
                 next = next.saturating_add(1);
             }
         }
@@ -1115,18 +1155,16 @@ fn absolute_base(moof_offset: u64, delta: i64) -> Result<u64> {
 
 /// A `trun.data_offset` from a payload position inside the fragment and the
 /// `traf`'s own base delta.
-fn offset_from_base(cursor: usize, delta: i64) -> Result<i32> {
-    let position = i64::try_from(cursor)
-        .map_err(|_| Error::InvalidInput("fragment offset is past the signed 64-bit range"))?;
-    let value = position
+fn offset_from_base(cursor: i64, delta: i64) -> Result<i32> {
+    let value = cursor
         .checked_sub(delta)
         .ok_or(Error::InvalidInput("trun data_offset overflows"))?;
     i32::try_from(value).map_err(|_| {
-        Error::InvalidValue(broadcast_core::error::InvalidValue {
-            field: "trun data_offset",
-            value: u64::try_from(value).unwrap_or(u64::MAX),
-            reason: "fragment too large for the signed 32-bit trun data_offset",
-        })
+        Error::InvalidValue(broadcast_core::error::InvalidValue::new(
+            "trun data_offset",
+            u64::try_from(value).unwrap_or(u64::MAX),
+            "fragment too large for the signed 32-bit trun data_offset",
+        ))
     })
 }
 /// The one-based `stsd` entry a fragment's samples use, when it is not the

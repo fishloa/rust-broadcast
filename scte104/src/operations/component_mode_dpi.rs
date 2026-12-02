@@ -44,11 +44,11 @@ impl<'a> Parse<'a> for ComponentModeDpi {
         let count = bytes.len() / ENTRY_LEN;
         if !bytes.len().is_multiple_of(ENTRY_LEN) {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: (count + 1) * ENTRY_LEN,
-                    have: bytes.len(),
-                    what: "component_mode_DPI data",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    (count + 1) * ENTRY_LEN,
+                    bytes.len(),
+                    "component_mode_DPI data",
+                ),
             ));
         }
         let mut components = Vec::with_capacity(count);

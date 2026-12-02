@@ -7,7 +7,7 @@ use alloc::string::String;
 use mpeg_ts::pid::Pid;
 use mpeg_ts::ts::Pcr;
 
-use super::TrackId;
+use broadcast_core::ids::TrackId;
 
 /// One PCR observation from a TS adaptation field (ISO/IEC 13818-1 §2.4.3.4).
 ///

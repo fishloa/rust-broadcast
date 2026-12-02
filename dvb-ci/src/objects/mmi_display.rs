@@ -154,11 +154,7 @@ impl<'a> Parse<'a> for DisplayControl {
         let (length_form, body) =
             super::parse_apdu_header(bytes, tag::DISPLAY_CONTROL, "display_control")?;
         let cmd_byte = *body.first().ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1,
-                have: 0,
-                what: "display_control cmd",
-            },
+            broadcast_core::error::BufferTooShort::new(1, 0, "display_control cmd"),
         ))?;
         let cmd = DisplayControlCmd::from_u8(cmd_byte);
         let mmi_mode = if cmd == DisplayControlCmd::SetMmiMode {
@@ -547,11 +543,7 @@ impl<'a> Parse<'a> for DisplayReply {
         let (length_form, body) =
             super::parse_apdu_header(bytes, tag::DISPLAY_REPLY, "display_reply")?;
         let id_byte = *body.first().ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1,
-                have: 0,
-                what: "display_reply id",
-            },
+            broadcast_core::error::BufferTooShort::new(1, 0, "display_reply id"),
         ))?;
         let reply_id = DisplayReplyId::from_u8(id_byte);
         let rest = &body[1..];
@@ -566,11 +558,7 @@ impl<'a> Parse<'a> for DisplayReply {
             }
             DisplayReplyId::MmiModeAck => {
                 let m = *rest.first().ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: 1,
-                        have: 0,
-                        what: "display_reply mmi_mode_ack",
-                    },
+                    broadcast_core::error::BufferTooShort::new(1, 0, "display_reply mmi_mode_ack"),
                 ))?;
                 super::reject_trailing_body(rest, 1, "display_reply mmi_mode_ack")?;
                 DisplayReplyBody::MmiModeAck(MmiMode::from_u8(m))
@@ -711,11 +699,7 @@ impl<'a> Parse<'a> for KeypadControl {
         let (length_form, body) =
             super::parse_apdu_header(bytes, tag::KEYPAD_CONTROL, "keypad_control")?;
         let cmd_byte = *body.first().ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1,
-                have: 0,
-                what: "keypad_control cmd",
-            },
+            broadcast_core::error::BufferTooShort::new(1, 0, "keypad_control cmd"),
         ))?;
         let cmd = KeypadControlCmd::from_u8(cmd_byte);
         let key_codes = if cmd.carries_key_codes() {
@@ -781,11 +765,7 @@ impl<'a> Parse<'a> for Keypress {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let (length_form, body) = super::parse_apdu_header(bytes, tag::KEYPRESS, "keypress")?;
         let key_code = *body.first().ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1,
-                have: 0,
-                what: "keypress key_code",
-            },
+            broadcast_core::error::BufferTooShort::new(1, 0, "keypress key_code"),
         ))?;
         super::reject_trailing_body(body, 1, "keypress")?;
         Ok(Self {
@@ -986,11 +966,7 @@ impl<'a> Parse<'a> for DisplayMessage {
         let (length_form, body) =
             super::parse_apdu_header(bytes, tag::DISPLAY_MESSAGE, "display_message")?;
         let message_id = DisplayMessageId::from_u8(*body.first().ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1,
-                have: 0,
-                what: "display_message id",
-            },
+            broadcast_core::error::BufferTooShort::new(1, 0, "display_message id"),
         ))?);
         super::reject_trailing_body(body, 1, "display_message")?;
         Ok(Self {
@@ -1049,11 +1025,7 @@ impl<'a> Parse<'a> for SceneEndMark {
         let (length_form, body) =
             super::parse_apdu_header(bytes, tag::SCENE_END_MARK, "scene_end_mark")?;
         let b = *body.first().ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1,
-                have: 0,
-                what: "scene_end_mark",
-            },
+            broadcast_core::error::BufferTooShort::new(1, 0, "scene_end_mark"),
         ))?;
         super::reject_trailing_body(body, 1, "scene_end_mark")?;
         Ok(Self {
@@ -1123,11 +1095,7 @@ impl<'a> Parse<'a> for SceneDoneMessage {
         let (length_form, body) =
             super::parse_apdu_header(bytes, tag::SCENE_DONE, "scene_done_message")?;
         let b = *body.first().ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1,
-                have: 0,
-                what: "scene_done_message",
-            },
+            broadcast_core::error::BufferTooShort::new(1, 0, "scene_done_message"),
         ))?;
         super::reject_trailing_body(body, 1, "scene_done_message")?;
         Ok(Self {
@@ -1192,11 +1160,7 @@ impl<'a> Parse<'a> for SceneControl {
         let (length_form, body) =
             super::parse_apdu_header(bytes, tag::SCENE_CONTROL, "scene_control")?;
         let b = *body.first().ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1,
-                have: 0,
-                what: "scene_control",
-            },
+            broadcast_core::error::BufferTooShort::new(1, 0, "scene_control"),
         ))?;
         super::reject_trailing_body(body, 1, "scene_control")?;
         Ok(Self {

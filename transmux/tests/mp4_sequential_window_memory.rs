@@ -10,7 +10,7 @@ use std::fs::File;
 use std::io::Read;
 use std::num::NonZeroUsize;
 
-use broadcast_core::stage::{Instant, Stage};
+use broadcast_core::stage::{Demand, Instant, Stage};
 use test_alloc::ThreadCapped;
 use test_harness::big_media::{BigMp4Options, write_big_mp4};
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
@@ -61,11 +61,12 @@ fn a_forward_only_progressive_mp4_emits_within_the_read_window() {
                 first_sample_at.get_or_insert(fed);
             }
         }
-        let demand = demux.demand();
-        if demand.saturated {
-            break;
-        }
-        let want = demand.want_bytes.max(1).min(buffer.len());
+        let hint = match demux.demand() {
+            Demand::Saturated => break,
+            Demand::Next { hint } => hint,
+            _ => 0,
+        };
+        let want = hint.max(1).min(buffer.len());
         let read = file.read(&mut buffer[..want]).expect("read");
         if read == 0 {
             break;

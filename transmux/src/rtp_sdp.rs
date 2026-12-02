@@ -46,11 +46,11 @@ fn asc_sample_rate(asc: &AudioSpecificConfig) -> Result<u32> {
     }
     asc.sampling_frequency_index()
         .table_hz()
-        .ok_or(Error::InvalidValue(InvalidValue {
-            field: "sampling_frequency_index",
-            value: u64::from(asc.sampling_frequency_index().raw()),
-            reason: "no frequency for index",
-        }))
+        .ok_or(Error::InvalidValue(InvalidValue::new(
+            "sampling_frequency_index",
+            u64::from(asc.sampling_frequency_index().raw()),
+            "no frequency for index",
+        )))
 }
 
 /// Parse an SDP AAC `config` fmtp value (RFC 3640 §4.1: hex-encoded
@@ -437,7 +437,10 @@ mod tests {
             }))
         ));
         // Verify it's a BufferTooShort error.
-        if let Err(Error::BufferTooShort(BufferTooShort { need, have, what })) = result {
+        if let Err(Error::BufferTooShort(BufferTooShort {
+            need, have, what, ..
+        })) = result
+        {
             assert_eq!(need, 4);
             assert_eq!(have, 2);
             assert!(what.contains("SPS"));

@@ -1,7 +1,7 @@
 //! The three overload policies, on real input fed faster than the output drains.
 
 use broadcast_core::damage::DamageKind;
-use broadcast_core::stage::{Instant, Stage};
+use broadcast_core::stage::{Demand, Instant, Stage};
 use test_fixtures as fx;
 use ts_remux::{Error, Event, Fed, InputConfig, InputId, Out, Overflow, Remux, Selection};
 
@@ -61,7 +61,7 @@ fn backpressure_refuses_the_batch_and_loses_nothing() {
             Ok(()) => pos = end,
             Err(Error::QueueFull(_)) => {
                 refused += 1;
-                assert!(r.demand().want_bytes < 188 * 16);
+                assert!(matches!(r.demand(), Demand::Next { hint } if hint < 188 * 16));
                 drain(&mut r, &mut run);
             }
             Err(e) => panic!("{e}"),

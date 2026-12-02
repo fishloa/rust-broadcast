@@ -171,10 +171,7 @@ impl<'a> Parse<'a> for RtpPacket<'a> {
         let version = byte0 >> VERSION_SHIFT;
         if version != RTP_VERSION {
             return Err(Error::UnsupportedVersion(
-                broadcast_core::error::UnsupportedVersion {
-                    what: "RTP",
-                    found: u32::from(version),
-                },
+                broadcast_core::error::UnsupportedVersion::new("RTP", u32::from(version)),
             ));
         }
         let padding_flag = byte0 & PADDING_BIT_MASK != 0;
@@ -289,18 +286,22 @@ impl Serialize for RtpPacket<'_> {
         let len = self.serialized_len();
         need_out(buf, len, "RtpPacket")?;
         if self.csrc.len() > MAX_CSRC_COUNT {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "csrc.len()",
-                value: self.csrc.len() as u64,
-                reason: "exceeds the 4-bit CC field maximum (15)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "csrc.len()",
+                    self.csrc.len() as u64,
+                    "exceeds the 4-bit CC field maximum (15)",
+                ),
+            ));
         }
         if self.payload_type > MAX_PAYLOAD_TYPE {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "payload_type",
-                value: u64::from(self.payload_type),
-                reason: "exceeds the 7-bit PT field maximum (127)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "payload_type",
+                    u64::from(self.payload_type),
+                    "exceeds the 7-bit PT field maximum (127)",
+                ),
+            ));
         }
         if let Some(ext) = &self.extension {
             if ext.data.len() % EXTENSION_WORD_LEN != 0 {
@@ -310,11 +311,13 @@ impl Serialize for RtpPacket<'_> {
             }
             let words = ext.length_words();
             if words > MAX_EXTENSION_WORDS {
-                return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                    field: "extension.data.len()/4",
-                    value: words as u64,
-                    reason: "exceeds the 16-bit length field maximum",
-                }));
+                return Err(Error::InvalidValue(
+                    broadcast_core::error::InvalidValue::new(
+                        "extension.data.len()/4",
+                        words as u64,
+                        "exceeds the 16-bit length field maximum",
+                    ),
+                ));
             }
         }
         if let Some(pad) = self.padding {
@@ -325,11 +328,13 @@ impl Serialize for RtpPacket<'_> {
                 });
             }
             if pad.len() > MAX_PADDING_COUNT {
-                return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                    field: "padding.len()",
-                    value: pad.len() as u64,
-                    reason: "exceeds the 8-bit padding-count field maximum (255)",
-                }));
+                return Err(Error::InvalidValue(
+                    broadcast_core::error::InvalidValue::new(
+                        "padding.len()",
+                        pad.len() as u64,
+                        "exceeds the 8-bit padding-count field maximum (255)",
+                    ),
+                ));
             }
             // pad.is_empty() was rejected above, so pad.len() >= 1.
             let last = pad[pad.len() - 1];
@@ -418,11 +423,7 @@ mod tests {
         assert_eq!(
             p.serialize_into(&mut out),
             Err(Error::OutputBufferTooSmall(
-                broadcast_core::error::OutputBufferTooSmall {
-                    need,
-                    have: need - 1,
-                    what: "RtpPacket"
-                }
+                broadcast_core::error::OutputBufferTooSmall::new(need, need - 1, "RtpPacket")
             ))
         );
     }
@@ -448,7 +449,8 @@ mod tests {
             Err(Error::UnsupportedVersion(
                 broadcast_core::error::UnsupportedVersion {
                     what: "RTP",
-                    found: 1
+                    found: 1,
+                    ..
                 }
             ))
         ));

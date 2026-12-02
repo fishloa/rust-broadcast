@@ -473,8 +473,8 @@ impl DashSim {
                     self.closes.push(conn);
                     self.close_log.push((conn, self.world.elapsed_us));
                 }
-                Action::WakeAt(t) if t.as_micros() > now => {
-                    self.wakes.insert(t.as_micros());
+                Action::WakeAt(t) if t.as_nanos().div_ceil(1_000) > now => {
+                    self.wakes.insert(t.as_nanos().div_ceil(1_000));
                 }
                 _ => {}
             }

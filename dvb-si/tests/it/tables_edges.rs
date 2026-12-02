@@ -311,11 +311,11 @@ fn eit_rejects_trailing_bytes_that_cannot_form_an_event() {
     let raw = section(TABLE_ID_PF_ACTUAL, &body);
     assert_eq!(
         EitSection::parse(&raw).unwrap_err(),
-        Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-            need: 5,
-            have: 0,
-            what: "EitSection trailing event bytes",
-        })
+        Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+            5,
+            0,
+            "EitSection trailing event bytes"
+        ))
     );
 }
 
@@ -391,11 +391,11 @@ fn int_rejects_loop_lengths_that_run_past_the_payload() {
     target_field.extend_from_slice(&[0xF0, 0x00, 0x00]);
     assert_eq!(
         IntSection::parse(&section(0x4C, &target_field)).unwrap_err(),
-        Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-            need: 16,
-            have: 15,
-            what: "IntSection target_descriptor_loop length",
-        })
+        Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+            16,
+            15,
+            "IntSection target_descriptor_loop length"
+        ))
     );
 
     let mut target_len = INT_FIXED.to_vec();
@@ -409,11 +409,11 @@ fn int_rejects_loop_lengths_that_run_past_the_payload() {
     op_field.extend_from_slice(&[0xF0, 0x00, 0xF0, 0x00, 0x00]);
     assert_eq!(
         IntSection::parse(&section(0x4C, &op_field)).unwrap_err(),
-        Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-            need: 18,
-            have: 17,
-            what: "IntSection operational_descriptor_loop length",
-        })
+        Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+            18,
+            17,
+            "IntSection operational_descriptor_loop length"
+        ))
     );
 
     let mut op_len = INT_FIXED.to_vec();
@@ -471,11 +471,11 @@ fn cit_minimum_section_and_a_crid_string_that_overruns() {
     body.extend_from_slice(&[0x00, 0x01, 0x00, 0x03, b'x']);
     assert_eq!(
         CitSection::parse(&section(0x77, &body)).unwrap_err(),
-        Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-            need: 20,
-            have: 18,
-            what: "CitSection unique_string",
-        })
+        Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+            20,
+            18,
+            "CitSection unique_string"
+        ))
     );
 }
 
@@ -491,19 +491,19 @@ fn dit_parses_its_single_body_byte() {
 
     assert_eq!(
         DitSection::parse(&[0x7E, 0x00]).unwrap_err(),
-        Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-            need: 4,
-            have: 2,
-            what: "DitSection",
-        })
+        Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+            4,
+            2,
+            "DitSection"
+        ))
     );
     assert_eq!(
         DitSection::parse(&[0x7E, 0x00, 0x01]).unwrap_err(),
-        Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-            need: 4,
-            have: 3,
-            what: "DitSection",
-        })
+        Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+            4,
+            3,
+            "DitSection"
+        ))
     );
 }
 
@@ -713,10 +713,10 @@ fn int_reads_a_two_byte_loop_length_field_at_the_payload_end() {
     body.extend_from_slice(&[0xF0, 0x00, 0x00, 0x00]);
     assert_eq!(
         IntSection::parse(&section(0x4C, &body)).unwrap_err(),
-        Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-            need: 18,
-            have: 16,
-            what: "IntSection operational_descriptor_loop length",
-        })
+        Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+            18,
+            16,
+            "IntSection operational_descriptor_loop length"
+        ))
     );
 }

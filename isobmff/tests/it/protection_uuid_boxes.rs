@@ -297,10 +297,10 @@ fn ffmpeg_hds_bootstrap_and_the_reader() {
     loop {
         match reader.step().expect("step") {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let len = usize::try_from(range.len).expect("len");
+                let start = usize::try_from(range.offset()).expect("offset");
+                let len = usize::try_from(range.len()).expect("len");
                 reader
-                    .supply(range.offset, &file[start..start + len])
+                    .supply(range.offset(), &file[start..start + len])
                     .expect("supply");
             }
             Step::Done => break,

@@ -225,11 +225,11 @@ impl<'a> Parse<'a> for C2DeliverySystem {
         let (freq_bytes, _) = sel[C2_FREQUENCY_OFFSET..]
             .split_first_chunk::<C2_FREQUENCY_LEN>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: C2_LEN,
-                    have: sel.len(),
-                    what: "C2_delivery_system body",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    C2_LEN,
+                    sel.len(),
+                    "C2_delivery_system body",
+                ),
             ))?;
         Ok(C2DeliverySystem {
             plp_id: sel[0],

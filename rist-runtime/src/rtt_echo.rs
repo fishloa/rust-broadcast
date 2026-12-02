@@ -157,19 +157,19 @@ impl<'a> Parse<'a> for RttEcho {
 
         let total_len = hdr.total_len();
         if bytes.len() < total_len {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: total_len,
-                have: bytes.len(),
-                what: "RTT Echo",
-            }));
+            return Err(Error::BufferTooShort(BufferTooShort::new(
+                total_len,
+                bytes.len(),
+                "RTT Echo",
+            )));
         }
 
         if total_len < RTT_ECHO_MIN_LEN {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: RTT_ECHO_MIN_LEN,
-                have: total_len,
-                what: "RTT Echo",
-            }));
+            return Err(Error::BufferTooShort(BufferTooShort::new(
+                RTT_ECHO_MIN_LEN,
+                total_len,
+                "RTT Echo",
+            )));
         }
 
         // SSRC of media source.
@@ -287,11 +287,11 @@ impl TryFrom<&App> for RttEcho {
         let kind = RttEchoKind::from_subtype(app.subtype)?;
         let total_len = RTCP_HEADER_LEN + APP_PREFIX_LEN + app.data.len();
         if total_len < RTT_ECHO_MIN_LEN {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: RTT_ECHO_MIN_LEN,
-                have: total_len,
-                what: "RTT Echo",
-            }));
+            return Err(Error::BufferTooShort(BufferTooShort::new(
+                RTT_ECHO_MIN_LEN,
+                total_len,
+                "RTT Echo",
+            )));
         }
         let name = u32::from_be_bytes(app.name);
         if name != RIST_APP_NAME_U32 {

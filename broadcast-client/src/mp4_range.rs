@@ -12,9 +12,10 @@
 //! range is a typed error) and then [`RangeReader::on_range`]. No HTTP client
 //! is built here, and no whole file is ever requested.
 
+use broadcast_core::range::ByteRange;
 use http::StatusCode;
 use isobmff::driver::{Advance, DriverError, DriverStep, advance, max_need_bytes};
-use isobmff::{ByteRange, Reader, ReaderConfig, TrackInfo};
+use isobmff::{Reader, ReaderConfig, TrackInfo};
 use thiserror::Error;
 
 /// Failure of a range-reading session.
@@ -128,15 +129,15 @@ impl RangeReader {
                             .as_ref()
                             .ok_or(RangeError::UnexpectedRangeResponse)?;
                         self.reader
-                            .supply(range.offset, &window.bytes[start..end])?;
+                            .supply(range.offset(), &window.bytes[start..end])?;
                         continue;
                     }
                     let fetch = self.fetch_for(range);
                     self.pending = Some(fetch);
                     self.need = Some(range);
                     return Ok(RangeAction::Fetch {
-                        offset: fetch.offset,
-                        len: fetch.len,
+                        offset: fetch.offset(),
+                        len: fetch.len(),
                     });
                 }
                 Advance::Tracks(tracks) => {
@@ -194,11 +195,8 @@ impl RangeReader {
             .need
             .take()
             .ok_or(RangeError::UnexpectedRangeResponse)?;
-        let got = ByteRange {
-            offset,
-            len: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
-        };
-        if offset != pending.offset || got.len > pending.len {
+        let got = ByteRange::new(offset, u64::try_from(bytes.len()).unwrap_or(u64::MAX));
+        if offset != pending.offset() || got.len() > pending.len() {
             self.pending = Some(pending);
             self.need = Some(need);
             return Err(RangeError::UnexpectedRange {
@@ -218,18 +216,18 @@ impl RangeReader {
             offset,
             bytes: bytes.to_vec(),
         };
-        let start = usize::try_from(need.offset.saturating_sub(window.offset)).map_err(|_| {
+        let start = usize::try_from(need.offset().saturating_sub(window.offset)).map_err(|_| {
             RangeError::UnexpectedRange {
                 expected: need,
                 got,
             }
         })?;
         let available = window.bytes.len().saturating_sub(start);
-        let take = usize::try_from(need.len)
+        let take = usize::try_from(need.len())
             .unwrap_or(usize::MAX)
             .min(available);
         let supplied = window.bytes.get(start..start + take).unwrap_or(&[]);
-        self.reader.supply(need.offset, supplied)?;
+        self.reader.supply(need.offset(), supplied)?;
         self.window = Some(window);
         Ok(())
     }
@@ -248,8 +246,8 @@ impl RangeReader {
 
     fn window_indices(&self, range: ByteRange) -> Option<(usize, usize)> {
         let window = self.window.as_ref()?;
-        let start = range.offset.checked_sub(window.offset)?;
-        let end = start.checked_add(range.len)?;
+        let start = range.offset().checked_sub(window.offset)?;
+        let end = start.checked_add(range.len())?;
         let start = usize::try_from(start).ok()?;
         let end = usize::try_from(end).ok()?;
         window.bytes.get(start..end)?;
@@ -257,15 +255,12 @@ impl RangeReader {
     }
 
     fn fetch_for(&self, range: ByteRange) -> ByteRange {
-        let widened = range.len.max(self.min_fetch);
+        let widened = range.len().max(self.min_fetch);
         let len = match self.total_len {
-            Some(total) => widened.min(total.saturating_sub(range.offset)),
+            Some(total) => widened.min(total.saturating_sub(range.offset())),
             None => widened,
         };
-        ByteRange {
-            offset: range.offset,
-            len,
-        }
+        ByteRange::new(range.offset(), len)
     }
 
     /// The largest window this reader can hold: the caller's `min_fetch` plus

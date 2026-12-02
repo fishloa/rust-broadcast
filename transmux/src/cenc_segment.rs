@@ -5,10 +5,10 @@
 //! [`TrackProtection`] and rewrites the `moov`
 //! tree through its typed `Serialize` impl.
 
-use crate::TrackId;
 use crate::TrackProtection;
 use crate::error::{Error, Result};
 use alloc::vec::Vec;
+use broadcast_core::ids::TrackId;
 use broadcast_core::{Parse, Serialize};
 use isobmff::BoxIter;
 use isobmff::init_segment::{MOOV, MovieBox, StblChild, protect_sample_entry};
@@ -57,7 +57,7 @@ pub fn protect_init_segment(
         let track = moov
             .tracks
             .iter_mut()
-            .find(|t| t.tkhd.track_id == track_id.into())
+            .find(|t| t.tkhd.track_id == track_id)
             .ok_or(Error::InvalidInput(
                 "protect_init_segment: track_id not found in moov",
             ))?;

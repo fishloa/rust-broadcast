@@ -140,11 +140,11 @@ impl<'a> Parse<'a> for PageCompositionSegment {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, HEADER_LEN + FIXED_LEN, "page_composition_segment")?;
         if bytes[0] != crate::pes_data_field::SYNC_BYTE {
-            return Err(Error::InvalidSync(broadcast_core::error::InvalidSync {
-                what: "sync_byte",
-                expected: u32::from(crate::pes_data_field::SYNC_BYTE),
-                found: u32::from(bytes[0]),
-            }));
+            return Err(Error::InvalidSync(broadcast_core::error::InvalidSync::new(
+                "sync_byte",
+                u32::from(crate::pes_data_field::SYNC_BYTE),
+                u32::from(bytes[0]),
+            )));
         }
         if bytes[SEGMENT_TYPE_OFFSET] != SEGMENT_TYPE {
             return Err(Error::UnknownSegmentType(bytes[SEGMENT_TYPE_OFFSET]));
@@ -177,11 +177,11 @@ impl<'a> Parse<'a> for PageCompositionSegment {
         // this very check, could never end up holding anything).
         if !region_data.len().is_multiple_of(REGION_ENTRY_LEN) {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: (region_count + 1) * REGION_ENTRY_LEN,
-                    have: region_data.len(),
-                    what: "page_composition_segment regions",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    (region_count + 1) * REGION_ENTRY_LEN,
+                    region_data.len(),
+                    "page_composition_segment regions",
+                ),
             ));
         }
         let mut regions = alloc::vec::Vec::with_capacity(region_count);

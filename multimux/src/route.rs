@@ -150,7 +150,7 @@ fn next_instance_token() -> u64 {
     }
 }
 #[cfg(test)]
-use transmux::TrackId;
+use broadcast_core::ids::TrackId;
 
 use broadcast_core::stage;
 use bytes::Bytes;
@@ -501,7 +501,7 @@ const SUBTITLE_TRACK_BASE: u32 = 1000;
 pub struct SubtitleServing {
     pub decl: hls_runtime::server::SubtitleRenditionDecl,
     pub identity: String,
-    pub track_id: transmux::TrackId,
+    pub track_id: broadcast_core::ids::TrackId,
     pub trunk: std::sync::Arc<Trunk>,
     pub origin: std::sync::Arc<hls_runtime::server::HlsOrigin>,
 }
@@ -513,7 +513,7 @@ pub struct SubtitleServing {
 #[derive(Clone)]
 pub struct AudioServing {
     pub decl: hls_runtime::server::AudioRenditionDecl,
-    pub track_id: transmux::TrackId,
+    pub track_id: broadcast_core::ids::TrackId,
     pub trunk: std::sync::Arc<Trunk>,
     pub origin: std::sync::Arc<hls_runtime::server::HlsOrigin>,
 }
@@ -646,7 +646,7 @@ impl ProgramServing {
             Vec::with_capacity(sibling_decls.len());
         for (idx, decl) in sibling_decls.iter().enumerate() {
             let sibling_trunk = Arc::new(Trunk::new(route.trunk_config));
-            let track_id = transmux::TrackId::new(
+            let track_id = broadcast_core::ids::TrackId::new(
                 u32::try_from(idx + SIBLING_TRACK_ID_BASE).unwrap_or(u32::MAX),
             );
             let mut ab = HlsOriginConfig::new(
@@ -834,8 +834,7 @@ impl ProgramServing {
 
     fn dvr_now(&self) -> stage::Instant {
         use crate::clock::HostClock;
-        let elapsed = std::time::Duration::from_micros(self.dvr_clock.mono_us());
-        stage::Instant::from_nanos(u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX))
+        stage::Instant::from_micros(self.dvr_clock.mono_us())
     }
 
     /// Hold this program's recorder slot as an archive poll does.
@@ -1003,7 +1002,10 @@ impl ProgramServing {
         self.subtitle_servings.lock().clone()
     }
 
-    pub(crate) fn subtitle_by_track(&self, track_id: transmux::TrackId) -> Option<SubtitleServing> {
+    pub(crate) fn subtitle_by_track(
+        &self,
+        track_id: broadcast_core::ids::TrackId,
+    ) -> Option<SubtitleServing> {
         self.subtitle_servings
             .lock()
             .iter()
@@ -1073,7 +1075,9 @@ impl ProgramServing {
             built.push(SubtitleServing {
                 decl: decl.clone(),
                 identity: identity.clone(),
-                track_id: transmux::TrackId::new(SUBTITLE_TRACK_BASE.saturating_add(slot_id)),
+                track_id: broadcast_core::ids::TrackId::new(
+                    SUBTITLE_TRACK_BASE.saturating_add(slot_id),
+                ),
                 trunk,
                 origin,
             });
@@ -1097,7 +1101,10 @@ impl ProgramServing {
         Some(built)
     }
 
-    pub(crate) fn audio_by_track(&self, track_id: transmux::TrackId) -> Option<&AudioServing> {
+    pub(crate) fn audio_by_track(
+        &self,
+        track_id: broadcast_core::ids::TrackId,
+    ) -> Option<&AudioServing> {
         self.audio_rendition_servings
             .iter()
             .find(|s| s.track_id == track_id)

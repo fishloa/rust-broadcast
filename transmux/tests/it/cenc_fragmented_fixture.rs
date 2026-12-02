@@ -28,7 +28,7 @@
 use std::process::Command;
 
 use broadcast_bitstream::annexb::iter_length_prefixed_nals;
-use broadcast_core::CencScheme;
+use broadcast_core::cenc::CencScheme;
 use transmux::cenc_decrypt::{CencDecryptStage, KeyMap};
 use transmux::{CodecConfig, Sample};
 

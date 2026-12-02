@@ -242,11 +242,11 @@ impl<'a> DvbDasDescriptor<'a> {
         let (identifier, body) = header::descriptor_body(bytes, TAG, "DVB_DAS_descriptor")?;
         if body.len() < FIXED_BODY_LEN {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: HEADER_LEN + FIXED_BODY_LEN,
-                    have: bytes.len(),
-                    what: "DVB_DAS_descriptor body",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    HEADER_LEN + FIXED_BODY_LEN,
+                    bytes.len(),
+                    "DVB_DAS_descriptor body",
+                ),
             ));
         }
         let break_num = body[0];
@@ -293,11 +293,13 @@ impl DvbDasDescriptor<'_> {
         // Max allowed body_len = 255 − 4 = 251; a longer upid would make
         // `4 + body_len ≥ 256`, silently truncating the length byte.
         if body_len > MAX_DAS_BODY_LEN {
-            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field: "DVB_DAS_descriptor.descriptor_length",
-                value: (core::mem::size_of::<u32>() + body_len) as u64,
-                max: u64::from(u8::MAX),
-            }));
+            return Err(Error::FieldOverflow(
+                broadcast_core::error::FieldOverflow::new(
+                    "DVB_DAS_descriptor.descriptor_length",
+                    (core::mem::size_of::<u32>() + body_len) as u64,
+                    u64::from(u8::MAX),
+                ),
+            ));
         }
         header::write_header(buf, TAG, self.identifier, body_len)?;
         buf[HEADER_LEN] = self.break_num;
@@ -415,11 +417,11 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             err,
-            Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field: "DVB_DAS_descriptor.descriptor_length",
-                value: 259,
-                max: 255
-            })
+            Error::FieldOverflow(broadcast_core::error::FieldOverflow::new(
+                "DVB_DAS_descriptor.descriptor_length",
+                259,
+                255
+            ))
         );
     }
 

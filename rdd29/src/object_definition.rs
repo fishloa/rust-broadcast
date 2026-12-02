@@ -353,11 +353,13 @@ impl<'a> AudioDescription<'a> {
     /// would be indistinguishable from the terminator on the wire).
     pub fn with_text(text: &'a [u8]) -> Result<Self> {
         if text.contains(&0) {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "AudioDescription.text",
-                value: 0,
-                reason: "text must not contain an embedded NUL byte",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "AudioDescription.text",
+                    0,
+                    "text must not contain an embedded NUL byte",
+                ),
+            ));
         }
         Ok(Self {
             flag_byte: AUDIO_DESCRIPTION_TEXT_FOLLOWS,
@@ -410,11 +412,13 @@ impl<'a> ObjectDefinition1<'a> {
         if let Some(first) = pan_sub_blocks.first()
             && first.pan.is_none()
         {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "ObjectDefinition1.pan_sub_blocks[0]",
-                value: 0,
-                reason: "sub-block 0 always carries pan info (PanInfoExists is implied 1)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "ObjectDefinition1.pan_sub_blocks[0]",
+                    0,
+                    "sub-block 0 always carries pan info (PanInfoExists is implied 1)",
+                ),
+            ));
         }
         Ok(Self {
             meta_id,
@@ -574,11 +578,11 @@ impl<'a> ObjectDefinition1<'a> {
         debug_assert!(r.is_byte_aligned());
         let flag_start = r.bits_read() / (u8::BITS as usize);
         let flag_byte = *bytes.get(flag_start).ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: flag_start + 1,
-                have: bytes.len(),
-                what: "ObjectDefinition1.AudioDescription",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                flag_start + 1,
+                bytes.len(),
+                "ObjectDefinition1.AudioDescription",
+            ),
         ))?;
         r.skip_bits(u8::BITS as usize, "ObjectDefinition1.AudioDescription")
             .ctx("ObjectDefinition1.AudioDescription")?;
@@ -587,11 +591,13 @@ impl<'a> ObjectDefinition1<'a> {
             let nul_offset = bytes[text_start..]
                 .iter()
                 .position(|&b| b == AUDIO_DESCRIPTION_TERMINATOR)
-                .ok_or(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                    field: "ObjectDefinition1.AudioDescription",
-                    value: 0,
-                    reason: "NULL-terminated text ran past the end of the element body",
-                }))?;
+                .ok_or(Error::InvalidValue(
+                    broadcast_core::error::InvalidValue::new(
+                        "ObjectDefinition1.AudioDescription",
+                        0,
+                        "NULL-terminated text ran past the end of the element body",
+                    ),
+                ))?;
             let text_end = text_start + nul_offset;
             let consumed_bytes = (text_end + 1) - text_start; // text + terminator
             r.skip_bits(
@@ -638,31 +644,37 @@ impl<'a> ObjectDefinition1<'a> {
         if let Some(first) = self.pan_sub_blocks.first()
             && first.pan.is_none()
         {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "ObjectDefinition1.pan_sub_blocks[0]",
-                value: 0,
-                reason: "sub-block 0 always carries pan info (PanInfoExists is implied 1)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "ObjectDefinition1.pan_sub_blocks[0]",
+                    0,
+                    "sub-block 0 always carries pan info (PanInfoExists is implied 1)",
+                ),
+            ));
         }
         for (i, sb) in self.pan_sub_blocks.iter().enumerate() {
             if let Some(info) = &sb.pan
                 && info.decor_coef_prefix.reads_coef() != info.decor_coef.is_some()
             {
-                return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                    field: "ObjectDefinition1.pan_sub_blocks[i].decor_coef",
-                    value: i as u64,
-                    reason: "decor_coef must be Some iff decor_coef_prefix reads a coefficient \
+                return Err(Error::InvalidValue(
+                    broadcast_core::error::InvalidValue::new(
+                        "ObjectDefinition1.pan_sub_blocks[i].decor_coef",
+                        i as u64,
+                        "decor_coef must be Some iff decor_coef_prefix reads a coefficient \
                              (CoefFollows/Reserved)",
-                }));
+                    ),
+                ));
             }
         }
         let text_follows = self.audio_description.flag_byte & AUDIO_DESCRIPTION_TEXT_FOLLOWS != 0;
         if text_follows != self.audio_description.text.is_some() {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "ObjectDefinition1.audio_description",
-                value: u64::from(self.audio_description.flag_byte),
-                reason: "text must be Some iff flag_byte's 0x80 bit is set",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "ObjectDefinition1.audio_description",
+                    u64::from(self.audio_description.flag_byte),
+                    "text must be Some iff flag_byte's 0x80 bit is set",
+                ),
+            ));
         }
         Ok(())
     }
@@ -918,11 +930,11 @@ mod tests {
         .unwrap_err();
         assert_eq!(
             err,
-            Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "ObjectDefinition1.pan_sub_blocks[0]",
-                value: 0,
-                reason: "sub-block 0 always carries pan info (PanInfoExists is implied 1)"
-            })
+            Error::InvalidValue(broadcast_core::error::InvalidValue::new(
+                "ObjectDefinition1.pan_sub_blocks[0]",
+                0,
+                "sub-block 0 always carries pan info (PanInfoExists is implied 1)"
+            ))
         );
     }
 
@@ -930,11 +942,13 @@ mod tests {
     fn embedded_nul_in_text_is_rejected() {
         assert_eq!(
             AudioDescription::with_text(b"bad\0text").err(),
-            Some(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "AudioDescription.text",
-                value: 0,
-                reason: "text must not contain an embedded NUL byte"
-            }))
+            Some(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "AudioDescription.text",
+                    0,
+                    "text must not contain an embedded NUL byte"
+                )
+            ))
         );
     }
 
@@ -946,11 +960,11 @@ mod tests {
             ObjectDefinition1::parse_with_frame_rate(&bytes, FrameRate::Reserved(0x9)).unwrap_err();
         assert_eq!(
             err,
-            Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "FrameRate",
-                value: 9,
-                reason: "reserved FrameRate has no Table 7 NumPanSubBlocks entry"
-            })
+            Error::InvalidValue(broadcast_core::error::InvalidValue::new(
+                "FrameRate",
+                9,
+                "reserved FrameRate has no Table 7 NumPanSubBlocks entry"
+            ))
         );
     }
 
@@ -1134,11 +1148,11 @@ mod tests {
         assert_eq!(
             ObjectDefinition1::parse_with_frame_rate(&bytes[..flag_start], FrameRate::Fps120),
             Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: flag_start + 1,
-                    have: flag_start,
-                    what: "ObjectDefinition1.AudioDescription",
-                }
+                broadcast_core::error::BufferTooShort::new(
+                    flag_start + 1,
+                    flag_start,
+                    "ObjectDefinition1.AudioDescription"
+                )
             ))
         );
     }

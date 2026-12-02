@@ -109,7 +109,7 @@ fn avc_spec() -> transmux::pipeline::TrackSpec {
         sps_ext: vec![],
     };
     transmux::pipeline::TrackSpec::new(
-        transmux::TrackId::new(TRACK_ID),
+        broadcast_core::ids::TrackId::new(TRACK_ID),
         broadcast_core::timescale!(90_000),
         transmux::pipeline::CodecConfig::Avc {
             config: isobmff::avc_config::AVCConfigurationBox::new(record),

@@ -277,11 +277,13 @@ impl AncPacket {
         // pattern this crate validates.
         let leading = r.read_bits(W_LEADING_ZEROS, "leading_zeros")?;
         if leading != 0 {
-            return Err(Error::ReservedBits(broadcast_core::error::ReservedBits {
-                field: "ANC record leading '000000' bits",
-                expected: 0,
-                found: leading,
-            }));
+            return Err(Error::ReservedBits(
+                broadcast_core::error::ReservedBits::new(
+                    "ANC record leading '000000' bits",
+                    0,
+                    leading,
+                ),
+            ));
         }
         let c_not_y_channel_flag = r.read_bool("c_not_y_channel_flag")?;
         let line_number = r.read_bits(W_LINE_NUMBER, "line_number")? as u16;
@@ -310,11 +312,13 @@ impl AncPacket {
             let pad_value = r.read_bits(pad as u32, "pad_value")?;
             let all_ones = (1u64 << pad) - 1;
             if pad_value != all_ones {
-                return Err(Error::ReservedBits(broadcast_core::error::ReservedBits {
-                    field: "ANC record byte-alignment '1' padding",
-                    expected: all_ones,
-                    found: pad_value,
-                }));
+                return Err(Error::ReservedBits(
+                    broadcast_core::error::ReservedBits::new(
+                        "ANC record byte-alignment '1' padding",
+                        all_ones,
+                        pad_value,
+                    ),
+                ));
             }
         }
         Ok(Self {
@@ -371,11 +375,11 @@ impl AncDataPacket {
     /// `data_alignment_indicator` `'1'`, PTS-only, no other optional fields).
     fn pes_header(&self) -> Result<mpeg_pes::PesHeader<'static>> {
         let pts = mpeg_pes::Pts::try_new(self.pts).map_err(|c| {
-            Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field: "PTS",
-                value: c.value,
-                max: broadcast_common::clock33::WRAP_33BIT - 1,
-            })
+            Error::FieldOverflow(broadcast_core::error::FieldOverflow::new(
+                "PTS",
+                c.value,
+                broadcast_common::clock33::WRAP_33BIT - 1,
+            ))
         })?;
         let mut header = mpeg_pes::PesHeader::new();
         header.data_alignment_indicator = true;
@@ -402,18 +406,22 @@ impl AncDataPacket {
     /// [`Error::ReservedBits`] naming the field that differed.
     fn check_pinned_header(h: &mpeg_pes::PesHeader<'_>) -> Result<()> {
         if h.scrambling_control != mpeg_pes::ScramblingControl::NotScrambled {
-            return Err(Error::ReservedBits(broadcast_core::error::ReservedBits {
-                field: "PES_scrambling_control",
-                expected: 0,
-                found: u64::from(h.scrambling_control.to_bits()),
-            }));
+            return Err(Error::ReservedBits(
+                broadcast_core::error::ReservedBits::new(
+                    "PES_scrambling_control",
+                    0,
+                    u64::from(h.scrambling_control.to_bits()),
+                ),
+            ));
         }
         if !h.data_alignment_indicator {
-            return Err(Error::ReservedBits(broadcast_core::error::ReservedBits {
-                field: "data_alignment_indicator",
-                expected: u64::from(DATA_ALIGNMENT_INDICATOR_VALUE),
-                found: 0,
-            }));
+            return Err(Error::ReservedBits(
+                broadcast_core::error::ReservedBits::new(
+                    "data_alignment_indicator",
+                    u64::from(DATA_ALIGNMENT_INDICATOR_VALUE),
+                    0,
+                ),
+            ));
         }
         if h.dts.is_some()
             || h.escr.is_some()
@@ -424,11 +432,13 @@ impl AncDataPacket {
             || h.pes_extension.is_some()
             || !h.header_stuffing.is_empty()
         {
-            return Err(Error::ReservedBits(broadcast_core::error::ReservedBits {
-                field: "ST 2038 optional PES header fields beyond the PTS",
-                expected: 0,
-                found: 1,
-            }));
+            return Err(Error::ReservedBits(
+                broadcast_core::error::ReservedBits::new(
+                    "ST 2038 optional PES header fields beyond the PTS",
+                    0,
+                    1,
+                ),
+            ));
         }
         Ok(())
     }
@@ -449,22 +459,13 @@ impl AncDataPacket {
         if packet.stream_id.get() != ANC_STREAM_ID {
             return Err(Error::BadStreamId(packet.stream_id.get()));
         }
-        let header =
-            packet
-                .header
-                .ok_or(Error::ReservedBits(broadcast_core::error::ReservedBits {
-                    field: "ANC PES optional header",
-                    expected: 1,
-                    found: 0,
-                }))?;
+        let header = packet.header.ok_or(Error::ReservedBits(
+            broadcast_core::error::ReservedBits::new("ANC PES optional header", 1, 0),
+        ))?;
         Self::check_pinned_header(&header)?;
-        let pts = header
-            .pts
-            .ok_or(Error::ReservedBits(broadcast_core::error::ReservedBits {
-                field: "ANC PES PTS",
-                expected: 1,
-                found: 0,
-            }))?;
+        let pts = header.pts.ok_or(Error::ReservedBits(
+            broadcast_core::error::ReservedBits::new("ANC PES PTS", 1, 0),
+        ))?;
         let payload = packet.payload;
         let mut anc_packets = Vec::new();
         let mut pos = 0usize;
@@ -487,11 +488,13 @@ impl AncDataPacket {
         let stuffing_bytes = payload.len() - pos;
         for &byte in &payload[pos..] {
             if byte != STUFFING_BYTE {
-                return Err(Error::ReservedBits(broadcast_core::error::ReservedBits {
-                    field: "stuffing_byte",
-                    expected: u64::from(STUFFING_BYTE),
-                    found: u64::from(byte),
-                }));
+                return Err(Error::ReservedBits(
+                    broadcast_core::error::ReservedBits::new(
+                        "stuffing_byte",
+                        u64::from(STUFFING_BYTE),
+                        u64::from(byte),
+                    ),
+                ));
             }
         }
 

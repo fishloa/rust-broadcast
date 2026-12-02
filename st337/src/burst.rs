@@ -289,25 +289,31 @@ impl BurstPreamble {
             return Err(Error::UnsupportedDataMode(self.data_mode));
         }
         if self.data_type > MAX_5_BIT_FIELD {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "data_type",
-                value: u64::from(self.data_type),
-                reason: "must be a 5-bit value (0..=31)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "data_type",
+                    u64::from(self.data_type),
+                    "must be a 5-bit value (0..=31)",
+                ),
+            ));
         }
         if self.data_type_dependent > MAX_5_BIT_FIELD {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "data_type_dependent",
-                value: u64::from(self.data_type_dependent),
-                reason: "must be a 5-bit value (0..=31)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "data_type_dependent",
+                    u64::from(self.data_type_dependent),
+                    "must be a 5-bit value (0..=31)",
+                ),
+            ));
         }
         if self.data_stream_number > MAX_DATA_STREAM_NUMBER {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "data_stream_number",
-                value: u64::from(self.data_stream_number),
-                reason: "must be a 3-bit value (0..=7)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "data_stream_number",
+                    u64::from(self.data_stream_number),
+                    "must be a 3-bit value (0..=7)",
+                ),
+            ));
         }
         let requires_extended = self.data_type == EXTENDED_DATA_TYPE_MARKER;
         if requires_extended != self.extended.is_some() {
@@ -402,19 +408,19 @@ impl<'a> Parse<'a> for Burst<'a> {
         need_in(bytes, BASE_PREAMBLE_LEN, "burst_preamble (Pa-Pd)")?;
         let pa = Reader::at(bytes, 0).u16_le("ST 337 preamble word")?;
         if pa != SYNC_WORD_PA {
-            return Err(Error::InvalidSync(broadcast_core::error::InvalidSync {
-                what: "Pa",
-                expected: u32::from(SYNC_WORD_PA),
-                found: u32::from(pa),
-            }));
+            return Err(Error::InvalidSync(broadcast_core::error::InvalidSync::new(
+                "Pa",
+                u32::from(SYNC_WORD_PA),
+                u32::from(pa),
+            )));
         }
         let pb = Reader::at(bytes, PB_WORD_OFFSET).u16_le("ST 337 preamble word")?;
         if pb != SYNC_WORD_PB {
-            return Err(Error::InvalidSync(broadcast_core::error::InvalidSync {
-                what: "Pb",
-                expected: u32::from(SYNC_WORD_PB),
-                found: u32::from(pb),
-            }));
+            return Err(Error::InvalidSync(broadcast_core::error::InvalidSync::new(
+                "Pb",
+                u32::from(SYNC_WORD_PB),
+                u32::from(pb),
+            )));
         }
         let pc = Reader::at(bytes, PC_WORD_OFFSET).u16_le("ST 337 preamble word")?;
         let (data_type, data_mode, error_flag, data_type_dependent, data_stream_number) =
@@ -451,11 +457,13 @@ impl<'a> Parse<'a> for Burst<'a> {
         };
         let payload_bits = u32::from(length_code)
             .checked_sub(extended_offset_bits)
-            .ok_or(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "length_code",
-                value: u64::from(length_code),
-                reason: "shorter than the six-word preamble's own 32 extended-preamble bits",
-            }))?;
+            .ok_or(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "length_code",
+                    u64::from(length_code),
+                    "shorter than the six-word preamble's own 32 extended-preamble bits",
+                ),
+            ))?;
         let payload_len = payload_bits.div_ceil(BITS_PER_OCTET) as usize;
 
         let total_len = preamble_len + payload_len;
@@ -495,18 +503,22 @@ impl Serialize for Burst<'_> {
         };
         let payload_bits = u32::from(self.preamble.length_code)
             .checked_sub(extended_offset_bits)
-            .ok_or(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "length_code",
-                value: u64::from(self.preamble.length_code),
-                reason: "shorter than the six-word preamble's own 32 extended-preamble bits",
-            }))?;
+            .ok_or(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "length_code",
+                    u64::from(self.preamble.length_code),
+                    "shorter than the six-word preamble's own 32 extended-preamble bits",
+                ),
+            ))?;
         let expected_payload_len = payload_bits.div_ceil(BITS_PER_OCTET) as usize;
         if self.payload.len() != expected_payload_len {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "length_code",
-                value: u64::from(self.preamble.length_code),
-                reason: "does not match payload.len() (see BurstPreamble::length_code docs)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "length_code",
+                    u64::from(self.preamble.length_code),
+                    "does not match payload.len() (see BurstPreamble::length_code docs)",
+                ),
+            ));
         }
 
         buf[0..2].copy_from_slice(&SYNC_WORD_PA.to_le_bytes());
@@ -540,11 +552,7 @@ mod tests {
         assert_eq!(
             burst.serialize_into(&mut out),
             Err(Error::OutputBufferTooSmall(
-                broadcast_core::error::OutputBufferTooSmall {
-                    need,
-                    have: need - 1,
-                    what: "Burst"
-                }
+                broadcast_core::error::OutputBufferTooSmall::new(need, need - 1, "Burst")
             ))
         );
     }

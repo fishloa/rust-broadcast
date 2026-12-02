@@ -357,7 +357,7 @@ async fn push_per_sample(transport: &mut RtspTransport, media: &test_harness::co
         .expect("a TS push carries its own mux")
         .set_tracks(&specs)
         .expect("announce tracks");
-    let mut items: Vec<(i128, transmux::TrackId, transmux::Sample)> = Vec::new();
+    let mut items: Vec<(i128, broadcast_core::ids::TrackId, transmux::Sample)> = Vec::new();
     for track in &media.tracks {
         for sample in &track.samples {
             let dts = i128::from(sample.timing.and_then(|t| t.dts()).unwrap_or(0)) * 90_000

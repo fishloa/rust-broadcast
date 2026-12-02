@@ -59,13 +59,14 @@
 //! and inspect the printed summary plus the manifest/segment files written to
 //! the temp directory it reports.
 
+use broadcast_core::ids::TrackId;
 use mpeg_ts::pid::Pid;
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
 use std::io::Read;
 use std::path::PathBuf;
-use transmux::{SpliceIndexBuilder, SplicePlan, SpliceSample, SpliceStage, TrackId, TrackSpec};
+use transmux::{SpliceIndexBuilder, SplicePlan, SpliceSample, SpliceStage, TrackSpec};
 
 use broadcast_core::Serialize;
 use broadcast_core::stage::Instant as StageTimestamp;

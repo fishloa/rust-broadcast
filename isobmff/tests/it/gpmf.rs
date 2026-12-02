@@ -36,10 +36,10 @@ fn gpmd_samples(bytes: &[u8]) -> Vec<Vec<u8>> {
     loop {
         match reader.step().expect("reader step") {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let end = usize::try_from(range.end()).expect("end");
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end")).expect("end");
                 reader
-                    .supply(range.offset, bytes.get(start..end).unwrap_or(&[]))
+                    .supply(range.offset(), bytes.get(start..end).unwrap_or(&[]))
                     .expect("supply");
             }
             Step::Tracks(tracks) => {

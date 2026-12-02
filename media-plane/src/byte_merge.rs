@@ -396,7 +396,7 @@ impl ByteMerge {
             silence_timeout,
         } = &self.policy
             && let Some(last) = self.primary_clock_origin(primary.0)
-            && now.saturating_sub(last) >= *silence_timeout
+            && now.saturating_duration_since(last) >= *silence_timeout
         {
             self.active = secondary.0;
         }

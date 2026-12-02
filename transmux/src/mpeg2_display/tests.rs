@@ -3,12 +3,12 @@
 //! production code.
 
 use super::*;
-use crate::TrackId;
 use alloc::vec::Vec;
 use broadcast_bitstream::h262::{
     EXTENSION_START_CODE_BYTE, FIRST_RESERVED_ASPECT, SEQUENCE_DISPLAY_EXTENSION_ID,
 };
 use broadcast_bitstream::user_data::{BAR_DATA_USER_DATA_TYPE_CODE, GA94_USER_IDENTIFIER};
+use broadcast_core::ids::TrackId;
 
 fn bits(value: u64, width: usize) -> Vec<bool> {
     (0..width).rev().map(|i| (value >> i) & 1 == 1).collect()

@@ -1,8 +1,8 @@
 #![no_main]
 
+use broadcast_dash::Mpd;
 use broadcast_net::abr::Policy;
 use dash_runtime::address::{PlanOptions, plan_representation};
-use broadcast_dash::Mpd;
 use dash_runtime::selection::{RepRef, select};
 use dash_runtime::timing::live_edge::{join_index, newest_complete, window};
 use dash_runtime::timing::period::period_timings;

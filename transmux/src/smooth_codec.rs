@@ -32,9 +32,9 @@
 //! parsing Dolby bytes as an AudioSpecificConfig would silently yield a garbage
 //! AAC track.
 
-use crate::TrackId;
 use alloc::vec::Vec;
 use broadcast_core::error::InvalidValue;
+use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
 
 use broadcast_smooth::{QualityLevel, StreamType};
@@ -123,18 +123,18 @@ pub fn track_spec_from_quality_level(
                 .map(|info| {
                     Ok::<_, CrateError>((
                         u16::try_from(info.width()).map_err(|_| {
-                            CrateError::InvalidValue(InvalidValue {
-                                field: "SPS sps_pic_width_max_in_luma_samples",
-                                value: u64::from(info.width()),
-                                reason: "does not fit the IR's 16-bit dimension field",
-                            })
+                            CrateError::InvalidValue(InvalidValue::new(
+                                "SPS sps_pic_width_max_in_luma_samples",
+                                u64::from(info.width()),
+                                "does not fit the IR's 16-bit dimension field",
+                            ))
                         })?,
                         u16::try_from(info.height()).map_err(|_| {
-                            CrateError::InvalidValue(InvalidValue {
-                                field: "SPS sps_pic_height_max_in_luma_samples",
-                                value: u64::from(info.height()),
-                                reason: "does not fit the IR's 16-bit dimension field",
-                            })
+                            CrateError::InvalidValue(InvalidValue::new(
+                                "SPS sps_pic_height_max_in_luma_samples",
+                                u64::from(info.height()),
+                                "does not fit the IR's 16-bit dimension field",
+                            ))
                         })?,
                     ))
                 })
@@ -216,11 +216,11 @@ pub fn track_spec_from_quality_level(
 fn checked_u16(value: Option<u32>, field: &'static str) -> CrateResult<u16> {
     match value {
         Some(v) => u16::try_from(v).map_err(|_| {
-            CrateError::InvalidValue(InvalidValue {
+            CrateError::InvalidValue(InvalidValue::new(
                 field,
-                value: u64::from(v),
-                reason: "does not fit the IR's 16-bit dimension field",
-            })
+                u64::from(v),
+                "does not fit the IR's 16-bit dimension field",
+            ))
         }),
         None => Ok(0),
     }

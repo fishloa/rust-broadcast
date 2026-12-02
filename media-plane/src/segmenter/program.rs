@@ -80,9 +80,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use broadcast_common::clock33::PTS_TIMESCALE;
+use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::{Rounding, Timescale, rescale_u64};
 use broadcast_core::units::MILLIS_PER_SEC;
-use transmux::TrackId;
 
 use crate::ingress::ProgramId;
 use crate::publish_queue::{PendingPublish, PublishQueueLimits, drain_publish_queue, part_entry};
@@ -2329,7 +2329,7 @@ mod segmenter_tests {
         let out = transmux::mux_stage::SegmentOut {
             bytes: bytes.clone(),
             summary: transmux::mux_stage::SegmentSummary {
-                track: transmux::TrackId::new(1),
+                track: broadcast_core::ids::TrackId::new(1),
                 sequence: 0,
                 start: 0,
                 duration: 90_000,
@@ -5796,9 +5796,9 @@ mod transform_property_tests {
     use std::collections::VecDeque;
     use std::sync::Arc;
 
+    use broadcast_core::ids::TrackId;
     use broadcast_core::stage::Stage;
     use broadcast_core::timescale::{Rounding, Timescale, rescale_i64};
-    use transmux::TrackId;
     use transmux::ir::SampleTiming;
     use transmux::mux_stage::{MuxChain, MuxInput};
     use transmux::pipeline::{Sample, TrackSpec};

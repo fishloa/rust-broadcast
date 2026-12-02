@@ -113,7 +113,7 @@ use alloc::vec::Vec;
 use core::time::Duration;
 
 use crate::error::{Error, Result};
-use crate::ir::{TrackId, TrackSpec};
+use crate::ir::TrackSpec;
 use crate::pipeline::CodecConfig;
 use crate::segment_log::{PeriodBoundary, SegmentSummaryLog, TrackSummary};
 use broadcast_bitstream::aac_asc::AudioSpecificConfig;
@@ -122,6 +122,7 @@ use broadcast_bitstream::codec_config_ext::{HevcRecordCodecInfo, VvcRecordCodecI
 use broadcast_bitstream::nalu_ext::AvcSpsCodecInfo;
 use broadcast_bitstream::rfc6381::rfc6381_avc1;
 use broadcast_core::error::InvalidField;
+use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::{Rounding, Timescale, rescale_i64};
 use broadcast_dash::{
     AdaptationSet, Descriptor, Mpd, Period, PresentationType, Representation, SegmentTemplate,
@@ -563,7 +564,7 @@ struct ReprInfo<'a> {
     lang: Option<String>,
     /// The track's [`crate::TrackProtection::scheme`], if protected
     /// (issue #564) — drives the auto-derived "common" `ContentProtection`.
-    encryption_scheme: Option<broadcast_core::CencScheme>,
+    encryption_scheme: Option<broadcast_core::cenc::CencScheme>,
     /// The track's [`isobmff::cenc::TrackEncryptionBox::default_kid`], if
     /// protected (issue #564).
     encryption_kid: Option<[u8; KEY_ID_LEN]>,
@@ -582,6 +583,15 @@ struct ReprInfo<'a> {
     // Audio parameters.
     audio_sampling_rate: Option<u32>,
     audio_channels: Option<u16>,
+}
+
+impl ReprInfo<'_> {
+    fn segment_count(&self) -> Option<u64> {
+        match &self.segment_durations {
+            Some(durations) if !durations.is_empty() => u64::try_from(durations.len()).ok(),
+            _ => self.segments.map(|s| s.segments),
+        }
+    }
 }
 
 /// The RFC 6381 codec string (`avc1.64001F`, `mp4a.40.2`, ...) for a track's
@@ -715,7 +725,7 @@ impl DashPackager {
         let bandwidth = if total_duration > 0 {
             let bits_times_ts = total_bytes
                 .saturating_mul(u8::BITS as u64)
-                .saturating_mul(timescale.as_u64());
+                .saturating_mul(u64::from(timescale));
             div_round(bits_times_ts, total_duration)
         } else {
             0
@@ -889,10 +899,10 @@ impl DashPackager {
     /// Build the MPD model for the resolved representations.
     fn render_mpd(&self, periods: &[PeriodReprs<'_>]) -> Result<Mpd> {
         if self.dynamic && self.publish_time.is_none() {
-            return Err(Error::InvalidField(InvalidField {
-                field: "MPD@publishTime",
-                reason: "shall be present for MPD@type='dynamic' (ISO/IEC 23009-1 §5.3.1.2 Table 3)",
-            }));
+            return Err(Error::InvalidField(InvalidField::new(
+                "MPD@publishTime",
+                "shall be present for MPD@type='dynamic' (ISO/IEC 23009-1 §5.3.1.2 Table 3)",
+            )));
         }
 
         let mut mpd = Mpd::default();
@@ -936,7 +946,7 @@ impl DashPackager {
                 .map(|r| {
                     r.total_duration
                         .saturating_mul(broadcast_core::units::MILLIS_PER_SEC)
-                        .div_ceil(r.timescale.as_u64())
+                        .div_ceil(u64::from(r.timescale))
                 })
                 .max()
                 .unwrap_or(0);
@@ -960,6 +970,17 @@ impl DashPackager {
         for (index, (reprs, start, duration)) in periods.iter().enumerate() {
             mpd.periods
                 .push(self.render_period(index, reprs, *start, *duration)?);
+        }
+        if !self.dynamic && self.addressing == Addressing::Number {
+            let stated = mpd.media_presentation_duration;
+            for (period, (reprs, _, _)) in mpd.periods.iter_mut().zip(periods) {
+                let Some(length) = period.duration.or(stated) else {
+                    continue;
+                };
+                for repr in reprs {
+                    state_end_number(period, repr, length);
+                }
+            }
         }
         Ok(mpd)
     }
@@ -1238,6 +1259,39 @@ impl DashPackager {
     }
 }
 
+/// A reader derives a Representation's segment count from the Period's
+/// duration (ISO/IEC 23009-1:2022 5.3.9.5.3,
+/// `private/specs-verified/dash/23009-1/05-3-9-5-segment-information-derivation.md`);
+/// a track shorter than the Period then derives a number that was never
+/// written. `@endNumber` names the last segment actually written, so a number
+/// above it is not valid.
+fn state_end_number(period: &mut Period, repr: &ReprInfo<'_>, length: Duration) {
+    let Some(written) = repr.segment_count().filter(|count| *count > 0) else {
+        return;
+    };
+    for set in &mut period.adaptation_sets {
+        for rep in set
+            .representations
+            .iter_mut()
+            .filter(|rep| rep.id == repr.id)
+        {
+            let Some(template) = rep.segment.template.as_mut() else {
+                continue;
+            };
+            let multi = &mut template.multi;
+            let (Some(duration), Some(timescale)) = (multi.duration, multi.base.timescale) else {
+                continue;
+            };
+            let nominal = (length.as_nanos() * u128::from(timescale.get()))
+                .div_ceil(u128::from(duration) * u128::from(broadcast_core::units::NANOS_PER_SEC));
+            if u128::from(written) < nominal {
+                let first = multi.start_number.unwrap_or(1);
+                multi.end_number = Some(first.saturating_add(written - 1));
+            }
+        }
+    }
+}
+
 impl DashPackager {
     /// Render the MPD for `tracks` from the segments `log` recorded.
     ///
@@ -1423,7 +1477,7 @@ fn track_slices(summary: &TrackSummary<'_>) -> Vec<SegmentSlice> {
 /// `ticks` in `timescale` as a [`Duration`], rounded down.
 fn duration_from_ticks(ticks: u64, timescale: Timescale) -> Duration {
     let nanos = u128::from(ticks).saturating_mul(broadcast_core::units::NANOS_PER_SEC as u128)
-        / u128::from(timescale.as_u64());
+        / u128::from(u64::from(timescale));
     Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))
 }
 
@@ -1459,7 +1513,7 @@ fn frame_rate_from_segments(
     if avg == 0 {
         return None;
     }
-    let num = timescale.as_u64();
+    let num = u64::from(timescale);
     let den = avg;
     let g = broadcast_core::units::gcd(num, den);
     Some(format!("{}/{}", num / g, den / g))
@@ -1594,22 +1648,13 @@ fn content_protection(cp: &ContentProtectionSystem) -> Descriptor {
 fn parse_instant(field: &'static str, value: &str) -> Result<jiff::Timestamp> {
     broadcast_dash::xs_datetime::parse_xs_datetime(value)
         .map(|t| t.unix)
-        .map_err(|_| {
-            Error::InvalidField(InvalidField {
-                field,
-                reason: "not a valid xs:dateTime",
-            })
-        })
+        .map_err(|_| Error::InvalidField(InvalidField::new(field, "not a valid xs:dateTime")))
 }
 
 /// Parse a caller-supplied `xs:duration` into the model's [`Duration`].
 fn parse_span(field: &'static str, value: &str) -> Result<Duration> {
-    broadcast_dash::duration::parse_iso8601_duration(value).map_err(|_| {
-        Error::InvalidField(InvalidField {
-            field,
-            reason: "not a valid xs:duration",
-        })
-    })
+    broadcast_dash::duration::parse_iso8601_duration(value)
+        .map_err(|_| Error::InvalidField(InvalidField::new(field, "not a valid xs:duration")))
 }
 
 /// Format a 16-byte key ID as the canonical dashed-hex UUID form

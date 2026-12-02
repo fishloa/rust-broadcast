@@ -1198,12 +1198,12 @@ impl ChunkAssembler {
                 (
                     ResolvedHeader {
                         timestamp: existing.timestamp.checked_add(timestamp_delta).ok_or(
-                            RtmpError::FieldOverflow(broadcast_core::error::FieldOverflow {
-                                field: "timestamp",
-                                value: existing.timestamp.millis() as u64
+                            RtmpError::FieldOverflow(broadcast_core::error::FieldOverflow::new(
+                                "timestamp",
+                                existing.timestamp.millis() as u64
                                     + delta_millis(timestamp_delta) as u64,
-                                max: u64::from(u32::MAX),
-                            }),
+                                u64::from(u32::MAX),
+                            )),
                         )?,
                         timestamp_delta,
                         message_length,
@@ -1230,12 +1230,12 @@ impl ChunkAssembler {
                 (
                     ResolvedHeader {
                         timestamp: existing.timestamp.checked_add(timestamp_delta).ok_or(
-                            RtmpError::FieldOverflow(broadcast_core::error::FieldOverflow {
-                                field: "timestamp",
-                                value: existing.timestamp.millis() as u64
+                            RtmpError::FieldOverflow(broadcast_core::error::FieldOverflow::new(
+                                "timestamp",
+                                existing.timestamp.millis() as u64
                                     + delta_millis(timestamp_delta) as u64,
-                                max: u64::from(u32::MAX),
-                            }),
+                                u64::from(u32::MAX),
+                            )),
                         )?,
                         timestamp_delta,
                         message_length: existing.message_length,
@@ -1290,12 +1290,12 @@ impl ChunkAssembler {
                                 .timestamp
                                 .checked_add(existing.timestamp_delta)
                                 .ok_or(RtmpError::FieldOverflow(
-                                    broadcast_core::error::FieldOverflow {
-                                        field: "timestamp",
-                                        value: existing.timestamp.millis() as u64
+                                    broadcast_core::error::FieldOverflow::new(
+                                        "timestamp",
+                                        existing.timestamp.millis() as u64
                                             + delta_millis(existing.timestamp_delta) as u64,
-                                        max: u64::from(u32::MAX),
-                                    },
+                                        u64::from(u32::MAX),
+                                    ),
                                 ))?,
                             timestamp_delta: existing.timestamp_delta,
                             message_length: existing.message_length,

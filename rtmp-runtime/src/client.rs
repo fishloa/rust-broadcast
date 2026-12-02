@@ -174,7 +174,7 @@ impl RtmpClientConfig {
             stream_key: String::new(),
             tc_url: None,
             limits,
-            damage_policy: broadcast_core::damage::DamagePolicy::new(),
+            damage_policy: broadcast_core::damage::DamagePolicy::default(),
         }
     }
 }
@@ -807,14 +807,14 @@ impl ClientSession {
             self.handle_command(&cmd, out, events)?;
         }
         if msg.message_type_id == MessageTypeId::CommandAmf3 {
-            let body = msg
-                .payload
-                .get(1..)
-                .ok_or(RtmpError::BufferTooShort(BufferTooShort {
-                    need: 1,
-                    have: msg.payload.len(),
-                    what: "AMF3 command encoding marker byte",
-                }))?;
+            let body =
+                msg.payload
+                    .get(1..)
+                    .ok_or(RtmpError::BufferTooShort(BufferTooShort::new(
+                        1,
+                        msg.payload.len(),
+                        "AMF3 command encoding marker byte",
+                    )))?;
             let (cmd, diagnostics) =
                 Command::parse_with_diagnostics(body, self.config.limits.amf0)?;
             self.publish_diagnostics(diagnostics, events)?;

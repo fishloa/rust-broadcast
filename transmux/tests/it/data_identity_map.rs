@@ -9,6 +9,7 @@
 //! are unchanged.
 
 use broadcast_core::Serialize;
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Instant, Stage};
 use bytes::Bytes;
 use dvb_si::descriptors::registration::RegistrationDescriptor;
@@ -19,7 +20,7 @@ use transmux::ir::{CodecConfig, DataCarriage, DataIdentity, Sample, TrackSpec};
 use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::{
     CmafMuxStage, DEFAULT_PSI_INTERVAL, DataIdentityMap, DataIdentityStage, FragmentCut,
-    MkvMuxStage, StreamingTsDemux, TrackId, TsMuxStage,
+    MkvMuxStage, StreamingTsDemux, TsMuxStage,
 };
 
 const GPMD_FOURCC: [u8; 4] = *b"gpmd";

@@ -4,9 +4,9 @@
 //! is `MuxOutput`; a CENC stage's output is another `MuxInput` stream, so this
 //! is the test-side twin that rebuilds the transformed `Media`.
 
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Instant, Stage};
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
-use transmux::TrackId;
 use transmux::mux_stage::MuxInput;
 
 /// Feed every track then every sample of `media` through `stage`, rebuilding

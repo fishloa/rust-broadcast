@@ -16,11 +16,11 @@
 
 #![cfg(feature = "cenc")]
 
+use broadcast_core::ids::TrackId;
 use std::path::PathBuf;
 use test_harness::collect::CollectedSelectExt;
-use transmux::TrackId;
 
-use broadcast_core::CencScheme;
+use broadcast_core::cenc::CencScheme;
 use broadcast_core::{Parse, Serialize};
 use isobmff::cenc::{
     ProtectionSchemeInfoBox, SampleAuxInfoOffsetsBox, SampleAuxInfoSizesBox, SampleEncryptionBox,
@@ -219,7 +219,7 @@ fn protect_init_segment_emits_encv_sinf() {
     let track = moov
         .tracks
         .iter()
-        .find(|t| t.tkhd.track_id == track_id.into())
+        .find(|t| t.tkhd.track_id == track_id)
         .expect("track present");
     let stbl = track
         .mdia
@@ -424,7 +424,7 @@ fn protect_media_segment_unknown_track_errors() {
 
     let raw = crate::cmaf::package(&media).expect("CmafMuxStage output");
     let bogus_protection = FragmentProtection {
-        track_id: isobmff::TrackId::new(9999),
+        track_id: broadcast_core::ids::TrackId::new(9999),
         entries: &entries,
         per_sample_iv_size: enc.tenc.default_per_sample_iv_size,
     };
@@ -605,7 +605,7 @@ fn protect_media_segment_keeps_a_moof_level_opaque_child() {
     let spliced = splice_into_moof(&with_protected_init, &pssh);
 
     let fp = FragmentProtection {
-        track_id: isobmff::TrackId::new(1),
+        track_id: broadcast_core::ids::TrackId::new(1),
         entries: &entries,
         per_sample_iv_size: enc.tenc.default_per_sample_iv_size,
     };
@@ -692,7 +692,7 @@ fn protect_media_segment_rejects_a_traf_that_already_carries_senc() {
     let spliced = splice_into_traf(&with_protected_init, &senc);
 
     let fp = FragmentProtection {
-        track_id: isobmff::TrackId::new(1),
+        track_id: broadcast_core::ids::TrackId::new(1),
         entries: &entries,
         per_sample_iv_size: enc.tenc.default_per_sample_iv_size,
     };
@@ -752,7 +752,7 @@ fn protect_media_segment_rejects_a_data_offset_that_would_overflow() {
     buf[at..at + 4].copy_from_slice(&i32::MAX.to_be_bytes());
 
     let fp = FragmentProtection {
-        track_id: isobmff::TrackId::new(1),
+        track_id: broadcast_core::ids::TrackId::new(1),
         entries: &entries,
         per_sample_iv_size: enc.tenc.default_per_sample_iv_size,
     };
@@ -803,7 +803,7 @@ fn protected_segment_with_an_opaque_moof_child_decrypts_to_the_clear_samples() {
     let spliced = splice_into_moof(&with_protected_init, &pssh);
 
     let fp = FragmentProtection {
-        track_id: isobmff::TrackId::new(1),
+        track_id: broadcast_core::ids::TrackId::new(1),
         entries: &entries,
         per_sample_iv_size: enc.tenc.default_per_sample_iv_size,
     };
@@ -865,7 +865,7 @@ fn protected_segment_with_an_opaque_moof_child_matches_mp4decrypt() {
     let spliced = splice_into_moof(&with_protected_init, &pssh);
 
     let fp = FragmentProtection {
-        track_id: isobmff::TrackId::new(1),
+        track_id: broadcast_core::ids::TrackId::new(1),
         entries: &entries,
         per_sample_iv_size: enc.tenc.default_per_sample_iv_size,
     };
@@ -974,7 +974,7 @@ fn two_trafs_and_a_trailing_opaque_child_decrypt_to_the_clear_samples() {
         .map(|(t, entries)| {
             let enc = t.spec.protection.as_ref().expect("encryption");
             FragmentProtection {
-                track_id: isobmff::TrackId::new(t.spec.track_id.value()),
+                track_id: broadcast_core::ids::TrackId::new(t.spec.track_id.value()),
                 entries,
                 per_sample_iv_size: enc.tenc.default_per_sample_iv_size,
             }
@@ -1056,7 +1056,7 @@ fn non_cenc_typed_saiz_is_not_treated_as_an_existing_cenc_triple() {
     let entries = sample_entries(&media.tracks[0]);
     let with_init = protect_init_segment(&raw, TrackId::new(1), enc).expect("protect_init_segment");
     let fp = || FragmentProtection {
-        track_id: isobmff::TrackId::new(1),
+        track_id: broadcast_core::ids::TrackId::new(1),
         entries: &entries,
         per_sample_iv_size: enc.tenc.default_per_sample_iv_size,
     };
@@ -1146,7 +1146,7 @@ fn protect_init_segment_accepts_an_init_only_buffer() {
     let stsd = moov
         .tracks
         .iter()
-        .find(|t| t.tkhd.track_id == track_id.into())
+        .find(|t| t.tkhd.track_id == track_id)
         .expect("track present")
         .mdia
         .as_ref()

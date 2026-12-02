@@ -3,7 +3,7 @@
 #[path = "../support/isobmff_limits.rs"]
 mod isobmff_limits;
 
-use broadcast_core::stage::{Instant, Stage};
+use broadcast_core::stage::{Demand, Instant, Stage};
 use isobmff::{Limits, SampleOrder};
 use libfuzzer_sys::fuzz_target;
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
@@ -40,11 +40,11 @@ fn drive_seekable(data: &[u8], order: SampleOrder) {
     for _ in 0..MAX_STEPS {
         drain(&mut demux);
         let demand = demux.demand();
-        let Some(offset) = demand.offset else {
+        let Demand::At { offset, len } = demand else {
             break;
         };
         let start = usize::try_from(offset).unwrap_or(usize::MAX);
-        let end = start.saturating_add(demand.want_bytes).min(data.len());
+        let end = start.saturating_add(len).min(data.len());
         let bytes = data.get(start..end).unwrap_or(&[]).to_vec();
         if demux
             .feed(
@@ -72,7 +72,7 @@ fn drive_sequential(data: &[u8], chunk: usize, per_segment: usize) {
     let mut fed = 0usize;
     for _ in 0..MAX_STEPS {
         drain(&mut demux);
-        if demux.demand().saturated {
+        if matches!(demux.demand(), Demand::Saturated) {
             break;
         }
         if offset >= data.len() {

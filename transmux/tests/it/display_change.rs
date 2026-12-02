@@ -29,7 +29,8 @@
 //! private submodule is not checked out.
 #![cfg(feature = "std")]
 use broadcast_bitstream::facts::{ActiveFormatDescription, AspectRatioIdc};
-use transmux::ir::{DisplayChangeSet, DisplayGeometry, DisplayInfo, TrackId, TrackSpec};
+use broadcast_core::ids::TrackId;
+use transmux::ir::{DisplayChangeSet, DisplayGeometry, DisplayInfo, TrackSpec};
 use transmux::ts_demux::{DemuxEvent, StreamingTsDemux};
 
 fn read(fixture: &str) -> Option<Vec<u8>> {

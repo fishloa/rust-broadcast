@@ -430,11 +430,11 @@ impl<'a> Slice<'a> {
         loop {
             match self.reader.step()? {
                 Step::Need(range) => {
-                    let start = usize::try_from(range.offset)?;
-                    let length = usize::try_from(range.len)?;
+                    let start = usize::try_from(range.offset())?;
+                    let length = usize::try_from(range.len())?;
                     let end = start.saturating_add(length).min(self.bytes.len());
                     let supplied = self.bytes.get(start..end).unwrap_or(&[]);
-                    self.reader.supply(range.offset, supplied)?;
+                    self.reader.supply(range.offset(), supplied)?;
                 }
                 Step::Block(block) => return Ok(Some(block)),
                 Step::Done => return Ok(None),

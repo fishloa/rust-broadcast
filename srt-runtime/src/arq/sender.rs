@@ -348,9 +348,9 @@ impl Sender {
                 continue; // rule 17: already dropped from the buffer.
             };
             let sent = &mut self.buffer[idx];
-            let rate_limited = sent
-                .last_retransmit_at
-                .is_some_and(|last| now.saturating_sub(last) < self.bounds.min_retransmit_interval);
+            let rate_limited = sent.last_retransmit_at.is_some_and(|last| {
+                now.saturating_duration_since(last) < self.bounds.min_retransmit_interval
+            });
             if sent.queued_retransmit || rate_limited {
                 still_pending.insert(seq);
                 continue;

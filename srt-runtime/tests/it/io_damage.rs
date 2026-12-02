@@ -123,7 +123,7 @@ fn payload(i: usize) -> Vec<u8> {
 #[tokio::test]
 async fn a_skipped_packet_run_reaches_the_player_as_one_report_and_playback_continues() {
     tokio::time::timeout(TEST_TIMEOUT, async {
-        let mut rig = connect(DamagePolicy::new()).await;
+        let mut rig = connect(DamagePolicy::default()).await;
         let send = tokio::spawn(async move {
             for i in 0..NUM_PAYLOADS {
                 rig.caller.send(&payload(i)).await.expect("send");
@@ -193,7 +193,7 @@ async fn a_skipped_packet_run_reaches_the_player_as_one_report_and_playback_cont
 #[tokio::test]
 async fn the_fail_policy_ends_the_same_session_with_the_same_report() {
     tokio::time::timeout(TEST_TIMEOUT, async {
-        let rig = connect(DamagePolicy::new().fail_on(Severity::Degraded)).await;
+        let rig = connect(DamagePolicy::default().fail_on(Severity::Degraded)).await;
         let mut caller = rig.caller;
         let mut receiver = rig.receiver;
         let relay = rig.relay;

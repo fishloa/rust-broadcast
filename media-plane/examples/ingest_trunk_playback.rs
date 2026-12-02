@@ -75,7 +75,9 @@ impl Stage for TsIngestSession {
     }
 
     fn demand(&self) -> Demand {
-        Demand::new(TS_PACKET_SIZE * 256)
+        Demand::Next {
+            hint: TS_PACKET_SIZE * 256,
+        }
     }
 }
 

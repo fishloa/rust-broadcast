@@ -190,7 +190,7 @@ where
         }
         let keepalive_wait = driver.next_deadline().map(|d| {
             let now = ts(start, Instant::now());
-            Duration::from_nanos(d.as_nanos().saturating_sub(now.as_nanos()))
+            d.saturating_duration_since(now)
         });
         let remaining = timeouts.read_idle.saturating_sub(last_rx.elapsed());
         let window = keepalive_wait.map_or(remaining, |w| w.min(remaining));
@@ -338,7 +338,9 @@ mod tests {
         type Out = SessionEvent;
         type Error = Infallible;
         fn demand(&self) -> Demand {
-            Demand::new(crate::source::INGEST_DEMAND_BYTES)
+            Demand::Next {
+                hint: crate::source::INGEST_DEMAND_BYTES,
+            }
         }
         fn feed(&mut self, _i: &[u8], _n: stage::Instant) -> Result<(), Infallible> {
             Ok(())
@@ -356,9 +358,10 @@ mod tests {
         fn next_deadline(&self) -> Option<stage::Instant> {
             self.deadline.map(stage::Instant::from_nanos)
         }
-        fn on_deadline(&mut self, now: stage::Instant) {
+        fn on_deadline(&mut self, now: stage::Instant) -> Result<(), Infallible> {
             self.deadline = Some(now.as_nanos() + self.every);
             self.tx = Some(self.tx_per_deadline.clone());
+            Ok(())
         }
         fn finish(&mut self) -> Result<(), Infallible> {
             if let Some(bytes) = self.farewell.take() {

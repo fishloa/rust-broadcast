@@ -51,12 +51,7 @@ pub(crate) fn signed_field(val: i64, bits: usize, field: &'static str) -> Result
     let max = (1i64 << (bits - 1)) - 1;
     let min = -(1i64 << (bits - 1));
     if val < min || val > max {
-        return Err(FieldOverflow {
-            field,
-            value: val.unsigned_abs(),
-            max: max as u64,
-        }
-        .into());
+        return Err(FieldOverflow::new(field, val.unsigned_abs(), max as u64).into());
     }
     Ok(val as u64 & ((1u64 << bits) - 1))
 }
@@ -79,11 +74,11 @@ impl<'a> BitReader<'a> {
     }
 
     fn short(&self, need_bits: usize) -> Error {
-        Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-            need: (self.inner.bits_read() + need_bits).div_ceil(BITS_PER_BYTE),
-            have: self.data.len(),
-            what: self.what,
-        })
+        Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+            (self.inner.bits_read() + need_bits).div_ceil(BITS_PER_BYTE),
+            self.data.len(),
+            self.what,
+        ))
     }
 
     /// Bits not yet consumed.
@@ -219,13 +214,7 @@ impl<'a> BitWriter<'a> {
     pub(crate) fn put(&mut self, value: u64, n: usize, field: &'static str) -> Result<()> {
         let n32 = u32::try_from(n).unwrap_or(u32::MAX);
         let v = fit_bits(value, n32, field)?;
-        let overflow = || {
-            Error::FieldOverflow(FieldOverflow {
-                field,
-                value,
-                max: 0,
-            })
-        };
+        let overflow = || Error::FieldOverflow(FieldOverflow::new(field, value, 0));
         match &mut self.sink {
             Sink::Growable(buf) => buf.write_bits(v, n32, field).map_err(|_| overflow()),
             Sink::Fixed(writer) => writer

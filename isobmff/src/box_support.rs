@@ -85,11 +85,11 @@ pub fn check_entry_count(
     }
     let needed = count.saturating_mul(entry_len);
     if needed > remaining {
-        return Err(Error::BufferTooShort(BufferTooShort {
-            need: remaining.saturating_add(needed),
-            have: remaining,
+        return Err(Error::BufferTooShort(BufferTooShort::new(
+            remaining.saturating_add(needed),
+            remaining,
             what,
-        }));
+        )));
     }
     Ok(())
 }
@@ -104,11 +104,11 @@ pub fn parse_flat_table<E>(
     let compact = crate::box_types::compact_form(bytes)?;
     let bytes: &[u8] = &compact;
     if bytes.len() < FLAT_TABLE_HEADER_LEN {
-        return Err(Error::BufferTooShort(BufferTooShort {
-            need: FLAT_TABLE_HEADER_LEN,
-            have: bytes.len(),
+        return Err(Error::BufferTooShort(BufferTooShort::new(
+            FLAT_TABLE_HEADER_LEN,
+            bytes.len(),
             what,
-        }));
+        )));
     }
     let flags = Reader::at(bytes, FLAT_TABLE_FLAGS_OFFSET).u24("u24 field")?;
     let count = Reader::at(bytes, FLAT_TABLE_COUNT_OFFSET).u32("u32 field")? as usize;

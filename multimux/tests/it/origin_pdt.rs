@@ -20,6 +20,7 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use tower::ServiceExt;
 
+use broadcast_core::ids::TrackId;
 use multimux::config::ProgramDateTimeSource;
 use multimux::config::{Config, InputSpec, Route};
 use multimux::dvr::DvrConfig;
@@ -30,7 +31,6 @@ use multimux::output::hls::HlsOutput;
 use multimux::registry::SchemeRegistry;
 use multimux::route::RouteHandle;
 use transmux::Container;
-use transmux::TrackId;
 
 use crate::support::listener;
 use crate::support::shared_it::poll_until_extinf_yield;

@@ -354,11 +354,11 @@ impl<'a> Parse<'a> for VvcDecoderConfigurationRecord {
         let _reserved0 = r.bits(U5_BITS, "vvcC reserved")?;
         let length_size_minus_one = r.bits(U2_BITS, "LengthSizeMinusOne")? as u8;
         if !Self::is_valid_length_size(length_size_minus_one) {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "LengthSizeMinusOne",
-                value: length_size_minus_one as u64,
-                reason: "must be 0, 1, or 3 (value 2 is invalid per ISO/IEC 14496-15:2022 §11.3.2.1)",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "LengthSizeMinusOne",
+                length_size_minus_one as u64,
+                "must be 0, 1, or 3 (value 2 is invalid per ISO/IEC 14496-15:2022 §11.3.2.1)",
+            )));
         }
         let ptl_present = r.flag("ptl_present_flag")?;
 
@@ -457,11 +457,11 @@ impl VvcDecoderConfigurationRecord {
         if let Some(ptl) = &self.ptl {
             let want = usize::from(ptl.num_bytes_constraint_info);
             if ptl.general_constraint_info.len() < want {
-                return Err(Error::InvalidValue(InvalidValue {
-                    field: "general_constraint_info",
-                    value: ptl.general_constraint_info.len() as u64,
-                    reason: "shorter than num_bytes_constraint_info",
-                }));
+                return Err(Error::InvalidValue(InvalidValue::new(
+                    "general_constraint_info",
+                    ptl.general_constraint_info.len() as u64,
+                    "shorter than num_bytes_constraint_info",
+                )));
             }
         }
         Ok(())
@@ -793,20 +793,16 @@ impl<'a> VvcBitReader<'a> {
     fn bits(&mut self, n: usize, what: &'static str) -> Result<u64> {
         let width = u32::try_from(n).ok().filter(|&n| n <= u64::BITS);
         let Some(width) = width else {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: what,
-                value: n as u64,
-                reason: "bit count > 64",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                what,
+                n as u64,
+                "bit count > 64",
+            )));
         };
         let need = broadcast_core::bits::bytes_needed(self.inner.bits_read(), n);
-        self.inner.read_bits(width, what).map_err(|_| {
-            Error::BufferTooShort(BufferTooShort {
-                need,
-                have: self.data.len(),
-                what,
-            })
-        })
+        self.inner
+            .read_bits(width, what)
+            .map_err(|_| Error::BufferTooShort(BufferTooShort::new(need, self.data.len(), what)))
     }
 
     fn flag(&mut self, what: &'static str) -> Result<bool> {
@@ -846,11 +842,11 @@ impl<'a> VvcBitReader<'a> {
         let start = self.inner.bits_read() / u8::BITS as usize;
         let end = start.saturating_add(len);
         if end > self.data.len() {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: end,
-                have: self.data.len(),
+            return Err(Error::BufferTooShort(BufferTooShort::new(
+                end,
+                self.data.len(),
                 what,
-            }));
+            )));
         }
         self.inner
             .skip_bits(len * u8::BITS as usize, what)
@@ -890,11 +886,11 @@ impl<'a> VvcBitWriter<'a> {
         for i in 0..n {
             let byte = data
                 .get(i / u8::BITS as usize)
-                .ok_or(Error::BufferTooShort(BufferTooShort {
-                    need: n.div_ceil(u8::BITS as usize),
-                    have: data.len(),
-                    what: "general_constraint_info",
-                }))?;
+                .ok_or(Error::BufferTooShort(BufferTooShort::new(
+                    n.div_ceil(u8::BITS as usize),
+                    data.len(),
+                    "general_constraint_info",
+                )))?;
             self.bits(
                 u64::from((byte >> (u8::BITS as usize - 1 - (i % u8::BITS as usize))) & 1),
                 1,
@@ -957,11 +953,7 @@ mod tests {
         assert_eq!(r.inner.bits_read(), 24);
         assert_eq!(
             r.bits(1, "tail").unwrap_err(),
-            Error::BufferTooShort(BufferTooShort {
-                need: 4,
-                have: 3,
-                what: "tail",
-            })
+            Error::BufferTooShort(BufferTooShort::new(4, 3, "tail"))
         );
         assert_eq!(
             r.inner.bits_read(),
@@ -975,21 +967,13 @@ mod tests {
         assert_eq!(r.take_bytes(1, "x").unwrap(), [0xFF]);
         assert_eq!(
             r.take_bytes(1, "bytes").unwrap_err(),
-            Error::BufferTooShort(BufferTooShort {
-                need: 4,
-                have: 3,
-                what: "bytes",
-            })
+            Error::BufferTooShort(BufferTooShort::new(4, 3, "bytes"))
         );
 
         let mut r = VvcBitReader::new(&data);
         assert_eq!(
             r.take_bytes(usize::MAX, "bytes").unwrap_err(),
-            Error::BufferTooShort(BufferTooShort {
-                need: usize::MAX,
-                have: 3,
-                what: "bytes",
-            })
+            Error::BufferTooShort(BufferTooShort::new(usize::MAX, 3, "bytes"))
         );
         assert_eq!(r.inner.bits_read(), 0, "a refused take moves no cursor");
     }
@@ -1248,7 +1232,10 @@ f56a4bc97a89422c81168412421c43425c8e54330463c50000003001000000300c1\
             let mut buf = alloc::vec![0u8; short];
             let mut w = VvcBitWriter::new(&mut buf);
             assert!(
-                matches!(write_ptl(&mut w, &ptl), Err(Error::BufferTooShort(..))),
+                matches!(
+                    write_ptl(&mut w, &ptl),
+                    Err(Error::OutputBufferTooSmall(..))
+                ),
                 "{short}-byte buffer for a {len}-byte PTL"
             );
         }

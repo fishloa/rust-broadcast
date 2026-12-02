@@ -103,11 +103,7 @@ fn parse_spdu_header<'a>(
     what: &'static str,
 ) -> Result<(LengthForm, &'a [u8])> {
     let first = *bytes.first().ok_or(Error::BufferTooShort(
-        broadcast_core::error::BufferTooShort {
-            need: 1,
-            have: 0,
-            what,
-        },
+        broadcast_core::error::BufferTooShort::new(1, 0, what),
     ))?;
     if first != expected {
         return Err(Error::UnexpectedSpduTag {
@@ -121,11 +117,11 @@ fn parse_spdu_header<'a>(
     let end = start + len;
     if bytes.len() < end {
         return Err(Error::LengthMismatch(
-            broadcast_core::error::LengthMismatch {
+            broadcast_core::error::LengthMismatch::new(
                 what,
-                declared: len,
-                actual: bytes.len().saturating_sub(start),
-            },
+                len,
+                bytes.len().saturating_sub(start),
+            ),
         ));
     }
     Ok((form, &bytes[start..end]))

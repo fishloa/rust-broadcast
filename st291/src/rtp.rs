@@ -285,11 +285,9 @@ impl RtpAncPacket {
         if pad > 0 {
             let pad_value = r.read_bits(pad, "pad_value")?;
             if pad_value != 0 {
-                return Err(Error::ReservedBits(broadcast_core::error::ReservedBits {
-                    field: "word_align",
-                    expected: 0,
-                    found: pad_value,
-                }));
+                return Err(Error::ReservedBits(
+                    broadcast_core::error::ReservedBits::new("word_align", 0, pad_value),
+                ));
             }
         }
         Ok(Self {
@@ -438,11 +436,13 @@ impl<'a> Parse<'a> for AncRtpPayload {
             << RESERVED_HIGH_SHIFT)
             | u32::from(reserved_low);
         if reserved != 0 {
-            return Err(Error::ReservedBits(broadcast_core::error::ReservedBits {
-                field: "reserved (RFC 8331 §2.1)",
-                expected: 0,
-                found: u64::from(reserved),
-            }));
+            return Err(Error::ReservedBits(
+                broadcast_core::error::ReservedBits::new(
+                    "reserved (RFC 8331 §2.1)",
+                    0,
+                    u64::from(reserved),
+                ),
+            ));
         }
         let field_sense = FieldSense::from_bits(f_bits);
 
@@ -458,11 +458,11 @@ impl<'a> Parse<'a> for AncRtpPayload {
         let consumed_bytes = r.bits_read() / crate::BITS_PER_BYTE;
         if !r.is_byte_aligned() || consumed_bytes != body.len() {
             return Err(Error::LengthMismatch(
-                broadcast_core::error::LengthMismatch {
-                    what: "ANC RTP payload",
-                    declared: length,
-                    actual: consumed_bytes,
-                },
+                broadcast_core::error::LengthMismatch::new(
+                    "ANC RTP payload",
+                    length,
+                    consumed_bytes,
+                ),
             ));
         }
 
@@ -555,11 +555,7 @@ mod tests {
         assert_eq!(
             p.serialize_into(&mut out),
             Err(crate::Error::OutputBufferTooSmall(
-                broadcast_core::error::OutputBufferTooSmall {
-                    need,
-                    have: need - 1,
-                    what: "AncRtpPayload"
-                }
+                broadcast_core::error::OutputBufferTooSmall::new(need, need - 1, "AncRtpPayload")
             ))
         );
     }

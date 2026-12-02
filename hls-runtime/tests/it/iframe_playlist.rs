@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use broadcast_core::Parse;
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
 use broadcast_hls::MediaPlaylist;
 use bytes::Bytes;
@@ -16,7 +17,6 @@ use media_plane::egress::{AwaitPolicy, EgressResponse, ServedEgress};
 use media_plane::ids::SegmentSeq;
 use media_plane::trunk::{SegmentEntry, SegmentWriter, Trunk};
 use transmux::Container;
-use transmux::TrackId;
 use transmux::pipeline::{
     CodecConfig, FragmentTrackData, TrackSpec, build_init_segment, build_media_segment,
 };
@@ -170,7 +170,7 @@ fn iframe_geometry_oracle() {
         let samples = isobmff::frag_offsets::sample_ranges_in(
             moof_off as u64,
             &moof,
-            TrackId::new(1).into(),
+            TrackId::new(1),
             &mdats,
             isobmff::frag_offsets::sample_bytes_budget(seg_bytes.len() as u64),
         )

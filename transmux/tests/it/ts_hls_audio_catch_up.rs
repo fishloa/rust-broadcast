@@ -5,14 +5,14 @@
 //! the order `StreamingTsDemux` emits them, exactly as a live ingest does.
 
 use crate::ts_hls_stage;
+use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
 use std::collections::HashMap;
 use test_harness::collect::Collected as Media;
 use transmux::ir::DataIdentity;
 use transmux::pipeline::{CodecConfig, DataCarriage};
 use transmux::{
-    DemuxEvent, Sample, SegmentCutPolicy, StreamingTsDemux, StreamingTsHlsSegmenter, TrackId,
-    TrackSpec,
+    DemuxEvent, Sample, SegmentCutPolicy, StreamingTsDemux, StreamingTsHlsSegmenter, TrackSpec,
 };
 
 const TARGET_SECS: u32 = 1;

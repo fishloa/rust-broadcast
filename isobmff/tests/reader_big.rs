@@ -6,7 +6,8 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 
 use broadcast_core::Parse;
-use isobmff::{ByteRange, Reader, ReaderConfig, SampleOrder, Step};
+use broadcast_core::range::ByteRange;
+use isobmff::{Reader, ReaderConfig, SampleOrder, Step};
 
 #[global_allocator]
 static PEAK: test_alloc::ProcessPeak = test_alloc::ProcessPeak::new();
@@ -59,7 +60,7 @@ fn drive(path: &std::path::Path, order: SampleOrder) -> (u64, u64, Vec<ByteRange
             Step::Need(range) => {
                 requests.push(range);
                 source
-                    .supply(&mut reader, range.offset, range.len)
+                    .supply(&mut reader, range.offset(), range.len())
                     .expect("supply");
             }
             Step::Tracks(tracks) => assert_eq!(tracks.len(), 2),
@@ -135,7 +136,7 @@ fn a_multi_gigabyte_mp4_costs_only_its_headers() {
         let _ = requested;
         for range in requests {
             assert!(
-                range.end() <= payload_start || range.offset >= mdat_end,
+                range.end().expect("range end") <= payload_start || range.offset() >= mdat_end,
                 "request {range:?} overlaps the mdat payload [{payload_start}, {mdat_end})"
             );
         }
@@ -170,7 +171,7 @@ fn drive_fragments(path: &std::path::Path) -> (u64, u64, u64, Vec<ByteRange>) {
             Step::Need(range) => {
                 requests.push(range);
                 source
-                    .supply(&mut reader, range.offset, range.len)
+                    .supply(&mut reader, range.offset(), range.len())
                     .expect("supply");
             }
             Step::Tracks(tracks) => assert_eq!(tracks.len(), 1),
@@ -226,7 +227,7 @@ fn a_multi_gigabyte_fragmented_mp4_holds_one_moof() {
         let payload_end = payload_start + u64::from(written.sample_bytes);
         for range in &requests {
             assert!(
-                range.end() <= payload_start || range.offset >= payload_end,
+                range.end().expect("range end") <= payload_start || range.offset() >= payload_end,
                 "fragment {index}: request {range:?} overlaps the mdat payload [{payload_start}, {payload_end})"
             );
         }

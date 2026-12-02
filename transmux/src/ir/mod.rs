@@ -71,7 +71,8 @@ pub use event::{
     AbandonReason, DegradationRecord, DemuxEvent, DiscontinuityKind, EventProvenance,
     InputDegradation,
 };
-pub use ids::{ProgramNumber, TrackId};
+pub use ids::ProgramNumber;
+pub(crate) use ids::following_track_id;
 pub use media::{PcrSample, SkippedTrack};
 pub use sample::{
     FragmentTrackData, Provenance, Sample, SampleFlags, SampleProtection, SampleTiming,

@@ -1,8 +1,9 @@
 //! What the engine hands back: [`Output`], drained with
 //! [`super::SmoothClient::next_output`].
 
+use broadcast_core::ids::TrackId;
 use broadcast_core::impl_spec_display;
-use transmux::{Sample, TrackId, TrackSpec};
+use transmux::{Sample, TrackSpec};
 
 use super::action::StreamId;
 use crate::error::SmoothError;

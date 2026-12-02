@@ -17,11 +17,12 @@ use transmux::dash::{
 };
 
 use broadcast_bitstream::facts::AspectRatioIdc;
+use broadcast_core::ids::TrackId;
 use isobmff::WvttSampleEntry;
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
 use transmux::ll_dash::UTCTIMING_HTTP_HEAD_2014;
 use transmux::pipeline::{CodecConfig, SubtitleFormat, SubtitleSampleEntry};
-use transmux::{MediaKind, Sample, SmoothPackager, TrackId, TrackSpec, playready_wrmheader};
+use transmux::{MediaKind, Sample, SmoothPackager, TrackSpec, playready_wrmheader};
 
 use test_harness::values::timescale;
 fn check(name: &str, actual: &str) {
@@ -154,7 +155,7 @@ fn squashed_media() -> Media {
 }
 
 #[cfg(feature = "cenc")]
-fn encrypted_media(scheme: broadcast_core::CencScheme, kid: [u8; 16]) -> Media {
+fn encrypted_media(scheme: broadcast_core::cenc::CencScheme, kid: [u8; 16]) -> Media {
     use isobmff::cenc::TrackEncryptionBox;
     use transmux::{ConstantIvSenc, TrackProtection};
     let mut media = media();
@@ -381,7 +382,7 @@ fn dash_mpd_cbcs_coverage_matches_golden() {
     let kid = [0x11u8; 16];
     let mpd = crate::packagers::dash(
         &DashPackager::new(core::time::Duration::from_secs(2)),
-        &encrypted_media(broadcast_core::CencScheme::Cbcs, kid),
+        &encrypted_media(broadcast_core::cenc::CencScheme::Cbcs, kid),
     )
     .expect("cbcs MPD");
     check("golden/dash/dash-cover-cbcs.mpd", &mpd);

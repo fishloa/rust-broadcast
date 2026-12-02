@@ -516,7 +516,7 @@ impl FileCc {
         // Step 1 (identical gate in both phases, L3365-3371 / L3455-3461):
         // if (currTime - LastRCTime < RC_INTERVAL) { keep; stop; }
         if let Some(last) = self.last_rc_time
-            && now.saturating_sub(last) < RC_INTERVAL
+            && now.saturating_duration_since(last) < RC_INTERVAL
         {
             return;
         }

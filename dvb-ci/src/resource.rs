@@ -88,11 +88,11 @@ impl<'a> Parse<'a> for ResourceId {
         let chunk = bytes
             .first_chunk::<RESOURCE_ID_LEN>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: RESOURCE_ID_LEN,
-                    have: bytes.len(),
-                    what: "resource_identifier",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    RESOURCE_ID_LEN,
+                    bytes.len(),
+                    "resource_identifier",
+                ),
             ))?;
         Ok(Self(u32::from_be_bytes(*chunk)))
     }

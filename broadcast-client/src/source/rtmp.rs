@@ -20,9 +20,10 @@ use http::{HeaderMap, StatusCode};
 use crate::bounds::RtmpPlayBounds;
 use crate::tshttp::TsHttpConfig as TsConfig;
 use crate::tshttp::TsHttpPolicy;
+use broadcast_core::ids::TrackId;
 use rtmp_runtime::client::{ClientEvent, ClientMode, ClientSession, RtmpClientConfig};
 use rtmp_runtime::target::RtmpTarget;
-use transmux::{DemuxEvent, StreamingFlvDemux, TrackId, TrackSpec};
+use transmux::{DemuxEvent, StreamingFlvDemux, TrackSpec};
 use url::{Host, Url};
 
 use crate::ConnId;

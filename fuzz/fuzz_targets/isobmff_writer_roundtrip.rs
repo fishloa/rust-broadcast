@@ -4,7 +4,7 @@
 mod isobmff_limits;
 
 use broadcast_core::Parse;
-use isobmff::TrackId;
+use broadcast_core::ids::TrackId;
 use isobmff::movie_fragment::MovieFragmentBox;
 use isobmff::writer::{SampleEntry, SampleMeta, TrackSetup, Writer};
 use libfuzzer_sys::fuzz_target;
@@ -263,10 +263,10 @@ fn progressive_arm(data: &[u8]) {
     loop {
         match reader.step().expect("reader step") {
             isobmff::Step::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let end = usize::try_from(range.end()).expect("end");
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end")).expect("end");
                 reader
-                    .supply(range.offset, &out[start..end])
+                    .supply(range.offset(), &out[start..end])
                     .expect("supply");
             }
             isobmff::Step::Sample(sample) => seen.push(sample),

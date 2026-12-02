@@ -6,6 +6,8 @@ All notable changes to this crate will be documented in this file.
 
 ### Breaking
 
+- Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
+- The transport hands back the exact deadline it scheduled (a sub-microsecond part was dropped, so the deadline loop could spin on one instant).
 - `sdp::session_answer` takes a `declined: &[sdp::DeclinedMedia]` argument, and `offer::ParsedOffer` has a `declined` field: an offer with sections beside its one `m=video` (a viewer's or publisher's `m=audio`) is now parsed, and the answer carries each of those sections with port zero in the offer's order (RFC 3264 section 6) instead of the offer being refused. Pass `&[]` for a single-section offer. An offer with no video section, or two, is still `offer::Error::Sections`. Found by mediamtx's WHEP source, which always offers audio and video.
 - `sdp::CodecAttributeName` gains `Ssrc` (`a=ssrc`, RFC 5576 section 4.1), which a receiver with more than one media section needs to attribute the stream.
 

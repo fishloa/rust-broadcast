@@ -171,10 +171,12 @@ broadcast_core::impl_spec_display!(NormMessageType, Other);
 /// true forever).
 fn hdr_len_words(header_bytes: usize, what: &'static str) -> Result<u8> {
     if !header_bytes.is_multiple_of(WORD) {
-        return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-            field: what,
-            reason: "header length is not a multiple of 4 bytes",
-        }));
+        return Err(Error::InvalidField(
+            broadcast_core::error::InvalidField::new(
+                what,
+                "header length is not a multiple of 4 bytes",
+            ),
+        ));
     }
     let words = header_bytes / WORD;
     Ok(broadcast_core::len::fit_u8(words, what)?)
@@ -349,10 +351,12 @@ impl<'a> NormInfo<'a> {
     pub fn parse(data: &'a [u8]) -> Result<Self> {
         let (common, hdr_len) = NormCommonHeader::parse(data)?;
         if common.message_type != NormMessageType::Info {
-            return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                field: "message_type",
-                reason: "expected NORM_INFO (type 1)",
-            }));
+            return Err(Error::InvalidField(
+                broadcast_core::error::InvalidField::new(
+                    "message_type",
+                    "expected NORM_INFO (type 1)",
+                ),
+            ));
         }
         let sender = SenderWord::parse(&data[COMMON_HEADER_LEN..])?;
         let off = COMMON_HEADER_LEN + SENDER_WORD_LEN;
@@ -493,10 +497,12 @@ impl<'a> NormData<'a> {
     pub fn parse(data: &'a [u8], fec_payload_id_len: usize) -> Result<Self> {
         let (common, hdr_len) = NormCommonHeader::parse(data)?;
         if common.message_type != NormMessageType::Data {
-            return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                field: "message_type",
-                reason: "expected NORM_DATA (type 2)",
-            }));
+            return Err(Error::InvalidField(
+                broadcast_core::error::InvalidField::new(
+                    "message_type",
+                    "expected NORM_DATA (type 2)",
+                ),
+            ));
         }
         let sender = SenderWord::parse(&data[COMMON_HEADER_LEN..])?;
         let mut off = COMMON_HEADER_LEN + SENDER_WORD_LEN;
@@ -854,10 +860,12 @@ impl<'a> NormCmd<'a> {
     pub fn parse(data: &'a [u8], fec_payload_id_len: usize) -> Result<Self> {
         let (common, hdr_len) = NormCommonHeader::parse(data)?;
         if common.message_type != NormMessageType::Cmd {
-            return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                field: "message_type",
-                reason: "expected NORM_CMD (type 3)",
-            }));
+            return Err(Error::InvalidField(
+                broadcast_core::error::InvalidField::new(
+                    "message_type",
+                    "expected NORM_CMD (type 3)",
+                ),
+            ));
         }
         let sender = SenderWord::parse(&data[COMMON_HEADER_LEN..])?;
         let mut off = COMMON_HEADER_LEN + SENDER_WORD_LEN;
@@ -1062,10 +1070,12 @@ impl<'a> NormFeedback<'a> {
             common.message_type,
             NormMessageType::Nack | NormMessageType::Ack
         ) {
-            return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                field: "message_type",
-                reason: "expected NORM_NACK (type 4) or NORM_ACK (type 5)",
-            }));
+            return Err(Error::InvalidField(
+                broadcast_core::error::InvalidField::new(
+                    "message_type",
+                    "expected NORM_NACK (type 4) or NORM_ACK (type 5)",
+                ),
+            ));
         }
         need_in(data, FEEDBACK_FIXED_LEN, "NORM feedback fixed header")?;
         let server_id =

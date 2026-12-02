@@ -1287,11 +1287,13 @@ const SAIZ_VERSION_MAX: u8 = 2;
 
 fn saiz_size_width(version: u8) -> Result<usize> {
     if version > SAIZ_VERSION_MAX {
-        return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-            field: "saiz version",
-            value: u64::from(version),
-            reason: "ISO/IEC 14496-12:2026 §8.7.8.2 defines versions 0 to 2",
-        }));
+        return Err(Error::InvalidValue(
+            broadcast_core::error::InvalidValue::new(
+                "saiz version",
+                u64::from(version),
+                "ISO/IEC 14496-12:2026 §8.7.8.2 defines versions 0 to 2",
+            ),
+        ));
     }
     Ok(1usize << version)
 }
@@ -1730,7 +1732,7 @@ pub struct SchemeTypeBox {
 
 impl SchemeTypeBox {
     /// The registered restricted scheme type, or `Other` for a protection
-    /// scheme ([`broadcast_core::CencScheme`]) or a scheme from a document this crate does not
+    /// scheme ([`broadcast_core::cenc::CencScheme`]) or a scheme from a document this crate does not
     /// hold.
     #[must_use]
     pub fn restricted_scheme(&self) -> crate::registered::RestrictedSchemeType {
@@ -2081,13 +2083,9 @@ impl<'a> Parse<'a> for ProtectionSchemeInfoBox {
                 b"frma" if original_format.is_none() => {
                     // The declared frma size is wire-controlled; bound it
                     // before slicing (r05-C2).
-                    let frma_bytes =
-                        body.get(off..box_end)
-                            .ok_or(Error::BufferTooShort(BufferTooShort {
-                                need: box_end,
-                                have: body.len(),
-                                what: "sinf (frma)",
-                            }))?;
+                    let frma_bytes = body.get(off..box_end).ok_or(Error::BufferTooShort(
+                        BufferTooShort::new(box_end, body.len(), "sinf (frma)"),
+                    ))?;
                     original_format = Some(OriginalFormatBox::parse(frma_bytes)?);
                 }
                 b"schm" => {
@@ -2095,11 +2093,11 @@ impl<'a> Parse<'a> for ProtectionSchemeInfoBox {
                     // they are read (r05-C2).
                     let full_end = off + BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE;
                     if sz < BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE || end < full_end {
-                        return Err(Error::BufferTooShort(BufferTooShort {
-                            need: full_end,
-                            have: body.len(),
-                            what: "sinf (schm)",
-                        }));
+                        return Err(Error::BufferTooShort(BufferTooShort::new(
+                            full_end,
+                            body.len(),
+                            "sinf (schm)",
+                        )));
                     }
                     let full = &body[off + BOX_HEADER_MIN_SIZE..full_end];
                     scheme_type = Some(SchemeTypeBox::parse_body(

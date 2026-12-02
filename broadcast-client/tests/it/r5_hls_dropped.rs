@@ -1,9 +1,9 @@
 use crate::support;
 
 use broadcast_client::{ErrorKind, Event, Status};
+use broadcast_core::ids::TrackId;
 use support::hls_host::{Host, hls_config};
 use support::ts_split::split_at_pat;
-use transmux::TrackId;
 
 const PLAYLIST_URL: &str = "http://origin.test/live/index.m3u8";
 const TF1_SEGMENTS: usize = 4;

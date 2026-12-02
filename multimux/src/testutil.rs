@@ -144,7 +144,7 @@ pub(crate) fn drain(cursor: &mut media_plane::trunk::SampleCursor) -> usize {
     n
 }
 
-pub(crate) fn video_spec(track_id: transmux::TrackId) -> transmux::pipeline::TrackSpec {
+pub(crate) fn video_spec(track_id: broadcast_core::ids::TrackId) -> transmux::pipeline::TrackSpec {
     transmux::pipeline::TrackSpec::new(
         track_id,
         timescale(90_000),
@@ -181,7 +181,7 @@ pub(crate) async fn ingest_run(
     );
     driver.feed(
         &media_plane::ts_session::test_support::build_ts_bytes_with_gop(
-            transmux::TrackId::new(1),
+            broadcast_core::ids::TrackId::new(1),
             0xAB,
             segments * INGEST_GOP_FRAMES,
             INGEST_GOP_FRAMES,

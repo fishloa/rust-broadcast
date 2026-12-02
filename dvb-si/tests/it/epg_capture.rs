@@ -96,11 +96,7 @@ impl<'a> broadcast_core::Parse<'a> for MyPrivateDesc {
     fn parse(bytes: &'a [u8]) -> dvb_si::Result<Self> {
         if bytes.len() < 3 {
             return Err(dvb_si::Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: 3,
-                    have: bytes.len(),
-                    what: "MyPrivateDesc",
-                },
+                broadcast_core::error::BufferTooShort::new(3, bytes.len(), "MyPrivateDesc"),
             ));
         }
         Ok(Self { val: bytes[2] })

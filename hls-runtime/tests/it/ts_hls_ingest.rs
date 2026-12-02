@@ -19,11 +19,11 @@
 //! one) and would buffer every segment forever — zero `Output::Samples` ever
 //! emitted — so the non-zero/oracle-matching assertions below would fail.
 
+use broadcast_core::ids::TrackId;
 use hls_runtime::client::{Action, HlsClient, Output};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use transmux::CodecConfig;
-use transmux::TrackId;
 use url::Url;
 
 const PLAYLIST_URL: &str = "http://fixture/index.m3u8";

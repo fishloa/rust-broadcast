@@ -203,11 +203,13 @@ impl<'a> Parse<'a> for CcData {
             let flags = b[pos];
             // one_bit(1) | reserved(4, set to "1111") | cc_valid(1) | cc_type(2)
             if flags & TRIPLET_FIXED_MASK != TRIPLET_FIXED_MASK {
-                return Err(Error::ReservedBits(broadcast_core::error::ReservedBits {
-                    field: "one_bit/reserved",
-                    expected: u64::from(TRIPLET_FIXED_MASK),
-                    found: u64::from(flags & TRIPLET_FIXED_MASK),
-                }));
+                return Err(Error::ReservedBits(
+                    broadcast_core::error::ReservedBits::new(
+                        "one_bit/reserved",
+                        u64::from(TRIPLET_FIXED_MASK),
+                        u64::from(flags & TRIPLET_FIXED_MASK),
+                    ),
+                ));
             }
             triplets.push(CcTriplet {
                 cc_valid: (flags >> CC_VALID_SHIFT) & CC_VALID_MASK != 0,
@@ -218,11 +220,13 @@ impl<'a> Parse<'a> for CcData {
             pos += TRIPLET_LEN;
         }
         if b[pos] != FF {
-            return Err(Error::ReservedBits(broadcast_core::error::ReservedBits {
-                field: "marker_bits",
-                expected: u64::from(FF),
-                found: u64::from(b[pos]),
-            }));
+            return Err(Error::ReservedBits(
+                broadcast_core::error::ReservedBits::new(
+                    "marker_bits",
+                    u64::from(FF),
+                    u64::from(b[pos]),
+                ),
+            ));
         }
         Ok(CcData {
             process_em_data_flag,
@@ -491,11 +495,11 @@ mod tests {
         bytes[2] = 0x7F;
         assert_eq!(
             CcData::parse(&bytes).unwrap_err(),
-            Error::ReservedBits(broadcast_core::error::ReservedBits {
-                field: "one_bit/reserved",
-                expected: 0xF8,
-                found: 0x78,
-            })
+            Error::ReservedBits(broadcast_core::error::ReservedBits::new(
+                "one_bit/reserved",
+                0xF8,
+                0x78
+            ))
         );
     }
 }

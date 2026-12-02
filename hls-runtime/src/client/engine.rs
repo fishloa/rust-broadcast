@@ -3,11 +3,11 @@
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use broadcast_core::ids::TrackId;
 use container_probe::segment;
 use core::num::NonZeroUsize;
 use core::time::Duration;
 use mpeg_ts::ts::TS_SYNC_BYTE;
-use transmux::TrackId;
 
 use ::url::Url;
 use broadcast_core::timescale::Timescale;
@@ -750,7 +750,7 @@ impl HlsClientConfig {
             isobmff_limits,
             limits,
             ts_demux,
-            damage_policy: broadcast_core::damage::DamagePolicy::new(),
+            damage_policy: broadcast_core::damage::DamagePolicy::default(),
             segment_duration_tolerance: None,
             max_queued_output_bytes,
             bounds,
@@ -1142,8 +1142,8 @@ impl HlsClient {
             broadcast_core::damage::Severity::Degraded,
             "HLS segment duration",
         )
-        .for_track(track)
-        .at_media_time(broadcast_core::damage::MediaTimeRange::new(
+        .with_track(broadcast_core::ids::TrackId::new(track))
+        .with_media_time(broadcast_core::damage::MediaTimeRange::new(
             timescale,
             start,
             start.saturating_add(span),

@@ -4,7 +4,7 @@
 
 use broadcast_core::stage::Instant;
 
-/// A pure (no clock read) mapping between a monotonic microsecond counter and
+/// A pure (no clock read) mapping between the monotonic [`Instant`] clock and
 /// UTC, anchored by one observed pair: at monotonic [`mono`](Self::mono) the
 /// UTC clock read [`utc`](Self::utc). Maps in both directions with wrap-safe
 /// `i128` arithmetic, saturating at the range of each output type. The caller
@@ -26,11 +26,9 @@ impl MonoUtc {
     /// UTC at monotonic instant `now`, saturating at the wall-clock range.
     #[must_use]
     pub fn utc_at(&self, now: Instant) -> jiff::Timestamp {
-        let delta = i128::from(now.as_micros()) - i128::from(self.mono.as_micros());
-        let us = i128::from(self.utc.as_microsecond()) + delta;
-        let us = us.clamp(i128::from(i64::MIN), i128::from(i64::MAX));
-        let us = i64::try_from(us).unwrap_or(i64::MAX);
-        jiff::Timestamp::from_microsecond(us).unwrap_or(if us < 0 {
+        let delta = i128::from(now.as_nanos()) - i128::from(self.mono.as_nanos());
+        let ns = self.utc.as_nanosecond().saturating_add(delta);
+        jiff::Timestamp::from_nanosecond(ns).unwrap_or(if ns < 0 {
             jiff::Timestamp::MIN
         } else {
             jiff::Timestamp::MAX
@@ -41,9 +39,9 @@ impl MonoUtc {
     /// monotonic range.
     #[must_use]
     pub fn mono_for_utc(&self, utc: jiff::Timestamp) -> Instant {
-        let delta = i128::from(utc.as_microsecond()) - i128::from(self.utc.as_microsecond());
-        let mono = i128::from(self.mono.as_micros()) + delta;
+        let delta = utc.as_nanosecond().saturating_sub(self.utc.as_nanosecond());
+        let mono = i128::from(self.mono.as_nanos()).saturating_add(delta);
         let mono = mono.clamp(0, i128::from(u64::MAX));
-        Instant::from_micros(u64::try_from(mono).unwrap_or(u64::MAX))
+        Instant::from_nanos(u64::try_from(mono).unwrap_or(u64::MAX))
     }
 }

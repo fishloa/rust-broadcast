@@ -80,11 +80,7 @@ fn truncated_tail_yields_ok_then_err_then_fuses() {
     assert_eq!(
         it.next().and_then(Result::err),
         Some(dvb_si::Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 257,
-                have: 3,
-                what: "descriptor body in loop"
-            }
+            broadcast_core::error::BufferTooShort::new(257, 3, "descriptor body in loop")
         ))
     );
     assert!(it.next().is_none());

@@ -7,10 +7,11 @@
 //! available (ffmpeg cannot write it), so it is a spec-vector round trip.
 
 use broadcast_core::Serialize;
+use broadcast_core::ids::TrackId;
 use isobmff::{VttCueBox, WvttSampleEntry};
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
 use transmux::pipeline::{CodecConfig, SubtitleFormat, SubtitleSampleEntry};
-use transmux::{Sample, TrackId, TrackSpec};
+use transmux::{Sample, TrackSpec};
 
 use test_harness::values::timescale;
 fn fixture() -> Vec<u8> {

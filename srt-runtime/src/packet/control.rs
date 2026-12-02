@@ -199,22 +199,22 @@ pub enum ControlPacket<'a> {
 
 fn check_reserved_u16(what: &'static str, v: u16) -> Result<()> {
     if v != 0 {
-        return Err(Error::ReservedBits(ReservedBits {
-            field: what,
-            expected: 0,
-            found: u64::from(v),
-        }));
+        return Err(Error::ReservedBits(ReservedBits::new(
+            what,
+            0,
+            u64::from(v),
+        )));
     }
     Ok(())
 }
 
 fn check_reserved_u32(what: &'static str, v: u32) -> Result<()> {
     if v != 0 {
-        return Err(Error::ReservedBits(ReservedBits {
-            field: what,
-            expected: 0,
-            found: u64::from(v),
-        }));
+        return Err(Error::ReservedBits(ReservedBits::new(
+            what,
+            0,
+            u64::from(v),
+        )));
     }
     Ok(())
 }
@@ -249,11 +249,11 @@ fn check_no_cif_or_libsrt_pad(what: &'static str, cif: &[u8]) -> Result<bool> {
         LIBSRT_CIF_PAD_LEN => {
             let value = broadcast_core::wire::Reader::at(cif, 0).u32("value")?;
             if value != 0 {
-                return Err(Error::ReservedBits(ReservedBits {
-                    field: what,
-                    expected: 0,
-                    found: u64::from(value),
-                }));
+                return Err(Error::ReservedBits(ReservedBits::new(
+                    what,
+                    0,
+                    u64::from(value),
+                )));
             }
             Ok(true)
         }

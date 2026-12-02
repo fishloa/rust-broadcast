@@ -30,7 +30,7 @@ fn next_wake(session: &mut Session, now: u64) -> u64 {
     let mut wake = None;
     while let Some(action) = session.poll(ts(now)) {
         if let Action::WakeAt(at) = action {
-            wake = Some(at.as_micros());
+            wake = Some(at.as_nanos().div_ceil(1_000));
         }
     }
     wake.expect("a reconnect wake")

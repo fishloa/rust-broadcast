@@ -10,8 +10,9 @@
 //! the player as the reader's one `DemuxEvent::Damage`; the demuxer's
 //! `DemuxEvent::InputDegraded` signal only marks the segment as damaged.
 
+use broadcast_core::ids::TrackId;
 use transmux::segment_demux::{self, SegmentEvents, TrackChange};
-use transmux::{Sample, TrackId, TrackSpec};
+use transmux::{Sample, TrackSpec};
 
 /// One demuxed track: its identity/config plus the segment's samples. Smooth
 /// owns this per-segment shape; `transmux` has no whole-track type.

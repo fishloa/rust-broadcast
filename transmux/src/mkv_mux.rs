@@ -73,12 +73,12 @@ use broadcast_matroska::writer::{
 };
 use bytes::Bytes;
 
-use crate::TrackId;
 use crate::error::{Error, Result};
 use crate::ir::{DataIdentity, Sample, TrackSpec as IrTrackSpec};
 use crate::mux_stage::{MuxInput, MuxOutput};
 use crate::pipeline::CodecConfig;
 use crate::rebase::BreakRebase;
+use broadcast_core::ids::TrackId;
 
 /// `TimestampScale` this writer emits: 1 ms per Matroska Tick (RFC 9559 §11).
 const TIMESTAMP_SCALE_NS: u64 = 1_000_000;
@@ -634,11 +634,11 @@ mod tests {
         );
         loop {
             let demand = demux.demand();
-            let Some(offset) = demand.offset else {
+            let broadcast_core::stage::Demand::At { offset, len } = demand else {
                 break;
             };
             let start = usize::try_from(offset).unwrap_or(usize::MAX);
-            let end = start.saturating_add(demand.want_bytes).min(bytes.len());
+            let end = start.saturating_add(len).min(bytes.len());
             let slice = bytes.get(start..end).unwrap_or(&[]);
             demux
                 .feed(

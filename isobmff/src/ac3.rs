@@ -65,13 +65,8 @@ pub fn acmod_channels(acmod: u8) -> u8 {
 
 /// Read `n` bits MSB-first from `data` at `*bit_pos`, advancing it.
 fn read_bits(data: &[u8], bit_pos: &mut usize, n: usize, what: &'static str) -> Result<u64> {
-    let n_u32 = u32::try_from(n).map_err(|_| {
-        Error::InvalidValue(InvalidValue {
-            field: what,
-            value: n as u64,
-            reason: "bit count > 64",
-        })
-    })?;
+    let n_u32 = u32::try_from(n)
+        .map_err(|_| Error::InvalidValue(InvalidValue::new(what, n as u64, "bit count > 64")))?;
     let mut reader = BitReader::starting_at(data, *bit_pos).map_err(|e| e.into_error::<Error>())?;
     let value = reader
         .read_bits(n_u32, "value")
@@ -386,11 +381,11 @@ impl Serialize for Ec3SpecificBox {
         // a misframed box.
         let expected = self.num_ind_sub as usize + 1;
         if self.substreams.len() != expected {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "dec3 num_ind_sub",
-                value: self.num_ind_sub as u64,
-                reason: "substreams.len() must equal num_ind_sub + 1",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "dec3 num_ind_sub",
+                self.num_ind_sub as u64,
+                "substreams.len() must equal num_ind_sub + 1",
+            )));
         }
         let need = self.serialized_len();
         need_out(buf, need, "Ec3SpecificBox")?;

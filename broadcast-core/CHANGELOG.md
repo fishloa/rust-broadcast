@@ -4,10 +4,65 @@
 
 ### Added
 
+- `wire::Writer::{u48, u24_le, i24_le}` (each refuses a value wider than the
+  field with `FieldOverflow`, like `u24`) and `Writer::zeros(n, what)` for
+  reserved bytes written explicitly; `Writer::new` and `Writer::at` are
+  `const fn`.
 - `units::gcd`: the one greatest-common-divisor helper (never below 1), replacing four private copies.
 
 ### Breaking
 
+- `ids::TrackId` (new) is the one track identity: `new`, `value`,
+  `checked_next`, bare-number `Debug`/`Display`, serde transparent.
+  `isobmff::TrackId` and `transmux::TrackId` are deleted; import this one.
+- `range::ByteRange` (new; moved from `damage`) is `{ offset, len }` with
+  `offset()`, `len()`, `is_empty()` and a checked `end() -> Option<u64>`;
+  `damage::ByteRange::start` is `offset`. `isobmff::ByteRange` and
+  `broadcast_matroska::reader::ByteRange` are deleted.
+- `damage`: `Damage::at_byte_range`/`for_track`/`at_media_time` are
+  `with_byte_range`/`with_track`/`with_media_time`; the track is a `TrackId`
+  (`DamageLocation::with_track`/`track`); `DamagePolicy::set_severity`/
+  `set_kind` are `with_severity`/`with_kind`; `DamageKind`, `Severity` and
+  `Disposition` serialise in `snake_case`. The serialised form of a full
+  report is pinned by a test.
+- Every shared error kind in `error` is `#[non_exhaustive]` with a
+  `const fn new` taking its fields in declaration order (fields stay public
+  and readable; a pattern needs `..`). `Copy` and `&'static str` labels are
+  promised by the contract; `Display` text is diagnostic. Under `serde` each
+  kind derives `Serialize`, and `WireError` serialises structurally with a
+  `"kind"` tag in `snake_case` instead of its `Display` text.
+- `bits::BitError` is `BufferTooShort`, `OutputBufferTooSmall`,
+  `InvalidValue` or `FieldOverflow`, each carrying the shared kind (`Copy`):
+  a write past the end is now an output error, not a short input. `into_error`
+  is lossless (bound: the four kinds), `From<BitError> for WireError` is new,
+  `BitWriter::write_field` is bound by `From<FieldOverflow> +
+  From<OutputBufferTooSmall>`, and `BitBuf::write_field` is added.
+- `reserved::Reserved::try_new(value, field)` builds a hand-made value
+  without masking (`from_bits` is documented as the parse-side extractor).
+- `stage::Stage::on_deadline` returns `Result<(), Self::Error>` (default
+  `Ok(())`), so a timeout can fail a stage instead of being dropped.
+- `stage::Demand` is a `#[non_exhaustive]` enum: `Next { hint }` (advisory),
+  `At { offset, len }` (binding) and `Saturated` (advisory); `Default` is
+  `Next { hint: 0 }` and `saturated_if` stays. `Demand::new`, `Demand::at`,
+  `Demand::saturated` and the `want_bytes`/`saturated`/`offset` fields are
+  deleted. The `Stage` doc now states the driver contract.
+- `stage::Instant` stores nanoseconds (it stored microseconds): `from_nanos`
+  and `as_nanos` are exact (`from_nanos` no longer rounds up to a
+  microsecond), `as_micros`/`as_millis` floor, `from_micros`/`from_millis`
+  are exact up to saturation, and `Instant` plus or minus a `Duration` is
+  exact. The method names follow `std::time::Instant`: the former
+  `saturating_sub(Instant) -> Duration` is `saturating_duration_since`, and
+  `saturating_sub` now takes a `Duration`. Added `after_epoch`,
+  `since_epoch`, `checked_sub`, `checked_duration_since`; every method is
+  `const fn` except `from_instant`. A host that keeps a microsecond clock
+  rounds a deadline up to the whole microsecond.
+- 1.0 review, removals: `timescale::MediaTime` (no user), the free
+  `timescale::to_micros`/`from_micros` (use `rescale` with
+  `Timescale::MICROS`), `Timescale::as_u64` (use `u64::from`), `From<Timescale>`
+  for `i128` and `usize`, `stage::Instant::saturating_add_nanos`,
+  `damage::DamagePolicy::new` (use `DamagePolicy::default()`) and the root
+  `CencScheme` re-export (import `cenc::CencScheme`) are deleted;
+  `cenc::SCHEME_CENC`/`SCHEME_CBCS` are private (use `CencScheme::to_four_cc`).
 - `timescale::MICROS_PER_SECOND` is deleted: `units::MICROS_PER_SEC` is the one microseconds-per-second constant (#4560).
 
 - `len` no longer re-exports `BufferTooShort`, `FieldOverflow` or `OutputBufferTooSmall`; import them from `error`.

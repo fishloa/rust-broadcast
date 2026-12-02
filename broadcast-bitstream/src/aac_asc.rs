@@ -1068,18 +1068,18 @@ pub fn parse_adts_header(bytes: &[u8]) -> Result<AdtsHeader> {
     if bytes[0] != ADTS_SYNCWORD_FIRST_BYTE
         || (bytes[1] & ADTS_SYNCWORD_LOW_NIBBLE_MASK) != ADTS_SYNCWORD_LOW_NIBBLE_MASK
     {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: "adts_syncword",
-            value: ((bytes[0] as u64) << ADTS_SYNCWORD_VALUE_SHIFT) | (bytes[1] as u64),
-            reason: "must be 0xFFF",
-        }));
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "adts_syncword",
+            ((bytes[0] as u64) << ADTS_SYNCWORD_VALUE_SHIFT) | (bytes[1] as u64),
+            "must be 0xFFF",
+        )));
     }
     if (bytes[1] & ADTS_LAYER_MASK_BITS) != 0 {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: "adts_layer",
-            value: (bytes[1] & ADTS_LAYER_MASK_BITS) as u64,
-            reason: "must be 00",
-        }));
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "adts_layer",
+            (bytes[1] & ADTS_LAYER_MASK_BITS) as u64,
+            "must be 00",
+        )));
     }
     let (b2, b3, b4, b5, b6) = (
         bytes[ADTS_PROFILE_OFFSET],
@@ -1111,11 +1111,11 @@ pub fn parse_adts_header(bytes: &[u8]) -> Result<AdtsHeader> {
     };
 
     if (frame_length as usize) < adts_header_len(&hdr) {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: "adts_frame_length",
-            value: frame_length as u64,
-            reason: "smaller than header length",
-        }));
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "adts_frame_length",
+            frame_length as u64,
+            "smaller than header length",
+        )));
     }
     Ok(hdr)
 }
@@ -1138,25 +1138,25 @@ impl AudioSpecificConfig {
     /// that is the whole of what it produces.
     pub fn to_adts_header(&self, frame_len: u16) -> Result<[u8; ADTS_HEADER_SIZE]> {
         if frame_len < ADTS_HEADER_SIZE as u16 {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "frame_len",
-                value: frame_len as u64,
-                reason: "too small",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "frame_len",
+                frame_len as u64,
+                "too small",
+            )));
         }
         if frame_len > ADTS_FRAME_LENGTH_MAX {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "frame_len",
-                value: frame_len as u64,
-                reason: "exceeds ADTS 13-bit frame_length maximum (8191)",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "frame_len",
+                frame_len as u64,
+                "exceeds ADTS 13-bit frame_length maximum (8191)",
+            )));
         }
         if self.sampling_frequency_index == SamplingFrequencyIndex::Escape {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "sampling_frequency_index",
-                value: self.sampling_frequency_index.raw() as u64,
-                reason: "escape (explicit rate) is not representable in ADTS's 4-bit field",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "sampling_frequency_index",
+                self.sampling_frequency_index.raw() as u64,
+                "escape (explicit rate) is not representable in ADTS's 4-bit field",
+            )));
         }
         // C2 (#1008): with explicit hierarchical HE-AAC/HE-AACv2 signaling
         // (`audioObjectType == 5`/`29`), the ASC's *first* AOT is the SBR/PS
@@ -1172,11 +1172,11 @@ impl AudioSpecificConfig {
             .map(|(aot, _, _)| aot)
             .unwrap_or(self.audio_object_type.raw());
         if !(1..=ADTS_CORE_AOT_MAX).contains(&core_aot) {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "audio_object_type",
-                value: core_aot as u64,
-                reason: "core AOT is not representable in ADTS's 2-bit profile field (must be Main/LC/SSR/LTP, 1..=4)",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "audio_object_type",
+                core_aot as u64,
+                "core AOT is not representable in ADTS's 2-bit profile field (must be Main/LC/SSR/LTP, 1..=4)",
+            )));
         }
         Ok(build_adts_header(
             core_aot - 1,
@@ -1283,24 +1283,24 @@ impl AudioSpecificConfig {
         if let Some(current) = current {
             let derived = self.with_plain_core().build_explicit_he_aac(current)?;
             if derived.trailing_top != self.trailing_top || derived.trailing != self.trailing {
-                return Err(Error::InvalidValue(InvalidValue {
-                    field: "trailing",
-                    value: self.trailing.len() as u64,
-                    reason: "hierarchical config is not the default AAC-LC form",
-                }));
+                return Err(Error::InvalidValue(InvalidValue::new(
+                    "trailing",
+                    self.trailing.len() as u64,
+                    "hierarchical config is not the default AAC-LC form",
+                )));
             }
         } else if self.audio_object_type != AudioObjectType::AacLc {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "audio_object_type",
-                value: u64::from(raw_aot),
-                reason: "explicit HE-AAC signalling needs an AAC-LC core",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "audio_object_type",
+                u64::from(raw_aot),
+                "explicit HE-AAC signalling needs an AAC-LC core",
+            )));
         } else if !self.trailing.is_empty() || self.trailing_top.is_some_and(|t| t != 0) {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "trailing",
-                value: self.trailing.len() as u64,
-                reason: "config already carries GASpecificConfig/extension data",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "trailing",
+                self.trailing.len() as u64,
+                "config already carries GASpecificConfig/extension data",
+            )));
         }
         let base = if current.is_some() {
             self.with_plain_core()
@@ -1325,17 +1325,18 @@ impl AudioSpecificConfig {
         let core_hz = self
             .sampling_frequency_index
             .table_hz()
-            .ok_or(Error::InvalidValue(InvalidValue {
-                field: "sampling_frequency_index",
-                value: u64::from(self.sampling_frequency_index.raw()),
-                reason: "core rate is not a Table 1.10 rate",
-            }))?;
+            .ok_or(Error::InvalidValue(InvalidValue::new(
+                "sampling_frequency_index",
+                u64::from(self.sampling_frequency_index.raw()),
+                "core rate is not a Table 1.10 rate",
+            )))?;
         let ext_hz = core_hz.saturating_mul(SBR_RATE_FACTOR);
-        let ext_index = extension_index_for(ext_hz).ok_or(Error::InvalidValue(InvalidValue {
-            field: "extension_sampling_frequency_index",
-            value: u64::from(ext_hz),
-            reason: "doubled core rate has no Table 1.10 index",
-        }))?;
+        let ext_index =
+            extension_index_for(ext_hz).ok_or(Error::InvalidValue(InvalidValue::new(
+                "extension_sampling_frequency_index",
+                u64::from(ext_hz),
+                "doubled core rate has no Table 1.10 index",
+            )))?;
         let tail = (u16::from(ext_index.raw()) << (AOT_BITS + GA_HEAD_BITS))
             | (u16::from(AOT_AAC_LC) << GA_HEAD_BITS);
         let top = (tail >> TAIL_SPILL_BITS) as u8;

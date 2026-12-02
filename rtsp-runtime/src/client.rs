@@ -689,7 +689,7 @@ impl ClientSession {
                         broadcast_core::damage::Severity::Degraded,
                         "RTSP interleaved junk",
                     )
-                    .at_byte_range(broadcast_core::damage::ByteRange::new(
+                    .with_byte_range(broadcast_core::range::ByteRange::new(
                         self.consumed.saturating_add(*pos as u64),
                         skipped as u64,
                     ));

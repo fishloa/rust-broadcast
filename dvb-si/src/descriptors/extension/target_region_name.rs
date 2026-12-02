@@ -75,11 +75,11 @@ impl<'a> Parse<'a> for TargetRegionName<'a> {
             pos += name_length;
             if pos >= sel.len() {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + 1,
-                        have: sel.len(),
-                        what: "target_region_name body",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + 1,
+                        sel.len(),
+                        "target_region_name body",
+                    ),
                 ));
             }
             let primary_region_code = sel[pos];
@@ -87,11 +87,11 @@ impl<'a> Parse<'a> for TargetRegionName<'a> {
             let secondary_region_code = if region_depth >= SECONDARY_REGION_MIN_DEPTH {
                 if pos >= sel.len() {
                     return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: pos + 1,
-                            have: sel.len(),
-                            what: "target_region_name body",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            pos + 1,
+                            sel.len(),
+                            "target_region_name body",
+                        ),
                     ));
                 }
                 let val = sel[pos];
@@ -103,22 +103,22 @@ impl<'a> Parse<'a> for TargetRegionName<'a> {
             let tertiary_region_code = if region_depth == TERTIARY_REGION_DEPTH {
                 if pos + 1 >= sel.len() {
                     return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: pos + TERTIARY_REGION_CODE_LEN,
-                            have: sel.len(),
-                            what: "target_region_name body",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            pos + TERTIARY_REGION_CODE_LEN,
+                            sel.len(),
+                            "target_region_name body",
+                        ),
                     ));
                 }
                 let (b, _) = sel
                     .get(pos..)
                     .and_then(|s| s.split_first_chunk::<{ TERTIARY_REGION_CODE_LEN }>())
                     .ok_or(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: pos + TERTIARY_REGION_CODE_LEN,
-                            have: sel.len(),
-                            what: "target_region_name body",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            pos + TERTIARY_REGION_CODE_LEN,
+                            sel.len(),
+                            "target_region_name body",
+                        ),
                     ))?;
                 let val = u16::from_be_bytes(*b);
                 pos += TERTIARY_REGION_CODE_LEN;

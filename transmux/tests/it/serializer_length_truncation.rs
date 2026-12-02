@@ -8,8 +8,9 @@
 //! workspace-guards.
 
 use broadcast_core::Serialize;
+use broadcast_core::ids::TrackId;
 use isobmff::sample_groups::ProducerReferenceTimeBox;
-use isobmff::{MediaHeaderBox, MovieHeaderBox, TrackHeaderBox, TrackId};
+use isobmff::{MediaHeaderBox, MovieHeaderBox, TrackHeaderBox};
 
 use test_harness::values::timescale;
 const OVER_U32: u64 = 0x1_0000_0000;
@@ -74,7 +75,7 @@ fn prft(version: u8, media_time: u64) -> ProducerReferenceTimeBox {
     ProducerReferenceTimeBox {
         version,
         flags: 0,
-        reference_track_id: isobmff::TrackId::new(1),
+        reference_track_id: broadcast_core::ids::TrackId::new(1),
         ntp_timestamp: 1,
         media_time,
     }

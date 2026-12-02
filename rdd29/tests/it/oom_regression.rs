@@ -114,19 +114,19 @@ fn arbitrary_short_inputs_do_not_reserve() {
             ),
             2..=11 => assert_eq!(
                 err,
-                Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-                    need: 12,
-                    have: n,
-                    what: "ATMOSFrame body"
-                })
+                Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+                    12,
+                    n,
+                    "ATMOSFrame body"
+                ))
             ),
             _ => assert_eq!(
                 err,
-                Error::InvalidValue(broadcast_core::error::InvalidValue {
-                    field: "ATMOSFrame.SubElementCount",
-                    value: 0x7FFF_FFFF,
-                    reason: "exceeds the bytes remaining in the frame body"
-                })
+                Error::InvalidValue(broadcast_core::error::InvalidValue::new(
+                    "ATMOSFrame.SubElementCount",
+                    0x7FFF_FFFF,
+                    "exceeds the bytes remaining in the frame body"
+                ))
             ),
         }
     }

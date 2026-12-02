@@ -91,10 +91,10 @@
 //! - **`track.mfhd.sequence`** (WARNING) — `mfhd.sequence_number` should be
 //!   strictly increasing across segments (§8.8.5).
 
-use crate::TrackId;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use broadcast_core::ids::TrackId;
 use isobmff::box_types::{BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, BoxItem, BoxIter};
 use isobmff::cmaf_brands::{CmafBrandFinding, CmafBrandKind, CmafBrands};
 use isobmff::init_segment::EDTS;
@@ -623,7 +623,7 @@ fn validate_media_inner(
             let ranges = match isobmff::frag_offsets::sample_ranges_in(
                 moof_off,
                 moof_box,
-                track_id.into(),
+                track_id,
                 &mdat_extents,
                 isobmff::frag_offsets::sample_bytes_budget(bytes.len() as u64),
             ) {
@@ -778,7 +778,7 @@ fn validate_moof(
         // stays untyped and its zero span is reported as unstated.
         let traf_track: Option<TrackId> = child_body(traf.body, &TFHD)
             .and_then(|b| TrackFragmentHeaderBox::parse_body(b).ok())
-            .map(|h| h.track_id.into());
+            .map(|h| h.track_id);
         let cmf2_is_video =
             cmf2_video.map(|video| traf_track.is_some_and(|id| video.contains(&id)));
         let is_video: Option<bool> = traf_track.map(video_track);
@@ -980,7 +980,7 @@ fn validate_traf(
     }
 
     TrafInfo {
-        track_id: track_id.map(Into::into),
+        track_id,
         tfdt,
         total_duration,
     }
@@ -1129,7 +1129,7 @@ fn trak_track_id(moov: &[u8], trak: &[u8]) -> Option<TrackId> {
     use broadcast_core::Parse;
     use isobmff::init_segment::TrackHeaderBox;
     let bytes = child_whole(moov, trak, &TKHD)?;
-    TrackHeaderBox::parse(bytes).ok().map(|h| h.track_id.into())
+    TrackHeaderBox::parse(bytes).ok().map(|h| h.track_id)
 }
 
 /// The `track_id`s an init segment declares, from every `moov > trak > tkhd`
@@ -1258,7 +1258,8 @@ pub fn validate_cmaf_track(
 mod aggregate_tests {
     use super::*;
     use crate::pipeline::build_media_segment;
-    use crate::{FragmentTrackData, Sample, TrackId};
+    use crate::{FragmentTrackData, Sample};
+    use broadcast_core::ids::TrackId;
     use core::num::NonZeroU32;
 
     fn segment(sequence_number: u32, base_decode_time: u64, durations: &[u32]) -> Vec<u8> {

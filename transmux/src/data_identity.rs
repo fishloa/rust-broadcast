@@ -22,8 +22,9 @@ use alloc::collections::{BTreeMap, VecDeque};
 use broadcast_core::stage::{Instant, Stage};
 
 use crate::error::Result;
-use crate::ir::{CodecConfig, DataIdentity, TrackId, TrackSpec};
+use crate::ir::{CodecConfig, DataIdentity, TrackSpec};
 use crate::mux_stage::MuxInput;
+use broadcast_core::ids::TrackId;
 
 /// A caller-built mapping from a source track to the [`DataIdentity`] it
 /// should carry in the output, for carrying an opaque data track across

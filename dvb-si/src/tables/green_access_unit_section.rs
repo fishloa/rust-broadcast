@@ -83,18 +83,22 @@ impl<'a> Parse<'a> for GreenAccessUnitSection<'a> {
         p.copy_from_slice(&bytes[MIN_HEADER_LEN..MIN_HEADER_LEN + PTS_FIELD_LEN]);
         let marked = unpack_marked(&p);
         if marked.prefix != PTS_PREFIX {
-            return Err(Error::ReservedBits(broadcast_core::error::ReservedBits {
-                field: "Display_in_PTS prefix",
-                expected: u64::from(PTS_PREFIX),
-                found: u64::from(marked.prefix),
-            }));
+            return Err(Error::ReservedBits(
+                broadcast_core::error::ReservedBits::new(
+                    "Display_in_PTS prefix",
+                    u64::from(PTS_PREFIX),
+                    u64::from(marked.prefix),
+                ),
+            ));
         }
         if marked.markers != clock33::MARKERS_ALL_SET {
-            return Err(Error::ReservedBits(broadcast_core::error::ReservedBits {
-                field: "Display_in_PTS marker_bits",
-                expected: u64::from(clock33::MARKERS_ALL_SET),
-                found: u64::from(marked.markers),
-            }));
+            return Err(Error::ReservedBits(
+                broadcast_core::error::ReservedBits::new(
+                    "Display_in_PTS marker_bits",
+                    u64::from(clock33::MARKERS_ALL_SET),
+                    u64::from(marked.markers),
+                ),
+            ));
         }
         Ok(Self {
             display_in_pts: marked.timestamp,
@@ -172,21 +176,21 @@ mod tests {
         bad[5] &= 0xFE;
         assert_eq!(
             GreenAccessUnitSection::parse(&bad),
-            Err(Error::ReservedBits(broadcast_core::error::ReservedBits {
-                field: "Display_in_PTS marker_bits",
-                expected: 0b111,
-                found: 0b101,
-            }))
+            Err(Error::ReservedBits(
+                broadcast_core::error::ReservedBits::new(
+                    "Display_in_PTS marker_bits",
+                    0b111,
+                    0b101
+                )
+            ))
         );
         let mut bad = b.clone();
         bad[3] = 0x31;
         assert_eq!(
             GreenAccessUnitSection::parse(&bad),
-            Err(Error::ReservedBits(broadcast_core::error::ReservedBits {
-                field: "Display_in_PTS prefix",
-                expected: 0b0010,
-                found: 3,
-            }))
+            Err(Error::ReservedBits(
+                broadcast_core::error::ReservedBits::new("Display_in_PTS prefix", 0b0010, 3)
+            ))
         );
         assert!(matches!(
             &(GreenAccessUnitSection::new(clock33::WRAP_33BIT, &[]).serialize_into(&mut [0u8; 32])),

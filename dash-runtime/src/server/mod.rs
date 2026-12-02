@@ -31,6 +31,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use broadcast_core::ids::TrackId;
 use broadcast_core::impl_spec_display;
 use broadcast_core::units::{NANOS_PER_MILLI, NANOS_PER_SEC};
 use broadcast_dash::duration::xs_duration;
@@ -42,7 +43,7 @@ use media_plane::ids::{Generation, SegmentSeq};
 use media_plane::trunk::SegmentCursorItem;
 use transmux::mux_stage::TrackPart;
 use transmux::segment_log::{LogCapacity, SegmentSummaryLog};
-use transmux::{Addressing, DashPackager, TrackId, TrackSegments, TrackSpec};
+use transmux::{Addressing, DashPackager, TrackSegments, TrackSpec};
 
 /// Divisor of the rounding term added before a nanosecond-to-tick conversion.
 const ROUNDING_DIVISOR: u128 = 2;

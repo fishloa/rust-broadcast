@@ -84,10 +84,10 @@ fn a_sentinel_with_alignment_stuffing_is_an_error_not_a_guess() {
     assert_eq!(
         SpliceInfoSection::parse(&b).err(),
         Some(scte35_splice::Error::InvalidField(
-            broadcast_core::error::InvalidField {
-                field: "splice_info_section.splice_command_length",
-                reason: "0xFFF sentinel and the command's extent cannot be derived from its structure"
-            }
+            broadcast_core::error::InvalidField::new(
+                "splice_info_section.splice_command_length",
+                "0xFFF sentinel and the command's extent cannot be derived from its structure"
+            )
         ))
     );
 }

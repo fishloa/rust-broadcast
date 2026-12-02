@@ -126,14 +126,14 @@ pub fn signed_distance(from: u64, to: u64) -> i64 {
 
 /// MPEG-2 Systems 90 kHz system-clock rate: the unit of PTS/DTS and of the
 /// 33-bit PCR/ESCR/SCR *base* (ISO/IEC 13818-1 §2.4.3.5 / §2.4.3.7).
-pub const PTS_HZ: u64 = PTS_TIMESCALE.as_u64();
+pub const PTS_HZ: u64 = PTS_TIMESCALE.get() as u64;
 
 /// [`PTS_HZ`] as a [`Timescale`](broadcast_core::timescale::Timescale).
 pub const PTS_TIMESCALE: broadcast_core::timescale::Timescale = broadcast_core::timescale!(90_000);
 
 /// The 27 MHz system-clock rate: the unit of a full `PCR` (`base * 300 +
 /// extension`), ESCR and SCR value (ISO/IEC 13818-1 §2.4.2.1 / §2.4.3.5).
-pub const PCR_HZ: u64 = PCR_TIMESCALE.as_u64();
+pub const PCR_HZ: u64 = PCR_TIMESCALE.get() as u64;
 
 /// [`PCR_HZ`] as a [`Timescale`](broadcast_core::timescale::Timescale).
 pub const PCR_TIMESCALE: broadcast_core::timescale::Timescale =

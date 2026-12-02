@@ -11,6 +11,7 @@
 
 use crate::hub_fixtures::{audio_track, video_track};
 use broadcast_core::Serialize;
+use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
 use core::time::Duration;
 use isobmff::movie_fragment::MovieFragmentBox;
@@ -20,7 +21,6 @@ use isobmff::{
 };
 use mpeg_pes::PesAssembler;
 use mpeg_ts::OwnedTsPacket;
-use transmux::TrackId;
 use transmux::{CodecConfig, FragmentTrackData, Sample, Segmenter, TrackSpec, build_media_segment};
 
 /// Wire value of a sync (random-access) `sample_flags`, per ISO/IEC 14496-12:2026
@@ -57,7 +57,7 @@ fn moof_summary(segment: &[u8]) -> Vec<(TrackId, u64, usize, u32)> {
     mf.traf
         .iter()
         .map(|traf| {
-            let track_id = traf.tfhd.track_id.into();
+            let track_id = traf.tfhd.track_id;
             let base = traf
                 .tfdt
                 .as_ref()

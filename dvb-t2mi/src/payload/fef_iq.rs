@@ -52,12 +52,12 @@ impl<'a> Parse<'a> for FefIqPayload<'a> {
         // rfu spans all of byte 1 plus the top bit of byte 2.
         if bytes[RFU_BYTE_OFFSET] != 0 || bytes[S1_S2_BYTE_OFFSET] & S1_S2_RFU_MASK != 0 {
             return Err(crate::Error::ReservedBits(
-                broadcast_core::error::ReservedBits {
-                    field: "9-bit rfu",
-                    expected: 0,
-                    found: (u64::from(bytes[RFU_BYTE_OFFSET]) << 1)
+                broadcast_core::error::ReservedBits::new(
+                    "9-bit rfu",
+                    0,
+                    (u64::from(bytes[RFU_BYTE_OFFSET]) << 1)
                         | u64::from(bytes[S1_S2_BYTE_OFFSET] >> RFU_TOP_BIT_SHIFT),
-                },
+                ),
             ));
         }
 
@@ -88,11 +88,11 @@ impl Serialize for FefIqPayload<'_> {
 
         if self.s2_field > S2_MASK {
             return Err(crate::Error::FieldOverflow(
-                broadcast_core::error::FieldOverflow {
-                    field: "s2_field",
-                    value: u64::from(self.s2_field),
-                    max: u64::from(S2_MASK),
-                },
+                broadcast_core::error::FieldOverflow::new(
+                    "s2_field",
+                    u64::from(self.s2_field),
+                    u64::from(S2_MASK),
+                ),
             ));
         }
 
@@ -148,11 +148,7 @@ mod tests {
         assert_eq!(
             FefIqPayload::parse(&buf).err(),
             Some(crate::Error::ReservedBits(
-                broadcast_core::error::ReservedBits {
-                    field: "9-bit rfu",
-                    expected: 0,
-                    found: 62
-                }
+                broadcast_core::error::ReservedBits::new("9-bit rfu", 0, 62)
             ))
         );
     }

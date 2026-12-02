@@ -59,12 +59,12 @@
 //! cargo run --example custom_scheme
 //! ```
 
+use broadcast_core::ids::TrackId;
 use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
-use transmux::TrackId;
 
 use broadcast_core::stage::{Demand, Instant, Stage};
 use media_plane::ingress::{
@@ -140,7 +140,7 @@ impl Stage for DemoSession {
     type Error = Infallible;
 
     fn demand(&self) -> Demand {
-        Demand::new(1)
+        Demand::Next { hint: 1 }
     }
 
     fn feed(&mut self, _input: &[u8], _now: Instant) -> Result<(), Infallible> {

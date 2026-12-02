@@ -134,11 +134,11 @@ fn field_width(size: u8, what: &'static str) -> Result<usize> {
     if FIELD_SIZES.contains(&size) {
         Ok(usize::from(size))
     } else {
-        Err(Error::InvalidValue(InvalidValue {
-            field: what,
-            value: u64::from(size),
-            reason: "field size shall be 0, 4 or 8",
-        }))
+        Err(Error::InvalidValue(InvalidValue::new(
+            what,
+            u64::from(size),
+            "field size shall be 0, 4 or 8",
+        )))
     }
 }
 
@@ -682,11 +682,11 @@ impl ItemLocationBox {
                 cursor += U16_LEN;
                 let reserved = packed >> CONSTRUCTION_METHOD_BITS;
                 if reserved != 0 {
-                    return Err(Error::InvalidValue(InvalidValue {
-                        field: "iloc reserved",
-                        value: u64::from(reserved),
-                        reason: "reserved bits shall be zero",
-                    }));
+                    return Err(Error::InvalidValue(InvalidValue::new(
+                        "iloc reserved",
+                        u64::from(reserved),
+                        "reserved bits shall be zero",
+                    )));
                 }
                 let value = u8::try_from(packed & u16::from(NIBBLE_MASK))
                     .map_err(|_| Error::InvalidInput("iloc construction_method"))?;
@@ -706,18 +706,18 @@ impl ItemLocationBox {
             let extent_count = usize::from(Reader::at(body, cursor).u16("iloc extent_count")?);
             cursor += U16_LEN;
             if extent_count == 0 {
-                return Err(Error::InvalidValue(InvalidValue {
-                    field: "iloc extent_count",
-                    value: 0,
-                    reason: "an item shall have at least one extent",
-                }));
+                return Err(Error::InvalidValue(InvalidValue::new(
+                    "iloc extent_count",
+                    0,
+                    "an item shall have at least one extent",
+                )));
             }
             if this.extent_len() == 0 && extent_count > 1 {
-                return Err(Error::InvalidValue(InvalidValue {
-                    field: "iloc extent_count",
-                    value: extent_count as u64,
-                    reason: "extents that occupy no bytes cannot be told apart or bounded",
-                }));
+                return Err(Error::InvalidValue(InvalidValue::new(
+                    "iloc extent_count",
+                    extent_count as u64,
+                    "extents that occupy no bytes cannot be told apart or bounded",
+                )));
             }
             crate::box_support::check_entry_count(
                 body.len().saturating_sub(cursor),
@@ -2017,21 +2017,18 @@ impl ItemReferenceBox {
         let mut degraded = Vec::new();
         if version > IREF_VERSION_WIDE_ID {
             return Err(Error::UnsupportedVersion(
-                broadcast_core::error::UnsupportedVersion {
-                    what: "iref",
-                    found: u32::from(version),
-                },
+                broadcast_core::error::UnsupportedVersion::new("iref", u32::from(version)),
             ));
         }
         let mut rest = &body[FULLBOX_EXTRA_SIZE..];
         let mut position = 0usize;
         while !rest.is_empty() {
             if rest.len() < BOX_HEADER_MIN_SIZE {
-                return Err(Error::BufferTooShort(BufferTooShort {
-                    need: BOX_HEADER_MIN_SIZE,
-                    have: rest.len(),
-                    what: "iref child header",
-                }));
+                return Err(Error::BufferTooShort(BufferTooShort::new(
+                    BOX_HEADER_MIN_SIZE,
+                    rest.len(),
+                    "iref child header",
+                )));
             }
             let (item, used) = crate::box_types::parse_box(rest)?;
             let usertype = item.header.usertype;
@@ -2909,11 +2906,11 @@ impl GroupsListBox {
         let mut position = 0usize;
         while !rest.is_empty() {
             if rest.len() < BOX_HEADER_MIN_SIZE {
-                return Err(Error::BufferTooShort(BufferTooShort {
-                    need: BOX_HEADER_MIN_SIZE,
-                    have: rest.len(),
-                    what: "grpl child header",
-                }));
+                return Err(Error::BufferTooShort(BufferTooShort::new(
+                    BOX_HEADER_MIN_SIZE,
+                    rest.len(),
+                    "grpl child header",
+                )));
             }
             let (item, used) = crate::box_types::parse_box(rest)?;
             match EntityToGroupBox::parse(item.bytes) {
@@ -3552,11 +3549,11 @@ impl ItemPropertyContainerBox {
         let mut at = 0usize;
         while !rest.is_empty() {
             if rest.len() < BOX_HEADER_MIN_SIZE {
-                return Err(Error::BufferTooShort(BufferTooShort {
-                    need: BOX_HEADER_MIN_SIZE,
-                    have: rest.len(),
-                    what: "ipco child header",
-                }));
+                return Err(Error::BufferTooShort(BufferTooShort::new(
+                    BOX_HEADER_MIN_SIZE,
+                    rest.len(),
+                    "ipco child header",
+                )));
             }
             let (item, used) = crate::box_types::parse_box(rest)?;
             match crate::image::ItemProperty::parse_box(item.bytes) {
@@ -3710,11 +3707,11 @@ impl ItemPropertiesBox {
         let mut rest = &body[used..];
         while !rest.is_empty() {
             if rest.len() < BOX_HEADER_MIN_SIZE {
-                return Err(Error::BufferTooShort(BufferTooShort {
-                    need: BOX_HEADER_MIN_SIZE,
-                    have: rest.len(),
-                    what: "iprp child header",
-                }));
+                return Err(Error::BufferTooShort(BufferTooShort::new(
+                    BOX_HEADER_MIN_SIZE,
+                    rest.len(),
+                    "iprp child header",
+                )));
             }
             let (item, used) = crate::box_types::parse_box(rest)?;
             associations.push(ItemPropertyAssociationBox::parse(item.bytes)?);
@@ -3741,11 +3738,11 @@ impl<'a> Parse<'a> for ItemPropertiesBox {
         let mut rest = &body[used..];
         while !rest.is_empty() {
             if rest.len() < BOX_HEADER_MIN_SIZE {
-                return Err(Error::BufferTooShort(BufferTooShort {
-                    need: BOX_HEADER_MIN_SIZE,
-                    have: rest.len(),
-                    what: "iprp child header",
-                }));
+                return Err(Error::BufferTooShort(BufferTooShort::new(
+                    BOX_HEADER_MIN_SIZE,
+                    rest.len(),
+                    "iprp child header",
+                )));
             }
             let (item, used) = crate::box_types::parse_box(rest)?;
             associations.push(ItemPropertyAssociationBox::parse(item.bytes)?);

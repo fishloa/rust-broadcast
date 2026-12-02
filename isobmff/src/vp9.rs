@@ -118,12 +118,12 @@ impl<'a> Parse<'a> for Vp9ConfigurationBox {
         // no published syntax, so guessing at a layout for it would be
         // fabrication. Reject anything else rather than mis-reading it.
         if version != VERSION_1 {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "vpcC FullBox version",
-                value: u64::from(version),
-                reason: "VP Codec ISO Media File Format Binding defines only version 1 \
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "vpcC FullBox version",
+                u64::from(version),
+                "VP Codec ISO Media File Format Binding defines only version 1 \
                          (version 0 is deprecated with no published syntax)",
-            }));
+            )));
         }
         let flags = Reader::at(bytes, FULLBOX_FLAGS_OFFSET).u24("u24 field")?;
         let r = &bytes[FULLBOX_EXTRA_SIZE..];
@@ -144,11 +144,11 @@ impl<'a> Parse<'a> for Vp9ConfigurationBox {
         // so a short read means the box is malformed.
         let init_end = init_start
             .checked_add(init_size)
-            .ok_or(Error::BufferTooShort(BufferTooShort {
-                need: usize::MAX,
-                have: bytes.len(),
-                what: "codecInitializationDataSize overflows the offset",
-            }))?;
+            .ok_or(Error::BufferTooShort(BufferTooShort::new(
+                usize::MAX,
+                bytes.len(),
+                "codecInitializationDataSize overflows the offset",
+            )))?;
         need_in(bytes, init_end, "codecInitializationData")?;
         let codec_initialization_data = bytes[init_start..init_end].to_vec();
         Ok(Self {
@@ -176,11 +176,11 @@ impl Serialize for Vp9ConfigurationBox {
         // Only version 1 can be written; emitting any other version with this
         // layout would claim a syntax that is not the one being written.
         if self.version != VERSION_1 {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "vpcC FullBox version",
-                value: u64::from(self.version),
-                reason: "VP Codec ISO Media File Format Binding defines only version 1",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "vpcC FullBox version",
+                u64::from(self.version),
+                "VP Codec ISO Media File Format Binding defines only version 1",
+            )));
         }
         let need = self.serialized_len();
         need_out(buf, need, "Vp9ConfigurationBox")?;
@@ -485,11 +485,7 @@ pub(crate) fn parse_vp_entry(bytes: &[u8], what: &'static str) -> Result<VpEntry
     let visual = VisualSampleEntryFields::parse_body(bytes, what)?;
     let region = VisualSampleEntryFields::children_region(bytes, what)?;
     let vpcc = crate::sample_entries::find_config_box(region, &VPCC_FOURCC).ok_or(
-        Error::BufferTooShort(BufferTooShort {
-            need: 0,
-            have: 0,
-            what: "VP sample entry missing vpcC",
-        }),
+        Error::BufferTooShort(BufferTooShort::new(0, 0, "VP sample entry missing vpcC")),
     )?;
     let config = Vp9ConfigurationBox::parse(crate::box_types::parse_box(vpcc)?.0.body)?;
     let children = crate::sample_entries::entry_children(region, &VPCC_FOURCC)?;

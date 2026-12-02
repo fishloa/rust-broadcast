@@ -174,11 +174,12 @@ mod tests {
     use media_plane::trunk::{SampleCursorItem, TrunkConfig};
     use std::collections::HashMap;
 
+    use broadcast_core::ids::TrackId;
     use std::sync::Arc;
     use std::time::Duration;
     use transmux::pipeline::build_init_segment;
     use transmux::pipeline::{CodecConfig, TrackSpec};
-    use transmux::{TrackId, track_spec_from_quality_level};
+    use transmux::track_spec_from_quality_level;
 
     const SYNTHETIC_MOVIE_TIMESCALE: broadcast_core::timescale::Timescale =
         transmux::VIDEO_CLOCK_TIMESCALE;

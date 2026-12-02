@@ -26,10 +26,11 @@ use broadcast_codec::{
     AudioFrame, AudioParameters, AudioSamples, ChannelLayout, CodecError, CodecId, CodecParameters,
     Decoder, Encoder, Frame, Packet, SampleLayout,
 };
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Instant, Stage};
 use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::{
-    CmafMuxStage, CodecConfig, FragmentCut, Sample, TrackId, TrackSpec, TranscodeStage,
+    CmafMuxStage, CodecConfig, FragmentCut, Sample, TrackSpec, TranscodeStage,
     codec_parameters_from_track,
 };
 

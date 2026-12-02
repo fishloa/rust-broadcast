@@ -14,10 +14,11 @@
 //! AVC + `stpp`/TTML). `wvtt` has no real producer available (ffmpeg
 //! cannot write it), so it is a spec-vector.
 
+use broadcast_core::ids::TrackId;
 use isobmff::{WvttSampleEntry, XmlSubtitleSampleEntry};
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
 use transmux::pipeline::{CodecConfig, SubtitleFormat, SubtitleSampleEntry};
-use transmux::{DashPackager, Sample, SmoothPackager, TrackId, TrackSpec};
+use transmux::{DashPackager, Sample, SmoothPackager, TrackSpec};
 
 use test_harness::values::timescale;
 fn load_av_subtitle() -> Media {

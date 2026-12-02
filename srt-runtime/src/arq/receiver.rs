@@ -653,7 +653,7 @@ impl Receiver {
 /// `now` (a caller bug, not a protocol condition this module needs to
 /// reject).
 fn elapsed(now: Instant, since: Instant) -> Duration {
-    now.saturating_sub(since)
+    now.saturating_duration_since(since)
 }
 
 /// Coalesce a run of sequence numbers (already circularly increasing) into

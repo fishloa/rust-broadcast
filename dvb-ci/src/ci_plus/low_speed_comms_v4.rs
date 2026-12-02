@@ -784,11 +784,7 @@ fn parse_descriptor_header<'a>(
 ) -> Result<&'a [u8]> {
     if bytes.len() < DESCRIPTOR_HEADER {
         return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: DESCRIPTOR_HEADER,
-                have: bytes.len(),
-                what,
-            },
+            broadcast_core::error::BufferTooShort::new(DESCRIPTOR_HEADER, bytes.len(), what),
         ));
     }
     if bytes[0] != expected_tag {
@@ -801,11 +797,11 @@ fn parse_descriptor_header<'a>(
     let end = DESCRIPTOR_HEADER + len;
     if bytes.len() < end {
         return Err(Error::LengthMismatch(
-            broadcast_core::error::LengthMismatch {
+            broadcast_core::error::LengthMismatch::new(
                 what,
-                declared: len,
-                actual: bytes.len().saturating_sub(DESCRIPTOR_HEADER),
-            },
+                len,
+                bytes.len().saturating_sub(DESCRIPTOR_HEADER),
+            ),
         ));
     }
     Ok(&bytes[DESCRIPTOR_HEADER..end])

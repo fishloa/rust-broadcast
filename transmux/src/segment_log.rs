@@ -30,9 +30,9 @@ use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 use core::num::NonZeroUsize;
 
-use crate::TrackId;
 use crate::error::{Error, Result};
 use crate::mux_stage::{SegmentOut, TrackPart};
+use broadcast_core::ids::TrackId;
 
 /// How many segments a [`SegmentSummaryLog`] keeps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
