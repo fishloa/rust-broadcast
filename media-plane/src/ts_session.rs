@@ -765,7 +765,7 @@ pub mod test_support {
         let mut stage = TsMuxStage::new(
             Some(transmux::DEFAULT_PSI_INTERVAL),
             u64::MAX,
-            test_harness::limits::ts_max_pcr_fill(),
+            core::time::Duration::from_secs(10),
         );
         stage
             .feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)
