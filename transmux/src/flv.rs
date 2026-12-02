@@ -790,6 +790,7 @@ impl Stage for FlvMuxStage {
     type Error = FlvError;
 
     fn feed(&mut self, input: MuxInput, _now: Instant) -> core::result::Result<(), FlvError> {
+        input.require_clear("FLV").map_err(FlvError::Codec)?;
         match input {
             MuxInput::Track(spec) => {
                 if self.started {

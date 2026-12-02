@@ -514,6 +514,22 @@ pub enum Error {
         stage: &'static str,
     },
 
+    /// A muxer whose container has no carriage for common encryption was handed
+    /// a protected track or sample. Writing it would label ciphertext as clear
+    /// media, so nothing is written: decrypt the track first
+    /// ([`CencDecryptStage`](crate::cenc_decrypt::CencDecryptStage)) or choose a
+    /// CMAF-based output.
+    #[error(
+        "{output}: track {track} is protected and this output has no carriage for common encryption"
+    )]
+    #[non_exhaustive]
+    ProtectionNotCarried {
+        /// The protected track.
+        track: TrackId,
+        /// The output that refused it.
+        output: &'static str,
+    },
+
     /// A [`CodecConfig`](crate::pipeline::CodecConfig) has no Matroska CodecID
     /// mapping in [`MkvMuxStage`](crate::mkv_mux::MkvMuxStage) (e.g. `Vvc`/`Flac`/`Ac4`/
     /// `MpegH`/`Mpeg2Video`/`MpegAudio`/`Dts`/`Subtitle`/`Data` — see that

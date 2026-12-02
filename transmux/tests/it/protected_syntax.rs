@@ -616,3 +616,109 @@ fn trick_play_of_an_unrecognised_scheme_track_carries_the_fact() {
         assert!(sample.readable_prefix().is_empty());
     }
 }
+
+fn protected_video() -> Media {
+    encrypt(
+        &video_only(CASES[0]),
+        CencScheme::Cenc,
+        SubsamplePolicy::Video,
+    )
+}
+
+fn assert_refused(error: &Error, track: broadcast_core::ids::TrackId, output: &str) {
+    match error {
+        Error::ProtectionNotCarried {
+            track: refused,
+            output: from,
+            ..
+        } => assert_eq!((*refused, *from), (track, output)),
+        other => panic!("{output}: expected ProtectionNotCarried, got {other:?}"),
+    }
+}
+
+fn cli_refusal(file: &str, format: transmux::cli::OutputFormat) -> Error {
+    use transmux::cli::{CliError, Opts};
+    let opts = Opts {
+        format,
+        segment_duration: 1,
+        ..Opts::default()
+    };
+    match test_harness::cli_run::run_bytes(&test_fixtures::read(file), &opts) {
+        Err(CliError::Transmux(error)) => error,
+        Err(CliError::Flv(transmux::FlvError::Codec(error))) => error,
+        other => panic!(
+            "{format}: expected a typed refusal, got {:?}",
+            other.map(|_| ())
+        ),
+    }
+}
+
+#[test]
+fn cli_outputs_without_carriage_for_common_encryption_refuse_protected_input() {
+    use transmux::cli::OutputFormat;
+    let names = [
+        (OutputFormat::Ts, "MPEG-2 TS"),
+        (OutputFormat::TsHls, "TS HLS"),
+        (OutputFormat::Progressive, "progressive MP4"),
+        (OutputFormat::Mkv, "Matroska"),
+        (OutputFormat::Flv, "FLV"),
+        (OutputFormat::Smooth, "Smooth Streaming"),
+    ];
+    for file in ["mp4/h264-cenc.mp4", "mp4/h264-cbcs.mp4", "mp4/cenc.mp4"] {
+        for (format, output) in names {
+            let error = cli_refusal(file, format);
+            assert_refused(&error, broadcast_core::ids::TrackId::new(1), output);
+        }
+    }
+}
+
+#[test]
+fn cmaf_outputs_carry_protected_input() {
+    use transmux::cli::{Opts, OutputFormat};
+    for format in [
+        OutputFormat::Cmaf,
+        OutputFormat::Hls,
+        OutputFormat::LlHls,
+        OutputFormat::Dash,
+    ] {
+        let opts = Opts {
+            format,
+            segment_duration: 1,
+            ..Opts::default()
+        };
+        test_harness::cli_run::run_bytes(&test_fixtures::read("mp4/h264-cenc.mp4"), &opts)
+            .unwrap_or_else(|error| panic!("{format}: {error}"));
+    }
+}
+
+#[test]
+fn rtp_and_rtmp_refuse_a_protected_track_and_a_protected_sample() {
+    use broadcast_core::stage::{Instant, Stage};
+    use transmux::mux_stage::MuxInput;
+    let media = protected_video();
+    let track = &media.tracks[0];
+    let id = track.spec.track_id;
+    let announce = || MuxInput::Track(Box::new(track.spec.clone()));
+    let mut rtp = transmux::RtpPacketiserStage::new(1200);
+    let error = rtp.feed(announce(), Instant::ZERO).expect_err("refused");
+    assert_refused(&error, id, "the RTP packetiser");
+    let mut rtmp = transmux::RtmpMuxStage::new(test_harness::rtmp_chunk_limits());
+    match rtmp.feed(announce(), Instant::ZERO) {
+        Err(transmux::RtmpFlvError::Flv(transmux::FlvError::Codec(error))) => {
+            assert_refused(&error, id, "RTMP");
+        }
+        other => panic!("RTMP: expected a typed refusal, got {other:?}"),
+    }
+    let mut clear_spec = track.spec.clone();
+    clear_spec.protection = None;
+    let mut clear = transmux::RtpPacketiserStage::new(1200);
+    clear
+        .feed(MuxInput::Track(Box::new(clear_spec)), Instant::ZERO)
+        .expect("a clear track is announced");
+    let sample = track.samples[0].clone();
+    assert!(sample.protection.is_some());
+    let error = clear
+        .feed(MuxInput::Sample { track: id, sample }, Instant::ZERO)
+        .expect_err("a protected sample is refused");
+    assert_refused(&error, id, "the RTP packetiser");
+}

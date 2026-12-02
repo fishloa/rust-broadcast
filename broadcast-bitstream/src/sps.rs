@@ -1653,7 +1653,7 @@ impl HevcReorderDepth {
 /// included).
 #[cfg(feature = "hevc")]
 pub fn decode_hevc_reorder_depth(sps_bytes: &[u8]) -> Result<HevcReorderDepth> {
-    decode_hevc_sps_inner(sps_bytes).map(|(_, _, _, _, r)| r)
+    decode_hevc_sps_inner(sps_bytes)?.4
 }
 
 #[cfg(feature = "hevc")]
@@ -1702,7 +1702,7 @@ fn decode_hevc_sps_inner(
     HevcInterlaceSps,
     SpsDisplayFacts,
     Option<u32>,
-    HevcReorderDepth,
+    Result<HevcReorderDepth>,
 )> {
     need_in(sps_bytes, HEVC_NAL_HEADER_LEN, "HEVC SPS header")?;
 
@@ -1804,9 +1804,14 @@ fn decode_hevc_sps_inner(
         )
     };
 
-    // log2_max_pic_order_cnt_lsb_minus4  ue(v)
-    let log2_max_poc_lsb = r.read_ue("log2_max_pic_order_cnt_lsb_minus4")?;
-    let reorder = read_hevc_sub_layer_ordering(&mut r, sps_max_sub_layers_minus1)?;
+    // log2_max_pic_order_cnt_lsb_minus4  ue(v), then the sub-layer ordering
+    // info. A truncated tail leaves the mandatory fields above usable.
+    let ordering = r
+        .read_ue("log2_max_pic_order_cnt_lsb_minus4")
+        .and_then(|log2_max_poc_lsb| {
+            read_hevc_sub_layer_ordering(&mut r, sps_max_sub_layers_minus1)
+                .map(|reorder| (log2_max_poc_lsb, reorder))
+        });
 
     // Walk the remaining HEVC SPS syntax (§7.3.2.2.1) up to and including
     // vui_parameters() in order to reach vui_timing_info.
@@ -1824,13 +1829,17 @@ fn decode_hevc_sps_inner(
         time_scale,
         fps,
         hrd_fixed_pic_rate,
-    } = parse_hevc_sps_to_vui_timing(
-        &mut r,
-        log2_max_poc_lsb,
-        sps_max_sub_layers_minus1,
-        &mut interlace,
-        &mut vui_colour,
-    );
+    } = match &ordering {
+        Ok((log2_max_poc_lsb, _)) => parse_hevc_sps_to_vui_timing(
+            &mut r,
+            *log2_max_poc_lsb,
+            sps_max_sub_layers_minus1,
+            &mut interlace,
+            &mut vui_colour,
+        ),
+        Err(_) => HevcWalkTiming::default(),
+    };
+    let reorder = ordering.map(|(_, reorder)| reorder);
     let clamp_u32 = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
 
     // default display window: conformance offsets PLUS def_disp offsets (E-78..E-81)
