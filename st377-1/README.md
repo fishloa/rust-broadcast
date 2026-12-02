@@ -69,7 +69,8 @@ Objects, plus `Unknown([u8; 2])` for any Set not in Table 17.
 
 ```rust
 use broadcast_core::{Parse, Serialize};
-use st377_1::{BerLength, PartitionKind, PartitionPack, PartitionStatus, UlBytes};
+use broadcast_common::klv::BerLength;
+use st377_1::{PartitionKind, PartitionPack, PartitionStatus, UlBytes};
 
 let pack = PartitionPack {
     kind: PartitionKind::Header,

@@ -6,7 +6,7 @@
 //!   **byte-identically** against the ORIGINAL captured bytes (issue #1047
 //!   / audit MX-C1): each of [`KlvItem`]/`PartitionPack`/`PrimerPack`/
 //!   `RandomIndexPack`/`LocalSet` now stores the on-wire BER length-field
-//!   width it was parsed with (`len_size`, a [`st377_1::BerLength`]) and
+//!   width it was parsed with (`len_size`, a [`broadcast_common::klv::BerLength`]) and
 //!   reproduces that exact width on `serialize_into`, rather than always
 //!   re-canonicalizing to the shortest form that fits. This matters
 //!   because real MXF encoders routinely write a longer, fixed-width form
@@ -20,7 +20,7 @@
 //! - Every Header Metadata Set (a "local set" key, §9.3) round-trips
 //!   **byte-identically** through the generic [`LocalSet`] (an order-
 //!   preserving passthrough over the item list it parsed, including a
-//!   per-item [`st377_1::BerLength`] for the rarer `ItemLengthMode::Ber`
+//!   per-item [`broadcast_common::klv::BerLength`] for the rarer `ItemLengthMode::Ber`
 //!   sets — none in this fixture, which is exclusively `TwoByte`, but
 //!   covered by an in-crate unit test).
 //! - If the set's [`StructuralSetKind`] additionally has a typed
@@ -428,7 +428,7 @@ fn real_fixture_op1a_qualifier_matches_actual_essence_layout() {
 /// #1047 / audit MX-C1): every serializer in this crate (`KlvItem`,
 /// `PartitionPack`, `PrimerPack`, `RandomIndexPack`, `LocalSet`) now stores
 /// the on-wire BER length-field width it was parsed with (`len_size`, a
-/// [`st377_1::BerLength`]) and reproduces that exact width on
+/// [`broadcast_common::klv::BerLength`]) and reproduces that exact width on
 /// `serialize_into`, instead of always re-canonicalizing to the shortest
 /// form that fits. `private/specs-verified/smpte/st377-1/st377-1.md` §6.3.4 permits any valid BER form, and
 /// real encoders routinely write a longer, fixed-width one (e.g. so a pack
