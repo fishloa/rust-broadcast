@@ -1166,6 +1166,7 @@ pub enum HlsMasterError {
     /// The measured peak segment bitrate does not fit the `u32` `BANDWIDTH`
     /// of a master playlist variant.
     #[error("measured BANDWIDTH {bandwidth} exceeds u32")]
+    #[non_exhaustive]
     BandwidthOverflow {
         /// The measured peak segment bitrate, bits per second.
         bandwidth: u64,
@@ -4303,10 +4304,7 @@ mod tests {
     use std::time::{Duration, Instant};
     use timed_metadata::{MediaTime, TimeAnchor};
 
-    fn nz(n: usize) -> NonZeroUsize {
-        NonZeroUsize::new(n).expect("test capacity must be non-zero")
-    }
-
+    use test_harness::values::nz;
     /// A fresh `Trunk` sized generously for these tests, plus the one
     /// `HlsOrigin` under test — `Fmp4` + low-latency, matching every
     /// pre-#873 test in this module (regression guard).

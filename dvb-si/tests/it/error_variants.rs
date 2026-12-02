@@ -39,7 +39,7 @@ fn eit_schedule(table_id: u8, last_table_id: u8) -> Vec<u8> {
 #[test]
 fn a_short_form_section_cannot_be_collected() {
     let tdt = [0x70, 0x70, 0x05, 0xE4, 0x09, 0x12, 0x34, 0x56];
-    let expected = CollectError::ShortFormSection { table_id: 0x70 };
+    let expected = CollectError::short_form_section(0x70);
     assert_eq!(
         SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS)
             .push_section(tdt)
@@ -57,11 +57,7 @@ fn a_short_form_section_cannot_be_collected() {
 #[test]
 fn a_section_number_beyond_last_section_number_is_out_of_range() {
     let section = pat_section(2, 2, 1, 0x0100);
-    let expected = CollectError::SectionNumberOutOfRange {
-        table_id: 0x00,
-        section_number: 2,
-        last_section_number: 1,
-    };
+    let expected = CollectError::section_number_out_of_range(0x00, 2, 1);
     assert_eq!(
         SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS)
             .push_section(&section)
@@ -80,10 +76,7 @@ fn different_bytes_for_the_same_slot_and_version_conflict() {
         collector
             .push_section(pat_section(2, 0, 1, 0x0200))
             .unwrap_err(),
-        CollectError::ConflictingSection {
-            table_id: 0x00,
-            section_number: 0,
-        }
+        CollectError::conflicting_section(0x00, 0)
     );
 }
 
@@ -94,11 +87,7 @@ fn an_eit_schedule_table_id_beyond_last_table_id_is_out_of_range() {
         EitCollector::new(TEST_MAX_LOGICAL_KEYS)
             .push_section(&section)
             .unwrap_err(),
-        CollectError::EitTableIdOutOfRange {
-            table_id: EIT_50 + 1,
-            first_table_id: EIT_50,
-            last_table_id: EIT_50,
-        }
+        CollectError::eit_table_id_out_of_range(EIT_50 + 1, EIT_50, EIT_50)
     );
 }
 

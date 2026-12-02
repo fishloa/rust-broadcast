@@ -50,6 +50,7 @@ fn an_over_limit_read_allocates_no_more_than_the_cap() {
         BoundedReadError::TooLarge {
             limit_name: "endless",
             limit_bytes: LIMIT_BYTES,
+            ..
         }
     ));
 }

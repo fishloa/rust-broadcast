@@ -1,11 +1,13 @@
+> Historical, superseded (moved to docs/history on 2026-12-01): kept as a record of its wave, not a current plan or report.
+
 # Release runbook - the 2026-11 wave
 
 The ordered tag list for the wave prepared in the `release/2026-11` PR. The pair list is
-[`release-plan-2026-11.pairs`](release-plan-2026-11.pairs): 26 crates, 22 tags (21 independent
+[`release-plan-2026-11.pairs`](../release-plan-2026-11.pairs): 26 crates, 22 tags (21 independent
 + the lockstep `v12.0.1`). Nothing here runs until the owner gives the tag go. Never
 `cargo publish` from a workstation; CI is the only publisher. The general procedure (private
 fixtures, gates, package check, post-publish verification) is
-[`RELEASE-RUNBOOK-2026-10.md`](RELEASE-RUNBOOK-2026-10.md) sections 0-6; this file only fixes
+[`RELEASE-RUNBOOK-2026-10.md`](../RELEASE-RUNBOOK-2026-10.md) sections 0-6; this file only fixes
 what differs for this wave.
 
 ```bash

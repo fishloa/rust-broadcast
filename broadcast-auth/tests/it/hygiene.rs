@@ -65,9 +65,7 @@ fn a_duplicate_error_uri_is_refused() {
     assert!(parsed.challenges.is_empty());
     assert_eq!(
         parsed.errors,
-        vec![Error::DuplicateParameter {
-            name: "error_uri".to_string()
-        }]
+        vec![Error::duplicate_parameter("error_uri".to_string())]
     );
 }
 

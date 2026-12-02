@@ -828,7 +828,7 @@ mod tests {
         let line = "#EXT-X-DATERANGE:ID=\"x\",ID=\"y\",CLASS=\"com.apple.hls.interstitial\",START-DATE=\"2020-01-01T00:00:00Z\",X-ASSET-URI=\"http://x/a.m3u8\"";
         assert!(matches!(
             InterstitialDateRange::parse_tag_line(line).unwrap_err(),
-            Error::HlsAttrValue(broadcast_hls::Error::DuplicateAttribute { name }) if name == "ID"
+            Error::HlsAttrValue(broadcast_hls::Error::DuplicateAttribute { name, .. }) if name == "ID"
         ));
     }
 

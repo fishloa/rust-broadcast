@@ -1,5 +1,5 @@
-//! Golden for `dvb_ta::base64_encode`, generated from unmodified `main`.
-use scte35_splice::dvb_ta::base64_encode;
+//! Golden for `broadcast_common::base64::base64_encode`, generated from unmodified `main`.
+use broadcast_common::base64::base64_encode;
 use std::{fs, path::Path};
 
 fn check(name: &str, actual: &str) {
@@ -29,11 +29,7 @@ fn base64_encode_matches_golden() {
     ];
     let mut out = String::new();
     for v in vectors {
-        out.push_str(&format!(
-            "{}\t{}\n",
-            v.len(),
-            String::from_utf8(base64_encode(v)).unwrap()
-        ));
+        out.push_str(&format!("{}\t{}\n", v.len(), base64_encode(v)));
     }
     check("base64.txt", &out);
 }

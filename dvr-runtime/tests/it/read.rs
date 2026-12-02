@@ -196,7 +196,11 @@ fn a_marker_for_another_period_or_container_is_rejected() {
             golden.as_bytes(),
             &test_harness::limits::hls()
         ),
-        Err(PlaylistError::PeriodMismatch { tag: 4, file: 5 })
+        Err(PlaylistError::PeriodMismatch {
+            tag: 4,
+            file: 5,
+            ..
+        })
     ));
     assert!(matches!(
         parse_period_playlist(
@@ -215,7 +219,7 @@ fn a_marker_for_another_period_or_container_is_rejected() {
             other_version.as_bytes(),
             &test_harness::limits::hls(),
         ),
-        Err(PlaylistError::UnsupportedVersion { found: 2 })
+        Err(PlaylistError::UnsupportedVersion { found: 2, .. })
     ));
 }
 
@@ -230,7 +234,7 @@ fn a_sequence_mismatch_and_a_foreign_uri_are_typed() {
             bad_seq.as_bytes(),
             &test_harness::limits::hls(),
         ),
-        Err(PlaylistError::SequenceMismatch { index: 1 })
+        Err(PlaylistError::SequenceMismatch { index: 1, .. })
     ));
     let foreign = golden.replace("p4.m4s\n", "p9.m4s\n");
     assert!(matches!(
@@ -240,7 +244,7 @@ fn a_sequence_mismatch_and_a_foreign_uri_are_typed() {
             foreign.as_bytes(),
             &test_harness::limits::hls(),
         ),
-        Err(PlaylistError::ForeignUri { index: 0 })
+        Err(PlaylistError::ForeignUri { index: 0, .. })
     ));
     let doubled = golden.replace(
         "#EXT-X-RUSTBROADCAST-TIMING:SEQ=121",
@@ -253,7 +257,7 @@ fn a_sequence_mismatch_and_a_foreign_uri_are_typed() {
             doubled.as_bytes(),
             &test_harness::limits::hls(),
         ),
-        Err(PlaylistError::DuplicateTiming { index: 1 })
+        Err(PlaylistError::DuplicateTiming { index: 1, .. })
     ));
     let malformed = golden.replace(
         "DUR=2000000000,TIMESCALE=1000000000\n#EXT-X-DISCONTINUITY",
@@ -266,7 +270,7 @@ fn a_sequence_mismatch_and_a_foreign_uri_are_typed() {
             malformed.as_bytes(),
             &test_harness::limits::hls(),
         ),
-        Err(PlaylistError::MalformedTiming { index: 0 | 1 })
+        Err(PlaylistError::MalformedTiming { index: 0 | 1, .. })
     ));
     let gap = golden.replace(
         "#EXT-X-RUSTBROADCAST-TIMING:SEQ=121",
@@ -281,7 +285,8 @@ fn a_sequence_mismatch_and_a_foreign_uri_are_typed() {
         ),
         Err(PlaylistError::Unsupported {
             index: 1,
-            tag: UnsupportedTag::Gap
+            tag: UnsupportedTag::Gap,
+            ..
         })
     ));
 }
@@ -303,7 +308,8 @@ fn a_key_is_reported_at_the_first_keyed_segment() {
         ),
         Err(PlaylistError::Unsupported {
             index: 2,
-            tag: UnsupportedTag::Key
+            tag: UnsupportedTag::Key,
+            ..
         })
     ));
 }
@@ -463,7 +469,8 @@ fn a_key_is_rejected_through_the_typed_decoder() {
         ),
         Err(PlaylistError::Unsupported {
             index: 0,
-            tag: UnsupportedTag::Key
+            tag: UnsupportedTag::Key,
+            ..
         })
     ));
 }

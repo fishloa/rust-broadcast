@@ -4,7 +4,6 @@
 //! nanoseconds per `publish` and the delay from a publish to a reader
 //! receiving that sample (wake latency). Recorded numbers: `benches/RESULTS.md`.
 
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, Wake, Waker};
@@ -30,10 +29,7 @@ impl Wake for ThreadWake {
     }
 }
 
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("non-zero")
-}
-
+use test_harness::values::nz;
 fn percentile(sorted: &[u64], p: f64) -> u64 {
     let rank = ((sorted.len() as f64 - 1.0) * p).round() as usize;
     sorted[rank]

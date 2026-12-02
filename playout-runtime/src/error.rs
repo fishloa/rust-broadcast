@@ -12,6 +12,7 @@ pub enum Error {
         "schedule entries must be strictly increasing by planned_start: \
          previous entry starts at {prev}, new entry starts at {next}"
     )]
+    #[non_exhaustive]
     OutOfOrder {
         /// `planned_start` of the schedule's current last entry.
         prev: u64,
@@ -27,6 +28,7 @@ pub enum Error {
     /// A `break_duration` of 2^33 ticks or more does not fit the 33-bit
     /// `break_duration()` field (ANSI/SCTE 35 §9.8.2).
     #[error("break duration {nanos} ns does not fit the 33-bit break_duration field")]
+    #[non_exhaustive]
     BreakDurationTooLong {
         /// The rejected duration, in nanoseconds.
         nanos: u64,

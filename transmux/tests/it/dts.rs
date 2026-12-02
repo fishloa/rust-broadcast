@@ -53,10 +53,7 @@ use transmux::{CodecConfig, TrackSpec, build_init_segment};
 //   00 03          (ChannelLayout)
 //   00             (flags)
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 #[rustfmt::skip]
 const DDTS_ORACLE: [u8; DDTS_BODY_LEN] = [
     0x00, 0x00, 0xBB, 0x80, // DTSSamplingFrequency = 48000

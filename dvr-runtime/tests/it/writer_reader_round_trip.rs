@@ -1,7 +1,6 @@
 //! The `fs` recorder writes real files; the `fs` archive reads them back
 //! byte-exactly (DESIGN §3.7).
 
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,10 +16,7 @@ use media_plane::trunk::{SegmentEntry, SegmentWriter, Trunk};
 
 use crate::support::{cleanup, config, periods, temp_dir};
 
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("nonzero")
-}
-
+use test_harness::values::nz;
 fn trunk() -> Arc<Trunk> {
     Trunk::new(
         test_harness::plane::trunk_config()

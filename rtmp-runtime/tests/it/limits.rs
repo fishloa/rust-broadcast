@@ -103,7 +103,7 @@ fn one_byte_past_the_cap_is_rejected() {
         ))
         .expect_err("one byte past the cap is refused");
     assert!(
-        matches!(err, RtmpError::CommandTooLong { len, max } if len == 65_537 && max == 65_536),
+        matches!(err, RtmpError::CommandTooLong { len, max, .. } if len == 65_537 && max == 65_536),
         "{err:?}"
     );
 }

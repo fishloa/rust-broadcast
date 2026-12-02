@@ -1,7 +1,6 @@
 #![cfg(feature = "std")]
 //! I-frame playlist rendering (P2a).
 
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -22,10 +21,7 @@ use transmux::pipeline::{
     CodecConfig, FragmentTrackData, TrackSpec, build_init_segment, build_media_segment,
 };
 
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("non-zero")
-}
-
+use test_harness::values::nz;
 fn trunk_with() -> (Arc<Trunk>, SegmentWriter) {
     let trunk = Trunk::new(
         test_harness::plane::trunk_config()

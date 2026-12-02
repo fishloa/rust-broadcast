@@ -2,11 +2,6 @@
 //! the DASH-IF IOP v4.3 Table 10 worked example.
 
 use crate::common;
-use broadcast_core::timescale::Timescale;
-
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
 
 use broadcast_dash::inherit::InheritError;
 use broadcast_dash::template::{
@@ -26,6 +21,7 @@ use dash_runtime::timing::live_edge::{
 };
 use dash_runtime::timing::period::{PeriodKind, period_timings};
 use std::time::Duration;
+use test_harness::values::timescale;
 use url::Url;
 
 const S: i128 = 1_000_000;
@@ -430,7 +426,11 @@ fn timeline_rejects_going_backwards_and_bounds_the_count() {
     );
     assert!(matches!(
         e,
-        Err(AddressError::TimelineNotIncreasing { t: 110, floor: 120 })
+        Err(AddressError::TimelineNotIncreasing {
+            t: 110,
+            floor: 120,
+            ..
+        })
     ));
     let e = TimelineIndex::build(
         &timeline(&[(Some(0), None, 10, 1), (None, Some(1), 10, 0)]),
@@ -871,7 +871,7 @@ fn two_periods_may_not_share_an_id() {
     assert!(period_ids(&["a", "b", "c"]).is_ok());
     let err = period_ids(&["a", "b", "a"]).unwrap_err();
     assert!(
-        matches!(&err, MpdError::Invalid { what: "Period@id", detail } if detail.contains('a')),
+        matches!(&err, MpdError::Invalid { what: "Period@id", detail, .. } if detail.contains('a')),
         "{err}"
     );
     let no_id = format!(r#"<?xml version="1.0"?><MPD xmlns="{NS}"><Period/><Period/></MPD>"#);

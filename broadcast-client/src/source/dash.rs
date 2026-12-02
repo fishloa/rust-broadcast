@@ -807,7 +807,9 @@ impl DashSource {
             Ok(()) => {
                 self.init_undecodable.remove(&id);
             }
-            Err(CoreError::Rejected { id, reason, class }) => {
+            Err(CoreError::Rejected {
+                id, reason, class, ..
+            }) => {
                 self.rejected(id, reason, class, now);
             }
             Err(_) => {}

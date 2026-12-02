@@ -46,6 +46,7 @@ pub enum DriverError {
     Format(#[from] Error),
     /// A forward-only source cannot reach a frame whose bytes lie behind it.
     #[error("frame at offset {offset} is behind the forward-only position {position}")]
+    #[non_exhaustive]
     FrameBehindPosition {
         /// Absolute offset of the frame's data.
         offset: u64,

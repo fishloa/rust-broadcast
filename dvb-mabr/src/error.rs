@@ -41,6 +41,7 @@ pub enum Error {
 
     /// A required child element is missing.
     #[error("missing required element '{child}' under '{parent}'")]
+    #[non_exhaustive]
     MissingElement {
         /// The parent element's local name.
         parent: &'static str,
@@ -50,6 +51,7 @@ pub enum Error {
 
     /// A required attribute is missing.
     #[error("missing required attribute '{attr}' on element '{element}'")]
+    #[non_exhaustive]
     MissingAttribute {
         /// The element's local name.
         element: &'static str,
@@ -60,6 +62,7 @@ pub enum Error {
     /// A required attribute or element value could not be parsed as its
     /// declared XSD type.
     #[error("invalid value for attribute '{attr}' on element '{element}': '{value}' ({reason})")]
+    #[non_exhaustive]
     InvalidAttribute {
         /// The element's local name.
         element: &'static str,

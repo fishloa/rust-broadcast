@@ -20,6 +20,7 @@ pub enum Error {
 
     /// Declared length exceeds the remaining bytes available in the buffer.
     #[error("length {declared} exceeds remaining buffer ({available} bytes) for {what}")]
+    #[non_exhaustive]
     LengthOverflow {
         /// Length declared inside the wire header.
         declared: usize,

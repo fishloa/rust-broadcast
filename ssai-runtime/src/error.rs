@@ -13,6 +13,7 @@ pub enum Error {
         "no candidate splice boundary within {tolerance_ticks} ticks of requested pts \
          {requested_pts} (nearest delta {nearest_delta_ticks} ticks)"
     )]
+    #[non_exhaustive]
     NoAlignedBoundary {
         /// The cue's nominal target.
         requested_pts: u64,
@@ -48,12 +49,14 @@ pub enum Error {
     /// [`crate::session::SessionStore::begin_break`] was called for a new
     /// session while the store was already tracking its maximum.
     #[error("session store is full ({max} sessions)")]
+    #[non_exhaustive]
     SessionStoreFull {
         /// The store's bound.
         max: usize,
     },
     /// A break's decision is larger than the store's limits allow.
     #[error("decision {what} exceed the limit of {max}")]
+    #[non_exhaustive]
     DecisionTooLarge {
         /// Which measure went over.
         what: &'static str,
@@ -78,6 +81,7 @@ pub enum Error {
     /// decimal-floating-point is non-negative and finite; `NaN as i64 == 0`
     /// let a NaN duration render as the bare token `NaN`.
     #[error("{what} must be a finite, non-negative number of seconds, got {value}")]
+    #[non_exhaustive]
     InvalidDuration {
         /// Which attribute failed (`"DURATION"`, `"X-RESUME-OFFSET"`, …).
         what: &'static str,

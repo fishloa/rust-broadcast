@@ -158,9 +158,7 @@ impl Static {
             Err(_) => {
                 self.session.on_closed(
                     conn,
-                    Some(TransportError::Other {
-                        reason: "transport".to_string(),
-                    }),
+                    Some(TransportError::other("transport".to_string())),
                     ts(0),
                 );
                 return;

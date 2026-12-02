@@ -20,7 +20,6 @@
 //! than a second, independently-behaving oracle.
 
 use crate::route::RouteConfig;
-use broadcast_core::timescale::Timescale;
 use std::sync::Arc;
 
 use axum::Router;
@@ -54,10 +53,7 @@ pub(crate) enum MockAuthScheme {
     Bearer { token: String },
 }
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 impl MockAuthScheme {
     /// Builds the one [`Verifier`] this scheme's requests are gated by (see
     /// [`require_auth`] for why this is built once, not per-request).

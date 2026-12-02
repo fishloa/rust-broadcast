@@ -244,11 +244,11 @@ fn rejections_carry_their_typed_error() {
 
     assert!(matches!(
         InstreamId::parse_closed_captions("CC01"),
-        Err(Error::InvalidInstreamId { value }) if value == "CC01"
+        Err(Error::InvalidInstreamId { value, .. }) if value == "CC01"
     ));
     assert!(matches!(
         render_with(InstreamId::Cc(9), "CLOSED-CAPTIONS"),
-        Err(Error::InvalidInstreamId { value }) if value == "CC9"
+        Err(Error::InvalidInstreamId { value, .. }) if value == "CC9"
     ));
     assert!(matches!(
         render_with(InstreamId::Cc(1), "AUDIO"),
@@ -262,7 +262,7 @@ fn rejections_carry_their_typed_error() {
             "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"1\",DEFAULT=YES,AUTOSELECT=YES\n\
              #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"2\",DEFAULT=YES,AUTOSELECT=YES"
         ), &crate::support::limits()),
-        Err(Error::DuplicateDefaultInGroup { media_type: MediaType::Audio, group_id }) if group_id == "a"
+        Err(Error::DuplicateDefaultInGroup { media_type: MediaType::Audio, group_id, .. }) if group_id == "a"
     ));
     assert!(matches!(
         MasterPlaylist::parse(&master(
@@ -275,7 +275,7 @@ fn rejections_carry_their_typed_error() {
         MasterPlaylist::parse(&master(
             "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"s\",DEFAULT=yes"
         ), &crate::support::limits()),
-        Err(Error::InvalidYesNo { attribute: "DEFAULT", value }) if value == "yes"
+        Err(Error::InvalidYesNo { attribute: "DEFAULT", value, .. }) if value == "yes"
     ));
     assert!(matches!(
         MasterPlaylist::parse(&session_key(IV_HEX), &crate::support::limits()),
@@ -287,7 +287,7 @@ fn rejections_carry_their_typed_error() {
     ));
     assert!(matches!(
         parse_attribute_list_strict("A=1,A=2"),
-        Err(Error::DuplicateAttribute { name }) if name == "A"
+        Err(Error::DuplicateAttribute { name, .. }) if name == "A"
     ));
 }
 

@@ -861,9 +861,7 @@ fn connect_failure_backoff_2_4_8_then_10_forever() {
         host.clear_actions();
         host.session.on_closed(
             conn,
-            Some(TransportError::Other {
-                reason: "refused".to_string(),
-            }),
+            Some(TransportError::other("refused".to_string())),
             ts(failed_at),
         );
         host.drain();
@@ -1029,9 +1027,7 @@ fn reconnect_resets_attempt_counter_after_playing() {
         let conn = host.conn.expect("connect");
         host.session.on_closed(
             conn,
-            Some(TransportError::Other {
-                reason: "refused".to_string(),
-            }),
+            Some(TransportError::other("refused".to_string())),
             ts(host.now),
         );
         host.advance_to(host.now + backoff * SEC);
@@ -1049,9 +1045,7 @@ fn reconnect_resets_attempt_counter_after_playing() {
     let conn = host.conn.expect("reconnect requested at once");
     host.session.on_closed(
         conn,
-        Some(TransportError::Other {
-            reason: "reset".to_string(),
-        }),
+        Some(TransportError::other("reset".to_string())),
         ts(failed_at),
     );
     host.drain();
@@ -1223,9 +1217,7 @@ fn late_callbacks_after_close_ignored() {
     }
     host.session.on_closed(
         conn,
-        Some(TransportError::Other {
-            reason: "late".to_string(),
-        }),
+        Some(TransportError::other("late".to_string())),
         ts(host.now),
     );
     host.session
@@ -1247,9 +1239,7 @@ fn unknown_connection_callbacks_ignored() {
         .on_data(unknown, &fixture().frames()[0], ts(host.now));
     host.session.on_closed(
         unknown,
-        Some(TransportError::Other {
-            reason: "x".to_string(),
-        }),
+        Some(TransportError::other("x".to_string())),
         ts(host.now),
     );
     host.drain();
@@ -1354,9 +1344,7 @@ fn a_closed_connection_is_hinted_to_the_buffer() {
     for (error, want) in [
         (None, BufferHint::SourceEnded),
         (
-            Some(TransportError::Other {
-                reason: "reset".to_string(),
-            }),
+            Some(TransportError::other("reset".to_string())),
             BufferHint::SourceError,
         ),
     ] {

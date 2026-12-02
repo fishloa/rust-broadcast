@@ -205,11 +205,11 @@ fn compact_splice_insert_rejects_a_das_length_past_the_body() {
     bytes[19] = 11;
     assert_eq!(
         CompactSpliceInsert::parse(&bytes),
-        Err(Error::LengthOverflow {
-            declared: 11,
-            available: 10,
-            what: "compact_splice_insert DAS body",
-        })
+        Err(Error::length_overflow(
+            11,
+            10,
+            "compact_splice_insert DAS body"
+        ))
     );
 }
 
@@ -354,11 +354,11 @@ fn stream_event_payload_declared_lengths_past_the_buffer_overflow() {
     // DVB_data_length 8 with only two bytes present.
     assert_eq!(
         StreamEventPayload::parse(&[8, 0xF0]),
-        Err(Error::LengthOverflow {
-            declared: 8,
-            available: 1,
-            what: "DSM-CC_stream_event_payload_binary DVB_data_length",
-        })
+        Err(Error::length_overflow(
+            8,
+            1,
+            "DSM-CC_stream_event_payload_binary DVB_data_length"
+        ))
     );
 
     // A TEMI timeline whose two fields are missing.
@@ -386,21 +386,21 @@ fn stream_event_payload_declared_lengths_past_the_buffer_overflow() {
     // A private_data_length past the buffer.
     assert_eq!(
         StreamEventPayload::parse(&[1, 0xF0, 0x06, 1, 2, 3]),
-        Err(Error::LengthOverflow {
-            declared: 6,
-            available: 3,
-            what: "DSM-CC_stream_event_payload_binary private_data",
-        })
+        Err(Error::length_overflow(
+            6,
+            3,
+            "DSM-CC_stream_event_payload_binary private_data"
+        ))
     );
 
     // A carousel name length past the buffer.
     assert_eq!(
         StreamEventPayload::parse(&[1, 0xF0, 0x00, 0x05, b'o']),
-        Err(Error::LengthOverflow {
-            declared: 5,
-            available: 1,
-            what: "DSM-CC_stream_event_payload_binary carousel_object_name",
-        })
+        Err(Error::length_overflow(
+            5,
+            1,
+            "DSM-CC_stream_event_payload_binary carousel_object_name"
+        ))
     );
 }
 
@@ -409,11 +409,11 @@ fn a_dvb_data_length_one_past_a_short_buffer_overflows() {
     // Declared 3, only 3 bytes present (need 4).
     assert_eq!(
         StreamEventPayload::parse(&[3, 0xF0, 0x00]),
-        Err(Error::LengthOverflow {
-            declared: 3,
-            available: 2,
-            what: "DSM-CC_stream_event_payload_binary DVB_data_length",
-        })
+        Err(Error::length_overflow(
+            3,
+            2,
+            "DSM-CC_stream_event_payload_binary DVB_data_length"
+        ))
     );
 }
 
@@ -438,11 +438,11 @@ fn a_private_data_block_ending_exactly_at_the_buffer_needs_the_carriage() {
     // dvb_data_length 1, private_data_length 4 with four bytes, nothing after.
     assert_eq!(
         StreamEventPayload::parse(&[1, 0xF0, 0x04, 0xAA, 0xBB, 0xCC]),
-        Err(Error::LengthOverflow {
-            declared: 4,
-            available: 3,
-            what: "DSM-CC_stream_event_payload_binary private_data",
-        })
+        Err(Error::length_overflow(
+            4,
+            3,
+            "DSM-CC_stream_event_payload_binary private_data"
+        ))
     );
     let mut exact = vec![1u8, 0xF0, 0x04, 0xAA, 0xBB, 0xCC, 0xDD];
     assert_eq!(

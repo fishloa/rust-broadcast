@@ -6,7 +6,6 @@
 //! PMT section parsing, or an adaptation-field scan) — never against the
 //! `TsDemux` internals under test.
 
-use broadcast_core::timescale::Timescale;
 use mpeg_pes::PesAssembler;
 use mpeg_ts::pid::Pid;
 use mpeg_ts::ts::{SectionReassembler, TsPacket};
@@ -21,10 +20,7 @@ use transmux::ir::DataIdentity;
 use transmux::pipeline::{CodecConfig, DataCarriage, Sample, TrackSpec};
 use transmux::{Error, PcrSample};
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 // ── Fixture loading ─────────────────────────────────────────────────────────
 
 fn fixtures_dir() -> PathBuf {
@@ -837,7 +833,7 @@ fn data_track_errors_named_by_cmaf_unlike_vorbis() {
             Error::DataIdentityMismatch {
                 track,
                 have: "ts",
-                want: "mp4",
+                want: "mp4", ..
             } if track.value() == 1
         ),
         "a Data track must fail with DataIdentityMismatch naming the track \
@@ -848,7 +844,13 @@ fn data_track_errors_named_by_cmaf_unlike_vorbis() {
     // before.
     let vorbis_err = crate::cmaf::package(&vorbis_media).unwrap_err();
     assert!(
-        matches!(vorbis_err, Error::UnsupportedCodec { codec: "Vorbis" }),
+        matches!(
+            vorbis_err,
+            Error::UnsupportedCodec {
+                codec: "Vorbis",
+                ..
+            }
+        ),
         "Vorbis must still fail exactly as before, got {vorbis_err:?}"
     );
 

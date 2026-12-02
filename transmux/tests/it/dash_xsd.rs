@@ -1,6 +1,5 @@
 #![cfg(feature = "std")]
 
-use broadcast_core::timescale::Timescale;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,10 +11,7 @@ use transmux::dash::{
 };
 use transmux::ll_dash::UTCTIMING_HTTP_HEAD_2014;
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn fixtures() -> PathBuf {
     test_fixtures::root()
 }
@@ -366,6 +362,7 @@ fn trick_mode_dangling_reference_errors() {
             transmux::Error::TrickModeMainAdaptationSetNotFound {
                 trick_adaptation_set_id: 7,
                 main_adaptation_set_id: 999,
+                ..
             }
         ),
         "got: {err:?}"

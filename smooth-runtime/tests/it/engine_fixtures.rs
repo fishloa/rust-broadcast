@@ -123,6 +123,7 @@ fn av_low_ends_fatally_when_the_fourth_chunk_has_no_fragment() {
         o,
         Output::Fatal(SmoothError::Fragment {
             status: Some(http::StatusCode::NOT_FOUND),
+            ..
         })
     )));
     assert_eq!(

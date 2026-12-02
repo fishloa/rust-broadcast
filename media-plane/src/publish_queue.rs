@@ -152,12 +152,8 @@ mod tests {
     use super::*;
     use crate::trunk::{ArchiveOverrun, Trunk, TrunkConfig};
     use broadcast_core::stage;
-    use core::num::NonZeroUsize;
 
-    fn nz(n: usize) -> NonZeroUsize {
-        NonZeroUsize::new(n).expect("non-zero")
-    }
-
+    use test_harness::values::nz;
     fn segment(seq: u32) -> SegmentEntry {
         SegmentEntry::new(
             vec![0u8; 4],

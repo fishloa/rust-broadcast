@@ -11,12 +11,8 @@
 //! Asserts the decoded fields, a byte-exact round-trip, and that `size`
 //! recomputes to the fixture length.
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
-use broadcast_core::timescale::Timescale;
 use isobmff::emsg::{EmsgBox, EmsgVersion, PresentationTime};
+use test_harness::values::timescale;
 
 fn fixture() -> Vec<u8> {
     test_fixtures::read("scte35/scte35-emsg-v0.bin")

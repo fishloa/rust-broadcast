@@ -8,14 +8,10 @@
 //! workspace-guards.
 
 use broadcast_core::Serialize;
-use broadcast_core::timescale::Timescale;
 use isobmff::sample_groups::ProducerReferenceTimeBox;
 use isobmff::{MediaHeaderBox, MovieHeaderBox, TrackHeaderBox, TrackId};
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 const OVER_U32: u64 = 0x1_0000_0000;
 
 fn serialize<T: Serialize>(t: &T) -> Result<Vec<u8>, T::Error> {

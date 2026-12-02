@@ -63,12 +63,7 @@ fn cenc_under_another_prefix_parses() {
 #[test]
 fn wrong_root_namespace_is_rejected() {
     let err = parse(r#"<MPD xmlns="urn:evil" profiles="p"/>"#).unwrap_err();
-    assert_eq!(
-        err,
-        MpdError::NotMpd {
-            found: "MPD".to_owned()
-        }
-    );
+    assert_eq!(err, MpdError::not_mpd("MPD".to_owned()));
 }
 
 #[test]

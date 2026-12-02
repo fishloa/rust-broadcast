@@ -10,6 +10,7 @@ pub enum Error {
 
     /// Too few samples provided for the channel count.
     #[error("expected {expected} channels, got {got}")]
+    #[non_exhaustive]
     ChannelMismatch {
         /// Number of channels expected.
         expected: usize,
@@ -28,6 +29,7 @@ pub enum Error {
         crate::MIN_SAMPLE_RATE,
         crate::MAX_SAMPLE_RATE
     )]
+    #[non_exhaustive]
     InvalidSampleRate {
         /// The invalid sample rate requested.
         got: u32,
@@ -40,6 +42,7 @@ pub enum Error {
     /// readings. The caller should either skip, replace, or clamp
     /// such samples before feeding them.
     #[error("non-finite sample at index {index} (channel {channel}): {value}")]
+    #[non_exhaustive]
     NonFiniteSample {
         /// The index of the non-finite sample in the push call.
         index: usize,
@@ -60,6 +63,7 @@ pub enum Error {
     #[error(
         "sample {value} at index {index} (channel {channel}) exceeds the measurable magnitude {max}"
     )]
+    #[non_exhaustive]
     SampleTooLoud {
         /// The index of the sample in the push call.
         index: usize,
@@ -70,6 +74,14 @@ pub enum Error {
         /// The meter's largest accepted magnitude.
         max: f64,
     },
+}
+
+impl Error {
+    /// Builds [`Self::InvalidSampleRate`].
+    #[must_use]
+    pub fn invalid_sample_rate(got: u32) -> Self {
+        Self::InvalidSampleRate { got }
+    }
 }
 
 /// Result type for loudness operations.

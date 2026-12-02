@@ -2,16 +2,12 @@
 //! track's `tfdt` continuing across fragments.
 
 use broadcast_core::stage::{Instant, Stage};
-use broadcast_core::timescale::Timescale;
 use transmux::ir::CodecConfig;
 use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::pipeline::{Sample, TrackSpec};
 use transmux::{CmafMuxStage, FragmentCut, TrackId};
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn aac_spec() -> TrackSpec {
     TrackSpec::new(
         TrackId::new(1),

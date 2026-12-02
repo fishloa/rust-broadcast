@@ -839,9 +839,7 @@ fn drive(url: &str, data: &[u8]) {
                 if let Some(conn) = conn {
                     session.on_closed(
                         conn,
-                        Some(TransportError::Other {
-                            reason: "reset".to_string(),
-                        }),
+                        Some(TransportError::other("reset".to_string())),
                         Instant::from_micros(now),
                     );
                     watch.host_closed(conn);
@@ -989,9 +987,8 @@ fn drive_rtsp(url: &str, data: &[u8]) {
             }
             4 => {
                 if let Some(conn) = conn {
-                    let error = (second % 2 == 0).then(|| TransportError::Other {
-                        reason: "reset".to_string(),
-                    });
+                    let error =
+                        (second % 2 == 0).then(|| TransportError::other("reset".to_string()));
                     session.on_closed(conn, error, Instant::from_micros(now));
                     watch.live.remove(&conn);
                 }
@@ -1130,9 +1127,8 @@ fn drive_datagram(url: &str, data: &[u8]) {
             }
             6 => {
                 if let Some(c) = conn {
-                    let error = (second % 2 == 0).then(|| TransportError::Other {
-                        reason: "reset".to_string(),
-                    });
+                    let error =
+                        (second % 2 == 0).then(|| TransportError::other("reset".to_string()));
                     session.on_closed(c, error, Instant::from_micros(now));
                     watch.live.remove(&c);
                 }
@@ -1206,9 +1202,7 @@ fn drive_ts_http(data: &[u8]) {
                 if let Some(conn) = conn {
                     session.on_closed(
                         conn,
-                        Some(TransportError::Other {
-                            reason: "reset".to_string(),
-                        }),
+                        Some(TransportError::other("reset".to_string())),
                         Instant::from_micros(now),
                     );
                     watch.host_closed(conn);

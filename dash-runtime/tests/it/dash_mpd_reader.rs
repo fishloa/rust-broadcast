@@ -2,15 +2,11 @@
 //! the SegmentTemplate each level merges in, and how an empty BaseURL drops
 //! out of the chain. Ported from transmux's second reader (issue #2340).
 
-use broadcast_core::timescale::Timescale;
-
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
 use broadcast_dash::PresentationType;
 use broadcast_dash::inherit::SegmentInfo;
 use broadcast_dash::inherit::effective_common;
 use broadcast_dash::inherit::resolve_segment_info;
+use test_harness::values::timescale;
 
 const NS: &str = "urn:mpeg:dash:schema:mpd:2011";
 

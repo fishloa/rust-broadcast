@@ -136,7 +136,7 @@ fn arbitrary_short_inputs_do_not_reserve() {
     let all_ones = vec![0xFFu8; 16];
     assert_eq!(
         AtmosFrame::parse(&all_ones).err(),
-        Some(Error::PlexUnrepresentable { field: "ElementID" }),
+        Some(Error::plex_unrepresentable("ElementID")),
         "an all-ones body must fail, not accept an escaped Plex count"
     );
     for len in 0..64usize {

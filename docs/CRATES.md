@@ -171,7 +171,7 @@ The stable floor every wire crate builds on: the symmetric `Parse<'a>` / `ParseP
 - **Cargo description:** Frozen wire-format contract for the rust-broadcast crates: symmetric Parse/Serialize traits, checked field-width helpers, MSB-first bit I/O, reserved-bit fields, media timescales, the shared error kinds and the CENC scheme identity. no_std + alloc.
 - **Version (in-tree):** 0.1.0 · **Status:** internal, `publish = false` · **`no_std` proven in CI:** no · **Layer:** 0
 - **Depends on (workspace):** none
-- **Used by (workspace):** 65 workspace crates
+- **Used by (workspace):** 64 workspace crates
 - **Links:** [README](../broadcast-core/README.md) · [CHANGELOG](../broadcast-core/CHANGELOG.md)
 
 #### broadcast-codec
@@ -347,7 +347,7 @@ Scrambles and descrambles TS packet payloads with an 8-byte control word. There 
 - **Standards:** DVB-CSA2 (no public normative specification; validated against libdvbcsa known-answer vectors)
 - **Cargo description:** DVB Common Scrambling Algorithm (CSA2) — pure-Rust, with an optional bitsliced 64-payload batch fast path, validated against libdvbcsa known-answer vectors.
 - **Version (in-tree):** 0.9.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 3
-- **Depends on (workspace):** [`broadcast-core`](#broadcast-core), [`mpeg-ts`](#mpeg-ts)
+- **Depends on (workspace):** [`mpeg-ts`](#mpeg-ts)
 - **Used by (workspace):** none
 - **Links:** [README](../dvb-csa/README.md) · [CHANGELOG](../dvb-csa/CHANGELOG.md) · [crates.io](https://crates.io/crates/dvb-csa) · [docs.rs](https://docs.rs/dvb-csa)
 

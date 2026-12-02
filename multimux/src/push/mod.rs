@@ -885,10 +885,7 @@ mod tests {
         fn close(&mut self) {}
     }
 
-    fn nz(n: usize) -> std::num::NonZeroUsize {
-        std::num::NonZeroUsize::new(n).unwrap()
-    }
-
+    use test_harness::values::nz;
     /// With every `Trunk` listener slot already held, `drive_push` must not
     /// starve sibling tasks on a `current_thread` runtime.
     ///

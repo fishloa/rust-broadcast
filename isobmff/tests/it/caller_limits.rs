@@ -91,7 +91,7 @@ fn the_zero_width_trun_allowance_is_the_callers() {
         ..test_harness::isobmff_limits()
     };
     let err = run(&patched, small).expect_err("a one-sample allowance refuses the run");
-    assert_eq!(err, Error::ZeroWidthTrunBudgetExceeded { limit: 1 });
+    assert_eq!(err, Error::zero_width_trun_budget_exceeded(1));
 }
 
 fn seek_after_tracks(bytes: &[u8], limits: Limits) -> Result<(), Error> {
@@ -129,9 +129,7 @@ fn the_number_of_remembered_indexes_is_the_callers() {
     };
     assert_eq!(
         seek_after_tracks(&bytes, none),
-        Err(Error::NoIndex {
-            track: TrackId::new(1)
-        }),
+        Err(Error::no_index(TrackId::new(1))),
         "a reader told to remember no index cannot seek through one"
     );
 }

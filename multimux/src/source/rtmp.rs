@@ -1037,14 +1037,11 @@ pub(crate) async fn run_rtmp_with_clock(
 }
 #[cfg(test)]
 mod tests {
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("a non-zero timescale")
-    }
-
     use super::*;
-    use broadcast_core::timescale::Timescale;
+
     use media_plane::ts_session::test_support::{handshake, trunk_config};
     use rtmp_runtime::server::ServerSession;
+    use test_harness::values::timescale;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
     use transmux::pipeline::CodecConfig;

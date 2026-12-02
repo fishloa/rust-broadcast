@@ -46,9 +46,7 @@ fn trunk() -> Arc<Trunk> {
 /// A Trunk whose timed ring holds `timed` samples: a content test passes the
 /// stream's own sample count, so no sample can be evicted before it drains.
 fn trunk_sized(timed: usize) -> Arc<Trunk> {
-    fn nz(n: usize) -> std::num::NonZeroUsize {
-        std::num::NonZeroUsize::new(n).unwrap()
-    }
+    use test_harness::values::nz;
     Trunk::new(
         test_harness::plane::trunk_config()
             .with_timed_capacity(nz(timed))
@@ -158,7 +156,7 @@ fn unsupported_fixtures_yield_distinct_format_errors() {
     // Mxf → unsupported-format error naming Mxf.
     let (format, detail) = probe_fixture("fixtures/mxf/op1a-mpeg2-pcm.mxf");
     match select_demuxer(format, detail) {
-        Err(FileReaderError::UnsupportedFormat { format: f }) => {
+        Err(FileReaderError::UnsupportedFormat { format: f, .. }) => {
             assert_eq!(
                 f, "Mxf",
                 "Mxf must be named by the unsupported-format error"
@@ -170,7 +168,7 @@ fn unsupported_fixtures_yield_distinct_format_errors() {
     // Wav → unsupported-format error naming Wav.
     let (format, detail) = probe_fixture("fixtures/audio/pcm-s16le.wav");
     match select_demuxer(format, detail) {
-        Err(FileReaderError::UnsupportedFormat { format: f }) => {
+        Err(FileReaderError::UnsupportedFormat { format: f, .. }) => {
             assert_eq!(
                 f, "Wav",
                 "Wav must be named by the unsupported-format error"
@@ -182,7 +180,7 @@ fn unsupported_fixtures_yield_distinct_format_errors() {
     // ADTS AAC → unsupported-format error naming AdtsAac.
     let (format, detail) = probe_fixture("fixtures/audio/aac.adts");
     match select_demuxer(format, detail) {
-        Err(FileReaderError::UnsupportedFormat { format: f }) => {
+        Err(FileReaderError::UnsupportedFormat { format: f, .. }) => {
             assert_eq!(
                 f, "AdtsAac",
                 "AdtsAac must be named by the unsupported-format error"
@@ -583,6 +581,7 @@ async fn empty_file_is_reported_as_too_short_to_identify() {
         Err(FileReaderError::FileTooShortToIdentify {
             need_at_least,
             file_bytes,
+            ..
         }) => {
             assert_eq!(file_bytes, 0, "the fixture is a 0-byte file");
             assert!(need_at_least > 0, "the probe must ask for a real minimum");
@@ -1033,7 +1032,7 @@ async fn a_ts_file_replaced_by_an_mp4_between_passes_fails_with_file_changed_con
         .expect("the reader must notice the replacement at the next pass, not loop forever")
         .expect("the reader task must not panic");
     match outcome {
-        Err(FileReaderError::FileChangedContainer { path }) => {
+        Err(FileReaderError::FileChangedContainer { path, .. }) => {
             assert_eq!(path, live, "the error must name the changed path");
         }
         other => {

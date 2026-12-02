@@ -5,6 +5,7 @@
 
 #[cfg(test)]
 use hls_runtime::server::DEFAULT_TRACK_ID;
+#[cfg(test)]
 use jiff::Timestamp;
 use std::sync::Arc;
 #[cfg(test)]
@@ -65,8 +66,8 @@ fn render_ll_dash_mpd(route: &RouteHandle) -> Option<String> {
 
 /// Render the LL-DASH MPD for `route` with an explicit `origin` for
 /// `availabilityStartTime`, so a test can freeze the wall-clock value.
-#[doc(hidden)]
-pub fn render_ll_dash_mpd_at(route: &RouteHandle, origin: Timestamp) -> Option<String> {
+#[cfg(test)]
+pub(crate) fn render_ll_dash_mpd_at(route: &RouteHandle, origin: Timestamp) -> Option<String> {
     crate::output::dash::render_ll_dash_mpd_at(route, origin)
 }
 

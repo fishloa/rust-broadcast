@@ -609,10 +609,10 @@ fn any_table_section_serialize_unknown_copies_raw_and_other_is_rejected() {
     assert_eq!(other.serialized_len(), 0);
     assert_eq!(
         other.try_to_bytes(),
-        Err(dvb_si::Error::ValueOutOfRange {
-            field: "AnyTableSection::Other",
-            reason: "type-erased custom table section has no serializer",
-        })
+        Err(dvb_si::Error::value_out_of_range(
+            "AnyTableSection::Other",
+            "type-erased custom table section has no serializer"
+        ))
     );
 }
 

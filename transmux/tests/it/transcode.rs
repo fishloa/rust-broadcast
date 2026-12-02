@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use broadcast_codec::{
     AudioFrame, AudioParameters, AudioSamples, ChannelLayout, CodecError, CodecId, CodecParameters,
-    Decoder, Encoder, Frame, Packet, SampleLayout, Timescale,
+    Decoder, Encoder, Frame, Packet, SampleLayout,
 };
 use broadcast_core::Serialize;
 use broadcast_core::stage::{Instant, Stage};
@@ -46,10 +46,7 @@ const OUTPUT_TIMESCALE: u32 = 1_000;
 /// `AudioSpecificConfig` for AAC LC, 48 kHz, mono (ISO/IEC 14496-3 §1.6.2.1).
 const OUTPUT_ASC: [u8; 2] = [0x11, 0x88];
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn rate(value: u32) -> NonZeroU32 {
     NonZeroU32::new(value).expect("a non-zero rate")
 }
@@ -622,7 +619,7 @@ fn a_source_update_that_restates_the_decoder_is_absorbed_and_a_change_is_refused
     assert!(
         matches!(
             err,
-            transmux::Error::TranscodeSourceChanged { track } if track == spec.track_id
+            transmux::Error::TranscodeSourceChanged { track, .. } if track == spec.track_id
         ),
         "the refusal names the track, got {err:?}"
     );
@@ -730,7 +727,7 @@ fn an_encoder_error_carries_the_track() {
         }
     }
     let err = err.expect("the encoder refuses every frame");
-    let transmux::Error::Transcode { track, source } = err else {
+    let transmux::Error::Transcode { track, source, .. } = err else {
         panic!("a codec error is `Transcode`, got {err:?}");
     };
     assert_eq!(track, spec.track_id, "the error names the track");
@@ -824,7 +821,7 @@ fn the_pre_announcement_window_is_the_callers_cap() {
     }
     let err = err.expect("the cap is hit before the encoder reports parameters");
     assert!(
-        matches!(err, transmux::Error::TranscodePendingLimit { limit: 1 }),
+        matches!(err, transmux::Error::TranscodePendingLimit { limit: 1, .. }),
         "the cap is the caller's, got {err:?}"
     );
 }

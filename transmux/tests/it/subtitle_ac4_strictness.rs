@@ -25,7 +25,6 @@
 //! reused here to get a real `avcC` config for the single-track skip test
 //! without hand-fabricating one).
 
-use broadcast_core::timescale::Timescale;
 use std::fs;
 use test_fixtures::vectors::DAC4_ORACLE;
 use test_harness::collect::CollectedSelectExt;
@@ -37,10 +36,7 @@ use test_harness::collect::{Collected as Media, CollectedTrack as Track};
 use transmux::pipeline::{CodecConfig, SubtitleFormat, build_init_segment};
 use transmux::{Sample, TrackSpec};
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn fixture(name: &str) -> Vec<u8> {
     let path = test_fixtures::path(&format!("mp4/cmaf-av-subtitle/{name}"));
     fs::read(&path).unwrap_or_else(|e| panic!("read fixture {}: {e}", path.display()))

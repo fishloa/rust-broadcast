@@ -2,7 +2,6 @@
 //! MPD, and a live `Window(n)` log that keeps exactly its window and moves the
 //! rendered MPD as new segments slide it.
 
-use broadcast_core::timescale::Timescale;
 use core::num::NonZeroUsize;
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
 use transmux::dash::DashPackager;
@@ -10,10 +9,7 @@ use transmux::ir::{CodecConfig, Sample, TrackId, TrackSpec};
 use transmux::mux_stage::TrackPart;
 use transmux::segment_log::{LogCapacity, SegmentSummaryLog};
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 /// An AAC track spec at `timescale` (the same config the MPD golden was
 /// rendered from on `origin/main`).
 fn aac_spec(id: u32, timescale_value: u32) -> TrackSpec {

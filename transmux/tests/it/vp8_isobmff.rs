@@ -105,11 +105,17 @@ fn vorbis_stays_refused_with_a_typed_error() {
     let source = webm(VORBIS_FIXTURE);
     assert!(matches!(
         crate::cmaf::package(&source),
-        Err(transmux::Error::UnsupportedCodec { codec: "Vorbis" })
+        Err(transmux::Error::UnsupportedCodec {
+            codec: "Vorbis",
+            ..
+        })
     ));
     assert!(matches!(
         test_harness::collect::plan_from_media(&source),
-        Err(transmux::Error::UnsupportedCodec { codec: "Vorbis" })
+        Err(transmux::Error::UnsupportedCodec {
+            codec: "Vorbis",
+            ..
+        })
     ));
 }
 
@@ -186,7 +192,7 @@ fn carriages_without_a_vp8_mapping_refuse_with_a_typed_error() {
     assert!(
         matches!(
             smooth,
-            Err(transmux::Error::UnsupportedSmoothCodec { codec: "VP8" })
+            Err(transmux::Error::UnsupportedSmoothCodec { codec: "VP8", .. })
         ),
         "{smooth:?}"
     );

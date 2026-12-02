@@ -10,7 +10,6 @@
 //! it comes out as `inf`. Either way the old code handed the value to
 //! `DecimalSeconds::new` and panicked.
 
-use broadcast_core::timescale::Timescale;
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 use isobmff::frag_offsets::FragmentSampleRange;
 use isobmff::nalu_types::{AvcPps, AvcSps};
@@ -20,10 +19,7 @@ use transmux::ir::SampleTiming;
 use transmux::media::HlsPackager;
 use transmux::pipeline::{CodecConfig, Sample, TrackSpec};
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn avc_spec() -> TrackSpec {
     let record = AVCDecoderConfigurationRecord {
         configuration_version: 1,
@@ -114,7 +110,7 @@ fn a_composition_offset_past_i32_is_a_typed_range_error_naming_the_offset() {
     .expect("valid sample");
     assert!(matches!(
         sample.composition_offset(),
-        Err(transmux::Error::CompositionOffsetRange { offset }) if offset == i64::from(i32::MAX) + 1
+        Err(transmux::Error::CompositionOffsetRange { offset, .. }) if offset == i64::from(i32::MAX) + 1
     ));
 }
 

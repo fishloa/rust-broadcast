@@ -90,15 +90,15 @@ impl Refusal {
             (Refusal::Ts(want), CliError::Transmux(Error::UnsupportedTsCodec { codec, .. })) => {
                 codec == want
             }
-            (Refusal::Mkv(want), CliError::Transmux(Error::UnsupportedMkvCodec { codec })) => {
+            (Refusal::Mkv(want), CliError::Transmux(Error::UnsupportedMkvCodec { codec, .. })) => {
                 codec == want
             }
-            (Refusal::Flv(want), CliError::Flv(FlvError::UnsupportedCodec { codec })) => {
+            (Refusal::Flv(want), CliError::Flv(FlvError::UnsupportedCodec { codec, .. })) => {
                 codec == want
             }
             (
                 Refusal::Smooth(want),
-                CliError::Transmux(Error::UnsupportedSmoothCodec { codec }),
+                CliError::Transmux(Error::UnsupportedSmoothCodec { codec, .. }),
             ) => codec == want,
             _ => false,
         }

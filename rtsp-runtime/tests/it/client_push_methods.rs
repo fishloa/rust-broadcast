@@ -144,7 +144,7 @@ async fn a_stalled_interleaved_send_times_out_at_the_write_bound() {
     .expect("the stalled send must fail at the write bound, not hang")
     .expect_err("the stalled send must fail at the write bound");
     assert!(
-        matches!(err, rtsp_runtime::Error::Timeout { what: "write" }),
+        matches!(err, rtsp_runtime::Error::Timeout { what: "write", .. }),
         "got {err:?}"
     );
 }
@@ -364,7 +364,8 @@ async fn a_454_keepalive_response_is_surfaced_not_discarded() {
         matches!(
             err,
             rtsp_runtime::Error::SessionNotFound {
-                method: rtsp_runtime::Method::GetParameter
+                method: rtsp_runtime::Method::GetParameter,
+                ..
             }
         ),
         "a 454 to the keepalive must surface as SessionNotFound(GetParameter), got {err:?}"
@@ -922,7 +923,7 @@ async fn start_play_rejects_a_server_reusing_an_interleaved_channel() {
         .expect_err("collision");
     assert!(matches!(
         err,
-        rtsp_runtime::Error::InterleavedChannelCollision { channel: 0 }
+        rtsp_runtime::Error::InterleavedChannelCollision { channel: 0, .. }
     ));
 }
 

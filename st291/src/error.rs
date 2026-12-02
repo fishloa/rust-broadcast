@@ -46,6 +46,7 @@ pub enum Error {
     /// `user_data_words.len()` does not equal the expected UDW count
     /// (`data_count & 0xFF`); serializing would zero-fill or truncate.
     #[error("inconsistent user_data_words length: have {have}, need {need} (data_count & 0xFF)")]
+    #[non_exhaustive]
     InconsistentUdwLength {
         /// Actual `user_data_words.len()`.
         have: usize,
@@ -63,6 +64,7 @@ pub enum Error {
     #[error(
         "Data_Count {stored:#05X} does not match the {derived:#05X} its user data words derive"
     )]
+    #[non_exhaustive]
     DataCountMismatch {
         /// The `Data_Count` word actually stored in the packet.
         stored: u16,
@@ -80,6 +82,7 @@ pub enum Error {
     /// current `did`/`sdid`/`data_count`/`user_data_words` (see
     /// `private/specs-verified/smpte/st291/anc_packet_291.md` "Checksum_Word computation").
     #[error("Checksum_Word mismatch: stored {stored:#05X}, computed {computed:#05X}")]
+    #[non_exhaustive]
     ChecksumMismatch {
         /// The `Checksum_Word` actually stored in the content.
         stored: u16,
@@ -91,6 +94,7 @@ pub enum Error {
     /// word whose `b8` is not the even parity of `b7..b0` or whose `b9` is
     /// not `NOT b8` (ST 291-1:2011 §6.1, §6.2, §6.5).
     #[error("{what} word {word:#05X} has wrong ST 291-1 parity bits (b8 even parity, b9 = NOT b8)")]
+    #[non_exhaustive]
     ParityMismatch {
         /// Which word (`"DID"`, `"SDID"` or `"Data_Count"`).
         what: &'static str,

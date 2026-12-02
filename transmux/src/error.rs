@@ -29,6 +29,7 @@ pub enum Error {
 
     /// Box size was declared as 1 (triggers largesize) but fewer than 8 bytes available.
     #[error("largesize indicated but buffer too short: need {need}, have {have}")]
+    #[non_exhaustive]
     LargesizeBufferTooShort {
         /// Bytes required for largesize.
         need: usize,
@@ -38,6 +39,7 @@ pub enum Error {
 
     /// Box type was 'uuid' but fewer than the required 16 bytes of usertype available.
     #[error("uuid box indicated but buffer too short: need {need}, have {have}")]
+    #[non_exhaustive]
     UuidBufferTooShort {
         /// Bytes required for usertype.
         need: usize,
@@ -47,6 +49,7 @@ pub enum Error {
 
     /// A box claimed a size smaller than its header, which is impossible.
     #[error("box size {size} is smaller than header ({header_size} bytes)")]
+    #[non_exhaustive]
     BoxSizeUnderflow {
         /// Declared size.
         size: u64,
@@ -66,6 +69,7 @@ pub enum Error {
     /// WRMHEADER; the string is the writer's message.
     #[cfg(feature = "std")]
     #[error("WRMHEADER write failed: {message}")]
+    #[non_exhaustive]
     Wrmheader {
         /// The writer's message.
         message: String,
@@ -95,6 +99,7 @@ pub enum Error {
 
     /// A box did not carry the four-CC the parser expected.
     #[error("unexpected box: expected {expected}")]
+    #[non_exhaustive]
     UnexpectedBox {
         /// The four-CC (or description) the parser required.
         expected: &'static str,
@@ -113,6 +118,7 @@ pub enum Error {
     #[error(
         "repackage: a time window held more than {limit} bytes before its lower edge reached a keyframe"
     )]
+    #[non_exhaustive]
     RepackageWindowHoldExceeded {
         /// The caller's cap, in bytes.
         limit: u64,
@@ -121,6 +127,7 @@ pub enum Error {
     /// A [`RebaseStage`](crate::rebase::RebaseStage) built with an exact
     /// origin was fed a sample of a track the origin does not name.
     #[error("rebase: no origin was supplied for track {track}")]
+    #[non_exhaustive]
     RebaseMissingOrigin {
         /// The track whose first sample arrived without an origin.
         track: TrackId,
@@ -129,6 +136,7 @@ pub enum Error {
     /// A [`RebaseStage`](crate::rebase::RebaseStage) start window buffered
     /// more than its caller-supplied byte cap before it could name an origin.
     #[error("rebase: start window exceeded its {cap}-byte cap")]
+    #[non_exhaustive]
     RebaseWindowOverflow {
         /// The caller's `max_bytes` cap.
         cap: u64,
@@ -137,6 +145,7 @@ pub enum Error {
     /// A [`RebaseStage`](crate::rebase::RebaseStage) was fed a sample of a
     /// track it has not been told the timescale of.
     #[error("rebase: no track announcement for track {track}")]
+    #[non_exhaustive]
     RebaseUnannouncedTrack {
         /// The unannounced track.
         track: TrackId,
@@ -145,6 +154,7 @@ pub enum Error {
     /// An [`InterleaveStage`](crate::mux_stage::InterleaveStage) was fed a
     /// sample of a track it was never told about.
     #[error("interleave: no track announcement for track {track}")]
+    #[non_exhaustive]
     InterleaveUnannouncedTrack {
         /// The unannounced track.
         track: TrackId,
@@ -155,6 +165,7 @@ pub enum Error {
     /// set. Raise the cap with
     /// the `hold_limit` of [`MuxChain::new`](crate::mux_stage::MuxChain::new).
     #[error("a transform held more than {limit} bytes before the track set settled")]
+    #[non_exhaustive]
     TransformHoldExceeded {
         /// The caller's cap, in bytes.
         limit: u64,
@@ -165,6 +176,7 @@ pub enum Error {
     /// error is carried whole, naming the track it happened on.
     #[cfg(feature = "codec")]
     #[error("transcode: track {track}: {source}")]
+    #[non_exhaustive]
     Transcode {
         /// The track being transcoded.
         track: TrackId,
@@ -179,6 +191,7 @@ pub enum Error {
     /// description cannot state, or the reverse. Never guessed.
     #[cfg(feature = "codec")]
     #[error("transcode: {what} cannot be expressed across the codec seam")]
+    #[non_exhaustive]
     TranscodeUnrepresentable {
         /// What could not be carried.
         what: &'static str,
@@ -189,6 +202,7 @@ pub enum Error {
     /// track could be announced for its output.
     #[cfg(feature = "codec")]
     #[error("transcode: the encoder reported no parameters by end of stream for track {track}")]
+    #[non_exhaustive]
     TranscodeNoParameters {
         /// The track being transcoded.
         track: TrackId,
@@ -204,6 +218,7 @@ pub enum Error {
     #[error(
         "transcode: the source re-announced track {track} with parameters the decoder was not built for"
     )]
+    #[non_exhaustive]
     TranscodeSourceChanged {
         /// The re-announced track.
         track: TrackId,
@@ -215,6 +230,7 @@ pub enum Error {
     /// the `pending_limit` of [`TranscodeStage::new`](crate::transcode::TranscodeStage::new).
     #[cfg(feature = "codec")]
     #[error("transcode: held more than {limit} bytes before the encoder reported its parameters")]
+    #[non_exhaustive]
     TranscodePendingLimit {
         /// The caller's cap, in bytes.
         limit: u64,
@@ -223,6 +239,7 @@ pub enum Error {
     /// A [`RebaseStage`](crate::rebase::RebaseStage) start window chose an
     /// origin later than a sample it was then asked to rebase.
     #[error("rebase: sample {dts} of track {track} precedes the origin {origin}")]
+    #[non_exhaustive]
     RebaseBeforeOrigin {
         /// The track of the sample.
         track: TrackId,
@@ -236,6 +253,7 @@ pub enum Error {
     /// caller-supplied cap of bytes within one GOP while waiting for the next
     /// sync sample to snap a plan-less splice to.
     #[error("splice: held more than {cap} bytes of one GOP waiting for a sync point")]
+    #[non_exhaustive]
     SpliceGopOverflow {
         /// The caller's `max_gop_bytes` cap.
         cap: u64,
@@ -249,6 +267,7 @@ pub enum Error {
         "progressive plan mismatch for track {track} sample {index}: {what} {got}, \
          planned {planned}"
     )]
+    #[non_exhaustive]
     PlanMismatch {
         /// The track of the mismatched sample.
         track: TrackId,
@@ -280,6 +299,7 @@ pub enum Error {
         "supplied range {got_offset}+{got_len} does not match the requested \
          {expected_offset}+{expected_len}"
     )]
+    #[non_exhaustive]
     InputRangeMismatch {
         /// Offset the stage asked for.
         expected_offset: u64,
@@ -299,6 +319,7 @@ pub enum Error {
     /// A sample's composition offset (PTS - DTS) does not fit the signed
     /// 32-bit wire field `trun` declares.
     #[error("sample composition offset {offset} does not fit the 32-bit field")]
+    #[non_exhaustive]
     CompositionOffsetRange {
         /// The over-range offset.
         offset: i64,
@@ -315,6 +336,7 @@ pub enum Error {
         "trun sample_count with no per-sample fields exceeds the zero-width trun allowance \
          ({limit}, aggregate per moof)"
     )]
+    #[non_exhaustive]
     ZeroWidthTrunBudgetExceeded {
         /// The aggregate allowance (`isobmff::Limits::max_zero_width_trun_samples`).
         limit: usize,
@@ -336,6 +358,7 @@ pub enum Error {
         "sample data budget exceeded: resolved sample bytes exceed the {limit}-byte allowance \
          (overlapping chunks, runs or fragments?)"
     )]
+    #[non_exhaustive]
     SampleDataBudgetExceeded {
         /// The aggregate allowance for this run, in bytes.
         limit: u64,
@@ -350,6 +373,7 @@ pub enum Error {
     /// [`isobmff::Limits::max_fragment_bytes`], so the writer refused the push
     /// before the buffer grew.
     #[error("fragment exceeds the configured limit of {limit} bytes")]
+    #[non_exhaustive]
     FragmentTooLarge {
         /// The cap it exceeded.
         limit: u64,
@@ -359,6 +383,7 @@ pub enum Error {
     /// carriage in this crate (e.g. the WebM-native Vorbis codec, which
     /// is carried in the IR for `{WebM} → IR → {WebM}` and inspection only).
     #[error("codec {codec} has no ISOBMFF/fMP4 carriage in this crate")]
+    #[non_exhaustive]
     UnsupportedCodec {
         /// The codec name (e.g. `"Vorbis"`).
         codec: &'static str,
@@ -373,6 +398,7 @@ pub enum Error {
     /// audio stream `0xE0` — inside the video range — so the muxer refuses
     /// rather than mislabelling the stream (`TsMuxStage` output, audit r05-W22).
     #[error("too many {family} elementary streams: {max} is the stream_id family limit")]
+    #[non_exhaustive]
     TooManyElementaryStreams {
         /// The `stream_id` family that overflowed (`"video"` or `"audio"`).
         family: &'static str,
@@ -392,6 +418,7 @@ pub enum Error {
     /// content protected under a scheme the manifest does not advertise
     /// (encrypt).
     #[error("CENC scheme '{scheme}' has no cipher implementation in this crate")]
+    #[non_exhaustive]
     UnsupportedCencScheme {
         /// The scheme that could not be applied.
         scheme: broadcast_core::CencScheme,
@@ -401,6 +428,7 @@ pub enum Error {
     /// [`CencDecryptStage`](crate::cenc_decrypt::CencDecryptStage) was fed a
     /// sample of a track it has not been told about.
     #[error("cenc: no track announcement for track {track}")]
+    #[non_exhaustive]
     CencUnannouncedTrack {
         /// The unannounced track.
         track: TrackId,
@@ -409,6 +437,7 @@ pub enum Error {
     /// An [`IvGen::Explicit`](crate::cenc_encrypt::IvGen::Explicit) list has
     /// no IV left for this sample.
     #[error("cenc: track {track}: {message}")]
+    #[non_exhaustive]
     CencIvList {
         /// The track whose sample needed an IV.
         track: TrackId,
@@ -419,6 +448,7 @@ pub enum Error {
     /// A sample's CENC auxiliary information does not match its track's
     /// `tenc` per-sample IV size, so decrypting it would use the wrong IV.
     #[error("cenc: track {track}: sample IV is {sample} bytes but tenc states {tenc}")]
+    #[non_exhaustive]
     CencIvSizeMismatch {
         /// The track whose sample disagrees.
         track: TrackId,
@@ -430,6 +460,7 @@ pub enum Error {
 
     /// A sample of a protected track carries no CENC auxiliary information.
     #[error("cenc: track {track}: a protected sample carries no auxiliary information")]
+    #[non_exhaustive]
     CencMissingSampleProtection {
         /// The track whose sample is missing its IV.
         track: TrackId,
@@ -437,6 +468,7 @@ pub enum Error {
 
     /// A sample of a cleartext track carries CENC auxiliary information.
     #[error("cenc: track {track}: a cleartext track's sample carries auxiliary information")]
+    #[non_exhaustive]
     CencUnexpectedSampleProtection {
         /// The track whose sample carries unexpected protection.
         track: TrackId,
@@ -446,6 +478,7 @@ pub enum Error {
     /// Nothing is emitted for it: the track was announced as decrypted, so
     /// passing the sample on would present ciphertext as clear.
     #[error("cenc: track {track}: no content key for key id {kid:02x?}")]
+    #[non_exhaustive]
     CencKeyNotFound {
         /// The track whose sample names the key.
         track: TrackId,
@@ -457,6 +490,7 @@ pub enum Error {
     /// stage that cannot state that key per sample, so the output would carry
     /// the wrong protection signalling.
     #[error("cenc: track {track}: {stage} cannot carry a sample's seig key group")]
+    #[non_exhaustive]
     KeyRotationNotCarried {
         /// The track whose sample names a `seig` group.
         track: TrackId,
@@ -471,6 +505,7 @@ pub enum Error {
     /// (that variant's message names the ISOBMFF/fMP4 carriage this variant is
     /// not about).
     #[error("codec {codec} has no Matroska CodecID mapping in this crate")]
+    #[non_exhaustive]
     UnsupportedMkvCodec {
         /// The codec name (e.g. `"VVC"`, `"FLAC"`, `"Subtitle"`).
         codec: &'static str,
@@ -482,6 +517,7 @@ pub enum Error {
     #[error(
         "codec {codec} has no Smooth Streaming carriage in this crate (only H.264, AAC-LC and stpp/wvtt subtitles)"
     )]
+    #[non_exhaustive]
     UnsupportedSmoothCodec {
         /// The codec name (e.g. `"HEVC"`, `"AC-3"`).
         codec: &'static str,
@@ -492,6 +528,7 @@ pub enum Error {
     /// refused track's codec and `reason` why no carriage exists for it (an
     /// unpublished draft is not implemented; VP9 has no defined carriage).
     #[error("codec {codec} cannot be carried in an MPEG-2 transport stream: {reason}")]
+    #[non_exhaustive]
     UnsupportedTsCodec {
         /// The codec name, as [`CodecConfig::name`](crate::pipeline::CodecConfig::name) renders it.
         codec: &'static str,
@@ -525,6 +562,7 @@ pub enum Error {
     /// reconstruct), the track is rejected rather than silently dropped, so
     /// the caller learns *which* sample entry it was.
     #[error("sample entry '{fourcc}' has no CodecConfig reconstruction in this crate")]
+    #[non_exhaustive]
     UnsupportedSampleEntry {
         /// The rejected sample entry's four-CC, decoded lossily as text (a
         /// FourCC is nominally ASCII but not guaranteed for an unrecognised
@@ -543,6 +581,7 @@ pub enum Error {
     /// map it with [`DataIdentityMap`](crate::DataIdentityMap) or pre-filter it
     /// out rather than have it silently vanish from the output.
     #[error("track {track}: data identity {have} cannot be carried by a {want} muxer")]
+    #[non_exhaustive]
     DataIdentityMismatch {
         /// The offending track's [`TrackSpec::track_id`](crate::pipeline::TrackSpec::track_id).
         track: TrackId,
@@ -564,6 +603,7 @@ pub enum Error {
         "cannot CMAF-mux track {track_id} (subtitle format {format}): \
          CodecConfig::Subtitle has no ISOBMFF re-mux sample entry in this crate yet"
     )]
+    #[non_exhaustive]
     UnmuxableSubtitleTrack {
         /// The offending track's [`TrackSpec::track_id`](crate::pipeline::TrackSpec::track_id).
         track_id: TrackId,
@@ -582,6 +622,7 @@ pub enum Error {
     /// resync at the next natural boundary) or treat this as a recoverable
     /// per-connection error, at its discretion.
     #[error("{what} buffer exceeded its {cap}-byte cap and was dropped")]
+    #[non_exhaustive]
     BufferCapExceeded {
         /// Human-readable name of the buffer that overflowed.
         what: &'static str,
@@ -635,6 +676,7 @@ pub enum Error {
         "trick-mode AdaptationSet {trick_adaptation_set_id} references \
          unknown main AdaptationSet {main_adaptation_set_id}"
     )]
+    #[non_exhaustive]
     TrickModeMainAdaptationSetNotFound {
         /// The `@id` of the trick-mode `AdaptationSet`.
         trick_adaptation_set_id: u32,
@@ -647,6 +689,44 @@ pub enum Error {
 // variants with a direct counterpart are mapped onto this crate's existing
 // ones, so a caller that matches `BufferTooShort`/`InvalidValue` keeps its
 // meaning; an error this crate has no counterpart for stays wrapped.
+impl Error {
+    /// Builds [`Self::RepackageWindowHoldExceeded`].
+    #[must_use]
+    pub fn repackage_window_hold_exceeded(limit: u64) -> Self {
+        Self::RepackageWindowHoldExceeded { limit }
+    }
+
+    /// Builds [`Self::LargesizeBufferTooShort`].
+    #[must_use]
+    pub fn largesize_buffer_too_short(need: usize, have: usize) -> Self {
+        Self::LargesizeBufferTooShort { need, have }
+    }
+
+    /// Builds [`Self::TrickModeMainAdaptationSetNotFound`].
+    #[must_use]
+    pub fn trick_mode_main_adaptation_set_not_found(
+        trick_adaptation_set_id: u32,
+        main_adaptation_set_id: u32,
+    ) -> Self {
+        Self::TrickModeMainAdaptationSetNotFound {
+            trick_adaptation_set_id,
+            main_adaptation_set_id,
+        }
+    }
+
+    /// Builds [`Self::UnexpectedBox`].
+    #[must_use]
+    pub fn unexpected_box(expected: &'static str) -> Self {
+        Self::UnexpectedBox { expected }
+    }
+
+    /// Builds [`Self::BoxSizeUnderflow`].
+    #[must_use]
+    pub fn box_size_underflow(size: u64, header_size: usize) -> Self {
+        Self::BoxSizeUnderflow { size, header_size }
+    }
+}
+
 impl From<broadcast_bitstream::Error> for Error {
     fn from(e: broadcast_bitstream::Error) -> Self {
         use broadcast_bitstream::Error as B;
@@ -671,24 +751,24 @@ impl From<isobmff::Error> for Error {
         use isobmff::Error as I;
         match e {
             I::BufferTooShort(v) => Error::BufferTooShort(v),
-            I::LargesizeBufferTooShort { need, have } => {
+            I::LargesizeBufferTooShort { need, have, .. } => {
                 Error::LargesizeBufferTooShort { need, have }
             }
-            I::UuidBufferTooShort { need, have } => Error::UuidBufferTooShort { need, have },
-            I::BoxSizeUnderflow { size, header_size } => {
-                Error::BoxSizeUnderflow { size, header_size }
-            }
+            I::UuidBufferTooShort { need, have, .. } => Error::UuidBufferTooShort { need, have },
+            I::BoxSizeUnderflow {
+                size, header_size, ..
+            } => Error::BoxSizeUnderflow { size, header_size },
             I::OutputBufferTooSmall(v) => Error::OutputBufferTooSmall(v),
             I::InvalidValue(v) => Error::InvalidValue(v),
             I::InvalidField(v) => Error::InvalidField(v),
-            I::UnexpectedBox { expected } => Error::UnexpectedBox { expected },
+            I::UnexpectedBox { expected, .. } => Error::UnexpectedBox { expected },
             I::InvalidInput(s) => Error::InvalidInput(s),
-            I::ZeroWidthTrunBudgetExceeded { limit } => {
+            I::ZeroWidthTrunBudgetExceeded { limit, .. } => {
                 Error::ZeroWidthTrunBudgetExceeded { limit }
             }
-            I::SampleDataBudgetExceeded { limit } => Error::SampleDataBudgetExceeded { limit },
+            I::SampleDataBudgetExceeded { limit, .. } => Error::SampleDataBudgetExceeded { limit },
             I::LimitExceeded(exceeded) => Error::LimitExceeded(exceeded),
-            I::FragmentTooLarge { limit } => Error::FragmentTooLarge { limit },
+            I::FragmentTooLarge { limit, .. } => Error::FragmentTooLarge { limit },
             I::MoovAfterMdatForwardOnly => {
                 Error::UnsupportedFeature("moov after mdat over a forward-only source")
             }
@@ -699,12 +779,12 @@ impl From<isobmff::Error> for Error {
             I::FieldOverflow(v) => Error::FieldOverflow(v),
             I::UnsupportedFeature(s) => Error::UnsupportedFeature(s),
             I::UnsupportedVersion(v) => Error::EmsgSerialize(I::UnsupportedVersion(v)),
-            I::NotEmsg { found } => Error::EmsgSerialize(I::NotEmsg { found }),
-            I::InvalidSize { size, reason } => {
-                Error::EmsgSerialize(I::InvalidSize { size, reason })
+            I::NotEmsg { found, .. } => Error::EmsgSerialize(I::not_emsg(found)),
+            I::InvalidSize { size, reason, .. } => {
+                Error::EmsgSerialize(I::invalid_size(size, reason))
             }
-            I::InvalidString { field, reason } => {
-                Error::EmsgSerialize(I::InvalidString { field, reason })
+            I::InvalidString { field, reason, .. } => {
+                Error::EmsgSerialize(I::invalid_string(field, reason))
             }
             I::LayoutMismatch { .. } => Error::InvalidInput(
                 "a recorded fragment layout disagrees with the samples it describes",

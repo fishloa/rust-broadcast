@@ -26,10 +26,7 @@ use transmux::{Sample, TrackSpec};
 
 // ── Fixtures / oracle ───────────────────────────────────────────────────────
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn fixtures_dir() -> PathBuf {
     test_fixtures::path("ts")
 }
@@ -924,7 +921,8 @@ fn a_window_hold_past_the_callers_cap_is_a_typed_error() {
     assert!(matches!(
         result,
         Err(transmux::Error::RepackageWindowHoldExceeded {
-            limit: TINY_WINDOW_HOLD_BYTES
+            limit: TINY_WINDOW_HOLD_BYTES,
+            ..
         })
     ));
 }

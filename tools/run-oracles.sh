@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Runs every external-oracle suite with each REQUIRE flag set and fails when a
 # suite skipped for want of a tool. An oracle that skips proves nothing, so a
-# `SKIP` line in the output is a failure here (the soak opt-ins and the one
-# ffmpeg-build property in `allowed_skip` are the only exceptions).
+# `SKIP` line in the output is a failure here. The soak opt-ins are allowed in
+# both modes; the macOS-only `mediastreamvalidator` skips are allowed in `ci`
+# only, where no such tool can exist; the Homebrew ffmpeg's missing `dash` demuxer is allowed in `local` only, because the Ubuntu one has it and `ci` must exercise it. Only cargo's own exit status marks a suite
+# failed, so an expected-panic test that passed is never misread.
 #
 # Usage: tools/run-oracles.sh [ci|local]
 #   ci     the lane the `oracles` job in ci.yml runs on a Linux runner
@@ -18,7 +20,7 @@ case "$mode" in ci | local) ;; *) echo "usage: $0 [ci|local]" >&2; exit 2 ;; esa
 export REQUIRE_EXTERNAL_TOOLS=1 REQUIRE_FFPROBE=1 REQUIRE_FFMPEG=1 REQUIRE_TSDUCK=1
 export SRT_REQUIRE_LIBSRT=1 MULTIMUX_ALLOW_ORACLE_SKIP=
 
-tools=(ffprobe ffmpeg MP4Box mp4dump mp4decrypt tsp tsanalyze srt-live-transmit)
+tools=(ffprobe ffmpeg MP4Box mp4dump mp4decrypt tsp tsanalyze srt-live-transmit xmllint)
 [ "$mode" = local ] && tools+=(mediastreamvalidator)
 missing=()
 for t in "${tools[@]}"; do command -v "$t" >/dev/null 2>&1 || missing+=("$t"); done
@@ -27,7 +29,13 @@ if [ "${#missing[@]}" -gt 0 ]; then
   exit 1
 fi
 
-allowed_skip='RUST_BROADCAST_SOAK|has no .?dash.? demuxer'
+allowed_skip='RUST_BROADCAST_SOAK'
+if [ "$mode" = ci ]; then
+  allowed_skip="$allowed_skip|mediastreamvalidator"
+else
+  allowed_skip="$allowed_skip|has no .?dash.? demuxer"
+fi
+skip_pattern='(^|[[:space:]:])SKIP(PED)?([[:space:]:]|$)'
 
 log_dir="$(mktemp -d "${TMPDIR:-/tmp}/run-oracles.XXXXXX")"
 failed=0
@@ -42,14 +50,14 @@ suite() {
     tail -n 3 "$log"
   else
     cat "$log"
-    echo "run-oracles: suite $name FAILED" >&2
+    echo "run-oracles: suite $name FAILED (cargo test exit status; see $log)" >&2
     failed=1
   fi
   local hits
-  hits="$(grep -E 'SKIP' "$log" | grep -Ev "$allowed_skip" || true)"
+  hits="$(grep -nE "$skip_pattern" "$log" | grep -Ev '^[0-9]+:test ' | grep -Ev "$allowed_skip" || true)"
   if [ -n "$hits" ]; then
-    echo "$hits" >&2
-    echo "run-oracles: suite $name skipped an oracle" >&2
+    echo "$hits" | sed "s|^|run-oracles: $name $log:|" >&2
+    echo "run-oracles: suite $name skipped an oracle (lines above)" >&2
     skipped=1
   fi
   echo "::endgroup::"

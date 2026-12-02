@@ -2,18 +2,13 @@
 //! Separate audio renditions in the origin's multivariant playlist
 //! (issue #1428 slice 1, RFC 8216bis §4.4.6.1-§4.4.6.2).
 
-use std::num::NonZeroUsize;
-
 use broadcast_hls::MasterPlaylist;
 use hls_runtime::server::{
     AudioRenditionDecl, HlsMasterError, HlsOrigin, HlsOriginBuildError, HlsOriginConfig,
 };
 use media_plane::trunk::Trunk;
 
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("non-zero")
-}
-
+use test_harness::values::nz;
 fn config() -> HlsOriginConfig {
     let trunk = Trunk::new(
         test_harness::plane::trunk_config()

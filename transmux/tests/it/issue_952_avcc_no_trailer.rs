@@ -14,7 +14,6 @@
 //!
 //! This test must FAIL on pre-fix code with `tracks=0, skipped=1`.
 
-use broadcast_core::timescale::Timescale;
 use broadcast_core::{Parse, Serialize};
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 use isobmff::nalu_types::{AvcPps, AvcSps};
@@ -22,10 +21,7 @@ use isobmff::{MovieBox, StblChild};
 use transmux::TrackId;
 use transmux::pipeline::{CodecConfig, TrackSpec, build_init_segment};
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn fixture_bytes() -> Vec<u8> {
     let mut buf = test_fixtures::read("scte35/dash/v300/init.mp4");
     buf.extend_from_slice(&test_fixtures::read("scte35/dash/v300/3.m4s"));

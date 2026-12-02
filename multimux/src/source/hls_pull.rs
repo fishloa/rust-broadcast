@@ -177,7 +177,7 @@ mod tests {
     use media_plane::ingress::{HandshakePolicy, ProgramId};
     use media_plane::trunk::{SampleCursorItem, TrunkConfig};
     use std::collections::HashMap;
-    use std::num::NonZeroUsize;
+
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
@@ -187,10 +187,7 @@ mod tests {
     use transmux::ll_hls::LlHlsSegmenter;
     use transmux::pipeline::Sample;
 
-    fn nz(n: usize) -> NonZeroUsize {
-        NonZeroUsize::new(n).expect("test capacity must be non-zero")
-    }
-
+    use test_harness::values::nz;
     /// W14d: a resource whose fetch fails with a permanent **auth** error
     /// (401/403) must fail the session immediately, not retry 8 times with
     /// backoff (which would only delay the reconnect).

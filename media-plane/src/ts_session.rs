@@ -2110,7 +2110,7 @@ mod tests {
         let mut session = TsIngestSession::new(crate::ts_session::test_support::session_limits(
             test_harness::collect::ts_limits(),
         ));
-        session.push_demux_error(transmux::Error::LargesizeBufferTooShort { need: 8, have: 0 });
+        session.push_demux_error(transmux::Error::largesize_buffer_too_short(8, 0));
         let errors = session.take_reader_errors();
         assert_eq!(errors.len(), 1);
         assert!(matches!(

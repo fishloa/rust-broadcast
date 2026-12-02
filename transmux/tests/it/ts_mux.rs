@@ -15,7 +15,6 @@ use crate::ts_psi::{
     first_section, parse_pat, parse_pmt, payload_offset, pid_of, pusi_of, split_lp,
 };
 use broadcast_core::Serialize;
-use broadcast_core::timescale::Timescale;
 use mpeg_ts::ts::TsPacket;
 use test_fixtures::process::tool_available;
 use test_harness::collect::Collected as Media;
@@ -23,10 +22,7 @@ use transmux::TrackId;
 use transmux::ir::DataIdentity;
 use transmux::pipeline::CodecConfig;
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 // ── Fixture + pipeline ───────────────────────────────────────────────────────
 
 fn load_ts() -> Vec<u8> {
@@ -448,7 +444,7 @@ fn oversized_audio_sample_is_rejected_not_clamped() {
 
     let err = ts_mux_stage::try_mux_with(&media, Some(transmux::DEFAULT_PSI_INTERVAL)).unwrap_err();
     match err {
-        transmux::Error::BufferCapExceeded { what, cap } => {
+        transmux::Error::BufferCapExceeded { what, cap, .. } => {
             assert_eq!(what, "PES_packet_length");
             assert_eq!(cap, 65_535);
         }
@@ -645,7 +641,7 @@ fn too_many_elementary_streams_is_refused() {
     )
     .unwrap_err();
     match err {
-        transmux::Error::TooManyElementaryStreams { family, max } => {
+        transmux::Error::TooManyElementaryStreams { family, max, .. } => {
             assert_eq!(family, "video");
             assert_eq!(max, 16);
         }
@@ -661,7 +657,7 @@ fn too_many_elementary_streams_is_refused() {
     )
     .unwrap_err();
     match err {
-        transmux::Error::TooManyElementaryStreams { family, max } => {
+        transmux::Error::TooManyElementaryStreams { family, max, .. } => {
             assert_eq!(family, "audio");
             assert_eq!(max, 32);
         }

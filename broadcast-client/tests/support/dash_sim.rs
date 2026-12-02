@@ -514,9 +514,7 @@ impl DashSim {
             }
             Answer::TransportError => self.session.on_closed(
                 conn,
-                Some(TransportError::Other {
-                    reason: "reset".to_string(),
-                }),
+                Some(TransportError::other("reset".to_string())),
                 ts(now),
             ),
             Answer::ResetMid(body) => {
@@ -531,9 +529,7 @@ impl DashSim {
                 }
                 self.session.on_closed(
                     conn,
-                    Some(TransportError::Other {
-                        reason: "reset".to_string(),
-                    }),
+                    Some(TransportError::other("reset".to_string())),
                     ts(now),
                 );
             }
@@ -600,13 +596,8 @@ impl DashSim {
             Answer::ClosedTwice(inner) => {
                 self.respond(conn, *inner);
                 self.session.on_closed(conn, None, ts(now));
-                self.session.on_closed(
-                    conn,
-                    Some(TransportError::Other {
-                        reason: "x".to_string(),
-                    }),
-                    ts(now),
-                );
+                self.session
+                    .on_closed(conn, Some(TransportError::other("x".to_string())), ts(now));
             }
             Answer::Hang | Answer::Late(..) => {}
         }

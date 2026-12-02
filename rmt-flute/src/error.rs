@@ -25,6 +25,7 @@ pub enum Error {
     UnsupportedVersion(#[from] broadcast_core::error::UnsupportedVersion),
     /// A header-extension was malformed (bad HET/HEL or truncated content).
     #[error("invalid header extension: {reason}")]
+    #[non_exhaustive]
     InvalidExtension {
         /// Why the extension is invalid.
         reason: &'static str,
@@ -32,10 +33,19 @@ pub enum Error {
     /// A length field (`HDR_LEN` / `hdr_len`) was inconsistent with the bytes
     /// the parser computed from the flags / fixed fields.
     #[error("inconsistent length {length}: {reason}")]
+    #[non_exhaustive]
     InconsistentLength {
         /// The length field value (in 32-bit words).
         length: u8,
         /// Why it is inconsistent.
         reason: &'static str,
     },
+}
+
+impl Error {
+    /// Builds [`Self::InconsistentLength`].
+    #[must_use]
+    pub fn inconsistent_length(length: u8, reason: &'static str) -> Self {
+        Self::InconsistentLength { length, reason }
+    }
 }

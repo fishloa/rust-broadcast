@@ -1263,7 +1263,6 @@ dependencies = [
 name = "dvb-csa"
 version = "0.9.0"
 dependencies = [
- "broadcast-core",
  "criterion",
  "mpeg-ts",
  "subtle",
@@ -1321,7 +1320,6 @@ name = "dvb-stream"
 version = "0.11.0"
 dependencies = [
  "broadcast-common",
- "broadcast-core",
  "broadcast-net",
  "bytes",
  "dvb-si",
@@ -2564,7 +2562,6 @@ dependencies = [
  "broadcast-core",
  "bytes",
  "dvb-si",
- "isobmff",
  "serde",
  "test-alloc",
  "test-fixtures",

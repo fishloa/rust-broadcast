@@ -13,11 +13,8 @@ use test_harness::file_playout::ParsedTrack as Track;
 use test_harness::file_playout::*;
 use transmux::{DemuxEvent, Sample, TrackId, TrackSpec};
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
+use test_harness::values::timescale;
 
 /// Demux a real TS fixture into a `ParsedFile`.
 fn demux_fixture() -> ParsedFile {
@@ -591,6 +588,7 @@ fn probe_and_demux_reports_a_too_short_file() {
         FileReaderError::FileTooShortToIdentify {
             need_at_least,
             file_bytes,
+            ..
         } => {
             assert_eq!(file_bytes, 3);
             assert!(need_at_least > 3, "need {need_at_least} must exceed 3");
@@ -622,7 +620,7 @@ fn probe_and_demux_reports_an_ambiguous_probe() {
         .err()
         .expect("the tie cannot demux")
     {
-        FileReaderError::AmbiguousProbe { candidates } => {
+        FileReaderError::AmbiguousProbe { candidates, .. } => {
             assert!(
                 candidates.iter().any(|c| c == "MpegTs"),
                 "the TS candidate must be named, got {candidates:?}"

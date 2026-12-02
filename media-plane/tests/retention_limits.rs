@@ -49,10 +49,7 @@ fn one_second_past_the_cap_is_refused_with_its_labels() {
         .expect("a window past the cap is refused");
     assert_eq!(
         err,
-        RetentionConfigError::ColdWindowTooLong {
-            cold_window: over,
-            max: Duration::from_secs(2_592_000),
-        }
+        RetentionConfigError::cold_window_too_long(over, Duration::from_secs(2_592_000))
     );
     assert_eq!(err.name(), "cold window too long");
     assert_eq!(

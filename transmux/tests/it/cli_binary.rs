@@ -459,7 +459,7 @@ fn ffprobe_dash_demuxer_availability_is_reported() {
     let listing = String::from_utf8_lossy(&demuxers.stdout);
     let has_dash = listing.lines().any(|l| {
         let mut it = l.split_whitespace();
-        matches!(it.next(), Some(t) if t == "D") && matches!(it.nth(1), Some(n) if n == "dash")
+        matches!(it.next(), Some(t) if t == "D") && matches!(it.next(), Some(n) if n == "dash")
     });
 
     if !has_dash {

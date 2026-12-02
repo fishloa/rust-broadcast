@@ -450,13 +450,10 @@ fn test_limits() -> AudioFollowerLimits {
 
 #[cfg(test)]
 mod part_target_tests {
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("a non-zero timescale")
-    }
-
     use super::part_target_for_frame_ms;
-    use broadcast_core::timescale::Timescale;
+
     use std::time::Duration;
+    use test_harness::values::timescale;
 
     /// Whole milliseconds as the part target the follower is configured with.
     fn ms(v: u64) -> Duration {

@@ -258,15 +258,16 @@ impl SampleAspectRatio {
     /// to be relatively prime already; a non-reduced wire pair is kept as
     /// signalled in [`AspectRatioIdc::ExtendedSar`] and only reduced here.
     pub fn reduced(&self) -> Self {
-        let (mut a, mut b) = (self.width(), self.height());
-        while b != 0 {
-            (a, b) = (b, a % b);
-        }
-        // `a` is the gcd of two non-zero values, so non-zero.
-        let g = a.max(1);
+        let g = broadcast_core::units::gcd(u64::from(self.width()), u64::from(self.height()));
+        let reduce = |side: u16, fallback: NonZeroU16| {
+            u16::try_from(u64::from(side) / g)
+                .ok()
+                .and_then(NonZeroU16::new)
+                .unwrap_or(fallback)
+        };
         Self {
-            width: NonZeroU16::new(self.width() / g).unwrap_or(self.width),
-            height: NonZeroU16::new(self.height() / g).unwrap_or(self.height),
+            width: reduce(self.width(), self.width),
+            height: reduce(self.height(), self.height),
         }
     }
 }

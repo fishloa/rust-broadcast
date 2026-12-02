@@ -764,11 +764,13 @@ const PRUNE_TARGET_DURATION: Duration = Duration::from_secs(1);
 fn family_error(error: FamilyError) -> MultimuxError {
     match error {
         FamilyError::Name(error) => config_error(error),
-        FamilyError::List { root, source } => MultimuxError::ArchiveList {
+        FamilyError::List { root, source, .. } => MultimuxError::ArchiveList {
             root: root.to_string_lossy().into_owned(),
             source,
         },
-        FamilyError::Read { archive, source } => MultimuxError::ArchiveRead { archive, source },
+        FamilyError::Read {
+            archive, source, ..
+        } => MultimuxError::ArchiveRead { archive, source },
         _ => MultimuxError::ConfigInvalid {
             field: ConfigField::Dvr,
             reason: error.to_string(),

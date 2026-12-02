@@ -325,7 +325,7 @@ impl WindowHold {
         }
         self.held_bytes = self.held_bytes.saturating_add(sample.data.len() as u64);
         if self.filter.is_none() && self.held_bytes > self.limit {
-            return Err(Error::RepackageWindowHoldExceeded { limit: self.limit });
+            return Err(Error::repackage_window_hold_exceeded(self.limit));
         }
         self.held.push((track, sample));
         Ok(())

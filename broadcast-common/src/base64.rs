@@ -13,6 +13,7 @@ use alloc::vec::Vec;
 pub enum Base64DecodeError {
     /// A byte outside the alphabet, or misplaced padding or trailing input.
     #[error("invalid base64 byte {byte:#04x} at offset {offset}")]
+    #[non_exhaustive]
     InvalidByte {
         /// Byte offset in the input.
         offset: usize,
@@ -21,12 +22,14 @@ pub enum Base64DecodeError {
     },
     /// The input holds a number of alphabet symbols no encoding produces.
     #[error("invalid base64 length: {symbols} symbol(s)")]
+    #[non_exhaustive]
     InvalidLength {
         /// Alphabet symbols in the input.
         symbols: usize,
     },
     /// The last symbol carries non-zero bits beyond the encoded data.
     #[error("invalid base64 last symbol {symbol:#04x} at offset {offset}")]
+    #[non_exhaustive]
     InvalidLastSymbol {
         /// Byte offset in the input.
         offset: usize,

@@ -395,7 +395,7 @@ fn a_file_with_more_fragments_than_the_limit_is_a_typed_error() {
     }
     assert_eq!(
         drive_scan(Fmp4Scan::new(four.len() as u64, limit), &four),
-        Err(RecoverError::TooManyFragments { limit })
+        Err(RecoverError::too_many_fragments(limit))
     );
     let mut three = init.clone();
     for _ in 0..3 {
@@ -429,7 +429,7 @@ fn a_file_of_tiny_boxes_cannot_grow_the_result_past_the_limit() {
             _ => panic!("unknown scan step"),
         }
     };
-    assert_eq!(outcome, Err(RecoverError::TooManyFragments { limit }));
+    assert_eq!(outcome, Err(RecoverError::too_many_fragments(limit)));
     let init_boxes = 2;
     assert!(
         needs <= limit + init_boxes + 2,

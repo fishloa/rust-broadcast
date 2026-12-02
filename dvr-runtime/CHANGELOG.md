@@ -8,6 +8,10 @@ All notable changes to this crate are documented here. The format follows
 
 ### Breaking
 
+- `DvrConfig::media_ext` is removed: nothing used it; read the container's extension from `ArchiveContainer`.
+
+### Breaking
+
 - `ProgrammeService::new(service_id, change_queue_cap, section_gate_capacity, resync)` takes the programme-change queue cap that `dvb_si::epg::PRESENT_CHANGE_QUEUE_CAP` used to fix at 16 (#4560).
 
 - `ArchiveConfig::new` takes `max_playlist_bytes` (the ceiling that rolls a period and bounds a read), `fs::CacheLimits::new` takes the `broadcast_hls::limits::Limits` a period playlist is read under, and `read::parse_period_playlist` takes those limits: `broadcast-hls` no longer holds a default (#4489).
@@ -59,6 +63,7 @@ All notable changes to this crate are documented here. The format follows
   header to read and `supply` answers it, so a caller seeks over the payloads
   and recovery never holds the period file (#4057).
 - `FsRecorder`/`RecorderSlot::{needs_poll, retry_at}`, `ArchiveWriter::{on_tick, on_item}` and the read-side segment `new`/`start` take and carry `broadcast_core::stage::Instant` (the type `broadcast_common::stage::Timestamp` became when `Stage` moved to `broadcast-core`) for the host's monotonic clock reading, not a `broadcast_common::stage::Timestamp`. Migration: import `Instant` from `broadcast_core::stage` (the constructors, `ZERO` and arithmetic are the same) (#4485, #4513).
+- Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
 
 ### Added
 

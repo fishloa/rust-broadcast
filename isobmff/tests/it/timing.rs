@@ -9,7 +9,6 @@
 //! Each parsed box is serialised back and compared byte-for-byte with the
 //! original box body (excluding the 8-byte box header).
 
-use broadcast_core::timescale::Timescale;
 use broadcast_core::{Parse, Serialize};
 use isobmff::BoxIter;
 use isobmff::timing::{
@@ -17,10 +16,7 @@ use isobmff::timing::{
     TimeToSampleBox, TrackFragmentRandomAccessBox,
 };
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 /// Navigate a container hierarchy by following child boxes with the given
 /// four-CC sequence. Returns the body of the final box in the chain.
 fn enter_chain<'a>(data: &'a [u8], types: &[&[u8; 4]]) -> &'a [u8] {

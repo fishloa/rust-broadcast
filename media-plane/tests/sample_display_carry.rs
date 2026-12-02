@@ -9,7 +9,6 @@
 
 #![cfg(feature = "std")]
 
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use broadcast_bitstream::facts::AspectRatioIdc;
@@ -18,10 +17,7 @@ use media_plane::{RetentionClass, SampleCursorItem, Trunk};
 use transmux::ir::{DisplayGeometry, DisplayInfo};
 use transmux::{Sample, TrackId};
 
-fn nz(v: usize) -> NonZeroUsize {
-    NonZeroUsize::new(v).expect("non-zero")
-}
-
+use test_harness::values::nz;
 fn info(width: u32, aspect_ratio: AspectRatioIdc) -> Arc<DisplayInfo> {
     Arc::new(DisplayInfo::new(Some(DisplayGeometry::new(
         width,

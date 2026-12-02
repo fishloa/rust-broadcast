@@ -56,10 +56,7 @@ macro_rules! assert_floor {
             set_section_length(&mut short, declared as u16);
             assert_eq!(
                 <$ty>::parse(&short).unwrap_err(),
-                Error::SectionLengthOverflow {
-                    declared,
-                    available: bytes.len() - 3,
-                },
+                Error::section_length_overflow(declared, bytes.len() - 3),
                 "section_length {declared} (below the floor)"
             );
         }

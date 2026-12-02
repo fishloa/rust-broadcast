@@ -26,6 +26,7 @@ pub enum Error {
     /// A trusted-proxy entry was not an IP address or CIDR block (see
     /// [`crate::TrustedProxy`]) — a setup-time error.
     #[error("invalid trusted proxy {input:?}: {kind}")]
+    #[non_exhaustive]
     InvalidTrustedProxy {
         /// The offending input.
         input: String,
@@ -38,6 +39,7 @@ pub enum Error {
     /// returned from request verification. The `kid` is included since this
     /// is a config-diagnostic error, not an attacker-facing one.
     #[error("signed-url key {kid:?} has a {actual}-byte secret, must be at least {min} bytes")]
+    #[non_exhaustive]
     SignedUrlKeyTooShort {
         /// The offending key's id.
         kid: String,
@@ -54,6 +56,7 @@ pub enum Error {
     /// reason into the same [`crate::AuthResult::Unauthorized`] (see that
     /// module's docs).
     #[error("signed-url keyset has no key with kid {kid:?}")]
+    #[non_exhaustive]
     UnknownSignedUrlKeyId {
         /// The key id the keyset has no secret for.
         kid: String,
@@ -62,6 +65,7 @@ pub enum Error {
     /// A parameter that RFC 6750 (or `resource_metadata`) says MUST NOT repeat
     /// appeared twice in one challenge.
     #[error("duplicate parameter {name:?}")]
+    #[non_exhaustive]
     DuplicateParameter {
         /// The offending parameter name (canonical, lower-cased).
         name: String,
@@ -78,6 +82,7 @@ pub enum Error {
 
     /// More challenges than the `max_challenges` given to [`crate::parse_challenges`] were supplied.
     #[error("more than {max} challenges")]
+    #[non_exhaustive]
     TooManyChallenges {
         /// The cap.
         max: usize,
@@ -100,6 +105,14 @@ pub enum Error {
     /// component (`"username"` / `"password"`) could not be removed.
     #[error("failed to strip {0} from URL")]
     UserinfoNotRemovable(&'static str),
+}
+
+impl Error {
+    /// Builds [`Self::DuplicateParameter`].
+    #[must_use]
+    pub fn duplicate_parameter(name: String) -> Self {
+        Self::DuplicateParameter { name }
+    }
 }
 
 /// Underlying error returned by the `http-auth` crate (a diagnostic string).

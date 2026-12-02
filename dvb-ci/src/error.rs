@@ -15,6 +15,7 @@ pub enum Error {
     OutputBufferTooSmall(#[from] broadcast_core::error::OutputBufferTooSmall),
     /// An object's 3-byte `apdu_tag` did not match the expected value.
     #[error("unexpected apdu_tag: got {got:#08X}, expected {expected:#08X} ({what})")]
+    #[non_exhaustive]
     UnexpectedApduTag {
         /// The tag read from the wire (24-bit, in the low 3 bytes).
         got: u32,
@@ -25,6 +26,7 @@ pub enum Error {
     },
     /// A 1-byte `spdu_tag` did not match the expected value.
     #[error("unexpected spdu_tag: got {got:#04X}, expected {expected:#04X} ({what})")]
+    #[non_exhaustive]
     UnexpectedSpduTag {
         /// The tag read from the wire.
         got: u8,
@@ -35,6 +37,7 @@ pub enum Error {
     },
     /// A 1-byte `tpdu_tag` did not match the expected value.
     #[error("unexpected tpdu_tag: got {got:#04X}, expected {expected:#04X} ({what})")]
+    #[non_exhaustive]
     UnexpectedTpduTag {
         /// The tag read from the wire.
         got: u8,
@@ -57,6 +60,7 @@ pub enum Error {
     LengthMismatch(#[from] broadcast_core::error::LengthMismatch),
     /// A fixed-shape object had a body length the spec does not allow.
     #[error("invalid object body for {what}: {reason}")]
+    #[non_exhaustive]
     InvalidObject {
         /// The object being parsed.
         what: &'static str,
@@ -66,8 +70,21 @@ pub enum Error {
     /// A `resource_identifier()` did not map to any CI-extension resource that
     /// [`crate::ci_ext::CiExtApdu`] can dispatch.
     #[error("unknown CI-extension resource: {resource_id:#010X}")]
+    #[non_exhaustive]
     UnknownResource {
         /// The 32-bit `resource_identifier()`.
         resource_id: u32,
     },
+}
+
+impl Error {
+    /// Builds [`Self::UnexpectedTpduTag`].
+    #[must_use]
+    pub fn unexpected_tpdu_tag(got: u8, expected: u8, what: &'static str) -> Self {
+        Self::UnexpectedTpduTag {
+            got,
+            expected,
+            what,
+        }
+    }
 }

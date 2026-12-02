@@ -128,21 +128,21 @@ fn unknown_scheme_and_unknown_params_preserved() {
 /// RFC 6750 §3.
 fn duplicate_realm_rejected() {
     let err = first_err(&[r#"Bearer realm="a", realm="b""#]);
-    assert!(matches!(err, Error::DuplicateParameter { name } if name == "realm"));
+    assert!(matches!(err, Error::DuplicateParameter { name, .. } if name == "realm"));
 }
 
 #[test]
 /// RFC 6750 §3.
 fn duplicate_scope_rejected() {
     let err = first_err(&[r#"Bearer scope="a", scope="b""#]);
-    assert!(matches!(err, Error::DuplicateParameter { name } if name == "scope"));
+    assert!(matches!(err, Error::DuplicateParameter { name, .. } if name == "scope"));
 }
 
 #[test]
 /// RFC 6750 §3.
 fn duplicate_error_rejected() {
     let err = first_err(&[r#"Bearer error="invalid_token", error="invalid_request""#]);
-    assert!(matches!(err, Error::DuplicateParameter { name } if name == "error"));
+    assert!(matches!(err, Error::DuplicateParameter { name, .. } if name == "error"));
 }
 
 #[test]
@@ -150,7 +150,7 @@ fn duplicate_error_rejected() {
 fn duplicate_resource_metadata_rejected() {
     let err =
         first_err(&[r#"Bearer resource_metadata="https://a/b", resource_metadata="https://c/d""#]);
-    assert!(matches!(err, Error::DuplicateParameter { name } if name == "resource_metadata"));
+    assert!(matches!(err, Error::DuplicateParameter { name, .. } if name == "resource_metadata"));
 }
 
 #[test]
@@ -241,7 +241,7 @@ fn bad_challenge_does_not_discard_valid_ones() {
     assert_eq!(parsed.challenges[1].scheme, Scheme::Digest);
     assert!(matches!(
         parsed.errors.as_slice(),
-        [Error::DuplicateParameter { name }] if name == "realm"
+        [Error::DuplicateParameter { name, .. }] if name == "realm"
     ));
 }
 
@@ -266,7 +266,7 @@ fn challenge_count_is_capped() {
     assert_eq!(parsed.challenges.len(), 16);
     assert!(matches!(
         parsed.errors.as_slice(),
-        [Error::TooManyChallenges { max: 16 }]
+        [Error::TooManyChallenges { max: 16, .. }]
     ));
     assert_eq!(parse_challenges(&refs[..16], 16).errors.len(), 0);
 }

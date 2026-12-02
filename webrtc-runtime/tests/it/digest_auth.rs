@@ -229,9 +229,7 @@ fn a_digest_client_never_sends_basic() {
         client
             .on_response(unauthorized(&format!("Basic realm=\"{REALM}\"")))
             .unwrap_err(),
-        Error::Unauthorized {
-            cause: AuthFailure::UnsupportedChallenge
-        }
+        Error::unauthorized(AuthFailure::UnsupportedChallenge)
     );
 }
 
@@ -251,9 +249,7 @@ fn a_second_401_after_the_replay_is_a_typed_error() {
         client
             .on_response(unauthorized(&server.challenge()))
             .unwrap_err(),
-        Error::Unauthorized {
-            cause: AuthFailure::Rejected
-        }
+        Error::unauthorized(AuthFailure::Rejected)
     );
     assert_eq!(
         client.state(),
@@ -266,9 +262,7 @@ fn a_second_401_after_the_replay_is_a_typed_error() {
         anonymous
             .on_response(unauthorized(&server.challenge()))
             .unwrap_err(),
-        Error::Unauthorized {
-            cause: AuthFailure::NoCredentials
-        }
+        Error::unauthorized(AuthFailure::NoCredentials)
     );
 }
 
@@ -291,9 +285,7 @@ fn a_cross_origin_session_url_gets_no_credentials() {
         client
             .on_response(unauthorized(&server.challenge()))
             .unwrap_err(),
-        Error::Unauthorized {
-            cause: AuthFailure::CrossOrigin
-        }
+        Error::unauthorized(AuthFailure::CrossOrigin)
     );
 }
 
@@ -327,9 +319,7 @@ fn basic_and_bearer_are_pre_emptive() {
             client
                 .on_response(unauthorized(&server.challenge()))
                 .unwrap_err(),
-            Error::Unauthorized {
-                cause: AuthFailure::Rejected
-            }
+            Error::unauthorized(AuthFailure::Rejected)
         );
         let delete = client.terminate().expect("DELETE");
         assert_eq!(authorization(&delete).as_deref(), Some(expected));
@@ -367,9 +357,7 @@ fn replay_policy_is_the_shared_auth_state_policy() {
                 client
                     .on_response(unauthorized(&format!("{}, stale=true", server.challenge())))
                     .unwrap_err(),
-                Error::Unauthorized {
-                    cause: AuthFailure::Rejected
-                }
+                Error::unauthorized(AuthFailure::Rejected)
             );
         }
     }
@@ -385,8 +373,6 @@ fn replay_policy_is_the_shared_auth_state_policy() {
         client
             .on_response(unauthorized(&server.challenge()))
             .unwrap_err(),
-        Error::Unauthorized {
-            cause: AuthFailure::Rejected
-        }
+        Error::unauthorized(AuthFailure::Rejected)
     );
 }

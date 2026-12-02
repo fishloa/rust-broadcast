@@ -311,9 +311,9 @@ fn rejects_padding_count_exceeding_the_bytes_after_a_csrc_list() {
     bytes[19] = 8;
     assert_eq!(
         RtpPacket::parse(&bytes),
-        Err(Error::InvalidPadding {
-            count: 8,
-            reason: "padding count exceeds the bytes remaining after the header",
-        })
+        Err(Error::invalid_padding(
+            8,
+            "padding count exceeds the bytes remaining after the header"
+        ))
     );
 }

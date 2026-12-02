@@ -12,7 +12,6 @@ use std::collections::BTreeMap;
 use std::io::{Seek, SeekFrom, Write as IoWrite};
 
 use broadcast_core::Parse;
-use broadcast_core::timescale::Timescale;
 use isobmff::init_segment::MovieBox;
 use isobmff::plan::{OwnedPlan, PlanBuilder, PlanSample};
 use isobmff::sample_table::SampleRef;
@@ -31,10 +30,7 @@ fn config(bytes: &[u8], order: SampleOrder) -> ReaderConfig {
         .with_order(order)
 }
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn mib(value: u64) -> usize {
     usize::try_from(value * 1024 * 1024).expect("this host indexes the buffer")
 }
@@ -658,7 +654,7 @@ fn the_append_only_buffer_boundary_is_exact() {
     push_by_track(&plan, &shapes, skew).expect("the cap that covers the skew succeeds");
     let err = push_by_track(&plan, &shapes, skew - 1).expect_err("one byte less must fail");
     assert!(
-        matches!(err, isobmff::Error::ReorderBufferFull { cap } if cap == skew - 1),
+        matches!(err, isobmff::Error::ReorderBufferFull { cap, .. } if cap == skew - 1),
         "expected ReorderBufferFull at {}, got {err:?}",
         skew - 1
     );
@@ -678,7 +674,7 @@ fn the_append_only_buffer_never_grows_past_the_cap() {
     let plan = build_plan(&shapes);
     let err = push_by_track(&plan, &shapes, CAP).expect_err("the cap cannot hold the skew");
     assert!(
-        matches!(err, isobmff::Error::ReorderBufferFull { cap } if cap == CAP),
+        matches!(err, isobmff::Error::ReorderBufferFull { cap, .. } if cap == CAP),
         "expected ReorderBufferFull, got {err:?}"
     );
 }
@@ -714,6 +710,7 @@ fn a_sample_one_byte_short_is_a_plan_mismatch() {
             index,
             planned,
             got,
+            ..
         } => {
             assert_eq!(track, TrackId::new(VIDEO_TRACK));
             assert_eq!((index, planned, got), (0, 10, 9));
@@ -746,7 +743,7 @@ fn a_missing_sample_is_plan_incomplete() {
             .expect("push");
     }
     match writer.finish().unwrap_err() {
-        isobmff::Error::PlanIncomplete { track, missing } => {
+        isobmff::Error::PlanIncomplete { track, missing, .. } => {
             assert_eq!(track, TrackId::new(VIDEO_TRACK));
             assert_eq!(missing, 3);
         }

@@ -89,7 +89,7 @@ fn identity_rejects_short_packet() {
         "engine should reject a short packet"
     );
     match result.unwrap_err() {
-        ts_fix::Error::ShortPacket { len } => assert_eq!(len, 100),
+        ts_fix::Error::ShortPacket { len, .. } => assert_eq!(len, 100),
         other => panic!("unexpected error: {other:?}"),
     }
 }
@@ -117,9 +117,9 @@ fn identity_rejects_bad_sync_byte() {
 /// in v0.2 does not break this match.
 #[test]
 fn error_is_non_exhaustive() {
-    let err = ts_fix::Error::ShortPacket { len: 42 };
+    let err = ts_fix::Error::short_packet(42);
     let _label = match err {
-        ts_fix::Error::ShortPacket { len } => alloc::format!("short:{len}"),
+        ts_fix::Error::ShortPacket { len, .. } => alloc::format!("short:{len}"),
         ts_fix::Error::InvalidSync(e) => alloc::format!("sync:{:#04x}", e.found),
         // Wildcard required because Error is #[non_exhaustive].
         _ => "unknown".to_string(),

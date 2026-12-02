@@ -2057,12 +2057,9 @@ mod tests {
         }
     }
 
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("a non-zero timescale")
-    }
-
     use super::*;
     use crate::webrtc_session::Resource;
+    use test_harness::values::timescale;
     use tokio::net::TcpStream;
 
     /// A well-formed SHA-256 SDP fingerprint (RFC 8122 §5) — the shape

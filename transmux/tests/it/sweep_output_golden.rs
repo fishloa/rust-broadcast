@@ -7,15 +7,11 @@
 #![cfg(feature = "std")]
 
 use crate::ts_mux_stage;
-use broadcast_core::timescale::Timescale;
 use core::time::Duration;
 use test_harness::collect::CollectedSelectExt;
 use transmux::TrackId;
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn fnv1a(bytes: &[u8]) -> u64 {
     const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
     const PRIME: u64 = 0x0000_0100_0000_01b3;

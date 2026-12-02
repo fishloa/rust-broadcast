@@ -1070,10 +1070,6 @@ pub(crate) mod tests {
 
     /// Read a committed real-capture fixture from the workspace `fixtures/`
     /// directory (shared across crates, one level up from this crate root).
-    fn fixture(rel: &str) -> Vec<u8> {
-        test_fixtures::read(rel)
-    }
-
     /// Split `bytes` into fixed-size chunks, simulating UDP datagrams without
     /// opening a socket. The last chunk may be shorter.
     fn chunks(bytes: &[u8], size: usize) -> Vec<&[u8]> {
@@ -1088,7 +1084,7 @@ pub(crate) mod tests {
     /// facts about the fixture.
     #[test]
     fn watches_real_fixture_and_produces_sane_metrics() {
-        let bytes = fixture("ts/m6-single.ts");
+        let bytes = test_fixtures::read("ts/m6-single.ts");
         assert_eq!(
             bytes.len() % TS_PACKET_SIZE,
             0,
@@ -1153,7 +1149,7 @@ pub(crate) mod tests {
     /// and the resync must be visible in the metrics.
     #[test]
     fn misaligned_datagram_resyncs_and_still_counts_packets() {
-        let bytes = fixture("ts/m6-single.ts");
+        let bytes = test_fixtures::read("ts/m6-single.ts");
         let mut misaligned = alloc::vec![0xAAu8; 37];
         misaligned.extend_from_slice(&bytes[..20 * TS_PACKET_SIZE]);
 

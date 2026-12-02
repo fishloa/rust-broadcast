@@ -272,6 +272,7 @@ struct ColdEntry {
 pub enum RetentionConfigError {
     /// `cold_window` is longer than the caller's `max_cold_window`.
     #[error("retention cold_window {cold_window:?} is past the {max:?} cap")]
+    #[non_exhaustive]
     ColdWindowTooLong {
         /// The configured window.
         cold_window: Duration,
@@ -281,6 +282,12 @@ pub enum RetentionConfigError {
 }
 
 impl RetentionConfigError {
+    /// Builds [`Self::ColdWindowTooLong`].
+    #[must_use]
+    pub fn cold_window_too_long(cold_window: Duration, max: Duration) -> Self {
+        Self::ColdWindowTooLong { cold_window, max }
+    }
+
     /// Stable label, for a metric or a log field.
     #[must_use]
     pub fn name(&self) -> &'static str {
@@ -531,7 +538,7 @@ const TEST_MAX_COLD_WINDOW: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 mod tests {
     use super::*;
     use crate::trunk::{NonMonotonicSequenceNumber, TrunkConfig, wait_until_stalled};
-    use std::num::NonZeroUsize;
+
     use std::sync::mpsc;
     use std::thread;
 
@@ -547,10 +554,7 @@ mod tests {
         );
     }
 
-    fn nz(n: usize) -> NonZeroUsize {
-        NonZeroUsize::new(n).expect("test capacity must be non-zero")
-    }
-
+    use test_harness::values::nz;
     fn seqs(raw: &[u32]) -> Vec<SegmentSeq> {
         raw.iter().copied().map(SegmentSeq::new).collect()
     }

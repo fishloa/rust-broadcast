@@ -27,6 +27,7 @@ pub enum SmoothError {
     NoUsableStream,
     /// A stream's chunk timeline could not be enumerated.
     #[error("chunk timeline of stream {stream} is unusable: {reason}")]
+    #[non_exhaustive]
     Timeline {
         /// Index of the stream in the manifest's stream order.
         stream: usize,
@@ -35,12 +36,14 @@ pub enum SmoothError {
     },
     /// A fragment kept failing on a static presentation.
     #[error("fragment fetch failed (status {status:?})")]
+    #[non_exhaustive]
     Fragment {
         /// The final HTTP status, when the failure was an HTTP one.
         status: Option<http::StatusCode>,
     },
     /// A track could not be described or its init segment could not be built.
     #[error("track setup failed: {reason}")]
+    #[non_exhaustive]
     TrackSetup {
         /// The codec-glue error, rendered.
         reason: String,
@@ -48,12 +51,14 @@ pub enum SmoothError {
     /// Fragment bodies held back waiting for a stream to announce its local track id
     /// outgrew `max_held_bytes` with no unannounced stream left to abandon.
     #[error("announcement stalled with {max} bytes of fragments held")]
+    #[non_exhaustive]
     AnnounceStalled {
         /// The configured `max_held_bytes`.
         max: usize,
     },
     /// A fragment body was longer than `max_fragment_bytes`.
     #[error("fragment of stream {stream:?} is {bytes} bytes, past the {max}-byte cap")]
+    #[non_exhaustive]
     FragmentTooLarge {
         /// The stream it belonged to.
         stream: crate::client::StreamId,

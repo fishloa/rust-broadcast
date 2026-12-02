@@ -33,6 +33,7 @@ pub enum Error {
 
     /// The FMT field in an RTPFB packet did not match the expected value.
     #[error("invalid FMT: expected {expected}, got {got}")]
+    #[non_exhaustive]
     InvalidFmt {
         /// The expected FMT value.
         expected: u8,
@@ -42,6 +43,7 @@ pub enum Error {
 
     /// The RTCP packet type did not match the expected value.
     #[error("invalid packet type: expected {expected}, got {got}")]
+    #[non_exhaustive]
     InvalidPacketType {
         /// The expected PT value.
         expected: u8,
@@ -51,6 +53,7 @@ pub enum Error {
 
     /// A Range NACK contained more than 16 range entries per the spec limit.
     #[error("too many range requests: max {max}, got {got}")]
+    #[non_exhaustive]
     TooManyRanges {
         /// Maximum allowed.
         max: usize,
@@ -67,6 +70,7 @@ pub enum Error {
     /// MUST carry at least one padding byte) or more bytes than the sub-packet
     /// body contains (an over-run claim would read past the packet).
     #[error("invalid padding count {count}: body is {body} byte(s)")]
+    #[non_exhaustive]
     InvalidPaddingCount {
         /// The padding-count byte (last byte of the padded sub-packet).
         count: usize,
@@ -107,6 +111,14 @@ pub enum Error {
     FieldOverflow(#[from] broadcast_core::error::FieldOverflow),
 }
 
+impl Error {
+    /// Builds [`Self::InvalidPaddingCount`].
+    #[must_use]
+    pub fn invalid_padding_count(count: usize, body: usize) -> Self {
+        Self::InvalidPaddingCount { count, body }
+    }
+}
+
 impl From<rtp_packet::rtcp::PaddingCountError> for Error {
     fn from(e: rtp_packet::rtcp::PaddingCountError) -> Self {
         Error::InvalidPaddingCount {
@@ -132,8 +144,10 @@ impl From<rtp_packet::rtcp::Error> for Error {
                 Error::UnexpectedPacketType(v.value as u8)
             }
             Rtcp::InvalidPaddingCount(p) => p.into(),
-            Rtcp::InvalidFmt { expected, got } => Error::InvalidFmt { expected, got },
-            Rtcp::InvalidPacketType { expected, got } => Error::InvalidPacketType { expected, got },
+            Rtcp::InvalidFmt { expected, got, .. } => Error::InvalidFmt { expected, got },
+            Rtcp::InvalidPacketType { expected, got, .. } => {
+                Error::InvalidPacketType { expected, got }
+            }
             other => Error::Rtcp(other),
         }
     }

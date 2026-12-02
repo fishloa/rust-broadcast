@@ -1466,17 +1466,8 @@ fn frame_rate_from_segments(
     }
     let num = timescale.as_u64();
     let den = avg;
-    let g = gcd(num, den);
+    let g = broadcast_core::units::gcd(num, den);
     Some(format!("{}/{}", num / g, den / g))
-}
-
-fn gcd(mut a: u64, mut b: u64) -> u64 {
-    while b != 0 {
-        let t = b;
-        b = a % b;
-        a = t;
-    }
-    a.max(1)
 }
 
 /// Divide `num / den` rounding to the nearest integer (ties up). `den` is
@@ -1579,7 +1570,7 @@ fn agreed(values: &[Option<(u32, u32)>]) -> Option<(u32, u32)> {
 fn par_of(width: u32, height: u32, sar: (u32, u32)) -> Option<(u32, u32)> {
     let num = u64::from(width) * u64::from(sar.0);
     let den = u64::from(height) * u64::from(sar.1);
-    let g = gcd(num, den);
+    let g = broadcast_core::units::gcd(num, den);
     Some((u32::try_from(num / g).ok()?, u32::try_from(den / g).ok()?))
 }
 

@@ -102,6 +102,7 @@ fn an_impossible_value_length_is_rejected_as_a_batch_header() {
             count: 0,
             item_len: 12,
             buffer_len: 8,
+            ..
         })
     ));
 }

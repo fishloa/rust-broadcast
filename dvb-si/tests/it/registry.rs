@@ -31,10 +31,10 @@ impl<'a> broadcast_core::Parse<'a> for MyPrivate {
             ));
         }
         if bytes[0] != MY_PRIVATE_TAG {
-            return Err(dvb_si::Error::InvalidDescriptor {
-                tag: bytes[0],
-                reason: "unexpected tag for MyPrivate",
-            });
+            return Err(dvb_si::Error::invalid_descriptor(
+                bytes[0],
+                "unexpected tag for MyPrivate",
+            ));
         }
         Ok(Self { x: bytes[2] })
     }
@@ -69,10 +69,10 @@ impl<'a> broadcast_core::Parse<'a> for MyPrivate2 {
             ));
         }
         if bytes[0] != MY_PRIVATE_TAG {
-            return Err(dvb_si::Error::InvalidDescriptor {
-                tag: bytes[0],
-                reason: "unexpected tag for MyPrivate2",
-            });
+            return Err(dvb_si::Error::invalid_descriptor(
+                bytes[0],
+                "unexpected tag for MyPrivate2",
+            ));
         }
         Ok(Self { y: bytes[2] })
     }

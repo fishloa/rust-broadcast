@@ -7,17 +7,13 @@
 //! (ISO/IEC 14496-12:2026 §12.1.3) and `tkhd`'s 16.16 `width`/`height`
 //! (§8.3.2). A zero here would let a track mux as 0x0 with every other gate
 //! green.
-use broadcast_core::timescale::Timescale;
 use transmux::TrackSpec;
 use transmux::pipeline::{self, CodecConfig};
 
 const WIDTH: u16 = 1920;
 const HEIGHT: u16 = 1080;
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 /// Demux `rel`, resize its video config to 1920x1080 and drop the display
 /// geometry so `tkhd` falls back to the codec config's dimensions.
 fn resized_spec(rel: &str) -> TrackSpec {

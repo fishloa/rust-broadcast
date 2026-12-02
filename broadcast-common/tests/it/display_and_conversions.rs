@@ -117,11 +117,11 @@ fn a_klv_error_renders_each_condition() {
         "BER length used the reserved indefinite-length token (0x80)"
     );
     assert_eq!(
-        KlvError::FixedBerLengthTooSmall { len: 128, width: 1 }.to_string(),
+        KlvError::fixed_ber_length_too_small(128, 1).to_string(),
         "length 128 does not fit in the fixed BER width of 1 byte(s)"
     );
     assert_eq!(
-        KlvError::BerLengthTooLong { bytes: 9 }.to_string(),
+        KlvError::ber_length_too_long(9).to_string(),
         "BER long-form length has 9 following bytes, exceeding the 8-byte cap"
     );
 }
@@ -166,10 +166,7 @@ fn an_xml_reader_error_renders_the_readers_message() {
     use broadcast_common::xml_chars::XmlCharError;
 
     assert_eq!(
-        XmlCharError::Reader {
-            message: "bad markup".to_string()
-        }
-        .to_string(),
+        XmlCharError::reader("bad markup".to_string()).to_string(),
         "bad markup"
     );
 }

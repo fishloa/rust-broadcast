@@ -34,10 +34,6 @@ const TS: usize = 188;
 /// Bytes each audio PES hands to the next one (zenith-tv's default).
 const TAIL: usize = 100;
 
-fn fixture(rel: &str) -> Vec<u8> {
-    test_fixtures::read(rel)
-}
-
 fn local_fixture(rel: &str) -> Vec<u8> {
     let p = test_fixtures::path("ts/audio-pes-straddle").join(rel);
     std::fs::read(&p).unwrap_or_else(|e| panic!("read fixture {}: {e}", p.display()))
@@ -382,7 +378,7 @@ fn aac_mp2_and_dts_straddling_pes_match_the_aligned_demux() {
         "ts/dts/dts-core.ts",
         "ts/aac-5-1-640k.ts",
     ] {
-        let aligned = fixture(rel);
+        let aligned = test_fixtures::read(rel);
         let tracks = assert_straddle_invariant(rel, &aligned);
         assert!(
             tracks.values().any(|v| v.len() >= 30),
@@ -397,7 +393,7 @@ fn aac_mp2_and_dts_straddling_pes_match_the_aligned_demux() {
 /// sample is a whole syncframe (`0x0B77`, length from its own `frmsiz`).
 #[test]
 fn real_capture_eac3_recovers_straddling_syncframes() {
-    let ts = fixture("ts/m6-single.ts");
+    let ts = test_fixtures::read("ts/m6-single.ts");
     let media = test_harness::collect::media_from_ts(ts.as_slice()).expect("demux");
     let mut counts: Vec<usize> = Vec::new();
     for t in media

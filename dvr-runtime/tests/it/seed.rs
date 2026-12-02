@@ -1,7 +1,6 @@
 //! The fs adapter: seeding, the archive floor, cache bounds and read errors
 //! (8.1 seed/floor rows, #3678, #3685).
 
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,10 +16,7 @@ use media_plane::trunk::{SegmentEntry, Trunk};
 
 use crate::support::{cleanup, config, periods, recorder_of, temp_dir};
 
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("nonzero")
-}
-
+use test_harness::values::nz;
 fn trunk() -> Arc<Trunk> {
     Trunk::new(
         test_harness::plane::trunk_config()
@@ -584,7 +580,7 @@ fn a_second_recorder_on_one_directory_is_refused() {
     let root = temp_dir("lock");
     let first = recorder_for(&root, "route").expect("first");
     match recorder_for(&root, "route") {
-        Err(FsError::Locked { path }) => assert!(path.ends_with(".lock")),
+        Err(FsError::Locked { path, .. }) => assert!(path.ends_with(".lock")),
         other => panic!("expected Locked, got {:?}", other.map(|_| ())),
     }
     drop(first);

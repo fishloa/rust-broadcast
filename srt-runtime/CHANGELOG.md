@@ -8,7 +8,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- `Link::install_key` and `Link::pend_km_for_test` are no longer public (test-only hooks, now private).
 - Every limit and period is the caller's (audit 25): `HandshakeConfig::new(latency, mtu, max_flow_window_size, retransmit_after, max_retries)` replaces `Default` and `DEFAULT_MAX_RETRIES`/`DEFAULT_RETRANSMIT_AFTER`. `arq::Receiver::new(dest, isn, window, mtu, ReceiverBounds)` and `arq::Sender::new(dest, SenderBounds)` replace the constants `MAX_TRACKED_WINDOW`, `MAX_PENDING_SKIPS`, `MAX_OUTSTANDING_ACKS`, `MAX_NAK_SEQS_PER_PACKET`, `MIN_RETRANSMIT_INTERVAL` and the receiver's 1500-byte default MTU (`Receiver::with_mtu` remains a setter); `arq::ArqBounds` pairs them, and `link::CallerParams::new` and `io::IoConfig::new` take it, with `IoConfig` also taking the inbound and unrouted channel capacities that were `RX_CHANNEL_CAPACITY` and `UNROUTED_CHANNEL_CAPACITY`. The 20 ms `NAK_INTERVAL_FLOOR` stays: it is the rule-22 value of the specification.
+- Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
 
 ### Breaking
 

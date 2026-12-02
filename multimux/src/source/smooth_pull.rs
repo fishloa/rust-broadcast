@@ -173,7 +173,7 @@ mod tests {
     use media_plane::ingress::{HandshakePolicy, ProgramId};
     use media_plane::trunk::{SampleCursorItem, TrunkConfig};
     use std::collections::HashMap;
-    use std::num::NonZeroUsize;
+
     use std::sync::Arc;
     use std::time::Duration;
     use transmux::pipeline::build_init_segment;
@@ -185,10 +185,7 @@ mod tests {
     use test_harness::collect::Collected as Media;
     use transmux::{SmoothOrigin, SmoothPackager, SmoothSegmenter};
 
-    fn nz(n: usize) -> NonZeroUsize {
-        NonZeroUsize::new(n).expect("test capacity must be non-zero")
-    }
-
+    use test_harness::values::nz;
     fn trunk_config() -> TrunkConfig {
         crate::source::base_trunk_config()
             .with_timed_capacity(nz(64))

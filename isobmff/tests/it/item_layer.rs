@@ -647,7 +647,7 @@ fn derived_item_reference_cycle_is_a_typed_error() {
         ItemReaderConfig::new(test_harness::isobmff_limits()),
     );
     assert!(
-        matches!(err, isobmff::Error::ReferenceCycle { item } if item == 1 || item == 2),
+        matches!(err, isobmff::Error::ReferenceCycle { item, .. } if item == 1 || item == 2),
         "{err:?}"
     );
 }

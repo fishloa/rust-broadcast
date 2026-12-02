@@ -14,16 +14,12 @@
 //! AVC + `stpp`/TTML). `wvtt` has no real producer available (ffmpeg
 //! cannot write it), so it is a spec-vector.
 
-use broadcast_core::timescale::Timescale;
 use isobmff::{WvttSampleEntry, XmlSubtitleSampleEntry};
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
 use transmux::pipeline::{CodecConfig, SubtitleFormat, SubtitleSampleEntry};
 use transmux::{DashPackager, Sample, SmoothPackager, TrackId, TrackSpec};
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn load_av_subtitle() -> Media {
     let path = test_fixtures::path("mp4/cmaf-av-subtitle/av-subtitle-frag.mp4");
     let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
@@ -130,7 +126,13 @@ fn dash_still_rejects_a_subtitle_track_with_no_isobmff_sample_entry() {
     )
     .unwrap_err();
     assert!(
-        matches!(err, transmux::Error::UnsupportedCodec { codec: "Subtitle" }),
+        matches!(
+            err,
+            transmux::Error::UnsupportedCodec {
+                codec: "Subtitle",
+                ..
+            }
+        ),
         "{err:?}"
     );
 }
@@ -190,7 +192,10 @@ fn smooth_rejects_a_subtitle_track_with_no_isobmff_sample_entry() {
     let media = Media::new(vec![Track::new(spec, vec![])], timescale(1000));
     assert!(matches!(
         crate::packagers::smooth(&SmoothPackager, &media),
-        Err(transmux::error::Error::UnsupportedSmoothCodec { codec: "Subtitle" })
+        Err(transmux::error::Error::UnsupportedSmoothCodec {
+            codec: "Subtitle",
+            ..
+        })
     ));
 }
 

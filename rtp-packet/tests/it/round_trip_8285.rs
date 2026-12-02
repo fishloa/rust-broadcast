@@ -242,7 +242,10 @@ fn non_rfc8285_profile_id_is_a_distinct_error_not_a_malformed_packet() {
     };
     assert!(matches!(
         parse_extensions(&ext),
-        Err(Error::NotRfc8285Extension { profile_id: 0x0001 })
+        Err(Error::NotRfc8285Extension {
+            profile_id: 0x0001,
+            ..
+        })
     ));
 }
 

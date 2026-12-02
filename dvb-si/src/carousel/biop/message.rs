@@ -1803,6 +1803,7 @@ pub fn decompress_zlib_bounded(data: &[u8], limit: Limit) -> Result<Vec<u8>> {
         BoundedReadError::TooLarge {
             limit_name,
             limit_bytes,
+            ..
         } => Error::TooLarge {
             limit_name,
             limit_bytes,

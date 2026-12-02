@@ -31,10 +31,19 @@ pub enum DashParseError {
     /// An `xs:duration` string (W3C XML Schema Part 2 §3.2.6) could not be
     /// parsed as a [`Duration`].
     #[error("invalid xs:duration {value:?}")]
+    #[non_exhaustive]
     InvalidDuration {
         /// The raw (unparsable) value.
         value: String,
     },
+}
+
+impl DashParseError {
+    /// Builds [`Self::InvalidDuration`].
+    #[must_use]
+    pub fn invalid_duration(value: String) -> Self {
+        Self::InvalidDuration { value }
+    }
 }
 
 // ---------------------------------------------------------------------------

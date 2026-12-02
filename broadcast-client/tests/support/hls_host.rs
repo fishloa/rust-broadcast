@@ -273,9 +273,7 @@ impl Host {
             Reply::TransportError => {
                 self.session.on_closed(
                     conn,
-                    Some(TransportError::Other {
-                        reason: "reset".to_string(),
-                    }),
+                    Some(TransportError::other("reset".to_string())),
                     ts(self.now),
                 );
             }
@@ -289,9 +287,7 @@ impl Host {
                 self.session.on_data(conn, &partial, ts(self.now));
                 self.session.on_closed(
                     conn,
-                    Some(TransportError::Other {
-                        reason: "reset".to_string(),
-                    }),
+                    Some(TransportError::other("reset".to_string())),
                     ts(self.now),
                 );
             }

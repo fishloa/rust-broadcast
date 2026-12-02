@@ -1945,12 +1945,9 @@ mod tests {
             "half the clock behind the extended value is the next lap"
         );
     }
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("a non-zero timescale")
-    }
-
     use super::*;
     use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
+    use test_harness::values::timescale;
 
     fn dummy_avc() -> CodecConfig {
         CodecConfig::Avc {

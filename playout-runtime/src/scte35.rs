@@ -294,6 +294,7 @@ mod tests {
                 requested_pts,
                 tolerance_ticks,
                 nearest_delta_ticks,
+                ..
             }) => {
                 assert_eq!(requested_pts, 1_000);
                 assert_eq!(tolerance_ticks, 10);

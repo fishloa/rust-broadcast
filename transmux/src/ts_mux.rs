@@ -2371,11 +2371,8 @@ fn build_pat_section(pmt_pid: Pid) -> Result<Vec<u8>> {
         0, // last_section_number
         alloc::vec![dvb_si::tables::pat::PatEntry::new(PROGRAM_NUMBER, pmt_pid)],
     );
-    let len = pat.serialized_len();
-    let mut buf = alloc::vec![0u8; len];
-    pat.serialize_into(&mut buf)
-        .map_err(|_| Error::InvalidInput("dvb-si PAT serialize"))?;
-    Ok(buf)
+    pat.try_to_bytes()
+        .map_err(|_| Error::InvalidInput("dvb-si PAT serialize"))
 }
 
 /// Build a PMT section listing every planned elementary stream, with its
@@ -2418,11 +2415,8 @@ fn build_pmt_section(pcr_pid: Pid, plans: &[EsPlan], version: u8) -> Result<Vec<
             cap: MAX_SECTION_LENGTH,
         });
     }
-    let len = pmt.serialized_len();
-    let mut buf = alloc::vec![0u8; len];
-    pmt.serialize_into(&mut buf)
-        .map_err(|_| Error::InvalidInput("dvb-si PMT serialize"))?;
-    Ok(buf)
+    pmt.try_to_bytes()
+        .map_err(|_| Error::InvalidInput("dvb-si PMT serialize"))
 }
 
 /// Packetise one complete PSI section into 188-byte TS packets on `pid`.

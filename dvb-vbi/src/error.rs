@@ -16,6 +16,7 @@ pub enum Error {
     /// A `data_unit_length` field did not match the bytes the typed payload
     /// occupies (EN 301 775 §4.4, Table 1).
     #[error("invalid data_unit_length {length} for data_unit_id {id:#04X}: {reason}")]
+    #[non_exhaustive]
     InvalidDataUnitLength {
         /// The `data_unit_length` value.
         length: u8,
@@ -35,6 +36,7 @@ pub enum Error {
     /// kind of its typed payload (ETSI EN 301 775 §4.4.2, Table 3), so
     /// serializing it would write a mislabelled data unit.
     #[error("data_unit_id {id:#04X} is inconsistent with the {payload} payload")]
+    #[non_exhaustive]
     DataUnitIdPayloadMismatch {
         /// The `data_unit_id` byte the unit would have been written with.
         id: u8,

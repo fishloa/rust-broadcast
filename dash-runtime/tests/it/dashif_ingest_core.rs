@@ -135,7 +135,8 @@ fn violating_init_no_representation_id() {
     assert!(matches!(
         err,
         IngestError::MpdTemplateMismatch {
-            attr: "initialization"
+            attr: "initialization",
+            ..
         }
     ));
 }
@@ -151,7 +152,7 @@ fn violating_media_both_number_and_time() {
         ManifestGrouping::from_mpd(broken.as_bytes(), &test_harness::limits::dash()).unwrap_err();
     assert!(matches!(
         err,
-        IngestError::MpdTemplateMismatch { attr: "media" }
+        IngestError::MpdTemplateMismatch { attr: "media", .. }
     ));
 }
 
@@ -166,7 +167,7 @@ fn violating_media_neither() {
         ManifestGrouping::from_mpd(broken.as_bytes(), &test_harness::limits::dash()).unwrap_err();
     assert!(matches!(
         err,
-        IngestError::MpdTemplateMismatch { attr: "media" }
+        IngestError::MpdTemplateMismatch { attr: "media", .. }
     ));
 }
 
@@ -182,7 +183,7 @@ fn violating_differing_media() {
         ManifestGrouping::from_mpd(broken.as_bytes(), &test_harness::limits::dash()).unwrap_err();
     assert!(matches!(
         err,
-        IngestError::MpdTemplateMismatch { attr: "media" }
+        IngestError::MpdTemplateMismatch { attr: "media", .. }
     ));
 }
 
@@ -199,7 +200,8 @@ fn violating_differing_init() {
     assert!(matches!(
         err,
         IngestError::MpdTemplateMismatch {
-            attr: "initialization"
+            attr: "initialization",
+            ..
         }
     ));
 }
@@ -368,7 +370,7 @@ fn status_mapping_table() {
         IngestError::BadRequest,
         IngestError::NoManifest,
         IngestError::MpdMultiplePeriods,
-        IngestError::MpdTemplateMismatch { attr: "media" },
+        IngestError::mpd_template_mismatch("media"),
         IngestError::MpdBaseUrlPresent,
         IngestError::MpdMissingSegmentTemplate,
         IngestError::SegmentInProgress,

@@ -23,7 +23,6 @@
 //!    track, not hardcoded.
 #![cfg(feature = "std")]
 
-use broadcast_core::timescale::Timescale;
 use std::fs;
 use transmux::TrackId;
 
@@ -36,10 +35,7 @@ use test_harness::collect::derive_iframe_track;
 use transmux::dash::{DashPackager, TRICKMODE_SCHEME, TrickModeAdaptationSet, TrickModeRepr};
 use transmux::pipeline::{CodecConfig, Sample, TrackSpec};
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn av_frag_fixture() -> Vec<u8> {
     let path = test_fixtures::path("mp4/cmaf-av-subtitle/av-frag.mp4");
     fs::read(&path).unwrap_or_else(|e| panic!("read fixture {}: {e}", path.display()))
@@ -496,9 +492,6 @@ fn dash_trick_mode_naming_a_missing_main_adaptation_set_is_rejected() {
     };
     assert_eq!(
         crate::packagers::dash(&packager, &minimal_video_media()).unwrap_err(),
-        transmux::Error::TrickModeMainAdaptationSetNotFound {
-            main_adaptation_set_id: 99,
-            trick_adaptation_set_id: 7,
-        }
+        transmux::Error::trick_mode_main_adaptation_set_not_found(7, 99)
     );
 }

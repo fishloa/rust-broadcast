@@ -124,6 +124,7 @@ fn a_tolerance_tighter_than_the_real_gap_is_rejected() {
             requested_pts: rp,
             tolerance_ticks,
             nearest_delta_ticks,
+            ..
         } => {
             assert_eq!(rp, on_the_pts_circle(requested_pts).ticks());
             assert_eq!(tolerance_ticks, 3_000);

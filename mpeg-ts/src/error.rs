@@ -30,6 +30,7 @@ pub enum Error {
 
     /// A `section_length` declared more bytes than the containing buffer could hold.
     #[error("section_length {declared} exceeds remaining buffer ({available} bytes)")]
+    #[non_exhaustive]
     SectionLengthOverflow {
         /// Length bytes declared inside the section header.
         declared: usize,
@@ -40,6 +41,7 @@ pub enum Error {
     /// A payload was longer than a single TS packet's fixed payload capacity
     /// (see `OwnedTsPacket::serialize_with_payload`, #1129).
     #[error("payload {len} bytes exceeds the {max}-byte TS packet payload capacity")]
+    #[non_exhaustive]
     PayloadTooLarge {
         /// The payload length that did not fit.
         len: usize,
@@ -67,6 +69,7 @@ pub enum Error {
     /// than the flags byte plus the 6-byte field, or the packet's own flag
     /// byte does not set the corresponding flag.
     #[error("packet has no {which} slot")]
+    #[non_exhaustive]
     NoClockReference {
         /// The missing field: `"PCR"` or `"OPCR"`.
         which: &'static str,
@@ -74,6 +77,7 @@ pub enum Error {
 
     /// The adaptation field is shorter than the field being written into it.
     #[error("adaptation field is {have} bytes, {need} needed")]
+    #[non_exhaustive]
     AdaptationFieldTooShort {
         /// Bytes the write needs.
         need: usize,
@@ -84,6 +88,7 @@ pub enum Error {
     /// A descriptor loop ends with fewer bytes than a `descriptor()` header
     /// (ISO/IEC 13818-1 §2.6).
     #[error("descriptor header at loop offset {offset} needs {need} bytes, {have} remain")]
+    #[non_exhaustive]
     DescriptorHeaderTruncated {
         /// Offset of the truncated header inside the loop.
         offset: usize,
@@ -98,6 +103,7 @@ pub enum Error {
     #[error(
         "descriptor {tag:#04X} at loop offset {offset} declares {declared} body bytes, {have} remain"
     )]
+    #[non_exhaustive]
     DescriptorBodyTruncated {
         /// Offset of the descriptor header inside the loop.
         offset: usize,
