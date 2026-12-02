@@ -295,7 +295,6 @@ const ROWS: &[Row] = &[
 
 const PER_TRACK_ZERO: u32 = 4569;
 const MKV_DTS: u32 = 4570;
-const MKV_AC3: u32 = 4571;
 
 /// Cells whose row says `Ok` but which are known to fail, with the issue.
 /// Each must stop verifying before its mark is removed
@@ -453,12 +452,6 @@ const DEFECTS: &[(&str, &str, u32, &str)] = &[
     ),
     (
         "ps/h264-ac3.ps",
-        "cmaf",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "ps/h264-ac3.ps",
         "dash",
         PER_TRACK_ZERO,
         "each track is rebased to its own zero",
@@ -483,19 +476,7 @@ const DEFECTS: &[(&str, &str, u32, &str)] = &[
     ),
     (
         "ps/h264-ac3.ps",
-        "mkv",
-        MKV_AC3,
-        "the Matroska demux reads A_AC3 as opaque data",
-    ),
-    (
-        "ps/h264-ac3.ps",
         "progressive",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "ps/h264-ac3.ps",
-        "ts",
         PER_TRACK_ZERO,
         "each track is rebased to its own zero",
     ),
@@ -504,12 +485,6 @@ const DEFECTS: &[(&str, &str, u32, &str)] = &[
         "ts-hls",
         PER_TRACK_ZERO,
         "each track is rebased to its own zero",
-    ),
-    (
-        "ts/dolby/ac3.ts",
-        "mkv",
-        MKV_AC3,
-        "the Matroska demux reads A_AC3 as opaque data",
     ),
     (
         "ts/h264-aac.ts",
@@ -1217,7 +1192,7 @@ struct StreamFacts {
     keyframes: usize,
     width: Option<u64>,
     height: Option<u64>,
-    span_secs_millis: i64,
+    span_secs_millis: Option<i64>,
 }
 
 const MILLIS_PER_SEC: f64 = 1000.0;
@@ -1229,14 +1204,20 @@ fn codec_alias(name: &str) -> String {
     }
 }
 
-fn packet_span_millis(packets: &[&Value]) -> i64 {
+/// The span of the packets' presentation times, or `None` when ffprobe reads
+/// a packet without one (a Program Stream stamps only some pictures and
+/// ffprobe leaves the rest unstamped, so its span is not the stream's).
+fn packet_span_millis(packets: &[&Value]) -> Option<i64> {
     let times: Vec<f64> = packets
         .iter()
         .filter_map(|packet| packet["pts_time"].as_str()?.parse().ok())
         .collect();
+    if times.len() != packets.len() {
+        return None;
+    }
     let first = times.iter().copied().fold(f64::INFINITY, f64::min);
     let last = times.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    ((last - first) * MILLIS_PER_SEC) as i64
+    Some(((last - first) * MILLIS_PER_SEC) as i64)
 }
 
 type Facts = BTreeMap<String, Vec<StreamFacts>>;
@@ -1332,11 +1313,17 @@ fn expect_facts(what: &str, src: &Facts, dst: &Facts) -> Result<(), String> {
     }
     for (kind, streams) in src {
         for (index, stream) in streams.iter().enumerate() {
-            let other = dst[kind][index].span_secs_millis;
-            if (stream.span_secs_millis - other).abs() > SPAN_TOLERANCE_MILLIS {
+            let Some(wanted) = stream.span_secs_millis else {
+                continue;
+            };
+            let Some(other) = dst[kind][index].span_secs_millis else {
                 return Err(format!(
-                    "{what}: {kind} stream {index} spans {other} ms to ffprobe, the input's spans {} ms",
-                    stream.span_secs_millis
+                    "{what}: ffprobe reads a {kind} stream {index} packet of the output without a timestamp"
+                ));
+            };
+            if (wanted - other).abs() > SPAN_TOLERANCE_MILLIS {
+                return Err(format!(
+                    "{what}: {kind} stream {index} spans {other} ms to ffprobe, the input's spans {wanted} ms"
                 ));
             }
         }

@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The `transmux` binary's progressive MP4 output keeps every track of the input: the plan pass fixed the track set at the demuxer's `TracksResolved`, which a fragmented MP4 raises before the audio track's first fragment, so the audio track was dropped without a report. A seekable input now takes one pass for its track set first (as every other output does), then the plan pass and the write pass (#4573).
 
+- `MatroskaDemux` reads `A_AC3` and `A_EAC3` tracks as `CodecConfig::Ac3` / `Eac3` (they were opaque `Data`, so an AC-3 Matroska file could not be repackaged): the `dac3` / `dec3` come from the first Block, as the TS and PS demuxers build them from the first syncframe, through `ts_demux::{ac3_config, eac3_config}`, now the one home of that construction (#4571).
+
 ### Changed
 
 - The sample-description builder spells its box, sample-entry, handler and brand four-CCs through `isobmff::codes` and `isobmff::registered`, not byte literals (#4560); no output byte changes.

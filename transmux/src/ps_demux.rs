@@ -88,8 +88,7 @@ use crate::demux_damage;
 use crate::display_track::{SpsTracker, TrackCodec};
 use crate::error::{Error, Result};
 use crate::ir::{
-    AUDIO_SAMPLE_SIZE_BITS, DemuxEvent, DisplayGeometry, EventProvenance, InputDegradation, Sample,
-    SampleFlags, TrackSpec,
+    DemuxEvent, DisplayGeometry, EventProvenance, InputDegradation, Sample, SampleFlags, TrackSpec,
 };
 use crate::mpeg2_display::Mpeg2DisplayTracker;
 use crate::pipeline::CodecConfig;
@@ -962,12 +961,7 @@ impl Stream {
                 Some(TrackSpec::new(
                     track_id,
                     self.audio_timescale,
-                    CodecConfig::Ac3 {
-                        config: info.into_dac3(),
-                        channel_count: info.channel_count() as u16,
-                        sample_rate: info.sample_rate(),
-                        sample_size: AUDIO_SAMPLE_SIZE_BITS,
-                    },
+                    crate::ts_demux::ac3_config(&info),
                 ))
             }
             Body::MpegAudio(_) => {

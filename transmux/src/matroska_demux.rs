@@ -40,7 +40,9 @@
 //! earlier Block's frames). Every laced frame becomes its own sample. `dts`
 //! equals `pts` (WebM's mapped codecs carry no reordering), and the codec
 //! mapping (CodecID to [`CodecConfig`], including AVC/HEVC NAL length
-//! normalisation) is the whole-input demuxer's, moved here unchanged.
+//! normalisation) is the whole-input demuxer's, moved here unchanged; `A_AC3`
+//! and `A_EAC3` (no `CodecPrivate`, one syncframe or access unit per Block) take
+//! their configuration from the track's first Block, as VP8 does.
 //!
 //! # Spec citations
 //!
@@ -80,6 +82,7 @@ use crate::ir::{
     GaplessTrim, InputDegradation, Sample, SampleFlags, SampleTiming, SampleTrim, TrackSpec,
 };
 use crate::rtp_sdp::aac_config_from_asc_bytes;
+use broadcast_bitstream::ac3_syncframe::{Ac3SyncframeInfo, Ec3SyncframeInfo};
 use broadcast_bitstream::annexb::{NAL_LENGTH_SIZE_MINUS_ONE, normalise_nal_length_size};
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 use isobmff::hevc_config::{HEVCConfigurationBox, HEVCDecoderConfigurationRecord};
@@ -112,6 +115,10 @@ const CODEC_A_VORBIS: &str = "A_VORBIS";
 /// AAC audio CodecID; `CodecPrivate` is the raw `AudioSpecificConfig`
 /// (ISO/IEC 14496-3 §1.6.2.1).
 const CODEC_A_AAC: &str = "A_AAC";
+/// AC-3 audio CodecID: no `CodecPrivate`, one syncframe per Block.
+const CODEC_A_AC3: &str = "A_AC3";
+/// E-AC-3 audio CodecID: no `CodecPrivate`, one access unit per Block.
+const CODEC_A_EAC3: &str = "A_EAC3";
 
 /// `TrackType` value for a video track (RFC 9559 §27).
 const TRACK_TYPE_VIDEO: u64 = 1;
@@ -662,8 +669,7 @@ impl MatroskaDemux {
     fn on_tracks(&mut self, infos: Vec<TrackInfo>) -> Result<()> {
         self.tracks.clear();
         for info in infos {
-            let requires_frame_config =
-                info.track_type_value() == TRACK_TYPE_VIDEO && info.codec_id() == CODEC_V_VP8;
+            let requires_frame_config = codec_needs_first_frame(&info);
             let default_duration_ir = info.default_duration_ns().map_or(0, ns_to_ir_ticks);
             self.tracks.push(TrackState {
                 id: None,
@@ -797,7 +803,7 @@ impl MatroskaDemux {
         };
         if !self.tracks[index].announced
             && self.tracks[index].requires_frame_config
-            && block.keyframe
+            && (block.keyframe || self.tracks[index].info.track_type_value() == TRACK_TYPE_AUDIO)
         {
             let (config, nal_length_size) = match codec_config_for(&self.tracks[index].info, &data)
             {
@@ -1267,9 +1273,40 @@ fn codec_config_for(
             aac_config_from_asc_bytes(info.codec_private().to_vec())?,
             None,
         )))
+    } else if audio && codec == CODEC_A_AC3 {
+        Ok(Some((ac3_config_from_frame(first_frame)?, None)))
+    } else if audio && codec == CODEC_A_EAC3 {
+        Ok(Some((eac3_config_from_frame(first_frame)?, None)))
     } else {
         Ok(None)
     }
+}
+
+/// Whether the track's configuration is read from its first frame, because
+/// its `CodecPrivate` carries none: VP8's key-frame header and the AC-3 and
+/// E-AC-3 syncframes.
+fn codec_needs_first_frame(info: &TrackInfo) -> bool {
+    match info.track_type_value() {
+        TRACK_TYPE_VIDEO => info.codec_id() == CODEC_V_VP8,
+        TRACK_TYPE_AUDIO => matches!(info.codec_id(), CODEC_A_AC3 | CODEC_A_EAC3),
+        _ => false,
+    }
+}
+
+/// The AC-3 configuration from the track's first Block, which is one
+/// syncframe (the same `Ac3SyncframeInfo` read the TS and PS demuxers make).
+fn ac3_config_from_frame(first_frame: &[u8]) -> Result<CodecConfig> {
+    let info = Ac3SyncframeInfo::from_es(first_frame)?;
+    Ok(crate::ts_demux::ac3_config(&info))
+}
+
+/// The E-AC-3 configuration from the track's first Block, which is one access
+/// unit: its independent frame and the dependent frames that follow.
+fn eac3_config_from_frame(first_frame: &[u8]) -> Result<CodecConfig> {
+    let frames = Ec3SyncframeInfo::from_es_first_au(first_frame);
+    crate::ts_demux::eac3_config(frames, first_frame).ok_or(Error::InvalidInput(
+        "matroska: the first A_EAC3 Block holds no E-AC-3 syncframe",
+    ))
 }
 
 /// A `Video` element dimension as the IR's `u16`.
