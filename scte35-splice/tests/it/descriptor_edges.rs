@@ -57,11 +57,9 @@ fn dtmf_descriptor_holds_the_maximum_seven_characters() {
     };
     assert_eq!(
         too_many.try_to_bytes(),
-        Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-            field: "DTMF_descriptor.dtmf_count",
-            value: 8,
-            max: 7,
-        }))
+        Err(Error::FieldOverflow(
+            broadcast_core::error::FieldOverflow::new("DTMF_descriptor.dtmf_count", 8, 7)
+        ))
     );
 }
 
@@ -90,11 +88,13 @@ fn time_descriptor_holds_the_maximum_forty_eight_bit_tai_seconds() {
     };
     assert_eq!(
         over.try_to_bytes(),
-        Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-            field: "time_descriptor.tai_seconds",
-            value: 1 << 48,
-            max: (1 << 48) - 1,
-        }))
+        Err(Error::FieldOverflow(
+            broadcast_core::error::FieldOverflow::new(
+                "time_descriptor.tai_seconds",
+                1 << 48,
+                (1 << 48) - 1
+            )
+        ))
     );
 }
 
@@ -128,11 +128,9 @@ fn audio_descriptor_holds_the_maximum_fifteen_components() {
     };
     assert_eq!(
         too_many.try_to_bytes(),
-        Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-            field: "audio_descriptor.audio_count",
-            value: 16,
-            max: 15,
-        }))
+        Err(Error::FieldOverflow(
+            broadcast_core::error::FieldOverflow::new("audio_descriptor.audio_count", 16, 15)
+        ))
     );
 }
 
@@ -142,22 +140,14 @@ fn the_shared_header_gate_rejects_each_truncation_shape() {
     assert_eq!(
         AvailDescriptor::parse(&[0x00]),
         Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 2,
-                have: 1,
-                what: "avail_descriptor",
-            }
+            broadcast_core::error::BufferTooShort::new(2, 1, "avail_descriptor")
         ))
     );
     // Two bytes: declared length 0 is below the 4-byte identifier.
     assert_eq!(
         AvailDescriptor::parse(&[0x00, 0x00]),
         Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 6,
-                have: 2,
-                what: "avail_descriptor",
-            }
+            broadcast_core::error::BufferTooShort::new(6, 2, "avail_descriptor")
         ))
     );
     // Exactly the identifier: the header is complete, the body is what the
@@ -165,11 +155,7 @@ fn the_shared_header_gate_rejects_each_truncation_shape() {
     assert_eq!(
         DtmfDescriptor::parse(&[0x01, 0x04, 0x43, 0x55, 0x45, 0x49]),
         Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 8,
-                have: 6,
-                what: "DTMF_descriptor preroll/count",
-            }
+            broadcast_core::error::BufferTooShort::new(8, 6, "DTMF_descriptor preroll/count")
         ))
     );
     // Declared length one more than the bytes present.
@@ -181,22 +167,14 @@ fn the_shared_header_gate_rejects_each_truncation_shape() {
     assert_eq!(
         AvailDescriptor::parse(&[0x00, 0x03, 0x43, 0x55, 0x45]),
         Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 6,
-                have: 5,
-                what: "avail_descriptor",
-            }
+            broadcast_core::error::BufferTooShort::new(6, 5, "avail_descriptor")
         ))
     );
     // A short body with a matching declared length.
     assert_eq!(
         AvailDescriptor::parse(&[0x00, 0x07, 0x43, 0x55, 0x45, 0x49, 1, 2, 3]),
         Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 10,
-                have: 9,
-                what: "avail_descriptor provider_avail_id",
-            }
+            broadcast_core::error::BufferTooShort::new(10, 9, "avail_descriptor provider_avail_id")
         ))
     );
 }
@@ -272,11 +250,7 @@ fn a_loop_left_with_a_single_header_byte_is_one_error() {
     assert_eq!(
         entries.next(),
         Some(Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 2,
-                have: 1,
-                what: "splice_descriptor header in loop",
-            }
+            broadcast_core::error::BufferTooShort::new(2, 1, "splice_descriptor header in loop")
         )))
     );
     assert!(entries.next().is_none());
@@ -287,11 +261,7 @@ fn an_audio_descriptor_with_an_empty_body_reports_the_count_need() {
     assert_eq!(
         AudioDescriptor::parse(&[0x04, 0x04, 0x43, 0x55, 0x45, 0x49]),
         Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 7,
-                have: 6,
-                what: "audio_descriptor audio_count",
-            }
+            broadcast_core::error::BufferTooShort::new(7, 6, "audio_descriptor audio_count")
         ))
     );
 }
@@ -309,11 +279,7 @@ fn an_audio_component_cut_short_reports_the_absolute_need() {
     assert_eq!(
         AudioDescriptor::parse(&bytes),
         Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 17,
-                have: 14,
-                what: "audio_descriptor component",
-            }
+            broadcast_core::error::BufferTooShort::new(17, 14, "audio_descriptor component")
         ))
     );
 }
@@ -331,11 +297,7 @@ fn a_dtmf_body_short_of_its_declared_chars_reports_the_need() {
     assert_eq!(
         DtmfDescriptor::parse(&bytes),
         Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 10,
-                have: 9,
-                what: "DTMF_descriptor chars",
-            }
+            broadcast_core::error::BufferTooShort::new(10, 9, "DTMF_descriptor chars")
         ))
     );
 }
@@ -347,11 +309,7 @@ fn a_time_descriptor_short_of_its_twelve_byte_body_reports_the_need() {
     assert_eq!(
         TimeDescriptor::parse(&bytes),
         Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 18,
-                have: 17,
-                what: "time_descriptor body",
-            }
+            broadcast_core::error::BufferTooShort::new(18, 17, "time_descriptor body")
         ))
     );
 }
@@ -403,11 +361,7 @@ fn a_dtmf_body_short_of_three_declared_chars_reports_the_need() {
     assert_eq!(
         DtmfDescriptor::parse(&bytes),
         Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 11,
-                have: 10,
-                what: "DTMF_descriptor chars",
-            }
+            broadcast_core::error::BufferTooShort::new(11, 10, "DTMF_descriptor chars")
         ))
     );
 }

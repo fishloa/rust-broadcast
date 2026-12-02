@@ -134,11 +134,11 @@ fn non_interleaved_progressive_decodes_in_decode_time_order_with_a_window() {
     let mut demux = Mp4Demux::seekable(config);
     loop {
         let demand = demux.demand();
-        let Some(offset) = demand.offset else {
+        let broadcast_core::stage::Demand::At { offset, len } = demand else {
             break;
         };
         let start = usize::try_from(offset).unwrap_or(usize::MAX);
-        let end = start.saturating_add(demand.want_bytes).min(bytes.len());
+        let end = start.saturating_add(len).min(bytes.len());
         demux
             .feed(
                 Mp4Input::At {

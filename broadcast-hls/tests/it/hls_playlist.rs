@@ -6,7 +6,7 @@
 //! follows the governing rule that a test touching two crates lives in the
 //! topologically highest one.
 
-use broadcast_core::CencScheme;
+use broadcast_core::cenc::CencScheme;
 use broadcast_hls::{
     DecimalSeconds, Error, MasterPlaylist, MediaPlaylist, MediaSegment, Variant, cenc_ext_x_key,
 };

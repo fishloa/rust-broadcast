@@ -10,11 +10,12 @@ use broadcast_core::stage::Demand;
 use broadcast_core::stage::{Instant, Stage};
 
 use crate::error::{Error, Result};
-use crate::ir::{Sample, SampleTrim, TrackId, TrackSpec};
+use crate::ir::{Sample, SampleTrim, TrackSpec};
 use crate::mux_stage::MuxInput;
 use crate::transcode::bridge::{
     codec_parameters_from_track, in_band_record, track_spec_from_codec_parameters,
 };
+use broadcast_core::ids::TrackId;
 
 /// Builds a decoder for new parameters, for a source change the current
 /// decoder cannot adopt itself.

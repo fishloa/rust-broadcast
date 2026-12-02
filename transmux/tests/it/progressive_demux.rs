@@ -350,8 +350,8 @@ fn sidx_byte_exact_round_trip_and_mutation_bites() {
 /// buffer.
 #[test]
 fn sequential_demux_stays_poisoned_after_a_parse_error() {
-    use broadcast_core::stage::Instant;
     use broadcast_core::stage::Stage;
+    use broadcast_core::stage::{Demand, Instant};
     use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 
     let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
@@ -361,7 +361,7 @@ fn sequential_demux_stays_poisoned_after_a_parse_error() {
     Stage::feed(&mut demux, Mp4Input::Next(&broken), Instant::ZERO)
         .expect_err("an empty moov must be refused");
     assert!(
-        demux.demand().saturated,
+        matches!(demux.demand(), Demand::Saturated),
         "a poisoned demuxer must report saturated"
     );
 
@@ -395,7 +395,10 @@ fn sequential_demux_refuses_feed_after_finish() {
     );
 
     assert!(
-        Stage::demand(&demux).saturated,
+        matches!(
+            Stage::demand(&demux),
+            broadcast_core::stage::Demand::Saturated
+        ),
         "a finished demuxer must not advertise headroom"
     );
     let err = Stage::feed(&mut demux, Mp4Input::Next(&file[..64]), Instant::ZERO)

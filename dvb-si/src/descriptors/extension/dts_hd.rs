@@ -365,11 +365,7 @@ impl<'a> Parse<'a> for DtsHd<'a> {
     type Error = crate::error::Error;
     fn parse(sel: &'a [u8]) -> Result<Self> {
         let first = *sel.first().ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1,
-                have: 0,
-                what: "DTS-HD descriptor body",
-            },
+            broadcast_core::error::BufferTooShort::new(1, 0, "DTS-HD descriptor body"),
         ))?;
         let substream_core_flag = (first & SUBSTREAM_CORE_FLAG_MASK) != 0;
         let substream_0_flag = (first & SUBSTREAM_0_FLAG_MASK) != 0;
@@ -471,11 +467,11 @@ fn parse_asset_info(sel: &[u8], pos: &mut usize) -> Result<AssetInfo> {
 
     let component_type = if component_type_flag {
         let ct = *sel.get(*pos).ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: *pos + 1,
-                have: sel.len(),
-                what: "asset_info component_type",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                *pos + 1,
+                sel.len(),
+                "asset_info component_type",
+            ),
         ))?;
         *pos += 1;
         Some(ct)
@@ -486,11 +482,11 @@ fn parse_asset_info(sel: &[u8], pos: &mut usize) -> Result<AssetInfo> {
     let iso_639_language_code = if language_code_flag {
         let need_lang = *pos + ISO_639_LEN;
         let lang_bytes = sel.get(*pos..need_lang).ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: need_lang,
-                have: sel.len(),
-                what: "asset_info ISO_639_language_code",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                need_lang,
+                sel.len(),
+                "asset_info ISO_639_language_code",
+            ),
         ))?;
         *pos += ISO_639_LEN;
         Some(decode_lang_code(lang_bytes, 0))

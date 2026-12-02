@@ -78,6 +78,7 @@
 
 #[cfg(feature = "test-hooks")]
 use crate::route::RouteConfig;
+use broadcast_core::ids::TrackId;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::future::Future;
@@ -85,7 +86,6 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
-use transmux::TrackId;
 
 use broadcast_core::Parse as _;
 use broadcast_core::stage::{self, Demand, Stage};
@@ -134,8 +134,13 @@ const MAX_PENDING_LOSS_EVENTS_COUNT: usize = 64;
 /// The depacketiser bounds of a WHIP input: a 4 MiB access-unit buffer, a
 /// 256-unit reorder window, a 16-packet reorder depth, and
 /// [`MAX_PENDING_LOSS_EVENTS`] pending loss signals.
-const RTP_LIMITS: transmux::RtpStreamLimits =
-    transmux::RtpStreamLimits::new(4 * 1024 * 1024, 256, 16, MAX_PENDING_LOSS_EVENTS);
+const RTP_LIMITS: transmux::RtpStreamLimits = transmux::RtpStreamLimits::new(
+    4 * 1024 * 1024,
+    256,
+    16,
+    MAX_PENDING_LOSS_EVENTS,
+    core::time::Duration::from_secs(3600),
+);
 
 /// The `avcC` record's `lengthSizeMinusOne` for the AVCC-style 4-byte NAL
 /// length prefix [`RtpStreamDepacketiser::push`] emits
@@ -1465,7 +1470,9 @@ impl Stage for WhipIngestSession {
     }
 
     fn demand(&self) -> Demand {
-        Demand::new(MAX_UDP_DATAGRAM)
+        Demand::Next {
+            hint: MAX_UDP_DATAGRAM,
+        }
     }
 }
 
@@ -2313,7 +2320,7 @@ a=candidate:1 1 udp 2130706431 10.0.0.5 54321 typ host\r\n";
             {
                 max_lateness = max_lateness.max(
                     stage::Instant::from_instant(clock_start, clock_instant())
-                        .saturating_sub(media.stamp_of(d)),
+                        .saturating_duration_since(media.stamp_of(d)),
                 );
             }
             tokio::time::advance(TICK).await;

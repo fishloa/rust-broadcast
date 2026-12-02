@@ -8,6 +8,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 
 - The `auth` module and the `Authenticator`/`Credentials`/`RequestContext` re-exports of `broadcast-auth` are deleted: import them from `broadcast_auth`.
 - No `sdp-types` type is in the public API: `sdp::session_description` takes a `sdp::SessionOrigin`, the connection address and `&[broadcast_common::sdp::SdpMedia]`; `sdp::MediaDescription` is deleted (build a `SdpMedia`); `PlayPlan::from_describe_selecting`'s closure receives a `&SdpMedia`; `sdp::SdpDescription::parse` reads a session description into its attributes and media sections.

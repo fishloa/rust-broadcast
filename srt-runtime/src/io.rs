@@ -131,7 +131,7 @@ impl SrtSocketConfig {
         SrtSocketConfig {
             handshake,
             io,
-            damage_policy: DamagePolicy::new(),
+            damage_policy: DamagePolicy::default(),
         }
     }
 
@@ -194,6 +194,11 @@ pub struct IoConfig {
     /// pump could not match to any accepted connection): bounded for the same reason, even
     /// though [`ListenerLimits::max_pending`] already caps how many candidates hold engine state.
     pub unrouted_channel_capacity: usize,
+    /// Capacity of the application-to-driver payload channel ([`SrtSocket::send`]). Bounded so
+    /// the application is paced by the driver instead of queueing without limit; the driver
+    /// additionally stops draining it while the sender holds a full flow window of
+    /// unacknowledged packets (see `Driver::send_window_open`).
+    pub send_channel_capacity: usize,
 }
 
 impl IoConfig {
@@ -210,6 +215,7 @@ impl IoConfig {
         arq: crate::arq::ArqBounds,
         rx_channel_capacity: usize,
         unrouted_channel_capacity: usize,
+        send_channel_capacity: usize,
     ) -> Self {
         IoConfig {
             max_datagram: max_datagram.clamp(MIN_MAX_DATAGRAM, MAX_MAX_DATAGRAM),
@@ -221,6 +227,7 @@ impl IoConfig {
             arq,
             rx_channel_capacity,
             unrouted_channel_capacity,
+            send_channel_capacity,
         }
     }
 
@@ -379,13 +386,6 @@ enum Delivered {
     Refused(DamageError),
 }
 
-/// Capacity of the application-to-driver payload channel
-/// ([`SrtSocket::send`]). Bounded so the application is paced by the driver
-/// instead of queueing without limit; the driver additionally stops draining
-/// it while the sender holds a full flow window of unacknowledged packets
-/// (see `Driver::send_window_open`).
-const SEND_CHANNEL_CAPACITY: usize = 1024;
-
 /// Floor on how soon [`Driver::poll_timeout`] may ask to be woken: never a
 /// deadline in the past, and a 1 ms minimum cannot spin (it matches tokio's
 /// timer granularity).
@@ -491,6 +491,7 @@ struct ConnParams {
     crypto_thresholds: crate::km_refresh::KmRefreshThresholds,
     cadence: LinkCadence,
     arq: crate::arq::ArqBounds,
+    send_channel_capacity: usize,
     handshake: Duration,
     key_refresh_seed: Vec<u8>,
 }
@@ -699,10 +700,10 @@ impl SrtSocket {
                         // indistinguishable from a genuine ISN of 0 and would
                         // seed ARQ/TSBPD sequence tracking wrong for the life
                         // of the connection.
-                        let received = received.ok_or(Error::InvalidField(InvalidField {
-                            field: "handshake",
-                            reason: "Connected without a received datagram",
-                        }))?;
+                        let received = received.ok_or(Error::InvalidField(InvalidField::new(
+                            "handshake",
+                            "Connected without a received datagram",
+                        )))?;
                         let peer_hs = peer_handshake(&received)?;
                         return Self::established(
                             socket,
@@ -771,6 +772,7 @@ impl SrtSocket {
             crypto_thresholds: io.km_refresh_thresholds,
             cadence: io.cadence,
             arq: io.arq,
+            send_channel_capacity: io.send_channel_capacity,
             handshake: io.timeouts.handshake,
             key_refresh_seed: random_seed()?,
         }))
@@ -921,10 +923,11 @@ impl SrtSocket {
                         send_bounded(&socket, &bytes, peer, io.timeouts.write, "send hs").await?;
                     }
                     HandshakeOutput::Connected(params) => {
-                        let peer_hs = last_peer_hs.ok_or(Error::InvalidField(InvalidField {
-                            field: "handshake",
-                            reason: "Connected without having received a peer Handshake packet",
-                        }))?;
+                        let peer_hs =
+                            last_peer_hs.ok_or(Error::InvalidField(InvalidField::new(
+                                "handshake",
+                                "Connected without having received a peer Handshake packet",
+                            )))?;
                         return Self::established(
                             socket,
                             peer,
@@ -951,7 +954,7 @@ impl SrtSocket {
     /// Build the engine state, spawn its background driver task, and return
     /// the [`SrtSocket`] handle wired to it.
     fn spawn(p: ConnParams) -> Self {
-        let (to_driver, app_out) = mpsc::channel::<Bytes>(SEND_CHANNEL_CAPACITY);
+        let (to_driver, app_out) = mpsc::channel::<Bytes>(p.send_channel_capacity);
         let (deliver, from_driver) = mpsc::channel::<Delivered>(DELIVER_CHANNEL_CAPACITY);
 
         let udp = Arc::clone(&p.udp);
@@ -2014,10 +2017,10 @@ impl ListenerCore {
         let entry = self
             .pending
             .get_mut(&src)
-            .ok_or(Error::InvalidField(InvalidField {
-                field: "pending",
-                reason: "no pending entry",
-            }))?;
+            .ok_or(Error::InvalidField(InvalidField::new(
+                "pending",
+                "no pending entry",
+            )))?;
 
         if let ControlPacket::Handshake(hp) = &ctrl
             && hp.handshake_type == HandshakeType::Conclusion
@@ -2188,10 +2191,10 @@ impl ListenerCore {
         // `Connected` entries always carry negotiated parameters, but a
         // missing one must not panic the accept loop.
         let Some(negotiated) = entry.handshake.negotiated() else {
-            return Some(Err(Error::InvalidField(InvalidField {
-                field: "listener handshake",
-                reason: "Connected without negotiated parameters",
-            })));
+            return Some(Err(Error::InvalidField(InvalidField::new(
+                "listener handshake",
+                "Connected without negotiated parameters",
+            ))));
         };
         let peer_initial_seq = entry.peer_initial_seq;
         // The peer's negotiated SRT Socket ID (distinct from its ISN above).
@@ -2256,6 +2259,7 @@ impl ListenerCore {
             crypto_thresholds: self.io.km_refresh_thresholds,
             cadence: self.io.cadence,
             arq: self.io.arq,
+            send_channel_capacity: self.io.send_channel_capacity,
             handshake: self.io.timeouts.handshake,
             key_refresh_seed: random_seed().ok()?,
         });
@@ -2584,11 +2588,11 @@ fn peer_handshake(bytes: &[u8]) -> Result<PeerHandshake> {
             initial_seq_number: hp.initial_seq_number,
             timestamp_us: hp.timestamp.value(),
         }),
-        _ => Err(Error::InvalidField(InvalidField {
-            field: "peer handshake",
-            reason: "handshake reached Connected but its final packet did not re-parse as a \
+        _ => Err(Error::InvalidField(InvalidField::new(
+            "peer handshake",
+            "handshake reached Connected but its final packet did not re-parse as a \
                      Handshake control packet; refusing to seed ARQ/TSBPD with a fabricated ISN",
-        })),
+        ))),
     }
 }
 
@@ -3138,7 +3142,7 @@ mod adapter_tests {
             udp,
             config,
             io: crate::test_support::io_config(),
-            damage_policy: DamagePolicy::new(),
+            damage_policy: DamagePolicy::default(),
             cookie_keys: CookieKeys::new(
                 Instant::now(),
                 crate::test_support::DEFAULT_COOKIE_KEY_ROTATION,
@@ -3449,8 +3453,9 @@ mod adapter_tests {
             send_one(&mut driver, &[0u8; 1316]);
         }
         let sent = drain_for(&mut driver, Duration::from_millis(100)).await;
-        let allowed =
-            (2_500_000.0_f64 * 0.1 / 1316.0).ceil() as usize + crate::link::PACING_BURST_CAP + 1;
+        let allowed = (2_500_000.0_f64 * 0.1 / 1316.0).ceil() as usize
+            + crate::test_support::ARQ_BOUNDS.sender.pacing_burst_packets
+            + 1;
         assert!(
             sent <= allowed,
             "sent {sent} packets, paced allowance {allowed}"
@@ -4655,7 +4660,7 @@ mod adapter_tests {
         const QUEUED: usize = 24;
         let (mut driver, _rx, _datagrams) = test_driver_with_ingress(WINDOW).await;
         driver.peer_addr = "127.0.0.1:1".parse().unwrap();
-        let (app_tx, app_rx) = mpsc::channel::<Bytes>(SEND_CHANNEL_CAPACITY);
+        let (app_tx, app_rx) = mpsc::channel::<Bytes>(crate::test_support::SEND_CHANNEL_CAPACITY);
         for _ in 0..QUEUED {
             app_tx
                 .try_send(Bytes::from(alloc::vec![0u8; 100]))
@@ -4807,7 +4812,7 @@ mod adapter_tests {
     #[tokio::test(start_paused = true)]
     async fn data_leaves_one_packet_per_pacing_period() {
         let (mut driver, _rx) = test_driver(8192).await;
-        const BACKLOG: usize = crate::link::PACING_BURST_CAP * 3;
+        const BACKLOG: usize = crate::test_support::ARQ_BOUNDS.sender.pacing_burst_packets * 3;
         for _ in 0..BACKLOG {
             send_one(&mut driver, &[0u8; 1316]);
         }
@@ -4950,7 +4955,7 @@ mod adapter_tests {
         let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let (mut driver, _rx, _datagrams) = test_driver_with_ingress(8192).await;
         driver.peer_addr = peer.local_addr().unwrap();
-        let (app_tx, app_rx) = mpsc::channel::<Bytes>(SEND_CHANNEL_CAPACITY);
+        let (app_tx, app_rx) = mpsc::channel::<Bytes>(crate::test_support::SEND_CHANNEL_CAPACITY);
         let handle = tokio::spawn(driver.run(app_rx));
         drop(app_tx);
         tokio::time::timeout(Duration::from_secs(5), handle)

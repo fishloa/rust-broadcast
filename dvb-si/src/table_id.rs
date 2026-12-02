@@ -19,11 +19,7 @@ wire_enum! {
     #[non_exhaustive]
     #[rustfmt::skip] // deliberate column-aligned discriminants
     pub enum TableId: u8, error(crate::error::Error), invalid(value) => crate::error::Error::InvalidValue(
-        broadcast_core::error::InvalidValue {
-            field: "table_id",
-            value: u64::from(value),
-            reason: "not a TableId variant (EN 300 468 §5.1.3 Table 2)",
-        },
+        broadcast_core::error::InvalidValue::new("table_id", u64::from(value), "not a TableId variant (EN 300 468 §5.1.3 Table 2)"),
     ),
     {
         // ── MPEG-2 tables ──────────────────────────────────────────────────────

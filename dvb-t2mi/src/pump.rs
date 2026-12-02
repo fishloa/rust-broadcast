@@ -222,7 +222,7 @@ pub struct Stats {
     pub raw_resyncs: u64,
     /// Bytes discarded while raw-mode hunting, after the resync scan had
     /// already proved no CRC-valid packet start exists in them (the hunt
-    /// buffer exceeded `RAW_HUNT_CAP` (private: four times the largest possible T2-MI packet) with corrupted data still arriving)
+    /// buffer exceeded [`RawLimits::hunt_bytes`] with corrupted data still arriving)
     /// (#1095, W-T2-1).
     pub raw_hunt_bytes_discarded: u64,
 }
@@ -278,15 +278,24 @@ pub struct T2miPump {
     /// every `feed_raw` routes through the scan instead
     /// (#1095, W-T2-1).
     raw_in_sync: bool,
+    /// Raw-mode-only: [`RawLimits::hunt_bytes`].
+    raw_hunt_cap: usize,
 }
 
-/// Bound on [`T2miPump::raw_hunt_buf`]'s growth while corrupted raw-mode
-/// data keeps arriving without ever producing a CRC-valid resync point: a
-/// T2-MI packet's `payload_len_bits` is 16 bits, so the largest possible
-/// packet is `HEADER_LEN(6) + 8192 + CRC_LEN(4)` = 8202 bytes; four times
-/// that bounds memory while still giving the scan room to find a resync
-/// point spanning more than one packet's worth of corrupted data.
-const RAW_HUNT_CAP: usize = 8202 * 4;
+/// Caller-supplied bound for a raw-mode pump ([`T2miPump::raw`]).
+///
+/// `hunt_bytes` bounds the resynchronisation buffer's growth while corrupted
+/// raw-mode data keeps arriving without ever producing a CRC-valid resync
+/// point. A T2-MI packet's `payload_len_bits` is 16 bits, so the largest
+/// possible packet is `HEADER_LEN(6) + 8192 + CRC_LEN(4)` = 8202 bytes; a
+/// value of at least that lets the scan span a whole maximum-size packet of
+/// corrupted data, a smaller one trades resynchronisation reach for memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RawLimits {
+    /// Most bytes the hunt buffer keeps; older bytes are discarded and
+    /// counted in [`Stats::raw_hunt_bytes_discarded`].
+    pub hunt_bytes: usize,
+}
 
 enum PumpMode {
     /// TS-encapsulated: filter packets to this PID.
@@ -316,16 +325,17 @@ impl T2miPump {
             raw_hunt_buf: Vec::new(),
             raw_hunt_next: 0,
             raw_in_sync: true,
+            raw_hunt_cap: 0,
         }
     }
 
     /// Create an un-encapsulated raw-stream pump.
     ///
-    /// Use [`T2miPump::feed_raw`] to supply bytes.  The pump buffers internally
+    /// `limits` bounds the resynchronisation buffer. Use [`T2miPump::feed_raw`] to supply bytes.  The pump buffers internally
     /// and emits events by packet boundary, not by call boundary — a packet
     /// split across two `feed_raw` calls produces exactly one event.
     #[must_use]
-    pub fn raw() -> Self {
+    pub fn raw(limits: RawLimits) -> Self {
         Self {
             mode: PumpMode::Raw,
             reasm: PacketReassembler::new(),
@@ -335,6 +345,7 @@ impl T2miPump {
             raw_hunt_buf: Vec::new(),
             raw_hunt_next: 0,
             raw_in_sync: true,
+            raw_hunt_cap: limits.hunt_bytes,
         }
     }
 
@@ -593,8 +604,8 @@ impl T2miPump {
                 // packet starts (a valid packet's end always coincides with
                 // a buffer end, which the scan judges before anything
                 // behind it), so it can never begin the resync point.
-                if self.raw_hunt_buf.len() > RAW_HUNT_CAP {
-                    let keep_from = self.raw_hunt_buf.len() - RAW_HUNT_CAP;
+                if self.raw_hunt_buf.len() > self.raw_hunt_cap {
+                    let keep_from = self.raw_hunt_buf.len() - self.raw_hunt_cap;
                     self.raw_hunt_buf.drain(..keep_from);
                     self.raw_hunt_next = self.raw_hunt_next.saturating_sub(keep_from);
                     self.stats.raw_hunt_bytes_discarded += keep_from as u64;
@@ -713,6 +724,8 @@ fn hunt_extract(hunt: &mut Vec<u8>, next: &mut usize, emitted: &mut Vec<T2miEven
 mod tests {
     use super::*;
     use broadcast_common::crc32_mpeg2;
+
+    const RAW_HUNT_CAP: usize = 8202 * 4;
 
     // Test-packet builder constants (ISO/IEC 13818-1 §2.4.3.2).
     const TS_SYNC_BYTE: u8 = 0x47;
@@ -864,7 +877,9 @@ mod tests {
         // Feed up to the mis-cut packet's implied end: it extracts there
         // and CRC-fails, putting the pump into hunting.
         let mis_cut_len = 6 + (deflated as usize).div_ceil(8) + 4;
-        let mut pump = T2miPump::raw();
+        let mut pump = T2miPump::raw(RawLimits {
+            hunt_bytes: RAW_HUNT_CAP,
+        });
         assert!(
             pump.feed_raw(&stream[..mis_cut_len]).next().is_none(),
             "nothing valid may be emitted yet"
@@ -913,7 +928,9 @@ mod tests {
             *b = 0x5A;
         }
 
-        let mut pump = T2miPump::raw();
+        let mut pump = T2miPump::raw(RawLimits {
+            hunt_bytes: RAW_HUNT_CAP,
+        });
         // Feed the corrupt packet plus the first 5 bytes of the good one.
         let mut first = corrupt.clone();
         first.extend_from_slice(&good[..5]);
@@ -943,7 +960,9 @@ mod tests {
             }
         }
         let started = std::time::Instant::now();
-        let mut pump = T2miPump::raw();
+        let mut pump = T2miPump::raw(RawLimits {
+            hunt_bytes: RAW_HUNT_CAP,
+        });
         let mut lcg = Lcg(0xCAFE_F00D_1234_5678u64);
         for _ in 0..10_000u32 {
             let len = 1 + (lcg.next_u8() as usize % 256);
@@ -970,7 +989,18 @@ mod tests {
     /// (`HEADER_LEN(6) + 8192 + CRC_LEN(4)` = 8202 bytes).
     #[test]
     fn raw_hunt_cap_is_four_maximum_packets() {
-        assert_eq!(RAW_HUNT_CAP, 32808);
+        assert_eq!(RAW_HUNT_CAP, 8202 * 4);
+    }
+
+    #[test]
+    fn a_small_hunt_limit_bites() {
+        let mut pump = T2miPump::raw(RawLimits { hunt_bytes: 64 });
+        let mut corrupt = vec![0x42, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF];
+        corrupt[9] ^= 0x01;
+        let _: Vec<_> = pump.feed_raw(&corrupt).collect();
+        let _: Vec<_> = pump.feed_raw(&[0xFFu8; 500]).collect();
+        assert_eq!(pump.raw_hunt_buf.len(), 64);
+        assert!(pump.stats().raw_hunt_bytes_discarded > 400);
     }
 
     fn implausible_corrupt() -> Vec<u8> {
@@ -979,7 +1009,9 @@ mod tests {
 
     #[test]
     fn a_plausible_partial_header_at_the_hunt_tail_straddles() {
-        let mut pump = T2miPump::raw();
+        let mut pump = T2miPump::raw(RawLimits {
+            hunt_bytes: RAW_HUNT_CAP,
+        });
         assert!(pump.feed_raw(&implausible_corrupt()).next().is_none());
         assert_eq!(pump.stats().raw_resyncs, 0);
 
@@ -1004,7 +1036,9 @@ mod tests {
     fn raw_hunt_buffer_is_trimmed_to_the_cap() {
         // A header-implausible, CRC-invalid 10-byte packet puts the pump into
         // hunting with a buffer that the scan can never resync from.
-        let mut pump = T2miPump::raw();
+        let mut pump = T2miPump::raw(RawLimits {
+            hunt_bytes: RAW_HUNT_CAP,
+        });
         let mut corrupt = vec![0x42, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF];
         corrupt[9] ^= 0x01;
         assert!(pump.feed_raw(&corrupt).next().is_none());
@@ -1024,7 +1058,9 @@ mod tests {
     #[test]
     fn hunting_still_finds_three_valid_packets_after_cap_sized_garbage() {
         for garbage_len in [RAW_HUNT_CAP - 1, RAW_HUNT_CAP, RAW_HUNT_CAP + 1] {
-            let mut pump = T2miPump::raw();
+            let mut pump = T2miPump::raw(RawLimits {
+                hunt_bytes: RAW_HUNT_CAP,
+            });
             let mut corrupt = vec![0x42, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF];
             corrupt[9] ^= 0x01;
             let _: Vec<_> = pump.feed_raw(&corrupt).collect();
@@ -1060,7 +1096,9 @@ mod tests {
         let first = &t2mi[..split];
         let second = &t2mi[split..];
 
-        let mut pump = T2miPump::raw();
+        let mut pump = T2miPump::raw(RawLimits {
+            hunt_bytes: RAW_HUNT_CAP,
+        });
 
         let ev1: Vec<_> = pump.feed_raw(first).collect();
         assert_eq!(ev1.len(), 0, "no complete packet yet after first chunk");
@@ -1195,11 +1233,7 @@ mod tests {
             fn parse(bytes: &'a [u8]) -> crate::Result<Self> {
                 if bytes.is_empty() {
                     return Err(crate::Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: 1,
-                            have: 0,
-                            what: "TestPrivatePayload",
-                        },
+                        broadcast_core::error::BufferTooShort::new(1, 0, "TestPrivatePayload"),
                     ));
                 }
                 Ok(Self { val: bytes[0] })
@@ -1261,11 +1295,7 @@ mod tests {
             fn parse(bytes: &'a [u8]) -> crate::Result<Self> {
                 if bytes.is_empty() {
                     return Err(crate::Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: 1,
-                            have: 0,
-                            what: "PrivatePayload",
-                        },
+                        broadcast_core::error::BufferTooShort::new(1, 0, "PrivatePayload"),
                     ));
                 }
                 Ok(Self { val: bytes[0] })

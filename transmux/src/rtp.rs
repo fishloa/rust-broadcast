@@ -122,8 +122,6 @@ const RTP_PT_MASK: u8 = 0x7F;
 pub const DEFAULT_VIDEO_PT: u8 = 96;
 /// Default dynamic payload type for the AAC audio stream.
 pub const DEFAULT_AUDIO_PT: u8 = 97;
-/// Default network MTU (payload budget) forcing FU-A on larger NALs.
-pub const DEFAULT_MTU: usize = 1400;
 /// First payload type of the dynamic range (RFC 3551 §6).
 #[cfg(feature = "rtp")]
 const DYNAMIC_PT_MIN: u8 = 96;
@@ -331,41 +329,25 @@ pub struct RtpPacketiserStage {
 }
 
 #[cfg(feature = "rtp")]
-impl Default for RtpPacketiserStage {
-    fn default() -> Self {
+impl RtpPacketiserStage {
+    /// Create a packetiser whose payload budget is `mtu` bytes, with the
+    /// default payload types and SSRC.
+    pub fn new(mtu: usize) -> Self {
+        let mut pts = PtAllocator::new(DEFAULT_VIDEO_PT.min(DEFAULT_AUDIO_PT));
+        pts.reserve_through(DEFAULT_VIDEO_PT);
+        pts.reserve_through(DEFAULT_AUDIO_PT);
         Self {
-            mtu: DEFAULT_MTU,
+            mtu,
             video_pt: DEFAULT_VIDEO_PT,
             audio_pt: DEFAULT_AUDIO_PT,
             ssrc: DEFAULT_SSRC,
             stap_a_parameter_sets: true,
             tracks: Vec::new(),
-            pts: PtAllocator::new(DEFAULT_VIDEO_PT.min(DEFAULT_AUDIO_PT)),
+            pts,
             next_video_pt: Some(DEFAULT_VIDEO_PT),
             next_audio_pt: Some(DEFAULT_AUDIO_PT),
             out: VecDeque::new(),
         }
-    }
-}
-
-#[cfg(feature = "rtp")]
-impl RtpPacketiserStage {
-    /// Create a packetiser with default MTU / payload types / SSRC.
-    pub fn new() -> Self {
-        let mut stage = Self::default();
-        stage.pts = PtAllocator::new(stage.video_pt.min(stage.audio_pt));
-        stage.pts.reserve_through(stage.video_pt);
-        stage.pts.reserve_through(stage.audio_pt);
-        stage.next_video_pt = Some(stage.video_pt);
-        stage.next_audio_pt = Some(stage.audio_pt);
-        stage
-    }
-
-    /// Set the MTU (the payload budget) on a freshly built stage.
-    #[must_use]
-    pub fn with_mtu(mut self, mtu: usize) -> Self {
-        self.mtu = mtu;
-        self
     }
 
     /// Set the fixed SSRC on a freshly built stage.
@@ -1040,25 +1022,21 @@ pub(crate) fn parse_rtp_header(pkt: &[u8]) -> Result<RtpHeader> {
 fn map_rtp_error(e: rtp_packet::Error) -> Error {
     match e {
         rtp_packet::Error::BufferTooShort(e) => Error::BufferTooShort(e),
-        rtp_packet::Error::UnsupportedVersion(e) => Error::InvalidValue(InvalidValue {
-            field: "rtp_version",
-            value: u64::from(e.found),
-            reason: "must be 2",
-        }),
+        rtp_packet::Error::UnsupportedVersion(e) => Error::InvalidValue(InvalidValue::new(
+            "rtp_version",
+            u64::from(e.found),
+            "must be 2",
+        )),
         rtp_packet::Error::InvalidValue(e) => Error::InvalidValue(e),
         rtp_packet::Error::InvalidPadding { count, reason, .. } => {
-            Error::InvalidValue(InvalidValue {
-                field: "rtp_padding",
-                value: u64::from(count),
-                reason,
-            })
+            Error::InvalidValue(InvalidValue::new("rtp_padding", u64::from(count), reason))
         }
         rtp_packet::Error::ExtensionNotWordAligned { data_len, .. } => {
-            Error::InvalidValue(InvalidValue {
-                field: "rtp_extension_length",
-                value: data_len as u64,
-                reason: "extension data length is not a multiple of 4 bytes",
-            })
+            Error::InvalidValue(InvalidValue::new(
+                "rtp_extension_length",
+                data_len as u64,
+                "extension data length is not a multiple of 4 bytes",
+            ))
         }
         _ => Error::InvalidInput("invalid RTP header"),
     }
@@ -1165,17 +1143,17 @@ impl RtpClockOrigin {
 pub(crate) fn base64_decode(s: &str) -> Result<Vec<u8>> {
     broadcast_common::base64::base64_decode_lenient(s).map_err(|e| match e {
         broadcast_common::base64::Base64DecodeError::InvalidByte { byte, .. } => {
-            Error::InvalidValue(InvalidValue {
-                field: "base64",
-                value: u64::from(byte),
-                reason: "not a base64 character",
-            })
+            Error::InvalidValue(InvalidValue::new(
+                "base64",
+                u64::from(byte),
+                "not a base64 character",
+            ))
         }
-        _ => Error::InvalidValue(InvalidValue {
-            field: "base64",
-            value: s.len() as u64,
-            reason: "invalid base64 length",
-        }),
+        _ => Error::InvalidValue(InvalidValue::new(
+            "base64",
+            s.len() as u64,
+            "invalid base64 length",
+        )),
     })
 }
 
@@ -1198,23 +1176,21 @@ use broadcast_common::hex::hex_encode;
 pub(crate) fn hex_decode(s: &str) -> Result<Vec<u8>> {
     broadcast_common::hex::hex_decode(s).ok_or_else(|| {
         if !s.len().is_multiple_of(PAIR_WINDOW_LEN) {
-            return Error::InvalidValue(InvalidValue {
-                field: "hex",
-                value: s.len() as u64,
-                reason: "odd-length hex string",
-            });
+            return Error::InvalidValue(InvalidValue::new(
+                "hex",
+                s.len() as u64,
+                "odd-length hex string",
+            ));
         }
         match s.bytes().find(|b| !b.is_ascii_hexdigit()) {
-            Some(b) => Error::InvalidValue(InvalidValue {
-                field: "hex",
-                value: u64::from(b),
-                reason: "not a hex digit",
-            }),
-            None => Error::InvalidValue(InvalidValue {
-                field: "hex",
-                value: s.len() as u64,
-                reason: "invalid hex string length",
-            }),
+            Some(b) => {
+                Error::InvalidValue(InvalidValue::new("hex", u64::from(b), "not a hex digit"))
+            }
+            None => Error::InvalidValue(InvalidValue::new(
+                "hex",
+                s.len() as u64,
+                "invalid hex string length",
+            )),
         }
     })
 }
@@ -1459,7 +1435,7 @@ mod tests {
                 p
             })
             .collect();
-        let track_id = crate::TrackId::new(1);
+        let track_id = broadcast_core::ids::TrackId::new(1);
         let mut depack = crate::rtp_stream::RtpStreamDepacketiser::new(
             alloc::vec![crate::rtp_stream::RtpStreamTrack::new(
                 track_id,
@@ -1993,11 +1969,7 @@ mod tests {
     #[test]
     fn map_rtp_error_keeps_the_offending_field_and_value() {
         match map_rtp_error(rtp_packet::Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 12,
-                have: 10,
-                what: "RTP fixed header",
-            },
+            broadcast_core::error::BufferTooShort::new(12, 10, "RTP fixed header"),
         )) {
             Error::BufferTooShort(e) => {
                 assert_eq!((e.need, e.have), (12, 10));
@@ -2006,10 +1978,7 @@ mod tests {
             other => panic!("expected BufferTooShort, got {other:?}"),
         }
         match map_rtp_error(rtp_packet::Error::UnsupportedVersion(
-            broadcast_core::error::UnsupportedVersion {
-                what: "RTP",
-                found: 1,
-            },
+            broadcast_core::error::UnsupportedVersion::new("RTP", 1),
         )) {
             Error::InvalidValue(e) => {
                 assert_eq!(e.field, "rtp_version");
@@ -2017,11 +1986,9 @@ mod tests {
             }
             other => panic!("expected the version rejection, got {other:?}"),
         }
-        match map_rtp_error(rtp_packet::Error::InvalidValue(InvalidValue {
-            field: "csrc",
-            value: 9,
-            reason: "too many",
-        })) {
+        match map_rtp_error(rtp_packet::Error::InvalidValue(InvalidValue::new(
+            "csrc", 9, "too many",
+        ))) {
             Error::InvalidValue(e) => {
                 assert_eq!(e.field, "csrc");
                 assert_eq!(e.value, 9);

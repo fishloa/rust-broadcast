@@ -133,11 +133,7 @@ impl<'a> Parse<'a> for SpliceTime {
                 | (u64::from(bytes[PTS_LOW_OFFSET]) << PTS_LOW_SHIFT)
                 | u64::from(bytes[PTS_BOTTOM_OFFSET]);
             let pts_time = Clock33::try_new(pts).map_err(|e| {
-                Error::InvalidValue(broadcast_core::error::InvalidValue {
-                    field: "splice_time.pts_time",
-                    value: e.value,
-                    reason: "pts_time is a 33-bit field; the flag bit set means the top data bit cannot be set",
-                })
+                Error::InvalidValue(broadcast_core::error::InvalidValue::new("splice_time.pts_time", e.value, "pts_time is a 33-bit field; the flag bit set means the top data bit cannot be set"))
             })?;
             Ok(Self {
                 pts_time: Some(pts_time),
@@ -224,11 +220,13 @@ impl Serialize for BreakDuration {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         need_out(buf, Self::LEN, "BreakDuration")?;
         if self.duration > PTS_MAX {
-            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field: "break_duration.duration",
-                value: self.duration,
-                max: PTS_MAX,
-            }));
+            return Err(Error::FieldOverflow(
+                broadcast_core::error::FieldOverflow::new(
+                    "break_duration.duration",
+                    self.duration,
+                    PTS_MAX,
+                ),
+            ));
         }
         let d = self.duration;
         // auto_return, 6 reserved bits = 1, top duration bit.
@@ -344,11 +342,11 @@ mod tests {
         assert_eq!(
             bd.try_to_bytes().err(),
             Some(crate::error::Error::FieldOverflow(
-                broadcast_core::error::FieldOverflow {
-                    field: "break_duration.duration",
-                    value: 1u64 << 33,
-                    max: PTS_MAX
-                }
+                broadcast_core::error::FieldOverflow::new(
+                    "break_duration.duration",
+                    1u64 << 33,
+                    PTS_MAX
+                )
             ))
         );
     }

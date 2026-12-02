@@ -2,14 +2,15 @@
 //! ranges and a re-emit plan, and a test holding the whole fixture in memory
 //! applies them.
 
+use broadcast_core::range::ByteRange;
+use isobmff::Error;
 use isobmff::item::ItemId;
 use isobmff::item_reader::{ReemitOp, StillImage};
-use isobmff::{ByteRange, Error};
 
 fn range_of(source: &[u8], range: ByteRange) -> Result<&[u8], Error> {
-    let start = usize::try_from(range.offset)
+    let start = usize::try_from(range.offset())
         .map_err(|_| Error::InvalidInput("byte range offset exceeds usize"))?;
-    let len = usize::try_from(range.len)
+    let len = usize::try_from(range.len())
         .map_err(|_| Error::InvalidInput("byte range length exceeds usize"))?;
     source
         .get(start..start.saturating_add(len))

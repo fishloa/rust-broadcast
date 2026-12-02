@@ -5,11 +5,7 @@ use ule::{Error, Sndu, TypeField};
 fn a_three_byte_sndu_is_a_missing_base_header() {
     assert_eq!(
         Sndu::parse(&[0u8; 3]).unwrap_err(),
-        Error::BufferTooShort(BufferTooShort {
-            need: 4,
-            have: 3,
-            what: "SNDU base header",
-        })
+        Error::BufferTooShort(BufferTooShort::new(4, 3, "SNDU base header"))
     );
 }
 
@@ -21,10 +17,6 @@ fn a_pdu_beyond_the_15_bit_length_field_is_a_field_overflow() {
     let mut out = vec![0u8; sndu.serialized_len()];
     assert_eq!(
         sndu.serialize_into(&mut out).unwrap_err(),
-        Error::FieldOverflow(FieldOverflow {
-            field: "Length",
-            value: length,
-            max: 0x7FFF,
-        })
+        Error::FieldOverflow(FieldOverflow::new("Length", length, 0x7FFF))
     );
 }

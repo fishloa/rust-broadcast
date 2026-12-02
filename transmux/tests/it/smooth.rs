@@ -597,7 +597,7 @@ fn empty_media_rejected() {
 fn same_type_tracks_get_distinct_stream_names_and_urls() {
     let mut media = demux_media();
     let mut second = audio_track(&media).clone();
-    second.spec.track_id = transmux::TrackId::new(99);
+    second.spec.track_id = broadcast_core::ids::TrackId::new(99);
     media.tracks.push(second);
     let manifest = crate::packagers::smooth(&SmoothPackager, &media).expect("package Smooth");
     let parsed = SmoothManifest::parse(&manifest, test_harness::limits::smooth_limits())

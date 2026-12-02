@@ -108,7 +108,7 @@ impl SrtSim {
                         }
                     }
                     Action::Close { conn } => self.closes.push(conn),
-                    Action::WakeAt(at) => self.last_wake = Some(at.as_micros()),
+                    Action::WakeAt(at) => self.last_wake = Some(at.as_nanos().div_ceil(1_000)),
                     _ => {}
                 }
             }

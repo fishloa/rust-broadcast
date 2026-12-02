@@ -248,11 +248,11 @@ impl<'a> Tap<'a> {
             bytes[pos..end]
                 .split_first_chunk::<TAP_FIXED_LEN>()
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + TAP_FIXED_LEN,
-                        have: end,
-                        what: "BIOP Tap fixed fields",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + TAP_FIXED_LEN,
+                        end,
+                        "BIOP Tap fixed fields",
+                    ),
                 ))?;
         let id = crate::wire::be_u16(tap_hdr, TAP_ID_OFFSET, "Tap id")?;
         let use_ = crate::wire::be_u16(tap_hdr, TAP_USE_OFFSET, "Tap use")?;
@@ -327,11 +327,11 @@ impl<'a> ObjectLocation<'a> {
         let (ol_hdr, _) = bytes[pos..end]
             .split_first_chunk::<OBJECT_LOCATION_FIXED_LEN>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: pos + OBJECT_LOCATION_FIXED_LEN,
-                    have: end,
-                    what: "BIOP ObjectLocation fixed fields",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    pos + OBJECT_LOCATION_FIXED_LEN,
+                    end,
+                    "BIOP ObjectLocation fixed fields",
+                ),
             ))?;
         let carousel_id =
             crate::wire::be_u32(ol_hdr, OL_CAROUSEL_ID_OFFSET, "ObjectLocation carousel_id")?;
@@ -402,11 +402,11 @@ impl<'a> ConnBinder<'a> {
     fn parse_from(bytes: &'a [u8], pos: usize, end: usize) -> Result<(Self, usize)> {
         if pos + CONN_BINDER_FIXED_LEN > end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: pos + CONN_BINDER_FIXED_LEN,
-                    have: end,
-                    what: "BIOP ConnBinder taps_count",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    pos + CONN_BINDER_FIXED_LEN,
+                    end,
+                    "BIOP ConnBinder taps_count",
+                ),
             ));
         }
         let taps_count = bytes[pos] as usize;
@@ -481,20 +481,22 @@ impl<'a> BiopProfileBody<'a> {
         let end = bytes.len();
         if end < BIOP_BODY_FIXED_LEN {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: BIOP_BODY_FIXED_LEN,
-                    have: end,
-                    what: "BIOP Profile Body fixed fields",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    BIOP_BODY_FIXED_LEN,
+                    end,
+                    "BIOP Profile Body fixed fields",
+                ),
             ));
         }
         let byte_order = bytes[0];
         if byte_order != BYTE_ORDER_BIG_ENDIAN {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "profile_data_byte_order",
-                value: u64::from(byte_order),
-                reason: "must be 0x00 (big-endian)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "profile_data_byte_order",
+                    u64::from(byte_order),
+                    "must be 0x00 (big-endian)",
+                ),
+            ));
         }
         let lite_components_count = bytes[1] as usize;
         if lite_components_count < BIOP_MANDATORY_COMPONENTS {
@@ -508,19 +510,21 @@ impl<'a> BiopProfileBody<'a> {
         let (ch0, _) = bytes[pos..end]
             .split_first_chunk::<COMPONENT_HEADER_LEN>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: pos + COMPONENT_HEADER_LEN,
-                    have: end,
-                    what: "BIOP ObjectLocation component header",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    pos + COMPONENT_HEADER_LEN,
+                    end,
+                    "BIOP ObjectLocation component header",
+                ),
             ))?;
         let comp0_tag = crate::wire::be_u32(ch0, COMPONENT_TAG_OFFSET, "componentId_tag")?;
         if comp0_tag != TAG_OBJECT_LOCATION {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "componentId_tag[0]",
-                value: u64::from(comp0_tag),
-                reason: "first liteComponent must be TAG_ObjectLocation (0x49534F50)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "componentId_tag[0]",
+                    u64::from(comp0_tag),
+                    "first liteComponent must be TAG_ObjectLocation (0x49534F50)",
+                ),
+            ));
         }
         let comp0_len = ch0[COMPONENT_DATA_LEN_OFFSET] as usize;
         pos += COMPONENT_HEADER_LEN;
@@ -538,11 +542,11 @@ impl<'a> BiopProfileBody<'a> {
         // re-serialise (r02-W7).
         if consumed != comp0_end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: comp0_end - consumed,
-                    have: 0,
-                    what: "BIOP ObjectLocation trailing bytes after objectKey_data",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    comp0_end - consumed,
+                    0,
+                    "BIOP ObjectLocation trailing bytes after objectKey_data",
+                ),
             ));
         }
         pos = comp0_end;
@@ -551,19 +555,21 @@ impl<'a> BiopProfileBody<'a> {
         let (ch1, _) = bytes[pos..end]
             .split_first_chunk::<COMPONENT_HEADER_LEN>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: pos + COMPONENT_HEADER_LEN,
-                    have: end,
-                    what: "BIOP ConnBinder component header",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    pos + COMPONENT_HEADER_LEN,
+                    end,
+                    "BIOP ConnBinder component header",
+                ),
             ))?;
         let comp1_tag = crate::wire::be_u32(ch1, COMPONENT_TAG_OFFSET, "componentId_tag")?;
         if comp1_tag != TAG_CONN_BINDER {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "componentId_tag[1]",
-                value: u64::from(comp1_tag),
-                reason: "second liteComponent must be TAG_ConnBinder (0x49534F40)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "componentId_tag[1]",
+                    u64::from(comp1_tag),
+                    "second liteComponent must be TAG_ConnBinder (0x49534F40)",
+                ),
+            ));
         }
         let comp1_len = ch1[COMPONENT_DATA_LEN_OFFSET] as usize;
         pos += COMPONENT_HEADER_LEN;
@@ -580,11 +586,11 @@ impl<'a> BiopProfileBody<'a> {
         // silently dropped on re-serialise (r02-W7).
         if consumed != comp1_end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: comp1_end - consumed,
-                    have: 0,
-                    what: "BIOP ConnBinder trailing bytes after taps",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    comp1_end - consumed,
+                    0,
+                    "BIOP ConnBinder trailing bytes after taps",
+                ),
             ));
         }
         pos = comp1_end;
@@ -596,11 +602,11 @@ impl<'a> BiopProfileBody<'a> {
             let (ch_ex, _) = bytes[pos..end]
                 .split_first_chunk::<COMPONENT_HEADER_LEN>()
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + COMPONENT_HEADER_LEN,
-                        have: end,
-                        what: "BIOP extra liteComponent header",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + COMPONENT_HEADER_LEN,
+                        end,
+                        "BIOP extra liteComponent header",
+                    ),
                 ))?;
             let tag = crate::wire::be_u32(ch_ex, COMPONENT_TAG_OFFSET, "componentId_tag")?;
             let data_len = ch_ex[COMPONENT_DATA_LEN_OFFSET] as usize;
@@ -624,11 +630,11 @@ impl<'a> BiopProfileBody<'a> {
         // (r02-W7).
         if pos != end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: end - pos,
-                    have: 0,
-                    what: "BIOP Profile Body trailing bytes after liteComponents",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    end - pos,
+                    0,
+                    "BIOP Profile Body trailing bytes after liteComponents",
+                ),
             ));
         }
 
@@ -753,11 +759,11 @@ impl NsapAddress {
             .get(pos..)
             .and_then(|s| s.split_first_chunk::<NSAP_ADDRESS_LEN>())
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: end,
-                    have: bytes.len(),
-                    what: "NSAP address (20 bytes)",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    end,
+                    bytes.len(),
+                    "NSAP address (20 bytes)",
+                ),
             ))?;
         // AFI and Type are fixed per DVB profile; do not reject if they differ
         // (be tolerant, but documented).
@@ -828,11 +834,11 @@ impl<'a> NameComponent<'a> {
         let (bid, _) = bytes[pos..end]
             .split_first_chunk::<{ NAMING_FIELD_LEN }>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: pos + NAMING_FIELD_LEN,
-                    have: end,
-                    what: "CosNaming id_length",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    pos + NAMING_FIELD_LEN,
+                    end,
+                    "CosNaming id_length",
+                ),
             ))?;
         let id_start = pos + NAMING_FIELD_LEN;
         let id_range = super::span(id_start, u32::from_be_bytes(*bid), end)?;
@@ -841,11 +847,11 @@ impl<'a> NameComponent<'a> {
         let (bkind, _) = bytes[kind_pos..end]
             .split_first_chunk::<{ NAMING_FIELD_LEN }>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: kind_pos + NAMING_FIELD_LEN,
-                    have: end,
-                    what: "CosNaming kind_length",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    kind_pos + NAMING_FIELD_LEN,
+                    end,
+                    "CosNaming kind_length",
+                ),
             ))?;
         let kind_start = kind_pos + NAMING_FIELD_LEN;
         let kind_range = super::span(kind_start, u32::from_be_bytes(*bkind), end)?;
@@ -877,11 +883,11 @@ impl<'a> NameComponent<'a> {
     pub(crate) fn parse_8bit(bytes: &'a [u8], pos: usize, end: usize) -> Result<(Self, usize)> {
         if pos + 1 > end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: pos + 1,
-                    have: end,
-                    what: "BIOP NameComponent id_length (8-bit)",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    pos + 1,
+                    end,
+                    "BIOP NameComponent id_length (8-bit)",
+                ),
             ));
         }
         let id_len = bytes[pos] as usize;
@@ -896,11 +902,11 @@ impl<'a> NameComponent<'a> {
         let kind_pos = id_start + id_len;
         if kind_pos + 1 > end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: kind_pos + 1,
-                    have: end,
-                    what: "BIOP NameComponent kind_length (8-bit)",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    kind_pos + 1,
+                    end,
+                    "BIOP NameComponent kind_length (8-bit)",
+                ),
             ));
         }
         let kind_len = bytes[kind_pos] as usize;
@@ -974,11 +980,11 @@ impl<'a> ServiceLocation<'a> {
     fn parse_from(bytes: &'a [u8], pos: usize, end: usize) -> Result<(Self, usize)> {
         if pos + SERVICE_DOMAIN_LEN_FIELD > end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: pos + SERVICE_DOMAIN_LEN_FIELD,
-                    have: end,
-                    what: "ServiceLocation serviceDomain_length",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    pos + SERVICE_DOMAIN_LEN_FIELD,
+                    end,
+                    "ServiceLocation serviceDomain_length",
+                ),
             ));
         }
         let sd_len = bytes[pos] as usize;
@@ -991,11 +997,11 @@ impl<'a> ServiceLocation<'a> {
         let sd_start = pos + SERVICE_DOMAIN_LEN_FIELD;
         if sd_start + NSAP_ADDRESS_LEN > end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: sd_start + NSAP_ADDRESS_LEN,
-                    have: end,
-                    what: "ServiceLocation serviceDomain_data",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    sd_start + NSAP_ADDRESS_LEN,
+                    end,
+                    "ServiceLocation serviceDomain_data",
+                ),
             ));
         }
         let service_domain = NsapAddress::parse_from(bytes, sd_start)?;
@@ -1004,11 +1010,11 @@ impl<'a> ServiceLocation<'a> {
         let (bnc, _) = bytes[cur..end]
             .split_first_chunk::<{ NAMING_COUNT_LEN }>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: cur + NAMING_COUNT_LEN,
-                    have: end,
-                    what: "ServiceLocation nameComponents_count",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    cur + NAMING_COUNT_LEN,
+                    end,
+                    "ServiceLocation nameComponents_count",
+                ),
             ))?;
         let name_count = u32::from_be_bytes(*bnc) as usize;
         cur += NAMING_COUNT_LEN;
@@ -1022,11 +1028,11 @@ impl<'a> ServiceLocation<'a> {
         let (bic, _) = bytes[cur..end]
             .split_first_chunk::<{ INITIAL_CONTEXT_LEN_FIELD }>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: cur + INITIAL_CONTEXT_LEN_FIELD,
-                    have: end,
-                    what: "ServiceLocation initialContext_length",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    cur + INITIAL_CONTEXT_LEN_FIELD,
+                    end,
+                    "ServiceLocation initialContext_length",
+                ),
             ))?;
         cur += INITIAL_CONTEXT_LEN_FIELD;
         let ic_range = super::span(cur, u32::from_be_bytes(*bic), end)?;
@@ -1086,20 +1092,22 @@ impl<'a> LiteOptionsProfileBody<'a> {
         let end = bytes.len();
         if end < LITE_OPTIONS_BODY_FIXED_LEN {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: LITE_OPTIONS_BODY_FIXED_LEN,
-                    have: end,
-                    what: "LiteOptions Profile Body fixed fields",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    LITE_OPTIONS_BODY_FIXED_LEN,
+                    end,
+                    "LiteOptions Profile Body fixed fields",
+                ),
             ));
         }
         let byte_order = bytes[0];
         if byte_order != BYTE_ORDER_BIG_ENDIAN {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "profile_data_byte_order (LiteOptions)",
-                value: u64::from(byte_order),
-                reason: "must be 0x00 (big-endian)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "profile_data_byte_order (LiteOptions)",
+                    u64::from(byte_order),
+                    "must be 0x00 (big-endian)",
+                ),
+            ));
         }
         let component_count = bytes[1] as usize;
         if component_count < 1 {
@@ -1114,19 +1122,21 @@ impl<'a> LiteOptionsProfileBody<'a> {
         let (slch, _) = bytes[pos..end]
             .split_first_chunk::<SERVICE_LOCATION_COMP_HEADER_LEN>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: pos + SERVICE_LOCATION_COMP_HEADER_LEN,
-                    have: end,
-                    what: "LiteOptions ServiceLocation component header",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    pos + SERVICE_LOCATION_COMP_HEADER_LEN,
+                    end,
+                    "LiteOptions ServiceLocation component header",
+                ),
             ))?;
         let comp0_tag = crate::wire::be_u32(slch, SERVICE_LOCATION_TAG_OFFSET, "componentId_tag")?;
         if comp0_tag != TAG_SERVICE_LOCATION {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "componentId_tag[0] (LiteOptions)",
-                value: u64::from(comp0_tag),
-                reason: "first component must be TAG_ServiceLocation (0x49534F46)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "componentId_tag[0] (LiteOptions)",
+                    u64::from(comp0_tag),
+                    "first component must be TAG_ServiceLocation (0x49534F46)",
+                ),
+            ));
         }
         let comp0_len_wire = crate::wire::be_u32(
             slch,
@@ -1140,11 +1150,11 @@ impl<'a> LiteOptionsProfileBody<'a> {
         // `BiopProfileBody`'s ObjectLocation/ConnBinder components above.
         if consumed != comp0_end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: comp0_end - consumed,
-                    have: 0,
-                    what: "LiteOptions ServiceLocation trailing bytes",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    comp0_end - consumed,
+                    0,
+                    "LiteOptions ServiceLocation trailing bytes",
+                ),
             ));
         }
         pos = comp0_end;
@@ -1156,11 +1166,11 @@ impl<'a> LiteOptionsProfileBody<'a> {
             let (ech, _) = bytes[pos..end]
                 .split_first_chunk::<COMPONENT_HEADER_LEN>()
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + COMPONENT_HEADER_LEN,
-                        have: end,
-                        what: "LiteOptions extra component header",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + COMPONENT_HEADER_LEN,
+                        end,
+                        "LiteOptions extra component header",
+                    ),
                 ))?;
             let tag = crate::wire::be_u32(ech, COMPONENT_TAG_OFFSET, "componentId_tag")?;
             let data_len = ech[COMPONENT_DATA_LEN_OFFSET] as usize;
@@ -1181,11 +1191,11 @@ impl<'a> LiteOptionsProfileBody<'a> {
         // Reject slack after the last liteComponent (r02-W7).
         if pos != end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: end - pos,
-                    have: 0,
-                    what: "LiteOptions Profile Body trailing bytes after liteComponents",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    end - pos,
+                    0,
+                    "LiteOptions Profile Body trailing bytes after liteComponents",
+                ),
             ));
         }
 
@@ -1370,11 +1380,11 @@ impl<'a> ParsePrefix<'a> for Ior<'a> {
             bytes
                 .split_first_chunk::<IOR_FIXED_LEN>()
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: IOR_FIXED_LEN,
-                        have: end,
-                        what: "IOP::IOR fixed fields",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        IOR_FIXED_LEN,
+                        end,
+                        "IOP::IOR fixed fields",
+                    ),
                 ))?;
         let type_id_length_wire = crate::wire::be_u32(ior_hdr, 0, "IOR type_id_length")?;
         // DVB: only alias type_ids (N%4==0); reject non-conformant.
@@ -1394,11 +1404,11 @@ impl<'a> ParsePrefix<'a> for Ior<'a> {
         let (bpc, _) = bytes[pos..end]
             .split_first_chunk::<{ IOR_PROFILES_COUNT_LEN }>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: pos + IOR_PROFILES_COUNT_LEN,
-                    have: end,
-                    what: "IOR taggedProfiles_count",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    pos + IOR_PROFILES_COUNT_LEN,
+                    end,
+                    "IOR taggedProfiles_count",
+                ),
             ))?;
         let profiles_count = u32::from_be_bytes(*bpc) as usize;
         pos += IOR_PROFILES_COUNT_LEN;
@@ -1408,11 +1418,11 @@ impl<'a> ParsePrefix<'a> for Ior<'a> {
             let (phdr, _) = bytes[pos..end]
                 .split_first_chunk::<PROFILE_HEADER_LEN>()
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + PROFILE_HEADER_LEN,
-                        have: end,
-                        what: "TaggedProfile header",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + PROFILE_HEADER_LEN,
+                        end,
+                        "TaggedProfile header",
+                    ),
                 ))?;
             let tag = crate::wire::be_u32(phdr, PROFILE_TAG_OFFSET, "profileId_tag")?;
             let data_len_wire =
@@ -1445,11 +1455,11 @@ impl<'a> Parse<'a> for Ior<'a> {
         let (ior, pos) = Self::parse_prefix(bytes)?;
         if pos != bytes.len() {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: bytes.len() - pos,
-                    have: 0,
-                    what: "IOP::IOR trailing bytes after taggedProfiles",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    bytes.len() - pos,
+                    0,
+                    "IOP::IOR trailing bytes after taggedProfiles",
+                ),
             ));
         }
         Ok(ior)

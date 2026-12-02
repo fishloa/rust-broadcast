@@ -25,7 +25,7 @@
 //! never against the demuxer's own bookkeeping.
 
 use crate::ts_mux_stage;
-use transmux::TrackId;
+use broadcast_core::ids::TrackId;
 
 use test_harness::collect::Collected as Media;
 use transmux::RtmpMuxStage;

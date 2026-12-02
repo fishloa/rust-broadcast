@@ -817,11 +817,7 @@ fn parse_pixel_sub_blocks<'a>(
     }
     if pos != end {
         return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: end,
-                have: pos,
-                what,
-            },
+            broadcast_core::error::BufferTooShort::new(end, pos, what),
         ));
     }
     Ok(blocks)
@@ -833,11 +829,11 @@ impl<'a> Parse<'a> for ObjectDataSegment<'a> {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, HEADER_LEN + FIXED_LEN, "object_data_segment")?;
         if bytes[0] != crate::pes_data_field::SYNC_BYTE {
-            return Err(Error::InvalidSync(broadcast_core::error::InvalidSync {
-                what: "sync_byte",
-                expected: u32::from(crate::pes_data_field::SYNC_BYTE),
-                found: u32::from(bytes[0]),
-            }));
+            return Err(Error::InvalidSync(broadcast_core::error::InvalidSync::new(
+                "sync_byte",
+                u32::from(crate::pes_data_field::SYNC_BYTE),
+                u32::from(bytes[0]),
+            )));
         }
         if bytes[SEGMENT_TYPE_OFFSET] != SEGMENT_TYPE {
             return Err(Error::UnknownSegmentType(bytes[SEGMENT_TYPE_OFFSET]));

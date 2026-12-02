@@ -44,13 +44,14 @@ use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::{Rounding, Timescale, rescale, rescale_u64};
 
 use crate::error::{Error, Result};
-use crate::ir::{Sample, TrackId, TrackSpec};
+use crate::ir::{Sample, TrackSpec};
 use crate::media::TimelineOrigin;
 use crate::mux_stage::MuxInput;
 use crate::rebase::BreakRebase;
+use broadcast_core::ids::TrackId;
+use isobmff::Limits;
 use isobmff::plan::{DEFAULT_DESCRIPTION_INDEX, OwnedPlan, PlanBuilder, PlanSample};
 use isobmff::timing::EditListEntry;
-use isobmff::{Limits, TrackId as IsoTrackId};
 
 /// `elst` `media_time` of an empty edit (ISO/IEC 14496-12:2026 §8.6.6).
 const ELST_EMPTY_EDIT: i64 = -1;
@@ -212,7 +213,7 @@ impl PlanPass {
         let dts = sample.timing.and_then(|t| t.dts());
         let sync = sample.flags.is_sync;
 
-        let track_id = IsoTrackId::new(track.value());
+        let track_id = TrackId::new(track.value());
         if let Some(state) = self.tracks.get_mut(index)
             && state.awaiting_break
         {
@@ -308,7 +309,7 @@ impl PlanPass {
         }
         self.ensure_builder()?;
         for index in 0..self.tracks.len() {
-            let track_id = IsoTrackId::new(
+            let track_id = TrackId::new(
                 self.tracks
                     .get(index)
                     .map(|t| t.spec.track_id.value())
@@ -354,7 +355,7 @@ impl PlanPass {
             .as_mut()
             .ok_or(Error::InvalidInput("progressive: no plan builder"))?;
         for (state, timing) in self.tracks.iter().zip(&timings) {
-            let track_id = IsoTrackId::new(state.spec.track_id.value());
+            let track_id = TrackId::new(state.spec.track_id.value());
             builder.set_start_decode_time(track_id, timing.start_decode_time)?;
             builder.set_durations(
                 track_id,

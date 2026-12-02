@@ -29,6 +29,7 @@ fn origin() -> HlsOrigin {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_declared_bandwidth_bps(5_000_000),
     )
@@ -98,7 +99,7 @@ fn audio_only_origin_has_no_resolution() {
 fn first_video_track_by_track_id_wins_resolution() {
     // Two video tracks: resolution from track 1.
     let s1 = TrackSpec::new(
-        transmux::TrackId::new(1),
+        broadcast_core::ids::TrackId::new(1),
         timescale(90_000),
         CodecConfig::Avc {
             config: isobmff::AVCConfigurationBox::new(isobmff::AVCDecoderConfigurationRecord {
@@ -122,7 +123,7 @@ fn first_video_track_by_track_id_wins_resolution() {
     // force coded size only; resolution should be 640x360
     let s1 = s1.with_display(Some(g));
     let s2 = TrackSpec::new(
-        transmux::TrackId::new(2),
+        broadcast_core::ids::TrackId::new(2),
         timescale(90_000),
         CodecConfig::Avc {
             config: isobmff::AVCConfigurationBox::new(isobmff::AVCDecoderConfigurationRecord {
@@ -169,6 +170,7 @@ fn set_init_reset_clears_resolution() {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_container(Container::Fmp4)
         .with_declared_bandwidth_bps(5_000_000),

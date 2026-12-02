@@ -196,6 +196,7 @@ fn bodies_by_scheme() {
         ex,
         MAX_RTT,
         4096,
+        Duration::from_millis(1),
     )
     .unwrap();
     assert_eq!(s.utc, utc(1_793_003_944 * 1_000_000 + 952_000));
@@ -210,6 +211,7 @@ fn bodies_by_scheme() {
         ex,
         MAX_RTT,
         4096,
+        Duration::from_millis(1),
     )
     .unwrap();
     assert_eq!(
@@ -224,23 +226,69 @@ fn bodies_by_scheme() {
     );
     let mut ntp = 2_208_988_800u32.to_be_bytes().to_vec();
     ntp.extend_from_slice(&[0; 4]);
-    let s = sample_from_body(UtcScheme::HttpNtp, &ntp, ex, MAX_RTT, 4096).unwrap();
+    let s = sample_from_body(
+        UtcScheme::HttpNtp,
+        &ntp,
+        ex,
+        MAX_RTT,
+        4096,
+        Duration::from_millis(1),
+    )
+    .unwrap();
     assert_eq!(s.utc, utc(0));
     assert_eq!(micros(s.uncertainty), 100 + 1_000);
+    let coarse = sample_from_body(
+        UtcScheme::HttpNtp,
+        &ntp,
+        ex,
+        MAX_RTT,
+        4096,
+        Duration::from_millis(5),
+    )
+    .unwrap();
+    assert_eq!(micros(coarse.uncertainty), 100 + 5_000);
     assert!(matches!(
-        sample_from_body(UtcScheme::HttpXsdate, &[0xff, 0xfe], ex, MAX_RTT, 4096),
+        sample_from_body(
+            UtcScheme::HttpXsdate,
+            &[0xff, 0xfe],
+            ex,
+            MAX_RTT,
+            4096,
+            Duration::from_millis(1)
+        ),
         Err(TimingError::NotUtf8)
     ));
     assert!(matches!(
-        sample_from_body(UtcScheme::HttpXsdate, &vec![b'x'; 5_000], ex, MAX_RTT, 4096),
+        sample_from_body(
+            UtcScheme::HttpXsdate,
+            &vec![b'x'; 5_000],
+            ex,
+            MAX_RTT,
+            4096,
+            Duration::from_millis(1)
+        ),
         Err(TimingError::BodyTooLarge { .. })
     ));
     assert!(matches!(
-        sample_from_body(UtcScheme::Ntp, b"x", ex, MAX_RTT, 4096),
+        sample_from_body(
+            UtcScheme::Ntp,
+            b"x",
+            ex,
+            MAX_RTT,
+            4096,
+            Duration::from_millis(1)
+        ),
         Err(TimingError::SchemeNotSampled(UtcScheme::Ntp))
     ));
     assert!(matches!(
-        sample_from_body(UtcScheme::HttpXsdate, b"yesterday", ex, MAX_RTT, 4096),
+        sample_from_body(
+            UtcScheme::HttpXsdate,
+            b"yesterday",
+            ex,
+            MAX_RTT,
+            4096,
+            Duration::from_millis(1)
+        ),
         Err(dash_runtime::timing::TimingError::DateTime(_))
     ));
     let d = sample_from_direct(
@@ -404,11 +452,11 @@ fn a_never_resync_policy_keeps_a_consistent_anchor_however_old() {
 
 #[test]
 fn a_deadline_past_the_end_of_the_clock_never_fires() {
-    let late = at(u64::MAX - 1);
-    assert_eq!(late.checked_add(Duration::from_micros(2)), None);
+    let late = Instant::from_nanos(u64::MAX - 1);
+    assert_eq!(late.checked_add(Duration::from_nanos(2)), None);
     assert_eq!(
-        late.checked_add(Duration::from_micros(1)),
-        Some(at(u64::MAX))
+        late.checked_add(Duration::from_nanos(1)),
+        Some(Instant::from_nanos(u64::MAX))
     );
 }
 

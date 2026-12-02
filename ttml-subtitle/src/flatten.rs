@@ -33,7 +33,6 @@ use crate::time::{TimeBase, TimeContext, TimeExpression, parse_time_expression};
 const PERCENT_SCALE: i64 = 1000;
 const PERCENT_DIGITS: usize = 3;
 const DECIMAL_BASE: i64 = 10;
-const MAX_STYLE_DEPTH: usize = 64;
 
 /// A percentage kept as an exact count of thousandths of a percent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -532,6 +531,7 @@ struct Frame {
 }
 
 struct Walk<'a> {
+    max_style_depth: usize,
     ctx: TimeContext,
     styles: Vec<&'a StyleElement>,
     regions: Vec<&'a RegionElement>,
@@ -558,7 +558,7 @@ impl<'a> Walk<'a> {
 
     fn resolve_refs(&mut self, refs: &str, element: Option<&str>, depth: usize) -> Style {
         let mut acc = Style::default();
-        if depth > MAX_STYLE_DEPTH {
+        if depth > self.max_style_depth {
             return acc;
         }
         for id in refs.split_whitespace() {
@@ -1174,14 +1174,24 @@ impl Flow {
     }
 }
 
-/// Flatten `doc` into timed paragraphs.
+/// The caller's bound for [`flatten`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FlattenLimits {
+    /// Deepest chain of `style` references followed (a style that names
+    /// another, and so on); a chain past it resolves to no style, which also
+    /// ends a reference cycle.
+    pub max_style_depth: usize,
+}
+
+/// Flatten `doc` into timed paragraphs, following style chains as deep as
+/// `limits` allows.
 ///
 /// # Errors
 ///
 /// [`Error::ConstraintViolation`] for `ttp:timeBase="clock"` and for an SMPTE
 /// drop mode: neither gives an offset on the media timeline, so any time this
 /// returned would be a guess.
-pub fn flatten(doc: &Document) -> Result<Flattened, Error> {
+pub fn flatten(doc: &Document, limits: FlattenLimits) -> Result<Flattened, Error> {
     let tt = &doc.tt;
     let ctx = tt.time_context();
     let mut out = Flattened::default();
@@ -1217,6 +1227,7 @@ pub fn flatten(doc: &Document) -> Result<Flattened, Error> {
         }
     }
     let mut walk = Walk {
+        max_style_depth: limits.max_style_depth,
         ctx,
         styles,
         regions,

@@ -187,8 +187,8 @@ mod ts_demux_copies {
 
 mod rtp_stream_copies {
     use super::bytes_allocated;
+    use broadcast_core::ids::TrackId;
     use test_harness::collect::CollectedSelectExt;
-    use transmux::TrackId;
     use transmux::pipeline::CodecConfig;
     use transmux::rtp::RtpMediaKind;
     use transmux::{RtpPacketiserStage, RtpStreamDepacketiser, RtpStreamTrack};
@@ -210,9 +210,7 @@ mod rtp_stream_copies {
             .select_tracks_by(|t| matches!(t.spec.config, CodecConfig::Avc { .. }))
             .unwrap();
         let streams = super::packetise(
-            &mut RtpPacketiserStage::new()
-                .with_mtu(1400)
-                .with_ssrc(0x1234_5678),
+            &mut RtpPacketiserStage::new(1400).with_ssrc(0x1234_5678),
             &video_only,
         );
         let packets: Vec<Vec<u8>> = streams.into_iter().flatten().collect();
@@ -263,11 +261,11 @@ mod cenc_decrypt_copies {
                 }
             }
             let demand = demux.demand();
-            let Some(offset) = demand.offset else {
+            let broadcast_core::stage::Demand::At { offset, len } = demand else {
                 break;
             };
             let start = usize::try_from(offset).unwrap_or(usize::MAX);
-            let end = start.saturating_add(demand.want_bytes).min(bytes.len());
+            let end = start.saturating_add(len).min(bytes.len());
             let slice = bytes.slice(start..end);
             demux
                 .feed(
@@ -382,9 +380,9 @@ mod segmenter_cuts {
     use super::measure;
     use broadcast_core::stage::{Instant, Stage};
 
+    use broadcast_core::ids::TrackId;
     use core::time::Duration;
     use isobmff::{AVCConfigurationBox, AVCDecoderConfigurationRecord, AvcPps, AvcSps};
-    use transmux::TrackId;
     use transmux::mux_stage::{MuxInput, MuxOutput};
     use transmux::{CodecConfig, Sample, Segmenter, TrackSpec};
 

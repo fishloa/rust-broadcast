@@ -168,7 +168,7 @@ pub enum Amf0Value {
 }
 
 fn buffer_too_short(need: usize, have: usize, what: &'static str) -> RtmpError {
-    RtmpError::BufferTooShort(BufferTooShort { need, have, what })
+    RtmpError::BufferTooShort(BufferTooShort::new(need, have, what))
 }
 
 /// Read a `U16`-length-prefixed UTF-8 string from the front of `bytes`.
@@ -186,11 +186,11 @@ fn read_utf8_short(bytes: &[u8]) -> Result<(String, usize)> {
     // `usize` platform, and matches the same guard on `read_utf8_long`
     // below where the addend genuinely can overflow.
     let total = U16_LEN.checked_add(len).ok_or(RtmpError::FieldOverflow(
-        broadcast_core::error::FieldOverflow {
-            field: "AMF0 string length",
-            value: u64::from(u16::MAX),
-            max: u64::try_from(usize::MAX).unwrap_or(u64::MAX),
-        },
+        broadcast_core::error::FieldOverflow::new(
+            "AMF0 string length",
+            u64::from(u16::MAX),
+            u64::try_from(usize::MAX).unwrap_or(u64::MAX),
+        ),
     ))?;
     if bytes.len() < total {
         return Err(buffer_too_short(total, bytes.len(), "AMF0 string"));
@@ -216,11 +216,11 @@ fn read_utf8_long(bytes: &[u8]) -> Result<(String, usize)> {
     // and misparse a length claim that should instead be rejected as too
     // short. `checked_add` catches that instead of wrapping.
     let total = U32_LEN.checked_add(len).ok_or(RtmpError::FieldOverflow(
-        broadcast_core::error::FieldOverflow {
-            field: "AMF0 long string length",
-            value: u64::from(u32::MAX),
-            max: u64::try_from(usize::MAX).unwrap_or(u64::MAX),
-        },
+        broadcast_core::error::FieldOverflow::new(
+            "AMF0 long string length",
+            u64::from(u32::MAX),
+            u64::try_from(usize::MAX).unwrap_or(u64::MAX),
+        ),
     ))?;
     if bytes.len() < total {
         return Err(buffer_too_short(total, bytes.len(), "AMF0 long string"));
@@ -265,12 +265,12 @@ fn parse_pairs(
         consumed = after_key
             .checked_add(value_len)
             .ok_or(RtmpError::FieldOverflow(
-                broadcast_core::error::FieldOverflow {
-                    field: "AMF0 object pair length",
-                    value: u64::from(u32::try_from(after_key).unwrap_or(u32::MAX))
+                broadcast_core::error::FieldOverflow::new(
+                    "AMF0 object pair length",
+                    u64::from(u32::try_from(after_key).unwrap_or(u32::MAX))
                         + u64::from(u32::try_from(value_len).unwrap_or(u32::MAX)),
-                    max: u64::try_from(usize::MAX).unwrap_or(u64::MAX),
-                },
+                    u64::try_from(usize::MAX).unwrap_or(u64::MAX),
+                ),
             ))?;
     }
 }
@@ -378,11 +378,11 @@ fn parse_value(
                 let (value, consumed) = parse_value(rest, depth + 1, values, diagnostics)?;
                 elements.push(value);
                 rest = rest.get(consumed..).ok_or(RtmpError::FieldOverflow(
-                    broadcast_core::error::FieldOverflow {
-                        field: "AMF0 strict array element length",
-                        value: u64::try_from(consumed).unwrap_or(u64::MAX),
-                        max: u64::try_from(rest.len()).unwrap_or(u64::MAX),
-                    },
+                    broadcast_core::error::FieldOverflow::new(
+                        "AMF0 strict array element length",
+                        u64::try_from(consumed).unwrap_or(u64::MAX),
+                        u64::try_from(rest.len()).unwrap_or(u64::MAX),
+                    ),
                 ))?;
             }
             let elements_len =
@@ -427,12 +427,12 @@ fn parse_value(
 /// The `FieldOverflow` for a value sequence whose total length does not fit a
 /// `usize`: the sum of real element lengths against the addressable maximum.
 fn sequence_length_overflow(so_far: usize, next: usize) -> RtmpError {
-    RtmpError::FieldOverflow(broadcast_core::error::FieldOverflow {
-        field: "amf0 value sequence length",
-        value: u64::from(u32::try_from(so_far).unwrap_or(u32::MAX))
+    RtmpError::FieldOverflow(broadcast_core::error::FieldOverflow::new(
+        "amf0 value sequence length",
+        u64::from(u32::try_from(so_far).unwrap_or(u32::MAX))
             + u64::from(u32::try_from(next).unwrap_or(u32::MAX)),
-        max: u64::try_from(usize::MAX).unwrap_or(u64::MAX),
-    })
+        u64::try_from(usize::MAX).unwrap_or(u64::MAX),
+    ))
 }
 
 fn pairs_body_len(pairs: &[(String, Amf0Value)]) -> usize {
@@ -633,11 +633,11 @@ impl Command {
             &mut diagnostics,
         )?;
         offset = offset.checked_add(txn_len).ok_or(RtmpError::FieldOverflow(
-            broadcast_core::error::FieldOverflow {
-                field: "RTMP command transaction id offset",
-                value: u64::try_from(offset).unwrap_or(u64::MAX),
-                max: u64::try_from(usize::MAX).unwrap_or(u64::MAX),
-            },
+            broadcast_core::error::FieldOverflow::new(
+                "RTMP command transaction id offset",
+                u64::try_from(offset).unwrap_or(u64::MAX),
+                u64::try_from(usize::MAX).unwrap_or(u64::MAX),
+            ),
         ))?;
         let transaction_id = match txn_value {
             Amf0Value::Number(n) => n,
@@ -648,11 +648,11 @@ impl Command {
         while offset < payload.len() {
             let (value, len) = parse_value(&payload[offset..], 0, &mut values, &mut diagnostics)?;
             offset = offset.checked_add(len).ok_or(RtmpError::FieldOverflow(
-                broadcast_core::error::FieldOverflow {
-                    field: "RTMP command argument offset",
-                    value: u64::try_from(offset).unwrap_or(u64::MAX),
-                    max: u64::try_from(usize::MAX).unwrap_or(u64::MAX),
-                },
+                broadcast_core::error::FieldOverflow::new(
+                    "RTMP command argument offset",
+                    u64::try_from(offset).unwrap_or(u64::MAX),
+                    u64::try_from(usize::MAX).unwrap_or(u64::MAX),
+                ),
             ))?;
             arguments.push(value);
         }
@@ -703,11 +703,11 @@ pub fn amf0_parse_values_with(body: &[u8], limits: Amf0Limits) -> Result<Vec<Amf
         let (value, used) = parse_value(&body[offset..], 0, &mut count, &mut diagnostics)?;
         values_out.push(value);
         offset = offset.checked_add(used).ok_or(RtmpError::FieldOverflow(
-            broadcast_core::error::FieldOverflow {
-                field: "AMF0 value offset",
-                value: u64::try_from(offset).unwrap_or(u64::MAX),
-                max: u64::try_from(usize::MAX).unwrap_or(u64::MAX),
-            },
+            broadcast_core::error::FieldOverflow::new(
+                "AMF0 value offset",
+                u64::try_from(offset).unwrap_or(u64::MAX),
+                u64::try_from(usize::MAX).unwrap_or(u64::MAX),
+            ),
         ))?;
     }
     Ok(values_out)

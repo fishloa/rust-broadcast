@@ -94,10 +94,7 @@ macro_rules! declare_commands {
                             let command = <$($path)::+>::parse(body)?;
                             if command.serialized_len() != body.len() {
                                 return Err(crate::error::Error::InvalidField(
-                                    broadcast_core::error::InvalidField {
-                                        field: "splice_info_section.splice_command_length",
-                                        reason: "bytes remain after the command structure",
-                                    },
+                                    broadcast_core::error::InvalidField::new("splice_info_section.splice_command_length", "bytes remain after the command structure"),
                                 ));
                             }
                             Ok(Self::$variant(command))

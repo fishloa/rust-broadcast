@@ -177,11 +177,13 @@ impl<'a> AtmosFrame<'a> {
             if let AnyElement::ObjectDefinition1(obj) = e
                 && obj.pan_sub_blocks.len() != usize::from(self.frame_rate.num_pan_sub_blocks()?)
             {
-                return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                    field: "ATMOSFrame.elements[].pan_sub_blocks.len()",
-                    value: obj.pan_sub_blocks.len() as u64,
-                    reason: "pan_sub_blocks.len() must equal frame_rate.num_pan_sub_blocks()",
-                }));
+                return Err(Error::InvalidValue(
+                    broadcast_core::error::InvalidValue::new(
+                        "ATMOSFrame.elements[].pan_sub_blocks.len()",
+                        obj.pan_sub_blocks.len() as u64,
+                        "pan_sub_blocks.len() must equal frame_rate.num_pan_sub_blocks()",
+                    ),
+                ));
             }
         }
         Ok(())
@@ -204,19 +206,21 @@ impl<'a> Parse<'a> for AtmosFrame<'a> {
         debug_assert!(r.is_byte_aligned());
         let header_len = r.bits_read() / BITS_PER_BYTE;
         let element_size = usize::try_from(element_size).map_err(|_| {
-            Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "ElementSize",
-                value: element_size,
-                reason: "does not fit in this platform's usize",
-            })
+            Error::InvalidValue(broadcast_core::error::InvalidValue::new(
+                "ElementSize",
+                element_size,
+                "does not fit in this platform's usize",
+            ))
         })?;
         let body_end = header_len
             .checked_add(element_size)
-            .ok_or(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "ElementSize",
-                value: element_size as u64,
-                reason: "overflowed usize",
-            }))?;
+            .ok_or(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "ElementSize",
+                    element_size as u64,
+                    "overflowed usize",
+                ),
+            ))?;
         need_in(bytes, body_end, "ATMOSFrame body")?;
         let body = &bytes[header_len..body_end];
 
@@ -258,11 +262,13 @@ impl<'a> Parse<'a> for AtmosFrame<'a> {
         // observable, so it can carry a regression test.
         let remaining = body.len().saturating_sub(offset);
         if sub_element_count > remaining as u64 {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "ATMOSFrame.SubElementCount",
-                value: sub_element_count,
-                reason: "exceeds the bytes remaining in the frame body",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "ATMOSFrame.SubElementCount",
+                    sub_element_count,
+                    "exceeds the bytes remaining in the frame body",
+                ),
+            ));
         }
         let mut elements = Vec::with_capacity(sub_element_count as usize);
         for _ in 0..sub_element_count {
@@ -272,11 +278,13 @@ impl<'a> Parse<'a> for AtmosFrame<'a> {
             elements.push(element);
         }
         if offset != body.len() {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "ATMOSFrame",
-                value: (body.len() - offset) as u64,
-                reason: "trailing bytes remain after SubElementCount elements",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "ATMOSFrame",
+                    (body.len() - offset) as u64,
+                    "trailing bytes remain after SubElementCount elements",
+                ),
+            ));
         }
 
         Ok(Self {
@@ -404,11 +412,7 @@ mod tests {
         assert_eq!(
             frame.serialize_into(&mut out),
             Err(Error::OutputBufferTooSmall(
-                broadcast_core::error::OutputBufferTooSmall {
-                    need,
-                    have: need - 1,
-                    what: "AtmosFrame"
-                }
+                broadcast_core::error::OutputBufferTooSmall::new(need, need - 1, "AtmosFrame")
             ))
         );
     }

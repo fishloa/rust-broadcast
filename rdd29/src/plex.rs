@@ -64,11 +64,13 @@ pub(crate) fn write_plex(
     field: &'static str,
 ) -> Result<()> {
     if value > PLEX_MAX_VALUE {
-        return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-            field,
-            value,
-            reason: "exceeds the Plex-encodable maximum 0xFFFFFFFE",
-        }));
+        return Err(Error::InvalidValue(
+            broadcast_core::error::InvalidValue::new(
+                field,
+                value,
+                "exceeds the Plex-encodable maximum 0xFFFFFFFE",
+            ),
+        ));
     }
     let mut width = start_width;
     loop {

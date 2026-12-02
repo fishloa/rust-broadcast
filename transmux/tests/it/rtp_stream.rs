@@ -19,11 +19,11 @@
 #![cfg(feature = "std")]
 
 use crate::sdp_session;
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Demand, Stage};
 use std::collections::HashSet;
 use test_harness::collect::Collected as Media;
 use test_harness::values::timescale;
-use transmux::TrackId;
 use transmux::pipeline::CodecConfig;
 use transmux::rtp::RtpMediaKind;
 use transmux::rtp_sdp::{aac_config_from_asc_hex, avc_config_from_sprop};
@@ -1264,7 +1264,7 @@ fn au_buffer_cap_is_four_mebibytes_and_demand_tracks_it() {
     assert_eq!(written, CAP);
     assert_eq!(
         Stage::demand(&d),
-        Demand::saturated(),
+        Demand::Saturated,
         "the buffer is at the cap"
     );
 
@@ -1413,6 +1413,14 @@ fn sender_report(rtp_ts: u32, ntp_msw: u32, ntp_lsw: u32) -> SenderReport {
 }
 
 fn two_track(clock_a: u32, clock_b: u32) -> RtpStreamDepacketiser {
+    two_track_with(clock_a, clock_b, test_harness::collect::rtp_limits())
+}
+
+fn two_track_with(
+    clock_a: u32,
+    clock_b: u32,
+    limits: transmux::RtpStreamLimits,
+) -> RtpStreamDepacketiser {
     RtpStreamDepacketiser::new(
         vec![
             RtpStreamTrack::new(
@@ -1428,7 +1436,7 @@ fn two_track(clock_a: u32, clock_b: u32) -> RtpStreamDepacketiser {
                 timescale(clock_b),
             ),
         ],
-        test_harness::collect::rtp_limits(),
+        limits,
     )
 }
 
@@ -1505,6 +1513,24 @@ fn sr_skew_over_an_hour_is_refused_with_the_spread() {
         other => panic!("expected WallSkewExceeded, got {other:?}"),
     }
     d.push_sender_report(TrackId::new(2), sender_report(4800, 4600, 0));
+    assert_eq!(d.try_sync_start_decode_times().unwrap().len(), 2);
+}
+
+/// The skew bound is the caller's: a 10 s limit refuses an 11 s spread.
+#[test]
+fn the_wall_skew_bound_is_the_callers() {
+    let mut limits = test_harness::collect::rtp_limits();
+    limits.max_track_wall_skew = std::time::Duration::from_secs(10);
+    let mut d = two_track_with(48_000, 48_000, limits);
+    feed_first_au(&mut d, 1, 4800);
+    feed_first_au(&mut d, 2, 4800);
+    d.push_sender_report(TrackId::new(1), sender_report(4800, 1000, 0));
+    d.push_sender_report(TrackId::new(2), sender_report(4800, 1011, 0));
+    match d.try_sync_start_decode_times() {
+        Err(WallSkewExceeded { skew_seconds }) => assert_eq!(skew_seconds, 11.0),
+        other => panic!("expected WallSkewExceeded, got {other:?}"),
+    }
+    d.push_sender_report(TrackId::new(2), sender_report(4800, 1010, 0));
     assert_eq!(d.try_sync_start_decode_times().unwrap().len(), 2);
 }
 

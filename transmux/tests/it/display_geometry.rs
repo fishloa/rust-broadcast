@@ -123,7 +123,7 @@ fn krone_table_sar_16_11() {
 #[derive(Debug)]
 enum Obs {
     Sample {
-        track_id: transmux::TrackId,
+        track_id: broadcast_core::ids::TrackId,
         width: u16,
         dts: Option<i64>,
     },
@@ -132,7 +132,7 @@ enum Obs {
 
 /// Width of the AVC config last announced for `track_id` (the fixture's first
 /// clip is 320x240, the second 640x480).
-fn demux_config(sequence: &[Obs], track_id: transmux::TrackId) -> CodecConfig {
+fn demux_config(sequence: &[Obs], track_id: broadcast_core::ids::TrackId) -> CodecConfig {
     sequence
         .iter()
         .rev()

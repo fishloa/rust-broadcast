@@ -18,7 +18,8 @@
 //! An item-scoped report has no track: its item or group identifier goes in
 //! [`Damage::with_ordinal`], the location's format-agnostic unit number.
 
-use broadcast_core::damage::{ByteRange as DamageByteRange, Damage, DamageKind, Severity};
+use broadcast_core::damage::{Damage, DamageKind, Severity};
+use broadcast_core::range::ByteRange;
 
 use crate::cmaf_brands::CmafBrandFinding;
 use crate::image_brands::{BrandFinding, ImageFinding};
@@ -42,77 +43,77 @@ impl Warning {
                 DamageKind::MetadataSkipped,
                 Severity::Informational,
                 Some(box_type),
-                Some(DamageByteRange::new(offset, 0)),
+                Some(ByteRange::new(offset, 0)),
                 true,
             ),
             Self::UnparseableSampleEntry { fourcc, offset } => (
                 DamageKind::MetadataUninterpreted,
                 Severity::Degraded,
                 Some(fourcc),
-                Some(DamageByteRange::new(offset, 0)),
+                Some(ByteRange::new(offset, 0)),
                 true,
             ),
             Self::WaveWithoutEsds { offset } => (
                 DamageKind::MetadataUninterpreted,
                 Severity::Informational,
                 Some(*b"wave"),
-                Some(DamageByteRange::new(offset, 0)),
+                Some(ByteRange::new(offset, 0)),
                 true,
             ),
             Self::UncompressedYCbCrExtensionMissing { fourcc, offset, .. } => (
                 DamageKind::MetadataUninterpreted,
                 Severity::Informational,
                 Some(fourcc),
-                Some(DamageByteRange::new(offset, 0)),
+                Some(ByteRange::new(offset, 0)),
                 true,
             ),
             Self::ChannelLayoutTruncated { offset, .. } => (
                 DamageKind::MetadataUninterpreted,
                 Severity::Informational,
                 Some(*b"chan"),
-                Some(DamageByteRange::new(offset, 0)),
+                Some(ByteRange::new(offset, 0)),
                 true,
             ),
             Self::UndeclaredTrack { offset, .. } => (
                 DamageKind::MediaUnitDropped,
                 Severity::Degraded,
                 Some(*b"traf"),
-                Some(DamageByteRange::new(offset, 0)),
+                Some(ByteRange::new(offset, 0)),
                 false,
             ),
             Self::ZeroMovieTimescale { offset } => (
                 DamageKind::TimelineRepaired,
                 Severity::Degraded,
                 Some(*b"mvhd"),
-                Some(DamageByteRange::new(offset, 0)),
+                Some(ByteRange::new(offset, 0)),
                 false,
             ),
             Self::TruncatedMdat { offset } => (
                 DamageKind::InputTruncated,
                 Severity::Degraded,
                 Some(*b"mdat"),
-                Some(DamageByteRange::new(offset, 0)),
+                Some(ByteRange::new(offset, 0)),
                 false,
             ),
             Self::TruncatedFragment { offset } => (
                 DamageKind::InputTruncated,
                 Severity::Degraded,
                 Some(*b"moof"),
-                Some(DamageByteRange::new(offset, 0)),
+                Some(ByteRange::new(offset, 0)),
                 false,
             ),
             Self::FragmentDataBehindPosition { offset } => (
                 DamageKind::MediaUnitDamaged,
                 Severity::Degraded,
                 Some(*b"moof"),
-                Some(DamageByteRange::new(offset, 0)),
+                Some(ByteRange::new(offset, 0)),
                 false,
             ),
             Self::MalformedFragment { offset } => (
                 DamageKind::Resynchronised,
                 Severity::Degraded,
                 Some(*b"moof"),
-                Some(DamageByteRange::new(offset, 0)),
+                Some(ByteRange::new(offset, 0)),
                 false,
             ),
             Self::TrailingBytes {
@@ -123,21 +124,21 @@ impl Warning {
                 DamageKind::MetadataUninterpreted,
                 Severity::Informational,
                 Some(box_type),
-                Some(DamageByteRange::new(offset, carried)),
+                Some(ByteRange::new(offset, carried)),
                 true,
             ),
             Self::Resynchronised { offset } => (
                 DamageKind::Resynchronised,
                 Severity::Degraded,
                 None,
-                Some(DamageByteRange::new(offset, 0)),
+                Some(ByteRange::new(offset, 0)),
                 false,
             ),
             Self::SynthesizedBox { box_type, offset } => (
                 DamageKind::MetadataSkipped,
                 Severity::Degraded,
                 Some(box_type),
-                Some(DamageByteRange::new(offset, 0)),
+                Some(ByteRange::new(offset, 0)),
                 false,
             ),
             Self::UnrepresentableBox {
@@ -146,7 +147,7 @@ impl Warning {
                 DamageKind::MetadataUninterpreted,
                 Severity::Informational,
                 Some(box_type),
-                Some(DamageByteRange::new(offset, 0)),
+                Some(ByteRange::new(offset, 0)),
                 true,
             ),
             Self::CarryBudgetExceeded {
@@ -157,19 +158,19 @@ impl Warning {
                 DamageKind::MetadataSkipped,
                 Severity::Degraded,
                 Some(box_type),
-                Some(DamageByteRange::new(offset, size)),
+                Some(ByteRange::new(offset, size)),
                 false,
             ),
         };
         let mut damage = Damage::new(kind, severity, what).with_recoverable_bytes(recoverable);
         if let Some(range) = range {
-            damage = damage.at_byte_range(range);
+            damage = damage.with_byte_range(range);
         }
         if let Some(fourcc) = fourcc {
             damage = damage.with_fourcc(fourcc);
         }
         if let Some(track) = track {
-            damage = damage.for_track(track);
+            damage = damage.with_track(broadcast_core::ids::TrackId::new(track));
         }
         damage
     }
@@ -200,7 +201,7 @@ impl ImageFinding {
                 DamageKind::MetadataUninterpreted,
                 Severity::Informational,
                 Some(box_type),
-                Some(DamageByteRange::new(offset, 0)),
+                Some(ByteRange::new(offset, 0)),
                 true,
                 None,
             ),
@@ -212,7 +213,7 @@ impl ImageFinding {
                 DamageKind::MetadataUninterpreted,
                 Severity::Informational,
                 Some(box_type),
-                Some(DamageByteRange::new(offset, carried)),
+                Some(ByteRange::new(offset, carried)),
                 true,
                 None,
             ),
@@ -220,7 +221,7 @@ impl ImageFinding {
                 DamageKind::MetadataUninterpreted,
                 Severity::Informational,
                 Some(*b"meta"),
-                Some(DamageByteRange::new(offset, 0)),
+                Some(ByteRange::new(offset, 0)),
                 true,
                 None,
             ),
@@ -228,7 +229,7 @@ impl ImageFinding {
                 DamageKind::InputTruncated,
                 Severity::Degraded,
                 Some(box_type),
-                Some(DamageByteRange::new(offset, 0)),
+                Some(ByteRange::new(offset, 0)),
                 false,
                 None,
             ),
@@ -240,7 +241,7 @@ impl ImageFinding {
                 DamageKind::MediaUnitDropped,
                 Severity::Degraded,
                 None,
-                Some(DamageByteRange::new(offset, length)),
+                Some(ByteRange::new(offset, length)),
                 false,
                 Some(u64::from(item.get())),
             ),
@@ -269,7 +270,7 @@ impl ImageFinding {
         };
         let mut damage = Damage::new(kind, severity, what).with_recoverable_bytes(recoverable);
         if let Some(range) = range {
-            damage = damage.at_byte_range(range);
+            damage = damage.with_byte_range(range);
         }
         if let Some(fourcc) = fourcc {
             damage = damage.with_fourcc(fourcc);
@@ -399,7 +400,7 @@ mod tests {
             let damage = warning.to_damage();
             assert_eq!(damage.what(), expected_name, "the fault class");
             assert_eq!(
-                damage.location().byte_range().map(|range| range.start()),
+                damage.location().byte_range().map(|range| range.offset()),
                 Some(expected_offset),
                 "the place in the input"
             );

@@ -169,7 +169,7 @@ mod tests {
     fn the_default_policy_publishes_and_a_failing_one_stops() {
         let mut events: Vec<Box<Damage>> = Vec::new();
         publish(
-            &DamagePolicy::new(),
+            &DamagePolicy::default(),
             message_dropped(1),
             &mut events,
             core::convert::identity,
@@ -178,7 +178,7 @@ mod tests {
         assert_eq!(events.len(), 1);
 
         let refused = publish(
-            &DamagePolicy::new().fail_on(Severity::Degraded),
+            &DamagePolicy::default().fail_on(Severity::Degraded),
             message_dropped(2),
             &mut events,
             core::convert::identity,

@@ -6,6 +6,7 @@ use core::time::Duration;
 
 use broadcast_common::clock33::Clock27;
 use broadcast_common::clock33::{PCR_TIMESCALE, pcr_signed_distance};
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
 use broadcast_core::timescale::{Rounding, Timescale, rescale};
 use buffering_runtime::input_log::Input;
@@ -13,7 +14,7 @@ use buffering_runtime::{
     BufferController, ControllerConfig, Event as RtEvent, Hint, StallMemorySnapshot,
     duration_between, instant_micros, micros_as_duration,
 };
-use transmux::{JoinDecision, Sample, TrackId, TrackSpec};
+use transmux::{JoinDecision, Sample, TrackSpec};
 
 use crate::events::{BufferEvent, ErrorKind, Event, Status, StreamKind};
 use crate::join::VideoJoin;
@@ -369,7 +370,7 @@ impl Feeder {
         let now = Instant::from_micros(now_us);
         let waited = self
             .first_media_us
-            .map(|f| now.saturating_sub(Instant::from_micros(f)));
+            .map(|f| now.saturating_duration_since(Instant::from_micros(f)));
         let want = self.expecting && !self.started && waited.is_some_and(|w| w < effective);
         if want && !self.holding {
             self.pending_events
@@ -593,7 +594,7 @@ impl Feeder {
         let expired: Vec<TrackId> = self
             .held
             .iter()
-            .filter(|(_, at)| now.saturating_sub(Instant::from_micros(**at)) >= wait)
+            .filter(|(_, at)| now.saturating_duration_since(Instant::from_micros(**at)) >= wait)
             .map(|(t, _)| *t)
             .collect();
         for t in expired {
@@ -1024,7 +1025,7 @@ mod tests {
 
     #[test]
     fn the_27mhz_conversions_use_the_shared_pcr_clock() {
-        assert_eq!(PCR_TIMESCALE.as_u64(), PCR_HZ);
+        assert_eq!(u64::from(PCR_TIMESCALE), PCR_HZ);
         assert_eq!(PCR_HZ, 27_000_000);
         assert_eq!(raw_27mhz(PCR_HZ as i64, PCR_TIMESCALE), i128::from(PCR_HZ));
         assert_eq!(

@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::process::Command;
 
 use broadcast_core::Serialize;
+use broadcast_core::ids::TrackId;
 use isobmff::box_support::OpaqueBox;
 use isobmff::init_segment::{Mp4aSampleEntry, SampleEntryVariant};
 use isobmff::plan::{PlanBuilder, PlanSample};
@@ -17,7 +18,7 @@ use isobmff::sample_table::SampleRef;
 use isobmff::writer::{
     FileType, Interleave, Layout, MovieHeader, SampleEntry, Sink, TrackSetup, Write, Writer,
 };
-use isobmff::{Reader, ReaderConfig, SampleOrder, Step, TrackId, TrackInfo};
+use isobmff::{Reader, ReaderConfig, SampleOrder, Step, TrackInfo};
 
 struct Run {
     tracks: Vec<TrackInfo>,
@@ -35,10 +36,12 @@ fn drive(data: &[u8]) -> Run {
     loop {
         match reader.step().expect("reader step") {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let end = usize::try_from(range.end()).expect("end").min(data.len());
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end"))
+                    .expect("end")
+                    .min(data.len());
                 reader
-                    .supply(range.offset, &data[start..end])
+                    .supply(range.offset(), &data[start..end])
                     .expect("supply");
             }
             Step::Tracks(step_tracks) => tracks = step_tracks.to_vec(),
@@ -360,10 +363,12 @@ fn a_mov_is_authored_from_typed_values() {
     loop {
         match reader.step().expect("brand step") {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let end = usize::try_from(range.end()).expect("end").min(out.len());
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end"))
+                    .expect("end")
+                    .min(out.len());
                 reader
-                    .supply(range.offset, &out[start..end])
+                    .supply(range.offset(), &out[start..end])
                     .expect("supply");
             }
             Step::Done => break,

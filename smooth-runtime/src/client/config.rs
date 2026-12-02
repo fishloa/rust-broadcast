@@ -169,7 +169,7 @@ impl SmoothClientConfig {
     ) -> Self {
         Self {
             manifest_url: DEFAULT_MANIFEST_URL.clone(),
-            damage_policy: broadcast_core::damage::DamagePolicy::new(),
+            damage_policy: broadcast_core::damage::DamagePolicy::default(),
             live_join_fragments: tuning.live_join_fragments,
             max_fragment_failures: tuning.max_fragment_failures,
             max_manifest_failures: tuning.max_manifest_failures,

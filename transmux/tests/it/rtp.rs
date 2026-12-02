@@ -9,10 +9,10 @@ use crate::sdp_session;
 #[cfg(feature = "std")]
 use broadcast_common::base64::base64_decode_lenient as base64_decode;
 use broadcast_core::Serialize;
+use broadcast_core::ids::TrackId;
 use rtp_packet::payload::h264::NAL_TYPE_IDR;
 use test_harness::collect::Collected as Media;
 use test_harness::values::timescale;
-use transmux::TrackId;
 use transmux::pipeline::CodecConfig;
 use transmux::{RtpMediaKind, RtpPacket, RtpPacketiserStage, VIDEO_CLOCK_RATE};
 
@@ -956,7 +956,7 @@ fn aac_hbr_fragments_fill_the_mtu_without_exceeding_it() {
         assert_eq!(packet.as_contiguous().len(), 17);
     }
 
-    let err = crate::rtp_run::packetise_result(&ir_with(1), RtpPacketiserStage::new().with_mtu(16))
+    let err = crate::rtp_run::packetise_result(&ir_with(1), RtpPacketiserStage::new(16))
         .expect_err("no room for an AAC-hbr header");
     assert!(
         matches!(err, transmux::Error::InvalidInput(m) if m.contains("MTU too small")),
@@ -1002,12 +1002,7 @@ fn fragmented_aac_access_units_round_trip() {
     };
     let original: Vec<bytes::Bytes> = track.samples.iter().map(|s| s.data.clone()).collect();
 
-    let out = crate::rtp_run::packetise(
-        &media,
-        RtpPacketiserStage::new()
-            .with_mtu(SMALL_MTU)
-            .with_ssrc(SSRC),
-    );
+    let out = crate::rtp_run::packetise(&media, RtpPacketiserStage::new(SMALL_MTU).with_ssrc(SSRC));
     let stream = out
         .streams
         .iter()
@@ -1085,10 +1080,7 @@ fn incomplete_aac_fragments_are_not_emitted_truncated() {
     };
     let first_au = track.samples[0].data.clone();
 
-    let out = crate::rtp_run::packetise(
-        &media,
-        RtpPacketiserStage::new().with_mtu(200).with_ssrc(SSRC),
-    );
+    let out = crate::rtp_run::packetise(&media, RtpPacketiserStage::new(200).with_ssrc(SSRC));
     let stream = out
         .streams
         .iter()
@@ -1788,10 +1780,7 @@ fn duplicated_audio_fragment_is_not_emitted_as_an_oversized_au() {
     let original: Vec<Vec<u8>> = track.samples.iter().map(|s| s.data.to_vec()).collect();
 
     // Fragmented, since only then can a duplicate land inside a run.
-    let out = crate::rtp_run::packetise(
-        &media,
-        RtpPacketiserStage::new().with_mtu(200).with_ssrc(SSRC),
-    );
+    let out = crate::rtp_run::packetise(&media, RtpPacketiserStage::new(200).with_ssrc(SSRC));
     let stream = out
         .streams
         .iter()
@@ -1856,10 +1845,7 @@ fn missing_audio_fragment_drops_the_whole_au() {
     };
     let original: Vec<Vec<u8>> = track.samples.iter().map(|s| s.data.to_vec()).collect();
 
-    let out = crate::rtp_run::packetise(
-        &media,
-        RtpPacketiserStage::new().with_mtu(200).with_ssrc(SSRC),
-    );
+    let out = crate::rtp_run::packetise(&media, RtpPacketiserStage::new(200).with_ssrc(SSRC));
     let stream = out
         .streams
         .iter()
@@ -2834,7 +2820,7 @@ fn a_timeline_break_marks_the_next_audio_talkspurt_and_never_a_video_frame() {
 
     // An MTU small enough to fragment one AAC access unit over several
     // packets, so the *first* packet's marker is observable on its own.
-    let mut audio_stage = RtpPacketiserStage::new().with_mtu(60).with_ssrc(SSRC);
+    let mut audio_stage = RtpPacketiserStage::new(60).with_ssrc(SSRC);
     audio_stage
         .feed(MuxInput::Track(Box::new(audio.spec.clone())), Instant::ZERO)
         .expect("announce audio");
@@ -2883,7 +2869,7 @@ fn a_timeline_break_marks_the_next_audio_talkspurt_and_never_a_video_frame() {
     // H.264: the marker means "last packet of the access unit", so the break
     // must leave the entire marker series byte-for-byte the same.
     fn video_markers(video: &test_harness::collect::CollectedTrack, with_break: bool) -> Vec<bool> {
-        let mut stage = RtpPacketiserStage::new().with_mtu(MTU).with_ssrc(SSRC);
+        let mut stage = RtpPacketiserStage::new(MTU).with_ssrc(SSRC);
         stage
             .feed(MuxInput::Track(Box::new(video.spec.clone())), Instant::ZERO)
             .expect("announce video");

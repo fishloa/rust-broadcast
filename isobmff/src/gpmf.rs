@@ -28,7 +28,9 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use broadcast_core::damage::{ByteRange, Damage, DamageKind, Severity};
+use broadcast_core::damage::{Damage, DamageKind, Severity};
+
+use broadcast_core::range::ByteRange;
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
@@ -1045,7 +1047,7 @@ impl Walk<'_> {
         len: usize,
     ) {
         let mut damage = Damage::new(kind, severity, "GPMF entry")
-            .at_byte_range(ByteRange::new(
+            .with_byte_range(ByteRange::new(
                 u64::try_from(at).unwrap_or(u64::MAX),
                 u64::try_from(len).unwrap_or(u64::MAX),
             ))

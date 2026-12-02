@@ -35,8 +35,6 @@ pub const DATE_HEADER_ROUNDING_TOLERANCE: Duration = Duration::from_millis(500);
 
 /// Divisor splitting a measured round trip into its outbound half.
 const RTT_HALVING_DIVISOR: u32 = 2;
-/// Resolution of an NTP timestamp read over HTTP.
-pub const HTTP_NTP_RESOLUTION: Duration = Duration::from_micros(1_000);
 
 /// The request/response pair the caller timed on its monotonic clock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,21 +85,17 @@ pub fn sample_from_exchange(
     if exchange.received < exchange.sent {
         return Err(TimingError::ExchangeReversed);
     }
-    let rtt = exchange.received.saturating_sub(exchange.sent);
+    let rtt = exchange.received.saturating_duration_since(exchange.sent);
     if rtt > max_rtt {
         return Err(TimingError::RttTooLarge { rtt, max: max_rtt });
     }
     let half = rtt / RTT_HALVING_DIVISOR;
-    let mono = Instant::from_micros(exchange.sent.as_micros() + micros(half));
+    let mono = exchange.sent.saturating_add(half);
     Ok(UtcSample {
         mono,
         utc: server_utc,
         uncertainty: half.saturating_add(resolution),
     })
-}
-
-fn micros(d: Duration) -> u64 {
-    u64::try_from(d.as_micros()).unwrap_or(u64::MAX)
 }
 
 /// Sample from the body of an `http-xsdate`, `http-iso` or `http-ntp`
@@ -116,6 +110,7 @@ pub fn sample_from_body(
     exchange: Exchange,
     max_rtt: Duration,
     max_body_bytes: usize,
+    http_ntp_resolution: Duration,
 ) -> Result<UtcSample, TimingError> {
     if body.len() > max_body_bytes {
         return Err(TimingError::BodyTooLarge {
@@ -129,7 +124,7 @@ pub fn sample_from_body(
         }
         UtcScheme::HttpNtp => {
             let utc = parse_ntp_timestamp(body)?;
-            sample_from_exchange(exchange, utc, HTTP_NTP_RESOLUTION, max_rtt)
+            sample_from_exchange(exchange, utc, http_ntp_resolution, max_rtt)
         }
         other => Err(TimingError::SchemeNotSampled(other)),
     }

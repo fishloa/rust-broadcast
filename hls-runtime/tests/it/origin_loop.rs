@@ -16,13 +16,13 @@
 //! - a non-LL playlist (no PART tags at all) still plays via the full-segment
 //!   fallback path.
 
+use broadcast_core::ids::TrackId;
 use broadcast_hls::{
     DecimalSeconds, LowLatencyConfig, MapTag, MediaPlaylist, MediaSegment, OpenSegment, PartSpec,
 };
 use hls_runtime::client::{Action, HlsClient, Output, ResourceId};
 use std::time::Duration;
 use test_harness::values::timescale;
-use transmux::TrackId;
 use transmux::ll_hls::{LlHlsSegmenter, PartInfo, SegmentInfo};
 use transmux::{CodecConfig, Sample, TrackSpec};
 use url::Url;

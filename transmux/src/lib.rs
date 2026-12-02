@@ -290,7 +290,7 @@ pub use ir::{
     DecoderPreRoll, DisplayChangeSet, DisplayGeometry, DisplayInfo, EditorialClassification,
     GaplessSignal, GaplessTrim, GaplessTrimFinding, INFERRED_COLOUR_CODE, INFERRED_FULL_RANGE,
     INFERRED_VIDEO_FORMAT, MPEG2_INFERRED_COLOUR_CODE, MixType, ProgramNumber, SampleTrim,
-    SupplementaryAudio, TrackId, UserDataCarriage,
+    SupplementaryAudio, UserDataCarriage,
 };
 pub use live_join::{DropReason, JoinDecision, JoinPolicy, JoinState, LiveJoin};
 #[cfg(feature = "std")]
@@ -320,8 +320,8 @@ pub use rtmp::{RtmpFlvError, RtmpMuxStage};
 #[cfg(feature = "std")]
 pub use rtp::sdp_media;
 pub use rtp::{
-    DEFAULT_AAC_CLOCK_RATE, DEFAULT_AUDIO_PT, DEFAULT_KLV_PT, DEFAULT_MTU, DEFAULT_VIDEO_PT,
-    RtpMediaKind, VIDEO_CLOCK_RATE, VIDEO_CLOCK_TIMESCALE,
+    DEFAULT_AAC_CLOCK_RATE, DEFAULT_AUDIO_PT, DEFAULT_KLV_PT, DEFAULT_VIDEO_PT, RtpMediaKind,
+    VIDEO_CLOCK_RATE, VIDEO_CLOCK_TIMESCALE,
 };
 #[cfg(feature = "rtp")]
 pub use rtp::{

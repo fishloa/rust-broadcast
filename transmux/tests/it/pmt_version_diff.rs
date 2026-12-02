@@ -20,11 +20,11 @@
 //! (`StreamingTsDemux::try_promote_ready`), not a shortcut around it.
 
 use broadcast_common::crc32_mpeg2;
+use broadcast_core::ids::TrackId;
 use mpeg_ts::pid::Pid;
 use mpeg_ts::ts::{
     AdaptationFieldControl, ContinuityCounter, ScramblingControl, TS_PACKET_SIZE, TsHeader,
 };
-use transmux::TrackId;
 use transmux::pipeline::TrackSpec;
 use transmux::{AbandonReason, CodecConfig, DemuxEvent, StreamingTsDemux};
 

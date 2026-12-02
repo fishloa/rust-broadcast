@@ -91,11 +91,7 @@ impl ElementHeader {
         let id_len = self.id.write(out)?;
         let have = out.len();
         let rest = out.get_mut(id_len..).ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                what: "Element header output",
-                need: id_len,
-                have,
-            },
+            broadcast_core::error::BufferTooShort::new(id_len, have, "Element header output"),
         ))?;
         Ok(id_len + self.size.write(rest)?)
     }
@@ -109,11 +105,7 @@ impl<'a> ParsePrefix<'a> for ElementHeader {
     fn parse_prefix(bytes: &'a [u8]) -> Result<(Self, usize)> {
         let (id, id_len) = ElementId::parse_prefix(bytes)?;
         let rest = bytes.get(id_len..).ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                what: "Element Data Size",
-                need: id_len,
-                have: bytes.len(),
-            },
+            broadcast_core::error::BufferTooShort::new(id_len, bytes.len(), "Element Data Size"),
         ))?;
         let (size, size_len) = VintSize::parse_prefix(rest)?;
         Ok((Self { id, size }, id_len + size_len))
@@ -218,11 +210,13 @@ impl<'a> ElementIter<'a> {
             id: header.id().value(),
         })?;
         if payload_len > self.limits.max_element_bytes() {
-            return Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
-                what: "max_element_bytes",
-                limit: self.limits.max_element_bytes(),
-                value: payload_len,
-            }));
+            return Err(Error::LimitExceeded(
+                broadcast_core::error::LimitExceeded::new(
+                    "max_element_bytes",
+                    self.limits.max_element_bytes(),
+                    payload_len,
+                ),
+            ));
         }
         let available = rest.len().saturating_sub(header_len);
         let declared = usize::try_from(payload_len).unwrap_or(usize::MAX);
@@ -328,11 +322,9 @@ mod tests {
         let mut walker = ElementIter::new(&bytes, limits);
         assert_eq!(
             walker.next().unwrap(),
-            Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
-                what: "max_element_bytes",
-                limit: 4,
-                value: 8,
-            }))
+            Err(Error::LimitExceeded(
+                broadcast_core::error::LimitExceeded::new("max_element_bytes", 4, 8)
+            ))
         );
     }
 }

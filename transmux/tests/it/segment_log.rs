@@ -2,10 +2,11 @@
 //! MPD, and a live `Window(n)` log that keeps exactly its window and moves the
 //! rendered MPD as new segments slide it.
 
+use broadcast_core::ids::TrackId;
 use core::num::NonZeroUsize;
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
 use transmux::dash::DashPackager;
-use transmux::ir::{CodecConfig, Sample, TrackId, TrackSpec};
+use transmux::ir::{CodecConfig, Sample, TrackSpec};
 use transmux::mux_stage::TrackPart;
 use transmux::segment_log::{LogCapacity, SegmentSummaryLog};
 

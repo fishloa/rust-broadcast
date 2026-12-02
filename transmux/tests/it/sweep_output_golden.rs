@@ -7,9 +7,9 @@
 #![cfg(feature = "std")]
 
 use crate::ts_mux_stage;
+use broadcast_core::ids::TrackId;
 use core::time::Duration;
 use test_harness::collect::CollectedSelectExt;
-use transmux::TrackId;
 
 use test_harness::values::timescale;
 fn fnv1a(bytes: &[u8]) -> u64 {
@@ -564,9 +564,7 @@ fn rtp_stream_depacketiser_output_is_unchanged() {
     let config = video_only.tracks[0].spec.config.clone();
     let out = crate::rtp_run::packetise(
         &video_only,
-        RtpPacketiserStage::new()
-            .with_mtu(1400)
-            .with_ssrc(0x1234_5678),
+        RtpPacketiserStage::new(1400).with_ssrc(0x1234_5678),
     );
     let stream = out
         .streams

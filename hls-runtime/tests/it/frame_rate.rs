@@ -34,6 +34,7 @@ fn origin() -> HlsOrigin {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_declared_bandwidth_bps(5_000_000),
     )
@@ -97,9 +98,9 @@ fn maximum_across_video_tracks_wins() {
     let origin = origin();
     // unsorted input: track ids 2 then 1
     let mut a = v30;
-    a.track_id = transmux::TrackId::new(2);
+    a.track_id = broadcast_core::ids::TrackId::new(2);
     let mut b = v25;
-    b.track_id = transmux::TrackId::new(1);
+    b.track_id = broadcast_core::ids::TrackId::new(1);
     origin.set_track_specs(&[a, b]).unwrap();
     let parsed = MasterPlaylist::parse(&render(&origin), &test_harness::limits::hls())
         .expect("parse master");
@@ -128,6 +129,7 @@ fn set_init_reset_clears_frame_rate() {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_container(Container::Fmp4)
         .with_declared_bandwidth_bps(5_000_000),
@@ -170,7 +172,7 @@ fn ts_origin_fed_with(
         test_harness::pending_limits(),
     )
     .expect("segmenter");
-    let mut timeline: Vec<(f64, transmux::TrackId, transmux::Sample)> = Vec::new();
+    let mut timeline: Vec<(f64, broadcast_core::ids::TrackId, transmux::Sample)> = Vec::new();
     for track in &tracks {
         let scale = f64::from(track.spec.timescale.get());
         for (i, sample) in track.samples.iter().enumerate() {
@@ -209,6 +211,7 @@ fn ts_origin_fed_with(
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_container(Container::MpegTs)
         .with_declared_bandwidth_bps(5_000_000),
@@ -455,6 +458,7 @@ impl Feed {
                 16,
                 test_harness::isobmff_limits(),
                 8,
+                300_000,
             )
             .with_container(Container::MpegTs)
             .with_declared_bandwidth_bps(5_000_000),
@@ -545,8 +549,8 @@ fn the_maximum_survives_a_faster_track_listed_first() {
         .into_iter()
         .find(|s| matches!(s.config, CodecConfig::Avc { .. }))
         .expect("video spec");
-    fast.track_id = transmux::TrackId::new(1);
-    slow.track_id = transmux::TrackId::new(2);
+    fast.track_id = broadcast_core::ids::TrackId::new(1);
+    slow.track_id = broadcast_core::ids::TrackId::new(2);
     let origin = origin();
     origin.set_track_specs(&[slow, fast]).unwrap();
     let parsed = MasterPlaylist::parse(&render(&origin), &test_harness::limits::hls())
@@ -561,7 +565,7 @@ fn the_maximum_survives_a_faster_track_listed_first() {
 /// Feed one sample to the segmenter's muxer vocabulary.
 fn feed_ts(
     seg: &mut transmux::ts_hls::StreamingTsHlsSegmenter,
-    track: transmux::TrackId,
+    track: broadcast_core::ids::TrackId,
     sample: transmux::Sample,
 ) {
     broadcast_core::stage::Stage::feed(

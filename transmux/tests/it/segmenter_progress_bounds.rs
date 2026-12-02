@@ -29,10 +29,10 @@
 
 use crate::hub_fixtures::{dummy_avc_config, dummy_esds};
 use crate::ts_hls_stage;
+use broadcast_core::ids::TrackId;
 use core::time::Duration;
-use transmux::TrackId;
 
-use broadcast_core::stage::Stage;
+use broadcast_core::stage::{Demand, Stage};
 use broadcast_core::timescale::Timescale;
 use isobmff::HEVCConfigurationBox;
 use isobmff::movie_fragment::MovieFragmentBox;
@@ -173,7 +173,7 @@ fn tfdts(segment: &[u8]) -> Vec<(TrackId, u64)> {
         .iter()
         .map(|t| {
             (
-                t.tfhd.track_id.into(),
+                t.tfhd.track_id,
                 t.tfdt
                     .as_ref()
                     .map(|b| b.base_media_decode_time())
@@ -422,7 +422,7 @@ fn section_only_track_set_is_rejected_by_every_segmenter() {
 // One keyframe then nothing but non-sync samples. No cut is possible without
 // violating the random-access guarantee, so the segmenter must stop accepting
 // input rather than buffer forever. Each test asserts *all three* halves:
-// `demand().saturated` flips, the next push errors, and the number accepted is
+// `demand()` turns `Demand::Saturated`, the next push errors, and the number accepted is
 // exactly the documented bound (so a bound that silently grew would fail too).
 
 /// The C2 stream: sync only at index 0, then `MAX + 8` non-sync frames, all
@@ -445,7 +445,7 @@ where
     let mut accepted = 0usize;
     let mut saw_saturated = false;
     for i in 0..n {
-        if Stage::demand(stage).saturated {
+        if matches!(Stage::demand(stage), Demand::Saturated) {
             saw_saturated = true;
         }
         match push(stage, i) {
@@ -484,7 +484,7 @@ fn c2_infinite_gop_is_bounded_in_cmaf_segmenter() {
     crate::segmenter_stage::flush(&mut seg).expect("flush after the bound");
     assert_eq!(crate::segmenter_stage::take_bytes(&mut seg).len(), 1);
     assert!(
-        !Stage::demand(&seg).saturated,
+        !matches!(Stage::demand(&seg), Demand::Saturated),
         "flush clears the saturation"
     );
     crate::segmenter_stage::feed(&mut seg, TrackId::new(1), au(999_000, false))
@@ -546,7 +546,7 @@ fn ll_dash_demand_flips_at_the_pending_bound_not_before() {
             .unwrap();
     }
     assert!(
-        !Stage::demand(&seg).saturated,
+        !matches!(Stage::demand(&seg), Demand::Saturated),
         "one sample below the bound must not report saturated"
     );
     seg.push(
@@ -558,7 +558,7 @@ fn ll_dash_demand_flips_at_the_pending_bound_not_before() {
     )
     .unwrap();
     assert!(
-        Stage::demand(&seg).saturated,
+        matches!(Stage::demand(&seg), Demand::Saturated),
         "saturated exactly at MAX_PENDING_SAMPLES_PER_TRACK"
     );
     assert!(seg.push(TrackId::new(1), au(0, false)).is_err());
@@ -579,7 +579,7 @@ fn ll_hls_demand_flips_at_the_pending_bound_not_before() {
             .unwrap();
     }
     assert!(
-        !Stage::demand(&seg).saturated,
+        !matches!(Stage::demand(&seg), Demand::Saturated),
         "one sample below the bound must not report saturated"
     );
     seg.push(
@@ -591,7 +591,7 @@ fn ll_hls_demand_flips_at_the_pending_bound_not_before() {
     )
     .unwrap();
     assert!(
-        Stage::demand(&seg).saturated,
+        matches!(Stage::demand(&seg), Demand::Saturated),
         "saturated exactly at MAX_PENDING_SAMPLES_PER_TRACK"
     );
     assert!(seg.push(TrackId::new(1), au(0, false)).is_err());

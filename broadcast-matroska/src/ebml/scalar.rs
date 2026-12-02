@@ -106,17 +106,21 @@ impl Unsigned {
             return if value == 0 {
                 Ok(Self { value, width })
             } else {
-                Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                    field: "Unsigned",
-                    reason: "value does not fit the requested width",
-                }))
+                Err(Error::InvalidField(
+                    broadcast_core::error::InvalidField::new(
+                        "Unsigned",
+                        "value does not fit the requested width",
+                    ),
+                ))
             };
         }
         if width.get() < minimal_unsigned_width(value).get() {
-            return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                field: "Unsigned",
-                reason: "value does not fit the requested width",
-            }));
+            return Err(Error::InvalidField(
+                broadcast_core::error::InvalidField::new(
+                    "Unsigned",
+                    "value does not fit the requested width",
+                ),
+            ));
         }
         Ok(Self { value, width })
     }
@@ -164,17 +168,21 @@ impl Serialize for Unsigned {
             return if self.value == 0 {
                 Ok(0)
             } else {
-                Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                    field: "Unsigned",
-                    reason: "value does not fit the encoded width",
-                }))
+                Err(Error::InvalidField(
+                    broadcast_core::error::InvalidField::new(
+                        "Unsigned",
+                        "value does not fit the encoded width",
+                    ),
+                ))
             };
         }
         if width < minimal_unsigned_width(self.value).get() {
-            return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                field: "Unsigned",
-                reason: "value does not fit the encoded width",
-            }));
+            return Err(Error::InvalidField(
+                broadcast_core::error::InvalidField::new(
+                    "Unsigned",
+                    "value does not fit the encoded width",
+                ),
+            ));
         }
         for (index, slot) in target.iter_mut().enumerate() {
             let shift = OCTET_BITS * (width - index - 1) as u32;
@@ -536,11 +544,11 @@ impl Serialize for Binary<'_> {
 
 /// The output-buffer-too-small error for a field of `need` bytes.
 fn missing_output(need: usize, have: usize) -> Error {
-    Error::OutputBufferTooSmall(broadcast_core::error::OutputBufferTooSmall {
+    Error::OutputBufferTooSmall(broadcast_core::error::OutputBufferTooSmall::new(
         need,
         have,
-        what: "EBML element",
-    })
+        "EBML element",
+    ))
 }
 
 /// Narrowest non-empty width that holds `value`.

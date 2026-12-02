@@ -292,7 +292,7 @@ fn byte_budget_keeps_the_configured_number_of_finished_periods() {
     let mut writer = ArchiveWriter::new(config(
         ArchiveContainer::Fmp4,
         3,
-        dvr_runtime::RetentionLimits::new()
+        dvr_runtime::RetentionLimits::unset()
             .with_periods(std::num::NonZeroUsize::new(3).expect("nonzero"))
             .with_bytes(std::num::NonZeroU64::new(3000).expect("nonzero")),
     ))
@@ -353,7 +353,7 @@ fn a_byte_capped_route_with_no_time_roll_never_exceeds_the_budget() {
         config(
             ArchiveContainer::Fmp4,
             3,
-            dvr_runtime::RetentionLimits::new()
+            dvr_runtime::RetentionLimits::unset()
                 .with_periods(std::num::NonZeroUsize::new(2).expect("nonzero"))
                 .with_bytes(std::num::NonZeroU64::new(4096).expect("nonzero")),
         )
@@ -387,7 +387,7 @@ fn a_byte_capped_route_with_no_time_roll_never_exceeds_the_budget() {
 #[test]
 fn one_oversized_segment_does_not_roll_an_empty_period() {
     let mut writer = fmp4_writer(
-        dvr_runtime::RetentionLimits::new()
+        dvr_runtime::RetentionLimits::unset()
             .with_periods(std::num::NonZeroUsize::new(2).expect("nonzero"))
             .with_bytes(std::num::NonZeroU64::new(64).expect("nonzero")),
     );

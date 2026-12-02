@@ -153,11 +153,7 @@ fn truncated_transmitter_header_reports_the_exact_need() {
     assert_eq!(
         IndividualAddressingPayload::parse(&bytes).err(),
         Some(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 6,
-                have: 4,
-                what: "transmitter entry header",
-            }
+            broadcast_core::error::BufferTooShort::new(6, 4, "transmitter entry header")
         ))
     );
 }
@@ -169,11 +165,7 @@ fn truncated_function_header_reports_the_exact_need() {
     assert_eq!(
         IndividualAddressingPayload::parse(&bytes).err(),
         Some(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 5,
-                have: 4,
-                what: "function entry header",
-            }
+            broadcast_core::error::BufferTooShort::new(5, 4, "function entry header")
         ))
     );
 }
@@ -211,11 +203,11 @@ fn individual_addressing_length_above_a_byte_is_rejected() {
     let mut buf = vec![0u8; payload.serialized_len()];
     assert_eq!(
         payload.serialize_into(&mut buf).err(),
-        Some(Error::FieldOverflow(FieldOverflow {
-            field: "individual_addressing_length",
-            value: 256,
-            max: 255,
-        }))
+        Some(Error::FieldOverflow(FieldOverflow::new(
+            "individual_addressing_length",
+            256,
+            255
+        )))
     );
 }
 

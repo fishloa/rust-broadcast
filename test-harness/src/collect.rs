@@ -10,13 +10,14 @@
 
 use std::collections::BTreeMap;
 
-use broadcast_core::stage::Instant;
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Stage;
+use broadcast_core::stage::{Demand, Instant};
 use broadcast_core::timescale::Timescale;
 use transmux::{
     AbandonReason, AfdPersistence, DegradationRecord, DemuxEvent, GaplessSignal, InputDegradation,
     PcrSample, Sample, SkippedTrack, SplicePlan, SplicePoint, SpliceStage, StreamingFlvDemux,
-    StreamingTsDemux, TrackId, TrackSpec, TrickPlayStage,
+    StreamingTsDemux, TrackSpec, TrickPlayStage,
 };
 
 /// One elementary track in a [`Collected`] capture: its identity/config plus
@@ -277,7 +278,7 @@ impl<'m> DecodeCursor<'m> {
         }
         Self {
             samples: &track.samples,
-            timescale: i128::from(track.spec.timescale),
+            timescale: i128::from(track.spec.timescale.get()),
             next: 0,
             decode,
         }
@@ -440,11 +441,11 @@ fn drive_seekable(
 ) -> Result<(), transmux::Error> {
     loop {
         let demand = demux.demand();
-        let Some(offset) = demand.offset else {
+        let Demand::At { offset, len } = demand else {
             break;
         };
         let start = usize::try_from(offset).unwrap_or(usize::MAX);
-        let end = start.saturating_add(demand.want_bytes).min(bytes.len());
+        let end = start.saturating_add(len).min(bytes.len());
         let slice = bytes.get(start..end).unwrap_or(&[]);
         demux.feed(
             transmux::mp4_demux::Mp4Input::At {
@@ -464,11 +465,12 @@ fn drive_sequential(
 ) -> Result<(), transmux::Error> {
     let mut offset = 0usize;
     while offset < bytes.len() {
-        let demand = demux.demand();
-        if demand.saturated {
-            break;
-        }
-        let want = demand.want_bytes.max(1);
+        let want = match demux.demand() {
+            Demand::Saturated => break,
+            Demand::Next { hint } => hint.max(1),
+            Demand::At { len, .. } => len.max(1),
+            _ => 1,
+        };
         let take = want.min(chunk).min(bytes.len() - offset);
         demux.feed(
             transmux::mp4_demux::Mp4Input::Next(&bytes[offset..offset + take]),
@@ -506,7 +508,13 @@ fn media_from_stage(
 /// depacketiser used before they became the caller's.
 #[must_use]
 pub const fn rtp_limits() -> transmux::RtpStreamLimits {
-    transmux::RtpStreamLimits::new(4 << 20, 256, 16, core::num::NonZeroUsize::MAX)
+    transmux::RtpStreamLimits::new(
+        4 << 20,
+        256,
+        16,
+        core::num::NonZeroUsize::MAX,
+        core::time::Duration::from_secs(3600),
+    )
 }
 
 /// The RTP aligner's hold bound the test suites run with: the 256 samples it
@@ -537,6 +545,7 @@ pub const fn ps_limits() -> transmux::PsDemuxLimits {
         4096,
         256 << 20,
         64 << 20,
+        3600,
         mpeg_ps::PsLimits {
             max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
         },
@@ -550,7 +559,11 @@ pub const fn ps_limits() -> transmux::PsDemuxLimits {
 /// A whole small fixture in memory is fine **here only**: this crate is a test
 /// harness. The stage itself never holds the input.
 pub fn media_from_ps(bytes: &[u8], chunk: usize) -> Result<Collected, transmux::Error> {
-    media_from_ps_with_policy(bytes, chunk, broadcast_core::damage::DamagePolicy::new())
+    media_from_ps_with_policy(
+        bytes,
+        chunk,
+        broadcast_core::damage::DamagePolicy::default(),
+    )
 }
 
 /// [`media_from_ps`] with the caller's damage policy, so a test can drive the
@@ -602,7 +615,7 @@ pub fn media_from_ts_with_afd(
         bytes,
         chunk,
         afd,
-        broadcast_core::damage::DamagePolicy::new(),
+        broadcast_core::damage::DamagePolicy::default(),
     )
 }
 
@@ -721,7 +734,11 @@ pub fn media_from_flv_chunked(
     bytes: &[u8],
     chunk: usize,
 ) -> Result<Collected, transmux::flv::FlvError> {
-    media_from_flv_with_policy(bytes, chunk, broadcast_core::damage::DamagePolicy::new())
+    media_from_flv_with_policy(
+        bytes,
+        chunk,
+        broadcast_core::damage::DamagePolicy::default(),
+    )
 }
 
 /// [`media_from_flv_chunked`] with the caller's damage policy, so a test can
@@ -1291,7 +1308,7 @@ pub fn plan_from_media(media: &Collected) -> Result<isobmff::plan::OwnedPlan, tr
 /// A whole small fixture in memory is fine **here only**: this crate is a test
 /// harness. The stage itself never holds the input.
 pub fn media_from_matroska(bytes: &[u8], mode: CollectMode) -> Result<Collected, transmux::Error> {
-    media_from_matroska_with_policy(bytes, mode, broadcast_core::damage::DamagePolicy::new())
+    media_from_matroska_with_policy(bytes, mode, broadcast_core::damage::DamagePolicy::default())
 }
 
 /// [`media_from_matroska`] with the caller's damage policy, so a test can drive
@@ -1313,11 +1330,11 @@ pub fn media_from_matroska_with_policy(
     match mode {
         CollectMode::Seekable => loop {
             let demand = demux.demand();
-            let Some(offset) = demand.offset else {
+            let Demand::At { offset, len } = demand else {
                 break;
             };
             let start = usize::try_from(offset).unwrap_or(usize::MAX);
-            let end = start.saturating_add(demand.want_bytes).min(bytes.len());
+            let end = start.saturating_add(len).min(bytes.len());
             let slice = bytes.get(start..end).unwrap_or(&[]);
             demux.feed(
                 MatroskaInput::At {
@@ -1422,11 +1439,13 @@ impl RtpTestStream {
                     ));
                 }
                 if self.clock_rate != *sample_rate {
-                    return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                        field: "rtp_clock_rate",
-                        value: u64::from(self.clock_rate),
-                        reason: "an MPEG-4 audio stream's RTP clock rate is its sampling rate",
-                    }));
+                    return Err(Error::InvalidValue(
+                        broadcast_core::error::InvalidValue::new(
+                            "rtp_clock_rate",
+                            u64::from(self.clock_rate),
+                            "an MPEG-4 audio stream's RTP clock rate is its sampling rate",
+                        ),
+                    ));
                 }
                 Ok(broadcast_core::timescale::Timescale::try_new(*sample_rate)?)
             }
@@ -1437,11 +1456,13 @@ impl RtpTestStream {
                     ));
                 }
                 if self.clock_rate != transmux::rtp::VIDEO_CLOCK_RATE {
-                    return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                        field: "rtp_clock_rate",
-                        value: u64::from(self.clock_rate),
-                        reason: "RFC 6184 §8.1 fixes the H.264 RTP clock rate at 90 kHz",
-                    }));
+                    return Err(Error::InvalidValue(
+                        broadcast_core::error::InvalidValue::new(
+                            "rtp_clock_rate",
+                            u64::from(self.clock_rate),
+                            "RFC 6184 §8.1 fixes the H.264 RTP clock rate at 90 kHz",
+                        ),
+                    ));
                 }
                 Ok(transmux::rtp::VIDEO_CLOCK_TIMESCALE)
             }
@@ -1711,10 +1732,11 @@ pub fn isobmff_limits() -> isobmff::Limits {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use broadcast_core::ids::TrackId;
     use broadcast_core::stage::Instant;
+    use transmux::TrackSpec;
     use transmux::ir::{CodecConfig, DataCarriage, DataIdentity, SampleFlags};
     use transmux::mux_stage::{MuxInput, MuxOutput};
-    use transmux::{TrackId, TrackSpec};
 
     #[derive(Default)]
     struct Recorder {
@@ -1862,6 +1884,7 @@ mod tests {
 #[cfg(test)]
 mod equality_tests {
     use super::*;
+    use broadcast_core::ids::TrackId;
     use broadcast_core::timescale::Timescale;
     use mpeg_ts::pid::Pid;
     use mpeg_ts::ts::Pcr;
@@ -1870,7 +1893,7 @@ mod equality_tests {
         CodecConfig, DataCarriage, DataIdentity, DegradationRecord, DisplayInfo, EventProvenance,
         InputDegradation, Provenance, SampleFlags, SampleProtection, SampleTiming,
     };
-    use transmux::{PcrSample, SkippedTrack, TrackId, TrackSpec};
+    use transmux::{PcrSample, SkippedTrack, TrackSpec};
 
     fn timescale(value: u32) -> Timescale {
         Timescale::try_new(value).expect("non-zero")

@@ -17,8 +17,9 @@ use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::{Timescale, cmp_ticks};
 
 use crate::error::{Error, Result};
-use crate::ir::{Sample, TrackId};
+use crate::ir::Sample;
 use crate::mux_stage::MuxInput;
+use broadcast_core::ids::TrackId;
 
 const LIMIT_DAMAGE: &str =
     "interleave hold reached the caller's limit; samples released out of order";
@@ -374,7 +375,7 @@ impl InterleaveStage {
                 Damage::new(DamageKind::LimitReached, Severity::Degraded, LIMIT_DAMAGE)
                     .with_location(
                         DamageLocation::new()
-                            .with_track(track.value())
+                            .with_track(track)
                             .with_ordinal(self.degraded),
                     ),
             );

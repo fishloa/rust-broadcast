@@ -197,7 +197,7 @@ impl ConnectionState {
         let healthy = self
             .connected_at
             .take()
-            .is_some_and(|since| now.saturating_sub(since) >= self.healthy);
+            .is_some_and(|since| now.saturating_duration_since(since) >= self.healthy);
         if healthy {
             self.attempts = 0;
             self.schedule = self.schedule.clone().with_offset(0);

@@ -38,11 +38,12 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use broadcast_core::damage::{Damage, DamageError, DamageKind, DamagePolicy, Severity};
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Demand, Instant, Stage};
 use media_plane::ingress::{IngestSession, ProgramId, SessionEvent};
 use media_plane::trunk::RetentionClass;
+use transmux::SkippedTrack;
 use transmux::pipeline::TrackSpec;
-use transmux::{SkippedTrack, TrackId};
 
 use super::{IngestError, IngestState, ManifestGrouping, ObjectKind};
 use crate::client::demux::{self, SegmentStage, Staged};
@@ -245,7 +246,7 @@ impl DashifIngestSession {
     pub fn new(config: DashifIngestConfig) -> Self {
         Self {
             config,
-            damage_policy: DamagePolicy::new(),
+            damage_policy: DamagePolicy::default(),
             grouping: None,
             rep_order: Vec::new(),
             reps: HashMap::new(),
@@ -319,15 +320,16 @@ impl DashifIngestSession {
                     .unwrap_or(false)
             })
         {
-            self.emit_new_program();
+            self.emit_new_program()?;
             self.flush_buffered();
         }
 
         Ok(())
     }
 
-    fn emit_new_program(&mut self) {
-        let mut next_track_id = TrackId::new(1);
+    fn emit_new_program(&mut self) -> Result<(), SessionError> {
+        let mut next_track_id = Some(TrackId::new(1));
+        let mut ids_exhausted = false;
         let mut specs = Vec::new();
         for rep_id in self.rep_order.clone() {
             let Some(rep) = self.reps.get_mut(&rep_id) else {
@@ -336,8 +338,11 @@ impl DashifIngestSession {
             let local_tracks = rep.local_tracks.clone().unwrap_or_default();
             let mut l2g = HashMap::new();
             for spec in &local_tracks {
-                let global_id = next_track_id;
-                next_track_id = next_track_id.next();
+                let Some(global_id) = next_track_id else {
+                    ids_exhausted = true;
+                    continue;
+                };
+                next_track_id = global_id.checked_next();
                 l2g.insert(spec.track_id, global_id);
                 let mut remapped = spec.clone();
                 remapped.track_id = global_id;
@@ -350,6 +355,14 @@ impl DashifIngestSession {
             tracks: specs,
         });
         self.new_program_emitted = true;
+        if ids_exhausted {
+            self.report(Damage::new(
+                DamageKind::TrackDropped,
+                Severity::Degraded,
+                "track past the largest track id",
+            ))?;
+        }
+        Ok(())
     }
 
     fn flush_buffered(&mut self) {
@@ -621,7 +634,7 @@ fn truncated_segment(what: &'static str) -> Damage {
 fn skipped_track(skipped: &SkippedTrack) -> Damage {
     let damage = Damage::new(DamageKind::TrackDropped, Severity::Degraded, "track");
     match skipped.track_id {
-        Some(track) => damage.for_track(track.value()),
+        Some(track) => damage.with_track(track),
         None => damage,
     }
 }
@@ -680,7 +693,9 @@ impl Stage for DashifIngestSession {
     }
 
     fn demand(&self) -> Demand {
-        Demand::new(self.config.max_read_bytes)
+        Demand::Next {
+            hint: self.config.max_read_bytes,
+        }
     }
 }
 
@@ -773,8 +788,8 @@ mod tests {
     fn the_demand_is_the_read_buffer() {
         let s = DashifIngestSession::new(ingest_config());
         let d = s.demand();
-        assert_eq!(d.want_bytes, 65_536);
-        assert!(!d.saturated);
+        assert_eq!(d, Demand::Next { hint: 65_536 });
+        assert!(!matches!(d, broadcast_core::stage::Demand::Saturated));
         assert_ne!(d, Demand::default());
     }
 
@@ -969,7 +984,7 @@ mod tests {
     #[test]
     fn a_fail_policy_stops_the_request_with_the_report() {
         let mut s = DashifIngestSession::new(ingest_config()).with_damage_policy(
-            broadcast_core::damage::DamagePolicy::new().fail_on(Severity::Informational),
+            broadcast_core::damage::DamagePolicy::default().fail_on(Severity::Informational),
         );
         match s.feed(
             IngestObject {

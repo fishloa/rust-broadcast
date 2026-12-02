@@ -100,10 +100,10 @@ fn load(bytes: &[u8]) -> StillImage {
     loop {
         match reader.step().expect("read the file") {
             ItemStep::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let len = usize::try_from(range.len).expect("length");
+                let start = usize::try_from(range.offset()).expect("offset");
+                let len = usize::try_from(range.len()).expect("length");
                 reader
-                    .supply(range.offset, &bytes[start..start + len])
+                    .supply(range.offset(), &bytes[start..start + len])
                     .expect("supply the demanded range");
             }
             ItemStep::Loaded(image) => return image.clone(),

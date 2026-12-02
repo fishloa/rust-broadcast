@@ -4,11 +4,12 @@ use broadcast_net::failures::{Verdict, verdict};
 use std::collections::VecDeque;
 use std::time::Duration;
 
+use broadcast_core::ids::TrackId;
 use broadcast_smooth::{FourCc, SmoothManifest, StreamIndex, StreamType};
 use isobmff::smooth::{FragmentState, fragment_state, fragment_track_id};
 use transmux::dash::rfc6381_track_codec_string;
 use transmux::pipeline::build_init_segment;
-use transmux::{TrackId, TrackSpec, track_spec_from_quality_level};
+use transmux::{TrackSpec, track_spec_from_quality_level};
 use url::Url;
 
 use broadcast_core::stage::Instant;
@@ -861,7 +862,7 @@ impl SmoothClient {
                 .map(|c| (c.1, s.timescale))
         });
         let half = last.map_or(micros(self.config.refresh_max), |(d, ts)| {
-            d.saturating_mul(MICROS_PER_SEC) / ts.as_u64() / REFRESH_DIVISOR
+            d.saturating_mul(MICROS_PER_SEC) / u64::from(ts) / REFRESH_DIVISOR
         });
         half.clamp(
             micros(self.config.refresh_min),

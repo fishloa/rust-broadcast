@@ -1,6 +1,6 @@
 //! A protected `encv` track maps to its wrapped codec and keeps its
 //! `tkhd.track_ID`, so a consumer can address it.
-use transmux::TrackId;
+use broadcast_core::ids::TrackId;
 
 const CENC_VIDEO_TRACK_ID: u32 = 1;
 

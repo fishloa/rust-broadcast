@@ -152,7 +152,7 @@ fn interrupted_message_then(tag: &(MessageTypeId, u32, Vec<u8>)) -> Vec<u8> {
 
 #[test]
 fn a_damaged_message_is_reported_and_the_session_continues() {
-    let mut session = publishing(broadcast_core::damage::DamagePolicy::new());
+    let mut session = publishing(broadcast_core::damage::DamagePolicy::default());
     let fixture = fixture_media();
 
     let (_out, events) = session
@@ -178,7 +178,7 @@ fn a_damaged_message_is_reported_and_the_session_continues() {
 
     // The report is in wire order: fed together with the media that follows
     // it, it comes out before that media.
-    let mut session = publishing(broadcast_core::damage::DamagePolicy::new());
+    let mut session = publishing(broadcast_core::damage::DamagePolicy::default());
     let mut batch = interrupted_message_then(&fixture[0]);
     batch.extend_from_slice(&media(&fixture[1]));
     let (_out, events) = session.handle_data(&batch).expect("the batch parses");
@@ -210,7 +210,7 @@ fn a_damaged_message_is_reported_and_the_session_continues() {
 #[test]
 fn the_fail_policy_ends_the_same_session_with_the_same_report() {
     let mut session = publishing(
-        broadcast_core::damage::DamagePolicy::new()
+        broadcast_core::damage::DamagePolicy::default()
             .fail_on(broadcast_core::damage::Severity::Degraded),
     );
     let fixture = fixture_media();
@@ -229,7 +229,7 @@ fn the_fail_policy_ends_the_same_session_with_the_same_report() {
 
 #[test]
 fn a_clean_publish_reports_nothing() {
-    let mut session = publishing(broadcast_core::damage::DamagePolicy::new());
+    let mut session = publishing(broadcast_core::damage::DamagePolicy::default());
     let mut media_events = 0usize;
     for tag in &fixture_media() {
         let (_out, events) = session.handle_data(&media(tag)).expect("clean tag");
@@ -249,7 +249,7 @@ fn a_clean_publish_reports_nothing() {
 
 #[test]
 fn media_on_a_stream_id_the_session_never_opened_is_reported() {
-    let mut session = publishing(broadcast_core::damage::DamagePolicy::new());
+    let mut session = publishing(broadcast_core::damage::DamagePolicy::default());
     let fixture = fixture_media();
     let (_out, events) = session
         .handle_data(&media_on_stream(STREAM_ID + 1, &fixture[0]))
@@ -273,7 +273,7 @@ fn an_oversized_message_is_skipped_by_the_chunk_readers_own_report() {
     // The chunk layer's reports reach the session's event channel: a message
     // larger than the C0/C1 handshake path can buffer is consumed without
     // being held, reported once, and the session keeps reading.
-    let mut session = publishing(broadcast_core::damage::DamagePolicy::new());
+    let mut session = publishing(broadcast_core::damage::DamagePolicy::default());
     let mut wire = vec![0x04u8];
     wire.extend_from_slice(&[0, 0, 0]); // timestamp
     wire.extend_from_slice(&[0xFF, 0xFF, 0xFF]); // ~16 MiB declared
@@ -351,7 +351,7 @@ fn a_flv_tag_stream_with_damaged_framing_reports_the_span_it_jumped() {
         reports
             .iter()
             .filter_map(|r| r.location().byte_range())
-            .any(|range| range.start() == first_tag as u64 && !range.is_empty()),
+            .any(|range| range.offset() == first_tag as u64 && !range.is_empty()),
         "the report names the bytes jumped"
     );
     assert!(!walk.tags.is_empty(), "the tags after the damage survive");

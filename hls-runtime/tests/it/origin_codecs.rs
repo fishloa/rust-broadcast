@@ -48,6 +48,7 @@ fn origin(trunk: &Arc<Trunk>, capacity: usize) -> HlsOrigin {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_declared_bandwidth_bps(1_000_000),
     )
@@ -233,6 +234,7 @@ fn duplicate_caption_rendition_names_are_disambiguated() {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_declared_bandwidth_bps(1_000_000)
         .with_closed_caption_overrides(vec![decl("CC1"), decl("CC2")]),
@@ -282,6 +284,7 @@ fn the_rendition_report_uri_is_relative_to_a_nested_playlist() {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_low_latency(Duration::from_millis(500))
         .with_playlist_uri("live/main.m3u8"),
@@ -297,6 +300,7 @@ fn the_rendition_report_uri_is_relative_to_a_nested_playlist() {
                 16,
                 test_harness::isobmff_limits(),
                 8,
+                300_000,
             )
             .with_low_latency(Duration::from_millis(500))
             .with_playlist_uri("live/audio/a0.m3u8"),
@@ -345,6 +349,7 @@ fn the_rendition_report_uri_climbs_out_of_an_absolute_directory() {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_low_latency(Duration::from_millis(500))
         .with_playlist_uri("/live/main.m3u8"),
@@ -360,6 +365,7 @@ fn the_rendition_report_uri_climbs_out_of_an_absolute_directory() {
                 16,
                 test_harness::isobmff_limits(),
                 8,
+                300_000,
             )
             .with_low_latency(Duration::from_millis(500))
             .with_playlist_uri("/audio/a0.m3u8"),
@@ -406,6 +412,7 @@ fn the_blocking_reload_timeout_is_three_target_durations_with_a_floor() {
         16,
         test_harness::isobmff_limits(),
         8,
+        300_000,
     ))
     .expect("origin builds");
     assert_eq!(
@@ -421,6 +428,7 @@ fn the_blocking_reload_timeout_is_three_target_durations_with_a_floor() {
         16,
         test_harness::isobmff_limits(),
         8,
+        300_000,
     ))
     .expect("cold origin builds");
     assert_eq!(
@@ -455,7 +463,7 @@ fn a_measured_fmp4_frame_rate_appears_in_the_variant() {
     // timescale makes the division non-integral, so the half-tick rounding
     // decides the last millihertz.
     let spec = TrackSpec::new(
-        transmux::TrackId::new(1),
+        broadcast_core::ids::TrackId::new(1),
         broadcast_core::timescale::Timescale::try_new(90_009).expect("timescale"),
         CodecConfig::Avc {
             config: crate::dummy_avc_config::dummy_avc_config(),
@@ -482,10 +490,10 @@ fn a_later_dolby_vision_track_keeps_its_own_base_codec() {
     let (trunk, _writer) = new_trunk(8);
     let origin = origin(&trunk, 8);
     let mut first = hevc_spec();
-    first.track_id = transmux::TrackId::new(1);
+    first.track_id = broadcast_core::ids::TrackId::new(1);
     first.dovi = None;
     let mut second = hevc_spec();
-    second.track_id = transmux::TrackId::new(2);
+    second.track_id = broadcast_core::ids::TrackId::new(2);
     second.dovi = Some(record(5, false, isobmff::DoviBlSignalCompatibilityId::None));
     origin.set_track_specs(&[first, second]).expect("specs");
     let body = master(&origin);
@@ -508,6 +516,7 @@ fn a_rendition_report_uri_stops_when_the_target_runs_out_of_segments() {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_low_latency(Duration::from_millis(500))
         .with_playlist_uri("a/b/c/main.m3u8"),
@@ -523,6 +532,7 @@ fn a_rendition_report_uri_stops_when_the_target_runs_out_of_segments() {
                 16,
                 test_harness::isobmff_limits(),
                 8,
+                300_000,
             )
             .with_low_latency(Duration::from_millis(500))
             .with_playlist_uri("a/b/"),

@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use broadcast_core::Parse;
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
 use broadcast_hls::MediaPlaylist;
 use bytes::Bytes;
@@ -16,7 +17,6 @@ use media_plane::egress::{AwaitPolicy, EgressResponse, ServedEgress};
 use media_plane::ids::SegmentSeq;
 use media_plane::trunk::{SegmentEntry, SegmentWriter, Trunk};
 use transmux::Container;
-use transmux::TrackId;
 use transmux::pipeline::{
     CodecConfig, FragmentTrackData, TrackSpec, build_init_segment, build_media_segment,
 };
@@ -46,6 +46,7 @@ fn origin_fmp4() -> (Arc<Trunk>, HlsOrigin, SegmentWriter) {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_low_latency(Duration::from_millis(500)),
     )
@@ -169,7 +170,7 @@ fn iframe_geometry_oracle() {
         let samples = isobmff::frag_offsets::sample_ranges_in(
             moof_off as u64,
             &moof,
-            TrackId::new(1).into(),
+            TrackId::new(1),
             &mdats,
             isobmff::frag_offsets::sample_bytes_budget(seg_bytes.len() as u64),
         )
@@ -610,6 +611,7 @@ fn iframe_ts_origin_not_found() {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_container(Container::MpegTs),
     )
@@ -639,6 +641,7 @@ fn iframe_audio_only_not_found() {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_low_latency(Duration::from_millis(500)),
     )
@@ -757,6 +760,7 @@ fn a_bare_msn_iframe_reload_waits_for_a_segment_the_window_holds() {
         16,
         test_harness::isobmff_limits(),
         8,
+        300_000,
     ))
     .expect("origin");
     origin.set_init(Bytes::from(fixture_bytes("init.mp4")));

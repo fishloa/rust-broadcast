@@ -42,9 +42,9 @@ fn a_silent_first_track_does_not_hold_the_video() {
         .find(|track| !track.spec.config.is_video())
         .expect("an audio track");
     let mut silent = audio.spec.clone();
-    silent.track_id = transmux::TrackId::new(1);
+    silent.track_id = broadcast_core::ids::TrackId::new(1);
     let mut picture = video.spec.clone();
-    picture.track_id = transmux::TrackId::new(2);
+    picture.track_id = broadcast_core::ids::TrackId::new(2);
     let frames: Vec<Sample> = video.samples.clone();
     let period = frames
         .get(1)

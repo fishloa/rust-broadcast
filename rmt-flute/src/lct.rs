@@ -108,17 +108,21 @@ pub struct LctHeader<'a> {
 fn flags_from_lengths(cci: usize, tsi: usize, toi: usize) -> Result<(u8, u8, u8, u8)> {
     // CCI: 4*(C+1) bytes → C in 0..=3.
     if cci == 0 || !cci.is_multiple_of(WORD) {
-        return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-            field: "CCI",
-            reason: "CCI length must be a non-zero multiple of 4 bytes",
-        }));
+        return Err(Error::InvalidField(
+            broadcast_core::error::InvalidField::new(
+                "CCI",
+                "CCI length must be a non-zero multiple of 4 bytes",
+            ),
+        ));
     }
     let words = cci / WORD;
     if !(CCI_WORDS_MIN..=CCI_WORDS_MAX).contains(&words) {
-        return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-            field: "CCI",
-            reason: "CCI length must be 4, 8, 12 or 16 bytes (C in 0..=3)",
-        }));
+        return Err(Error::InvalidField(
+            broadcast_core::error::InvalidField::new(
+                "CCI",
+                "CCI length must be 4, 8, 12 or 16 bytes (C in 0..=3)",
+            ),
+        ));
     }
     let c = (words - 1) as u8;
 
@@ -127,16 +131,20 @@ fn flags_from_lengths(cci: usize, tsi: usize, toi: usize) -> Result<(u8, u8, u8,
     let h_tsi = !tsi.is_multiple_of(WORD);
     let h_toi = !toi.is_multiple_of(WORD);
     if h_tsi != h_toi {
-        return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-            field: "H",
-            reason: "TSI and TOI must agree on the shared half-word (H) bit",
-        }));
+        return Err(Error::InvalidField(
+            broadcast_core::error::InvalidField::new(
+                "H",
+                "TSI and TOI must agree on the shared half-word (H) bit",
+            ),
+        ));
     }
     if !tsi.is_multiple_of(H_HALFWORD_LEN) || !toi.is_multiple_of(H_HALFWORD_LEN) {
-        return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-            field: "TSI/TOI",
-            reason: "TSI and TOI lengths must be a whole number of 16-bit half-words",
-        }));
+        return Err(Error::InvalidField(
+            broadcast_core::error::InvalidField::new(
+                "TSI/TOI",
+                "TSI and TOI lengths must be a whole number of 16-bit half-words",
+            ),
+        ));
     }
     let h = u8::from(h_tsi);
     let s_bytes = tsi - (H_HALFWORD_LEN * h as usize);
@@ -144,10 +152,12 @@ fn flags_from_lengths(cci: usize, tsi: usize, toi: usize) -> Result<(u8, u8, u8,
     let s = (s_bytes / WORD) as u8;
     let o = (o_bytes / WORD) as u8;
     if s > 1 {
-        return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-            field: "S",
-            reason: "TSI 32-bit-word count (S) must be 0 or 1",
-        }));
+        return Err(Error::InvalidField(
+            broadcast_core::error::InvalidField::new(
+                "S",
+                "TSI 32-bit-word count (S) must be 0 or 1",
+            ),
+        ));
     }
     // `O` is a TWO-bit field (RFC 5651 §5.1), at bits 5..6 of the flags word
     // and masked `& 0x03` on serialize — exactly like `C` and `PSI`. The bound
@@ -162,10 +172,12 @@ fn flags_from_lengths(cci: usize, tsi: usize, toi: usize) -> Result<(u8, u8, u8,
     // workspace's byte-exact round-trip invariant, and it is reachable by a
     // well-behaved sender: wide TOIs are legitimate in FLUTE.
     if o > O_FLAG_MASK as u8 {
-        return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-            field: "O",
-            reason: "TOI 32-bit-word count (O) must be 0..=3 (2-bit field)",
-        }));
+        return Err(Error::InvalidField(
+            broadcast_core::error::InvalidField::new(
+                "O",
+                "TOI 32-bit-word count (O) must be 0..=3 (2-bit field)",
+            ),
+        ));
     }
     Ok((c, s, o, h))
 }
@@ -229,10 +241,10 @@ impl<'a> LctHeader<'a> {
         need_out(out, total, "LctHeader")?;
         broadcast_core::len::fit_bits(self.version as u64, VERSION_BITS, "version")?;
         if self.version != LCT_VERSION {
-            return Err(Error::UnsupportedVersion(UnsupportedVersion {
-                what: "LCT",
-                found: u32::from(self.version),
-            }));
+            return Err(Error::UnsupportedVersion(UnsupportedVersion::new(
+                "LCT",
+                u32::from(self.version),
+            )));
         }
         broadcast_core::len::fit_bits(self.psi as u64, PSI_BITS, "PSI")?;
         broadcast_core::len::fit_bits(self.reserved as u64, RES_BITS, "Res")?;
@@ -241,10 +253,12 @@ impl<'a> LctHeader<'a> {
 
         let words = total / WORD;
         if !total.is_multiple_of(WORD) {
-            return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                field: "HDR_LEN",
-                reason: "total LCT header length is not a multiple of 4 bytes",
-            }));
+            return Err(Error::InvalidField(
+                broadcast_core::error::InvalidField::new(
+                    "HDR_LEN",
+                    "total LCT header length is not a multiple of 4 bytes",
+                ),
+            ));
         }
         broadcast_core::len::fit_bits(words as u64, HDR_LEN_BITS, "HDR_LEN")?;
 
@@ -293,10 +307,10 @@ impl<'a> ParsePrefix<'a> for LctHeader<'a> {
         let w = u16::from_be_bytes(first);
         let version = (w >> VERSION_SHIFT) as u8 & VERSION_MASK as u8;
         if version != LCT_VERSION {
-            return Err(Error::UnsupportedVersion(UnsupportedVersion {
-                what: "LCT",
-                found: u32::from(version),
-            }));
+            return Err(Error::UnsupportedVersion(UnsupportedVersion::new(
+                "LCT",
+                u32::from(version),
+            )));
         }
         let c = (w >> C_FLAG_SHIFT) as u8 & C_FLAG_MASK as u8;
         let psi = (w >> PSI_SHIFT) as u8 & PSI_MASK as u8;

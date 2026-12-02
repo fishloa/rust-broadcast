@@ -15,6 +15,7 @@ use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
 use broadcast_common::clock33::{WRAP_33BIT, unwrap_delta};
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{self, Demand, Stage};
 use bytes::Bytes;
 use transmux::TsDemuxLimits;
@@ -22,7 +23,7 @@ use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 use transmux::ps_demux::PsDemuxLimits;
 use transmux::{
-    DemuxEvent, Sample, StreamingFlvDemux, StreamingPsDemux, StreamingTsDemux, TrackId, TrackSpec,
+    DemuxEvent, Sample, StreamingFlvDemux, StreamingPsDemux, StreamingTsDemux, TrackSpec,
 };
 
 use crate::file_source::{
@@ -31,6 +32,33 @@ use crate::file_source::{
 };
 use crate::ingress::{ProgramId, SessionEvent};
 use crate::trunk::RetentionClass;
+
+/// How many passes over the file a session plays.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Looping {
+    /// One pass, then the session is done.
+    Once,
+    /// The file is replayed until `n` passes have been played (`Passes(0)` and `Passes(1)`
+    /// play one).
+    Passes(u32),
+    /// The file is replayed without end.
+    Forever,
+}
+
+impl Looping {
+    /// Label.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Once => "once",
+            Self::Passes(_) => "passes",
+            Self::Forever => "forever",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(Looping);
 
 /// The container whose bytes the session demuxes.
 #[non_exhaustive]
@@ -261,14 +289,14 @@ impl Demux {
     /// The absolute byte range the stage wants next, when it reads by range.
     fn at_demand(&self) -> Option<(u64, usize)> {
         match self {
-            Demux::Mp4(demux) => {
-                let demand = demux.demand();
-                demand.offset.map(|offset| (offset, demand.want_bytes))
-            }
-            Demux::Matroska(demux) => {
-                let demand = demux.demand();
-                demand.offset.map(|offset| (offset, demand.want_bytes))
-            }
+            Demux::Mp4(demux) => match demux.demand() {
+                Demand::At { offset, len } => Some((offset, len)),
+                _ => None,
+            },
+            Demux::Matroska(demux) => match demux.demand() {
+                Demand::At { offset, len } => Some((offset, len)),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -315,7 +343,7 @@ struct StreamTrack {
     queue: VecDeque<QueuedSample>,
     queued_bytes: usize,
     /// The largest presentation time currently queued on this track.
-    max_due: Option<f64>,
+    latest_due: Option<f64>,
     /// Previous raw/widened presentation time, for the 33-bit wrap unroller.
     unroll: Option<(u64, i128)>,
     range_min: Option<i64>,
@@ -334,7 +362,7 @@ impl StreamTrack {
             spec,
             queue: VecDeque::new(),
             queued_bytes: 0,
-            max_due: None,
+            latest_due: None,
             unroll: None,
             range_min: None,
             range_max: None,
@@ -428,8 +456,7 @@ impl StreamTrack {
 pub struct StreamingFileSession {
     container: StreamContainer,
     program: ProgramId,
-    loop_file: bool,
-    max_loops: Option<u32>,
+    looping: Looping,
     pace: bool,
     limits: FileStreamLimits,
     demux: Option<Demux>,
@@ -462,13 +489,12 @@ pub struct StreamingFileSession {
 }
 
 impl StreamingFileSession {
-    /// Build a session for `container`, replaying `loop_file` (bounded by
-    /// `max_loops`) and pacing against the wall clock when `pace` is set.
+    /// Build a session for `container`, replaying it as `looping` says and
+    /// pacing against the wall clock when `pace` is set.
     pub fn new(
         container: StreamContainer,
         program: ProgramId,
-        loop_file: bool,
-        max_loops: Option<u32>,
+        looping: Looping,
         pace: bool,
         limits: FileStreamLimits,
     ) -> Self {
@@ -476,8 +502,7 @@ impl StreamingFileSession {
         Self {
             container,
             program,
-            loop_file,
-            max_loops,
+            looping,
             pace,
             limits,
             demux: Some(demux),
@@ -591,7 +616,7 @@ impl StreamingFileSession {
         let latest = self
             .tracks
             .iter()
-            .filter_map(|track| track.max_due)
+            .filter_map(|track| track.latest_due)
             .reduce(f64::max)
             .unwrap_or(front.due);
         (latest - front.due).max(0.0)
@@ -719,7 +744,7 @@ impl StreamingFileSession {
                 decode,
             },
         );
-        track.max_due = Some(track.max_due.map_or(due, |max| max.max(due)));
+        track.latest_due = Some(track.latest_due.map_or(due, |max| max.max(due)));
         let previous = self.latest_seen;
         self.latest_seen = Some(previous.map_or(due, |latest| latest.max(due)));
         if let Some(previous) = previous {
@@ -804,7 +829,11 @@ impl StreamingFileSession {
             return Err(FileReaderError::NoPlayableSamples);
         }
         self.loops_done = self.loops_done.saturating_add(1);
-        self.loop_next = self.loop_file && self.max_loops.is_none_or(|max| self.loops_done < max);
+        self.loop_next = match self.looping {
+            Looping::Once => false,
+            Looping::Passes(max) => self.loops_done < max,
+            Looping::Forever => true,
+        };
         self.phase = Phase::Flushing;
         if !self.loop_next {
             return Ok(());
@@ -901,9 +930,9 @@ impl StreamingFileSession {
         let item = track.queue.pop_front()?;
         track.queued_bytes = track.queued_bytes.saturating_sub(item.sample.data.len());
         if track.queue.is_empty() {
-            track.max_due = None;
-        } else if track.max_due.is_some_and(|max| item.due >= max) {
-            track.max_due = track.queue.iter().map(|queued| queued.due).reduce(f64::max);
+            track.latest_due = None;
+        } else if track.latest_due.is_some_and(|max| item.due >= max) {
+            track.latest_due = track.queue.iter().map(|queued| queued.due).reduce(f64::max);
         }
         self.drained_this_feed = self.drained_this_feed.saturating_add(1);
         Some(SessionEvent::Sample {
@@ -981,9 +1010,9 @@ impl Stage for StreamingFileSession {
 
     fn demand(&self) -> Demand {
         match self.file_demand() {
-            FileDemand::Bytes | FileDemand::Rewind | FileDemand::Eof => Demand::new(0),
-            FileDemand::BytesAt { offset, len } => Demand::at(offset, len),
-            FileDemand::Wait | FileDemand::Done => Demand::saturated(),
+            FileDemand::Bytes | FileDemand::Rewind | FileDemand::Eof => Demand::Next { hint: 0 },
+            FileDemand::BytesAt { offset, len } => Demand::At { offset, len },
+            FileDemand::Wait | FileDemand::Done => Demand::Saturated,
         }
     }
 }

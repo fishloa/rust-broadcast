@@ -97,7 +97,7 @@ pub fn record_into(root: std::path::PathBuf) -> Fmp4Recording {
     let video = sources.remove(0);
     let audio = sources.remove(0);
     let mut extra = audio.spec.clone();
-    extra.track_id = transmux::TrackId::new(99);
+    extra.track_id = broadcast_core::ids::TrackId::new(99);
 
     let trunk: Arc<Trunk> = Trunk::new(trunk_config());
     let writer = trunk.writer().expect("writer");
@@ -140,7 +140,7 @@ pub fn record_into(root: std::path::PathBuf) -> Fmp4Recording {
     let archive_config = ArchiveConfig::new(
         ArchiveContainer::Fmp4,
         Duration::from_secs(2),
-        RetentionLimits::new().with_periods(nz(10)),
+        RetentionLimits::unset().with_periods(nz(10)),
         3,
         std::num::NonZeroUsize::MAX,
         test_harness::limits::hls().max_playlist_bytes,

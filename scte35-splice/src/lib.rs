@@ -42,16 +42,16 @@ pub(crate) fn be<const N: usize>(bytes: &[u8], offset: usize) -> Result<[u8; N]>
         .and_then(|s| s.first_chunk::<N>())
         .copied()
         .ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: offset + N,
-                have: bytes.len(),
-                what: "fixed-width big-endian field",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                offset + N,
+                bytes.len(),
+                "fixed-width big-endian field",
+            ),
         ))
 }
 pub use section::{ClearPayload, SpliceInfoSection};
 pub use tracker::{
-    CueTiming, FeedOutcome, MAX_OPEN_EVENTS, NoCue, SpliceEvent, SpliceObservation, SpliceSanity,
-    SpliceTracker, classify_cue_timing, judge_splice_time, kind_label, splice_event,
+    CueTiming, FeedOutcome, NoCue, SpliceEvent, SpliceObservation, SpliceSanity, SpliceTracker,
+    TrackerLimits, classify_cue_timing, judge_splice_time, kind_label, splice_event,
 };
 pub use traits::{CommandDef, SpliceDescriptorDef};

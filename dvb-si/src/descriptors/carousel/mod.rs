@@ -270,11 +270,7 @@ mod tests {
         assert_eq!(
             items[1].as_ref().err(),
             Some(&crate::error::Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: 6,
-                    have: 3,
-                    what: "descriptor body in loop"
-                }
+                broadcast_core::error::BufferTooShort::new(6, 3, "descriptor body in loop")
             ))
         );
         assert!(CarouselDescriptorLoop::default().is_empty());

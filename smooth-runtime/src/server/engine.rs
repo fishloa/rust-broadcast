@@ -1095,11 +1095,12 @@ mod tests {
         SLConfigDescriptor,
     };
 
+    use broadcast_core::ids::TrackId;
     use media_plane::trunk::SegmentEntry;
     use transmux::avc_config_from_sprop;
     use transmux::ll_hls::LlHlsSegmenter;
     use transmux::pipeline::Sample;
-    use transmux::{CodecConfig, TrackId, TrackSpec};
+    use transmux::{CodecConfig, TrackSpec};
 
     use super::*;
 
@@ -1841,7 +1842,7 @@ mod tests {
         let manifest = manifest(&route);
         assert!(manifest.is_live);
         assert_eq!(
-            manifest.timescale.as_u64(),
+            u64::from(manifest.timescale),
             broadcast_smooth::SMOOTH_TIMESCALE
         );
         let kinds: Vec<StreamType> = manifest.streams.iter().map(|s| s.stream_type).collect();

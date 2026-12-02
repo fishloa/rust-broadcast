@@ -21,7 +21,9 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io;
 
-use transmux::ir::{DemuxEvent, TrackId, TrackSpec};
+use transmux::ir::{DemuxEvent, TrackSpec};
+
+use broadcast_core::ids::TrackId;
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig};
 use transmux::payload::PayloadRegistry;
 use transmux::payload::PayloadValue;

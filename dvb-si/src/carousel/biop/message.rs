@@ -214,11 +214,11 @@ impl<'a> Binding<'a> {
         // nameComponents_count (1 byte)
         if pos + BINDING_NAME_COUNT_FIELD > end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: pos + BINDING_NAME_COUNT_FIELD,
-                    have: end,
-                    what: "Binding nameComponents_count",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    pos + BINDING_NAME_COUNT_FIELD,
+                    end,
+                    "Binding nameComponents_count",
+                ),
             ));
         }
         let name_count = bytes[pos] as usize;
@@ -233,11 +233,11 @@ impl<'a> Binding<'a> {
         // bindingType (1 byte)
         if cur + BINDING_TYPE_FIELD > end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: cur + BINDING_TYPE_FIELD,
-                    have: end,
-                    what: "Binding bindingType",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    cur + BINDING_TYPE_FIELD,
+                    end,
+                    "Binding bindingType",
+                ),
             ));
         }
         let binding_type = BindingType::from_u8(bytes[cur]);
@@ -256,11 +256,11 @@ impl<'a> Binding<'a> {
         let (boi, _) = bytes[cur..end]
             .split_first_chunk::<{ BINDING_OBJ_INFO_LEN_FIELD }>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: cur + BINDING_OBJ_INFO_LEN_FIELD,
-                    have: end,
-                    what: "Binding objectInfo_length",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    cur + BINDING_OBJ_INFO_LEN_FIELD,
+                    end,
+                    "Binding objectInfo_length",
+                ),
             ))?;
         let obj_info_len = u16::from_be_bytes(*boi) as usize;
         cur += BINDING_OBJ_INFO_LEN_FIELD;
@@ -348,39 +348,43 @@ fn parse_biop_header(bytes: &[u8]) -> Result<(&[u8], [u8; OBJECT_KIND_DATA_LEN],
     let (bhdr, _) = bytes
         .split_first_chunk::<BIOP_HEADER_LEN>()
         .ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: BIOP_HEADER_LEN,
-                have: total,
-                what: "BIOP message header",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                BIOP_HEADER_LEN,
+                total,
+                "BIOP message header",
+            ),
         ))?;
     let magic = crate::wire::be_u32(bhdr, BIOP_MAGIC_OFFSET, "BIOP magic")?;
     if magic != BIOP_MAGIC {
-        return Err(Error::InvalidSync(broadcast_core::error::InvalidSync {
-            what: "BIOP magic",
-            expected: BIOP_MAGIC,
-            found: magic,
-        }));
+        return Err(Error::InvalidSync(broadcast_core::error::InvalidSync::new(
+            "BIOP magic",
+            BIOP_MAGIC,
+            magic,
+        )));
     }
     if bhdr[BIOP_VERSION_MAJOR_OFFSET] != BIOP_VERSION_MAJOR
         || bhdr[BIOP_VERSION_MINOR_OFFSET] != BIOP_VERSION_MINOR
     {
-        return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-            field: "biop_version",
-            value: u64::from(crate::wire::be_u16(
-                bhdr,
-                BIOP_VERSION_MAJOR_OFFSET,
+        return Err(Error::InvalidValue(
+            broadcast_core::error::InvalidValue::new(
                 "biop_version",
-            )?),
-            reason: "must be 1.0 (0x0100)",
-        }));
+                u64::from(crate::wire::be_u16(
+                    bhdr,
+                    BIOP_VERSION_MAJOR_OFFSET,
+                    "biop_version",
+                )?),
+                "must be 1.0 (0x0100)",
+            ),
+        ));
     }
     if bhdr[BIOP_BYTE_ORDER_OFFSET] != BYTE_ORDER_BIG_ENDIAN {
-        return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-            field: "byte_order",
-            value: u64::from(bhdr[BIOP_BYTE_ORDER_OFFSET]),
-            reason: "must be 0x00 (big-endian)",
-        }));
+        return Err(Error::InvalidValue(
+            broadcast_core::error::InvalidValue::new(
+                "byte_order",
+                u64::from(bhdr[BIOP_BYTE_ORDER_OFFSET]),
+                "must be 0x00 (big-endian)",
+            ),
+        ));
     }
     // bhdr[7] = message_type (must be 0x00 per DVB)
     let message_size_wire = crate::wire::be_u32(bhdr, BIOP_MESSAGE_SIZE_OFFSET, "message_size")?;
@@ -391,11 +395,11 @@ fn parse_biop_header(bytes: &[u8]) -> Result<(&[u8], [u8; OBJECT_KIND_DATA_LEN],
     // objectKey_length (1 byte) + objectKey_data
     if pos + OBJECT_KEY_LEN_FIELD > end {
         return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: pos + OBJECT_KEY_LEN_FIELD,
-                have: end,
-                what: "BIOP objectKey_length",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                pos + OBJECT_KEY_LEN_FIELD,
+                end,
+                "BIOP objectKey_length",
+            ),
         ));
     }
     let obj_key_len = bytes[pos] as usize;
@@ -413,11 +417,11 @@ fn parse_biop_header(bytes: &[u8]) -> Result<(&[u8], [u8; OBJECT_KIND_DATA_LEN],
     let (bkl, _) = bytes[pos..end]
         .split_first_chunk::<{ OBJECT_KIND_LEN_FIELD }>()
         .ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: pos + OBJECT_KIND_LEN_FIELD,
-                have: end,
-                what: "BIOP objectKind_length",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                pos + OBJECT_KIND_LEN_FIELD,
+                end,
+                "BIOP objectKind_length",
+            ),
         ))?;
     let kind_len = u32::from_be_bytes(*bkl) as usize;
     pos += OBJECT_KIND_LEN_FIELD;
@@ -449,11 +453,11 @@ fn parse_service_context_list(
 ) -> Result<(Vec<ServiceContext<'_>>, usize)> {
     if pos + SERVICE_CONTEXT_COUNT_FIELD > end {
         return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: pos + SERVICE_CONTEXT_COUNT_FIELD,
-                have: end,
-                what: "serviceContextList_count",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                pos + SERVICE_CONTEXT_COUNT_FIELD,
+                end,
+                "serviceContextList_count",
+            ),
         ));
     }
     let count = bytes[pos] as usize;
@@ -463,11 +467,11 @@ fn parse_service_context_list(
         let (sch, _) = bytes[cur..end]
             .split_first_chunk::<SERVICE_CONTEXT_FIXED>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: cur + SERVICE_CONTEXT_FIXED,
-                    have: end,
-                    what: "serviceContext entry",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    cur + SERVICE_CONTEXT_FIXED,
+                    end,
+                    "serviceContext entry",
+                ),
             ))?;
         let context_id = crate::wire::be_u32(sch, SERVICE_CONTEXT_ID_OFFSET, "context_id")?;
         let ctx_data_len =
@@ -577,11 +581,11 @@ impl<'a> DirectoryMessage<'a> {
         let (bdoi, _) = bytes[cur..end]
             .split_first_chunk::<{ OBJECT_INFO_LEN_FIELD }>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: cur + OBJECT_INFO_LEN_FIELD,
-                    have: end,
-                    what: "DirectoryMessage objectInfo_length",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    cur + OBJECT_INFO_LEN_FIELD,
+                    end,
+                    "DirectoryMessage objectInfo_length",
+                ),
             ))?;
         let obj_info_len = u16::from_be_bytes(*bdoi) as usize;
         cur += OBJECT_INFO_LEN_FIELD;
@@ -602,11 +606,11 @@ impl<'a> DirectoryMessage<'a> {
         let (bbl, _) = bytes[cur..end]
             .split_first_chunk::<{ MESSAGE_BODY_LEN_FIELD }>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: cur + MESSAGE_BODY_LEN_FIELD,
-                    have: end,
-                    what: "DirectoryMessage messageBody_length",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    cur + MESSAGE_BODY_LEN_FIELD,
+                    end,
+                    "DirectoryMessage messageBody_length",
+                ),
             ))?;
         let body_len_wire = u32::from_be_bytes(*bbl);
         cur += MESSAGE_BODY_LEN_FIELD;
@@ -616,11 +620,11 @@ impl<'a> DirectoryMessage<'a> {
         let (bbc, _) = bytes[cur..body_end]
             .split_first_chunk::<{ BINDINGS_COUNT_FIELD }>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: cur + BINDINGS_COUNT_FIELD,
-                    have: body_end,
-                    what: "DirectoryMessage bindings_count",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    cur + BINDINGS_COUNT_FIELD,
+                    body_end,
+                    "DirectoryMessage bindings_count",
+                ),
             ))?;
         let bindings_count = u16::from_be_bytes(*bbc) as usize;
         cur += BINDINGS_COUNT_FIELD;
@@ -755,11 +759,11 @@ impl<'a> FileMessage<'a> {
         let (bfoi, _) = bytes[cur..end]
             .split_first_chunk::<{ OBJECT_INFO_LEN_FIELD }>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: cur + OBJECT_INFO_LEN_FIELD,
-                    have: end,
-                    what: "FileMessage objectInfo_length",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    cur + OBJECT_INFO_LEN_FIELD,
+                    end,
+                    "FileMessage objectInfo_length",
+                ),
             ))?;
         let obj_info_len = u16::from_be_bytes(*bfoi) as usize;
         cur += OBJECT_INFO_LEN_FIELD;
@@ -793,11 +797,11 @@ impl<'a> FileMessage<'a> {
         let (bfbl, _) = bytes[cur..end]
             .split_first_chunk::<{ MESSAGE_BODY_LEN_FIELD }>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: cur + MESSAGE_BODY_LEN_FIELD,
-                    have: end,
-                    what: "FileMessage messageBody_length",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    cur + MESSAGE_BODY_LEN_FIELD,
+                    end,
+                    "FileMessage messageBody_length",
+                ),
             ))?;
         let body_len_wire = u32::from_be_bytes(*bfbl);
         cur += MESSAGE_BODY_LEN_FIELD;
@@ -807,11 +811,11 @@ impl<'a> FileMessage<'a> {
         let (bfcl, _) = bytes[cur..body_end]
             .split_first_chunk::<{ FILE_CONTENT_LEN_FIELD }>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: cur + FILE_CONTENT_LEN_FIELD,
-                    have: body_end,
-                    what: "FileMessage content_length",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    cur + FILE_CONTENT_LEN_FIELD,
+                    body_end,
+                    "FileMessage content_length",
+                ),
             ))?;
         let content_len_wire = u32::from_be_bytes(*bfcl);
         cur += FILE_CONTENT_LEN_FIELD;
@@ -926,11 +930,11 @@ impl<'a> DsmStreamInfo<'a> {
         // aDescription_length (1 byte)
         if pos + STREAM_ADESC_LEN_FIELD > end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: pos + STREAM_ADESC_LEN_FIELD,
-                    have: end,
-                    what: "DsmStreamInfo aDescription_length",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    pos + STREAM_ADESC_LEN_FIELD,
+                    end,
+                    "DsmStreamInfo aDescription_length",
+                ),
             ));
         }
         let desc_len = bytes[pos] as usize;
@@ -950,11 +954,11 @@ impl<'a> DsmStreamInfo<'a> {
         let (sif, _) = bytes[cur..end]
             .split_first_chunk::<STREAM_INFO_FIXED>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: cur + STREAM_INFO_FIXED,
-                    have: end,
-                    what: "DsmStreamInfo fixed fields",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    cur + STREAM_INFO_FIXED,
+                    end,
+                    "DsmStreamInfo fixed fields",
+                ),
             ))?;
         let mut seconds = [0u8; STREAM_SECONDS_LEN];
         seconds.copy_from_slice(
@@ -1039,11 +1043,11 @@ impl<'a> StreamMessage<'a> {
         let (bsmoi, _) = bytes[cur..end]
             .split_first_chunk::<{ OBJECT_INFO_LEN_FIELD }>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: cur + OBJECT_INFO_LEN_FIELD,
-                    have: end,
-                    what: "StreamMessage objectInfo_length",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    cur + OBJECT_INFO_LEN_FIELD,
+                    end,
+                    "StreamMessage objectInfo_length",
+                ),
             ))?;
         let obj_info_len = u16::from_be_bytes(*bsmoi) as usize;
         cur += OBJECT_INFO_LEN_FIELD;
@@ -1076,11 +1080,11 @@ impl<'a> StreamMessage<'a> {
         let (bsmbl, _) = bytes[cur..end]
             .split_first_chunk::<{ MESSAGE_BODY_LEN_FIELD }>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: cur + MESSAGE_BODY_LEN_FIELD,
-                    have: end,
-                    what: "StreamMessage messageBody_length",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    cur + MESSAGE_BODY_LEN_FIELD,
+                    end,
+                    "StreamMessage messageBody_length",
+                ),
             ))?;
         let body_len_wire = u32::from_be_bytes(*bsmbl);
         cur += MESSAGE_BODY_LEN_FIELD;
@@ -1089,11 +1093,11 @@ impl<'a> StreamMessage<'a> {
         // taps_count (1 byte)
         if cur + STREAM_TAPS_COUNT_FIELD > body_end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: cur + STREAM_TAPS_COUNT_FIELD,
-                    have: body_end,
-                    what: "StreamMessage taps_count",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    cur + STREAM_TAPS_COUNT_FIELD,
+                    body_end,
+                    "StreamMessage taps_count",
+                ),
             ));
         }
         let taps_count = bytes[cur] as usize;
@@ -1235,11 +1239,11 @@ impl<'a> StreamEventMessage<'a> {
         let (bseoi, _) = bytes[cur..end]
             .split_first_chunk::<{ OBJECT_INFO_LEN_FIELD }>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: cur + OBJECT_INFO_LEN_FIELD,
-                    have: end,
-                    what: "StreamEventMessage objectInfo_length",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    cur + OBJECT_INFO_LEN_FIELD,
+                    end,
+                    "StreamEventMessage objectInfo_length",
+                ),
             ))?;
         let obj_info_len = u16::from_be_bytes(*bseoi) as usize;
         cur += OBJECT_INFO_LEN_FIELD;
@@ -1259,11 +1263,11 @@ impl<'a> StreamEventMessage<'a> {
         let (benc, _) = bytes[cur..obj_info_end]
             .split_first_chunk::<{ STREAM_EVENT_NAMES_COUNT_FIELD }>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: cur + STREAM_EVENT_NAMES_COUNT_FIELD,
-                    have: obj_info_end,
-                    what: "StreamEventMessage eventNames_count",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    cur + STREAM_EVENT_NAMES_COUNT_FIELD,
+                    obj_info_end,
+                    "StreamEventMessage eventNames_count",
+                ),
             ))?;
         let event_names_count = u16::from_be_bytes(*benc) as usize;
         cur += STREAM_EVENT_NAMES_COUNT_FIELD;
@@ -1272,11 +1276,11 @@ impl<'a> StreamEventMessage<'a> {
         for _ in 0..event_names_count {
             if cur + STREAM_EVENT_NAME_LEN_FIELD > obj_info_end {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: cur + STREAM_EVENT_NAME_LEN_FIELD,
-                        have: obj_info_end,
-                        what: "StreamEventMessage eventName_length",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        cur + STREAM_EVENT_NAME_LEN_FIELD,
+                        obj_info_end,
+                        "StreamEventMessage eventName_length",
+                    ),
                 ));
             }
             let name_len = bytes[cur] as usize;
@@ -1303,11 +1307,11 @@ impl<'a> StreamEventMessage<'a> {
         let (bsebl, _) = bytes[cur..end]
             .split_first_chunk::<{ MESSAGE_BODY_LEN_FIELD }>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: cur + MESSAGE_BODY_LEN_FIELD,
-                    have: end,
-                    what: "StreamEventMessage messageBody_length",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    cur + MESSAGE_BODY_LEN_FIELD,
+                    end,
+                    "StreamEventMessage messageBody_length",
+                ),
             ))?;
         let body_len_wire = u32::from_be_bytes(*bsebl);
         cur += MESSAGE_BODY_LEN_FIELD;
@@ -1316,11 +1320,11 @@ impl<'a> StreamEventMessage<'a> {
         // taps_count (1 byte)
         if cur + STREAM_TAPS_COUNT_FIELD > body_end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: cur + STREAM_TAPS_COUNT_FIELD,
-                    have: body_end,
-                    what: "StreamEventMessage taps_count",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    cur + STREAM_TAPS_COUNT_FIELD,
+                    body_end,
+                    "StreamEventMessage taps_count",
+                ),
             ));
         }
         let taps_count = bytes[cur] as usize;
@@ -1336,11 +1340,11 @@ impl<'a> StreamEventMessage<'a> {
         // eventIds_count (1 byte) — must equal eventNames_count
         if cur + STREAM_EVENT_IDS_COUNT_FIELD > body_end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: cur + STREAM_EVENT_IDS_COUNT_FIELD,
-                    have: body_end,
-                    what: "StreamEventMessage eventIds_count",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    cur + STREAM_EVENT_IDS_COUNT_FIELD,
+                    body_end,
+                    "StreamEventMessage eventIds_count",
+                ),
             ));
         }
         let event_ids_count = bytes[cur] as usize;
@@ -1357,11 +1361,11 @@ impl<'a> StreamEventMessage<'a> {
             let (bei, _) = bytes[cur..body_end]
                 .split_first_chunk::<{ STREAM_EVENT_ID_LEN }>()
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: cur + STREAM_EVENT_ID_LEN,
-                        have: body_end,
-                        what: "StreamEventMessage eventId",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        cur + STREAM_EVENT_ID_LEN,
+                        body_end,
+                        "StreamEventMessage eventId",
+                    ),
                 ))?;
             event_ids.push(u16::from_be_bytes(*bei));
             cur += STREAM_EVENT_ID_LEN;
@@ -1680,11 +1684,11 @@ impl<'a> Parse<'a> for ModuleInfo<'a> {
         let (mi_hdr, _) = bytes
             .split_first_chunk::<{ MODULE_INFO_FIXED + MODULE_TAPS_COUNT_FIELD }>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: mi_fixed_len,
-                    have: end,
-                    what: "ModuleInfo fixed fields",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    mi_fixed_len,
+                    end,
+                    "ModuleInfo fixed fields",
+                ),
             ))?;
         let module_timeout = crate::wire::be_u32(mi_hdr, MODULE_TIMEOUT_OFFSET, "ModuleTimeOut")?;
         let block_timeout =
@@ -1703,11 +1707,11 @@ impl<'a> Parse<'a> for ModuleInfo<'a> {
 
         if pos + MODULE_USER_INFO_LEN_FIELD > end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: pos + MODULE_USER_INFO_LEN_FIELD,
-                    have: end,
-                    what: "ModuleInfo UserInfoLength",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    pos + MODULE_USER_INFO_LEN_FIELD,
+                    end,
+                    "ModuleInfo UserInfoLength",
+                ),
             ));
         }
         let user_info_len = bytes[pos] as usize;
@@ -1808,18 +1812,20 @@ pub fn decompress_zlib_bounded(data: &[u8], limit: Limit) -> Result<Vec<u8>> {
             limit_name,
             limit_bytes,
         },
-        BoundedReadError::Io(error) => Error::InvalidField(broadcast_core::error::InvalidField {
-            field: "compressed_module_descriptor body",
-            reason: if error.kind() == std::io::ErrorKind::InvalidData {
-                "zlib decompression failed: invalid data"
-            } else {
-                "zlib decompression failed"
-            },
-        }),
-        _ => Error::InvalidField(broadcast_core::error::InvalidField {
-            field: "compressed_module_descriptor body",
-            reason: "zlib decompression failed",
-        }),
+        BoundedReadError::Io(error) => {
+            Error::InvalidField(broadcast_core::error::InvalidField::new(
+                "compressed_module_descriptor body",
+                if error.kind() == std::io::ErrorKind::InvalidData {
+                    "zlib decompression failed: invalid data"
+                } else {
+                    "zlib decompression failed"
+                },
+            ))
+        }
+        _ => Error::InvalidField(broadcast_core::error::InvalidField::new(
+            "compressed_module_descriptor body",
+            "zlib decompression failed",
+        )),
     })
 }
 
@@ -1874,11 +1880,11 @@ impl<'a> ServiceGatewayInfo<'a> {
         // We preserve the entire block raw: start at pos (count byte), walk past taps.
         if pos + SGI_DOWNLOAD_TAPS_COUNT_FIELD > end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: pos + SGI_DOWNLOAD_TAPS_COUNT_FIELD,
-                    have: end,
-                    what: "ServiceGatewayInfo downloadTaps_count",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    pos + SGI_DOWNLOAD_TAPS_COUNT_FIELD,
+                    end,
+                    "ServiceGatewayInfo downloadTaps_count",
+                ),
             ));
         }
         let tap_count = bytes[pos] as usize;
@@ -1898,11 +1904,11 @@ impl<'a> ServiceGatewayInfo<'a> {
         let (buil, _) = bytes[pos..end]
             .split_first_chunk::<{ SGI_USER_INFO_LEN_FIELD }>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: pos + SGI_USER_INFO_LEN_FIELD,
-                    have: end,
-                    what: "ServiceGatewayInfo userInfoLength",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    pos + SGI_USER_INFO_LEN_FIELD,
+                    end,
+                    "ServiceGatewayInfo userInfoLength",
+                ),
             ))?;
         let ui_len = u16::from_be_bytes(*buil) as usize;
         pos += SGI_USER_INFO_LEN_FIELD;

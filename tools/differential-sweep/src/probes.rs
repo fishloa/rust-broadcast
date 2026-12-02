@@ -229,7 +229,7 @@ pub fn transmux_batch(fx: &Fixture, _: &Cfg) -> Option<Value> {
         return Some(json!({ "err": format!("{e}") }));
     }
     let mut tracks: Vec<(transmux::TrackSpec, TrackAgg)> = Vec::new();
-    let mut index: std::collections::BTreeMap<transmux::TrackId, usize> =
+    let mut index: std::collections::BTreeMap<broadcast_core::ids::TrackId, usize> =
         std::collections::BTreeMap::new();
     let mut pcr = 0usize;
     while let Some(event) = demux.poll_event() {
@@ -1046,12 +1046,18 @@ pub fn media_doctor(fx: &Fixture, _: &Cfg) -> Option<Value> {
         let fps = FpsCadenceCheck::new(TS_LIMITS);
         #[cfg(feature = "baseline")]
         let fps = FpsCadenceCheck;
+        #[cfg(feature = "head")]
+        let scte35 = Scte35Check::new(scte35_splice::TrackerLimits {
+            max_open_events: 1024,
+        });
+        #[cfg(feature = "baseline")]
+        let scte35 = Scte35Check;
         let diags: [&dyn Diagnostic; 10] = [
             &SyncByteCheck,
             &PcrCheck,
             &PtsCheck,
             &CcAnomalyCheck,
-            &Scte35Check,
+            &scte35,
             &PatPmtVersionCheck,
             &ParamSetsCheck,
             &InterlaceCheck,

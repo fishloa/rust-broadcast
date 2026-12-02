@@ -118,9 +118,9 @@ fn grow(region: &[u8], kinds: &[&[u8; 4]], seen: &mut Vec<[u8; 4]>) -> (Vec<u8>,
     (out, grown)
 }
 
-fn read_all(range: isobmff::ByteRange) -> (usize, usize) {
-    let start = usize::try_from(range.offset).expect("offset");
-    let len = usize::try_from(range.len).expect("length");
+fn read_all(range: broadcast_core::range::ByteRange) -> (usize, usize) {
+    let start = usize::try_from(range.offset()).expect("offset");
+    let len = usize::try_from(range.len()).expect("length");
     (start, start + len)
 }
 
@@ -150,7 +150,7 @@ fn movie(bytes: &[u8], mode: Mode) -> Result<MovieRead, Error> {
         match reader.step()? {
             Step::Need(range) => {
                 let (start, end) = read_all(range);
-                reader.supply(range.offset, &bytes[start..end])?;
+                reader.supply(range.offset(), &bytes[start..end])?;
             }
             Step::Tracks(list) => {
                 for info in list {
@@ -188,7 +188,7 @@ fn item(bytes: &[u8]) -> Result<(usize, usize, Vec<String>, Vec<u8>), Error> {
         match reader.step()? {
             ItemStep::Need(range) => {
                 let (start, end) = read_all(range);
-                reader.supply(range.offset, &bytes[start..end])?;
+                reader.supply(range.offset(), &bytes[start..end])?;
             }
             ItemStep::Loaded(model) => image = Some(model.clone()),
             ItemStep::Done => break,

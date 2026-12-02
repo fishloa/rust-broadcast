@@ -32,11 +32,7 @@ impl<'a> CompleteNit<'a> {
     ) -> crate::Result<Self> {
         let sections: Vec<nit::NitSection<'a>> = set.parse_sections()?;
         let first = sections.first().ok_or(crate::Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1,
-                have: 0,
-                what: "CompleteNit sections",
-            },
+            broadcast_core::error::BufferTooShort::new(1, 0, "CompleteNit sections"),
         ))?;
         let transport_streams = CompleteTransportStream::collect(
             sections.iter().flat_map(|section| {

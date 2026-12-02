@@ -2,7 +2,9 @@
 
 use alloc::collections::BTreeMap;
 
-use transmux::{JoinDecision, Sample, TrackId, TrackSpec};
+use transmux::{JoinDecision, Sample, TrackSpec};
+
+use broadcast_core::ids::TrackId;
 
 use crate::join::VideoJoin;
 

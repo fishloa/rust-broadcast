@@ -33,11 +33,12 @@ use broadcast_core::stage::{Instant, Stage};
 use bytes::Bytes;
 
 use crate::error::{Error, Result};
-use crate::ir::{Sample, TrackId};
+use crate::ir::Sample;
 use crate::mux_stage::{MuxInput, MuxOutput};
+use broadcast_core::ids::TrackId;
+use isobmff::Limits;
 use isobmff::plan::OwnedPlan;
 use isobmff::writer::{FileType, Layout, MovieHeader, ProgressiveWriter, Writer};
-use isobmff::{Limits, TrackId as IsoTrackId};
 
 /// `ftyp` major brand for a progressive (non-fragmented) MP4.
 const FTYP_MAJOR_BRAND: [u8; 4] = isobmff::registered::Brand::Isom.fourcc();
@@ -153,7 +154,7 @@ impl ProgressiveMuxStage {
         track: TrackId,
         sample: &Sample,
     ) -> Result<()> {
-        let iso_track = IsoTrackId::new(track.value());
+        let iso_track = TrackId::new(track.value());
         let (track_index, index, expected) = {
             let plan = writer.plan();
             let track_index = plan.index_of(iso_track).ok_or(Error::InvalidInput(
@@ -268,11 +269,7 @@ impl Stage for ProgressiveMuxStage {
         for (index, planned) in writer.plan().tracks().iter().enumerate() {
             let got = self.counts.get(index).copied().unwrap_or(0);
             if got < planned.tables.sample_count {
-                missing = Some((
-                    TrackId::from(planned.setup.track_id),
-                    got,
-                    planned.tables.sample_count,
-                ));
+                missing = Some((planned.setup.track_id, got, planned.tables.sample_count));
                 break;
             }
         }

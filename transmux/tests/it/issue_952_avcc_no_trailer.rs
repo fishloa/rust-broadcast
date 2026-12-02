@@ -14,11 +14,11 @@
 //!
 //! This test must FAIL on pre-fix code with `tracks=0, skipped=1`.
 
+use broadcast_core::ids::TrackId;
 use broadcast_core::{Parse, Serialize};
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 use isobmff::nalu_types::{AvcPps, AvcSps};
 use isobmff::{MovieBox, StblChild};
-use transmux::TrackId;
 use transmux::pipeline::{CodecConfig, TrackSpec, build_init_segment};
 
 use test_harness::values::timescale;

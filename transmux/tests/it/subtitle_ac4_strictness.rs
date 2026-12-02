@@ -25,10 +25,10 @@
 //! reused here to get a real `avcC` config for the single-track skip test
 //! without hand-fabricating one).
 
+use broadcast_core::ids::TrackId;
 use std::fs;
 use test_fixtures::vectors::DAC4_ORACLE;
 use test_harness::collect::CollectedSelectExt;
-use transmux::TrackId;
 
 use broadcast_core::{Parse, Serialize};
 use isobmff::Ac4SpecificBox;

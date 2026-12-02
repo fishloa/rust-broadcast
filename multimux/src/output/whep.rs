@@ -85,12 +85,12 @@
 //! 5-tuple once connectivity checks pick it, so one learned address is
 //! sufficient (no candidate-pair migration handling in this cut).
 
+use broadcast_core::ids::TrackId;
 use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
-use transmux::TrackId;
 
 use broadcast_auth::Verifier;
 use broadcast_core::Parse;
@@ -101,7 +101,10 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use transmux::pipeline::{CodecConfig, Sample, TrackSpec};
-use transmux::{DEFAULT_MTU, DEFAULT_VIDEO_PT, RtpPacket};
+use transmux::{DEFAULT_VIDEO_PT, RtpPacket};
+
+/// Payload budget of one WHEP video RTP packet: NALs larger than this are fragmented as FU-A.
+const WHEP_RTP_MTU: usize = 1400;
 
 use webrtc_runtime::media::{Datagram, MediaTransport, MediaTransportConfig, SetupRole};
 use webrtc_runtime::sdp::{
@@ -1098,7 +1101,7 @@ impl PacketCache {
         let packets = Arc::new(transmux::packetise_video_sample(
             spec,
             sample,
-            DEFAULT_MTU,
+            WHEP_RTP_MTU,
             DEFAULT_VIDEO_PT,
             0,
             // Lead each sync (IDR) sample with a fresh STAP-A of the real
@@ -1289,7 +1292,7 @@ async fn run_whep_session_with_silence_timeout(
             Instant::now()
                 + media
                     .stamp_of(at)
-                    .saturating_sub(media.stamp_of(Instant::now()))
+                    .saturating_duration_since(media.stamp_of(Instant::now()))
         });
         let transport_now = media.stamp_of(Instant::now());
         tokio::select! {

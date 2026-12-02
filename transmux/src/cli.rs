@@ -29,14 +29,14 @@
 //!
 //! Only this module (and `main.rs`) is `std`; the library stays `no_std`.
 
-use crate::TrackId;
+use broadcast_core::ids::TrackId;
 use core::num::NonZeroUsize;
 use std::fmt;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-use broadcast_core::stage::{Instant, Stage};
+use broadcast_core::stage::{Demand, Instant, Stage};
 use broadcast_core::timescale::Timescale;
 
 use crate::dash::DashPackager;
@@ -1941,6 +1941,10 @@ const CLI_MP4_READ_WINDOW: usize = 1 << 20;
 /// not been announced: 64 MiB.
 const CLI_MATROSKA_MAX_HELD_BYTES: usize = 64 << 20;
 
+/// Duration, in 90 kHz ticks, of a Program Stream video frame whose spacing cannot be
+/// measured (25 frames per second).
+const CLI_PS_FALLBACK_FRAME_DURATION: u32 = 3600;
+
 /// The CLI's Program Stream bounds: a 1 MiB codec probe, 4096 samples or
 /// 256 MiB held per stream before its track is announced, and a 64 MiB
 /// largest access unit (the values the demuxer used before they became the
@@ -1950,6 +1954,7 @@ const CLI_PS_DEMUX_LIMITS: PsDemuxLimits = PsDemuxLimits::new(
     4096,
     256 << 20,
     64 << 20,
+    CLI_PS_FALLBACK_FRAME_DURATION,
     mpeg_ps::PsLimits {
         max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
     },
@@ -2118,10 +2123,10 @@ fn drive_seekable<R: Read + Seek>(
                     sink(event, Some(IR_TIMESCALE))?;
                 }
                 let demand = demux.demand();
-                let Some(offset) = demand.offset else {
+                let Demand::At { offset, len } = demand else {
                     break;
                 };
-                let read = read_at(reader, offset, demand.want_bytes)?;
+                let read = read_at(reader, offset, len)?;
                 demux.feed(
                     MatroskaInput::At {
                         offset,
@@ -3354,7 +3359,7 @@ mod data_identity_tests {
         assert_eq!(
             parse_data_identity_argument("4=ts:6").expect("valid"),
             (
-                crate::TrackId::new(4),
+                broadcast_core::ids::TrackId::new(4),
                 DataIdentity::Ts {
                     stream_type: 6,
                     descriptors: Vec::new(),

@@ -228,5 +228,8 @@ fn the_read_demand_is_the_callers() {
     let mut c = crate::common::ingest_config();
     c.max_read_bytes = 777;
     let s = dash_runtime::ingest::DashifIngestSession::new(c);
-    assert_eq!(s.demand(), broadcast_core::stage::Demand::new(777));
+    assert_eq!(
+        s.demand(),
+        broadcast_core::stage::Demand::Next { hint: 777 }
+    );
 }

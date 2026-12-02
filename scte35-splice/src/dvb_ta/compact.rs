@@ -122,41 +122,28 @@ const DAS_DESCRIPTOR_MIN_LEN: usize = 3;
 /// Shift of the high nibble within a packed byte.
 const NIBBLE_SHIFT: u32 = 4;
 
-/// Map a bit-reader/writer failure to a crate error carrying byte counts.
+/// Map a bit-reader/writer failure to a crate error: a read past the end
+/// counts the shortfall against the `have` bytes of the whole buffer.
 fn bit_err(e: BitError, have: usize, what: &'static str) -> Error {
     match e {
-        BitError::OutOfBounds {
-            needed_bits,
-            remaining_bits,
-            ..
-        } => Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-            need: have
-                + needed_bits
-                    .saturating_sub(remaining_bits)
-                    .div_ceil(BITS_PER_BYTE),
-            have,
-            what,
-        }),
-        BitError::ValueTooWide { value, bits, .. } => {
-            Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field: what,
-                value,
-                max: u64::MAX
-                    .checked_shr(u64::BITS.saturating_sub(bits))
-                    .unwrap_or(0),
-            })
+        BitError::BufferTooShort(short) => {
+            Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+                have + short.need.saturating_sub(short.have),
+                have,
+                what,
+            ))
         }
-        BitError::TooManyBits { requested, .. } => {
-            Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: what,
-                value: u64::from(requested),
-                reason: "bit width exceeds the 64-bit carrier",
-            })
+        BitError::FieldOverflow(overflow) => Error::FieldOverflow(
+            broadcast_core::error::FieldOverflow::new(what, overflow.value, overflow.max),
+        ),
+        BitError::InvalidValue(invalid) => {
+            Error::InvalidValue(broadcast_core::error::InvalidValue::new(
+                what,
+                invalid.value,
+                "bit width exceeds the 64-bit carrier",
+            ))
         }
-        _ => Error::InvalidField(broadcast_core::error::InvalidField {
-            field: what,
-            reason: "unrepresentable bit-field value",
-        }),
+        other => other.into_error(),
     }
 }
 
@@ -189,21 +176,19 @@ impl<'a> Parse<'a> for CompactScte35 {
     type Error = Error;
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let &message_type = bytes.first().ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1,
-                have: 0,
-                what: "compact_SCTE_35 message_type",
-            },
+            broadcast_core::error::BufferTooShort::new(1, 0, "compact_SCTE_35 message_type"),
         ))?;
         let body = &bytes[1..];
         match message_type {
             MESSAGE_TYPE_TIME_SIGNAL => Ok(Self::TimeSignal(CompactTimeSignal::parse(body)?)),
             MESSAGE_TYPE_SPLICE_INSERT => Ok(Self::SpliceInsert(CompactSpliceInsert::parse(body)?)),
-            _ => Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "compact_SCTE_35.message_type",
-                value: u64::from(message_type),
-                reason: "unknown / reserved message_type",
-            })),
+            _ => Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "compact_SCTE_35.message_type",
+                    u64::from(message_type),
+                    "unknown / reserved message_type",
+                ),
+            )),
         }
     }
 }
@@ -271,11 +256,11 @@ impl<'a> Parse<'a> for CompactTimeSignal {
         let have = bytes.len();
         if have * BITS_PER_BYTE < TS_FIXED_BITS {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: TS_FIXED_BITS / BITS_PER_BYTE,
+                broadcast_core::error::BufferTooShort::new(
+                    TS_FIXED_BITS / BITS_PER_BYTE,
                     have,
-                    what: "compact_time_signal fixed prefix",
-                },
+                    "compact_time_signal fixed prefix",
+                ),
             ));
         }
         let e = |e| bit_err(e, have, WHAT);
@@ -346,25 +331,31 @@ impl Serialize for CompactTimeSignal {
             "compact_time_signal.segmentation_upid_length",
         )?;
         if self.pts_time > PTS_AND_DURATION_MASK {
-            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field: "compact_time_signal.pts_time",
-                value: self.pts_time,
-                max: PTS_AND_DURATION_MASK,
-            }));
+            return Err(Error::FieldOverflow(
+                broadcast_core::error::FieldOverflow::new(
+                    "compact_time_signal.pts_time",
+                    self.pts_time,
+                    PTS_AND_DURATION_MASK,
+                ),
+            ));
         }
         if self.segmentation_duration > SEGMENTATION_DURATION_MASK {
-            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field: "compact_time_signal.segmentation_duration",
-                value: self.segmentation_duration,
-                max: SEGMENTATION_DURATION_MASK,
-            }));
+            return Err(Error::FieldOverflow(
+                broadcast_core::error::FieldOverflow::new(
+                    "compact_time_signal.segmentation_duration",
+                    self.segmentation_duration,
+                    SEGMENTATION_DURATION_MASK,
+                ),
+            ));
         }
         if self.encryption_algorithm > ENCRYPTION_ALGORITHM_MAX {
-            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field: "compact_time_signal.encryption_algorithm",
-                value: u64::from(self.encryption_algorithm),
-                max: u64::from(ENCRYPTION_ALGORITHM_MAX),
-            }));
+            return Err(Error::FieldOverflow(
+                broadcast_core::error::FieldOverflow::new(
+                    "compact_time_signal.encryption_algorithm",
+                    u64::from(self.encryption_algorithm),
+                    u64::from(ENCRYPTION_ALGORITHM_MAX),
+                ),
+            ));
         }
         let have = buf.len();
         let e = |e| bit_err(e, have, WHAT);
@@ -439,10 +430,12 @@ fn check_e_crc(encrypted_packet: bool, e_crc_32: Option<u32>) -> Result<()> {
     if encrypted_packet == e_crc_32.is_some() {
         Ok(())
     } else {
-        Err(Error::InvalidField(broadcast_core::error::InvalidField {
-            field: "e_crc_32",
-            reason: "must be Some exactly when encrypted_packet is set",
-        }))
+        Err(Error::InvalidField(
+            broadcast_core::error::InvalidField::new(
+                "e_crc_32",
+                "must be Some exactly when encrypted_packet is set",
+            ),
+        ))
     }
 }
 
@@ -524,11 +517,11 @@ impl CompactSpliceInsert {
         let have = bytes.len();
         if have * BITS_PER_BYTE < SI_FIXED_BITS {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: SI_FIXED_BITS / BITS_PER_BYTE,
+                broadcast_core::error::BufferTooShort::new(
+                    SI_FIXED_BITS / BITS_PER_BYTE,
                     have,
-                    what: "compact_splice_insert fixed fields",
-                },
+                    "compact_splice_insert fixed fields",
+                ),
             ));
         }
         let e = |e| bit_err(e, have, WHAT);
@@ -559,11 +552,13 @@ impl CompactSpliceInsert {
             // descriptor_length (N) counts break_num + breaks_expected + the
             // type/reserved byte (3) plus the upid.
             if desc_len < DAS_DESCRIPTOR_MIN_LEN {
-                return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                    field: "compact_splice_insert.descriptor_length",
-                    value: desc_len as u64,
-                    reason: "DAS body length must be at least 3 (break_num, breaks_expected, type)",
-                }));
+                return Err(Error::InvalidValue(
+                    broadcast_core::error::InvalidValue::new(
+                        "compact_splice_insert.descriptor_length",
+                        desc_len as u64,
+                        "DAS body length must be at least 3 (break_num, breaks_expected, type)",
+                    ),
+                ));
             }
             if r.bits_remaining() < desc_len * BITS_PER_BYTE {
                 return Err(Error::LengthOverflow {
@@ -657,18 +652,22 @@ impl CompactSpliceInsert {
             None => None,
         };
         if self.pts_time > PTS_AND_DURATION_MASK {
-            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field: "compact_splice_insert.pts_time",
-                value: self.pts_time,
-                max: PTS_AND_DURATION_MASK,
-            }));
+            return Err(Error::FieldOverflow(
+                broadcast_core::error::FieldOverflow::new(
+                    "compact_splice_insert.pts_time",
+                    self.pts_time,
+                    PTS_AND_DURATION_MASK,
+                ),
+            ));
         }
         if self.duration > PTS_AND_DURATION_MASK {
-            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field: "compact_splice_insert.duration",
-                value: self.duration,
-                max: PTS_AND_DURATION_MASK,
-            }));
+            return Err(Error::FieldOverflow(
+                broadcast_core::error::FieldOverflow::new(
+                    "compact_splice_insert.duration",
+                    self.duration,
+                    PTS_AND_DURATION_MASK,
+                ),
+            ));
         }
         let have = buf.len();
         let e = |e| bit_err(e, have, WHAT);
@@ -853,11 +852,11 @@ mod tests {
         assert_eq!(
             ts.try_to_bytes().err(),
             Some(crate::error::Error::FieldOverflow(
-                broadcast_core::error::FieldOverflow {
-                    field: "compact_time_signal.pts_time",
-                    value: 1u64 << 33,
-                    max: PTS_AND_DURATION_MASK
-                }
+                broadcast_core::error::FieldOverflow::new(
+                    "compact_time_signal.pts_time",
+                    1u64 << 33,
+                    PTS_AND_DURATION_MASK
+                )
             ))
         );
     }
@@ -868,11 +867,13 @@ mod tests {
         ts.segmentation_duration = 1u64 << 40;
         assert_eq!(
             ts.try_to_bytes().err(),
-            Some(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field: "compact_time_signal.segmentation_duration",
-                value: 1u64 << 40,
-                max: SEGMENTATION_DURATION_MASK
-            }))
+            Some(Error::FieldOverflow(
+                broadcast_core::error::FieldOverflow::new(
+                    "compact_time_signal.segmentation_duration",
+                    1u64 << 40,
+                    SEGMENTATION_DURATION_MASK
+                )
+            ))
         );
     }
 
@@ -929,11 +930,11 @@ mod tests {
         assert_eq!(
             si.try_to_bytes().err(),
             Some(crate::error::Error::FieldOverflow(
-                broadcast_core::error::FieldOverflow {
-                    field: "compact_splice_insert.pts_time",
-                    value: 1u64 << 33,
-                    max: PTS_AND_DURATION_MASK
-                }
+                broadcast_core::error::FieldOverflow::new(
+                    "compact_splice_insert.pts_time",
+                    1u64 << 33,
+                    PTS_AND_DURATION_MASK
+                )
             ))
         );
     }
@@ -945,11 +946,11 @@ mod tests {
         assert_eq!(
             si.try_to_bytes().err(),
             Some(crate::error::Error::FieldOverflow(
-                broadcast_core::error::FieldOverflow {
-                    field: "compact_splice_insert.duration",
-                    value: 1u64 << 33,
-                    max: PTS_AND_DURATION_MASK
-                }
+                broadcast_core::error::FieldOverflow::new(
+                    "compact_splice_insert.duration",
+                    1u64 << 33,
+                    PTS_AND_DURATION_MASK
+                )
             ))
         );
     }
@@ -1055,11 +1056,11 @@ mod tests {
         let bytes = [0x7F, 0, 0, 0, 0];
         assert_eq!(
             CompactScte35::parse(&bytes).unwrap_err(),
-            Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "compact_SCTE_35.message_type",
-                value: 0x7F,
-                reason: "unknown / reserved message_type"
-            })
+            Error::InvalidValue(broadcast_core::error::InvalidValue::new(
+                "compact_SCTE_35.message_type",
+                0x7F,
+                "unknown / reserved message_type"
+            ))
         );
     }
 

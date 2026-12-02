@@ -465,11 +465,7 @@ fn assert_serialized_len_matches<T: Serialize<Error = rist_runtime::Error>>(
     let mut short = vec![0u8; len - 1];
     assert_eq!(
         value.serialize_into(&mut short).unwrap_err(),
-        Error::OutputBufferTooSmall(OutputBufferTooSmall {
-            need: len,
-            have: len - 1,
-            what,
-        })
+        Error::OutputBufferTooSmall(OutputBufferTooSmall::new(len, len - 1, what))
     );
 }
 

@@ -32,12 +32,12 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use broadcast_core::timescale::{Rounding, Timescale, rescale_i64, to_micros};
+use broadcast_core::timescale::{self, Rounding, Timescale, rescale_i64};
 
-use crate::TrackId;
 use crate::pipeline::Sample;
 use crate::rtp::RTP_TIMESTAMP_SPACE;
 use crate::rtp_stream::RtpStreamDepacketiser;
+use broadcast_core::ids::TrackId;
 
 /// How the tracks of an RTSP session are placed on one common timeline.
 ///
@@ -362,7 +362,13 @@ impl TrackAligner {
                 && target != lane.delta
             {
                 let diff = target.saturating_sub(lane.delta);
-                if to_micros(i128::from(diff), lane.timescale, Rounding::TowardZero).abs()
+                if timescale::rescale(
+                    i128::from(diff),
+                    lane.timescale,
+                    Timescale::MICROS,
+                    Rounding::TowardZero,
+                )
+                .abs()
                     > SR_SWITCH_TOLERANCE_US
                 {
                     lane.delta = target;
@@ -581,9 +587,10 @@ mod tests {
                 } else {
                     self.other_rate
                 };
-                let us = to_micros(
+                let us = timescale::rescale(
                     i128::from(sample.timing.and_then(|t| t.pts()).expect("pts")),
                     Timescale::try_new(rate).expect("rate"),
+                    Timescale::MICROS,
                     Rounding::TowardZero,
                 );
                 if id == VIDEO {
@@ -627,7 +634,7 @@ mod tests {
         }
     }
 
-    use broadcast_core::timescale::{Rounding, to_micros};
+    use broadcast_core::timescale::{self, Rounding, Timescale};
 
     #[test]
     fn sender_reports_align_tracks_whatever_the_clock_rate_or_rtp_wrap() {
@@ -825,11 +832,21 @@ mod tests {
         assert_eq!(rescale(48_000, scale(48_000), scale(90_000)), 90_000);
         assert_eq!(rescale(90_000, scale(90_000), scale(44_100)), 44_100);
         assert_eq!(
-            to_micros(i128::from(48_000), scale(48_000), Rounding::TowardZero),
+            timescale::rescale(
+                i128::from(48_000),
+                scale(48_000),
+                Timescale::MICROS,
+                Rounding::TowardZero
+            ),
             1_000_000
         );
         assert_eq!(
-            to_micros(i128::from(90_000), scale(90_000), Rounding::TowardZero),
+            timescale::rescale(
+                i128::from(90_000),
+                scale(90_000),
+                Timescale::MICROS,
+                Rounding::TowardZero
+            ),
             1_000_000
         );
     }

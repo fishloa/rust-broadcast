@@ -32,9 +32,9 @@
 //! Cargo feature (only `rtsps://` TLS support is, and this test uses plain
 //! `rtsp://`).
 
+use broadcast_core::ids::TrackId;
 use std::sync::Arc;
 use std::time::Duration;
-use transmux::TrackId;
 
 use broadcast_auth::Credentials;
 use broadcast_auth::{AuthResult, RequestContext, Verifier};

@@ -724,11 +724,7 @@ impl<'a> PesExtension<'a> {
                 .get(cursor..end)
                 .and_then(|s| s.try_into().ok())
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: end,
-                        have: data.len(),
-                        what: "PES_private_data",
-                    },
+                    broadcast_core::error::BufferTooShort::new(end, data.len(), "PES_private_data"),
                 ))?;
             cursor = end;
             Some(arr)
@@ -738,20 +734,16 @@ impl<'a> PesExtension<'a> {
 
         let pack_header = if flags & EXT_PACK_HEADER != 0 {
             let pack_len = *data.get(cursor).ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: cursor + 1,
-                    have: data.len(),
-                    what: "pack_field_length",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    cursor + 1,
+                    data.len(),
+                    "pack_field_length",
+                ),
             ))? as usize;
             cursor += 1;
             let end = cursor + pack_len;
             let slice = data.get(cursor..end).ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: end,
-                    have: data.len(),
-                    what: "pack_header",
-                },
+                broadcast_core::error::BufferTooShort::new(end, data.len(), "pack_header"),
             ))?;
             cursor = end;
             Some(slice)
@@ -798,11 +790,11 @@ impl<'a> PesExtension<'a> {
 
         let pes_extension_field = if flags & EXT_FLAG_2 != 0 {
             let len_byte = *data.get(cursor).ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: cursor + 1,
-                    have: data.len(),
-                    what: "PES_extension_field_length",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    cursor + 1,
+                    data.len(),
+                    "PES_extension_field_length",
+                ),
             ))?;
             // Table 2-21: marker_bit(1) + PES_extension_field_length(7), not a
             // plain 8-bit length (issue #1052) — the high bit is a marker,
@@ -811,20 +803,16 @@ impl<'a> PesExtension<'a> {
             cursor += 1;
             let end = cursor + ext_len;
             let field_bytes = data.get(cursor..end).ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: end,
-                    have: data.len(),
-                    what: "PES_extension_field",
-                },
+                broadcast_core::error::BufferTooShort::new(end, data.len(), "PES_extension_field"),
             ))?;
             cursor = end;
             // First byte: stream_id_extension_flag(1) + 7 more bits (Table 2-21).
             let (sie_byte, rest) = field_bytes.split_first().ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: 1,
-                    have: 0,
-                    what: "PES_extension_field.stream_id_extension byte",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    1,
+                    0,
+                    "PES_extension_field.stream_id_extension byte",
+                ),
             ))?;
             Some(PesExtensionField {
                 stream_id_extension_flag: (sie_byte & MSB_FLAG) != 0,
@@ -1348,11 +1336,11 @@ impl<'a> PesPacket<'a> {
     fn parse_select(b: &'a [u8], lenient: bool) -> Result<(Self, Option<Truncation>)> {
         need_in(b, MIN_LEN, "PES packet header")?;
         if b[..crate::PACKET_START_CODE_PREFIX.len()] != PACKET_START_CODE_PREFIX {
-            return Err(Error::InvalidSync(broadcast_core::error::InvalidSync {
-                what: "packet_start_code_prefix",
-                expected: PACKET_START_CODE_PREFIX_VALUE,
-                found: Reader::new(b).u32("packet_start_code")? >> BYTE_SHIFT,
-            }));
+            return Err(Error::InvalidSync(broadcast_core::error::InvalidSync::new(
+                "packet_start_code_prefix",
+                PACKET_START_CODE_PREFIX_VALUE,
+                Reader::new(b).u32("packet_start_code")? >> BYTE_SHIFT,
+            )));
         }
         let stream_id = StreamId::new(b[STREAM_ID_OFFSET]);
         let pes_packet_length = Reader::at(b, PES_PACKET_LENGTH_OFFSET).u16("PES_packet_length")?;
@@ -1418,11 +1406,11 @@ impl<'a> PesPacket<'a> {
         // serialize write header bytes beyond the declared length).
         if pes_packet_length != 0 && hdr_end > payload_end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: hdr_end,
-                    have: payload_end,
-                    what: "PES_header_data_length exceeds PES_packet_length",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    hdr_end,
+                    payload_end,
+                    "PES_header_data_length exceeds PES_packet_length",
+                ),
             ));
         }
         let opt = &b[hdr_start..hdr_end];
@@ -1658,11 +1646,11 @@ impl broadcast_core::Serialize for PesPacket<'_> {
 /// The `Error` for a `PES_packet_length` value that does not fit its 16-bit
 /// field (ISO/IEC 13818-1 Table 2-21).
 fn pes_length_overflow(body_len: usize) -> Error {
-    Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-        field: "PES_packet_length",
-        value: body_len as u64,
-        max: u64::from(u16::MAX),
-    })
+    Error::FieldOverflow(broadcast_core::error::FieldOverflow::new(
+        "PES_packet_length",
+        body_len as u64,
+        u64::from(u16::MAX),
+    ))
 }
 
 #[cfg(test)]
@@ -1717,11 +1705,7 @@ mod tests {
         assert_eq!(
             pkt.serialize_into(&mut out),
             Err(Error::OutputBufferTooSmall(
-                broadcast_core::error::OutputBufferTooSmall {
-                    need: b.len(),
-                    have: b.len() - 1,
-                    what: "PesPacket"
-                }
+                broadcast_core::error::OutputBufferTooSmall::new(b.len(), b.len() - 1, "PesPacket")
             ))
         );
     }

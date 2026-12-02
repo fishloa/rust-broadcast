@@ -117,11 +117,11 @@ impl<'a> Parse<'a> for FileSystemOffer<'a> {
         let end = OFFER_PREFIX + len;
         if body.len() < end {
             return Err(Error::LengthMismatch(
-                broadcast_core::error::LengthMismatch {
-                    what: "FileSystemOffer DomainIdentifier",
-                    declared: len,
-                    actual: body.len().saturating_sub(OFFER_PREFIX),
-                },
+                broadcast_core::error::LengthMismatch::new(
+                    "FileSystemOffer DomainIdentifier",
+                    len,
+                    body.len().saturating_sub(OFFER_PREFIX),
+                ),
             ));
         }
         objects::reject_trailing_body(body, end, "FileSystemOffer")?;

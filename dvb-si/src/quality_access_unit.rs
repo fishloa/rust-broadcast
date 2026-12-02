@@ -154,11 +154,7 @@ impl<'a> QualityAccessUnit<'a> {
 }
 
 fn short(need: usize, have: usize) -> Error {
-    Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-        need,
-        have,
-        what: WHAT,
-    })
+    Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(need, have, WHAT))
 }
 
 impl<'a> Parse<'a> for QualityAccessUnit<'a> {
@@ -190,18 +186,22 @@ impl<'a> Parse<'a> for QualityAccessUnit<'a> {
                 field.copy_from_slice(dts);
                 let marked = unpack_marked(&field);
                 if marked.prefix != DTS_PREFIX {
-                    return Err(Error::ReservedBits(broadcast_core::error::ReservedBits {
-                        field: "media_DTS prefix",
-                        expected: u64::from(DTS_PREFIX),
-                        found: u64::from(marked.prefix),
-                    }));
+                    return Err(Error::ReservedBits(
+                        broadcast_core::error::ReservedBits::new(
+                            "media_DTS prefix",
+                            u64::from(DTS_PREFIX),
+                            u64::from(marked.prefix),
+                        ),
+                    ));
                 }
                 if marked.markers != clock33::MARKERS_ALL_SET {
-                    return Err(Error::ReservedBits(broadcast_core::error::ReservedBits {
-                        field: "media_DTS marker_bits",
-                        expected: u64::from(clock33::MARKERS_ALL_SET),
-                        found: u64::from(marked.markers),
-                    }));
+                    return Err(Error::ReservedBits(
+                        broadcast_core::error::ReservedBits::new(
+                            "media_DTS marker_bits",
+                            u64::from(clock33::MARKERS_ALL_SET),
+                            u64::from(marked.markers),
+                        ),
+                    ));
                 }
                 samples.push(QualitySample {
                     media_dts: marked.timestamp,
@@ -352,11 +352,9 @@ mod tests {
         ];
         assert_eq!(
             QualityAccessUnit::parse(&bad),
-            Err(Error::ReservedBits(broadcast_core::error::ReservedBits {
-                field: "media_DTS prefix",
-                expected: 0b0010,
-                found: 3,
-            }))
+            Err(Error::ReservedBits(
+                broadcast_core::error::ReservedBits::new("media_DTS prefix", 0b0010, 3)
+            ))
         );
         // clear marker bit
         let bad = [
@@ -364,11 +362,9 @@ mod tests {
         ];
         assert_eq!(
             QualityAccessUnit::parse(&bad),
-            Err(Error::ReservedBits(broadcast_core::error::ReservedBits {
-                field: "media_DTS marker_bits",
-                expected: 0b111,
-                found: 0b011,
-            }))
+            Err(Error::ReservedBits(
+                broadcast_core::error::ReservedBits::new("media_DTS marker_bits", 0b111, 0b011)
+            ))
         );
         // trailing byte
         let ok = [0x01, 0x00, 0xFF];

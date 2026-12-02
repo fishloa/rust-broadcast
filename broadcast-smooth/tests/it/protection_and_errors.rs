@@ -107,12 +107,8 @@ fn parse_error_display_pins_every_remaining_variant() {
         "CodecPrivateData hex length 70000 exceeds max 65536"
     );
     assert_eq!(
-        SmoothParseError::TooLarge(broadcast_core::error::LimitExceeded {
-            what: "depth",
-            limit: 32,
-            value: 33,
-        })
-        .to_string(),
+        SmoothParseError::TooLarge(broadcast_core::error::LimitExceeded::new("depth", 32, 33))
+            .to_string(),
         "manifest exceeds the depth limit of 32"
     );
 }

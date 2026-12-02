@@ -205,19 +205,19 @@ impl<'a> ParsePrefix<'a> for KlvItem<'a> {
         let (len, len_token_size) = decode_ber_length(&bytes[UNIVERSAL_LABEL_LEN..])?;
         let value_start = UNIVERSAL_LABEL_LEN + len_token_size;
         let len = usize::try_from(len).map_err(|_| {
-            KlvError::BufferTooShort(BufferTooShort {
-                need: usize::MAX,
-                have: bytes.len(),
-                what: "KLV value (length exceeds platform usize)",
-            })
+            KlvError::BufferTooShort(BufferTooShort::new(
+                usize::MAX,
+                bytes.len(),
+                "KLV value (length exceeds platform usize)",
+            ))
         })?;
         let value_end = value_start
             .checked_add(len)
-            .ok_or(KlvError::BufferTooShort(BufferTooShort {
-                need: usize::MAX,
-                have: bytes.len(),
-                what: "KLV value (length overflow)",
-            }))?;
+            .ok_or(KlvError::BufferTooShort(BufferTooShort::new(
+                usize::MAX,
+                bytes.len(),
+                "KLV value (length overflow)",
+            )))?;
         need_in(bytes, value_end, "KLV value")?;
         Ok((
             KlvItem {
@@ -236,11 +236,11 @@ impl<'a> Parse<'a> for KlvItem<'a> {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let (item, consumed) = Self::parse_prefix(bytes)?;
         if consumed != bytes.len() {
-            return Err(KlvError::BufferTooShort(BufferTooShort {
-                need: consumed,
-                have: bytes.len(),
-                what: "KLV item (trailing bytes after exact-fit parse)",
-            }));
+            return Err(KlvError::BufferTooShort(BufferTooShort::new(
+                consumed,
+                bytes.len(),
+                "KLV item (trailing bytes after exact-fit parse)",
+            )));
         }
         Ok(item)
     }
@@ -314,11 +314,11 @@ mod tests {
         let mut buf = alloc::vec![0u8; need - 1];
         assert_eq!(
             item.serialize_into(&mut buf),
-            Err(KlvError::OutputBufferTooSmall(OutputBufferTooSmall {
+            Err(KlvError::OutputBufferTooSmall(OutputBufferTooSmall::new(
                 need,
-                have: need - 1,
-                what: "KlvItem"
-            }))
+                need - 1,
+                "KlvItem"
+            )))
         );
     }
 

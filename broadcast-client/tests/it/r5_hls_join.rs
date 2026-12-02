@@ -1,9 +1,10 @@
 use crate::support;
 
 use broadcast_client::Event;
+use broadcast_core::ids::TrackId;
 use support::hls_host::{Host, hls_config};
 use support::ts_split::{drop_leading_packets, split_at_pat};
-use transmux::{DropReason, JoinDecision, LiveJoin, TrackId};
+use transmux::{DropReason, JoinDecision, LiveJoin};
 
 const PLAYLIST_URL: &str = "http://origin.test/live/index.m3u8";
 const SEGMENTS: usize = 8;

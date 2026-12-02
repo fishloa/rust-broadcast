@@ -169,11 +169,11 @@ impl AVCDecoderConfigurationRecord {
     /// FLV demuxers, calls this to refuse a record that gives it nothing.
     pub fn require_sps(&self) -> Result<()> {
         if self.sps.is_empty() {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "numOfSequenceParameterSets",
-                value: 0,
-                reason: "this container needs an SPS in the avcC record",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "numOfSequenceParameterSets",
+                0,
+                "this container needs an SPS in the avcC record",
+            )));
         }
         Ok(())
     }
@@ -203,11 +203,11 @@ impl<'a> Parse<'a> for AVCDecoderConfigurationRecord {
         let length_size_minus_one = b4 & LENGTH_SIZE_MASK;
         // Reject value 2 as invalid (§5.3.3 p19).
         if !VALID_LENGTH_SIZES.contains(&length_size_minus_one) {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "lengthSizeMinusOne",
-                value: length_size_minus_one as u64,
-                reason: "must be 0, 1, or 3 (value 2 is invalid per ISO/IEC 14496-15:2017 §5.3.3.1.3)",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "lengthSizeMinusOne",
+                length_size_minus_one as u64,
+                "must be 0, 1, or 3 (value 2 is invalid per ISO/IEC 14496-15:2017 §5.3.3.1.3)",
+            )));
         }
 
         // reserved(3) + numOfSequenceParameterSets(5)
@@ -482,11 +482,11 @@ impl Serialize for AVCConfigurationBox {
 
 fn check_bit_depth(field: &'static str, value: u8) -> Result<u8> {
     if value > MAX_BIT_DEPTH_MINUS8 {
-        return Err(Error::InvalidValue(InvalidValue {
+        return Err(Error::InvalidValue(InvalidValue::new(
             field,
-            value: u64::from(value),
-            reason: "must be in 0..=4 (ISO/IEC 14496-15:2017 §5.3.3.1.3)",
-        }));
+            u64::from(value),
+            "must be in 0..=4 (ISO/IEC 14496-15:2017 §5.3.3.1.3)",
+        )));
     }
     Ok(value)
 }
@@ -1000,11 +1000,11 @@ impl AvcTranscodingInfo {
 
     fn parse(bytes: &[u8], what: &'static str) -> Result<Self> {
         if bytes.len() < TRAN_ENTROPY_LEN {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: TRAN_ENTROPY_LEN,
-                have: bytes.len(),
+            return Err(Error::BufferTooShort(BufferTooShort::new(
+                TRAN_ENTROPY_LEN,
+                bytes.len(),
                 what,
-            }));
+            )));
         }
         Ok(Self {
             profile_level_idc: u32::from_be_bytes([
@@ -1115,11 +1115,11 @@ impl TranscodingInfoBox {
     /// Parse the payload after the 8-byte box header.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         if body.len() < TRAN_FIXED_LEN {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: TRAN_FIXED_LEN,
-                have: body.len(),
-                what: "tran body",
-            }));
+            return Err(Error::BufferTooShort(BufferTooShort::new(
+                TRAN_FIXED_LEN,
+                body.len(),
+                "tran body",
+            )));
         }
         let first = body[0];
         let reserved = (first >> TRAN_RESERVED_SHIFT) & (TRAN_RESERVED_MASK >> TRAN_RESERVED_SHIFT);
@@ -1159,11 +1159,11 @@ impl<'a> Parse<'a> for TranscodingInfoBox {
     type Error = Error;
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         if bytes.len() < crate::box_types::BOX_HEADER_MIN_SIZE {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: crate::box_types::BOX_HEADER_MIN_SIZE,
-                have: bytes.len(),
-                what: "tran box",
-            }));
+            return Err(Error::BufferTooShort(BufferTooShort::new(
+                crate::box_types::BOX_HEADER_MIN_SIZE,
+                bytes.len(),
+                "tran box",
+            )));
         }
         if bytes[4..crate::box_types::BOX_HEADER_MIN_SIZE] != TRAN {
             return Err(Error::InvalidInput("expected tran"));

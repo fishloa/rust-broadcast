@@ -85,7 +85,8 @@ fn the_utc_body_bound_is_the_callers() {
                 &at_limit,
                 ex,
                 max_rtt,
-                UTC_BODY_MAX_BYTES
+                UTC_BODY_MAX_BYTES,
+                Duration::from_millis(1)
             ),
             Err(dash_runtime::timing::TimingError::BodyTooLarge { .. })
         ),
@@ -98,7 +99,8 @@ fn the_utc_body_bound_is_the_callers() {
             &over,
             ex,
             max_rtt,
-            UTC_BODY_MAX_BYTES
+            UTC_BODY_MAX_BYTES,
+            Duration::from_millis(1)
         ),
         Err(dash_runtime::timing::TimingError::BodyTooLarge { .. })
     ));

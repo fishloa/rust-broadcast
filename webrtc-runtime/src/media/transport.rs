@@ -270,10 +270,6 @@ const MAXIMUM_LIFETIME_PACKETS: u64 = 1 << 31;
 /// here) doesn't repeat the number.
 const RETIRED_KEY_RETENTION: Duration = Duration::from_secs(120);
 
-/// The minimum between two consecutive [`MediaTransport::handle_timeout`]
-/// calls (see [`MediaTransport::timer_floor`]).
-const MIN_TIMER_INTERVAL: Duration = Duration::from_millis(1);
-
 /// True once `count` has reached [`MAXIMUM_LIFETIME_PACKETS`] — pulled out
 /// of [`MediaTransport::needs_rekey`] as a pure function so a test can hit
 /// the exact boundary without actually sending two billion packets.
@@ -362,6 +358,9 @@ pub struct MediaTransportBounds {
     pub epoch: Instant,
     /// The cap on admitted remote ICE candidates.
     pub max_remote_candidates: usize,
+    /// The minimum between two consecutive [`MediaTransport::handle_timeout`] calls (see
+    /// [`MediaTransport::timer_floor`]).
+    pub timer_floor: Duration,
 }
 
 /// Manual `Debug`: the ICE passwords authenticate STUN connectivity checks and
@@ -722,6 +721,7 @@ pub struct MediaTransport {
     /// with [`Self::stamp_at`]; the `rtc-ice`/`rtc-dtls`/`rtc-stun` core keeps
     /// its own `Instant` arithmetic behind this boundary.
     epoch: Instant,
+    timer_floor: Duration,
     /// This transport's copy of [`MediaTransportBounds::max_remote_candidates`]
     /// (RFC 8445 §6.1.2.5's configurable cap).
     max_remote_candidates: usize,
@@ -769,9 +769,7 @@ pub struct MediaTransport {
 /// whose `now` precedes the epoch has no representable instant; it clamps to the epoch, which only
 /// makes an overdue timer fire at once.
 fn instant_at(epoch: Instant, now: stage::Instant) -> Instant {
-    epoch
-        .checked_add(Duration::from_micros(now.as_micros()))
-        .unwrap_or(epoch)
+    epoch.checked_add(now.since_epoch()).unwrap_or(epoch)
 }
 
 /// The [`stage::Instant`] an `Instant` names, counted from this transport's `epoch`. An instant before
@@ -1021,6 +1019,7 @@ impl MediaTransport {
             remote_candidate_count: 0,
             epoch,
             max_remote_candidates: bounds.max_remote_candidates,
+            timer_floor: bounds.timer_floor,
             known_remote_addrs: HashSet::new(),
             #[cfg(feature = "test-seams")]
             pending_timer_error: None,
@@ -1276,8 +1275,8 @@ impl MediaTransport {
     /// back-to-back and spin a core; an overdue deadline still fires
     /// immediately on the *first* call, only the *next* is floored.
     #[must_use]
-    pub const fn timer_floor(&self) -> Duration {
-        MIN_TIMER_INTERVAL
+    pub fn timer_floor(&self) -> Duration {
+        self.timer_floor
     }
 
     /// The absolute instant a timer with the deadline `deadline` should
@@ -2060,6 +2059,7 @@ mod tests {
         MediaTransportBounds {
             epoch: Instant::now(),
             max_remote_candidates: MAX_REMOTE_CANDIDATES,
+            timer_floor: core::time::Duration::from_millis(1),
         }
     }
 
@@ -2079,6 +2079,7 @@ mod tests {
             test_now(),
             MediaTransportBounds {
                 epoch,
+                timer_floor: core::time::Duration::from_millis(1),
                 ..test_bounds()
             },
         )
@@ -2088,6 +2089,20 @@ mod tests {
             due < Instant::now(),
             "{due:?} is not from the caller's epoch"
         );
+    }
+
+    #[test]
+    fn the_timer_floor_is_the_callers() {
+        let mt = MediaTransport::new(
+            test_config(SetupRole::Passive),
+            test_now(),
+            MediaTransportBounds {
+                timer_floor: Duration::from_millis(7),
+                ..test_bounds()
+            },
+        )
+        .expect("Passive role must build");
+        assert_eq!(mt.timer_floor(), Duration::from_millis(7));
     }
 
     #[test]
@@ -2564,6 +2579,7 @@ mod tests {
             test_now(),
             MediaTransportBounds {
                 max_remote_candidates: small_cap,
+                timer_floor: core::time::Duration::from_millis(1),
                 ..test_bounds()
             },
         )
@@ -3532,6 +3548,7 @@ mod tests {
             test_now(),
             MediaTransportBounds {
                 max_remote_candidates: cap,
+                timer_floor: core::time::Duration::from_millis(1),
                 ..test_bounds()
             },
         )
@@ -3606,7 +3623,7 @@ mod tests {
         let mut now = t0;
         let mut a_dtls_datagrams = Vec::new();
         let (mut a_done, mut b_done) = (false, false);
-        while now.saturating_sub(t0) <= budget && !(a_done && b_done) {
+        while now.saturating_duration_since(t0) <= budget && !(a_done && b_done) {
             let mut progressed = false;
             while let Some(dgram) = pair.a.poll_transmit() {
                 if dgram.bytes.first().is_some_and(|&b| (20..=63).contains(&b)) {
@@ -3761,7 +3778,7 @@ mod tests {
         // Pump on virtual time until each side reports ICE connected again.
         let mut now = t0;
         let (mut a_ice, mut b_ice) = (false, false);
-        while now.saturating_sub(t0) <= Duration::from_secs(8) && !(a_ice && b_ice) {
+        while now.saturating_duration_since(t0) <= Duration::from_secs(8) && !(a_ice && b_ice) {
             let mut progressed = false;
             while let Some(d) = pair.a.poll_transmit() {
                 for e in pair.b.handle_datagram(now, pair.a_addr, &d.bytes).unwrap() {
@@ -4034,7 +4051,7 @@ mod tests {
         let mut now = start;
         let mut guard_error = None;
         let mut second_done = false;
-        while now.saturating_sub(start) <= Duration::from_secs(8)
+        while now.saturating_duration_since(start) <= Duration::from_secs(8)
             && guard_error.is_none()
             && !second_done
         {

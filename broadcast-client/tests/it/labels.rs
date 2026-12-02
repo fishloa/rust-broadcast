@@ -2,7 +2,7 @@ use broadcast_client::{
     AttemptFailure, ErrorKind, Event, PauseReason, RequestPhase, ResumeMode, StarveKind, Status,
     StreamKind,
 };
-use transmux::TrackId;
+use broadcast_core::ids::TrackId;
 
 #[test]
 fn stream_kind_labels_are_the_literal_strings() {

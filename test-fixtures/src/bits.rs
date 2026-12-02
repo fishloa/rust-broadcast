@@ -102,7 +102,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "does not fit")]
+    #[should_panic(expected = "exceeds the field maximum")]
     fn a_value_wider_than_its_field_panics() {
         BitWriter::new().u(2, 4);
     }

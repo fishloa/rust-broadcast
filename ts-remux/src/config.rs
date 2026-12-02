@@ -17,8 +17,9 @@ pub struct InputId(pub u16);
 pub struct Bitrate(NonZeroU64);
 
 impl Bitrate {
-    /// The largest rate the slot clock expresses (the 27 MHz clock must tick at least once per
-    /// packet at this rate).
+    /// The largest rate the slot clock expresses: the 27 MHz system clock (ITU-T H.222.0
+    /// clause 2.4.2.2, `private/specs-verified/mpeg/mpeg-ts/tables/h222_0/pcr.md`) must tick at
+    /// least once per 1504-bit packet at this rate.
     pub const MAX_BPS: u64 = crate::slot::MAX_BITRATE_BPS;
 
     /// A rate in bits per second; `None` for zero or above [`Self::MAX_BPS`].

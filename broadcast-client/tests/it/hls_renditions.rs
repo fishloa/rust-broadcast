@@ -75,7 +75,7 @@ fn host(f: &Fixture, master_body: Vec<u8>, config: Config) -> Host {
     h
 }
 
-fn is_audio_track(t: transmux::TrackId) -> bool {
+fn is_audio_track(t: broadcast_core::ids::TrackId) -> bool {
     t.value() >= AUDIO_TRACK_ID_OFFSET
 }
 
@@ -131,7 +131,7 @@ fn reconnecting(events: &[Event]) -> Vec<u32> {
 
 fn sample_events_as(
     events: &[Event],
-    pick: impl Fn(transmux::TrackId) -> bool,
+    pick: impl Fn(broadcast_core::ids::TrackId) -> bool,
     shift: u32,
 ) -> Vec<Event> {
     events
@@ -142,7 +142,7 @@ fn sample_events_as(
                 sample,
                 join,
             } if pick(*track) => Some(Event::Sample {
-                track: transmux::TrackId::new(track.value() - shift),
+                track: broadcast_core::ids::TrackId::new(track.value() - shift),
                 sample: sample.clone(),
                 join: *join,
             }),

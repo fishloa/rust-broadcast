@@ -350,11 +350,11 @@ impl<'a> Parse<'a> for VideoTagHeader<'a> {
     fn parse(bytes: &'a [u8]) -> BodyResult<Self> {
         let first = *bytes
             .first()
-            .ok_or(RtmpError::BufferTooShort(BufferTooShort {
-                need: VIDEO_TAG_HEADER_LEN,
-                have: bytes.len(),
-                what: "FLV VideoTagHeader",
-            }))?;
+            .ok_or(RtmpError::BufferTooShort(BufferTooShort::new(
+                VIDEO_TAG_HEADER_LEN,
+                bytes.len(),
+                "FLV VideoTagHeader",
+            )))?;
         let frame_type = FrameType::from_code(first >> FRAME_TYPE_SHIFT);
         let codec_id = CodecId::from_code(first & CODEC_ID_MASK);
         if codec_id != CodecId::Avc {
@@ -367,11 +367,11 @@ impl<'a> Parse<'a> for VideoTagHeader<'a> {
             });
         }
         if bytes.len() < AVC_PACKET_DATA_OFFSET {
-            return Err(RtmpError::BufferTooShort(BufferTooShort {
-                need: AVC_PACKET_DATA_OFFSET,
-                have: bytes.len(),
-                what: "FLV AVCVIDEOPACKET",
-            }));
+            return Err(RtmpError::BufferTooShort(BufferTooShort::new(
+                AVC_PACKET_DATA_OFFSET,
+                bytes.len(),
+                "FLV AVCVIDEOPACKET",
+            )));
         }
         Ok(Self {
             frame_type,
@@ -405,11 +405,7 @@ impl Serialize for VideoTagHeader<'_> {
         let len = self.serialized_len();
         if buf.len() < len {
             return Err(RtmpError::OutputBufferTooSmall(
-                broadcast_core::error::OutputBufferTooSmall {
-                    need: len,
-                    have: buf.len(),
-                    what: "VideoTagHeader",
-                },
+                broadcast_core::error::OutputBufferTooSmall::new(len, buf.len(), "VideoTagHeader"),
             ));
         }
         let mut w = Writer::new(buf);
@@ -825,11 +821,11 @@ impl<'a> Parse<'a> for AudioTagHeader<'a> {
     fn parse(bytes: &'a [u8]) -> BodyResult<Self> {
         let first = *bytes
             .first()
-            .ok_or(RtmpError::BufferTooShort(BufferTooShort {
-                need: AUDIO_TAG_HEADER_LEN,
-                have: bytes.len(),
-                what: "FLV AudioTagHeader",
-            }))?;
+            .ok_or(RtmpError::BufferTooShort(BufferTooShort::new(
+                AUDIO_TAG_HEADER_LEN,
+                bytes.len(),
+                "FLV AudioTagHeader",
+            )))?;
         let sound_format = SoundFormat::from_code(first >> SOUND_FORMAT_SHIFT);
         let prefix = Self {
             sound_format,
@@ -847,11 +843,11 @@ impl<'a> Parse<'a> for AudioTagHeader<'a> {
         }
         let packet_type = *bytes
             .get(AAC_PACKET_TYPE_AT)
-            .ok_or(RtmpError::BufferTooShort(BufferTooShort {
-                need: AAC_PACKET_DATA_OFFSET,
-                have: bytes.len(),
-                what: "FLV AACAUDIODATA",
-            }))?;
+            .ok_or(RtmpError::BufferTooShort(BufferTooShort::new(
+                AAC_PACKET_DATA_OFFSET,
+                bytes.len(),
+                "FLV AACAUDIODATA",
+            )))?;
         Ok(Self {
             aac_packet_type: Some(AacPacketType::from_code(packet_type)),
             data: &bytes[AAC_PACKET_DATA_OFFSET..],
@@ -875,11 +871,7 @@ impl Serialize for AudioTagHeader<'_> {
         let len = self.serialized_len();
         if buf.len() < len {
             return Err(RtmpError::OutputBufferTooSmall(
-                broadcast_core::error::OutputBufferTooSmall {
-                    need: len,
-                    have: buf.len(),
-                    what: "AudioTagHeader",
-                },
+                broadcast_core::error::OutputBufferTooSmall::new(len, buf.len(), "AudioTagHeader"),
             ));
         }
         buf[0] = self.first_byte();
@@ -1344,11 +1336,7 @@ impl Serialize for OnMetadata {
         let len = self.serialized_len();
         if buf.len() < len {
             return Err(RtmpError::OutputBufferTooSmall(
-                broadcast_core::error::OutputBufferTooSmall {
-                    need: len,
-                    have: buf.len(),
-                    what: "OnMetadata",
-                },
+                broadcast_core::error::OutputBufferTooSmall::new(len, buf.len(), "OnMetadata"),
             ));
         }
         if !self.body.is_empty() {

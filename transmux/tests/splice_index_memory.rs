@@ -2,13 +2,14 @@
 //! record per sample. A million video and a million audio samples cost the
 //! live bytes of their runs.
 
+use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
 use core::num::NonZeroU32;
 use isobmff::{AVCConfigurationBox, AVCDecoderConfigurationRecord, AvcPps, AvcSps};
 use test_alloc::ThreadCapped;
 use transmux::ir::{DataIdentity, SampleTiming};
 use transmux::pipeline::DataCarriage;
-use transmux::{CodecConfig, SpliceIndexBuilder, TrackId, TrackSpec};
+use transmux::{CodecConfig, SpliceIndexBuilder, TrackSpec};
 
 const BUDGET: usize = 1 << 30;
 const SAMPLES: i64 = 1_000_000;

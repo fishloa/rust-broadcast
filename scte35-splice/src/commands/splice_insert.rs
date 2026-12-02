@@ -268,11 +268,11 @@ impl<'a> Parse<'a> for SpliceInsert {
         let (hdr, _) = bytes
             .split_first_chunk::<SPLICE_INSERT_HEADER_LEN>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: SPLICE_INSERT_HEADER_LEN,
-                    have: bytes.len(),
-                    what: "splice_insert header",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    SPLICE_INSERT_HEADER_LEN,
+                    bytes.len(),
+                    "splice_insert header",
+                ),
             ))?;
         let splice_event_id = u32::from_be_bytes(be::<U32_LEN>(hdr, 0)?);
         let cancel = hdr[SPLICE_EVENT_ID_LEN] & CANCEL_INDICATOR_MASK != 0;
@@ -343,11 +343,11 @@ impl<'a> Parse<'a> for SpliceInsert {
             bytes[pos..]
                 .split_first_chunk::<TRAILER_LEN>()
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + TRAILER_LEN,
-                        have: bytes.len(),
-                        what: "splice_insert trailer",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + TRAILER_LEN,
+                        bytes.len(),
+                        "splice_insert trailer",
+                    ),
                 ))?;
         out.unique_program_id =
             u16::from_be_bytes(be::<U16_LEN>(trailer, TRAILER_UNIQUE_PROGRAM_ID_OFFSET)?);
@@ -381,10 +381,12 @@ impl Serialize for SpliceInsert {
             (u8::from(self.cancel.is_some()) << TOP_BIT_SHIFT) | CANCEL_RESERVED_BITS;
         if let Some(cancelled) = self.cancel {
             if cancelled != self.splice_event_id {
-                return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                    field: "splice_insert.splice_event_cancel_indicator",
-                    reason: "a cancel names one event, so splice_event_id and the cancelled id must agree",
-                }));
+                return Err(Error::InvalidField(
+                    broadcast_core::error::InvalidField::new(
+                        "splice_insert.splice_event_cancel_indicator",
+                        "a cancel names one event, so splice_event_id and the cancelled id must agree",
+                    ),
+                ));
             }
             return Ok(SPLICE_INSERT_HEADER_LEN);
         }

@@ -8,11 +8,11 @@ use core::time::Duration;
 
 use http::{HeaderMap, StatusCode};
 
+use broadcast_core::ids::TrackId;
 use hls_runtime::client::{
     Action as HlsAction, ClientBounds, Error as CoreError, FailedFetch, FailureVerdict, HlsClient,
     HlsClientConfig, KeyId, Output, ResourceId,
 };
-use transmux::TrackId;
 use url::Url;
 
 use crate::ConnId;
@@ -95,6 +95,7 @@ type Req = inflight::Req<Purpose, ()>;
 pub(crate) struct HlsSource {
     client: HlsClient,
     max_retry_after: Duration,
+    max_refused_reason_bytes: usize,
     max_passes: u32,
     body_limits: BodyLimits,
     max_key_failures: u32,
@@ -158,6 +159,7 @@ impl HlsSource {
         let mut source = Self {
             client,
             max_retry_after: config.ts_http.max_retry_after,
+            max_refused_reason_bytes: config.ts_http.max_refused_reason_bytes,
             max_passes: config.max_passes_per_instant,
             body_limits: BodyLimits {
                 manifest: config.max_manifest_bytes,
@@ -437,6 +439,7 @@ impl HlsSource {
                 head,
                 ra,
                 &mut self.refused_captures,
+                self.max_refused_reason_bytes,
                 Outbox {
                     actions: &mut self.actions,
                     events: &mut self.events,

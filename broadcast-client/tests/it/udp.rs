@@ -630,7 +630,7 @@ fn the_fail_policy_ends_the_rtp_session_at_the_same_report() {
     let media = small();
     let rtp = rtp_datagrams(&media, 7, 10, SSRC_A);
     let config = config_with(|cfg| {
-        cfg.damage_policy = broadcast_core::damage::DamagePolicy::new()
+        cfg.damage_policy = broadcast_core::damage::DamagePolicy::default()
             .fail_on(broadcast_core::damage::Severity::Degraded);
     });
     let mut host = UdpHost::open("rtp://239.1.1.1:5000", config);

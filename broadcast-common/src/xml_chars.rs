@@ -269,11 +269,7 @@ impl XmlLimit {
 broadcast_core::impl_spec_display!(XmlLimit);
 
 fn exceeded(limit: XmlLimit, max: usize, value: usize) -> LimitExceeded {
-    LimitExceeded {
-        what: limit.name(),
-        limit: max as u64,
-        value: value as u64,
-    }
+    LimitExceeded::new(limit.name(), max as u64, value as u64)
 }
 
 /// Running tally of one document against its [`XmlLimits`].
@@ -746,11 +742,7 @@ mod tests {
         );
         assert_eq!(
             b.admit_attribute(2, "").unwrap_err(),
-            LimitExceeded {
-                what: XmlLimit::Attributes.name(),
-                limit: 1,
-                value: 2
-            }
+            LimitExceeded::new(XmlLimit::Attributes.name(), 1, 2)
         );
         assert_eq!(
             b.admit_attribute(1, "abc").unwrap_err().what,

@@ -465,11 +465,11 @@ impl MediaDataBox {
             (size32 as usize, BOX_HEADER_MIN_SIZE)
         };
         if size < hdr || size > bytes.len() {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: size,
-                have: bytes.len(),
-                what: "mdat payload",
-            }));
+            return Err(Error::BufferTooShort(BufferTooShort::new(
+                size,
+                bytes.len(),
+                "mdat payload",
+            )));
         }
         Ok(Self {
             data: bytes[hdr..size].to_vec(),

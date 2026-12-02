@@ -212,11 +212,11 @@ impl<'a> Parse<'a> for TuwaAvs3VideoDescriptor {
             None
         } else {
             let head = *body.get(FIXED_BODY_LEN).ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: FIXED_BODY_LEN + 1,
-                    have: body.len(),
-                    what: "TuwaAvs3VideoDescriptor",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    FIXED_BODY_LEN + 1,
+                    body.len(),
+                    "TuwaAvs3VideoDescriptor",
+                ),
             ))?;
             let n = usize::from(head >> NUM_REFS_SHIFT);
             let id_type = head & ID_TYPE_FLAG_MASK != 0;

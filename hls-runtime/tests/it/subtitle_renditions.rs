@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use test_harness::values::timescale;
 
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
 use broadcast_hls::{MasterPlaylist, MediaType};
 use bytes::Bytes;
@@ -22,7 +23,7 @@ use media_plane::egress::{AwaitPolicy, EgressResponse};
 use media_plane::ids::{PartIndex, SegmentSeq};
 use media_plane::trunk::{PartEntry, SegmentEntry, SegmentWriter, Trunk};
 use transmux::Container;
-use transmux::{CodecConfig, TrackId, TrackSpec};
+use transmux::{CodecConfig, TrackSpec};
 
 const TARGET_SECS: Duration = Duration::from_secs(4);
 const HEARING_IMPAIRED: &str = "CHARACTERISTICS=\"public.accessibility.transcribes-spoken-dialog,public.accessibility.describes-music-and-sound\"";
@@ -73,6 +74,7 @@ fn primary_builder() -> HlsOriginConfig {
         16,
         test_harness::isobmff_limits(),
         8,
+        300_000,
     )
     .with_container(Container::MpegTs)
     .with_declared_bandwidth_bps(5_000_000)
@@ -110,6 +112,7 @@ fn webvtt_origin(trunk: &Arc<Trunk>, target: Duration) -> HlsOrigin {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_container(Container::WebVtt),
     )
@@ -275,6 +278,7 @@ fn subtitle_playlist_has_no_map_and_matches_primary_target_duration() {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_container(Container::MpegTs),
     )
@@ -339,6 +343,7 @@ fn low_latency_webvtt_origin_renders_parts_and_blocks_on_media_sequence() {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_container(Container::WebVtt)
         .with_low_latency(Duration::from_millis(500)),
@@ -383,6 +388,7 @@ fn webvtt_part_resource_is_served_and_awaited() {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_container(Container::WebVtt)
         .with_low_latency(Duration::from_millis(500))
@@ -426,6 +432,7 @@ fn ll_origin(container: Container, trunk: &Arc<Trunk>) -> HlsOrigin {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_container(container)
         .with_low_latency(Duration::from_millis(500)),
@@ -534,6 +541,7 @@ fn sibling_origins_must_be_webvtt_with_the_primary_target_duration() {
                 16,
                 test_harness::isobmff_limits(),
                 8,
+                300_000,
             )
             .with_container(Container::MpegTs),
         )

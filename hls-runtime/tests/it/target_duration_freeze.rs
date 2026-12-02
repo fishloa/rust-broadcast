@@ -34,6 +34,7 @@ fn origin(trunk: &Arc<Trunk>) -> HlsOrigin {
         16,
         test_harness::isobmff_limits(),
         8,
+        300_000,
     ))
     .expect("origin builds")
 }

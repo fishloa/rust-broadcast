@@ -7,7 +7,8 @@ use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::Timescale;
 use libfuzzer_sys::fuzz_target;
 use transmux::mux_stage::{InterleaveLimits, InterleaveOrder, InterleaveStage, MuxInput};
-use transmux::{CodecConfig, Sample, TrackId, TrackSpec};
+use transmux::{CodecConfig, Sample, TrackSpec};
+use broadcast_core::ids::TrackId;
 
 const TRACKS: u32 = 3;
 const TIMESCALES: [u32; 4] = [1, 1_000, 44_100, 90_000];

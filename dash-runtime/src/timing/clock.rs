@@ -242,7 +242,7 @@ impl UtcClock {
             let bars = old.uncertainty.as_micros() + new.uncertainty.as_micros();
             if diff > bars {
                 AdoptReason::Step
-            } else if now.saturating_sub(old.mono) >= policy.resync {
+            } else if now.saturating_duration_since(old.mono) >= policy.resync {
                 AdoptReason::Stale
             } else if new.uncertainty <= old.uncertainty {
                 AdoptReason::Refined

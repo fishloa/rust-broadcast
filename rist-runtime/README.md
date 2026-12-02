@@ -43,7 +43,7 @@ use rist_runtime::RangeNack;
 let ms = Duration::from_millis;
 
 // Sender side: remember what was sent (packet count cap, not time).
-let mut tx = Sender::new(64);
+let mut tx = Sender::new(64, ms(20));
 for seq in 100u16..=103 {
     tx.on_sent(seq, u32::from(seq) * 90, &[seq as u8; 4]);
 }

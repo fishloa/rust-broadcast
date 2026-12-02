@@ -319,8 +319,9 @@ mod tests {
     use crate::events::{BufferEvent, ErrorKind, Status};
     use crate::tshttp::StarveKind;
     use broadcast_bitstream::RapKind;
+    use broadcast_core::ids::TrackId;
     use core::time::Duration as StdDuration;
-    use transmux::{JoinDecision, Sample, TrackId};
+    use transmux::{JoinDecision, Sample};
 
     const TRACK: TrackId = TrackId::new(1);
     const BURST: i64 = 100;

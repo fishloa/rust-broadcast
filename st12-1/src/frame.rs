@@ -303,11 +303,13 @@ impl LtcFrame {
     /// [`Error::InvalidValue`] when `frames` exceeds `rate.max_frame()`.
     pub fn validate_for_rate(&self, rate: FrameRate) -> Result<()> {
         if self.frames > rate.max_frame() {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "frames",
-                value: u64::from(self.frames),
-                reason: "exceeds the maximum frame number of this frame rate",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "frames",
+                    u64::from(self.frames),
+                    "exceeds the maximum frame number of this frame rate",
+                ),
+            ));
         }
         Ok(())
     }
@@ -343,32 +345,40 @@ impl LtcFrame {
     /// cannot silently round-trip.
     fn validate(&self) -> Result<()> {
         if self.hours > MAX_HOURS {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "hours",
-                value: u64::from(self.hours),
-                reason: "exceeds the 24-hour-clock maximum (23)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "hours",
+                    u64::from(self.hours),
+                    "exceeds the 24-hour-clock maximum (23)",
+                ),
+            ));
         }
         if self.minutes > MAX_MINUTES_SECONDS {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "minutes",
-                value: u64::from(self.minutes),
-                reason: "exceeds the maximum (59)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "minutes",
+                    u64::from(self.minutes),
+                    "exceeds the maximum (59)",
+                ),
+            ));
         }
         if self.seconds > MAX_MINUTES_SECONDS {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "seconds",
-                value: u64::from(self.seconds),
-                reason: "exceeds the maximum (59)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "seconds",
+                    u64::from(self.seconds),
+                    "exceeds the maximum (59)",
+                ),
+            ));
         }
         if self.frames > MAX_FRAMES {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "frames",
-                value: u64::from(self.frames),
-                reason: "exceeds the widest supported frame-rate maximum (29)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "frames",
+                    u64::from(self.frames),
+                    "exceeds the widest supported frame-rate maximum (29)",
+                ),
+            ));
         }
         for (index, &value) in self.user_bits.iter().enumerate() {
             if value > MAX_BINARY_GROUP {
@@ -388,18 +398,18 @@ impl<'a> Parse<'a> for LtcFrame {
         let sync = bytes[SYNC_WORD_OFFSET..SYNC_WORD_OFFSET + SYNC_WORD_LEN]
             .first_chunk::<SYNC_WORD_LEN>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: SYNC_WORD_OFFSET + SYNC_WORD_LEN,
-                    have: bytes.len(),
-                    what: "LTC sync word",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    SYNC_WORD_OFFSET + SYNC_WORD_LEN,
+                    bytes.len(),
+                    "LTC sync word",
+                ),
             ))?;
         if *sync != SYNC_WORD {
-            return Err(Error::InvalidSync(broadcast_core::error::InvalidSync {
-                what: "sync word",
-                expected: u32::from(u16::from_be_bytes(SYNC_WORD)),
-                found: u32::from(u16::from_be_bytes(*sync)),
-            }));
+            return Err(Error::InvalidSync(broadcast_core::error::InvalidSync::new(
+                "sync word",
+                u32::from(u16::from_be_bytes(SYNC_WORD)),
+                u32::from(u16::from_be_bytes(*sync)),
+            )));
         }
 
         let frame_units = bytes[0] & NIBBLE_MASK;
@@ -555,11 +565,11 @@ mod tests {
         assert_eq!(
             f.serialize_into(&mut out),
             Err(Error::OutputBufferTooSmall(
-                broadcast_core::error::OutputBufferTooSmall {
-                    need: FRAME_LEN,
-                    have: FRAME_LEN - 1,
-                    what: "LtcFrame"
-                }
+                broadcast_core::error::OutputBufferTooSmall::new(
+                    FRAME_LEN,
+                    FRAME_LEN - 1,
+                    "LtcFrame"
+                )
             ))
         );
     }

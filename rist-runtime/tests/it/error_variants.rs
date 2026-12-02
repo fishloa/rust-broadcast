@@ -38,11 +38,7 @@ fn compound(rtt_echo: Option<RttEcho>, cname: &str) -> RistSenderCompound {
 fn a_two_byte_nack_is_a_missing_common_header() {
     assert_eq!(
         GenericNack::parse(&[0x81, 0xCD]).unwrap_err(),
-        rtp_packet::rtcp::Error::BufferTooShort(BufferTooShort {
-            need: 4,
-            have: 2,
-            what: "RTCP common header",
-        })
+        rtp_packet::rtcp::Error::BufferTooShort(BufferTooShort::new(4, 2, "RTCP common header"))
     );
 }
 
@@ -94,11 +90,11 @@ fn an_oversized_cname_surfaces_the_rtcp_serializer_error() {
     match c.serialize_into(&mut out).unwrap_err() {
         Error::Rtcp(e) => assert_eq!(
             e,
-            rtp_packet::rtcp::Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "sdes_item_len",
-                value: 300,
-                reason: "exceeds 8-bit SDES item length",
-            })
+            rtp_packet::rtcp::Error::InvalidValue(broadcast_core::error::InvalidValue::new(
+                "sdes_item_len",
+                300,
+                "exceeds 8-bit SDES item length"
+            ))
         ),
         other => panic!("expected Error::Rtcp, got {other:?}"),
     }

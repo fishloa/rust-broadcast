@@ -40,17 +40,17 @@ pub fn read_bits_checked(
     what: &'static str,
 ) -> Result<u64> {
     if n > MAX_READ_BITS {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: what,
-            value: n as u64,
-            reason: "bit count > 64",
-        }));
+        return Err(Error::InvalidValue(InvalidValue::new(
+            what,
+            n as u64,
+            "bit count > 64",
+        )));
     }
-    read_bits_at(data, bit_pos, n).ok_or(Error::BufferTooShort(BufferTooShort {
-        need: bytes_needed(*bit_pos, n),
-        have: data.len(),
+    read_bits_at(data, bit_pos, n).ok_or(Error::BufferTooShort(BufferTooShort::new(
+        bytes_needed(*bit_pos, n),
+        data.len(),
         what,
-    }))
+    )))
 }
 
 /// Bit-level reader over an RBSP buffer (after emulation-prevention byte removal).
@@ -70,11 +70,7 @@ impl BitReader {
     /// entanglement — the data is copied into the reader).
     pub fn from_rbsp(data: &[u8], what: &'static str) -> Result<Self> {
         if data.is_empty() {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: 1,
-                have: 0,
-                what,
-            }));
+            return Err(Error::BufferTooShort(BufferTooShort::new(1, 0, what)));
         }
         Ok(Self {
             data: data.to_vec(),
@@ -87,11 +83,7 @@ impl BitReader {
     pub fn with_unescape(nal_body: &[u8], what: &'static str) -> Result<Self> {
         let rbsp = crate::rbsp::unescape(nal_body);
         if rbsp.is_empty() {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: 1,
-                have: 0,
-                what,
-            }));
+            return Err(Error::BufferTooShort(BufferTooShort::new(1, 0, what)));
         }
         Ok(Self {
             data: rbsp,
@@ -110,11 +102,11 @@ impl BitReader {
     /// only a genuinely short buffer is [`Error::BufferTooShort`].
     pub fn read_bits(&mut self, n: usize, what: &'static str) -> Result<u64> {
         if n > MAX_READ_BITS {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: what,
-                value: n as u64,
-                reason: "field wider than 64 bits",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                what,
+                n as u64,
+                "field wider than 64 bits",
+            )));
         }
         if !self.has_bits(n) {
             return Err(self.short(n, what));
@@ -136,11 +128,11 @@ impl BitReader {
     /// buffer's own size, both in whole bytes (a partial byte rounds up),
     /// named for `what`.
     fn short(&self, n: usize, what: &'static str) -> Error {
-        Error::BufferTooShort(BufferTooShort {
-            need: bytes_needed(self.bit_pos, n),
-            have: self.data.len(),
+        Error::BufferTooShort(BufferTooShort::new(
+            bytes_needed(self.bit_pos, n),
+            self.data.len(),
             what,
-        })
+        ))
     }
 
     /// Read one bit as a `bool`.
@@ -176,11 +168,11 @@ impl BitReader {
             // H.264 §9.1 / H.265 §9.2.2 bound codeNum (leadingZeroBits ≤ 32);
             // a longer run is not a valid `ue(v)`.
             if leading_zero_bits > u32::BITS {
-                return Err(Error::InvalidValue(InvalidValue {
-                    field: what,
-                    value: leading_zero_bits as u64,
-                    reason: "ue(v) with more than 32 leading zero bits",
-                }));
+                return Err(Error::InvalidValue(InvalidValue::new(
+                    what,
+                    leading_zero_bits as u64,
+                    "ue(v) with more than 32 leading zero bits",
+                )));
             }
             if !self.has_bits(1) {
                 return Err(self.short(1, what));
@@ -261,33 +253,18 @@ mod tests {
     }
 
     #[test]
-    fn bit_error_carries_the_offending_value_and_reason() {
-        for (err, value, reason) in [
-            (
-                BitError::TooManyBits {
-                    what: "vvcC",
-                    requested: 65,
-                },
-                65,
-                "field wider than 64 bits",
-            ),
-            (
-                BitError::ValueTooWide {
-                    what: "vvcC",
-                    value: 300,
-                    bits: 8,
-                },
-                300,
-                "value does not fit the field width",
-            ),
-        ] {
-            let Error::InvalidValue(invalid) = err.into_error::<Error>() else {
-                panic!("expected InvalidValue");
-            };
-            assert_eq!(invalid.field, "vvcC");
-            assert_eq!(invalid.value, value);
-            assert_eq!(invalid.reason, reason);
-        }
+    fn bit_error_converts_into_the_kind_it_carries() {
+        let invalid =
+            broadcast_core::error::InvalidValue::new("vvcC", 65, "field wider than 64 bits");
+        assert!(matches!(
+            BitError::InvalidValue(invalid).into_error::<Error>(),
+            Error::InvalidValue(got) if got == invalid
+        ));
+        let overflow = broadcast_core::error::FieldOverflow::new("vvcC", 300, 0xFF);
+        assert!(matches!(
+            BitError::FieldOverflow(overflow).into_error::<Error>(),
+            Error::FieldOverflow(got) if got == overflow
+        ));
     }
 
     /// Every short-buffer path here reports `need`/`have` in whole bytes,
@@ -322,11 +299,7 @@ mod tests {
         let mut r = BitReader::from_rbsp(&[0, 0, 0, 0, 0x80], "t").unwrap();
         assert_eq!(
             r.read_ue("t").unwrap_err(),
-            Error::BufferTooShort(BufferTooShort {
-                need: 9,
-                have: 5,
-                what: "t",
-            })
+            Error::BufferTooShort(BufferTooShort::new(9, 5, "t"))
         );
         let mut r = BitReader::from_rbsp(&[0x00, 0x00, 0x00, 0x00, 0x80, 0, 0, 0, 0], "t").unwrap();
         assert_eq!(r.read_ue("t").unwrap(), u64::from(u32::MAX));

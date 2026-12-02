@@ -78,7 +78,7 @@ fn report(first: DroppedPacket, last: DroppedPacket) -> Damage {
     .with_ordinal(u64::from(first.seq_number));
     if let Some(start) = first.due_us {
         let end = last.due_us.unwrap_or(start);
-        damage = damage.at_media_time(MediaTimeRange::new(
+        damage = damage.with_media_time(MediaTimeRange::new(
             DAMAGE_TIMESCALE,
             i64::try_from(start).unwrap_or(i64::MAX),
             i64::try_from(end).unwrap_or(i64::MAX),

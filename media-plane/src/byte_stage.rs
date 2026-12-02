@@ -10,7 +10,7 @@
 //!     fn feed(&mut self, input: &[u8], now: Instant) -> Result<(), StageError>;
 //!     fn poll(&mut self) -> Option<Bytes>;
 //!     fn next_deadline(&self) -> Option<Instant>;
-//!     fn on_deadline(&mut self, now: Instant);
+//!     fn on_deadline(&mut self, now: Instant) -> Result<(), StageError>;
 //! }
 //! ```
 //!
@@ -135,7 +135,7 @@ mod tests {
         }
 
         fn demand(&self) -> Demand {
-            Demand::new(4096)
+            Demand::Next { hint: 4096 }
         }
     }
 
@@ -260,12 +260,12 @@ mod tests {
 
         fn demand(&self) -> Demand {
             if self.queued.len() >= self.max_queued {
-                Demand::saturated()
+                Demand::Saturated
             } else {
                 let remaining_capacity = self.max_queued - self.queued.len();
                 let want = remaining_capacity * self.chunk_size
                     + (self.chunk_size - 1 - self.partial.len());
-                Demand::new(want)
+                Demand::Next { hint: want }
             }
         }
     }
@@ -342,7 +342,7 @@ mod tests {
                 broadcast_core::stage::Instant::ZERO,
             )
             .unwrap();
-        assert_eq!(stage.demand(), Demand::saturated());
+        assert_eq!(stage.demand(), Demand::Saturated);
 
         // Flood: many further feeds, each far larger than the bound, none
         // of which are polled in between. Every one must be rejected.

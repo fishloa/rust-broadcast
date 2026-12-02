@@ -126,6 +126,7 @@ pub fn dash_config() -> DashConfig {
             min_mpd_refresh: Duration::from_secs(1),
             missing_tail_max: Duration::from_millis(50),
             forced_resync_min_gap: Duration::from_secs(30),
+            http_ntp_resolution: Duration::from_millis(1),
         },
         dash_runtime::client::config::DashBounds {
             rotate_after_failures: 2,
@@ -280,8 +281,13 @@ pub const DEFAULT_TS_DEMUX: TsDemuxLimits = TsDemuxLimits::new(
 /// Default `config`: the values the RTP depacketiser used before they
 /// became the caller's. A session replaces its loss-event cap with
 /// `Config::max_queued_events`, so the cap stated here is not used.
-pub const DEFAULT_RTP: RtpStreamLimits =
-    RtpStreamLimits::new(4 * MIB, 256, 16, core::num::NonZeroUsize::MAX);
+pub const DEFAULT_RTP: RtpStreamLimits = RtpStreamLimits::new(
+    4 * MIB,
+    256,
+    16,
+    core::num::NonZeroUsize::MAX,
+    core::time::Duration::from_secs(3600),
+);
 
 /// Default `config`.
 pub const DEFAULT_RTP_ALIGN_HELD_SAMPLES: usize = 256;
@@ -315,6 +321,7 @@ pub fn ts_http_config() -> TsHttpConfig {
             max_retry_after: DEFAULT_MAX_RETRY_AFTER,
             stall_notice_repeat: DEFAULT_STALL_NOTICE_REPEAT,
             read_ahead_slice: DEFAULT_READ_AHEAD_SLICE,
+            min_span: Duration::from_millis(1),
         },
         broadcast_client::bounds::TsHttpBounds {
             backoff: BackoffSteps {
@@ -329,6 +336,7 @@ pub fn ts_http_config() -> TsHttpConfig {
             stall_notice_growth: DEFAULT_STALL_NOTICE_GROWTH,
             max_stall_notices_per_poll: DEFAULT_MAX_STALL_NOTICES_PER_POLL,
             max_reconnect_attempts: broadcast_net::backoff::RetryLimit::Forever,
+            max_refused_reason_bytes: 256,
         },
         ReadAhead::Unlimited,
     )
@@ -376,6 +384,7 @@ pub fn srt_caller_config() -> SrtCallerConfig {
             sender: srt_runtime::arq::SenderBounds {
                 max_nak_seqs_per_packet: 1 << 16,
                 min_retransmit_interval: Duration::from_millis(20),
+                pacing_burst_packets: 16,
             },
         },
     })

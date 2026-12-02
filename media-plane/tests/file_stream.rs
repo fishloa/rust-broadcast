@@ -8,17 +8,18 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{self, Stage};
 use media_plane::file_source::{FileReaderError, PassRange, advance_offsets};
 use media_plane::file_stream::{
-    FileDemand, FileInput, FileStreamLimits, StreamContainer, StreamingFileSession,
+    FileDemand, FileInput, FileStreamLimits, Looping, StreamContainer, StreamingFileSession,
 };
 use media_plane::ingress::{ProgramId, SessionEvent};
 use test_harness::collect::CollectedTrack as Track;
 use test_harness::collect::{Collected as Media, CollectedTrack as IrTrack};
 use test_harness::file_playout::{FileIngestSession, probe_and_demux};
 use transmux::Sample;
-use transmux::ir::{TrackId, TrackSpec};
+use transmux::ir::TrackSpec;
 use transmux::pipeline::{CodecConfig, DataCarriage, DataIdentity};
 
 const MIB: usize = 1 << 20;
@@ -50,6 +51,7 @@ fn limits() -> FileStreamLimits {
             4096,
             256 * MIB,
             64 * MIB,
+            3600,
             mpeg_ps::PsLimits {
                 max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
             },
@@ -135,11 +137,16 @@ fn old_path(bytes: &[u8]) -> Vec<Emitted> {
 fn drive_passes(
     bytes: &[u8],
     container: StreamContainer,
-    passes: Option<u32>,
+    passes: u32,
     chunk: usize,
 ) -> Vec<Emitted> {
-    let mut session =
-        StreamingFileSession::new(container, ProgramId(0), true, passes, false, limits());
+    let mut session = StreamingFileSession::new(
+        container,
+        ProgramId(0),
+        Looping::Passes(passes),
+        false,
+        limits(),
+    );
     drive(&mut session, bytes, chunk)
 }
 
@@ -331,7 +338,7 @@ fn assert_per_track_same(label: &str, new: &[Emitted], old: &[Emitted]) {
 }
 
 fn new_path(bytes: &[u8], container: StreamContainer) -> Vec<Emitted> {
-    drive_passes(bytes, container, Some(PASSES), CHUNK)
+    drive_passes(bytes, container, PASSES, CHUNK)
 }
 
 #[test]
@@ -383,8 +390,7 @@ fn a_matroska_file_streams_from_disk_ranges() {
     let mut session = StreamingFileSession::new(
         StreamContainer::Matroska,
         ProgramId(0),
-        false,
-        None,
+        Looping::Once,
         false,
         limits,
     );
@@ -410,11 +416,11 @@ fn chunk_size_does_not_change_the_output() {
         ("flv/av.flv", StreamContainer::Flv),
     ] {
         let bytes = test_fixtures::read(name);
-        let reference = drive_passes(&bytes, container, Some(1), CHUNK);
+        let reference = drive_passes(&bytes, container, 1, CHUNK);
         for chunk in [1usize, 187, 188, 4096, 1 << 20] {
             assert_same(
                 &format!("{name} with a {chunk}-byte chunk"),
-                &drive_passes(&bytes, container, Some(1), chunk),
+                &drive_passes(&bytes, container, 1, chunk),
                 &reference,
             );
         }
@@ -577,8 +583,7 @@ fn events_start_established_then_new_program_then_samples() {
     let mut session = StreamingFileSession::new(
         StreamContainer::MpegTs,
         ProgramId(7),
-        false,
-        None,
+        Looping::Once,
         false,
         limits(),
     );
@@ -641,7 +646,7 @@ fn events_start_established_then_new_program_then_samples() {
 #[test]
 fn sparse_track_does_not_stall_the_merge_and_stays_in_order() {
     let bytes = sparse_ts();
-    let out = drive_passes(&bytes, StreamContainer::MpegTs, Some(1), 4096);
+    let out = drive_passes(&bytes, StreamContainer::MpegTs, 1, 4096);
     let video: Vec<i64> = out.iter().filter(|e| e.track == 1).map(|e| e.pts).collect();
     assert_eq!(video.len(), 1_875, "every video sample is released");
     assert!(video.windows(2).all(|pair| pair[0] < pair[1]));
@@ -672,8 +677,7 @@ fn an_untimed_data_track_is_released_in_arrival_order_and_does_not_stall() {
     let mut session = StreamingFileSession::new(
         StreamContainer::MpegTs,
         ProgramId(0),
-        false,
-        None,
+        Looping::Once,
         false,
         limits.clone(),
     );
@@ -763,8 +767,7 @@ fn no_playable_samples_is_a_typed_error_after_the_first_pass() {
     let mut session = StreamingFileSession::new(
         StreamContainer::MpegTs,
         ProgramId(0),
-        true,
-        Some(2),
+        Looping::Passes(2),
         false,
         limits(),
     );
@@ -786,8 +789,7 @@ fn truncated_tail_plays_whole_samples_and_loops_cleanly() {
     let mut session = StreamingFileSession::new(
         StreamContainer::MpegTs,
         ProgramId(0),
-        true,
-        Some(2),
+        Looping::Passes(2),
         false,
         limits(),
     );
@@ -883,10 +885,10 @@ fn pts_wrap_inside_a_pass_keeps_the_timeline_increasing() {
     let bytes = restamp_across_wrap(&test_fixtures::read("ts/h264-aac.ts"));
     assert_same(
         "wrap restamp",
-        &drive_passes(&bytes, StreamContainer::MpegTs, Some(PASSES), CHUNK),
+        &drive_passes(&bytes, StreamContainer::MpegTs, PASSES, CHUNK),
         &old_path(&bytes),
     );
-    let out = drive_passes(&bytes, StreamContainer::MpegTs, Some(1), CHUNK);
+    let out = drive_passes(&bytes, StreamContainer::MpegTs, 1, CHUNK);
     let wrap = broadcast_common::clock33::WRAP_33BIT as i64;
     let mut tracks: Vec<u32> = out.iter().map(|e| e.track).collect();
     tracks.sort_unstable();
@@ -916,8 +918,7 @@ fn demand_is_wait_once_the_read_ahead_is_full_and_bytes_after_draining() {
     let mut session = StreamingFileSession::new(
         StreamContainer::MpegTs,
         ProgramId(0),
-        false,
-        None,
+        Looping::Once,
         false,
         limits(),
     );
@@ -948,8 +949,7 @@ fn a_track_set_change_between_passes_is_reannounced() {
     let mut session = StreamingFileSession::new(
         StreamContainer::MpegTs,
         ProgramId(0),
-        true,
-        Some(2),
+        Looping::Passes(2),
         false,
         limits(),
     );
@@ -1035,8 +1035,7 @@ fn paced_sample_is_not_released_before_it_is_due() {
     let mut session = StreamingFileSession::new(
         StreamContainer::MpegTs,
         ProgramId(0),
-        false,
-        None,
+        Looping::Once,
         true,
         limits(),
     );
@@ -1094,8 +1093,7 @@ fn drive_mp4(bytes: &[u8], limits: FileStreamLimits) -> Vec<Emitted> {
     let mut session = StreamingFileSession::new(
         StreamContainer::Mp4,
         ProgramId(0),
-        false,
-        None,
+        Looping::Once,
         false,
         limits,
     );

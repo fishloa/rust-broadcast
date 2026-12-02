@@ -5,13 +5,13 @@ use std::sync::Arc;
 use std::time::Duration;
 use test_harness::values::timescale;
 
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
 use broadcast_hls::MasterPlaylist;
 use bytes::Bytes;
 use hls_runtime::server::{HlsOrigin, HlsOriginConfig};
 use media_plane::ids::SegmentSeq;
 use media_plane::trunk::{SegmentEntry, SegmentWriter, Trunk};
-use transmux::TrackId;
 use transmux::pipeline::{
     CodecConfig, FragmentTrackData, TrackSpec, build_init_segment, build_media_segment,
 };
@@ -41,6 +41,7 @@ fn origin_fmp4(cap: usize) -> (Arc<Trunk>, HlsOrigin, SegmentWriter) {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_low_latency(Duration::from_millis(500))
         .with_declared_bandwidth_bps(5_000_000),
@@ -67,7 +68,7 @@ fn compute_iframe_len(segment: &[u8], video_track_id: TrackId) -> Option<u64> {
     let samples = isobmff::frag_offsets::sample_ranges_in(
         moof_off,
         &moof,
-        video_track_id.into(),
+        video_track_id,
         &mdats,
         isobmff::frag_offsets::sample_bytes_budget(segment.len() as u64),
     )
@@ -179,6 +180,7 @@ fn iframe_master_audio_only_omitted() {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_declared_bandwidth_bps(5_000_000),
     )

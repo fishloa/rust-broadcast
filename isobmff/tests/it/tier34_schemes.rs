@@ -234,10 +234,10 @@ pub(crate) fn drive(bytes: &[u8]) -> Vec<isobmff::TrackInfo> {
     loop {
         match reader.step().expect("step") {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).unwrap_or(usize::MAX);
-                let end = usize::try_from(range.end()).unwrap_or(usize::MAX);
+                let start = usize::try_from(range.offset()).unwrap_or(usize::MAX);
+                let end = usize::try_from(range.end().expect("range end")).unwrap_or(usize::MAX);
                 reader
-                    .supply(range.offset, bytes.get(start..end).unwrap_or(&[]))
+                    .supply(range.offset(), bytes.get(start..end).unwrap_or(&[]))
                     .expect("supply");
             }
             Step::Tracks(info) => tracks = info.to_vec(),

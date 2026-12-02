@@ -93,11 +93,11 @@ impl<'a> Parse<'a> for FlacSpecificBox {
             // round trip would silently stop being byte-identical.
             let data_end = data_start.checked_add(length).filter(|&e| e <= bytes.len());
             let Some(data_end) = data_end else {
-                return Err(Error::BufferTooShort(BufferTooShort {
-                    need: data_start + length,
-                    have: bytes.len(),
-                    what: "dfLa metadata block",
-                }));
+                return Err(Error::BufferTooShort(BufferTooShort::new(
+                    data_start + length,
+                    bytes.len(),
+                    "dfLa metadata block",
+                )));
             };
             blocks.push(FlacMetadataBlock {
                 last,
@@ -115,11 +115,11 @@ impl<'a> Parse<'a> for FlacSpecificBox {
         match blocks.first() {
             Some(b) if b.block_type == BLOCK_TYPE_STREAMINFO => {}
             other => {
-                return Err(Error::InvalidValue(InvalidValue {
-                    field: "dfLa first metadata block",
-                    value: other.map_or(u64::MAX, |b| b.block_type as u64),
-                    reason: "the first FLAC metadata block must be STREAMINFO (type 0)",
-                }));
+                return Err(Error::InvalidValue(InvalidValue::new(
+                    "dfLa first metadata block",
+                    other.map_or(u64::MAX, |b| b.block_type as u64),
+                    "the first FLAC metadata block must be STREAMINFO (type 0)",
+                )));
             }
         }
         Ok(Self {

@@ -710,11 +710,7 @@ impl<'a> CompleteEit<'a> {
     ) -> crate::Result<Self> {
         let sections: Vec<eit::EitSection<'a>> = set.parse_sections()?;
         let first = sections.first().ok_or(crate::Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1,
-                have: 0,
-                what: "CompleteEit sections",
-            },
+            broadcast_core::error::BufferTooShort::new(1, 0, "CompleteEit sections"),
         ))?;
         let mut events = Vec::new();
         for section in &sections {

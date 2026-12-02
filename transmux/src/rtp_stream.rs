@@ -178,7 +178,6 @@
 //! that is a decision for whoever builds that cross-container layer, not one
 //! this module should presume.
 
-use crate::TrackId;
 use crate::dts_derive::{DecodeStepDurations, DtsDeriver, MAX_REORDER_DEPTH};
 use crate::error::{Error, Result};
 use crate::pipeline::{CodecConfig, Sample, TrackSpec};
@@ -190,6 +189,7 @@ use alloc::vec::Vec;
 use broadcast_bitstream::slice_header::{AvcParamSets, AvcPicture};
 use broadcast_core::Parse;
 use broadcast_core::Serialize;
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Demand, Instant, Stage};
 use broadcast_core::timescale::Timescale;
 use core::num::NonZeroUsize;
@@ -205,7 +205,13 @@ const NTP_FRACTION_SCALE: f64 = 4_294_967_296.0;
 /// before they became the caller's.
 #[cfg(test)]
 pub(crate) fn test_rtp_limits() -> RtpStreamLimits {
-    RtpStreamLimits::new(4 << 20, 256, 16, NonZeroUsize::MAX)
+    RtpStreamLimits::new(
+        4 << 20,
+        256,
+        16,
+        NonZeroUsize::MAX,
+        core::time::Duration::from_secs(3600),
+    )
 }
 
 /// The caller's memory bounds for [`RtpStreamDepacketiser`]. RTP is
@@ -235,6 +241,12 @@ pub struct RtpStreamLimits {
     /// so a caller that never calls [`RtpStreamDepacketiser::poll_loss_event`]
     /// holds a bounded queue.
     pub max_loss_events: NonZeroUsize,
+    /// Largest wallclock distance between two tracks' first samples read as
+    /// one sender's own offset. Tracks of one session share a sender, so a
+    /// larger spread means an unsynchronised or wrong Sender Report NTP
+    /// clock; [`RtpStreamDepacketiser::try_sync_start_decode_times`] then
+    /// refuses to align them with [`WallSkewExceeded`].
+    pub max_track_wall_skew: core::time::Duration,
 }
 
 impl RtpStreamLimits {
@@ -245,12 +257,14 @@ impl RtpStreamLimits {
         max_reorder_window: usize,
         reorder_depth: usize,
         max_loss_events: NonZeroUsize,
+        max_track_wall_skew: core::time::Duration,
     ) -> Self {
         Self {
             max_au_bytes,
             max_reorder_window,
             reorder_depth,
             max_loss_events,
+            max_track_wall_skew,
         }
     }
 }
@@ -741,14 +755,8 @@ struct SrAnchor {
     resolved: bool,
 }
 
-/// Largest wallclock distance between two tracks' first samples that is read
-/// as one sender's own offset. Tracks of one session share a sender, so a
-/// larger spread means an unsynchronised or wrong SR NTP clock, not a real
-/// inter-track offset.
-const MAX_TRACK_WALL_SKEW_SECONDS: f64 = 3600.0;
-
-/// Sender Reports anchored two tracks of one session more than an hour apart
-/// in wallclock, so [`RtpStreamDepacketiser::try_sync_start_decode_times`]
+/// Sender Reports anchored two tracks of one session further apart in
+/// wallclock than [`RtpStreamLimits::max_track_wall_skew`], so [`RtpStreamDepacketiser::try_sync_start_decode_times`]
 /// refused to align them.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WallSkewExceeded {
@@ -762,7 +770,7 @@ pub struct WallSkewExceeded {
 /// SR's own instant to any AU on the same RTP clock). `None` when the distance
 /// is not representable.
 fn wall_seconds(anchor: &SrAnchor, clock_rate: Timescale, au_unwrapped_ts: u64) -> Option<f64> {
-    let rate = i128::from(clock_rate);
+    let rate = i128::from(clock_rate.get());
     if rate == 0 {
         return None;
     }
@@ -800,6 +808,7 @@ pub struct RtpStreamDepacketiser {
     /// and reorder detection" section.
     loss_events: LossLog,
     rejected_sender_reports: u64,
+    max_track_wall_skew: core::time::Duration,
 }
 
 /// The pending [`RtpLossEvent`]s, optionally capped by the caller: past the cap the oldest
@@ -1046,6 +1055,7 @@ impl RtpStreamDepacketiser {
             stage_ready: VecDeque::new(),
             loss_events: LossLog::new(limits.max_loss_events),
             rejected_sender_reports: 0,
+            max_track_wall_skew: limits.max_track_wall_skew,
         }
     }
 
@@ -1164,7 +1174,7 @@ impl RtpStreamDepacketiser {
 
     /// [`Self::sync_start_decode_times`] that reports the one refusal that is
     /// not "not enough anchored tracks": the anchored tracks' wallclocks are
-    /// more than an hour apart, which means a wrong NTP clock on one of them.
+    /// further apart than the caller's bound, which means a wrong NTP clock on one of them.
     ///
     /// # Errors
     /// [`WallSkewExceeded`] with the offending spread.
@@ -1192,7 +1202,7 @@ impl RtpStreamDepacketiser {
             .iter()
             .map(|(_, wall, _)| *wall)
             .fold(f64::NEG_INFINITY, f64::max);
-        if latest - origin > MAX_TRACK_WALL_SKEW_SECONDS {
+        if latest - origin > self.max_track_wall_skew.as_secs_f64() {
             return Err(WallSkewExceeded {
                 skew_seconds: latest - origin,
             });
@@ -1896,7 +1906,7 @@ impl Stage for RtpStreamDepacketiser {
             .map(|(_, st)| st.cur_bytes >= st.limits.max_au_bytes)
             .unwrap_or(false);
         if saturated {
-            Demand::saturated()
+            Demand::Saturated
         } else {
             Demand::default()
         }
@@ -2389,7 +2399,13 @@ mod tests {
                 dummy_avc(),
                 timescale(90_000),
             )],
-            RtpStreamLimits::new(16 << 10, 256, 0, NonZeroUsize::MAX),
+            RtpStreamLimits::new(
+                16 << 10,
+                256,
+                0,
+                NonZeroUsize::MAX,
+                core::time::Duration::from_secs(3600),
+            ),
         );
         let tripped = (0..9u16).position(|i| {
             d.push(

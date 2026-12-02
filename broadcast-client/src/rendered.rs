@@ -9,7 +9,9 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
-use transmux::{TrackId, TrackSpec};
+use transmux::TrackSpec;
+
+use broadcast_core::ids::TrackId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {

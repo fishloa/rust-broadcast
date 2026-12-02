@@ -159,6 +159,8 @@ pub struct TsHttpTimings {
     pub stall_notice_repeat: Duration,
     /// See [`crate::TsHttpConfig::read_ahead_slice`].
     pub read_ahead_slice: Duration,
+    /// See [`crate::TsHttpConfig::min_span`].
+    pub min_span: Duration,
 }
 
 /// Counts and bounds of [`crate::TsHttpConfig`].
@@ -182,6 +184,8 @@ pub struct TsHttpBounds {
     pub max_stall_notices_per_poll: u32,
     /// See [`crate::TsHttpConfig::max_reconnect_attempts`].
     pub max_reconnect_attempts: broadcast_net::backoff::RetryLimit,
+    /// See [`crate::TsHttpConfig::max_refused_reason_bytes`].
+    pub max_refused_reason_bytes: usize,
 }
 
 /// Leads of [`crate::PlayoutConfig`].

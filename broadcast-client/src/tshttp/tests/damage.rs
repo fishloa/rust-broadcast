@@ -127,7 +127,7 @@ fn failing_on_degraded_ends_the_session_with_the_same_report() {
     let expected = reports(&reported)[0].clone();
 
     let config = crate::test_support::ts_http_config()
-        .with_damage_policy(DamagePolicy::new().fail_on(Severity::Degraded));
+        .with_damage_policy(DamagePolicy::default().fail_on(Severity::Degraded));
     let (events, mut client) = play(&damaged, config);
 
     let index = events

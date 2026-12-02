@@ -213,9 +213,9 @@
 //! `on_manifest` (or four protocol-specific equivalents) is Step 5's problem,
 //! once a real FLUTE/MABR/DVR-index writer exists to shape it.
 
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
 use bytes::Bytes;
-use transmux::TrackId;
 use transmux::TrackSpec;
 
 use crate::trunk::{SampleCursorItem, SegmentCursorItem};

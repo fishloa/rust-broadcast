@@ -311,18 +311,18 @@ impl<'a> Parse<'a> for PartitionPack {
         // truncates it on a 32-bit target instead of rejecting an
         // over-range value.
         let len = usize::try_from(len).map_err(|_| {
-            Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-                need: usize::MAX,
-                have: bytes.len(),
-                what: "Partition Pack value (length exceeds platform usize)",
-            })
+            Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+                usize::MAX,
+                bytes.len(),
+                "Partition Pack value (length exceeds platform usize)",
+            ))
         })?;
         let value_end = value_start.checked_add(len).ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: usize::MAX,
-                have: bytes.len(),
-                what: "Partition Pack value (length overflow)",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                usize::MAX,
+                bytes.len(),
+                "Partition Pack value (length overflow)",
+            ),
         ))?;
         need_in(bytes, value_end, "Partition Pack value")?;
         let v = &bytes[value_start..value_end];

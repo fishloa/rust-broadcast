@@ -292,21 +292,21 @@ pub(crate) fn parse_sequence_header_record(
     trailing: usize,
 ) -> Result<(u8, Vec<u8>)> {
     if bytes.len() < CONFIG_HEADER_LEN {
-        return Err(Error::BufferTooShort(BufferTooShort {
-            need: CONFIG_HEADER_LEN,
-            have: bytes.len(),
+        return Err(Error::BufferTooShort(BufferTooShort::new(
+            CONFIG_HEADER_LEN,
+            bytes.len(),
             what,
-        }));
+        )));
     }
     let mut r = Reader::at(bytes, 1);
     let len = usize::from(r.u16(what)?);
     let need = CONFIG_HEADER_LEN + len + trailing;
     if bytes.len() < need {
-        return Err(Error::BufferTooShort(BufferTooShort {
+        return Err(Error::BufferTooShort(BufferTooShort::new(
             need,
-            have: bytes.len(),
+            bytes.len(),
             what,
-        }));
+        )));
     }
     reject_trailing(bytes.len() - need, what)?;
     Ok((
@@ -323,11 +323,11 @@ fn reject_trailing(extra: usize, what: &'static str) -> Result<()> {
     if extra == 0 {
         Ok(())
     } else {
-        Err(Error::InvalidValue(InvalidValue {
-            field: what,
-            value: extra as u64,
-            reason: "trailing bytes after the configuration record",
-        }))
+        Err(Error::InvalidValue(InvalidValue::new(
+            what,
+            extra as u64,
+            "trailing bytes after the configuration record",
+        )))
     }
 }
 
@@ -516,11 +516,13 @@ pub struct TemporalLayerEntry {
 impl<'a> Parse<'a> for TemporalLayerEntry {
     type Error = Error;
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        let b = bytes.first().ok_or(Error::BufferTooShort(BufferTooShort {
-            need: 1,
-            have: 0,
-            what: "telg entry",
-        }))?;
+        let b = bytes
+            .first()
+            .ok_or(Error::BufferTooShort(BufferTooShort::new(
+                1,
+                0,
+                "telg entry",
+            )))?;
         Ok(Self {
             temporal_layer_id: *b,
         })
@@ -533,13 +535,13 @@ impl Serialize for TemporalLayerEntry {
         1
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        let slot = buf
-            .first_mut()
-            .ok_or(Error::OutputBufferTooSmall(OutputBufferTooSmall {
-                need: 1,
-                have: 0,
-                what: "TemporalLayerEntry",
-            }))?;
+        let slot =
+            buf.first_mut()
+                .ok_or(Error::OutputBufferTooSmall(OutputBufferTooSmall::new(
+                    1,
+                    0,
+                    "TemporalLayerEntry",
+                )))?;
         *slot = self.temporal_layer_id;
         Ok(1)
     }
@@ -600,11 +602,13 @@ impl VisualLrapEntry {
 impl<'a> Parse<'a> for VisualLrapEntry {
     type Error = Error;
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        let b0 = *bytes.first().ok_or(Error::BufferTooShort(BufferTooShort {
-            need: 1,
-            have: 0,
-            what: "lrap entry",
-        }))?;
+        let b0 = *bytes
+            .first()
+            .ok_or(Error::BufferTooShort(BufferTooShort::new(
+                1,
+                0,
+                "lrap entry",
+            )))?;
         let n = usize::from((b0 >> LRAP_ENTRY_COUNT_SHIFT) & LRAP_ENTRY_COUNT_MASK);
         let need = LRAP_HEADER_LEN + n * LIBRARY_SAMPLE_LEN;
         need_in(bytes, need, "lrap library samples")?;

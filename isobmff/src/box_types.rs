@@ -459,11 +459,11 @@ pub fn box_body<'a>(bytes: &'a [u8], min_body: usize, what: &'static str) -> Res
     let hdr = BoxHeader::parse(bytes)?.header_size();
     let body = &bytes[hdr..];
     if body.len() < min_body {
-        return Err(Error::BufferTooShort(BufferTooShort {
-            need: hdr + min_body,
-            have: bytes.len(),
+        return Err(Error::BufferTooShort(BufferTooShort::new(
+            hdr + min_body,
+            bytes.len(),
             what,
-        }));
+        )));
     }
     Ok(body)
 }
@@ -564,21 +564,21 @@ impl Serialize for BoxHeader {
             // largesize marker with no largesize following, so a header that
             // declares no largesize must not claim that size.
             if self.size == SIZE_INDICATES_LARGESIZE as u64 {
-                return Err(Error::InvalidValue(InvalidValue {
-                    field: "BoxHeader.size",
-                    value: self.size,
-                    reason: "size 1 signals a 64-bit largesize, but has_largesize is false",
-                }));
+                return Err(Error::InvalidValue(InvalidValue::new(
+                    "BoxHeader.size",
+                    self.size,
+                    "size 1 signals a 64-bit largesize, but has_largesize is false",
+                )));
             }
             // The compact form's 32-bit field cannot hold a larger size; a
             // header that claims one without setting `has_largesize` would
             // silently wrap (r04-W8).
             let size32 = u32::try_from(self.size).map_err(|_| {
-                Error::InvalidValue(InvalidValue {
-                    field: "BoxHeader.size",
-                    value: self.size,
-                    reason: "size exceeds the 32-bit field and has_largesize is false",
-                })
+                Error::InvalidValue(InvalidValue::new(
+                    "BoxHeader.size",
+                    self.size,
+                    "size exceeds the 32-bit field and has_largesize is false",
+                ))
             })?;
             buf[0..BOX_TYPE_SIZE].copy_from_slice(&size32.to_be_bytes());
             cursor += BOX_TYPE_SIZE;
@@ -592,11 +592,11 @@ impl Serialize for BoxHeader {
         // and write nothing into it.
         if self.box_type.is(b"uuid") {
             let Some(ut) = &self.usertype else {
-                return Err(Error::InvalidValue(InvalidValue {
-                    field: "BoxHeader.usertype",
-                    value: 0,
-                    reason: "a uuid box header requires a 16-byte usertype",
-                }));
+                return Err(Error::InvalidValue(InvalidValue::new(
+                    "BoxHeader.usertype",
+                    0,
+                    "a uuid box header requires a 16-byte usertype",
+                )));
             };
             buf[cursor..cursor + UUID_TYPE_SIZE].copy_from_slice(ut);
             cursor += UUID_TYPE_SIZE;
@@ -815,11 +815,11 @@ impl<'a> Iterator for BoxIter<'a> {
         match self.mode {
             WalkMode::Strict => {
                 if self.remaining.len() < BOX_HEADER_MIN_SIZE {
-                    let err = Error::BufferTooShort(BufferTooShort {
-                        need: self.offset + BOX_HEADER_MIN_SIZE,
-                        have: self.offset + self.remaining.len(),
-                        what: "container child header",
-                    });
+                    let err = Error::BufferTooShort(BufferTooShort::new(
+                        self.offset + BOX_HEADER_MIN_SIZE,
+                        self.offset + self.remaining.len(),
+                        "container child header",
+                    ));
                     self.remaining = &[];
                     return Some(Err(err));
                 }
@@ -889,11 +889,7 @@ fn parse_box_at(bytes: &[u8], offset: usize) -> Result<(BoxItem<'_>, usize)> {
         bytes.len()
     } else {
         let declared = usize::try_from(header.size).map_err(|_| {
-            Error::BufferTooShort(BufferTooShort {
-                need: usize::MAX,
-                have: bytes.len(),
-                what: "BoxRef body",
-            })
+            Error::BufferTooShort(BufferTooShort::new(usize::MAX, bytes.len(), "BoxRef body"))
         })?;
         if declared < hdr_sz {
             return Err(Error::BoxSizeUnderflow {
@@ -1705,7 +1701,8 @@ mod largesize_tests {
             Error::OutputBufferTooSmall(OutputBufferTooSmall {
                 need: 16,
                 have: 12,
-                what: "box"
+                what: "box",
+                ..
             })
         ));
     }

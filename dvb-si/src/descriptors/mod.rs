@@ -209,11 +209,7 @@ pub(crate) fn descriptor_body<'a>(
     const HEADER_LEN: usize = 2;
     if bytes.len() < HEADER_LEN {
         return Err(crate::Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: HEADER_LEN,
-                have: bytes.len(),
-                what,
-            },
+            broadcast_core::error::BufferTooShort::new(HEADER_LEN, bytes.len(), what),
         ));
     }
     if bytes[0] != tag {
@@ -226,11 +222,7 @@ pub(crate) fn descriptor_body<'a>(
     let end = HEADER_LEN + length;
     if bytes.len() < end {
         return Err(crate::Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: end,
-                have: bytes.len(),
-                what,
-            },
+            broadcast_core::error::BufferTooShort::new(end, bytes.len(), what),
         ));
     }
     Ok(&bytes[HEADER_LEN..end])

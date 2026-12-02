@@ -40,7 +40,7 @@ impl PullTarget {
             timeouts: crate::source::default_timeouts(),
             auth: None,
             max_pes_unit_bytes: None,
-            damage_policy: broadcast_core::damage::DamagePolicy::new(),
+            damage_policy: broadcast_core::damage::DamagePolicy::default(),
             reconnect: crate::source::ReconnectPacing::default(),
             limits: crate::source::PullLimits::default(),
         }

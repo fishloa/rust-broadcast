@@ -51,6 +51,9 @@ pub struct SenderBounds {
     /// `draft-sharabayko-srt-01` states none; without one a peer re-sending a NAK back to back
     /// could keep every buffered packet in the driver's outbound queue forever.
     pub min_retransmit_interval: Duration,
+    /// Most DATA packets one [`crate::link::Link::flush`] sends, and the most pacing periods of
+    /// catch-up credit a late wake may claim, so a stall cannot be repaid as an unbounded burst.
+    pub pacing_burst_packets: usize,
 }
 
 /// Divisor taking the midpoint of a bisection range.
@@ -345,9 +348,9 @@ impl Sender {
                 continue; // rule 17: already dropped from the buffer.
             };
             let sent = &mut self.buffer[idx];
-            let rate_limited = sent
-                .last_retransmit_at
-                .is_some_and(|last| now.saturating_sub(last) < self.bounds.min_retransmit_interval);
+            let rate_limited = sent.last_retransmit_at.is_some_and(|last| {
+                now.saturating_duration_since(last) < self.bounds.min_retransmit_interval
+            });
             if sent.queued_retransmit || rate_limited {
                 still_pending.insert(seq);
                 continue;
@@ -460,6 +463,7 @@ mod tests {
     const TEST_BOUNDS: SenderBounds = SenderBounds {
         max_nak_seqs_per_packet: MAX_NAK_SEQS_PER_PACKET,
         min_retransmit_interval: MIN_RETRANSMIT_INTERVAL,
+        pacing_burst_packets: 16,
     };
     use crate::error::Error;
     use crate::packet::SEQ_NUMBER_MASK;

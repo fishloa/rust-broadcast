@@ -42,7 +42,7 @@ fn packager_text_stream_parses_back() {
     assert_eq!(text.chunks_list.len(), frags, "one <c> per text fragment");
     // ...and the text level resolves to a muxable subtitle TrackSpec.
     let spec = transmux::track_spec_from_quality_level(
-        transmux::TrackId::new(7),
+        broadcast_core::ids::TrackId::new(7),
         timescale(90_000),
         text.stream_type,
         &text.qualities[0],

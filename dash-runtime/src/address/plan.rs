@@ -24,7 +24,7 @@ use crate::timing::availability::{
     init_available_from, segment_available_from_ticks, segment_available_until_ticks,
     ticks_to_micros,
 };
-use broadcast_core::timescale::{Rounding, Timescale, from_micros};
+use broadcast_core::timescale::{Rounding, Timescale, rescale};
 use broadcast_dash::error::Unsupported;
 use broadcast_dash::inherit::{ListInfo, ResolvedMulti, SegmentInfo, TemplateInfo};
 use broadcast_dash::template::{self, TemplateError, TemplateFault, TemplateUse};
@@ -80,7 +80,8 @@ fn micros_to_timestamp(us: i128) -> Timestamp {
 }
 
 fn us_to_ticks_ceil(us: i128, timescale: Timescale) -> u64 {
-    u64::try_from(from_micros(us.max(0), timescale, Rounding::Ceil)).unwrap_or(u64::MAX)
+    let ticks = rescale(us.max(0), Timescale::MICROS, timescale, Rounding::Ceil);
+    u64::try_from(ticks).unwrap_or(u64::MAX)
 }
 
 /// What a dynamic MPD adds to the plan.
@@ -248,7 +249,7 @@ pub struct SegmentPlan {
     media: Option<MediaTemplate>,
     init: Option<(String, Option<ByteRange>)>,
     index: Option<(String, Option<ByteRange>)>,
-    len_cap: Option<u64>,
+    end_number_len: Option<u64>,
 }
 
 fn fault(template: &str, f: TemplateFault) -> AddressError {
@@ -352,14 +353,14 @@ impl SegmentPlan {
         let ts = m.timescale;
         let pd_us = Self::period_duration_us(input);
         let pd_ticks = pd_us.map(|d| us_to_ticks_ceil(d, ts));
-        let (kind, len_cap) = if let Some(tl) = &m.timeline {
+        let (kind, end_number_len) = if let Some(tl) = &m.timeline {
             let end = period_end_media_ticks(m, input, pd_ticks);
             let idx = TimelineIndex::build(tl, m.start_number, end, input.max_timeline_segments)?;
             let cap = m.end_number.map(|en| idx.count_up_to_number(en));
             (Kind::Timeline(idx), cap)
         } else if let Some(d) = m.duration {
             let mut count = pd_us.map(|dur| {
-                let num = dur.saturating_mul(i128::from(ts));
+                let num = dur.saturating_mul(i128::from(ts.get()));
                 let den = i128::from(d).saturating_mul(MICROS);
                 let c = num.div_euclid(den) + i128::from(num.rem_euclid(den) != 0);
                 u64::try_from(c).unwrap_or(u64::MAX)
@@ -412,7 +413,7 @@ impl SegmentPlan {
             }),
             init,
             index,
-            len_cap,
+            end_number_len,
         })
     }
 
@@ -458,7 +459,7 @@ impl SegmentPlan {
             media: None,
             init: m.base.initialization.as_ref().map(url_ref),
             index: m.base.representation_index.as_ref().map(url_ref),
-            len_cap: None,
+            end_number_len: None,
         })
     }
 
@@ -497,7 +498,7 @@ impl SegmentPlan {
                 media: None,
                 init,
                 index,
-                len_cap: None,
+                end_number_len: None,
             });
         }
         let pd_ticks = Self::period_duration_us(input).map(|d| us_to_ticks_ceil(d, base_ts));
@@ -518,7 +519,7 @@ impl SegmentPlan {
             media: None,
             init,
             index,
-            len_cap: None,
+            end_number_len: None,
         })
     }
 
@@ -562,7 +563,7 @@ impl SegmentPlan {
             Kind::Timeline(t) => Some(t.len()),
             Kind::Fixed(v) => Some(v.len() as u64),
         };
-        match (raw, self.len_cap) {
+        match (raw, self.end_number_len) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, None) => a,
             (None, b) => b,

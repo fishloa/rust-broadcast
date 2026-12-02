@@ -156,10 +156,11 @@ pub const TABLE: &[Crate] = &[
         // `BitError` is a structured error (hand-written `Display`), not a
         // spec/field label; `WireError` is the enum of the shared
         // error kinds (hand-written `Display` delegating to each kind, no single static token per
-        // variant). `CencScheme`, `Rounding`, `DamageKind`, `Severity` and
-        // `Disposition` carry `name()` + `impl_spec_display!`, so the set is
-        // pinned below.
-        skip: &["BitError", "WireError"],
+        // variant). `stage::Demand` is a data-carrying request (an offset and
+        // length, or a size hint), not a label. `CencScheme`, `Rounding`,
+        // `DamageKind`, `Severity` and `Disposition` carry `name()` +
+        // `impl_spec_display!`, so the set is pinned below.
+        skip: &["BitError", "WireError", "Demand"],
         expected: Some(&[
             "CencScheme",
             "Rounding",

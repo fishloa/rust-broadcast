@@ -241,11 +241,11 @@ impl<'a> Parse<'a> for NetworkChangeNotify {
                 .get(pos..)
                 .and_then(|s| s.split_first_chunk::<{ CELL_ID_LEN }>())
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + CELL_HEADER_LEN + LOOP_LENGTH_LEN,
-                        have: sel.len(),
-                        what: "network_change_notify body",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + CELL_HEADER_LEN + LOOP_LENGTH_LEN,
+                        sel.len(),
+                        "network_change_notify body",
+                    ),
                 ))?;
             let cell_id = u16::from_be_bytes(*cell_id_bytes);
             let loop_length = sel[pos + CELL_HEADER_LEN] as usize;
@@ -260,11 +260,11 @@ impl<'a> Parse<'a> for NetworkChangeNotify {
                 // At minimum we need CHANGE_BASE_LEN bytes for a basic entry.
                 if remaining < CHANGE_BASE_LEN {
                     return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: inner_end - remaining + CHANGE_BASE_LEN,
-                            have: sel.len(),
-                            what: "network_change_notify body",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            inner_end - remaining + CHANGE_BASE_LEN,
+                            sel.len(),
+                            "network_change_notify body",
+                        ),
                     ));
                 }
                 let network_change_id = sel[pos];
@@ -291,22 +291,22 @@ impl<'a> Parse<'a> for NetworkChangeNotify {
                 let invariant_ts = if invariant_ts_present == 1 {
                     if pos + INVARIANT_TS_LEN > inner_end {
                         return Err(Error::BufferTooShort(
-                            broadcast_core::error::BufferTooShort {
-                                need: pos + INVARIANT_TS_LEN,
-                                have: sel.len(),
-                                what: "network_change_notify body",
-                            },
+                            broadcast_core::error::BufferTooShort::new(
+                                pos + INVARIANT_TS_LEN,
+                                sel.len(),
+                                "network_change_notify body",
+                            ),
                         ));
                     }
                     let (inv_bytes, _) = sel
                         .get(pos..)
                         .and_then(|s| s.split_first_chunk::<INVARIANT_TS_LEN>())
                         .ok_or(Error::BufferTooShort(
-                            broadcast_core::error::BufferTooShort {
-                                need: pos + INVARIANT_TS_LEN,
-                                have: sel.len(),
-                                what: "network_change_notify body",
-                            },
+                            broadcast_core::error::BufferTooShort::new(
+                                pos + INVARIANT_TS_LEN,
+                                sel.len(),
+                                "network_change_notify body",
+                            ),
                         ))?;
                     let ts = InvariantTs {
                         tsid: crate::wire::be_u16(inv_bytes, 0, "invariant_ts_tsid")?,

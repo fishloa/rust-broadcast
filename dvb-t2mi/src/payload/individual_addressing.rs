@@ -50,11 +50,7 @@ wire_enum! {
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
     pub enum AddressingFunctionTag: u8, error(crate::error::Error), invalid(value) => crate::error::Error::InvalidValue(
-        broadcast_core::error::InvalidValue {
-            field: "function_tag",
-            value: u64::from(value),
-            reason: "reserved function tag (§5.2.8.2 Tables 5 & 6)",
-        },
+        broadcast_core::error::InvalidValue::new("function_tag", u64::from(value), "reserved function tag (§5.2.8.2 Tables 5 & 6)"),
     ),
     {
         /// Transmitter time offset.
@@ -729,11 +725,11 @@ fn parse_time_offset(body: &[u8]) -> Result<TimeOffsetBody, crate::Error> {
     let (b, _) =
         body.split_first_chunk::<TIME_OFFSET_BODY_LEN>()
             .ok_or(crate::Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: TIME_OFFSET_BODY_LEN,
-                    have: body.len(),
-                    what: "time offset function body",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    TIME_OFFSET_BODY_LEN,
+                    body.len(),
+                    "time offset function body",
+                ),
             ))?;
     Ok(TimeOffsetBody {
         time_offset: i16::from_be_bytes(*b),
@@ -744,11 +740,11 @@ fn parse_frequency_offset(body: &[u8]) -> Result<FrequencyOffsetBody, crate::Err
     let (b, _) = body
         .split_first_chunk::<FREQUENCY_OFFSET_BODY_LEN>()
         .ok_or(crate::Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: FREQUENCY_OFFSET_BODY_LEN,
-                have: body.len(),
-                what: "frequency offset function body",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                FREQUENCY_OFFSET_BODY_LEN,
+                body.len(),
+                "frequency offset function body",
+            ),
         ))?;
     // 24-bit two's complement: place in the top of an i32, then arithmetic-shift back.
     Ok(FrequencyOffsetBody {
@@ -761,11 +757,11 @@ fn parse_power(body: &[u8]) -> Result<PowerBody, crate::Error> {
     let (b, _) = body
         .split_first_chunk::<POWER_BODY_LEN>()
         .ok_or(crate::Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: POWER_BODY_LEN,
-                have: body.len(),
-                what: "power function body",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                POWER_BODY_LEN,
+                body.len(),
+                "power function body",
+            ),
         ))?;
     Ok(PowerBody {
         tx_power: u16::from_be_bytes(*b),
@@ -776,11 +772,11 @@ fn parse_cell_id(body: &[u8]) -> Result<CellIdBody, crate::Error> {
     let (b, _) =
         body.split_first_chunk::<CELL_ID_BODY_LEN>()
             .ok_or(crate::Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: CELL_ID_BODY_LEN,
-                    have: body.len(),
-                    what: "cell id function body",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    CELL_ID_BODY_LEN,
+                    body.len(),
+                    "cell id function body",
+                ),
             ))?;
     Ok(CellIdBody {
         cell_id: broadcast_core::wire::Reader::at(b, TRANSMITTER_ID_HI_OFFSET).u16("cell_id")?,
@@ -791,11 +787,11 @@ fn parse_cell_id(body: &[u8]) -> Result<CellIdBody, crate::Error> {
 
 fn parse_bandwidth(body: &[u8]) -> Result<BandwidthBody, crate::Error> {
     let b = *body.first().ok_or(crate::Error::BufferTooShort(
-        broadcast_core::error::BufferTooShort {
-            need: BANDWIDTH_BODY_LEN,
-            have: body.len(),
-            what: "bandwidth function body",
-        },
+        broadcast_core::error::BufferTooShort::new(
+            BANDWIDTH_BODY_LEN,
+            body.len(),
+            "bandwidth function body",
+        ),
     ))?;
     Ok(BandwidthBody {
         ch_bandwidth: b >> CH_BANDWIDTH_SHIFT,
@@ -842,11 +838,11 @@ fn parse_l1_ace_papr(body: &[u8]) -> Result<L1AcePaprBody, crate::Error> {
     let (b, _) =
         body.split_first_chunk::<L1_ACE_PAPR_BODY_LEN>()
             .ok_or(crate::Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: L1_ACE_PAPR_BODY_LEN,
-                    have: body.len(),
-                    what: "L1-ACE-PAPR function body",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    L1_ACE_PAPR_BODY_LEN,
+                    body.len(),
+                    "L1-ACE-PAPR function body",
+                ),
             ))?;
     Ok(L1AcePaprBody {
         l1_ace_max_correction: broadcast_core::wire::Reader::at(b, 0)
@@ -995,11 +991,11 @@ fn serialize_frequency_offset(
 ) -> Result<(), crate::error::Error> {
     if !(FREQUENCY_OFFSET_MIN..=FREQUENCY_OFFSET_MAX).contains(&body.frequency_offset) {
         return Err(crate::Error::InvalidValue(
-            broadcast_core::error::InvalidValue {
-                field: "frequency_offset",
-                value: i64::from(body.frequency_offset).cast_unsigned(),
-                reason: "outside -8388608..=8388607 (24-bit signed field; value shown as two's-complement i64)",
-            },
+            broadcast_core::error::InvalidValue::new(
+                "frequency_offset",
+                i64::from(body.frequency_offset).cast_unsigned(),
+                "outside -8388608..=8388607 (24-bit signed field; value shown as two's-complement i64)",
+            ),
         ));
     }
     let be = body.frequency_offset.to_be_bytes();
@@ -1334,11 +1330,11 @@ impl<'a> Parse<'a> for IndividualAddressingPayload<'a> {
         while pos < individual_addressing_length {
             if pos + TX_HEADER_LEN > individual_addressing_length {
                 return Err(crate::Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + TX_HEADER_LEN,
-                        have: individual_addressing_length,
-                        what: "transmitter entry header",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + TX_HEADER_LEN,
+                        individual_addressing_length,
+                        "transmitter entry header",
+                    ),
                 ));
             }
 
@@ -1346,11 +1342,11 @@ impl<'a> Parse<'a> for IndividualAddressingPayload<'a> {
                 .get(pos..)
                 .and_then(|s| s.split_first_chunk::<TRANSMITTER_ID_LEN>())
                 .ok_or(crate::Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + TRANSMITTER_ID_LEN,
-                        have: individual_addressing_length,
-                        what: "transmitter entry header",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + TRANSMITTER_ID_LEN,
+                        individual_addressing_length,
+                        "transmitter entry header",
+                    ),
                 ))?;
             let transmitter_id = u16::from_be_bytes(*tx_id_bytes);
             let function_loop_length = data[pos + FUNCTION_LOOP_LENGTH_OFFSET] as usize;
@@ -1359,11 +1355,11 @@ impl<'a> Parse<'a> for IndividualAddressingPayload<'a> {
             let func_end = pos + function_loop_length;
             if func_end > individual_addressing_length {
                 return Err(crate::Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: func_end,
-                        have: individual_addressing_length,
-                        what: "function loop",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        func_end,
+                        individual_addressing_length,
+                        "function loop",
+                    ),
                 ));
             }
 
@@ -1373,11 +1369,11 @@ impl<'a> Parse<'a> for IndividualAddressingPayload<'a> {
             while pos < func_end {
                 if pos + FUNC_HEADER_LEN > func_end {
                     return Err(crate::Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: pos + FUNC_HEADER_LEN,
-                            have: func_end,
-                            what: "function entry header",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            pos + FUNC_HEADER_LEN,
+                            func_end,
+                            "function entry header",
+                        ),
                     ));
                 }
 
@@ -1396,11 +1392,11 @@ impl<'a> Parse<'a> for IndividualAddressingPayload<'a> {
                 let body_end = pos + body_len;
                 if body_end > func_end {
                     return Err(crate::Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: body_end,
-                            have: func_end,
-                            what: "function body",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            body_end,
+                            func_end,
+                            "function body",
+                        ),
                     ));
                 }
 
@@ -1457,11 +1453,11 @@ impl Serialize for IndividualAddressingPayload<'_> {
 
         if data_len > u8::MAX as usize {
             return Err(crate::Error::FieldOverflow(
-                broadcast_core::error::FieldOverflow {
-                    field: "individual_addressing_length",
-                    value: data_len as u64,
-                    max: u64::from(u8::MAX),
-                },
+                broadcast_core::error::FieldOverflow::new(
+                    "individual_addressing_length",
+                    data_len as u64,
+                    u64::from(u8::MAX),
+                ),
             ));
         }
 
@@ -1480,11 +1476,11 @@ impl Serialize for IndividualAddressingPayload<'_> {
             let func_loop_len: usize = tx.functions.iter().map(function_entry_serialized_len).sum();
             if func_loop_len > u8::MAX as usize {
                 return Err(crate::Error::FieldOverflow(
-                    broadcast_core::error::FieldOverflow {
-                        field: "function_loop_length",
-                        value: func_loop_len as u64,
-                        max: u64::from(u8::MAX),
-                    },
+                    broadcast_core::error::FieldOverflow::new(
+                        "function_loop_length",
+                        func_loop_len as u64,
+                        u64::from(u8::MAX),
+                    ),
                 ));
             }
 
@@ -1623,11 +1619,11 @@ mod tests {
         assert_eq!(
             IndividualAddressingPayload::parse(&[0x00, 0x04, 0xAA, 0xBB]).err(),
             Some(crate::Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: 6,
-                    have: 4,
-                    what: "IndividualAddressingPayload data"
-                }
+                broadcast_core::error::BufferTooShort::new(
+                    6,
+                    4,
+                    "IndividualAddressingPayload data"
+                )
             ))
         );
     }
@@ -1804,11 +1800,7 @@ mod tests {
         assert_eq!(
             IndividualAddressingPayload::parse(&buf).err(),
             Some(crate::Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: 5,
-                    have: 4,
-                    what: "function loop"
-                }
+                broadcast_core::error::BufferTooShort::new(5, 4, "function loop")
             ))
         );
     }
@@ -1987,11 +1979,11 @@ mod tests {
         let result = payload.serialize_into(&mut buf);
         assert_eq!(
             result.unwrap_err(),
-            crate::Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field: "individual_addressing_length",
-                value: 303,
-                max: 255
-            })
+            crate::Error::FieldOverflow(broadcast_core::error::FieldOverflow::new(
+                "individual_addressing_length",
+                303,
+                255
+            ))
         );
     }
 
@@ -2023,11 +2015,7 @@ mod tests {
         assert_eq!(
             serialize_ace_papr(&body, &mut buf),
             Err(crate::Error::FieldOverflow(
-                broadcast_core::error::FieldOverflow {
-                    field: "ace_gain",
-                    value: 32,
-                    max: 31
-                }
+                broadcast_core::error::FieldOverflow::new("ace_gain", 32, 31)
             ))
         );
     }
@@ -2059,11 +2047,7 @@ mod tests {
         assert_eq!(
             serialize_tr_papr(&body, &mut buf),
             Err(crate::Error::FieldOverflow(
-                broadcast_core::error::FieldOverflow {
-                    field: "tr_clipping_threshold",
-                    value: 4096,
-                    max: 4095
-                }
+                broadcast_core::error::FieldOverflow::new("tr_clipping_threshold", 4096, 4095)
             ))
         );
     }
@@ -2081,11 +2065,7 @@ mod tests {
         assert_eq!(
             serialize_frequency(&body, &mut buf),
             Err(crate::Error::FieldOverflow(
-                broadcast_core::error::FieldOverflow {
-                    field: "rf_idx",
-                    value: 8,
-                    max: 7
-                }
+                broadcast_core::error::FieldOverflow::new("rf_idx", 8, 7)
             ))
         );
     }
@@ -2238,11 +2218,11 @@ mod tests {
             );
             assert_serialize_rejected(
                 &p,
-                crate::Error::InvalidValue(broadcast_core::error::InvalidValue {
-                    field: "frequency_offset",
-                    value: i64::from(bad).cast_unsigned(),
-                    reason: "outside -8388608..=8388607 (24-bit signed field; value shown as two's-complement i64)",
-                }),
+                crate::Error::InvalidValue(broadcast_core::error::InvalidValue::new(
+                    "frequency_offset",
+                    i64::from(bad).cast_unsigned(),
+                    "outside -8388608..=8388607 (24-bit signed field; value shown as two's-complement i64)",
+                )),
             );
         }
     }
@@ -2306,11 +2286,11 @@ mod tests {
         body.rfu = 0x80;
         assert_serialize_rejected(
             &single(0x04, FunctionBody::CellId(body)),
-            crate::Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field: "cell_id reserved_future_use",
-                value: 128,
-                max: 127,
-            }),
+            crate::Error::FieldOverflow(broadcast_core::error::FieldOverflow::new(
+                "cell_id reserved_future_use",
+                128,
+                127,
+            )),
         );
     }
 
@@ -2355,11 +2335,11 @@ mod tests {
                 0x06,
                 FunctionBody::Bandwidth(BandwidthBody::new(128, false)),
             ),
-            crate::Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field: "ch_bandwidth",
-                value: 128,
-                max: 127,
-            }),
+            crate::Error::FieldOverflow(broadcast_core::error::FieldOverflow::new(
+                "ch_bandwidth",
+                128,
+                127,
+            )),
         );
     }
 

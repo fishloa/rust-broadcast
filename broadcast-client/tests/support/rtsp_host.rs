@@ -63,8 +63,7 @@ fn packetise(
             CodecConfig::Avc { .. } => RtpMediaKind::H264,
             _ => RtpMediaKind::Aac,
         };
-        let mut stage = RtpPacketiserStage::new()
-            .with_mtu(MTU)
+        let mut stage = RtpPacketiserStage::new(MTU)
             .with_ssrc(SSRC)
             .with_stap_a_parameter_sets(false);
         stage
@@ -648,7 +647,7 @@ pub fn wakes(actions: &[Action]) -> Vec<u64> {
     actions
         .iter()
         .filter_map(|a| match a {
-            Action::WakeAt(t) => Some(t.as_micros()),
+            Action::WakeAt(t) => Some(t.as_nanos().div_ceil(1_000)),
             _ => None,
         })
         .collect()

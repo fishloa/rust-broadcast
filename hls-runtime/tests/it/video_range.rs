@@ -4,11 +4,12 @@
 use test_harness::values::timescale;
 
 use broadcast_bitstream::facts::{ColourDescription, VideoFormat, VideoSignalType};
+use broadcast_core::ids::TrackId;
 use hls_runtime::server::{HlsOrigin, HlsOriginConfig};
 use media_plane::trunk::Trunk;
 use transmux::Container;
 use transmux::ir::DisplayGeometry;
-use transmux::{CodecConfig, TrackId, TrackSpec};
+use transmux::{CodecConfig, TrackSpec};
 
 use crate::dummy_avc_config::dummy_avc_config;
 
@@ -31,6 +32,7 @@ fn origin() -> HlsOrigin {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_declared_bandwidth_bps(5_000_000),
     )
@@ -181,6 +183,7 @@ fn set_init_reset_clears_video_range() {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_container(Container::Fmp4)
         .with_declared_bandwidth_bps(5_000_000),
@@ -221,6 +224,7 @@ fn real_sdr_capture_omits_video_range() {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_declared_bandwidth_bps(5_000_000),
     )
@@ -256,6 +260,7 @@ fn real_sdr_krone_omits_video_range() {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_declared_bandwidth_bps(5_000_000),
     )

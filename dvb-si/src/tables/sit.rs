@@ -194,22 +194,22 @@ impl<'a> Parse<'a> for SitSection<'a> {
         while pos < crc_start {
             if pos + SERVICE_HEADER_LEN > crc_start {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + SERVICE_HEADER_LEN,
-                        have: crc_start,
-                        what: "SitService header",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + SERVICE_HEADER_LEN,
+                        crc_start,
+                        "SitService header",
+                    ),
                 ));
             }
             let (b2, _) = bytes
                 .get(pos..)
                 .and_then(|s| s.split_first_chunk::<SERVICE_ID_LEN>())
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + SERVICE_ID_LEN,
-                        have: crc_start,
-                        what: "SitService header",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + SERVICE_ID_LEN,
+                        crc_start,
+                        "SitService header",
+                    ),
                 ))?;
             let service_id = u16::from_be_bytes(*b2);
             // byte[pos+2]: reserved_future_use(1) | running_status(3) | len_hi(4)

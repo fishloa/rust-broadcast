@@ -365,11 +365,11 @@ impl AccessUnitSplitter {
             (self.au.len(), "access unit"),
         ] {
             if len > max {
-                return Err(Error::InvalidValue(InvalidValue {
-                    field: what,
-                    value: len as u64,
-                    reason: "exceeds the maximum buffered Annex B NAL/access unit size",
-                }));
+                return Err(Error::InvalidValue(InvalidValue::new(
+                    what,
+                    len as u64,
+                    "exceeds the maximum buffered Annex B NAL/access unit size",
+                )));
             }
         }
         Ok(())

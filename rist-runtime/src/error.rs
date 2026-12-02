@@ -132,12 +132,9 @@ impl From<rtp_packet::rtcp::Error> for Error {
     fn from(e: rtp_packet::rtcp::Error) -> Self {
         use rtp_packet::rtcp::Error as Rtcp;
         match e {
-            Rtcp::InvalidValue(v) if v.field == "rtcp_version" => {
-                Error::UnsupportedVersion(broadcast_core::error::UnsupportedVersion {
-                    what: "RTCP",
-                    found: u32::from(v.value as u8),
-                })
-            }
+            Rtcp::InvalidValue(v) if v.field == "rtcp_version" => Error::UnsupportedVersion(
+                broadcast_core::error::UnsupportedVersion::new("RTCP", u32::from(v.value as u8)),
+            ),
             Rtcp::BufferTooShort(b) => Error::BufferTooShort(b),
             Rtcp::OutputBufferTooSmall(o) => Error::OutputBufferTooSmall(o),
             Rtcp::InvalidValue(v) if v.field == "rtcp_compound" => {

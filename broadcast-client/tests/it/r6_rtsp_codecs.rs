@@ -3,10 +3,10 @@ use crate::support;
 use std::sync::OnceLock;
 
 use broadcast_client::{ErrorKind, Event, Status};
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
 use sdp_types::{Media, MediaType, TransportProto};
 use support::rtsp_host::{BASE_URL, Host, MediaFixture, SEC, Server, interleaved, samples_of};
-use transmux::TrackId;
 use transmux::rtp::RtpMediaKind;
 
 /// The harness's microsecond clock as the session's `now`.

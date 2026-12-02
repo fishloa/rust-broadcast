@@ -42,7 +42,7 @@
 
 #![cfg(feature = "cenc")]
 
-use broadcast_core::CencScheme;
+use broadcast_core::cenc::CencScheme;
 use broadcast_core::stage::{Instant, Stage};
 use test_alloc::ThreadCounting;
 use test_harness::collect::Collected as Media;
@@ -362,7 +362,7 @@ fn rtp_packetiser_allocates_one_buffer_per_packet() {
     );
 
     // Disable STAP-A so the measurement isolates per-sample packetising.
-    let mut stage = RtpPacketiserStage::new().with_stap_a_parameter_sets(false);
+    let mut stage = RtpPacketiserStage::new(1400).with_stap_a_parameter_sets(false);
     reset_counters();
     let packet_count = feed_track(&mut stage, &media.tracks[0]);
     let (allocs, alloc_bytes, _deallocs) = snapshot_counters();
@@ -419,7 +419,7 @@ fn rtp_packetiser_cost_scales_with_payload_size() {
     let scaled_track = Track::new(spec, scaled_samples);
     let total_payload_10x: usize = scaled_track.samples.iter().map(|s| s.data.len()).sum();
 
-    let mut stage = RtpPacketiserStage::new().with_stap_a_parameter_sets(false);
+    let mut stage = RtpPacketiserStage::new(1400).with_stap_a_parameter_sets(false);
     reset_counters();
     let packet_count = feed_track(&mut stage, &scaled_track);
     let (allocs, alloc_bytes, _deallocs) = snapshot_counters();

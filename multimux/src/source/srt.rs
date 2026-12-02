@@ -64,11 +64,11 @@
 //!
 //! [`draft-sharabayko-srt-01`]: https://datatracker.ietf.org/doc/html/draft-sharabayko-srt-01
 
+#[cfg(test)]
+use broadcast_core::ids::TrackId;
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
-#[cfg(test)]
-use transmux::TrackId;
 
 use broadcast_core::stage;
 use media_plane::ingress::{Dialer, HandshakePolicy, IngestDriver};
@@ -108,6 +108,7 @@ pub(crate) fn io_config() -> IoConfig {
         crate::client_defaults::SRT_ARQ_BOUNDS,
         crate::client_defaults::SRT_RX_CHANNEL_CAPACITY,
         crate::client_defaults::SRT_UNROUTED_CHANNEL_CAPACITY,
+        crate::client_defaults::SRT_SEND_CHANNEL_CAPACITY,
     )
 }
 use tokio::sync::{Mutex, OnceCell};

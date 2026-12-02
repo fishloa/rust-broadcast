@@ -115,7 +115,7 @@ impl Probe {
                     bridge.resync = TsResync::new(RESYNC);
                 }
                 TapItem::Data(bytes, at) => {
-                    let t: Duration = at.saturating_sub(epoch);
+                    let t: Duration = at.saturating_duration_since(epoch);
                     for packet in bridge.resync.feed(&bytes) {
                         self.feed_ts_packet(&packet, t);
                     }

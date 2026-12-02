@@ -517,11 +517,7 @@ mod tests {
         assert_eq!(
             L1Pre::parse_with_crc(&bytes),
             Err(crate::Error::CrcMismatch(
-                broadcast_core::error::CrcMismatch {
-                    what: "L1-pre",
-                    computed: expected_crc,
-                    expected: flipped,
-                }
+                broadcast_core::error::CrcMismatch::new("L1-pre", expected_crc, flipped)
             ))
         );
     }
@@ -544,11 +540,11 @@ mod tests {
         assert_eq!(
             L1Pre::parse_with_crc(&bytes[..L1PRE_WITH_CRC_BYTES - 1]),
             Err(crate::Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: L1PRE_WITH_CRC_BYTES,
-                    have: L1PRE_WITH_CRC_BYTES - 1,
-                    what: "L1Pre with CRC",
-                }
+                broadcast_core::error::BufferTooShort::new(
+                    L1PRE_WITH_CRC_BYTES,
+                    L1PRE_WITH_CRC_BYTES - 1,
+                    "L1Pre with CRC"
+                )
             ))
         );
         bytes.extend_from_slice(&[0xAA, 0xBB, 0xCC]);
@@ -560,11 +556,7 @@ mod tests {
         assert_eq!(
             L1Pre::parse(&[0u8; 20]).err(),
             Some(crate::Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: 21,
-                    have: 20,
-                    what: "L1Pre"
-                }
+                broadcast_core::error::BufferTooShort::new(21, 20, "L1Pre")
             ))
         );
     }
@@ -579,11 +571,9 @@ mod tests {
         assert_eq!(
             pre.to_bytes().err(),
             Some(crate::Error::L1Bits(
-                broadcast_core::bits::BitError::ValueTooWide {
-                    what: "num_rf",
-                    value: 8,
-                    bits: 3
-                }
+                broadcast_core::bits::BitError::FieldOverflow(
+                    broadcast_core::error::FieldOverflow::new("num_rf", 8, 7)
+                )
             )),
             "an out-of-range field must be rejected, not silently serialised or panic"
         );

@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 use broadcast_core::Parse;
 
+use broadcast_core::ids::TrackId;
 use isobmff::frag_layout::{FragmentIndex, FragmentLayout};
 use isobmff::init_segment::MovieBox;
 use isobmff::plan::OwnedPlan;
@@ -19,7 +20,7 @@ use isobmff::writer::{
     FileType, Interleave, Layout, MovieHeader, SampleEntry, SampleMeta, Sink, TrackSetup, Write,
     Writer,
 };
-use isobmff::{Reader, ReaderConfig, SampleOrder, Step, TrackId, TrackInfo};
+use isobmff::{Reader, ReaderConfig, SampleOrder, Step, TrackInfo};
 
 /// At least this many files must round-trip byte-identically.
 const MIN_BYTE_IDENTICAL: usize = 33;
@@ -295,10 +296,12 @@ fn drive(bytes: &[u8]) -> Run {
     loop {
         match reader.step().expect("reader step") {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let end = usize::try_from(range.end()).expect("end").min(bytes.len());
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end"))
+                    .expect("end")
+                    .min(bytes.len());
                 reader
-                    .supply(range.offset, &bytes[start..end])
+                    .supply(range.offset(), &bytes[start..end])
                     .expect("supply");
             }
             Step::Tracks(step_tracks) => tracks = step_tracks.to_vec(),
@@ -915,16 +918,18 @@ fn no_sample_byte_is_requested_while_reading_structure() {
                     let start = sample.offset;
                     let end = start + u64::from(sample.size);
                     assert!(
-                        range.end() <= start || range.offset >= end,
+                        range.end().expect("range end") <= start || range.offset() >= end,
                         "structure request {range:?} overlaps sample {} of track {}",
                         sample.index,
                         sample.track.value()
                     );
                 }
-                let start = usize::try_from(range.offset).expect("offset");
-                let end = usize::try_from(range.end()).expect("end").min(source.len());
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end"))
+                    .expect("end")
+                    .min(source.len());
                 reader
-                    .supply(range.offset, &source[start..end])
+                    .supply(range.offset(), &source[start..end])
                     .expect("supply");
             }
             Step::Sample(sample) => samples.push(sample),

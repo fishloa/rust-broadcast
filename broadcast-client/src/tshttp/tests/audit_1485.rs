@@ -473,6 +473,23 @@ fn clamped_config_always_validates_and_leaves_valid_config_alone() {
             Duration::from_millis(2)
         )
     );
+    let mut wide = worst.clone();
+    wide.min_span = Duration::from_millis(5);
+    let widened = wide.clamped();
+    assert_eq!(widened.validate(), Ok(()));
+    assert_eq!(
+        (
+            widened.start_timeout,
+            widened.stall_notice,
+            widened.stall_reconnect
+        ),
+        (
+            Duration::from_millis(5),
+            Duration::from_millis(5),
+            Duration::from_millis(10)
+        )
+    );
+    let c = worst.clamped();
     assert_eq!(c.backoff.steps, vec![Duration::from_millis(1)]);
 }
 

@@ -160,7 +160,7 @@ fn discover_moof_track_id_recovers_real_fixture_track_ids() {
         let fragment = test_fixtures::read(rel);
         assert_eq!(
             fragment_track_id(&fragment).unwrap(),
-            isobmff::TrackId::new(1),
+            broadcast_core::ids::TrackId::new(1),
             "{rel}"
         );
     }

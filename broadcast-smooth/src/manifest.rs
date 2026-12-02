@@ -357,7 +357,7 @@ pub struct SmoothLimits {
 
 /// The Smooth default manifest time scale — 10 MHz (100 ns ticks),
 /// `SmoothStreamingMedia@TimeScale` (§2.2.2.1).
-pub const SMOOTH_TIMESCALE: u64 = SMOOTH_DEFAULT_TIMESCALE.as_u64();
+pub const SMOOTH_TIMESCALE: u64 = SMOOTH_DEFAULT_TIMESCALE.get() as u64;
 
 /// The Smooth default manifest time scale as a [`Timescale`]: the value an
 /// absent `SmoothStreamingMedia@TimeScale` resolves to.
@@ -1891,11 +1891,11 @@ mod tests {
                 "invalid CodecPrivateData hex \"zz\"",
             ),
             (
-                SmoothParseError::TooLarge(broadcast_core::error::LimitExceeded {
-                    what: XmlLimit::InputBytes.name(),
-                    limit: 4_194_304,
-                    value: 4_194_305,
-                }),
+                SmoothParseError::TooLarge(broadcast_core::error::LimitExceeded::new(
+                    XmlLimit::InputBytes.name(),
+                    4_194_304,
+                    4_194_305,
+                )),
                 "manifest exceeds the input_bytes limit of 4194304",
             ),
             (

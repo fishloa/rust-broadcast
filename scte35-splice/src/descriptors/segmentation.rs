@@ -263,21 +263,21 @@ impl<'a> Parse<'a> for SegmentationDescriptor<'a> {
         // segmentation_event_id (4) + flags byte (1).
         if body.len() < EVENT_ID_AND_FLAGS_LEN {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: HEADER_LEN + EVENT_ID_AND_FLAGS_LEN,
-                    have: bytes.len(),
-                    what: "segmentation_descriptor header",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    HEADER_LEN + EVENT_ID_AND_FLAGS_LEN,
+                    bytes.len(),
+                    "segmentation_descriptor header",
+                ),
             ));
         }
         let (eid_bytes, rest) = body
             .split_first_chunk::<SEGMENTATION_EVENT_ID_LEN>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: HEADER_LEN + EVENT_ID_AND_FLAGS_LEN,
-                    have: bytes.len(),
-                    what: "segmentation_descriptor header",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    HEADER_LEN + EVENT_ID_AND_FLAGS_LEN,
+                    bytes.len(),
+                    "segmentation_descriptor header",
+                ),
             ))?;
         let segmentation_event_id = u32::from_be_bytes(*eid_bytes);
         let b = rest[0];
@@ -297,11 +297,11 @@ impl<'a> Parse<'a> for SegmentationDescriptor<'a> {
 
         if body.len() < SEGMENTATION_HEADER_LEN {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: HEADER_LEN + SEGMENTATION_HEADER_LEN,
-                    have: bytes.len(),
-                    what: "segmentation_descriptor flags",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    HEADER_LEN + SEGMENTATION_HEADER_LEN,
+                    bytes.len(),
+                    "segmentation_descriptor flags",
+                ),
             ));
         }
         let flags = body[FLAGS_OFFSET];
@@ -323,11 +323,11 @@ impl<'a> Parse<'a> for SegmentationDescriptor<'a> {
         if !out.program_segmentation_flag {
             if body.len() < pos + 1 {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: HEADER_LEN + pos + 1,
-                        have: bytes.len(),
-                        what: "segmentation_descriptor component_count",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        HEADER_LEN + pos + 1,
+                        bytes.len(),
+                        "segmentation_descriptor component_count",
+                    ),
                 ));
             }
             let count = body[pos] as usize;
@@ -335,11 +335,11 @@ impl<'a> Parse<'a> for SegmentationDescriptor<'a> {
             for _ in 0..count {
                 if body.len() < pos + COMPONENT_LEN {
                     return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: HEADER_LEN + pos + COMPONENT_LEN,
-                            have: bytes.len(),
-                            what: "segmentation_descriptor component",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            HEADER_LEN + pos + COMPONENT_LEN,
+                            bytes.len(),
+                            "segmentation_descriptor component",
+                        ),
                     ));
                 }
                 let component_tag = body[pos + COMPONENT_TAG_OFFSET];
@@ -363,11 +363,11 @@ impl<'a> Parse<'a> for SegmentationDescriptor<'a> {
         if duration_flag {
             if body.len() < pos + DURATION_LEN {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: HEADER_LEN + pos + DURATION_LEN,
-                        have: bytes.len(),
-                        what: "segmentation_descriptor segmentation_duration",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        HEADER_LEN + pos + DURATION_LEN,
+                        bytes.len(),
+                        "segmentation_descriptor segmentation_duration",
+                    ),
                 ));
             }
             let d = (u64::from(body[pos + DURATION_TOP_OFFSET]) << DURATION_TOP_SHIFT)
@@ -382,11 +382,11 @@ impl<'a> Parse<'a> for SegmentationDescriptor<'a> {
         // segmentation_upid_type (1) + segmentation_upid_length (1).
         if body.len() < pos + UPID_HEADER_LEN {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: HEADER_LEN + pos + UPID_HEADER_LEN,
-                    have: bytes.len(),
-                    what: "segmentation_descriptor upid header",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    HEADER_LEN + pos + UPID_HEADER_LEN,
+                    bytes.len(),
+                    "segmentation_descriptor upid header",
+                ),
             ));
         }
         out.segmentation_upid_type =
@@ -406,11 +406,11 @@ impl<'a> Parse<'a> for SegmentationDescriptor<'a> {
         // segmentation_type_id (1) + segment_num (1) + segments_expected (1).
         if body.len() < pos + TYPE_SEGMENT_LEN {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: HEADER_LEN + pos + TYPE_SEGMENT_LEN,
-                    have: bytes.len(),
-                    what: "segmentation_descriptor type/segment",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    HEADER_LEN + pos + TYPE_SEGMENT_LEN,
+                    bytes.len(),
+                    "segmentation_descriptor type/segment",
+                ),
             ));
         }
         out.segmentation_type_id =
@@ -480,11 +480,11 @@ impl<'a> SegmentationDescriptor<'a> {
             bytes
                 .split_first_chunk::<MPU_FORMAT_IDENTIFIER_LEN>()
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: MPU_FORMAT_IDENTIFIER_LEN,
-                        have: bytes.len(),
-                        what: "MPU() format_identifier",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        MPU_FORMAT_IDENTIFIER_LEN,
+                        bytes.len(),
+                        "MPU() format_identifier",
+                    ),
                 ))
                 .map(|(fi_bytes, private_data)| Mpu {
                     format_identifier: u32::from_be_bytes(*fi_bytes),
@@ -510,11 +510,11 @@ impl<'a> SegmentationDescriptor<'a> {
         while pos < bytes.len() {
             if bytes.len() - pos < MID_ENTRY_HEADER_LEN {
                 return Some(Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + MID_ENTRY_HEADER_LEN,
-                        have: bytes.len(),
-                        what: "MID() entry header",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + MID_ENTRY_HEADER_LEN,
+                        bytes.len(),
+                        "MID() entry header",
+                    ),
                 )));
             }
             let upid_type = SegmentationUpidType::from_u8(bytes[pos]);
@@ -546,11 +546,13 @@ impl Serialize for SegmentationDescriptor<'_> {
         need_out(buf, need, "SegmentationDescriptor")?;
         let body_len = self.body_len();
         if body_len + CUEI_LEN > u8::MAX as usize {
-            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field: "segmentation_descriptor.descriptor_length",
-                value: (body_len + CUEI_LEN) as u64,
-                max: u64::from(u8::MAX),
-            }));
+            return Err(Error::FieldOverflow(
+                broadcast_core::error::FieldOverflow::new(
+                    "segmentation_descriptor.descriptor_length",
+                    (body_len + CUEI_LEN) as u64,
+                    u64::from(u8::MAX),
+                ),
+            ));
         }
         header::write_header(buf, TAG, self.identifier, body_len)?;
         let mut pos = HEADER_LEN;
@@ -597,11 +599,13 @@ impl Serialize for SegmentationDescriptor<'_> {
             for c in &self.components {
                 buf[pos] = c.component_tag;
                 if c.pts_offset > crate::time::PTS_MAX {
-                    return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                        field: "segmentation_descriptor.component.pts_offset",
-                        value: c.pts_offset,
-                        max: crate::time::PTS_MAX,
-                    }));
+                    return Err(Error::FieldOverflow(
+                        broadcast_core::error::FieldOverflow::new(
+                            "segmentation_descriptor.component.pts_offset",
+                            c.pts_offset,
+                            crate::time::PTS_MAX,
+                        ),
+                    ));
                 }
                 let o = c.pts_offset;
                 // 7 reserved bits = 1, then top pts_offset bit.
@@ -617,11 +621,13 @@ impl Serialize for SegmentationDescriptor<'_> {
 
         if let Some(d) = self.segmentation_duration {
             if d > crate::time::DURATION_40_MAX {
-                return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                    field: "segmentation_descriptor.segmentation_duration",
-                    value: d,
-                    max: crate::time::DURATION_40_MAX,
-                }));
+                return Err(Error::FieldOverflow(
+                    broadcast_core::error::FieldOverflow::new(
+                        "segmentation_descriptor.segmentation_duration",
+                        d,
+                        crate::time::DURATION_40_MAX,
+                    ),
+                ));
             }
             buf[pos + DURATION_TOP_OFFSET] = (d >> DURATION_TOP_SHIFT) as u8;
             buf[pos + DURATION_HIGH_OFFSET] = (d >> DURATION_HIGH_SHIFT) as u8;
@@ -647,11 +653,13 @@ impl Serialize for SegmentationDescriptor<'_> {
 
         if let Some(sub_segments) = self.sub_segments {
             if !self.segmentation_type_id.has_sub_segments() {
-                return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                    field: "segmentation_descriptor.sub_segments",
-                    value: u64::from(self.segmentation_type_id.to_u8()),
-                    reason: "segmentation_type_id is not one that carries sub_segment_num and sub_segments_expected (Table 23)",
-                }));
+                return Err(Error::InvalidValue(
+                    broadcast_core::error::InvalidValue::new(
+                        "segmentation_descriptor.sub_segments",
+                        u64::from(self.segmentation_type_id.to_u8()),
+                        "segmentation_type_id is not one that carries sub_segment_num and sub_segments_expected (Table 23)",
+                    ),
+                ));
             }
             buf[pos] = sub_segments.sub_segment_num;
             buf[pos + 1] = sub_segments.sub_segments_expected;
@@ -865,11 +873,11 @@ mod tests {
         assert_eq!(
             d.try_to_bytes().err(),
             Some(crate::error::Error::FieldOverflow(
-                broadcast_core::error::FieldOverflow {
-                    field: "segmentation_descriptor.component.pts_offset",
-                    value: 1u64 << 33,
-                    max: crate::time::PTS_MAX
-                }
+                broadcast_core::error::FieldOverflow::new(
+                    "segmentation_descriptor.component.pts_offset",
+                    1u64 << 33,
+                    crate::time::PTS_MAX
+                )
             ))
         );
     }
@@ -890,11 +898,11 @@ mod tests {
         assert_eq!(
             d.try_to_bytes().err(),
             Some(crate::error::Error::FieldOverflow(
-                broadcast_core::error::FieldOverflow {
-                    field: "segmentation_descriptor.segmentation_duration",
-                    value: 1u64 << 40,
-                    max: crate::time::DURATION_40_MAX
-                }
+                broadcast_core::error::FieldOverflow::new(
+                    "segmentation_descriptor.segmentation_duration",
+                    1u64 << 40,
+                    crate::time::DURATION_40_MAX
+                )
             ))
         );
     }

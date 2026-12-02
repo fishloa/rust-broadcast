@@ -42,11 +42,11 @@ impl<'a> Parse<'a> for ScheduleComponentMode {
         let count = bytes.len() / ENTRY_LEN;
         if !bytes.len().is_multiple_of(ENTRY_LEN) {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: (count + 1) * ENTRY_LEN,
-                    have: bytes.len(),
-                    what: "schedule_component_mode data",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    (count + 1) * ENTRY_LEN,
+                    bytes.len(),
+                    "schedule_component_mode data",
+                ),
             ));
         }
         let mut components = Vec::with_capacity(count);

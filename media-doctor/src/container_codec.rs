@@ -61,10 +61,10 @@ use alloc::collections::BTreeMap;
 
 use broadcast_bitstream::iter_length_prefixed_nals_with;
 use broadcast_core::Parse;
+use broadcast_core::ids::TrackId;
 use isobmff::init_segment::{MovieBox, SampleEntryVariant, StblChild};
 #[cfg(all(test, feature = "std"))]
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
-use transmux::TrackId;
 #[cfg(any(test, feature = "test-support"))]
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig};
 use transmux::{CodecConfig, DemuxEvent, Sample, TrackSpec};
@@ -202,7 +202,7 @@ fn check_hevc_sample_entries(moov: &[u8], report: &mut Report) {
                 for array in entry.config.config.unpermitted_arrays() {
                     report.push(Finding::new(
                         Severity::Warning,
-                        Location::at_track(0, track_id.into()),
+                        Location::at_track(0, track_id),
                         "hvcc-array-nal-type",
                         alloc::format!(
                             "{name} hvcC on track {track_id} carries an array of NAL_unit_type {}, \
@@ -215,7 +215,7 @@ fn check_hevc_sample_entries(moov: &[u8], report: &mut Report) {
                 for array in entry.array_completeness_violations() {
                     report.push(Finding::new(
                         Severity::Warning,
-                        Location::at_track(0, track_id.into()),
+                        Location::at_track(0, track_id),
                         "hvc1-array-completeness",
                         alloc::format!(
                             "hvc1 hvcC on track {track_id} has array_completeness {} on the \

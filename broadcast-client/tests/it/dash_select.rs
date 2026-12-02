@@ -9,12 +9,12 @@ use crate::support::dash_sim;
 use url::Url;
 
 use broadcast_client::{Config, Error, Event, Session, Status};
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
 use dash_common::loopback::{Origin, oracle};
 use dash_common::world::World;
 use dash_sim::{Backend, DashSim, Logged, SEC, StaticBackend};
 use hls_runtime::client::MasterSelection;
-use transmux::TrackId;
 
 /// The harness's microsecond clock as the session's `now`.
 fn ts(us: u64) -> Instant {
