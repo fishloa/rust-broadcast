@@ -141,12 +141,20 @@ pub struct SrtCallerConfig {
     pub handshake_max_retries: u32,
     /// The ARQ receiver's and sender's bounds.
     pub arq: srt_runtime::arq::ArqBounds,
+    /// The socket options for the datagram socket the host opens
+    /// ([`crate::Action::UdpConnect`] carries them): `SO_RCVBUF` and the
+    /// reuse flags. Required: [`UdpOptions::new`] is the explicit "leave every
+    /// option at the system's value". A receive buffer smaller than the
+    /// longest burst the host can be late reading drops datagrams in the
+    /// kernel before the session sees them.
+    pub udp: broadcast_net::net::UdpOptions,
 }
 
 impl SrtCallerConfig {
-    /// A clear connection with the caller's `timings`, no stream id and no entropy seed.
+    /// A clear connection with the caller's `timings` and socket options
+    /// `udp`, no stream id and no entropy seed.
     #[must_use]
-    pub fn new(timings: crate::bounds::SrtTimings) -> Self {
+    pub fn new(timings: crate::bounds::SrtTimings, udp: broadcast_net::net::UdpOptions) -> Self {
         Self {
             latency: timings.latency,
             stream_id: None,
@@ -159,6 +167,7 @@ impl SrtCallerConfig {
             handshake_retransmit_after: timings.handshake_retransmit_after,
             handshake_max_retries: timings.handshake_max_retries,
             arq: timings.arq,
+            udp,
         }
     }
 

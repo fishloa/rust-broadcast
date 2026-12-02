@@ -128,6 +128,7 @@ fn parse_outputs(cli: &Cli) -> Result<Vec<OutputKind>> {
     };
     for url in &cli.srt_push {
         out.push(OutputKind::SrtPush {
+            socket: multimux::config::UdpSocketSpec::default(),
             url: url.clone(),
             format: None,
             reconnect: None,

@@ -84,7 +84,7 @@ crypto = ["dep:aes", "dep:ctr", "dep:aes-kw", "dep:pbkdf2", "dep:hmac", "dep:sha
 # `tokio` enables the real-socket async UDP adapter over the sans-IO SRT
 # engines (handshake, ARQ, TSBPD, LiveCC). Implies `std`. Only available on
 # hosted targets — the `no_std` packet-codec core stays clean without it.
-tokio = ["dep:tokio", "dep:getrandom", "dep:bytes", "dep:tokio-util", "std", "link"]
+tokio = ["broadcast-net/socket2", "dep:tokio", "dep:getrandom", "dep:bytes", "dep:tokio-util", "std", "link"]
 # `link` adds the sans-IO `link` module (one connection driven by datagrams + the caller's
 # clock), the caller's seed-derived identifiers needing one digest.
 link = ["dep:sha2", "crypto"]

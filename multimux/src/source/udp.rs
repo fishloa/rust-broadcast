@@ -2,7 +2,7 @@
 //! ([`crate::source::rtp_udp`], [`crate::source::ts_udp`]): bind a socket
 //! with the workspace's one socket-option type,
 //! [`broadcast_net::net::UdpOptions`], and optionally join a multicast
-//! group. The option list itself is applied by `dvb-stream`'s `bind_udp`, the
+//! group. The option list itself is applied by `broadcast_net::udp_bind::bind_udp`, the
 //! workspace's single UDP bind (issue #2374), so multimux's UDP, RTP-UDP,
 //! TS-UDP and broadcast-client's hosts cannot drift apart (issue #663 P3a;
 //! SP1.6 made `SO_RCVBUF`/`SO_REUSEADDR` and the multicast interface real
@@ -133,7 +133,7 @@ pub fn bind_options(
 
 /// Binds a UDP socket to `addr` (`host:port`), applying `options` and joining
 /// `multicast_group` (if given), through the workspace's one datagram bind
-/// (`dvb_stream::udp::bind_udp`).
+/// (`broadcast_net::udp_bind::bind_udp`).
 ///
 /// See [`bind_options`] for what `addr` and `multicast_group` are.
 ///
@@ -151,12 +151,13 @@ pub async fn bind_udp(
     })?;
     let options = bind_options(addr, multicast_group, &options)?;
     let wanted_recv = options.recv_buffer_bytes;
-    let std_socket =
-        dvb_stream::udp::bind_udp(bind_addr, &options).map_err(|e| MultimuxError::Connect {
+    let std_socket = broadcast_net::udp_bind::bind_udp(bind_addr, &options).map_err(|e| {
+        MultimuxError::Connect {
             reason: format!("udp bind {addr}: {e}"),
-        })?;
+        }
+    })?;
     if let Some(requested) = wanted_recv {
-        match dvb_stream::udp::recv_buffer_size(&std_socket) {
+        match broadcast_net::udp_bind::recv_buffer_size(&std_socket) {
             Ok(actual) if actual < usize::try_from(requested.get()).unwrap_or(usize::MAX) => {
                 tracing::debug!(requested, actual, "SO_RCVBUF clamped by the kernel")
             }

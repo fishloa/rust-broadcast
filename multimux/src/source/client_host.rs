@@ -395,39 +395,36 @@ impl SessionStep {
                     addr,
                     options,
                 } => {
-                    // The route's own socket options are the base when the
-                    // session leaves a value unset (the receive-buffer default
-                    // and any configured reuse); the session's join is the
-                    // route's when the route configured one.
-                    let mut merged = self.udp.options.clone();
-                    if options.recv_buffer_bytes.is_some() {
-                        merged.recv_buffer_bytes = options.recv_buffer_bytes;
-                    }
-                    merged.reuse_address |= options.reuse_address;
-                    merged.reuse_port |= options.reuse_port;
-                    if let Some(join) = options.join {
-                        merged = merged.with_join(join);
-                    }
+                    let merged = self.udp.merged(options);
                     let socket = self.udp.bind(addr, merged).await?;
                     self.register_socket(conn, socket);
                     self.session.on_connected(conn);
                 }
                 Action::UdpConnect {
-                    conn, host, port, ..
-                } => match connect_udp(&host.to_string(), port).await {
-                    Ok(socket) => {
-                        self.register_socket(conn, socket);
-                        self.session.on_connected(conn);
+                    conn,
+                    host,
+                    port,
+                    options,
+                } => {
+                    let outcome = self
+                        .udp
+                        .connect(&host.to_string(), port, self.udp.merged(options))
+                        .await;
+                    match outcome {
+                        Ok(socket) => {
+                            self.register_socket(conn, socket);
+                            self.session.on_connected(conn);
+                        }
+                        Err(e) => {
+                            self.transport_error = Some(e.to_string());
+                            self.session.on_closed(
+                                conn,
+                                Some(TransportError::other(e.to_string())),
+                                self.now(),
+                            );
+                        }
                     }
-                    Err(e) => {
-                        self.transport_error = Some(e.to_string());
-                        self.session.on_closed(
-                            conn,
-                            Some(TransportError::other(e.to_string())),
-                            self.now(),
-                        );
-                    }
-                },
+                }
                 Action::TcpConnect {
                     conn,
                     host,
@@ -821,6 +818,52 @@ pub(crate) struct UdpHost {
 }
 
 impl UdpHost {
+    /// The route's own socket options are the base when the session leaves a
+    /// value unset (the receive-buffer default and any configured reuse); the
+    /// session's join is the route's when the route configured one.
+    fn merged(&self, options: broadcast_net::net::UdpOptions) -> broadcast_net::net::UdpOptions {
+        let mut merged = self.options.clone();
+        if options.recv_buffer_bytes.is_some() {
+            merged.recv_buffer_bytes = options.recv_buffer_bytes;
+        }
+        merged.reuse_address |= options.reuse_address;
+        merged.reuse_port |= options.reuse_port;
+        if let Some(join) = options.join {
+            merged = merged.with_join(join);
+        }
+        merged
+    }
+
+    async fn connect(
+        &self,
+        host: &str,
+        port: u16,
+        options: broadcast_net::net::UdpOptions,
+    ) -> Result<UdpSocket, MultimuxError> {
+        let peer = tokio::net::lookup_host((host, port))
+            .await
+            .map_err(|e| MultimuxError::Connect {
+                reason: format!("udp resolve {host}: {e}"),
+            })?
+            .next()
+            .ok_or_else(|| MultimuxError::Connect {
+                reason: format!("udp resolve {host}: no address"),
+            })?;
+        let local: std::net::SocketAddr = if peer.is_ipv6() {
+            (std::net::Ipv6Addr::UNSPECIFIED, 0).into()
+        } else {
+            (std::net::Ipv4Addr::UNSPECIFIED, 0).into()
+        };
+        let socket = crate::source::udp::bind_udp(&local.to_string(), None, options).await?;
+        socket
+            .connect(peer)
+            .await
+            .map_err(|e| MultimuxError::Connect {
+                reason: format!("udp connect {peer}: {e}"),
+            })?;
+        Ok(socket)
+    }
+
     async fn bind(
         &mut self,
         addr: std::net::SocketAddr,
@@ -869,23 +912,6 @@ async fn receive(socket: std::sync::Arc<UdpSocket>, conn: ConnId, tx: mpsc::Send
             return;
         }
     }
-}
-
-async fn connect_udp(host: &str, port: u16) -> std::io::Result<UdpSocket> {
-    let peer = tokio::net::lookup_host((host, port))
-        .await?
-        .next()
-        .ok_or_else(|| {
-            std::io::Error::new(std::io::ErrorKind::NotFound, format!("{host}: no address"))
-        })?;
-    let local: std::net::SocketAddr = if peer.is_ipv6() {
-        (std::net::Ipv6Addr::UNSPECIFIED, 0).into()
-    } else {
-        (std::net::Ipv4Addr::UNSPECIFIED, 0).into()
-    };
-    let socket = UdpSocket::bind(local).await?;
-    socket.connect(peer).await?;
-    Ok(socket)
 }
 
 type BoxedRead = Box<dyn AsyncRead + Send + Unpin>;

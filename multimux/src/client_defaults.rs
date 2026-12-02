@@ -544,21 +544,24 @@ pub fn udp_config() -> UdpConfig {
 }
 
 pub fn srt_caller_config() -> SrtCallerConfig {
-    SrtCallerConfig::new(broadcast_client::bounds::SrtTimings {
-        latency: DEFAULT_LATENCY,
-        timeouts: Timeouts::new(
-            DEFAULT_SRT_CONNECT_TIMEOUT,
-            DEFAULT_HANDSHAKE_TIMEOUT,
-            DEFAULT_PEER_IDLE_TIMEOUT,
-            DEFAULT_SRT_WRITE_TIMEOUT,
-        ),
-        cadence: DEFAULT_CADENCE,
-        mtu: SRT_MTU,
-        max_flow_window_size: SRT_FLOW_WINDOW,
-        handshake_retransmit_after: SRT_HANDSHAKE_RETRANSMIT_AFTER,
-        handshake_max_retries: SRT_HANDSHAKE_MAX_RETRIES,
-        arq: SRT_ARQ_BOUNDS,
-    })
+    SrtCallerConfig::new(
+        broadcast_client::bounds::SrtTimings {
+            latency: DEFAULT_LATENCY,
+            timeouts: Timeouts::new(
+                DEFAULT_SRT_CONNECT_TIMEOUT,
+                DEFAULT_HANDSHAKE_TIMEOUT,
+                DEFAULT_PEER_IDLE_TIMEOUT,
+                DEFAULT_SRT_WRITE_TIMEOUT,
+            ),
+            cadence: DEFAULT_CADENCE,
+            mtu: SRT_MTU,
+            max_flow_window_size: SRT_FLOW_WINDOW,
+            handshake_retransmit_after: SRT_HANDSHAKE_RETRANSMIT_AFTER,
+            handshake_max_retries: SRT_HANDSHAKE_MAX_RETRIES,
+            arq: SRT_ARQ_BOUNDS,
+        },
+        broadcast_net::net::UdpOptions::new(),
+    )
 }
 
 pub fn config() -> Config {

@@ -20,6 +20,8 @@ pub mod range;
 pub mod range_request;
 pub mod span_conv;
 pub mod timeouts;
+#[cfg(feature = "socket2")]
+pub mod udp_bind;
 #[cfg(feature = "url")]
 pub mod url_ref;
 pub mod weighted_queue;

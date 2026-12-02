@@ -119,6 +119,10 @@ mod io_support {
     }
 
     pub fn socket_config() -> SrtSocketConfig {
-        SrtSocketConfig::new(crate::without_tlpktdrop(), io_config())
+        SrtSocketConfig::new(
+            crate::without_tlpktdrop(),
+            io_config(),
+            broadcast_net::net::UdpOptions::new(),
+        )
     }
 }

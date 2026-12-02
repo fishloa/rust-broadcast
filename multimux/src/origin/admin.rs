@@ -531,7 +531,7 @@ impl RouteRegistry {
             push_handles: Vec::new(),
         });
 
-        let mut push_handles = super::spawn_push_outputs(route, guarded.store(), &push_cancel);
+        let mut push_handles = super::spawn_push_outputs(route, guarded.store(), &push_cancel)?;
         // Audit run 7, W6: the startup path (`Server`) spawns
         // WHEP egress here too, but this admin path never did — so with the
         // admin API enabled (every startup route goes through `add_route`)

@@ -340,6 +340,16 @@ pub enum InputSpec {
         #[serde(default)]
         #[serde(with = "latency_ms")]
         latency: Option<Duration>,
+        /// Socket options for the route's UDP socket, as sibling keys on the
+        /// input (`recv_buffer_bytes`, `reuse_address`, `reuse_port`; see
+        /// [`UdpSocketSpec`]). Omitted keeps every option at the system's
+        /// value. `multicast_interface` is refused: SRT does not join a group.
+        /// A live link at broadcast bitrates needs `recv_buffer_bytes` sized
+        /// for the longest burst the process can be late reading, and the
+        /// kernel may grant less than asked (the startup log line names the
+        /// granted size).
+        #[serde(default, flatten)]
+        socket: UdpSocketSpec,
     },
     /// External input scheme resolved at runtime via
     /// [`crate::registry::SchemeRegistry`]. `type_tag` selects the registered
@@ -380,7 +390,7 @@ pub enum InputSpec {
 /// [`InputSpec::Rtp`]/[`InputSpec::TsUdp`] so they are set as sibling keys on
 /// the input object. All optional; the defaults are the pre-SP1.6 behaviour
 /// except for the receive buffer, which is only requested when set.
-#[derive(Clone, Deserialize, PartialEq, Default)]
+#[derive(Clone, Deserialize, serde::Serialize, PartialEq, Default)]
 #[non_exhaustive]
 pub struct UdpSocketSpec {
     /// Requested `SO_RCVBUF` in bytes (a request: the kernel may clamp or
@@ -452,6 +462,31 @@ impl UdpSocketSpec {
     /// [`MultimuxError::ConfigInvalid`] when the interface is written like an
     /// IPv4 address or an index but is neither.
     pub(crate) fn to_bind_options(&self) -> Result<broadcast_net::net::UdpOptions> {
+        self.to_options(ConfigField::RoutesInputRecvBufferBytes)
+    }
+
+    /// The socket options of an SRT socket: [`Self::to_bind_options`] minus
+    /// the multicast join, which SRT has no use for and so refuses. `field`
+    /// names the receive-buffer key in an error.
+    ///
+    /// # Errors
+    ///
+    /// [`MultimuxError::ConfigInvalid`] for an unusable receive buffer, or for
+    /// a `multicast_interface`.
+    pub(crate) fn to_srt_options(
+        &self,
+        field: ConfigField,
+    ) -> Result<broadcast_net::net::UdpOptions> {
+        if self.multicast_interface.is_some() {
+            return Err(MultimuxError::ConfigInvalid {
+                field: ConfigField::RoutesInputMulticastInterface,
+                reason: "an SRT socket does not join a multicast group".into(),
+            });
+        }
+        self.to_options(field)
+    }
+
+    fn to_options(&self, field: ConfigField) -> Result<broadcast_net::net::UdpOptions> {
         let mut options = broadcast_net::net::UdpOptions::new()
             .with_reuse_address(self.reuse_address)
             .with_reuse_port(self.reuse_port);
@@ -460,7 +495,7 @@ impl UdpSocketSpec {
                 .ok()
                 .and_then(NonZeroU32::new)
                 .ok_or_else(|| MultimuxError::ConfigInvalid {
-                    field: ConfigField::RoutesInputRecvBufferBytes,
+                    field,
                     reason: "must be between 1 and 4294967295".into(),
                 })?;
             options = options.with_recv_buffer_bytes(bytes);
@@ -1252,12 +1287,14 @@ impl std::fmt::Debug for InputSpec {
                 remote,
                 stream_id,
                 latency,
+                socket,
             } => f
                 .debug_struct("Srt")
                 .field("listen", listen)
                 .field("remote", remote)
                 .field("stream_id", stream_id)
                 .field("latency", latency)
+                .field("socket", socket)
                 .finish(),
             InputSpec::Custom { type_tag, .. } => f
                 .debug_struct("Custom")
@@ -1386,18 +1423,26 @@ impl InputSpec {
                 }
                 Ok(())
             }
-            InputSpec::Srt { listen, remote, .. } => match (listen, remote) {
-                (Some(_), Some(_)) => Err(MultimuxError::ConfigInvalid {
-                    field: ConfigField::RoutesInputListen,
-                    reason: "exactly one of listen/remote must be set, got both".into(),
-                }),
-                (None, None) => Err(MultimuxError::ConfigInvalid {
-                    field: ConfigField::RoutesInputListen,
-                    reason: "exactly one of listen/remote must be set, got neither".into(),
-                }),
-                (Some(listen), None) => validate_listen_addr(listen),
-                (None, Some(remote)) => validate_host_port(remote),
-            },
+            InputSpec::Srt {
+                listen,
+                remote,
+                socket,
+                ..
+            } => {
+                socket.to_srt_options(ConfigField::RoutesInputRecvBufferBytes)?;
+                match (listen, remote) {
+                    (Some(_), Some(_)) => Err(MultimuxError::ConfigInvalid {
+                        field: ConfigField::RoutesInputListen,
+                        reason: "exactly one of listen/remote must be set, got both".into(),
+                    }),
+                    (None, None) => Err(MultimuxError::ConfigInvalid {
+                        field: ConfigField::RoutesInputListen,
+                        reason: "exactly one of listen/remote must be set, got neither".into(),
+                    }),
+                    (Some(listen), None) => validate_listen_addr(listen),
+                    (None, Some(remote)) => validate_host_port(remote),
+                }
+            }
             // Always structurally valid: the registered factory (resolved at
             // `crate::Server` time, not here) validates
             // `params` itself.
@@ -2256,7 +2301,8 @@ impl Route {
         // bad host/port/query surfaces as a config error (also on admin
         // add/reload), not when the push task first dials.
         for kind in &self.outputs {
-            if let OutputKind::SrtPush { url, .. } = kind {
+            if let OutputKind::SrtPush { url, socket, .. } = kind {
+                socket.to_srt_options(ConfigField::RoutesOutputsRecvBufferBytes)?;
                 crate::push::validate_srt_url(url).map_err(|reason| {
                     MultimuxError::ConfigInvalid {
                         field: ConfigField::RoutesOutputsUrl,
@@ -4277,6 +4323,7 @@ mod tests {
                     auth: None,
                 },
                 outputs: vec![OutputKind::SrtPush {
+                    socket: UdpSocketSpec::default(),
                     url: url.to_string(),
                     format: None,
                     reconnect: None,
@@ -4425,6 +4472,7 @@ mod tests {
         // The same policy is validated on SrtPush and RtspPush outputs too.
         for kind in [
             OutputKind::SrtPush {
+                socket: UdpSocketSpec::default(),
                 url: "srt://h:9000".into(),
                 format: None,
                 reconnect: Some(rp(&[0, 1_000], 30_000)),
@@ -6564,6 +6612,7 @@ mod tests {
 
     fn srt_input(listen: Option<&str>, remote: Option<&str>) -> InputSpec {
         InputSpec::Srt {
+            socket: UdpSocketSpec::default(),
             listen: listen.map(str::to_string),
             remote: remote.map(str::to_string),
             stream_id: None,

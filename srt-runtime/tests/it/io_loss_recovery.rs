@@ -115,7 +115,11 @@ async fn loss_recovery_through_io_layer() {
         let listener_config = crate::without_tlpktdrop();
         let mut listener = SrtListener::bind(
             listener_bind_addr,
-            SrtSocketConfig::new(listener_config, crate::io_support::io_config()),
+            SrtSocketConfig::new(
+                listener_config,
+                crate::io_support::io_config(),
+                broadcast_net::net::UdpOptions::new(),
+            ),
         )
         .await
         .expect("listener bind");
@@ -146,7 +150,11 @@ async fn loss_recovery_through_io_layer() {
         let jh = tokio::spawn(async move { listener.accept().await.expect("listener accept") });
         let mut caller = SrtSocket::connect(
             relay_addr,
-            SrtSocketConfig::new(caller_config, crate::io_support::io_config()),
+            SrtSocketConfig::new(
+                caller_config,
+                crate::io_support::io_config(),
+                broadcast_net::net::UdpOptions::new(),
+            ),
         )
         .await
         .expect("caller connect");
