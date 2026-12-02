@@ -12,7 +12,7 @@ pub const VIDEO_TIMEBASE_HZ: i64 = 90_000;
 
 pub fn codec_of(path: &Path, stream: &str) -> String {
     let out = output_bounded(
-        Command::new("ffprobe")
+        Command::new(test_fixtures::process::tool("ffprobe"))
             .args(["-v", "error", "-select_streams", stream])
             .args(["-show_entries", "stream=codec_name", "-of", "csv=p=0"])
             .arg(path),
@@ -29,7 +29,7 @@ pub fn codec_of(path: &Path, stream: &str) -> String {
 
 pub fn packets(path: &Path, stream: &str) -> Vec<(i64, i64)> {
     let out = output_bounded(
-        Command::new("ffprobe")
+        Command::new(test_fixtures::process::tool("ffprobe"))
             .args(["-v", "error", "-select_streams", stream])
             .args(["-show_entries", "packet=pts,dts", "-of", "csv=p=0"])
             .arg(path),
@@ -54,7 +54,7 @@ pub fn span(packets: &[(i64, i64)]) -> i64 {
 
 pub fn assert_decodes_a_keyframe(path: &Path) {
     let decode = output_bounded(
-        Command::new("ffmpeg")
+        Command::new(test_fixtures::process::tool("ffmpeg"))
             .args(["-v", "error", "-i"])
             .arg(path)
             .args(["-map", "0:v:0", "-frames:v", "1", "-f", "null", "-"]),

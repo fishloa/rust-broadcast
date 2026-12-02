@@ -334,7 +334,7 @@ fn ffprobe_times(path: &std::path::Path, stream: &str, field: &str) -> Option<Ve
         eprintln!("skipping: ffprobe is not on PATH");
         return None;
     }
-    let mut command = std::process::Command::new("ffprobe");
+    let mut command = std::process::Command::new(test_fixtures::process::tool("ffprobe"));
     command.args([
         "-v",
         "error",

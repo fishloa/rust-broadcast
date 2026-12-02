@@ -152,7 +152,7 @@ async fn p5_init_carries_dvh1_and_dvcc_and_p81_carries_hvc1_and_dvvc() {
 }
 
 fn ffprobe_streams(file: &std::path::Path) -> String {
-    let out = std::process::Command::new("ffprobe")
+    let out = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
         .args([
             "-v",
             "error",

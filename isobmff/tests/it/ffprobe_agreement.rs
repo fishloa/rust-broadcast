@@ -141,7 +141,7 @@ fn our_samples(bytes: &[u8]) -> Result<usize, String> {
 
 /// Packets `ffprobe -show_packets` finds in the file at `path`.
 fn ffprobe_packets(path: &Path) -> usize {
-    let mut command = Command::new("ffprobe");
+    let mut command = Command::new(test_fixtures::process::tool("ffprobe"));
     command.args([
         "-v",
         "error",

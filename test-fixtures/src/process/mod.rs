@@ -20,6 +20,7 @@
 //! dev-dependency on it never appears in a published manifest.
 
 use std::collections::hash_map::RandomState;
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::hash::{BuildHasher, Hasher};
 use std::io;
@@ -94,11 +95,56 @@ impl Drop for KillOnDrop {
     }
 }
 
-/// Whether `tool arg` runs and exits successfully (`ffprobe -version`,
-/// `mediastreamvalidator --version`).
+/// Prefix of the per-tool environment variable [`tool`] reads.
+pub const TOOL_ENV_PREFIX: &str = "RUST_BROADCAST_";
+
+/// The environment variable that selects `name`: `RUST_BROADCAST_` and the
+/// upper-cased name with `-` as `_` (`ffprobe` -> `RUST_BROADCAST_FFPROBE`,
+/// `srt-live-transmit` -> `RUST_BROADCAST_SRT_LIVE_TRANSMIT`).
 #[must_use]
-pub fn tool_available(tool: &str, arg: &str) -> bool {
-    Command::new(tool)
+pub fn tool_env_name(name: &str) -> String {
+    let suffix: String = name
+        .chars()
+        .map(|c| {
+            if c == '-' {
+                '_'
+            } else {
+                c.to_ascii_uppercase()
+            }
+        })
+        .collect();
+    format!("{TOOL_ENV_PREFIX}{suffix}")
+}
+
+/// The program to run for the outside tool `name`: the value of
+/// [`tool_env_name`] when set and not empty, else `name` itself (looked up on
+/// `PATH`). Every test that shells out to an oracle tool names it through
+/// here (a workspace guard bans a direct `Command::new("ffmpeg")`), so one
+/// machine can hold two builds of a tool and say which test gets which.
+#[must_use]
+pub fn tool(name: &str) -> OsString {
+    match std::env::var_os(tool_env_name(name)) {
+        Some(value) if !value.is_empty() => value,
+        _ => OsString::from(name),
+    }
+}
+
+/// The file [`tool()`] resolves `name` to: the variable's path when it names
+/// one, else the first `name` found on `PATH`.
+#[must_use]
+pub fn tool_path(name: &str) -> Option<PathBuf> {
+    let program = PathBuf::from(tool(name));
+    if program.components().count() > 1 {
+        return program.is_file().then_some(program);
+    }
+    which(&program.to_string_lossy())
+}
+
+/// Whether `tool arg` runs and exits successfully (`ffprobe -version`,
+/// `mediastreamvalidator --version`). `name` is resolved through [`tool()`].
+#[must_use]
+pub fn tool_available(name: &str, arg: &str) -> bool {
+    Command::new(self::tool(name))
         .arg(arg)
         .output()
         .is_ok_and(|o| o.status.success())
@@ -107,11 +153,145 @@ pub fn tool_available(tool: &str, arg: &str) -> bool {
 /// Like [`tool_available`], but also accepts a tool that prints its version and
 /// exits non-zero (e.g. `srt-live-transmit -version`).
 #[must_use]
-pub fn tool_available_lenient(tool: &str, arg: &str) -> bool {
-    Command::new(tool)
+pub fn tool_available_lenient(name: &str, arg: &str) -> bool {
+    Command::new(self::tool(name))
         .arg(arg)
         .output()
         .is_ok_and(|o| o.status.success() || !o.stdout.is_empty() || !o.stderr.is_empty())
+}
+
+/// Hang guard for the capability probes below.
+const PROBE_DEADLINE: Duration = Duration::from_secs(10);
+
+/// Variable naming the `ffprobe` build that reads DASH (see [`ffprobe_dash`]).
+pub const FFPROBE_DASH_ENV: &str = "RUST_BROADCAST_FFPROBE_DASH";
+/// Variable naming the `ffmpeg` build that publishes WHIP (see [`ffmpeg_whip`]).
+pub const FFMPEG_WHIP_ENV: &str = "RUST_BROADCAST_FFMPEG_WHIP";
+/// Set (to any value) to make a missing [`ffmpeg_whip`] a hard failure.
+pub const REQUIRE_FFMPEG_WHIP: &str = "REQUIRE_FFMPEG_WHIP";
+/// Set (to any value) to make a missing [`ffprobe_dash`] a hard failure.
+pub const REQUIRE_FFPROBE_DASH: &str = "REQUIRE_FFPROBE_DASH";
+
+fn probe_stdout(program: &OsString, arg: &str) -> String {
+    output_bounded(
+        Command::new(program).args(["-hide_banner", arg]),
+        PROBE_DEADLINE,
+    )
+    .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    .unwrap_or_default()
+}
+
+fn capability_candidate(capability_env: &str, name: &str) -> OsString {
+    match std::env::var_os(capability_env) {
+        Some(value) if !value.is_empty() => value,
+        _ => tool(name),
+    }
+}
+
+/// Whether an `ffprobe -demuxers` listing carries a demuxer called `name`.
+#[must_use]
+pub fn lists_demuxer(listing: &str, name: &str) -> bool {
+    listing_has(listing, 'D', name)
+}
+
+/// Whether an `ffmpeg -muxers` listing carries a muxer called `name`.
+#[must_use]
+pub fn lists_muxer(listing: &str, name: &str) -> bool {
+    listing_has(listing, 'E', name)
+}
+
+fn listing_has(listing: &str, flag: char, name: &str) -> bool {
+    listing.lines().any(|line| {
+        let mut words = line.split_whitespace();
+        words.next().is_some_and(|flags| flags.contains(flag))
+            && words
+                .next()
+                .is_some_and(|names| names.split(',').any(|n| n == name))
+    })
+}
+
+/// An `ffprobe` that reads DASH (has the `dash` demuxer, which needs libxml2;
+/// not every build has it): [`FFPROBE_DASH_ENV`] (and then only it: a build the
+/// operator named that lacks the capability is reported, never silently
+/// replaced), else `RUST_BROADCAST_FFPROBE`, else `ffprobe` on `PATH`.
+///
+/// # Errors
+/// The candidate cannot run or has no `dash` demuxer; the text says why.
+pub fn ffprobe_dash() -> Result<OsString, String> {
+    let program = capability_candidate(FFPROBE_DASH_ENV, "ffprobe");
+    if lists_demuxer(&probe_stdout(&program, "-demuxers"), "dash") {
+        Ok(program)
+    } else {
+        Err(format!(
+            "{program:?} has no dash demuxer (or does not run); point {FFPROBE_DASH_ENV} at an ffprobe built with libxml2"
+        ))
+    }
+}
+
+/// How usable an ffmpeg is as a WHIP publisher.
+#[derive(Debug, PartialEq, Eq)]
+pub enum WhipSupport {
+    /// An OpenSSL-only build with the `whip` muxer.
+    Usable,
+    /// No `whip` muxer (FFmpeg before 7.1; the Ubuntu 24.04 package is 6.1).
+    NoMuxer,
+    /// A GnuTLS build: its DTLS certificate key is P-224, which `rtc-dtls`
+    /// cannot verify (issue #4610).
+    NotOpenSsl,
+}
+
+/// Classify an ffmpeg from its `-muxers` and `-buildconf` listings.
+#[must_use]
+pub fn classify_whip(muxers: &str, buildconf: &str) -> WhipSupport {
+    if !lists_muxer(muxers, "whip") {
+        WhipSupport::NoMuxer
+    } else if buildconf.contains("--enable-openssl") && !buildconf.contains("--enable-gnutls") {
+        WhipSupport::Usable
+    } else {
+        WhipSupport::NotOpenSsl
+    }
+}
+
+/// An `ffmpeg` that publishes WHIP and that our DTLS stack can talk to:
+/// [`FFMPEG_WHIP_ENV`], else `RUST_BROADCAST_FFMPEG`, else `ffmpeg` on `PATH`.
+///
+/// # Errors
+/// The candidate has no `whip` muxer or is not built with OpenSSL alone.
+pub fn ffmpeg_whip() -> Result<OsString, String> {
+    let program = capability_candidate(FFMPEG_WHIP_ENV, "ffmpeg");
+    match classify_whip(
+        &probe_stdout(&program, "-muxers"),
+        &probe_stdout(&program, "-buildconf"),
+    ) {
+        WhipSupport::Usable => Ok(program),
+        WhipSupport::NoMuxer => Err(format!(
+            "{program:?} has no whip muxer (added in FFmpeg 7.1); point {FFMPEG_WHIP_ENV} at an OpenSSL-built ffmpeg 7.1 or newer"
+        )),
+        WhipSupport::NotOpenSsl => Err(format!(
+            "{program:?} is not built with OpenSSL alone: a GnuTLS build publishes a P-224 DTLS certificate that cannot be verified; point {FFMPEG_WHIP_ENV} at an OpenSSL build"
+        )),
+    }
+}
+
+/// The gate for a capability lookup ([`ffprobe_dash`], [`ffmpeg_whip`]):
+/// returns the program when found. When it was not, panics if `env_name` or
+/// [`REQUIRE_EXTERNAL_TOOLS`] is set, and otherwise prints `SKIP` with the
+/// reason and returns `None`, so the caller returns.
+///
+/// # Panics
+/// The capability is missing and a require switch is set.
+#[must_use]
+pub fn require_capability(found: Result<OsString, String>, env_name: &str) -> Option<OsString> {
+    let reason = match found {
+        Ok(program) => return Some(program),
+        Err(reason) => reason,
+    };
+    assert!(
+        std::env::var_os(env_name).is_none() && std::env::var_os(REQUIRE_EXTERNAL_TOOLS).is_none(),
+        "{reason}, and {env_name} or {REQUIRE_EXTERNAL_TOOLS} is set"
+    );
+    eprintln!("SKIP: {reason}");
+    None
 }
 
 /// Set (to any value) to make every [`require_tool`] gate a hard failure on a
@@ -132,9 +312,9 @@ pub const REQUIRE_EXTERNAL_TOOLS: &str = "REQUIRE_EXTERNAL_TOOLS";
 /// # Panics
 /// If the tool is absent and a require switch is set.
 #[must_use]
-pub fn require_tool(tool: &str, arg: &str, env_name: &str) -> bool {
-    let present = tool_available(tool, arg);
-    require_tool_probed(present, tool, env_name);
+pub fn require_tool(name: &str, arg: &str, env_name: &str) -> bool {
+    let present = tool_available(name, arg);
+    require_tool_probed(present, name, env_name);
     present
 }
 
@@ -144,9 +324,9 @@ pub fn require_tool(tool: &str, arg: &str, env_name: &str) -> bool {
 /// # Panics
 /// If the tool is absent and a require switch is set.
 #[must_use]
-pub fn require_tool_lenient(tool: &str, arg: &str, env_name: &str) -> bool {
-    let present = tool_available_lenient(tool, arg);
-    require_tool_probed(present, tool, env_name);
+pub fn require_tool_lenient(name: &str, arg: &str, env_name: &str) -> bool {
+    let present = tool_available_lenient(name, arg);
+    require_tool_probed(present, name, env_name);
     present
 }
 
@@ -290,7 +470,61 @@ pub fn free_tcp_port() -> u16 {
 
 #[cfg(test)]
 mod tests {
-    use super::{REQUIRE_EXTERNAL_TOOLS, gate, scratch_dir};
+    use super::{
+        REQUIRE_EXTERNAL_TOOLS, WhipSupport, classify_whip, gate, lists_demuxer, scratch_dir,
+        tool_env_name,
+    };
+
+    const WHIP: &str = " E  whip            WHIP(WebRTC-HTTP ingestion protocol) muxer";
+
+    #[test]
+    fn a_tool_variable_is_the_prefix_and_the_upper_cased_name() {
+        assert_eq!(tool_env_name("ffprobe"), "RUST_BROADCAST_FFPROBE");
+        assert_eq!(
+            tool_env_name("srt-live-transmit"),
+            "RUST_BROADCAST_SRT_LIVE_TRANSMIT"
+        );
+        assert_eq!(tool_env_name("mediamtx"), "RUST_BROADCAST_MEDIAMTX");
+    }
+
+    #[test]
+    fn a_demuxer_listing_is_read_by_flag_and_exact_name() {
+        let listing = " D  dash            Dynamic Adaptive Streaming over HTTP\n D  webm_dash_manifest WebM DASH Manifest\n";
+        assert!(lists_demuxer(listing, "dash"));
+        assert!(!lists_demuxer(
+            " D  webm_dash_manifest WebM DASH Manifest\n",
+            "dash"
+        ));
+        assert!(!lists_demuxer(" E  dash  DASH muxer\n", "dash"));
+    }
+
+    #[test]
+    fn a_gnutls_build_is_not_a_usable_publisher() {
+        assert_eq!(
+            classify_whip(WHIP, "    --enable-gnutls\n    --enable-libx264"),
+            WhipSupport::NotOpenSsl
+        );
+        assert_eq!(
+            classify_whip(WHIP, "--enable-openssl --enable-gnutls"),
+            WhipSupport::NotOpenSsl
+        );
+    }
+
+    #[test]
+    fn an_openssl_build_with_the_muxer_is_usable() {
+        assert_eq!(
+            classify_whip(WHIP, "    --enable-openssl\n    --enable-libx264"),
+            WhipSupport::Usable
+        );
+    }
+
+    #[test]
+    fn a_build_without_the_muxer_is_reported_first() {
+        assert_eq!(
+            classify_whip(" E  rtp  RTP output", "--enable-gnutls"),
+            WhipSupport::NoMuxer
+        );
+    }
 
     const SITE: &str = "SOME_TOOL_REQUIRE";
 

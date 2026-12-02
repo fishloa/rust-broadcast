@@ -90,6 +90,7 @@ pub const PURPOSES: &[Purpose] = &[
     one("RTSP message codec", &["rtsp-types"]),
     one("SDP codec", &["sdp-types"]),
     one("test certificates", &["rcgen"]),
+    one("X.509 certificate parsing", &["x509-parser"]),
     family(
         "futures utilities (one family)",
         &["futures-core", "futures-util"],

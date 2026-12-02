@@ -678,7 +678,7 @@ fn a_damaged_file_is_not_worse_than_ffprobe() {
         let summary = damage::compare(&clean, &ours);
         let path = dir.join(format!("{}-{index}", format.name()));
         std::fs::write(&path, &damaged).expect("write the damaged copy");
-        let mut command = Command::new("ffprobe");
+        let mut command = Command::new(test_fixtures::process::tool("ffprobe"));
         command.args([
             "-v",
             "error",

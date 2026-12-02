@@ -1346,6 +1346,9 @@ async fn run_whep_session_with_silence_timeout(
                                 let _ = socket.send_to(&bytes, peer).await;
                             }
                         }
+                        Err(e) if crate::webrtc_session::note_unsupported_certificate_curve("whep", &e) => {
+                            break;
+                        }
                         Err(e) => {
                             // Post-handshake this socket accepts datagrams from
                             // anyone (no source-address/ICE-pair check), so a

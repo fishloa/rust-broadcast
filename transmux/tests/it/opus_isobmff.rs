@@ -135,7 +135,7 @@ fn a_dops_with_a_non_zero_version_is_read_reported_and_written_back_as_version_0
 fn ffprobe(path: &std::path::Path, select: &str, entries: &str) -> Option<String> {
     use std::process::Command;
     use std::time::Duration;
-    let mut cmd = Command::new("ffprobe");
+    let mut cmd = Command::new(test_fixtures::process::tool("ffprobe"));
     cmd.args(["-v", "error", "-select_streams", select])
         .args(["-show_entries", entries, "-of", "csv=p=0"])
         .arg(path);

@@ -177,17 +177,19 @@ fn apply(
 }
 
 fn probe(path: &str) {
-    let status = Command::new("ffprobe")
-        .args([
-            "-v",
-            "error",
-            "-show_entries",
-            "stream=codec_name,width,height",
-            "-of",
-            "compact",
-            path,
-        ])
-        .status();
+    let status = Command::new(
+        std::env::var_os("RUST_BROADCAST_FFPROBE").unwrap_or_else(|| "ffprobe".into()),
+    )
+    .args([
+        "-v",
+        "error",
+        "-show_entries",
+        "stream=codec_name,width,height",
+        "-of",
+        "compact",
+        path,
+    ])
+    .status();
     match status {
         Ok(status) if status.success() => println!("ffprobe read {path}"),
         Ok(status) => println!("SKIPPED ffprobe check: exited {status}"),

@@ -190,7 +190,7 @@ fn webvtt_output_is_well_formed() {
 /// this never gates CI on tool availability).
 #[test]
 fn webvtt_output_validates_with_ffmpeg_if_available() {
-    if std::process::Command::new("ffmpeg")
+    if std::process::Command::new(test_fixtures::process::tool("ffmpeg"))
         .arg("-version")
         .output()
         .is_err()
@@ -205,7 +205,7 @@ fn webvtt_output_validates_with_ffmpeg_if_available() {
     let srt_path = dir.join("caption_convert_568_fixture.srt");
     fs::write(&vtt_path, &doc).expect("write temp vtt");
     let _ = fs::remove_file(&srt_path);
-    let status = std::process::Command::new("ffmpeg")
+    let status = std::process::Command::new(test_fixtures::process::tool("ffmpeg"))
         .args(["-y", "-loglevel", "error", "-i"])
         .arg(&vtt_path)
         .arg(&srt_path)

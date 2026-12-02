@@ -4,6 +4,10 @@ All notable changes to this crate will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `error::MediaError::UnsupportedCertificateCurve { curve }`: the `media` transport reads the public-key curve of the certificate a DTLS peer presents (an unfragmented Certificate message in its first flight) and refuses a curve `rtc-dtls` cannot verify, by name (`secp224r1` for a GnuTLS-built ffmpeg publisher), instead of the handshake failing as an opaque key-signature mismatch (#4610). P-256, P-384, Ed25519 and RSA peers are unaffected. Adds `x509-parser` (the version `rtc-dtls` already builds) under `media`.
+
 ### Breaking
 
 - `MediaTransport::poll_timeout` is `next_deadline`, `handle_timeout` is `on_deadline`, and `restart_ice` / `handle_datagram` take the clock last.

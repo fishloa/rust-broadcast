@@ -669,7 +669,7 @@ fn too_many_elementary_streams_is_refused() {
 
 /// Run `ffprobe -count_frames` and return the video frame count.
 fn ffprobe_video_frames(path: &std::path::Path) -> u64 {
-    let out = std::process::Command::new("ffprobe")
+    let out = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
         .args([
             "-v",
             "error",
@@ -693,7 +693,7 @@ fn ffprobe_video_frames(path: &std::path::Path) -> u64 {
 
 /// Count the AVC access-unit delimiters ffprobe reports (`-show_frames`).
 fn ffprobe_aud_frames(path: &std::path::Path) -> usize {
-    let out = std::process::Command::new("ffprobe")
+    let out = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
         .args(["-v", "error", "-select_streams", "v", "-show_frames"])
         .arg(path)
         .output()

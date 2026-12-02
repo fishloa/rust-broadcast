@@ -74,7 +74,7 @@ impl Drop for WorkDir {
 
 /// Generate the test stream with ffmpeg: MPEG-2 video + MP2 audio, 2 s.
 fn make_ts(path: &Path) -> Vec<u8> {
-    let status = Command::new("ffmpeg")
+    let status = Command::new(test_fixtures::process::tool("ffmpeg"))
         .args(["-hide_banner", "-loglevel", "error", "-y"])
         .args([
             "-f",
@@ -108,7 +108,7 @@ fn make_ts(path: &Path) -> Vec<u8> {
 
 /// `ffprobe` the stream codecs and decoded frame counts of `path`.
 fn probe(path: &Path) -> String {
-    let out = Command::new("ffprobe")
+    let out = Command::new(test_fixtures::process::tool("ffprobe"))
         .args(["-v", "error", "-count_frames"])
         .args(["-show_entries", "stream=codec_name,nb_read_frames"])
         .args(["-of", "csv=p=0"])

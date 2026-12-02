@@ -427,12 +427,12 @@ fn concatenated_segments_pass_tsanalyze_and_ffmpeg() {
     std::fs::write(&path, &concat).unwrap();
 
     // ffmpeg: a full decode must be error-free (a continuity jump makes it warn).
-    if std::process::Command::new("ffmpeg")
+    if std::process::Command::new(test_fixtures::process::tool("ffmpeg"))
         .arg("-version")
         .output()
         .is_ok_and(|o| o.status.success())
     {
-        let out = std::process::Command::new("ffmpeg")
+        let out = std::process::Command::new(test_fixtures::process::tool("ffmpeg"))
             .args(["-v", "error", "-i"])
             .arg(&path)
             .args(["-f", "null", "-"])
