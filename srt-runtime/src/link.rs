@@ -1,10 +1,10 @@
-//! One SRT connection as a sans-IO link: datagrams and the caller's `now_us` in, datagrams to
+//! One SRT connection as a sans-IO link: datagrams and the caller's `now` in, datagrams to
 //! send and delivered payloads out.
 //!
 //! [`Link`] holds the whole per-connection conversation once the handshake has settled: the ARQ
 //! receiver and sender, the TSBPD scheduler, the §6 payload cipher and KM Refresh, LiveCC pacing,
 //! Keep-Alive and peer-idle timing, end-of-stream reporting, and DROPREQ/SHUTDOWN handling. It
-//! never reads a clock and never touches a socket: every call takes `now_us` and leaves what must
+//! never reads a clock and never touches a socket: every call takes `now` and leaves what must
 //! go on the wire in [`Link::take_sent`].
 //!
 //! [`CallerLink`] is the caller role on top of it: the sans-IO [`CallerHandshake`] with its
@@ -46,7 +46,7 @@ use zeroize::Zeroizing;
 /// Initial TSBPD drift (zero: the scheduler estimates it from there).
 const INITIAL_DRIFT_US: i64 = 0;
 
-/// Floor on how soon [`Link::next_deadline_us`] may ask to be woken: never a
+/// Floor on how soon [`Link::next_deadline`] may ask to be woken: never a
 /// deadline in the past, and a 1 ms minimum cannot spin (it matches the timer
 /// granularity every hosted adapter here has).
 pub const MIN_WAKE: Duration = Duration::from_millis(1);
@@ -673,7 +673,7 @@ struct PendingKm {
 /// One established SRT connection, driven by datagrams and the caller's clock.
 ///
 /// The host reads datagrams off its socket and calls [`Link::on_datagram`], wakes at the next
-/// [`Link::next_deadline_us`] and calls [`Link::poll`], sends what [`Link::take_sent`] hands back,
+/// [`Link::next_deadline`] and calls [`Link::poll`], sends what [`Link::take_sent`] hands back,
 /// and feeds application payloads in with [`Link::send`]. A host that owns an asynchronous socket
 /// wakes on both at once and calls [`Link::poll_io`] after every wake-up.
 pub struct Link {
@@ -721,9 +721,10 @@ pub struct Link {
 }
 
 impl Link {
-    /// An established link to the peer `setup` settled with, at `now_us`.
+    /// An established link to the peer `setup` settled with, at `now`.
     #[must_use]
-    pub fn new(now_us: u64, setup: &LinkSetup, params: &CallerParams) -> Self {
+    pub fn new(now: Instant, setup: &LinkSetup, params: &CallerParams) -> Self {
+        let now_us = now.as_micros();
         let peer_socket_id = setup.peer_socket_id();
         Self {
             peer_socket_id,
@@ -802,10 +803,10 @@ impl Link {
         self.peer_socket_id
     }
 
-    /// The `now_us` this link measures its protocol time from.
+    /// The `now` this link measures its protocol time from.
     #[must_use]
-    pub fn epoch_us(&self) -> u64 {
-        self.epoch_us
+    pub fn epoch(&self) -> Instant {
+        Instant::from_micros(self.epoch_us)
     }
 
     /// Whether the link has ended: it delivers and sends nothing more.
@@ -824,7 +825,7 @@ impl Link {
         self.sender.buffered_count() < window
     }
 
-    /// The link's own clock: `now_us` since the connection started.
+    /// The link's own clock: `now` since the connection started.
     fn elapsed(&self, now_us: u64) -> Instant {
         Instant::from_micros(now_us.saturating_sub(self.epoch_us))
     }
@@ -837,13 +838,13 @@ impl Link {
     /// The `SHUTDOWN` datagram (§3.2.7) telling the peer this side is leaving. `None` once the
     /// link has ended: the peer is already gone and has nothing left to be told.
     #[must_use]
-    pub fn shutdown_datagram(&self, now_us: u64) -> Option<Vec<u8>> {
+    pub fn shutdown_datagram(&self, now: Instant) -> Option<Vec<u8>> {
         if self.ended {
             return None;
         }
         shutdown_datagram(
             self.peer_socket_id,
-            Duration::from_micros(now_us.saturating_sub(self.epoch_us)),
+            Duration::from_micros(now.as_micros().saturating_sub(self.epoch_us)),
         )
     }
 
@@ -868,10 +869,10 @@ impl Link {
 
     /// The next Full ACK / NAK instant of the receive direction, if it has one.
     #[must_use]
-    pub fn next_ack_us(&self) -> Option<u64> {
+    pub fn next_ack(&self) -> Option<Instant> {
         self.receiver
             .next_timeout()
-            .map(|t| self.epoch_us.saturating_add(t.as_micros()))
+            .map(|t| Instant::from_micros(self.epoch_us.saturating_add(t.as_micros())))
     }
 
     /// The pacing period one DATA packet's slot advances by under the current policy.
@@ -1046,13 +1047,13 @@ impl Link {
     }
 
     #[cfg(test)]
-    /// Run one key-refresh step at `now_us`.
+    /// Run one key-refresh step at `now`.
     pub fn advance_key_refresh(&mut self, now_us: u64) {
         self.advance_key_refresh_step(now_us);
     }
 
     #[cfg(test)]
-    /// Announce a refreshed key for `parity` at `now_us`.
+    /// Announce a refreshed key for `parity` at `now`.
     pub fn announce_key_for_test(&mut self, parity: KeyParity) {
         self.announce_key(parity, 0);
     }
@@ -1092,7 +1093,12 @@ impl Link {
     /// and the next pacing slot. A deadline the clock cannot name is no deadline; the others still
     /// bind. `None` once the link has ended.
     #[must_use]
-    pub fn next_deadline_us(&self, now_us: u64) -> Option<u64> {
+    pub fn next_deadline(&self, now: Instant) -> Option<Instant> {
+        self.next_deadline_micros(now.as_micros())
+            .map(Instant::from_micros)
+    }
+
+    fn next_deadline_micros(&self, now_us: u64) -> Option<u64> {
         if self.ended {
             return None;
         }
@@ -1132,18 +1138,21 @@ impl Link {
     /// How long until the DATA packet at the front of the queue may go out: `None`
     /// when the queue is empty or its slot has already arrived.
     #[must_use]
-    pub fn next_paced_send_wait(&self, now_us: u64) -> Option<Duration> {
+    pub fn next_paced_send_wait(&self, now: Instant) -> Option<Duration> {
         if self.outbound_data.is_empty() {
             return None;
         }
         let deadline = self.next_data_send_at_us?;
-        Some(Duration::from_micros(deadline.saturating_sub(now_us)))
+        Some(Duration::from_micros(
+            deadline.saturating_sub(now.as_micros()),
+        ))
     }
 
-    /// Feed one application payload for first transmission at `now_us`. It is encrypted (§6) when
+    /// Feed one application payload for first transmission at `now`. It is encrypted (§6) when
     /// the connection negotiated it, queued behind any retransmission, and sent by the next
     /// [`Link::poll`] or [`Link::poll_io`].
-    pub fn send(&mut self, payload: &[u8], now_us: u64) {
+    pub fn send(&mut self, payload: &[u8], now: Instant) {
+        let now_us = now.as_micros();
         if self.ended {
             return;
         }
@@ -1202,16 +1211,17 @@ impl Link {
         sent
     }
 
-    /// Process one datagram from the peer at `now_us`, returning what it delivered.
+    /// Process one datagram from the peer at `now`, returning what it delivered.
     #[must_use]
-    pub fn on_datagram(&mut self, datagram: &[u8], now_us: u64) -> Delivered {
-        self.on_owned_datagram(datagram.to_vec(), now_us)
+    pub fn on_datagram(&mut self, datagram: &[u8], now: Instant) -> Delivered {
+        self.on_owned_datagram(datagram.to_vec(), now)
     }
 
     /// [`Link::on_datagram`] for a datagram the host owns: a payload it delivers stays in this
     /// datagram's allocation (see [`Payload`]), so receiving it costs no copy.
     #[must_use]
-    pub fn on_owned_datagram(&mut self, datagram: Vec<u8>, now_us: u64) -> Delivered {
+    pub fn on_owned_datagram(&mut self, datagram: Vec<u8>, now: Instant) -> Delivered {
+        let now_us = now.as_micros();
         if self.ended {
             return Delivered::default();
         }
@@ -1220,10 +1230,11 @@ impl Link {
         batch.finish(&mut self.ended)
     }
 
-    /// Run the timers at `now_us` — retransmissions, ACK/NAK, the Keep-Alive, a KMREQ resend and
+    /// Run the timers at `now` — retransmissions, ACK/NAK, the Keep-Alive, a KMREQ resend and
     /// the TSBPD release — returning what it delivered.
     #[must_use]
-    pub fn poll(&mut self, now_us: u64) -> Delivered {
+    pub fn poll(&mut self, now: Instant) -> Delivered {
+        let now_us = now.as_micros();
         if self.ended {
             return Delivered::default();
         }
@@ -1237,17 +1248,18 @@ impl Link {
     }
 
     /// The timer pass and the outbound flush a host loop runs after every wake-up: the engines at
-    /// `now_us`, then every datagram due — appended to `sent` — control at once and DATA at its
+    /// `now`, then every datagram due — appended to `sent` — control at once and DATA at its
     /// pacing slot. Returns what the timer pass delivered; a host that also keeps a delivery
     /// channel hands it on.
     #[must_use]
-    pub fn poll_io(&mut self, now_us: u64, sent: &mut Vec<Vec<u8>>) -> Delivered {
+    pub fn poll_io(&mut self, now: Instant, sent: &mut Vec<Vec<u8>>) -> Delivered {
+        let now_us = now.as_micros();
         if self.ended {
             return Delivered::default();
         }
         let mut batch = Batch::default();
         self.tick_engines(now_us, &mut batch);
-        self.flush(now_us, sent);
+        self.flush(now, sent);
         batch.finish(&mut self.ended)
     }
 
@@ -1551,7 +1563,7 @@ impl Link {
         }
     }
 
-    /// Append every outbound datagram due at `now_us`, in order, without blocking on the pacing
+    /// Append every outbound datagram due at `now`, in order, without blocking on the pacing
     /// delay itself: control in full, then DATA while its pacing slot has arrived. [`Link::poll_io`]
     /// runs the timers first, as a host loop does after every wake-up.
     ///
@@ -1561,7 +1573,8 @@ impl Link {
     /// the schedule advances from whichever is later of the previous slot or now, but never more
     /// than [`SenderBounds::pacing_burst_packets`](crate::arq::SenderBounds::pacing_burst_packets) periods of catch-up credit in one pass, so a burst after an idle
     /// gap sends at once while a sustained flood stays throttled.
-    pub fn flush(&mut self, now_us: u64, sent: &mut Vec<Vec<u8>>) {
+    pub fn flush(&mut self, now: Instant, sent: &mut Vec<Vec<u8>>) {
+        let now_us = now.as_micros();
         let mut count = self.outbound_control.len();
         sent.append(&mut self.outbound_control);
         let mut paced = 0;
@@ -1809,7 +1822,7 @@ fn derive_isn(seed: &[u8], attempt: u64) -> u32 {
 ///
 /// The host calls [`CallerLink::connect`] once and sends what [`CallerLink::take_sent`] hands back;
 /// every answer from the peer goes to [`CallerLink::on_datagram`], and the host wakes at
-/// [`CallerLink::next_deadline_us`] to call [`CallerLink::poll`]. A resolution turns the state into
+/// [`CallerLink::next_deadline`] to call [`CallerLink::poll`]. A resolution turns the state into
 /// a [`Link`], whose own deadlines and datagrams follow from then on.
 pub struct CallerLink {
     params: CallerParams,
@@ -1874,10 +1887,11 @@ impl CallerLink {
         self.link.as_mut()
     }
 
-    /// Start the handshake at `now_us`, deriving this attempt's Socket ID, ISN and stream key from
+    /// Start the handshake at `now`, deriving this attempt's Socket ID, ISN and stream key from
     /// the seed. The induction datagram waits for [`CallerLink::take_sent`]; a caller that cannot
     /// frame one has no datagram to send.
-    pub fn connect(&mut self, now_us: u64) {
+    pub fn connect(&mut self, now: Instant) {
+        let now_us = now.as_micros();
         if self.handshake.is_some() || self.link.is_some() {
             return;
         }
@@ -1939,11 +1953,12 @@ impl CallerLink {
         derive_isn(&self.seed, self.attempt)
     }
 
-    /// Process one datagram from the peer at `now_us`.
+    /// Process one datagram from the peer at `now`.
     #[must_use]
-    pub fn on_datagram(&mut self, datagram: &[u8], now_us: u64) -> Delivered {
+    pub fn on_datagram(&mut self, datagram: &[u8], now: Instant) -> Delivered {
+        let now_us = now.as_micros();
         if let Some(link) = self.link.as_mut() {
-            return link.on_datagram(datagram, now_us);
+            return link.on_datagram(datagram, now);
         }
         let Some(handshake) = self.handshake.as_mut() else {
             return Delivered::default();
@@ -1966,7 +1981,7 @@ impl CallerLink {
                         break;
                     };
                     let setup = LinkSetup::new(params, hp.initial_seq_number, hp.timestamp.value());
-                    self.link = Some(Link::new(now_us, &setup, &self.params));
+                    self.link = Some(Link::new(now, &setup, &self.params));
                     return batch.finish(&mut false);
                 }
                 HandshakeOutput::Rejected(reason) => {
@@ -1982,13 +1997,14 @@ impl CallerLink {
         batch.finish(&mut false)
     }
 
-    /// Advance the handshake at `now_us`: an unanswered request is re-sent once per period — a
+    /// Advance the handshake at `now`: an unanswered request is re-sent once per period — a
     /// late wake is one retransmit, not one per missed period (#3847) — and the caller's budget
     /// bounds the attempt.
     #[must_use]
-    pub fn poll(&mut self, now_us: u64) -> Delivered {
+    pub fn poll(&mut self, now: Instant) -> Delivered {
+        let now_us = now.as_micros();
         if let Some(link) = self.link.as_mut() {
-            return link.poll(now_us);
+            return link.poll(now);
         }
         let Some(handshake) = self.handshake.as_mut() else {
             return Delivered::default();
@@ -2023,18 +2039,18 @@ impl CallerLink {
 
     /// The next instant this link must act without an inbound datagram, whichever half is active.
     #[must_use]
-    pub fn next_deadline_us(&self, now_us: u64) -> Option<u64> {
+    pub fn next_deadline(&self, now: Instant) -> Option<Instant> {
         if let Some(link) = &self.link {
-            return link.next_deadline_us(now_us);
+            return link.next_deadline(now);
         }
         self.handshake.as_ref()?;
         let budget = self
             .started_us
             .saturating_add(micros(self.params.timers.handshake_timeout));
-        Some(match self.next_tick_us {
+        Some(Instant::from_micros(match self.next_tick_us {
             Some(tick) => budget.min(tick),
             None => budget,
-        })
+        }))
     }
 
     /// Every datagram this attempt still owes the peer: the handshake's, or the link's.
@@ -2047,12 +2063,12 @@ impl CallerLink {
         sent
     }
 
-    /// Append every datagram due at `now_us` to `sent`, as the host writes them: the handshake's,
+    /// Append every datagram due at `now` to `sent`, as the host writes them: the handshake's,
     /// then the link's through [`Link::flush`], which records the transmission.
-    pub fn flush(&mut self, now_us: u64, sent: &mut Vec<Vec<u8>>) {
+    pub fn flush(&mut self, now: Instant, sent: &mut Vec<Vec<u8>>) {
         sent.append(&mut self.sent);
         if let Some(link) = self.link.as_mut() {
-            link.flush(now_us, sent);
+            link.flush(now, sent);
         }
     }
 }
@@ -2063,6 +2079,7 @@ mod caller_link_tests {
     use crate::handshake_sm::{HandshakeOutput, NegotiatedParams};
     use crate::listener::ListenerHandshake;
     use crate::packet::{HandshakePacket, SocketId};
+    use crate::test_support::at;
 
     const STALL_US: u64 = 3_600_000;
     const LATENCY_MS: u64 = 120;
@@ -2127,7 +2144,7 @@ mod caller_link_tests {
     fn the_caller_socket_id_and_initial_sequence_number_are_in_range() {
         for (byte, attempt) in [(0xFFu8, 0u64), (0x00, 0), (0x7F, 3)] {
             let mut caller = CallerLink::new(&params(), alloc::vec![byte; KEY_LEN], attempt);
-            caller.connect(0);
+            caller.connect(Instant::ZERO);
             let first = caller.take_sent();
             let induction = first.first().expect("the induction handshake");
             match SrtPacket::parse(induction) {
@@ -2157,7 +2174,7 @@ mod caller_link_tests {
         let mut seen = alloc::vec::Vec::new();
         for attempt in 0..3u64 {
             let mut caller = CallerLink::new(&params(), alloc::vec![0x5A; KEY_LEN], attempt);
-            caller.connect(0);
+            caller.connect(Instant::ZERO);
             let bytes = caller.take_sent().remove(0);
             let Ok(SrtPacket::Control(ControlPacket::Handshake(hs))) = SrtPacket::parse(&bytes)
             else {
@@ -2166,7 +2183,7 @@ mod caller_link_tests {
             seen.push((hs.srt_socket_id, hs.initial_seq_number));
 
             let mut again = CallerLink::new(&params(), alloc::vec![0x5A; KEY_LEN], attempt);
-            again.connect(0);
+            again.connect(Instant::ZERO);
             assert_eq!(
                 again.take_sent(),
                 alloc::vec![bytes],
@@ -2188,18 +2205,20 @@ mod caller_link_tests {
     fn a_late_poll_resends_the_lost_induction_instead_of_timing_out() {
         let params = params().with_handshake_timeout(Duration::from_secs(10));
         let mut caller = CallerLink::new(&params, alloc::vec![7; KEY_LEN], 0);
-        caller.connect(0);
+        caller.connect(Instant::ZERO);
         // The very first INDUCTION is lost: the listener never receives it.
         let _lost = caller.take_sent();
 
         // One wake, 3.6 s late — fourteen nominal 250 ms periods in one step.
-        assert!(caller.poll(STALL_US).is_empty());
+        assert!(caller.poll(at(STALL_US)).is_empty());
         let late = caller.take_sent();
         assert_eq!(late.len(), 1, "exactly one retransmit, not a burst");
         let induction = late.into_iter().next().expect("retransmitted induction");
         assert_eq!(
-            caller.next_deadline_us(STALL_US),
-            Some(STALL_US + micros(TEST_TIMERS.cadence.handshake_retransmit)),
+            caller.next_deadline(at(STALL_US)),
+            Some(at(
+                STALL_US + micros(TEST_TIMERS.cadence.handshake_retransmit)
+            )),
             "the next retransmit is one period away"
         );
 
@@ -2211,7 +2230,7 @@ mod caller_link_tests {
                 .feed_bytes(&induction)
                 .expect("listener induction response"),
         );
-        let _ = caller.on_datagram(&response, STALL_US);
+        let _ = caller.on_datagram(&response, at(STALL_US));
         let conclusion = caller.take_sent().into_iter().next().expect("conclusion");
 
         listener.set_elapsed(Duration::from_micros(STALL_US));
@@ -2224,7 +2243,7 @@ mod caller_link_tests {
                 .any(|o| matches!(o, HandshakeOutput::Connected(_))),
             "the listener completes the handshake"
         );
-        let _ = caller.on_datagram(&handshake_send(&outputs), STALL_US);
+        let _ = caller.on_datagram(&handshake_send(&outputs), at(STALL_US));
         assert!(
             caller.link().is_some(),
             "the lost-and-resent induction still connects"
@@ -2238,14 +2257,14 @@ mod caller_link_tests {
         let budget = Duration::from_millis(400);
         let params = params().with_handshake_timeout(budget);
         let mut caller = CallerLink::new(&params, alloc::vec![1; KEY_LEN], 0);
-        caller.connect(0);
+        caller.connect(Instant::ZERO);
         let _ = caller.take_sent();
         assert!(
-            caller.poll(micros(budget) - 1).is_empty(),
+            caller.poll(at(micros(budget) - 1)).is_empty(),
             "still inside it"
         );
         assert!(matches!(
-            caller.poll(micros(budget)).items(),
+            caller.poll(at(micros(budget))).items(),
             [DeliveredItem::Ended(LinkEnd::HandshakeTimedOut)]
         ));
     }
@@ -2263,7 +2282,7 @@ mod caller_link_tests {
         )
         .with_passphrase(b"passphrase".to_vec());
         let mut caller = CallerLink::new(&params, alloc::vec![2; KEY_LEN], 0);
-        caller.connect(0);
+        caller.connect(Instant::ZERO);
         let _ = caller.take_sent();
         let reason = RejectionReason::Unsecure;
         let packet = ControlPacket::Handshake(HandshakePacket {
@@ -2286,7 +2305,7 @@ mod caller_link_tests {
             .serialize_into(&mut bytes)
             .expect("serialize rejection");
         assert!(matches!(
-            caller.on_datagram(&bytes, 0).items(),
+            caller.on_datagram(&bytes, Instant::ZERO).items(),
             [DeliveredItem::Ended(LinkEnd::Rejected(r))] if *r == reason
         ));
     }
@@ -2309,7 +2328,7 @@ mod caller_link_tests {
     #[test]
     fn a_drop_request_removes_the_staged_packets_inside_its_range() {
         let mut link = Link::new(
-            0,
+            Instant::ZERO,
             &LinkSetup::new(
                 negotiated(crate::packet::handshake::HS_MSG_FLAG_TLPKTDROP),
                 100,
@@ -2319,7 +2338,7 @@ mod caller_link_tests {
         );
         for seq in [100u32, 101, 102, 103, 104] {
             assert!(
-                link.on_datagram(&data(seq, b"x"), 0).is_empty(),
+                link.on_datagram(&data(seq, b"x"), Instant::ZERO).is_empty(),
                 "nothing released yet"
             );
         }
@@ -2340,10 +2359,10 @@ mod caller_link_tests {
         // The DROPREQ does not drain on its own: the ring has no gap between the
         // staged range and the release pass, and the dropped range is never handed
         // to the host.
-        let _ = link.on_datagram(&bytes, 0);
+        let _ = link.on_datagram(&bytes, Instant::ZERO);
         let mut delivered = alloc::vec::Vec::new();
         delivered.extend(
-            link.poll(micros(Duration::from_millis(LATENCY_MS)))
+            link.poll(at(micros(Duration::from_millis(LATENCY_MS))))
                 .into_items(),
         );
         let payloads: usize = delivered
@@ -2361,6 +2380,7 @@ mod caller_link_tests {
 mod link_key_tests {
     use super::*;
     use crate::handshake_sm::NegotiatedParams;
+    use crate::test_support::at;
 
     const LATENCY_MS: u64 = 120;
 
@@ -2383,7 +2403,7 @@ mod link_key_tests {
             salt: None,
         };
         Link::new(
-            0,
+            Instant::ZERO,
             &LinkSetup::new(params, 0, 0),
             &CallerParams::new(
                 HandshakeConfig::default(),
@@ -2472,11 +2492,11 @@ mod link_key_tests {
         let mut link = test_link();
         let mut sent = Vec::new();
         link.queue_keepalive(SENT_US);
-        link.flush(SENT_US, &mut sent);
+        link.flush(at(SENT_US), &mut sent);
         assert_eq!(keepalives(&sent), 1);
 
         let mut sent = Vec::new();
-        let _ = link.poll_io(period + micros(MIN_WAKE), &mut sent);
+        let _ = link.poll_io(at(period + micros(MIN_WAKE)), &mut sent);
         assert_eq!(
             keepalives(&sent),
             0,
@@ -2492,7 +2512,7 @@ mod link_key_tests {
         link.announce_key_for_test(KeyParity::Even);
         assert_eq!(link.counts().key_refresh_failed, 1);
         assert!(!link.tx_key_installed(KeyParity::Even));
-        let delivered = link.poll(1);
+        let delivered = link.poll(at(1));
         assert!(
             delivered
                 .items()
@@ -2526,9 +2546,9 @@ mod link_key_tests {
         timers.cadence.keepalive = Duration::from_millis(20);
         let mut link = test_link_with(timers, alloc::vec![7; KEY_LEN]);
         let mut sent = Vec::new();
-        let _ = link.poll_io(micros(Duration::from_millis(19)), &mut sent);
+        let _ = link.poll_io(at(micros(Duration::from_millis(19))), &mut sent);
         assert_eq!(keepalives(&sent), 0);
-        let _ = link.poll_io(micros(Duration::from_millis(45)), &mut sent);
+        let _ = link.poll_io(at(micros(Duration::from_millis(45))), &mut sent);
         assert!(keepalives(&sent) >= 1);
     }
 
@@ -2554,12 +2574,12 @@ mod link_key_tests {
         timers.read_idle = Duration::from_millis(40);
         let mut link = test_link_with(timers, alloc::vec![7; KEY_LEN]);
         assert!(
-            link.poll(micros(Duration::from_millis(39)))
+            link.poll(at(micros(Duration::from_millis(39))))
                 .items()
                 .is_empty()
         );
         assert!(matches!(
-            link.poll(micros(Duration::from_millis(41))).items(),
+            link.poll(at(micros(Duration::from_millis(41)))).items(),
             [DeliveredItem::Ended(LinkEnd::PeerIdle)]
         ));
     }

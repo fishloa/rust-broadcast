@@ -254,7 +254,7 @@ impl Session {
         let source = TsHttpSource::with_seed(
             parsed.clone(),
             config.ts_http.clone(),
-            now_us,
+            Instant::from_micros(now_us),
             Session::jitter_seed(now_us),
             HoldLimits::from_config(&config),
         );
@@ -381,7 +381,7 @@ impl Session {
                     self.datagram_effects(now_us);
                 }
                 if !self.auth.is_waiting() {
-                    self.source.poll_timeout(now_us);
+                    self.source.poll_timeout(Instant::from_micros(now_us));
                 }
                 self.drain_source();
             }
@@ -564,7 +564,7 @@ impl Session {
                 self.actions.push_back(Action::Close { conn });
             }
         }
-        self.source.on_response(status, headers, self.now_us);
+        self.source.on_response(status, headers, Instant::from_micros(self.now_us));
         if status == STATUS_TOO_MANY_REQUESTS || status == STATUS_SERVICE_UNAVAILABLE {
             if self.source.refused_wants_body() {
                 self.refused_conns.insert(conn);
@@ -637,7 +637,7 @@ impl Session {
         }
         if self.refused_conns.contains(&conn) {
             self.now_us = now_us;
-            if self.source.on_refused_body(bytes, now_us) {
+            if self.source.on_refused_body(bytes, Instant::from_micros(now_us)) {
                 self.refused_conns.remove(&conn);
                 self.source.flush_refused();
                 self.actions.push_back(Action::Close { conn });
@@ -651,7 +651,7 @@ impl Session {
         self.now_us = now_us;
         self.payload_bytes = self.payload_bytes.saturating_add(bytes.len() as u64);
         self.read_ahead.on_bytes(bytes.len());
-        self.source.on_data(bytes, now_us);
+        self.source.on_data(bytes, Instant::from_micros(now_us));
         self.drain_source();
         if !bytes.is_empty() {
             let pcr = self.source.take_last_pcr();
@@ -717,7 +717,7 @@ impl Session {
         }
         self.now_us = now_us;
         self.buffer.hint(now_us, hint);
-        self.source.on_closed(error.as_ref(), now_us);
+        self.source.on_closed(error.as_ref(), Instant::from_micros(now_us));
         self.drain_source();
         self.settle_buffer();
     }
@@ -742,7 +742,7 @@ impl Session {
         if self.datagram.is_some() && self.known_conns.contains_key(&conn) {
             self.live_conn = Some(conn);
             self.source
-                .on_response(StatusCode::OK, &HeaderMap::new(), self.now_us);
+                .on_response(StatusCode::OK, &HeaderMap::new(), Instant::from_micros(self.now_us));
             self.drain_source();
             if let Some(d) = self.datagram.as_mut() {
                 d.on_connected(self.now_us);
@@ -858,7 +858,7 @@ impl Session {
             ReadGate::Conn(conn) => {
                 match self.rtsp.as_mut() {
                     Some(rtsp) => rtsp.set_read_paused(paused, now),
-                    None => self.source.set_read_paused(paused, now.as_micros()),
+                    None => self.source.set_read_paused(paused, now),
                 }
                 self.paused_conn = paused.then_some(conn);
                 self.actions.push_back(if paused {
@@ -875,7 +875,7 @@ impl Session {
     fn clear_read_ahead(&mut self, now: Instant) {
         let was_paused = self.paused_conn.take().is_some();
         if was_paused {
-            self.source.set_read_paused(false, now.as_micros());
+            self.source.set_read_paused(false, now);
             if let Some(rtsp) = self.rtsp.as_mut() {
                 rtsp.set_read_paused(false, now);
             }
@@ -949,7 +949,7 @@ impl Session {
         }
         for payload in &released.payloads {
             self.payload_bytes = self.payload_bytes.saturating_add(payload.len() as u64);
-            self.source.on_data(payload, now_us);
+            self.source.on_data(payload, Instant::from_micros(now_us));
             self.drain_source();
             let pcr = self.source.take_last_pcr();
             self.buffer.on_chunk(now_us, payload.len(), pcr);
@@ -1039,7 +1039,7 @@ impl Session {
             return Ok(());
         }
         if was_waiting {
-            self.source.reconnect(self.now_us);
+            self.source.reconnect(Instant::from_micros(self.now_us));
             self.drain_source();
         }
         Ok(())
@@ -1107,7 +1107,7 @@ impl Session {
             self.flush_adaptive();
             return;
         }
-        self.source.reconnect(now_us);
+        self.source.reconnect(Instant::from_micros(now_us));
         self.drain_source();
         self.settle_buffer();
     }
@@ -1657,7 +1657,7 @@ impl Session {
     }
 
     fn signal_connect_failure(&mut self) {
-        self.source.on_error(self.now_us);
+        self.source.on_error(Instant::from_micros(self.now_us));
         self.buffer.hint(self.now_us, Hint::SourceError);
         self.drain_source();
         let evs = self.buffer.drain();

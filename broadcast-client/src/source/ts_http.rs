@@ -54,7 +54,7 @@ pub struct TsHttpSource {
     failure_announced: bool,
     caller_actions: VecDeque<crate::tshttp::Action>,
     last_pcr_27mhz: Option<u64>,
-    now_us: u64,
+    now: Instant,
     declared: Option<DeclaredStreams>,
     expected: BTreeMap<Pid, StreamKind>,
     resolved: BTreeSet<Pid>,
@@ -68,26 +68,26 @@ pub struct TsHttpSource {
 
 impl TsHttpSource {
     #[cfg(test)]
-    fn new(url: Url, config: TsConfig, now_us: u64, hold_limits: HoldLimits) -> Self {
-        Self::with_seed(url, config, now_us, now_us, hold_limits)
+    fn new(url: Url, config: TsConfig, now: Instant, hold_limits: HoldLimits) -> Self {
+        Self::with_seed(url, config, now, now.as_micros(), hold_limits)
     }
 
     /// Create a source whose retry jitter is drawn from `seed`.
     ///
-    /// The session passes a seed mixed from its own `now_us`, so that two sessions opened at the
+    /// The session passes a seed mixed from its own `now`, so that two sessions opened at the
     /// same instant still jitter differently. A caller testing an exact retry delay passes a
     /// fixed one.
     pub(crate) fn with_seed(
         url: Url,
         config: TsConfig,
-        now_us: u64,
+        now: Instant,
         seed: u64,
         hold_limits: HoldLimits,
     ) -> Self {
         let max_retry_after = config.max_retry_after;
         let max_refused_reason_bytes = config.max_refused_reason_bytes;
         Self {
-            ts: TsHttpClient::with_seed(url.as_str(), config, Instant::from_micros(now_us), seed),
+            ts: TsHttpClient::with_seed(url.as_str(), config, now, seed),
             url,
             events: VecDeque::new(),
             tracks: BTreeMap::new(),
@@ -99,7 +99,7 @@ impl TsHttpSource {
             failure_announced: false,
             caller_actions: VecDeque::new(),
             last_pcr_27mhz: None,
-            now_us,
+            now,
             declared: Some(DeclaredStreams::new(hold_limits.si_gate_capacity)),
             expected: BTreeMap::new(),
             resolved: BTreeSet::new(),
@@ -153,9 +153,9 @@ impl TsHttpSource {
     }
 
     /// Advance timers.
-    pub fn poll_timeout(&mut self, now_us: u64) {
-        self.now_us = now_us;
-        self.ts.poll_timeout(Instant::from_micros(now_us));
+    pub fn poll_timeout(&mut self, now: Instant) {
+        self.now = now;
+        self.ts.poll_timeout(now);
         self.drain_ts_events();
     }
 
@@ -215,7 +215,7 @@ impl TsHttpSource {
             && let Some(h) = self.hold.as_mut()
         {
             h.quiet_bytes = 0;
-            h.settle_from = Instant::from_micros(self.now_us);
+            h.settle_from = self.now;
             h.settle_base_span_us = h.span_us;
         }
     }
@@ -243,12 +243,12 @@ impl TsHttpSource {
             .is_some_and(|d| !d.all_resolved(&self.resolved))
         {
             self.hold = Some(HoldState {
-                started: Instant::from_micros(self.now_us),
+                started: self.now,
                 bytes: 0,
                 quiet_bytes: 0,
                 first_pts: BTreeMap::new(),
                 span_us: 0,
-                settle_from: Instant::from_micros(self.now_us),
+                settle_from: self.now,
                 settle_base_span_us: 0,
             });
         }
@@ -258,7 +258,7 @@ impl TsHttpSource {
         let Some(h) = self.hold.as_ref() else {
             return;
         };
-        let settled = Instant::from_micros(self.now_us)
+        let settled = self.now
             .saturating_duration_since(h.settle_from)
             .as_micros()
             >= self.hold_limits.settle.as_micros()
@@ -268,7 +268,7 @@ impl TsHttpSource {
             h.bytes,
             h.quiet_bytes,
             h.span_us,
-            Instant::from_micros(self.now_us).saturating_duration_since(h.started),
+            self.now.saturating_duration_since(h.started),
         ) || self
             .declared
             .as_ref()
@@ -295,12 +295,12 @@ impl TsHttpSource {
     }
 
     /// Response callback.
-    pub fn on_response(&mut self, status: StatusCode, headers: &HeaderMap, now_us: u64) {
-        self.now_us = now_us;
+    pub fn on_response(&mut self, status: StatusCode, headers: &HeaderMap, now: Instant) {
+        self.now = now;
         let retry_after = retry_after(
             status,
             headers,
-            Instant::from_micros(now_us),
+            now,
             None,
             self.max_retry_after,
         );
@@ -311,21 +311,21 @@ impl TsHttpSource {
             });
         self.ts.set_retry_after(retry_after.unwrap_or_default());
         self.ts
-            .on_response(status, headers, Instant::from_micros(now_us));
+            .on_response(status, headers, now);
         self.drain_ts_events();
     }
 
     /// Hold or release the stall timers because the host stopped or resumed
     /// reading this connection.
-    pub fn set_read_paused(&mut self, paused: bool, now_us: u64) {
-        self.now_us = now_us;
+    pub fn set_read_paused(&mut self, paused: bool, now: Instant) {
+        self.now = now;
         self.ts
-            .set_read_paused(paused, Instant::from_micros(now_us));
+            .set_read_paused(paused, now);
     }
 
     /// Body bytes of a refused response; `true` once enough was captured to drop the connection.
-    pub fn on_refused_body(&mut self, bytes: &[u8], now_us: u64) -> bool {
-        self.now_us = now_us;
+    pub fn on_refused_body(&mut self, bytes: &[u8], now: Instant) -> bool {
+        self.now = now;
         self.refused.as_mut().is_some_and(|r| r.push(bytes))
     }
 
@@ -344,8 +344,8 @@ impl TsHttpSource {
     }
 
     /// Data callback.
-    pub fn on_data(&mut self, bytes: &[u8], now_us: u64) {
-        self.now_us = now_us;
+    pub fn on_data(&mut self, bytes: &[u8], now: Instant) {
+        self.now = now;
         self.last_pcr_27mhz = None;
         if let Some(d) = self.declared.as_mut() {
             d.feed(bytes);
@@ -361,33 +361,33 @@ impl TsHttpSource {
             self.push(Event::Status(Status::Live));
             self.stalled = false;
         }
-        self.ts.feed(bytes, Instant::from_micros(now_us));
+        self.ts.feed(bytes, now);
         self.drain_ts_events();
     }
 
     /// Closed callback at transport level. The set of errors is the session's;
     /// this source only needs to know whether the connection ended cleanly.
-    pub fn on_closed(&mut self, error: Option<&TransportError>, now_us: u64) {
-        self.now_us = now_us;
+    pub fn on_closed(&mut self, error: Option<&TransportError>, now: Instant) {
+        self.now = now;
         if error.is_some() {
-            self.ts.on_error(Instant::from_micros(now_us));
+            self.ts.on_error(now);
         } else {
-            self.ts.on_eof(Instant::from_micros(now_us));
+            self.ts.on_eof(now);
         }
         self.drain_ts_events();
     }
 
     /// Error callback.
-    pub fn on_error(&mut self, now_us: u64) {
-        self.now_us = now_us;
-        self.ts.on_error(Instant::from_micros(now_us));
+    pub fn on_error(&mut self, now: Instant) {
+        self.now = now;
+        self.ts.on_error(now);
         self.drain_ts_events();
     }
 
-    /// Reconnect at `now_us`.
-    pub fn reconnect(&mut self, now_us: u64) {
-        self.now_us = now_us;
-        self.ts.reconnect(Instant::from_micros(now_us));
+    /// Reconnect at `now`.
+    pub fn reconnect(&mut self, now: Instant) {
+        self.now = now;
+        self.ts.reconnect(now);
         while let Some(action) = self.ts.poll() {
             self.caller_actions.push_back(action);
         }
@@ -547,7 +547,7 @@ mod tests {
         let mut source = TsHttpSource::new(
             first.clone(),
             crate::test_support::ts_http_config(),
-            0,
+            Instant::ZERO,
             HoldLimits::from_config(&crate::test_support::config()),
         );
         assert_eq!(source.url(), &first);
