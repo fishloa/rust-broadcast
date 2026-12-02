@@ -517,6 +517,7 @@ pub enum Error {
     #[error(
         "codec {codec} has no Smooth Streaming carriage in this crate (only H.264, AAC-LC and stpp/wvtt subtitles)"
     )]
+    #[non_exhaustive]
     UnsupportedSmoothCodec {
         /// The codec name (e.g. `"HEVC"`, `"AC-3"`).
         codec: &'static str,

@@ -192,7 +192,7 @@ fn carriages_without_a_vp8_mapping_refuse_with_a_typed_error() {
     assert!(
         matches!(
             smooth,
-            Err(transmux::Error::UnsupportedSmoothCodec { codec: "VP8" })
+            Err(transmux::Error::UnsupportedSmoothCodec { codec: "VP8", .. })
         ),
         "{smooth:?}"
     );
