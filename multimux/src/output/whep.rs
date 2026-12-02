@@ -91,7 +91,7 @@ use broadcast_core::ids::TrackId;
 use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use broadcast_auth::Verifier;
@@ -123,7 +123,13 @@ use crate::config::{DEFAULT_SIGNALLING_LIMITS, SignallingLimits};
 use crate::webrtc_session::{ResourceGuard, ResourceTable, SessionControl, ensure_connect_info};
 
 use crate::error::{MultimuxError, Result};
+#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
+pub use crate::output::whep_probes::{IceCounters, WhepLimits, WhepProbes};
+#[cfg(not(feature = "test-hooks"))]
+use crate::output::whep_probes::{IceCounters, WhepLimits, WhepProbes};
 use crate::output::whep_socket::{Attachment, Inbound, SharedSockets};
+
 const SENDER_CNAME: &str = "multimux";
 use axum::response::IntoResponse as _;
 
@@ -1439,8 +1445,7 @@ pub async fn run_whep(
 /// admitted viewer session is spawned on `sessions`, so a caller can observe
 /// the drain. `run_whep` passes a fresh tracker and the property is implicit in
 /// its return; the test harness passes one it keeps, to assert the drain.
-#[doc(hidden)]
-pub async fn run_whep_with_tracker(
+pub(crate) async fn run_whep_with_tracker(
     route: &WhepRoute,
     trunk: Arc<Trunk>,
     cancel: CancellationToken,
@@ -1478,6 +1483,7 @@ pub async fn run_whep_with_tracker(
 /// the SP7 seam: a test binds `127.0.0.1:0` (the OS picks a free port and the
 /// test owns that exact socket), passes it here, and never has to
 /// probe-bind/close/re-bind a port a racing test could steal.
+#[cfg(feature = "test-hooks")]
 #[doc(hidden)]
 pub async fn run_whep_on(
     listener: TcpListener,
@@ -1499,37 +1505,7 @@ pub async fn run_whep_on(
     .await;
 }
 
-/// ICE changes applied to session transports (test observable).
-#[doc(hidden)]
-#[derive(Debug, Default)]
-pub struct IceCounters {
-    /// Trickled remote candidates handed to a transport.
-    pub candidates: AtomicU64,
-    /// ICE restarts applied to a transport.
-    pub restarts: AtomicU64,
-}
-
-/// The live counters of one running WHEP route, handed in by a caller that
-/// wants to observe them (tests); [`run_whep_on`] passes fresh ones nobody
-/// reads.
-#[doc(hidden)]
-#[derive(Clone, Default)]
-pub struct WhepProbes {
-    /// Admitted-and-not-yet-ended sessions (the capacity counter).
-    pub active_sessions: Arc<AtomicUsize>,
-    /// Trickled remote candidates a session task has handed to its transport.
-    pub ice: Arc<IceCounters>,
-    resources: Arc<std::sync::OnceLock<Arc<ResourceTable<WhepSignalling>>>>,
-}
-
-impl WhepProbes {
-    /// Live session resources (`/whep/session/<id>`); 0 before the route runs.
-    pub fn live_resources(&self) -> usize {
-        self.resources.get().map_or(0, |r| r.len())
-    }
-}
-
-/// [`run_whep_on`] with caller-observable counters (see [`WhepProbes`]).
+#[cfg(feature = "test-hooks")]
 #[doc(hidden)]
 pub async fn run_whep_on_probed(
     listener: TcpListener,
@@ -1556,21 +1532,8 @@ pub async fn run_whep_on_probed(
     .await;
 }
 
-/// The per-route resource limits of a running WHEP route.
-#[doc(hidden)]
-#[derive(Debug, Clone, Copy)]
-pub struct WhepLimits {
-    /// Concurrent viewer sessions admitted.
-    pub max_sessions: usize,
-    /// UDP media sockets bound per advertised IP (see [`WhepRoute::with_media_sockets_per_ip`]).
-    pub media_sockets_per_ip: usize,
-    /// The signalling listener's request bounds.
-    pub signalling: SignallingLimits,
-}
-
 /// [`run_whep_on_probed`] with explicit [`WhepLimits`].
-#[doc(hidden)]
-pub async fn run_whep_on_probed_with_limits(
+pub(crate) async fn run_whep_on_probed_with_limits(
     listener: TcpListener,
     trunk: Arc<Trunk>,
     cancel: CancellationToken,

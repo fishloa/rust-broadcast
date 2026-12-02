@@ -169,6 +169,11 @@ impl fmt::Debug for RegisteredEntry {
 ///
 /// `Parse` receives the complete box bytes, header included, as every parser in
 /// this crate does.
+///
+/// Open on purpose: this is the plug-in contract of [`BoxRegistry`], the
+/// documented way for an outside crate to type its own box or sample entry. A
+/// new item on this trait always has a default, so an implementor written
+/// against an earlier release keeps compiling.
 pub trait BoxDef:
     for<'a> Parse<'a, Error = Error>
     + Serialize<Error = Error>
@@ -212,10 +217,11 @@ pub trait BoxDefWith:
 
 /// Object-safe face of a registered box value.
 ///
-/// Implemented for every [`BoxDef`]; a caller never writes this by hand.
-/// `Send + Sync`, so a reader holding registered values can move between
-/// threads and one registry can serve many readers.
-pub trait RegisteredBox: fmt::Debug + Any + Send + Sync {
+/// Implemented for every [`BoxDef`]; a caller never writes this by hand, and
+/// the trait is sealed so it cannot be. `Send + Sync`, so a reader holding
+/// registered values can move between threads and one registry can serve many
+/// readers.
+pub trait RegisteredBox: fmt::Debug + Any + Send + Sync + sealed::Sealed {
     /// The four-CC of the box.
     fn fourcc(&self) -> [u8; BOX_TYPE_SIZE];
     /// The value as `&dyn Any`.
@@ -226,6 +232,14 @@ pub trait RegisteredBox: fmt::Debug + Any + Send + Sync {
     fn serialized_len(&self) -> usize;
     /// Write the complete box, header included.
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize>;
+}
+
+mod sealed {
+    use super::BoxDef;
+
+    pub trait Sealed {}
+
+    impl<T: BoxDef> Sealed for T {}
 }
 
 impl<T: BoxDef> RegisteredBox for T {

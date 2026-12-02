@@ -9,12 +9,14 @@ use broadcast_core::len::{fit_u32, need_in, need_out};
 
 use broadcast_core::{Parse, ParsePrefix, Serialize};
 
-use crate::ber::{BerLength, ber_length_size_for, decode_ber_length, encode_ber_length_as};
 use crate::error::{Error, Result};
 use crate::types::{
     REGISTRY_VERSION_BYTE, RESERVED_KEY_BYTE, STRUCTURE_KIND_BYTE, U16_LEN, U32_LEN, UL_LEN, be,
 };
 use crate::types::{UlBytes, ul_bytes_from_prefix};
+use broadcast_common::klv::{
+    BerLength, ber_length_size_for, decode_ber_length, encode_ber_length_as,
+};
 
 /// Fixed bytes 1-13 of the Primer Pack Key (Table 13), i.e. everything
 /// except byte 8 (registry version, wildcard on parse).
@@ -51,7 +53,7 @@ pub struct LocalTagEntry {
 ///
 /// `PartialEq`/`Eq` compare only `entries` — `len_size` is a
 /// serialization-*form* preference, not part of the Pack's logical value
-/// (see [`crate::KlvItem`]'s doc; issue #1047 / audit MX-C1).
+/// (see [`broadcast_common::klv::KlvItem`]'s doc; issue #1047 / audit MX-C1).
 #[derive(Debug, Clone, Default)]
 pub struct PrimerPack {
     /// Every local-tag -> UL/UUID mapping in this Partition's Header

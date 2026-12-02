@@ -117,6 +117,8 @@ impl Serialize for DtmfDescriptor {
     }
 }
 
+impl crate::traits::sealed::Sealed for DtmfDescriptor {}
+
 impl SpliceDescriptorDef<'_> for DtmfDescriptor {
     const TAG: u8 = TAG;
     const NAME: &'static str = "DTMF";

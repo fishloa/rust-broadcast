@@ -68,6 +68,8 @@ impl Serialize for DeleteControlWord {
     }
 }
 
+impl crate::traits::sealed::Sealed for DeleteControlWord {}
+
 impl OperationDef<'_> for DeleteControlWord {
     const OP_ID: u16 = DELETE_OP_ID;
     const NAME: &'static str = "DELETE_CONTROL_WORD";
@@ -101,6 +103,8 @@ impl Serialize for UpdateControlWord {
         Ok(UPDATE_LEN)
     }
 }
+
+impl crate::traits::sealed::Sealed for UpdateControlWord {}
 
 impl OperationDef<'_> for UpdateControlWord {
     const OP_ID: u16 = UPDATE_OP_ID;

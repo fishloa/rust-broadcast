@@ -196,6 +196,8 @@ impl Serialize for DisplayControl {
     }
 }
 
+impl crate::traits::sealed::Sealed for DisplayControl {}
+
 impl ApduDef<'_> for DisplayControl {
     const TAG: ApduTag = tag::DISPLAY_CONTROL;
     const NAME: &'static str = "DISPLAY_CONTROL";
@@ -605,6 +607,8 @@ impl Serialize for DisplayReply {
     }
 }
 
+impl crate::traits::sealed::Sealed for DisplayReply {}
+
 impl ApduDef<'_> for DisplayReply {
     const TAG: ApduTag = tag::DISPLAY_REPLY;
     const NAME: &'static str = "DISPLAY_REPLY";
@@ -741,6 +745,8 @@ impl Serialize for KeypadControl {
     }
 }
 
+impl crate::traits::sealed::Sealed for KeypadControl {}
+
 impl ApduDef<'_> for KeypadControl {
     const TAG: ApduTag = tag::KEYPAD_CONTROL;
     const NAME: &'static str = "KEYPAD_CONTROL";
@@ -787,6 +793,8 @@ impl Serialize for Keypress {
         Ok(pos)
     }
 }
+
+impl crate::traits::sealed::Sealed for Keypress {}
 
 impl ApduDef<'_> for Keypress {
     const TAG: ApduTag = tag::KEYPRESS;
@@ -856,6 +864,8 @@ impl Serialize for SubtitleSegment<'_> {
         Ok(pos)
     }
 }
+
+impl<'a> crate::traits::sealed::Sealed for SubtitleSegment<'a> {}
 
 impl<'a> ApduDef<'a> for SubtitleSegment<'a> {
     const TAG: ApduTag = tag::SUBTITLE_SEGMENT_LAST;
@@ -989,6 +999,8 @@ impl Serialize for DisplayMessage {
     }
 }
 
+impl crate::traits::sealed::Sealed for DisplayMessage {}
+
 impl ApduDef<'_> for DisplayMessage {
     const TAG: ApduTag = tag::DISPLAY_MESSAGE;
     const NAME: &'static str = "DISPLAY_MESSAGE";
@@ -1058,6 +1070,8 @@ impl Serialize for SceneEndMark {
     }
 }
 
+impl crate::traits::sealed::Sealed for SceneEndMark {}
+
 impl ApduDef<'_> for SceneEndMark {
     const TAG: ApduTag = tag::SCENE_END_MARK;
     const NAME: &'static str = "SCENE_END_MARK";
@@ -1126,6 +1140,8 @@ impl Serialize for SceneDoneMessage {
     }
 }
 
+impl crate::traits::sealed::Sealed for SceneDoneMessage {}
+
 impl ApduDef<'_> for SceneDoneMessage {
     const TAG: ApduTag = tag::SCENE_DONE;
     const NAME: &'static str = "SCENE_DONE";
@@ -1189,6 +1205,8 @@ impl Serialize for SceneControl {
         Ok(pos)
     }
 }
+
+impl crate::traits::sealed::Sealed for SceneControl {}
 
 impl ApduDef<'_> for SceneControl {
     const TAG: ApduTag = tag::SCENE_CONTROL;
@@ -1260,6 +1278,8 @@ impl Serialize for SubtitleDownload<'_> {
     }
 }
 
+impl<'a> crate::traits::sealed::Sealed for SubtitleDownload<'a> {}
+
 impl<'a> ApduDef<'a> for SubtitleDownload<'a> {
     const TAG: ApduTag = tag::SUBTITLE_DOWNLOAD_LAST;
     const NAME: &'static str = "SUBTITLE_DOWNLOAD";
@@ -1293,6 +1313,8 @@ impl Serialize for FlushDownload {
         super::serialize_empty_apdu(tag::FLUSH_DOWNLOAD, self.length_form, buf)
     }
 }
+
+impl crate::traits::sealed::Sealed for FlushDownload {}
 
 impl ApduDef<'_> for FlushDownload {
     const TAG: ApduTag = tag::FLUSH_DOWNLOAD;
@@ -1401,6 +1423,8 @@ impl Serialize for DownloadReply {
         Ok(pos)
     }
 }
+
+impl crate::traits::sealed::Sealed for DownloadReply {}
 
 impl ApduDef<'_> for DownloadReply {
     const TAG: ApduTag = tag::DOWNLOAD_REPLY;

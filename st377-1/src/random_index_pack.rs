@@ -9,12 +9,14 @@ use broadcast_core::len::{fit_u32, need_in, need_out};
 
 use broadcast_core::{Parse, ParsePrefix, Serialize};
 
-use crate::ber::{BerLength, ber_length_size_for, decode_ber_length, encode_ber_length_as};
 use crate::error::{Error, Result};
 use crate::types::ul_bytes_from_prefix;
 use crate::types::{
     REGISTRY_VERSION_BYTE, RESERVED_KEY_BYTE, STRUCTURE_KIND_BYTE, U16_LEN, U32_LEN, U64_LEN,
     UL_LEN, be,
+};
+use broadcast_common::klv::{
+    BerLength, ber_length_size_for, decode_ber_length, encode_ber_length_as,
 };
 
 const RIP_KEY_PREFIX: [u8; 7] = [0x06, 0x0E, 0x2B, 0x34, 0x02, 0x05, 0x01];
@@ -48,7 +50,7 @@ pub struct PartitionLocation {
 ///
 /// `PartialEq`/`Eq` compare only `partitions` — `len_size` is a
 /// serialization-*form* preference, not part of the Pack's logical value
-/// (see [`crate::KlvItem`]'s doc; issue #1047 / audit MX-C1).
+/// (see [`broadcast_common::klv::KlvItem`]'s doc; issue #1047 / audit MX-C1).
 #[derive(Debug, Clone, Default)]
 pub struct RandomIndexPack {
     /// One entry per Partition in the file, ascending `byte_offset` order.

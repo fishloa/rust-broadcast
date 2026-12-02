@@ -8,6 +8,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- The `tls` feature names no TLS library type: `AsyncRtspClient::connect_tls` takes `&tls::TlsClientConfig`, `AsyncRtspServer::accept_tls` takes `&tls::TlsServerConfig`, both over the crate's own `tls::{TlsRoots, TlsIdentity}` (roots, client identity, ALPN; certificates and the PKCS#8 key as DER), and the connected types are `AsyncRtspClient<tls::TlsClientStream<TcpStream>>` and `AsyncRtspServer<tls::TlsServerStream<TcpStream>>`. `io::default_tls_client_config` is `TlsClientConfig::platform_roots()`; `tls::connect` and `tls::accept` run a handshake over any stream. A configuration the TLS library refuses is `Error::TlsConfig` when the handshake starts, not when the value is built.
 - `ClientSession::poll_timeout` is `next_deadline` and `handle_timeout` is `on_deadline`.
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 

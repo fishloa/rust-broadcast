@@ -55,7 +55,7 @@ fn real_stream_splits_into_access_units() {
         "the unit bytes are the input from its first start code onward, verbatim"
     );
 
-    let mut splitter = AccessUnitSplitter::new(NalCodec::Avc);
+    let mut splitter = AccessUnitSplitter::new(NalCodec::Avc, usize::MAX);
     for chunk in annexb.chunks(188) {
         splitter
             .push(chunk)

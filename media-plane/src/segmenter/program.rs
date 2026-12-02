@@ -100,7 +100,7 @@ use crate::segmenter::audio::AudioFollower;
 
 use crate::segmenter::audio::{LeaderDurations, leader_tracks};
 use crate::segmenter::subtitle::{LeaderPart, SubtitleFollower};
-use broadcast_hls::{InstreamId, PartIndex as HlsPartIndex};
+use broadcast_hls::InstreamId;
 
 /// The caller's bounds of one [`ProgramSegmenter`]; the library holds none of
 /// these numbers.
@@ -2102,8 +2102,7 @@ impl ProgramSegmenter {
         cuts.iter()
             .filter_map(|cut| {
                 let part = parts.iter().find(|p| {
-                    u64::from(p.segment_seq) == u64::from(cut.msn)
-                        && HlsPartIndex::new(p.part_index.value()) == cut.part_index
+                    u64::from(p.segment_seq) == u64::from(cut.msn) && p.part_index == cut.part_index
                 })?;
                 Some(LeaderPart {
                     cut: *cut,
@@ -2349,7 +2348,6 @@ mod segmenter_tests {
     }
 
     use super::*;
-    use crate::ids::PartIndex;
     use crate::publish_queue::{
         TEST_PENDING_PUBLISH_MAX_WAIT as PENDING_PUBLISH_MAX_WAIT,
         TEST_PENDING_PUBLISH_QUEUE_CAP as PENDING_PUBLISH_QUEUE_CAP,
@@ -2357,6 +2355,7 @@ mod segmenter_tests {
     use crate::trunk::{
         ArchiveOverrun, EventAnchor, PartEntry, RetentionClass, SegmentCursorItem, TrunkConfig,
     };
+    use broadcast_hls::PartIndex;
     use timed_metadata::MediaTime;
     use transmux::pipeline::CodecConfig;
 
@@ -3453,14 +3452,14 @@ mod segmenter_tests {
                 vec![0u8; 4],
                 Duration::from_millis(200),
                 1,
-                HlsPartIndex::new(0),
+                PartIndex::new(0),
             )
             .with_independent(true),
             PartInfo::new(
                 vec![0u8; 4],
                 Duration::from_millis(200),
                 1,
-                HlsPartIndex::new(1),
+                PartIndex::new(1),
             )
             .with_independent(false),
             // Segment 2's opening part — already produced (the segmenter
@@ -3470,7 +3469,7 @@ mod segmenter_tests {
                 vec![0u8; 4],
                 Duration::from_millis(200),
                 2,
-                HlsPartIndex::new(0),
+                PartIndex::new(0),
             )
             .with_independent(true),
         ];
@@ -5280,7 +5279,7 @@ mod segmenter_tests {
         let cut = |msn: u64, part: u32| LeaderPart {
             cut: PartCutReady {
                 msn: broadcast_hls::MediaSequence::new(msn),
-                part_index: HlsPartIndex::new(part),
+                part_index: PartIndex::new(part),
                 start_dts: 0,
                 timescale: Timescale::try_new(90_000).expect("non-zero timescale"),
             },
@@ -5288,9 +5287,9 @@ mod segmenter_tests {
         };
         let cuts: Vec<LeaderPart> = vec![cut(1, 0), cut(1, 1), cut(2, 0)];
         let parts = vec![
-            PartInfo::new(vec![2], Duration::from_millis(300), 2, HlsPartIndex::new(0)),
-            PartInfo::new(vec![1], Duration::from_millis(200), 1, HlsPartIndex::new(1)),
-            PartInfo::new(vec![0], Duration::from_millis(100), 1, HlsPartIndex::new(0)),
+            PartInfo::new(vec![2], Duration::from_millis(300), 2, PartIndex::new(0)),
+            PartInfo::new(vec![1], Duration::from_millis(200), 1, PartIndex::new(1)),
+            PartInfo::new(vec![0], Duration::from_millis(100), 1, PartIndex::new(0)),
         ];
         let leader_parts =
             segmenter.leader_parts(&cuts.iter().map(|p| p.cut).collect::<Vec<_>>(), &parts);

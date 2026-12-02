@@ -160,6 +160,8 @@ impl Serialize for InsertSegmentationDescriptor<'_> {
     }
 }
 
+impl<'a> crate::traits::sealed::Sealed for InsertSegmentationDescriptor<'a> {}
+
 impl<'a> OperationDef<'a> for InsertSegmentationDescriptor<'a> {
     const OP_ID: u16 = OP_ID;
     const NAME: &'static str = "INSERT_SEGMENTATION_DESCRIPTOR";

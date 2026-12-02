@@ -65,6 +65,8 @@ impl Serialize for InsertDtmfDescriptor<'_> {
     }
 }
 
+impl<'a> crate::traits::sealed::Sealed for InsertDtmfDescriptor<'a> {}
+
 impl<'a> OperationDef<'a> for InsertDtmfDescriptor<'a> {
     const OP_ID: u16 = OP_ID;
     const NAME: &'static str = "INSERT_DTMF_DESCRIPTOR";

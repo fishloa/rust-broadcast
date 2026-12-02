@@ -57,9 +57,11 @@ fn main() {
     }
 }
 
+const MAX_OPEN_NAL_BYTES: usize = 8 << 20;
+
 /// Print one line per coded picture of `pid` and return the picture count.
 fn report(input: &mut File, pid: u16) -> std::io::Result<usize> {
-    let mut splitter = AccessUnitSplitter::new(NalCodec::Avc);
+    let mut splitter = AccessUnitSplitter::new(NalCodec::Avc, MAX_OPEN_NAL_BYTES);
     let mut params = AvcParamSets::new();
     let mut count = 0usize;
     for_each_pes(input, Some(pid), |_, pes| {

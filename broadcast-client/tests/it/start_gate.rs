@@ -134,15 +134,22 @@ fn config_with_lead(hold: Hold, len: usize, start_lead_us: u64) -> Config {
         Hold::Early => test_harness::client::config(),
         Hold::Disabled => {
             let mut new_config = test_harness::client::config();
-            new_config.tracks_hold_max_wall = None;
-            new_config.tracks_hold_max_media = None;
+            new_config.tracks_hold = broadcast_client::TracksHold::Off;
             new_config
         }
         Hold::Backstop => {
             let mut new_config = test_harness::client::config();
             new_config.tracks_hold_quiet_input_bytes = len / 2;
             new_config.tracks_hold_max_input_bytes = len;
-            new_config.tracks_hold_max_wall = Some(BACKSTOP_WALL_US);
+            new_config.tracks_hold = match new_config.tracks_hold {
+                broadcast_client::TracksHold::Bounded { max_media, .. } => {
+                    broadcast_client::TracksHold::Bounded {
+                        max_media,
+                        max_wall: BACKSTOP_WALL_US,
+                    }
+                }
+                other => other,
+            };
             new_config
         }
     };

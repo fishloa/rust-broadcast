@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `codec_entry::EntryChild` and `registry::RegisteredBox` are sealed, and `box_support::SerializeBox` and `box_support::serialize_container` are crate-private. `BoxDef` stays open as the `BoxRegistry` plug-in contract and says so.
 - `plan::MovieShell` gained `leading_mdats`, `frag_layout::FragmentLayout` gained `between` and `writer::Layout` gained `leading_mdats`; a literal of any of them needs the new field (#4593).
 - `registry::BoxRegistry::parse` and `parse_children` take the reader's `&Limits` (a plain `BoxDef` ignores it), so a `BoxDefWith` box is bounded by caps the caller already supplied (#4606).
 - `BoxType`, `ObjectTypeIndication`, `StreamType`, `AvcSps`, `AvcPps`, `AvcSpsExt`, `AvcNalUnit` and `HevcNalUnit` keep their field private: `BoxType::from_bytes` / `get()`, `ObjectTypeIndication::new` / `get()`, `StreamType::new` / `get()`, and for the NAL unit types `new(Vec<u8>)`, `get() -> &[u8]`, `into_inner()` and `From<Vec<u8>>` replace the tuple constructor and `.0`.

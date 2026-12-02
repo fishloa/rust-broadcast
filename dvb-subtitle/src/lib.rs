@@ -58,45 +58,62 @@ pub use segments::region_composition::{
 pub use segments::stuffing::StuffingSegment;
 
 // Implement SegmentDef for each type
+impl crate::traits::sealed::Sealed for DisplayDefinitionSegment {}
 impl SegmentDef<'_> for DisplayDefinitionSegment {
     const SEGMENT_TYPE: u8 = segments::display_definition::SEGMENT_TYPE;
     const NAME: &'static str = "DISPLAY_DEFINITION";
 }
+
+impl crate::traits::sealed::Sealed for PageCompositionSegment {}
 
 impl SegmentDef<'_> for PageCompositionSegment {
     const SEGMENT_TYPE: u8 = segments::page_composition::SEGMENT_TYPE;
     const NAME: &'static str = "PAGE_COMPOSITION";
 }
 
+impl crate::traits::sealed::Sealed for RegionCompositionSegment {}
+
 impl SegmentDef<'_> for RegionCompositionSegment {
     const SEGMENT_TYPE: u8 = segments::region_composition::SEGMENT_TYPE;
     const NAME: &'static str = "REGION_COMPOSITION";
 }
+
+impl crate::traits::sealed::Sealed for ClutDefinitionSegment {}
 
 impl SegmentDef<'_> for ClutDefinitionSegment {
     const SEGMENT_TYPE: u8 = segments::clut_definition::SEGMENT_TYPE;
     const NAME: &'static str = "CLUT_DEFINITION";
 }
 
+impl<'a> crate::traits::sealed::Sealed for ObjectDataSegment<'a> {}
+
 impl<'a> SegmentDef<'a> for ObjectDataSegment<'a> {
     const SEGMENT_TYPE: u8 = segments::object_data::SEGMENT_TYPE;
     const NAME: &'static str = "OBJECT_DATA";
 }
+
+impl crate::traits::sealed::Sealed for EndOfDisplaySetSegment {}
 
 impl SegmentDef<'_> for EndOfDisplaySetSegment {
     const SEGMENT_TYPE: u8 = segments::end_of_display_set::SEGMENT_TYPE;
     const NAME: &'static str = "END_OF_DISPLAY_SET";
 }
 
+impl crate::traits::sealed::Sealed for DisparitySignallingSegment {}
+
 impl SegmentDef<'_> for DisparitySignallingSegment {
     const SEGMENT_TYPE: u8 = segments::disparity_signalling::SEGMENT_TYPE;
     const NAME: &'static str = "DISPARITY_SIGNALLING";
 }
 
+impl crate::traits::sealed::Sealed for AlternativeClutSegment {}
+
 impl SegmentDef<'_> for AlternativeClutSegment {
     const SEGMENT_TYPE: u8 = segments::alternative_clut::SEGMENT_TYPE;
     const NAME: &'static str = "ALTERNATIVE_CLUT";
 }
+
+impl<'a> crate::traits::sealed::Sealed for StuffingSegment<'a> {}
 
 impl<'a> SegmentDef<'a> for StuffingSegment<'a> {
     const SEGMENT_TYPE: u8 = segments::stuffing::SEGMENT_TYPE;

@@ -94,12 +94,45 @@ impl StreamKind {
 }
 broadcast_core::impl_spec_display!(StreamKind);
 
+/// The live TS-over-HTTP track hold: whether the session waits for every declared stream to
+/// resolve before it announces the track set, and for how long.
+///
+/// Both choices are the caller's: [`Self::Off`] announces each stream as it resolves, and
+/// [`Self::Bounded`] holds the announcement until the set is complete or either bound is reached.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum TracksHold {
+    /// No hold: tracks are announced as each stream resolves.
+    Off,
+    /// Hold the announcement until every stream resolves or a bound is reached.
+    Bounded {
+        /// Most media time held (the largest per-track pts span), at least one microsecond.
+        max_media: Duration,
+        /// Longest the hold may last on the caller's clock, at least one microsecond.
+        max_wall: Duration,
+    },
+}
+
+impl TracksHold {
+    /// Spec label for this choice.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Bounded { .. } => "bounded",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(TracksHold);
+
 /// Read-ahead limit for every pull source: how far media may run ahead of the
 /// player's reported position before the session stops pulling it.
 ///
-/// The library chooses no numbers: [`Self::Unlimited`] is the default, and a
-/// host that wants a bound sets one with [`Self::time`], [`Self::bytes`] or
-/// [`Self::time_and_bytes`] ([`crate::TsHttpConfig::with_read_ahead`]). `time`
+/// The library chooses no numbers: the host states [`Self::Unlimited`] or sets a bound with
+/// [`Self::time`], [`Self::bytes`] or [`Self::time_and_bytes`]
+/// ([`crate::TsHttpConfig::with_read_ahead`]). `time`
 /// measures the latest delivered presentation time minus the playback position;
 /// `bytes` measures accepted body bytes attributed to delivered samples whose
 /// presentation end is still ahead of that position (100 ms slices, so bytes the
@@ -1461,14 +1494,11 @@ pub struct Config {
     /// hold still waits for a stream that has not sent a packet yet, in media time and on the
     /// session clock. Must be non-zero.
     pub tracks_hold_settle: Duration,
-    /// Live TS-over-HTTP hold: most media time held (the largest per-track pts span), at least
-    /// one microsecond. `None` disables the hold: tracks are announced as each stream resolves.
-    pub tracks_hold_max_media: Option<Duration>,
-    /// Live TS-over-HTTP hold: longest the hold may last on the caller's clock, at least one
-    /// microsecond. `None` disables the hold: tracks are announced as each stream resolves. A
-    /// low-latency host whose first frame must land early lowers this (a stream whose declared
-    /// PID never sends is released after this long at most).
-    pub tracks_hold_max_wall: Option<Duration>,
+    /// Live TS-over-HTTP hold: whether tracks are held until the stream set resolves, and the
+    /// media-time and wall-clock bounds of the hold. A low-latency host whose first frame must
+    /// land early lowers the wall bound (a stream whose declared PID never sends is released
+    /// after this long at most).
+    pub tracks_hold: TracksHold,
     /// Live TS-over-HTTP: how long the first `Start` waits, counted from the first media, for an
     /// audio or video stream the PMT declares but that has no announced track yet (a live mux
     /// sends audio up to about a second behind video). [`Duration::ZERO`] does not wait: `Start`
@@ -1592,8 +1622,7 @@ impl Config {
             timeline_jump: engines.timeline_jump,
             tracks_hold_max_input_bytes: limits.tracks_hold_max_input_bytes,
             tracks_hold_quiet_input_bytes: limits.tracks_hold_quiet_input_bytes,
-            tracks_hold_max_media: timings.tracks_hold_max_media,
-            tracks_hold_max_wall: timings.tracks_hold_max_wall,
+            tracks_hold: timings.tracks_hold,
             si_gate_capacity: limits.si_gate_capacity,
             tracks_hold_settle: timings.tracks_hold_settle,
             start_pending_track_wait: timings.start_pending_track_wait,
@@ -1617,7 +1646,7 @@ impl Config {
     /// A relay configuration: the host forwards samples as they are demuxed and never plays
     /// them, so there is no start-pending wait and no timeline-jump screening that would drop
     /// samples. The initial-tracks hold stays: it is what coalesces a live multiplex's first
-    /// [`Event::Tracks`] into the whole track set (bounded by [`Config::tracks_hold_max_wall`]),
+    /// [`Event::Tracks`] into the whole track set (bounded by [`TracksHold::Bounded`]),
     /// which a relay needs to build one init segment. [`Event::Buffer`] events are advisory and a
     /// relay ignores them. Each [`TrackSpec`] keeps its `program_number`, so a multi-programme
     /// stream splits per programme.
@@ -1884,8 +1913,7 @@ impl core::fmt::Debug for Config {
                 "tracks_hold_quiet_input_bytes",
                 &self.tracks_hold_quiet_input_bytes,
             )
-            .field("tracks_hold_max_media", &self.tracks_hold_max_media)
-            .field("tracks_hold_max_wall", &self.tracks_hold_max_wall)
+            .field("tracks_hold", &self.tracks_hold)
             .field("tracks_hold_settle", &self.tracks_hold_settle)
             .field("si_gate_capacity", &self.si_gate_capacity)
             .field("start_pending_track_wait", &self.start_pending_track_wait)

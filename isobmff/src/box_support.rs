@@ -308,7 +308,7 @@ fn typed_child_bytes<E>(
 /// children still live in a crate above this one (their `Serialize` impl uses
 /// that crate's error) can use the same walk: `E: From<Error>` is the only
 /// requirement, and the crate that owns the children supplies its own error.
-pub fn serialize_container<E: From<Error>>(
+pub(crate) fn serialize_container<E: From<Error>>(
     fourcc: &[u8; BOX_TYPE_SIZE],
     need: usize,
     order: &[Option<usize>],
@@ -332,7 +332,7 @@ pub fn serialize_container<E: From<Error>>(
 
 /// A typed child of one of this module's containers, which the shared child
 /// walker serializes positionally.
-pub trait SerializeBox {
+pub(crate) trait SerializeBox {
     /// The child's own error type (the `Serialize` impl it wraps).
     type Error;
 

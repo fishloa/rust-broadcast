@@ -315,11 +315,11 @@ goes silent. 401/403 on a key request stay `AuthRequired`/`AuthRejected`/`Forbid
 - Live TS-over-HTTP holds the first media of each connection behind ONE `Event::Tracks`. The hold ends when
   every declared stream has resolved, or when every declared stream that has carried a payload packet has
   resolved and 0.5 s (media time or session clock) have passed since the last one did: a declared stream that
-  sends nothing is never waited for. Backstops: `Config::tracks_hold_max_wall` (1 s),
-  `tracks_hold_max_media` (1 s), `tracks_hold_max_input_bytes` (4 MiB), `tracks_hold_quiet_input_bytes`
+  sends nothing is never waited for. Backstops: `Config::tracks_hold` (`TracksHold::Bounded` with a 1 s wall and a 1 s media bound),
+  `tracks_hold_max_input_bytes` (4 MiB), `tracks_hold_quiet_input_bytes`
   (512 KiB); a stream that sends but does not resolve (scrambled, sparse data) costs up to the wall limit.
-  A host with a tighter first-frame budget lowers `tracks_hold_max_wall`, or sets `0` (also for
-  `tracks_hold_max_media`) to disable the hold and take tracks as each stream resolves.
+  A host with a tighter first-frame budget lowers the `max_wall` of `TracksHold::Bounded`, or sets
+  `TracksHold::Off` to disable the hold and take tracks as each stream resolves.
   After the first media, `Start` also waits for a PMT-declared audio/video stream that has no track yet, at most
   `Config::start_pending_track_wait` (default 1.5 s; `0` starts on the tracks announced so far, which can
   flap `Start` then `Pause` when audio arrives late; `u64::MAX` waits until the first `Start`) and

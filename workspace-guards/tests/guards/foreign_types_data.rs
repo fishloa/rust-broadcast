@@ -115,10 +115,7 @@ pub const TABLE: &[Crate] = &[
                 "pub fields of the `test-seams` listener table; removed with the test-seam item of audit-26 #4566",
             ),
         ],
-        facade: &[(
-            "broadcast-auth",
-            "an external crate registering an `AuthFactory` builds a `broadcast_auth::Verifier` through this path without its own dependency (documented facade, issue #663)",
-        )],
+        facade: &[],
     },
     plain!("multimux-cli"),
     plain!("scte35-splice"),
@@ -153,14 +150,7 @@ pub const TABLE: &[Crate] = &[
     plain!("ts-fix"),
     plain!("ts-remux"),
     plain!("transmux"),
-    Crate {
-        name: "rtsp-runtime",
-        allow: &[(
-            "rustls",
-            "the `tls` feature takes a `rustls::ClientConfig`/`ServerConfig` and names its error types; 0.x, OPEN: audit-26 #4566 (own TLS config handle)",
-        )],
-        facade: &[],
-    },
+    plain!("rtsp-runtime"),
     plain!("rtmp-runtime"),
     Crate {
         name: "srt-runtime",
@@ -174,14 +164,7 @@ pub const TABLE: &[Crate] = &[
     plain!("st12-1"),
     plain!("st337"),
     plain!("rdd29"),
-    Crate {
-        name: "st377-1",
-        allow: &[],
-        facade: &[(
-            "broadcast-common",
-            "the MXF KLV/BER paths a consumer uses resolve from `st377_1`; the facade is pinned by `tests/it/reexport_paths.rs`",
-        )],
-    },
+    plain!("st377-1"),
     plain!("hls-runtime"),
     plain!("dash-runtime"),
     plain!("media-plane"),

@@ -118,6 +118,12 @@ impl PartIndex {
         self.checked_add(1)
     }
 
+    /// The next part index, saturating at the end of the 32-bit range.
+    #[must_use]
+    pub const fn saturating_next(self) -> Self {
+        PartIndex(self.0.saturating_add(1))
+    }
+
     /// How many parts `self` is after `earlier`, or `None` when it is not
     /// after it.
     #[must_use]
