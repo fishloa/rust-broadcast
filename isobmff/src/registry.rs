@@ -240,6 +240,8 @@ mod sealed {
     pub trait Sealed {}
 
     impl<T: BoxDef> Sealed for T {}
+
+    impl<T: super::BoxDefWith> Sealed for super::Limited<T> {}
 }
 
 impl<T: BoxDef> RegisteredBox for T {
