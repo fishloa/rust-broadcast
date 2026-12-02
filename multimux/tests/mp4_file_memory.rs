@@ -276,35 +276,6 @@ async fn mp4_file_playout_holds_less_than_the_budget() {
         "an 8 GiB fragmented MP4 held {held} live bytes, over the {BUDGET} budget"
     );
 
-    // End to end through the serving layer: the same 8 GiB progressive file
-    // feeds a real LL-HLS route, and the whole server stays inside the bound.
-    let (bind, listener) = listener::bind_tcp();
-    let config = one_ll_hls_route(bind, progressive.to_string_lossy().into_owned());
-    A.reset();
-    let baseline = A.live();
-    let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
-                .with_registry(SchemeRegistry::new())
-                .with_prebound_media(listener),
-        )
-        .serve(),
-    );
-    let client = http::client();
-    let playlist_url = format!("http://{bind}/cam/media.m3u8");
-    let playlist = poll_until_extinf(&client, &playlist_url).await;
-    assert!(
-        playlist.contains("#EXTINF:"),
-        "the LL-HLS route must serve a closed segment"
-    );
-    let served = A.peak().saturating_sub(baseline);
-    eprintln!("LL-HLS file route: peak {served} bytes above baseline");
-    assert!(
-        served < BUDGET,
-        "serving an 8 GiB MP4 as LL-HLS held {served} live bytes, over the {BUDGET} budget"
-    );
-    server.abort();
-
     // Looping: two passes of a small MP4 produce the same per-track sample
     // sequence, and the second pass does not raise the peak.
     let looping = test_fixtures::path("mp4/progressive/av-prog.mp4");
@@ -347,6 +318,37 @@ async fn mp4_file_playout_holds_less_than_the_budget() {
         pass2_peak <= pass1_peak.saturating_add(LOOP_PEAK_SLACK),
         "pass 2 peaked at {pass2_peak}, pass 1 at {pass1_peak} (slack {LOOP_PEAK_SLACK})"
     );
+
+    // End to end through the serving layer: the same 8 GiB progressive file
+    // feeds a real LL-HLS route, and the whole server stays inside the bound.
+    // Last, because `abort` leaves the route's own tasks running and they would
+    // otherwise allocate inside a later measurement of this process-wide peak.
+    let (bind, listener) = listener::bind_tcp();
+    let config = one_ll_hls_route(bind, progressive.to_string_lossy().into_owned());
+    A.reset();
+    let baseline = A.live();
+    let server = tokio::spawn(
+        multimux::Server::new(
+            multimux::ServeRequest::new(config)
+                .with_registry(SchemeRegistry::new())
+                .with_prebound_media(listener),
+        )
+        .serve(),
+    );
+    let client = http::client();
+    let playlist_url = format!("http://{bind}/cam/media.m3u8");
+    let playlist = poll_until_extinf(&client, &playlist_url).await;
+    assert!(
+        playlist.contains("#EXTINF:"),
+        "the LL-HLS route must serve a closed segment"
+    );
+    let served = A.peak().saturating_sub(baseline);
+    eprintln!("LL-HLS file route: peak {served} bytes above baseline");
+    assert!(
+        served < BUDGET,
+        "serving an 8 GiB MP4 as LL-HLS held {served} live bytes, over the {BUDGET} budget"
+    );
+    server.abort();
 
     let _ = std::fs::remove_dir_all(&dir);
 }

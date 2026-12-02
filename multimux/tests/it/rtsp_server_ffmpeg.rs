@@ -25,7 +25,7 @@ use rtsp_runtime::{
     SessionIdSource,
 };
 use test_fixtures::process::{
-    KillOnDrop, REQUIRE_EXTERNAL_TOOLS, free_udp_port, output_bounded, require_tool, scratch_dir,
+    KillOnDrop, REQUIRE_EXTERNAL_TOOLS, output_bounded, require_tool, scratch_dir,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
@@ -42,11 +42,14 @@ const RETIMED_LEAD_DELTAS: usize = 2;
 const USER: &str = "viewer";
 const PASSWORD: &str = "s3cret";
 const REALM: &str = "multimux-test";
-const RECORD_SECONDS: &str = "3";
+const CONNECTION_SETTLE: Duration = Duration::from_secs(10);
+const RECORD_SECONDS: usize = 3;
+const SOURCE_FRAME_RATE: usize = 25;
 const SOURCE_WARMUP: Duration = Duration::from_secs(20);
+const RTP_PAYLOAD_TYPE_AT: usize = 1;
+const RTCP_PACKET_TYPES: std::ops::RangeInclusive<u8> = 192..=223;
 const RTP_TIMESTAMP_AT: std::ops::Range<usize> = 4..8;
 const MIN_RECEIVED_FRAMES: usize = 40;
-const SHUTDOWN_FRAME_SLACK: usize = 25;
 const NONCE_LIFETIME: Duration = Duration::from_secs(60);
 const NONCE_CAPACITY: usize = 64;
 const SERVER_RTP_PORT_GAP: u16 = 1;
@@ -59,6 +62,9 @@ struct Served {
     timestamps: Vec<u32>,
     transport: Option<LowerTransport>,
     unauthorised: usize,
+    ended: Vec<String>,
+    accepted: usize,
+    settled: Arc<tokio::sync::Notify>,
 }
 
 type Log = Arc<Mutex<Served>>;
@@ -114,6 +120,12 @@ fn next_item(buf: &mut Vec<u8>) -> Option<Option<Request>> {
 }
 
 fn rtp_timestamp(datagram: &[u8]) -> Option<u32> {
+    if datagram
+        .get(RTP_PAYLOAD_TYPE_AT)
+        .is_some_and(|byte| RTCP_PACKET_TYPES.contains(byte))
+    {
+        return None;
+    }
     let bytes: [u8; 4] = datagram.get(RTP_TIMESTAMP_AT)?.try_into().ok()?;
     Some(u32::from_be_bytes(bytes))
 }
@@ -148,11 +160,44 @@ async fn serve(shared: Shared, media: broadcast::Sender<Vec<u8>>) -> Server {
 }
 
 async fn connection(
+    stream: TcpStream,
+    peer: SocketAddr,
+    shared: Shared,
+    media: broadcast::Receiver<Vec<u8>>,
+) {
+    let log = Arc::clone(&shared.log);
+    log.lock().expect("log").accepted += 1;
+    let ended = connection_loop(stream, peer, shared, media).await;
+    let settled = {
+        let mut served = log.lock().expect("log");
+        served.ended.push(ended);
+        Arc::clone(&served.settled)
+    };
+    settled.notify_one();
+}
+
+async fn wait_for_connections_to_end(log: &Log) {
+    let settled = Arc::clone(&log.lock().expect("log").settled);
+    let all_ended = async {
+        loop {
+            {
+                let served = log.lock().expect("log");
+                if served.accepted > 0 && served.ended.len() >= served.accepted {
+                    return;
+                }
+            }
+            settled.notified().await;
+        }
+    };
+    let _ = tokio::time::timeout(CONNECTION_SETTLE, all_ended).await;
+}
+
+async fn connection_loop(
     mut stream: TcpStream,
     peer: SocketAddr,
     shared: Shared,
     mut media: broadcast::Receiver<Vec<u8>>,
-) {
+) -> String {
     let Shared {
         sdp,
         verifier,
@@ -179,9 +224,12 @@ async fn connection(
     loop {
         tokio::select! {
             read = stream.read(&mut chunk) => {
-                let Ok(n) = read else { return };
+                let n = match read {
+                    Ok(n) => n,
+                    Err(e) => return format!("read failed: {e}"),
+                };
                 if n == 0 {
-                    return;
+                    return "client closed the connection".to_string();
                 }
                 buf.extend_from_slice(&chunk[..n]);
                 while let Some(item) = next_item(&mut buf) {
@@ -201,18 +249,17 @@ async fn connection(
                                 "RTSP/1.0 401 Unauthorized\r\nCSeq: {}\r\nWWW-Authenticate: {challenge}\r\n\r\n",
                                 request.cseq
                             );
-                            if stream.write_all(reply.as_bytes()).await.is_err() {
-                                return;
+                            if let Err(e) = stream.write_all(reply.as_bytes()).await {
+                                return format!("401 reply write failed: {e}");
                             }
                             continue;
                         }
                     }
-                    let Ok((reply, events)) = session.handle_request(&request.raw) else {
-                        return;
+                    let (reply, events) = match session.handle_request(&request.raw) {
+                        Ok(handled) => handled,
+                        Err(e) => return format!("request refused: {e}"),
                     };
-                    if stream.write_all(&reply).await.is_err() {
-                        return;
-                    }
+                    let mut torn_down = false;
                     for event in events {
                         match event {
                             ServerEvent::SessionSetup { transport, .. } => {
@@ -224,12 +271,17 @@ async fn connection(
                             }
                             ServerEvent::RequestAccepted { method, .. } => {
                                 log.lock().expect("log").methods.push(method.clone());
-                                if method == Method::Teardown {
-                                    return;
-                                }
+                                torn_down |= method == Method::Teardown;
                             }
                             _ => {}
                         }
+                    }
+                    let written = stream.write_all(&reply).await;
+                    if torn_down {
+                        return "teardown accepted".to_string();
+                    }
+                    if let Err(e) = written {
+                        return format!("reply write failed: {e}");
                     }
                 }
             }
@@ -241,11 +293,12 @@ async fn connection(
                 let Some(spec) = &playing else { continue };
                 if spec.lower_transport == Some(LowerTransport::Tcp) {
                     let channel = spec.interleaved.map_or(0, |(lo, _)| lo);
-                    let Ok(frame) = InterleavedFrame::new(channel, datagram).to_bytes() else {
-                        return;
+                    let frame = match InterleavedFrame::new(channel, datagram).to_bytes() {
+                        Ok(frame) => frame,
+                        Err(e) => return format!("interleaved frame refused: {e}"),
                     };
-                    if stream.write_all(&frame).await.is_err() {
-                        return;
+                    if let Err(e) = stream.write_all(&frame).await {
+                        return format!("media write failed: {e}");
                     }
                 } else if let Some((rtp_port, _)) = spec.client_port {
                     let _ = server_rtp
@@ -301,7 +354,7 @@ async fn run(case: &Case) -> Outcome {
     let _source = KillOnDrop(
         Command::new("ffmpeg")
             .args(["-v", "error", "-re", "-f", "lavfi", "-i"])
-            .arg("testsrc=size=320x240:rate=25")
+            .arg(format!("testsrc=size=320x240:rate={SOURCE_FRAME_RATE}"))
             .args([
                 "-pix_fmt",
                 "yuv420p",
@@ -342,16 +395,18 @@ async fn run(case: &Case) -> Outcome {
     let feed = tokio::spawn(async move {
         let mut buf = [0u8; 2048];
         while let Ok((n, _)) = source.recv_from(&mut buf).await {
-            let _ = feeder.send(buf[..n].to_vec());
+            if rtp_timestamp(&buf[..n]).is_some() {
+                let _ = feeder.send(buf[..n].to_vec());
+            }
         }
     });
 
-    let rtp_port = free_udp_port();
     let server_rtp = Arc::new(
-        UdpSocket::bind(("127.0.0.1", rtp_port))
+        UdpSocket::bind("127.0.0.1:0")
             .await
             .expect("bind server rtp"),
     );
+    let rtp_port = server_rtp.local_addr().expect("server rtp addr").port();
     let verifier = case.digest.then(|| {
         Arc::new(
             Verifier::digest(
@@ -418,7 +473,15 @@ async fn run(case: &Case) -> Outcome {
                     Command::new("ffmpeg")
                         .args(["-v", "error", "-rtsp_transport", transport, "-i"])
                         .arg(&client_url)
-                        .args(["-t", RECORD_SECONDS, "-map", "0:v:0", "-c", "copy", "-y"])
+                        .args([
+                            "-t",
+                            &RECORD_SECONDS.to_string(),
+                            "-map",
+                            "0:v:0",
+                            "-c",
+                            "copy",
+                            "-y",
+                        ])
                         .arg(&recorded),
                     TOOL_DEADLINE,
                 )
@@ -435,6 +498,9 @@ async fn run(case: &Case) -> Outcome {
     })
     .await
     .expect("client task");
+    if !case.via_mediamtx {
+        wait_for_connections_to_end(&server.log).await;
+    }
     feed.abort();
     Outcome {
         client_succeeded: output.status.success(),
@@ -461,8 +527,9 @@ fn assert_received_what_was_served(outcome: &Outcome, lower: LowerTransport) {
     ] {
         assert!(
             served.methods.contains(&expected),
-            "server never accepted {expected:?}: {:?}",
-            served.methods
+            "server never accepted {expected:?}: {:?}, connections ended: {:?}",
+            served.methods,
+            served.ended
         );
     }
     let sent: Vec<u32> = {
@@ -504,14 +571,15 @@ fn assert_decodable_and_paced(outcome: &Outcome) {
     eprintln!(
         "rtsp_server_ffmpeg: served {} frames, received {}",
         sent.len(),
-        received.len()
+        received.len(),
     );
     assert!(
         received.len() <= sent.len()
-            && (outcome.relayed || sent.len() - received.len() <= SHUTDOWN_FRAME_SLACK),
-        "received {} frames of {} served",
+            && (outcome.relayed || received.len() >= RECORD_SECONDS * SOURCE_FRAME_RATE),
+        "received {} frames of {} served, {} wanted",
         received.len(),
-        sent.len()
+        sent.len(),
+        RECORD_SECONDS * SOURCE_FRAME_RATE
     );
     let received_deltas: Vec<i64> = received.windows(2).map(|w| w[1].1 - w[0].1).collect();
     let settled = received_deltas
@@ -658,4 +726,19 @@ async fn mediamtx_pulls_the_server_over_udp() {
         Some(LowerTransport::Udp),
         "negotiated transport"
     );
+}
+
+#[test]
+fn an_rtcp_packet_is_not_an_rtp_timestamp() {
+    let mut rtcp_sender_report = [0u8; 28];
+    rtcp_sender_report[0] = 0x80;
+    rtcp_sender_report[RTP_PAYLOAD_TYPE_AT] = 200;
+    rtcp_sender_report[RTP_TIMESTAMP_AT].copy_from_slice(&0xDEAD_BEEFu32.to_be_bytes());
+    assert_eq!(rtp_timestamp(&rtcp_sender_report), None);
+
+    let mut rtp = [0u8; 12];
+    rtp[0] = 0x80;
+    rtp[RTP_PAYLOAD_TYPE_AT] = 96;
+    rtp[RTP_TIMESTAMP_AT].copy_from_slice(&3600u32.to_be_bytes());
+    assert_eq!(rtp_timestamp(&rtp), Some(3600));
 }
