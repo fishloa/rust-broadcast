@@ -142,9 +142,6 @@ const SAMPLES_PER_DURATION: usize = 2;
 /// (ISO/IEC 13818-1 §2.4.3.7).
 const VIDEO_TIMESCALE: Timescale = broadcast_core::timescale!(crate::rtp::VIDEO_CLOCK_RATE);
 
-/// The frame duration assumed when fewer than two decode timestamps are known.
-const DEFAULT_FRAME_DURATION: i128 = 3600;
-
 /// The caller's hostile-input bounds for [`StreamingPsDemux`].
 ///
 /// Every bound is a cap on what one elementary stream may hold: a conformant
@@ -174,6 +171,9 @@ pub struct PsDemuxLimits {
     /// or one MPEG-2 picture without its next `picture_start_code`. A larger
     /// unit is dropped and the stream resynchronises on the next unit.
     pub max_unit_bytes: usize,
+    /// The duration, in 90 kHz ticks, given to a video sample when fewer than
+    /// two decode timestamps are known to measure one from.
+    pub fallback_frame_duration: u32,
     /// The PES scanner's own bounds.
     pub scanner: PsLimits,
 }
@@ -186,6 +186,7 @@ impl PsDemuxLimits {
         max_held_samples: usize,
         max_held_bytes: usize,
         max_unit_bytes: usize,
+        fallback_frame_duration: u32,
         scanner: PsLimits,
     ) -> Self {
         Self {
@@ -193,6 +194,7 @@ impl PsDemuxLimits {
             max_held_samples,
             max_held_bytes,
             max_unit_bytes,
+            fallback_frame_duration,
             scanner,
         }
     }
@@ -1276,7 +1278,7 @@ impl Stream {
                 let h264 = self.is_h264();
                 self.video.finalize(h264, true, limits, &mut self.findings);
                 self.video.drain_samples(h264, &mut self.pending)?;
-                self.video.emit_tail(h264, &mut self.pending)?;
+                self.video.emit_tail(h264, limits, &mut self.pending)?;
             }
         }
         if matches!(self.body, Body::Ac3(_)) && self.ac3_info.is_none()
@@ -1446,7 +1448,9 @@ impl VideoTiming {
             }
         }
         let anchor = self.first_stamp.unwrap_or((0, 0));
-        let duration = self.frame_dur.unwrap_or(DEFAULT_FRAME_DURATION);
+        let duration = self
+            .frame_dur
+            .unwrap_or(i128::from(limits.fallback_frame_duration));
         while let Some(au) = self.units.pop_front() {
             let dts = au.dts.unwrap_or_else(|| {
                 anchor.1 + (i128::from(au.index) - i128::from(anchor.0)) * duration
@@ -1495,13 +1499,18 @@ impl VideoTiming {
 
     /// Emit the final sample: its duration is the previous decode gap, as the
     /// whole-buffer `frame_duration` did.
-    fn emit_tail(&mut self, h264: bool, out: &mut HeldSamples) -> Result<()> {
+    fn emit_tail(
+        &mut self,
+        h264: bool,
+        limits: &PsDemuxLimits,
+        out: &mut HeldSamples,
+    ) -> Result<()> {
         let Some(front) = self.pop_ready() else {
             return Ok(());
         };
         let duration = match self.last_dts {
             Some(previous) => (front.dts - previous).max(0) as u32,
-            None => DEFAULT_FRAME_DURATION as u32,
+            None => limits.fallback_frame_duration,
         };
         out.push_back(make_video_sample(front, duration, h264)?);
         Ok(())
@@ -2301,6 +2310,25 @@ mod interpolate_tests {
         assert_eq!(dts[2], 90_000 + 2 * 3_600);
     }
 
+    #[test]
+    fn the_fallback_frame_duration_is_the_callers() {
+        let mut limits = test_limits();
+        limits.fallback_frame_duration = 1800;
+        let mut timing = VideoTiming::new();
+        for index in 0..3 {
+            timing.units.push_back(pending(index, None));
+        }
+        timing.note_stamp(0, Some(90_000));
+        timing.finalize(
+            false,
+            true,
+            &limits,
+            &mut broadcast_bitstream::Findings::new(),
+        );
+        let dts: Vec<i128> = timing.ready.iter().map(|au| au.dts).collect();
+        assert_eq!(dts[1], 90_000 + 1800);
+    }
+
     const AC3_FIXTURE: &str = "ps/ffmpeg-mpeg2video-2xac3.a0.ac3";
 
     /// A real AC-3 elementary stream whose second syncframe carries `stamp90`,
@@ -2535,6 +2563,7 @@ fn test_limits() -> PsDemuxLimits {
         4096,
         256 << 20,
         64 << 20,
+        3600,
         PsLimits {
             max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
         },
@@ -2554,6 +2583,7 @@ mod unit_limit_tests {
             4096,
             256 << 20,
             64,
+            3600,
             PsLimits {
                 max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
             },

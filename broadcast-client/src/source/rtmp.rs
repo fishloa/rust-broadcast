@@ -27,7 +27,7 @@ use url::{Host, Url};
 
 use crate::ConnId;
 use crate::error::{Error, TransportError};
-use crate::events::{Action, ErrorKind, Event, MAX_SERVER_REFUSED_REASON_BYTES, Status};
+use crate::events::{Action, ErrorKind, Event, Status};
 use crate::source::fetch::deadline;
 use broadcast_core::stage::Instant;
 
@@ -67,10 +67,10 @@ pub(crate) fn parse_target(url: &Url) -> Result<Target, Error> {
     })
 }
 
-fn sanitize_code(code: &str) -> String {
+fn sanitize_code(code: &str, max_bytes: usize) -> String {
     let mut out = String::new();
     for ch in code.chars().filter(|c| !c.is_control()) {
-        if out.len() + ch.len_utf8() > MAX_SERVER_REFUSED_REASON_BYTES {
+        if out.len() + ch.len_utf8() > max_bytes {
             break;
         }
         out.push(ch);
@@ -101,6 +101,7 @@ pub(crate) struct RtmpSource {
     /// What each report from the RTMP session means (the one policy every
     /// source is configured from).
     damage_policy: broadcast_core::damage::DamagePolicy,
+    max_refused_reason_bytes: usize,
     play: RtmpPlayBounds,
 }
 
@@ -135,6 +136,7 @@ impl RtmpSource {
             actions: VecDeque::new(),
             events: VecDeque::new(),
             damage_policy: cfg.damage_policy.clone(),
+            max_refused_reason_bytes: cfg.max_refused_reason_bytes,
         };
         source.pump_policy(now_us);
         Ok(source)
@@ -384,7 +386,7 @@ impl RtmpSource {
         } else {
             self.events.push_back(Event::Error {
                 kind: ErrorKind::RtmpStatus {
-                    code: sanitize_code(code),
+                    code: sanitize_code(code, self.max_refused_reason_bytes),
                 },
                 fatal: false,
             });

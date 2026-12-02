@@ -4,6 +4,8 @@
 
 ### Breaking
 
+- `tracker::MAX_OPEN_EVENTS` is removed: `SpliceTracker::new(TrackerLimits { max_open_events })` takes the bound, and `SpliceTracker` no longer implements `Default` (#4583).
+
 - `dvb_ta::base64_encode` is removed; use `broadcast_common::base64::base64_encode` (it returns a `String`).
 - The wire-format contract types now come from `broadcast-core`.
 - The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.

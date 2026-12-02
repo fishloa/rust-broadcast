@@ -134,8 +134,13 @@ const MAX_PENDING_LOSS_EVENTS_COUNT: usize = 64;
 /// The depacketiser bounds of a WHIP input: a 4 MiB access-unit buffer, a
 /// 256-unit reorder window, a 16-packet reorder depth, and
 /// [`MAX_PENDING_LOSS_EVENTS`] pending loss signals.
-const RTP_LIMITS: transmux::RtpStreamLimits =
-    transmux::RtpStreamLimits::new(4 * 1024 * 1024, 256, 16, MAX_PENDING_LOSS_EVENTS);
+const RTP_LIMITS: transmux::RtpStreamLimits = transmux::RtpStreamLimits::new(
+    4 * 1024 * 1024,
+    256,
+    16,
+    MAX_PENDING_LOSS_EVENTS,
+    core::time::Duration::from_secs(3600),
+);
 
 /// The `avcC` record's `lengthSizeMinusOne` for the AVCC-style 4-byte NAL
 /// length prefix [`RtpStreamDepacketiser::push`] emits

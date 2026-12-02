@@ -107,6 +107,7 @@ use core::time::Duration;
 use crate::arq::FULL_ACK_PERIOD;
 use crate::arq::rtt::INITIAL_RTT;
 use crate::arq::seq::{seq_diff, seq_gt};
+use crate::livecc::MaxBwConfig;
 
 /// `RC_INTERVAL` = `SYN` = 10 ms (`private/specs-verified/rules/srt-congestion.md` L3421-3425),
 /// reused from [`crate::arq::FULL_ACK_PERIOD`] (same value, `srt-arq.md` rule
@@ -355,9 +356,9 @@ pub struct FileCc {
     /// fed in via [`FileCc::on_ack`]. Initialized to
     /// [`crate::arq::rtt::INITIAL_RTT`] before the first ACK.
     rtt: Duration,
-    /// `MAX_BW`, bytes/sec — Step 6 clamp (rule 15: file transfer only uses
-    /// `MAXBW_SET`; `None` means unbounded, the default for file transfer).
-    max_bw_bytes_per_sec: Option<u64>,
+    /// `MAX_BW` — Step 6 clamp (rule 15: file transfer only uses
+    /// `MAXBW_SET`; [`MaxBwConfig::Infinite`] is the state before it is set).
+    max_bw: MaxBwConfig,
     rng: XorShift64,
 }
 
@@ -388,7 +389,7 @@ impl FileCc {
             receiving_rate_pps: 0,
             est_link_capacity_pps: 0,
             rtt: INITIAL_RTT,
-            max_bw_bytes_per_sec: None,
+            max_bw: MaxBwConfig::Infinite,
             rng: XorShift64::new(XorShift64::DEFAULT_SEED),
         }
     }
@@ -422,7 +423,7 @@ impl FileCc {
 
     /// The current `MAX_BW` clamp, in bytes/sec (`None` = unbounded).
     pub fn max_bw_bytes_per_sec(&self) -> Option<u64> {
-        self.max_bw_bytes_per_sec
+        self.max_bw.max_bw_bytes_per_sec()
     }
 
     /// Reconfigure `MAX_BW` (rule 15: `MAXBW_SET` mode only applies to file
@@ -430,7 +431,10 @@ impl FileCc {
     /// make the minimum send period infinite, so it is treated as unbounded.
     #[cfg(test)]
     pub(crate) fn set_max_bw_bytes_per_sec(&mut self, max_bw: Option<u64>) {
-        self.max_bw_bytes_per_sec = max_bw.filter(|&bw| bw > 0);
+        self.max_bw = match max_bw.filter(|&bw| bw > 0) {
+            Some(bw) => MaxBwConfig::Set(bw),
+            None => MaxBwConfig::Infinite,
+        };
     }
 
     /// The last `RECEIVING_RATE` fed via [`FileCc::on_ack`], packets/sec.
@@ -575,7 +579,7 @@ impl FileCc {
             / (self.pkt_snd_period_us * inc + rc_interval_us);
 
         // Step 6: MAX_BW clamp, if configured (rule 15).
-        if let Some(max_bw) = self.max_bw_bytes_per_sec {
+        if let Some(max_bw) = self.max_bw.max_bw_bytes_per_sec() {
             let min_period_us = US_PER_SEC / (max_bw as f64 / S_BYTES);
             if self.pkt_snd_period_us < min_period_us {
                 self.pkt_snd_period_us = min_period_us;

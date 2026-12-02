@@ -210,9 +210,7 @@ mod rtp_stream_copies {
             .select_tracks_by(|t| matches!(t.spec.config, CodecConfig::Avc { .. }))
             .unwrap();
         let streams = super::packetise(
-            &mut RtpPacketiserStage::new()
-                .with_mtu(1400)
-                .with_ssrc(0x1234_5678),
+            &mut RtpPacketiserStage::new(1400).with_ssrc(0x1234_5678),
             &video_only,
         );
         let packets: Vec<Vec<u8>> = streams.into_iter().flatten().collect();

@@ -70,6 +70,7 @@ fn canned_playlist() -> String {
             16,
             isobmff_limits(),
             8,
+            300_000,
         )
         .with_low_latency(Duration::from_millis(500)),
     )

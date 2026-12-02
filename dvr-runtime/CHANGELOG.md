@@ -8,6 +8,8 @@ All notable changes to this crate are documented here. The format follows
 
 ### Breaking
 
+- `RetentionLimits` no longer implements `Default` and `RetentionLimits::new()` is renamed `RetentionLimits::unset()` (no axis set; add one with `with_periods`/`with_bytes`) (#4583).
+
 - `DvrConfig::media_ext` is removed: nothing used it; read the container's extension from `ArchiveContainer`.
 
 ### Breaking

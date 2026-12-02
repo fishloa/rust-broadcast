@@ -3435,8 +3435,11 @@ impl Reader {
         let mut budget = crate::movie_fragment::SampleBudget {
             zero_width: self.config.limits.max_zero_width_trun_samples,
             zero_width_limit: self.config.limits.max_zero_width_trun_samples,
-            samples: usize::try_from(samples_limit.saturating_sub(held)).unwrap_or(usize::MAX),
-            samples_limit,
+            fragment: Some(crate::movie_fragment::FragmentSamples {
+                remaining: usize::try_from(samples_limit.saturating_sub(held))
+                    .unwrap_or(usize::MAX),
+                limit: samples_limit,
+            }),
         };
         let parsed = {
             let mut sink = crate::box_support::Notes::new(bytes, offset, tolerate, &mut notes);

@@ -1877,7 +1877,7 @@ pub const CSGP: [u8; 4] = *b"csgp";
 ///
 /// This is the one sample-group lookup: both the plain
 /// [`SampleToGroupBox::mapping`] and the compact
-/// [`CompactSampleToGroupBox::mapping`] return it, so a consumer never reads
+/// [`CompactSampleToGroupBox::mapping_with_limit`] return it, so a consumer never reads
 /// two different shapes for the same fact.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -2106,18 +2106,8 @@ impl CompactSampleToGroupBox {
     }
 
     /// This box as the shared [`SampleGroupMapping`] lookup, expanding each
-    /// pattern's index list across its `sample_count` samples.
-    ///
-    /// The expansion is unbounded; use
-    /// [`Self::mapping_with_limit`] when the caller must cap it.
-    #[must_use]
-    pub fn mapping(&self) -> SampleGroupMapping {
-        self.mapping_with_limit(usize::MAX).unwrap_or_else(|_| {
-            SampleGroupMapping::new(self.grouping_type, self.grouping_type_parameter)
-        })
-    }
-
-    /// As [`Self::mapping`], refusing a mapping larger than `max_samples`.
+    /// pattern's index list across its `sample_count` samples, refusing a
+    /// mapping larger than `max_samples`.
     pub fn mapping_with_limit(&self, max_samples: usize) -> Result<SampleGroupMapping> {
         let mut mapping = SampleGroupMapping::new(self.grouping_type, self.grouping_type_parameter);
         let mut total = 0usize;

@@ -1046,12 +1046,18 @@ pub fn media_doctor(fx: &Fixture, _: &Cfg) -> Option<Value> {
         let fps = FpsCadenceCheck::new(TS_LIMITS);
         #[cfg(feature = "baseline")]
         let fps = FpsCadenceCheck;
+        #[cfg(feature = "head")]
+        let scte35 = Scte35Check::new(scte35_splice::TrackerLimits {
+            max_open_events: 1024,
+        });
+        #[cfg(feature = "baseline")]
+        let scte35 = Scte35Check;
         let diags: [&dyn Diagnostic; 10] = [
             &SyncByteCheck,
             &PcrCheck,
             &PtsCheck,
             &CcAnomalyCheck,
-            &Scte35Check,
+            &scte35,
             &PatPmtVersionCheck,
             &ParamSetsCheck,
             &InterlaceCheck,

@@ -135,7 +135,8 @@ pub const MONITOR_OVER_LIMIT_LKFS: f64 = -22.0;
 pub const ACCEPTABLE_MAX_RATIO: f64 = 0.20;
 
 /// Units needed for a qualifying run: two or more consecutive over-limit
-/// units (GY/T 282-2014 clause 10 d 2).
+/// units (GY/T 379-2023 clause 10 d) 2),
+/// `private/specs-md-en/nrta_gyt_379_2023_dtv_audio_loudness_monitoring.en.md`).
 const MIN_CONSECUTIVE_OVER_LIMIT: usize = 2;
 /// GY/T 379-2023 Table 1: largest share of over-limit units that is merely
 /// *over limit* (above it: severely over limit).

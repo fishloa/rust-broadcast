@@ -6,6 +6,8 @@ All notable changes to dash-runtime will be documented in this file.
 
 ### Breaking
 
+- `timing::utc_timing::HTTP_NTP_RESOLUTION` is deleted: `DashTimings` and `DashConfig` gain `http_ntp_resolution`, and `sample_from_body` takes it as its last argument (#4583).
+
 - No `headers` type is in the public API: `ResponseMeta` and `UtcResponse` carry `date: Option<jiff::Timestamp>`, `ResponseMeta::etag`/`last_modified` are `Option<String>` (the header values as sent), their `with_*` setters take those, and `timing::utc_timing::sample_from_date_header` takes a `jiff::Timestamp`. Read a `Date` with `broadcast_net::http_date::parse_http_date`.
 
 - `PresentationEpoch::from_epoch` is removed: it returned its argument.

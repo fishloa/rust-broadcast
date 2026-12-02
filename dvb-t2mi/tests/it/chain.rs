@@ -33,7 +33,9 @@ use broadcast_common::crc32_mpeg2;
 use dvb_si::demux::{SiDemux, SiDemuxConfig};
 use dvb_si::tables::AnyTableSection;
 use dvb_t2mi::payload::AnyPayload;
-use dvb_t2mi::pump::T2miPump;
+use dvb_t2mi::pump::{RawLimits, T2miPump};
+
+const HUNT_BYTES: usize = 32_808;
 use mpeg_ts::pid::Pid;
 
 // ── Helper constants ──────────────────────────────────────────────────────────
@@ -342,7 +344,9 @@ fn hostility_t2mi_garbage_feed_ts() {
 /// Feed 10 000 × random-length seeded-LCG garbage into T2miPump::feed_raw — no panic.
 #[test]
 fn hostility_t2mi_garbage_feed_raw() {
-    let mut pump = T2miPump::raw();
+    let mut pump = T2miPump::raw(RawLimits {
+        hunt_bytes: HUNT_BYTES,
+    });
     let mut lcg = Lcg::new(0xCAFE_F00D_1234_5678u64);
 
     for _ in 0..10_000u32 {
@@ -371,7 +375,9 @@ fn hostility_t2mi_truncation_feed_raw() {
 
     // Every prefix 0..len must not panic (feed_raw has no TS framing).
     for len in 0..=t2mi_pkt.len() {
-        let mut pump = T2miPump::raw();
+        let mut pump = T2miPump::raw(RawLimits {
+            hunt_bytes: HUNT_BYTES,
+        });
         let _: Vec<_> = pump.feed_raw(&t2mi_pkt[..len]).collect();
     }
 }

@@ -28,6 +28,7 @@ const RECEIVER_BOUNDS: srt_runtime::arq::ReceiverBounds = srt_runtime::arq::Rece
 const SENDER_BOUNDS: srt_runtime::arq::SenderBounds = srt_runtime::arq::SenderBounds {
     max_nak_seqs_per_packet: 1 << 16,
     min_retransmit_interval: core::time::Duration::from_millis(20),
+    pacing_burst_packets: 16,
 };
 const MTU: u32 = 1500;
 
@@ -251,7 +252,7 @@ fn no_panic_and_bounded_state_on_hostile_engine_input() {
     }
 
     // --- TSBPD: arbitrary sequence numbers and timestamps (including wraps). ---
-    let mut tsbpd = TsbpdScheduler::new(0, -1_000, Duration::from_millis(120), 0, true, None);
+    let mut tsbpd = TsbpdScheduler::new(0, -1_000, Duration::from_millis(120), 0, true, None, 1024);
     let mut clock = Instant::ZERO;
     for _ in 0..ITERATIONS {
         clock = clock.saturating_add(Duration::from_micros(rng.next_u64() % 5_000));

@@ -39,8 +39,8 @@ const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::new
 pub(crate) struct HoldLimits {
     pub(crate) max_input_bytes: usize,
     pub(crate) quiet_input_bytes: usize,
-    pub(crate) max_media: Option<Duration>,
-    pub(crate) max_wall: Option<Duration>,
+    pub(crate) media_span: Option<Duration>,
+    pub(crate) wall_span: Option<Duration>,
     pub(crate) settle: Duration,
     pub(crate) si_gate_capacity: core::num::NonZeroUsize,
 }
@@ -50,15 +50,15 @@ impl HoldLimits {
         Self {
             max_input_bytes: config.tracks_hold_max_input_bytes,
             quiet_input_bytes: config.tracks_hold_quiet_input_bytes,
-            max_media: config.tracks_hold_max_media,
-            max_wall: config.tracks_hold_max_wall,
+            media_span: config.tracks_hold_max_media,
+            wall_span: config.tracks_hold_max_wall,
             settle: config.tracks_hold_settle,
             si_gate_capacity: config.si_gate_capacity,
         }
     }
 
     pub(crate) fn disabled(&self) -> bool {
-        self.max_media.is_none() || self.max_wall.is_none()
+        self.media_span.is_none() || self.wall_span.is_none()
     }
 
     pub(crate) fn reached(
@@ -71,9 +71,9 @@ impl HoldLimits {
         input_bytes >= self.max_input_bytes
             || quiet_bytes >= self.quiet_input_bytes
             || self
-                .max_media
+                .media_span
                 .is_some_and(|limit| Duration::from_micros(media_us) >= limit)
-            || self.max_wall.is_some_and(|limit| wall >= limit)
+            || self.wall_span.is_some_and(|limit| wall >= limit)
     }
 }
 
@@ -204,8 +204,8 @@ mod tests {
     const LIMITS: HoldLimits = HoldLimits {
         max_input_bytes: 4096,
         quiet_input_bytes: 512,
-        max_media: Some(Duration::from_micros(3_000)),
-        max_wall: Some(Duration::from_micros(2_000)),
+        media_span: Some(Duration::from_micros(3_000)),
+        wall_span: Some(Duration::from_micros(2_000)),
         settle: Duration::from_micros(500_000),
         si_gate_capacity: core::num::NonZeroUsize::MIN,
     };
@@ -224,7 +224,7 @@ mod tests {
         assert!(l.reached(l.max_input_bytes, 0, 0, NO_TIME));
         assert!(!l.reached(0, l.quiet_input_bytes - 1, 0, NO_TIME));
         assert!(l.reached(0, l.quiet_input_bytes, 0, NO_TIME));
-        let media = l.max_media.expect("a media limit");
+        let media = l.media_span.expect("a media limit");
         assert!(!l.reached(
             0,
             0,
@@ -232,8 +232,8 @@ mod tests {
             NO_TIME
         ));
         assert!(l.reached(0, 0, u64::try_from(media.as_micros()).expect("at"), NO_TIME));
-        assert!(!l.reached(0, 0, 0, below(l.max_wall)));
-        assert!(l.reached(0, 0, 0, l.max_wall.expect("a wall limit")));
+        assert!(!l.reached(0, 0, 0, below(l.wall_span)));
+        assert!(l.reached(0, 0, 0, l.wall_span.expect("a wall limit")));
     }
 
     #[test]
@@ -260,14 +260,14 @@ mod tests {
         assert!(!LIMITS.disabled());
         assert!(
             HoldLimits {
-                max_wall: None,
+                wall_span: None,
                 ..LIMITS
             }
             .disabled()
         );
         assert!(
             HoldLimits {
-                max_media: None,
+                media_span: None,
                 ..LIMITS
             }
             .disabled()

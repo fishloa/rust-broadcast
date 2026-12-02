@@ -175,6 +175,7 @@ async fn viewer(
         webrtc_runtime::media::MediaTransportBounds {
             epoch: std::time::Instant::now(),
             max_remote_candidates: webrtc_runtime::media::MAX_REMOTE_CANDIDATES,
+            timer_floor: core::time::Duration::from_millis(1),
         },
     ) {
         Ok(media) => media,
