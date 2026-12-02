@@ -13,6 +13,8 @@ const MAX_OPS: usize = 192;
 const MAX_PAYLOAD: usize = 24;
 const START_DTS: [i64; 6] = [0, 0, 1_000, 90_000, -90_000, 1 << 40];
 const HUGE_STEP: i64 = 1 << 36;
+const GOP_RESERVE: usize = 32;
+const FILLER_KIND: u8 = 5;
 
 pub struct Cursor<'a>(&'a [u8]);
 
@@ -203,8 +205,18 @@ impl Script {
         let mut ops = Vec::new();
         let mut sent = BTreeMap::new();
         let mut next_id: u32 = 0;
-        while ops.len() < MAX_OPS {
-            let Some(kind) = c.byte() else { break };
+        let video_track = video_index.unwrap_or(0);
+        loop {
+            let open = clean
+                && clocks.iter().enumerate().any(|(i, k)| !k.gop_closed(video_index == Some(i), reorder));
+            if ops.len() >= MAX_OPS + if open { GOP_RESERVE } else { 0 } {
+                break;
+            }
+            let kind = match c.byte() {
+                Some(kind) => kind,
+                None if open => FILLER_KIND | (video_track as u8) << 4,
+                None => break,
+            };
             let track = usize::from(kind >> 4) % specs.len();
             match kind & 0xf {
                 0 | 1 | 2 if clean
@@ -217,9 +229,12 @@ impl Script {
                 3 => ops.push(Op::Announce(track)),
                 4 => ops.push(Op::Remove(track)),
                 _ => {
-                    let (Some(step), Some(shape), Some(dur), Some(size)) =
-                        (c.byte(), c.byte(), c.byte(), c.byte())
-                    else {
+                    let (Some(step), Some(shape), Some(dur), Some(size)) = (
+                        c.byte().or(open.then_some(0)),
+                        c.byte().or(open.then_some(0)),
+                        c.byte().or(open.then_some(0)),
+                        c.byte().or(open.then_some(0)),
+                    ) else {
                         break;
                     };
                     let ts = i64::from(specs[track].timescale.get());
