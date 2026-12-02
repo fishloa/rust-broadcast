@@ -584,6 +584,15 @@ struct ReprInfo<'a> {
     audio_channels: Option<u16>,
 }
 
+impl ReprInfo<'_> {
+    fn segment_count(&self) -> Option<u64> {
+        match &self.segment_durations {
+            Some(durations) if !durations.is_empty() => u64::try_from(durations.len()).ok(),
+            _ => self.segments.map(|s| s.segments),
+        }
+    }
+}
+
 /// The RFC 6381 codec string (`avc1.64001F`, `mp4a.40.2`, ...) for a track's
 /// codec configuration — the same value [`DashPackager`] writes into
 /// `Representation@codecs`, exposed so an HLS origin can fill
@@ -961,6 +970,17 @@ impl DashPackager {
             mpd.periods
                 .push(self.render_period(index, reprs, *start, *duration)?);
         }
+        if !self.dynamic && self.addressing == Addressing::Number {
+            let stated = mpd.media_presentation_duration;
+            for (period, (reprs, _, _)) in mpd.periods.iter_mut().zip(periods) {
+                let Some(length) = period.duration.or(stated) else {
+                    continue;
+                };
+                for repr in reprs {
+                    state_end_number(period, repr, length);
+                }
+            }
+        }
         Ok(mpd)
     }
 
@@ -1235,6 +1255,39 @@ impl DashPackager {
         rep.segment.template = Some(self.number_template(r.timescale, r.total_duration));
         a.representations.push(rep);
         a
+    }
+}
+
+/// A reader derives a Representation's segment count from the Period's
+/// duration (ISO/IEC 23009-1:2022 5.3.9.5.3,
+/// `private/specs-verified/dash/23009-1/05-3-9-5-segment-information-derivation.md`);
+/// a track shorter than the Period then derives a number that was never
+/// written. `@endNumber` names the last segment actually written, so a number
+/// above it is not valid.
+fn state_end_number(period: &mut Period, repr: &ReprInfo<'_>, length: Duration) {
+    let Some(written) = repr.segment_count().filter(|count| *count > 0) else {
+        return;
+    };
+    for set in &mut period.adaptation_sets {
+        for rep in set
+            .representations
+            .iter_mut()
+            .filter(|rep| rep.id == repr.id)
+        {
+            let Some(template) = rep.segment.template.as_mut() else {
+                continue;
+            };
+            let multi = &mut template.multi;
+            let (Some(duration), Some(timescale)) = (multi.duration, multi.base.timescale) else {
+                continue;
+            };
+            let nominal = (length.as_nanos() * u128::from(timescale.as_u64()))
+                .div_ceil(u128::from(duration) * u128::from(broadcast_core::units::NANOS_PER_SEC));
+            if u128::from(written) < nominal {
+                let first = multi.start_number.unwrap_or(1);
+                multi.end_number = Some(first.saturating_add(written - 1));
+            }
+        }
     }
 }
 
