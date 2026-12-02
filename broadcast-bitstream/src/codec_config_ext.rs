@@ -34,7 +34,7 @@ use isobmff::nalu_types::{AvcPps, AvcSps};
 use isobmff::nalu_types::{HevcNalArray, HevcNalUnit};
 #[cfg(feature = "vvc")]
 use isobmff::vvc_config::{
-    VvcConfigurationBox, VvcDecoderConfigurationRecord, VvcNalArray, VvcNalUnitType,
+    VvcConfigurationBox, VvcDecoderConfigurationRecord, VvcNalArray, VvcNalUnitType, VvcPtlRecord,
 };
 
 /// `pcmSampleDepth` is `bit_depth_minus8 + 8` — ISO/IEC 14496-15:2017 §E.3.
@@ -211,12 +211,19 @@ pub fn hevc_config_from_sps_pps_vps(
 
 /// Build a `vvcC` configuration box from in-band VVC parameter sets.
 ///
-/// The record carries `ptl_present_flag` 0: its `VvcPTLRecord`, `ols_idx`,
-/// `num_sublayers`, `constant_frame_rate` and the picture-size/rate fields are
-/// absent, so the parameter sets are the only configuration it holds (the SPS
-/// still gives the coded size through [`VvcRecordCodecInfo::dimensions`]). The
-/// VPS (when the stream has one) and PPS join the SPS as complete arrays in
-/// access-unit order.
+/// The record carries `ptl_present_flag` 1 with a `VvcPTLRecord` read from the
+/// SPS (profile, tier, level, `ptl_frame_only_constraint_flag`,
+/// `ptl_multilayer_enabled_flag`, no sublayer level, no constraint bytes),
+/// `ols_idx` 0, `num_sublayers` from `sps_max_sublayers_minus1`, the chroma
+/// format and bit depth, and the maximum picture size: the same shape GPAC,
+/// FFmpeg and the MPEG conformance files write for a single-layer track, which
+/// is what readers take profile, chroma and bit depth from
+/// (`private/specs-verified/de-facto/isobmff/nal-video-isobmff.md`). The
+/// frame-rate fields stay 0 (unspecified). An SPS whose bit depth lies behind
+/// subpicture information, or that carries no PTL, gives a record with
+/// `ptl_present_flag` 0 instead, holding only the parameter sets. The VPS (when
+/// the stream has one) and PPS join the SPS as complete arrays in access-unit
+/// order.
 ///
 /// # Errors
 /// The SPS does not decode.
@@ -226,7 +233,7 @@ pub fn vvc_config_from_parameter_sets(
     sps: Vec<u8>,
     pps: Option<Vec<u8>>,
 ) -> Result<VvcConfigurationBox> {
-    crate::sps::decode_vvc_sps(&sps)?;
+    let info = crate::sps::decode_vvc_sps(&sps)?;
     let mut arrays = Vec::new();
     if let Some(vps) = vps {
         arrays.push(VvcNalArray::new(
@@ -247,17 +254,56 @@ pub fn vvc_config_from_parameter_sets(
             alloc::vec![pps],
         ));
     }
+    let has_ptl = info.general_profile_idc() != 0 || info.general_level_idc() != 0;
+    let (ptl, bit_depth_minus8) = match info.bit_depth_minus8() {
+        Some(depth) if has_ptl => (
+            Some(VvcPtlRecord {
+                num_bytes_constraint_info: 0,
+                general_profile_idc: info.general_profile_idc(),
+                general_tier_flag: info.general_tier_flag(),
+                general_level_idc: info.general_level_idc(),
+                ptl_frame_only_constraint_flag: info.ptl_frame_only_constraint_flag(),
+                ptl_multilayer_enabled_flag: info.ptl_multilayer_enabled_flag(),
+                general_constraint_info: Vec::new(),
+                sublayer_level_present: alloc::vec![
+                    false;
+                    usize::from(info.max_sublayers_minus1())
+                ],
+                sublayer_level_idc: Vec::new(),
+                sub_profile_idc: Vec::new(),
+            }),
+            depth,
+        ),
+        _ => (None, 0),
+    };
+    let ptl_present = ptl.is_some();
     Ok(VvcConfigurationBox::new(VvcDecoderConfigurationRecord {
         length_size_minus_one: NAL_LENGTH_SIZE_MINUS_ONE,
-        ptl_present: false,
+        ptl_present,
         ols_idx: 0,
-        num_sublayers: 0,
+        num_sublayers: if ptl_present {
+            info.max_sublayers_minus1() + 1
+        } else {
+            0
+        },
         constant_frame_rate: 0,
-        chroma_format_idc: 0,
-        bit_depth_minus8: 0,
-        ptl: None,
-        max_picture_width: 0,
-        max_picture_height: 0,
+        chroma_format_idc: if ptl_present {
+            info.chroma_format_idc()
+        } else {
+            0
+        },
+        bit_depth_minus8,
+        ptl,
+        max_picture_width: if ptl_present {
+            u16::try_from(info.width()).unwrap_or(0)
+        } else {
+            0
+        },
+        max_picture_height: if ptl_present {
+            u16::try_from(info.height()).unwrap_or(0)
+        } else {
+            0
+        },
         avg_frame_rate: 0,
         arrays,
     }))
@@ -380,7 +426,26 @@ f56a4bc97a89422c81168412421c43425c8e54330463c50000003001000000300c1\
             nal(VvcNalUnitType::PPS),
         )
         .unwrap();
-        assert!(!built.config.ptl_present);
+        assert!(built.config.ptl_present);
+        let (built_ptl, source_ptl) = (
+            built.config.ptl.as_ref().unwrap(),
+            source.ptl.as_ref().unwrap(),
+        );
+        assert_eq!(
+            built_ptl.general_profile_idc,
+            source_ptl.general_profile_idc
+        );
+        assert_eq!(built_ptl.general_level_idc, source_ptl.general_level_idc);
+        assert_eq!(built.config.chroma_format_idc, source.chroma_format_idc);
+        assert_eq!(built.config.bit_depth_minus8, source.bit_depth_minus8);
+        assert_eq!(built.config.num_sublayers, source.num_sublayers);
+        assert_eq!(
+            (
+                built.config.max_picture_width,
+                built.config.max_picture_height
+            ),
+            (source.max_picture_width, source.max_picture_height)
+        );
         assert_eq!(built.config.dimensions(), Some((320, 240)));
         assert_eq!(built.config.sps(), source.sps());
         let mut bytes = alloc::vec![0u8; built.serialized_len()];

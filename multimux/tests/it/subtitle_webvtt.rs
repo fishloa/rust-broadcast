@@ -65,6 +65,12 @@ const VALIDATOR_TARGET_SECS: &str = "5";
 const MUST_LEVEL: i64 = 1;
 /// Property of the interlaced real captures the rig uses (`rai-gulp-8-mb.ts`,
 /// `transformers-eia608-h264.ts`), not of the origin; no issue.
+/// The fixture carries B-frames, so a part is cut on a reorder-closed boundary and states
+/// its true duration (#4651); one can sit under 85% of the part target, which the
+/// validator rates advisory (level 4).
+const KNOWN_REORDERED_PART_FLOOR: &str =
+    "#EXT-X-PART non-terminal partial segment duration must be at least 85% of PART-TARGET";
+
 const KNOWN_INTERLACED_FIXTURE: &str = "Interlaced video detected - Must be progressive";
 /// Issue #1594: the validator reports this on a playlist without EXT-X-PART
 /// (here the I-frame playlist) whenever the primary playlist has parts, for
@@ -1359,6 +1365,7 @@ async fn apple_validator_reports_nothing_about_subtitles() {
         let m = message(m);
         KNOWN_MISSING_HOLD_BACK_1594 == m
             || KNOWN_INTERLACED_FIXTURE == m
+            || KNOWN_REORDERED_PART_FLOOR == m
             || extra.contains(&m.as_str())
     };
     let unexpected_on: Vec<_> = with.iter().filter(|(_, m)| !tolerated(m, &[])).collect();

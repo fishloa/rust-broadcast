@@ -9,7 +9,7 @@
 //! - `lhvC`: the layered-HEVC decoder configuration record (2017 9.4.3).
 //! - `trif`: the tile region sample group entry (2017 10.3.2).
 //! - `vvnC`: the NAL length size of a VVC subpicture or non-VCL track
-//!   (14496-15:2022).
+//!   (evidence-grounded, see `vvc_config`).
 //!
 //! Sources: `private/specs-verified/mpeg/isobmff/iso-iec-14496-15-2010.md`
 //! (A.6.3.1.2, D.3.2), `private/specs-verified/mpeg/isobmff/iso-iec-14496-15-2017-tiles-lhevc.md`
@@ -17,13 +17,13 @@
 //! FileFormatConformance machine-readable syntax in
 //! `third_party/mpeg-ff-conformance/data/standard_features/14496-15/boxes.json`
 //! (`MPEGGroup/FileFormatConformance`, Clear BSD), which is also the only held
-//! source for `vvnC` (ISO/IEC 14496-15:2022). The `svmC` overall statement is
+//! source for `vvnC`. The `svmC` overall statement is
 //! the 2010 text's; the conformance syntax stops before it.
 //!
-//! ISO/IEC 14496-15:2022 (sixth edition, 2022-10) and :2024 (seventh edition) are published; their text is not held, only
-//! the publisher's previews (`private/specs/publisher-previews/iso_iec_14496-15_2022_ed6_preview.pdf`,
-//! `..._2024_ed7_preview.pdf`: cover and table of contents). What the 2022 boxes in this crate rest on is the
-//! conformance syntax and real files, not the standard's text.
+//! ISO/IEC 14496-15:2022 (sixth edition) and :2024 (seventh edition) are not held; only
+//! publisher previews (`private/specs-verified/mpeg/isobmff/previews/`: contents and front
+//! matter) are. `vvnC` rests on the conformance syntax and on GPAC, which reads a
+//! `vvnC` it is given (`private/specs-verified/de-facto/isobmff/nal-video-isobmff.md`); it is not read from the standard's text.
 //!
 //! Every reserved field is carried as read and any bytes after the syntax are
 //! kept verbatim, so a rewritten box is byte-identical.
@@ -983,7 +983,7 @@ box_impls!(LhevcConfigurationBox);
 // ---------------------------------------------------------------------------
 
 /// `vvnC`: the NAL unit length size of a `vvs1` or `vvcN` track
-/// (ISO/IEC 14496-15:2022, `VvcNALUConfigBox`).
+/// (`VvcNALUConfigBox` of the conformance suite).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]

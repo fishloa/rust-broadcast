@@ -3,7 +3,7 @@
 //! carry, and the media-header boxes of a track.
 //!
 //! ISO/IEC 14496-12:2026 §8.5.2 (sample entries), §8.4.5 (media headers),
-//! ISO/IEC 14496-15:2017 (`avcC`/`hvcC`), ISO/IEC 14496-15:2022 (`vvc1`),
+//! ISO/IEC 14496-15:2017 (`avcC`/`hvcC`), the VVC entries (`vvc1`, evidence-grounded, see `vvc_config`),
 //! ISO/IEC 14496-14 (`mp4a`/`esds`),
 //! ETSI TS 102 366 (`dac3`/`dec3`), the Opus-in-ISOBMFF and FLAC-in-ISOBMFF
 //! encapsulations (`dOps`/`dfLa`) and AV1-in-ISOBMFF (`av01`). Handler types

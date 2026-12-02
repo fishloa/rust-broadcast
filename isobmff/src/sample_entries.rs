@@ -768,7 +768,7 @@ impl Serialize for HEVCSampleEntry {
 // VVC Sample Entry: vvc1 / vvi1
 // ---------------------------------------------------------------------------
 
-/// H.266/VVC sample entry — ISO/IEC 14496-15:2022 §11.3.3.
+/// H.266/VVC sample entry — VVC sample entries, evidence-grounded (`private/specs-verified/de-facto/isobmff/nal-video-isobmff.md`).
 ///
 /// `vvc1` carries the parameter sets in the sample entry's `vvcC`; `vvi1`
 /// allows in-band parameter sets. The `codec_type` field records which FourCC
