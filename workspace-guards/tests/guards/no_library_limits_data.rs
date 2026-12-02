@@ -518,7 +518,6 @@ pub const TABLE: &[Crate] = &[
         name: "srt-runtime",
         app_paths: &[],
         allow: &[
-            ("src/filecc.rs", "max_bw_bytes_per_sec: Option<u64>,", DEBT),
             (
                 "src/io.rs",
                 "pub const MAX_MAX_DATAGRAM: usize = 65_535;",
