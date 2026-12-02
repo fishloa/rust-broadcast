@@ -29,6 +29,7 @@
 
 ### Fixed
 
+- `PesExtension` serialization refuses a `PesExtensionField::low_bits` above 7 bits with `FieldOverflow` instead of masking it (#4624).
 - A video PES parsed from the unbounded `PES_packet_length = 0` form now re-serializes with that form, so a real broadcast video packet round-trips byte-identically instead of gaining an exact length it never had (#4234).
 
 ## [0.10.0] - 2026-11-22

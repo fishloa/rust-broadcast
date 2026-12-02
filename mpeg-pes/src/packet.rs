@@ -941,7 +941,7 @@ impl<'a> PesExtension<'a> {
             cursor += 1;
             buf[cursor] = ((ef.stream_id_extension_flag as u8)
                 << PES_EXTENSION_STREAM_ID_FLAG_SHIFT)
-                | (ef.low_bits & LOW7_MASK);
+                | broadcast_core::len::fit_mask(ef.low_bits, LOW7_MASK, "PES_extension.low_bits")?;
             cursor += 1;
             buf[cursor..cursor + ef.rest.len()].copy_from_slice(ef.rest);
             cursor += ef.rest.len();
@@ -2190,6 +2190,23 @@ mod tests {
             rest: &[],
         };
         assert_eq!(tref.stream_id_extension(), None);
+    }
+
+    #[test]
+    fn an_over_range_stream_id_extension_is_refused_not_masked() {
+        let ext = PesExtension {
+            pes_extension_field: Some(PesExtensionField {
+                stream_id_extension_flag: false,
+                low_bits: 0x80,
+                rest: &[],
+            }),
+            ..PesExtension::new()
+        };
+        let mut buf = vec![0u8; ext.serialized_len()];
+        assert!(matches!(
+            ext.serialize_into(&mut buf).unwrap_err(),
+            Error::FieldOverflow(_)
+        ));
     }
 
     /// W10 (#1129): `PES_extension_field_length` is an 8-bit field but used

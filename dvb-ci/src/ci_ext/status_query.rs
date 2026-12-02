@@ -716,7 +716,12 @@ impl Serialize for ActivationStatus {
             b |= Self::EVENT_ACTIVATED_BIT;
         }
         b |= self.activation_state.to_u8();
-        b |= (self.reserved & Self::RESERVED_MASK) << Self::RESERVED_SHIFT;
+        let reserved = crate::objects::fit_mask(
+            self.reserved,
+            Self::RESERVED_MASK,
+            "ActivationStatus reserved",
+        )?;
+        b |= reserved << Self::RESERVED_SHIFT;
         buf[0] = b;
         Ok(1)
     }

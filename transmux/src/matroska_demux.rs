@@ -481,6 +481,14 @@ impl TrackState {
         let discard = self.sample_rate;
         for (index, data) in block.frames.into_iter().enumerate() {
             self.held_bytes = self.held_bytes.saturating_sub(data.len());
+            if data.is_empty() {
+                out.push_back(DemuxEvent::damage(
+                    Damage::new(DamageKind::MediaUnitDropped, Severity::Degraded, "Block")
+                        .with_byte_range(broadcast_core::range::ByteRange::new(block.offset, 0))
+                        .with_track(id),
+                ));
+                continue;
+            }
             let pts = block.pts.saturating_add(
                 i64::try_from(index)
                     .unwrap_or(i64::MAX)
@@ -932,6 +940,7 @@ impl MatroskaDemux {
             return Ok(());
         }
         if !self.tracks[index].announced
+            && !data.is_empty()
             && self.tracks[index].requires_frame_config
             && (block.keyframe || self.tracks[index].info.track_type_value() == TRACK_TYPE_AUDIO)
         {

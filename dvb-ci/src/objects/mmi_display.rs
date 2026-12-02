@@ -1064,7 +1064,7 @@ impl Serialize for SceneEndMark {
             | (u8::from(self.scene_reveal_flag) << SCENE_REVEAL_SHIFT)
             | (u8::from(self.send_scene_done) << SEND_SCENE_DONE_SHIFT)
             | ((self.reserved.get() << SCENE_FLAGS_RESERVED_SHIFT) as u8)
-            | (self.scene_tag & SCENE_TAG_MASK);
+            | super::fit_mask(self.scene_tag, SCENE_TAG_MASK, "scene_tag")?;
         pos += 1;
         Ok(pos)
     }
@@ -1134,7 +1134,7 @@ impl Serialize for SceneDoneMessage {
         buf[pos] = (u8::from(self.decoder_continue_flag) << DECODER_CONTINUE_SHIFT)
             | (u8::from(self.scene_reveal_flag) << SCENE_REVEAL_SHIFT)
             | ((self.reserved.get() << SCENE_FLAGS_RESERVED_SHIFT) as u8)
-            | (self.scene_tag & SCENE_TAG_MASK);
+            | super::fit_mask(self.scene_tag, SCENE_TAG_MASK, "scene_tag")?;
         pos += 1;
         Ok(pos)
     }
@@ -1200,7 +1200,7 @@ impl Serialize for SceneControl {
         buf[pos] = (u8::from(self.decoder_continue_flag) << DECODER_CONTINUE_SHIFT)
             | (u8::from(self.scene_reveal_flag) << SCENE_REVEAL_SHIFT)
             | ((self.reserved.get() << SCENE_FLAGS_RESERVED_SHIFT) as u8)
-            | (self.scene_tag & SCENE_TAG_MASK);
+            | super::fit_mask(self.scene_tag, SCENE_TAG_MASK, "scene_tag")?;
         pos += 1;
         Ok(pos)
     }

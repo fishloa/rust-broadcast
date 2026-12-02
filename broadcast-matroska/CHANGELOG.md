@@ -121,6 +121,7 @@ All notable changes to this crate are documented here. The format follows
 
 ### Fixed
 
+- `LaceHeader::frame_sizes` accepts a zero-length laced frame, as `Block::parse` always did (RFC 9559 does not forbid it): the reader delivers it as an empty frame range and the block round-trips byte for byte. The tests that pinned the refusal now assert the empty range (#4622).
 - EBML lacing reads and writes every valid signed delta (RFC 9559 §10.3.3): the all-ones pattern is the largest positive delta of its width, and each delta keeps its own width, so a lace of mixed widths is no longer refused (#4617).
 - `VintSize::minimal`, `resized` and `write` never produce the all-ones unknown-size marker for a known value: the value takes one more octet, and one with no known encoding is `SizeOverflow` (#4617).
 - `ElementId::try_from_raw` accepts only a value whose written octets parse back to the same id (marker bit at the width's position); `0` and `0x8123` are refused (#4618).

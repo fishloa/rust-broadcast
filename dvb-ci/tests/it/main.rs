@@ -7,6 +7,7 @@ mod ci_plus_contract;
 mod diff_libdvben50221;
 mod error_variants;
 mod field_value_enums;
+mod field_width;
 mod objects_contract;
 mod review_round_trip_findings;
 mod short_buffers;
