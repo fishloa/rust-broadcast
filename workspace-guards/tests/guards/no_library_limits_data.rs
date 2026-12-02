@@ -660,13 +660,11 @@ pub const TABLE: &[Crate] = &[
     Crate {
         name: "broadcast-loudness",
         app_paths: &[],
-        allow: &[
-            (
-                "src/loudness_meter.rs",
-                "pub const MAX_SAMPLE_RATE: u32 = 768_000;",
-                ALGORITHMIC_BOUND,
-            ),
-        ],
+        allow: &[(
+            "src/loudness_meter.rs",
+            "pub const MAX_SAMPLE_RATE: u32 = 768_000;",
+            ALGORITHMIC_BOUND,
+        )],
     },
     Crate {
         name: "buffering-runtime",
@@ -872,11 +870,7 @@ pub const TABLE: &[Crate] = &[
     Crate {
         name: "webrtc-runtime",
         app_paths: &[],
-        allow: &[(
-            "src/media/transport.rs",
-            "const MIN_TIMER_INTERVAL: Duration = Duration::from_millis(1);",
-            DEBT,
-        )],
+        allow: &[],
     },
     Crate {
         name: "caption-convert",

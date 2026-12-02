@@ -6,6 +6,8 @@ All notable changes to this crate will be documented in this file.
 
 ### Breaking
 
+- `media::MediaTransportBounds` gains `timer_floor`, the minimum between two `handle_timeout` calls; `MediaTransport::timer_floor` is no longer `const` and the 1 ms `MIN_TIMER_INTERVAL` is gone (#4583).
+
 - No `sdp-types` or `headers` type is in the public API: `ParsedOffer::media` and `sdp::AnswerTransport::offer` are a `broadcast_common::sdp::SdpMedia`, `sdp::offer_codec_attributes` and `sdp::offer_mid` take one, `AnswerTransport::media` is crate-private, and `HttpRequest::content_type` and `HttpRequest::if_match` return the header's text (`Option<String>`).
 
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403). The `broadcast-common` dependency is removed.
