@@ -121,3 +121,28 @@ fn whip_restart_fragment_matches_golden() {
     .expect("plan a restart");
     check("golden/webrtc/whip-restart-fragment.sdpfrag", &answer);
 }
+
+fn whip_answer_setup(offer_setup: &str) -> String {
+    let offer = OFFER.replace("a=setup:actpass", &format!("a=setup:{offer_setup}"));
+    let answer = render_answer_for_test(
+        &offer,
+        LOCAL_ADDR.parse().expect("local address"),
+        LOCAL_UFRAG,
+        LOCAL_PWD,
+        FINGERPRINT,
+        &candidates(),
+    )
+    .expect("render the answer");
+    answer
+        .lines()
+        .find_map(|l| l.strip_prefix("a=setup:"))
+        .expect("the answer carries a=setup")
+        .to_string()
+}
+
+#[test]
+fn a_whip_answer_takes_the_role_the_offer_leaves() {
+    assert_eq!(whip_answer_setup("actpass"), "passive");
+    assert_eq!(whip_answer_setup("passive"), "active");
+    assert_eq!(whip_answer_setup("active"), "passive");
+}

@@ -104,9 +104,7 @@ use isobmff::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 use transmux::pipeline::{CodecConfig, Sample, TrackSpec};
 use transmux::{RtpStreamDepacketiser, RtpStreamTrack};
 
-use webrtc_runtime::media::{
-    Datagram, MediaEvent, MediaTransport, MediaTransportConfig, SetupRole,
-};
+use webrtc_runtime::media::{Datagram, MediaEvent, MediaTransport, MediaTransportConfig};
 
 use crate::config::{DEFAULT_SIGNALLING_LIMITS, SignallingLimits};
 use crate::error::{MultimuxError, Result};
@@ -762,6 +760,8 @@ struct ParsedOffer {
     remote_fingerprint: String,
     mid: String,
     candidates: Vec<String>,
+    /// The offer's `a=setup` value, which decides this side's DTLS role.
+    setup: Option<String>,
     payload_type: u8,
     clock_rate: Timescale,
     /// The chosen `m=video` media section, cloned so the answer reconstructs
@@ -786,14 +786,17 @@ fn parse_whip_offer(offer: &str) -> Result<ParsedOffer> {
         remote_fingerprint: parsed.remote_fingerprint,
         mid: parsed.mid,
         candidates: parsed.candidates,
+        setup: parsed.setup,
         payload_type: parsed.payload_type,
         clock_rate,
         media: parsed.media,
     })
 }
 
-/// Builds this side's SDP answer: [`SetupRole::Passive`] (this route is
-/// always the DTLS server), `a=recvonly` (a WHIP publish endpoint never sends
+/// Builds this side's SDP answer: the DTLS role
+/// [`webrtc_runtime::offer::negotiate_setup`] picks (the DTLS server for an
+/// `actpass` or absent `a=setup`, the client when the publisher offers
+/// `passive`, RFC 8842 section 4.1), `a=recvonly` (a WHIP publish endpoint never sends
 /// media back), `a=rtcp-mux` (required — [`MediaTransport`] demuxes RTP/RTCP
 /// on one 5-tuple per RFC 5761 §4, never a separate RTCP port). ICE candidate
 /// lines come from [`MediaTransport::local_candidates`], and the codec
@@ -846,7 +849,7 @@ fn render_answer(
             fingerprint,
         },
         &offer.mid,
-        SetupRole::Passive.name(),
+        webrtc_runtime::offer::negotiate_setup(offer.setup.as_deref()).name(),
         &codec,
         candidates,
     )
@@ -1032,7 +1035,7 @@ async fn whip_post_inner(
             local_ice_pwd.clone(),
             parsed.remote_ufrag.clone(),
             parsed.remote_pwd.clone(),
-            SetupRole::Passive,
+            webrtc_runtime::offer::negotiate_setup(parsed.setup.as_deref()),
             parsed.remote_fingerprint.clone(),
         ),
         stage::Instant::ZERO,

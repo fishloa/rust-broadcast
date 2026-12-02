@@ -105,6 +105,8 @@ mod whep_sdp_golden;
 #[cfg(all(feature = "whep", feature = "test-hooks"))]
 mod whep_session_resource;
 #[cfg(all(feature = "whip", feature = "test-hooks"))]
+mod whip_ffmpeg;
+#[cfg(all(feature = "whip", feature = "test-hooks"))]
 mod whip_http;
 #[cfg(all(feature = "whip", feature = "test-hooks"))]
 mod whip_session_resource;
