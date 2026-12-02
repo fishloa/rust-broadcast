@@ -270,10 +270,6 @@ const MAXIMUM_LIFETIME_PACKETS: u64 = 1 << 31;
 /// here) doesn't repeat the number.
 const RETIRED_KEY_RETENTION: Duration = Duration::from_secs(120);
 
-/// The minimum between two consecutive [`MediaTransport::handle_timeout`]
-/// calls (see [`MediaTransport::timer_floor`]).
-const MIN_TIMER_INTERVAL: Duration = Duration::from_millis(1);
-
 /// True once `count` has reached [`MAXIMUM_LIFETIME_PACKETS`] — pulled out
 /// of [`MediaTransport::needs_rekey`] as a pure function so a test can hit
 /// the exact boundary without actually sending two billion packets.
@@ -362,6 +358,9 @@ pub struct MediaTransportBounds {
     pub epoch: Instant,
     /// The cap on admitted remote ICE candidates.
     pub max_remote_candidates: usize,
+    /// The minimum between two consecutive [`MediaTransport::handle_timeout`] calls (see
+    /// [`MediaTransport::timer_floor`]).
+    pub timer_floor: Duration,
 }
 
 /// Manual `Debug`: the ICE passwords authenticate STUN connectivity checks and
@@ -722,6 +721,7 @@ pub struct MediaTransport {
     /// with [`Self::stamp_at`]; the `rtc-ice`/`rtc-dtls`/`rtc-stun` core keeps
     /// its own `Instant` arithmetic behind this boundary.
     epoch: Instant,
+    timer_floor: Duration,
     /// This transport's copy of [`MediaTransportBounds::max_remote_candidates`]
     /// (RFC 8445 §6.1.2.5's configurable cap).
     max_remote_candidates: usize,
@@ -1019,6 +1019,7 @@ impl MediaTransport {
             remote_candidate_count: 0,
             epoch,
             max_remote_candidates: bounds.max_remote_candidates,
+            timer_floor: bounds.timer_floor,
             known_remote_addrs: HashSet::new(),
             #[cfg(feature = "test-seams")]
             pending_timer_error: None,
@@ -1274,8 +1275,8 @@ impl MediaTransport {
     /// back-to-back and spin a core; an overdue deadline still fires
     /// immediately on the *first* call, only the *next* is floored.
     #[must_use]
-    pub const fn timer_floor(&self) -> Duration {
-        MIN_TIMER_INTERVAL
+    pub fn timer_floor(&self) -> Duration {
+        self.timer_floor
     }
 
     /// The absolute instant a timer with the deadline `deadline` should
@@ -2058,6 +2059,7 @@ mod tests {
         MediaTransportBounds {
             epoch: Instant::now(),
             max_remote_candidates: MAX_REMOTE_CANDIDATES,
+            timer_floor: core::time::Duration::from_millis(1),
         }
     }
 
@@ -2077,6 +2079,7 @@ mod tests {
             test_now(),
             MediaTransportBounds {
                 epoch,
+                timer_floor: core::time::Duration::from_millis(1),
                 ..test_bounds()
             },
         )
@@ -2086,6 +2089,20 @@ mod tests {
             due < Instant::now(),
             "{due:?} is not from the caller's epoch"
         );
+    }
+
+    #[test]
+    fn the_timer_floor_is_the_callers() {
+        let mt = MediaTransport::new(
+            test_config(SetupRole::Passive),
+            test_now(),
+            MediaTransportBounds {
+                timer_floor: Duration::from_millis(7),
+                ..test_bounds()
+            },
+        )
+        .expect("Passive role must build");
+        assert_eq!(mt.timer_floor(), Duration::from_millis(7));
     }
 
     #[test]
@@ -2562,6 +2579,7 @@ mod tests {
             test_now(),
             MediaTransportBounds {
                 max_remote_candidates: small_cap,
+                timer_floor: core::time::Duration::from_millis(1),
                 ..test_bounds()
             },
         )
@@ -3530,6 +3548,7 @@ mod tests {
             test_now(),
             MediaTransportBounds {
                 max_remote_candidates: cap,
+                timer_floor: core::time::Duration::from_millis(1),
                 ..test_bounds()
             },
         )

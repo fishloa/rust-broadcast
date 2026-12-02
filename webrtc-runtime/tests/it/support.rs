@@ -6,5 +6,6 @@ pub fn bounds() -> MediaTransportBounds {
     MediaTransportBounds {
         epoch: Instant::now(),
         max_remote_candidates: MAX_REMOTE_CANDIDATES,
+        timer_floor: core::time::Duration::from_millis(1),
     }
 }

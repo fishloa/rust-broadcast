@@ -3087,10 +3087,13 @@ struct ParameterSets {
     pps: ParamSlot,
 }
 
-/// Upper bound on distinct PPS ids remembered. The id spaces are small
-/// (64 HEVC / 256 H.264), so a real stream never reaches it; it only bounds a
-/// hostile one.
-const MAX_SEEN_PARAMETER_SETS: usize = 64;
+/// Upper bound on distinct PPS ids remembered: `pic_parameter_set_id` is in
+/// the range 0 to 255 for H.264 (ITU-T H.264 clause 7.4.2.2,
+/// `private/specs/itu_t_h264_avc.pdf`) and 0 to 63 for H.265 (ITU-T H.265
+/// clause 7.4.3.3, `private/specs/itu_t_h265_hevc.pdf`), so a conformant
+/// stream never names more than 256 distinct ids; it only bounds a hostile
+/// one.
+const MAX_SEEN_PARAMETER_SETS: usize = 256;
 
 /// One parameter-set type's state: the NAL the track's config is built from
 /// (`current`) and, for PPS, the content last announced for each id (`by_id`).

@@ -226,6 +226,7 @@ impl UtcSampler {
                 exchange,
                 cfg.utc_max_rtt,
                 cfg.utc_max_body_bytes,
+                cfg.http_ntp_resolution,
             ),
         };
         match result {

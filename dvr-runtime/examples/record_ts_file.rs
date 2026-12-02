@@ -43,7 +43,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = ArchiveConfig::new(
         ArchiveContainer::Ts,
         Duration::from_secs(2),
-        RetentionLimits::new().with_periods(std::num::NonZeroUsize::new(4).unwrap()),
+        RetentionLimits::unset().with_periods(std::num::NonZeroUsize::new(4).unwrap()),
         3,
         std::num::NonZeroUsize::MAX,
         PLAYLIST_BYTES,

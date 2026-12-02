@@ -5,11 +5,14 @@
 ### Breaking
 
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
+- `Scte35Check` is built with `Scte35Check::new(TrackerLimits)` and `WatchLimits` gains `scte35: TrackerLimits`; the open-event bound (1024) is the caller's (#4583).
+
 
 - `payload::{PayloadRegistry, PayloadValue}` (re-exports of `transmux::payload`) are deleted: import them from `transmux`.
 - `metrics_server::serve` takes its shutdown as a future (`impl Future<Output = ()> + Send + 'static`) instead of a `tokio_util::sync::CancellationToken`, and the exposition type is `bytes::Bytes` rather than hyper's re-export, so no pre-1.0 type is in its signature.
 
 - `WatchState::new(si_gate_capacity)` takes the SI demultiplexer's version-gate capacity (was 65 536 chosen in the library) and `Default` is removed; the binary holds the number (#4560).
+- `WatchState::new` takes a `WatchLimits { si_gate_capacity, conformance_keys }` instead of the bare gate capacity: the conformance monitor's wire-keyed timer bound (1024) was library-chosen and is now the caller's (#4583).
 
 - The whole-buffer entry points `run_all`, `Diagnostic::run`, `PmtStreamIndex::from_ts` and `check_container_codec` are behind the new non-default `test-support` feature (test-only); the public forms are `DiagnosticRunner`, `PmtStreamCollector` and `ContainerCodecChecker` fed a packet or demux event at a time (#4560).
 

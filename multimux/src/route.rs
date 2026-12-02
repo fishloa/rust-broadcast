@@ -125,6 +125,8 @@ use std::time::Duration;
 const HLS_CACHED_RENDERS: usize = 16;
 /// Superseded init segments the HLS origin keeps resolvable by their versioned name.
 const HLS_INIT_HISTORY: usize = 8;
+/// Largest per-segment frame rate, in millihertz, the HLS origin advertises in `FRAME-RATE`.
+const HLS_MAX_FRAME_RATE_MILLIHERTZ: u32 = 300_000;
 
 static LAST_INSTANCE: AtomicU64 = AtomicU64::new(0);
 
@@ -610,6 +612,7 @@ impl ProgramServing {
             HLS_CACHED_RENDERS,
             crate::source::file_reader::ISOBMFF_LIMITS,
             HLS_INIT_HISTORY,
+            HLS_MAX_FRAME_RATE_MILLIHERTZ,
         )
         .with_container(container)
         .with_continuation(hls_continuation)
@@ -654,6 +657,7 @@ impl ProgramServing {
                 HLS_CACHED_RENDERS,
                 crate::source::file_reader::ISOBMFF_LIMITS,
                 HLS_INIT_HISTORY,
+                HLS_MAX_FRAME_RATE_MILLIHERTZ,
             )
             .with_container(Container::Fmp4)
             .with_continuation(hls_continuation)
@@ -1048,6 +1052,7 @@ impl ProgramServing {
                 HLS_CACHED_RENDERS,
                 crate::source::file_reader::ISOBMFF_LIMITS,
                 HLS_INIT_HISTORY,
+                HLS_MAX_FRAME_RATE_MILLIHERTZ,
             )
             .with_container(Container::WebVtt)
             .with_continuation(params.continuation)

@@ -6,7 +6,6 @@ use alloc::vec::Vec;
 use core::time::Duration;
 
 use crate::Event;
-use crate::events::MAX_SERVER_REFUSED_REASON_BYTES;
 
 use broadcast_core::stage::Instant;
 use broadcast_net::backoff::{BackoffSteps, ConnectionState, InvalidBackoff, RetrySchedule};
@@ -252,6 +251,7 @@ pub(crate) struct RefusedCapture {
     declared_len: Option<u64>,
     received: u64,
     body: Vec<u8>,
+    max_reason_bytes: usize,
 }
 
 impl RefusedCapture {
@@ -259,6 +259,7 @@ impl RefusedCapture {
         status: StatusCode,
         retry_after: Option<Duration>,
         headers: &HeaderMap,
+        max_reason_bytes: usize,
     ) -> Self {
         let content_type = crate::headers::text(headers, HEADER_CONTENT_TYPE).map(String::from);
         Self {
@@ -269,6 +270,7 @@ impl RefusedCapture {
                 .and_then(|v| v.trim().parse().ok()),
             received: 0,
             body: Vec::new(),
+            max_reason_bytes,
         }
     }
 
@@ -281,11 +283,11 @@ impl RefusedCapture {
     /// Append body bytes; `true` once the whole body or the reason cap has been captured and the
     /// connection can be dropped.
     pub(crate) fn push(&mut self, bytes: &[u8]) -> bool {
-        let room = MAX_SERVER_REFUSED_REASON_BYTES.saturating_sub(self.body.len());
+        let room = self.max_reason_bytes.saturating_sub(self.body.len());
         let take = bytes.len().min(room);
         self.body.extend_from_slice(&bytes[..take]);
         self.received = self.received.saturating_add(bytes.len() as u64);
-        self.body.len() >= MAX_SERVER_REFUSED_REASON_BYTES
+        self.body.len() >= self.max_reason_bytes
             || self.declared_len.is_some_and(|d| self.received >= d)
     }
 
@@ -293,12 +295,20 @@ impl RefusedCapture {
         Event::ServerRefused {
             status: self.status,
             retry_after: self.retry_after,
-            reason: sanitize_refused_reason(self.content_type.as_deref(), &self.body),
+            reason: sanitize_refused_reason(
+                self.content_type.as_deref(),
+                &self.body,
+                self.max_reason_bytes,
+            ),
         }
     }
 }
 
-fn sanitize_refused_reason(content_type: Option<&str>, body: &[u8]) -> Option<String> {
+fn sanitize_refused_reason(
+    content_type: Option<&str>,
+    body: &[u8],
+    max_reason_bytes: usize,
+) -> Option<String> {
     let content_type = content_type?;
     if !is_text_plain_utf8(content_type) {
         return None;
@@ -308,7 +318,7 @@ fn sanitize_refused_reason(content_type: Option<&str>, body: &[u8]) -> Option<St
         _ => body,
     };
     let text = String::from_utf8_lossy(body);
-    let mut out = String::with_capacity(text.len().min(MAX_SERVER_REFUSED_REASON_BYTES));
+    let mut out = String::with_capacity(text.len().min(max_reason_bytes));
     for ch in text.chars() {
         if !ch.is_control() {
             out.push(ch);
@@ -318,10 +328,10 @@ fn sanitize_refused_reason(content_type: Option<&str>, body: &[u8]) -> Option<St
     if trimmed.is_empty() {
         return None;
     }
-    let capped = if trimmed.len() <= MAX_SERVER_REFUSED_REASON_BYTES {
+    let capped = if trimmed.len() <= max_reason_bytes {
         trimmed.to_string()
     } else {
-        let mut end = MAX_SERVER_REFUSED_REASON_BYTES;
+        let mut end = max_reason_bytes;
         while end > 0 && !trimmed.is_char_boundary(end) {
             end -= 1;
         }

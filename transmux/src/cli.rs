@@ -1941,6 +1941,10 @@ const CLI_MP4_READ_WINDOW: usize = 1 << 20;
 /// not been announced: 64 MiB.
 const CLI_MATROSKA_MAX_HELD_BYTES: usize = 64 << 20;
 
+/// Duration, in 90 kHz ticks, of a Program Stream video frame whose spacing cannot be
+/// measured (25 frames per second).
+const CLI_PS_FALLBACK_FRAME_DURATION: u32 = 3600;
+
 /// The CLI's Program Stream bounds: a 1 MiB codec probe, 4096 samples or
 /// 256 MiB held per stream before its track is announced, and a 64 MiB
 /// largest access unit (the values the demuxer used before they became the
@@ -1950,6 +1954,7 @@ const CLI_PS_DEMUX_LIMITS: PsDemuxLimits = PsDemuxLimits::new(
     4096,
     256 << 20,
     64 << 20,
+    CLI_PS_FALLBACK_FRAME_DURATION,
     mpeg_ps::PsLimits {
         max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
     },

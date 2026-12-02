@@ -45,6 +45,7 @@ fn origin(trunk: &Arc<Trunk>, capacity: usize, low_latency: bool) -> HlsOrigin {
         16,
         test_harness::isobmff_limits(),
         8,
+        300_000,
     );
     if low_latency {
         config = config.with_low_latency(Duration::from_millis(500));
@@ -140,6 +141,7 @@ fn the_sequence_offsets_are_reported_by_their_accessors() {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_media_sequence_offset(1000)
         .with_discontinuity_sequence(7),
@@ -174,6 +176,7 @@ fn successive_origins_continue_through_with_continuation() {
                 16,
                 test_harness::isobmff_limits(),
                 8,
+                300_000,
             )
             .with_continuation(continuation),
         )
@@ -223,6 +226,7 @@ fn the_hold_back_is_three_times_the_largest_sibling_part_target() {
                 16,
                 test_harness::isobmff_limits(),
                 8,
+                300_000,
             )
             .with_low_latency(Duration::from_secs(1)),
         )
@@ -386,6 +390,7 @@ fn an_audio_siblings_window_and_codecs_feed_the_variant() {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_declared_bandwidth_bps(1_000_000)
         .with_audio_renditions(vec![
@@ -432,6 +437,7 @@ fn each_audio_group_reads_its_own_sibling_bandwidth() {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_declared_bandwidth_bps(1_000_000)
         .with_audio_renditions(vec![
@@ -478,6 +484,7 @@ fn an_audio_description_rendition_gets_its_role_name_and_characteristics() {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_declared_bandwidth_bps(1_000_000)
         .with_audio_renditions(vec![audio_decl("ad", "", "en", true, "audio/ad.m3u8")])
@@ -514,6 +521,7 @@ fn a_playlist_in_an_absolute_directory_climbs_exactly_that_many_levels() {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_playlist_uri("/a/b/media.m3u8"),
     )
@@ -559,6 +567,7 @@ fn arrival_pdt_uses_the_segment_timeline_position() {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_program_date_time_arrival(clock),
     )
@@ -613,6 +622,7 @@ fn known_es_info_survives_an_init_that_cannot_carry_it() {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_declared_bandwidth_bps(1_000_000)
         .with_audio_renditions(vec![audio_decl("aac", "", "", true, "audio/a0.m3u8")])
@@ -656,6 +666,7 @@ fn an_hdr10plus_flag_survives_the_init_re_derivation() {
             16,
             test_harness::isobmff_limits(),
             8,
+            300_000,
         )
         .with_declared_bandwidth_bps(1_000_000),
     )

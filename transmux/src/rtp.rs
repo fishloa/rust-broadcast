@@ -122,8 +122,6 @@ const RTP_PT_MASK: u8 = 0x7F;
 pub const DEFAULT_VIDEO_PT: u8 = 96;
 /// Default dynamic payload type for the AAC audio stream.
 pub const DEFAULT_AUDIO_PT: u8 = 97;
-/// Default network MTU (payload budget) forcing FU-A on larger NALs.
-pub const DEFAULT_MTU: usize = 1400;
 /// First payload type of the dynamic range (RFC 3551 §6).
 #[cfg(feature = "rtp")]
 const DYNAMIC_PT_MIN: u8 = 96;
@@ -331,41 +329,25 @@ pub struct RtpPacketiserStage {
 }
 
 #[cfg(feature = "rtp")]
-impl Default for RtpPacketiserStage {
-    fn default() -> Self {
+impl RtpPacketiserStage {
+    /// Create a packetiser whose payload budget is `mtu` bytes, with the
+    /// default payload types and SSRC.
+    pub fn new(mtu: usize) -> Self {
+        let mut pts = PtAllocator::new(DEFAULT_VIDEO_PT.min(DEFAULT_AUDIO_PT));
+        pts.reserve_through(DEFAULT_VIDEO_PT);
+        pts.reserve_through(DEFAULT_AUDIO_PT);
         Self {
-            mtu: DEFAULT_MTU,
+            mtu,
             video_pt: DEFAULT_VIDEO_PT,
             audio_pt: DEFAULT_AUDIO_PT,
             ssrc: DEFAULT_SSRC,
             stap_a_parameter_sets: true,
             tracks: Vec::new(),
-            pts: PtAllocator::new(DEFAULT_VIDEO_PT.min(DEFAULT_AUDIO_PT)),
+            pts,
             next_video_pt: Some(DEFAULT_VIDEO_PT),
             next_audio_pt: Some(DEFAULT_AUDIO_PT),
             out: VecDeque::new(),
         }
-    }
-}
-
-#[cfg(feature = "rtp")]
-impl RtpPacketiserStage {
-    /// Create a packetiser with default MTU / payload types / SSRC.
-    pub fn new() -> Self {
-        let mut stage = Self::default();
-        stage.pts = PtAllocator::new(stage.video_pt.min(stage.audio_pt));
-        stage.pts.reserve_through(stage.video_pt);
-        stage.pts.reserve_through(stage.audio_pt);
-        stage.next_video_pt = Some(stage.video_pt);
-        stage.next_audio_pt = Some(stage.audio_pt);
-        stage
-    }
-
-    /// Set the MTU (the payload budget) on a freshly built stage.
-    #[must_use]
-    pub fn with_mtu(mut self, mtu: usize) -> Self {
-        self.mtu = mtu;
-        self
     }
 
     /// Set the fixed SSRC on a freshly built stage.

@@ -1,13 +1,17 @@
 #![cfg(feature = "std")]
 
 use ttml_subtitle::Document;
-use ttml_subtitle::flatten::{FindingKind, Flattened, TextAlign, flatten};
+use ttml_subtitle::flatten::{FindingKind, FlattenLimits, Flattened, TextAlign, flatten};
+
+const LIMITS: FlattenLimits = FlattenLimits {
+    max_style_depth: 64,
+};
 
 const NS: &str = "xmlns=\"http://www.w3.org/ns/ttml\" xmlns:tts=\"http://www.w3.org/ns/ttml#styling\" xmlns:ttp=\"http://www.w3.org/ns/ttml#parameter\"";
 
 fn doc(xml: &str) -> Flattened {
     let doc = Document::parse_str(xml, crate::test_limits()).expect("parse");
-    flatten(&doc).expect("flatten")
+    flatten(&doc, LIMITS).expect("flatten")
 }
 
 fn fixture(name: &str) -> Flattened {
@@ -131,5 +135,20 @@ fn clock_time_base_is_refused() {
         crate::test_limits(),
     )
     .expect("parse");
-    assert!(flatten(&doc).is_err());
+    assert!(flatten(&doc, LIMITS).is_err());
+}
+
+#[test]
+fn the_style_chain_depth_is_the_callers() {
+    let xml = format!(
+        "<tt {NS} xml:lang=\"en\"><head><styling>\
+         <style xml:id=\"a\" style=\"b\"/>\
+         <style xml:id=\"b\" tts:textAlign=\"right\"/>\
+         </styling></head><body><div><p style=\"a\" begin=\"0s\" end=\"1s\">x</p></div></body></tt>"
+    );
+    let parsed = Document::parse_str(&xml, crate::test_limits()).expect("parse");
+    let deep = flatten(&parsed, LIMITS).expect("flatten");
+    assert_eq!(deep.paragraphs[0].text_align, Some(TextAlign::Right));
+    let shallow = flatten(&parsed, FlattenLimits { max_style_depth: 0 }).expect("flatten");
+    assert_eq!(shallow.paragraphs[0].text_align, None);
 }

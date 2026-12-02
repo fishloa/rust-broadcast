@@ -316,8 +316,7 @@ fn packetise(tracks: &[SeedTrack]) -> (Vec<broadcast_common::sdp::SdpMedia>, Vec
     let mut medias: Vec<broadcast_common::sdp::SdpMedia> = Vec::new();
     let mut streams: Vec<Vec<Vec<u8>>> = Vec::new();
     for (spec, samples) in tracks {
-        let mut stage = transmux::RtpPacketiserStage::new()
-            .with_mtu(MTU)
+        let mut stage = transmux::RtpPacketiserStage::new(MTU)
             .with_ssrc(RTP_SSRC)
             .with_stap_a_parameter_sets(false);
         stage

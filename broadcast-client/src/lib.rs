@@ -31,8 +31,7 @@ pub mod udp;
 pub use error::{ConfigField, Error, TransportError};
 pub use events::{
     AUDIO_TRACK_ID_OFFSET, Action, AttemptFailure, BufferEvent, BufferStats, Config, ErrorKind,
-    Event, MAX_SERVER_REFUSED_REASON_BYTES, PauseReason, ReadAhead, RequestPhase, ResumeMode,
-    SourceKind, Status, StreamKind,
+    Event, PauseReason, ReadAhead, RequestPhase, ResumeMode, SourceKind, Status, StreamKind,
 };
 pub use identity::{ClientIdentity, ClientIdentityScope};
 pub use playout::PlayoutConfig;

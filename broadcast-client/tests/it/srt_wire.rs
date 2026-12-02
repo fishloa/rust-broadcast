@@ -420,5 +420,6 @@ fn srt_io_config() -> srt_runtime::io::IoConfig {
         test_harness::client::srt_arq_bounds(),
         4096,
         1024,
+        1024,
     )
 }

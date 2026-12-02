@@ -51,16 +51,13 @@ fn nested_metadata(levels: usize) -> String {
 }
 
 #[test]
-fn metadata_nesting_accepts_64_and_rejects_65() {
-    Document::parse_str(&nested_metadata(64), crate::test_limits())
-        .expect("64 metadata levels are allowed");
-    match Document::parse_str(&nested_metadata(65), crate::test_limits()) {
-        Err(Error::ConstraintViolation {
-            constraint, detail, ..
-        }) => {
-            assert_eq!(constraint, "Metadata nesting depth limit");
-            assert!(detail.contains("64"), "{detail}");
-        }
-        other => panic!("expected the metadata-nesting guard, got {other:?}"),
+fn metadata_nesting_is_bounded_by_the_callers_xml_depth() {
+    let mut limits = crate::test_limits();
+    limits.max_depth = 66;
+    Document::parse_str(&nested_metadata(64), limits.clone())
+        .expect("64 metadata levels under tt and head fit 66 levels");
+    match Document::parse_str(&nested_metadata(65), limits) {
+        Err(Error::TooLarge(e)) => assert_eq!(e.what, "depth"),
+        other => panic!("expected the depth bound, got {other:?}"),
     }
 }

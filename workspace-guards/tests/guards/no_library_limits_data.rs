@@ -50,8 +50,6 @@ const SENTINEL: &str =
     "sentinel or width clamp: names an unknown or saturated value and bounds nothing";
 const OPTIONAL_ATTRIBUTE: &str = "optional filter or specification attribute whose absence is the document's own state, not a growth bound";
 const PROTOCOL_VALUE: &str = "protocol-derived value; the specification citation is in the crate or module docs rather than on the item";
-const DEBT: &str =
-    "debt (#4583): library-chosen number, to become caller-supplied or cited per audit 25";
 const OWNER_APPROVED_POLICY: &str = "implementation-defined timing policy of the controller, approved by the owner (docs/buffering-runtime/DESIGN.md); the numbers stay library defaults until the owner revisits them";
 
 const fn library(name: &'static str) -> Crate {
@@ -284,7 +282,7 @@ pub const TABLE: &[Crate] = &[
     Crate {
         name: "dvb-t2mi",
         app_paths: &[],
-        allow: &[("src/pump.rs", "const RAW_HUNT_CAP: usize = 8202 * 4;", DEBT)],
+        allow: &[],
     },
     Crate {
         name: "dvb-bbframe",
@@ -350,11 +348,7 @@ pub const TABLE: &[Crate] = &[
     Crate {
         name: "media-doctor",
         app_paths: &[],
-        allow: &[(
-            "src/watch.rs",
-            "const SI_KEY_CAPACITY: core::num::NonZeroUsize = match core::num::NonZeroUsize::new(1024) {",
-            DEBT,
-        )],
+        allow: &[],
     },
     Crate {
         name: "scte35-splice",
@@ -374,11 +368,6 @@ pub const TABLE: &[Crate] = &[
                 "src/section.rs",
                 "const SECTION_LENGTH_MAX: usize = 4093;",
                 WIRE_FIELD,
-            ),
-            (
-                "src/tracker.rs",
-                "pub const MAX_OPEN_EVENTS: usize = 1024;",
-                DEBT,
             ),
         ],
     },
@@ -455,11 +444,6 @@ pub const TABLE: &[Crate] = &[
             ),
             (
                 "src/ts.rs",
-                "pub const MAX_DATAGRAM_PAYLOAD: usize = 1472;",
-                DEBT,
-            ),
-            (
-                "src/ts.rs",
                 "const MAX_SECTION_SIZE: usize = 4098;",
                 WIRE_FIELD,
             ),
@@ -468,18 +452,7 @@ pub const TABLE: &[Crate] = &[
     Crate {
         name: "ts-remux",
         app_paths: &[],
-        allow: &[
-            (
-                "src/config.rs",
-                "pub const MAX_BPS: u64 = crate::slot::MAX_BITRATE_BPS;",
-                DEBT,
-            ),
-            (
-                "src/psi.rs",
-                "pub(crate) const MAX_SECTION_BYTES: usize = 1024;",
-                DEBT,
-            ),
-        ],
+        allow: &[],
     },
     Crate {
         name: "transmux",
@@ -496,22 +469,6 @@ pub const TABLE: &[Crate] = &[
                 "src/matroska_demux.rs",
                 "len: config.total_len.unwrap_or(u64::MAX),",
                 SENTINEL,
-            ),
-            (
-                "src/ps_demux.rs",
-                "const DEFAULT_FRAME_DURATION: i128 = 3600;",
-                DEBT,
-            ),
-            ("src/rtp.rs", "pub const DEFAULT_MTU: usize = 1400;", DEBT),
-            (
-                "src/rtp_stream.rs",
-                "const MAX_TRACK_WALL_SKEW_SECONDS: f64 = 3600.0;",
-                DEBT,
-            ),
-            (
-                "src/ts_demux.rs",
-                "const MAX_SEEN_PARAMETER_SETS: usize = 64;",
-                DEBT,
             ),
             (
                 "src/ts_demux.rs",
@@ -557,28 +514,16 @@ pub const TABLE: &[Crate] = &[
         name: "srt-runtime",
         app_paths: &[],
         allow: &[
-            ("src/filecc.rs", "max_bw_bytes_per_sec: Option<u64>,", DEBT),
             (
                 "src/io.rs",
                 "pub const MAX_MAX_DATAGRAM: usize = 65_535;",
                 PROTOCOL_VALUE,
             ),
             (
-                "src/io.rs",
-                "const SEND_CHANNEL_CAPACITY: usize = 1024;",
-                DEBT,
-            ),
-            (
-                "src/link.rs",
-                "pub const PACING_BURST_CAP: usize = 16;",
-                DEBT,
-            ),
-            (
                 "src/link.rs",
                 "const DEFAULT_SEK_LEN: usize = 16;",
                 PROTOCOL_VALUE,
             ),
-            ("src/tsbpd.rs", "const MAX_SKIPS: usize = 1024;", DEBT),
         ],
     },
     Crate {
@@ -612,11 +557,6 @@ pub const TABLE: &[Crate] = &[
                 "const UNDRAINED: u64 = u64::MAX;",
                 SENTINEL,
             ),
-            (
-                "src/server/engine.rs",
-                "const MAX_PLAUSIBLE_FRAME_RATE_MILLIHERTZ: u32 = 300 * 1000;",
-                DEBT,
-            ),
         ],
     },
     Crate {
@@ -633,7 +573,6 @@ pub const TABLE: &[Crate] = &[
                 "pub time_shift_buffer_depth: Option<Duration>,",
                 OPTIONAL_ATTRIBUTE,
             ),
-            ("src/address/plan.rs", "len_cap: Option<u64>,", DEBT),
             (
                 "src/client/engine/live.rs",
                 "const UNBOUNDED_COUNT: u64 = u64::MAX / 2;",
@@ -649,31 +588,17 @@ pub const TABLE: &[Crate] = &[
                 "const UNBOUNDED_COUNT: u64 = u64::MAX / 2;",
                 SENTINEL,
             ),
-            (
-                "src/timing/utc_timing.rs",
-                "pub const HTTP_NTP_RESOLUTION: Duration = Duration::from_micros(1_000);",
-                DEBT,
-            ),
         ],
     },
     Crate {
         name: "media-plane",
         app_paths: &[],
-        allow: &[
-            ("src/file_stream.rs", "max_due: Option<f64>,", DEBT),
-            ("src/file_stream.rs", "max_loops: Option<u32>,", DEBT),
-        ],
+        allow: &[],
     },
     Crate {
         name: "ttml-subtitle",
         app_paths: &[],
         allow: &[
-            (
-                "src/document.rs",
-                "const MAX_NESTING_DEPTH: usize = 64;",
-                DEBT,
-            ),
-            ("src/flatten.rs", "const MAX_STYLE_DEPTH: usize = 64;", DEBT),
             (
                 "src/time.rs",
                 "const CLOCK_TIME_PARTS_MAX: usize = 4;",
@@ -731,18 +656,11 @@ pub const TABLE: &[Crate] = &[
     Crate {
         name: "broadcast-loudness",
         app_paths: &[],
-        allow: &[
-            (
-                "src/loudness_meter.rs",
-                "pub const MAX_SAMPLE_RATE: u32 = 768_000;",
-                ALGORITHMIC_BOUND,
-            ),
-            (
-                "src/profile.rs",
-                "const MIN_CONSECUTIVE_OVER_LIMIT: usize = 2;",
-                DEBT,
-            ),
-        ],
+        allow: &[(
+            "src/loudness_meter.rs",
+            "pub const MAX_SAMPLE_RATE: u32 = 768_000;",
+            ALGORITHMIC_BOUND,
+        )],
     },
     Crate {
         name: "buffering-runtime",
@@ -851,13 +769,6 @@ pub const TABLE: &[Crate] = &[
                 SENTINEL,
             ),
             (
-                "src/events.rs",
-                "pub const MAX_SERVER_REFUSED_REASON_BYTES: usize = 256;",
-                DEBT,
-            ),
-            ("src/read_ahead.rs", "max_time: Option<u64>,", DEBT),
-            ("src/read_ahead.rs", "max_bytes: Option<u64>,", DEBT),
-            (
                 "src/source/dash.rs",
                 "const MAX_ADVANCE_ROUNDS: usize = 64;",
                 ALGORITHMIC_BOUND,
@@ -866,26 +777,6 @@ pub const TABLE: &[Crate] = &[
                 "src/source/fetch/retry.rs",
                 "let secs = value.parse::<u64>().unwrap_or(u64::MAX);",
                 SENTINEL,
-            ),
-            (
-                "src/source/ts_http_hold.rs",
-                "pub(crate) max_media: Option<Duration>,",
-                DEBT,
-            ),
-            (
-                "src/source/ts_http_hold.rs",
-                "pub(crate) max_wall: Option<Duration>,",
-                DEBT,
-            ),
-            (
-                "src/tshttp/config.rs",
-                "const MIN_START_TIMEOUT: Duration = Duration::from_millis(1);",
-                DEBT,
-            ),
-            (
-                "src/tshttp/config.rs",
-                "const MIN_STALL_RECONNECT: Duration = Duration::from_millis(2);",
-                DEBT,
             ),
             (
                 "src/udp.rs",
@@ -938,21 +829,12 @@ pub const TABLE: &[Crate] = &[
                 "recovery_rtt_max: Duration::from_millis(500),",
                 PROTOCOL_VALUE,
             ),
-            (
-                "src/arq/sender.rs",
-                "const MIN_RETRANSMIT_INTERVAL: Duration = Duration::from_millis(20);",
-                DEBT,
-            ),
         ],
     },
     Crate {
         name: "webrtc-runtime",
         app_paths: &[],
-        allow: &[(
-            "src/media/transport.rs",
-            "const MIN_TIMER_INTERVAL: Duration = Duration::from_millis(1);",
-            DEBT,
-        )],
+        allow: &[],
     },
     Crate {
         name: "caption-convert",
@@ -1007,19 +889,11 @@ pub const TABLE: &[Crate] = &[
     Crate {
         name: "dvr-runtime",
         app_paths: &[],
-        allow: &[
-            (
-                "src/lib.rs",
-                "pub const MAX_ARCHIVE_NAME_LEN: usize = 255;",
-                ALGORITHMIC_BOUND,
-            ),
-            ("src/lib.rs", "derive(Default) for RetentionLimits", DEBT),
-            (
-                "src/writer.rs",
-                "self.commit(commit, usize::MAX, None);",
-                DEBT,
-            ),
-        ],
+        allow: &[(
+            "src/lib.rs",
+            "pub const MAX_ARCHIVE_NAME_LEN: usize = 255;",
+            ALGORITHMIC_BOUND,
+        )],
     },
     Crate {
         name: "isobmff",
@@ -1056,8 +930,6 @@ pub const TABLE: &[Crate] = &[
                 "const NARROW_PROPERTY_LIMIT: usize = 127;",
                 WIRE_FIELD,
             ),
-            ("src/movie_fragment.rs", "samples: usize::MAX,", DEBT),
-            ("src/movie_fragment.rs", "samples_limit: u64::MAX,", DEBT),
             (
                 "src/mp4esds.rs",
                 "const MAX_DESCRIPTOR_SIZE: usize = 268_435_455;",
@@ -1083,11 +955,6 @@ pub const TABLE: &[Crate] = &[
                 "src/sample_groups.rs",
                 "const MAX_CSP_LEN: usize = 4;",
                 WIRE_FIELD,
-            ),
-            (
-                "src/sample_groups.rs",
-                "self.mapping_with_limit(usize::MAX).unwrap_or_else(|_| {",
-                DEBT,
             ),
             (
                 "src/sample_table.rs",

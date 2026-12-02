@@ -200,6 +200,7 @@ pub(crate) struct DashSource {
     mpd_url: Url,
     dash_config: dash_runtime::client::DashConfig,
     max_retry_after: Duration,
+    max_refused_reason_bytes: usize,
     pull: PullLimits,
     output_bound: core::num::NonZeroUsize,
     body_limits: BodyLimits,
@@ -293,6 +294,7 @@ impl DashSource {
             mpd_url: url.clone(),
             dash_config: config.dash,
             max_retry_after: config.ts_http.max_retry_after,
+            max_refused_reason_bytes: config.ts_http.max_refused_reason_bytes,
             pull,
             output_bound,
             body_limits: BodyLimits {
@@ -634,6 +636,7 @@ impl DashSource {
                 head,
                 ra,
                 &mut self.refused_captures,
+                self.max_refused_reason_bytes,
                 Outbox {
                     actions: &mut self.actions,
                     events: &mut self.events,

@@ -20,7 +20,7 @@
 //! carrying `auto_return` closes itself and is never left open; with
 //! `auto_return` clear the end of the break is a separate return cue. The
 //! tracker stores only the *currently open* ids, capped at
-//! [`MAX_OPEN_EVENTS`], so it cannot grow over a long run even on an out-only
+//! [`TrackerLimits::max_open_events`], so it cannot grow over a long run even on an out-only
 //! feed.
 //!
 //! A section byte-identical to the previous one on the same PID (same CRC,
@@ -47,8 +47,13 @@ use crate::section::SpliceInfoSection;
 use broadcast_core::Parse;
 use mpeg_ts::ts::{ContinuityCounter, SectionReassembler};
 
-/// Upper bound on simultaneously tracked open events.
-pub const MAX_OPEN_EVENTS: usize = 1024;
+/// Caller-supplied bound for a [`SpliceTracker`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrackerLimits {
+    /// Most simultaneously tracked open events; past it the oldest is
+    /// evicted.
+    pub max_open_events: usize,
+}
 
 /// What one non-cancelled `splice_insert` did to the open set.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,14 +108,14 @@ broadcast_core::impl_spec_display!(NoCue);
 pub type FeedOutcome = Result<(), NoCue>;
 
 /// Section reassembly + open-event tracking for one SCTE-35 PID.
-#[derive(Default)]
 pub struct SpliceTracker {
+    limits: TrackerLimits,
     reassembler: SectionReassembler,
     open: OpenEvents,
     last_section: Vec<u8>,
 }
 
-/// The currently open ids in arrival order, capped at [`MAX_OPEN_EVENTS`]:
+/// The currently open ids in arrival order, capped at [`TrackerLimits::max_open_events`]:
 /// past the cap the oldest event is evicted, never the numerically smallest
 /// id (a recent low id survives).
 #[derive(Default)]
@@ -124,10 +129,10 @@ impl OpenEvents {
         self.ids.contains(&event_id)
     }
 
-    fn insert(&mut self, event_id: u32) {
+    fn insert(&mut self, event_id: u32, max_open_events: usize) {
         if self.ids.insert(event_id) {
             self.order.push_back(event_id);
-            if self.order.len() > MAX_OPEN_EVENTS
+            if self.order.len() > max_open_events
                 && let Some(oldest) = self.order.pop_front()
             {
                 self.ids.remove(&oldest);
@@ -150,6 +155,17 @@ impl OpenEvents {
 }
 
 impl SpliceTracker {
+    /// A tracker holding at most `limits.max_open_events` open events.
+    #[must_use]
+    pub fn new(limits: TrackerLimits) -> Self {
+        Self {
+            limits,
+            reassembler: SectionReassembler::default(),
+            open: OpenEvents::default(),
+            last_section: Vec::new(),
+        }
+    }
+
     /// Feed one TS packet of this PID (its payload, `pusi`, the packet's
     /// `continuity_counter` and adaptation-field `discontinuity_indicator`);
     /// `on_event` is called once per complete, non-cancelled `splice_insert`
@@ -245,7 +261,7 @@ impl SpliceTracker {
             }
         } else {
             if out && !auto_return {
-                self.open.insert(event_id);
+                self.open.insert(event_id, self.limits.max_open_events);
             }
             false
         }
@@ -442,8 +458,12 @@ mod tests {
     use broadcast_common::clock33::Clock33;
     use broadcast_core::Serialize;
 
+    const MAX_OPEN_EVENTS: usize = 1024;
+
     fn tracker() -> SpliceTracker {
-        SpliceTracker::default()
+        SpliceTracker::new(TrackerLimits {
+            max_open_events: MAX_OPEN_EVENTS,
+        })
     }
 
     /// A `continuity_counter` with the given raw value.

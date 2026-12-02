@@ -43,10 +43,6 @@ use crate::packet::handshake::{EXT_TYPE_KMREQ, EXT_TYPE_KMRSP};
 use crate::packet::{KeyMaterial, KmKeyFlag};
 use zeroize::Zeroizing;
 
-/// Most DATA packets one flush sends, and the most pacing periods of catch-up credit a late wake
-/// may claim, so a stall cannot be repaid as an unbounded burst.
-pub const PACING_BURST_CAP: usize = 16;
-
 /// Initial TSBPD drift (zero: the scheduler estimates it from there).
 const INITIAL_DRIFT_US: i64 = 0;
 
@@ -685,6 +681,7 @@ pub struct Link {
     epoch_us: u64,
     receiver: ArqReceiver,
     sender: ArqSender,
+    pacing_burst_packets: usize,
     tsbpd: TsbpdScheduler,
     livecc: LiveCC,
     staged: BTreeMap<u32, Payload>,
@@ -739,6 +736,7 @@ impl Link {
                 params.arq.receiver,
             ),
             sender: ArqSender::new(peer_socket_id, params.arq.sender),
+            pacing_burst_packets: params.arq.sender.pacing_burst_packets,
             tsbpd: TsbpdScheduler::new(
                 setup.peer_initial_seq,
                 setup.time_base(),
@@ -746,6 +744,7 @@ impl Link {
                 params.drift_us,
                 setup.params.flags.tlpktdrop(),
                 None,
+                params.arq.receiver.max_pending_skips,
             ),
             livecc: LiveCC::new(params.max_bw),
             staged: BTreeMap::new(),
@@ -1560,13 +1559,13 @@ impl Link {
     /// immediately, or loss recovery would be throttled along with the data it unblocks. DATA is
     /// scheduled against `next_data_send_at_us`, a token-bucket-style deadline rather than a sleep:
     /// the schedule advances from whichever is later of the previous slot or now, but never more
-    /// than [`PACING_BURST_CAP`] periods of catch-up credit in one pass, so a burst after an idle
+    /// than [`SenderBounds::pacing_burst_packets`](crate::arq::SenderBounds::pacing_burst_packets) periods of catch-up credit in one pass, so a burst after an idle
     /// gap sends at once while a sustained flood stays throttled.
     pub fn flush(&mut self, now_us: u64, sent: &mut Vec<Vec<u8>>) {
         let mut count = self.outbound_control.len();
         sent.append(&mut self.outbound_control);
         let mut paced = 0;
-        while !self.outbound_data.is_empty() && paced < PACING_BURST_CAP {
+        while !self.outbound_data.is_empty() && paced < self.pacing_burst_packets {
             if let Some(deadline) = self.next_data_send_at_us
                 && now_us < deadline
             {
@@ -1579,7 +1578,8 @@ impl Link {
                 self.sender.on_retransmit_sent(seq);
             }
             let period = micros(self.livecc.on_ack_received());
-            let floor = now_us.saturating_sub(period.saturating_mul(PACING_BURST_CAP as u64));
+            let floor =
+                now_us.saturating_sub(period.saturating_mul(self.pacing_burst_packets as u64));
             let base = self.next_data_send_at_us.map_or(now_us, |t| t.max(floor));
             self.next_data_send_at_us = base.checked_add(period);
             paced += 1;

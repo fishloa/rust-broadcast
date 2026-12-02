@@ -102,6 +102,7 @@ fn drive_ps(bytes: &[u8]) {
         256,
         16 << 20,
         1 << 20,
+        3600,
         mpeg_ps::PsLimits {
             max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
         },

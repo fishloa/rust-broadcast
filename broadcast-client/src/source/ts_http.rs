@@ -62,6 +62,7 @@ pub struct TsHttpSource {
     held: VecDeque<Item>,
     hold_limits: HoldLimits,
     max_retry_after: Duration,
+    max_refused_reason_bytes: usize,
     refused: Option<RefusedCapture>,
 }
 
@@ -84,6 +85,7 @@ impl TsHttpSource {
         hold_limits: HoldLimits,
     ) -> Self {
         let max_retry_after = config.max_retry_after;
+        let max_refused_reason_bytes = config.max_refused_reason_bytes;
         Self {
             ts: TsHttpClient::with_seed(url.as_str(), config, Instant::from_micros(now_us), seed),
             url,
@@ -105,6 +107,7 @@ impl TsHttpSource {
             held: VecDeque::new(),
             hold_limits,
             max_retry_after,
+            max_refused_reason_bytes,
             refused: None,
         }
     }
@@ -133,7 +136,7 @@ impl TsHttpSource {
         let hold = self.hold.as_ref().and_then(|h| {
             let wall = self
                 .hold_limits
-                .max_wall
+                .wall_span
                 .and_then(|max| h.started.checked_add(max));
             if !self.active_resolved() {
                 return wall;
@@ -303,7 +306,9 @@ impl TsHttpSource {
         );
         self.refused = (status == StatusCode::TOO_MANY_REQUESTS
             || status == StatusCode::SERVICE_UNAVAILABLE)
-            .then(|| RefusedCapture::new(status, retry_after, headers));
+            .then(|| {
+                RefusedCapture::new(status, retry_after, headers, self.max_refused_reason_bytes)
+            });
         self.ts.set_retry_after(retry_after.unwrap_or_default());
         self.ts
             .on_response(status, headers, Instant::from_micros(now_us));

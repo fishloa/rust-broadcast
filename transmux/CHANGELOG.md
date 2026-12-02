@@ -46,6 +46,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `TrackId` (and `ir::TrackId`, with its conversions to and from the box layer's) is deleted: use `broadcast_core::ids::TrackId`. A demuxer that runs out of track ids reports it (`FieldOverflow` from the TS and FLV demuxers, a `TrackDropped` damage report from the PS demuxer) instead of wrapping. `RebaseStage::on_deadline` returns the release failure it used to drop.
+- `PsDemuxLimits::new` takes `fallback_frame_duration` (90 kHz ticks) for a video frame whose spacing cannot be measured; the 3600 default is gone (#4583).
+- `RtpStreamLimits::new` takes `max_track_wall_skew` (a `Duration`); the one-hour bound is the caller's (#4583).
+- `RtpPacketiserStage::new(mtu)` takes the payload budget; `with_mtu`, `Default` for the stage and `DEFAULT_MTU` are removed (#4583).
+
 - `rtp::sdp_media` returns a `broadcast_common::sdp::SdpMedia` and `rtp_sdp::{sdp_track, first_encoding_name, attribute_of_payload}` take one, instead of an `sdp_types::Media`; the crate no longer depends on `sdp-types` (a release of it is not a release of this crate).
 
 - `DashPackager` has no `Default`: `DashPackager::new(min_buffer_time)` takes `MPD@minBufferTime`, and the `min_buffer_time` field is public; `LlDashPackager::new` takes it too (after `latency_target`). The packager wrote 2 s into every MPD before; callers passing 2 s render the same bytes (#4560).

@@ -249,7 +249,7 @@ pub struct SegmentPlan {
     media: Option<MediaTemplate>,
     init: Option<(String, Option<ByteRange>)>,
     index: Option<(String, Option<ByteRange>)>,
-    len_cap: Option<u64>,
+    end_number_len: Option<u64>,
 }
 
 fn fault(template: &str, f: TemplateFault) -> AddressError {
@@ -353,7 +353,7 @@ impl SegmentPlan {
         let ts = m.timescale;
         let pd_us = Self::period_duration_us(input);
         let pd_ticks = pd_us.map(|d| us_to_ticks_ceil(d, ts));
-        let (kind, len_cap) = if let Some(tl) = &m.timeline {
+        let (kind, end_number_len) = if let Some(tl) = &m.timeline {
             let end = period_end_media_ticks(m, input, pd_ticks);
             let idx = TimelineIndex::build(tl, m.start_number, end, input.max_timeline_segments)?;
             let cap = m.end_number.map(|en| idx.count_up_to_number(en));
@@ -413,7 +413,7 @@ impl SegmentPlan {
             }),
             init,
             index,
-            len_cap,
+            end_number_len,
         })
     }
 
@@ -459,7 +459,7 @@ impl SegmentPlan {
             media: None,
             init: m.base.initialization.as_ref().map(url_ref),
             index: m.base.representation_index.as_ref().map(url_ref),
-            len_cap: None,
+            end_number_len: None,
         })
     }
 
@@ -498,7 +498,7 @@ impl SegmentPlan {
                 media: None,
                 init,
                 index,
-                len_cap: None,
+                end_number_len: None,
             });
         }
         let pd_ticks = Self::period_duration_us(input).map(|d| us_to_ticks_ceil(d, base_ts));
@@ -519,7 +519,7 @@ impl SegmentPlan {
             media: None,
             init,
             index,
-            len_cap: None,
+            end_number_len: None,
         })
     }
 
@@ -563,7 +563,7 @@ impl SegmentPlan {
             Kind::Timeline(t) => Some(t.len()),
             Kind::Fixed(v) => Some(v.len() as u64),
         };
-        match (raw, self.len_cap) {
+        match (raw, self.end_number_len) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, None) => a,
             (None, b) => b,

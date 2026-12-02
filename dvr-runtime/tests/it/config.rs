@@ -11,7 +11,7 @@ use dvr_runtime::{
 };
 
 fn retention() -> RetentionLimits {
-    RetentionLimits::new().with_periods(NonZeroUsize::new(2).expect("nonzero"))
+    RetentionLimits::unset().with_periods(NonZeroUsize::new(2).expect("nonzero"))
 }
 
 #[test]
@@ -64,7 +64,7 @@ fn config_validation_names_each_rule() {
     let no_retention = ArchiveConfig::new(
         ArchiveContainer::Ts,
         Duration::from_secs(2),
-        RetentionLimits::new(),
+        RetentionLimits::unset(),
         3,
         std::num::NonZeroUsize::MAX,
         test_harness::limits::hls().max_playlist_bytes,
@@ -116,7 +116,7 @@ fn config_validation_names_each_rule() {
     let byte_bounded = ArchiveConfig::new(
         ArchiveContainer::Fmp4,
         Duration::from_secs(2),
-        RetentionLimits::new().with_bytes(NonZeroU64::new(1).expect("nonzero")),
+        RetentionLimits::unset().with_bytes(NonZeroU64::new(1).expect("nonzero")),
         3,
         std::num::NonZeroUsize::MAX,
         test_harness::limits::hls().max_playlist_bytes,
@@ -128,16 +128,16 @@ fn config_validation_names_each_rule() {
 
 #[test]
 fn retention_limits_and_budget_are_exact() {
-    assert!(!RetentionLimits::new().is_active());
+    assert!(!RetentionLimits::unset().is_active());
     assert!(retention().is_active());
-    let budget = RetentionLimits::new()
+    let budget = RetentionLimits::unset()
         .with_periods(NonZeroUsize::new(3).expect("nonzero"))
         .with_bytes(NonZeroU64::new(3000).expect("nonzero"))
         .per_period_byte_budget()
         .expect("budget")
         .get();
     assert_eq!(budget, 750);
-    let halves = RetentionLimits::new()
+    let halves = RetentionLimits::unset()
         .with_bytes(NonZeroU64::new(9).expect("nonzero"))
         .per_period_byte_budget()
         .expect("budget")

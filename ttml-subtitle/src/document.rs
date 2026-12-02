@@ -67,11 +67,6 @@ pub const NS_XMLNS: &str = "http://www.w3.org/2000/xmlns/";
 /// XLink namespace (the `image` element's `xlink:*` attributes — TTML2 §9.1.5).
 pub const NS_XLINK: &str = "http://www.w3.org/1999/xlink";
 
-// ─── Nesting limits ────────────────────────────────────────────────
-
-/// Maximum nesting depth for span/metadata elements to prevent stack overflow.
-const MAX_NESTING_DEPTH: usize = 64;
-
 /// Components of `ttp:frameRateMultiplier`'s `"<numerator> <denominator>"`
 /// value (TTML2 §7.2.7).
 const FRAME_RATE_MULTIPLIER_PARTS: usize = 2;
@@ -882,7 +877,7 @@ pub struct MetadataElement {
 
 // Iterative `Drop` for the self-recursive element types (#1146). The
 // compiler-generated drop glue recurses once per nesting level, so a tree
-// built through the struct API (parsing caps depth at `MAX_NESTING_DEPTH`)
+// built through the struct API (parsing caps depth at the caller's `XmlLimits::max_depth`)
 // with tens of thousands of levels would overflow the stack when dropped.
 // Each impl moves the same-type grandchildren onto an explicit work stack,
 // so every node is dropped with an already-empty child list.
@@ -2286,7 +2281,7 @@ fn parse_p_element(p: &mut Pull<'_>, node: &StartTag) -> Result<PElement> {
                 }
                 ("metadata", Some(NS_TT)) => {
                     metadata.push(MetadataChild::Metadata(*parse_metadata_element_impl(
-                        p, &child, 0,
+                        p, &child,
                     )?));
                 }
                 ("set", Some(NS_TT)) => {
@@ -2328,28 +2323,18 @@ fn parse_p_element(p: &mut Pull<'_>, node: &StartTag) -> Result<PElement> {
 fn parse_span_element(p: &mut Pull<'_>, node: &StartTag) -> Result<Box<SpanElement>> {
     // The nested-content parse is boxed one level deep (see
     // `parse_span_element_impl`'s own note): each recursion level returns a
-    // ~1.8 KB struct, and the 64 levels this parser allows would otherwise
-    // put ~115 KB of return slots on the stack (#1110).
-    parse_span_element_impl(p, node, 0)
+    // ~1.8 KB struct, and every level the caller's `XmlLimits::max_depth`
+    // allows would otherwise put that much on the stack (#1110).
+    parse_span_element_impl(p, node)
 }
 
-fn parse_span_element_impl(
-    p: &mut Pull<'_>,
-    node: &StartTag,
-    depth: usize,
-) -> Result<Box<SpanElement>> {
+fn parse_span_element_impl(p: &mut Pull<'_>, node: &StartTag) -> Result<Box<SpanElement>> {
     // The walk is an explicit stack of partially-built spans (`open`), not
     // recursion: `SpanElement` is ~1.8 KB and the child *build* must live in the
-    // parent's frame, so ~64 levels of recursion would put ~115 KB of
-    // intermediates on the stack and abort a 2 MB test thread — one level
-    // deeper than `MAX_NESTING_DEPTH` allows (#1110). The public API stays
-    // `Vec<InlineContent>`.
-    fn too_deep() -> Error {
-        Error::ConstraintViolation {
-            constraint: "Span nesting depth limit".to_string(),
-            detail: "Span element nesting exceeds maximum depth of 64".to_string(),
-        }
-    }
+    // parent's frame, so recursion would put ~1.8 KB per level on the stack
+    // and abort a 2 MB test thread (#1110). The public API stays
+    // `Vec<InlineContent>`; the nesting depth is the caller's
+    // `XmlLimits::max_depth`.
 
     /// A span whose start tag has been read and whose content is streaming in.
     struct Frame {
@@ -2372,9 +2357,6 @@ fn parse_span_element_impl(
         }
     }
 
-    if depth >= MAX_NESTING_DEPTH {
-        return Err(too_deep());
-    }
     let mut open: Vec<Frame> = alloc::vec![new_frame(None)];
     loop {
         let item = {
@@ -2394,59 +2376,53 @@ fn parse_span_element_impl(
                     frame.content.push(InlineContent::Text(text));
                 }
             }
-            Item::Start(child) => {
-                let child_depth = depth + open.len();
-                match (child.local(), child.namespace()) {
-                    ("span", Some(NS_TT)) => {
-                        if child_depth >= MAX_NESTING_DEPTH {
-                            return Err(too_deep());
-                        }
-                        open.push(new_frame(Some(child)));
-                    }
-                    ("br", Some(NS_TT)) => {
-                        let br = Box::new(parse_br_element(p, &child)?);
-                        let Some(frame) = open.last_mut() else {
-                            return Err(span_walk_invariant("inline child inside an open span"));
-                        };
-                        frame.content.push(InlineContent::Br(br));
-                    }
-                    ("image", Some(NS_TT)) => {
-                        let image = parse_image_element(p, &child)?;
-                        let Some(frame) = open.last_mut() else {
-                            return Err(span_walk_invariant("inline child inside an open span"));
-                        };
-                        frame.content.push(InlineContent::Image(image));
-                    }
-                    ("audio", Some(NS_TT)) => {
-                        let audio = parse_audio_element(p, &child)?;
-                        let Some(frame) = open.last_mut() else {
-                            return Err(span_walk_invariant("inline child inside an open span"));
-                        };
-                        frame.content.push(InlineContent::Audio(audio));
-                    }
-                    ("metadata", Some(NS_TT)) => {
-                        let meta = MetadataChild::Metadata(*parse_metadata_element(p, &child)?);
-                        let Some(frame) = open.last_mut() else {
-                            return Err(span_walk_invariant("meta child inside an open span"));
-                        };
-                        frame.metadata.push(meta);
-                    }
-                    ("set", Some(NS_TT)) => {
-                        let set = AnimationChild::Set(*parse_set_element(p, &child)?);
-                        let Some(frame) = open.last_mut() else {
-                            return Err(span_walk_invariant("meta child inside an open span"));
-                        };
-                        frame.animations.push(set);
-                    }
-                    _ => {
-                        let unknown = parse_unknown_element(p, &child, 0)?;
-                        let Some(frame) = open.last_mut() else {
-                            return Err(span_walk_invariant("inline child inside an open span"));
-                        };
-                        frame.content.push(InlineContent::Unknown(unknown));
-                    }
+            Item::Start(child) => match (child.local(), child.namespace()) {
+                ("span", Some(NS_TT)) => {
+                    open.push(new_frame(Some(child)));
                 }
-            }
+                ("br", Some(NS_TT)) => {
+                    let br = Box::new(parse_br_element(p, &child)?);
+                    let Some(frame) = open.last_mut() else {
+                        return Err(span_walk_invariant("inline child inside an open span"));
+                    };
+                    frame.content.push(InlineContent::Br(br));
+                }
+                ("image", Some(NS_TT)) => {
+                    let image = parse_image_element(p, &child)?;
+                    let Some(frame) = open.last_mut() else {
+                        return Err(span_walk_invariant("inline child inside an open span"));
+                    };
+                    frame.content.push(InlineContent::Image(image));
+                }
+                ("audio", Some(NS_TT)) => {
+                    let audio = parse_audio_element(p, &child)?;
+                    let Some(frame) = open.last_mut() else {
+                        return Err(span_walk_invariant("inline child inside an open span"));
+                    };
+                    frame.content.push(InlineContent::Audio(audio));
+                }
+                ("metadata", Some(NS_TT)) => {
+                    let meta = MetadataChild::Metadata(*parse_metadata_element(p, &child)?);
+                    let Some(frame) = open.last_mut() else {
+                        return Err(span_walk_invariant("meta child inside an open span"));
+                    };
+                    frame.metadata.push(meta);
+                }
+                ("set", Some(NS_TT)) => {
+                    let set = AnimationChild::Set(*parse_set_element(p, &child)?);
+                    let Some(frame) = open.last_mut() else {
+                        return Err(span_walk_invariant("meta child inside an open span"));
+                    };
+                    frame.animations.push(set);
+                }
+                _ => {
+                    let unknown = parse_unknown_element(p, &child, 0)?;
+                    let Some(frame) = open.last_mut() else {
+                        return Err(span_walk_invariant("inline child inside an open span"));
+                    };
+                    frame.content.push(InlineContent::Unknown(unknown));
+                }
+            },
             Item::Other => {}
             Item::End => {
                 let Some(frame) = open.pop() else {
@@ -2600,7 +2576,7 @@ fn parse_metadata_element(p: &mut Pull<'_>, node: &StartTag) -> Result<Box<Metad
     // The return value is boxed one level deep (see
     // `parse_span_element_impl`): the nesting this parser allows would put a
     // full `MetadataElement` return slot in every frame otherwise (#1110).
-    parse_metadata_element_impl(p, node, 0)
+    parse_metadata_element_impl(p, node)
 }
 
 /// What a structurally-modeled metadata child turned out to be: the typed
@@ -2680,18 +2656,7 @@ fn parse_document_metadata_child(p: &mut Pull<'_>, node: &StartTag) -> Result<Me
     }
 }
 
-fn parse_metadata_element_impl(
-    p: &mut Pull<'_>,
-    node: &StartTag,
-    depth: usize,
-) -> Result<Box<MetadataElement>> {
-    if depth >= MAX_NESTING_DEPTH {
-        return Err(Error::ConstraintViolation {
-            constraint: "Metadata nesting depth limit".to_string(),
-            detail: "Metadata element nesting exceeds maximum depth of 64".to_string(),
-        });
-    }
-
+fn parse_metadata_element_impl(p: &mut Pull<'_>, node: &StartTag) -> Result<Box<MetadataElement>> {
     let mut children = Vec::new();
     let mut unknown_children = Vec::new();
 
@@ -2701,9 +2666,7 @@ fn parse_metadata_element_impl(
                 // Moves the boxed child in; drop of a structurally deep
                 // tree is a pre-existing concern (see the span drop note).
                 MetaOutcome::Child(MetadataChild::Metadata(*parse_metadata_element_impl(
-                    p,
-                    &child,
-                    depth + 1,
+                    p, &child,
                 )?))
             }
             ("title", Some(NS_TTM)) => parse_pure_text_child(p, &child, |n, text| {

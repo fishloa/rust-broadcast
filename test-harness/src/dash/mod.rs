@@ -38,6 +38,7 @@ pub fn dash_config() -> dash_runtime::client::DashConfig {
             min_mpd_refresh: MIN_MPD_REFRESH,
             missing_tail_max: MISSING_TAIL_MAX,
             forced_resync_min_gap: FORCED_RESYNC_MIN_GAP,
+            http_ntp_resolution: Duration::from_millis(1),
         },
         dash_runtime::client::DashBounds {
             rotate_after_failures: ROTATE_AFTER_FAILURES,
