@@ -6,7 +6,7 @@ use core::fmt;
 /// the reader knows it. It may be empty: a zero-length range marks a point,
 /// such as a loss whose bytes are not in the input at all (packets dropped
 /// upstream), at which `offset` is where the loss begins.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ByteRange {
     offset: u64,

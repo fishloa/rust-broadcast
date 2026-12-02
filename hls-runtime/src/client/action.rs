@@ -4,8 +4,8 @@
 use alloc::string::ToString;
 use core::time::Duration;
 
+use broadcast_core::range::ByteRange;
 use broadcast_hls::{MediaSequence, PartIndex};
-use broadcast_net::range::ByteSpan;
 use url::Url;
 
 /// Identifies one fetchable resource: the initialisation segment, a Low-Latency
@@ -170,7 +170,7 @@ pub enum Action {
         url: Url,
         /// The byte sub-range to fetch (RFC 8216bis §4.4.4.2/§4.4.4.9's
         /// `EXT-X-BYTERANGE`/`BYTERANGE`); `None` fetches the entire resource.
-        byte_range: Option<ByteSpan>,
+        byte_range: Option<ByteRange>,
     },
     /// Fetch one AES-128 key file (RFC 8216 §5.1: 16 raw octets). Issued once
     /// per distinct key URI for the life of the client; the response goes to

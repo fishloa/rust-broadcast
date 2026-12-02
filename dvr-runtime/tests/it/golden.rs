@@ -162,14 +162,14 @@ fn period_playlist_golden() {
         Instant::from_nanos(242_000_000_000)
     );
     assert_eq!(parsed.segments[0].duration, Duration::from_secs(2));
-    assert_eq!(parsed.segments[0].span.offset, 812);
-    assert_eq!(parsed.segments[0].span.len.get(), 48_211);
-    assert_eq!(parsed.segments[1].span.offset, 49_023);
-    assert_eq!(parsed.segments[1].span.len.get(), 51_002);
+    assert_eq!(parsed.segments[0].span.offset(), 812);
+    assert_eq!(parsed.segments[0].span.len(), 48_211);
+    assert_eq!(parsed.segments[1].span.offset(), 49_023);
+    assert_eq!(parsed.segments[1].span.len(), 51_002);
     assert!(!parsed.segments[0].discontinuous);
     assert!(parsed.segments[1].discontinuous);
-    assert_eq!(parsed.segments[0].init.expect("map").offset, 0);
-    assert_eq!(parsed.segments[0].init.expect("map").len.get(), 812);
+    assert_eq!(parsed.segments[0].init.expect("map").offset(), 0);
+    assert_eq!(parsed.segments[0].init.expect("map").len(), 812);
     assert!(parsed.closed);
     assert_eq!(parsed.torn_bytes, 0);
     assert_eq!(parsed.torn_records, 0);

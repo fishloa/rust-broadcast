@@ -133,8 +133,8 @@ impl MemStore {
             .expect("every playlist the writer leaves is readable");
             let media = self.data.get(period).map_or(&[][..], Vec::as_slice);
             for segment in &parsed.segments {
-                let start = usize::try_from(segment.span.offset).expect("offset");
-                let end = start + usize::try_from(segment.span.len.get()).expect("len");
+                let start = usize::try_from(segment.span.offset()).expect("offset");
+                let end = start + usize::try_from(segment.span.len()).expect("len");
                 assert!(
                     end <= media.len(),
                     "p{period} seq {} beyond file",
@@ -147,7 +147,7 @@ impl MemStore {
                     segment.seq
                 );
                 if let Some(init) = segment.init {
-                    let init_end = usize::try_from(init.offset + init.len.get()).expect("init");
+                    let init_end = usize::try_from(init.offset() + init.len()).expect("init");
                     assert!(init_end <= media.len(), "p{period} init beyond file");
                 }
                 listed.push((*period, segment.seq.value()));

@@ -30,8 +30,8 @@ use std::time::Duration;
 
 use broadcast_core::stage::Instant;
 use broadcast_hls::{
-    ByteRange, DecimalSeconds, MapTag, MediaPlaylist, MediaSegment, MediaSequence, PlaylistType,
-    ProgramDateTime,
+    DecimalSeconds, MapTag, MediaPlaylist, MediaSegment, MediaSequence, PlaylistType,
+    ProgramDateTime, SubRange,
 };
 use bytes::Bytes;
 use media_plane::ids::SegmentSeq;
@@ -1242,13 +1242,13 @@ impl ArchiveWriter {
             uri: self.media_name(period),
             duration: DecimalSeconds::from_duration(entry.duration),
             discontinuous,
-            byte_range: Some(ByteRange {
+            byte_range: Some(SubRange {
                 length: u64::try_from(entry.bytes.len()).unwrap_or(u64::MAX),
                 offset: Some(media_offset),
             }),
             map: self.is_fmp4().then(|| MapTag {
                 uri: self.media_name(period),
-                byte_range: Some(ByteRange {
+                byte_range: Some(SubRange {
                     length: init_len,
                     offset: Some(0),
                 }),

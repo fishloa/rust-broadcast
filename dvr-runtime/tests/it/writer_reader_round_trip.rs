@@ -102,12 +102,12 @@ fn fs_recorder_output_reads_back_exactly() {
     for (segment, (seq, period, offset, len, fill, disc)) in scan.segments.iter().zip(expected) {
         assert_eq!(segment.seq, SegmentSeq::new(seq));
         assert_eq!(segment.period.value(), period);
-        assert_eq!(segment.span.offset, offset);
-        assert_eq!(segment.span.len.get(), len);
+        assert_eq!(segment.span.offset(), offset);
+        assert_eq!(segment.span.len(), len);
         assert_eq!(segment.discontinuous, disc);
         let init_span = segment.init.expect("fmp4 init");
-        assert_eq!(init_span.offset, 0);
-        assert_eq!(init_span.len.get(), 812);
+        assert_eq!(init_span.offset(), 0);
+        assert_eq!(init_span.len(), 812);
         assert_eq!(
             archive.read_init(segment.period, init_span).expect("init"),
             init
@@ -168,7 +168,7 @@ fn fs_recorder_ts_periods_read_back_exactly() {
     assert_eq!(archive.read(&scan.segments[1]).expect("read").len(), 376);
     assert_eq!(scan.segments[0].period.value(), 0);
     assert_eq!(scan.segments[1].period.value(), 1);
-    assert_eq!(scan.segments[1].span.offset, 0);
+    assert_eq!(scan.segments[1].span.offset(), 0);
 }
 
 #[test]

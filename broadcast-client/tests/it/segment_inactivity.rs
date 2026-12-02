@@ -96,7 +96,7 @@ impl Drive {
                         conn,
                         url: url.to_string(),
                         headers,
-                        byte_range: byte_range.map(|s| (s.offset, s.len.get())),
+                        byte_range: byte_range.map(|s| (s.offset(), s.len())),
                         at_us: self.now,
                     };
                     self.log.push(req.clone());

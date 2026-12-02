@@ -759,7 +759,7 @@ fn http_request(
     method: &http::Method,
     url: &url::Url,
     headers: &http::HeaderMap,
-    byte_range: Option<broadcast_net::range::ByteSpan>,
+    byte_range: Option<broadcast_core::range::ByteRange>,
 ) -> Result<reqwest::RequestBuilder, String> {
     let method =
         reqwest::Method::from_bytes(method.as_str().as_bytes()).map_err(|e| e.to_string())?;
@@ -768,7 +768,10 @@ fn http_request(
         request = request.header(name, value);
     }
     if let Some(span) = byte_range {
-        request = request.header(reqwest::header::RANGE, span.range_header());
+        request = request.header(
+            reqwest::header::RANGE,
+            broadcast_net::range::range_header(span).map_err(|e| e.to_string())?,
+        );
     }
     Ok(request)
 }

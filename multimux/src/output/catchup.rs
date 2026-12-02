@@ -1026,10 +1026,10 @@ mod tests {
             assert_eq!(scan.segments.len(), 1, "one segment must be indexed");
             let segment = scan.segments[0];
             assert_eq!(segment.seq.value(), 1);
-            assert_eq!(segment.span.offset, INIT_LEN as u64);
-            assert_eq!(segment.span.len.get(), SEG_LEN as u64);
+            assert_eq!(segment.span.offset(), INIT_LEN as u64);
+            assert_eq!(segment.span.len(), SEG_LEN as u64);
             let init = segment.init.expect("an fMP4 segment names its init");
-            assert_eq!((init.offset, init.len.get()), (0, INIT_LEN as u64));
+            assert_eq!((init.offset(), init.len()), (0, INIT_LEN as u64));
 
             cleanup(&tmp);
         });
@@ -2037,8 +2037,7 @@ mod tests {
     /// without an `#EXT-X-MAP`, never with an empty URI.
     #[tokio::test]
     async fn an_archived_init_with_no_file_has_no_map_uri() {
-        let span =
-            broadcast_net::range::ByteSpan::new(0, std::num::NonZeroU64::new(4).expect("nonzero"));
+        let span = broadcast_core::range::ByteRange::new(0, 4);
         let archived = |program: Option<u16>| {
             init_uri_of(
                 None,
