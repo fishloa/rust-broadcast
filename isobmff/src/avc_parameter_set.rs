@@ -157,7 +157,7 @@ impl Serialize for AVCParameterSample {
             buf[cursor..cursor + width]
                 .copy_from_slice(&len.to_be_bytes()[core::mem::size_of::<u64>() - width..]);
             cursor += width;
-            buf[cursor..cursor + nal.get().len()].copy_from_slice(&nal.get());
+            buf[cursor..cursor + nal.get().len()].copy_from_slice(nal.get());
             cursor += nal.get().len();
         }
         Ok(cursor)

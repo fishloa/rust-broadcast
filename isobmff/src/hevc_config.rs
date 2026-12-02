@@ -232,7 +232,7 @@ pub(crate) fn write_nal_arrays(
             let len = broadcast_core::len::fit_u16(nalu.get().len(), "nalUnitLength")?;
             buf[*cursor..*cursor + core::mem::size_of::<u16>()].copy_from_slice(&len.to_be_bytes());
             *cursor += core::mem::size_of::<u16>();
-            buf[*cursor..*cursor + nalu.get().len()].copy_from_slice(&nalu.get());
+            buf[*cursor..*cursor + nalu.get().len()].copy_from_slice(nalu.get());
             *cursor += nalu.get().len();
         }
     }

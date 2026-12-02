@@ -558,8 +558,8 @@ fn avc_parameter_sets_go_after_a_leading_access_unit_delimiter() {
     let CodecConfig::Avc { config, .. } = avc.config() else {
         panic!("expected Avc");
     };
-    let sps = config.config.sps[0].get().clone();
-    let pps = config.config.pps[0].get().clone();
+    let sps = config.config.sps[0].get();
+    let pps = config.config.pps[0].get();
 
     // A keyframe whose access unit is an AUD followed by one slice, with no
     // parameter sets in-band (the avc1 sample-entry case): length-prefixed
@@ -610,9 +610,9 @@ fn avc_parameter_sets_go_after_a_leading_access_unit_delimiter() {
         "AUD first, then the parameter sets, then the slice: {nals:?}"
     );
     let start = nals[1].0 + 4;
-    assert_eq!(&es[start..start + sps.len()], &sps[..], "the SPS follows");
+    assert_eq!(&es[start..start + sps.len()], sps, "the SPS follows");
     let start = nals[2].0 + 4;
-    assert_eq!(&es[start..start + pps.len()], &pps[..], "the PPS follows");
+    assert_eq!(&es[start..start + pps.len()], pps, "the PPS follows");
 }
 
 // ---------------------------------------------------------------------------

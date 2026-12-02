@@ -393,7 +393,7 @@ pub(crate) fn declared_frame_period(
         return None;
     };
     let sps = config.config.sps.first()?;
-    let timing = broadcast_bitstream::sps::decode_avc_vui_timing(&sps.get())
+    let timing = broadcast_bitstream::sps::decode_avc_vui_timing(sps.get())
         .ok()
         .flatten()?;
     if timing.num_units_in_tick() == 0 || timing.time_scale() == 0 {
@@ -415,7 +415,7 @@ pub(crate) fn declared_reorder_depth(config: &CodecConfig) -> Option<usize> {
         return None;
     };
     let sps = config.config.sps.first()?;
-    let depth = broadcast_bitstream::sps::decode_avc_reorder_depth(&sps.get())
+    let depth = broadcast_bitstream::sps::decode_avc_reorder_depth(sps.get())
         .ok()?
         .depth()?;
     usize::try_from(depth).ok()

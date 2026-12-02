@@ -902,12 +902,12 @@ fn sdp_video(pt: u8, config: &isobmff::avc_config::AVCDecoderConfigurationRecord
     let sprop = config
         .sps
         .iter()
-        .map(|n| broadcast_common::base64::base64_encode(&n.get()))
+        .map(|n| broadcast_common::base64::base64_encode(n.get()))
         .chain(
             config
                 .pps
                 .iter()
-                .map(|n| broadcast_common::base64::base64_encode(&n.get())),
+                .map(|n| broadcast_common::base64::base64_encode(n.get())),
         )
         .collect::<Vec<_>>()
         .join(",");

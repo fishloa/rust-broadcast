@@ -107,10 +107,10 @@ pub fn video_picture_facts(config: &CodecConfig, sample: &[u8]) -> Option<Pictur
                     .ok()?;
             let mut ps = AvcParamSets::new();
             for sps in &rec.sps {
-                ps.observe_nal(&sps.get());
+                ps.observe_nal(sps.get());
             }
             for pps in &rec.pps {
-                ps.observe_nal(&pps.get());
+                ps.observe_nal(pps.get());
             }
             for nal in &nals {
                 if matches!(

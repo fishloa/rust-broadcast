@@ -427,13 +427,13 @@ fn render_whep_answer(parsed: &ParsedWhepOffer, params: &WhepAnswerParams<'_>) -
         if i > 0 {
             sprop.push(',');
         }
-        sprop.push_str(&broadcast_common::base64::base64_encode(&sps.get()));
+        sprop.push_str(&broadcast_common::base64::base64_encode(sps.get()));
     }
     for pps in &params.config.pps {
         if !sprop.is_empty() {
             sprop.push(',');
         }
-        sprop.push_str(&broadcast_common::base64::base64_encode(&pps.get()));
+        sprop.push_str(&broadcast_common::base64::base64_encode(pps.get()));
     }
 
     let mut codec_attributes = vec![

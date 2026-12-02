@@ -16076,7 +16076,7 @@ pub(crate) mod tests {
                 .iter()
                 .find(|a| a.nal_unit_type == nal_type)
                 .and_then(|a| a.nalus.first())
-                .map(|n| n.get().clone())
+                .map(|n| n.get())
                 .expect("array present")
         };
         assert_eq!(array(H265_NAL_VPS), seed_vps, "seeded VPS wins");
@@ -16089,14 +16089,14 @@ pub(crate) mod tests {
         let (seed_sps, seed_pps, _) = real_avc_parameter_sets();
         let avc = crate::rtp_sdp::avc_config_from_sprop("Z0IAKeKQFAe2AtwEBAaQeJEV,aM48gA==")
             .expect("sprop");
-        let later_sps = avc.config.sps[0].get().clone();
-        let later_pps = avc.config.pps[0].get().clone();
+        let later_sps = avc.config.sps[0].get();
+        let later_pps = avc.config.pps[0].get();
         assert_ne!(seed_sps, later_sps);
         let mut probe = ConfigProbe::H264 {
             sps: Some(seed_sps.clone()),
             pps: Some(seed_pps.clone()),
         };
-        let data = annexb_au(&[&later_sps, &later_pps]);
+        let data = annexb_au(&[later_sps, later_pps]);
         let (config, _, _) = finalize_probe(
             Codec::H264,
             &[],

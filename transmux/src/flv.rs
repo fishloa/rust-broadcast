@@ -670,7 +670,7 @@ pub(crate) fn avc_dimensions(
         .config
         .sps
         .first()
-        .and_then(|sps| broadcast_bitstream::sps::decode_avc_sps(&sps.get()).ok())
+        .and_then(|sps| broadcast_bitstream::sps::decode_avc_sps(sps.get()).ok())
     else {
         return Ok((0, 0));
     };

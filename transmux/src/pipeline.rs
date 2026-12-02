@@ -542,7 +542,7 @@ pub fn nominal_frame_rate(config: &CodecConfig) -> Option<(u32, FrameRateBasis)>
     match config {
         CodecConfig::Avc { config, .. } => {
             let sps = config.config.sps.first()?;
-            let timing = broadcast_bitstream::sps::decode_avc_vui_timing(&sps.get()).ok()??;
+            let timing = broadcast_bitstream::sps::decode_avc_vui_timing(sps.get()).ok()??;
             let num_units = timing.num_units_in_tick();
             let time_scale = timing.time_scale();
             if num_units == 0 {

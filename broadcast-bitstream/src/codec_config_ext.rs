@@ -77,7 +77,7 @@ pub fn avc_config_from_sps_pps(sps: Vec<AvcSps>, pps: Vec<AvcPps>) -> Result<AVC
         .first()
         .ok_or(Error::InvalidInput("no SPS NAL unit supplied"))?;
     need_in(
-        &first_sps.get(),
+        first_sps.get(),
         SPS_PROFILE_LEVEL_LEN,
         "SPS profile/level bytes",
     )?;
@@ -95,7 +95,7 @@ pub fn avc_config_from_sps_pps(sps: Vec<AvcSps>, pps: Vec<AvcPps>) -> Result<AVC
     // the narrower §5.3.3.1.2 set, so a profile in the wider list but outside
     // the trailer set keeps `None` without decoding anything.
     let ext = if AVCDecoderConfigurationRecord::has_high_profile_ext(profile_indication) {
-        Some(decode_avc_sps(&first_sps.get())?)
+        Some(decode_avc_sps(first_sps.get())?)
     } else {
         None
     };

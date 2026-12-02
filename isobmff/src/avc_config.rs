@@ -359,7 +359,7 @@ impl Serialize for AVCDecoderConfigurationRecord {
             let len = broadcast_core::len::fit_u16(sps.get().len(), "sps NALU length")?;
             buf[cursor..cursor + NAL_LENGTH_PREFIX_LEN].copy_from_slice(&len.to_be_bytes());
             cursor += NAL_LENGTH_PREFIX_LEN;
-            buf[cursor..cursor + sps.get().len()].copy_from_slice(&sps.get());
+            buf[cursor..cursor + sps.get().len()].copy_from_slice(sps.get());
             cursor += sps.get().len();
         }
 
@@ -373,7 +373,7 @@ impl Serialize for AVCDecoderConfigurationRecord {
             let len = broadcast_core::len::fit_u16(pps.get().len(), "pps NALU length")?;
             buf[cursor..cursor + NAL_LENGTH_PREFIX_LEN].copy_from_slice(&len.to_be_bytes());
             cursor += NAL_LENGTH_PREFIX_LEN;
-            buf[cursor..cursor + pps.get().len()].copy_from_slice(&pps.get());
+            buf[cursor..cursor + pps.get().len()].copy_from_slice(pps.get());
             cursor += pps.get().len();
         }
 
@@ -408,7 +408,7 @@ impl Serialize for AVCDecoderConfigurationRecord {
                 let len = broadcast_core::len::fit_u16(sps_ext.get().len(), "sps_ext NALU length")?;
                 buf[cursor..cursor + NAL_LENGTH_PREFIX_LEN].copy_from_slice(&len.to_be_bytes());
                 cursor += NAL_LENGTH_PREFIX_LEN;
-                buf[cursor..cursor + sps_ext.get().len()].copy_from_slice(&sps_ext.get());
+                buf[cursor..cursor + sps_ext.get().len()].copy_from_slice(sps_ext.get());
                 cursor += sps_ext.get().len();
             }
         }

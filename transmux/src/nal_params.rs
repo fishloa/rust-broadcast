@@ -239,8 +239,8 @@ mod tests {
             out_of_band.level_indication
         );
         assert_eq!(
-            avc_sps_dimensions(completed.config.sps[0].get().as_ref()),
-            avc_sps_dimensions(out_of_band.sps[0].get().as_ref()),
+            avc_sps_dimensions(completed.config.sps[0].get()),
+            avc_sps_dimensions(out_of_band.sps[0].get()),
         );
     }
 
