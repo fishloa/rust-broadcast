@@ -90,6 +90,20 @@ const SDP_TRACK_INPUT_DIR: &str = "golden/sdp-tracks/in";
 /// `(fixture path, bytes)`: each committed `.sdp` fixture plus the cases under
 /// `golden/sdp-tracks/in/`, in a stable order.
 ///
+/// `Debug` text of a codec configuration with the reserved runs of `avcC`,
+/// `vvcC` and the `esds` decoder configuration descriptor removed when they
+/// hold the value the specification fixes. Those fields were added after the
+/// goldens that render configurations were recorded, and every file those
+/// goldens read carries the fixed value, so removing the default rendering
+/// keeps each golden proving the interpretation itself is unchanged.
+#[must_use]
+pub fn without_default_reserved_debug(rendered: &str) -> String {
+    const AVC: &str = ", reserved: AvcCReserved { length_size: 63, num_sps: 7, chroma_format: 63, bit_depth_luma: 31, bit_depth_chroma: 31 }";
+    const VVC: &str = ", reserved: VvcCReserved { head: 31, tail: 31, arrays: [], ptl_lead: 0, ptl_constraint_pad: 0, ptl_sublayer_pad: 0 }";
+    const ESDS: &str = ", reserved: Reserved(1)";
+    rendered.replace(AVC, "").replace(VVC, "").replace(ESDS, "")
+}
+
 /// # Panics
 /// If a listed fixture or the input directory cannot be read.
 #[must_use]

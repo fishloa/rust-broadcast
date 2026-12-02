@@ -143,7 +143,7 @@ assert!(matches!(parsed.clear.as_ref().unwrap().command, AnyCommand::TimeSignal(
 
 ## Related crates
 
-Depends on `broadcast-common` (traits, CRC-32, `clock33`). Built on top of it:
+Depends on `broadcast-common`, `broadcast-core` and `mpeg-ts` (traits, CRC-32, `clock33`). Built on top of it:
 `timed-metadata` (SCTE 35 / HLS DATERANGE / emsg), `ssai-runtime`, `playout-runtime`.
 `dvb-si` locates the SCTE 35 PID through the PMT `"CUEI"` registration descriptor;
 `scte104` is the automation-side signalling that feeds a SCTE 35 encoder.

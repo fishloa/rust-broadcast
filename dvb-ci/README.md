@@ -117,7 +117,7 @@ Two runnable examples ship with the crate (`cargo run -p dvb-ci --example <name>
 
 ## Related crates
 
-`dvb-ci` depends on `broadcast-common` (traits), `dvb-si` (PMT / CA descriptors)
+`dvb-ci` depends on `broadcast-core` (traits), `broadcast-common`, `dvb-si` (PMT / CA descriptors)
 and `mpeg-ts` (`Pid`). [`dvb-ci-runtime`](https://crates.io/crates/dvb-ci-runtime)
 builds the driver runtime on top of it.
 

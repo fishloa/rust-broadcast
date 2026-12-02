@@ -166,7 +166,7 @@ taken from the wire; there is deliberately no `From<u16>`. `Pid` implements
 
 ## Related crates
 
-Depends on `broadcast-common`. Built on by `dvb-si` (tables/descriptors),
+Depends on `broadcast-common` and `broadcast-core`. Built on by `dvb-si` (tables/descriptors),
 `mpeg-pes`, `dvb-stream`, `dvb-conformance`, `ts-fix`, `media-doctor` and
 `transmux`. Spec citations: ``docs/``.
 Users migrating from `dvb-si <= 7.x`: `ts`, `mux`, `resync` and `pid` moved here

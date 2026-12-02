@@ -7,10 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- The TS-HLS IDR gate decides a protected sample from its readable NAL headers or the container's sync flag, never from ciphertext (#4599).
-
 ### Breaking
 
 - `ids::PartIndex` is deleted: a part's index within its segment is `broadcast_hls::PartIndex` (RFC 8216bis §4.4.4.9, the type the playlist model and `hls-runtime` already used), so `Trunk::part_bytes`, `PartEntry::part_index`, `PartInfo` and the part ring take that type and no conversion between two part-index types remains. `broadcast-hls` is the owner because the concept is the playlist's; this crate only numbers it.
@@ -18,11 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `IngestDriver::on_deadline` turns a session's `on_deadline` error into `HealthState::Failed` after dispatching what the session queued, as `feed` does.
 - `file_stream::StreamingFileSession::new` takes one `file_stream::Looping` (`Once`, `Passes(n)`, `Forever`) in place of `loop_file: bool` and `max_loops: Option<u32>`, so an unbounded replay is a stated choice, not a `None` (#4583).
-
 - `ingress::ReconnectPolicy` and the root re-export are deleted; use `broadcast_net::backoff::ReconnectPolicy` (#4560).
-
 - `segmenter::program::SegmenterTargets` carries `ts_idr_fallback` and `timeline_jump` (an `Option<transmux::TimelineJumpConfig>`; `None` turns detection off): the segmenter no longer hard-wires `TimelineJumpConfig::default()` and the IDR fallback default. `TsHlsIdrFallback` is `After(IdrWaitBound)` / `Never(IdrWaitBound)` with the caller's `targets` and `floor`; `Auto`, `Targets`, `IDR_FALLBACK_TARGETS`, `IDR_FALLBACK_MIN`, `Default` and the `serde` feature (the enum was its only user) are gone (#4560).
-
 - `file_stream::FileStreamLimits` gains `flv: rtmp_runtime::amf0::Amf0Limits` (the FLV stage's AMF0 bounds); `ingress` follows `broadcast-net`'s `RetryLimit` for `ReconnectPolicy`.
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403). `ReconnectPolicy::default()` is gone: pass `ReconnectPolicy::new` or `ReconnectPolicy::doubling`.
 - `SegmenterConfig::new` takes a `SegmenterTargets { target_duration, part_target, window_segments_cap }`; the 1 s, 250 ms and eight-segment starting values are gone. `TsSessionLimits` gains the required `read_bytes`, and `ts_session::MAX_TS_READ` is deleted. `ArchiveOverrun` no longer implements `Default`: the pinning cursor's overrun policy is always chosen. #4489
@@ -39,7 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `FileStreamLimits::matroska` defaults to `MatroskaDemuxConfig::new(64 MiB)`, the bound on Blocks held behind a silent earlier track (#4339).
 - `FileStreamLimits` gains `ps: PsDemuxLimits`, the Program Stream bounds (`StreamingPsDemux` now takes them from its caller). Its default keeps the values the demuxer used before: a 1 MiB probe, 4096 samples or 256 MiB held per stream, a 64 MiB largest access unit (#4334).
 - `NalCodec`, `access_unit_is_idr` and `annexb_to_length_prefixed` now come from `broadcast-bitstream`, the new codec-bitstream layer below the muxing hub; the crate gains that dependency.
-- The wire-format contract types now come from `broadcast-core`.
+- `Parse`, `Serialize` and the rest of the wire-format contract (`len`, `bits`, `error`, `reserved`, `timescale`, `wire`, `impl_spec_display!`) are imported from `broadcast_core`, not `broadcast_common`; name `broadcast_core::{Parse, Serialize}` to use this crate's types through the traits.
 - `FileReaderError::FileTooLarge` is deleted: no container is read whole, so
   nothing raised it. `FileReaderConfig::max_file_bytes` is gone from
   `multimux`.
@@ -101,11 +94,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it is known. `IngestDriver::damage_report_count` (and the
   `ListenDriver` counterpart) counts how many a session produced, so a host
   can see how damaged an input is without holding every report.
-- `ts_session::TsIngestSession::with_max_pes_unit_bytes` carries a
-  caller-supplied ceiling on one PID's in-progress PES buffer into the streaming
-  TS demux. `None`, the default, is unlimited; a transport whose bytes arrive
-  over a network supplies the bound (multimux's network TS ingest does) and
-  still receives the demux's `BudgetExceeded` event for an access unit above it.
 - `file_stream::StreamContainer::Matroska` streams a Matroska/WebM file by
   absolute byte ranges through `transmux::matroska_demux::MatroskaDemux`, so a
   Matroska file is no longer read whole or bounded by
@@ -130,6 +118,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The TS-HLS IDR gate decides a protected sample from its readable NAL headers or the container's sync flag, never from ciphertext (#4599).
 - The segmenter's leader duration history is pruned on the gap-placeholder path too, so repeated gaps cannot grow it past `SegmenterLimits::leader_duration_history`. #4489
 - A finished TS-HLS segment reaches the trunk as the segmenter's shared `Bytes` instead of a copy (#4363).
 - `ProgramSegmenter` reports the caption SEI structures it could not parse as `SegmenterEvent::Damage` with the sample, instead of the caption detector keeping them for the life of the stream (#4346).

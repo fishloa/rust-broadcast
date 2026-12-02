@@ -114,7 +114,7 @@ Zero-copy `Parse`, symmetric `Serialize`, no magic numbers, `#[non_exhaustive]` 
 
 ## Related crates
 
-Depends only on `broadcast-common`. Used by `transmux` (RTP/RTCP packetiser/depacketiser), `rist-runtime` (Generic/Range NACK, RTT echo, compound builders), `dvb-stream`, `webrtc-runtime`, `multimux` (WHEP) and `st291` (ST 2110-40 RTP). The `rtcp` module is the former `rtcp-packet` crate, extracted originally from `transmux::rtcp`; its pre-merge history is in `docs/history/rtcp-packet/CHANGELOG.md`.
+Depends only on `broadcast-common`, `broadcast-core` and `mpeg-ts`. Used by `transmux` (RTP/RTCP packetiser/depacketiser), `rist-runtime` (Generic/Range NACK, RTT echo, compound builders), `dvb-stream`, `webrtc-runtime`, `multimux` (WHEP) and `st291` (ST 2110-40 RTP). The `rtcp` module is the former `rtcp-packet` crate, extracted originally from `transmux::rtcp`; its pre-merge history is in `docs/history/rtcp-packet/CHANGELOG.md`.
 
 ## MSRV and licence
 

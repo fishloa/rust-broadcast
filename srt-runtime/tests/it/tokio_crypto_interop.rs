@@ -30,7 +30,7 @@ fn crypto_config(passphrase: &str, key_len: usize) -> HandshakeConfig {
         32 => EncryptionField::Aes256,
         _ => EncryptionField::Aes128,
     };
-    crate::handshake_config()
+    crate::without_tlpktdrop()
         .with_encryption_field(encryption_field)
         .with_crypto(Some(CryptoConfig::new(
             passphrase.as_bytes().to_vec(),
