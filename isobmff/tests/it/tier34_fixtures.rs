@@ -5,6 +5,7 @@
 //! own bytes. `fixtures/mp4/boxes/PROVENANCE.md` records the command, tool
 //! version and dump for each file.
 
+use broadcast_core::ParseWith;
 use broadcast_core::{Parse, Serialize};
 use isobmff::init_segment::SampleEntryVariant;
 use isobmff::metadata::{Udta, UdtaChild};
@@ -42,7 +43,7 @@ fn cprt_from_mp4box_reads_back() {
     let file = test_fixtures::read("mp4/boxes/cprt.mp4");
     let moov = top_level(&file, *b"moov");
     let udta_bytes = one_child(&moov, *b"udta");
-    let udta = Udta::parse(&udta_bytes).expect("udta parses");
+    let udta = Udta::parse_with(&udta_bytes, &test_harness::isobmff_limits()).expect("udta parses");
     let copyright = udta
         .children
         .iter()
@@ -64,7 +65,7 @@ fn cprt_from_mp4box_reads_back() {
 fn hmhd_from_mp4box_hint_tracks_reads_back() {
     let file = test_fixtures::read("mp4/boxes/hint-hmhd.mp4");
     let moov = top_level(&file, *b"moov");
-    let movie = MovieBox::parse(&moov).expect("moov parses");
+    let movie = MovieBox::parse_with(&moov, &test_harness::isobmff_limits()).expect("moov parses");
     let mut seen = 0;
     for trak in &movie.tracks {
         let Some(hmhd) = trak
@@ -95,7 +96,7 @@ fn hmhd_from_mp4box_hint_tracks_reads_back() {
 fn nmhd_from_a_committed_subtitle_fixture_reads_back() {
     let file = test_fixtures::read("subtitles/mp4box/wvtt_progressive.mp4");
     let moov = top_level(&file, *b"moov");
-    let movie = MovieBox::parse(&moov).expect("moov parses");
+    let movie = MovieBox::parse_with(&moov, &test_harness::isobmff_limits()).expect("moov parses");
     let mut seen = 0;
     for trak in &movie.tracks {
         let Some(nmhd) = trak
@@ -127,7 +128,7 @@ fn keyd_from_the_private_live_photo_reads_back() {
     };
     let file = std::fs::read(&path).expect("live photo");
     let moov = top_level(&file, *b"moov");
-    let movie = MovieBox::parse(&moov).expect("moov parses");
+    let movie = MovieBox::parse_with(&moov, &test_harness::isobmff_limits()).expect("moov parses");
     let mut declarations = Vec::new();
     for trak in &movie.tracks {
         let Some(stsd) = trak
@@ -318,7 +319,7 @@ fn mehd_from_a_committed_dash_init_reads_back() {
 
     let file = test_fixtures::read("dash/ondemand-gpac-pto-quirk/v_dashinit.mp4");
     let moov = top_level(&file, *b"moov");
-    let movie = MovieBox::parse(&moov).expect("moov parses");
+    let movie = MovieBox::parse_with(&moov, &test_harness::isobmff_limits()).expect("moov parses");
     let mvex = movie.mvex.as_ref().expect("mvex");
     let mehd = mvex.mehd.as_ref().expect("mehd");
     // MP4Box -disox: Version="0" Flags="0" fragmentDuration="12000".

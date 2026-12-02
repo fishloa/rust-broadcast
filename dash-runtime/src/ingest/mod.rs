@@ -11,6 +11,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use broadcast_core::ParseWith;
 use broadcast_core::impl_spec_display;
 use broadcast_dash::template::match_url;
 use broadcast_dash::{Mpd, SegmentTemplate};
@@ -242,7 +243,7 @@ impl ManifestGrouping {
         bytes: &[u8],
         limits: &broadcast_dash::limits::Limits,
     ) -> Result<Self, IngestError> {
-        let mpd = Mpd::parse(bytes, limits).map_err(|_| IngestError::BadRequest)?;
+        let mpd = Mpd::parse_with(bytes, limits).map_err(|_| IngestError::BadRequest)?;
 
         if mpd.periods.len() != 1 {
             return Err(IngestError::MpdMultiplePeriods);

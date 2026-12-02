@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use broadcast_common::bounded::{Limit, read_file_bounded};
+use broadcast_core::ParseWith;
 use broadcast_dash::xs_datetime::parse_xs_datetime;
 use broadcast_dash::{Mpd, PresentationType};
 use broadcast_net::abr::Policy;
@@ -61,7 +62,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
-    let mpd = Mpd::parse(&read_file_bounded(&path, MPD_LIMIT)?, &mpd_limits())?;
+    let mpd = Mpd::parse_with(&read_file_bounded(&path, MPD_LIMIT)?, &mpd_limits())?;
     if mpd.kind != PresentationType::Dynamic {
         return Err("this example needs a dynamic MPD".into());
     }

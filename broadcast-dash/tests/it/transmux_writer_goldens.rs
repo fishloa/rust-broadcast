@@ -1,3 +1,4 @@
+use broadcast_core::ParseWith;
 use broadcast_dash::Mpd;
 
 /// Goldens that cannot be reproduced from the parsed model, with the reason.
@@ -42,7 +43,7 @@ fn transmux_writer_goldens_reproduce_byte_identical() {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         let original = std::fs::read_to_string(path).unwrap();
         let is_divergent = DIVERGENT.iter().any(|(n, _)| *n == name);
-        let mpd = match Mpd::parse(original.as_bytes(), &crate::support::limits()) {
+        let mpd = match Mpd::parse_with(original.as_bytes(), &crate::support::limits()) {
             Ok(m) => m,
             Err(_) => {
                 if is_divergent {

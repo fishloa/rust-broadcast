@@ -11,7 +11,8 @@
 //! Fixtures: real ffmpeg output with real `uuid` children spliced in —
 //! see `../fixtures/mp4/uuid-boxes/PROVENANCE.md`.
 
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::ParseWith;
+use broadcast_core::Serialize;
 use isobmff::MovieBox;
 
 const DIR: &str = "mp4/uuid-boxes";
@@ -43,7 +44,7 @@ fn find_top_box<'a>(data: &'a [u8], fourcc: &[u8; 4]) -> &'a [u8] {
 fn moov_uuid_child_round_trips_byte_exact() {
     let data = read("moov-uuid.mp4");
     let moov_bytes = find_top_box(&data, b"moov");
-    let moov = MovieBox::parse(moov_bytes).expect("parses");
+    let moov = MovieBox::parse_with(moov_bytes, &test_harness::isobmff_limits()).expect("parses");
     let uuid_child = moov
         .opaque
         .iter()
@@ -85,8 +86,11 @@ fn moof_and_traf_uuid_children_are_preserved_on_parse() {
         }
         if &data[off + 4..off + 8] == b"moof" {
             let moof_bytes = &data[off..off + size];
-            let moof = isobmff::movie_fragment::MovieFragmentBox::parse_body(&moof_bytes[8..])
-                .expect("moof");
+            let moof = isobmff::movie_fragment::MovieFragmentBox::parse_body_budgeted(
+                &moof_bytes[8..],
+                &mut { test_harness::isobmff_limits().max_zero_width_trun_samples },
+            )
+            .expect("moof");
             let moof_has_uuid = moof
                 .order
                 .iter()
@@ -127,7 +131,7 @@ fn round_tripped_uuid_is_mp4dump_readable() {
     let data = read("moov-uuid.mp4");
     let moov_bytes = find_top_box(&data, b"moov");
     let offset = moov_bytes.as_ptr() as usize - data.as_ptr() as usize;
-    let moov = MovieBox::parse(moov_bytes).expect("parses");
+    let moov = MovieBox::parse_with(moov_bytes, &test_harness::isobmff_limits()).expect("parses");
     let out = moov.try_to_bytes().unwrap();
     assert_eq!(out.as_slice(), moov_bytes, "moov round-trip");
 
@@ -189,7 +193,8 @@ fn largesize_uuid_child_round_trips_in_every_container() {
     moov.extend_from_slice(b"moov");
     moov.extend_from_slice(&body);
 
-    let parsed = MovieBox::parse(&moov).expect("a largesize uuid parses");
+    let parsed = MovieBox::parse_with(&moov, &test_harness::isobmff_limits())
+        .expect("a largesize uuid parses");
     let uuid_child = parsed
         .opaque
         .iter()
@@ -219,7 +224,8 @@ fn largesize_uuid_child_round_trips_in_every_container() {
     moov2.extend_from_slice(&(8 + body2.len() as u32).to_be_bytes());
     moov2.extend_from_slice(b"moov");
     moov2.extend_from_slice(&body2);
-    let parsed = MovieBox::parse(&moov2).expect("a largesize free parses");
+    let parsed = MovieBox::parse_with(&moov2, &test_harness::isobmff_limits())
+        .expect("a largesize free parses");
     assert_eq!(
         parsed.try_to_bytes().unwrap(),
         moov2,
@@ -253,8 +259,10 @@ fn largesize_uuid_child_round_trips_in_every_container() {
     moof.extend_from_slice(b"moof");
     moof.extend_from_slice(&moof_body);
 
-    let parsed =
-        isobmff::movie_fragment::MovieFragmentBox::parse_body(&moof[8..]).expect("moof parses");
+    let parsed = isobmff::movie_fragment::MovieFragmentBox::parse_body_budgeted(&moof[8..], &mut {
+        test_harness::isobmff_limits().max_zero_width_trun_samples
+    })
+    .expect("moof parses");
     let out = {
         let mut b = vec![0u8; parsed.serialized_len()];
         let n = parsed.serialize_into(&mut b).expect("serialize");

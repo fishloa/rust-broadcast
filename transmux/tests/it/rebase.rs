@@ -164,7 +164,10 @@ fn muxed_tfdt(fmp4: &[u8]) -> u64 {
             break;
         }
         if &fmp4[off + 4..off + 8] == b"moof" {
-            let moof = MovieFragmentBox::parse_body(&fmp4[off + 8..off + sz]).expect("parse moof");
+            let moof = MovieFragmentBox::parse_body_budgeted(&fmp4[off + 8..off + sz], &mut {
+                test_harness::isobmff_limits().max_zero_width_trun_samples
+            })
+            .expect("parse moof");
             return moof.traf[0]
                 .tfdt
                 .as_ref()

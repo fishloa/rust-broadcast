@@ -125,6 +125,7 @@ enum Cell {
 }
 
 use Cell::Ok as OK;
+use broadcast_core::ParseWith;
 
 const fn ts(codec: &'static str) -> Cell {
     Cell::Refused(Refusal::Ts(codec))
@@ -461,8 +462,9 @@ fn read_back(kind: OutputKind, output: &Output) -> Result<Back, String> {
             read_back_ll_hls(text, segments)
         }
         (OutputFormat::Dash, Output::Manifest { text, segments }) => {
-            let mpd = broadcast_dash::Mpd::parse(text.as_bytes(), &test_harness::limits::dash())
-                .map_err(|error| format!("the MPD does not parse: {error}"))?;
+            let mpd =
+                broadcast_dash::Mpd::parse_with(text.as_bytes(), &test_harness::limits::dash())
+                    .map_err(|error| format!("the MPD does not parse: {error}"))?;
             let streams = dash_streams(segments)?;
             let back = read_back_streams(streams)?;
             check_dash_timeline(&mpd, &back.media)?;

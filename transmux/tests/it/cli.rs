@@ -90,7 +90,11 @@ fn ts_to_cmaf_validates_clean() {
 
     let (init, media) = split_cmaf(&cmaf);
     let init_errs = errors(&validate_init_segment(init));
-    let media_errs = errors(&validate_media_segment(media, SegmentOrigin::FromIr));
+    let media_errs = errors(&validate_media_segment(
+        media,
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    ));
     assert!(
         init_errs.is_empty(),
         "init segment has validator errors: {init_errs:?}"
@@ -157,7 +161,12 @@ fn mp4_to_hls_playlist_and_segments() {
             "segment {name} must not repeat the moov the #EXT-X-MAP names"
         );
         assert!(
-            errors(&validate_media_segment(bytes, SegmentOrigin::FromIr)).is_empty(),
+            errors(&validate_media_segment(
+                bytes,
+                SegmentOrigin::FromIr,
+                &test_harness::isobmff_limits()
+            ))
+            .is_empty(),
             "segment {name} media has errors"
         );
     }
@@ -303,7 +312,11 @@ fn real_dvb_multiplex_to_cmaf_does_not_fail_on_opaque_data_tracks() {
 
     let (init, media) = split_cmaf(&cmaf);
     let init_errs = errors(&validate_init_segment(init));
-    let media_errs = errors(&validate_media_segment(media, SegmentOrigin::FromIr));
+    let media_errs = errors(&validate_media_segment(
+        media,
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    ));
     assert!(
         init_errs.is_empty(),
         "init segment has validator errors: {init_errs:?}"

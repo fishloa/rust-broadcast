@@ -17,6 +17,7 @@
 use broadcast_core::ids::TrackId;
 use isobmff::Error;
 
+use broadcast_core::ParseWith;
 use broadcast_core::error::BufferTooShort;
 use broadcast_core::{Parse, Serialize};
 use isobmff::MovieBox;
@@ -103,7 +104,7 @@ fn moov_of(body: &[u8]) -> Vec<u8> {
 fn subtitle_minf_keeps_media_header_before_stbl() {
     let data = subtitle_fixture();
     let moov_bytes = find_top_box(&data, b"moov");
-    let moov = MovieBox::parse(moov_bytes).expect("parses");
+    let moov = MovieBox::parse_with(moov_bytes, &test_harness::isobmff_limits()).expect("parses");
 
     // Track 2 is the `stpp` subtitle track (the fixture's second trak).
     assert_eq!(moov.tracks.len(), 2);
@@ -178,7 +179,7 @@ fn moov_keeps_pssh_before_trak() {
     body.extend_from_slice(&trak);
     let moov = moov_of(&body);
 
-    let parsed = MovieBox::parse(&moov).expect("parses");
+    let parsed = MovieBox::parse_with(&moov, &test_harness::isobmff_limits()).expect("parses");
     assert_eq!(parsed.tracks.len(), 1);
     assert!(
         parsed.opaque.iter().any(|o| &o.box_type == b"pssh"),
@@ -217,7 +218,8 @@ fn largesize_moov_child_does_not_drop_its_siblings() {
     body.extend_from_slice(&trak);
     let moov = moov_of(&body);
 
-    let parsed = MovieBox::parse(&moov).expect("largesize child must parse");
+    let parsed = MovieBox::parse_with(&moov, &test_harness::isobmff_limits())
+        .expect("largesize child must parse");
     assert_eq!(
         parsed.tracks.len(),
         1,
@@ -242,7 +244,8 @@ fn truncated_moov_child_is_an_error() {
     body.extend_from_slice(&trak);
     let moov = moov_of(&body);
 
-    let err = MovieBox::parse(&moov).expect_err("a truncated child must be rejected");
+    let err = MovieBox::parse_with(&moov, &test_harness::isobmff_limits())
+        .expect_err("a truncated child must be rejected");
     assert!(
         matches!(err, Error::BufferTooShort(..)),
         "expected BufferTooShort, got {err:?}"
@@ -257,7 +260,8 @@ fn trailing_partial_child_header_is_an_error() {
     body.extend_from_slice(&[0, 0, 0]); // 3 stray bytes
     let moov = moov_of(&body);
 
-    let err = MovieBox::parse(&moov).expect_err("3 trailing bytes must be rejected");
+    let err = MovieBox::parse_with(&moov, &test_harness::isobmff_limits())
+        .expect_err("3 trailing bytes must be rejected");
     assert!(
         matches!(err, Error::BufferTooShort(..)),
         "expected BufferTooShort, got {err:?}"
@@ -281,7 +285,7 @@ fn moov_round_trip_is_mp4box_readable() {
     let data = subtitle_fixture();
     let moov_bytes = find_top_box(&data, b"moov");
     let offset = moov_bytes.as_ptr() as usize - data.as_ptr() as usize;
-    let moov = MovieBox::parse(moov_bytes).expect("parses");
+    let moov = MovieBox::parse_with(moov_bytes, &test_harness::isobmff_limits()).expect("parses");
     let out = moov.try_to_bytes().unwrap();
     assert_eq!(out.as_slice(), moov_bytes, "moov round-trip");
 
@@ -432,7 +436,8 @@ fn size_zero_child_extends_to_the_container_end() {
     moov.extend_from_slice(&[0xAA; 12]);
     let container = moov_of(&moov);
 
-    let parsed = MovieBox::parse(&container).expect("a size-0 child parses");
+    let parsed = MovieBox::parse_with(&container, &test_harness::isobmff_limits())
+        .expect("a size-0 child parses");
     let free = parsed
         .opaque
         .iter()
@@ -464,7 +469,8 @@ fn size_zero_child_written_explicitly_once_a_sibling_follows() {
     moov.extend_from_slice(&[0xAA; 12]);
     let container = moov_of(&moov);
 
-    let mut parsed = MovieBox::parse(&container).expect("a size-0 child parses");
+    let mut parsed = MovieBox::parse_with(&container, &test_harness::isobmff_limits())
+        .expect("a size-0 child parses");
     assert_eq!(
         parsed.try_to_bytes().unwrap(),
         container,
@@ -519,7 +525,7 @@ fn size_zero_last_child_round_trips_byte_exact() {
     moov.extend_from_slice(&[0xAA; 12]);
     let container = moov_of(&moov);
 
-    let parsed = MovieBox::parse(&container).expect("parses");
+    let parsed = MovieBox::parse_with(&container, &test_harness::isobmff_limits()).expect("parses");
     let free = parsed
         .opaque
         .iter()
@@ -554,7 +560,10 @@ fn traf_size_zero_last_child_round_trips_and_grows_safely() {
     traf.extend_from_slice(b"traf");
     traf.extend_from_slice(&traf_body);
 
-    let parsed = isobmff::movie_fragment::TrackFragmentBox::parse_body(&traf[8..]).expect("parses");
+    let parsed = isobmff::movie_fragment::TrackFragmentBox::parse_body_budgeted(&traf[8..], &mut {
+        test_harness::isobmff_limits().max_zero_width_trun_samples
+    })
+    .expect("parses");
     let mut out = vec![0u8; parsed.serialized_len()];
     let n = parsed.serialize_into(&mut out).expect("serialize");
     out.truncate(n);
@@ -594,7 +603,10 @@ fn moof_size_zero_last_child_round_trips_byte_exact() {
 
     use broadcast_core::Serialize;
     use isobmff::movie_fragment::MovieFragmentBox;
-    let parsed = MovieFragmentBox::parse_body(&moof[8..]).expect("parses");
+    let parsed = MovieFragmentBox::parse_body_budgeted(&moof[8..], &mut {
+        test_harness::isobmff_limits().max_zero_width_trun_samples
+    })
+    .expect("parses");
     let last = parsed.order.last().expect("children recorded");
     match last {
         isobmff::movie_fragment::MoofChild::Opaque(o) => {
@@ -788,7 +800,7 @@ fn every_audio_entry_requires_stsd_v1_for_entry_version_one() {
 fn video_entry_requires_stsd_v0() {
     let data = subtitle_fixture();
     let moov_bytes = find_top_box(&data, b"moov");
-    let moov = MovieBox::parse(moov_bytes).expect("moov");
+    let moov = MovieBox::parse_with(moov_bytes, &test_harness::isobmff_limits()).expect("moov");
     let stsd = moov.tracks[0]
         .mdia
         .as_ref()
@@ -893,7 +905,7 @@ fn trak_edts_elst_is_typed() {
     trak_body.extend_from_slice(&edts);
     let trak_bytes = boxed(b"trak", &trak_body);
 
-    let trak = TrackBox::parse(&trak_bytes).expect("trak");
+    let trak = TrackBox::parse_with(&trak_bytes, &test_harness::isobmff_limits()).expect("trak");
     let parsed_edts = trak.edts.as_ref().expect("edts must be typed");
     let parsed_elst = parsed_edts.elst.as_ref().expect("elst must be typed");
     assert_eq!(
@@ -989,7 +1001,7 @@ fn edts_opaque_child_keeps_wire_order_and_length() {
 fn mdia_opaque_child_keeps_wire_order_and_length() {
     let data = subtitle_fixture();
     let moov_bytes = find_top_box(&data, b"moov");
-    let moov = MovieBox::parse(moov_bytes).expect("moov");
+    let moov = MovieBox::parse_with(moov_bytes, &test_harness::isobmff_limits()).expect("moov");
     let mdhd = moov.tracks[0]
         .mdia
         .as_ref()
@@ -1086,7 +1098,7 @@ fn stsd_keeps_a_trailing_header_only_entry() {
 fn stsd_keeps_header_only_entry_after_a_real_entry() {
     let data = subtitle_fixture();
     let moov_bytes = find_top_box(&data, b"moov");
-    let moov = MovieBox::parse(moov_bytes).expect("moov");
+    let moov = MovieBox::parse_with(moov_bytes, &test_harness::isobmff_limits()).expect("moov");
     let stsd = moov.tracks[0]
         .mdia
         .as_ref()

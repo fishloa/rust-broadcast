@@ -15,6 +15,7 @@ use test_fixtures::fuzz::{
 
 #[path = "fuzz_pull.rs"]
 mod pull;
+use broadcast_core::ParseWith;
 use pull::{BASE_URL, MPD_NAME, PENDING_CAP, deliver_resource, pull_limits};
 
 const HEADER: usize = 6;
@@ -97,7 +98,7 @@ pub fn run(data: &[u8], load: &dyn Fn(&str) -> Vec<u8>) -> bool {
     let window = limits.max_inflight_segments;
 
     let mpd = pick_mpd(&world.mpds, head[1], head[2], head[3], &mut rest);
-    let publish = broadcast_dash::Mpd::parse(&mpd, &test_harness::limits::dash())
+    let publish = broadcast_dash::Mpd::parse_with(&mpd, &test_harness::limits::dash())
         .ok()
         .and_then(|m| m.publish_time)
         .map(|t| t.as_microsecond())

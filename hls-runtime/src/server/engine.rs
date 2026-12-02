@@ -852,13 +852,19 @@ fn channel_count_string(config: &transmux::CodecConfig) -> Option<String> {
 }
 
 /// The top-level `moof` of `segment` and its offset.
-fn first_moof(segment: &[u8]) -> Option<(u64, isobmff::movie_fragment::MovieFragmentBox)> {
+fn first_moof(
+    segment: &[u8],
+    limits: &isobmff::Limits,
+) -> Option<(u64, isobmff::movie_fragment::MovieFragmentBox)> {
     let found = isobmff::BoxIter::clamped(segment)
         .filter_map(|b| b.ok())
         .find(|b| b.header.box_type.is(&isobmff::segments::MOOF))?;
     let moof_off = found.start as u64;
     let body = &segment[found.payload_start()..found.end];
-    let moof = isobmff::movie_fragment::MovieFragmentBox::parse_body(body).ok()?;
+    let moof = isobmff::movie_fragment::MovieFragmentBox::parse_body_budgeted(body, &mut {
+        limits.max_zero_width_trun_samples
+    })
+    .ok()?;
     Some((moof_off, moof))
 }
 
@@ -907,8 +913,9 @@ fn fmp4_video_rate(
     video_track_id: TrackId,
     timescale: Timescale,
     max_millihertz: u32,
+    limits: &isobmff::Limits,
 ) -> Option<u32> {
-    let (moof_off, moof) = first_moof(segment)?;
+    let (moof_off, moof) = first_moof(segment, limits)?;
     let mdats = isobmff::frag_offsets::mdat_ranges(segment);
     let samples = isobmff::frag_offsets::sample_ranges_in(
         moof_off,
@@ -971,8 +978,12 @@ fn ts_video_rate(segment: &[u8], max_millihertz: u32) -> Option<u32> {
 /// video sample, or `None` when the segment cannot back an I-frame playlist
 /// entry (audio-first layout, non-sync first sample, parse failure, or no
 /// usable mdat/moof).
-fn compute_iframe_len(segment: &[u8], video_track_id: TrackId) -> Option<u64> {
-    let (moof_off, moof) = first_moof(segment)?;
+fn compute_iframe_len(
+    segment: &[u8],
+    video_track_id: TrackId,
+    limits: &isobmff::Limits,
+) -> Option<u64> {
+    let (moof_off, moof) = first_moof(segment, limits)?;
     let mdats = isobmff::frag_offsets::mdat_ranges(segment);
     let samples = isobmff::frag_offsets::sample_ranges_in(
         moof_off,
@@ -3066,8 +3077,9 @@ impl HlsOrigin {
         for item in polled {
             match item {
                 SegmentCursorItem::Segment(entry) => {
-                    let iframe_len = video_track_id
-                        .and_then(|track_id| compute_iframe_len(&entry.bytes, track_id));
+                    let iframe_len = video_track_id.and_then(|track_id| {
+                        compute_iframe_len(&entry.bytes, track_id, &self.isobmff_limits)
+                    });
                     let video_rate = if signalled_rate {
                         None
                     } else {
@@ -3082,6 +3094,7 @@ impl HlsOrigin {
                                         track_id,
                                         timescale,
                                         self.max_frame_rate_millihertz,
+                                        &self.isobmff_limits,
                                     )
                                 },
                             ),

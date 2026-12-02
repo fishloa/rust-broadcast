@@ -143,7 +143,11 @@ async fn end_to_end_pipeline_serves_valid_llhls() {
     assert_eq!(resp.status(), StatusCode::OK, "segment URI: {seg_uri}");
     let seg_bytes = body_bytes(resp).await;
     assert!(!seg_bytes.is_empty(), "segment body non-empty");
-    let seg_issues = validate_media_segment(&seg_bytes, SegmentOrigin::FromIr);
+    let seg_issues = validate_media_segment(
+        &seg_bytes,
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
     let seg_errors = errors_only(&seg_issues);
     assert!(
         seg_errors.is_empty(),

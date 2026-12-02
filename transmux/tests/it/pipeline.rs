@@ -7,7 +7,6 @@
 //! byte-exact sample survival. A raw-passthrough or wrong-offset implementation
 //! cannot pass this.
 
-use broadcast_core::Parse;
 use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
 use isobmff::EsdsBox;
@@ -18,6 +17,7 @@ use transmux::{
     CodecConfig, FragmentTrackData, Sample, TrackSpec, build_init_segment, build_media_segment,
 };
 
+use broadcast_core::ParseWith;
 use test_harness::values::timescale;
 fn fixture() -> Vec<u8> {
     test_fixtures::read("mp4/h264-aac-frag.mp4")
@@ -167,7 +167,7 @@ fn extract_samples(
 fn init_segment_from_real_config_reparses() {
     let data = fixture();
     let (_, moov_bytes) = find_top_box(&data, b"moov");
-    let moov = MovieBox::parse(&moov_bytes).unwrap();
+    let moov = MovieBox::parse_with(&moov_bytes, &test_harness::isobmff_limits()).unwrap();
     let (specs, _) = track_specs(&moov);
 
     let init = build_init_segment(&specs, timescale(1000)).expect("build init");
@@ -176,7 +176,7 @@ fn init_segment_from_real_config_reparses() {
     let (_, ftyp) = find_top_box(&init, b"ftyp");
     assert_eq!(&ftyp[4..8], b"ftyp");
     let (_, out_moov_bytes) = find_top_box(&init, b"moov");
-    let out_moov = MovieBox::parse(&out_moov_bytes).unwrap();
+    let out_moov = MovieBox::parse_with(&out_moov_bytes, &test_harness::isobmff_limits()).unwrap();
 
     assert_eq!(out_moov.tracks.len(), 2, "two tracks");
     let mvex = out_moov
@@ -226,7 +226,10 @@ fn media_segment_offsets_and_samples_are_correct() {
 
     // Locate the FIRST moof + its samples.
     let (moof_off, moof_bytes) = find_top_box(&data, b"moof");
-    let moof = MovieFragmentBox::parse_body(&moof_bytes[8..]).expect("parse moof");
+    let moof = MovieFragmentBox::parse_body_budgeted(&moof_bytes[8..], &mut {
+        test_harness::isobmff_limits().max_zero_width_trun_samples
+    })
+    .expect("parse moof");
     assert_eq!(moof.traf.len(), 2, "fixture moof has two trafs");
 
     let (vid_id, vid_samples) = extract_samples(&data, moof_off, &moof, 0);
@@ -249,7 +252,10 @@ fn media_segment_offsets_and_samples_are_correct() {
 
     // Re-parse moof + mdat from the produced segment.
     let (out_moof_off, out_moof_bytes) = find_top_box(&seg, b"moof");
-    let out_moof = MovieFragmentBox::parse_body(&out_moof_bytes[8..]).unwrap();
+    let out_moof = MovieFragmentBox::parse_body_budgeted(&out_moof_bytes[8..], &mut {
+        test_harness::isobmff_limits().max_zero_width_trun_samples
+    })
+    .unwrap();
     assert_eq!(out_moof.mfhd.sequence_number, 7);
     assert_eq!(out_moof.traf.len(), 2);
 

@@ -157,7 +157,8 @@ fn build_protected_fmp4(media: &mut Media, cfg: &EncryptConfig) -> Vec<u8> {
         .expect("TrackSpec::protection populated by CencEncryptStage");
 
     let raw = crate::cmaf::package(&*media).expect("CmafMuxStage output");
-    protect_init_segment(&raw, track_id, &enc).expect("protect_init_segment")
+    protect_init_segment(&raw, track_id, &enc, &test_harness::isobmff_limits())
+        .expect("protect_init_segment")
 }
 
 /// Write `bytes` to a fresh temp file and return its path.
@@ -453,7 +454,10 @@ fn cbcs_whole_sample_constant_iv_emit_senc_round_trip_and_mp4decrypt_interop() {
             u32::from_be_bytes([moof_bytes[0], moof_bytes[1], moof_bytes[2], moof_bytes[3]])
                 as usize;
         let moof_body = &moof_bytes[8..moof_size];
-        let moof = isobmff::movie_fragment::MovieFragmentBox::parse_body(moof_body)
+        let moof =
+            isobmff::movie_fragment::MovieFragmentBox::parse_body_budgeted(moof_body, &mut {
+                test_harness::isobmff_limits().max_zero_width_trun_samples
+            })
             .expect("moof must parse");
         let traf = moof.traf.first().expect("traf must be present");
         // Count trun samples to verify

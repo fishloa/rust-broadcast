@@ -78,6 +78,7 @@ fn repackaged(media: &Collected) -> Vec<u8> {
                 &init,
                 track.spec.track_id,
                 protection,
+                &test_harness::isobmff_limits(),
             )
             .expect("protect init");
         }

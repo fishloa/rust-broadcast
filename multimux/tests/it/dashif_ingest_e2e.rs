@@ -313,10 +313,11 @@ async fn ingested_presentation_is_served_as_valid_llhls() {
             .unwrap();
         assert_eq!(r.status(), 200, "{uri}");
         let b: Bytes = r.bytes().await.unwrap();
-        let errs: Vec<_> = validate_media_segment(&b, SegmentOrigin::FromIr)
-            .into_iter()
-            .filter(|i| i.severity == Severity::Error)
-            .collect();
+        let errs: Vec<_> =
+            validate_media_segment(&b, SegmentOrigin::FromIr, &test_harness::isobmff_limits())
+                .into_iter()
+                .filter(|i| i.severity == Severity::Error)
+                .collect();
         assert!(errs.is_empty(), "{uri}: {errs:?}");
     }
 }
@@ -873,10 +874,14 @@ async fn first_chunk_is_published_while_the_request_is_still_open() {
         .unwrap();
     assert_eq!(r.status(), 200, "{uri}");
     let bytes: Bytes = r.bytes().await.unwrap();
-    let errs: Vec<_> = validate_media_segment(&bytes, SegmentOrigin::FromIr)
-        .into_iter()
-        .filter(|i| i.severity == Severity::Error)
-        .collect();
+    let errs: Vec<_> = validate_media_segment(
+        &bytes,
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    )
+    .into_iter()
+    .filter(|i| i.severity == Severity::Error)
+    .collect();
     assert!(errs.is_empty(), "{uri}: {errs:?}");
 
     // Finish the segment; it completes normally.

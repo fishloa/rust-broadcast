@@ -1,5 +1,6 @@
 #![no_main]
 
+use broadcast_core::ParseWith;
 use libfuzzer_sys::fuzz_target;
 
 fn limits() -> broadcast_matroska::Limits {

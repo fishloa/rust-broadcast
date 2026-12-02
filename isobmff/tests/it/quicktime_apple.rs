@@ -20,6 +20,7 @@ use isobmff::visual_ext::ColourType;
 /// Offset of `mNumberChannelDescriptions` after a `chan` four-CC: version and
 /// flags, the layout tag and the bitmap.
 const CHAN_COUNT_OFFSET: usize = 12;
+use broadcast_core::ParseWith;
 use test_fixtures as fixtures;
 
 /// The `moov` box bytes of a whole file.
@@ -37,7 +38,7 @@ fn moov_bytes(data: &[u8]) -> &[u8] {
 fn movie(path: &str) -> MovieBox {
     let data = fixtures::read(path);
     let moov = moov_bytes(&data);
-    let movie = MovieBox::parse(moov).expect("moov parses");
+    let movie = MovieBox::parse_with(moov, &test_harness::isobmff_limits()).expect("moov parses");
     assert_eq!(
         movie.try_to_bytes().expect("moov serializes"),
         moov,
@@ -343,7 +344,8 @@ fn a_chan_count_past_its_descriptions_is_reported_and_kept() {
         .filter(|report| report.what() == "channel-layout-truncated")
         .collect();
     assert_eq!(reports.len(), 1, "{reports:?}");
-    let moov = MovieBox::parse(moov_bytes(&data)).expect("moov parses");
+    let moov = MovieBox::parse_with(moov_bytes(&data), &test_harness::isobmff_limits())
+        .expect("moov parses");
     let entry = entries(&moov.tracks[0]).remove(0);
     let atom = entry.quicktime_channel_layout().expect("chan");
     assert_eq!(atom.declared_description_count(), 9);
@@ -385,7 +387,7 @@ fn an_ffmpeg_stereo_hevc_entry_carries_vexu() {
 fn an_mp4box_chpl_reads_two_chapters() {
     let data = fixtures::read("mp4/quicktime/mp4box-chpl.mp4");
     let moov = moov_bytes(&data);
-    let movie = MovieBox::parse(moov).expect("moov parses");
+    let movie = MovieBox::parse_with(moov, &test_harness::isobmff_limits()).expect("moov parses");
     assert_eq!(movie.try_to_bytes().expect("serializes"), moov);
     let udta = isobmff::box_types::BoxIter::new(&moov[8..])
         .filter_map(Result::ok)
@@ -417,7 +419,7 @@ fn an_apple_movie_has_self_reference_alis_and_tapt() {
     };
     let data = std::fs::read(&path).expect("fixture bytes");
     let moov = moov_bytes(&data);
-    let movie = MovieBox::parse(moov).expect("moov parses");
+    let movie = MovieBox::parse_with(moov, &test_harness::isobmff_limits()).expect("moov parses");
     assert_eq!(movie.try_to_bytes().expect("serializes"), moov);
     let mut aliases = 0;
     for track in &movie.tracks {

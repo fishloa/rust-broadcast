@@ -3,6 +3,7 @@ pub mod live_fuzz_driver;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use broadcast_core::ParseWith;
 use broadcast_dash::Mpd;
 use dash_runtime::address::{PlanOptions, PlannedRepresentation, plan_representation};
 use dash_runtime::selection::RepRef;
@@ -16,8 +17,8 @@ pub struct Loaded {
 pub fn load(rel: &str) -> Loaded {
     let path = test_fixtures::path(rel);
     let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let mpd =
-        Mpd::parse(&bytes, &test_harness::limits::dash()).unwrap_or_else(|e| panic!("{rel}: {e}"));
+    let mpd = Mpd::parse_with(&bytes, &test_harness::limits::dash())
+        .unwrap_or_else(|e| panic!("{rel}: {e}"));
     let path = std::fs::canonicalize(&path).unwrap();
     let url = Url::from_file_path(&path).unwrap();
     Loaded { mpd, url }

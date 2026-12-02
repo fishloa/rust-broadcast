@@ -141,7 +141,11 @@ async fn catchup_output_end_to_end() {
         assert_eq!(resp.status(), StatusCode::OK, "GET {url}");
         let bytes = resp.bytes().await.unwrap();
         assert!(!bytes.is_empty(), "empty segment {url}");
-        let issues = validate_media_segment(&bytes, SegmentOrigin::FromIr);
+        let issues = validate_media_segment(
+            &bytes,
+            SegmentOrigin::FromIr,
+            &test_harness::isobmff_limits(),
+        );
         let errors: Vec<_> = issues
             .iter()
             .filter(|i| i.severity == Severity::Error)

@@ -10,6 +10,7 @@ use broadcast_core::ids::TrackId;
 use broadcast_core::{Parse, Serialize};
 use isobmff::{MovieBox, SampleDescriptionBox, SampleEntryVariant};
 
+use broadcast_core::ParseWith;
 use test_harness::values::timescale;
 /// Find a top-level box by type and return its full bytes (header + body).
 fn find_top_box<'a>(data: &'a [u8], fourcc: &[u8; 4]) -> &'a [u8] {
@@ -90,7 +91,8 @@ fn moov_real_fixture_round_trip() {
     let moov_bytes = find_top_box(&data, b"moov");
 
     // Parse the entire moov tree
-    let moov = MovieBox::parse(moov_bytes).expect("should parse moov from real fixture");
+    let moov = MovieBox::parse_with(moov_bytes, &test_harness::isobmff_limits())
+        .expect("should parse moov from real fixture");
 
     // Verify key mvhd fields
     assert_eq!(moov.mvhd.version, 0, "mvhd version");
@@ -129,7 +131,8 @@ fn moov_frag_fixture_round_trip() {
     let data = std::fs::read(path).expect("fixture file must exist");
     let moov_bytes = find_top_box(&data, b"moov");
 
-    let moov = MovieBox::parse(moov_bytes).expect("should parse fragmented-init moov");
+    let moov = MovieBox::parse_with(moov_bytes, &test_harness::isobmff_limits())
+        .expect("should parse fragmented-init moov");
 
     // mvex must be typed (not swept into opaque) and carry one trex per track.
     let mvex = moov.mvex.as_ref().expect("fragmented moov must have mvex");
@@ -160,7 +163,8 @@ fn moov_navigation_reaches_avc1_and_mp4a() {
     let path = test_fixtures::path("mp4/h264-aac-prog.mp4");
     let data = std::fs::read(path).expect("fixture file must exist");
     let moov_bytes = find_top_box(&data, b"moov");
-    let moov = MovieBox::parse(moov_bytes).expect("should parse moov");
+    let moov = MovieBox::parse_with(moov_bytes, &test_harness::isobmff_limits())
+        .expect("should parse moov");
 
     // First trak should be video (avc1)
     let vid_trak = &moov.tracks[0];
@@ -248,7 +252,8 @@ fn tkhd_mutation_changes_bytes() {
     let path = test_fixtures::path("mp4/h264-aac-prog.mp4");
     let data = std::fs::read(path).expect("fixture file must exist");
     let moov_bytes = find_top_box(&data, b"moov");
-    let moov = MovieBox::parse(moov_bytes).expect("should parse moov");
+    let moov = MovieBox::parse_with(moov_bytes, &test_harness::isobmff_limits())
+        .expect("should parse moov");
 
     let original = moov.tracks[0].tkhd.try_to_bytes().unwrap();
 

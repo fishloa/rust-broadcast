@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 use broadcast_core::Parse;
 
+use broadcast_core::ParseWith;
 use broadcast_core::ids::TrackId;
 use isobmff::frag_layout::{FragmentIndex, FragmentLayout};
 use isobmff::init_segment::MovieBox;
@@ -955,8 +956,11 @@ fn a_plan_read_from_a_file_carries_the_movie_shell() {
     let source = test_fixtures::read("mp4/progressive/av-faststart.mp4");
     let run = drive(&source);
     let shell = run.plan.shell().expect("shell");
-    let movie = MovieBox::parse(isobmff::box_types::find_box(&source, b"moov").expect("moov"))
-        .expect("parse");
+    let movie = MovieBox::parse_with(
+        isobmff::box_types::find_box(&source, b"moov").expect("moov"),
+        &test_harness::isobmff_limits(),
+    )
+    .expect("parse");
     assert_eq!(shell.mvhd, movie.mvhd, "the movie header is carried");
     assert!(!shell.opaque.is_empty(), "the moov udta is carried");
     assert!(

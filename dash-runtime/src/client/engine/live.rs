@@ -2113,7 +2113,7 @@ mod live_decision_tests {
             crate::client::test_support::pull_limits(),
         ));
         c.mpd = Some(
-            Mpd::parse(
+            Mpd::parse_with(
                 single_period(true).as_bytes(),
                 &test_harness::limits::dash(),
             )
@@ -2495,7 +2495,7 @@ mod live_decision_tests {
     fn a_refresh_keeps_the_audio_rendition_as_the_chosen_one() {
         let mut c = fresh(mono(0), &two_lane_mpd("00"));
         let new_text = two_lane_mpd("01");
-        let new = Mpd::parse(new_text.as_bytes(), &test_harness::limits::dash())
+        let new = Mpd::parse_with(new_text.as_bytes(), &test_harness::limits::dash())
             .expect("the refreshed MPD parses");
         let meta = ResponseMeta::new(mono(0), mono(10));
         c.refresh_mpd(mono(1_000), new, new_text.as_bytes(), &meta);

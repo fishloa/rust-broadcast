@@ -3,7 +3,6 @@
 
 use std::path::{Path, PathBuf};
 
-use broadcast_core::Parse;
 use broadcast_core::ids::TrackId;
 use isobmff::Limits;
 use isobmff::init_segment::{MOOV, MovieBox, SampleTableBox, StblChild, TrackBox};
@@ -118,7 +117,7 @@ fn track_rows(file: &[u8], trak: &TrackBox) -> Option<Vec<Row>> {
 
 fn file_digest(file: &[u8]) -> Option<(u32, u64)> {
     let moov_bytes = isobmff::box_types::find_box(file, &MOOV)?;
-    let moov = MovieBox::parse(moov_bytes).ok()?;
+    let moov = MovieBox::parse_with(moov_bytes, &test_harness::isobmff_limits()).ok()?;
     let mut hash = FNV_OFFSET;
     let mut count = 0u32;
     let mut included = 0usize;
@@ -374,6 +373,7 @@ const DIGESTS: &[(&str, u32, u64)] = &[
     ("public/quicktime/raw-yuv2.mov", 2, 0x4ba5434035040e40),
 ];
 
+use broadcast_core::ParseWith;
 use isobmff::Error;
 use isobmff::init_segment::{
     ChunkOffsetBox, CompactSampleSizeBox, SampleSizeBox, SampleToChunkBox, StscEntry, SyncSampleBox,

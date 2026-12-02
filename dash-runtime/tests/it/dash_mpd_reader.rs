@@ -2,6 +2,7 @@
 //! the SegmentTemplate each level merges in, and how an empty BaseURL drops
 //! out of the chain. Ported from transmux's second reader (issue #2340).
 
+use broadcast_core::ParseWith;
 use broadcast_dash::PresentationType;
 use broadcast_dash::inherit::SegmentInfo;
 use broadcast_dash::inherit::effective_common;
@@ -12,12 +13,12 @@ const NS: &str = "urn:mpeg:dash:schema:mpd:2011";
 
 fn load(rel: &str) -> broadcast_dash::Mpd {
     let bytes = std::fs::read(test_fixtures::path(rel)).expect("fixture");
-    broadcast_dash::Mpd::parse(&bytes, &test_harness::limits::dash())
+    broadcast_dash::Mpd::parse_with(&bytes, &test_harness::limits::dash())
         .unwrap_or_else(|e| panic!("{rel}: {e}"))
 }
 
 fn parse_str(xml: &str) -> Result<broadcast_dash::Mpd, broadcast_dash::error::MpdError> {
-    broadcast_dash::Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
+    broadcast_dash::Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
 }
 
 fn template(

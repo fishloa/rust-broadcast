@@ -42,7 +42,7 @@ the trait, register the type, and call the `*_with` seam instead of the default:
 
 | You want to add… | Implement | Register on | Drive with |
 |---|---|---|---|
-| A private/custom **table** (own `table_id`) | `dvb_si::traits::TableDef` | `TableRegistry::register::<T>()` | `AnyTableSection::parse_with(&reg, bytes)` |
+| A private/custom **table** (own `table_id`) | `dvb_si::traits::TableDef` | `TableRegistry::register::<T>()` | `AnyTableSection::parse_with(bytes, &reg)` |
 | A private **descriptor** (own tag, optionally PDS-scoped) | `dvb_si::traits::DescriptorDef` | `DescriptorRegistry::register::<T>()` / `register_for_pds::<T>(pds)` | `DescriptorLoop::iter_with(&reg)` |
 | A private **extended descriptor** (tag `0x7F`, own `descriptor_tag_extension`) | `dvb_si::descriptors::extension::ExtensionBodyDef` | `ExtensionRegistry::register::<T>()` | `DescriptorLoop::iter_with_extensions(&desc_reg, &ext_reg)` → `ExtIterItem::CustomExtension` |
 | A private **T2-MI payload** (own `packet_type`) | `dvb_t2mi::traits::PayloadDef` | `PayloadRegistry::register::<T>()` | `AnyPayload::dispatch_with(ptype, bytes, &reg)` or `T2miEvent::payload_with(&reg)` |

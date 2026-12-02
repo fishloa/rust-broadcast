@@ -32,6 +32,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   so the enum can no longer be reconstructed from JSON. `RtmpServerConfig`
   still round-trips.
 - Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
+- `Amf0Value` and `Command` implement `broadcast_core::ParseWith` over `&Amf0Limits` (by reference, was by value): `Amf0Value::parse_with(bytes, &limits)` and `Command::parse_with(payload, &limits)` replace `Command::parse(payload, limits)`, and `Command::parse_with_diagnostics` takes `&Amf0Limits`.
 
 ### Added
 

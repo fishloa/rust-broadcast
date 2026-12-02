@@ -193,7 +193,7 @@ mod tests {
     #[test]
     fn the_item_round_trips_byte_for_byte() {
         use crate::metadata::{Ilst, IlstItem};
-        use broadcast_core::{Parse, Serialize};
+        use broadcast_core::{ParseWith, Serialize};
 
         let values = [FreeformValue {
             data_type: 1,
@@ -205,7 +205,7 @@ mod tests {
         let mut buf = vec![0xAAu8; ilst.serialized_len()];
         let len = ilst.serialize_into(&mut buf).expect("serializes");
         buf.truncate(len);
-        let parsed = Ilst::parse(&buf).expect("parses");
+        let parsed = Ilst::parse_with(&buf, &crate::limits::TEST_LIMITS).expect("parses");
         let mut out = vec![0xBBu8; parsed.serialized_len()];
         let n = parsed.serialize_into(&mut out).expect("serializes");
         assert_eq!(&out[..n], &buf[..]);

@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 
 use broadcast_common::bounded::{Limit, read_file_bounded};
+use broadcast_core::ParseWith;
 use broadcast_core::stage::Instant;
 use broadcast_dash::Mpd;
 use broadcast_net::failures::Failure;
@@ -158,7 +159,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "{ORIGIN}/{}",
         utf8_percent_encode(name, NON_ALPHANUMERIC)
     ))?;
-    let mpd = Mpd::parse(
+    let mpd = Mpd::parse_with(
         &read_file_bounded(&path, MPD_LIMIT)?,
         &support::mpd_limits(),
     )?;

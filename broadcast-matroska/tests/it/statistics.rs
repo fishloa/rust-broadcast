@@ -13,6 +13,7 @@
 //! and for `mkv/h264-aac.mkv` `DURATION` 00:00:03.023000000 and
 //! 00:00:03.042000000. Those are the SimpleTag values this module reads.
 
+use broadcast_core::ParseWith;
 use broadcast_core::Serialize;
 use broadcast_matroska::matroska::Document;
 

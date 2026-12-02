@@ -19,6 +19,7 @@
 - The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.
 - `SiMux::{poll, poll_into}` take `broadcast_core::stage::Instant` (the type `broadcast_common::stage::Timestamp` became when `Stage` moved to `broadcast-core`) for the host's monotonic clock reading, not a `broadcast_common::stage::Timestamp`. Migration: import `Instant` from `broadcast_core::stage` (the constructors, `ZERO` and arithmetic are the same) (#4485, #4513).
 - Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
+- `tables::AnyTableSection::parse_with` is `broadcast_core::ParseWith` over a `TableRegistry` and takes the bytes first: `AnyTableSection::parse_with(bytes, &registry)` (was `(&registry, bytes)`).
 
 ### Added
 

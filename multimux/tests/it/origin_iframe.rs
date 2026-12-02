@@ -223,7 +223,10 @@ fn first_sample_end(seg: &[u8]) -> u64 {
         .expect("moof");
     let moof_off = found.start as u64;
     let body = &seg[found.payload_start()..found.end];
-    let moof = isobmff::movie_fragment::MovieFragmentBox::parse_body(body).expect("moof parse");
+    let moof = isobmff::movie_fragment::MovieFragmentBox::parse_body_budgeted(body, &mut {
+        test_harness::isobmff_limits().max_zero_width_trun_samples
+    })
+    .expect("moof parse");
     let mdats = isobmff::frag_offsets::mdat_ranges(seg);
     let samples = isobmff::frag_offsets::sample_ranges_in(
         moof_off,

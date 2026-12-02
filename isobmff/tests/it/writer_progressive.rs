@@ -11,7 +11,6 @@
 use std::collections::BTreeMap;
 use std::io::{Seek, SeekFrom, Write as IoWrite};
 
-use broadcast_core::Parse;
 use broadcast_core::ids::TrackId;
 use isobmff::init_segment::MovieBox;
 use isobmff::plan::{OwnedPlan, PlanBuilder, PlanSample};
@@ -31,6 +30,7 @@ fn config(bytes: &[u8], order: SampleOrder) -> ReaderConfig {
         .with_order(order)
 }
 
+use broadcast_core::ParseWith;
 use test_harness::values::timescale;
 fn mib(value: u64) -> usize {
     usize::try_from(value * 1024 * 1024).expect("this host indexes the buffer")
@@ -161,8 +161,11 @@ fn header_of(bytes: &[u8]) -> Header {
     let ftyp = find_top(bytes, b"ftyp").expect("ftyp");
     let moov = find_top(bytes, b"moov").expect("moov");
     let mdat = find_top(bytes, b"mdat").expect("mdat");
-    let movie_box =
-        MovieBox::parse(&bytes[moov.start..moov.start + moov.size]).expect("moov parse");
+    let movie_box = MovieBox::parse_with(
+        &bytes[moov.start..moov.start + moov.size],
+        &test_harness::isobmff_limits(),
+    )
+    .expect("moov parse");
     Header {
         file_type: file_type(bytes, &ftyp),
         movie: MovieHeader::with_times(

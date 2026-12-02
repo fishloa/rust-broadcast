@@ -11,6 +11,7 @@
 use broadcast_core::ids::TrackId;
 use std::path::PathBuf;
 
+use broadcast_core::ParseWith;
 use broadcast_core::stage::{Demand, Stage};
 use broadcast_core::timescale::Timescale;
 use std::time::Duration;
@@ -1132,7 +1133,7 @@ fn a_break_renders_a_new_period_from_the_segment_log() {
         test_fixtures::process::xsd::validate(&schema, "ll_dash_period_break", &xml)
             .unwrap_or_else(|error| panic!("xmllint rejected the LL-DASH MPD:\n{error}"));
     }
-    let mpd = broadcast_dash::Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
+    let mpd = broadcast_dash::Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
         .expect("the MPD parses");
     assert!(
         mpd.periods.len() >= 2,

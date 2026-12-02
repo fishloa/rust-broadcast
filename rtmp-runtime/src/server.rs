@@ -605,7 +605,7 @@ impl ServerSession {
             }
             MessageTypeId::CommandAmf0 => {
                 let (command, diagnostics) =
-                    Command::parse_with_diagnostics(&msg.payload, self.config.limits.amf0)?;
+                    Command::parse_with_diagnostics(&msg.payload, &self.config.limits.amf0)?;
                 self.publish_amf0_diagnostics(diagnostics, events)?;
                 self.handle_command(&command, msg, out, events)
             }
@@ -625,7 +625,7 @@ impl ServerSession {
                             "AMF3 command encoding marker byte",
                         )))?;
                 let (command, diagnostics) =
-                    Command::parse_with_diagnostics(body, self.config.limits.amf0)?;
+                    Command::parse_with_diagnostics(body, &self.config.limits.amf0)?;
                 self.publish_amf0_diagnostics(diagnostics, events)?;
                 self.handle_command(&command, msg, out, events)
             }
@@ -1096,6 +1096,7 @@ mod tests {
         DEFAULT_AMF0_LIMITS, MAX_CHUNK_SIZE, MAX_COMMAND_LEN, MAX_FAILED_PUBLISH_ATTEMPTS,
         TEST_CHUNK_LIMITS,
     };
+    use broadcast_core::ParseWith;
     use broadcast_core::Serialize;
 
     // ── Test-only wire builders (this crate's own encoders) ─────────────
@@ -1203,7 +1204,8 @@ mod tests {
             .iter()
             .filter(|m| m.message_type_id == MessageTypeId::CommandAmf0)
             .map(|m| {
-                Command::parse(&m.payload, DEFAULT_AMF0_LIMITS).expect("well-formed command reply")
+                Command::parse_with(&m.payload, &DEFAULT_AMF0_LIMITS)
+                    .expect("well-formed command reply")
             })
             .collect()
     }
