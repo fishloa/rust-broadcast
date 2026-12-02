@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The in-flight request table takes a typed `http::Method` instead of a string it turned into `GET` when it was not a valid method name; a value that is not a method can no longer be sent as one (#4622).
+
 ### Breaking
 
 - `Config::tracks_hold_max_media` and `tracks_hold_max_wall` (two `Option<Duration>`, either `None` disabling the hold) are one `Config::tracks_hold: TracksHold` (and `bounds::SessionTimings::tracks_hold`): `TracksHold::Off` announces each stream as it resolves, `TracksHold::Bounded { max_media, max_wall }` holds with both bounds required.
