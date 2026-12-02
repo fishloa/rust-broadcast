@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `Mp4Demux` applies each track's edit list to the `dts` and `pts` it emits, so the inter-track start an MP4 states (a leading empty edit, the media time the first media edit skips) is on the hub and survives every output: `fixtures/mp4/progressive/av-prog.mp4` demuxes with its video 23 ms after the audio, and the CLI reads back the same offset for all 11 outputs. A fragmented movie's `moov` list applies to the whole track. An edit list the shift cannot express (a non-continuous media edit, a rate other than one, a dwell) is reported as `DemuxEvent::Damage` and the rest still applies; a file with no edit list is unchanged (#4577).
+
 ### Added
 
 - `StreamingTsHlsSegmenter::set_start_decode_time` and `LlHlsSegmenter::set_start_decode_time`: start one track's decode clock at a given tick count, as `Segmenter::set_start_decode_time` does, so a track that starts after the earliest keeps that offset (#4569).

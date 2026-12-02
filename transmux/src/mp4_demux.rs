@@ -21,6 +21,15 @@
 //! offset`, and the shared helpers in [`crate::media`] recover each track's
 //! codec config and per-access-unit display state.
 //!
+//! Each track's edit list (ISO/IEC 14496-12:2026 §8.6.6) is applied to the
+//! timeline: `isobmff::edit_timeline` resolves a leading empty edit and the
+//! media time the first media edit skips into one shift, added to `dts` and
+//! `pts` alike, so the start a file states between its tracks is on the hub.
+//! A fragmented movie's `moov` list applies to the whole track. A shape the
+//! shift cannot express (a media edit that is not a continuation, a rate other
+//! than one, a dwell) is reported as [`DemuxEvent::Damage`] and the rest of the
+//! list still applies.
+//!
 //! See the streaming-first design §4.2 and §4.4 and ISO/IEC 14496-12:2026 §4.2,
 //! §8.2-§8.7 (`private/specs-verified/mpeg/isobmff/iso-iec-14496-12-2026.md`).
 
