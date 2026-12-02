@@ -1352,7 +1352,7 @@ fn codec_config_from_entry(entry: &SampleEntryVariant) -> Result<CodecConfig> {
                 .es_descriptor
                 .decoder_config
                 .as_ref()
-                .map(|dc| dc.object_type_indication.0);
+                .map(|dc| dc.object_type_indication.get());
             // OTI 0x69 (MPEG-2 audio) / 0x6B (MPEG-1 audio) → legacy MPEG audio;
             // otherwise the mp4a carries AAC (ISO/IEC 14496-1 §7.2.6.6 Table 5).
             if oti == Some(OTI_MPEG2_AUDIO) || oti == Some(OTI_MPEG1_AUDIO) {

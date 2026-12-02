@@ -354,9 +354,21 @@ impl UnknownDescriptor {
 /// MPEG-4 object type indication — ISO/IEC 14496-1 §7.2.6.6 Table 5.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
-pub struct ObjectTypeIndication(pub u8);
+pub struct ObjectTypeIndication(u8);
 
 impl ObjectTypeIndication {
+    /// The object type indication `value`.
+    #[must_use]
+    pub const fn new(value: u8) -> Self {
+        Self(value)
+    }
+
+    /// The wire value.
+    #[must_use]
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+
     /// Label for the object type.
     pub fn name(&self) -> &'static str {
         match self.0 {

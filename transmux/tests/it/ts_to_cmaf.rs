@@ -445,7 +445,7 @@ fn ts_to_cmaf_end_to_end() {
         .expect("esds must have DecoderConfigDescriptor");
     assert_eq!(
         dc.object_type_indication,
-        ObjectTypeIndication(0x40),
+        ObjectTypeIndication::new(0x40),
         "OTI must be 0x40 (MPEG-4 Audio)"
     );
     assert_eq!(

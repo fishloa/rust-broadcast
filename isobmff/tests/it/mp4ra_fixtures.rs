@@ -543,7 +543,7 @@ fn mpeg4_visual_entry_and_esds_from_an_ffmpeg_file() {
         .expect("esds");
     assert_eq!(esds.es_descriptor.es_id, 1);
     let config = esds.es_descriptor.decoder_config.as_ref().expect("config");
-    assert_eq!(config.object_type_indication.0, 0x20, "MPEG-4 Visual");
+    assert_eq!(config.object_type_indication.get(), 0x20, "MPEG-4 Visual");
     assert_eq!(config.stream_type.0, 4, "VisualStream");
     assert_eq!(config.max_bitrate, 200_000);
     assert_eq!(config.avg_bitrate, 70_740);

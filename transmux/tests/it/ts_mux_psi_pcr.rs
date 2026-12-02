@@ -155,7 +155,7 @@ fn mpeg1_and_mpeg2_audio_map_to_0x03_and_0x04() {
         .as_ref()
         .expect("decoder config")
         .object_type_indication
-        .0;
+        .get();
     assert_eq!(oti, 0x6B, "the legacy fixture's audio is MPEG-1 audio");
 
     let out = ts_mux_stage::mux(&Media::new(vec![audio.clone()], media.movie_timescale));
@@ -173,7 +173,7 @@ fn mpeg1_and_mpeg2_audio_map_to_0x03_and_0x04() {
         .decoder_config
         .as_mut()
         .expect("decoder config")
-        .object_type_indication = ObjectTypeIndication(0x69);
+        .object_type_indication = ObjectTypeIndication::new(0x69);
     let out = ts_mux_stage::mux(&Media::new(vec![mpeg2], media.movie_timescale));
     assert_eq!(
         pmt_entries(&out),

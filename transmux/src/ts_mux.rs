@@ -552,7 +552,7 @@ fn mpeg_audio_is_mpeg2(esds: &EsdsBox) -> bool {
         .es_descriptor
         .decoder_config
         .as_ref()
-        .map(|dc| dc.object_type_indication.0)
+        .map(|dc| dc.object_type_indication.get())
         .unwrap_or(OTI_MPEG1_AUDIO);
     oti == OTI_MPEG2_AUDIO
 }

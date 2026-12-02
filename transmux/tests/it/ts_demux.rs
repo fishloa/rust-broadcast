@@ -260,7 +260,7 @@ fn built_config_matches_ref_mp4_byte_for_byte() {
     // (streamType 0x05) — proves the config was BUILT, not echoed from the ref.
     if let CodecConfig::Aac { esds, .. } = &media.tracks[1].spec.config {
         let dc = esds.es_descriptor.decoder_config.as_ref().unwrap();
-        assert_eq!(dc.object_type_indication.0, 0x40, "OTI = MPEG-4 Audio");
+        assert_eq!(dc.object_type_indication.get(), 0x40, "OTI = MPEG-4 Audio");
         assert_eq!(dc.stream_type.0, 0x05, "streamType = AudioStream");
     }
 }
