@@ -75,8 +75,7 @@ fn target_bytes() -> u64 {
 #[test]
 fn a_big_ts_repairs_under_a_fixed_budget() {
     let target = target_bytes();
-    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
-    let _ = std::fs::create_dir_all(&dir);
+    let dir = test_fixtures::process::scratch_dir("soak-ts-fix");
     let input = dir.join("soak-ts-fix.ts");
     let written = test_harness::big_media::write_big_ts(
         &input,

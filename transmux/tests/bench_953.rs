@@ -20,7 +20,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Instant;
 
 use clap::Parser;
@@ -52,13 +52,8 @@ const SIZE_ENV: &str = "RUST_BROADCAST_BENCH_953_BYTES";
 /// Environment variable that opts into the full-size soak.
 const SOAK_ENV: &str = "RUST_BROADCAST_SOAK";
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../target/bench-953")
-        .join(name);
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("create the benchmark scratch directory");
-    dir
+fn scratch(name: &str) -> test_fixtures::process::Scratch {
+    test_fixtures::process::scratch_dir(&format!("bench-953-{name}"))
 }
 
 fn input_bytes() -> u64 {

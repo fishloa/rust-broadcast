@@ -345,32 +345,35 @@ pub fn timeouts() -> Timeouts {
 }
 
 pub fn srt_caller_config() -> SrtCallerConfig {
-    SrtCallerConfig::new(crate::bounds::SrtTimings {
-        latency: DEFAULT_LATENCY,
-        timeouts: Timeouts::new(
-            Duration::from_secs(10),
-            DEFAULT_HANDSHAKE_TIMEOUT,
-            DEFAULT_PEER_IDLE_TIMEOUT,
-            Duration::from_secs(10),
-        ),
-        cadence: DEFAULT_CADENCE,
-        mtu: 1500,
-        handshake_retransmit_after: Duration::from_micros(83_333),
-        handshake_max_retries: 12,
-        max_flow_window_size: 8192,
-        arq: srt_runtime::arq::ArqBounds {
-            receiver: srt_runtime::arq::ReceiverBounds {
-                max_tracked_window: 1 << 18,
-                max_pending_skips: 1024,
-                max_outstanding_acks: 1024,
-            },
-            sender: srt_runtime::arq::SenderBounds {
-                max_nak_seqs_per_packet: 1 << 16,
-                min_retransmit_interval: Duration::from_millis(20),
-                pacing_burst_packets: 16,
+    SrtCallerConfig::new(
+        crate::bounds::SrtTimings {
+            latency: DEFAULT_LATENCY,
+            timeouts: Timeouts::new(
+                Duration::from_secs(10),
+                DEFAULT_HANDSHAKE_TIMEOUT,
+                DEFAULT_PEER_IDLE_TIMEOUT,
+                Duration::from_secs(10),
+            ),
+            cadence: DEFAULT_CADENCE,
+            mtu: 1500,
+            handshake_retransmit_after: Duration::from_micros(83_333),
+            handshake_max_retries: 12,
+            max_flow_window_size: 8192,
+            arq: srt_runtime::arq::ArqBounds {
+                receiver: srt_runtime::arq::ReceiverBounds {
+                    max_tracked_window: 1 << 18,
+                    max_pending_skips: 1024,
+                    max_outstanding_acks: 1024,
+                },
+                sender: srt_runtime::arq::SenderBounds {
+                    max_nak_seqs_per_packet: 1 << 16,
+                    min_retransmit_interval: Duration::from_millis(20),
+                    pacing_burst_packets: 16,
+                },
             },
         },
-    })
+        broadcast_net::net::UdpOptions::new(),
+    )
 }
 
 pub fn config() -> Config {

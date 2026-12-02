@@ -34,6 +34,7 @@ pub mod ffprobe;
 pub mod fuzz;
 pub mod process;
 pub mod psi;
+pub mod scratch;
 pub mod vectors;
 
 use std::path::{Path, PathBuf};

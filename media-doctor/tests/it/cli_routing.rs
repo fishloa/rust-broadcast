@@ -66,7 +66,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 const TS_PACKET_SIZE: usize = 188;
@@ -82,20 +82,11 @@ fn read_fixture(name: &str) -> Vec<u8> {
     test_fixtures::read(&format!("ts/{name}"))
 }
 
-/// A scratch file under the workspace `target/` (already gitignored).
-pub(crate) fn scratch(name: &str, bytes: &[u8]) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/media-doctor-cli");
-    fs::create_dir_all(&dir).expect("create scratch dir");
-    // Tests run on parallel threads and several share a scratch `name` (the
-    // aligned baseline); namespace by test thread so one test's truncating
-    // write can never be read mid-write by another's `media-doctor` run.
-    let owner = std::thread::current()
-        .name()
-        .unwrap_or("main")
-        .replace("::", "-");
-    let path = dir.join(format!("{owner}-{name}"));
-    fs::write(&path, bytes).unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
-    path
+/// A scratch file in its own scratch directory, removed when it drops.
+pub(crate) fn scratch(name: &str, bytes: &[u8]) -> test_fixtures::process::ScratchFile {
+    let file = test_fixtures::process::scratch_file("media-doctor-cli", name);
+    fs::write(&file, bytes).unwrap_or_else(|e| panic!("write {}: {e}", file.display()));
+    file
 }
 
 /// Re-frame a 188-byte packet stream as `prefix + 188 + suffix`-byte records.

@@ -904,8 +904,7 @@ fn protected_segment_with_an_opaque_moof_child_matches_mp4decrypt() {
         .collect();
 
     // mp4decrypt's.
-    let dir = std::env::temp_dir().join(format!("transmux-h2-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("temp dir");
+    let dir = test_fixtures::process::scratch_dir("transmux-h2");
     let input = dir.join("protected.mp4");
     let output = dir.join("decrypted.mp4");
     std::fs::write(&input, &protected).expect("write");

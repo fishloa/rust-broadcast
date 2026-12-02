@@ -43,8 +43,7 @@ fn trunk() -> Arc<Trunk> {
 
 #[tokio::test(flavor = "current_thread")]
 async fn ts_file_playout_holds_less_than_the_budget() {
-    let dir = std::env::temp_dir().join(format!("multimux-file-memory-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let dir = test_fixtures::process::scratch_dir("multimux-file-memory");
     let path = dir.join("big.ts");
     let made = test_harness::big_media::write_big_ts(
         &path,

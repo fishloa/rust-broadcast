@@ -9,6 +9,7 @@
 - TS scrambled packets are no longer fed to the PES, SPS, key-frame and codec-signalling diagnostics, and the AVC/HEVC length-prefix check skips protected samples: neither reports a finding parsed from ciphertext (#4599).
 ### Breaking
 
+- `media-doctor` no longer depends on `dvb-stream`: `udp::bind_udp` and `udp::recv_buffer_size` call `broadcast_net::udp_bind`, and the `net` feature enables `broadcast-net/socket2` (#4664).
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `Scte35Check` is built with `Scte35Check::new(TrackerLimits)` and `WatchLimits` gains `scte35: TrackerLimits`; the open-event bound (1024) is the caller's (#4583).
 - `payload::{PayloadRegistry, PayloadValue}` (re-exports of `transmux::payload`) are deleted: import them from `transmux`.

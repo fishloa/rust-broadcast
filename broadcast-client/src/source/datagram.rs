@@ -417,7 +417,7 @@ impl Datagram {
         };
         Ok(Self {
             address: Address::Connect { host, port },
-            options: UdpOptions::default(),
+            options: config.udp.clone(),
             kind: Kind::Srt(Box::new(SrtCaller::new(config)?)),
             sends: Vec::new(),
             notices: Vec::new(),

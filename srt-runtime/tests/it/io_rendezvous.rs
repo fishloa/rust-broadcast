@@ -24,6 +24,7 @@ async fn two_rendezvous_sockets_connect_and_exchange_data() {
             srt_runtime::io::SrtSocketConfig::new(
                 crate::without_tlpktdrop(),
                 crate::io_support::io_config(),
+                broadcast_net::net::UdpOptions::new(),
             )
             .with_io(crate::io_support::io_config()),
         );
@@ -33,6 +34,7 @@ async fn two_rendezvous_sockets_connect_and_exchange_data() {
             srt_runtime::io::SrtSocketConfig::new(
                 crate::without_tlpktdrop(),
                 crate::io_support::io_config(),
+                broadcast_net::net::UdpOptions::new(),
             )
             .with_io(crate::io_support::io_config()),
         );
@@ -73,6 +75,7 @@ async fn rendezvous_without_a_peer_times_out() {
         srt_runtime::io::SrtSocketConfig::new(
             crate::handshake_config(),
             crate::io_support::io_config(),
+            broadcast_net::net::UdpOptions::new(),
         )
         .with_io(crate::io_support::io_config().with_timeouts(
             crate::io_support::SRT_TIMEOUTS.with_handshake(Duration::from_millis(600)),
@@ -107,6 +110,7 @@ async fn rendezvous_retransmits_the_wavehand_after_the_retransmit_period() {
         srt_runtime::io::SrtSocketConfig::new(
             crate::handshake_config(),
             crate::io_support::io_config(),
+            broadcast_net::net::UdpOptions::new(),
         )
         .with_io(crate::io_support::io_config()),
     ));

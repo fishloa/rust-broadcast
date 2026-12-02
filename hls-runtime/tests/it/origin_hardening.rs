@@ -12,7 +12,7 @@
 //! segment (see `fixtures/hls/cmaf-fmp4/PROVENANCE.md`). A test that needs
 //! the validator skips loudly when it is absent.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -779,13 +779,8 @@ fn validator_unavailable() -> Option<&'static str> {
         .then_some("`mediastreamvalidator` is not on PATH (Additional Tools for Xcode)")
 }
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../target/hls-runtime-validator-tmp")
-        .join(name);
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("scratch dir");
-    dir
+fn scratch(name: &str) -> test_fixtures::process::Scratch {
+    test_fixtures::process::scratch_dir(&format!("hls-runtime-validator-tmp-{name}"))
 }
 
 /// Run the validator in `dir` on `entry`; return the MUST-level (requirement

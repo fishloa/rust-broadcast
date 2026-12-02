@@ -200,11 +200,10 @@ fn webvtt_output_validates_with_ffmpeg_if_available() {
     }
     let cues = extract_cues();
     let doc = write_document(&cues);
-    let dir = std::env::temp_dir();
+    let dir = test_fixtures::process::scratch_dir("caption-convert-568");
     let vtt_path = dir.join("caption_convert_568_fixture.vtt");
     let srt_path = dir.join("caption_convert_568_fixture.srt");
     fs::write(&vtt_path, &doc).expect("write temp vtt");
-    let _ = fs::remove_file(&srt_path);
     let status = std::process::Command::new(test_fixtures::process::tool("ffmpeg"))
         .args(["-y", "-loglevel", "error", "-i"])
         .arg(&vtt_path)
@@ -217,8 +216,6 @@ fn webvtt_output_validates_with_ffmpeg_if_available() {
     );
     let srt = fs::read_to_string(&srt_path).expect("ffmpeg produced an srt");
     assert!(srt.contains("HELLO"));
-    let _ = fs::remove_file(&vtt_path);
-    let _ = fs::remove_file(&srt_path);
 }
 
 /// `X-TIMESTAMP-MAP`: the segment's MPEGTS value equals the segment's first

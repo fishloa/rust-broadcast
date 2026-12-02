@@ -1125,10 +1125,8 @@ mod tests {
     /// instead of reading as no program archives (floor `0`).
     #[tokio::test]
     async fn an_unlistable_archive_root_is_an_error_not_zero_floors() {
-        let root =
-            std::env::temp_dir().join(format!("multimux-dvr-unlistable-{}", std::process::id()));
-        let _ = std::fs::remove_file(&root);
-        let _ = std::fs::remove_dir_all(&root);
+        let scratch = test_fixtures::process::scratch_dir("multimux-dvr-unlistable");
+        let root = scratch.join("archive-root");
         std::fs::write(&root, b"not a directory").expect("file");
         let config = enabled().with_archive_root(root.to_string_lossy().into_owned());
         let result = archive_seq_floors(&config, "cam", Container::Fmp4).await;
@@ -1143,12 +1141,7 @@ mod tests {
     /// scan instead of reading as an empty archive (floor `0`).
     #[tokio::test]
     async fn an_unreadable_program_archive_is_an_error_not_a_zero_floor() {
-        let root = std::env::temp_dir().join(format!(
-            "multimux-dvr-unreadable-archive-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).expect("root");
+        let root = test_fixtures::process::scratch_dir("multimux-dvr-unreadable-archive");
         std::fs::write(root.join("cam"), b"not a directory").expect("file");
         let config = enabled().with_archive_root(root.to_string_lossy().into_owned());
         let result = archive_seq_floors(&config, "cam", Container::Fmp4).await;
@@ -1156,7 +1149,6 @@ mod tests {
             matches!(result, Err(MultimuxError::ArchiveRead { ref archive, .. }) if archive == "cam"),
             "{result:?}"
         );
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

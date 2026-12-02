@@ -1565,7 +1565,7 @@ async fn serve_with_registry_impl(
         streams.insert(route.name.clone(), (store.clone(), outputs));
         stores.push(Arc::clone(&store));
 
-        let push_handles = spawn_push_outputs(route, Arc::clone(&store), &cancel);
+        let push_handles = spawn_push_outputs(route, Arc::clone(&store), &cancel)?;
         for h in push_handles {
             supervisor_handles.push((route.name.clone(), h));
         }
@@ -1706,7 +1706,7 @@ fn spawn_push_outputs(
     route: &crate::config::Route,
     store: Arc<RouteHandle>,
     cancel: &tokio_util::sync::CancellationToken,
-) -> Vec<tokio::task::JoinHandle<()>> {
+) -> crate::Result<Vec<tokio::task::JoinHandle<()>>> {
     let mut handles = Vec::new();
     for kind in &route.outputs {
         match kind {
@@ -1714,17 +1714,20 @@ fn spawn_push_outputs(
                 url,
                 format,
                 reconnect,
+                socket,
             } => {
+                let udp = socket
+                    .to_srt_options(crate::error::ConfigField::RoutesOutputsRecvBufferBytes)?;
                 let url = url.clone();
                 let format = format.unwrap_or(crate::config::PushFormat::Ts);
                 let reconnect = reconnect
                     .clone()
                     .unwrap_or_else(crate::config::default_push_reconnect);
                 handles.push(spawn_following(&store, cancel, move |trunk, cancel| {
-                    let (url, reconnect) = (url.clone(), reconnect.clone());
+                    let (url, reconnect, udp) = (url.clone(), reconnect.clone(), udp.clone());
                     async move {
                         tracing::info!(url = %crate::redact::redact_destination(&url), "SRT push output starting");
-                        let config = crate::push::SrtTransportConfig::default();
+                        let config = crate::push::SrtTransportConfig::default().with_udp(udp);
                         crate::push::drive_push::<crate::push::SrtTransport>(
                             trunk, url, config, format, reconnect, cancel,
                         )
@@ -1784,7 +1787,7 @@ fn spawn_push_outputs(
             _ => {}
         }
     }
-    handles
+    Ok(handles)
 }
 
 /// Spawn [`follow_trunk`] for `run` on the runtime.
@@ -2003,6 +2006,7 @@ fn spawn_ingest(
             remote,
             stream_id,
             latency,
+            socket,
         } => {
             // `config.validate()` (called at the top of the serve path)
             // already enforced exactly one of `listen`/`remote` is `Some`.
@@ -2027,6 +2031,9 @@ fn spawn_ingest(
             }
             .with_stream_id(stream_id.clone())
             .with_latency(*latency)
+            .with_udp_options(
+                socket.to_srt_options(crate::error::ConfigField::RoutesInputRecvBufferBytes)?,
+            )
             .with_timeouts(timeouts)
             .with_max_pes_unit_bytes(max_pes_unit_bytes)
             .with_live_event_queue_bytes(limits.live_event_queue_bytes);
@@ -4907,6 +4914,7 @@ mod tests {
                 auth: None,
             },
             crate::config::InputSpec::Srt {
+                socket: crate::config::UdpSocketSpec::default(),
                 listen: None,
                 remote: Some(quiet_srt_addr.to_string()),
                 stream_id: None,

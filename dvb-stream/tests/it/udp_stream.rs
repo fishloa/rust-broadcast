@@ -177,19 +177,22 @@ fn check_udp_accepts_a_matching_join_and_refuses_the_rest() {
     let v4_join = MulticastJoin::new(IpAddr::V4(Ipv4Addr::new(239, 255, 42, 1)))
         .with_interface(MulticastInterface::V4(Ipv4Addr::UNSPECIFIED));
     assert!(
-        dvb_stream::udp::check_udp(bind_addr, &UdpOptions::new().with_join(v4_join)).is_ok(),
+        broadcast_net::udp_bind::check_udp(bind_addr, &UdpOptions::new().with_join(v4_join))
+            .is_ok(),
         "an IPv4 bind joining an IPv4 multicast group is accepted"
     );
 
     let v6_join = MulticastJoin::new(IpAddr::V6(Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 1)));
-    let error = dvb_stream::udp::check_udp(bind_addr, &UdpOptions::new().with_join(v6_join))
-        .expect_err("an IPv6 group cannot be joined from an IPv4 bind");
+    let error =
+        broadcast_net::udp_bind::check_udp(bind_addr, &UdpOptions::new().with_join(v6_join))
+            .expect_err("an IPv6 group cannot be joined from an IPv4 bind");
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
 
     let unicast_join = MulticastJoin::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)))
         .with_interface(MulticastInterface::V4(Ipv4Addr::UNSPECIFIED));
-    let error = dvb_stream::udp::check_udp(bind_addr, &UdpOptions::new().with_join(unicast_join))
-        .expect_err("a join group that is not multicast is refused");
+    let error =
+        broadcast_net::udp_bind::check_udp(bind_addr, &UdpOptions::new().with_join(unicast_join))
+            .expect_err("a join group that is not multicast is refused");
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
 }
 
@@ -212,7 +215,7 @@ fn udp_options_apply_the_socket_options() {
         .with_reuse_address(true);
     // Join may be refused in a sandbox with no multicast route: that is an environment limit,
     // not a failure of the option wiring, so only the Ok path asserts.
-    match dvb_stream::udp::bind_udp(SocketAddr::V4(bind_addr), &cfg) {
+    match broadcast_net::udp_bind::bind_udp(SocketAddr::V4(bind_addr), &cfg) {
         Ok(sock) => {
             let s = socket2::SockRef::from(&sock);
             let applied = s.recv_buffer_size().unwrap();

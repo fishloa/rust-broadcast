@@ -221,7 +221,7 @@ pub async fn dump_route(app: &Router, dir: &std::path::Path) {
     }
 }
 
-pub fn scratch(name: &str) -> std::path::PathBuf {
+pub fn scratch(name: &str) -> test_fixtures::process::Scratch {
     test_fixtures::process::scratch_dir(name)
 }
 

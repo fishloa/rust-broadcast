@@ -232,7 +232,8 @@ fn demux_maps_both_protected_tracks_of_a_cenc_asset() {
     );
     assert!(media.skipped.is_empty(), "no track is skipped");
 
-    let dump = std::env::temp_dir().join(format!("cenc_av_enca_{}.xml", std::process::id()));
+    let dump_scratch = test_fixtures::process::scratch_dir("cenc_av_enca");
+    let dump = dump_scratch.join("file.xml");
     match std::process::Command::new("MP4Box")
         .args([
             "-diso",
@@ -310,7 +311,8 @@ fn demux_avc_track_matches_mp4decrypt() {
         .map(|s| s.data.to_vec())
         .collect();
 
-    let out = std::env::temp_dir().join(format!("w7_dec_{}.mp4", std::process::id()));
+    let out_scratch = test_fixtures::process::scratch_dir("w7_dec");
+    let out = out_scratch.join("file.mp4");
     let key_arg = format!(
         "{}:{}",
         test_fixtures::hex_lower(&LAYOUT_KID),

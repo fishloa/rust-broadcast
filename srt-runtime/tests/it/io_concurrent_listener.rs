@@ -72,7 +72,8 @@ async fn two_concurrent_callers_do_not_cross_talk() {
                 bound_addr,
                 srt_runtime::io::SrtSocketConfig::new(
                     crate::without_tlpktdrop(),
-                    crate::io_support::io_config()
+                    crate::io_support::io_config(),
+                    broadcast_net::net::UdpOptions::new()
                 )
                 .with_io(crate::io_support::io_config())
             ),
@@ -81,7 +82,8 @@ async fn two_concurrent_callers_do_not_cross_talk() {
                 bound_addr,
                 srt_runtime::io::SrtSocketConfig::new(
                     crate::without_tlpktdrop(),
-                    crate::io_support::io_config()
+                    crate::io_support::io_config(),
+                    broadcast_net::net::UdpOptions::new()
                 )
                 .with_io(crate::io_support::io_config())
             ),

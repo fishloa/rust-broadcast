@@ -872,19 +872,9 @@ mod tests {
     use crate::route::RouteConfig;
     use crate::route::SPTS_PROGRAM_ID;
     use crate::testutil::body_string;
-    use std::path::PathBuf;
 
-    fn temp_dir() -> PathBuf {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!(
-            "multimux-catchup-output-{}-{}",
-            std::process::id(),
-            n
-        ));
-        let _ = std::fs::create_dir_all(&dir);
-        dir
+    fn fresh_scratch() -> test_fixtures::process::Scratch {
+        test_fixtures::process::scratch_dir("multimux-catchup-output")
     }
 
     /// Take every permit from the shared scan semaphore, waiting for permits
@@ -961,7 +951,7 @@ mod tests {
             .build()
             .expect("current-thread runtime");
         rt.block_on(async {
-            let tmp = temp_dir();
+            let tmp = fresh_scratch();
             let route = Arc::new(
                 RouteHandle::new(
                     RouteConfig::default()
@@ -1120,7 +1110,7 @@ mod tests {
     /// bounded wait returns a response instead of timing out).
     #[tokio::test]
     async fn all_three_catchup_scan_paths_share_the_scan_semaphore() {
-        let tmp = temp_dir();
+        let tmp = fresh_scratch();
         let route = Arc::new(
             RouteHandle::new(
                 RouteConfig::default()
@@ -1205,7 +1195,7 @@ mod tests {
 
     #[test]
     fn a_program_of_a_one_programme_input_without_a_service_id_reads_the_default_archive() {
-        let tmp = temp_dir();
+        let tmp = fresh_scratch();
         let route = RouteHandle::new(RouteConfig::default())
             .with_name("single")
             .with_dvr(dvr_config(&tmp));
@@ -1243,7 +1233,7 @@ mod tests {
     /// route.
     #[tokio::test]
     async fn a_second_program_is_read_through_the_program_query() {
-        let tmp = temp_dir();
+        let tmp = fresh_scratch();
         let route = Arc::new(mpts_route(&tmp, "mpts"));
         let second = media_plane::ProgramId::new(1);
         route.publish_new_service(SPTS_PROGRAM_ID, 0x0601);
@@ -1379,7 +1369,7 @@ mod tests {
     /// values cannot grow the route's reader map.
     #[tokio::test]
     async fn an_unknown_program_builds_no_archive_reader() {
-        let tmp = temp_dir();
+        let tmp = fresh_scratch();
         let route = Arc::new(mpts_route(&tmp, "unknown"));
         route.publish_new_service(SPTS_PROGRAM_ID, 0x0601);
         route.set_init(SPTS_PROGRAM_ID, vec![0xAA; 4]);
@@ -1413,7 +1403,7 @@ mod tests {
     /// does, rather than `404`.
     #[tokio::test]
     async fn an_archived_program_without_a_live_one_is_served_from_the_archive() {
-        let tmp = temp_dir();
+        let tmp = fresh_scratch();
         {
             let route = mpts_route(&tmp, "gone");
             route.publish_new_service(SPTS_PROGRAM_ID, 0x0601);
@@ -1455,7 +1445,7 @@ mod tests {
     /// happens to begin, not the true first archived segment.
     #[tokio::test]
     async fn catchup_playlist_straddles_archive_and_live_tail_continuously() {
-        let tmp = temp_dir();
+        let tmp = fresh_scratch();
         let route = Arc::new(
             RouteHandle::new(
                 RouteConfig::default()
@@ -1554,7 +1544,7 @@ mod tests {
 
     #[tokio::test]
     async fn window_secs_bounds_the_playlist() {
-        let tmp = temp_dir();
+        let tmp = fresh_scratch();
         let route = Arc::new(
             RouteHandle::new(
                 RouteConfig::default()
@@ -1606,7 +1596,7 @@ mod tests {
     /// be correct, not dead.)
     #[tokio::test]
     async fn catchup_playlist_claims_event_without_window_or_retention() {
-        let tmp = temp_dir();
+        let tmp = fresh_scratch();
         let dvr = DvrConfig {
             enabled: true,
             archive_root: tmp.to_string_lossy().to_string(),
@@ -1643,7 +1633,7 @@ mod tests {
 
     #[tokio::test]
     async fn catchup_playlist_omits_playlist_type_when_retention_is_active() {
-        let tmp = temp_dir();
+        let tmp = fresh_scratch();
         // `dvr_config` enables count-based retention (retention_periods:
         // 10), so leading periods (and therefore segments) can be evicted.
         let route = Arc::new(
@@ -1675,7 +1665,7 @@ mod tests {
 
     #[tokio::test]
     async fn vod_playlist_finished_period_has_endlist() {
-        let tmp = temp_dir();
+        let tmp = fresh_scratch();
         let route = Arc::new(
             RouteHandle::new(
                 RouteConfig::default()
@@ -1752,7 +1742,7 @@ mod tests {
     /// `0` means "no bound" (the head only grows, so EVENT is accurate).
     #[tokio::test]
     async fn window_secs_without_retention_controls_the_event_claim() {
-        let tmp = temp_dir();
+        let tmp = fresh_scratch();
         let dvr = DvrConfig {
             enabled: true,
             archive_root: tmp.to_string_lossy().to_string(),
@@ -1817,7 +1807,7 @@ mod tests {
     /// 404, not an empty 200.
     #[tokio::test]
     async fn an_init_request_for_a_period_without_an_init_is_404() {
-        let tmp = temp_dir();
+        let tmp = fresh_scratch();
         crate::testutil::record_archive_run(&tmp, "no-init", Container::Fmp4, 0, &[(1, 0x11)]);
         crate::testutil::record_archive_run(&tmp, "ts-init", Container::MpegTs, 0, &[(1, 0x11)]);
         let route_for = |name: &str, container: Container| {
@@ -1869,7 +1859,7 @@ mod tests {
     /// process-global cache this replaces stayed resident).
     #[test]
     fn a_dropped_route_releases_its_archive_reader() {
-        let tmp = temp_dir();
+        let tmp = fresh_scratch();
         crate::testutil::record_archive_run(&tmp, "cam", Container::Fmp4, 0, &[(1, 0x11)]);
         let route = RouteHandle::new(RouteConfig::default())
             .with_name("cam")
@@ -1909,7 +1899,7 @@ mod tests {
         assert_eq!(container_ext(Container::MpegTs), "ts");
         assert_eq!(container_ext(Container::Fmp4), "m4s");
 
-        let tmp = temp_dir();
+        let tmp = fresh_scratch();
         let route = Arc::new(
             RouteHandle::new(
                 RouteConfig::default()
@@ -1947,7 +1937,7 @@ mod tests {
     /// `#EXT-X-MAP` with an empty or invented URI.
     #[tokio::test]
     async fn a_ts_route_advertises_no_init_map() {
-        let tmp = temp_dir();
+        let tmp = fresh_scratch();
         crate::testutil::record_archive_run(&tmp, "ts-map", Container::MpegTs, 0, &[(1, 0x11)]);
         let route = Arc::new(
             RouteHandle::new(
@@ -1993,7 +1983,7 @@ mod tests {
     /// `catchup/init-p{N}.mp4` for it, and a TS archive names none.
     #[tokio::test]
     async fn a_vod_playlist_maps_only_an_archive_that_keeps_an_init() {
-        let tmp = temp_dir();
+        let tmp = fresh_scratch();
         crate::testutil::record_archive_run(&tmp, "vod-map", Container::Fmp4, 0, &[(1, 0x11)]);
         crate::testutil::record_archive_run(&tmp, "vod-ts", Container::MpegTs, 0, &[(1, 0x11)]);
         let route_for = |name: &str, container: Container| {
@@ -2067,7 +2057,7 @@ mod tests {
 
     #[tokio::test]
     async fn vod_playlist_unknown_period_is_404() {
-        let tmp = temp_dir();
+        let tmp = fresh_scratch();
         let route = Arc::new(
             RouteHandle::new(
                 RouteConfig::default()
@@ -2108,7 +2098,7 @@ mod tests {
     /// `p01` and `p+1` are no period, though `u32::from_str` reads both as 1.
     #[tokio::test]
     async fn a_vod_period_name_must_be_canonical_decimal() {
-        let tmp = temp_dir();
+        let tmp = fresh_scratch();
         crate::testutil::record_archive_run(&tmp, "canon", Container::Fmp4, 0, &[(1, 0x11)]);
         let route = archive_route(&tmp, "canon");
         for name in ["p1.m3u8", "p0.m3u8"] {
@@ -2137,7 +2127,7 @@ mod tests {
     /// closes it before the next segment arrives).
     #[tokio::test]
     async fn a_period_closed_by_endlist_is_vod_before_the_next_period_has_a_segment() {
-        let tmp = temp_dir();
+        let tmp = fresh_scratch();
         crate::testutil::record_archive_run(&tmp, "closed", Container::Fmp4, 0, &[(1, 0x11)]);
         let playlist = tmp.join("closed").join("p0.m3u8");
         let mut text = std::fs::read_to_string(&playlist).expect("playlist");
@@ -2160,8 +2150,8 @@ mod tests {
 
     const MANY_PERIODS: u32 = 14;
 
-    fn many_period_route(tag: &str) -> (PathBuf, Arc<RouteHandle>) {
-        let tmp = temp_dir();
+    fn many_period_route(tag: &str) -> (test_fixtures::process::Scratch, Arc<RouteHandle>) {
+        let tmp = fresh_scratch();
         for seq in 1..=MANY_PERIODS {
             crate::testutil::record_archive_run(&tmp, tag, Container::Fmp4, 0, &[(seq, 0x11)]);
         }
@@ -2260,8 +2250,8 @@ mod tests {
         }
     }
 
-    fn long_archive_route(tag: &str) -> (PathBuf, Arc<RouteHandle>) {
-        let tmp = temp_dir();
+    fn long_archive_route(tag: &str) -> (test_fixtures::process::Scratch, Arc<RouteHandle>) {
+        let tmp = fresh_scratch();
         for period in 0..STREAM_PERIODS {
             let first = period * STREAM_PER_PERIOD + 1;
             let segments: Vec<(u32, u8)> = (first..first + STREAM_PER_PERIOD)
@@ -2341,7 +2331,7 @@ mod tests {
     /// exactly as the whole-archive sort listed them.
     #[tokio::test]
     async fn periods_out_of_sequence_order_are_listed_in_sequence_order() {
-        let tmp = temp_dir();
+        let tmp = fresh_scratch();
         for first in [11u32, 1, 6] {
             let segments: Vec<(u32, u8)> = (first..first + 5).map(|seq| (seq, 0x11)).collect();
             crate::testutil::record_archive_run(
@@ -2420,7 +2410,7 @@ mod tests {
     /// with the rest of its period.
     #[tokio::test]
     async fn a_period_with_an_untimed_segment_is_served_whole() {
-        let tmp = temp_dir();
+        let tmp = fresh_scratch();
         crate::testutil::record_archive_run(
             &tmp,
             "untimed",
@@ -2484,7 +2474,7 @@ mod tests {
     /// the merge and served the old run's bytes for a reused number).
     #[tokio::test]
     async fn reconnect_keeps_archive_and_live_tail_in_one_numbering() {
-        let tmp = temp_dir();
+        let tmp = fresh_scratch();
         let route = Arc::new(
             RouteHandle::new(
                 RouteConfig::default()
@@ -2611,7 +2601,7 @@ mod tests {
     /// above the archive" (it holds 1..=2), so the tail vanishes.
     #[tokio::test]
     async fn the_unarchived_live_tail_is_offset_mapped_after_a_reconnect() {
-        let tmp = temp_dir();
+        let tmp = fresh_scratch();
         let route = Arc::new(
             RouteHandle::new(
                 RouteConfig::default()
@@ -2750,7 +2740,7 @@ mod tests {
     /// a `404`, and never the live tail.
     #[tokio::test]
     async fn a_damaged_period_does_not_hide_the_live_tail() {
-        let tmp = temp_dir();
+        let tmp = fresh_scratch();
         let boxes = |kinds: [&[u8; 4]; 2], fill: u8| {
             let mut bytes = Vec::new();
             for kind in kinds {
@@ -2836,7 +2826,7 @@ mod tests {
     /// for its init and its VOD playlist; only an absent period is a `404`.
     #[tokio::test]
     async fn an_unreadable_period_is_a_500_never_a_404() {
-        let tmp = temp_dir();
+        let tmp = fresh_scratch();
         crate::testutil::record_archive_run(&tmp, "broken", Container::Fmp4, 0, &[(1, 0x11)]);
         std::fs::write(tmp.join("broken").join("p0.m3u8"), b"garbage").expect("corrupt");
         let route = archive_route(&tmp, "broken");
@@ -2926,7 +2916,7 @@ mod tests {
         let mut init_b = init_a.clone();
         init_b.extend_from_slice(&[0, 0, 0, 8, b'f', b'r', b'e', b'e']);
 
-        let tmp = temp_dir();
+        let tmp = fresh_scratch();
         let route = Arc::new(
             RouteHandle::new(
                 RouteConfig::default()
@@ -3019,7 +3009,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_segment_closed_under_the_old_init_is_archived_with_the_old_init() {
-        let root = temp_dir();
+        let root = fresh_scratch();
         let route = Arc::new(
             RouteHandle::new(
                 RouteConfig::default()
@@ -3056,7 +3046,7 @@ mod tests {
 
     #[tokio::test]
     async fn segments_closed_before_a_source_reconnect_are_archived() {
-        let root = temp_dir();
+        let root = fresh_scratch();
         let route = Arc::new(
             RouteHandle::new(
                 RouteConfig::default()
@@ -3099,7 +3089,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_archive_timeline_does_not_go_backwards_across_a_source_reconnect() {
-        let root = temp_dir();
+        let root = fresh_scratch();
         let route = Arc::new(
             RouteHandle::new(
                 RouteConfig::default()

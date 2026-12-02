@@ -66,10 +66,6 @@ dash-runtime      = { path = "../dash-runtime", version = "0.7.0", features = ["
 # the post-establishment stall decision; the demuxer stays `ts_program`.
 broadcast-client  = { path = "../broadcast-client", version = "0.8.0" }
 buffering-runtime = { path = "../buffering-runtime", version = "0.5.0", default-features = false, features = ["std"] }
-# The workspace's single UDP bind (`dvb_stream::udp::bind_standard`): the
-# `SO_REUSEADDR`/`SO_REUSEPORT`/`SO_RCVBUF`/multicast-join option list lives
-# there, not in each UDP-family ingest source.
-dvb-stream        = { path = "../dvb-stream",     version = "0.11.0", features = ["udp"] }
 # Needed directly (not just via hls-runtime/transmux) by `source::hls_pull`
 # to recover `TrackSpec`s from a pulled stream's init segment via
 # `Mp4Demux::unpackage` (the `Unpackage` trait) — issue #663 P3c.
@@ -80,7 +76,7 @@ dvb-stream        = { path = "../dvb-stream",     version = "0.11.0", features =
 # that floor, tracking the current published line; same caret bucket, so it
 # is not an epoch change.
 broadcast-common  = { path = "../broadcast-common", version = "14.0.0", features = ["lang", "base64"] }
-broadcast-net = { path = "../broadcast-net", version = "0.1.0" }
+broadcast-net = { path = "../broadcast-net", version = "0.1.0", features = ["socket2"] }
 broadcast-core = { path = "../broadcast-core", version = "0.1.0" }
 # The media-plane ingress traits this crate's sources port onto (plan step
 # 5a): `Dialer`/`Listener`/`IngestSession`/`IngestDriver`/`ListenDriver`, and
@@ -330,7 +326,7 @@ multimux         = { path = ".", features = ["test-seams"] }
 # `socket2` sockets in the test hosts (`SockRef::recv_buffer_size` so
 # `udp_bind.rs` can prove the requested `SO_RCVBUF` was APPLIED, `SockRef` for
 # the rtmp read-failure harness, `Socket::new` for the RTSP push bounds).
-# The library's own UDP bind lives in `dvb_stream::udp::bind_standard`. Needs
+# The library's own UDP bind lives in `broadcast_net::udp_bind::bind_udp`. Needs
 # `all` for the option getters/setters (`set_reuse_port` is non-default).
 socket2          = { workspace = true, features = ["all"] }
 # `ProgramId` for the SPTS program in `multimux/tests/it/origin_gzip.rs` (already a

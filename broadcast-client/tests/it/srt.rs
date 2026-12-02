@@ -72,6 +72,28 @@ fn the_srt_caller_asks_the_host_to_connect_to_its_host_and_port() {
     assert_eq!(port, 9100);
 }
 
+/// The caller's configured socket options ride the `UdpConnect` action to the
+/// host, which applies them to the socket it opens.
+#[test]
+fn the_srt_callers_socket_options_reach_the_connect_action() {
+    let requested = std::num::NonZeroU32::new(4_194_304).unwrap();
+    let options = broadcast_net::net::UdpOptions::new().with_recv_buffer_bytes(requested);
+    let expected = options.clone();
+    let mut session = Session::open(
+        Url::parse("srt://stream.example.test:9100").unwrap(),
+        cfg(|c| c.srt.udp = options),
+        stamp(0),
+    )
+    .unwrap();
+    let mut found = None;
+    while let Some(a) = session.poll(stamp(0)) {
+        if let broadcast_client::Action::UdpConnect { options, .. } = a {
+            found = Some(options);
+        }
+    }
+    assert_eq!(found.expect("a UdpConnect"), expected);
+}
+
 fn stream(sim: &mut SrtSim, ts: &[u8], per: usize) {
     for d in ts_datagrams(ts, per) {
         sim.send_data(&d);

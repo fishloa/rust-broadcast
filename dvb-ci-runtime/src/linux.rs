@@ -651,22 +651,16 @@ mod tests {
     /// wrapped in a test-defined `CiDataDevice` (flagged in review as not
     /// biting), opening the FIFO through `LinuxCiDataDevice::open_path`
     /// drives the actual production `open`/`read` code under test.
-    fn make_fifo() -> std::path::PathBuf {
-        let path = std::env::temp_dir().join(format!(
-            "dvb-ci-runtime-c1-1066-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("system clock before UNIX_EPOCH")
-                .as_nanos()
-        ));
+    fn make_fifo() -> (test_fixtures::process::Scratch, std::path::PathBuf) {
+        let scratch = test_fixtures::process::scratch_dir("dvb-ci-runtime-c1-1066");
+        let path = scratch.join("fifo");
         rustix::fs::mkfifoat(
             rustix::fs::CWD,
             &path,
             rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
         )
         .expect("mkfifoat failed");
-        path
+        (scratch, path)
     }
 
     /// #1066: `open_path` must open `O_NONBLOCK`, so an empty read
@@ -692,7 +686,7 @@ mod tests {
     /// push.
     #[test]
     fn read_on_empty_device_returns_immediately_not_blocking() {
-        let path = make_fifo();
+        let (_scratch, path) = make_fifo();
         let mut dev = LinuxCiDataDevice::open_path(&path, TEST_TIMINGS).expect("open_path");
         let mut writer = OpenOptions::new()
             .write(true)
@@ -762,8 +756,6 @@ mod tests {
             .expect("empty-again read did not return promptly (blocked past 1s)")
             .expect("read must not error");
         assert_eq!(n2, 0, "device must read 0 again once drained");
-
-        let _ = std::fs::remove_file(&path);
     }
 
     /// A packet of recognisable bytes.
@@ -802,7 +794,7 @@ mod tests {
     /// call must come back promptly.
     #[test]
     fn split_read_side_is_nonblocking_and_a_drain_loop_terminates() {
-        let path = make_fifo();
+        let (_scratch, path) = make_fifo();
         // The open itself is bounded too: a blocking read-only open of a FIFO
         // with no writer yet sleeps, which is the same hang in another place.
         let open_path = path.clone();
@@ -837,7 +829,6 @@ mod tests {
             },
         );
         assert_eq!(drained, vec![packet(0xA1), packet(0xB2)]);
-        let _ = std::fs::remove_file(&path);
     }
 
     /// The control that proves the mock is blocking-faithful and the test
@@ -846,7 +837,7 @@ mod tests {
     /// blocks on the empty read instead of returning 0.
     #[test]
     fn split_with_a_blocking_read_fd_would_hang_the_drain_loop() {
-        let path = make_fifo();
+        let (_scratch, path) = make_fifo();
         // Open the write end first (O_RDWR on a FIFO never blocks) so the
         // blocking read-only open below finds a writer instead of waiting.
         let write = OpenOptions::new()
@@ -882,14 +873,13 @@ mod tests {
         // Unblock the reader thread so the process can exit cleanly.
         let mut unblock = unblock;
         let _ = unblock.write_all(&packet(0xD4));
-        let _ = std::fs::remove_file(&path);
     }
 
     /// `open` falls back to the split open when `O_RDWR` fails with `EINVAL` -
     /// and the fallback device really works (loopback through the FIFO).
     #[test]
     fn open_falls_back_to_split_on_einval_only() {
-        let path = make_fifo();
+        let (_scratch, path) = make_fifo();
         let mut dev = LinuxCiDataDevice::open_with(&path, TEST_TIMINGS, |_| {
             Err(io::Error::from_raw_os_error(Errno::INVAL.raw_os_error()))
         })
@@ -924,33 +914,25 @@ mod tests {
             .expect_err("a non-EINVAL open error must propagate");
             assert_eq!(DeviceOpError::errno_of(&err), Some(errno));
         }
-        let _ = std::fs::remove_file(&path);
     }
 
     /// When `O_RDWR` works (the common case) `open_with` keeps the duplex fd.
     #[test]
     fn open_keeps_the_duplex_fd_when_rdwr_works() {
-        let path = make_fifo();
+        let (_scratch, path) = make_fifo();
         let dev = LinuxCiDataDevice::open_with(&path, TEST_TIMINGS, |p| {
             LinuxCiDataDevice::open_path(p, TEST_TIMINGS)
         })
         .expect("duplex open");
         assert!(matches!(dev.io, CiEndpoints::Duplex(_)));
-        let _ = std::fs::remove_file(&path);
     }
 
     /// A failing device operation names the operation, the device and the
     /// errno, keeps the original `ErrorKind`, and still answers the errno.
     #[test]
     fn device_errors_carry_operation_device_and_errno() {
-        let path = std::env::temp_dir().join(format!(
-            "dvb-ci-runtime-h1-ctx-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("system clock before UNIX_EPOCH")
-                .as_nanos()
-        ));
+        let scratch = test_fixtures::process::scratch_dir("dvb-ci-runtime-h1-ctx");
+        let path = scratch.join("file");
         // A read-only regular file: writing to it fails (EBADF on Linux).
         std::fs::write(&path, b"x").expect("stage file");
         let file = OpenOptions::new()
@@ -976,7 +958,6 @@ mod tests {
             err.kind(),
             io::Error::from_raw_os_error(Errno::BADF.raw_os_error()).kind()
         );
-        let _ = std::fs::remove_file(&path);
     }
 
     /// r10-W-2: a kernel frame that exactly fills [`MAX_CA_FRAME`] must be
@@ -985,14 +966,8 @@ mod tests {
     /// without needing real CI hardware.
     #[test]
     fn read_rejects_a_frame_that_fills_the_scratch_buffer() {
-        let path = std::env::temp_dir().join(format!(
-            "dvb-ci-runtime-w2-fullframe-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("system clock before UNIX_EPOCH")
-                .as_nanos()
-        ));
+        let scratch = test_fixtures::process::scratch_dir("dvb-ci-runtime-w2-fullframe");
+        let path = scratch.join("file");
         std::fs::write(&path, vec![0xAAu8; MAX_CA_FRAME]).expect("stage a MAX_CA_FRAME-byte file");
         let file = OpenOptions::new()
             .read(true)
@@ -1005,7 +980,6 @@ mod tests {
             .read(&mut buf)
             .expect_err("a full-buffer read must error");
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-        let _ = std::fs::remove_file(&path);
     }
 
     /// REVIEW (failing): r10-W-2 sized the scratch frame so no legal TPDU is
@@ -1015,14 +989,8 @@ mod tests {
     /// exact failure r10-W-2 set out to remove.
     #[test]
     fn read_does_not_silently_truncate_a_tpdu_larger_than_the_callers_buffer() {
-        let path = std::env::temp_dir().join(format!(
-            "dvb-ci-runtime-review-trunc-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("system clock before UNIX_EPOCH")
-                .as_nanos()
-        ));
+        let scratch = test_fixtures::process::scratch_dir("dvb-ci-runtime-review-trunc");
+        let path = scratch.join("file");
         let mut frame = vec![0x00, 0x01];
         frame.extend(std::iter::repeat_n(0xAB, 5000));
         std::fs::write(&path, &frame).expect("stage a 5000-byte TPDU frame");
@@ -1034,7 +1002,6 @@ mod tests {
         let mut dev = LinuxCaDevice::from_file(file, 0, TEST_RESET_SETTLE);
         let mut buf = [0u8; 4096]; // a caller buffer smaller than the TPDU
         let r = dev.read(&mut buf);
-        let _ = std::fs::remove_file(&path);
         assert!(
             r.is_err(),
             "a 5000-byte TPDU read into a 4096-byte buffer must not be returned as Ok({:?})",
@@ -1050,7 +1017,7 @@ mod tests {
     /// at once leave a torn packet behind.
     #[test]
     fn duplex_write_never_leaves_a_partial_ts_packet_in_the_device() {
-        let path = make_fifo();
+        let (_scratch, path) = make_fifo();
         let mut dev = LinuxCiDataDevice::open_path(&path, TEST_TIMINGS).expect("open_path");
         let mut reader = OpenOptions::new()
             .read(true)
@@ -1069,7 +1036,6 @@ mod tests {
                 Err(e) => panic!("{e}"),
             }
         }
-        let _ = std::fs::remove_file(&path);
         assert_eq!(
             got.len() % TS_PACKET_SIZE,
             0,
@@ -1081,14 +1047,8 @@ mod tests {
     /// Sanity: an ordinary short frame still reads through unaffected.
     #[test]
     fn read_still_returns_short_frames_normally() {
-        let path = std::env::temp_dir().join(format!(
-            "dvb-ci-runtime-w2-shortframe-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("system clock before UNIX_EPOCH")
-                .as_nanos()
-        ));
+        let scratch = test_fixtures::process::scratch_dir("dvb-ci-runtime-w2-shortframe");
+        let path = scratch.join("file");
         // link header (slot, connection_id) + a 3-byte "TPDU".
         std::fs::write(&path, [0x00, 0x01, 0xDE, 0xAD, 0xBE]).expect("stage a short file");
         let file = OpenOptions::new()
@@ -1101,7 +1061,6 @@ mod tests {
         let n = dev.read(&mut buf).expect("short read must succeed");
         assert_eq!(n, 3);
         assert_eq!(&buf[..3], &[0xDE, 0xAD, 0xBE]);
-        let _ = std::fs::remove_file(&path);
     }
 
     /// r10-W-3: `CA_GET_SLOT_INFO` returning `ENOTTY` (the driver — or, here,
@@ -1113,14 +1072,8 @@ mod tests {
     /// `libc::ioctl` call and its errno branch, not a mocked one.
     #[test]
     fn slot_info_falls_back_on_enotty() {
-        let path = std::env::temp_dir().join(format!(
-            "dvb-ci-runtime-w3-slotinfo-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("system clock before UNIX_EPOCH")
-                .as_nanos()
-        ));
+        let scratch = test_fixtures::process::scratch_dir("dvb-ci-runtime-w3-slotinfo");
+        let path = scratch.join("file");
         let file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -1133,7 +1086,6 @@ mod tests {
         assert_eq!(info.num, 3);
         assert!(info.module_present);
         assert!(info.module_ready);
-        let _ = std::fs::remove_file(&path);
     }
     fn poll_file(file: &File, timeout: Duration) -> io::Result<bool> {
         poll_readable(file, timeout)
@@ -1143,7 +1095,7 @@ mod tests {
     /// after about that long; with data it reports `true` immediately.
     #[test]
     fn poll_readable_reports_data_and_honours_the_timeout() {
-        let path = make_fifo();
+        let (_scratch, path) = make_fifo();
         let mut dev = LinuxCiDataDevice::open_path(&path, TEST_TIMINGS).expect("open_path");
         let mut writer = OpenOptions::new().write(true).open(&path).expect("writer");
 
@@ -1167,27 +1119,24 @@ mod tests {
             start.elapsed() < Duration::from_secs(4),
             "must return as soon as readable"
         );
-
-        let _ = std::fs::remove_file(&path);
     }
 
     /// A zero timeout never blocks.
     #[test]
     fn poll_readable_zero_timeout_does_not_block() {
-        let path = make_fifo();
+        let (_scratch, path) = make_fifo();
         let mut dev = LinuxCiDataDevice::open_path(&path, TEST_TIMINGS).expect("open_path");
         let _writer = OpenOptions::new().write(true).open(&path).expect("writer");
         let start = std::time::Instant::now();
         assert!(!dev.poll(Duration::ZERO).unwrap());
         assert!(start.elapsed() < Duration::from_millis(500));
-        let _ = std::fs::remove_file(&path);
     }
 
     /// Sub-millisecond timeouts used to truncate to `poll(.., 0)` (returning
     /// at once); they must now sleep their true duration and never error.
     #[test]
     fn poll_readable_sub_millisecond_timeout_keeps_its_duration() {
-        let path = make_fifo();
+        let (_scratch, path) = make_fifo();
         let mut dev = LinuxCiDataDevice::open_path(&path, TEST_TIMINGS).expect("open_path");
         let _writer = OpenOptions::new().write(true).open(&path).expect("writer");
         let start = std::time::Instant::now();
@@ -1197,7 +1146,6 @@ mod tests {
             "a 300 us timeout was truncated: returned after {:?}",
             start.elapsed()
         );
-        let _ = std::fs::remove_file(&path);
     }
 
     /// Hang-up without data (writer closed) is not "readable" for this API:
@@ -1208,7 +1156,7 @@ mod tests {
     /// there (otherwise the assertion would be vacuous).
     #[test]
     fn poll_readable_ignores_hangup_without_data() {
-        let path = make_fifo();
+        let (_scratch, path) = make_fifo();
         let reader = OpenOptions::new()
             .read(true)
             .custom_flags(O_NONBLOCK)
@@ -1231,7 +1179,6 @@ mod tests {
         );
 
         assert!(!poll_file(&reader, Duration::from_millis(50)).unwrap());
-        let _ = std::fs::remove_file(&path);
     }
 
     /// Our `CaSlotInfo` must match the kernel's `struct ca_slot_info`

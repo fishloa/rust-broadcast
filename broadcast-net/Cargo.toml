@@ -25,6 +25,8 @@ serde = ["dep:serde", "broadcast-core/serde"]
 http-date = ["std", "dep:jiff"]
 # `url_ref`: guarded RFC 3986 reference resolution over `url::Url::join`.
 url = ["dep:url"]
+# `udp_bind`: applies a `UdpOptions` to a real socket (`socket2`).
+socket2 = ["std", "dep:socket2", "dep:tracing"]
 # `ByteSpan` conversions to and from `broadcast_hls::ByteRange`.
 hls = ["dep:broadcast-hls"]
 # `ByteSpan` conversions to and from `broadcast_dash::ByteRange`.
@@ -37,6 +39,8 @@ broadcast-dash   = { path = "../broadcast-dash", version = "0.3.0", optional = t
 jiff      = { version = "1", default-features = false, optional = true }
 url       = { version = "2", default-features = false, optional = true }
 thiserror = { version = "2", default-features = false }
+socket2   = { workspace = true, optional = true, features = ["all"] }
+tracing   = { version = "0.1", optional = true }
 serde     = { version = "1", optional = true, default-features = false, features = ["derive", "alloc"] }
 
 [dev-dependencies]

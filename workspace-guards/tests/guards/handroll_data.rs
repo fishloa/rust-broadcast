@@ -171,7 +171,7 @@ pub const LINE_PATTERNS: &[Lines] = &[
             ("sleep(", "sleep-based wait"),
             (
                 "UdpSocket::bind(",
-                "UDP binds go through `udp::bind_udp` (socket2)",
+                "UDP binds go through `udp_bind::bind_udp` (socket2)",
             ),
             (
                 "render_prometheus",

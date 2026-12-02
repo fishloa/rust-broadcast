@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use crate::support::{cleanup, temp_dir};
+use crate::support::scratch;
 
 fn closed(dir: &std::path::Path, playlist: &str) -> bool {
     std::fs::read_to_string(dir.join(playlist)).is_ok_and(|text| text.contains("#EXT-X-ENDLIST"))
@@ -58,7 +58,7 @@ fn archive_playlists_pass_mediastreamvalidator() {
         return;
     }
 
-    let ts = crate::real_dvbt::record_into(temp_dir("oracle-ts"));
+    let ts = crate::real_dvbt::record_into(scratch("oracle-ts"));
     let dir = ts.root.join("cam");
     for period in ts
         .scan
@@ -72,9 +72,8 @@ fn archive_playlists_pass_mediastreamvalidator() {
             validate(&dir, &playlist);
         }
     }
-    cleanup(&ts.root);
 
-    let fmp4 = crate::fmp4::record_into(temp_dir("oracle-fmp4"));
+    let fmp4 = crate::fmp4::record_into(scratch("oracle-fmp4"));
     let dir = fmp4.root.join("cam");
     for period in &fmp4.periods {
         let playlist = format!("p{period}.m3u8");
@@ -82,5 +81,4 @@ fn archive_playlists_pass_mediastreamvalidator() {
             validate(&dir, &playlist);
         }
     }
-    cleanup(&fmp4.root);
 }

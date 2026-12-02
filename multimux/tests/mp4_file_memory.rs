@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -79,10 +79,8 @@ fn trunk() -> Arc<Trunk> {
     trunk_with(RING)
 }
 
-fn scratch() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("multimux-mp4-memory-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("create scratch dir");
-    dir
+fn scratch() -> test_fixtures::process::Scratch {
+    test_fixtures::process::scratch_dir("multimux-mp4-memory")
 }
 
 /// Play `path` through the real reader, draining the trunk concurrently, and
@@ -349,6 +347,4 @@ async fn mp4_file_playout_holds_less_than_the_budget() {
         "serving an 8 GiB MP4 as LL-HLS held {served} live bytes, over the {BUDGET} budget"
     );
     server.abort();
-
-    let _ = std::fs::remove_dir_all(&dir);
 }

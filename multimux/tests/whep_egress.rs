@@ -318,8 +318,7 @@ async fn admin_added_route_starts_its_whep_listener() {
             },
         ));
 
-    let dir = std::env::temp_dir().join(format!("multimux-admin-whep-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("temp dir");
+    let dir = test_fixtures::process::scratch_dir("multimux-admin-whep");
     let cfg_path = dir.join("config.json");
     std::fs::write(
         &cfg_path,
@@ -409,7 +408,6 @@ async fn admin_added_route_starts_its_whep_listener() {
     }
 
     server.abort();
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// An `"instant"` `Custom` input scheme: announces one program and queues a

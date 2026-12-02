@@ -19,7 +19,7 @@
 
 use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use test_fixtures::process::tool_available;
 
@@ -122,10 +122,8 @@ fn mux_retargeted(name: &str, rate: u32) -> Vec<u8> {
 // ── External-tool oracle ────────────────────────────────────────────────────
 
 /// A unique temp file path (no `tempfile` dependency in this crate's dev-deps).
-fn temp_path(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("transmux-srat-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("create temp dir");
-    dir.join(name)
+fn temp_path(name: &str) -> test_fixtures::process::ScratchFile {
+    test_fixtures::process::scratch_file("transmux-srat", name)
 }
 
 /// `ffprobe -show_entries stream=sample_rate` for the first audio stream.

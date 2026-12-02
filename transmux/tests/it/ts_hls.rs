@@ -417,8 +417,7 @@ fn concatenated_segments_pass_tsanalyze_and_ffmpeg() {
     let out = package(&ir, 1);
     assert!(out.segments.len() > 1, "need multiple segments");
 
-    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/ts-hls-oracle");
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = test_fixtures::process::scratch_dir("ts-hls-oracle");
     let mut concat: Vec<u8> = Vec::new();
     for s in &out.segments {
         concat.extend_from_slice(s);

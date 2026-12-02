@@ -141,6 +141,34 @@ bounds)` takes the parser `Limits` and a `ClientBounds`;
 crate's changelog names the new fields and the number the old constant held,
 which is what `multimux::client_defaults` now passes.
 
+### SRT and UDP socket options
+
+`srt-runtime`'s tokio adapter creates its sockets from the `UdpOptions` in the
+config, so a deployment can size the kernel receive buffer. The applier that
+used to live in `dvb-stream` moved down to `broadcast-net` (feature `socket2`)
+so `srt-runtime` can use it without a dependency on `dvb-stream`.
+
+```rust
+// before
+let config = SrtSocketConfig::new(handshake, io);
+let socket = dvb_stream::udp::bind_udp(addr, &options)?;
+let granted = dvb_stream::udp::recv_buffer_size(&socket)?;
+let caller = SrtCallerConfig::new(timings);
+
+// after
+let config = SrtSocketConfig::new(handshake, io, options.clone());
+let socket = broadcast_net::udp_bind::bind_udp(addr, &options)?;
+let granted = broadcast_net::udp_bind::recv_buffer_size(&socket)?;
+let caller = SrtCallerConfig::new(timings, options);
+let granted = listener.recv_buffer_size()?; // SrtSocket has it too
+```
+
+Pass `UdpOptions::new()` to keep the system's defaults. In `multimux`, an
+`srt` input and an `srt_push` output take the keys
+(`recv_buffer_bytes`, `reuse_address`, `reuse_port`) beside their other
+fields; a config that omits them behaves as before. `media-doctor` no longer
+depends on `dvb-stream`.
+
 ## 2. `ParseWith` for structures that need a bound
 
 A structure whose work or nesting the caller must bound implements

@@ -1056,10 +1056,8 @@ async fn validator_must_findings(
     use std::fs;
     use std::time::Duration;
 
-    let scratch = std::env::temp_dir().join(format!(
-        "split-audio-validator-{}-{audio_renditions}",
-        std::process::id()
-    ));
+    let scratch =
+        test_fixtures::process::scratch_dir(&format!("split-audio-validator-{audio_renditions}"));
     let _ = fs::remove_dir_all(&scratch);
     fs::create_dir_all(scratch.join("audio")).expect("scratch");
 

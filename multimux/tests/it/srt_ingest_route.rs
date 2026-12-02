@@ -29,6 +29,7 @@ fn config(bind: SocketAddr, srt_listen: SocketAddr) -> Config {
             damage_policy: Default::default(),
             name: "cam".to_string(),
             input: InputSpec::Srt {
+                socket: multimux::config::UdpSocketSpec::default(),
                 listen: Some(srt_listen.to_string()),
                 remote: None,
                 stream_id: None,
@@ -87,8 +88,15 @@ async fn an_srt_listener_route_serves_a_published_stream() {
         let cfg = multimux::client_defaults::srt_handshake_config();
         let mut sock = None;
         for _ in 0..400 {
-            match SrtSocket::connect(srt_addr, SrtSocketConfig::new(cfg.clone(), srt_io_config()))
-                .await
+            match SrtSocket::connect(
+                srt_addr,
+                SrtSocketConfig::new(
+                    cfg.clone(),
+                    srt_io_config(),
+                    broadcast_net::net::UdpOptions::new(),
+                ),
+            )
+            .await
             {
                 Ok(s) => {
                     sock = Some(s);

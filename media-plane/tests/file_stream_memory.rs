@@ -80,13 +80,8 @@ fn target_bytes() -> u64 {
     }
 }
 
-fn temp_dir(tag: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "media-plane-file-stream-{}-{tag}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).expect("create temp dir");
-    dir
+fn fresh_scratch(tag: &str) -> test_fixtures::process::Scratch {
+    test_fixtures::process::scratch_dir(&format!("media-plane-file-stream-{tag}"))
 }
 
 /// Play `path` for `passes` passes, reading `CHUNK` bytes at a time and
@@ -170,7 +165,7 @@ fn run(name: &str, extension: &str, container: StreamContainer, source: &str) {
     let _serial = PEAK_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let dir = temp_dir(name);
+    let dir = fresh_scratch(name);
     let path = dir.join(format!("big.{extension}"));
     let target = target_bytes();
     let made = match container {

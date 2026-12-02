@@ -12,7 +12,7 @@ use dvr_runtime::{ArchiveContainer, ArchiveName, RecorderFeed};
 use media_plane::ids::SegmentSeq;
 use media_plane::trunk::{SegmentEntry, Trunk};
 
-use crate::support::{cleanup, config, periods, temp_dir};
+use crate::support::{config, periods, scratch};
 
 const CAPACITY: usize = 4;
 
@@ -76,7 +76,7 @@ fn names(events: &[LifecycleEvent]) -> Vec<&'static str> {
 /// the start once the lock is free is reported once.
 #[test]
 fn a_locked_directory_waits_and_a_later_start_is_reported_once() {
-    let root = temp_dir("life-locked");
+    let root = scratch("life-locked");
     let foreign = holder(&root, "held");
     let trunk = trunk();
     let mut slot = slot(&root, "held", &trunk);
@@ -99,14 +99,13 @@ fn a_locked_directory_waits_and_a_later_start_is_reported_once() {
     assert_eq!(names(&report.events), ["started"]);
     let report = slot.poll_guarded(at(2), None, || {});
     assert!(report.events.is_empty(), "{:?}", report.events);
-    cleanup(&root);
 }
 
 /// A panic in the poll, mid-period, fails closed: the verdict is a stop and
 /// nothing after the panic runs.
 #[test]
 fn a_panic_mid_period_stops_the_slot() {
-    let root = temp_dir("life-panic");
+    let root = scratch("life-panic");
     let trunk = trunk();
     let writer = trunk.segment_writer().expect("writer");
     let mut slot = slot(&root, "boom", &trunk);
@@ -120,13 +119,12 @@ fn a_panic_mid_period_stops_the_slot() {
     let report = slot.poll_guarded(at(1), None, || panic!("injected"));
     assert_eq!(report.verdict, Verdict::Stop);
     assert_eq!(names(&report.events), ["panicked"]);
-    cleanup(&root);
 }
 
 /// A directory that cannot be created fails the slot for good.
 #[test]
 fn a_creation_failure_stops_the_slot() {
-    let root = temp_dir("life-create");
+    let root = scratch("life-create");
     std::fs::write(root.join("blocked"), b"a file where the directory goes").expect("file");
     let trunk = trunk();
     let mut slot = slot(&root, "blocked", &trunk);
@@ -134,13 +132,12 @@ fn a_creation_failure_stops_the_slot() {
     assert_eq!(report.verdict, Verdict::Stop);
     assert_eq!(names(&report.events), ["creation-failed"]);
     assert!(slot.is_failed());
-    cleanup(&root);
 }
 
 /// A write that fails once the recorder is started is retried, not fatal.
 #[test]
 fn a_failed_append_is_retried_by_the_next_poll() {
-    let root = temp_dir("life-append");
+    let root = scratch("life-append");
     let trunk = trunk();
     let writer = trunk.segment_writer().expect("writer");
     let mut slot = slot(&root, "retry", &trunk);
@@ -162,7 +159,6 @@ fn a_failed_append_is_retried_by_the_next_poll() {
         "{:?}",
         report.events
     );
-    cleanup(&root);
 }
 
 /// A programme change on route A with its predecessor still flushing, while
@@ -171,7 +167,7 @@ fn a_failed_append_is_retried_by_the_next_poll() {
 /// and each outcome is reported against its own archive.
 #[test]
 fn a_predecessor_still_flushing_hands_over_only_to_its_own_archive() {
-    let root = temp_dir("life-handover");
+    let root = scratch("life-handover");
     let trunk_a = trunk();
     let mut predecessor = slot(&root, "alpha", &trunk_a);
     predecessor.poll_guarded(at(0), None, || {});
@@ -211,14 +207,13 @@ fn a_predecessor_still_flushing_hands_over_only_to_its_own_archive() {
     };
     assert_eq!((archive.as_str(), evicted), ("alpha", 0));
     drop(holder(&root, "alpha"));
-    cleanup(&root);
 }
 
 /// A final flush that archives nothing reports the segments lost and why,
 /// against the archive it was flushing.
 #[test]
 fn an_incomplete_final_flush_reports_its_archive_and_loss() {
-    let root = temp_dir("life-lost");
+    let root = scratch("life-lost");
     let _foreign = holder(&root, "lost");
     let trunk = trunk();
     let writer = trunk.segment_writer().expect("writer");
@@ -240,19 +235,17 @@ fn an_incomplete_final_flush_reports_its_archive_and_loss() {
         panic!("{:?}", report.events);
     };
     assert_eq!((archive.as_str(), *lost), ("lost", 3));
-    cleanup(&root);
 }
 
 /// An archive a recorder holds is left to that recorder; a free one is
 /// pruned and reported.
 #[test]
 fn pruning_an_unrecorded_archive_skips_a_held_one() {
-    let root = temp_dir("life-prune");
+    let root = scratch("life-prune");
     let held = holder(&root, "kept");
     let archive_config = config(ArchiveContainer::Ts, 2, periods(10));
     assert!(prune_unrecorded(&root, &name("kept"), archive_config.clone()).is_none());
     drop(held);
     let event = prune_unrecorded(&root, &name("kept"), archive_config).expect("event");
     assert!(matches!(event, LifecycleEvent::Retired { evicted: 0, .. }));
-    cleanup(&root);
 }

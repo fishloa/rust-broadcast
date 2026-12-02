@@ -1,8 +1,11 @@
 //! Record a real TS capture into a dvr-runtime archive and print what landed.
 //!
 //! ```text
-//! cargo run -p dvr-runtime --example record_ts_file --all-features -- <input.ts>
+//! cargo run -p dvr-runtime --example record_ts_file --all-features -- <input.ts> [archive-dir]
 //! ```
+//!
+//! Without an archive directory the archive goes to a scratch directory that
+//! is removed when the example ends.
 
 use mpeg_ts::ts::TS_PACKET_SIZE;
 use std::fs::File;
@@ -23,8 +26,14 @@ const PLAYLIST_BYTES: usize = 4 << 20;
 const PLAYLIST_LIMIT: Limit = Limit::new("archive period playlist", PLAYLIST_BYTES as u64);
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let root = std::env::temp_dir().join("dvr-runtime-example-record");
-    let _ = std::fs::remove_dir_all(&root);
+    let scratch;
+    let root = match std::env::args_os().nth(2) {
+        Some(dir) => std::path::PathBuf::from(dir),
+        None => {
+            scratch = test_fixtures::process::scratch_dir("dvr-runtime-example-record");
+            scratch.path().to_path_buf()
+        }
+    };
     let input = std::env::args()
         .nth(1)
         .ok_or("usage: record_ts_file <input.ts>")?;

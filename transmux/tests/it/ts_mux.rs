@@ -723,8 +723,7 @@ fn aud_output_matches_source_frame_count_and_delimits_every_au() {
     let ts2 = ts_mux_stage::mux(&ir);
     let src_frames = u64::try_from(ir.tracks[0].samples.len()).unwrap();
 
-    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/ts-mux-oracle");
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = test_fixtures::process::scratch_dir("ts-mux-oracle");
     let out = dir.join("muxed-noaud.ts");
     std::fs::write(&out, &ts2).unwrap();
 
@@ -813,8 +812,7 @@ fn muxed_ts_pcr_passes_tsanalyze() {
         return;
     }
     let (_ir, ts2, _ir2) = pipeline();
-    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/ts-mux-oracle");
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = test_fixtures::process::scratch_dir("ts-mux-oracle");
     let path = dir.join("pcr.ts");
     std::fs::write(&path, &ts2).unwrap();
 

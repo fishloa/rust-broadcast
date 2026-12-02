@@ -69,7 +69,9 @@
 use broadcast_core::damage::{Damage, DamageError, DamagePolicy};
 use broadcast_core::error::InvalidField;
 use broadcast_core::stage::Instant as LinkInstant;
+use broadcast_net::net::UdpOptions;
 use broadcast_net::timeouts::Timeouts;
+use broadcast_net::udp_bind;
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -109,7 +111,7 @@ pub const MAX_MAX_DATAGRAM: usize = 65_535;
 /// Everything one SRT connection or listener is configured by: the handshake
 /// this side advertises and the adapter's timeouts and sizes. Every
 /// `SrtSocket` and `SrtListener` constructor takes the config:
-/// `SrtSocketConfig::new(handshake, io)`. It is
+/// `SrtSocketConfig::new(handshake, io, udp)`. It is
 /// named for its role, not `SrtClientConfig`, because one config serves both
 /// the caller (`SrtSocket::connect`) and the listener (`SrtListener::bind`).
 #[derive(Debug, Clone, PartialEq)]
@@ -119,6 +121,16 @@ pub struct SrtSocketConfig {
     pub handshake: HandshakeConfig,
     /// The tokio adapter's timeouts and sizes.
     pub io: IoConfig,
+    /// The socket options every socket this config binds is created with
+    /// (`SO_RCVBUF`, address and port reuse, a multicast join). Required: the
+    /// library chooses none. [`UdpOptions::new`] is the explicit "leave every
+    /// option at the system's value"; a link at broadcast bitrates needs a
+    /// receive buffer sized for the longest burst the application can be late
+    /// by (see the crate docs). Not applied to a socket the caller built and
+    /// hands to [`SrtSocket::connect_from_socket`],
+    /// [`SrtSocket::rendezvous_from_socket`]: that socket keeps the options the
+    /// caller gave it.
+    pub udp: UdpOptions,
     /// What each damage report means for this connection: `Report` (the
     /// default for everything) publishes it as [`SrtEvent::Damage`] and keeps
     /// delivering; `Fail` ends the connection with [`Error::Damage`]
@@ -127,11 +139,13 @@ pub struct SrtSocketConfig {
 }
 
 impl SrtSocketConfig {
-    /// A config with `handshake` and the caller's [`IoConfig`].
-    pub fn new(handshake: HandshakeConfig, io: IoConfig) -> Self {
+    /// A config with `handshake`, the caller's [`IoConfig`] and the socket
+    /// options `udp` for every socket it binds.
+    pub fn new(handshake: HandshakeConfig, io: IoConfig, udp: UdpOptions) -> Self {
         SrtSocketConfig {
             handshake,
             io,
+            udp,
             damage_policy: DamagePolicy::default(),
         }
     }
@@ -147,6 +161,13 @@ impl SrtSocketConfig {
     #[must_use]
     pub fn with_handshake(mut self, handshake: HandshakeConfig) -> Self {
         self.handshake = handshake;
+        self
+    }
+
+    /// Replace [`SrtSocketConfig::udp`].
+    #[must_use]
+    pub fn with_udp(mut self, udp: UdpOptions) -> Self {
+        self.udp = udp;
         self
     }
 
@@ -563,9 +584,7 @@ impl SrtSocket {
         config: SrtSocketConfig,
     ) -> Result<Self> {
         let socket = bounded(config.io.timeouts.connect, "bind", async {
-            UdpSocket::bind(local_addr)
-                .await
-                .map_err(|e| io_err("bind", e))
+            bind_socket(local_addr, &config.udp)
         })
         .await?;
         Self::connect_from_socket(socket, remote_addr, config).await
@@ -587,6 +606,7 @@ impl SrtSocket {
             handshake: config,
             io,
             damage_policy,
+            ..
         } = config;
         let max_datagram = io.max_datagram.clamp(MIN_MAX_DATAGRAM, MAX_MAX_DATAGRAM);
         let peer = bounded(io.timeouts.connect, "resolve", resolve_one(remote_addr)).await?;
@@ -796,9 +816,7 @@ impl SrtSocket {
         config: SrtSocketConfig,
     ) -> Result<Self> {
         let socket = bounded(config.io.timeouts.connect, "bind", async {
-            UdpSocket::bind(local_addr)
-                .await
-                .map_err(|e| io_err("bind", e))
+            bind_socket(local_addr, &config.udp)
         })
         .await?;
         Self::rendezvous_from_socket(socket, remote_addr, config).await
@@ -820,6 +838,7 @@ impl SrtSocket {
             handshake: config,
             io,
             damage_policy,
+            ..
         } = config;
         let max_datagram = io.max_datagram.clamp(MIN_MAX_DATAGRAM, MAX_MAX_DATAGRAM);
         let peer = bounded(io.timeouts.connect, "resolve", resolve_one(remote_addr)).await?;
@@ -1040,6 +1059,17 @@ impl SrtSocket {
     /// The next damage report already received by a [`Self::recv`] call.
     pub fn next_damage(&mut self) -> Option<Damage> {
         self.pending_damage.pop_front()
+    }
+
+    /// The receive buffer the kernel granted this connection's socket
+    /// (`SO_RCVBUF`), in bytes; see [`SrtListener::recv_buffer_size`] for why
+    /// it can differ from what was requested. For a connection accepted from a
+    /// listener this is the listener's socket.
+    ///
+    /// # Errors
+    /// [`Error::Io`] when the socket option cannot be read.
+    pub fn recv_buffer_size(&self) -> Result<usize> {
+        udp_bind::recv_buffer_size(&*self.udp).map_err(|e| io_err("recv_buffer_size", e))
     }
 
     /// A snapshot of this connection's internal-backpressure drop counters
@@ -1513,6 +1543,7 @@ pub struct SrtListener {
     /// Held only so its `Drop` (cancel the tasks) runs with the handle.
     _life: Arc<ListenerLife>,
     local: std::net::SocketAddr,
+    udp: Arc<UdpSocket>,
     accepted: mpsc::Receiver<Result<SrtSocket>>,
     /// Shared demux table (see [`RouteTable`]); the core and the routing pump
     /// hold the same `Arc`. Read by tests only.
@@ -1729,9 +1760,11 @@ impl SrtListener {
         let SrtSocketConfig {
             handshake: config,
             io,
+            udp,
             damage_policy,
         } = config;
-        let socket = Arc::new(UdpSocket::bind(addr).await.map_err(|e| io_err("bind", e))?);
+        let addr = bounded(io.timeouts.connect, "resolve", resolve_one(addr)).await?;
+        let socket = Arc::new(bind_socket(addr, &udp)?);
         let local = socket.local_addr().map_err(|e| io_err("local_addr", e))?;
         let routes: RouteTable = Arc::new(Mutex::new(std::collections::HashMap::new()));
         let (unrouted_tx, unrouted_rx) = mpsc::channel(io.unrouted_channel_capacity);
@@ -1778,6 +1811,7 @@ impl SrtListener {
         Ok(SrtListener {
             _life: life,
             local,
+            udp: socket,
             accepted,
             #[cfg(test)]
             routes: listener_routes,
@@ -1807,6 +1841,18 @@ impl SrtListener {
     /// finished connections or end an `accept` loop.
     pub fn send_errors(&self) -> u64 {
         self.send_errors.load(Ordering::Relaxed)
+    }
+
+    /// The receive buffer the kernel granted the listener's socket
+    /// (`SO_RCVBUF`), in bytes. The kernel may grant less or more than
+    /// [`UdpOptions::recv_buffer_bytes`] asked for (it clamps to a system
+    /// maximum, and Linux doubles the request for its own bookkeeping), so a
+    /// deployment checks this value rather than trusting the request.
+    ///
+    /// # Errors
+    /// [`Error::Io`] when the socket option cannot be read.
+    pub fn recv_buffer_size(&self) -> Result<usize> {
+        udp_bind::recv_buffer_size(&*self.udp).map_err(|e| io_err("recv_buffer_size", e))
     }
 
     /// The local socket address the listener is bound to.
@@ -2436,6 +2482,13 @@ async fn send_bounded(
 /// mid-connection resets, etc.) and the call site that failed. `std::io::Error`
 /// itself is not `Clone`/`Eq` (this crate's [`Error`] derives both), so only
 /// its `kind()` is kept — see the `S4` release-audit finding.
+/// Binds the one UDP socket of a connection or listener with the caller's
+/// options and hands it to tokio.
+fn bind_socket(addr: std::net::SocketAddr, options: &UdpOptions) -> Result<UdpSocket> {
+    let socket = udp_bind::bind_udp(addr, options).map_err(|e| io_err("bind", e))?;
+    UdpSocket::from_std(socket).map_err(|e| io_err("bind", e))
+}
+
 fn io_err(context: &'static str, e: std::io::Error) -> Error {
     Error::Io {
         kind: e.kind(),
@@ -3309,8 +3362,12 @@ mod adapter_tests {
         let t0 = Instant::now();
         let err = SrtSocket::connect(
             hole.local_addr().unwrap(),
-            SrtSocketConfig::new(HandshakeConfig::default(), crate::test_support::io_config())
-                .with_io(io),
+            SrtSocketConfig::new(
+                HandshakeConfig::default(),
+                crate::test_support::io_config(),
+                UdpOptions::new(),
+            )
+            .with_io(io),
         )
         .await
         .expect_err("nobody answers");
@@ -4478,7 +4535,11 @@ mod adapter_tests {
     async fn dropping_an_accepted_socket_removes_its_route_entry() {
         let mut listener = SrtListener::bind(
             "127.0.0.1:0",
-            SrtSocketConfig::new(HandshakeConfig::default(), crate::test_support::io_config()),
+            SrtSocketConfig::new(
+                HandshakeConfig::default(),
+                crate::test_support::io_config(),
+                UdpOptions::new(),
+            ),
         )
         .await
         .expect("bind");
@@ -4490,7 +4551,11 @@ mod adapter_tests {
         });
         let caller = SrtSocket::connect(
             listener_addr,
-            SrtSocketConfig::new(HandshakeConfig::default(), crate::test_support::io_config()),
+            SrtSocketConfig::new(
+                HandshakeConfig::default(),
+                crate::test_support::io_config(),
+                UdpOptions::new(),
+            ),
         )
         .await
         .expect("connect");
@@ -5043,7 +5108,11 @@ mod adapter_tests {
                 Duration::from_millis(150),
                 SrtSocket::connect(
                     silent.local_addr().unwrap(),
-                    SrtSocketConfig::new(config, crate::test_support::io_config()),
+                    SrtSocketConfig::new(
+                        config,
+                        crate::test_support::io_config(),
+                        UdpOptions::new(),
+                    ),
                 ),
             )
             .await;
@@ -5604,6 +5673,7 @@ mod adapter_tests {
         let listener = SrtListener {
             _life: test_life(),
             local: "127.0.0.1:1234".parse().unwrap(),
+            udp: Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap()),
             accepted,
             routes: Arc::new(Mutex::new(std::collections::HashMap::new())),
             unrouted_dropped: Arc::new(AtomicU64::new(7)),
@@ -5638,9 +5708,12 @@ mod adapter_tests {
         let config = HandshakeConfig::default()
             .with_srt_version(0x0105_0001)
             .with_max_retries(4);
-        let socket_config =
-            SrtSocketConfig::new(HandshakeConfig::default(), crate::test_support::io_config())
-                .with_handshake(config.clone());
+        let socket_config = SrtSocketConfig::new(
+            HandshakeConfig::default(),
+            crate::test_support::io_config(),
+            UdpOptions::new(),
+        )
+        .with_handshake(config.clone());
         assert_eq!(socket_config.handshake, config);
     }
 
@@ -5649,7 +5722,11 @@ mod adapter_tests {
     #[test]
     fn socket_config_new_keeps_the_callers_io() {
         let config = HandshakeConfig::default().with_mtu(1400);
-        let socket_config = SrtSocketConfig::new(config.clone(), crate::test_support::io_config());
+        let socket_config = SrtSocketConfig::new(
+            config.clone(),
+            crate::test_support::io_config(),
+            UdpOptions::new(),
+        );
         assert_eq!(socket_config.handshake, config);
         assert_eq!(socket_config.io, crate::test_support::io_config());
     }

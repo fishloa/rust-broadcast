@@ -59,6 +59,7 @@ serde = { version = "1", optional = true, default-features = false, features = [
 erased-serde = { version = "0.4", default-features = false, features = ["alloc"], optional = true }
 
 [dev-dependencies]
+test-fixtures = { path = "../test-fixtures" }
 criterion = { workspace = true, features = ["html_reports"] }
 jiff = { version = "1", default-features = false, features = ["std"] }
 test-alloc = { path = "../test-alloc" }

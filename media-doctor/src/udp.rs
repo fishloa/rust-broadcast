@@ -1,5 +1,5 @@
 //! UDP/multicast bind for `media-doctor watch`: uses the workspace's one
-//! datagram bind, [`dvb_stream::udp::bind_udp`], over
+//! datagram bind, [`broadcast_net::udp_bind::bind_udp`], over
 //! [`broadcast_net::net::UdpOptions`] (`SO_RCVBUF`, `SO_REUSEADDR`,
 //! `SO_REUSEPORT` where sharing a multicast port needs it, the multicast
 //! interface).
@@ -9,7 +9,6 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::num::NonZeroU32;
 
 use broadcast_net::net::{MulticastInterface, MulticastJoin, UdpOptions};
-use socket2::SockRef;
 
 /// Sharing a multicast port on macOS/BSD needs `SO_REUSEPORT` as well as
 /// `SO_REUSEADDR`; on Linux `SO_REUSEPORT` load-balances datagrams across the
@@ -53,13 +52,13 @@ pub fn join_on(interface: MulticastInterface) -> MulticastJoin {
 ///
 /// # Errors
 ///
-/// [`dvb_stream::udp::bind_udp`]'s refusals ([`io::ErrorKind::InvalidInput`]
+/// [`broadcast_net::udp_bind::bind_udp`]'s refusals ([`io::ErrorKind::InvalidInput`]
 /// when [`UdpOptions`]'s multicast group is not a multicast address or its
 /// interface is of the other family), and any socket, bind or join error;
 /// `bind_udp` returns a non-blocking socket (for tokio consumers) and this
 /// restores blocking mode for the read-timeout ingest loop.
 pub fn bind_udp(addr: SocketAddr, options: &UdpOptions) -> io::Result<UdpSocket> {
-    let socket = dvb_stream::udp::bind_udp(addr, options)?;
+    let socket = broadcast_net::udp_bind::bind_udp(addr, options)?;
     socket.set_nonblocking(false)?;
     Ok(socket)
 }
@@ -71,12 +70,13 @@ pub fn bind_udp(addr: SocketAddr, options: &UdpOptions) -> io::Result<UdpSocket>
 ///
 /// The `getsockopt` error, if any.
 pub fn recv_buffer_size(socket: &UdpSocket) -> io::Result<usize> {
-    SockRef::from(socket).recv_buffer_size()
+    broadcast_net::udp_bind::recv_buffer_size(socket)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use socket2::SockRef;
     use std::net::{Ipv4Addr, UdpSocket};
 
     fn loopback0() -> SocketAddr {

@@ -974,13 +974,15 @@ fn tsanalyze_available() -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
-fn write_temp_ts(bytes: &[u8], prefix: &str) -> std::path::PathBuf {
+fn write_temp_ts(bytes: &[u8], prefix: &str) -> test_fixtures::process::ScratchFile {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let path = std::env::temp_dir().join(format!(
-        "{prefix}-{}-{}.ts",
-        std::process::id(),
-        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
+    let path = test_fixtures::process::scratch_file(
+        &format!(
+            "{prefix}-{}",
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ),
+        "file.ts",
+    );
     std::fs::write(&path, bytes).expect("write temp ts");
     path
 }
