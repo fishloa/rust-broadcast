@@ -530,3 +530,34 @@ fn real_fixture_remux_is_lossless_and_parseable() {
     assert_eq!(vid_seen, expect_vid, "no video sample lost");
     assert_eq!(aud_seen, expect_aud, "no audio sample lost");
 }
+
+/// Fuzz target `transmux_segmenters`: with no sample durations the first
+/// segment stated its anchor's first absolute dts as elapsed time, because the
+/// cut measured from the track's `tfdt` (0) instead of from the previous
+/// sample's dts.
+#[test]
+fn a_duration_less_first_segment_does_not_state_its_absolute_start() {
+    use broadcast_core::stage::{Instant, Stage};
+    use transmux::mux_stage::{MuxInput, MuxOutput};
+
+    let spec = video_track();
+    let track = spec.track_id;
+    let mut seg = Segmenter::new(
+        vec![spec],
+        timescale(1000),
+        Duration::from_secs(2),
+        test_harness::pending_limits(),
+    )
+    .unwrap();
+    for dts in [900_000, 903_000] {
+        let sample = Sample::new(vec![0u8; 8], Some(dts), Some(dts), None, true).unwrap();
+        seg.feed(MuxInput::Sample { track, sample }, Instant::ZERO)
+            .unwrap();
+    }
+    seg.finish().unwrap();
+    let Some(MuxOutput::Segment(segment)) = seg.poll() else {
+        panic!("a segment");
+    };
+    assert_eq!(segment.summary.duration, 3000);
+    assert_eq!(segment.tracks[0].duration, 3000);
+}

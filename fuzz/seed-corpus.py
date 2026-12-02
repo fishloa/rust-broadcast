@@ -401,6 +401,67 @@ def seed_dash_session(check_only: bool) -> int:
     return len(blobs)
 
 
+# `transmux_ll_hls_segmenter` / `transmux_segmenters`: 5-byte header (layout: tracks-1 in bits 0-1,
+# bit 2+i = track i is audio, bit 7 = B-frame reorder; timescale index per track in 2-bit groups;
+# pending-sample limit; start-time selector; flags: bits 0-1 segment target, bits 2-4 part target or
+# chunk size, bits 5-6 segmenter family, bit 7 = well-formed stream) then ops of one kind byte
+# (low nibble 5.. = sample of track kind>>4, 0 = flush, 1/2 = discontinuity) and, for a sample,
+# step / shape / duration / size bytes. Well-formed streams repeat an I frame and groups of
+# P B B in decode order, 25 frames per second.
+SEGMENTER_TS_90K = 5
+SEGMENTER_BOTH_90K = 0x2D
+SEGMENTER_SAMPLE = 0x05
+SEGMENTER_FLUSH = 0x00
+SEGMENTER_DISCONTINUITY = 0x01
+SEGMENTER_FRAMES = 150
+
+
+def segmenter_header(layout: int, tsel: int, flags: int, limit: int = 0x3F) -> bytes:
+    return bytes([layout, tsel, limit, 0, flags])
+
+
+def segmenter_sample(track: int, triples: int = 2) -> bytes:
+    return bytes([(track << 4) | SEGMENTER_SAMPLE, triples, 0, 0, 8])
+
+
+def segmenter_scenarios() -> dict[str, bytes]:
+    video = b"".join(segmenter_sample(0) for _ in range(SEGMENTER_FRAMES))
+    both = b"".join(segmenter_sample(n % 2) for n in range(SEGMENTER_FRAMES))
+    cut = (
+        b"".join(segmenter_sample(0) for _ in range(7))
+        + bytes([SEGMENTER_FLUSH])
+        + b"".join(segmenter_sample(0) for _ in range(13))
+        + bytes([SEGMENTER_DISCONTINUITY])
+        + b"".join(segmenter_sample(0) for _ in range(40))
+    )
+    scenarios: dict[str, bytes] = {}
+    for family, name in enumerate(("cmaf", "ts_hls", "ll_dash", "smooth")):
+        flags = 0x80 | (family << 5) | 0x01
+        scenarios[f"{name}_reordered_video"] = segmenter_header(0x80, SEGMENTER_TS_90K, flags) + video
+        scenarios[f"{name}_video_and_audio"] = segmenter_header(0x89, SEGMENTER_BOTH_90K, flags) + both
+        scenarios[f"{name}_flush_and_break"] = segmenter_header(0x80, SEGMENTER_TS_90K, flags) + cut
+    for part, name in enumerate(("part_1ms", "part_100ms", "part_200ms", "part_334ms", "part_500ms")):
+        flags = 0x80 | (part << 2) | 0x01
+        scenarios[f"ll_hls_{name}"] = segmenter_header(0x80, SEGMENTER_TS_90K, flags) + video
+    scenarios["ll_hls_video_and_audio"] = (
+        segmenter_header(0x89, SEGMENTER_BOTH_90K, 0x80 | (2 << 2) | 0x01) + both
+    )
+    scenarios["ll_hls_flush_and_break"] = segmenter_header(0x80, SEGMENTER_TS_90K, 0x80 | (2 << 2) | 0x01) + cut
+    return scenarios
+
+
+def seed_segmenters(check_only: bool) -> int:
+    if check_only:
+        return 0
+    blobs = segmenter_scenarios()
+    for target in ("transmux_ll_hls_segmenter", "transmux_segmenters"):
+        out = REPO / "fuzz" / "corpus" / target
+        out.mkdir(parents=True, exist_ok=True)
+        for name, blob in blobs.items():
+            (out / f"scenario_{name}").write_bytes(blob)
+    return len(blobs)
+
+
 def seed(target: str, sources: tuple[str, ...], check_only: bool) -> tuple[int, list[str]]:
     out = REPO / "fuzz" / "corpus" / target
     if not check_only:
@@ -459,6 +520,9 @@ def main() -> int:
     dash_session = seed_dash_session(args.check)
     if not args.check:
         print(f"dash_session: {dash_session} scripted scenario seeds")
+    segmenters = seed_segmenters(args.check)
+    if not args.check:
+        print(f"transmux segmenters: {segmenters} scripted scenario seeds each")
     for target, patterns in WHOLE_FILE_GLOBS.items():
         count = seed_whole(target, patterns, args.check)
         if not args.check:
