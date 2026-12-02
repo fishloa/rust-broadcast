@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `StreamingPsDemux` carries the MPEG-1/2 audio streams of a Program Stream (`stream_id` 0xC0 to 0xDF) as `CodecConfig::MpegAudio` tracks, with the frames cut by their own length and stamped from the PES timestamps; they were dropped without a report, so every output of a Program Stream with MP2 audio had no audio (#4572). The `ts_demux` MPEG audio configuration is now `ts_demux::mpeg_audio_config`, one function for both demuxers.
 
+- The `transmux` binary's progressive MP4 output keeps every track of the input: the plan pass fixed the track set at the demuxer's `TracksResolved`, which a fragmented MP4 raises before the audio track's first fragment, so the audio track was dropped without a report. A seekable input now takes one pass for its track set first (as every other output does), then the plan pass and the write pass (#4573).
+
 ### Changed
 
 - The sample-description builder spells its box, sample-entry, handler and brand four-CCs through `isobmff::codes` and `isobmff::registered`, not byte literals (#4560); no output byte changes.

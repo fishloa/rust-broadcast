@@ -2657,8 +2657,10 @@ fn discover_seekable<R: Read + Seek>(
     Ok((specs, movie))
 }
 
-/// Two passes over a seekable input: a descriptor-only plan pass, then the
-/// progressive writer at the offsets that plan fixed.
+/// Three passes over a seekable input: the track set (a demuxer may announce a
+/// track after the first samples of another, and the plan and the file header
+/// both need the whole set before their first sample), a descriptor-only plan
+/// pass, then the progressive writer at the offsets that plan fixed.
 fn run_progressive<R: Read + Seek>(
     reader: &mut R,
     container: Container,
@@ -2667,7 +2669,9 @@ fn run_progressive<R: Read + Seek>(
     emit: &mut dyn Emit,
     keys: DecryptKeys,
 ) -> CliResult<()> {
-    let (plan, specs, movie) = progressive_plan(reader, container, total_len, opts)?;
+    let (specs, movie) = discover_seekable(reader, container, total_len, opts)?;
+    rewind(reader)?;
+    let plan = progressive_plan(reader, container, total_len, &specs, movie)?;
     rewind(reader)?;
     let mut stream = CliStream::start(specs, movie, opts, emit, Some(plan), keys)?;
     drive_seekable(reader, container, total_len, &mut |event, _| {
@@ -2676,8 +2680,6 @@ fn run_progressive<R: Read + Seek>(
     stream.finish(emit)
 }
 
-/// The plan pass: record every sample's descriptor (no coded bytes held) and
-/// the announced track set.
 /// The progressive plan's view of one demux event: a kept track's sample, or a
 /// timeline break, which the plan maps onto the continuing `stts` timeline
 /// ([`PlanPass`]) exactly as the mux stage it plans for maps it in-band.
@@ -2694,81 +2696,37 @@ fn plan_input(kept: &[TrackId], event: DemuxEvent) -> Option<MuxInput> {
     }
 }
 
+/// The plan pass: record every sample's descriptor of the `specs` tracks (no
+/// coded bytes held).
 fn progressive_plan<R: Read + Seek>(
     reader: &mut R,
     container: Container,
     total_len: Option<u64>,
-    opts: &Opts,
-) -> CliResult<(isobmff::plan::OwnedPlan, Vec<TrackSpec>, Timescale)> {
-    let mut collector = SpecCollector::default();
-    let mut buffered: Vec<DemuxEvent> = Vec::new();
-    let mut buffered_bytes = 0u64;
-    let mut kept: Vec<TrackId> = Vec::new();
-    let mut plan_pass: Option<PlanPass> = None;
+    specs: &[TrackSpec],
+    movie: Timescale,
+) -> CliResult<isobmff::plan::OwnedPlan> {
+    let mut pass = PlanPass::new(movie, ISOBMFF_LIMITS);
+    for spec in specs {
+        pass.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
+    }
+    let kept: Vec<TrackId> = specs.iter().map(|spec| spec.track_id).collect();
     let mut failure: Option<CliError> = None;
-    drive_seekable(reader, container, total_len, &mut |event, movie| {
-        collector.movie(movie);
-        if let Some(pass) = plan_pass.as_mut() {
-            if let Some(input) = plan_input(&kept, event)
-                && let Err(error) = pass.feed(input, Instant::ZERO)
-                && failure.is_none()
-            {
-                failure = Some(error.into());
-            }
-            return Ok(());
-        }
-        collector.event(&event);
-        if let DemuxEvent::Sample { sample, .. } = &event {
-            buffered_bytes = buffered_bytes.saturating_add(sample.data.len() as u64);
-        }
-        let trigger = match container {
-            Container::Flv | Container::MpegPs => buffered_bytes >= FLV_TRACK_SETTLE_BYTES,
-            _ => matches!(event, DemuxEvent::TracksResolved { .. }),
-        };
-        buffered.push(event);
-        if trigger {
-            let specs = apply_specs(collector.specs.clone(), opts, opts.format)?;
-            let movie = movie_timescale(container, collector.movie);
-            let mut pass = PlanPass::new(movie, ISOBMFF_LIMITS);
-            for spec in &specs {
-                pass.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
-            }
-            kept = specs.iter().map(|spec| spec.track_id).collect();
-            for event in buffered.drain(..) {
-                if let Some(input) = plan_input(&kept, event) {
-                    pass.feed(input, Instant::ZERO)?;
-                }
-            }
-            plan_pass = Some(pass);
+    drive_seekable(reader, container, total_len, &mut |event, _| {
+        if failure.is_none()
+            && let Some(input) = plan_input(&kept, event)
+            && let Err(error) = pass.feed(input, Instant::ZERO)
+        {
+            failure = Some(error.into());
         }
         Ok(())
     })?;
-    if plan_pass.is_none() {
-        let specs = apply_specs(collector.specs.clone(), opts, opts.format)?;
-        let movie = movie_timescale(container, collector.movie);
-        let mut pass = PlanPass::new(movie, ISOBMFF_LIMITS);
-        for spec in &specs {
-            pass.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
-        }
-        kept = specs.iter().map(|spec| spec.track_id).collect();
-        for event in buffered.drain(..) {
-            if let Some(input) = plan_input(&kept, event) {
-                pass.feed(input, Instant::ZERO)?;
-            }
-        }
-        plan_pass = Some(pass);
-    }
     if let Some(error) = failure {
         return Err(error);
     }
-    let mut plan_pass = plan_pass.ok_or(crate::Error::ProgressiveNeedsReplayableInput)?;
-    plan_pass.finish()?;
-    let plan = plan_pass.poll().ok_or(crate::Error::InvalidInput(
+    pass.finish()?;
+    Ok(pass.poll().ok_or(crate::Error::InvalidInput(
         "progressive: the plan pass produced no plan",
-    ))?;
-    let specs = apply_specs(collector.specs.clone(), opts, opts.format)?;
-    let movie = movie_timescale(container, collector.movie);
-    Ok((plan, specs, movie))
+    ))?)
 }
 
 // ---------------------------------------------------------------------------

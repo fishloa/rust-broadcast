@@ -296,7 +296,6 @@ const ROWS: &[Row] = &[
 const PER_TRACK_ZERO: u32 = 4569;
 const MKV_DTS: u32 = 4570;
 const MKV_AC3: u32 = 4571;
-const FRAG_PROGRESSIVE: u32 = 4573;
 
 /// Cells whose row says `Ok` but which are known to fail, with the issue.
 /// Each must stop verifying before its mark is removed
@@ -403,12 +402,6 @@ const DEFECTS: &[(&str, &str, u32, &str)] = &[
         "dash-ll",
         PER_TRACK_ZERO,
         "each track is rebased to its own zero",
-    ),
-    (
-        "mp4/cmaf/av-frag.mp4",
-        "progressive",
-        FRAG_PROGRESSIVE,
-        "the audio track is dropped",
     ),
     (
         "mp4/progressive/av-prog.mp4",
