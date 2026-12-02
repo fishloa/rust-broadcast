@@ -1,6 +1,8 @@
 #![no_main]
 
 use alloc::sync::Arc;
+use broadcast_core::cenc::CencScheme;
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Instant, Stage};
 use bytes::Bytes;
 use isobmff::cenc::{
@@ -11,9 +13,7 @@ use libfuzzer_sys::fuzz_target;
 use transmux::cenc_decrypt::{CencDecryptStage, KeyMap};
 use transmux::ir::{ConstantIvSenc, SampleProtection, TrackProtection};
 use transmux::mux_stage::MuxInput;
-use broadcast_core::cenc::CencScheme;
 use transmux::{CodecConfig, Sample, TrackSpec};
-use broadcast_core::ids::TrackId;
 
 extern crate alloc;
 

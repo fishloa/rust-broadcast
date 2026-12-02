@@ -445,6 +445,11 @@ pub(crate) fn build_init_segment(
             out.extend_from_slice(&box_.try_to_bytes()?);
         }
     }
+    if let Some(shell) = shell {
+        for box_ in shell.top_level_at(crate::plan::BoxPosition::BeforeMoov) {
+            out.extend_from_slice(&box_.try_to_bytes()?);
+        }
+    }
     out.extend_from_slice(&moov.try_to_bytes()?);
     if let Some(shell) = shell {
         for box_ in shell.top_level_at(crate::plan::BoxPosition::AfterMoov) {

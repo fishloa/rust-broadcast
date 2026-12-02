@@ -14,7 +14,8 @@ mod isobmff_limits;
 
 use std::collections::BTreeMap;
 
-use isobmff::frag_layout::{FragmentIndex, FragmentLayout};
+use broadcast_core::ids::TrackId;
+use isobmff::frag_layout::{FragmentIndex, FragmentLayout, MediaPlacement};
 use isobmff::plan::OwnedPlan;
 use isobmff::sample_table::SampleRef;
 use isobmff::writer::{
@@ -22,7 +23,6 @@ use isobmff::writer::{
     SampleMeta, Sink, TrackSetup, Write, Writer,
 };
 use isobmff::{Limits, Reader, ReaderConfig, SampleOrder, Step, TrackInfo};
-use broadcast_core::ids::TrackId;
 use libfuzzer_sys::fuzz_target;
 
 /// A hostile input cannot describe more steps than this.
@@ -79,7 +79,9 @@ fn drive(data: &[u8]) -> Option<Run> {
         match reader.step().ok()? {
             Step::Need(range) => {
                 let start = usize::try_from(range.offset()).ok()?;
-                let end = usize::try_from(range.end().expect("range end")).ok()?.min(data.len());
+                let end = usize::try_from(range.end().expect("range end"))
+                    .ok()?
+                    .min(data.len());
                 reader.supply(range.offset(), data.get(start..end)?).ok()?;
             }
             Step::Tracks(step_tracks) => tracks = step_tracks.to_vec(),
@@ -215,6 +217,15 @@ fn progressive_part(data: &[u8], run: &Run) -> Option<(ProgressiveWriter, Vec<u8
     } else {
         layout.with_fragments_following()
     };
+    let lead = match shell.media_lead {
+        Some(range) => {
+            let start = usize::try_from(range.offset()).ok()?;
+            let end = start.checked_add(usize::try_from(range.len()).ok()?)?;
+            Some(data.get(start..end)?)
+        }
+        None => None,
+    };
+    let layout = layout.with_media_lead(lead.map_or(0, |bytes| bytes.len() as u64));
     let header = MovieHeader::with_times(
         shell.mvhd.timescale?,
         shell.mvhd.creation_time,
@@ -229,6 +240,9 @@ fn progressive_part(data: &[u8], run: &Run) -> Option<(ProgressiveWriter, Vec<u8
     let mut out = vec![0u8; usize::try_from(len).ok()?];
     for write in writer.header() {
         place(&mut out, &write)?;
+    }
+    if let Some(lead) = lead {
+        place(&mut out, &writer.media_lead(lead).ok()?)?;
     }
     for sample in run.samples.iter().filter(|sample| {
         plan.track(sample.track)
@@ -311,7 +325,13 @@ fn write_fragments(
                 )
                 .ok()?;
         }
-        let fragment = writer.flush().ok()??;
+        let flushed = writer.flush();
+        if fragment.layout.media == MediaPlacement::BeforeMoof
+            && let Err(err) = &flushed
+        {
+            panic!("a media-first fragment is refused: {err:?}");
+        }
+        let fragment = flushed.ok()??;
         out.extend_from_slice(&fragment.bytes);
         if out.len() as u64 > MAX_FILE_BYTES {
             return None;

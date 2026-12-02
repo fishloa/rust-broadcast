@@ -9,8 +9,7 @@ fuzz_target!(|data: &[u8]| {
         for _event in pump_ts.feed_ts(chunk) {}
     }
 
-    let mut pump_raw = dvb_t2mi::pump::T2miPump::raw(dvb_t2mi::pump::RawLimits {
-        hunt_bytes: 32_808,
-    });
+    let mut pump_raw =
+        dvb_t2mi::pump::T2miPump::raw(dvb_t2mi::pump::RawLimits { hunt_bytes: 32_808 });
     for _event in pump_raw.feed_raw(data) {}
 });

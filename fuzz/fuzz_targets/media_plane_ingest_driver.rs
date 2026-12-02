@@ -9,6 +9,7 @@ use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::num::NonZeroUsize;
 
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Demand, Instant, Stage};
 use bytes::Bytes;
 use libfuzzer_sys::fuzz_target;
@@ -18,7 +19,6 @@ use media_plane::{
 };
 use transmux::pipeline::{DataCarriage, DataIdentity};
 use transmux::{CodecConfig, Sample, TrackSpec};
-use broadcast_core::ids::TrackId;
 
 /// A session whose entire event stream is fuzzer-controlled: `feed` decodes
 /// its input into zero or more [`SessionEvent`]s and never fails. This

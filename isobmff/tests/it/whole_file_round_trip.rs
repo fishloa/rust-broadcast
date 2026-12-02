@@ -410,6 +410,11 @@ fn progressive_part(
     } else {
         layout
     };
+    let lead = shell.media_lead.map(|range| {
+        let start = usize::try_from(range.offset()).expect("offset");
+        &bytes[start..start + usize::try_from(range.len()).expect("length")]
+    });
+    let layout = layout.with_media_lead(lead.map_or(0, |bytes| bytes.len() as u64));
     let header = MovieHeader::with_times(
         shell.mvhd.timescale.expect("a non-zero timescale"),
         shell.mvhd.creation_time,
@@ -426,6 +431,9 @@ fn progressive_part(
     let mut out = vec![0u8; usize::try_from(writer.file_len()).expect("file length")];
     for write in writer.header() {
         place(&mut out, &write);
+    }
+    if let Some(lead) = lead {
+        place(&mut out, &writer.media_lead(lead).expect("media lead"));
     }
     for sample in table_samples(run) {
         for write in writer
@@ -1036,6 +1044,31 @@ fn hybrid_files_round_trip_byte_identically() {
                 source.len()
             );
         }
+    }
+}
+
+/// Issue #4526: a file whose fragments are written `mdat` then `moof`, with an
+/// unreferenced `mdat` and a `free` before the `moov`, is rewritten byte for
+/// byte.
+#[test]
+fn a_file_with_mdat_then_moof_fragments_round_trips_byte_identically() {
+    let name = "10_fragments.mp4";
+    let Some(source) = conformance_file(name) else {
+        return;
+    };
+    let run = drive(&source);
+    let written = rebuild(&source, &run);
+    if written != source {
+        let at = written
+            .iter()
+            .zip(&source)
+            .position(|(a, b)| a != b)
+            .unwrap_or_else(|| written.len().min(source.len()));
+        panic!(
+            "{name}: not byte-identical at {at} (written {} bytes, source {} bytes)",
+            written.len(),
+            source.len()
+        );
     }
 }
 
