@@ -167,6 +167,7 @@ impl Error {
         Self::HandshakeTimedOut { stage }
     }
     /// Builds [`Self::Io`].
+    #[cfg(feature = "std")]
     #[must_use]
     pub fn io(kind: std::io::ErrorKind, context: &'static str) -> Self {
         Self::Io { kind, context }
