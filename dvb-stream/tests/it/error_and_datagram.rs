@@ -119,7 +119,7 @@ async fn udp_multicast_stream_does_not_truncate_oversized_datagram() {
     };
     let port = std_socket.local_addr().expect("local addr").port();
     let mut stream = UdpSectionStream::from_socket(
-        tokio::net::UdpSocket::from_std(std_socket.into()).expect("tokio socket"),
+        tokio::net::UdpSocket::from_std(std_socket).expect("tokio socket"),
         core::num::NonZeroUsize::MAX,
     );
 

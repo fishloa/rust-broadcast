@@ -305,7 +305,7 @@ impl Scan<'_> {
         for token in tokens(text) {
             let first = token.split("::").next().unwrap_or("");
             let multi = token.contains("::");
-            let root = if multi && self.imported.get(first).is_none() {
+            let root = if multi && !self.imported.contains_key(first) {
                 first.to_string()
             } else if let Some(root) = self.imported.get(first) {
                 root.clone()
