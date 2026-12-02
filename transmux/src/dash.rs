@@ -889,10 +889,10 @@ impl DashPackager {
     /// Build the MPD model for the resolved representations.
     fn render_mpd(&self, periods: &[PeriodReprs<'_>]) -> Result<Mpd> {
         if self.dynamic && self.publish_time.is_none() {
-            return Err(Error::InvalidField(InvalidField {
-                field: "MPD@publishTime",
-                reason: "shall be present for MPD@type='dynamic' (ISO/IEC 23009-1 §5.3.1.2 Table 3)",
-            }));
+            return Err(Error::InvalidField(InvalidField::new(
+                "MPD@publishTime",
+                "shall be present for MPD@type='dynamic' (ISO/IEC 23009-1 §5.3.1.2 Table 3)",
+            )));
         }
 
         let mut mpd = Mpd::default();
@@ -1594,22 +1594,13 @@ fn content_protection(cp: &ContentProtectionSystem) -> Descriptor {
 fn parse_instant(field: &'static str, value: &str) -> Result<jiff::Timestamp> {
     broadcast_dash::xs_datetime::parse_xs_datetime(value)
         .map(|t| t.unix)
-        .map_err(|_| {
-            Error::InvalidField(InvalidField {
-                field,
-                reason: "not a valid xs:dateTime",
-            })
-        })
+        .map_err(|_| Error::InvalidField(InvalidField::new(field, "not a valid xs:dateTime")))
 }
 
 /// Parse a caller-supplied `xs:duration` into the model's [`Duration`].
 fn parse_span(field: &'static str, value: &str) -> Result<Duration> {
-    broadcast_dash::duration::parse_iso8601_duration(value).map_err(|_| {
-        Error::InvalidField(InvalidField {
-            field,
-            reason: "not a valid xs:duration",
-        })
-    })
+    broadcast_dash::duration::parse_iso8601_duration(value)
+        .map_err(|_| Error::InvalidField(InvalidField::new(field, "not a valid xs:duration")))
 }
 
 /// Format a 16-byte key ID as the canonical dashed-hex UUID form

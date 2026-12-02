@@ -58,11 +58,11 @@ fn a_buffer_shorter_than_the_declared_length_is_rejected() {
     let short = &bytes[..bytes.len() - 1];
     assert_eq!(
         PesPacket::parse(short).unwrap_err(),
-        mpeg_pes::Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-            need: bytes.len(),
-            have: short.len(),
-            what: "PES_packet_length",
-        }),
+        mpeg_pes::Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+            bytes.len(),
+            short.len(),
+            "PES_packet_length"
+        )),
         "a truncated packet is reported, not silently shortened"
     );
 }

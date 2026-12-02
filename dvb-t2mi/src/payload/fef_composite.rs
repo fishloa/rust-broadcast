@@ -72,21 +72,21 @@ impl<'a> Parse<'a> for FefCompositePayload {
             bytes
                 .split_first_chunk::<FEF_COMPOSITE_LEN>()
                 .ok_or(crate::Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: FEF_COMPOSITE_LEN,
-                        have: bytes.len(),
-                        what: "FefCompositePayload header",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        FEF_COMPOSITE_LEN,
+                        bytes.len(),
+                        "FefCompositePayload header",
+                    ),
                 ))?;
 
         // byte 1 [7]: rfu1 — must be 0
         if hdr[S1_S2_BYTE_OFFSET] & S1_S2_RFU_MASK != 0 {
             return Err(crate::Error::ReservedBits(
-                broadcast_core::error::ReservedBits {
-                    field: "byte 1 [7] rfu1",
-                    expected: 0,
-                    found: u64::from(hdr[S1_S2_BYTE_OFFSET] >> RFU_TOP_BIT_SHIFT),
-                },
+                broadcast_core::error::ReservedBits::new(
+                    "byte 1 [7] rfu1",
+                    0,
+                    u64::from(hdr[S1_S2_BYTE_OFFSET] >> RFU_TOP_BIT_SHIFT),
+                ),
             ));
         }
         // bytes 2-5: 32-bit rfu2 — must be 0
@@ -95,13 +95,13 @@ impl<'a> Parse<'a> for FefCompositePayload {
             .any(|b| *b != 0)
         {
             return Err(crate::Error::ReservedBits(
-                broadcast_core::error::ReservedBits {
-                    field: "32-bit RFU (rfu2)",
-                    expected: 0,
-                    found: u64::from(u32::from_be_bytes(
+                broadcast_core::error::ReservedBits::new(
+                    "32-bit RFU (rfu2)",
+                    0,
+                    u64::from(u32::from_be_bytes(
                         hdr[RFU2_OFFSET..RFU2_OFFSET + RFU2_LEN].try_into().unwrap(),
                     )),
-                },
+                ),
             ));
         }
 
@@ -132,11 +132,11 @@ impl Serialize for FefCompositePayload {
 
         if self.s2_field > S2_MASK {
             return Err(crate::Error::FieldOverflow(
-                broadcast_core::error::FieldOverflow {
-                    field: "s2_field",
-                    value: u64::from(self.s2_field),
-                    max: u64::from(S2_MASK),
-                },
+                broadcast_core::error::FieldOverflow::new(
+                    "s2_field",
+                    u64::from(self.s2_field),
+                    u64::from(S2_MASK),
+                ),
             ));
         }
 
@@ -183,11 +183,7 @@ mod tests {
         assert_eq!(
             FefCompositePayload::parse(&buf).err(),
             Some(crate::Error::ReservedBits(
-                broadcast_core::error::ReservedBits {
-                    field: "byte 1 [7] rfu1",
-                    expected: 0,
-                    found: 1
-                }
+                broadcast_core::error::ReservedBits::new("byte 1 [7] rfu1", 0, 1)
             ))
         );
     }
@@ -198,11 +194,7 @@ mod tests {
         assert_eq!(
             FefCompositePayload::parse(&buf).err(),
             Some(crate::Error::ReservedBits(
-                broadcast_core::error::ReservedBits {
-                    field: "32-bit RFU (rfu2)",
-                    expected: 0,
-                    found: 16_777_216
-                }
+                broadcast_core::error::ReservedBits::new("32-bit RFU (rfu2)", 0, 16_777_216)
             ))
         );
     }
@@ -242,11 +234,7 @@ mod tests {
         assert_eq!(
             payload.serialize_into(&mut buf).err(),
             Some(crate::Error::OutputBufferTooSmall(
-                broadcast_core::error::OutputBufferTooSmall {
-                    need: 8,
-                    have: 7,
-                    what: "FefCompositePayload"
-                }
+                broadcast_core::error::OutputBufferTooSmall::new(8, 7, "FefCompositePayload")
             ))
         );
     }

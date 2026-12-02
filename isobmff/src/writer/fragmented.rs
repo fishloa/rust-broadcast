@@ -1122,11 +1122,11 @@ fn offset_from_base(cursor: usize, delta: i64) -> Result<i32> {
         .checked_sub(delta)
         .ok_or(Error::InvalidInput("trun data_offset overflows"))?;
     i32::try_from(value).map_err(|_| {
-        Error::InvalidValue(broadcast_core::error::InvalidValue {
-            field: "trun data_offset",
-            value: u64::try_from(value).unwrap_or(u64::MAX),
-            reason: "fragment too large for the signed 32-bit trun data_offset",
-        })
+        Error::InvalidValue(broadcast_core::error::InvalidValue::new(
+            "trun data_offset",
+            u64::try_from(value).unwrap_or(u64::MAX),
+            "fragment too large for the signed 32-bit trun data_offset",
+        ))
     })
 }
 /// The one-based `stsd` entry a fragment's samples use, when it is not the

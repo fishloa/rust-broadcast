@@ -750,11 +750,11 @@ impl StreamingFlvDemux {
                 && usize::try_from(declared).is_ok_and(|declared| have < declared)
             {
                 return Err(FlvError::Codec(crate::Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: usize::try_from(declared).unwrap_or(have),
+                    broadcast_core::error::BufferTooShort::new(
+                        usize::try_from(declared).unwrap_or(have),
                         have,
-                        what: "FLV tag body",
-                    },
+                        "FLV tag body",
+                    ),
                 )));
             }
             let need = if have < FLV_HEADER_LEN {
@@ -763,11 +763,7 @@ impl StreamingFlvDemux {
                 FLV_HEADER_LEN.saturating_add(PREV_TAG_SIZE_LEN)
             };
             return Err(FlvError::Codec(crate::Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need,
-                    have,
-                    what: "FLV header",
-                },
+                broadcast_core::error::BufferTooShort::new(need, have, "FLV header"),
             )));
         }
         if have == 0 {
@@ -780,11 +776,11 @@ impl StreamingFlvDemux {
             // it is an error.
             if !self.tags_seen && !self.damaged {
                 return Err(FlvError::Codec(crate::Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: TAG_HEADER_LEN,
+                    broadcast_core::error::BufferTooShort::new(
+                        TAG_HEADER_LEN,
                         have,
-                        what: "FLV tag header",
-                    },
+                        "FLV tag header",
+                    ),
                 )));
             }
             self.ended_inside_a_tag = true;
@@ -801,11 +797,11 @@ impl StreamingFlvDemux {
         if have < body_end {
             if !self.tags_seen && !self.damaged {
                 return Err(FlvError::Codec(crate::Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: header.total_len(),
+                    broadcast_core::error::BufferTooShort::new(
+                        header.total_len(),
                         have,
-                        what: "FLV tag body",
-                    },
+                        "FLV tag body",
+                    ),
                 )));
             }
             self.ended_inside_a_tag = true;

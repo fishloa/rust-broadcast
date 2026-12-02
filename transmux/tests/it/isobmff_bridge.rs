@@ -9,11 +9,7 @@ use broadcast_core::error::{
 };
 
 fn buffer_too_short() -> isobmff::Error {
-    isobmff::Error::BufferTooShort(BufferTooShort {
-        need: 8,
-        have: 4,
-        what: "test",
-    })
+    isobmff::Error::BufferTooShort(BufferTooShort::new(8, 4, "test"))
 }
 
 #[test]
@@ -72,28 +68,17 @@ fn every_isobmff_error_maps_to_its_transmux_variant() {
             "box size 4 is smaller than header (8 bytes)",
         ),
         (
-            I::OutputBufferTooSmall(OutputBufferTooSmall {
-                need: 8,
-                have: 4,
-                what: "box",
-            }),
+            I::OutputBufferTooSmall(OutputBufferTooSmall::new(8, 4, "box")),
             |e| matches!(e, T::OutputBufferTooSmall(_)),
             "output buffer too small: need 8, have 4 (while serializing box)",
         ),
         (
-            I::InvalidValue(InvalidValue {
-                field: "f",
-                value: 9,
-                reason: "bad",
-            }),
+            I::InvalidValue(InvalidValue::new("f", 9, "bad")),
             |e| matches!(e, T::InvalidValue(_)),
             "field f value 9 invalid: bad",
         ),
         (
-            I::InvalidField(InvalidField {
-                field: "f",
-                reason: "bad",
-            }),
+            I::InvalidField(InvalidField::new("f", "bad")),
             |e| matches!(e, T::InvalidField(_)),
             "invalid field f: bad",
         ),
@@ -128,11 +113,11 @@ fn every_isobmff_error_maps_to_its_transmux_variant() {
              (overlapping chunks, runs or fragments?)",
         ),
         (
-            I::LimitExceeded(broadcast_core::error::LimitExceeded {
-                what: "samples per track",
-                limit: 5,
-                value: 6,
-            }),
+            I::LimitExceeded(broadcast_core::error::LimitExceeded::new(
+                "samples per track",
+                5,
+                6,
+            )),
             |e| {
                 matches!(
                     e,
@@ -140,6 +125,7 @@ fn every_isobmff_error_maps_to_its_transmux_variant() {
                         what: "samples per track",
                         limit: 5,
                         value: 6,
+                        ..
                     })
                 )
             },
@@ -151,11 +137,7 @@ fn every_isobmff_error_maps_to_its_transmux_variant() {
             "fragment exceeds the configured limit of 7 bytes",
         ),
         (
-            I::FieldOverflow(FieldOverflow {
-                field: "f",
-                value: 9,
-                max: 3,
-            }),
+            I::FieldOverflow(FieldOverflow::new("f", 9, 3)),
             |e| matches!(e, T::FieldOverflow(_)),
             "f = 9 exceeds the field maximum 3",
         ),
@@ -264,10 +246,7 @@ fn every_isobmff_error_maps_to_its_transmux_variant() {
     // The `emsg` parser's own variants (and its version check) have always
     // surfaced here as `EmsgSerialize`; they still do.
     let emsg_cases = [
-        I::UnsupportedVersion(UnsupportedVersion {
-            what: "emsg",
-            found: 2,
-        }),
+        I::UnsupportedVersion(UnsupportedVersion::new("emsg", 2)),
         I::not_emsg(*b"free"),
         I::invalid_size(7, "short"),
         I::invalid_string("value", "unterminated"),

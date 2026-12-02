@@ -147,11 +147,11 @@ impl<'a> Parse<'a> for PatSection {
         while pos < end {
             if pos + ENTRY_LEN > end {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: ENTRY_LEN,
-                        have: end - pos,
-                        what: "PatSection trailing entry bytes",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        ENTRY_LEN,
+                        end - pos,
+                        "PatSection trailing entry bytes",
+                    ),
                 ));
             }
             let chunk = &bytes[pos..pos + ENTRY_LEN];

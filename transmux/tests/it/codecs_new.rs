@@ -255,7 +255,8 @@ fn dops_truncated_channel_mapping_errors() {
             isobmff::Error::BufferTooShort(BufferTooShort {
                 need: 19,
                 have: 15,
-                what: "dOps ChannelMapping"
+                what: "dOps ChannelMapping",
+                ..
             })
         ),
         "expected BufferTooShort for the short ChannelMapping, got {err:?}"
@@ -289,7 +290,8 @@ fn dops_truncated_channel_mapping_header_errors() {
             isobmff::Error::BufferTooShort(BufferTooShort {
                 need: 13,
                 have: 11,
-                what: "dOps channel mapping"
+                what: "dOps channel mapping",
+                ..
             })
         ),
         "expected the channel-mapping header shortage, got {err:?}"
@@ -304,7 +306,8 @@ fn dops_truncated_channel_mapping_header_errors() {
             isobmff::Error::BufferTooShort(BufferTooShort {
                 need: 13,
                 have: 12,
-                what: "dOps channel mapping"
+                what: "dOps channel mapping",
+                ..
             })
         ),
         "expected the second header byte, got {err:?}"
@@ -320,7 +323,8 @@ fn dops_truncated_channel_mapping_header_errors() {
             isobmff::Error::BufferTooShort(BufferTooShort {
                 need: 15,
                 have: 13,
-                what: "dOps ChannelMapping"
+                what: "dOps ChannelMapping",
+                ..
             })
         ),
         "expected the mapping-table shortage, got {err:?}"

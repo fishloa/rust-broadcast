@@ -134,11 +134,11 @@ const WHAT_DURATION_DERIVED: &str = "duration-derived";
 
 /// A header's zero `timescale`: no time in it can mean anything.
 fn zero_timescale() -> Error {
-    Error::InvalidValue(broadcast_core::error::InvalidValue {
-        field: "timescale",
-        value: 0,
-        reason: "must be non-zero",
-    })
+    Error::InvalidValue(broadcast_core::error::InvalidValue::new(
+        "timescale",
+        0,
+        "must be non-zero",
+    ))
 }
 
 /// The report for a `trak` whose own structure cannot be read.
@@ -1890,11 +1890,11 @@ impl Reader {
                 None => (unit_end, unit_end),
             };
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: usize::try_from(end.saturating_sub(start)).unwrap_or(usize::MAX),
-                    have: usize::try_from(unit_end.saturating_sub(start)).unwrap_or(usize::MAX),
-                    what: "top-level box body",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    usize::try_from(end.saturating_sub(start)).unwrap_or(usize::MAX),
+                    usize::try_from(unit_end.saturating_sub(start)).unwrap_or(usize::MAX),
+                    "top-level box body",
+                ),
             ));
         }
         if let Some(ready) = self.ready.take() {
@@ -2855,11 +2855,11 @@ impl Reader {
                 return Ok(());
             }
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: BOX_HEADER_MIN_SIZE,
-                    have: bytes.len(),
-                    what: "top-level box header",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    BOX_HEADER_MIN_SIZE,
+                    bytes.len(),
+                    "top-level box header",
+                ),
             ));
         }
         let raw_size = broadcast_core::wire::Reader::at(bytes, 0).u32("top-level box size")?;
@@ -2958,11 +2958,11 @@ impl Reader {
                 return self.begin_scan(offset);
             } else {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: usize::try_from(size).unwrap_or(usize::MAX),
-                        have: usize::try_from(total.saturating_sub(offset)).unwrap_or(usize::MAX),
-                        what: "top-level box body",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        usize::try_from(size).unwrap_or(usize::MAX),
+                        usize::try_from(total.saturating_sub(offset)).unwrap_or(usize::MAX),
+                        "top-level box body",
+                    ),
                 ));
             }
         }
@@ -4286,11 +4286,11 @@ fn fragment_aux(
     let data = &senc.data;
     if data.len() < FULLBOX_EXTRA_SIZE {
         return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: FULLBOX_EXTRA_SIZE,
-                have: data.len(),
-                what: "senc header",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                FULLBOX_EXTRA_SIZE,
+                data.len(),
+                "senc header",
+            ),
         ));
     }
     let flags = broadcast_core::wire::Reader::at(data, 0).u32("senc version and flags")?

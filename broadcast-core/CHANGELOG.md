@@ -8,6 +8,20 @@
 
 ### Breaking
 
+- Every shared error kind in `error` is `#[non_exhaustive]` with a
+  `const fn new` taking its fields in declaration order (fields stay public
+  and readable; a pattern needs `..`). `Copy` and `&'static str` labels are
+  promised by the contract; `Display` text is diagnostic. Under `serde` each
+  kind derives `Serialize`, and `WireError` serialises structurally with a
+  `"kind"` tag in `snake_case` instead of its `Display` text.
+- `bits::BitError` is `BufferTooShort`, `OutputBufferTooSmall`,
+  `InvalidValue` or `FieldOverflow`, each carrying the shared kind (`Copy`):
+  a write past the end is now an output error, not a short input. `into_error`
+  is lossless (bound: the four kinds), `From<BitError> for WireError` is new,
+  `BitWriter::write_field` is bound by `From<FieldOverflow> +
+  From<OutputBufferTooSmall>`, and `BitBuf::write_field` is added.
+- `reserved::Reserved::try_new(value, field)` builds a hand-made value
+  without masking (`from_bits` is documented as the parse-side extractor).
 - `stage::Stage::on_deadline` returns `Result<(), Self::Error>` (default
   `Ok(())`), so a timeout can fail a stage instead of being dropped.
 - `stage::Demand` is a `#[non_exhaustive]` enum: `Next { hint }` (advisory),

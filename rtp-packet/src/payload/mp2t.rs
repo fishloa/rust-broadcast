@@ -113,11 +113,11 @@ impl Packetiser {
     /// packets; nothing is consumed then.
     pub fn packetise(&mut self, ts_packets: &[u8], timestamp: u32) -> Result<Vec<Vec<u8>>> {
         if !ts_packets.len().is_multiple_of(TS_PACKET_SIZE) {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "mp2t_payload_len",
-                value: ts_packets.len() as u64,
-                reason: "not a whole number of 188-byte TS packets",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "mp2t_payload_len",
+                ts_packets.len() as u64,
+                "not a whole number of 188-byte TS packets",
+            )));
         }
         let mut packets = Vec::with_capacity(ts_packets.len().div_ceil(MAX_PAYLOAD));
         for payload in ts_packets.chunks(MAX_PAYLOAD) {

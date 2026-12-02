@@ -1891,11 +1891,11 @@ mod tests {
                 "invalid CodecPrivateData hex \"zz\"",
             ),
             (
-                SmoothParseError::TooLarge(broadcast_core::error::LimitExceeded {
-                    what: XmlLimit::InputBytes.name(),
-                    limit: 4_194_304,
-                    value: 4_194_305,
-                }),
+                SmoothParseError::TooLarge(broadcast_core::error::LimitExceeded::new(
+                    XmlLimit::InputBytes.name(),
+                    4_194_304,
+                    4_194_305,
+                )),
                 "manifest exceeds the input_bytes limit of 4194304",
             ),
             (

@@ -27,6 +27,10 @@ pub enum Error {
     /// field.
     #[error(transparent)]
     InvalidValue(#[from] broadcast_core::error::InvalidValue),
+    /// A value had bits set above its wire field (a bit-field write or read
+    /// reported through [`BitError`](broadcast_core::bits::BitError)).
+    #[error(transparent)]
+    FieldOverflow(#[from] broadcast_core::error::FieldOverflow),
     /// The padding region (RFC 3550 §5.1) was malformed: either the trailing
     /// count byte was zero, exceeded the bytes actually available, or (on
     /// serialize) a supplied padding slice's last byte did not equal its own

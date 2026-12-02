@@ -58,11 +58,11 @@ impl TrackReferenceBox {
             let child = child?;
             let payload = child.payload();
             if payload.len() % TRACK_ID_LEN != 0 {
-                return Err(Error::InvalidValue(InvalidValue {
-                    field: "track_IDs",
-                    value: payload.len() as u64,
-                    reason: "a TrackReferenceTypeBox body is a whole number of 32-bit track_IDs (ISO/IEC 14496-12:2026 §8.3.3.2)",
-                }));
+                return Err(Error::InvalidValue(InvalidValue::new(
+                    "track_IDs",
+                    payload.len() as u64,
+                    "a TrackReferenceTypeBox body is a whole number of 32-bit track_IDs (ISO/IEC 14496-12:2026 §8.3.3.2)",
+                )));
             }
             references.push(TrackReferenceTypeBox {
                 reference_type: child.four_cc(),
@@ -101,11 +101,11 @@ impl<'a> Parse<'a> for TrackReferenceBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let item = crate::box_types::parse_box(bytes)?.0;
         if !item.header.box_type.is(&TREF) {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: BOX_HEADER_MIN_SIZE,
-                have: bytes.len(),
-                what: "tref box type",
-            }));
+            return Err(Error::BufferTooShort(BufferTooShort::new(
+                BOX_HEADER_MIN_SIZE,
+                bytes.len(),
+                "tref box type",
+            )));
         }
         Self::parse_body(item.body)
     }

@@ -15,11 +15,11 @@ fn truncation_after_the_lct_header_is_a_missing_fec_payload_id() {
     let (_, used) = LctHeader::parse_prefix(&bytes).expect("real LCT header");
     assert_eq!(
         RoutePacket::parse(&bytes[..used]).unwrap_err(),
-        Error::BufferTooShort(BufferTooShort {
-            need: ROUTE_FEC_PAYLOAD_ID_LEN,
-            have: 0,
-            what: "ROUTE FEC Payload ID",
-        })
+        Error::BufferTooShort(BufferTooShort::new(
+            ROUTE_FEC_PAYLOAD_ID_LEN,
+            0,
+            "ROUTE FEC Payload ID"
+        ))
     );
 }
 

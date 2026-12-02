@@ -350,11 +350,11 @@ impl<'a> Parse<'a> for RntSection<'a> {
         while pos < payload_end {
             if pos + RP_INFO_LEN_FIELD > payload_end {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + RP_INFO_LEN_FIELD,
-                        have: payload_end,
-                        what: "RntSection resolution_provider_info_length",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + RP_INFO_LEN_FIELD,
+                        payload_end,
+                        "RntSection resolution_provider_info_length",
+                    ),
                 ));
             }
             let rp_info_length = super::desc_loop_len_of(bytes[pos], bytes[pos + 1]);
@@ -370,22 +370,22 @@ impl<'a> Parse<'a> for RntSection<'a> {
 
             if pos + RP_NAME_LEN_FIELD > rp_end {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + RP_NAME_LEN_FIELD,
-                        have: rp_end,
-                        what: "RntSection resolution_provider_name_length",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + RP_NAME_LEN_FIELD,
+                        rp_end,
+                        "RntSection resolution_provider_name_length",
+                    ),
                 ));
             }
             let name_len = bytes[pos] as usize;
             pos += RP_NAME_LEN_FIELD;
             if pos + name_len > rp_end {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + name_len,
-                        have: rp_end,
-                        what: "RntSection resolution_provider_name",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + name_len,
+                        rp_end,
+                        "RntSection resolution_provider_name",
+                    ),
                 ));
             }
             let name = DvbText::new(&bytes[pos..pos + name_len]);
@@ -393,11 +393,11 @@ impl<'a> Parse<'a> for RntSection<'a> {
 
             if pos + RP_DESC_LEN_FIELD > rp_end {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + RP_DESC_LEN_FIELD,
-                        have: rp_end,
-                        what: "RntSection resolution_provider_descriptors_length",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + RP_DESC_LEN_FIELD,
+                        rp_end,
+                        "RntSection resolution_provider_descriptors_length",
+                    ),
                 ));
             }
             let rp_desc_len = super::desc_loop_len_of(bytes[pos], bytes[pos + 1]);
@@ -418,22 +418,22 @@ impl<'a> Parse<'a> for RntSection<'a> {
             while pos < rp_end {
                 if pos + CA_NAME_LEN_FIELD > rp_end {
                     return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: pos + CA_NAME_LEN_FIELD,
-                            have: rp_end,
-                            what: "RntSection CRID_authority_name_length",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            pos + CA_NAME_LEN_FIELD,
+                            rp_end,
+                            "RntSection CRID_authority_name_length",
+                        ),
                     ));
                 }
                 let ca_name_len = bytes[pos] as usize;
                 pos += CA_NAME_LEN_FIELD;
                 if pos + ca_name_len > rp_end {
                     return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: pos + ca_name_len,
-                            have: rp_end,
-                            what: "RntSection CRID_authority_name",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            pos + ca_name_len,
+                            rp_end,
+                            "RntSection CRID_authority_name",
+                        ),
                     ));
                 }
                 let ca_name = DvbText::new(&bytes[pos..pos + ca_name_len]);
@@ -441,11 +441,11 @@ impl<'a> Parse<'a> for RntSection<'a> {
 
                 if pos + CA_HEADER_LEN > rp_end {
                     return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: pos + CA_HEADER_LEN,
-                            have: rp_end,
-                            what: "RntSection CRID_authority header",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            pos + CA_HEADER_LEN,
+                            rp_end,
+                            "RntSection CRID_authority header",
+                        ),
                     ));
                 }
                 let ca_packed = bytes[pos];

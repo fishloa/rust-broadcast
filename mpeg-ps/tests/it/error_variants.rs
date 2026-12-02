@@ -33,19 +33,19 @@ fn a_truncated_pack_header_reports_what_is_missing() {
     assert!(pack.len() >= PACK_HEADER_FIXED_LEN);
     assert_eq!(
         PackHeader::parse(&pack[..PACK_HEADER_FIXED_LEN - 1]).unwrap_err(),
-        Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-            need: PACK_HEADER_FIXED_LEN,
-            have: PACK_HEADER_FIXED_LEN - 1,
-            what: "pack_header",
-        })
+        Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+            PACK_HEADER_FIXED_LEN,
+            PACK_HEADER_FIXED_LEN - 1,
+            "pack_header"
+        ))
     );
     assert_eq!(
         PackHeader::parse(&[]).unwrap_err(),
-        Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-            need: PACK_HEADER_FIXED_LEN,
-            have: 0,
-            what: "pack_header",
-        })
+        Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+            PACK_HEADER_FIXED_LEN,
+            0,
+            "pack_header"
+        ))
     );
 }
 
@@ -56,11 +56,11 @@ fn stuffing_declared_beyond_the_buffer_is_reported() {
     stuffed[13] = (stuffed[13] & !0x07) | 0x05;
     assert_eq!(
         PackHeader::parse(&stuffed).unwrap_err(),
-        Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-            need: PACK_HEADER_FIXED_LEN + 5,
-            have: PACK_HEADER_FIXED_LEN,
-            what: "pack_header stuffing bytes",
-        })
+        Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+            PACK_HEADER_FIXED_LEN + 5,
+            PACK_HEADER_FIXED_LEN,
+            "pack_header stuffing bytes"
+        ))
     );
 }
 
@@ -87,11 +87,11 @@ fn a_system_header_with_a_wrong_start_code_names_the_code() {
     );
     assert_eq!(
         SystemHeader::parse(&system_header[..3]).unwrap_err(),
-        Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-            need: 6,
-            have: 3,
-            what: "system_header prefix",
-        })
+        Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+            6,
+            3,
+            "system_header prefix"
+        ))
     );
 }
 
@@ -138,11 +138,11 @@ fn a_truncated_program_stream_map_reports_the_minimum_length() {
     let err = ProgramStreamMap::parse(&good[..5]).unwrap_err();
     assert_eq!(
         err,
-        Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-            need: 12,
-            have: 5,
-            what: "program_stream_map",
-        })
+        Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+            12,
+            5,
+            "program_stream_map"
+        ))
     );
 }
 

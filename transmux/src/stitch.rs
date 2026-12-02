@@ -204,11 +204,11 @@ mod tests {
             .expect_err("a wire mdhd.timescale of 0 must be refused");
         assert_eq!(
             err,
-            crate::Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "timescale",
-                value: 0,
-                reason: "must be non-zero",
-            })
+            crate::Error::InvalidValue(broadcast_core::error::InvalidValue::new(
+                "timescale",
+                0,
+                "must be non-zero"
+            ))
         );
         let ok = isobmff::init_segment::MediaHeaderBox::parse(&mdhd_v0(90_000))
             .expect("a non-zero mdhd.timescale parses");

@@ -124,11 +124,11 @@ impl SpliceScheduleEvent {
         let (hdr, _) = bytes[*pos..]
             .split_first_chunk::<EVENT_HEADER_LEN>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: *pos + EVENT_HEADER_LEN,
-                    have: bytes.len(),
-                    what: "splice_schedule event header",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    *pos + EVENT_HEADER_LEN,
+                    bytes.len(),
+                    "splice_schedule event header",
+                ),
             ))?;
         let splice_event_id = u32::from_be_bytes(be::<U32_LEN>(hdr, 0)?);
         let b = hdr[SPLICE_EVENT_ID_LEN];
@@ -157,11 +157,11 @@ impl SpliceScheduleEvent {
             let (t, _) = bytes[*pos..]
                 .split_first_chunk::<UTC_SPLICE_TIME_LEN>()
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: *pos + UTC_SPLICE_TIME_LEN,
-                        have: bytes.len(),
-                        what: "splice_schedule utc_splice_time",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        *pos + UTC_SPLICE_TIME_LEN,
+                        bytes.len(),
+                        "splice_schedule utc_splice_time",
+                    ),
                 ))?;
             ev.utc_splice_time = Some(u32::from_be_bytes(*t));
             *pos += UTC_SPLICE_TIME_LEN;
@@ -171,11 +171,11 @@ impl SpliceScheduleEvent {
             *pos += 1;
             for _ in 0..count {
                 let (comp, _) = bytes[*pos..].split_first_chunk::<COMPONENT_LEN>().ok_or(
-                    Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-                        need: *pos + COMPONENT_LEN,
-                        have: bytes.len(),
-                        what: "splice_schedule component",
-                    }),
+                    Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+                        *pos + COMPONENT_LEN,
+                        bytes.len(),
+                        "splice_schedule component",
+                    )),
                 )?;
                 let component_tag = comp[0];
                 let utc_splice_time =
@@ -197,11 +197,11 @@ impl SpliceScheduleEvent {
             bytes[*pos..]
                 .split_first_chunk::<TRAILER_LEN>()
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: *pos + TRAILER_LEN,
-                        have: bytes.len(),
-                        what: "splice_schedule event trailer",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        *pos + TRAILER_LEN,
+                        bytes.len(),
+                        "splice_schedule event trailer",
+                    ),
                 ))?;
         ev.unique_program_id =
             u16::from_be_bytes(be::<U16_LEN>(trailer, TRAILER_UNIQUE_PROGRAM_ID_OFFSET)?);

@@ -2402,11 +2402,7 @@ fn parse_meta(
 ) -> Result<MetaParse> {
     if body.len() < FULLBOX_EXTRA_SIZE {
         return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: FULLBOX_EXTRA_SIZE,
-                have: body.len(),
-                what: "meta body",
-            },
+            broadcast_core::error::BufferTooShort::new(FULLBOX_EXTRA_SIZE, body.len(), "meta body"),
         ));
     }
     let version = body[0];

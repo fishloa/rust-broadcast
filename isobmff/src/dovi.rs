@@ -177,11 +177,7 @@ pub const RESERVED_TAIL_LEN: usize = 1;
 
 /// Build the typed [`Error::InvalidValue`] the Dolby Vision parsers use.
 pub fn invalid(field: &'static str, value: u64, reason: &'static str) -> Error {
-    Error::InvalidValue(InvalidValue {
-        field,
-        value,
-        reason,
-    })
+    Error::InvalidValue(InvalidValue::new(field, value, reason))
 }
 
 /// Pack the profile/level/flag word of a record.

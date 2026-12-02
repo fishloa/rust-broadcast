@@ -152,7 +152,8 @@ fn fragment_track_id_reports_a_missing_moof_or_traf() {
             Err(isobmff::Error::BufferTooShort(BufferTooShort {
                 need: 1,
                 have: 0,
-                what: "moof missing traf"
+                what: "moof missing traf",
+                ..
             }))
         ),
         "{got:?}"

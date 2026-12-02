@@ -619,11 +619,11 @@ impl ServerSession {
                 let body =
                     msg.payload
                         .get(1..)
-                        .ok_or(RtmpError::BufferTooShort(BufferTooShort {
-                            need: 1,
-                            have: msg.payload.len(),
-                            what: "AMF3 command encoding marker byte",
-                        }))?;
+                        .ok_or(RtmpError::BufferTooShort(BufferTooShort::new(
+                            1,
+                            msg.payload.len(),
+                            "AMF3 command encoding marker byte",
+                        )))?;
                 let (command, diagnostics) =
                     Command::parse_with_diagnostics(body, self.config.limits.amf0)?;
                 self.publish_amf0_diagnostics(diagnostics, events)?;

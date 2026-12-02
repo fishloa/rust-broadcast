@@ -100,18 +100,18 @@ impl DropReqPacket {
         cif: &[u8],
     ) -> Result<Self> {
         if cif.len() != DROP_REQ_CIF_LEN {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: DROP_REQ_CIF_LEN,
-                have: cif.len(),
-                what: "drop request CIF",
-            }));
+            return Err(Error::BufferTooShort(BufferTooShort::new(
+                DROP_REQ_CIF_LEN,
+                cif.len(),
+                "drop request CIF",
+            )));
         }
         let message_number = MessageNumber::try_new(message_number).map_err(|_| {
-            Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field: "Message Number",
-                value: u64::from(message_number),
-                max: u64::from(MESSAGE_NUMBER_MASK),
-            })
+            Error::FieldOverflow(broadcast_core::error::FieldOverflow::new(
+                "Message Number",
+                u64::from(message_number),
+                u64::from(MESSAGE_NUMBER_MASK),
+            ))
         })?;
         Ok(DropReqPacket {
             message_number,
@@ -243,11 +243,11 @@ mod tests {
             buf[4..8].copy_from_slice(&wide.to_be_bytes());
             assert_eq!(
                 ControlPacket::parse(&buf).unwrap_err(),
-                Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                    field: "Message Number",
-                    value: u64::from(wide),
-                    max: u64::from(MESSAGE_NUMBER_MAX),
-                })
+                Error::FieldOverflow(broadcast_core::error::FieldOverflow::new(
+                    "Message Number",
+                    u64::from(wide),
+                    u64::from(MESSAGE_NUMBER_MAX)
+                ))
             );
         }
     }

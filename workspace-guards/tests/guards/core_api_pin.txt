@@ -9,11 +9,13 @@ bits::BitBuf::new | #[must_use] pub fn new() -> Self
 bits::BitBuf::write_bits | pub fn write_bits(&mut self, value: u64, n: u32, what: &'static str) -> Result<(), BitError>
 bits::BitBuf::write_bool | pub fn write_bool(&mut self, value: bool, what: &'static str) -> Result<(), BitError>
 bits::BitBuf::write_bytes | pub fn write_bytes(&mut self, bytes: &[u8], what: &'static str) -> Result<(), BitError>
-bits::BitError | #[derive(Debug, Clone, PartialEq, Eq)] #[non_exhaustive] pub enum BitError
-bits::BitError::OutOfBounds | OutOfBounds { what: &'static str, needed_bits: usize, remaining_bits: usize }
-bits::BitError::TooManyBits | TooManyBits { what: &'static str, requested: u32 }
-bits::BitError::ValueTooWide | ValueTooWide { what: &'static str, value: u64, bits: u32 }
-bits::BitError::into_error | pub fn into_error<E>(self) -> E where E: From<BufferTooShort> + From<InvalidValue>
+bits::BitBuf::write_field | pub fn write_field<E>(&mut self, value: u64, n: u32, field: &'static str) -> Result<(), E> where E: From<FieldOverflow> + From<OutputBufferTooSmall>
+bits::BitError | #[non_exhaustive] #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum BitError
+bits::BitError::BufferTooShort | BufferTooShort(BufferTooShort)
+bits::BitError::FieldOverflow | FieldOverflow(FieldOverflow)
+bits::BitError::InvalidValue | InvalidValue(InvalidValue)
+bits::BitError::OutputBufferTooSmall | OutputBufferTooSmall(OutputBufferTooSmall)
+bits::BitError::into_error | pub fn into_error<E>(self) -> E where E: From<BufferTooShort> + From<OutputBufferTooSmall> + From<InvalidValue> + From<FieldOverflow>
 bits::BitReader | #[derive(Debug, Clone)] pub struct BitReader<'a>
 bits::BitReader::align_to_byte | pub fn align_to_byte(&mut self)
 bits::BitReader::bits_read | #[must_use] pub fn bits_read(&self) -> usize
@@ -34,10 +36,11 @@ bits::BitWriter::new | #[must_use] pub fn new(data: &'a mut [u8]) -> Self
 bits::BitWriter::starting_at | pub fn starting_at(data: &'a mut [u8], bit_pos: usize) -> Result<Self, BitError>
 bits::BitWriter::write_bits | pub fn write_bits(&mut self, value: u64, n: u32, what: &'static str) -> Result<(), BitError>
 bits::BitWriter::write_bool | pub fn write_bool(&mut self, value: bool, what: &'static str) -> Result<(), BitError>
-bits::BitWriter::write_field | pub fn write_field<E>(&mut self, value: u64, n: u32, field: &'static str) -> Result<(), E> where E: From<FieldOverflow> + From<BufferTooShort> + From<InvalidValue>
+bits::BitWriter::write_field | pub fn write_field<E>(&mut self, value: u64, n: u32, field: &'static str) -> Result<(), E> where E: From<FieldOverflow> + From<OutputBufferTooSmall>
 bits::bytes_needed | #[must_use] pub const fn bytes_needed(bit_pos: usize, n: usize) -> usize
 bits::impl | impl BitBuf
 bits::impl | impl BitError
+bits::impl | impl From<BitError> for WireError
 bits::impl | impl core::error::Error for BitError
 bits::impl | impl core::fmt::Display for BitError
 bits::impl | impl<'a> BitReader<'a>
@@ -132,49 +135,60 @@ damage::impl | impl core::fmt::Display for ByteRange
 damage::impl | impl core::fmt::Display for Damage
 damage::impl | impl core::fmt::Display for DamageError
 damage::impl | impl core::fmt::Display for MediaTimeRange
-error::BufferTooShort | #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct BufferTooShort
+error::BufferTooShort | #[non_exhaustive] #[derive(Debug, Clone, Copy, PartialEq, Eq)] #[cfg_attr(feature = "serde", derive(serde::Serialize))] pub struct BufferTooShort
 error::BufferTooShort::have | pub have: usize
 error::BufferTooShort::need | pub need: usize
+error::BufferTooShort::new | #[must_use] pub const fn new(need: usize, have: usize, what: &'static str) -> Self
 error::BufferTooShort::what | pub what: &'static str
-error::CrcMismatch | #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct CrcMismatch
+error::CrcMismatch | #[non_exhaustive] #[derive(Debug, Clone, Copy, PartialEq, Eq)] #[cfg_attr(feature = "serde", derive(serde::Serialize))] pub struct CrcMismatch
 error::CrcMismatch::computed | pub computed: u32
 error::CrcMismatch::expected | pub expected: u32
+error::CrcMismatch::new | #[must_use] pub const fn new(what: &'static str, computed: u32, expected: u32) -> Self
 error::CrcMismatch::what | pub what: &'static str
-error::FieldOverflow | #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct FieldOverflow
+error::FieldOverflow | #[non_exhaustive] #[derive(Debug, Clone, Copy, PartialEq, Eq)] #[cfg_attr(feature = "serde", derive(serde::Serialize))] pub struct FieldOverflow
 error::FieldOverflow::field | pub field: &'static str
 error::FieldOverflow::max | pub max: u64
+error::FieldOverflow::new | #[must_use] pub const fn new(field: &'static str, value: u64, max: u64) -> Self
 error::FieldOverflow::value | pub value: u64
-error::InvalidField | #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct InvalidField
+error::InvalidField | #[non_exhaustive] #[derive(Debug, Clone, Copy, PartialEq, Eq)] #[cfg_attr(feature = "serde", derive(serde::Serialize))] pub struct InvalidField
 error::InvalidField::field | pub field: &'static str
+error::InvalidField::new | #[must_use] pub const fn new(field: &'static str, reason: &'static str) -> Self
 error::InvalidField::reason | pub reason: &'static str
-error::InvalidSync | #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct InvalidSync
+error::InvalidSync | #[non_exhaustive] #[derive(Debug, Clone, Copy, PartialEq, Eq)] #[cfg_attr(feature = "serde", derive(serde::Serialize))] pub struct InvalidSync
 error::InvalidSync::expected | pub expected: u32
 error::InvalidSync::found | pub found: u32
+error::InvalidSync::new | #[must_use] pub const fn new(what: &'static str, expected: u32, found: u32) -> Self
 error::InvalidSync::what | pub what: &'static str
-error::InvalidValue | #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct InvalidValue
+error::InvalidValue | #[non_exhaustive] #[derive(Debug, Clone, Copy, PartialEq, Eq)] #[cfg_attr(feature = "serde", derive(serde::Serialize))] pub struct InvalidValue
 error::InvalidValue::field | pub field: &'static str
+error::InvalidValue::new | #[must_use] pub const fn new(field: &'static str, value: u64, reason: &'static str) -> Self
 error::InvalidValue::reason | pub reason: &'static str
 error::InvalidValue::value | pub value: u64
-error::LengthMismatch | #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct LengthMismatch
+error::LengthMismatch | #[non_exhaustive] #[derive(Debug, Clone, Copy, PartialEq, Eq)] #[cfg_attr(feature = "serde", derive(serde::Serialize))] pub struct LengthMismatch
 error::LengthMismatch::actual | pub actual: usize
 error::LengthMismatch::declared | pub declared: usize
+error::LengthMismatch::new | #[must_use] pub const fn new(what: &'static str, declared: usize, actual: usize) -> Self
 error::LengthMismatch::what | pub what: &'static str
-error::LimitExceeded | #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct LimitExceeded
+error::LimitExceeded | #[non_exhaustive] #[derive(Debug, Clone, Copy, PartialEq, Eq)] #[cfg_attr(feature = "serde", derive(serde::Serialize))] pub struct LimitExceeded
 error::LimitExceeded::limit | pub limit: u64
+error::LimitExceeded::new | #[must_use] pub const fn new(what: &'static str, limit: u64, value: u64) -> Self
 error::LimitExceeded::value | pub value: u64
 error::LimitExceeded::what | pub what: &'static str
-error::OutputBufferTooSmall | #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct OutputBufferTooSmall
+error::OutputBufferTooSmall | #[non_exhaustive] #[derive(Debug, Clone, Copy, PartialEq, Eq)] #[cfg_attr(feature = "serde", derive(serde::Serialize))] pub struct OutputBufferTooSmall
 error::OutputBufferTooSmall::have | pub have: usize
 error::OutputBufferTooSmall::need | pub need: usize
+error::OutputBufferTooSmall::new | #[must_use] pub const fn new(need: usize, have: usize, what: &'static str) -> Self
 error::OutputBufferTooSmall::what | pub what: &'static str
-error::ReservedBits | #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct ReservedBits
+error::ReservedBits | #[non_exhaustive] #[derive(Debug, Clone, Copy, PartialEq, Eq)] #[cfg_attr(feature = "serde", derive(serde::Serialize))] pub struct ReservedBits
 error::ReservedBits::expected | pub expected: u64
 error::ReservedBits::field | pub field: &'static str
 error::ReservedBits::found | pub found: u64
-error::UnsupportedVersion | #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct UnsupportedVersion
+error::ReservedBits::new | #[must_use] pub const fn new(field: &'static str, expected: u64, found: u64) -> Self
+error::UnsupportedVersion | #[non_exhaustive] #[derive(Debug, Clone, Copy, PartialEq, Eq)] #[cfg_attr(feature = "serde", derive(serde::Serialize))] pub struct UnsupportedVersion
 error::UnsupportedVersion::found | pub found: u32
+error::UnsupportedVersion::new | #[must_use] pub const fn new(what: &'static str, found: u32) -> Self
 error::UnsupportedVersion::what | pub what: &'static str
-error::WireError | #[non_exhaustive] #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum WireError
+error::WireError | #[derive(Debug, Clone, Copy, PartialEq, Eq)] #[cfg_attr(feature = "serde", derive(serde::Serialize), serde(tag = "kind", rename_all = "snake_case"))] #[non_exhaustive] pub enum WireError
 error::WireError::BufferTooShort | BufferTooShort(BufferTooShort)
 error::WireError::CrcMismatch | CrcMismatch(CrcMismatch)
 error::WireError::FieldOverflow | FieldOverflow(FieldOverflow)
@@ -187,7 +201,9 @@ error::WireError::OutputBufferTooSmall | OutputBufferTooSmall(OutputBufferTooSma
 error::WireError::ReservedBits | ReservedBits(ReservedBits)
 error::WireError::UnsupportedVersion | UnsupportedVersion(UnsupportedVersion)
 error::WireError::name | #[must_use] pub const fn name(&self) -> &'static str
-error::impl | #[cfg(feature = "serde")] impl serde::Serialize for WireError
+error::impl | impl BufferTooShort
+error::impl | impl CrcMismatch
+error::impl | impl FieldOverflow
 error::impl | impl From<BufferTooShort> for WireError
 error::impl | impl From<CrcMismatch> for WireError
 error::impl | impl From<FieldOverflow> for WireError
@@ -199,6 +215,14 @@ error::impl | impl From<LimitExceeded> for WireError
 error::impl | impl From<OutputBufferTooSmall> for WireError
 error::impl | impl From<ReservedBits> for WireError
 error::impl | impl From<UnsupportedVersion> for WireError
+error::impl | impl InvalidField
+error::impl | impl InvalidSync
+error::impl | impl InvalidValue
+error::impl | impl LengthMismatch
+error::impl | impl LimitExceeded
+error::impl | impl OutputBufferTooSmall
+error::impl | impl ReservedBits
+error::impl | impl UnsupportedVersion
 error::impl | impl WireError
 error::impl | impl core::error::Error for BufferTooShort
 error::impl | impl core::error::Error for CrcMismatch
@@ -251,6 +275,7 @@ reserved::Reserved::FILL | pub const FILL: Self = Self(if ONES { Self::MASK } el
 reserved::Reserved::MASK | pub const MASK: u64 =
 reserved::Reserved::from_bits | #[must_use] pub const fn from_bits(value: u64) -> Self
 reserved::Reserved::get | #[must_use] pub const fn get(self) -> u64
+reserved::Reserved::try_new | pub const fn try_new(value: u64, field: &'static str) -> Result<Self, FieldOverflow>
 reserved::ReservedOnes | pub type ReservedOnes<const BITS: u32> = Reserved<BITS, true>
 reserved::ReservedZero | pub type ReservedZero<const BITS: u32> = Reserved<BITS, false>
 reserved::impl | impl<const BITS: u32, const ONES: bool> Default for Reserved<BITS, ONES>

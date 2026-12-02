@@ -13,6 +13,8 @@
 //! The width is a `const`, so a value wider than the field is unrepresentable
 //! and a serializer never has to re-mask one.
 
+use crate::error::FieldOverflow;
+
 /// `BITS` reserved bits (1..=64) whose default is all ones when `ONES` is
 /// `true` and all zeros when it is `false`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,9 +39,25 @@ impl<const BITS: u32, const ONES: bool> Reserved<BITS, ONES> {
 
     /// The field's value taken from the low `BITS` bits of `value` (any
     /// higher bits are not part of the field and are dropped).
+    ///
+    /// This is a parse-side extractor: it takes the field out of a wider
+    /// word that holds its neighbours too. A hand-built value goes through
+    /// [`try_new`](Self::try_new), which never masks.
     #[must_use]
     pub const fn from_bits(value: u64) -> Self {
         Self(value & Self::MASK)
+    }
+
+    /// The field holding `value`, or a [`FieldOverflow`] naming `field` when
+    /// `value` does not fit in `BITS` bits.
+    ///
+    /// # Errors
+    /// [`FieldOverflow`] when `value` has bits set above the field.
+    pub const fn try_new(value: u64, field: &'static str) -> Result<Self, FieldOverflow> {
+        if value & !Self::MASK != 0 {
+            return Err(FieldOverflow::new(field, value, Self::MASK));
+        }
+        Ok(Self(value))
     }
 
     /// The field value, right-aligned (`0..=MASK`).
@@ -72,5 +90,21 @@ mod tests {
         assert_eq!(ReservedOnes::<12>::FILL.get(), 0x0FFF);
         assert_eq!(ReservedOnes::<12>::from_bits(0x1_2345).get(), 0x345);
         assert_eq!(ReservedZero::<64>::from_bits(u64::MAX).get(), u64::MAX);
+    }
+
+    #[test]
+    fn try_new_refuses_a_value_wider_than_the_field() {
+        assert_eq!(
+            ReservedOnes::<3>::try_new(0b101, "r").map(Reserved::get),
+            Ok(0b101)
+        );
+        assert_eq!(
+            ReservedOnes::<3>::try_new(0b1000, "r"),
+            Err(FieldOverflow::new("r", 0b1000, 0b111))
+        );
+        assert_eq!(
+            ReservedZero::<64>::try_new(u64::MAX, "r").map(Reserved::get),
+            Ok(u64::MAX)
+        );
     }
 }

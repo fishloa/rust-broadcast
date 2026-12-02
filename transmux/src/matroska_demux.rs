@@ -1470,21 +1470,21 @@ fn hevc_config(info: &TrackInfo) -> Result<(CodecConfig, Option<usize>)> {
 fn vp8_config(first_frame: &[u8]) -> Result<CodecConfig> {
     need_in(first_frame, VP8_KEYFRAME_HEADER_LEN, "VP8 key-frame header")?;
     if first_frame[0] & VP8_KEYFRAME_TAG_BIT != 0 {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: "VP8 key_frame",
-            value: u64::from(first_frame[0] & VP8_KEYFRAME_TAG_BIT),
-            reason: "first VP8 frame is not a key frame (key_frame bit != 0)",
-        }));
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "VP8 key_frame",
+            u64::from(first_frame[0] & VP8_KEYFRAME_TAG_BIT),
+            "first VP8 frame is not a key frame (key_frame bit != 0)",
+        )));
     }
     let start = &first_frame[VP8_FRAME_TAG_LEN..VP8_FRAME_TAG_LEN + VP8_START_CODE.len()];
     if start != VP8_START_CODE {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: "VP8 start code",
-            value: start
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "VP8 start code",
+            start
                 .iter()
                 .fold(0u32, |acc, &b| (acc << u8::BITS) | u32::from(b)) as u64,
-            reason: "VP8 key-frame start code is not 0x9D012A",
-        }));
+            "VP8 key-frame start code is not 0x9D012A",
+        )));
     }
     let d = VP8_FRAME_TAG_LEN + VP8_START_CODE.len();
     let width = u16::from_le_bytes([first_frame[d], first_frame[d + 1]]) & VP8_DIMENSION_MASK;
@@ -1506,11 +1506,11 @@ fn vorbis_config(info: &TrackInfo) -> Result<CodecConfig> {
     let id = vorbis_id_header(cp)?;
     need_in(id, VORBIS_ID_MIN_LEN, "Vorbis identification header")?;
     if id[0] != VORBIS_ID_HEADER_TYPE {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: "Vorbis header packet type",
-            value: u64::from(id[0]),
-            reason: "first Vorbis header is not the identification header (type 0x01)",
-        }));
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "Vorbis header packet type",
+            u64::from(id[0]),
+            "first Vorbis header is not the identification header (type 0x01)",
+        )));
     }
     if &id[1..1 + VORBIS_SIGNATURE.len()] != VORBIS_SIGNATURE {
         return Err(Error::InvalidInput(
@@ -1536,21 +1536,23 @@ fn vorbis_config(info: &TrackInfo) -> Result<CodecConfig> {
 fn vorbis_id_header(cp: &[u8]) -> Result<&[u8]> {
     need_in(cp, 1, "Vorbis CodecPrivate (Xiph lacing count)")?;
     if cp[0] != VORBIS_LACE_COUNT {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: "Vorbis CodecPrivate lacing count",
-            value: u64::from(cp[0]),
-            reason: "expected numPackets-1 == 2 (three Xiph-laced Vorbis headers)",
-        }));
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "Vorbis CodecPrivate lacing count",
+            u64::from(cp[0]),
+            "expected numPackets-1 == 2 (three Xiph-laced Vorbis headers)",
+        )));
     }
     let mut pos = 1usize;
     let mut lengths = [0usize; VORBIS_LACING_LEN_FIELDS];
     for len in lengths.iter_mut() {
         loop {
-            let byte = *cp.get(pos).ok_or(Error::BufferTooShort(BufferTooShort {
-                need: pos + 1,
-                have: cp.len(),
-                what: "Vorbis CodecPrivate Xiph lacing length",
-            }))?;
+            let byte = *cp
+                .get(pos)
+                .ok_or(Error::BufferTooShort(BufferTooShort::new(
+                    pos + 1,
+                    cp.len(),
+                    "Vorbis CodecPrivate Xiph lacing length",
+                )))?;
             pos += 1;
             *len += usize::from(byte);
             if byte != XIPH_LACE_CONTINUATION {
@@ -1562,11 +1564,11 @@ fn vorbis_id_header(cp: &[u8]) -> Result<&[u8]> {
     let id_end = id_start
         .checked_add(lengths[0])
         .filter(|&end| end <= cp.len())
-        .ok_or(Error::BufferTooShort(BufferTooShort {
-            need: id_start + lengths[0],
-            have: cp.len(),
-            what: "Vorbis identification header body",
-        }))?;
+        .ok_or(Error::BufferTooShort(BufferTooShort::new(
+            id_start + lengths[0],
+            cp.len(),
+            "Vorbis identification header body",
+        )))?;
     Ok(&cp[id_start..id_end])
 }
 

@@ -133,11 +133,11 @@ pub(crate) fn parse_region_entries(sel: &[u8], start: usize) -> Result<Vec<Targe
             1 => {
                 if pos + REGION_DEPTH_1_CODES_LEN > sel.len() {
                     return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: pos + 1,
-                            have: sel.len(),
-                            what: "target_region body",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            pos + 1,
+                            sel.len(),
+                            "target_region body",
+                        ),
                     ));
                 }
                 let primary = sel[pos];
@@ -149,11 +149,11 @@ pub(crate) fn parse_region_entries(sel: &[u8], start: usize) -> Result<Vec<Targe
             2 => {
                 if pos + REGION_DEPTH_2_CODES_LEN > sel.len() {
                     return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: pos + REGION_DEPTH_2_CODES_LEN,
-                            have: sel.len(),
-                            what: "target_region body",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            pos + REGION_DEPTH_2_CODES_LEN,
+                            sel.len(),
+                            "target_region body",
+                        ),
                     ));
                 }
                 let primary = sel[pos];
@@ -167,11 +167,11 @@ pub(crate) fn parse_region_entries(sel: &[u8], start: usize) -> Result<Vec<Targe
             3 => {
                 if pos + REGION_DEPTH_3_CODES_LEN > sel.len() {
                     return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: pos + REGION_DEPTH_3_CODES_LEN,
-                            have: sel.len(),
-                            what: "target_region body",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            pos + REGION_DEPTH_3_CODES_LEN,
+                            sel.len(),
+                            "target_region body",
+                        ),
                     ));
                 }
                 let primary = sel[pos];
@@ -179,11 +179,11 @@ pub(crate) fn parse_region_entries(sel: &[u8], start: usize) -> Result<Vec<Targe
                 let (tert_bytes, _) = sel[pos + REGION_DEPTH_2_CODES_LEN..]
                     .split_first_chunk::<{ core::mem::size_of::<u16>() }>()
                     .ok_or(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: pos + REGION_DEPTH_3_CODES_LEN,
-                            have: sel.len(),
-                            what: "target_region body",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            pos + REGION_DEPTH_3_CODES_LEN,
+                            sel.len(),
+                            "target_region body",
+                        ),
                     ))?;
                 let tertiary = u16::from_be_bytes(*tert_bytes);
                 pos += REGION_DEPTH_3_CODES_LEN;

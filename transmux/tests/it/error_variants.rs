@@ -18,12 +18,7 @@ fn rtmp_flv_error_display_names_the_failure_and_its_numbers() {
     assert!(message.contains("10"), "{message}");
     assert!(message.contains('4'), "{message}");
 
-    let overflow = RtmpFlvError::FieldOverflow(FieldOverflow {
-        field: "chunkSize",
-        value: 7,
-        max: 3,
-    })
-    .to_string();
+    let overflow = RtmpFlvError::FieldOverflow(FieldOverflow::new("chunkSize", 7, 3)).to_string();
     assert!(overflow.contains("chunkSize"), "{overflow}");
     assert!(overflow.contains('7'), "{overflow}");
     assert!(overflow.contains('3'), "{overflow}");
@@ -137,11 +132,7 @@ fn rtmp_flv_error_display_is_exact_for_every_variant() {
             "RTMP wire: malformed chunk",
         ),
         (
-            RtmpFlvError::FieldOverflow(FieldOverflow {
-                field: "chunkSize",
-                value: 7,
-                max: 3,
-            }),
+            RtmpFlvError::FieldOverflow(FieldOverflow::new("chunkSize", 7, 3)),
             "RTMP chunkSize = 7 exceeds the field maximum 3",
         ),
     ];

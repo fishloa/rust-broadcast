@@ -34,11 +34,7 @@ fn short_output_is_output_buffer_too_small() {
     assert_eq!(
         Serialize::serialize_into(&sndu, &mut out),
         Err(Error::OutputBufferTooSmall(
-            broadcast_core::error::OutputBufferTooSmall {
-                need: data.len(),
-                have,
-                what: "Sndu"
-            }
+            broadcast_core::error::OutputBufferTooSmall::new(data.len(), have, "Sndu")
         ))
     );
 }

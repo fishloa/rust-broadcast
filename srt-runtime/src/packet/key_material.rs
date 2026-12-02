@@ -455,22 +455,22 @@ impl<'a> KeyMaterial<'a> {
         let mut offset = FIXED_HEADER_LEN;
         let salt = bytes
             .get(offset..offset + slen)
-            .ok_or(Error::BufferTooShort(BufferTooShort {
-                need: offset + slen,
-                have: bytes.len(),
-                what: "key material salt",
-            }))?;
+            .ok_or(Error::BufferTooShort(BufferTooShort::new(
+                offset + slen,
+                bytes.len(),
+                "key material salt",
+            )))?;
         offset += slen;
 
         let n = usize::from(kk.key_count());
         let wrap_len = ICV_LEN + n * klen;
         let wrap = bytes
             .get(offset..offset + wrap_len)
-            .ok_or(Error::BufferTooShort(BufferTooShort {
-                need: offset + wrap_len,
-                have: bytes.len(),
-                what: "key material wrap field",
-            }))?;
+            .ok_or(Error::BufferTooShort(BufferTooShort::new(
+                offset + wrap_len,
+                bytes.len(),
+                "key material wrap field",
+            )))?;
         offset += wrap_len;
 
         if offset != bytes.len() {

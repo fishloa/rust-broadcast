@@ -591,11 +591,7 @@ fn any_table_section_serialize_unknown_copies_raw_and_other_is_rejected() {
     assert_eq!(
         unknown.serialize_into(&mut small),
         Err(dvb_si::Error::OutputBufferTooSmall(
-            broadcast_core::error::OutputBufferTooSmall {
-                need: 4,
-                have: 3,
-                what: "AnyTableSection"
-            }
+            broadcast_core::error::OutputBufferTooSmall::new(4, 3, "AnyTableSection")
         ))
     );
 

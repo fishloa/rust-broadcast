@@ -26,11 +26,11 @@ const GAP_WHAT: &str = "KLV unit with a lost RTP packet";
 /// [`Error::InvalidValue`] for an empty unit or a zero `budget`.
 pub fn fragments(unit_len: usize, budget: usize) -> Result<Vec<Range<usize>>> {
     if unit_len == 0 || budget == 0 {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: "klv_fragments",
-            value: 0,
-            reason: "a KLV unit and a packet budget each need at least one byte",
-        }));
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "klv_fragments",
+            0,
+            "a KLV unit and a packet budget each need at least one byte",
+        )));
     }
     Ok(super::chunks(unit_len, budget))
 }

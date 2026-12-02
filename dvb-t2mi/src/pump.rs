@@ -1195,11 +1195,7 @@ mod tests {
             fn parse(bytes: &'a [u8]) -> crate::Result<Self> {
                 if bytes.is_empty() {
                     return Err(crate::Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: 1,
-                            have: 0,
-                            what: "TestPrivatePayload",
-                        },
+                        broadcast_core::error::BufferTooShort::new(1, 0, "TestPrivatePayload"),
                     ));
                 }
                 Ok(Self { val: bytes[0] })
@@ -1261,11 +1257,7 @@ mod tests {
             fn parse(bytes: &'a [u8]) -> crate::Result<Self> {
                 if bytes.is_empty() {
                     return Err(crate::Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: 1,
-                            have: 0,
-                            what: "PrivatePayload",
-                        },
+                        broadcast_core::error::BufferTooShort::new(1, 0, "PrivatePayload"),
                     ));
                 }
                 Ok(Self { val: bytes[0] })

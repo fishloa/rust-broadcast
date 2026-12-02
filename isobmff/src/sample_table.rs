@@ -714,11 +714,11 @@ impl CursorState {
         if let Some(len) = file_len
             && u64::from(total_samples) > len
         {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: total_samples as usize,
-                have: len as usize,
-                what: "stsz sample_count vs file length",
-            }));
+            return Err(Error::BufferTooShort(BufferTooShort::new(
+                total_samples as usize,
+                len as usize,
+                "stsz sample_count vs file length",
+            )));
         }
         if u64::from(total_samples) > u64::from(limits.max_samples_per_track) {
             return Err(Error::limit_exceeded(
@@ -1221,11 +1221,11 @@ impl CursorState {
                 .checked_add(u64::from(size))
                 .ok_or(Error::InvalidInput("sample byte range overflow"))?;
             if end > len {
-                return Err(Error::BufferTooShort(BufferTooShort {
-                    need: usize::try_from(end).unwrap_or(usize::MAX),
-                    have: usize::try_from(len).unwrap_or(usize::MAX),
-                    what: "progressive sample data",
-                }));
+                return Err(Error::BufferTooShort(BufferTooShort::new(
+                    usize::try_from(end).unwrap_or(usize::MAX),
+                    usize::try_from(len).unwrap_or(usize::MAX),
+                    "progressive sample data",
+                )));
             }
         }
         pos.decode_time = pos
@@ -1385,18 +1385,22 @@ fn validate_stsc(entries: &[StscEntry]) -> Result<()> {
     let mut previous = 0u32;
     for entry in entries {
         if entry.first_chunk <= previous {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "stsc.first_chunk",
-                value: u64::from(entry.first_chunk),
-                reason: "first_chunk must be >= 1 and strictly ascending (ISO/IEC 14496-12:2026 §8.7.4)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "stsc.first_chunk",
+                    u64::from(entry.first_chunk),
+                    "first_chunk must be >= 1 and strictly ascending (ISO/IEC 14496-12:2026 §8.7.4)",
+                ),
+            ));
         }
         if entry.sample_description_index == 0 {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "stsc.sample_description_index",
-                value: 0,
-                reason: "sample_description_index is one-based (ISO/IEC 14496-12:2026 §8.7.4)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "stsc.sample_description_index",
+                    0,
+                    "sample_description_index is one-based (ISO/IEC 14496-12:2026 §8.7.4)",
+                ),
+            ));
         }
         previous = entry.first_chunk;
     }

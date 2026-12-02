@@ -72,11 +72,13 @@ fn csrc_count_maximum_round_trips_and_one_more_is_rejected() {
     let mut out = vec![0u8; p.serialized_len()];
     assert_eq!(
         p.serialize_into(&mut out),
-        Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-            field: "csrc.len()",
-            value: 16,
-            reason: "exceeds the 4-bit CC field maximum (15)",
-        }))
+        Err(Error::InvalidValue(
+            broadcast_core::error::InvalidValue::new(
+                "csrc.len()",
+                16,
+                "exceeds the 4-bit CC field maximum (15)"
+            )
+        ))
     );
 }
 
@@ -93,11 +95,13 @@ fn payload_type_maximum_round_trips_and_one_more_is_rejected() {
     let mut out = vec![0u8; p.serialized_len()];
     assert_eq!(
         p.serialize_into(&mut out),
-        Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-            field: "payload_type",
-            value: 128,
-            reason: "exceeds the 7-bit PT field maximum (127)",
-        }))
+        Err(Error::InvalidValue(
+            broadcast_core::error::InvalidValue::new(
+                "payload_type",
+                128,
+                "exceeds the 7-bit PT field maximum (127)"
+            )
+        ))
     );
 }
 
@@ -122,11 +126,13 @@ fn extension_word_count_maximum_round_trips_and_one_more_is_rejected() {
     let mut out = vec![0u8; p.serialized_len()];
     assert_eq!(
         p.serialize_into(&mut out),
-        Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-            field: "extension.data.len()/4",
-            value: 65_536,
-            reason: "exceeds the 16-bit length field maximum",
-        }))
+        Err(Error::InvalidValue(
+            broadcast_core::error::InvalidValue::new(
+                "extension.data.len()/4",
+                65_536,
+                "exceeds the 16-bit length field maximum"
+            )
+        ))
     );
 }
 
@@ -148,11 +154,13 @@ fn padding_count_maximum_round_trips_and_one_more_is_rejected() {
     let mut out = vec![0u8; p.serialized_len()];
     assert_eq!(
         p.serialize_into(&mut out),
-        Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-            field: "padding.len()",
-            value: 256,
-            reason: "exceeds the 8-bit padding-count field maximum (255)",
-        }))
+        Err(Error::InvalidValue(
+            broadcast_core::error::InvalidValue::new(
+                "padding.len()",
+                256,
+                "exceeds the 8-bit padding-count field maximum (255)"
+            )
+        ))
     );
 }
 
@@ -179,11 +187,11 @@ fn sr_report_count_maximum_round_trips_and_one_more_is_rejected() {
     assert_eq!(
         too_many.serialize_into(&mut out),
         Err(RtcpError::InvalidValue(
-            broadcast_core::error::InvalidValue {
-                field: "rtcp_report_count",
-                value: 32,
-                reason: "exceeds 5-bit RC field",
-            }
+            broadcast_core::error::InvalidValue::new(
+                "rtcp_report_count",
+                32,
+                "exceeds 5-bit RC field"
+            )
         ))
     );
 }
@@ -220,11 +228,11 @@ fn sdes_source_count_maximum_round_trips_and_one_more_is_rejected() {
     assert_eq!(
         too_many.serialize_into(&mut out),
         Err(RtcpError::InvalidValue(
-            broadcast_core::error::InvalidValue {
-                field: "rtcp_source_count",
-                value: 32,
-                reason: "exceeds 5-bit SC field",
-            }
+            broadcast_core::error::InvalidValue::new(
+                "rtcp_source_count",
+                32,
+                "exceeds 5-bit SC field"
+            )
         ))
     );
 }
@@ -260,11 +268,11 @@ fn sdes_item_text_maximum_round_trips_and_one_more_is_rejected() {
     assert_eq!(
         too_long.serialize_into(&mut out),
         Err(RtcpError::InvalidValue(
-            broadcast_core::error::InvalidValue {
-                field: "sdes_item_len",
-                value: 256,
-                reason: "exceeds 8-bit SDES item length",
-            }
+            broadcast_core::error::InvalidValue::new(
+                "sdes_item_len",
+                256,
+                "exceeds 8-bit SDES item length"
+            )
         ))
     );
 }
@@ -289,11 +297,11 @@ fn bye_source_count_maximum_round_trips_and_one_more_is_rejected() {
     assert_eq!(
         too_many.serialize_into(&mut out),
         Err(RtcpError::InvalidValue(
-            broadcast_core::error::InvalidValue {
-                field: "rtcp_source_count",
-                value: 32,
-                reason: "exceeds 5-bit SC field",
-            }
+            broadcast_core::error::InvalidValue::new(
+                "rtcp_source_count",
+                32,
+                "exceeds 5-bit SC field"
+            )
         ))
     );
 }
@@ -319,11 +327,11 @@ fn bye_reason_maximum_round_trips_and_one_more_is_rejected() {
     assert_eq!(
         too_long.serialize_into(&mut out),
         Err(RtcpError::InvalidValue(
-            broadcast_core::error::InvalidValue {
-                field: "bye_reason_len",
-                value: 256,
-                reason: "exceeds 8-bit reason length",
-            }
+            broadcast_core::error::InvalidValue::new(
+                "bye_reason_len",
+                256,
+                "exceeds 8-bit reason length"
+            )
         ))
     );
 }
@@ -348,11 +356,11 @@ fn app_subtype_maximum_round_trips_and_one_more_is_rejected() {
     assert_eq!(
         too_high.serialize_into(&mut out),
         Err(RtcpError::InvalidValue(
-            broadcast_core::error::InvalidValue {
-                field: "app_subtype",
-                value: 32,
-                reason: "exceeds 5-bit subtype field",
-            }
+            broadcast_core::error::InvalidValue::new(
+                "app_subtype",
+                32,
+                "exceeds 5-bit subtype field"
+            )
         ))
     );
 }
@@ -379,11 +387,11 @@ fn unknown_packet_count_maximum_round_trips_and_one_more_is_rejected() {
     assert_eq!(
         too_high.serialize_into(&mut out),
         Err(RtcpError::InvalidValue(
-            broadcast_core::error::InvalidValue {
-                field: "unknown_count",
-                value: 32,
-                reason: "exceeds 5-bit RC/SC field",
-            }
+            broadcast_core::error::InvalidValue::new(
+                "unknown_count",
+                32,
+                "exceeds 5-bit RC/SC field"
+            )
         ))
     );
 }
@@ -465,11 +473,7 @@ fn truncated_rtcp_bodies_report_the_exact_needed_bytes() {
     assert_eq!(
         ReceiverReport::parse(&[0x80, 0xC9, 0x00, 0x00]),
         Err(RtcpError::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 4,
-                have: 0,
-                what: "RR ssrc",
-            }
+            broadcast_core::error::BufferTooShort::new(4, 0, "RR ssrc")
         ))
     );
 
@@ -478,11 +482,7 @@ fn truncated_rtcp_bodies_report_the_exact_needed_bytes() {
     assert_eq!(
         SourceDescription::parse(&sdes),
         Err(RtcpError::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 5,
-                have: 4,
-                what: "SDES item type",
-            }
+            broadcast_core::error::BufferTooShort::new(5, 4, "SDES item type")
         ))
     );
 
@@ -493,11 +493,7 @@ fn truncated_rtcp_bodies_report_the_exact_needed_bytes() {
     assert_eq!(
         SourceDescription::parse(&sdes),
         Err(RtcpError::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 9,
-                have: 8,
-                what: "SDES item length",
-            }
+            broadcast_core::error::BufferTooShort::new(9, 8, "SDES item length")
         ))
     );
 }
@@ -547,11 +543,7 @@ fn truncated_app_body_needs_the_full_ssrc_and_name() {
     assert_eq!(
         App::parse(&[0x80, 0xCC, 0x00, 0x00]),
         Err(RtcpError::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 8,
-                have: 0,
-                what: "RTCP APP ssrc+name",
-            }
+            broadcast_core::error::BufferTooShort::new(8, 0, "RTCP APP ssrc+name")
         ))
     );
 }
@@ -565,11 +557,7 @@ fn bye_declaring_more_sources_than_the_body_holds_is_rejected() {
     assert_eq!(
         Bye::parse(&bytes),
         Err(RtcpError::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 16,
-                have: 8,
-                what: "RTCP BYE sources",
-            }
+            broadcast_core::error::BufferTooShort::new(16, 8, "RTCP BYE sources")
         ))
     );
 }

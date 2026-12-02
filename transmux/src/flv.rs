@@ -422,11 +422,9 @@ struct FlvErrorAsError(FlvError);
 impl From<FlvErrorAsError> for Error {
     fn from(w: FlvErrorAsError) -> Self {
         match w.0 {
-            FlvError::TagOverrun { need, have, .. } => Error::BufferTooShort(BufferTooShort {
-                need,
-                have,
-                what: "FLV tag body",
-            }),
+            FlvError::TagOverrun { need, have, .. } => {
+                Error::BufferTooShort(BufferTooShort::new(need, have, "FLV tag body"))
+            }
             other => Error::InvalidInput(match other {
                 FlvError::BadSignature(_) => "FLV bad signature",
                 FlvError::NoSupportedTrack => "FLV no supported track",
@@ -1107,11 +1105,7 @@ fn flv_codec(error: RtmpError) -> FlvError {
 fn field_overflow(error: RtmpError) -> broadcast_core::error::FieldOverflow {
     match error {
         RtmpError::FieldOverflow(overflow) => overflow,
-        _ => broadcast_core::error::FieldOverflow {
-            field: "FLV tag",
-            value: 0,
-            max: 0,
-        },
+        _ => broadcast_core::error::FieldOverflow::new("FLV tag", 0, 0),
     }
 }
 
@@ -1750,11 +1744,7 @@ mod tests {
                 need: 40,
                 have: 7,
             })),
-            Error::BufferTooShort(BufferTooShort {
-                need: 40,
-                have: 7,
-                what: "FLV tag body",
-            })
+            Error::BufferTooShort(BufferTooShort::new(40, 7, "FLV tag body"))
         );
     }
 

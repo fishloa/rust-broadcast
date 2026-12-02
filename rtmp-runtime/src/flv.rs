@@ -56,11 +56,7 @@ type FlvResult<T> = core::result::Result<T, RtmpError>;
 /// The `OutputBufferTooSmall` a serializer returns when a buffer that passed
 /// its pre-check still cannot be sliced to the needed length.
 fn make_output_too_small(need: usize, have: usize) -> OutputBufferTooSmall {
-    OutputBufferTooSmall {
-        need,
-        have,
-        what: "FLV",
-    }
+    OutputBufferTooSmall::new(need, have, "FLV")
 }
 
 // ── Aggregate message consts (§7.1.6 / Adobe FLV v10.1 Annex E.5) ───────
@@ -462,11 +458,11 @@ impl<'a> Parse<'a> for FlvTag<'a> {
         // redundant (it repeats this tag's size), so the body is what this
         // decode needs and the trailer is not checked.
         let body = bytes.get(FLV_TAG_HEADER_LEN..body_end).ok_or_else(|| {
-            broadcast_core::error::BufferTooShort {
-                need: body_end.saturating_add(FLV_PREV_TAG_SIZE_LEN),
-                have: bytes.len(),
-                what: "FLV tag",
-            }
+            broadcast_core::error::BufferTooShort::new(
+                body_end.saturating_add(FLV_PREV_TAG_SIZE_LEN),
+                bytes.len(),
+                "FLV tag",
+            )
         })?;
         if bytes.len() >= body_end.saturating_add(FLV_PREV_TAG_SIZE_LEN) {
             let trailing_bytes = bytes
@@ -931,11 +927,7 @@ pub fn tags_resync<'a>(input: &'a [u8], header: &FlvHeader<'a>) -> FlvResult<Res
             let need = body_end.saturating_add(FLV_PREV_TAG_SIZE_LEN);
             if walk.tags.is_empty() && walk.damaged.is_empty() {
                 return Err(RtmpError::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need,
-                        have: input.len(),
-                        what: "FLV tag body",
-                    },
+                    broadcast_core::error::BufferTooShort::new(need, input.len(), "FLV tag body"),
                 ));
             }
             walk.truncated_tail = Some((off, need, input.len().saturating_sub(off)));

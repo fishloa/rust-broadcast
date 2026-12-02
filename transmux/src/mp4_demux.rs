@@ -1119,11 +1119,13 @@ impl Mp4Demux {
         }
         let cap = usize::try_from(self.config.limits.max_need_bytes()).unwrap_or(usize::MAX);
         if self.buf.len().saturating_add(data.len()) > cap {
-            return Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
-                what: "mp4 sequential buffer",
-                limit: u64::try_from(cap).unwrap_or(u64::MAX),
-                value: u64::try_from(self.buf.len().saturating_add(data.len())).unwrap_or(u64::MAX),
-            }));
+            return Err(Error::LimitExceeded(
+                broadcast_core::error::LimitExceeded::new(
+                    "mp4 sequential buffer",
+                    u64::try_from(cap).unwrap_or(u64::MAX),
+                    u64::try_from(self.buf.len().saturating_add(data.len())).unwrap_or(u64::MAX),
+                ),
+            ));
         }
         self.buf.extend_from_slice(data);
         self.pump()
@@ -1443,11 +1445,11 @@ mod tests {
                 .expect_err("a wire zero timescale must be refused");
             assert_eq!(
                 err,
-                crate::Error::InvalidValue(broadcast_core::error::InvalidValue {
-                    field: "timescale",
-                    value: 0,
-                    reason: "must be non-zero",
-                })
+                crate::Error::InvalidValue(broadcast_core::error::InvalidValue::new(
+                    "timescale",
+                    0,
+                    "must be non-zero"
+                ))
             );
         }
     }

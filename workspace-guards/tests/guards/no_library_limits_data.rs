@@ -370,7 +370,6 @@ pub const TABLE: &[Crate] = &[
                 "const DTMF_COUNT_MAX: usize = 7;",
                 WIRE_FIELD,
             ),
-            ("src/dvb_ta/compact.rs", "max: u64::MAX", ALGORITHMIC_BOUND),
             (
                 "src/section.rs",
                 "const SECTION_LENGTH_MAX: usize = 4093;",
@@ -1049,7 +1048,7 @@ pub const TABLE: &[Crate] = &[
             ),
             (
                 "src/flac.rs",
-                "value: other.map_or(u64::MAX, |b| b.block_type as u64),",
+                "other.map_or(u64::MAX, |b| b.block_type as u64),",
                 SENTINEL,
             ),
             (

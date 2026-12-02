@@ -235,11 +235,13 @@ impl CencDecryptStage {
             Some(TrackCrypto::Cleartext) if sample.protection.is_some() => {
                 let bytes = u64::try_from(sample.data.len()).unwrap_or(u64::MAX);
                 if self.pending_bytes.saturating_add(bytes) > self.max_pending_bytes {
-                    return Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
-                        what: "cenc samples held for a late tenc",
-                        limit: self.max_pending_bytes,
-                        value: self.pending_bytes.saturating_add(bytes),
-                    }));
+                    return Err(Error::LimitExceeded(
+                        broadcast_core::error::LimitExceeded::new(
+                            "cenc samples held for a late tenc",
+                            self.max_pending_bytes,
+                            self.pending_bytes.saturating_add(bytes),
+                        ),
+                    ));
                 }
                 self.pending_bytes = self.pending_bytes.saturating_add(bytes);
                 let pending = self.pending.entry(track).or_default();

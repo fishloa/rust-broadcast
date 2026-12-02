@@ -98,11 +98,11 @@ pub(crate) fn check_size_value(field: &'static str, value: u64) -> Result<()> {
     if value != 0 {
         return Ok(());
     }
-    Err(Error::InvalidValue(InvalidValue {
+    Err(Error::InvalidValue(InvalidValue::new(
         field,
         value,
-        reason: "H.262 §6.3.3 forbids a zero size value (start-code emulation)",
-    }))
+        "H.262 §6.3.3 forbids a zero size value (start-code emulation)",
+    )))
 }
 
 /// Find the byte offset of a `0x000001 <code>` start code in `data`, or `None`.

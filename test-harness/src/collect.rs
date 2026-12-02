@@ -1438,11 +1438,13 @@ impl RtpTestStream {
                     ));
                 }
                 if self.clock_rate != *sample_rate {
-                    return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                        field: "rtp_clock_rate",
-                        value: u64::from(self.clock_rate),
-                        reason: "an MPEG-4 audio stream's RTP clock rate is its sampling rate",
-                    }));
+                    return Err(Error::InvalidValue(
+                        broadcast_core::error::InvalidValue::new(
+                            "rtp_clock_rate",
+                            u64::from(self.clock_rate),
+                            "an MPEG-4 audio stream's RTP clock rate is its sampling rate",
+                        ),
+                    ));
                 }
                 Ok(broadcast_core::timescale::Timescale::try_new(*sample_rate)?)
             }
@@ -1453,11 +1455,13 @@ impl RtpTestStream {
                     ));
                 }
                 if self.clock_rate != transmux::rtp::VIDEO_CLOCK_RATE {
-                    return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                        field: "rtp_clock_rate",
-                        value: u64::from(self.clock_rate),
-                        reason: "RFC 6184 §8.1 fixes the H.264 RTP clock rate at 90 kHz",
-                    }));
+                    return Err(Error::InvalidValue(
+                        broadcast_core::error::InvalidValue::new(
+                            "rtp_clock_rate",
+                            u64::from(self.clock_rate),
+                            "RFC 6184 §8.1 fixes the H.264 RTP clock rate at 90 kHz",
+                        ),
+                    ));
                 }
                 Ok(transmux::rtp::VIDEO_CLOCK_TIMESCALE)
             }

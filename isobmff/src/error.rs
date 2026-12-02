@@ -497,7 +497,9 @@ impl Error {
 
     /// A count or size `value` that passed the caller's `limit`.
     pub(crate) const fn limit_exceeded(what: &'static str, limit: u64, value: u64) -> Self {
-        Self::LimitExceeded(broadcast_core::error::LimitExceeded { what, limit, value })
+        Self::LimitExceeded(broadcast_core::error::LimitExceeded::new(
+            what, limit, value,
+        ))
     }
 }
 

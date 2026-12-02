@@ -150,18 +150,17 @@ pub enum DriverStep<'a> {
 fn need_read_len(range: ByteRange, limits: &Limits) -> Result<usize, DriverError> {
     if range.len > limits.max_master_bytes() {
         return Err(DriverError::Format(Error::LimitExceeded(
-            broadcast_core::error::LimitExceeded {
-                what: "master read",
-                limit: limits.max_master_bytes(),
-                value: range.len,
-            },
+            broadcast_core::error::LimitExceeded::new(
+                "master read",
+                limits.max_master_bytes(),
+                range.len,
+            ),
         )));
     }
     usize::try_from(range.len).map_err(|_| {
-        DriverError::Format(Error::InvalidField(broadcast_core::error::InvalidField {
-            field: "need",
-            reason: "length does not fit a buffer",
-        }))
+        DriverError::Format(Error::InvalidField(
+            broadcast_core::error::InvalidField::new("need", "length does not fit a buffer"),
+        ))
     })
 }
 
@@ -169,18 +168,17 @@ fn need_read_len(range: ByteRange, limits: &Limits) -> Result<usize, DriverError
 fn frame_read_len(range: ByteRange, limits: &Limits) -> Result<usize, DriverError> {
     if range.len > limits.max_element_bytes() {
         return Err(DriverError::Format(Error::LimitExceeded(
-            broadcast_core::error::LimitExceeded {
-                what: "max_element_bytes",
-                limit: limits.max_element_bytes(),
-                value: range.len,
-            },
+            broadcast_core::error::LimitExceeded::new(
+                "max_element_bytes",
+                limits.max_element_bytes(),
+                range.len,
+            ),
         )));
     }
     usize::try_from(range.len).map_err(|_| {
-        DriverError::Format(Error::InvalidField(broadcast_core::error::InvalidField {
-            field: "frame",
-            reason: "length does not fit a buffer",
-        }))
+        DriverError::Format(Error::InvalidField(
+            broadcast_core::error::InvalidField::new("frame", "length does not fit a buffer"),
+        ))
     })
 }
 

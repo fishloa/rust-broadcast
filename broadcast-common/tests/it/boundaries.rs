@@ -22,11 +22,9 @@ fn skipping_the_exact_remaining_bits_lands_on_the_end() {
     let mut reader = BitReader::new(&[0b1010_1100, 0b0011_0101]);
     assert_eq!(
         reader.skip_bits(17, "field").err(),
-        Some(BitError::OutOfBounds {
-            what: "field",
-            needed_bits: 17,
-            remaining_bits: 16,
-        })
+        Some(BitError::BufferTooShort(
+            broadcast_core::error::BufferTooShort::new(3, 2, "field")
+        ))
     );
     assert_eq!(reader.bits_remaining(), 0, "a failed skip leaves the end");
 

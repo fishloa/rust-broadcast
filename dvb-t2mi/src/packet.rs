@@ -124,11 +124,7 @@ impl<'a> broadcast_core::Parse<'a> for Header {
         let (hdr, _) = bytes
             .split_first_chunk::<HEADER_LEN>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: HEADER_LEN,
-                    have: bytes.len(),
-                    what: "T2MI Header",
-                },
+                broadcast_core::error::BufferTooShort::new(HEADER_LEN, bytes.len(), "T2MI Header"),
             ))?;
 
         let packet_type = PacketType::try_from(hdr[PACKET_TYPE_OFFSET])?;
@@ -141,11 +137,11 @@ impl<'a> broadcast_core::Parse<'a> for Header {
         // byte 2 [3] = rfu — spec says must be 0
         if hdr[SUPERFRAME_BYTE_OFFSET] & SECOND_HEADER_BYTE_RFU_MASK != 0 {
             return Err(crate::Error::ReservedBits(
-                broadcast_core::error::ReservedBits {
-                    field: "byte 2 bit 3",
-                    expected: 0,
-                    found: u64::from(hdr[SUPERFRAME_BYTE_OFFSET] & SECOND_HEADER_BYTE_RFU_MASK),
-                },
+                broadcast_core::error::ReservedBits::new(
+                    "byte 2 bit 3",
+                    0,
+                    u64::from(hdr[SUPERFRAME_BYTE_OFFSET] & SECOND_HEADER_BYTE_RFU_MASK),
+                ),
             ));
         }
 
@@ -155,11 +151,11 @@ impl<'a> broadcast_core::Parse<'a> for Header {
         // byte 3 = rfu — spec says must be 0
         if hdr[RFU_BYTE_OFFSET] != 0 {
             return Err(crate::Error::ReservedBits(
-                broadcast_core::error::ReservedBits {
-                    field: "byte 3",
-                    expected: 0,
-                    found: u64::from(hdr[RFU_BYTE_OFFSET]),
-                },
+                broadcast_core::error::ReservedBits::new(
+                    "byte 3",
+                    0,
+                    u64::from(hdr[RFU_BYTE_OFFSET]),
+                ),
             ));
         }
 
@@ -209,11 +205,11 @@ impl Header {
             packet
                 .split_first_chunk::<HEADER_LEN>()
                 .ok_or(crate::error::Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: HEADER_LEN,
-                        have: packet.len(),
-                        what: "T2MI Header",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        HEADER_LEN,
+                        packet.len(),
+                        "T2MI Header",
+                    ),
                 ))?;
         let payload_len_bits = broadcast_core::wire::Reader::at(hdr, PAYLOAD_LEN_BITS_OFFSET)
             .u16("payload_len_bits")?;
@@ -258,20 +254,20 @@ impl broadcast_core::Serialize for Header {
 
         if self.t2mi_stream_id > T2MI_STREAM_ID_MASK {
             return Err(crate::Error::FieldOverflow(
-                broadcast_core::error::FieldOverflow {
-                    field: "t2mi_stream_id",
-                    value: u64::from(self.t2mi_stream_id),
-                    max: u64::from(T2MI_STREAM_ID_MASK),
-                },
+                broadcast_core::error::FieldOverflow::new(
+                    "t2mi_stream_id",
+                    u64::from(self.t2mi_stream_id),
+                    u64::from(T2MI_STREAM_ID_MASK),
+                ),
             ));
         }
         if self.superframe_idx > SUPERFRAME_IDX_MAX {
             return Err(crate::Error::FieldOverflow(
-                broadcast_core::error::FieldOverflow {
-                    field: "superframe_idx",
-                    value: u64::from(self.superframe_idx),
-                    max: u64::from(SUPERFRAME_IDX_MAX),
-                },
+                broadcast_core::error::FieldOverflow::new(
+                    "superframe_idx",
+                    u64::from(self.superframe_idx),
+                    u64::from(SUPERFRAME_IDX_MAX),
+                ),
             ));
         }
 
@@ -344,6 +340,7 @@ mod tests {
             need,
             have,
             what,
+            ..
         }) = err
         {
             assert_eq!(need, HEADER_LEN);
@@ -414,11 +411,11 @@ mod tests {
         let result = Header::parse(&buf);
         assert_eq!(
             result.unwrap_err(),
-            crate::Error::ReservedBits(broadcast_core::error::ReservedBits {
-                field: "byte 2 bit 3",
-                expected: 0,
-                found: 8
-            })
+            crate::Error::ReservedBits(broadcast_core::error::ReservedBits::new(
+                "byte 2 bit 3",
+                0,
+                8
+            ))
         );
     }
 
@@ -429,11 +426,7 @@ mod tests {
         assert_eq!(
             result.err(),
             Some(crate::Error::ReservedBits(
-                broadcast_core::error::ReservedBits {
-                    field: "byte 3",
-                    expected: 0,
-                    found: 1
-                }
+                broadcast_core::error::ReservedBits::new("byte 3", 0, 1)
             ))
         );
     }
@@ -542,11 +535,7 @@ mod tests {
         assert_eq!(
             result.err(),
             Some(crate::Error::FieldOverflow(
-                broadcast_core::error::FieldOverflow {
-                    field: "t2mi_stream_id",
-                    value: 8,
-                    max: 7
-                }
+                broadcast_core::error::FieldOverflow::new("t2mi_stream_id", 8, 7)
             ))
         );
     }
@@ -566,11 +555,7 @@ mod tests {
         assert_eq!(
             hdr.serialize_into(&mut buf).err(),
             Some(crate::Error::FieldOverflow(
-                broadcast_core::error::FieldOverflow {
-                    field: "superframe_idx",
-                    value: 16,
-                    max: 15
-                }
+                broadcast_core::error::FieldOverflow::new("superframe_idx", 16, 15)
             ))
         );
     }

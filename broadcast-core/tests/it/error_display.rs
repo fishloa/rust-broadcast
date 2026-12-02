@@ -14,12 +14,7 @@ use broadcast_core::error::{
 #[test]
 fn buffer_too_short_display() {
     assert_eq!(
-        BufferTooShort {
-            need: 4,
-            have: 1,
-            what: "PAT"
-        }
-        .to_string(),
+        BufferTooShort::new(4, 1, "PAT").to_string(),
         "buffer too short: need 4 bytes, have 1 (while parsing PAT)"
     );
 }
@@ -27,12 +22,7 @@ fn buffer_too_short_display() {
 #[test]
 fn output_buffer_too_small_display() {
     assert_eq!(
-        OutputBufferTooSmall {
-            need: 4,
-            have: 1,
-            what: "Frame"
-        }
-        .to_string(),
+        OutputBufferTooSmall::new(4, 1, "Frame").to_string(),
         "output buffer too small: need 4, have 1 (while serializing Frame)"
     );
 }
@@ -40,12 +30,7 @@ fn output_buffer_too_small_display() {
 #[test]
 fn field_overflow_display() {
     assert_eq!(
-        FieldOverflow {
-            field: "section_length",
-            value: 5000,
-            max: 4095
-        }
-        .to_string(),
+        FieldOverflow::new("section_length", 5000, 4095).to_string(),
         "section_length = 5000 exceeds the field maximum 4095"
     );
 }
@@ -53,12 +38,7 @@ fn field_overflow_display() {
 #[test]
 fn crc_mismatch_display() {
     assert_eq!(
-        CrcMismatch {
-            what: "PSM",
-            computed: 0xAB,
-            expected: 0xCD
-        }
-        .to_string(),
+        CrcMismatch::new("PSM", 0xAB, 0xCD).to_string(),
         "PSM CRC-32 mismatch: computed 0x000000ab, expected 0x000000cd"
     );
 }
@@ -66,12 +46,7 @@ fn crc_mismatch_display() {
 #[test]
 fn invalid_sync_display() {
     assert_eq!(
-        InvalidSync {
-            what: "TS sync byte",
-            expected: 0x47,
-            found: 0
-        }
-        .to_string(),
+        InvalidSync::new("TS sync byte", 0x47, 0).to_string(),
         "invalid TS sync byte: expected 0x47, got 0x0"
     );
 }
@@ -79,12 +54,7 @@ fn invalid_sync_display() {
 #[test]
 fn reserved_bits_display() {
     assert_eq!(
-        ReservedBits {
-            field: "reserved",
-            expected: 0x7,
-            found: 0x2
-        }
-        .to_string(),
+        ReservedBits::new("reserved", 0x7, 0x2).to_string(),
         "reserved field reserved must be 0x7, found 0x2"
     );
 }
@@ -92,12 +62,7 @@ fn reserved_bits_display() {
 #[test]
 fn invalid_value_display() {
     assert_eq!(
-        InvalidValue {
-            field: "version",
-            value: 9,
-            reason: "out of range"
-        }
-        .to_string(),
+        InvalidValue::new("version", 9, "out of range").to_string(),
         "field version value 9 invalid: out of range"
     );
 }
@@ -105,11 +70,7 @@ fn invalid_value_display() {
 #[test]
 fn invalid_field_display() {
     assert_eq!(
-        InvalidField {
-            field: "pts",
-            reason: "missing"
-        }
-        .to_string(),
+        InvalidField::new("pts", "missing").to_string(),
         "invalid field pts: missing"
     );
 }
@@ -117,11 +78,7 @@ fn invalid_field_display() {
 #[test]
 fn unsupported_version_display() {
     assert_eq!(
-        UnsupportedVersion {
-            what: "RTP",
-            found: 1
-        }
-        .to_string(),
+        UnsupportedVersion::new("RTP", 1).to_string(),
         "unsupported RTP version 1"
     );
 }
@@ -129,50 +86,31 @@ fn unsupported_version_display() {
 #[test]
 fn length_mismatch_display() {
     assert_eq!(
-        LengthMismatch {
-            what: "APDU",
-            declared: 9,
-            actual: 7
-        }
-        .to_string(),
+        LengthMismatch::new("APDU", 9, 7).to_string(),
         "length mismatch for APDU: declared 9, actual 7"
     );
 }
 
 #[test]
-fn bit_error_out_of_bounds_display() {
+fn bit_error_displays_as_the_kind_it_carries() {
+    let short = BufferTooShort::new(3, 0, "field");
     assert_eq!(
-        BitError::OutOfBounds {
-            what: "field",
-            needed_bits: 17,
-            remaining_bits: 6
-        }
-        .to_string(),
-        "bit buffer out of bounds: need 17 bit(s), 6 remaining"
+        BitError::BufferTooShort(short).to_string(),
+        short.to_string()
     );
-}
-
-#[test]
-fn bit_error_too_many_bits_display() {
+    let out = OutputBufferTooSmall::new(3, 0, "field");
     assert_eq!(
-        BitError::TooManyBits {
-            what: "field",
-            requested: 65
-        }
-        .to_string(),
-        "requested 65 bits exceeds the 64-bit carrier"
+        BitError::OutputBufferTooSmall(out).to_string(),
+        out.to_string()
     );
-}
-
-#[test]
-fn bit_error_value_too_wide_display() {
+    let invalid = InvalidValue::new("field", 65, "field wider than 64 bits");
     assert_eq!(
-        BitError::ValueTooWide {
-            what: "field",
-            value: 0x1FF,
-            bits: 8
-        }
-        .to_string(),
-        "value 0x1ff does not fit in 8 bit(s)"
+        BitError::InvalidValue(invalid).to_string(),
+        invalid.to_string()
+    );
+    let overflow = FieldOverflow::new("field", 0x1FF, 0xFF);
+    assert_eq!(
+        BitError::FieldOverflow(overflow).to_string(),
+        overflow.to_string()
     );
 }

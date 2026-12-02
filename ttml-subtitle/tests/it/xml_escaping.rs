@@ -142,11 +142,11 @@ fn deeply_nested_document_does_not_overflow_the_stack() {
         Document::parse_str(&xml, crate::test_limits())
             .map(|_| ())
             .unwrap_err(),
-        Error::TooLarge(broadcast_core::error::LimitExceeded {
-            what: "depth",
-            limit: crate::test_limits().max_depth as u64,
-            value: crate::test_limits().max_depth as u64 + 1,
-        })
+        Error::TooLarge(broadcast_core::error::LimitExceeded::new(
+            "depth",
+            crate::test_limits().max_depth as u64,
+            crate::test_limits().max_depth as u64 + 1
+        ))
     );
 }
 

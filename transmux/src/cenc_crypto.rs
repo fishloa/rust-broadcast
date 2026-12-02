@@ -147,11 +147,11 @@ fn validate_subsample_map(subsamples: &[SubSampleEntry], data_len: usize) -> Res
                 "CENC subsample protected length overflow",
             ))?;
         if end > data_len {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: end,
-                have: data_len,
-                what: "CENC subsample range exceeds sample",
-            }));
+            return Err(Error::BufferTooShort(BufferTooShort::new(
+                end,
+                data_len,
+                "CENC subsample range exceeds sample",
+            )));
         }
         offset = end;
     }
@@ -179,11 +179,11 @@ const VALID_IV_LENS: [usize; 2] = [8, 16];
 /// Reject an IV length that is not exactly 8 or 16 bytes.
 fn check_iv_len(len: usize) -> Result<()> {
     if !VALID_IV_LENS.contains(&len) {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: "CENC IV length",
-            value: len as u64,
-            reason: "ISO/IEC 23001-7 §9.2/§12.2 permit only 8 or 16 bytes",
-        }));
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "CENC IV length",
+            len as u64,
+            "ISO/IEC 23001-7 §9.2/§12.2 permit only 8 or 16 bytes",
+        )));
     }
     Ok(())
 }

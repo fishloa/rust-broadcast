@@ -774,11 +774,11 @@ impl<'a> Parse<'a> for PmtSection<'a> {
 
         if pos != stream_loop_end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: stream_loop_end - pos,
-                    have: 0,
-                    what: "PmtSection trailing stream bytes",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    stream_loop_end - pos,
+                    0,
+                    "PmtSection trailing stream bytes",
+                ),
             ));
         }
 

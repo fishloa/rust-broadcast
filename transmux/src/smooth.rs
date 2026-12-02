@@ -725,11 +725,11 @@ fn smooth_times(
                 _ => own_end,
             };
             let duration = u32::try_from(end - start).map_err(|_| {
-                Error::InvalidValue(InvalidValue {
-                    field: "trun sample_duration",
-                    value: end - start,
-                    reason: "exceeds 32 bits in the 10 MHz Smooth timescale",
-                })
+                Error::InvalidValue(InvalidValue::new(
+                    "trun sample_duration",
+                    end - start,
+                    "exceeds 32 bits in the 10 MHz Smooth timescale",
+                ))
             })?;
             let cto = rescale_i64(
                 i64::from(s.composition_offset()?.unwrap_or(0)),
@@ -738,11 +738,11 @@ fn smooth_times(
                 Rounding::Nearest,
             );
             let composition_offset = i32::try_from(cto).map_err(|_| {
-                Error::InvalidValue(InvalidValue {
-                    field: "trun sample_composition_time_offset",
-                    value: cto.unsigned_abs(),
-                    reason: "exceeds 32 bits in the 10 MHz Smooth timescale",
-                })
+                Error::InvalidValue(InvalidValue::new(
+                    "trun sample_composition_time_offset",
+                    cto.unsigned_abs(),
+                    "exceeds 32 bits in the 10 MHz Smooth timescale",
+                ))
             })?;
             Ok(SmoothSampleTime {
                 duration,
@@ -1124,11 +1124,11 @@ fn build_smooth_fragment(
         BoxHeader::for_payload(BoxType::from_bytes(MDAT), None, mdat_payload_len).header_size();
     let mdat_start = moof_size + mdat_header;
     let data_offset = i32::try_from(mdat_start).map_err(|_| {
-        Error::InvalidValue(InvalidValue {
-            field: "trun data_offset",
-            value: mdat_start as u64,
-            reason: "moof too large for the signed 32-bit trun data_offset",
-        })
+        Error::InvalidValue(InvalidValue::new(
+            "trun data_offset",
+            mdat_start as u64,
+            "moof too large for the signed 32-bit trun data_offset",
+        ))
     })?;
     moof.traf[0].trun[0].data_offset = Some(data_offset);
 

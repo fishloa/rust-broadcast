@@ -360,11 +360,11 @@ fn parse_authentication_message(body: &[u8]) -> Result<ProtectionMessageBody<'_>
     // extension_bytes_length(8) + extension bytes (§9.4.3 Table 42 tail).
     if loop_end >= body.len() {
         return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: loop_end + 1,
-                have: body.len(),
-                what: "ProtectionMessageSection::extension_bytes_length",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                loop_end + 1,
+                body.len(),
+                "ProtectionMessageSection::extension_bytes_length",
+            ),
         ));
     }
     let extension_bytes_length = body[loop_end] as usize;
@@ -380,11 +380,11 @@ fn parse_authentication_message(body: &[u8]) -> Result<ProtectionMessageBody<'_>
     // signature_key_identifier_length(8) + key id bytes (Table 43 spillover, PDF p. 71).
     if ext_end >= body.len() {
         return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: ext_end + 1,
-                have: body.len(),
-                what: "ProtectionMessageSection::signature_key_identifier_length",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                ext_end + 1,
+                body.len(),
+                "ProtectionMessageSection::signature_key_identifier_length",
+            ),
         ));
     }
     let key_id_length = body[ext_end] as usize;
@@ -449,11 +449,11 @@ fn parse_certificate_collection(body: &[u8]) -> Result<ProtectionMessageBody<'_>
     // invariant.
     if pos != body.len() {
         return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: body.len() - pos,
-                have: 0,
-                what: "ProtectionMessageSection::CertificateCollection trailing bytes",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                body.len() - pos,
+                0,
+                "ProtectionMessageSection::CertificateCollection trailing bytes",
+            ),
         ));
     }
     Ok(ProtectionMessageBody::CertificateCollection {

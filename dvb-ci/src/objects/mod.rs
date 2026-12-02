@@ -51,11 +51,7 @@ pub(crate) fn parse_apdu_header<'a>(
 ) -> Result<(LengthForm, &'a [u8])> {
     if bytes.len() < APDU_TAG_LEN {
         return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: APDU_TAG_LEN,
-                have: bytes.len(),
-                what,
-            },
+            broadcast_core::error::BufferTooShort::new(APDU_TAG_LEN, bytes.len(), what),
         ));
     }
     let got = ApduTag::from_bytes(bytes[0], bytes[1], bytes[APDU_TAG_LEN - 1]);
@@ -71,11 +67,11 @@ pub(crate) fn parse_apdu_header<'a>(
     let body_end = body_start + len_value;
     if bytes.len() < body_end {
         return Err(Error::LengthMismatch(
-            broadcast_core::error::LengthMismatch {
+            broadcast_core::error::LengthMismatch::new(
                 what,
-                declared: len_value,
-                actual: bytes.len().saturating_sub(body_start),
-            },
+                len_value,
+                bytes.len().saturating_sub(body_start),
+            ),
         ));
     }
     Ok((form, &bytes[body_start..body_end]))

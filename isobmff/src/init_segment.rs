@@ -890,11 +890,11 @@ impl<'a> Parse<'a> for HandlerBox {
         reserved.copy_from_slice(
             bytes
                 .get(HDLR_HANDLER_TYPE_OFFSET + BOX_TYPE_SIZE..HDLR_NAME_OFFSET)
-                .ok_or(Error::BufferTooShort(BufferTooShort {
-                    need: HDLR_NAME_OFFSET,
-                    have: bytes.len(),
-                    what: "hdlr reserved",
-                }))?,
+                .ok_or(Error::BufferTooShort(BufferTooShort::new(
+                    HDLR_NAME_OFFSET,
+                    bytes.len(),
+                    "hdlr reserved",
+                )))?,
         );
         let name = if bytes.len() > HDLR_NAME_OFFSET {
             bytes[HDLR_NAME_OFFSET..].to_vec()
@@ -1764,11 +1764,13 @@ fn parse_data_entry_header(
     let compact = crate::box_types::compact_form(bytes)?;
     need_in(&compact, FULLBOX_BODY_OFFSET, what)?;
     if compact[BOX_TYPE_OFFSET..BOX_HEADER_MIN_SIZE] != expected {
-        return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-            field: "box_type",
-            value: u64::from(Reader::at(&compact, BOX_TYPE_OFFSET).u32("value")?),
-            reason: what,
-        }));
+        return Err(Error::InvalidValue(
+            broadcast_core::error::InvalidValue::new(
+                "box_type",
+                u64::from(Reader::at(&compact, BOX_TYPE_OFFSET).u32("value")?),
+                what,
+            ),
+        ));
     }
     let flags = Reader::at(&compact, FULLBOX_FLAGS_WIRE_OFFSET).u24("flags")?;
     Ok((
@@ -2620,11 +2622,13 @@ impl CompactFieldSize {
             4 => Ok(Self::Bits4),
             8 => Ok(Self::Bits8),
             16 => Ok(Self::Bits16),
-            _ => Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "stz2.field_size",
-                value: u64::from(field_size),
-                reason: "field_size must be 4, 8 or 16 (ISO/IEC 14496-12:2026 §8.7.3.3.2)",
-            })),
+            _ => Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "stz2.field_size",
+                    u64::from(field_size),
+                    "field_size must be 4, 8 or 16 (ISO/IEC 14496-12:2026 §8.7.3.3.2)",
+                ),
+            )),
         }
     }
 
@@ -2676,11 +2680,11 @@ impl<'a> Parse<'a> for CompactSampleSizeBox {
         let payload = &bytes[STZ2_PREFIX_LEN..];
         let needed = size.packed_len(count);
         if needed > payload.len() {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: STZ2_PREFIX_LEN.saturating_add(needed),
-                have: bytes.len(),
-                what: "stz2 sample sizes",
-            }));
+            return Err(Error::BufferTooShort(BufferTooShort::new(
+                STZ2_PREFIX_LEN.saturating_add(needed),
+                bytes.len(),
+                "stz2 sample sizes",
+            )));
         }
         let payload = &payload[..needed];
         let entries: Vec<u32> = match size {
@@ -4413,11 +4417,11 @@ pub fn sample_entry_variant(box_bytes: &[u8]) -> Result<SampleEntryVariant> {
             .is_some_and(|size| size > box_bytes.len())
         {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: usize::try_from(header.size).unwrap_or(usize::MAX),
-                    have: box_bytes.len(),
-                    what: "sample entry",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    usize::try_from(header.size).unwrap_or(usize::MAX),
+                    box_bytes.len(),
+                    "sample entry",
+                ),
             ));
         }
     }
@@ -5984,11 +5988,11 @@ impl TrackBox {
             }
         }
         Ok(Self {
-            tkhd: tkhd.ok_or(Error::BufferTooShort(BufferTooShort {
-                need: 0,
-                have: 0,
-                what: "trak missing tkhd",
-            }))?,
+            tkhd: tkhd.ok_or(Error::BufferTooShort(BufferTooShort::new(
+                0,
+                0,
+                "trak missing tkhd",
+            )))?,
             edts,
             mdia,
             trgr,
@@ -6239,10 +6243,7 @@ impl MovieExtendsHeaderBox {
         let version = body[0];
         if version > 1 {
             return Err(Error::UnsupportedVersion(
-                broadcast_core::error::UnsupportedVersion {
-                    what: "mehd",
-                    found: u32::from(version),
-                },
+                broadcast_core::error::UnsupportedVersion::new("mehd", u32::from(version)),
             ));
         }
         let len = Self::duration_len(version);
@@ -6678,11 +6679,11 @@ impl MovieBox {
                 ));
             }
             None => {
-                return Err(Error::BufferTooShort(BufferTooShort {
-                    need: 0,
-                    have: 0,
-                    what: "moov missing mvhd",
-                }));
+                return Err(Error::BufferTooShort(BufferTooShort::new(
+                    0,
+                    0,
+                    "moov missing mvhd",
+                )));
             }
         };
         Ok(Self {

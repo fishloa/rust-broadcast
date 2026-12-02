@@ -272,11 +272,11 @@ impl<'a> Parse<'a> for CompatibilityDescriptor<'a> {
             bytes
                 .split_first_chunk::<COMPAT_DESC_LEN_FIELD>()
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: COMPAT_DESC_LEN_FIELD,
-                        have: bytes.len(),
-                        what: "CompatibilityDescriptor length field",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        COMPAT_DESC_LEN_FIELD,
+                        bytes.len(),
+                        "CompatibilityDescriptor length field",
+                    ),
                 ))?;
         let compat_desc_len = u16::from_be_bytes(*b2) as usize;
         let body_end = COMPAT_DESC_LEN_FIELD + compat_desc_len;
@@ -294,11 +294,11 @@ impl<'a> Parse<'a> for CompatibilityDescriptor<'a> {
         }
         if compat_desc_len < DESC_COUNT_FIELD {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: COMPAT_DESC_LEN_FIELD + DESC_COUNT_FIELD,
-                    have: bytes.len(),
-                    what: "CompatibilityDescriptor descriptorCount",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    COMPAT_DESC_LEN_FIELD + DESC_COUNT_FIELD,
+                    bytes.len(),
+                    "CompatibilityDescriptor descriptorCount",
+                ),
             ));
         }
         let body = &bytes[COMPAT_DESC_LEN_FIELD..body_end];
@@ -310,11 +310,11 @@ impl<'a> Parse<'a> for CompatibilityDescriptor<'a> {
         for _ in 0..descriptor_count {
             if pos + DESC_HEADER_LEN > body.len() {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: COMPAT_DESC_LEN_FIELD + pos + DESC_HEADER_LEN,
-                        have: COMPAT_DESC_LEN_FIELD + body.len(),
-                        what: "CompatibilityDescriptor entry header",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        COMPAT_DESC_LEN_FIELD + pos + DESC_HEADER_LEN,
+                        COMPAT_DESC_LEN_FIELD + body.len(),
+                        "CompatibilityDescriptor entry header",
+                    ),
                 ));
             }
             let descriptor_type = DescriptorType::from_u8(body[pos]);
@@ -352,11 +352,11 @@ impl<'a> Parse<'a> for CompatibilityDescriptor<'a> {
             for _ in 0..sub_descriptor_count {
                 if sub_pos + SUB_DESC_HEADER_LEN > sub_desc_end {
                     return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: COMPAT_DESC_LEN_FIELD + sub_pos + SUB_DESC_HEADER_LEN,
-                            have: COMPAT_DESC_LEN_FIELD + sub_desc_end,
-                            what: "CompatibilityDescriptor subDescriptor header",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            COMPAT_DESC_LEN_FIELD + sub_pos + SUB_DESC_HEADER_LEN,
+                            COMPAT_DESC_LEN_FIELD + sub_desc_end,
+                            "CompatibilityDescriptor subDescriptor header",
+                        ),
                     ));
                 }
                 let sub_descriptor_type = SubDescriptorType::from_u8(body[sub_pos]);
@@ -583,11 +583,11 @@ mod tests {
         assert_eq!(
             CompatibilityDescriptor::parse(bytes),
             Err(crate::error::Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: 17,
-                    have: 15,
-                    what: "CompatibilityDescriptor subDescriptor header",
-                }
+                broadcast_core::error::BufferTooShort::new(
+                    17,
+                    15,
+                    "CompatibilityDescriptor subDescriptor header"
+                )
             ))
         );
     }
@@ -844,11 +844,11 @@ mod tests {
         assert_eq!(
             CompatibilityDescriptor::parse(&[0x00, 0x01, 0xAA]),
             Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: 4,
-                    have: 3,
-                    what: "CompatibilityDescriptor descriptorCount",
-                }
+                broadcast_core::error::BufferTooShort::new(
+                    4,
+                    3,
+                    "CompatibilityDescriptor descriptorCount"
+                )
             ))
         );
     }
@@ -864,11 +864,11 @@ mod tests {
         assert_eq!(
             CompatibilityDescriptor::parse(bytes),
             Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: 17,
-                    have: 16,
-                    what: "CompatibilityDescriptor entry header",
-                }
+                broadcast_core::error::BufferTooShort::new(
+                    17,
+                    16,
+                    "CompatibilityDescriptor entry header"
+                )
             ))
         );
     }

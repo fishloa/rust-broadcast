@@ -318,11 +318,7 @@ mod tests {
         assert_eq!(
             decode(&[0x82, 0x12]),
             Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: 3,
-                    have: 2,
-                    what: "length_field (long form)"
-                }
+                broadcast_core::error::BufferTooShort::new(3, 2, "length_field (long form)")
             ))
         );
     }

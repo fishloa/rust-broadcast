@@ -150,11 +150,11 @@ impl DisparityShiftUpdateSequence {
         for _ in 0..count {
             if ipos + INTERVAL_LEN > total {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: ipos + INTERVAL_LEN,
-                        have: total,
-                        what: "disparity_shift_update_sequence interval",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        ipos + INTERVAL_LEN,
+                        total,
+                        "disparity_shift_update_sequence interval",
+                    ),
                 ));
             }
             intervals.push(DisparityShiftInterval {
@@ -322,11 +322,11 @@ impl<'a> Parse<'a> for DisparitySignallingSegment {
             "disparity_signalling_segment",
         )?;
         if bytes[0] != crate::pes_data_field::SYNC_BYTE {
-            return Err(Error::InvalidSync(broadcast_core::error::InvalidSync {
-                what: "sync_byte",
-                expected: u32::from(crate::pes_data_field::SYNC_BYTE),
-                found: u32::from(bytes[0]),
-            }));
+            return Err(Error::InvalidSync(broadcast_core::error::InvalidSync::new(
+                "sync_byte",
+                u32::from(crate::pes_data_field::SYNC_BYTE),
+                u32::from(bytes[0]),
+            )));
         }
         if bytes[SEGMENT_TYPE_OFFSET] != SEGMENT_TYPE {
             return Err(Error::UnknownSegmentType(bytes[SEGMENT_TYPE_OFFSET]));

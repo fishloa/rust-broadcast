@@ -152,11 +152,11 @@ impl Layout {
 
     fn from_compound(compound: CompoundPacket, receiver: bool) -> Result<Self> {
         let mut packets = compound.packets.into_iter();
-        let first = packets.next().ok_or(BufferTooShort {
-            need: RTCP_HEADER_LEN,
-            have: 0,
-            what: "RTCP common header",
-        })?;
+        let first = packets.next().ok_or(BufferTooShort::new(
+            RTCP_HEADER_LEN,
+            0,
+            "RTCP common header",
+        ))?;
         let report = match first {
             RtcpPacket::SenderReport(sr) => ReportPart::Sr(sr),
             RtcpPacket::ReceiverReport(rr) => ReportPart::Rr(rr),
@@ -179,11 +179,11 @@ impl Layout {
 
     fn parse(bytes: &[u8], receiver: bool) -> Result<Self> {
         if bytes.is_empty() {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: RTCP_HEADER_LEN,
-                have: 0,
-                what: "RTCP common header",
-            }));
+            return Err(Error::BufferTooShort(BufferTooShort::new(
+                RTCP_HEADER_LEN,
+                0,
+                "RTCP common header",
+            )));
         }
         let parsed = CompoundPacket::parse_lenient(bytes)?;
         Layout::from_compound(parsed.compound, receiver)

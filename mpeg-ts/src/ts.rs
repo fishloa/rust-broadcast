@@ -591,19 +591,19 @@ impl<'a> TsPacket<'a> {
     pub fn parse(buf: &'a [u8]) -> Result<Self> {
         need_in(buf, TS_PACKET_SIZE, "TsPacket")?;
         if buf[0] != TS_SYNC_BYTE {
-            return Err(Error::InvalidSync(broadcast_core::error::InvalidSync {
-                what: "TS sync byte",
-                expected: u32::from(TS_SYNC_BYTE),
-                found: u32::from(buf[0]),
-            }));
+            return Err(Error::InvalidSync(broadcast_core::error::InvalidSync::new(
+                "TS sync byte",
+                u32::from(TS_SYNC_BYTE),
+                u32::from(buf[0]),
+            )));
         }
 
         let raw: &[u8; TS_PACKET_SIZE] = buf[..TS_PACKET_SIZE].try_into().map_err(|_| {
-            Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-                need: TS_PACKET_SIZE,
-                have: buf.len(),
-                what: "TsPacket::parse (array conversion)",
-            })
+            Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+                TS_PACKET_SIZE,
+                buf.len(),
+                "TsPacket::parse (array conversion)",
+            ))
         })?;
 
         let header = TsHeader::parse(&raw[..TsHeader::serialized_len()])?;
@@ -821,11 +821,11 @@ impl Pcr {
             buf.get(from..end)
                 .and_then(|s| s.try_into().ok())
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: end,
-                        have: buf.len(),
-                        what: "adaptation_field PCR",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        end,
+                        buf.len(),
+                        "adaptation_field PCR",
+                    ),
                 ))?;
         let [b0, b1, b2, b3, b4, b5] = *b;
         let base = (u64::from(b0) << PCR_BASE_SHIFT_HI)
@@ -1159,11 +1159,11 @@ impl<'a> AdaptationFieldExtension<'a> {
         // At least 1 byte (the flags byte) must be present inside the extension.
         if data.len() < 1 + ext_len || ext_len < 1 {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: 2.max(1 + ext_len),
-                    have: data.len(),
-                    what: "adaptation_field_extension body",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    2.max(1 + ext_len),
+                    data.len(),
+                    "adaptation_field_extension body",
+                ),
             ));
         }
         let ext = &data[1..1 + ext_len]; // extension bytes, starts with flags byte
@@ -1402,11 +1402,7 @@ impl<'a> AdaptationField<'a> {
     /// `TsPacket::parse` captures and hands them off.
     pub(crate) fn parse(af: &'a [u8]) -> Result<Self> {
         let flags = *af.first().ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1,
-                have: 0,
-                what: "adaptation_field flags",
-            },
+            broadcast_core::error::BufferTooShort::new(1, 0, "adaptation_field flags"),
         ))?;
         let mut cursor = 1usize;
 
@@ -1432,11 +1428,11 @@ impl<'a> AdaptationField<'a> {
         };
         let splice_countdown = if flags & AF_SPLICING_FLAG != 0 {
             let b = *af.get(cursor).ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: cursor + 1,
-                    have: af.len(),
-                    what: "adaptation_field splice_countdown",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    cursor + 1,
+                    af.len(),
+                    "adaptation_field splice_countdown",
+                ),
             ))?;
             cursor += 1;
             Some(b as i8)
@@ -1448,20 +1444,16 @@ impl<'a> AdaptationField<'a> {
         // transport_private_data_length(8) + transport_private_data_byte * N
         let transport_private_data = if flags & AF_TRANSPORT_PRIVATE_DATA_FLAG != 0 {
             let tpd_len = *af.get(cursor).ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: cursor + 1,
-                    have: af.len(),
-                    what: "transport_private_data_length",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    cursor + 1,
+                    af.len(),
+                    "transport_private_data_length",
+                ),
             ))? as usize;
             cursor += 1;
             let end = cursor + tpd_len;
             let slice = af.get(cursor..end).ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: end,
-                    have: af.len(),
-                    what: "transport_private_data",
-                },
+                broadcast_core::error::BufferTooShort::new(end, af.len(), "transport_private_data"),
             ))?;
             cursor = end;
             Some(slice)
@@ -1472,11 +1464,11 @@ impl<'a> AdaptationField<'a> {
         // adaptation_field_extension (ISO/IEC 13818-1 §2.4.3.5):
         let extension = if flags & AF_EXTENSION_FLAG != 0 {
             let ext_data = af.get(cursor..).ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: cursor + 1,
-                    have: af.len(),
-                    what: "adaptation_field_extension",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    cursor + 1,
+                    af.len(),
+                    "adaptation_field_extension",
+                ),
             ))?;
             let ext = AdaptationFieldExtension::parse(ext_data)?;
             // advance cursor past the extension (ext_data[0] = length byte)

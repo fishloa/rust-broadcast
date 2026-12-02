@@ -75,11 +75,11 @@ impl MjdBcdTime {
         {
             Some(b) => Ok(Self(*b)),
             None => Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: off.saturating_add(MJD_BCD_LEN),
-                    have: bytes.len(),
+                broadcast_core::error::BufferTooShort::new(
+                    off.saturating_add(MJD_BCD_LEN),
+                    bytes.len(),
                     what,
-                },
+                ),
             )),
         }
     }
@@ -127,13 +127,8 @@ mod tests {
     fn read_rejects_short_buffer() {
         assert!(matches!(
             MjdBcdTime::read(&[0; 4], 0, "t"),
-            Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: 5,
-                    have: 4,
-                    what: "t"
-                }
-            ))
+            Err(Error::BufferTooShort(short))
+                if short == broadcast_core::error::BufferTooShort::new(5, 4, "t")
         ));
     }
 

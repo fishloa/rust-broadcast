@@ -270,22 +270,22 @@ impl<'a> Parse<'a> for UntSection<'a> {
         while pos < payload_end {
             if pos + crate::compatibility::COMPAT_DESC_LEN_FIELD > payload_end {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + crate::compatibility::COMPAT_DESC_LEN_FIELD,
-                        have: payload_end,
-                        what: "UntSection compatibilityDescriptorLength",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + crate::compatibility::COMPAT_DESC_LEN_FIELD,
+                        payload_end,
+                        "UntSection compatibilityDescriptorLength",
+                    ),
                 ));
             }
             let (b2, _) = bytes
                 .get(pos..)
                 .and_then(|s| s.split_first_chunk::<PLATFORM_LOOP_LEN_FIELD>())
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + crate::compatibility::COMPAT_DESC_LEN_FIELD,
-                        have: payload_end,
-                        what: "UntSection compatibilityDescriptorLength",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + crate::compatibility::COMPAT_DESC_LEN_FIELD,
+                        payload_end,
+                        "UntSection compatibilityDescriptorLength",
+                    ),
                 ))?;
             let compat_desc_len = u16::from_be_bytes(*b2) as usize;
             let compat_total = crate::compatibility::COMPAT_DESC_LEN_FIELD + compat_desc_len;
@@ -302,22 +302,22 @@ impl<'a> Parse<'a> for UntSection<'a> {
 
             if pos + PLATFORM_LOOP_LEN_FIELD > payload_end {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + PLATFORM_LOOP_LEN_FIELD,
-                        have: payload_end,
-                        what: "UntSection platform_loop_length",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + PLATFORM_LOOP_LEN_FIELD,
+                        payload_end,
+                        "UntSection platform_loop_length",
+                    ),
                 ));
             }
             let (b2, _) = bytes
                 .get(pos..)
                 .and_then(|s| s.split_first_chunk::<PLATFORM_LOOP_LEN_FIELD>())
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + PLATFORM_LOOP_LEN_FIELD,
-                        have: payload_end,
-                        what: "UntSection platform_loop_length",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + PLATFORM_LOOP_LEN_FIELD,
+                        payload_end,
+                        "UntSection platform_loop_length",
+                    ),
                 ))?;
             let platform_loop_length = u16::from_be_bytes(*b2) as usize;
             pos += PLATFORM_LOOP_LEN_FIELD;
@@ -333,11 +333,11 @@ impl<'a> Parse<'a> for UntSection<'a> {
             while pos < platform_end {
                 if pos + DESC_LOOP_LEN_FIELD > platform_end {
                     return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: pos + DESC_LOOP_LEN_FIELD,
-                            have: platform_end,
-                            what: "UntSection target_descriptor_loop length",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            pos + DESC_LOOP_LEN_FIELD,
+                            platform_end,
+                            "UntSection target_descriptor_loop length",
+                        ),
                     ));
                 }
                 let target_len = super::desc_loop_len_of(bytes[pos], bytes[pos + 1]);
@@ -356,11 +356,11 @@ impl<'a> Parse<'a> for UntSection<'a> {
 
                 if pos + DESC_LOOP_LEN_FIELD > platform_end {
                     return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: pos + DESC_LOOP_LEN_FIELD,
-                            have: platform_end,
-                            what: "UntSection operational_descriptor_loop length",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            pos + DESC_LOOP_LEN_FIELD,
+                            platform_end,
+                            "UntSection operational_descriptor_loop length",
+                        ),
                     ));
                 }
                 let op_len = super::desc_loop_len_of(bytes[pos], bytes[pos + 1]);

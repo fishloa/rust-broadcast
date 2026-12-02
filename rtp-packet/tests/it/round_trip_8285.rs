@@ -348,11 +348,11 @@ fn two_byte_element_missing_its_length_byte_reports_the_exact_need() {
     assert_eq!(
         TwoByteElements::parse(&[0x01]),
         Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 2,
-                have: 1,
-                what: "RFC 8285 two-byte extension element length byte",
-            }
+            broadcast_core::error::BufferTooShort::new(
+                2,
+                1,
+                "RFC 8285 two-byte extension element length byte"
+            )
         ))
     );
 }

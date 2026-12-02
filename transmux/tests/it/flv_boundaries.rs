@@ -396,11 +396,7 @@ fn a_header_shorter_than_nine_bytes_is_a_header_short_read() {
         };
         assert_eq!(
             short,
-            broadcast_core::error::BufferTooShort {
-                need: 9,
-                have: len,
-                what: "FLV header",
-            },
+            broadcast_core::error::BufferTooShort::new(9, len, "FLV header"),
             "len {len}"
         );
     }

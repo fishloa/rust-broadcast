@@ -34,11 +34,11 @@ impl<'a> Parse<'a> for PrivateCommand<'a> {
             bytes
                 .split_first_chunk::<IDENTIFIER_LEN>()
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: IDENTIFIER_LEN,
-                        have: bytes.len(),
-                        what: "private_command identifier",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        IDENTIFIER_LEN,
+                        bytes.len(),
+                        "private_command identifier",
+                    ),
                 ))?;
         let identifier = u32::from_be_bytes(*id_bytes);
         Ok(Self {

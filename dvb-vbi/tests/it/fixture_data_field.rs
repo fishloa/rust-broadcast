@@ -113,11 +113,7 @@ fn truncating_the_fixture_fails_to_parse() {
     assert_eq!(
         DataField::parse(&data).err(),
         Some(dvb_vbi::Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 5,
-                have: 4,
-                what: "data_unit body"
-            }
+            broadcast_core::error::BufferTooShort::new(5, 4, "data_unit body")
         )),
         "a truncated data unit must be rejected"
     );

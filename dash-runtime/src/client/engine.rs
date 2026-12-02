@@ -2654,11 +2654,9 @@ mod fault_label_tests {
     use broadcast_dash::template::TemplateFault;
 
     fn transmux_error() -> transmux::Error {
-        transmux::Error::InvalidValue(broadcast_core::error::InvalidValue {
-            field: "field",
-            value: 0,
-            reason: "reason",
-        })
+        transmux::Error::InvalidValue(broadcast_core::error::InvalidValue::new(
+            "field", 0, "reason",
+        ))
     }
 
     #[test]

@@ -23,11 +23,7 @@ impl<'a> broadcast_core::Parse<'a> for MyPrivate {
         // Full descriptor: [tag, len, x_byte]
         if bytes.len() < 3 {
             return Err(dvb_si::Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: 3,
-                    have: bytes.len(),
-                    what: "MyPrivate",
-                },
+                broadcast_core::error::BufferTooShort::new(3, bytes.len(), "MyPrivate"),
             ));
         }
         if bytes[0] != MY_PRIVATE_TAG {
@@ -61,11 +57,7 @@ impl<'a> broadcast_core::Parse<'a> for MyPrivate2 {
     fn parse(bytes: &'a [u8]) -> dvb_si::Result<Self> {
         if bytes.len() < 3 {
             return Err(dvb_si::Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: 3,
-                    have: bytes.len(),
-                    what: "MyPrivate2",
-                },
+                broadcast_core::error::BufferTooShort::new(3, bytes.len(), "MyPrivate2"),
             ));
         }
         if bytes[0] != MY_PRIVATE_TAG {
@@ -157,11 +149,11 @@ fn custom_registration_overrides_builtin() {
         fn parse(bytes: &'a [u8]) -> dvb_si::Result<Self> {
             if bytes.len() < 2 {
                 return Err(dvb_si::Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: 2,
-                        have: bytes.len(),
-                        what: "MyShortEventOverride",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        2,
+                        bytes.len(),
+                        "MyShortEventOverride",
+                    ),
                 ));
             }
             Ok(Self { _raw_len: bytes[1] })
@@ -265,11 +257,7 @@ fn registry_truncation_semantics_match() {
     assert_eq!(
         it.next().and_then(Result::err),
         Some(dvb_si::Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 257,
-                have: 3,
-                what: "descriptor body in loop"
-            }
+            broadcast_core::error::BufferTooShort::new(257, 3, "descriptor body in loop")
         ))
     );
     assert!(it.next().is_none());

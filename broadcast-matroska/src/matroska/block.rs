@@ -156,11 +156,11 @@ impl BlockHeader {
         let rest = buf
             .get_mut(used..used + TIMESTAMP_OCTETS + FLAGS_OCTETS)
             .ok_or(Error::OutputBufferTooSmall(
-                broadcast_core::error::OutputBufferTooSmall {
-                    need: used + TIMESTAMP_OCTETS + FLAGS_OCTETS,
+                broadcast_core::error::OutputBufferTooSmall::new(
+                    used + TIMESTAMP_OCTETS + FLAGS_OCTETS,
                     have,
-                    what: "BlockHeader",
-                },
+                    "BlockHeader",
+                ),
             ))?;
         rest[..TIMESTAMP_OCTETS].copy_from_slice(&self.relative_timestamp.to_be_bytes());
         rest[TIMESTAMP_OCTETS] = self.flags;
@@ -184,19 +184,15 @@ impl<'a> ParsePrefix<'a> for BlockHeader {
             });
         }
         let rest = bytes.get(track_used..).ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                what: "Block header",
-                need: track_used,
-                have: bytes.len(),
-            },
+            broadcast_core::error::BufferTooShort::new(track_used, bytes.len(), "Block header"),
         ))?;
         let fixed = TIMESTAMP_OCTETS + FLAGS_OCTETS;
         let taken = rest.get(..fixed).ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                what: "Block header",
-                need: track_used + fixed,
-                have: bytes.len(),
-            },
+            broadcast_core::error::BufferTooShort::new(
+                track_used + fixed,
+                bytes.len(),
+                "Block header",
+            ),
         ))?;
         let timestamp = i16::from_be_bytes([taken[0], taken[1]]);
         Ok((
@@ -360,11 +356,13 @@ impl LaceHeader {
             });
         }
         if count > max_frames {
-            return Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
-                what: "max_lace_frames",
-                limit: u64::try_from(max_frames).unwrap_or(u64::MAX),
-                value: u64::try_from(count).unwrap_or(u64::MAX),
-            }));
+            return Err(Error::LimitExceeded(
+                broadcast_core::error::LimitExceeded::new(
+                    "max_lace_frames",
+                    u64::try_from(max_frames).unwrap_or(u64::MAX),
+                    u64::try_from(count).unwrap_or(u64::MAX),
+                ),
+            ));
         }
         match kind {
             LacingKind::Xiph => {
@@ -374,11 +372,11 @@ impl LaceHeader {
                     let mut size = 0u64;
                     loop {
                         let octet = *data.get(position).ok_or(Error::BufferTooShort(
-                            broadcast_core::error::BufferTooShort {
-                                what: "Xiph lace size",
-                                need: position + 1,
-                                have: data.len(),
-                            },
+                            broadcast_core::error::BufferTooShort::new(
+                                position + 1,
+                                data.len(),
+                                "Xiph lace size",
+                            ),
                         ))?;
                         position += 1;
                         size = size
@@ -410,11 +408,11 @@ impl LaceHeader {
                 let mut delta_width: Option<VintWidth> = None;
                 for _ in 0..count - MIN_LACED_FRAMES {
                     let slice = data.get(position..).ok_or(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            what: "EBML lace delta",
-                            need: position,
-                            have: data.len(),
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            position,
+                            data.len(),
+                            "EBML lace delta",
+                        ),
                     ))?;
                     let (delta, width) = parse_signed_vint(slice)?;
                     match delta_width {
@@ -567,11 +565,7 @@ impl<'a> Parse<'a> for Block<'a> {
     fn parse(payload: &'a [u8]) -> Result<Self> {
         let (header, used) = BlockHeader::parse_prefix(payload)?;
         let rest = payload.get(used..).ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                what: "Block lacing",
-                need: used,
-                have: payload.len(),
-            },
+            broadcast_core::error::BufferTooShort::new(used, payload.len(), "Block lacing"),
         ))?;
         let lacing = parse_lacing(rest, header.lacing_kind())?;
         Ok(Self::from_parts(header, lacing))
@@ -589,11 +583,11 @@ impl Serialize for Block<'_> {
         let used = self.header.write(buf)?;
         let have = buf.len();
         let rest = buf.get_mut(used..).ok_or(Error::OutputBufferTooSmall(
-            broadcast_core::error::OutputBufferTooSmall {
-                need: used + self.lacing.serialized_len(),
+            broadcast_core::error::OutputBufferTooSmall::new(
+                used + self.lacing.serialized_len(),
                 have,
-                what: "Block",
-            },
+                "Block",
+            ),
         ))?;
         Ok(used + self.lacing.write(rest)?)
     }
@@ -612,21 +606,17 @@ fn parse_lacing<'a>(payload: &'a [u8], kind: LacingKind) -> Result<Lacing<'a>> {
 /// Read the lace-count byte as a frame count.
 fn parse_lace_count(payload: &[u8]) -> Result<(usize, &[u8])> {
     let first = *payload.first().ok_or(Error::BufferTooShort(
-        broadcast_core::error::BufferTooShort {
-            what: "lace count",
-            need: LACE_COUNT_OCTETS,
-            have: 0,
-        },
+        broadcast_core::error::BufferTooShort::new(LACE_COUNT_OCTETS, 0, "lace count"),
     ))?;
     let count = usize::from(first) + LACE_COUNT_BIAS;
     let rest = payload
         .get(LACE_COUNT_OCTETS..)
         .ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                what: "lace count",
-                need: LACE_COUNT_OCTETS,
-                have: payload.len(),
-            },
+            broadcast_core::error::BufferTooShort::new(
+                LACE_COUNT_OCTETS,
+                payload.len(),
+                "lace count",
+            ),
         ))?;
     Ok((count, rest))
 }
@@ -668,11 +658,11 @@ fn parse_xiph<'a>(payload: &'a [u8]) -> Result<Lacing<'a>> {
         let mut size = 0usize;
         loop {
             let octet = *data.get(position).ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    what: "Xiph lace size",
-                    need: position + 1,
-                    have: data.len(),
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    position + 1,
+                    data.len(),
+                    "Xiph lace size",
+                ),
             ))?;
             position += 1;
             size = size
@@ -685,11 +675,7 @@ fn parse_xiph<'a>(payload: &'a [u8]) -> Result<Lacing<'a>> {
         sizes.push(size);
     }
     let frames_data = data.get(position..).ok_or(Error::BufferTooShort(
-        broadcast_core::error::BufferTooShort {
-            what: "Xiph frame data",
-            need: position,
-            have: data.len(),
-        },
+        broadcast_core::error::BufferTooShort::new(position, data.len(), "Xiph frame data"),
     ))?;
     Ok(Lacing::Xiph {
         frames: split_frames(frames_data, sizes)?,
@@ -715,11 +701,7 @@ fn parse_ebml<'a>(payload: &'a [u8]) -> Result<Lacing<'a>> {
     let mut delta_width: Option<VintWidth> = None;
     for _ in 0..count - MIN_LACED_FRAMES {
         let slice = rest.get(position..).ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                what: "EBML lace delta",
-                need: position,
-                have: rest.len(),
-            },
+            broadcast_core::error::BufferTooShort::new(position, rest.len(), "EBML lace delta"),
         ))?;
         let (delta, width) = parse_signed_vint(slice)?;
         match delta_width {
@@ -744,11 +726,7 @@ fn parse_ebml<'a>(payload: &'a [u8]) -> Result<Lacing<'a>> {
         sizes.push(next);
     }
     let frames_data = rest.get(position..).ok_or(Error::BufferTooShort(
-        broadcast_core::error::BufferTooShort {
-            what: "EBML frame data",
-            need: position,
-            have: rest.len(),
-        },
+        broadcast_core::error::BufferTooShort::new(position, rest.len(), "EBML frame data"),
     ))?;
     Ok(Lacing::Ebml {
         frames: split_frames(frames_data, sizes)?,
@@ -839,11 +817,11 @@ fn write_xiph(frames: &[&[u8]], buf: &mut [u8]) -> Result<usize> {
     for frame in frames {
         used += copy_into(
             buf.get_mut(used..).ok_or(Error::OutputBufferTooSmall(
-                broadcast_core::error::OutputBufferTooSmall {
-                    need: used + frame.len(),
+                broadcast_core::error::OutputBufferTooSmall::new(
+                    used + frame.len(),
                     have,
-                    what: "write_xiph",
-                },
+                    "write_xiph",
+                ),
             ))?,
             frame,
         )?;
@@ -874,11 +852,11 @@ fn write_ebml(
         width: first_width,
     };
     used += first.write(buf.get_mut(used..).ok_or(Error::OutputBufferTooSmall(
-        broadcast_core::error::OutputBufferTooSmall {
-            need: used + first_width.get(),
+        broadcast_core::error::OutputBufferTooSmall::new(
+            used + first_width.get(),
             have,
-            what: "write_ebml",
-        },
+            "write_ebml",
+        ),
     ))?)?;
     for pair in frames[..frames.len() - 1].windows(DELTA_WINDOW) {
         let delta = i64::try_from(pair[1].len()).map_err(|_| Error::SizeOverflow)?
@@ -897,21 +875,21 @@ fn write_ebml(
             });
         }
         used += size.write(buf.get_mut(used..).ok_or(Error::OutputBufferTooSmall(
-            broadcast_core::error::OutputBufferTooSmall {
-                need: used + delta_width.get(),
+            broadcast_core::error::OutputBufferTooSmall::new(
+                used + delta_width.get(),
                 have,
-                what: "write_ebml",
-            },
+                "write_ebml",
+            ),
         ))?)?;
     }
     for frame in frames {
         used += copy_into(
             buf.get_mut(used..).ok_or(Error::OutputBufferTooSmall(
-                broadcast_core::error::OutputBufferTooSmall {
-                    need: used + frame.len(),
+                broadcast_core::error::OutputBufferTooSmall::new(
+                    used + frame.len(),
                     have,
-                    what: "write_ebml",
-                },
+                    "write_ebml",
+                ),
             ))?,
             frame,
         )?;
@@ -941,11 +919,11 @@ fn write_fixed(frames: &[&[u8]], buf: &mut [u8]) -> Result<usize> {
     for frame in frames {
         used += copy_into(
             buf.get_mut(used..).ok_or(Error::OutputBufferTooSmall(
-                broadcast_core::error::OutputBufferTooSmall {
-                    need: used + frame.len(),
+                broadcast_core::error::OutputBufferTooSmall::new(
+                    used + frame.len(),
                     have,
-                    what: "write_fixed",
-                },
+                    "write_fixed",
+                ),
             ))?,
             frame,
         )?;
@@ -957,11 +935,7 @@ fn write_fixed(frames: &[&[u8]], buf: &mut [u8]) -> Result<usize> {
 fn write_byte(buf: &mut [u8], used: &mut usize, octet: u8) -> Result<()> {
     let have = buf.len();
     let slot = buf.get_mut(*used).ok_or(Error::OutputBufferTooSmall(
-        broadcast_core::error::OutputBufferTooSmall {
-            need: *used + 1,
-            have,
-            what: "write_byte",
-        },
+        broadcast_core::error::OutputBufferTooSmall::new(*used + 1, have, "write_byte"),
     ))?;
     *slot = octet;
     *used += 1;
@@ -974,11 +948,7 @@ fn copy_into(buf: &mut [u8], bytes: &[u8]) -> Result<usize> {
     let target = buf
         .get_mut(..bytes.len())
         .ok_or(Error::OutputBufferTooSmall(
-            broadcast_core::error::OutputBufferTooSmall {
-                need: bytes.len(),
-                have,
-                what: "copy_into",
-            },
+            broadcast_core::error::OutputBufferTooSmall::new(bytes.len(), have, "copy_into"),
         ))?;
     target.copy_from_slice(bytes);
     Ok(bytes.len())

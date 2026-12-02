@@ -91,16 +91,20 @@ impl SourceBlockPartition {
         max_source_block_length: u32,
     ) -> Result<Self> {
         if encoding_symbol_length == 0 {
-            return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                field: "Encoding-Symbol-Length",
-                reason: "must be non-zero",
-            }));
+            return Err(Error::InvalidField(
+                broadcast_core::error::InvalidField::new(
+                    "Encoding-Symbol-Length",
+                    "must be non-zero",
+                ),
+            ));
         }
         if max_source_block_length == 0 {
-            return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                field: "Maximum-Source-Block-Length",
-                reason: "must be non-zero",
-            }));
+            return Err(Error::InvalidField(
+                broadcast_core::error::InvalidField::new(
+                    "Maximum-Source-Block-Length",
+                    "must be non-zero",
+                ),
+            ));
         }
         let e = encoding_symbol_length as u64;
         let b = max_source_block_length as u64;
@@ -125,11 +129,11 @@ impl SourceBlockPartition {
         };
 
         let blocks_overflow = || {
-            Error::FieldOverflow(FieldOverflow {
-                field: "Source Block Number",
-                value: num_blocks,
-                max: u64::from(u32::MAX),
-            })
+            Error::FieldOverflow(FieldOverflow::new(
+                "Source Block Number",
+                num_blocks,
+                u64::from(u32::MAX),
+            ))
         };
         if fit_bits(num_blocks, SOURCE_BLOCK_NUMBER_BITS, "Source Block Number").is_err() {
             return Err(blocks_overflow());
@@ -141,11 +145,11 @@ impl SourceBlockPartition {
         )
         .is_err()
         {
-            return Err(Error::FieldOverflow(FieldOverflow {
-                field: "Source Block Length",
-                value: larger_block_len,
-                max: u64::from(u16::MAX),
-            }));
+            return Err(Error::FieldOverflow(FieldOverflow::new(
+                "Source Block Length",
+                larger_block_len,
+                u64::from(u16::MAX),
+            )));
         }
 
         Ok(SourceBlockPartition {

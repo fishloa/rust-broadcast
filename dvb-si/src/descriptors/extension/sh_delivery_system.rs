@@ -859,11 +859,7 @@ impl<'a> Parse<'a> for ShDeliverySystem {
     fn parse(sel: &'a [u8]) -> Result<Self> {
         if sel.is_empty() {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: 1,
-                    have: sel.len(),
-                    what: "SH_delivery_system body",
-                },
+                broadcast_core::error::BufferTooShort::new(1, sel.len(), "SH_delivery_system body"),
             ));
         }
         let diversity_mode = ShDiversityMode::from_u8(sel[0] >> DIVERSITY_MODE_SHIFT);
@@ -873,11 +869,11 @@ impl<'a> Parse<'a> for ShDeliverySystem {
         while pos < sel.len() {
             if sel.len() - pos < MODULATION_BLOCK_LEN {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + MODULATION_BLOCK_LEN,
-                        have: sel.len(),
-                        what: "SH_delivery_system body",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + MODULATION_BLOCK_LEN,
+                        sel.len(),
+                        "SH_delivery_system body",
+                    ),
                 ));
             }
             let flags = sel[pos];
@@ -939,11 +935,11 @@ impl<'a> Parse<'a> for ShDeliverySystem {
                 if interleaver_type == 0 {
                     if sel.len() - pos < INTERLEAVER_TYPE0_LEN {
                         return Err(Error::BufferTooShort(
-                            broadcast_core::error::BufferTooShort {
-                                need: pos + INTERLEAVER_TYPE0_LEN,
-                                have: sel.len(),
-                                what: "SH_delivery_system body",
-                            },
+                            broadcast_core::error::BufferTooShort::new(
+                                pos + INTERLEAVER_TYPE0_LEN,
+                                sel.len(),
+                                "SH_delivery_system body",
+                            ),
                         ));
                     }
                     let b0 = sel[pos];
@@ -970,11 +966,11 @@ impl<'a> Parse<'a> for ShDeliverySystem {
                 } else {
                     if sel.len() - pos < 1 {
                         return Err(Error::BufferTooShort(
-                            broadcast_core::error::BufferTooShort {
-                                need: pos + 1,
-                                have: sel.len(),
-                                what: "SH_delivery_system body",
-                            },
+                            broadcast_core::error::BufferTooShort::new(
+                                pos + 1,
+                                sel.len(),
+                                "SH_delivery_system body",
+                            ),
                         ));
                     }
                     let common_multiplier = sel[pos] >> COMMON_MULTIPLIER_SHIFT;

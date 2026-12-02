@@ -256,11 +256,11 @@ mod tests {
         assert_eq!(
             d.serialize_into(&mut out),
             Err(Error::OutputBufferTooSmall(
-                broadcast_core::error::OutputBufferTooSmall {
-                    need: b.len(),
-                    have: b.len() - 1,
-                    what: "AncDataDescriptor"
-                }
+                broadcast_core::error::OutputBufferTooSmall::new(
+                    b.len(),
+                    b.len() - 1,
+                    "AncDataDescriptor"
+                )
             ))
         );
     }

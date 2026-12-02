@@ -325,11 +325,11 @@ impl InputDegradation {
                 available,
             } => (
                 packet_range,
-                Some(WireError::from(broadcast_core::error::LengthMismatch {
-                    what: "PES_packet_length",
+                Some(WireError::from(broadcast_core::error::LengthMismatch::new(
+                    "PES_packet_length",
                     declared,
-                    actual: available,
-                })),
+                    available,
+                ))),
             ),
             _ => (packet_range, None),
         };
