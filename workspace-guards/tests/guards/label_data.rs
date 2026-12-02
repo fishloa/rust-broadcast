@@ -594,6 +594,7 @@ pub const TABLE: &[Crate] = &[
         ],
         expected: Some(&[
             "ArchiveContainer",
+            "FloorBasis",
             "FlushCause",
             "LifecycleEvent",
             "RollReason",

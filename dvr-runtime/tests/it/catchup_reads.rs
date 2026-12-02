@@ -187,7 +187,7 @@ fn the_floor_reads_the_newest_period_only() {
     std::fs::write(root.join("cam").join("p0.m3u8"), b"garbage").expect("corrupt oldest");
     let archive = open(&root, "cam");
     assert_eq!(
-        archive.seq_floor().expect("floor"),
+        archive.seq_floor().expect("floor").floor,
         Some(SegmentSeq::new(FIRST_SEQ + PERIODS - 1))
     );
     assert_eq!(archive.cached_periods(), 1);

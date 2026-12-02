@@ -11,7 +11,7 @@
 
 use alloc::vec::Vec;
 
-use broadcast_core::len::{fit_u16, fit_u32, need_in, need_out};
+use broadcast_core::len::{fit_mask, fit_u16, fit_u32, need_in, need_out};
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
@@ -253,8 +253,8 @@ impl Serialize for PaddingBitsBox {
         buf[c..c + core::mem::size_of::<u32>()].copy_from_slice(&count.to_be_bytes());
         c += core::mem::size_of::<u32>();
         for pair in self.padding_bits.chunks(PADB_PER_BYTE) {
-            let first = pair[0] & PADB_PAD_MASK;
-            let second = pair.get(1).copied().unwrap_or(0) & PADB_PAD_MASK;
+            let first = fit_mask(pair[0], PADB_PAD_MASK, "pad1")?;
+            let second = fit_mask(pair.get(1).copied().unwrap_or(0), PADB_PAD_MASK, "pad2")?;
             buf[c] = (first << PADB_FIRST_SHIFT) | second;
             c += 1;
         }

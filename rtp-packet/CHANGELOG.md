@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `rtcp::packet::CommonHeader::write` returns `Result<()>` (an over-range count is `InvalidValue`).
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `Error::FieldOverflow` is new (a bit-field value wider than its field).
 - `rtcp::RtcpPacket` gains `TransportFeedback(TransportFeedback)` and `RtcpPacketType` gains `TransportFeedback`: an RTPFB packet (PT 205) is typed instead of `RtcpPacket::Unknown`, with Generic NACK as `TransportFeedback::GenericNack` and any other `FMT` as `OtherFeedback` (typed header, opaque feedback control information).
@@ -45,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An RTCP common header whose count does not fit the 5-bit field is refused with `InvalidValue` instead of being masked; `CommonHeader::new` stores the count as given (#4624).
 - `h264::reassemble`: an empty-payload packet counts as received (no false gap, #4480); STAP-B, MTAP16, MTAP24, FU-B and the unspecified types 30 and 31 are skipped and their access unit discarded instead of being delivered as a corrupt NAL (#4481); a gap keeps an access unit that is already complete (a timestamp other than the arriving packet's, no FU-A run open) instead of clearing it (#4483).
 - `klv::reassemble` reads the sequence number: a gap discards the unit under construction and the rest of its timestamp, so a unit with a lost fragment is never returned as complete (#4482).
 - `ReorderBuffer::distance` uses `broadcast_common::modular` instead of its own `as i16` compare (#4436).

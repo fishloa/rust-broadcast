@@ -51,7 +51,7 @@ fn the_common_header_walks_every_sub_packet_of_a_real_capture() {
         let hdr = CommonHeader::parse(&bytes[at..]).expect("header");
         assert!(hdr.total_len() >= RTCP_HEADER_LEN);
         let mut rewritten = [0u8; RTCP_HEADER_LEN];
-        hdr.write(&mut rewritten);
+        hdr.write(&mut rewritten).expect("write");
         assert_eq!(
             rewritten,
             bytes[at..at + RTCP_HEADER_LEN],
@@ -81,8 +81,13 @@ fn the_common_header_states_its_length_in_words_minus_one() {
     let hdr = CommonHeader::new(FMT_GENERIC_NACK, PT_RTPFB, 4);
     assert_eq!(hdr.total_len(), 5 * WORD_LEN);
     let mut out = [0u8; RTCP_HEADER_LEN];
-    hdr.write(&mut out);
+    hdr.write(&mut out).expect("write");
     assert_eq!(out, [0x81, 0xCD, 0x00, 0x04]);
+    let wide = CommonHeader::new(0x21, PT_RTPFB, 4);
+    assert!(
+        wide.write(&mut out).is_err(),
+        "a 6-bit count is refused, not masked"
+    );
     assert!(!hdr.padding);
 }
 

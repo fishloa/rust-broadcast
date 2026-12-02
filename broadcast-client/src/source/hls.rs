@@ -37,7 +37,7 @@ const STATUS_NOT_FOUND: StatusCode = StatusCode::NOT_FOUND;
 const STATUS_GONE: StatusCode = StatusCode::GONE;
 const STATUS_RANGE_NOT_SATISFIABLE: StatusCode = StatusCode::RANGE_NOT_SATISFIABLE;
 
-const METHOD_GET: &str = "GET";
+const METHOD_GET: http::Method = http::Method::GET;
 
 const ENCRYPTED_SAMPLE_ENTRIES: [&str; 2] = ["encv", "enca"];
 const UNNAMED_TRACK_ID: TrackId = TrackId::new(0);

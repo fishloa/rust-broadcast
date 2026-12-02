@@ -29,7 +29,7 @@
 
 use alloc::vec::Vec;
 
-use broadcast_core::len::{fit_u16, fit_u32, need_in, need_out};
+use broadcast_core::len::{fit_mask, fit_u16, fit_u32, need_in, need_out};
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
@@ -1117,8 +1117,12 @@ impl Serialize for TimestampSynchronyBox {
         let need = self.serialized_len();
         need_out(buf, need, "TimestampSynchronyBox")?;
         let mut cursor = write_box_header(buf, &TSSY, need)?;
-        let reserved = self.reserved << TSSY_RESERVED_SHIFT;
-        buf[cursor] = reserved | (self.timestamp_sync & TSSY_SYNC_MASK);
+        let reserved = fit_mask(
+            self.reserved,
+            TSSY_RESERVED_MASK >> TSSY_RESERVED_SHIFT,
+            "reserved",
+        )? << TSSY_RESERVED_SHIFT;
+        buf[cursor] = reserved | fit_mask(self.timestamp_sync, TSSY_SYNC_MASK, "timestamp_sync")?;
         cursor += U8_LEN;
         Ok(cursor)
     }
@@ -1607,8 +1611,9 @@ macro_rules! ts_section_box {
                     need_out(buf, need, stringify!($ty))?;
                     let mut cursor = write_box_header(buf, &$fourcc, need)?;
                     let reserved = fit_u16(usize::from(self.reserved), "reserved")?;
-                    let word = ((reserved << RESERVED3_SHIFT) & RESERVED3_MASK)
-                        | (self.pid & PID_MASK);
+                    let word = (fit_mask(reserved, RESERVED3_MASK >> RESERVED3_SHIFT, "reserved")?
+                        << RESERVED3_SHIFT)
+                        | fit_mask(self.pid, PID_MASK, "PID")?;
                     buf[cursor..cursor + U16_LEN].copy_from_slice(&word.to_be_bytes());
                     cursor += U16_LEN;
                     buf[cursor..cursor + self.section_data.len()]
@@ -1836,9 +1841,17 @@ impl Serialize for TsTimingBox {
             "timing_derivation_method",
         )?;
         let reserved = fit_u16(usize::from(self.reserved), "reserved")?;
-        let word = ((method << TSTI_METHOD_SHIFT) & TSTI_METHOD_MASK)
-            | ((reserved << TSTI_RESERVED_SHIFT) & TSTI_RESERVED_MASK)
-            | (self.pid & PID_MASK);
+        let word = (fit_mask(
+            method,
+            TSTI_METHOD_MASK >> TSTI_METHOD_SHIFT,
+            "timing_derivation_method",
+        )? << TSTI_METHOD_SHIFT)
+            | (fit_mask(
+                reserved,
+                TSTI_RESERVED_MASK >> TSTI_RESERVED_SHIFT,
+                "reserved",
+            )? << TSTI_RESERVED_SHIFT)
+            | fit_mask(self.pid, PID_MASK, "PID")?;
         buf[cursor..cursor + U16_LEN].copy_from_slice(&word.to_be_bytes());
         cursor += U16_LEN;
         Ok(cursor)
@@ -2471,7 +2484,7 @@ impl Serialize for Mpeg2TsHintSampleEntry {
         } else {
             0
         };
-        buf[cursor] = flag | (self.reserved_bits & MPEG2TS_RESERVED_MASK);
+        buf[cursor] = flag | fit_mask(self.reserved_bits, MPEG2TS_RESERVED_MASK, "reserved")?;
         cursor += U8_LEN;
         for child in &self.children {
             cursor += child.serialize_into(&mut buf[cursor..])?;
@@ -2767,6 +2780,7 @@ const RTP_DESCRIPTION_INDEX_OFFSET: usize = 4;
 const RTP_DESCRIPTION_OFFSET: usize = 8;
 const RTP_DESCRIPTION_RESERVED_OFFSET: usize = 12;
 const TSSY_RESERVED_SHIFT: u32 = 2;
+const TSSY_RESERVED_MASK: u8 = 0xFC;
 const TSTI_METHOD_MASK: u16 = 0x8000;
 const MPEG2TS_FIELDS_OFFSET: usize = 2 * U16_LEN;
 const MPEG2TS_TRAILING_OFFSET: usize = MPEG2TS_FIELDS_OFFSET + U8_LEN;
@@ -3135,18 +3149,26 @@ impl RtpPacket {
         need_out(buf, *cursor + self.serialized_len(), "RtpPacket")?;
         buf[*cursor..*cursor + U32_LEN].copy_from_slice(&self.relative_time.to_be_bytes());
         *cursor += U32_LEN;
-        let first = ((self.rtp_version << RTP_VERSION_SHIFT) & RTP_VERSION_MASK)
+        let first = (fit_mask(
+            self.rtp_version,
+            RTP_VERSION_MASK >> RTP_VERSION_SHIFT,
+            "RTP version",
+        )? << RTP_VERSION_SHIFT)
             | if self.padding { RTP_PADDING_BIT } else { 0 }
             | if self.extension { RTP_EXTENSION_BIT } else { 0 }
-            | (self.csrc_count & RTP_CSRC_MASK);
-        let second =
-            if self.marker { RTP_MARKER_BIT } else { 0 } | (self.payload_type & RTP_PAYLOAD_MASK);
+            | fit_mask(self.csrc_count, RTP_CSRC_MASK, "CSRC count")?;
+        let second = if self.marker { RTP_MARKER_BIT } else { 0 }
+            | fit_mask(self.payload_type, RTP_PAYLOAD_MASK, "payload type")?;
         buf[*cursor] = first;
         buf[*cursor + U8_LEN] = second;
         *cursor += U16_LEN;
         buf[*cursor..*cursor + U16_LEN].copy_from_slice(&self.sequence_seed.to_be_bytes());
         *cursor += U16_LEN;
-        let flags = ((self.reserved << RTP_RESERVED_FLAGS_SHIFT) & RTP_RESERVED_FLAGS_MASK)
+        let flags = (fit_mask(
+            self.reserved,
+            RTP_RESERVED_FLAGS_MASK >> RTP_RESERVED_FLAGS_SHIFT,
+            "reserved",
+        )? << RTP_RESERVED_FLAGS_SHIFT)
             | if self.extra_flag { RTP_EXTRA_FLAG } else { 0 }
             | if self.bframe_flag { RTP_BFRAME_FLAG } else { 0 }
             | if self.repeat_flag { RTP_REPEAT_FLAG } else { 0 };

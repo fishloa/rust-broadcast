@@ -629,8 +629,12 @@ impl Serialize for PlayerCapabilitiesReply {
         pos += CAPABILITIES_PREFIX;
         for c in &self.component_types {
             // stream_content(4) << 4 + reserved(4).
-            buf[pos] = ((c.stream_content & STREAM_CONTENT_MASK) << STREAM_CONTENT_SHIFT)
-                | c.reserved.get() as u8;
+            let stream_content = crate::objects::fit_mask(
+                c.stream_content,
+                STREAM_CONTENT_MASK,
+                "component_type stream_content",
+            )?;
+            buf[pos] = (stream_content << STREAM_CONTENT_SHIFT) | c.reserved.get() as u8;
             buf[pos + 1] = c.component_type;
             pos += COMPONENT_TYPE_LEN;
         }

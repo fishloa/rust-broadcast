@@ -99,7 +99,7 @@ fn serialize_padded(
         let mut hdr = CommonHeader::parse(buf)?;
         hdr.padding = true;
         hdr.length = length_field;
-        hdr.write(buf);
+        hdr.write(buf)?;
         buf[written..total - 1].copy_from_slice(padding);
         buf[total - 1] = pad as u8;
     }
@@ -298,7 +298,7 @@ impl RangeNack {
         // (#1108/RIST-W4) rather than relying on that invariant never
         // changing out from under this cast.
         let length_field = broadcast_core::len::fit_u16(len / WORD_LEN - 1, "RTCP length")?;
-        CommonHeader::new(SUBTYPE_RANGE_NACK, PT_APP, length_field).write(buf);
+        CommonHeader::new(SUBTYPE_RANGE_NACK, PT_APP, length_field).write(buf)?;
 
         // SSRC of media source.
         buf[4..8].copy_from_slice(&self.ssrc_media.to_be_bytes());

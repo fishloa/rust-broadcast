@@ -223,7 +223,7 @@ impl Serialize for RttEcho {
 
         // Header: V=2, P=0, Subtype.
         let length_field = broadcast_core::len::fit_u16(len / WORD_LEN - 1, "RTCP length")?;
-        CommonHeader::new(self.kind.subtype(), PT_APP, length_field).write(buf);
+        CommonHeader::new(self.kind.subtype(), PT_APP, length_field).write(buf)?;
 
         // SSRC of media source.
         buf[4..8].copy_from_slice(&self.ssrc_media.to_be_bytes());

@@ -52,8 +52,8 @@ const STATUS_GONE: StatusCode = StatusCode::GONE;
 const STATUS_NOT_MODIFIED: StatusCode = StatusCode::NOT_MODIFIED;
 const STATUS_RANGE_NOT_SATISFIABLE: StatusCode = StatusCode::RANGE_NOT_SATISFIABLE;
 
-const METHOD_GET: &str = "GET";
-const METHOD_HEAD: &str = "HEAD";
+const METHOD_GET: http::Method = http::Method::GET;
+const METHOD_HEAD: http::Method = http::Method::HEAD;
 const HEADER_IF_NONE_MATCH: &str = "If-None-Match";
 const HEADER_IF_MODIFIED_SINCE: &str = "If-Modified-Since";
 
@@ -139,7 +139,7 @@ impl Head {
 }
 
 struct DashExtra {
-    method: &'static str,
+    method: http::Method,
     conditional: Vec<(String, String)>,
     received_us: u64,
     head: Head,
@@ -149,7 +149,7 @@ type Req = inflight::Req<Purpose, DashExtra>;
 
 fn new_req(
     purpose: Purpose,
-    method: &'static str,
+    method: http::Method,
     url: Url,
     byte_range: Option<broadcast_net::range::ByteSpan>,
     body_limit: usize,
@@ -1135,7 +1135,7 @@ impl DashSource {
         }
         req.authed = broadcast_auth::carries_credentials(&crate::headers::to_header_map(&headers));
         headers.extend(req.extra.conditional.iter().cloned());
-        let method = req.extra.method;
+        let method = req.extra.method.clone();
         self.flight
             .start(req, headers, method, now, &mut self.actions);
     }

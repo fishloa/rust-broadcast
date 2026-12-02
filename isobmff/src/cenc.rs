@@ -29,7 +29,7 @@ use crate::box_types::{
 use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::error::BufferTooShort;
-use broadcast_core::len::{need_in, need_out};
+use broadcast_core::len::{fit_mask, need_in, need_out};
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
@@ -179,8 +179,16 @@ impl Serialize for TrackEncryptionBox {
             buf[c] = 0;
             c += 1;
         } else {
-            buf[c] = (self.default_crypt_byte_block << CRYPT_BLOCK_SHIFT)
-                | (self.default_skip_byte_block & NIBBLE_MASK);
+            buf[c] = (fit_mask(
+                self.default_crypt_byte_block,
+                NIBBLE_MASK,
+                "default_crypt_byte_block",
+            )? << CRYPT_BLOCK_SHIFT)
+                | fit_mask(
+                    self.default_skip_byte_block,
+                    NIBBLE_MASK,
+                    "default_skip_byte_block",
+                )?;
             c += 1;
         }
         buf[c] = self.default_is_protected;
