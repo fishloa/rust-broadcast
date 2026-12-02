@@ -27,6 +27,8 @@ fn a_frame_is_copied_once_on_its_way_to_the_cluster() {
         codec_id: "V_VP9",
         codec_private: None,
         default_duration_ns: None,
+        codec_delay_ns: None,
+        seek_pre_roll_ns: None,
         video: Some((16, 16)),
         audio: None,
     }];
