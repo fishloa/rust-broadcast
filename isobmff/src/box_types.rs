@@ -118,12 +118,18 @@ const FULLBOX_FLAGS_LEN: usize = FULLBOX_EXTRA_SIZE - FULLBOX_FLAGS_OFFSET;
 /// Renders the ASCII four-CC with underscores for non-printable bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
-pub struct BoxType(pub [u8; BOX_TYPE_SIZE]);
+pub struct BoxType([u8; BOX_TYPE_SIZE]);
 
 impl BoxType {
     /// Create a `BoxType` from a 4-byte array.
     pub const fn from_bytes(b: [u8; 4]) -> Self {
         Self(b)
+    }
+
+    /// The four bytes of the code.
+    #[must_use]
+    pub const fn get(self) -> [u8; BOX_TYPE_SIZE] {
+        self.0
     }
 
     /// Parse a 4-byte four-CC big-endian u32 into a `BoxType`.
@@ -140,8 +146,8 @@ impl BoxType {
     ///
     /// ```
     /// # use isobmff::box_types::BoxType;
-    /// assert!(BoxType(*b"ftyp").is(b"ftyp"));
-    /// assert!(!BoxType(*b"moov").is(b"mdat"));
+    /// assert!(BoxType::from_bytes(*b"ftyp").is(b"ftyp"));
+    /// assert!(!BoxType::from_bytes(*b"moov").is(b"mdat"));
     /// ```
     pub fn is(&self, literal: &[u8; 4]) -> bool {
         self.0 == *literal

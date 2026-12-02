@@ -353,11 +353,11 @@ fn fragment_box_structure_and_tfxd() {
         // Parses as moof + mdat.
         let (bx0, c0) = parse_box(&frag.bytes).expect("parse first box");
         // First box is styp; then moof, then mdat.
-        assert_eq!(&bx0.header.box_type.0, b"styp");
+        assert_eq!(&bx0.header.box_type.get(), b"styp");
         let (bx1, c1) = parse_box(&frag.bytes[c0..]).expect("parse second box");
-        assert_eq!(&bx1.header.box_type.0, b"moof", "second box is moof");
+        assert_eq!(&bx1.header.box_type.get(), b"moof", "second box is moof");
         let (bx2, _c2) = parse_box(&frag.bytes[c0 + c1..]).expect("parse third box");
-        assert_eq!(&bx2.header.box_type.0, b"mdat", "third box is mdat");
+        assert_eq!(&bx2.header.box_type.get(), b"mdat", "third box is mdat");
 
         // tfxd present with the right UUID + AbsoluteTime == fragment start.
         let (at, du) = find_tfxd(&frag.bytes);
@@ -406,7 +406,7 @@ fn lossless_round_trip_video() {
     for frag in out.fragments.iter().filter(|f| f.summary.track == vid_id) {
         // Strip the leading styp; append moof + mdat.
         let (styp, sc) = parse_box(&frag.bytes).unwrap();
-        assert_eq!(&styp.header.box_type.0, b"styp");
+        assert_eq!(&styp.header.box_type.get(), b"styp");
         file.extend_from_slice(&frag.bytes[sc..]);
     }
 
@@ -552,7 +552,7 @@ fn parsed_manifest_codec_glue_builds_working_init_segment() {
         .filter(|f| f.summary.track == vid.spec.track_id)
     {
         let (styp, sc) = parse_box(&frag.bytes).unwrap();
-        assert_eq!(&styp.header.box_type.0, b"styp");
+        assert_eq!(&styp.header.box_type.get(), b"styp");
         file.extend_from_slice(&frag.bytes[sc..]);
     }
 

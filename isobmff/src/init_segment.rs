@@ -4403,7 +4403,7 @@ pub fn sample_entry_variant(box_bytes: &[u8]) -> Result<SampleEntryVariant> {
     if let Ok(header) = crate::box_types::BoxHeader::parse(box_bytes) {
         if header.size == 0 {
             let mut opaque = OpaqueBox::new(
-                header.box_type.0,
+                header.box_type.get(),
                 box_bytes
                     .get(header.header_size()..)
                     .unwrap_or_default()

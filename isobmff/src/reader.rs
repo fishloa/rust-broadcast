@@ -2951,7 +2951,7 @@ impl Reader {
                     self.done = true;
                 } else {
                     self.warn(Warning::ClampedBox {
-                        box_type: header.box_type.0,
+                        box_type: header.box_type.get(),
                         offset,
                     });
                 }
@@ -3137,8 +3137,9 @@ impl Reader {
         self.pos = end;
         if !header.box_type.is(b"mdat")
             && size <= self.config.limits.max_metadata_item_bytes
-            && carried_top_level(&header.box_type.0)
-            && (self.config.limits.max_carried_box_bytes > 0 || typed_top_level(&header.box_type.0))
+            && carried_top_level(&header.box_type.get())
+            && (self.config.limits.max_carried_box_bytes > 0
+                || typed_top_level(&header.box_type.get()))
         {
             let range = ByteRange::new(offset, size);
             self.pending = Some(Pending::TopLevel(range));

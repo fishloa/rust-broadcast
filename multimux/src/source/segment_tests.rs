@@ -1128,7 +1128,7 @@ fn top_level_boxes<'a>(
 ) -> impl Iterator<Item = isobmff::BoxItem<'a>> {
     isobmff::BoxIter::new(data)
         .map_while(Result::ok)
-        .filter(move |b| b.header.box_type == isobmff::box_types::BoxType(box_type))
+        .filter(move |b| b.header.box_type == isobmff::box_types::BoxType::from_bytes(box_type))
 }
 
 const GAP_AUDIO_TRACK: u32 = 2;
