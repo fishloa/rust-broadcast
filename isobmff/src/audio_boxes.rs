@@ -274,6 +274,8 @@ pub struct ChannelLayoutBox {
     layout_channel_count: Option<u8>,
     speaker_positions: Vec<SpeakerPosition>,
     object_count: Option<u8>,
+    #[cfg_attr(feature = "serde", serde(skip))]
+    reserved: ReservedRuns,
     /// Whole bytes after the last field the structure describes (§12.2.4.3),
     /// carried verbatim so a rewrite is exact. Not a field of the box.
     trailing: Vec<u8>,
@@ -295,6 +297,7 @@ impl ChannelLayoutBox {
             layout_channel_count: None,
             speaker_positions: Vec::new(),
             object_count: None,
+            reserved: ReservedRuns::default(),
             trailing: Vec::new(),
         }
     }
@@ -438,6 +441,7 @@ impl ChannelLayoutBox {
             layout_channel_count: None,
             speaker_positions: Vec::new(),
             object_count: None,
+            reserved: ReservedRuns::default(),
             trailing: Vec::new(),
         };
         if version > CHNL_VERSION_MAX {
@@ -498,7 +502,9 @@ impl ChannelLayoutBox {
                     layout.speaker_positions = positions;
                 }
             } else if version.is_some() {
-                wire_bits(reader, V1_ORDER_RESERVED_BITS, "chnl reserved")?;
+                layout
+                    .reserved
+                    .take(reader, V1_ORDER_RESERVED_BITS, "chnl reserved")?;
                 let order =
                     wire_bits(reader, V1_ORDER_DEFINITION_BITS, "chnl channel_order")? as u8;
                 layout.channel_order_definition = Some(order);
@@ -590,6 +596,7 @@ impl ChannelLayoutBox {
 
     fn write_body(&self, buf: &mut [u8]) -> Result<usize> {
         let mut writer = BitBuf::new();
+        let mut reserved = self.reserved.writer();
         if self.version == CHNL_VERSION_BYTE {
             write_bits(
                 &mut writer,
@@ -597,7 +604,7 @@ impl ChannelLayoutBox {
                 CHNL_V0_STREAM_STRUCTURE_BITS,
                 "chnl stream_structure",
             )?;
-            self.write_structure(&mut writer)?;
+            self.write_structure(&mut writer, &mut reserved)?;
         } else {
             write_bits(
                 &mut writer,
@@ -623,7 +630,7 @@ impl ChannelLayoutBox {
                 u8::BITS,
                 "chnl baseChannelCount",
             )?;
-            self.write_structure(&mut writer)?;
+            self.write_structure(&mut writer, &mut reserved)?;
         }
         writer.align_to_byte();
         let bytes = writer.as_bytes();
@@ -633,7 +640,11 @@ impl ChannelLayoutBox {
         Ok(end + self.trailing.len())
     }
 
-    fn write_structure(&self, writer: &mut BitBuf) -> Result<()> {
+    fn write_structure(
+        &self,
+        writer: &mut BitBuf,
+        reserved: &mut ReservedWriter<'_>,
+    ) -> Result<()> {
         if self.is_channel_structured() {
             let defined_layout = self
                 .defined_layout
@@ -661,7 +672,7 @@ impl ChannelLayoutBox {
                 }
             } else {
                 if self.version != CHNL_VERSION_BYTE {
-                    write_bits(writer, 0, V1_ORDER_RESERVED_BITS, "chnl reserved")?;
+                    reserved.put(writer, V1_ORDER_RESERVED_BITS, "chnl reserved")?;
                     write_bits(
                         writer,
                         u64::from(self.channel_order_definition.unwrap_or(0)),
@@ -717,6 +728,55 @@ fn write_bits(writer: &mut BitBuf, value: u64, n: u32, what: &'static str) -> Re
     writer
         .write_bits(value, n, "value")
         .map_err(|_| Error::InvalidInput(what))
+}
+
+/// The `reserved` runs of a bit-packed box in wire order, carried as read so a
+/// rewrite is byte-identical. A built box has none and writes zero, the value
+/// the specification fixes.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct ReservedRuns(Vec<u64>);
+
+impl ReservedRuns {
+    fn take(&mut self, reader: &mut BitReader<'_>, n: u32, what: &'static str) -> Result<()> {
+        self.0.push(wire_bits(reader, n, what)?);
+        Ok(())
+    }
+
+    fn take_alignment(&mut self, reader: &mut BitReader<'_>) -> Result<()> {
+        let pad = (BITS_PER_BYTE - reader.bits_read() % BITS_PER_BYTE) % BITS_PER_BYTE;
+        if pad != 0 {
+            self.take(reader, pad as u32, "reserved alignment")?;
+        }
+        Ok(())
+    }
+
+    fn writer(&self) -> ReservedWriter<'_> {
+        ReservedWriter {
+            runs: &self.0,
+            next: 0,
+        }
+    }
+}
+
+struct ReservedWriter<'a> {
+    runs: &'a [u64],
+    next: usize,
+}
+
+impl ReservedWriter<'_> {
+    fn put(&mut self, writer: &mut BitBuf, n: u32, what: &'static str) -> Result<()> {
+        let value = self.runs.get(self.next).copied().unwrap_or(0);
+        self.next += 1;
+        write_bits(writer, value, n, what)
+    }
+
+    fn put_alignment(&mut self, writer: &mut BitBuf) -> Result<()> {
+        let pad = (BITS_PER_BYTE - writer.bits_written() % BITS_PER_BYTE) % BITS_PER_BYTE;
+        if pad != 0 {
+            self.put(writer, pad as u32, "reserved alignment")?;
+        }
+        Ok(())
+    }
 }
 
 fn invalid(reason: &'static str) -> Error {
@@ -848,6 +908,8 @@ pub struct DownMixInstructionsBox {
     version: u8,
     flags: u32,
     instructions: Vec<DownMixInstruction>,
+    #[cfg_attr(feature = "serde", serde(skip))]
+    reserved: ReservedRuns,
 }
 
 impl DownMixInstructionsBox {
@@ -858,6 +920,7 @@ impl DownMixInstructionsBox {
             version: 0,
             flags: 0,
             instructions: alloc::vec![instruction],
+            reserved: ReservedRuns::default(),
         }
     }
 
@@ -868,6 +931,7 @@ impl DownMixInstructionsBox {
             version,
             flags: 0,
             instructions,
+            reserved: ReservedRuns::default(),
         }
     }
 
@@ -896,10 +960,11 @@ impl DownMixInstructionsBox {
         let version = body[0];
         let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         let mut reader = BitReader::new(&body[FULLBOX_EXTRA_SIZE..]);
+        let mut reserved = ReservedRuns::default();
         let count = if version == 0 {
             1
         } else {
-            wire_bits(&mut reader, 1, "dmix reserved")?;
+            reserved.take(&mut reader, 1, "dmix reserved")?;
             wire_bits(&mut reader, DMIX_COUNT_BITS, "dmix count")? as usize
         };
         let mut instructions =
@@ -907,7 +972,7 @@ impl DownMixInstructionsBox {
         for _ in 0..count {
             let target_layout =
                 wire_bits(&mut reader, DMIX_TARGET_LAYOUT_BITS, "dmix targetLayout")? as u8;
-            wire_bits(&mut reader, 1, "dmix reserved")?;
+            reserved.take(&mut reader, 1, "dmix reserved")?;
             let target_channel_count = wire_bits(
                 &mut reader,
                 DMIX_TARGET_CHANNEL_BITS,
@@ -944,15 +1009,17 @@ impl DownMixInstructionsBox {
                             "dmix coeff",
                         )? as u8);
                     }
-                    reader.align_to_byte();
+                    reserved.take_alignment(&mut reader)?;
                 }
             }
             instructions.push(instruction);
         }
+        reserved.take_alignment(&mut reader)?;
         Ok(Self {
             version,
             flags,
             instructions,
+            reserved,
         })
     }
 }
@@ -1006,8 +1073,9 @@ impl Serialize for DownMixInstructionsBox {
         need_out(buf, need, "DownMixInstructionsBox")?;
         let mut c = write_full_box_header(buf, &DMIX, need, self.version, self.flags, false)?;
         let mut writer = BitBuf::new();
+        let mut reserved = self.reserved.writer();
         if self.version != 0 {
-            write_bits(&mut writer, 0, 1, "dmix reserved")?;
+            reserved.put(&mut writer, 1, "dmix reserved")?;
             let count = fit_u8(self.instructions.len(), "downmix_instructions_count")?;
             write_bits(&mut writer, u64::from(count), DMIX_COUNT_BITS, "dmix count")?;
         }
@@ -1018,7 +1086,7 @@ impl Serialize for DownMixInstructionsBox {
                 DMIX_TARGET_LAYOUT_BITS,
                 "dmix targetLayout",
             )?;
-            write_bits(&mut writer, 0, 1, "dmix reserved")?;
+            reserved.put(&mut writer, 1, "dmix reserved")?;
             write_bits(
                 &mut writer,
                 u64::from(instruction.target_channel_count),
@@ -1055,11 +1123,11 @@ impl Serialize for DownMixInstructionsBox {
                     write_bits(&mut writer, u64::from(coefficient), per, "dmix coeff")?;
                 }
                 if self.version != 0 {
-                    writer.align_to_byte();
+                    reserved.put_alignment(&mut writer)?;
                 }
             }
         }
-        writer.align_to_byte();
+        reserved.put_alignment(&mut writer)?;
         let bytes = writer.as_bytes();
         let body_len = bytes.len();
         buf[c..c + body_len].copy_from_slice(bytes);
@@ -1294,6 +1362,8 @@ pub struct LoudnessBaseBox {
     mae_group_id: Option<u8>,
     mae_group_preset_id: Option<u8>,
     entries: Vec<LoudnessEntry>,
+    #[cfg_attr(feature = "serde", serde(skip))]
+    reserved: ReservedRuns,
 }
 
 impl LoudnessBaseBox {
@@ -1308,6 +1378,7 @@ impl LoudnessBaseBox {
             mae_group_id: None,
             mae_group_preset_id: None,
             entries: Vec::new(),
+            reserved: ReservedRuns::default(),
         }
     }
 
@@ -1396,21 +1467,23 @@ impl LoudnessBaseBox {
             mae_group_id: None,
             mae_group_preset_id: None,
             entries: Vec::new(),
+            reserved: ReservedRuns::default(),
         };
+        let mut reserved = ReservedRuns::default();
         let count = if version >= LOUDNESS_INFO_VERSION {
             let info_type =
                 wire_bits(&mut reader, LOUDNESS_INFO_TYPE_BITS, "loudness info_type")? as u8;
             box_.loudness_info_type = Some(info_type);
             let count = wire_bits(&mut reader, LOUDNESS_COUNT_BITS, "loudness count")? as usize;
             if info_type == LOUDNESS_INFO_MAE_GROUP || info_type == LOUDNESS_INFO_MAE_GROUP_ALT {
-                wire_bits(&mut reader, 1, "loudness reserved")?;
+                reserved.take(&mut reader, 1, "loudness reserved")?;
                 box_.mae_group_id = Some(wire_bits(
                     &mut reader,
                     LOUDNESS_MAE_GROUP_ID_BITS,
                     "loudness mae_group_ID",
                 )? as u8);
             } else if info_type == LOUDNESS_INFO_MAE_PRESET {
-                wire_bits(
+                reserved.take(
                     &mut reader,
                     LOUDNESS_MAE_PRESET_RESERVED_BITS,
                     "loudness reserved",
@@ -1423,7 +1496,7 @@ impl LoudnessBaseBox {
             }
             count
         } else if version == LOUDNESS_FIRST_VERSION {
-            wire_bits(
+            reserved.take(
                 &mut reader,
                 LOUDNESS_LEGACY_RESERVED_BITS,
                 "loudness reserved",
@@ -1434,9 +1507,11 @@ impl LoudnessBaseBox {
         };
         let mut entries = Vec::with_capacity(bounded_entry_count(body.len(), 1, count));
         for _ in 0..count {
-            entries.push(parse_loudness_entry(version, &mut reader)?);
+            entries.push(parse_loudness_entry(version, &mut reader, &mut reserved)?);
         }
+        reserved.take_alignment(&mut reader)?;
         box_.entries = entries;
+        box_.reserved = reserved;
         Ok(box_)
     }
 
@@ -1481,6 +1556,7 @@ impl LoudnessBaseBox {
 
     fn write_body(&self, buf: &mut [u8]) -> Result<usize> {
         let mut writer = BitBuf::new();
+        let mut reserved = self.reserved.writer();
         if self.version >= LOUDNESS_INFO_VERSION {
             let info_type = self.loudness_info_type.unwrap_or(0);
             write_bits(
@@ -1491,7 +1567,7 @@ impl LoudnessBaseBox {
             )?;
             write_count(&mut writer, self.entries.len())?;
             if info_type == LOUDNESS_INFO_MAE_GROUP || info_type == LOUDNESS_INFO_MAE_GROUP_ALT {
-                write_bits(&mut writer, 0, 1, "loudness reserved")?;
+                reserved.put(&mut writer, 1, "loudness reserved")?;
                 write_bits(
                     &mut writer,
                     u64::from(self.mae_group_id.unwrap_or(0)),
@@ -1499,9 +1575,8 @@ impl LoudnessBaseBox {
                     "loudness mae_group_ID",
                 )?;
             } else if info_type == LOUDNESS_INFO_MAE_PRESET {
-                write_bits(
+                reserved.put(
                     &mut writer,
-                    0,
                     LOUDNESS_MAE_PRESET_RESERVED_BITS,
                     "loudness reserved",
                 )?;
@@ -1513,18 +1588,17 @@ impl LoudnessBaseBox {
                 )?;
             }
         } else if self.version == LOUDNESS_FIRST_VERSION {
-            write_bits(
+            reserved.put(
                 &mut writer,
-                0,
                 LOUDNESS_LEGACY_RESERVED_BITS,
                 "loudness reserved",
             )?;
             write_count(&mut writer, self.entries.len())?;
         }
         for entry in &self.entries {
-            write_loudness_entry(self.version, entry, &mut writer)?;
+            write_loudness_entry(self.version, entry, &mut writer, &mut reserved)?;
         }
-        writer.align_to_byte();
+        reserved.put_alignment(&mut writer)?;
         let bytes = writer.as_bytes();
         buf[..bytes.len()].copy_from_slice(bytes);
         Ok(bytes.len())
@@ -1541,14 +1615,18 @@ fn write_count(writer: &mut BitBuf, count: usize) -> Result<()> {
     )
 }
 
-fn parse_loudness_entry(version: u8, reader: &mut BitReader<'_>) -> Result<LoudnessEntry> {
+fn parse_loudness_entry(
+    version: u8,
+    reader: &mut BitReader<'_>,
+    reserved: &mut ReservedRuns,
+) -> Result<LoudnessEntry> {
     let eq_set_id = if version != 0 {
-        wire_bits(reader, LOUDNESS_EQ_RESERVED_BITS, "loudness reserved")?;
+        reserved.take(reader, LOUDNESS_EQ_RESERVED_BITS, "loudness reserved")?;
         Some(wire_bits(reader, LOUDNESS_EQ_SET_BITS, "loudness EQ_set_ID")? as u8)
     } else {
         None
     };
-    wire_bits(reader, LOUDNESS_ENTRY_RESERVED_BITS, "loudness reserved")?;
+    reserved.take(reader, LOUDNESS_ENTRY_RESERVED_BITS, "loudness reserved")?;
     let downmix_id = wire_bits(reader, LOUDNESS_DOWNMIX_ID_BITS, "loudness downmix_ID")? as u8;
     let drc_set_id = wire_bits(reader, LOUDNESS_DRC_SET_BITS, "loudness DRC_set_ID")? as u8;
     let sample_peak_level = sext(
@@ -1602,9 +1680,14 @@ fn parse_loudness_entry(version: u8, reader: &mut BitReader<'_>) -> Result<Loudn
     })
 }
 
-fn write_loudness_entry(version: u8, entry: &LoudnessEntry, writer: &mut BitBuf) -> Result<()> {
+fn write_loudness_entry(
+    version: u8,
+    entry: &LoudnessEntry,
+    writer: &mut BitBuf,
+    reserved: &mut ReservedWriter<'_>,
+) -> Result<()> {
     if version != 0 {
-        write_bits(writer, 0, LOUDNESS_EQ_RESERVED_BITS, "loudness reserved")?;
+        reserved.put(writer, LOUDNESS_EQ_RESERVED_BITS, "loudness reserved")?;
         write_bits(
             writer,
             u64::from(entry.eq_set_id.unwrap_or(0)),
@@ -1612,7 +1695,7 @@ fn write_loudness_entry(version: u8, entry: &LoudnessEntry, writer: &mut BitBuf)
             "loudness EQ_set_ID",
         )?;
     }
-    write_bits(writer, 0, LOUDNESS_ENTRY_RESERVED_BITS, "loudness reserved")?;
+    reserved.put(writer, LOUDNESS_ENTRY_RESERVED_BITS, "loudness reserved")?;
     write_bits(
         writer,
         u64::from(entry.downmix_id),

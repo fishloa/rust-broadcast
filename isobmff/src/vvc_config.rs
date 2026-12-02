@@ -1120,10 +1120,12 @@ mod tests {
         const SUBLAYER_PAD_BYTE: usize = RECORD + 8;
         const ARRAY_BYTE: usize = RECORD + 17;
         let conformant = sublayered_box().try_to_bytes().unwrap();
-        assert!(VvcConfigurationBox::parse_body(&conformant[RECORD - FULLBOX_EXTRA_SIZE..])
-            .unwrap()
-            .reserved()
-            .is_conformant());
+        assert!(
+            VvcConfigurationBox::parse_body(&conformant[RECORD - FULLBOX_EXTRA_SIZE..])
+                .unwrap()
+                .reserved()
+                .is_conformant()
+        );
         let mut wire = conformant.clone();
         wire[HEAD_BYTE] &= 0x07;
         wire[TAIL_BYTE] &= 0xF8;
@@ -1274,7 +1276,8 @@ f56a4bc97a89422c81168412421c43425c8e54330463c50000003001000000300c1\
             assert_eq!(w.finish(), len, "declared and written length must agree");
         }
         let mut r = VvcBitReader::new(&buf);
-        let parsed = parse_ptl(&mut r, num_sublayers, &mut VvcCReserved::default()).expect("parse written PTL");
+        let parsed = parse_ptl(&mut r, num_sublayers, &mut VvcCReserved::default())
+            .expect("parse written PTL");
         assert_eq!(
             r.inner.bits_read(),
             len * 8,
@@ -1424,7 +1427,8 @@ f56a4bc97a89422c81168412421c43425c8e54330463c50000003001000000300c1\
         );
         // And the result still parses back to the same record.
         let mut r = VvcBitReader::new(&dirty);
-        let parsed = parse_ptl(&mut r, 4, &mut VvcCReserved::default()).expect("parse dirty-written PTL");
+        let parsed =
+            parse_ptl(&mut r, 4, &mut VvcCReserved::default()).expect("parse dirty-written PTL");
         assert_eq!(parsed.sub_profile_idc, ptl.sub_profile_idc);
         assert_eq!(parsed.sublayer_level_present, ptl.sublayer_level_present);
     }

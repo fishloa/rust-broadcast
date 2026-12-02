@@ -419,7 +419,8 @@ impl AVCDecoderConfigurationRecord {
         // High-profile ext — mirrors `serialized_len`'s presence gate above:
         // written iff it was actually present on parse, never invented.
         if let Some(cf) = self.chroma_format {
-            buf[cursor] = (reserved.chroma_format << CHROMA_FORMAT_SHIFT) | (cf & CHROMA_FORMAT_MASK);
+            buf[cursor] =
+                (reserved.chroma_format << CHROMA_FORMAT_SHIFT) | (cf & CHROMA_FORMAT_MASK);
             cursor += 1;
 
             let bdl = check_bit_depth(
@@ -573,7 +574,8 @@ impl AvcCReserved {
 impl AVCConfigurationBox {
     /// Parse an avcC box from its body bytes (after the box header).
     pub fn parse_body(body: &[u8]) -> Result<Self> {
-        let (config, reserved, consumed) = AVCDecoderConfigurationRecord::parse_with_reserved(body)?;
+        let (config, reserved, consumed) =
+            AVCDecoderConfigurationRecord::parse_with_reserved(body)?;
         Ok(Self {
             config,
             reserved,
@@ -881,7 +883,10 @@ mod tests {
         assert!(!parsed.reserved().is_conformant());
         assert_eq!(parsed.reserved().length_size().get(), 0);
         assert_eq!(parsed.reserved().num_sps().get(), 0);
-        assert_eq!(parsed.try_to_bytes().unwrap()[crate::box_types::BOX_HEADER_MIN_SIZE..], body);
+        assert_eq!(
+            parsed.try_to_bytes().unwrap()[crate::box_types::BOX_HEADER_MIN_SIZE..],
+            body
+        );
     }
 
     #[test]
@@ -895,7 +900,10 @@ mod tests {
         assert_eq!(parsed.reserved().chroma_format().get(), 0);
         assert_eq!(parsed.reserved().bit_depth_luma().get(), 0);
         assert_eq!(parsed.reserved().bit_depth_chroma().get(), 0);
-        assert_eq!(parsed.try_to_bytes().unwrap()[crate::box_types::BOX_HEADER_MIN_SIZE..], body);
+        assert_eq!(
+            parsed.try_to_bytes().unwrap()[crate::box_types::BOX_HEADER_MIN_SIZE..],
+            body
+        );
     }
 
     #[test]
