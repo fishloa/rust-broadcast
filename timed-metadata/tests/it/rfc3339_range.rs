@@ -48,18 +48,27 @@ fn media_time_arithmetic_saturates_instead_of_wrapping_or_panicking() {
         pts_90k: 0,
         utc_epoch_ms: i64::MAX,
     };
-    assert_eq!(hi.media_to_epoch_ms(MediaTime(u64::MAX)), i64::MAX);
+    assert_eq!(
+        hi.media_to_epoch_ms(MediaTime::from_90khz_ticks(u64::MAX)),
+        i64::MAX
+    );
     let lo = TimeAnchor {
         pts_90k: u64::MAX,
         utc_epoch_ms: i64::MIN,
     };
-    assert_eq!(lo.media_to_epoch_ms(MediaTime(0)), i64::MIN);
+    assert_eq!(
+        lo.media_to_epoch_ms(MediaTime::from_90khz_ticks(0)),
+        i64::MIN
+    );
     // A PTS above i64::MAX must still count as LATER than one below it.
     let a = TimeAnchor {
         pts_90k: 0,
         utc_epoch_ms: 0,
     };
-    assert!(a.media_to_epoch_ms(MediaTime(1 << 63)) > a.media_to_epoch_ms(MediaTime(1)));
+    assert!(
+        a.media_to_epoch_ms(MediaTime::from_90khz_ticks(1 << 63))
+            > a.media_to_epoch_ms(MediaTime::from_90khz_ticks(1))
+    );
 }
 
 #[test]

@@ -258,7 +258,8 @@ impl TsHttpSource {
         let Some(h) = self.hold.as_ref() else {
             return;
         };
-        let settled = self.now
+        let settled = self
+            .now
             .saturating_duration_since(h.settle_from)
             .as_micros()
             >= self.hold_limits.settle.as_micros()
@@ -297,21 +298,14 @@ impl TsHttpSource {
     /// Response callback.
     pub fn on_response(&mut self, status: StatusCode, headers: &HeaderMap, now: Instant) {
         self.now = now;
-        let retry_after = retry_after(
-            status,
-            headers,
-            now,
-            None,
-            self.max_retry_after,
-        );
+        let retry_after = retry_after(status, headers, now, None, self.max_retry_after);
         self.refused = (status == StatusCode::TOO_MANY_REQUESTS
             || status == StatusCode::SERVICE_UNAVAILABLE)
             .then(|| {
                 RefusedCapture::new(status, retry_after, headers, self.max_refused_reason_bytes)
             });
         self.ts.set_retry_after(retry_after.unwrap_or_default());
-        self.ts
-            .on_response(status, headers, now);
+        self.ts.on_response(status, headers, now);
         self.drain_ts_events();
     }
 
@@ -319,8 +313,7 @@ impl TsHttpSource {
     /// reading this connection.
     pub fn set_read_paused(&mut self, paused: bool, now: Instant) {
         self.now = now;
-        self.ts
-            .set_read_paused(paused, now);
+        self.ts.set_read_paused(paused, now);
     }
 
     /// Body bytes of a refused response; `true` once enough was captured to drop the connection.

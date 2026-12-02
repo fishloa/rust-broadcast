@@ -204,7 +204,10 @@ async fn served_segment_carries_a_decodable_emsg_with_a_nonzero_pts_origin() {
         .push_scte35(&splice_insert())
         .expect("parse splice");
     let declared_id = ev.id.expect("a splice_insert has an event id");
-    writer.publish_event(ev, EventAnchor::Media(MediaTime(PTS_ORIGIN as u64)));
+    writer.publish_event(
+        ev,
+        EventAnchor::Media(MediaTime::from_90khz_ticks(PTS_ORIGIN as u64)),
+    );
     let last = trunk.last_closed_segment().expect("a segment closed");
 
     let attributed: Vec<u32> = (1..=last.value())

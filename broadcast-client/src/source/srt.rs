@@ -193,7 +193,10 @@ impl SrtCaller {
 
     /// The `SHUTDOWN` datagram telling the peer this side is leaving, once the connection is up.
     pub(crate) fn shutdown_datagram(&self, now_us: u64) -> Option<Vec<u8>> {
-        self.link.as_ref()?.link()?.shutdown_datagram(Instant::from_micros(now_us))
+        self.link
+            .as_ref()?
+            .link()?
+            .shutdown_datagram(Instant::from_micros(now_us))
     }
 
     /// Translate what the link delivered into the caller's own vocabulary.

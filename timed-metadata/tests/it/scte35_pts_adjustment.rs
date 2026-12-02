@@ -32,10 +32,13 @@ fn splice_insert_applies_pts_adjustment() {
     assert_eq!(ev.kind, EventKind::BreakStart);
     assert_eq!(
         ev.at,
-        Some(MediaTime(9_000_000)),
+        Some(MediaTime::from_90khz_ticks(9_000_000)),
         "pts_time (900,000) + pts_adjustment (8,100,000) per TSDuck's own decompile"
     );
-    assert_eq!(ev.duration, Some(MediaDuration(2_160_000)));
+    assert_eq!(
+        ev.duration,
+        Some(MediaDuration::from_90khz_ticks(2_160_000))
+    );
 }
 
 /// #1040: a `time_signal` cue (TSDuck oracle: `pts_time = 1,234,567`) with a
@@ -49,10 +52,14 @@ fn time_signal_reads_segmentation_descriptor() {
     let raw = fixture("time-signal-segmentation.bin");
     let section = scte35_splice::SpliceInfoSection::parse(&raw).unwrap();
     let ev = TimedEvent::from_scte35(&section, &raw).unwrap();
-    assert_eq!(ev.at, Some(MediaTime(1_234_567)), "time_signal pts_time");
+    assert_eq!(
+        ev.at,
+        Some(MediaTime::from_90khz_ticks(1_234_567)),
+        "time_signal pts_time"
+    );
     assert_eq!(ev.id, Some(0x4800000A), "segmentation_event_id");
     assert_eq!(ev.kind, EventKind::BreakStart, "segmentation_type_id 0x22");
-    assert_eq!(ev.duration, Some(MediaDuration(900_000)));
+    assert_eq!(ev.duration, Some(MediaDuration::from_90khz_ticks(900_000)));
 }
 
 /// #1040 (DATERANGE side): a `time_signal` cue with no segmentation

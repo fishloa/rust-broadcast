@@ -564,7 +564,8 @@ impl Session {
                 self.actions.push_back(Action::Close { conn });
             }
         }
-        self.source.on_response(status, headers, Instant::from_micros(self.now_us));
+        self.source
+            .on_response(status, headers, Instant::from_micros(self.now_us));
         if status == STATUS_TOO_MANY_REQUESTS || status == STATUS_SERVICE_UNAVAILABLE {
             if self.source.refused_wants_body() {
                 self.refused_conns.insert(conn);
@@ -637,7 +638,10 @@ impl Session {
         }
         if self.refused_conns.contains(&conn) {
             self.now_us = now_us;
-            if self.source.on_refused_body(bytes, Instant::from_micros(now_us)) {
+            if self
+                .source
+                .on_refused_body(bytes, Instant::from_micros(now_us))
+            {
                 self.refused_conns.remove(&conn);
                 self.source.flush_refused();
                 self.actions.push_back(Action::Close { conn });
@@ -717,7 +721,8 @@ impl Session {
         }
         self.now_us = now_us;
         self.buffer.hint(now_us, hint);
-        self.source.on_closed(error.as_ref(), Instant::from_micros(now_us));
+        self.source
+            .on_closed(error.as_ref(), Instant::from_micros(now_us));
         self.drain_source();
         self.settle_buffer();
     }
@@ -741,8 +746,11 @@ impl Session {
         }
         if self.datagram.is_some() && self.known_conns.contains_key(&conn) {
             self.live_conn = Some(conn);
-            self.source
-                .on_response(StatusCode::OK, &HeaderMap::new(), Instant::from_micros(self.now_us));
+            self.source.on_response(
+                StatusCode::OK,
+                &HeaderMap::new(),
+                Instant::from_micros(self.now_us),
+            );
             self.drain_source();
             if let Some(d) = self.datagram.as_mut() {
                 d.on_connected(self.now_us);

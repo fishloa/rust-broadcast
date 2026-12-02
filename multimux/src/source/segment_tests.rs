@@ -1424,7 +1424,7 @@ fn program_segmenter_notes_each_segments_start_media_time() {
     let splice_bytes = test_fixtures::read("scte35/splice-insert-2002.bin");
     let mut timeline = timed_metadata::Timeline::default();
     let ev = timeline.push_scte35(&splice_bytes).unwrap();
-    writer.publish_event(ev, EventAnchor::Media(MediaTime(0)));
+    writer.publish_event(ev, EventAnchor::Media(MediaTime::from_90khz_ticks(0)));
 
     // Write enough frames into the trunk to cut a few real segments (a
     // sync frame every 45 frames == 0.5 s, target 1.0 s).
@@ -1675,7 +1675,7 @@ fn jump_source_starts(jump: i64) -> Vec<Option<u64>> {
         .map(|seq| {
             trunk
                 .segment_start_time(media_plane::ids::SegmentSeq::new(seq))
-                .map(|t| t.0)
+                .map(|t| t.ticks_90khz())
         })
         .collect()
 }

@@ -147,11 +147,14 @@ fn no_cue_is_zero_length_or_out_of_order_on_any_channel() {
             let mut prev_end = 0;
             for cue in conv.cues() {
                 assert!(
-                    cue.start.0 < cue.end.0,
+                    cue.start.ticks_90khz() < cue.end.ticks_90khz(),
                     "{ts} {ch:?}: zero/negative {cue:?}"
                 );
-                assert!(prev_end <= cue.start.0, "{ts} {ch:?}: overlap at {cue:?}");
-                prev_end = cue.end.0;
+                assert!(
+                    prev_end <= cue.start.ticks_90khz(),
+                    "{ts} {ch:?}: overlap at {cue:?}"
+                );
+                prev_end = cue.end.ticks_90khz();
             }
         }
     }

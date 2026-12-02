@@ -2144,8 +2144,10 @@ impl ProgramSegmenter {
             let delta_ns = self.next_timeline_ns.saturating_sub(anchor.timeline_ns);
             let delta_90k = rescale_u64(delta_ns, Timescale::NANOS, PTS_TIMESCALE, Rounding::Floor);
             let start_90k = anchor.source_90k.saturating_add(delta_90k);
-            self.segment_writer
-                .note_segment_start(segment.segment_seq, timed_metadata::MediaTime(start_90k));
+            self.segment_writer.note_segment_start(
+                segment.segment_seq,
+                timed_metadata::MediaTime::from_90khz_ticks(start_90k),
+            );
         }
         // A discontinuity recorded while this segment was filling becomes
         // effective for the NEXT one (item 5): its `timeline_ns` is this
@@ -2597,7 +2599,7 @@ mod segmenter_tests {
         let splice_bytes = test_fixtures::read("scte35/splice-insert-2002.bin");
         let mut timeline = timed_metadata::Timeline::default();
         let ev = timeline.push_scte35(&splice_bytes).unwrap();
-        writer.publish_event(ev, EventAnchor::Media(MediaTime(0)));
+        writer.publish_event(ev, EventAnchor::Media(MediaTime::from_90khz_ticks(0)));
 
         // Write enough frames into the trunk to cut a few real segments (a
         // sync frame every 45 frames == 0.5 s, target 1.0 s).
@@ -3571,7 +3573,7 @@ mod segmenter_tests {
                 .map(|seq| {
                     self.trunk
                         .segment_start_time(SegmentSeq::new(seq))
-                        .map(|t| t.0)
+                        .map(|t| t.ticks_90khz())
                 })
                 .collect()
         }
@@ -5566,7 +5568,9 @@ mod segmenter_gate_tests {
         let first_kept_pts_90k = u64::try_from(offset + 3 * i64::from(FRAME_DUR)).unwrap();
         assert_eq!(
             trunk.segment_start_time(SegmentSeq::new(1)),
-            Some(timed_metadata::MediaTime(first_kept_pts_90k)),
+            Some(timed_metadata::MediaTime::from_90khz_ticks(
+                first_kept_pts_90k
+            )),
             "first segment starts at the first kept sync sample's PTS"
         );
     }

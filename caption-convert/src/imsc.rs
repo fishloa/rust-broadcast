@@ -37,7 +37,7 @@ const GRID_COLUMNS: i64 = 32;
 const PERCENT_FULL: i64 = 100_000;
 
 fn ticks(t: MediaTime) -> String {
-    format!("{}t", t.0)
+    format!("{}t", t.ticks_90khz())
 }
 
 fn share(part: i64, whole: i64) -> Percent {

@@ -644,8 +644,14 @@ async fn iframe_scte35_emsg_shift() {
         pts_90k: 0,
         utc_epoch_ms: 1_000_000_000_000,
     });
-    seg_writer.note_segment_start(media_plane::ids::SegmentSeq::new(1), MediaTime(0));
-    seg_writer.note_segment_start(media_plane::ids::SegmentSeq::new(2), MediaTime(90_000));
+    seg_writer.note_segment_start(
+        media_plane::ids::SegmentSeq::new(1),
+        MediaTime::from_90khz_ticks(0),
+    );
+    seg_writer.note_segment_start(
+        media_plane::ids::SegmentSeq::new(2),
+        MediaTime::from_90khz_ticks(90_000),
+    );
     drop(seg_writer);
 
     // build segmenter init
@@ -685,7 +691,7 @@ async fn iframe_scte35_emsg_shift() {
     let ev = timeline.push_scte35(&splice_bytes).unwrap();
     writer.publish_event(
         ev.clone(),
-        EventAnchor::Media(ev.at.unwrap_or(MediaTime(0))),
+        EventAnchor::Media(ev.at.unwrap_or(MediaTime::from_90khz_ticks(0))),
     );
 
     let mut streams = HashMap::new();

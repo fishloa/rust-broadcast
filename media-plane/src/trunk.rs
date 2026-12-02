@@ -1262,7 +1262,11 @@ impl EventLog {
                 .iter()
                 .rev()
                 .find(|(n, _)| *n == segment_number)
-                .map(|(_, start)| EventAnchor::Media(MediaTime(start.0.saturating_add(delta))))
+                .map(|(_, start)| {
+                    EventAnchor::Media(MediaTime::from_90khz_ticks(
+                        start.ticks_90khz().saturating_add(delta),
+                    ))
+                })
                 .unwrap_or(anchor),
             EventAnchor::Utc { utc_epoch_ms } => self
                 .time_anchor
@@ -1306,7 +1310,9 @@ impl EventLog {
             } = entry.anchor
                 && n == segment_number
             {
-                entry.anchor = EventAnchor::Media(MediaTime(start.0.saturating_add(delta)));
+                entry.anchor = EventAnchor::Media(MediaTime::from_90khz_ticks(
+                    start.ticks_90khz().saturating_add(delta),
+                ));
             }
         }
     }
@@ -1349,7 +1355,7 @@ fn epoch_ms_to_media(anchor: &TimeAnchor, utc_epoch_ms: i64) -> Option<MediaTime
     // floors down to it onto the next whole tick.
     let delta_ticks = (delta_ms * i128::from(PTS_HZ)).div_euclid(i128::from(MILLIS_PER_SEC));
     let media = i128::from(anchor.pts_90k) + delta_ticks;
-    u64::try_from(media).ok().map(MediaTime)
+    u64::try_from(media).ok().map(MediaTime::from_90khz_ticks)
 }
 
 /// One LL-HLS **partial segment** ("part") of the segment currently being
@@ -2067,7 +2073,7 @@ impl Trunk {
             .events
             .entries
             .iter()
-            .filter(|e| matches!(e.anchor, EventAnchor::Media(t) if t.0 >= from.0 && t.0 < to.0))
+            .filter(|e| matches!(e.anchor, EventAnchor::Media(t) if t.ticks_90khz() >= from.ticks_90khz() && t.ticks_90khz() < to.ticks_90khz()))
             .cloned()
             .collect()
     }
@@ -2136,11 +2142,17 @@ impl Trunk {
         // EARLIER entry once numbers repeat (e.g. segment 2's start from a
         // previous round, before segment 1 was reused) and invert the
         // range into one nothing can ever fall inside.
-        let end = log.segment_starts.get(chosen_idx + 1).map(|&(_, s)| s.0);
+        let end = log
+            .segment_starts
+            .get(chosen_idx + 1)
+            .map(|&(_, s)| s.ticks_90khz());
         log.entries
             .iter()
             .filter(|e| match e.anchor {
-                EventAnchor::Media(t) => t.0 >= start.0 && end.map(|e2| t.0 < e2).unwrap_or(true),
+                EventAnchor::Media(t) => {
+                    t.ticks_90khz() >= start.ticks_90khz()
+                        && end.map(|e2| t.ticks_90khz() < e2).unwrap_or(true)
+                }
                 _ => false,
             })
             .cloned()
@@ -4050,9 +4062,20 @@ mod tests {
                 .as_ref(),
             &[3u8; 8]
         );
-        writer.publish_event(basic_event(4), EventAnchor::Media(MediaTime(10)));
+        writer.publish_event(
+            basic_event(4),
+            EventAnchor::Media(MediaTime::from_90khz_ticks(10)),
+        );
         assert!(matches!(events.poll(), Some(EventCursorItem::Event(_))));
-        assert_eq!(trunk.events_between(MediaTime(0), MediaTime(20)).len(), 1);
+        assert_eq!(
+            trunk
+                .events_between(
+                    MediaTime::from_90khz_ticks(0),
+                    MediaTime::from_90khz_ticks(20)
+                )
+                .len(),
+            1
+        );
         // Drop paths take the lock too and must not panic.
         drop(samples);
         drop(segments);
@@ -5322,10 +5345,16 @@ mod tests {
         let writer = trunk.writer().unwrap();
 
         for (id, ticks) in [(1u32, 1_000u64), (2, 2_000), (3, 3_000), (4, 4_000)] {
-            writer.publish_event(basic_event(id), EventAnchor::Media(MediaTime(ticks)));
+            writer.publish_event(
+                basic_event(id),
+                EventAnchor::Media(MediaTime::from_90khz_ticks(ticks)),
+            );
         }
 
-        let got = trunk.events_between(MediaTime(2_000), MediaTime(4_000));
+        let got = trunk.events_between(
+            MediaTime::from_90khz_ticks(2_000),
+            MediaTime::from_90khz_ticks(4_000),
+        );
         let ids: Vec<u32> = got.iter().map(|e| e.event.id.unwrap()).collect();
         assert_eq!(
             ids,
@@ -5359,7 +5388,7 @@ mod tests {
         let writer = trunk.writer().unwrap();
         let segment_writer = trunk.segment_writer().unwrap();
 
-        segment_writer.note_segment_start(SegmentSeq::new(3), MediaTime(300_000));
+        segment_writer.note_segment_start(SegmentSeq::new(3), MediaTime::from_90khz_ticks(300_000));
         writer.publish_event(
             basic_event(9),
             EventAnchor::Segment {
@@ -5373,7 +5402,7 @@ mod tests {
         assert_eq!(got[0].event.id, Some(9));
         assert!(matches!(
             got[0].anchor,
-            EventAnchor::Media(MediaTime(t)) if t == 301_500
+            EventAnchor::Media(t) if t.ticks_90khz() == 301_500
         ));
     }
 
@@ -5384,9 +5413,9 @@ mod tests {
     /// `EventLog::note_segment_start` (resolving *every* pending `Segment`
     /// entry against whichever boundary arrives, regardless of which
     /// segment it targets) makes this test fail at the first assertion:
-    /// after `note_segment_start(SegmentSeq::new(1), MediaTime(0))` — segment 1, NOT the
+    /// after `note_segment_start(SegmentSeq::new(1), MediaTime::from_90khz_ticks(0))` — segment 1, NOT the
     /// event's actual target segment 2 — the entry is wrongly resolved to
-    /// `MediaTime(1_000)` (segment 1's start + delta) instead of staying
+    /// `MediaTime::from_90khz_ticks(1_000)` (segment 1's start + delta) instead of staying
     /// `EventAnchor::Segment { segment_number: 2, .. }`, so the
     /// `matches!(entry.anchor, EventAnchor::Segment { segment_number: 2, .. })`
     /// assertion fails. Recompiled and re-run to confirm the failure, then
@@ -5417,7 +5446,7 @@ mod tests {
 
         // Segment 1 — a DIFFERENT, "currently open" segment — reports its
         // start first. This must NOT resolve the segment-2-targeted event.
-        segment_writer.note_segment_start(SegmentSeq::new(1), MediaTime(0));
+        segment_writer.note_segment_start(SegmentSeq::new(1), MediaTime::from_90khz_ticks(0));
 
         let item = cursor.poll().unwrap();
         let entry = match item {
@@ -5444,14 +5473,14 @@ mod tests {
 
         // Now segment 2's own start arrives: resolves in place, to the
         // RIGHT segment's start + delta.
-        segment_writer.note_segment_start(SegmentSeq::new(2), MediaTime(90_000));
+        segment_writer.note_segment_start(SegmentSeq::new(2), MediaTime::from_90khz_ticks(90_000));
 
         let in_seg2 = trunk.events_in_segment(SegmentSeq::new(2));
         assert_eq!(in_seg2.len(), 1);
         assert_eq!(in_seg2[0].event.id, Some(42));
         assert!(matches!(
             in_seg2[0].anchor,
-            EventAnchor::Media(MediaTime(t)) if t == 91_000
+            EventAnchor::Media(t) if t.ticks_90khz() == 91_000
         ));
         assert!(
             trunk.events_in_segment(SegmentSeq::new(1)).is_empty(),
@@ -5466,8 +5495,8 @@ mod tests {
     /// and `Trunk::events_in_segment`'s two lookups from `.iter().rev().find`
     /// back to a plain front-to-back `.iter().find` makes this test's final
     /// assertion fail: the event published against the *second* occurrence
-    /// of segment number 1 resolves to `MediaTime(1_500)` (the FIRST
-    /// occurrence's start 0 + delta 1_500) instead of `MediaTime(201_500)`
+    /// of segment number 1 resolves to `MediaTime::from_90khz_ticks(1_500)` (the FIRST
+    /// occurrence's start 0 + delta 1_500) instead of `MediaTime::from_90khz_ticks(201_500)`
     /// (the second occurrence's start 200_000 + delta 1_500) — a stale
     /// boundary from a segment number that has since been reused.
     /// Recompiled and re-run to confirm the failure, then reverted.
@@ -5486,10 +5515,10 @@ mod tests {
 
         // Segment number 1 occurs TWICE (a segmenter restart / counter
         // wraparound) with two different starts, far apart in time.
-        segment_writer.note_segment_start(SegmentSeq::new(1), MediaTime(0));
-        segment_writer.note_segment_start(SegmentSeq::new(2), MediaTime(90_000));
-        segment_writer.note_segment_start(SegmentSeq::new(1), MediaTime(200_000)); // reused
-        segment_writer.note_segment_start(SegmentSeq::new(2), MediaTime(290_000)); // reused too
+        segment_writer.note_segment_start(SegmentSeq::new(1), MediaTime::from_90khz_ticks(0));
+        segment_writer.note_segment_start(SegmentSeq::new(2), MediaTime::from_90khz_ticks(90_000));
+        segment_writer.note_segment_start(SegmentSeq::new(1), MediaTime::from_90khz_ticks(200_000)); // reused
+        segment_writer.note_segment_start(SegmentSeq::new(2), MediaTime::from_90khz_ticks(290_000)); // reused too
 
         // Published AFTER both occurrences of segment 1 already exist, so
         // it resolves immediately (at `publish_event` time) against
@@ -5507,7 +5536,7 @@ mod tests {
         assert!(
             matches!(
                 in_seg1[0].anchor,
-                EventAnchor::Media(MediaTime(t)) if t == 201_500
+                EventAnchor::Media(t) if t.ticks_90khz() == 201_500
             ),
             "must resolve against the MOST RECENT segment-1 boundary \
              (200_000 + 1_500), not the stale first one (0 + 1_500): {:?}",
@@ -5519,11 +5548,11 @@ mod tests {
     // --- until a TimeAnchor arrives, then resolves correctly ---------------
 
     /// MUTATION VERIFIED: changing `EventLog::try_resolve`'s `Utc` arm to
-    /// fabricate `EventAnchor::Media(MediaTime(0))` whenever no
+    /// fabricate `EventAnchor::Media(MediaTime::from_90khz_ticks(0))` whenever no
     /// `time_anchor` is set yet (in place of returning the anchor
     /// unresolved) — i.e. reintroducing the exact B1 bug this design
     /// exists to prevent — makes this test fail at the first assertion:
-    /// `entry.anchor` is `EventAnchor::Media(MediaTime(0))` instead of the
+    /// `entry.anchor` is `EventAnchor::Media(MediaTime::from_90khz_ticks(0))` instead of the
     /// expected `EventAnchor::Utc { utc_epoch_ms: 5_000 }`, so the
     /// `matches!` assertion fails. Recompiled and re-run to confirm the
     /// failure, then reverted.
@@ -5569,7 +5598,10 @@ mod tests {
         // query must not surface it either.
         assert!(
             trunk
-                .events_between(MediaTime(0), MediaTime(u64::MAX))
+                .events_between(
+                    MediaTime::from_90khz_ticks(0),
+                    MediaTime::from_90khz_ticks(u64::MAX)
+                )
                 .is_empty(),
             "an unanchored event must not appear in a media-time query"
         );
@@ -5581,12 +5613,15 @@ mod tests {
             utc_epoch_ms: 1_000,
         });
 
-        let resolved = trunk.events_between(MediaTime(0), MediaTime(u64::MAX));
+        let resolved = trunk.events_between(
+            MediaTime::from_90khz_ticks(0),
+            MediaTime::from_90khz_ticks(u64::MAX),
+        );
         assert_eq!(resolved.len(), 1);
         assert_eq!(resolved[0].event.id, Some(7));
         assert!(
-            matches!(resolved[0].anchor, EventAnchor::Media(MediaTime(t)) if t == 360_000),
-            "expected MediaTime(360_000), got {:?}",
+            matches!(resolved[0].anchor, EventAnchor::Media(t) if t.ticks_90khz() == 360_000),
+            "expected MediaTime::from_90khz_ticks(360_000), got {:?}",
             resolved[0].anchor
         );
     }
@@ -5596,7 +5631,7 @@ mod tests {
 
     /// MUTATION VERIFIED: re-introducing a 33-bit mask on an
     /// already-unrolled `MediaTime` in `EventLog::try_resolve`'s `Media`
-    /// arm (`EventAnchor::Media(MediaTime(t)) => EventAnchor::Media(MediaTime(t
+    /// arm (`EventAnchor::Media(MediaTime::from_90khz_ticks(t)) => EventAnchor::Media(MediaTime::from_90khz_ticks(t
     /// & ((1u64 << 33) - 1)))` in place of the pass-through `anchor`) makes
     /// this test fail: `ev2`'s post-wrap absolute tick value
     /// (`(1u64 << 33) + 5`) exceeds 33 bits, so it is stored truncated to
@@ -5637,10 +5672,10 @@ mod tests {
         writer.publish_event(ev2, EventAnchor::Media(at2));
 
         assert!(
-            at2.0 > at1.0,
+            at2.ticks_90khz() > at1.ticks_90khz(),
             "Timeline itself must unroll monotonically: at1={}, at2={}",
-            at1.0,
-            at2.0
+            at1.ticks_90khz(),
+            at2.ticks_90khz()
         );
 
         // The event log must store EXACTLY the MediaTime `Timeline` already
@@ -5650,18 +5685,21 @@ mod tests {
         // trivial regardless of the anchor's value — `VecDeque` iteration
         // order does not depend on it — so the real assertion here is
         // value-exactness, not position.)
-        let got = trunk.events_between(MediaTime(0), MediaTime(u64::MAX));
+        let got = trunk.events_between(
+            MediaTime::from_90khz_ticks(0),
+            MediaTime::from_90khz_ticks(u64::MAX),
+        );
         assert_eq!(got.len(), 2);
         assert_eq!(got[0].event.id, Some(1));
         assert_eq!(got[1].event.id, Some(2));
         assert!(
-            matches!(got[0].anchor, EventAnchor::Media(t) if t.0 == at1.0),
+            matches!(got[0].anchor, EventAnchor::Media(t) if t.ticks_90khz() == at1.ticks_90khz()),
             "event 1's stored anchor must equal Timeline's unrolled value \
              exactly, got {:?}",
             got[0].anchor
         );
         assert!(
-            matches!(got[1].anchor, EventAnchor::Media(t) if t.0 == at2.0),
+            matches!(got[1].anchor, EventAnchor::Media(t) if t.ticks_90khz() == at2.ticks_90khz()),
             "event 2's stored (post-wrap) anchor must equal Timeline's \
              unrolled value exactly — not re-masked back into 33 bits, got {:?}",
             got[1].anchor
@@ -5690,7 +5728,10 @@ mod tests {
         let writer = trunk.writer().unwrap();
 
         for i in 0u32..50_000 {
-            writer.publish_event(basic_event(i), EventAnchor::Media(MediaTime(u64::from(i))));
+            writer.publish_event(
+                basic_event(i),
+                EventAnchor::Media(MediaTime::from_90khz_ticks(u64::from(i))),
+            );
             assert!(
                 trunk.event_len() <= 3,
                 "event log exceeded its cap mid-flood"
@@ -5724,7 +5765,10 @@ mod tests {
         // Never blocks — there is no wait-for-reader path in
         // `EventLog::push`.
         for i in 0u32..9 {
-            writer.publish_event(basic_event(i), EventAnchor::Media(MediaTime(u64::from(i))));
+            writer.publish_event(
+                basic_event(i),
+                EventAnchor::Media(MediaTime::from_90khz_ticks(u64::from(i))),
+            );
         }
         assert_eq!(
             trunk.event_len(),
@@ -5870,10 +5914,10 @@ mod tests {
             -91,
             18_000_000_000_000_037,
         ] {
-            let media = MediaTime((anchor.pts_90k as i64 + offset_ticks) as u64);
+            let media = MediaTime::from_90khz_ticks((anchor.pts_90k as i64 + offset_ticks) as u64);
             let epoch_ms = anchor.media_to_epoch_ms(media);
             let back = epoch_ms_to_media(&anchor, epoch_ms).unwrap();
-            let diff = media.0.abs_diff(back.0);
+            let diff = media.ticks_90khz().abs_diff(back.ticks_90khz());
             assert!(
                 diff <= MEDIA_ROUND_TRIP_MAX_TICKS,
                 "media -> epoch_ms -> media lost {diff} ticks at offset \
@@ -5898,7 +5942,7 @@ mod tests {
     /// a negative media time, which is unrepresentable; `epoch_ms_to_media`
     /// must say so (`None`) instead of clamping to a fabricated `0`.
     /// Mutation check: restoring `media.clamp(0, u64::MAX)` makes the first
-    /// assertion fail (`Some(MediaTime(0))`).
+    /// assertion fail (`Some(MediaTime::from_90khz_ticks(0))`).
     #[test]
     fn epoch_before_the_timeline_origin_is_unresolvable_not_clamped() {
         let anchor = round_trip_anchor();
@@ -5911,7 +5955,7 @@ mod tests {
         // Exactly the origin (10 s before the anchor) is representable: 0.
         assert_eq!(
             epoch_ms_to_media(&anchor, anchor.utc_epoch_ms - 10_000),
-            Some(MediaTime(0))
+            Some(MediaTime::from_90khz_ticks(0))
         );
         // One millisecond earlier is not.
         assert_eq!(
@@ -5969,15 +6013,23 @@ mod tests {
                 utc_epoch_ms: 100_000,
             },
         );
-        let got = trunk.events_between(MediaTime(0), MediaTime(u64::MAX));
+        let got = trunk.events_between(
+            MediaTime::from_90khz_ticks(0),
+            MediaTime::from_90khz_ticks(u64::MAX),
+        );
         assert_eq!(got.len(), 1, "only the in-range event is media-resolvable");
         assert_eq!(got[0].event.id, Some(3));
-        assert!(matches!(
+        assert_eq!(
             got[0].anchor,
-            EventAnchor::Media(MediaTime(900_000))
-        ));
+            EventAnchor::Media(MediaTime::from_90khz_ticks(900_000))
+        );
         assert!(
-            trunk.events_between(MediaTime(0), MediaTime(1)).is_empty(),
+            trunk
+                .events_between(
+                    MediaTime::from_90khz_ticks(0),
+                    MediaTime::from_90khz_ticks(1)
+                )
+                .is_empty(),
             "a pre-origin event must not be reported at the start of the stream"
         );
     }
@@ -6922,7 +6974,10 @@ mod tests {
         for i in 0u8..10 {
             writer.publish(TrackId::new(1), RetentionClass::Timed, sample(i, 4));
         }
-        writer.publish_event(basic_event(1), EventAnchor::Media(MediaTime(0)));
+        writer.publish_event(
+            basic_event(1),
+            EventAnchor::Media(MediaTime::from_90khz_ticks(0)),
+        );
 
         assert_eq!(
             trunk.track_generation(),
@@ -7572,9 +7627,9 @@ mod tests {
         );
         let writer = trunk.writer().unwrap();
         let sw = trunk.segment_writer().unwrap();
-        sw.note_segment_start(SegmentSeq::new(1), MediaTime(0));
-        sw.note_segment_start(SegmentSeq::new(2), MediaTime(90_000));
-        sw.note_segment_start(SegmentSeq::new(1), MediaTime(200_000)); // reused, seg 2 not yet re-noted
+        sw.note_segment_start(SegmentSeq::new(1), MediaTime::from_90khz_ticks(0));
+        sw.note_segment_start(SegmentSeq::new(2), MediaTime::from_90khz_ticks(90_000));
+        sw.note_segment_start(SegmentSeq::new(1), MediaTime::from_90khz_ticks(200_000)); // reused, seg 2 not yet re-noted
         writer.publish_event(
             basic_event(7),
             EventAnchor::Segment {
@@ -7764,10 +7819,10 @@ mod tests {
                 .with_part_capacity(nz(4)),
         );
         let writer = trunk.segment_writer().unwrap();
-        writer.note_segment_start(SegmentSeq::new(7), MediaTime(12345));
+        writer.note_segment_start(SegmentSeq::new(7), MediaTime::from_90khz_ticks(12345));
         assert_eq!(
             trunk.segment_start_time(SegmentSeq::new(7)),
-            Some(MediaTime(12345))
+            Some(MediaTime::from_90khz_ticks(12345))
         );
     }
 
@@ -7782,7 +7837,7 @@ mod tests {
                 .with_part_capacity(nz(4)),
         );
         let writer = trunk.segment_writer().unwrap();
-        writer.note_segment_start(SegmentSeq::new(7), MediaTime(12345));
+        writer.note_segment_start(SegmentSeq::new(7), MediaTime::from_90khz_ticks(12345));
         assert_eq!(trunk.segment_start_time(SegmentSeq::new(8)), None);
     }
 
@@ -7798,18 +7853,18 @@ mod tests {
                 .with_part_capacity(nz(4)),
         );
         let writer = trunk.segment_writer().unwrap();
-        writer.note_segment_start(SegmentSeq::new(1), MediaTime(100));
-        writer.note_segment_start(SegmentSeq::new(2), MediaTime(200));
-        writer.note_segment_start(SegmentSeq::new(3), MediaTime(300));
+        writer.note_segment_start(SegmentSeq::new(1), MediaTime::from_90khz_ticks(100));
+        writer.note_segment_start(SegmentSeq::new(2), MediaTime::from_90khz_ticks(200));
+        writer.note_segment_start(SegmentSeq::new(3), MediaTime::from_90khz_ticks(300));
         // seq 1 evicted from the bounded table.
         assert_eq!(trunk.segment_start_time(SegmentSeq::new(1)), None);
         assert_eq!(
             trunk.segment_start_time(SegmentSeq::new(2)),
-            Some(MediaTime(200))
+            Some(MediaTime::from_90khz_ticks(200))
         );
         assert_eq!(
             trunk.segment_start_time(SegmentSeq::new(3)),
-            Some(MediaTime(300))
+            Some(MediaTime::from_90khz_ticks(300))
         );
     }
 
@@ -7824,15 +7879,15 @@ mod tests {
                 .with_part_capacity(nz(4)),
         );
         let writer = trunk.segment_writer().unwrap();
-        writer.note_segment_start(SegmentSeq::new(1), MediaTime(1000));
-        writer.note_segment_start(SegmentSeq::new(2), MediaTime(2000));
+        writer.note_segment_start(SegmentSeq::new(1), MediaTime::from_90khz_ticks(1000));
+        writer.note_segment_start(SegmentSeq::new(2), MediaTime::from_90khz_ticks(2000));
         assert_eq!(
             trunk.segment_start_time(SegmentSeq::new(1)),
-            Some(MediaTime(1000))
+            Some(MediaTime::from_90khz_ticks(1000))
         );
         assert_eq!(
             trunk.segment_start_time(SegmentSeq::new(2)),
-            Some(MediaTime(2000))
+            Some(MediaTime::from_90khz_ticks(2000))
         );
     }
 
@@ -7998,7 +8053,7 @@ mod tests {
         for id in 0..4u32 {
             sample_writer.publish_event(
                 basic_event(id),
-                EventAnchor::Media(MediaTime(u64::from(id))),
+                EventAnchor::Media(MediaTime::from_90khz_ticks(u64::from(id))),
             );
         }
         assert_eq!(
@@ -8010,7 +8065,7 @@ mod tests {
         for id in 4..12u32 {
             sample_writer.publish_event(
                 basic_event(id),
-                EventAnchor::Media(MediaTime(u64::from(id))),
+                EventAnchor::Media(MediaTime::from_90khz_ticks(u64::from(id))),
             );
         }
         // The event ring holds 4 and 12 were published: base 8, the cursor was
@@ -8467,12 +8522,15 @@ mod tests {
                 .with_part_capacity(nz(8)),
         );
         let writer = trunk.segment_writer().unwrap();
-        writer.note_segment_start(SegmentSeq::new(1), MediaTime(1_000));
-        writer.note_segment_start(SegmentSeq::new(2), MediaTime(2_000));
-        writer.note_segment_start(SegmentSeq::new(3), MediaTime(3_000));
+        writer.note_segment_start(SegmentSeq::new(1), MediaTime::from_90khz_ticks(1_000));
+        writer.note_segment_start(SegmentSeq::new(2), MediaTime::from_90khz_ticks(2_000));
+        writer.note_segment_start(SegmentSeq::new(3), MediaTime::from_90khz_ticks(3_000));
         let event_writer = trunk.writer().unwrap();
         for (id, at) in [(1u32, 1_000u64), (2, 1_500), (3, 2_000), (4, 3_000)] {
-            event_writer.publish_event(basic_event(id), EventAnchor::Media(MediaTime(at)));
+            event_writer.publish_event(
+                basic_event(id),
+                EventAnchor::Media(MediaTime::from_90khz_ticks(at)),
+            );
         }
         let ids = |seg: u32| -> Vec<Option<u32>> {
             trunk

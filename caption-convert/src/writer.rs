@@ -75,8 +75,16 @@ pub fn write_segment(cues: &[Cue], segment_start: MediaTime) -> String {
     let local: alloc::vec::Vec<Cue> = cues
         .iter()
         .map(|cue| Cue {
-            start: MediaTime(cue.start.0.saturating_sub(segment_start.0)),
-            end: MediaTime(cue.end.0.saturating_sub(segment_start.0)),
+            start: MediaTime::from_90khz_ticks(
+                cue.start
+                    .ticks_90khz()
+                    .saturating_sub(segment_start.ticks_90khz()),
+            ),
+            end: MediaTime::from_90khz_ticks(
+                cue.end
+                    .ticks_90khz()
+                    .saturating_sub(segment_start.ticks_90khz()),
+            ),
             text: cue.text.clone(),
         })
         .collect();
@@ -90,7 +98,7 @@ pub fn write_segment(cues: &[Cue], segment_start: MediaTime) -> String {
 /// (RFC 8216 §3.5); [`write_segment`] is the segment-relative form.
 #[must_use]
 pub fn write_mapped_document(cues: &[Cue], mpegts_at_local_zero: MediaTime) -> String {
-    let mpegts = mpegts_at_local_zero.0 % timed_metadata::timeline::PTS_WRAP;
+    let mpegts = mpegts_at_local_zero.ticks_90khz() % timed_metadata::timeline::PTS_WRAP;
     let mut out = format!("WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:{mpegts}\n\n");
     for cue in cues {
         out.push_str(&cue_block(cue));
@@ -106,8 +114,8 @@ mod tests {
 
     fn cue(start: u64, end: u64, text: &str) -> Cue {
         Cue {
-            start: MediaTime(start),
-            end: MediaTime(end),
+            start: MediaTime::from_90khz_ticks(start),
+            end: MediaTime::from_90khz_ticks(end),
             text: text.to_string(),
         }
     }
@@ -116,7 +124,7 @@ mod tests {
     fn mapped_document_keeps_cue_times_and_wraps_the_map() {
         let doc = write_mapped_document(
             &[cue(180_000, 270_000, "hi")],
-            MediaTime(timed_metadata::timeline::PTS_WRAP + 5),
+            MediaTime::from_90khz_ticks(timed_metadata::timeline::PTS_WRAP + 5),
         );
         assert_eq!(
             doc,
@@ -139,15 +147,30 @@ mod tests {
 
     #[test]
     fn timestamp_formatting() {
-        assert_eq!(format_timestamp(MediaTime(0)), "00:00:00.000");
+        assert_eq!(
+            format_timestamp(MediaTime::from_90khz_ticks(0)),
+            "00:00:00.000"
+        );
         // 90_000 ticks = 1.000s
-        assert_eq!(format_timestamp(MediaTime(90_000)), "00:00:01.000");
+        assert_eq!(
+            format_timestamp(MediaTime::from_90khz_ticks(90_000)),
+            "00:00:01.000"
+        );
         // 1 minute = 60 * 90_000 ticks
-        assert_eq!(format_timestamp(MediaTime(60 * 90_000)), "00:01:00.000");
+        assert_eq!(
+            format_timestamp(MediaTime::from_90khz_ticks(60 * 90_000)),
+            "00:01:00.000"
+        );
         // 1 hour
-        assert_eq!(format_timestamp(MediaTime(3_600 * 90_000)), "01:00:00.000");
+        assert_eq!(
+            format_timestamp(MediaTime::from_90khz_ticks(3_600 * 90_000)),
+            "01:00:00.000"
+        );
         // sub-second: 90 ticks = 1 ms at the 90 kHz clock.
-        assert_eq!(format_timestamp(MediaTime(90)), "00:00:00.001");
+        assert_eq!(
+            format_timestamp(MediaTime::from_90khz_ticks(90)),
+            "00:00:00.001"
+        );
     }
 
     #[test]
@@ -177,7 +200,7 @@ mod tests {
     #[test]
     fn write_segment_timestamp_map_and_local_times() {
         let cues = [cue(9_090_000, 9_180_000, "hi")]; // 101.0s .. 102.0s absolute
-        let seg = write_segment(&cues, MediaTime(9_000_000)); // segment starts at 100.0s
+        let seg = write_segment(&cues, MediaTime::from_90khz_ticks(9_000_000)); // segment starts at 100.0s
         let mut lines = seg.lines();
         assert_eq!(lines.next(), Some("WEBVTT"));
         assert_eq!(
@@ -193,7 +216,7 @@ mod tests {
     #[test]
     fn write_segment_mpegts_wraps_at_33_bits() {
         let wrap = timed_metadata::timeline::PTS_WRAP; // 2^33
-        let seg = write_segment(&[], MediaTime(wrap + 5));
+        let seg = write_segment(&[], MediaTime::from_90khz_ticks(wrap + 5));
         assert!(seg.contains("X-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:5"));
     }
 }

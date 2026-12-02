@@ -315,7 +315,7 @@ async fn catchup_playlist(
                 LiveSegment::from_trunk(
                     offset,
                     s.sequence_number,
-                    Instant::from_nanos(s.start.0),
+                    Instant::from_nanos(s.start.ticks_90khz()),
                     s.duration,
                     s.init_generation,
                 )
