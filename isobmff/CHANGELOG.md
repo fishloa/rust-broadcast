@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Breaking
 
 - `cenc::TrackEncryptionBox` gains `wire: TencWire`, the reserved bytes, FullBox flags and bytes after the layout of a `tenc`, carried as read so a rewrite is byte-identical (a built box writes zeros and no tail); the fuzz target `isobmff_codec_config_bodies` asserts the exact rewrite (#4642).
+- `hint::RtpEntryChild::SchemeInformation` holds a `Box<ProtectionSchemeInfoBox>`, as `Mpeg2TsEntryChild` does, now that a `tenc` carries its wire bytes.
 - `DownMixInstructionsBox::parse` (no sample entry to supply `baseChannelCount`) refuses a box whose coefficients are out of stream, where it used to drop their bytes; use `parse_body_with_base_channel_count` (#4642).
 - `cenc::MultiKeySampleInfo::parse_at` takes the `KeyIndexWidth` of the IV key index.
 - The CMAF brand view no longer checks anything and no longer cites ISO/IEC 23000-19: `cmaf_brands::CmafBrandFinding`, `CmafBrands::findings` and its `Damage` conversion are removed (no held document states where `cmfs`/`cmfl`/`cmff`/`cmfr` sit or what `minor_version` a structural major brand carries, and no tested writer writes either shape); `CmafBrandKind::is_segment_type_only` is `identifies_addressable_media_object` (#4548, #4649).
