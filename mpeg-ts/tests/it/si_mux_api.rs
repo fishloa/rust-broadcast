@@ -35,7 +35,6 @@ fn long_form(table_id: u8, extension_id: u16, payload: &[u8]) -> Vec<u8> {
 fn datagram_sizing_constants_are_the_wire_values() {
     assert_eq!(TS_PACKETS_PER_DATAGRAM, 7);
     assert_eq!(TS_BYTES_PER_DATAGRAM, 1316);
-    assert_eq!(mpeg_ts::MAX_DATAGRAM_PAYLOAD, 1472);
     assert_eq!(MIN_SECTION_INTERVAL, Duration::from_millis(25));
 }
 

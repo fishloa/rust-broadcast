@@ -448,11 +448,6 @@ pub const TABLE: &[Crate] = &[
             ),
             (
                 "src/ts.rs",
-                "pub const MAX_DATAGRAM_PAYLOAD: usize = 1472;",
-                DEBT,
-            ),
-            (
-                "src/ts.rs",
                 "const MAX_SECTION_SIZE: usize = 4098;",
                 WIRE_FIELD,
             ),

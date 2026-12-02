@@ -25,7 +25,7 @@ pub use error::{Error, Result};
 pub use owned::OwnedTsPacket;
 pub use ts::{
     AdaptationField, AdaptationFieldControl, AdaptationFieldExtension, ContinuityCounter, Ltw,
-    LtwOffset, MAX_DATAGRAM_PAYLOAD, Pcr, PiecewiseRate, ScramblingControl, SeamlessSplice,
+    LtwOffset, Pcr, PiecewiseRate, ScramblingControl, SeamlessSplice,
     TS_BYTES_PER_DATAGRAM, TS_PACKET_SIZE, TS_PACKETS_PER_DATAGRAM, TS_SYNC_BYTE, TsHeader,
     TsPacket,
 };
