@@ -37,11 +37,11 @@ pub fn chapter_title(sample: &[u8]) -> Result<&str> {
     let text = sample
         .get(LENGTH_PREFIX..LENGTH_PREFIX.saturating_add(len))
         .ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: LENGTH_PREFIX.saturating_add(len),
-                have: sample.len(),
-                what: "chapter title text",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                LENGTH_PREFIX.saturating_add(len),
+                sample.len(),
+                "chapter title text",
+            ),
         ))?;
     core::str::from_utf8(text).map_err(|_| Error::InvalidString {
         field: "chapter title",

@@ -6,8 +6,9 @@
 use alloc::vec::Vec;
 use mpeg_ts::pid::Pid;
 
-use super::{CodecConfig, DecoderPreRoll, DisplayGeometry, GaplessTrim, ProgramNumber, TrackId};
+use super::{CodecConfig, DecoderPreRoll, DisplayGeometry, GaplessTrim, ProgramNumber};
 use broadcast_bitstream::HdrStaticMetadata;
+use broadcast_core::ids::TrackId;
 use isobmff::dovi::DoviDecoderConfigurationRecord;
 
 /// A track's identity + codec config, used to build the init segment.
@@ -216,7 +217,7 @@ impl TrackSpec {
 #[non_exhaustive]
 pub struct TrackProtection {
     /// The protection scheme (`cenc` AES-CTR or `cbcs` AES-CBC pattern).
-    pub scheme: broadcast_core::CencScheme,
+    pub scheme: broadcast_core::cenc::CencScheme,
     /// Track-level crypto defaults — KID, per-sample IV size, and (for
     /// `cbcs`) the pattern's `crypt`:`skip` block counts — ISO/IEC 23001-7
     /// §12.2.
@@ -231,7 +232,7 @@ impl TrackProtection {
     /// Build a track's crypto defaults from its scheme, `tenc` box and
     /// constant-IV `senc` policy.
     pub fn new(
-        scheme: broadcast_core::CencScheme,
+        scheme: broadcast_core::cenc::CencScheme,
         tenc: isobmff::cenc::TrackEncryptionBox,
         constant_iv_senc: ConstantIvSenc,
     ) -> Self {
@@ -255,7 +256,7 @@ impl TrackProtection {
 /// both shapes; the new default shape is additionally verified against
 /// Bento4's `mp4decrypt`. Has no effect when `iv` is not
 /// [`IvGen::Constant`](crate::cenc_encrypt::IvGen::Constant) or `scheme`
-/// is not [`CencScheme::Cbcs`](broadcast_core::CencScheme::Cbcs).
+/// is not [`CencScheme::Cbcs`](broadcast_core::cenc::CencScheme::Cbcs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum ConstantIvSenc {

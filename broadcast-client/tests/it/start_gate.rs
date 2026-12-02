@@ -7,10 +7,10 @@ use broadcast_client::{
     Action, BufferEvent, Config, ErrorKind, Event, Session, Status, StreamKind,
 };
 use broadcast_common::clock33::Clock27;
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
 use buffering_runtime::{instant_micros, micros_as_duration};
 use support::replay::{TS_PACKET, bitrate_bps, open_live};
-use transmux::TrackId;
 
 /// The harness's microsecond clock as the session's `now`.
 fn ts(us: u64) -> Instant {
@@ -239,7 +239,7 @@ pub fn run_until(bytes: &[u8], cfg: Config, declare: Declare, stop: Stop) -> Out
                     out: &mut Outcome| {
         while let Some(a) = s.poll(ts(now)) {
             if let Action::WakeAt(t) = a {
-                *wake = Some(t.as_micros());
+                *wake = Some(t.as_nanos().div_ceil(1_000));
             }
         }
         while let Some(e) = s.next_event() {

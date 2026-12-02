@@ -15,11 +15,11 @@ pub(crate) fn be_u16(bytes: &[u8], off: usize, what: &'static str) -> Result<u16
     match bytes.get(off..).and_then(|s| s.first_chunk::<U16_LEN>()) {
         Some(b) => Ok(u16::from_be_bytes(*b)),
         None => Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: off.saturating_add(U16_LEN),
-                have: bytes.len(),
+            broadcast_core::error::BufferTooShort::new(
+                off.saturating_add(U16_LEN),
+                bytes.len(),
                 what,
-            },
+            ),
         )),
     }
 }
@@ -29,11 +29,11 @@ pub(crate) fn be_u32(bytes: &[u8], off: usize, what: &'static str) -> Result<u32
     match bytes.get(off..).and_then(|s| s.first_chunk::<U32_LEN>()) {
         Some(b) => Ok(u32::from_be_bytes(*b)),
         None => Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: off.saturating_add(U32_LEN),
-                have: bytes.len(),
+            broadcast_core::error::BufferTooShort::new(
+                off.saturating_add(U32_LEN),
+                bytes.len(),
                 what,
-            },
+            ),
         )),
     }
 }
@@ -53,13 +53,8 @@ mod tests {
     fn short_is_err_not_panic() {
         assert!(matches!(
             be_u16(&[1], 0, "t"),
-            Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: 2,
-                    have: 1,
-                    what: "t"
-                }
-            ))
+            Err(Error::BufferTooShort(short))
+                if short == broadcast_core::error::BufferTooShort::new(2, 1, "t")
         ));
         assert!(matches!(
             &(be_u16(&[1, 2], 1, "t")),

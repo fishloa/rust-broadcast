@@ -19,11 +19,11 @@
 #![cfg(feature = "std")]
 
 use crate::sdp_session;
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Demand, Stage};
 use std::collections::HashSet;
 use test_harness::collect::Collected as Media;
 use test_harness::values::timescale;
-use transmux::TrackId;
 use transmux::pipeline::CodecConfig;
 use transmux::rtp::RtpMediaKind;
 use transmux::rtp_sdp::{aac_config_from_asc_hex, avc_config_from_sprop};
@@ -1264,7 +1264,7 @@ fn au_buffer_cap_is_four_mebibytes_and_demand_tracks_it() {
     assert_eq!(written, CAP);
     assert_eq!(
         Stage::demand(&d),
-        Demand::saturated(),
+        Demand::Saturated,
         "the buffer is at the cap"
     );
 

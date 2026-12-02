@@ -14,8 +14,8 @@
 //! (below) — no hardcoded offsets — so the tables must be internally consistent
 //! with the real mdat layout for the assertions to hold.
 
+use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
-use transmux::TrackId;
 
 use broadcast_core::{Parse, Serialize};
 use test_harness::collect::Collected as Media;
@@ -899,7 +899,7 @@ fn duration_version_boundary_is_exact() {
         reserved: Default::default(),
         matrix: [0x0001_0000, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x4000_0000],
         pre_defined: Default::default(),
-        next_track_id: TrackId::new(2).into(),
+        next_track_id: TrackId::new(2),
     };
     let b = at_limit.try_to_bytes().expect("serialize at the limit");
     assert_eq!(b.len(), 108, "u32::MAX fits version 0");

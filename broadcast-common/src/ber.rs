@@ -54,11 +54,11 @@ fn fit_long_form_count(following: usize) -> Result<u8> {
 pub fn decode_ber_length(bytes: &[u8]) -> Result<(u64, usize)> {
     let first = *bytes
         .first()
-        .ok_or(KlvError::BufferTooShort(BufferTooShort {
-            need: 1,
-            have: 0,
-            what: "BER length first byte",
-        }))?;
+        .ok_or(KlvError::BufferTooShort(BufferTooShort::new(
+            1,
+            0,
+            "BER length first byte",
+        )))?;
 
     if first & BER_LONG_FORM_FLAG == 0 {
         // Short form: value is the byte itself.

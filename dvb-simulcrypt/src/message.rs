@@ -202,11 +202,11 @@ impl<'a> SimulcryptMessage<'a> {
         while off < body.len() {
             if body.len() - off < PARAMETER_HEADER_LEN {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: PARAMETER_HEADER_LEN,
-                        have: body.len() - off,
-                        what: "parameter TLV header",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        PARAMETER_HEADER_LEN,
+                        body.len() - off,
+                        "parameter TLV header",
+                    ),
                 ));
             }
             let raw_ptype = u16::from_be_bytes([

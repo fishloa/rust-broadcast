@@ -54,7 +54,7 @@ fn a_failing_policy_stops_at_the_first_report() {
         test_harness::dash::pull_limits(),
         &mut origin,
         &mut Drive {
-            damage_policy: broadcast_core::damage::DamagePolicy::new()
+            damage_policy: broadcast_core::damage::DamagePolicy::default()
                 .fail_on(broadcast_core::damage::Severity::Informational),
             ..Drive::default()
         },

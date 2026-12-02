@@ -110,11 +110,11 @@ impl<'a> Parse<'a> for UriLinkage<'a> {
                 .get(pos..)
                 .and_then(|s| s.split_first_chunk::<{ POLLING_INTERVAL_LEN }>())
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + POLLING_INTERVAL_LEN,
-                        have: sel.len(),
-                        what: "URI_linkage body",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + POLLING_INTERVAL_LEN,
+                        sel.len(),
+                        "URI_linkage body",
+                    ),
                 ))?;
             let v = u16::from_be_bytes(*b);
             pos += POLLING_INTERVAL_LEN;

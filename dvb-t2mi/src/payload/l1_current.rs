@@ -18,11 +18,7 @@ wire_enum! {
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
     pub enum FrequencySource: u8, error(crate::error::Error), invalid(value) => crate::error::Error::InvalidValue(
-        broadcast_core::error::InvalidValue {
-            field: "freq_source",
-            value: u64::from(value),
-            reason: "must be 0b00, 0b01 or 0b10",
-        },
+        broadcast_core::error::InvalidValue::new("freq_source", u64::from(value), "must be 0b00, 0b01 or 0b10"),
     ),
     {
         /// Use L1-current data field.
@@ -125,11 +121,11 @@ impl<'a> Parse<'a> for L1CurrentPayload<'a> {
         let rfu = bytes[FREQ_SOURCE_BYTE_OFFSET] & FREQ_SOURCE_RFU_MASK;
         if rfu != 0 {
             return Err(crate::Error::ReservedBits(
-                broadcast_core::error::ReservedBits {
-                    field: "6-bit RFU after freq_source",
-                    expected: 0,
-                    found: u64::from(rfu),
-                },
+                broadcast_core::error::ReservedBits::new(
+                    "6-bit RFU after freq_source",
+                    0,
+                    u64::from(rfu),
+                ),
             ));
         }
 
@@ -231,11 +227,7 @@ mod tests {
         assert_eq!(
             L1CurrentPayload::parse(&buf).err(),
             Some(crate::Error::ReservedBits(
-                broadcast_core::error::ReservedBits {
-                    field: "6-bit RFU after freq_source",
-                    expected: 0,
-                    found: 1
-                }
+                broadcast_core::error::ReservedBits::new("6-bit RFU after freq_source", 0, 1)
             ))
         );
     }

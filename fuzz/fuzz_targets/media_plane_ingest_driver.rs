@@ -17,7 +17,8 @@ use media_plane::{
     TrunkConfig,
 };
 use transmux::pipeline::{DataCarriage, DataIdentity};
-use transmux::{CodecConfig, Sample, TrackId, TrackSpec};
+use transmux::{CodecConfig, Sample, TrackSpec};
+use broadcast_core::ids::TrackId;
 
 /// A session whose entire event stream is fuzzer-controlled: `feed` decodes
 /// its input into zero or more [`SessionEvent`]s and never fails. This
@@ -89,7 +90,7 @@ impl Stage for FuzzSession {
     }
 
     fn demand(&self) -> Demand {
-        Demand::new(4096)
+        Demand::Next { hint: 4096 }
     }
 }
 

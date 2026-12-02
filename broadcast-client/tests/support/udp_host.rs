@@ -56,7 +56,7 @@ impl UdpHost {
                     }
                 }
                 Action::Close { conn } => self.closes.push(conn),
-                Action::WakeAt(at) => self.wake = Some(at.as_micros()),
+                Action::WakeAt(at) => self.wake = Some(at.as_nanos().div_ceil(1_000)),
                 _ => {}
             }
         }

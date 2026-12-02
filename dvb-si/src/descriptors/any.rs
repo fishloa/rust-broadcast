@@ -425,7 +425,7 @@ fn truncated_entry(e: &mpeg_ts::Error) -> crate::Error {
         }
         _ => (DESC_HEADER_LEN, 0, "descriptor header in loop"),
     };
-    crate::Error::BufferTooShort(broadcast_core::error::BufferTooShort { need, have, what })
+    crate::Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(need, have, what))
 }
 
 /// Iterator over a raw descriptor loop; see [`parse_loop`].
@@ -760,11 +760,7 @@ mod tests {
             fn parse(bytes: &'a [u8]) -> crate::Result<Self> {
                 if bytes.len() < 3 {
                     return Err(crate::error::Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: 3,
-                            have: bytes.len(),
-                            what: "MyTag0xA7",
-                        },
+                        broadcast_core::error::BufferTooShort::new(3, bytes.len(), "MyTag0xA7"),
                     ));
                 }
                 Ok(Self { x: bytes[2] })

@@ -31,6 +31,7 @@
 use alloc::collections::VecDeque;
 use alloc::string::ToString;
 use alloc::vec::Vec;
+use broadcast_core::range::ByteRange;
 use core::cmp::Ordering;
 
 use broadcast_core::Parse;
@@ -61,9 +62,9 @@ use crate::timing::{
     EditListEntry, MovieFragmentRandomAccessBox, MovieFragmentRandomAccessOffsetBox,
     SegmentIndexBox,
 };
-use crate::track_id::TrackId;
 use crate::track_reference::TrackReferenceTypeBox;
 use crate::writer::SampleAux;
+use broadcast_core::ids::TrackId;
 
 /// Largest bytes a top-level box header can occupy: 32-bit `size`, 32-bit
 /// `type`, a 64-bit `largesize` and a 16-byte `uuid` usertype
@@ -134,11 +135,11 @@ const WHAT_DURATION_DERIVED: &str = "duration-derived";
 
 /// A header's zero `timescale`: no time in it can mean anything.
 fn zero_timescale() -> Error {
-    Error::InvalidValue(broadcast_core::error::InvalidValue {
-        field: "timescale",
-        value: 0,
-        reason: "must be non-zero",
-    })
+    Error::InvalidValue(broadcast_core::error::InvalidValue::new(
+        "timescale",
+        0,
+        "must be non-zero",
+    ))
 }
 
 /// The report for a `trak` whose own structure cannot be read.
@@ -149,7 +150,7 @@ fn track_dropped(offset: u64) -> broadcast_core::damage::Damage {
         WHAT_TRACK_DROPPED,
     )
     .with_fourcc(*b"trak")
-    .at_byte_range(broadcast_core::damage::ByteRange::new(offset, 0))
+    .with_byte_range(broadcast_core::range::ByteRange::new(offset, 0))
 }
 
 /// The report for a track whose sample data is in another file: its samples
@@ -161,7 +162,7 @@ fn external_data(track: TrackId) -> broadcast_core::damage::Damage {
         WHAT_EXTERNAL_DATA,
     )
     .with_fourcc(*b"dref")
-    .for_track(track.value())
+    .with_track(track)
 }
 
 /// The report for a track whose data reference is an entry type this crate
@@ -174,7 +175,7 @@ fn unknown_data_entry(track: TrackId) -> broadcast_core::damage::Damage {
         WHAT_UNKNOWN_DATA_ENTRY,
     )
     .with_fourcc(*b"dref")
-    .for_track(track.value())
+    .with_track(track)
 }
 
 /// The report for a duration derived from the samples because the header
@@ -200,17 +201,17 @@ fn duration_derived(
         WHAT_DURATION_DERIVED,
     )
     .with_fourcc(fourcc)
-    .at_media_time(broadcast_core::damage::MediaTimeRange::new(
+    .with_media_time(broadcast_core::damage::MediaTimeRange::new(
         timescale, 0, end,
     ));
     if let Some(range) = range {
-        damage = damage.at_byte_range(broadcast_core::damage::ByteRange::new(
-            range.offset,
-            range.len,
+        damage = damage.with_byte_range(broadcast_core::range::ByteRange::new(
+            range.offset(),
+            range.len(),
         ));
     }
     if let Some(track) = track {
-        damage = damage.for_track(track.value());
+        damage = damage.with_track(track);
     }
     damage
 }
@@ -299,26 +300,27 @@ fn dropped_samples(track: TrackId, dropped: u32) -> broadcast_core::damage::Dama
         WHAT_SAMPLES_DROPPED,
     )
     .with_fourcc(*b"stbl")
-    .for_track(track.value())
+    .with_track(track)
     .with_ordinal(u64::from(dropped))
 }
 
-/// A half-open byte range in the input file: `[offset, offset + len)`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-pub struct ByteRange {
-    /// First byte of the range.
-    pub offset: u64,
-    /// Number of bytes in the range.
-    pub len: u64,
+/// The offset one past `range`, or an error when the input declares a box
+/// that ends past the largest 64-bit offset (it cannot be read).
+fn end_of(range: ByteRange) -> Result<u64> {
+    range.end().ok_or(Error::InvalidValue(
+        broadcast_core::error::InvalidValue::new(
+            "box size",
+            range.len(),
+            "the box ends past the largest 64-bit offset",
+        ),
+    ))
 }
 
-impl ByteRange {
-    /// One past the last byte of the range.
-    #[must_use]
-    pub const fn end(&self) -> u64 {
-        self.offset.saturating_add(self.len)
-    }
+/// A request for `range`, refused when the range ends past the largest
+/// 64-bit offset: no caller can supply it.
+fn need_step<'a>(range: ByteRange) -> Result<Step<'a>> {
+    end_of(range)?;
+    Ok(Step::Need(range))
 }
 
 /// One identified media data box (`imda`, §8.1.4) the walk has passed.
@@ -488,7 +490,7 @@ fn data_reference_bias(
         DataReferenceBase::Identified(identifier) => imda
             .iter()
             .find(|m| m.identifier == identifier)
-            .map(|m| m.payload.offset),
+            .map(|m| m.payload.offset()),
     }
 }
 
@@ -1761,17 +1763,14 @@ impl Reader {
             return Err(Error::InvalidInput("supply without an outstanding need"));
         };
         let expected = pending.range();
-        let got = ByteRange {
-            offset,
-            len: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
-        };
-        if offset != expected.offset || got.len > expected.len {
+        let got = ByteRange::new(offset, u64::try_from(bytes.len()).unwrap_or(u64::MAX));
+        if offset != expected.offset() || got.len() > expected.len() {
             self.pending = Some(pending);
             return Err(Error::SupplyMismatch { expected, got });
         }
         #[cfg(feature = "scan-counters")]
         {
-            self.bytes_requested = self.bytes_requested.saturating_add(got.len);
+            self.bytes_requested = self.bytes_requested.saturating_add(got.len());
         }
         match pending {
             Pending::Header(range) => self.accept_header(range, bytes),
@@ -1788,7 +1787,7 @@ impl Reader {
             Pending::Imda { head, payload_end } => {
                 match crate::segments::IdentifiedMediaDataBox::parse_identification(bytes) {
                     Ok(identification) => {
-                        self.accept_imda(head.offset, payload_end, identification);
+                        self.accept_imda(head.offset(), payload_end, identification);
                         Ok(())
                     }
                     Err(err) => self.skip_faulty(crate::segments::IMDA, head, err),
@@ -1875,7 +1874,8 @@ impl Reader {
     /// walk resumes at `unit_end`, so the next segment is read from its first
     /// byte. A unit that ended on a box boundary produces no step.
     pub fn end_of_unit(&mut self, unit_end: u64) -> Result<()> {
-        let overrun = self.open_box.is_some_and(|range| range.end() > unit_end);
+        let ends_past = |range: &ByteRange| range.end().is_none_or(|end| end > unit_end);
+        let overrun = self.open_box.as_ref().is_some_and(ends_past);
         let samples_overrun =
             self.ready
                 .as_ref()
@@ -1885,16 +1885,16 @@ impl Reader {
                 });
         let truncated = overrun || samples_overrun;
         if truncated && !self.tolerated() {
-            let (start, end) = match self.open_box.filter(|range| range.end() > unit_end) {
-                Some(range) => (range.offset, range.end()),
-                None => (unit_end, unit_end),
+            let (start, len) = match self.open_box.filter(ends_past) {
+                Some(range) => (range.offset(), range.len()),
+                None => (unit_end, 0),
             };
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: usize::try_from(end.saturating_sub(start)).unwrap_or(usize::MAX),
-                    have: usize::try_from(unit_end.saturating_sub(start)).unwrap_or(usize::MAX),
-                    what: "top-level box body",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    usize::try_from(len).unwrap_or(usize::MAX),
+                    usize::try_from(unit_end.saturating_sub(start)).unwrap_or(usize::MAX),
+                    "top-level box body",
+                ),
             ));
         }
         if let Some(ready) = self.ready.take() {
@@ -1916,7 +1916,7 @@ impl Reader {
                     emitted: ready.emitted,
                 });
             } else {
-                self.last_fragment = Some((ready.info.moof.offset, samples));
+                self.last_fragment = Some((ready.info.moof.offset(), samples));
             }
         } else if let Some((offset, samples)) = self.last_fragment.take() {
             self.retime_after_cut(&samples, unit_end);
@@ -1928,7 +1928,7 @@ impl Reader {
                     .fragments
                     .front()
                     .map(|fragment| fragment.offset)
-                    .or_else(|| self.ready.as_ref().map(|ready| ready.info.moof.offset))
+                    .or_else(|| self.ready.as_ref().map(|ready| ready.info.moof.offset()))
                     .or_else(|| self.last_fragment.as_ref().map(|(offset, _)| *offset))
                     .unwrap_or(unit_end),
             });
@@ -2183,11 +2183,11 @@ impl Reader {
             };
             let mut damage = broadcast_core::damage::Damage::new(kind, severity, what)
                 .with_fourcc(defect.fourcc)
-                .for_track(info.track_id.value());
+                .with_track(info.track_id);
             if let Some(range) = table_range {
-                damage = damage.at_byte_range(broadcast_core::damage::ByteRange::new(
-                    range.offset,
-                    range.len,
+                damage = damage.with_byte_range(broadcast_core::range::ByteRange::new(
+                    range.offset(),
+                    range.len(),
                 ));
             }
             if dropped > 0 {
@@ -2343,10 +2343,7 @@ impl Reader {
                 track: request.track,
             });
         }
-        let range = ByteRange {
-            offset: total - MFRO_BOX_LEN,
-            len: MFRO_BOX_LEN,
-        };
+        let range = ByteRange::new(total - MFRO_BOX_LEN, MFRO_BOX_LEN);
         self.pending = Some(Pending::MfraTrailer(range));
         self.seek = Some(SeekRequest {
             phase: SeekPhase::Trailer,
@@ -2393,7 +2390,7 @@ impl Reader {
         }
         self.warn(Warning::UnrepresentableBox {
             box_type,
-            offset: range.offset,
+            offset: range.offset(),
             reason: crate::error::OpaqueReason::of(&err),
         });
         Ok(())
@@ -2424,7 +2421,7 @@ impl Reader {
         if self.tolerated() && !index.trailing().is_empty() {
             self.warn(Warning::TrailingBytes {
                 box_type: *b"sidx",
-                offset: range.offset,
+                offset: range.offset(),
                 carried: u64::try_from(index.trailing().len()).unwrap_or(u64::MAX),
             });
         }
@@ -2441,7 +2438,7 @@ impl Reader {
         if self.indexes.len() < self.config.limits.max_remembered_indexes {
             self.indexes.push(SegmentIndex {
                 index,
-                anchor: range.end(),
+                anchor: end_of(range)?,
             });
         }
         if self.seek_phase_scanning() {
@@ -2476,11 +2473,8 @@ impl Reader {
                 track: request.track,
             });
         }
-        let range = ByteRange {
-            offset: total - size,
-            len: size,
-        };
-        self.request(range.offset, range.len)?;
+        let range = ByteRange::new(total - size, size);
+        self.request(range.offset(), range.len())?;
         self.pending = Some(Pending::Mfra(range));
         self.seek = Some(SeekRequest {
             phase: SeekPhase::Mfra,
@@ -2496,7 +2490,7 @@ impl Reader {
         let mut notes = Vec::new();
         let parsed = {
             let mut sink =
-                crate::box_support::Notes::new(bytes, range.offset, self.tolerated(), &mut notes);
+                crate::box_support::Notes::new(bytes, range.offset(), self.tolerated(), &mut notes);
             crate::box_types::parse_box(bytes).and_then(|(header, _)| {
                 MovieFragmentRandomAccessBox::parse_body_notes(header.body, Some(&mut sink))
             })
@@ -2532,7 +2526,7 @@ impl Reader {
         let mut notes = Vec::new();
         let parsed = {
             let mut sink =
-                crate::box_support::Notes::new(bytes, range.offset, self.tolerated(), &mut notes);
+                crate::box_support::Notes::new(bytes, range.offset(), self.tolerated(), &mut notes);
             crate::box_types::parse_box(bytes).and_then(|(header, _)| {
                 MovieFragmentRandomAccessBox::parse_body_notes(header.body, Some(&mut sink))
             })
@@ -2711,7 +2705,7 @@ impl Reader {
             return Ok(Step::Damage(damage));
         }
         if let Some(pending) = self.pending {
-            return Ok(Step::Need(pending.range()));
+            return need_step(pending.range());
         }
         if self.done {
             return Ok(Step::Done);
@@ -2786,12 +2780,12 @@ impl Reader {
             let len = (end - scan.cursor).min(SCAN_WINDOW);
             let range = self.request(scan.cursor, len)?;
             self.pending = Some(Pending::Scan(range));
-            return Ok(Step::Need(range));
+            return need_step(range);
         }
         match self.next_header_range()? {
             Some(range) => {
                 self.pending = Some(Pending::Header(range));
-                Ok(Step::Need(range))
+                need_step(range)
             }
             None => {
                 if let Some(request) = self
@@ -2800,7 +2794,7 @@ impl Reader {
                 {
                     self.seek_via_mfra(request)?;
                     if let Some(pending) = self.pending {
-                        return Ok(Step::Need(pending.range()));
+                        return need_step(pending.range());
                     }
                 }
                 while !self.fragments.is_empty() {
@@ -2832,13 +2826,13 @@ impl Reader {
         if self.config.source == Source::ForwardOnly && offset < self.highest_requested {
             return Err(Error::MoovAfterMdatForwardOnly);
         }
-        let range = ByteRange { offset, len };
+        let range = ByteRange::new(offset, len);
         self.highest_requested = self.highest_requested.max(offset);
         Ok(range)
     }
 
     fn accept_header(&mut self, range: ByteRange, bytes: &[u8]) -> Result<()> {
-        let offset = range.offset;
+        let offset = range.offset();
         if bytes.len() < BOX_HEADER_MIN_SIZE {
             // The input ends inside a box header: the bytes cannot describe a
             // box, so the walk stops and reports the tail.
@@ -2855,11 +2849,11 @@ impl Reader {
                 return Ok(());
             }
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: BOX_HEADER_MIN_SIZE,
-                    have: bytes.len(),
-                    what: "top-level box header",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    BOX_HEADER_MIN_SIZE,
+                    bytes.len(),
+                    "top-level box header",
+                ),
             ));
         }
         let raw_size = broadcast_core::wire::Reader::at(bytes, 0).u32("top-level box size")?;
@@ -2878,13 +2872,13 @@ impl Reader {
             })
             .min(MAX_BOX_HEADER_BYTES);
         let supplied = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-        if supplied < required && range.len < required {
+        if supplied < required && range.len() < required {
             let len = match self.config.total_len {
                 Some(total) => total.saturating_sub(offset).min(required),
                 None => required,
             };
-            if len > range.len {
-                self.pending = Some(Pending::Header(ByteRange { offset, len }));
+            if len > range.len() {
+                self.pending = Some(Pending::Header(ByteRange::new(offset, len)));
                 return Ok(());
             }
         }
@@ -2958,15 +2952,15 @@ impl Reader {
                 return self.begin_scan(offset);
             } else {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: usize::try_from(size).unwrap_or(usize::MAX),
-                        have: usize::try_from(total.saturating_sub(offset)).unwrap_or(usize::MAX),
-                        what: "top-level box body",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        usize::try_from(size).unwrap_or(usize::MAX),
+                        usize::try_from(total.saturating_sub(offset)).unwrap_or(usize::MAX),
+                        "top-level box body",
+                    ),
                 ));
             }
         }
-        self.open_box = Some(ByteRange { offset, len: size });
+        self.open_box = Some(ByteRange::new(offset, size));
         if header.box_type.is(b"ftyp") {
             if size > self.config.limits.max_moov_bytes {
                 return Err(Error::limit_exceeded(
@@ -2975,7 +2969,7 @@ impl Reader {
                     size,
                 ));
             }
-            let range = ByteRange { offset, len: size };
+            let range = ByteRange::new(offset, size);
             self.request(offset, size)?;
             self.pending = Some(Pending::Ftyp(range));
             self.pos = end;
@@ -2992,7 +2986,7 @@ impl Reader {
                     size,
                 ));
             }
-            let range = ByteRange { offset, len: size };
+            let range = ByteRange::new(offset, size);
             self.request(offset, size)?;
             self.pending = Some(Pending::Moov(range));
             self.pos = end;
@@ -3006,7 +3000,7 @@ impl Reader {
                     size,
                 ));
             }
-            let index = ByteRange { offset, len: size };
+            let index = ByteRange::new(offset, size);
             self.request(offset, size)?;
             self.pending = Some(Pending::Subsegment(index));
             self.pos = end;
@@ -3020,7 +3014,7 @@ impl Reader {
                     size,
                 ));
             }
-            let index = ByteRange { offset, len: size };
+            let index = ByteRange::new(offset, size);
             self.request(offset, size)?;
             self.pending = Some(Pending::Index(index));
             self.pos = end;
@@ -3048,7 +3042,7 @@ impl Reader {
             }
             let limit = self.config.limits.max_fragment_bytes;
             let held: u64 = self.fragments.iter().fold(0u64, |total, fragment| {
-                total.saturating_add(fragment.range.len)
+                total.saturating_add(fragment.range.len())
             });
             if held.saturating_add(size) > limit {
                 return Err(Error::limit_exceeded(
@@ -3057,7 +3051,7 @@ impl Reader {
                     held.saturating_add(size),
                 ));
             }
-            let fragment = ByteRange { offset, len: size };
+            let fragment = ByteRange::new(offset, size);
             self.request(offset, size)?;
             self.pending = Some(Pending::Moof(fragment));
             self.saw_moof = true;
@@ -3087,7 +3081,7 @@ impl Reader {
             self.saw_file_meta = true;
         }
         if header.box_type.is(b"mfra") && size <= self.config.limits.max_metadata_item_bytes {
-            let range = ByteRange { offset, len: size };
+            let range = ByteRange::new(offset, size);
             self.request(offset, size)?;
             self.pos = end;
             self.pending = Some(Pending::MfraForm(range));
@@ -3107,12 +3101,11 @@ impl Reader {
             self.last_mdat = Some(MdatRange::new(payload, end));
             self.remember_mdat(MdatRange::new(payload, end));
             self.push_mdat_range(MdatRange::new(payload, end))?;
-            let head = ByteRange {
+            let head = ByteRange::new(
                 offset,
-                len: ((header.header_size() + crate::segments::IMDA_IDENTIFIER_LEN) as u64)
-                    .min(size),
-            };
-            self.request(offset, head.len)?;
+                ((header.header_size() + crate::segments::IMDA_IDENTIFIER_LEN) as u64).min(size),
+            );
+            self.request(offset, head.len())?;
             self.pos = end;
             self.pending = Some(Pending::Imda {
                 head,
@@ -3138,7 +3131,7 @@ impl Reader {
             && carried_top_level(&header.box_type.0)
             && (self.config.limits.max_carried_box_bytes > 0 || typed_top_level(&header.box_type.0))
         {
-            let range = ByteRange { offset, len: size };
+            let range = ByteRange::new(offset, size);
             self.pending = Some(Pending::TopLevel(range));
         }
         Ok(())
@@ -3227,10 +3220,7 @@ impl Reader {
         let start = head_offset.saturating_add(payload_offset as u64);
         self.identified_media.push(IdentifiedMediaData {
             identifier,
-            payload: ByteRange {
-                offset: start,
-                len: payload_end.saturating_sub(start),
-            },
+            payload: ByteRange::new(start, payload_end.saturating_sub(start)),
         });
     }
 
@@ -3264,7 +3254,7 @@ impl Reader {
             if window.len() < BOX_HEADER_MIN_SIZE {
                 break;
             }
-            let candidate = u64::try_from(position).unwrap_or(u64::MAX) + range.offset;
+            let candidate = u64::try_from(position).unwrap_or(u64::MAX) + range.offset();
             let fourcc: [u8; BOX_TYPE_SIZE] = window[BOX_TYPE_OFFSET..BOX_HEADER_MIN_SIZE]
                 .try_into()
                 .unwrap_or([0u8; BOX_TYPE_SIZE]);
@@ -3302,11 +3292,10 @@ impl Reader {
             self.pos = candidate;
             return Ok(());
         }
-        let next = range
-            .end()
-            .saturating_sub(u64::try_from(BOX_HEADER_MIN_SIZE - 1).unwrap_or(0));
+        let next =
+            end_of(range)?.saturating_sub(u64::try_from(BOX_HEADER_MIN_SIZE - 1).unwrap_or(0));
         self.scan = Some(Scan {
-            cursor: next.max(range.offset.saturating_add(1)),
+            cursor: next.max(range.offset().saturating_add(1)),
             ..scan
         });
         Ok(())
@@ -3350,7 +3339,7 @@ impl Reader {
             }
             self.warn(Warning::CarryBudgetExceeded {
                 box_type: item.four_cc(),
-                offset: range.offset,
+                offset: range.offset(),
                 size,
             });
             return Ok(());
@@ -3388,7 +3377,7 @@ impl Reader {
         let tolerate = self.tolerated();
         let mut notes = Vec::new();
         let offset = match self.fragments.back() {
-            Some(fragment) => fragment.range.offset,
+            Some(fragment) => fragment.range.offset(),
             None => {
                 return Err(Error::InvalidInput(
                     "moof supplied with no fragment pending",
@@ -3481,7 +3470,7 @@ impl Reader {
         // read from them unchanged, so a clean file re-emits byte for byte.
         let mut repaired = Vec::new();
         let mut notes = Vec::new();
-        let mut movie = match self.parse_moov(bytes, range.offset, &mut notes) {
+        let mut movie = match self.parse_moov(bytes, range.offset(), &mut notes) {
             Ok(movie) => movie,
             Err(err) if self.tolerated() => {
                 // A structural fault the raw bytes state: clamp the overruns
@@ -3489,19 +3478,19 @@ impl Reader {
                 // that. The reports say which boxes were repaired.
                 repaired.extend_from_slice(bytes);
                 let before_repair = self.warnings.len();
-                sanitize_moov(&mut repaired, range.offset, &mut self.warnings);
+                sanitize_moov(&mut repaired, range.offset(), &mut self.warnings);
                 let declared_past_input =
-                    BoxHeader::parse(bytes).is_ok_and(|header| header.size > range.len);
+                    BoxHeader::parse(bytes).is_ok_and(|header| header.size > range.len());
                 let clamped = declared_past_input
                     || self.warnings[before_repair..].iter().any(|warning| {
                         matches!(
                             warning,
                             Warning::ClampedBox { box_type, offset }
-                                if *box_type == *b"moov" && *offset == range.offset
+                                if *box_type == *b"moov" && *offset == range.offset()
                         )
                     });
                 let mut retry = Vec::new();
-                match self.parse_moov(&repaired, range.offset, &mut retry) {
+                match self.parse_moov(&repaired, range.offset(), &mut retry) {
                     Ok(movie) => {
                         notes = retry;
                         movie
@@ -3538,8 +3527,8 @@ impl Reader {
                         .ok()
                         .flatten()
                 })
-                .and_then(|mvhd| range_in(source, mvhd, range.offset))
-                .map_or(range.offset, |located| located.offset);
+                .and_then(|mvhd| range_in(source, mvhd, range.offset()))
+                .map_or(range.offset(), |located| located.offset());
             self.warn(Warning::ZeroMovieTimescale { offset });
         }
         let unreadable_tracks = movie.opaque.iter().any(|child| child.box_type == TRAK);
@@ -3564,7 +3553,7 @@ impl Reader {
             // A track whose own description, sample entries or sample table
             // cannot be read costs that track: it is reported and the others
             // still play.
-            let built = raw_stsd_entries(source, index, &self.config.limits, range.offset)
+            let built = raw_stsd_entries(source, index, &self.config.limits, range.offset())
                 .and_then(|raw| {
                     self.check_opaque_stsd(trak, &raw)?;
                     self.check_wave_esds(trak, &raw)?;
@@ -3578,16 +3567,16 @@ impl Reader {
                 Ok(built) => built,
                 // A caller's cap binds in every mode.
                 Err(err) if self.tolerated() && !matches!(err, Error::LimitExceeded(_)) => {
-                    let located = stbl_range(source, index, &self.config.limits, range.offset)
-                        .or_else(|| trak_range(source, index, &self.config.limits, range.offset));
-                    let mut report = track_dropped(located.map_or(0, |range| range.offset));
+                    let located = stbl_range(source, index, &self.config.limits, range.offset())
+                        .or_else(|| trak_range(source, index, &self.config.limits, range.offset()));
+                    let mut report = track_dropped(located.map_or(0, |range| range.offset()));
                     if let (Some(range), Some(tkhd)) = (located, Some(&trak.tkhd)) {
                         report = report
-                            .at_byte_range(broadcast_core::damage::ByteRange::new(
-                                range.offset,
-                                range.len,
+                            .with_byte_range(broadcast_core::range::ByteRange::new(
+                                range.offset(),
+                                range.len(),
                             ))
-                            .for_track(tkhd.track_id.value());
+                            .with_track(tkhd.track_id);
                     }
                     self.reports.push_back(report);
                     dropped_tracks.push(index);
@@ -3611,22 +3600,24 @@ impl Reader {
             let external = bases.contains(&DataReferenceBase::External);
             if uses_unknown_data_entry(trak, &info.entries) {
                 let mut report = unknown_data_entry(info.track_id);
-                if let Some(located) = dref_range(source, index, &self.config.limits, range.offset)
+                if let Some(located) =
+                    dref_range(source, index, &self.config.limits, range.offset())
                 {
-                    report = report.at_byte_range(broadcast_core::damage::ByteRange::new(
-                        located.offset,
-                        located.len,
+                    report = report.with_byte_range(broadcast_core::range::ByteRange::new(
+                        located.offset(),
+                        located.len(),
                     ));
                 }
                 self.reports.push_back(report);
             }
             if external {
                 let mut report = external_data(info.track_id);
-                if let Some(located) = dref_range(source, index, &self.config.limits, range.offset)
+                if let Some(located) =
+                    dref_range(source, index, &self.config.limits, range.offset())
                 {
-                    report = report.at_byte_range(broadcast_core::damage::ByteRange::new(
-                        located.offset,
-                        located.len,
+                    report = report.with_byte_range(broadcast_core::range::ByteRange::new(
+                        located.offset(),
+                        located.len(),
                     ));
                 }
                 self.reports.push_back(report);
@@ -3643,7 +3634,7 @@ impl Reader {
                     crate::sample_table::AuxInput::new(crypto.default_iv_size())
                         .with_track_senc(crate::sample_table::track_senc(trak))
                 });
-                let table_range = stbl_range(source, index, &self.config.limits, range.offset);
+                let table_range = stbl_range(source, index, &self.config.limits, range.offset());
                 let (state, defects) = if self.tolerated() {
                     CursorState::tolerant(
                         stbl,
@@ -3674,7 +3665,7 @@ impl Reader {
                 }
             }
             let table_range = if sample_table(trak).is_some() {
-                stbl_range(source, index, &self.config.limits, range.offset)
+                stbl_range(source, index, &self.config.limits, range.offset())
             } else {
                 None
             };
@@ -4047,7 +4038,7 @@ impl Reader {
             }
         }
         let ready = self.ready.take()?;
-        self.last_fragment = Some((ready.info.moof.offset, ready.samples));
+        self.last_fragment = Some((ready.info.moof.offset(), ready.samples));
         None
     }
 
@@ -4289,11 +4280,11 @@ fn fragment_aux(
     let data = &senc.data;
     if data.len() < FULLBOX_EXTRA_SIZE {
         return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: FULLBOX_EXTRA_SIZE,
-                have: data.len(),
-                what: "senc header",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                FULLBOX_EXTRA_SIZE,
+                data.len(),
+                "senc header",
+            ),
         ));
     }
     let flags = broadcast_core::wire::Reader::at(data, 0).u32("senc version and flags")?
@@ -4599,10 +4590,10 @@ fn trak_range(
     let trak = nth_child(movie.body, b"trak", track_index, TRAK_DEPTH, limits).ok()??;
     let base = moov.as_ptr() as usize;
     let delta = (trak.as_ptr() as usize).checked_sub(base)?;
-    Some(ByteRange {
-        offset: base_offset.saturating_add(u64::try_from(delta).unwrap_or(u64::MAX)),
-        len: u64::try_from(trak.len()).unwrap_or(u64::MAX),
-    })
+    Some(ByteRange::new(
+        base_offset.saturating_add(u64::try_from(delta).unwrap_or(u64::MAX)),
+        u64::try_from(trak.len()).unwrap_or(u64::MAX),
+    ))
 }
 
 /// The byte range of one track's `stbl` box, for a report that names it.
@@ -4637,10 +4628,10 @@ fn dref_range(
 fn range_in(moov: &[u8], inner: &[u8], base_offset: u64) -> Option<ByteRange> {
     let base = moov.as_ptr() as usize;
     let delta = (inner.as_ptr() as usize).checked_sub(base)?;
-    Some(ByteRange {
-        offset: base_offset.saturating_add(u64::try_from(delta).unwrap_or(u64::MAX)),
-        len: u64::try_from(inner.len()).unwrap_or(u64::MAX),
-    })
+    Some(ByteRange::new(
+        base_offset.saturating_add(u64::try_from(delta).unwrap_or(u64::MAX)),
+        u64::try_from(inner.len()).unwrap_or(u64::MAX),
+    ))
 }
 
 fn raw_stsd_entries(

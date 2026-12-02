@@ -24,11 +24,9 @@ pub(crate) fn read_reserved(
 ) -> Result<()> {
     let found = r.read_bits(width, "found").ctx(field)?;
     if found != expected {
-        return Err(Error::ReservedBits(broadcast_core::error::ReservedBits {
-            field,
-            expected,
-            found,
-        }));
+        return Err(Error::ReservedBits(
+            broadcast_core::error::ReservedBits::new(field, expected, found),
+        ));
     }
     Ok(())
 }
@@ -79,20 +77,24 @@ pub(crate) fn write_align_bits(
         return if align_bits == 0 {
             Ok(())
         } else {
-            Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field,
-                value: u64::from(align_bits),
-                reason: "no padding bits are needed here, but align_bits is nonzero",
-            }))
+            Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    field,
+                    u64::from(align_bits),
+                    "no padding bits are needed here, but align_bits is nonzero",
+                ),
+            ))
         };
     }
     let max = (1u16 << pad) - 1;
     if u16::from(align_bits) > max {
-        return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-            field,
-            value: u64::from(align_bits),
-            reason: "does not fit in the number of padding bits needed here",
-        }));
+        return Err(Error::InvalidValue(
+            broadcast_core::error::InvalidValue::new(
+                field,
+                u64::from(align_bits),
+                "does not fit in the number of padding bits needed here",
+            ),
+        ));
     }
     w.write_bits(u64::from(align_bits), pad as u32, field)
         .ctx(field)
@@ -104,11 +106,13 @@ pub(crate) fn write_align_bits(
 pub(crate) fn expect_fully_consumed(r: &BitReader<'_>, what: &'static str) -> Result<()> {
     let remaining = r.bits_remaining();
     if remaining != 0 {
-        return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-            field: what,
-            value: remaining as u64,
-            reason: "trailing unparsed bits remain in the element body",
-        }));
+        return Err(Error::InvalidValue(
+            broadcast_core::error::InvalidValue::new(
+                what,
+                remaining as u64,
+                "trailing unparsed bits remain in the element body",
+            ),
+        ));
     }
     Ok(())
 }

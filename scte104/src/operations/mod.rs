@@ -62,11 +62,11 @@ pub(crate) fn be<const N: usize>(bytes: &[u8], offset: usize) -> Result<[u8; N]>
         .and_then(|s| s.first_chunk::<N>())
         .copied()
         .ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: offset + N,
-                have: bytes.len(),
-                what: "fixed-width big-endian field",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                offset + N,
+                bytes.len(),
+                "fixed-width big-endian field",
+            ),
         ))
 }
 
@@ -116,11 +116,7 @@ pub(crate) fn parse_provider_avail_ids(
 ) -> Result<Vec<u32>> {
     let Some(&count) = bytes.first() else {
         return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1,
-                have: 0,
-                what: what_count,
-            },
+            broadcast_core::error::BufferTooShort::new(1, 0, what_count),
         ));
     };
     let count = usize::from(count);
@@ -440,11 +436,7 @@ impl Serialize for InjectResponse {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         if buf.is_empty() {
             return Err(Error::OutputBufferTooSmall(
-                broadcast_core::error::OutputBufferTooSmall {
-                    need: 1,
-                    have: 0,
-                    what: "InjectResponse",
-                },
+                broadcast_core::error::OutputBufferTooSmall::new(1, 0, "InjectResponse"),
             ));
         }
         buf[0] = self.message_number;

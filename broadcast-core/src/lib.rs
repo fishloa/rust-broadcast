@@ -1,28 +1,28 @@
 //! The frozen wire-format contract shared by every rust-broadcast crate.
 //!
 //! This crate holds only settled, low-level pieces that do not change as the
-//! DVB/MPEG format crates grow: the symmetric [`Parse`] / [`Serialize`]
-//! traits, checked field-width helpers ([`len`]), MSB-first bit I/O
-//! ([`bits`]), the shared error kinds ([`error`]), typed reserved-bit fields
-//! ([`reserved`]), the media [`timescale`](mod@timescale) codec, the
-//! container-independent CENC scheme identity ([`cenc`]), the big-endian
-//! wire field readers ([`wire`]), the streaming-stage contract ([`stage`]:
-//! [`Stage`](stage::Stage), [`Demand`](stage::Demand) and the monotonic
+//! DVB/MPEG format crates grow: the symmetric [`Parse`] / [`ParsePrefix`] /
+//! [`Serialize`] traits, checked field-width helpers ([`len`]), MSB-first bit
+//! I/O ([`bits`]), the shared error kinds ([`error`]), typed reserved-bit
+//! fields ([`reserved`]), the media [`timescale`](mod@timescale) codec, the
+//! container-independent CENC scheme identity ([`cenc`]), the checked wire
+//! field cursors ([`wire`]), the track identity ([`ids`]) and byte range
+//! ([`range`]) that cross crates, the damage report ([`damage`]), the
+//! streaming-stage contract ([`stage`]: [`Stage`](stage::Stage),
+//! [`Demand`](stage::Demand) and the nanosecond monotonic
 //! [`Instant`](stage::Instant) it is driven on) and the decimal time-unit
-//! ratios ([`units`]). Everything here is `#![no_std]` + `alloc` and depends
-//! on nothing but an optional `serde` derive (`std` adds only
-//! `Instant::from_instant`).
+//! ratios ([`units`]). Everything here is `no_std` + `alloc` and depends on
+//! nothing but an optional `serde` derive (`std` adds only
+//! `Instant::from_instant`). The root re-exports the three traits and nothing
+//! else.
 //!
-//! The API of this crate is **meant to be frozen**: it is the stable floor
-//! that the wire-format crates build on, so they can add formats without a
-//! breaking change here rippling up through all of them. Additions are still
-//! possible (the crate reaches `1.0` before it is published), but a change to
-//! a name or signature already here is a deliberate, reviewed event — the
-//! `core_api_pin` workspace guard fails on any un-reviewed addition or
-//! removal.
-//!
-//! This crate used to be part of `broadcast-common`; the modules now live here
-//! and `broadcast-common` re-exports nothing from them.
+//! The API of this crate is **meant to be frozen** at `1.0`: it is the stable
+//! floor that the wire-format crates build on, so they can add formats
+//! without a breaking change here rippling up through all of them. The
+//! `core_api_pin` workspace guard records every item's signature, trait
+//! items, derives, `impl` headers and the exported macros' expansions, and
+//! fails on any un-reviewed change. `Display` text is diagnostic and not part
+//! of that promise.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -37,7 +37,9 @@ pub mod bits;
 pub mod cenc;
 pub mod damage;
 pub mod error;
+pub mod ids;
 pub mod len;
+pub mod range;
 pub mod reserved;
 pub mod stage;
 pub mod timescale;
@@ -45,7 +47,6 @@ pub mod traits;
 pub mod units;
 pub mod wire;
 
-pub use cenc::CencScheme;
 pub use traits::{Parse, ParsePrefix, Serialize};
 
 /// Generate a [`core::fmt::Display`] impl for a spec/field enum that delegates

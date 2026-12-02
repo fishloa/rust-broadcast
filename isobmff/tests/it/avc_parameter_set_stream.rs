@@ -8,7 +8,8 @@
 //! parameter set sample is made of that record's own SPS and PPS.
 //!
 //! Spec input: `private/specs-verified/mpeg/isobmff/iso-iec-14496-15-2017-avc-hevc-config.md`.
-use isobmff::{Error, TrackId};
+use broadcast_core::ids::TrackId;
+use isobmff::Error;
 
 use broadcast_core::error::InvalidValue;
 use broadcast_core::{Parse, Serialize};

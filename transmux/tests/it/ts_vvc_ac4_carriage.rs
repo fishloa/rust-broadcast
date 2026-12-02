@@ -12,10 +12,10 @@ use crate::ts_mux_stage;
 use crate::ts_psi::{TS, first_section, parse_pat, payload_offset, pid_of, pusi_of};
 use broadcast_bitstream::ac4_syncframe::{build_syncframe, split_syncframes};
 use broadcast_bitstream::annexb::iter_length_prefixed_nals;
+use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
 use isobmff::ac4::Ac4SpecificBox;
 use test_harness::collect::{CollectMode, Collected as Media, CollectedTrack as Track};
-use transmux::TrackId;
 use transmux::pipeline::{CodecConfig, Sample, TrackSpec};
 
 const VVC_AUD: u8 = 20;

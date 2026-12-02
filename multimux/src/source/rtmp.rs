@@ -140,13 +140,13 @@ use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 
+#[cfg(test)]
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{self, Demand, Stage};
 use rtmp_runtime::io::{AcceptedRtmpConnection, AsyncRtmpServer, RtmpConnection, RtmpServerConfig};
 use rtmp_runtime::server::ServerEvent;
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
 use tokio::task::JoinSet;
-#[cfg(test)]
-use transmux::TrackId;
 #[cfg(test)]
 use transmux::pipeline::{Sample, TrackSpec};
 use transmux::{DemuxEvent, StreamingFlvDemux};
@@ -740,7 +740,9 @@ impl Stage for RtmpIngestSession {
     }
 
     fn demand(&self) -> Demand {
-        Demand::new(crate::source::INGEST_DEMAND_BYTES)
+        Demand::Next {
+            hint: crate::source::INGEST_DEMAND_BYTES,
+        }
     }
 }
 

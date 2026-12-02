@@ -185,11 +185,13 @@ impl ClutEntry {
         // The flags byte's reserved bits are `[4:1]` only; a stray bit there
         // would corrupt a flag (#1108/DS-O2 class).
         if self.reserved_flags & !RESERVED_FLAGS_MASK != 0 {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "CLUT_entry.reserved",
-                value: u64::from(self.reserved_flags),
-                reason: "reserved bits must lie in bits [4:1] of the flags byte",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "CLUT_entry.reserved",
+                    u64::from(self.reserved_flags),
+                    "reserved bits must lie in bits [4:1] of the flags byte",
+                ),
+            ));
         }
         // Reduced-range entries pack Y(6) Cr(4) Cb(4) T(2) into two bytes
         // (Table 16); a wider value would shift into its neighbour's bits
@@ -202,11 +204,13 @@ impl ClutEntry {
                 ("CLUT_entry T_value", self.t_value, REDUCED_T_MAX),
             ];
             if let Some((field, value, _)) = components.into_iter().find(|&(_, v, max)| v > max) {
-                return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                    field,
-                    value: u64::from(value),
-                    reason: "reduced-range entry needs Y<=63, Cr<=15, Cb<=15, T<=3",
-                }));
+                return Err(Error::InvalidValue(
+                    broadcast_core::error::InvalidValue::new(
+                        field,
+                        u64::from(value),
+                        "reduced-range entry needs Y<=63, Cr<=15, Cb<=15, T<=3",
+                    ),
+                ));
             }
         }
         buf[CLUT_ID_OFFSET] = self.clut_entry_id;
@@ -327,11 +331,11 @@ impl<'a> Parse<'a> for ClutDefinitionSegment {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, HEADER_LEN + FIXED_LEN, "CLUT_definition_segment")?;
         if bytes[0] != crate::pes_data_field::SYNC_BYTE {
-            return Err(Error::InvalidSync(broadcast_core::error::InvalidSync {
-                what: "sync_byte",
-                expected: u32::from(crate::pes_data_field::SYNC_BYTE),
-                found: u32::from(bytes[0]),
-            }));
+            return Err(Error::InvalidSync(broadcast_core::error::InvalidSync::new(
+                "sync_byte",
+                u32::from(crate::pes_data_field::SYNC_BYTE),
+                u32::from(bytes[0]),
+            )));
         }
         if bytes[SEGMENT_TYPE_OFFSET] != SEGMENT_TYPE {
             return Err(Error::UnknownSegmentType(bytes[SEGMENT_TYPE_OFFSET]));

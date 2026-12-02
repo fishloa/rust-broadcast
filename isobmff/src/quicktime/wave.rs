@@ -75,11 +75,11 @@ impl WaveAtom {
                     let payload = item.payload();
                     if payload.len() < BOX_TYPE_SIZE {
                         return Err(Error::BufferTooShort(
-                            broadcast_core::error::BufferTooShort {
-                                need: BOX_TYPE_SIZE,
-                                have: payload.len(),
-                                what: "wave frma format",
-                            },
+                            broadcast_core::error::BufferTooShort::new(
+                                BOX_TYPE_SIZE,
+                                payload.len(),
+                                "wave frma format",
+                            ),
                         ));
                     }
                     format.copy_from_slice(&payload[..BOX_TYPE_SIZE]);

@@ -43,6 +43,7 @@ fn assert_truncations_rejected<'a, T: Parse<'a, Error = Error> + core::fmt::Debu
                 need,
                 have: got,
                 what: w,
+                ..
             })) => {
                 assert_eq!(
                     (need, got, w),
@@ -101,11 +102,7 @@ fn inject_response_wire_round_trip_and_truncation() {
     assert_eq!(
         InjectResponse::parse(&[]),
         Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1,
-                have: 0,
-                what: "inject_response message_number",
-            }
+            broadcast_core::error::BufferTooShort::new(1, 0, "inject_response message_number")
         ))
     );
     assert_short_buffers(&op);
@@ -174,10 +171,8 @@ fn a_multiple_operation_message_with_wrong_reserved_bits_is_rejected() {
     let bytes = [0u8; 16];
     assert_eq!(
         scte104::MultipleOperationMessage::parse(&bytes).unwrap_err(),
-        scte104::Error::ReservedBits(broadcast_core::error::ReservedBits {
-            field: "reserved",
-            expected: 0xFFFF,
-            found: 0,
-        })
+        scte104::Error::ReservedBits(broadcast_core::error::ReservedBits::new(
+            "reserved", 0xFFFF, 0
+        ))
     );
 }

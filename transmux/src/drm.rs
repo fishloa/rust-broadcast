@@ -387,11 +387,11 @@ pub fn fairplay_pssh(skd_uri: &str) -> ProtectionSystemSpecificHeaderBox {
 pub fn playready_kid_value_decode(value: &str) -> Result<[u8; KEY_ID_LEN]> {
     let bytes = base64_decode(value)?;
     if bytes.len() != KEY_ID_LEN {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: "playready KID VALUE",
-            value: bytes.len() as u64,
-            reason: "expected 16 decoded bytes",
-        }));
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "playready KID VALUE",
+            bytes.len() as u64,
+            "expected 16 decoded bytes",
+        )));
     }
     let mut out = [0u8; KEY_ID_LEN];
     out.copy_from_slice(&bytes);

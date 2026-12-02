@@ -129,7 +129,7 @@ fn track_setup(t: &TrackSpec) -> Result<isobmff::writer::TrackSetup> {
         tkhd_h,
     } = stsd::track_media(t)?;
     let mut setup = isobmff::writer::TrackSetup::new(
-        isobmff::TrackId::new(t.track_id.value()),
+        broadcast_core::ids::TrackId::new(t.track_id.value()),
         kind.handler_type(),
         kind.handler_name(),
         t.timescale,
@@ -163,7 +163,7 @@ fn mp4_data_track_setup(
             "MP4 data track sample entry is shorter than its box header",
         ))?;
     Ok(isobmff::writer::TrackSetup::new(
-        isobmff::TrackId::new(t.track_id.value()),
+        broadcast_core::ids::TrackId::new(t.track_id.value()),
         handler,
         DATA_HANDLER_NAME.to_vec(),
         t.timescale,
@@ -767,7 +767,7 @@ pub(crate) fn build_chunk(
         .iter()
         .enumerate()
         .map(|(i, ft)| isobmff::writer::FragmentTrack {
-            track_id: isobmff::TrackId::new(ft.track_id.value()),
+            track_id: broadcast_core::ids::TrackId::new(ft.track_id.value()),
             base_decode_time: ft.base_media_decode_time,
             samples: &sample_sets[i],
             trex: Default::default(),

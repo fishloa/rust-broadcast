@@ -15,9 +15,10 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use broadcast_core::ids::TrackId;
 use test_harness::collect::Collected as Media;
 use test_harness::collect::{CollectMode, media_from_mp4};
-use transmux::{InputDegradation, TrackId};
+use transmux::InputDegradation;
 
 /// Fixtures the walk must compare (a checkout with no usable files fails
 /// rather than passing vacuously).

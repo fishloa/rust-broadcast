@@ -97,7 +97,7 @@ pub fn record_into(root: std::path::PathBuf) -> Fmp4Recording {
     let video = sources.remove(0);
     let audio = sources.remove(0);
     let mut extra = audio.spec.clone();
-    extra.track_id = transmux::TrackId::new(99);
+    extra.track_id = broadcast_core::ids::TrackId::new(99);
 
     let trunk: Arc<Trunk> = Trunk::new(trunk_config());
     let writer = trunk.writer().expect("writer");

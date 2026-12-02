@@ -39,20 +39,20 @@ impl<'a> Parse<'a> for AvailDescriptor {
         let (identifier, body) = header::descriptor_body(bytes, TAG, "avail_descriptor")?;
         if body.len() < PROVIDER_AVAIL_ID_LEN {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: HEADER_LEN + PROVIDER_AVAIL_ID_LEN,
-                    have: bytes.len(),
-                    what: "avail_descriptor provider_avail_id",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    HEADER_LEN + PROVIDER_AVAIL_ID_LEN,
+                    bytes.len(),
+                    "avail_descriptor provider_avail_id",
+                ),
             ));
         }
         let provider_avail_id =
             u32::from_be_bytes(*body.first_chunk::<PROVIDER_AVAIL_ID_LEN>().ok_or(
-                Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-                    need: HEADER_LEN + PROVIDER_AVAIL_ID_LEN,
-                    have: bytes.len(),
-                    what: "avail_descriptor provider_avail_id",
-                }),
+                Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+                    HEADER_LEN + PROVIDER_AVAIL_ID_LEN,
+                    bytes.len(),
+                    "avail_descriptor provider_avail_id",
+                )),
             )?);
         Ok(Self {
             identifier,

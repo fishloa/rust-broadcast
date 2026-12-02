@@ -29,10 +29,10 @@ fuzz_target!(|data: &[u8]| {
     for _ in 0..MAX_STEPS {
         match reader.step() {
             Ok(ItemStep::Need(range)) => {
-                let start = usize::try_from(range.offset).unwrap_or(usize::MAX);
-                let end = usize::try_from(range.end()).unwrap_or(usize::MAX);
+                let start = usize::try_from(range.offset()).unwrap_or(usize::MAX);
+                let end = usize::try_from(range.end().expect("range end")).unwrap_or(usize::MAX);
                 if reader
-                    .supply(range.offset, data.get(start..end).unwrap_or(&[]))
+                    .supply(range.offset(), data.get(start..end).unwrap_or(&[]))
                     .is_err()
                 {
                     break;
@@ -45,7 +45,7 @@ fuzz_target!(|data: &[u8]| {
                 for item in image.items() {
                     assert!(item.data_len() <= limits.max_metadata_item_bytes);
                     assert!(item.data_ranges().len() as u64 <= limits.max_item_ranges);
-                    let held: u64 = item.data_ranges().iter().map(|range| range.len).sum();
+                    let held: u64 = item.data_ranges().iter().map(|range| range.len()).sum();
                     assert!(held <= limits.max_metadata_item_bytes);
                 }
                 // What the reader accepts, it re-emits byte for byte. A model
@@ -74,8 +74,8 @@ fn apply_plan(image: &isobmff::item_reader::StillImage, data: &[u8]) -> Option<V
         match op {
             isobmff::item_reader::ReemitOp::Bytes(bytes) => out.extend_from_slice(&bytes),
             isobmff::item_reader::ReemitOp::Copy(range) => {
-                let start = usize::try_from(range.offset).ok()?;
-                let end = start.checked_add(usize::try_from(range.len).ok()?)?;
+                let start = usize::try_from(range.offset()).ok()?;
+                let end = start.checked_add(usize::try_from(range.len()).ok()?)?;
                 out.extend_from_slice(data.get(start..end)?);
             }
             _ => return None,

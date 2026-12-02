@@ -31,13 +31,13 @@ fuzz_target!(|data: &[u8]| {
             loop {
                 match reader.step() {
                     Ok(Step::Need(range)) => {
-                        if range.offset > len {
+                        if range.offset() > len {
                             break;
                         }
-                        let want = range.len.min(chunk as u64).min(len - range.offset);
-                        let start = range.offset as usize;
+                        let want = range.len().min(chunk as u64).min(len - range.offset());
+                        let start = range.offset() as usize;
                         let end = start + want as usize;
-                        if reader.supply(range.offset, &data[start..end]).is_err() {
+                        if reader.supply(range.offset(), &data[start..end]).is_err() {
                             break;
                         }
                     }

@@ -44,45 +44,25 @@ fn u48_widens_the_six_bytes() {
 fn a_short_slice_reports_need_and_have() {
     assert_eq!(
         Reader::at(&[0u8; 1], 0).u16("t").unwrap_err(),
-        BufferTooShort {
-            need: 2,
-            have: 1,
-            what: "t",
-        }
+        BufferTooShort::new(2, 1, "t")
     );
     assert_eq!(
         Reader::at(&[0u8; 3], 0).u32("t").unwrap_err(),
-        BufferTooShort {
-            need: 4,
-            have: 3,
-            what: "t",
-        }
+        BufferTooShort::new(4, 3, "t")
     );
     assert_eq!(
         Reader::at(&[0u8; 7], 0).u64("t").unwrap_err(),
-        BufferTooShort {
-            need: 8,
-            have: 7,
-            what: "t",
-        }
+        BufferTooShort::new(8, 7, "t")
     );
 
     // A hostile cursor saturates rather than wrapping.
     assert_eq!(
         Reader::at(&[0u8; 8], usize::MAX).u64("t").unwrap_err(),
-        BufferTooShort {
-            need: usize::MAX,
-            have: 8,
-            what: "t",
-        }
+        BufferTooShort::new(usize::MAX, 8, "t")
     );
 
     assert_eq!(
         Reader::new(&[]).u8("t").unwrap_err(),
-        BufferTooShort {
-            need: 1,
-            have: 0,
-            what: "t",
-        }
+        BufferTooShort::new(1, 0, "t")
     );
 }

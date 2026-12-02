@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
+- `Error::FieldOverflow` is new (a bit-field value wider than its field).
 - `rtcp::RtcpPacket` gains `TransportFeedback(TransportFeedback)` and `RtcpPacketType` gains `TransportFeedback`: an RTPFB packet (PT 205) is typed instead of `RtcpPacket::Unknown`, with Generic NACK as `TransportFeedback::GenericNack` and any other `FMT` as `OtherFeedback` (typed header, opaque feedback control information).
 - `RtcpPacket::Unknown` is the verbatim variant for any `PT`: serializing one with PT 200-204 is no longer refused.
 - `CompoundPacket::parse` is lenient: a sub-packet whose body is malformed stays in place as `RtcpPacket::Unknown` instead of failing the compound; use `CompoundPacket::parse_strict` for the old behaviour and `parse_lenient` for the `Damage` report (`LenientCompound`). A compound that cannot be framed, or breaks the RFC 3550 §6.1 first-packet rule, is still an error (#4435).

@@ -12,13 +12,13 @@
 
 use broadcast_bitstream::AudioSpecificConfig;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
+use broadcast_core::ids::TrackId;
 use broadcast_core::{Parse, Serialize};
 use isobmff::{
     Ac4SpecificBox, Av1ConfigurationBox, EsdsBox, FlacSpecificBox, OpusSpecificBox,
     Vp9ConfigurationBox,
 };
 use test_fixtures::vectors::DAC4_ORACLE;
-use transmux::TrackId;
 
 use test_harness::values::timescale;
 /// Linear-scan for a box four-CC and return the box body (bytes after the 8-byte header).
@@ -255,7 +255,8 @@ fn dops_truncated_channel_mapping_errors() {
             isobmff::Error::BufferTooShort(BufferTooShort {
                 need: 19,
                 have: 15,
-                what: "dOps ChannelMapping"
+                what: "dOps ChannelMapping",
+                ..
             })
         ),
         "expected BufferTooShort for the short ChannelMapping, got {err:?}"
@@ -289,7 +290,8 @@ fn dops_truncated_channel_mapping_header_errors() {
             isobmff::Error::BufferTooShort(BufferTooShort {
                 need: 13,
                 have: 11,
-                what: "dOps channel mapping"
+                what: "dOps channel mapping",
+                ..
             })
         ),
         "expected the channel-mapping header shortage, got {err:?}"
@@ -304,7 +306,8 @@ fn dops_truncated_channel_mapping_header_errors() {
             isobmff::Error::BufferTooShort(BufferTooShort {
                 need: 13,
                 have: 12,
-                what: "dOps channel mapping"
+                what: "dOps channel mapping",
+                ..
             })
         ),
         "expected the second header byte, got {err:?}"
@@ -320,7 +323,8 @@ fn dops_truncated_channel_mapping_header_errors() {
             isobmff::Error::BufferTooShort(BufferTooShort {
                 need: 15,
                 have: 13,
-                what: "dOps ChannelMapping"
+                what: "dOps ChannelMapping",
+                ..
             })
         ),
         "expected the mapping-table shortage, got {err:?}"

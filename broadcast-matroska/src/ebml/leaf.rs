@@ -203,11 +203,11 @@ impl Serialize for Unknown<'_> {
         let target =
             buf.get_mut(used..used + self.payload.len())
                 .ok_or(Error::OutputBufferTooSmall(
-                    broadcast_core::error::OutputBufferTooSmall {
-                        need: used + self.payload.len(),
+                    broadcast_core::error::OutputBufferTooSmall::new(
+                        used + self.payload.len(),
                         have,
-                        what: "Unknown",
-                    },
+                        "Unknown",
+                    ),
                 ))?;
         target.copy_from_slice(self.payload);
         Ok(used + self.payload.len())

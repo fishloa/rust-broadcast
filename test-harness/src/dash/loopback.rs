@@ -216,7 +216,7 @@ pub struct Drive {
 impl Default for Drive {
     fn default() -> Self {
         Self {
-            damage_policy: broadcast_core::damage::DamagePolicy::new(),
+            damage_policy: broadcast_core::damage::DamagePolicy::default(),
             order: Order::Fifo,
             dash: crate::dash::dash_config(),
             max_steps: 20_000,

@@ -28,10 +28,10 @@ fn load(bytes: &[u8]) -> (StillImage, Vec<broadcast_core::damage::Damage>) {
     loop {
         match reader.step().expect("step") {
             ItemStep::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let len = usize::try_from(range.len).expect("length");
+                let start = usize::try_from(range.offset()).expect("offset");
+                let len = usize::try_from(range.len()).expect("length");
                 reader
-                    .supply(range.offset, &bytes[start..start + len])
+                    .supply(range.offset(), &bytes[start..start + len])
                     .expect("supply");
             }
             ItemStep::Loaded(image) => {
@@ -231,9 +231,9 @@ fn a_meta_child_cut_by_the_input_is_carried_and_re_emitted() {
     let refused = loop {
         match reader.step() {
             Ok(ItemStep::Need(range)) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let end = usize::try_from(range.end()).expect("end");
-                if reader.supply(range.offset, &bytes[start..end]).is_err() {
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end")).expect("end");
+                if reader.supply(range.offset(), &bytes[start..end]).is_err() {
                     break true;
                 }
             }

@@ -53,12 +53,12 @@ fn main() -> ExitCode {
 /// back whole because it is a single small wire structure (never a frame).
 fn read_element(
     path: &str,
-    element: broadcast_matroska::reader::ByteRange,
+    element: broadcast_core::range::ByteRange,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let mut file = File::open(path)?;
-    file.seek(SeekFrom::Start(element.offset))?;
-    let limit = Limit::new("Matroska Tracks element", element.len);
-    Ok(read_bounded(file.by_ref().take(element.len), limit)?)
+    file.seek(SeekFrom::Start(element.offset()))?;
+    let limit = Limit::new("Matroska Tracks element", element.len());
+    Ok(read_bounded(file.by_ref().take(element.len()), limit)?)
 }
 
 /// What one driver step asks the caller to do.
@@ -66,7 +66,7 @@ enum Action {
     /// The Segment's `Info` reported its timestamp scale.
     TimestampScale(u64),
     /// The `Tracks` element occupies this byte range.
-    Tracks(broadcast_matroska::reader::ByteRange),
+    Tracks(broadcast_core::range::ByteRange),
     /// No more steps.
     Done,
     /// Nothing this example reports.

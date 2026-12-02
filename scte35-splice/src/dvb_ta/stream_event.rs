@@ -208,11 +208,11 @@ impl<'a> Parse<'a> for StreamEventPayload<'a> {
         }
         if dvb_data_length < 1 {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: 1,
-                    have: dvb_data_length,
-                    what: "DSM-CC_stream_event_payload_binary flags byte",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    1,
+                    dvb_data_length,
+                    "DSM-CC_stream_event_payload_binary flags byte",
+                ),
             ));
         }
         let flags = bytes[1];
@@ -221,11 +221,11 @@ impl<'a> Parse<'a> for StreamEventPayload<'a> {
         let temi = if timeline_type == TimelineType::Temi {
             if dvb_data_length < TEMI_DVB_DATA_LEN || bytes.len() < TEMI_TOTAL_LEN {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: TEMI_TOTAL_LEN,
-                        have: bytes.len(),
-                        what: "DSM-CC_stream_event_payload_binary temi fields",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        TEMI_TOTAL_LEN,
+                        bytes.len(),
+                        "DSM-CC_stream_event_payload_binary temi fields",
+                    ),
                 ));
             }
             Some((bytes[TEMI_TAG_OFFSET], bytes[TEMI_ID_OFFSET]))
@@ -245,22 +245,24 @@ impl<'a> Parse<'a> for StreamEventPayload<'a> {
         // private_data_length(8).
         if bytes.len() <= pos {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: pos + 1,
-                    have: bytes.len(),
-                    what: "DSM-CC_stream_event_payload_binary private_data_length",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    pos + 1,
+                    bytes.len(),
+                    "DSM-CC_stream_event_payload_binary private_data_length",
+                ),
             ));
         }
         let private_data_length = bytes[pos] as usize;
         pos += 1;
         let private_data = if private_data_length > 0 {
             if private_data_length < PRIVATE_DATA_SPECIFIER_LEN {
-                return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                    field: "DSM-CC_stream_event_payload_binary.private_data_length",
-                    value: private_data_length as u64,
-                    reason: "must be >= 4 (32-bit private_data_specifier) when present",
-                }));
+                return Err(Error::InvalidValue(
+                    broadcast_core::error::InvalidValue::new(
+                        "DSM-CC_stream_event_payload_binary.private_data_length",
+                        private_data_length as u64,
+                        "must be >= 4 (32-bit private_data_specifier) when present",
+                    ),
+                ));
             }
             if bytes.len() < pos + private_data_length {
                 return Err(Error::LengthOverflow {
@@ -284,11 +286,11 @@ impl<'a> Parse<'a> for StreamEventPayload<'a> {
             // carousel_object_name_length(8) + chars.
             if bytes.len() <= pos {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + 1,
-                        have: bytes.len(),
-                        what: "DSM-CC_stream_event_payload_binary carousel_object_name_length",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + 1,
+                        bytes.len(),
+                        "DSM-CC_stream_event_payload_binary carousel_object_name_length",
+                    ),
                 ));
             }
             let name_len = bytes[pos] as usize;
@@ -346,10 +348,12 @@ impl Serialize for StreamEventPayload<'_> {
         // The temi_* bytes are present iff timeline_type == 0x2 (§6.3.1), so
         // the two must agree or the output would not re-parse equal.
         if (timeline_bits == TIMELINE_TYPE_TEMI) != self.temi.is_some() {
-            return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                field: "DSM-CC_stream_event_payload_binary.temi",
-                reason: "temi_* fields must be present exactly when timeline_type is 0x2 (TEMI)",
-            }));
+            return Err(Error::InvalidField(
+                broadcast_core::error::InvalidField::new(
+                    "DSM-CC_stream_event_payload_binary.temi",
+                    "temi_* fields must be present exactly when timeline_type is 0x2 (TEMI)",
+                ),
+            ));
         }
         // reserved(3)=1, event_type(1), timeline_type(4).
         buf[FLAGS_OFFSET] =
@@ -366,11 +370,13 @@ impl Serialize for StreamEventPayload<'_> {
 
         let pdl = self.private_data_field_len();
         if pdl > u8::MAX as usize {
-            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field: "DSM-CC_stream_event_payload_binary.private_data_length",
-                value: pdl as u64,
-                max: u64::from(u8::MAX),
-            }));
+            return Err(Error::FieldOverflow(
+                broadcast_core::error::FieldOverflow::new(
+                    "DSM-CC_stream_event_payload_binary.private_data_length",
+                    pdl as u64,
+                    u64::from(u8::MAX),
+                ),
+            ));
         }
         buf[pos] = pdl as u8;
         pos += 1;
@@ -388,11 +394,13 @@ impl Serialize for StreamEventPayload<'_> {
             }
             Scte35Carriage::CarouselObject(name) => {
                 if name.len() > u8::MAX as usize {
-                    return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                        field: "DSM-CC_stream_event_payload_binary.carousel_object_name_length",
-                        value: name.len() as u64,
-                        max: u64::from(u8::MAX),
-                    }));
+                    return Err(Error::FieldOverflow(
+                        broadcast_core::error::FieldOverflow::new(
+                            "DSM-CC_stream_event_payload_binary.carousel_object_name_length",
+                            name.len() as u64,
+                            u64::from(u8::MAX),
+                        ),
+                    ));
                 }
                 buf[pos] = name.len() as u8;
                 pos += 1;

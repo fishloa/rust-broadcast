@@ -152,7 +152,8 @@ fn fragment_track_id_reports_a_missing_moof_or_traf() {
             Err(isobmff::Error::BufferTooShort(BufferTooShort {
                 need: 1,
                 have: 0,
-                what: "moof missing traf"
+                what: "moof missing traf",
+                ..
             }))
         ),
         "{got:?}"
@@ -176,9 +177,9 @@ fn fragment_track_id_hands_back_the_typed_track_id() {
     ]
     .concat();
     let fragment = bx(b"moof", &moof);
-    let got: isobmff::TrackId =
+    let got: broadcast_core::ids::TrackId =
         fragment_track_id(&fragment).expect("a well-formed moof/traf/tfhd carries its id");
-    assert_eq!(got, isobmff::TrackId::new(TRACK_ID));
+    assert_eq!(got, broadcast_core::ids::TrackId::new(TRACK_ID));
 }
 
 #[test]

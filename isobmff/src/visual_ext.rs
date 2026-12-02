@@ -649,11 +649,11 @@ impl Serialize for ColourInformationBox {
         c += core::mem::size_of::<u32>();
         if &self.colour_type == b"nclc" {
             let Some(nclc) = &self.nclc else {
-                return Err(Error::InvalidValue(InvalidValue {
-                    field: "colr nclc",
-                    value: 0,
-                    reason: "colour_type is nclc but no nclc indexes are set",
-                }));
+                return Err(Error::InvalidValue(InvalidValue::new(
+                    "colr nclc",
+                    0,
+                    "colour_type is nclc but no nclc indexes are set",
+                )));
             };
             for value in [
                 nclc.primaries_index,
@@ -669,11 +669,11 @@ impl Serialize for ColourInformationBox {
             // colour type, so a missing `nclx` must be an error — otherwise the
             // box is written 7 bytes short of its declared length (r04-W39).
             let Some(nclx) = &self.nclx else {
-                return Err(Error::InvalidValue(InvalidValue {
-                    field: "colr nclx",
-                    value: 0,
-                    reason: "colour_type is nclx but no nclx params are set",
-                }));
+                return Err(Error::InvalidValue(InvalidValue::new(
+                    "colr nclx",
+                    0,
+                    "colour_type is nclx but no nclx params are set",
+                )));
             };
             buf[c..c + core::mem::size_of::<u16>()]
                 .copy_from_slice(&nclx.colour_primaries.to_be_bytes());

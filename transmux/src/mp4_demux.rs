@@ -37,6 +37,7 @@ use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use broadcast_core::damage::{Damage, DamageKind, Severity};
+use broadcast_core::range::ByteRange;
 use broadcast_core::stage::{Demand, Instant, Stage};
 use broadcast_core::timescale::Timescale;
 use bytes::{Buf, Bytes, BytesMut};
@@ -44,7 +45,7 @@ use core::num::NonZeroUsize;
 use isobmff::Limits;
 use isobmff::edit_timeline::{EditTimeline, TrackEdits, resolve_movie_edits};
 use isobmff::reader::{
-    ByteRange, FragmentInfo, Reader, ReaderConfig, SampleOrder, Source, Step, TrackInfo, Warning,
+    FragmentInfo, Reader, ReaderConfig, SampleOrder, Source, Step, TrackInfo, Warning,
 };
 use isobmff::sample_table::{SampleLocation, SampleRef};
 
@@ -86,7 +87,7 @@ enum SourceMode {
 #[non_exhaustive]
 #[derive(Debug)]
 pub enum Mp4Input<'a> {
-    /// The bytes at `offset`, answering a [`Demand::at`] request. `bytes` may
+    /// The bytes at `offset`, answering a [`Demand::At`] request. `bytes` may
     /// be shorter than requested only when the input ends there.
     At {
         /// Absolute input offset of the first byte.
@@ -226,7 +227,7 @@ struct Mapped {
 
 /// One track of the movie, mapped or abandoned.
 struct TrackState {
-    id: isobmff::TrackId,
+    id: broadcast_core::ids::TrackId,
     mapped: Option<Mapped>,
     abandoned: bool,
 }
@@ -409,7 +410,7 @@ impl Mp4Demux {
                     }
                     SourceMode::Seekable => {
                         if self.eof {
-                            self.push_truncated(range.offset);
+                            self.push_truncated(range.offset());
                             self.clear_batch();
                             continue;
                         }
@@ -514,7 +515,7 @@ impl Mp4Demux {
                 Ok((mut spec, finding)) => {
                     if let Some(finding) = finding {
                         self.events.push_back(DemuxEvent::GaplessSignalConflict {
-                            track_id: info.track_id.into(),
+                            track_id: info.track_id,
                             used: finding.used,
                             ignored: finding.ignored,
                         });
@@ -528,7 +529,7 @@ impl Mp4Demux {
                                 Severity::Informational,
                                 OPUS_DOPS_VERSION_DAMAGE,
                             )
-                            .for_track(spec.track_id.value()),
+                            .with_track(spec.track_id),
                         );
                     }
                     let (in_band, extra) = info
@@ -554,7 +555,7 @@ impl Mp4Demux {
                 }
                 Err(err) => {
                     self.events.push_back(DemuxEvent::TrackAbandoned {
-                        track_id: Some(info.track_id.into()),
+                        track_id: Some(info.track_id),
                         reason: abandon_reason(&err, &info),
                         provenance: EventProvenance::default(),
                     });
@@ -588,7 +589,7 @@ impl Mp4Demux {
         for (info, timeline) in infos.iter().zip(&timelines) {
             for finding in timeline.findings() {
                 self.events.push_back(DemuxEvent::damage(
-                    Damage::from(*finding).for_track(info.track_id.value()),
+                    Damage::from(*finding).with_track(info.track_id),
                 ));
             }
         }
@@ -647,7 +648,7 @@ impl Mp4Demux {
         let position = damage
             .location()
             .byte_range()
-            .map_or(0, broadcast_core::damage::ByteRange::start);
+            .map_or(0, broadcast_core::range::ByteRange::offset);
         // The crate's own vocabulary keeps its meaning: only a cut media tail
         // is a truncated unit, a fault in a fragment's structure is malformed.
         // A sample of a track the init never declared is left out on its
@@ -810,10 +811,7 @@ impl Mp4Demux {
         let Some((start, end)) = self.batch_bounds() else {
             return;
         };
-        self.batch_range = Some(ByteRange {
-            offset: start,
-            len: end.saturating_sub(start),
-        });
+        self.batch_range = Some(ByteRange::new(start, end.saturating_sub(start)));
     }
 
     fn batch_limit(&self) -> usize {
@@ -822,24 +820,24 @@ impl Mp4Demux {
 
     fn emit_batch_from_buffer(&mut self, range: ByteRange) -> Result<bool> {
         let available_end = self.buf_end();
-        if range.offset > available_end {
+        if range.offset() > available_end {
             if self.eof {
-                self.push_truncated(range.offset);
+                self.push_truncated(range.offset());
                 self.clear_batch();
                 self.done = true;
                 return Ok(true);
             }
             return Ok(false);
         }
-        if range.offset > self.buf_start {
-            self.discard_to(range.offset);
+        if range.offset() > self.buf_start {
+            self.discard_to(range.offset());
         }
-        if range.offset < self.buf_start {
+        if range.offset() < self.buf_start {
             return Err(Error::InvalidInput(
                 "MP4 sample range lies behind the sequential buffer",
             ));
         }
-        if self.buf_end() < range.end() {
+        if self.buf_end() < end_of(range)? {
             if !self.eof {
                 return Ok(false);
             }
@@ -859,7 +857,7 @@ impl Mp4Demux {
             self.emit_sample(sref, data)?;
         }
         self.batch_range = None;
-        self.discard_to(range.end());
+        self.discard_to(end_of(range)?);
         Ok(true)
     }
 
@@ -975,13 +973,13 @@ impl Mp4Demux {
             );
         }
         self.events.push_back(DemuxEvent::Sample {
-            track_id: sref.track.into(),
+            track_id: sref.track,
             sample,
         });
         Ok(())
     }
 
-    fn track_position(&self, id: isobmff::TrackId) -> Option<usize> {
+    fn track_position(&self, id: broadcast_core::ids::TrackId) -> Option<usize> {
         self.tracks.iter().position(|state| state.id == id)
     }
 }
@@ -1016,12 +1014,12 @@ impl Mp4Demux {
     }
 
     fn supply_structure_from_buffer(&mut self, range: ByteRange) -> Result<bool> {
-        if range.offset < self.buf_start {
+        if range.offset() < self.buf_start {
             return Err(Error::InvalidInput(
                 "MP4 structure range lies behind the sequential buffer",
             ));
         }
-        let rel = usize::try_from(range.offset - self.buf_start).unwrap_or(usize::MAX);
+        let rel = usize::try_from(range.offset() - self.buf_start).unwrap_or(usize::MAX);
         if rel > self.buf.len() {
             if self.eof {
                 self.truncate_structure(range);
@@ -1030,22 +1028,22 @@ impl Mp4Demux {
             return Ok(false);
         }
         let available = self.buf.len() - rel;
-        let wanted = usize::try_from(range.len).unwrap_or(usize::MAX);
+        let wanted = usize::try_from(range.len()).unwrap_or(usize::MAX);
         if available >= wanted {
-            self.last_structure = range.offset;
+            self.last_structure = range.offset();
             self.reader
-                .supply(range.offset, &self.buf[rel..rel + wanted])?;
-            self.discard_to(range.end());
+                .supply(range.offset(), &self.buf[rel..rel + wanted])?;
+            self.discard_to(end_of(range)?);
             return Ok(true);
         }
         if !self.eof {
             return Ok(false);
         }
         let supplied = &self.buf[rel..];
-        match self.reader.supply(range.offset, supplied) {
+        match self.reader.supply(range.offset(), supplied) {
             Ok(()) => {
                 let end = range
-                    .offset
+                    .offset()
                     .saturating_add(u64::try_from(available).unwrap_or(u64::MAX));
                 self.discard_to(end);
                 Ok(true)
@@ -1059,12 +1057,12 @@ impl Mp4Demux {
     }
 
     fn truncate_structure(&mut self, range: ByteRange) {
-        self.push_truncated(range.offset);
+        self.push_truncated(range.offset());
         self.done = true;
     }
 
     fn supply_structure_at_eof(&mut self, range: ByteRange) -> Result<bool> {
-        match self.reader.supply(range.offset, &[]) {
+        match self.reader.supply(range.offset(), &[]) {
             Ok(()) => Ok(true),
             Err(err) if is_truncation_error(&err) => {
                 self.truncate_structure(range);
@@ -1085,10 +1083,10 @@ impl Mp4Demux {
                 "Mp4Demux was fed with no outstanding byte range",
             ));
         };
-        if offset != range.offset || got_len > range.len {
+        if offset != range.offset() || got_len > range.len() {
             return Err(Error::InputRangeMismatch {
-                expected_offset: range.offset,
-                expected_len: range.len,
+                expected_offset: range.offset(),
+                expected_len: range.len(),
                 got_offset: offset,
                 got_len,
             });
@@ -1097,20 +1095,20 @@ impl Mp4Demux {
             self.batch_range = None;
             self.emit_batch_bytes(range, bytes)?;
         } else {
-            self.last_structure = range.offset;
+            self.last_structure = range.offset();
             self.structure = None;
-            let short = got_len < range.len;
+            let short = got_len < range.len();
             if short {
                 self.eof = true;
             }
-            match self.reader.supply(range.offset, &bytes) {
+            match self.reader.supply(range.offset(), &bytes) {
                 Ok(()) => {}
                 Err(err) if is_truncation_error(&err) => {
                     self.truncate_structure(range);
                 }
                 Err(isobmff::Error::BoxSizeUnderflow { .. })
                     if self.saw_tracks
-                        && usize::try_from(range.len)
+                        && usize::try_from(range.len())
                             .is_ok_and(|len| len > isobmff::box_types::BOX_HEADER_MIN_SIZE)
                         && bytes.len()
                             >= isobmff::box_types::BOX_TYPE_SIZE + BOX_SIZE_FIELD_SIZE
@@ -1118,13 +1116,13 @@ impl Mp4Demux {
                             >= u32::try_from(isobmff::box_types::BOX_HEADER_MIN_SIZE)
                                 .unwrap_or(u32::MAX) =>
                 {
-                    self.push_malformed(range.offset);
-                    self.reader.end_of_unit(range.end())?;
+                    self.push_malformed(range.offset());
+                    self.reader.end_of_unit(end_of(range)?)?;
                     self.done = false;
                 }
                 Err(isobmff::Error::SampleDataBudgetExceeded { .. }) => {
-                    self.push_malformed(range.offset);
-                    self.reader.end_of_unit(range.end())?;
+                    self.push_malformed(range.offset());
+                    self.reader.end_of_unit(end_of(range)?)?;
                     self.done = false;
                 }
                 Err(err) => return Err(err.into()),
@@ -1132,7 +1130,7 @@ impl Mp4Demux {
         }
         let pumped = self.pump();
         if pumped.as_ref().err().is_some_and(is_truncation_error_crate) {
-            self.push_truncated(range.offset);
+            self.push_truncated(range.offset());
             self.done = true;
             return Ok(());
         }
@@ -1142,7 +1140,7 @@ impl Mp4Demux {
     fn emit_batch_bytes(&mut self, range: ByteRange, bytes: Bytes) -> Result<()> {
         let samples = self.take_batch();
         for sref in samples {
-            let start = sref.offset.saturating_sub(range.offset);
+            let start = sref.offset.saturating_sub(range.offset());
             let end = start.saturating_add(u64::from(sref.size));
             let (Ok(start), Ok(end)) = (usize::try_from(start), usize::try_from(end)) else {
                 self.push_truncated(sref.offset);
@@ -1164,11 +1162,13 @@ impl Mp4Demux {
         }
         let cap = usize::try_from(self.config.limits.max_need_bytes()).unwrap_or(usize::MAX);
         if self.buf.len().saturating_add(data.len()) > cap {
-            return Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
-                what: "mp4 sequential buffer",
-                limit: u64::try_from(cap).unwrap_or(u64::MAX),
-                value: u64::try_from(self.buf.len().saturating_add(data.len())).unwrap_or(u64::MAX),
-            }));
+            return Err(Error::LimitExceeded(
+                broadcast_core::error::LimitExceeded::new(
+                    "mp4 sequential buffer",
+                    u64::try_from(cap).unwrap_or(u64::MAX),
+                    u64::try_from(self.buf.len().saturating_add(data.len())).unwrap_or(u64::MAX),
+                ),
+            ));
         }
         self.buf.extend_from_slice(data);
         self.pump()
@@ -1176,48 +1176,51 @@ impl Mp4Demux {
 
     fn next_need_offset(&self) -> Option<u64> {
         if let Some(range) = self.structure {
-            return Some(range.offset);
+            return Some(range.offset());
         }
-        self.batch_range.map(|range| range.offset)
+        self.batch_range.map(|range| range.offset())
     }
 
     fn demand_inner(&self) -> Demand {
         if self.poisoned.is_some() {
-            return Demand::saturated();
+            return Demand::Saturated;
         }
         match self.source {
             SourceMode::Seekable => {
                 if let Some(range) = self.structure {
-                    return Demand::at(
-                        range.offset,
-                        usize::try_from(range.len).unwrap_or(usize::MAX),
-                    );
+                    return Demand::At {
+                        offset: range.offset(),
+                        len: usize::try_from(range.len()).unwrap_or(usize::MAX),
+                    };
                 }
                 if let Some(range) = self.batch_range {
-                    return Demand::at(
-                        range.offset,
-                        usize::try_from(range.len).unwrap_or(usize::MAX),
-                    );
+                    return Demand::At {
+                        offset: range.offset(),
+                        len: usize::try_from(range.len()).unwrap_or(usize::MAX),
+                    };
                 }
-                Demand::saturated()
+                Demand::Saturated
             }
             SourceMode::Sequential => {
                 let cap = self.config.limits.max_need_bytes();
                 let buffered = u64::try_from(self.buf.len()).unwrap_or(u64::MAX);
                 if buffered >= cap {
-                    return Demand::saturated();
+                    return Demand::Saturated;
                 }
                 if self.done || self.finished || self.eof {
-                    return Demand::saturated();
+                    return Demand::Saturated;
                 }
                 let room = cap - buffered;
                 let wanted = self
                     .structure
                     .or(self.batch_range)
-                    .map(|range| range.end().saturating_sub(self.buf_end()))
+                    .and_then(|range| range.end())
+                    .map(|end| end.saturating_sub(self.buf_end()))
                     .filter(|&wanted| wanted > 0);
                 let ask = wanted.map_or(room, |wanted| wanted.min(room));
-                Demand::new(usize::try_from(ask).unwrap_or(usize::MAX))
+                Demand::Next {
+                    hint: usize::try_from(ask).unwrap_or(usize::MAX),
+                }
             }
         }
     }
@@ -1247,9 +1250,21 @@ fn is_truncation_error_crate(err: &Error) -> bool {
     )
 }
 
+/// The offset one past `range`, or an error when the input declares a range
+/// that ends past the largest 64-bit offset (it cannot be read).
+fn end_of(range: broadcast_core::range::ByteRange) -> Result<u64> {
+    range.end().ok_or(Error::InvalidValue(
+        broadcast_core::error::InvalidValue::new(
+            "MP4 byte range",
+            range.len(),
+            "the range ends past the largest 64-bit offset",
+        ),
+    ))
+}
+
 /// Drive a seekable [`Mp4Demux`] to the end of its input, one byte range at a
-/// time: `read` answers each [`Demand::at`] with the bytes at `(offset,
-/// want_bytes)` (fewer only at the end of the input), `sink` receives every
+/// time: `read` answers each [`Demand::At`] with the bytes at `(offset,
+/// len)` (fewer only at the end of the input), `sink` receives every
 /// [`DemuxEvent`] as it is produced.
 ///
 /// The one driver every seekable caller shares, so the error policy is one
@@ -1270,10 +1285,10 @@ pub fn drive<E>(
             sink(demux, event)?;
         }
         let demand = demux.demand();
-        let Some(offset) = demand.offset else {
+        let Demand::At { offset, len } = demand else {
             break;
         };
-        let bytes = read(offset, demand.want_bytes)?;
+        let bytes = read(offset, len)?;
         if let Err(error) = demux.feed(Mp4Input::At { offset, bytes }, Instant::ZERO) {
             while let Some(event) = demux.poll() {
                 sink(demux, event)?;
@@ -1421,7 +1436,7 @@ impl Stage for Mp4Demux {
             let position = self
                 .structure
                 .or(self.batch_range)
-                .map_or(self.buf_start, |range| range.offset);
+                .map_or(self.buf_start, |range| range.offset());
             self.structure = None;
             self.batch_range = None;
             self.push_truncated(position);
@@ -1486,11 +1501,11 @@ mod tests {
                 .expect_err("a wire zero timescale must be refused");
             assert_eq!(
                 err,
-                crate::Error::InvalidValue(broadcast_core::error::InvalidValue {
-                    field: "timescale",
-                    value: 0,
-                    reason: "must be non-zero",
-                })
+                crate::Error::InvalidValue(broadcast_core::error::InvalidValue::new(
+                    "timescale",
+                    0,
+                    "must be non-zero"
+                ))
             );
         }
     }

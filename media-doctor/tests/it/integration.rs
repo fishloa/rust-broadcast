@@ -1261,7 +1261,7 @@ fn an_annex_b_start_code_in_an_avc_sample_is_a_length_prefix_violation() {
     assert_eq!(hits[0].severity, Severity::Error);
     assert_eq!(
         hits[0].location.stream,
-        StreamLocator::Track(transmux::TrackId::new(1)),
+        StreamLocator::Track(broadcast_core::ids::TrackId::new(1)),
         "the finding is on the video track, not the AAC track",
     );
 }
@@ -1282,6 +1282,6 @@ fn an_annex_b_start_code_in_a_hevc_sample_is_a_length_prefix_violation() {
     assert_eq!(hits[0].severity, Severity::Error);
     assert_eq!(
         hits[0].location.stream,
-        StreamLocator::Track(transmux::TrackId::new(1)),
+        StreamLocator::Track(broadcast_core::ids::TrackId::new(1)),
     );
 }

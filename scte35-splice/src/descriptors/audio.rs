@@ -73,11 +73,11 @@ impl<'a> Parse<'a> for AudioDescriptor {
         let (identifier, body) = header::descriptor_body(bytes, TAG, "audio_descriptor")?;
         if body.is_empty() {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: HEADER_LEN + 1,
-                    have: bytes.len(),
-                    what: "audio_descriptor audio_count",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    HEADER_LEN + 1,
+                    bytes.len(),
+                    "audio_descriptor audio_count",
+                ),
             ));
         }
         let audio_count = (body[0] >> AUDIO_COUNT_SHIFT) as usize; // 4-bit count, 4 reserved
@@ -86,11 +86,11 @@ impl<'a> Parse<'a> for AudioDescriptor {
         for _ in 0..audio_count {
             if body.len() < pos + COMPONENT_LEN {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: HEADER_LEN + pos + COMPONENT_LEN,
-                        have: bytes.len(),
-                        what: "audio_descriptor component",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        HEADER_LEN + pos + COMPONENT_LEN,
+                        bytes.len(),
+                        "audio_descriptor component",
+                    ),
                 ));
             }
             let component_tag = body[pos + COMPONENT_TAG_OFFSET];
@@ -125,11 +125,13 @@ impl Serialize for AudioDescriptor {
         let need = self.serialized_len();
         need_out(buf, need, "AudioDescriptor")?;
         if self.components.len() > AUDIO_COUNT_MAX {
-            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field: "audio_descriptor.audio_count",
-                value: self.components.len() as u64,
-                max: AUDIO_COUNT_MAX as u64,
-            }));
+            return Err(Error::FieldOverflow(
+                broadcast_core::error::FieldOverflow::new(
+                    "audio_descriptor.audio_count",
+                    self.components.len() as u64,
+                    AUDIO_COUNT_MAX as u64,
+                ),
+            ));
         }
         let body_len = 1 + self.components.len() * COMPONENT_LEN;
         header::write_header(buf, TAG, self.identifier, body_len)?;

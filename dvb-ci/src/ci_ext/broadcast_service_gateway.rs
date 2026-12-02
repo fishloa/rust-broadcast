@@ -285,11 +285,11 @@ impl<'a> Parse<'a> for EitSectionAck<'a> {
         let loop_end = loop_start + length;
         if body.len() < loop_end {
             return Err(Error::LengthMismatch(
-                broadcast_core::error::LengthMismatch {
-                    what: "EITSectionAck event loop",
-                    declared: length,
-                    actual: body.len() - loop_start,
-                },
+                broadcast_core::error::LengthMismatch::new(
+                    "EITSectionAck event loop",
+                    length,
+                    body.len() - loop_start,
+                ),
             ));
         }
         objects::reject_trailing_body(body, loop_end, "EITSectionAck")?;
@@ -321,11 +321,11 @@ impl<'a> Parse<'a> for EitSectionAck<'a> {
             let desc_end = desc_start + dll;
             if desc_end > loop_end {
                 return Err(Error::LengthMismatch(
-                    broadcast_core::error::LengthMismatch {
-                        what: "EITSectionAck event descriptors",
-                        declared: dll,
-                        actual: loop_end - desc_start,
-                    },
+                    broadcast_core::error::LengthMismatch::new(
+                        "EITSectionAck event descriptors",
+                        dll,
+                        loop_end - desc_start,
+                    ),
                 ));
             }
             events.push(EitEvent {

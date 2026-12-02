@@ -518,18 +518,18 @@ impl<'a> ParsePrefix<'a> for LocalSet<'a> {
         let (len, len_token_size) = decode_ber_length(&bytes[16..])?;
         let value_start = UL_LEN + len_token_size;
         let len = usize::try_from(len).map_err(|_| {
-            Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-                need: usize::MAX,
-                have: bytes.len(),
-                what: "Local Set value (length exceeds platform usize)",
-            })
+            Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+                usize::MAX,
+                bytes.len(),
+                "Local Set value (length exceeds platform usize)",
+            ))
         })?;
         let value_end = value_start.checked_add(len).ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: usize::MAX,
-                have: bytes.len(),
-                what: "Local Set value (length overflow)",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                usize::MAX,
+                bytes.len(),
+                "Local Set value (length overflow)",
+            ),
         ))?;
         need_in(bytes, value_end, "Local Set value")?;
 
@@ -553,21 +553,21 @@ impl<'a> ParsePrefix<'a> for LocalSet<'a> {
             // truncates it on a 32-bit target instead of rejecting an
             // over-range value.
             let item_len = usize::try_from(item_len).map_err(|_| {
-                Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-                    need: usize::MAX,
-                    have: rest.len(),
-                    what: "Local Set item value (length exceeds platform usize)",
-                })
+                Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+                    usize::MAX,
+                    rest.len(),
+                    "Local Set item value (length exceeds platform usize)",
+                ))
             })?;
             let value_start = item_len_size;
             let value_end = value_start
                 .checked_add(item_len)
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: usize::MAX,
-                        have: rest.len(),
-                        what: "Local Set item value (length overflow)",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        usize::MAX,
+                        rest.len(),
+                        "Local Set item value (length overflow)",
+                    ),
                 ))?;
             need_in(rest, value_end, "Local Set item value")?;
             items.push(LocalSetItem {
@@ -609,11 +609,11 @@ impl<'a> Parse<'a> for LocalSet<'a> {
         let (set, consumed) = Self::parse_prefix(bytes)?;
         if consumed != bytes.len() {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: consumed,
-                    have: bytes.len(),
-                    what: "Local Set (trailing bytes after exact-fit parse)",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    consumed,
+                    bytes.len(),
+                    "Local Set (trailing bytes after exact-fit parse)",
+                ),
             ));
         }
         Ok(set)

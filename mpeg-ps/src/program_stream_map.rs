@@ -145,11 +145,11 @@ impl<'a> Parse<'a> for ProgramStreamMap<'a> {
         if b.len() < MIN_PSM_LEN {
             // prefix + psm_length(2) + CRC(4) = minimum
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: MIN_PSM_LEN,
-                    have: b.len(),
-                    what: "program_stream_map",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    MIN_PSM_LEN,
+                    b.len(),
+                    "program_stream_map",
+                ),
             ));
         }
 
@@ -271,11 +271,11 @@ fn parse_es_loop(data: &[u8], single_flag: bool) -> Result<Vec<EsMapEntry<'_>>> 
                 // Extension form with pseudo descriptor
                 if es_info_length < PSEUDO_DESCRIPTOR_LEN {
                     return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: PSEUDO_DESCRIPTOR_LEN,
-                            have: es_info_length,
-                            what: "pseudo descriptor for stream_id_extension",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            PSEUDO_DESCRIPTOR_LEN,
+                            es_info_length,
+                            "pseudo descriptor for stream_id_extension",
+                        ),
                     ));
                 }
                 // pseudo_descriptor_tag + pseudo_descriptor_length + marker+extension
@@ -394,11 +394,11 @@ impl Serialize for ProgramStreamMap<'_> {
         // program_stream_map_length max is 1018 (0x3FA) per Table 2-41 — checked
         // in usize before any narrowing (#1129).
         if map_length > MAP_LENGTH_MAX {
-            return Err(broadcast_core::error::FieldOverflow {
-                field: "program_stream_map.program_stream_map_length",
-                value: map_length as u64,
-                max: MAP_LENGTH_MAX as u64,
-            }
+            return Err(broadcast_core::error::FieldOverflow::new(
+                "program_stream_map.program_stream_map_length",
+                map_length as u64,
+                MAP_LENGTH_MAX as u64,
+            )
             .into());
         }
         let map_length = broadcast_core::len::fit_u16(

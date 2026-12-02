@@ -4,8 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use broadcast_core::Parse;
+use broadcast_core::ids::TrackId;
 use isobmff::Limits;
-use isobmff::TrackId;
 use isobmff::init_segment::{MOOV, MovieBox, SampleTableBox, StblChild, TrackBox};
 use isobmff::sample_table::TrackCursor;
 

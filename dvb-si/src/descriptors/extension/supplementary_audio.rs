@@ -74,11 +74,11 @@ impl<'a> Parse<'a> for SupplementaryAudio<'a> {
     fn parse(sel: &'a [u8]) -> Result<Self> {
         if sel.is_empty() {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: 1,
-                    have: sel.len(),
-                    what: "supplementary_audio body",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    1,
+                    sel.len(),
+                    "supplementary_audio body",
+                ),
             ));
         }
         let flags = sel[0];

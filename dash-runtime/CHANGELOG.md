@@ -6,6 +6,8 @@ All notable changes to dash-runtime will be documented in this file.
 
 ### Breaking
 
+- Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
+- The DASH-IF ingest session reports a track past the largest track id as `TrackDropped` instead of wrapping; a UTC sample's mid-point is exact to the nanosecond.
 - `timing::utc_timing::HTTP_NTP_RESOLUTION` is deleted: `DashTimings` and `DashConfig` gain `http_ntp_resolution`, and `sample_from_body` takes it as its last argument (#4583).
 
 - No `headers` type is in the public API: `ResponseMeta` and `UtcResponse` carry `date: Option<jiff::Timestamp>`, `ResponseMeta::etag`/`last_modified` are `Option<String>` (the header values as sent), their `with_*` setters take those, and `timing::utc_timing::sample_from_date_header` takes a `jiff::Timestamp`. Read a `Date` with `broadcast_net::http_date::parse_http_date`.

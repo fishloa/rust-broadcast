@@ -96,11 +96,11 @@ fn a_ts_packet_without_the_sync_byte_converts_to_invalid_sync() {
     let ts_err = mpeg_ts::ts::TsPacket::parse(&[0u8; 188]).unwrap_err();
     assert_eq!(
         Error::from(ts_err),
-        Error::InvalidSync(broadcast_core::error::InvalidSync {
-            what: "TS sync byte",
-            expected: 0x47,
-            found: 0,
-        })
+        Error::InvalidSync(broadcast_core::error::InvalidSync::new(
+            "TS sync byte",
+            0x47,
+            0
+        ))
     );
 }
 

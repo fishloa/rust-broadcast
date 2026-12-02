@@ -85,10 +85,7 @@ macro_rules! declare_splice_descriptors {
                             let descriptor = <$($path)::+>::parse(full)?;
                             if descriptor.serialized_len() != full.len() {
                                 return Err(crate::error::Error::InvalidField(
-                                    broadcast_core::error::InvalidField {
-                                        field: "splice_descriptor.descriptor_length",
-                                        reason: "bytes remain after the descriptor structure",
-                                    },
+                                    broadcast_core::error::InvalidField::new("splice_descriptor.descriptor_length", "bytes remain after the descriptor structure"),
                                 ));
                             }
                             Ok(Self::$variant(descriptor))
@@ -193,11 +190,11 @@ impl<'a> Iterator for SpliceDescriptorIter<'a> {
         if rem.len() < DESCRIPTOR_HEADER_LEN {
             self.fused = true;
             return Some(Err(crate::error::Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: DESCRIPTOR_HEADER_LEN,
-                    have: rem.len(),
-                    what: "splice_descriptor header in loop",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    DESCRIPTOR_HEADER_LEN,
+                    rem.len(),
+                    "splice_descriptor header in loop",
+                ),
             )));
         }
         let tag = rem[0];
@@ -206,11 +203,11 @@ impl<'a> Iterator for SpliceDescriptorIter<'a> {
         if rem.len() < total {
             self.fused = true;
             return Some(Err(crate::error::Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: total,
-                    have: rem.len(),
-                    what: "splice_descriptor body in loop",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    total,
+                    rem.len(),
+                    "splice_descriptor body in loop",
+                ),
             )));
         }
         let full = &rem[..total];

@@ -197,11 +197,11 @@ impl<'a> Parse<'a> for SystemHeader {
 
         if body.len() < FIXED_BODY_LEN {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: FIXED_BODY_LEN + PREFIX_LEN,
-                    have: b.len(),
-                    what: "system_header fixed body",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    FIXED_BODY_LEN + PREFIX_LEN,
+                    b.len(),
+                    "system_header fixed body",
+                ),
             ));
         }
 
@@ -341,18 +341,22 @@ impl SystemHeader {
     fn validate_stream_loop(&self) -> Result<()> {
         for b in &self.std_buffer_bounds {
             if b.stream_id & STREAM_ENTRY_MSB_MASK == 0 {
-                return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                    field: "system_header.stream_id",
-                    reason: "stream_id MSB is 0, so the entry would end the stream loop on parse",
-                }));
+                return Err(Error::InvalidField(
+                    broadcast_core::error::InvalidField::new(
+                        "system_header.stream_id",
+                        "stream_id MSB is 0, so the entry would end the stream loop on parse",
+                    ),
+                ));
             }
             match b.stream_id_extension {
                 Some(ext) => {
                     if b.stream_id != EXT_STREAM_ID {
-                        return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                            field: "system_header.stream_id_extension",
-                            reason: "stream_id_extension requires stream_id 0xB7",
-                        }));
+                        return Err(Error::InvalidField(
+                            broadcast_core::error::InvalidField::new(
+                                "system_header.stream_id_extension",
+                                "stream_id_extension requires stream_id 0xB7",
+                            ),
+                        ));
                     }
                     broadcast_core::len::fit_bits(
                         u64::from(ext),
@@ -362,10 +366,12 @@ impl SystemHeader {
                 }
                 None => {
                     if b.stream_id == EXT_STREAM_ID {
-                        return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                            field: "system_header.stream_id",
-                            reason: "stream_id 0xB7 requires stream_id_extension",
-                        }));
+                        return Err(Error::InvalidField(
+                            broadcast_core::error::InvalidField::new(
+                                "system_header.stream_id",
+                                "stream_id 0xB7 requires stream_id_extension",
+                            ),
+                        ));
                     }
                 }
             }
@@ -380,10 +386,12 @@ impl SystemHeader {
             .first()
             .is_some_and(|f| f & STREAM_ENTRY_MSB_MASK != 0)
         {
-            return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                field: "system_header.trailing_reserved",
-                reason: "first byte has its MSB set, so it would be re-read as a stream-bound entry",
-            }));
+            return Err(Error::InvalidField(
+                broadcast_core::error::InvalidField::new(
+                    "system_header.trailing_reserved",
+                    "first byte has its MSB set, so it would be re-read as a stream-bound entry",
+                ),
+            ));
         }
         Ok(())
     }
@@ -823,7 +831,7 @@ mod tests {
     }
 
     fn invalid(field: &'static str, reason: &'static str) -> Error {
-        Error::InvalidField(broadcast_core::error::InvalidField { field, reason })
+        Error::InvalidField(broadcast_core::error::InvalidField::new(field, reason))
     }
 
     #[test]

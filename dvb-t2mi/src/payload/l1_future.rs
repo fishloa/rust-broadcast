@@ -40,19 +40,17 @@ fn length_prefixed_block<'d>(
     let len_field = data
         .get(pos..)
         .and_then(|rest| rest.first_chunk::<LENGTH_FIELD_BYTES>())
-        .ok_or(BufferTooShort {
-            need: pos.saturating_add(LENGTH_FIELD_BYTES),
-            have: data.len(),
-            what: len_what,
-        })?;
+        .ok_or(BufferTooShort::new(
+            pos.saturating_add(LENGTH_FIELD_BYTES),
+            data.len(),
+            len_what,
+        ))?;
     let block_len = usize::from(u16::from_be_bytes(*len_field)).div_ceil(u8::BITS as usize);
     let start = pos + LENGTH_FIELD_BYTES;
     let end = start.saturating_add(block_len);
-    let block = data.get(start..end).ok_or(BufferTooShort {
-        need: end,
-        have: data.len(),
-        what: block_what,
-    })?;
+    let block = data
+        .get(start..end)
+        .ok_or(BufferTooShort::new(end, data.len(), block_what))?;
     Ok((block, end))
 }
 
@@ -77,11 +75,11 @@ impl L1FuturePayload<'_> {
         let (b, _) =
             data.split_first_chunk::<LENGTH_FIELD_BYTES>()
                 .ok_or(crate::Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: LENGTH_FIELD_BYTES,
-                        have: data.len(),
-                        what: "L1DYN_NEXT_LEN",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        LENGTH_FIELD_BYTES,
+                        data.len(),
+                        "L1DYN_NEXT_LEN",
+                    ),
                 ))?;
         let len_bits = u16::from_be_bytes(*b) as usize;
         if len_bits == 0 {
@@ -135,11 +133,7 @@ impl<'a> Parse<'a> for L1FuturePayload<'a> {
 
         if bytes[1] != 0 {
             return Err(crate::Error::ReservedBits(
-                broadcast_core::error::ReservedBits {
-                    field: "byte 1 RFU",
-                    expected: 0,
-                    found: u64::from(bytes[1]),
-                },
+                broadcast_core::error::ReservedBits::new("byte 1 RFU", 0, u64::from(bytes[1])),
             ));
         }
 
@@ -196,11 +190,7 @@ mod tests {
         assert_eq!(
             L1FuturePayload::parse(&buf).err(),
             Some(crate::Error::ReservedBits(
-                broadcast_core::error::ReservedBits {
-                    field: "byte 1 RFU",
-                    expected: 0,
-                    found: 1
-                }
+                broadcast_core::error::ReservedBits::new("byte 1 RFU", 0, 1)
             ))
         );
     }
@@ -274,11 +264,11 @@ mod tests {
         };
         assert_eq!(
             pkt.l1_dynamic_next2(0, 0),
-            Err(crate::Error::BufferTooShort(BufferTooShort {
-                need: 4,
-                have: 3,
-                what: "L1DYN_NEXT2_LEN",
-            }))
+            Err(crate::Error::BufferTooShort(BufferTooShort::new(
+                4,
+                3,
+                "L1DYN_NEXT2_LEN"
+            )))
         );
     }
 
@@ -291,11 +281,11 @@ mod tests {
         };
         assert_eq!(
             pkt.l1_dynamic_next2(0, 0),
-            Err(crate::Error::BufferTooShort(BufferTooShort {
-                need: 2 + 0xFFFF_usize.div_ceil(8),
-                have: 2,
-                what: "L1DYN_NEXT (scanning for NEXT2)",
-            }))
+            Err(crate::Error::BufferTooShort(BufferTooShort::new(
+                2 + 0xFFFF_usize.div_ceil(8),
+                2,
+                "L1DYN_NEXT (scanning for NEXT2)"
+            )))
         );
     }
 }

@@ -358,14 +358,14 @@ pub struct Writer<'a> {
 impl<'a> Writer<'a> {
     /// A cursor at the first byte of `buf`.
     #[must_use]
-    pub fn new(buf: &'a mut [u8]) -> Self {
+    pub const fn new(buf: &'a mut [u8]) -> Self {
         Self { buf, pos: 0 }
     }
 
     /// A cursor at absolute offset `pos` of `buf`. A `pos` past the end is
     /// allowed: the first write reports it.
     #[must_use]
-    pub fn at(buf: &'a mut [u8], pos: usize) -> Self {
+    pub const fn at(buf: &'a mut [u8], pos: usize) -> Self {
         Self { buf, pos }
     }
 
@@ -397,6 +397,23 @@ impl<'a> Writer<'a> {
                 what,
             })?;
         slot.copy_from_slice(bytes);
+        self.pos = end;
+        Ok(())
+    }
+
+    /// `n` zero bytes, the explicit form of a run of reserved or padding
+    /// bytes the specification fixes at zero.
+    ///
+    /// # Errors
+    /// [`OutputBufferTooSmall`] when fewer than `n` bytes remain.
+    pub fn zeros(&mut self, n: usize, what: &'static str) -> Result<(), OutputBufferTooSmall> {
+        let end = self.pos.saturating_add(n);
+        let have = self.buf.len();
+        let slot = self
+            .buf
+            .get_mut(self.pos..end)
+            .ok_or(OutputBufferTooSmall::new(end, have, what))?;
+        slot.fill(0);
         self.pos = end;
         Ok(())
     }
@@ -459,6 +476,21 @@ impl<'a> Writer<'a> {
         self.bytes(&value.to_be_bytes(), what)
     }
 
+    /// A big-endian 48-bit unsigned field; `field` also names it in an
+    /// [`OutputBufferTooSmall`].
+    ///
+    /// # Errors
+    /// [`FieldOverflow`] naming `field` when `value` needs more than 48 bits;
+    /// [`OutputBufferTooSmall`] when fewer than six bytes remain.
+    pub fn u48<E>(&mut self, value: u64, field: &'static str) -> Result<(), E>
+    where
+        E: From<FieldOverflow> + From<OutputBufferTooSmall>,
+    {
+        let fitted = crate::len::fit_bits(value, U48_LEN as u32 * u8::BITS, field)?;
+        let wide = fitted.to_be_bytes();
+        Ok(self.bytes(&wide[wide.len() - U48_LEN..], field)?)
+    }
+
     /// A big-endian `u64`.
     ///
     /// # Errors
@@ -511,6 +543,35 @@ impl<'a> Writer<'a> {
     /// [`OutputBufferTooSmall`] when fewer than two bytes remain.
     pub fn u16_le(&mut self, value: u16, what: &'static str) -> Result<(), OutputBufferTooSmall> {
         self.bytes(&value.to_le_bytes(), what)
+    }
+
+    /// A little-endian 24-bit unsigned field.
+    ///
+    /// # Errors
+    /// [`FieldOverflow`] naming `field` when `value` needs more than 24 bits;
+    /// [`OutputBufferTooSmall`] when fewer than three bytes remain.
+    pub fn u24_le<E>(&mut self, value: u32, field: &'static str) -> Result<(), E>
+    where
+        E: From<FieldOverflow> + From<OutputBufferTooSmall>,
+    {
+        let mut bytes = u24_bytes(value, field)?;
+        bytes.reverse();
+        Ok(self.bytes(&bytes, field)?)
+    }
+
+    /// A little-endian two's-complement 24-bit field.
+    ///
+    /// # Errors
+    /// [`FieldOverflow`] naming `field` when `value` is outside
+    /// `-2^23 ..= 2^23 - 1`; [`OutputBufferTooSmall`] when fewer than three
+    /// bytes remain.
+    pub fn i24_le<E>(&mut self, value: i32, field: &'static str) -> Result<(), E>
+    where
+        E: From<FieldOverflow> + From<OutputBufferTooSmall>,
+    {
+        let mut bytes = i24_bytes(value, field)?;
+        bytes.reverse();
+        Ok(self.bytes(&bytes, field)?)
     }
 
     /// A little-endian `u32`.
@@ -842,5 +903,36 @@ mod tests {
                 what: "len"
             }))
         );
+    }
+
+    #[test]
+    fn writer_widths_mirror_the_reader() {
+        let mut buf = [0xAAu8; 15];
+        let mut w = Writer::new(&mut buf);
+        assert_eq!(w.u48::<WriteErr>(0x0102_0304_0506, "u48"), Ok(()));
+        assert_eq!(w.u24_le::<WriteErr>(0x07_0809, "u24le"), Ok(()));
+        assert_eq!(w.i24_le::<WriteErr>(-2, "i24le"), Ok(()));
+        assert_eq!(w.zeros(3, "pad"), Ok(()));
+        assert_eq!(w.remaining(), 0);
+        let mut r = Reader::new(&buf);
+        assert_eq!(r.u48("u48"), Ok(0x0102_0304_0506));
+        assert_eq!(r.u24_le("u24le"), Ok(0x07_0809));
+        assert_eq!(r.i24_le("i24le"), Ok(-2));
+        assert_eq!(r.rest(), [0, 0, 0]);
+        let mut six = [0u8; 6];
+        assert_eq!(
+            Writer::new(&mut six).u48::<WriteErr>(1 << 48, "u48"),
+            Err(WriteErr::Wide(FieldOverflow::new(
+                "u48",
+                1 << 48,
+                (1 << 48) - 1
+            )))
+        );
+        let mut two = [0u8; 2];
+        assert_eq!(
+            Writer::new(&mut two).zeros(3, "pad"),
+            Err(OutputBufferTooSmall::new(3, 2, "pad"))
+        );
+        assert_eq!(two, [0, 0]);
     }
 }

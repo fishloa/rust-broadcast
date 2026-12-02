@@ -189,22 +189,22 @@ pub fn iter_length_prefixed_nals(lp: &[u8]) -> Result<Vec<&[u8]>> {
 /// runs past the end of the buffer.
 pub fn iter_length_prefixed_nals_with(lp: &[u8], length_size: usize) -> Result<Vec<&[u8]>> {
     if !VALID_NAL_LENGTH_SIZES.contains(&length_size) {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: "NAL length size",
-            value: length_size as u64,
-            reason: "must be 1, 2 or 4 (lengthSizeMinusOne 0/1/3; 2 is reserved)",
-        }));
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "NAL length size",
+            length_size as u64,
+            "must be 1, 2 or 4 (lengthSizeMinusOne 0/1/3; 2 is reserved)",
+        )));
     }
     let mut nals = Vec::new();
     let mut off = 0usize;
     while off < lp.len() {
         let prefix_end =
             off.checked_add(length_size)
-                .ok_or(Error::BufferTooShort(BufferTooShort {
-                    need: usize::MAX,
-                    have: lp.len(),
-                    what: "NAL length prefix",
-                }))?;
+                .ok_or(Error::BufferTooShort(BufferTooShort::new(
+                    usize::MAX,
+                    lp.len(),
+                    "NAL length prefix",
+                )))?;
         need_in(lp, prefix_end, "NAL length prefix")?;
         let mut len: usize = 0;
         for &byte in &lp[off..prefix_end] {
@@ -215,11 +215,11 @@ pub fn iter_length_prefixed_nals_with(lp: &[u8], length_size: usize) -> Result<V
         // so check the addition rather than assuming 64-bit `usize`.
         let end = start
             .checked_add(len)
-            .ok_or(Error::BufferTooShort(BufferTooShort {
-                need: usize::MAX,
-                have: lp.len(),
-                what: "NAL length prefix overflows the buffer offset",
-            }))?;
+            .ok_or(Error::BufferTooShort(BufferTooShort::new(
+                usize::MAX,
+                lp.len(),
+                "NAL length prefix overflows the buffer offset",
+            )))?;
         need_in(lp, end, "NAL payload")?;
         nals.push(&lp[start..end]);
         off = end;

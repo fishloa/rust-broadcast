@@ -211,22 +211,22 @@ impl<'a> Parse<'a> for CitSection<'a> {
         while pos < payload_end {
             if pos + CRID_ENTRY_FIXED_LEN > payload_end {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + CRID_ENTRY_FIXED_LEN,
-                        have: payload_end,
-                        what: "CitSection crid_entry",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + CRID_ENTRY_FIXED_LEN,
+                        payload_end,
+                        "CitSection crid_entry",
+                    ),
                 ));
             }
             let (b2, _) = bytes
                 .get(pos..)
                 .and_then(|s| s.split_first_chunk::<CRID_REF_LEN>())
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + CRID_ENTRY_FIXED_LEN,
-                        have: payload_end,
-                        what: "CitSection crid_entry",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + CRID_ENTRY_FIXED_LEN,
+                        payload_end,
+                        "CitSection crid_entry",
+                    ),
                 ))?;
             let crid_ref = u16::from_be_bytes(*b2);
             let prepend_string_index = bytes[pos + PREPEND_STRING_INDEX_OFFSET];
@@ -234,11 +234,11 @@ impl<'a> Parse<'a> for CitSection<'a> {
             pos += CRID_ENTRY_FIXED_LEN;
             if pos + unique_string_length > payload_end {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + unique_string_length,
-                        have: payload_end,
-                        what: "CitSection unique_string",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + unique_string_length,
+                        payload_end,
+                        "CitSection unique_string",
+                    ),
                 ));
             }
             let unique_string = DvbText::new(&bytes[pos..pos + unique_string_length]);

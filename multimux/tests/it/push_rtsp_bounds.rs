@@ -1,8 +1,8 @@
 //! RTSP push: every awaited IO is bounded (SP6.1, defect 4).
+use broadcast_core::ids::TrackId;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
-use transmux::TrackId;
 
 use broadcast_net::backoff::ReconnectPolicy;
 use multimux::config::PushFormat;
@@ -528,7 +528,7 @@ fn encode_pass(transport: &mut RtspTransport, media: &test_harness::collect::Col
         .expect("a TS push carries its own mux")
         .set_tracks(&specs)
         .expect("announce tracks");
-    let mut items: Vec<(i128, transmux::TrackId, transmux::Sample)> = Vec::new();
+    let mut items: Vec<(i128, broadcast_core::ids::TrackId, transmux::Sample)> = Vec::new();
     for track in &media.tracks {
         for sample in &track.samples {
             let dts = i128::from(sample.timing.and_then(|t| t.dts()).unwrap_or(0)) * 90_000

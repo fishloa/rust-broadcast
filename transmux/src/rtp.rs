@@ -1022,25 +1022,21 @@ pub(crate) fn parse_rtp_header(pkt: &[u8]) -> Result<RtpHeader> {
 fn map_rtp_error(e: rtp_packet::Error) -> Error {
     match e {
         rtp_packet::Error::BufferTooShort(e) => Error::BufferTooShort(e),
-        rtp_packet::Error::UnsupportedVersion(e) => Error::InvalidValue(InvalidValue {
-            field: "rtp_version",
-            value: u64::from(e.found),
-            reason: "must be 2",
-        }),
+        rtp_packet::Error::UnsupportedVersion(e) => Error::InvalidValue(InvalidValue::new(
+            "rtp_version",
+            u64::from(e.found),
+            "must be 2",
+        )),
         rtp_packet::Error::InvalidValue(e) => Error::InvalidValue(e),
         rtp_packet::Error::InvalidPadding { count, reason, .. } => {
-            Error::InvalidValue(InvalidValue {
-                field: "rtp_padding",
-                value: u64::from(count),
-                reason,
-            })
+            Error::InvalidValue(InvalidValue::new("rtp_padding", u64::from(count), reason))
         }
         rtp_packet::Error::ExtensionNotWordAligned { data_len, .. } => {
-            Error::InvalidValue(InvalidValue {
-                field: "rtp_extension_length",
-                value: data_len as u64,
-                reason: "extension data length is not a multiple of 4 bytes",
-            })
+            Error::InvalidValue(InvalidValue::new(
+                "rtp_extension_length",
+                data_len as u64,
+                "extension data length is not a multiple of 4 bytes",
+            ))
         }
         _ => Error::InvalidInput("invalid RTP header"),
     }
@@ -1147,17 +1143,17 @@ impl RtpClockOrigin {
 pub(crate) fn base64_decode(s: &str) -> Result<Vec<u8>> {
     broadcast_common::base64::base64_decode_lenient(s).map_err(|e| match e {
         broadcast_common::base64::Base64DecodeError::InvalidByte { byte, .. } => {
-            Error::InvalidValue(InvalidValue {
-                field: "base64",
-                value: u64::from(byte),
-                reason: "not a base64 character",
-            })
+            Error::InvalidValue(InvalidValue::new(
+                "base64",
+                u64::from(byte),
+                "not a base64 character",
+            ))
         }
-        _ => Error::InvalidValue(InvalidValue {
-            field: "base64",
-            value: s.len() as u64,
-            reason: "invalid base64 length",
-        }),
+        _ => Error::InvalidValue(InvalidValue::new(
+            "base64",
+            s.len() as u64,
+            "invalid base64 length",
+        )),
     })
 }
 
@@ -1180,23 +1176,21 @@ use broadcast_common::hex::hex_encode;
 pub(crate) fn hex_decode(s: &str) -> Result<Vec<u8>> {
     broadcast_common::hex::hex_decode(s).ok_or_else(|| {
         if !s.len().is_multiple_of(PAIR_WINDOW_LEN) {
-            return Error::InvalidValue(InvalidValue {
-                field: "hex",
-                value: s.len() as u64,
-                reason: "odd-length hex string",
-            });
+            return Error::InvalidValue(InvalidValue::new(
+                "hex",
+                s.len() as u64,
+                "odd-length hex string",
+            ));
         }
         match s.bytes().find(|b| !b.is_ascii_hexdigit()) {
-            Some(b) => Error::InvalidValue(InvalidValue {
-                field: "hex",
-                value: u64::from(b),
-                reason: "not a hex digit",
-            }),
-            None => Error::InvalidValue(InvalidValue {
-                field: "hex",
-                value: s.len() as u64,
-                reason: "invalid hex string length",
-            }),
+            Some(b) => {
+                Error::InvalidValue(InvalidValue::new("hex", u64::from(b), "not a hex digit"))
+            }
+            None => Error::InvalidValue(InvalidValue::new(
+                "hex",
+                s.len() as u64,
+                "invalid hex string length",
+            )),
         }
     })
 }
@@ -1441,7 +1435,7 @@ mod tests {
                 p
             })
             .collect();
-        let track_id = crate::TrackId::new(1);
+        let track_id = broadcast_core::ids::TrackId::new(1);
         let mut depack = crate::rtp_stream::RtpStreamDepacketiser::new(
             alloc::vec![crate::rtp_stream::RtpStreamTrack::new(
                 track_id,
@@ -1975,11 +1969,7 @@ mod tests {
     #[test]
     fn map_rtp_error_keeps_the_offending_field_and_value() {
         match map_rtp_error(rtp_packet::Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 12,
-                have: 10,
-                what: "RTP fixed header",
-            },
+            broadcast_core::error::BufferTooShort::new(12, 10, "RTP fixed header"),
         )) {
             Error::BufferTooShort(e) => {
                 assert_eq!((e.need, e.have), (12, 10));
@@ -1988,10 +1978,7 @@ mod tests {
             other => panic!("expected BufferTooShort, got {other:?}"),
         }
         match map_rtp_error(rtp_packet::Error::UnsupportedVersion(
-            broadcast_core::error::UnsupportedVersion {
-                what: "RTP",
-                found: 1,
-            },
+            broadcast_core::error::UnsupportedVersion::new("RTP", 1),
         )) {
             Error::InvalidValue(e) => {
                 assert_eq!(e.field, "rtp_version");
@@ -1999,11 +1986,9 @@ mod tests {
             }
             other => panic!("expected the version rejection, got {other:?}"),
         }
-        match map_rtp_error(rtp_packet::Error::InvalidValue(InvalidValue {
-            field: "csrc",
-            value: 9,
-            reason: "too many",
-        })) {
+        match map_rtp_error(rtp_packet::Error::InvalidValue(InvalidValue::new(
+            "csrc", 9, "too many",
+        ))) {
             Error::InvalidValue(e) => {
                 assert_eq!(e.field, "csrc");
                 assert_eq!(e.value, 9);

@@ -26,7 +26,7 @@ const HEADER_CONTENT_RANGE: &str = "content-range";
 /// The span from `from` to `to` on the monotonic clock, never negative: a clock that went
 /// backwards reads as no time passed.
 fn since(to: Instant, from: Instant) -> Duration {
-    to.saturating_sub(from)
+    to.saturating_duration_since(from)
 }
 
 #[derive(Debug, Clone, Copy)]

@@ -33,7 +33,6 @@
 //!   [`SubSampleInformationBoxV2`]) pairs with the `ssrt` box (§8.7.10,
 //!   [`SubSampleReferenceTableBox`]).
 
-use crate::TrackId;
 use crate::box_support::bounded_entry_count;
 use crate::box_types::{
     BOX_HEADER_MIN_SIZE, BOX_TYPE_OFFSET, FULLBOX_EXTRA_SIZE, FULLBOX_FLAGS_MASK,
@@ -41,6 +40,7 @@ use crate::box_types::{
 use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
+use broadcast_core::ids::TrackId;
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::wire::Reader;
 
@@ -239,11 +239,11 @@ impl<'a> Parse<'a> for ProducerReferenceTimeBox {
         )?;
         let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("box header")?;
         if ty != PRFT_TYPE {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "box_type",
-                value: ty as u64,
-                reason: "expected prft",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "box_type",
+                ty as u64,
+                "expected prft",
+            )));
         }
         Self::parse_body(crate::box_types::parse_box(bytes)?.0.body)
     }
@@ -689,11 +689,11 @@ impl SampleGroupDescriptionBox {
         // times pushing empty entries).
         let entry_min_footprint = entry_count.saturating_mul(sgpd_min_entry_len);
         if entry_min_footprint > body.len() - c {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: c.saturating_add(entry_min_footprint),
-                have: body.len(),
-                what: "sgpd entries",
-            }));
+            return Err(Error::BufferTooShort(BufferTooShort::new(
+                c.saturating_add(entry_min_footprint),
+                body.len(),
+                "sgpd entries",
+            )));
         }
         let mut entries = Vec::with_capacity(bounded_entry_count(
             body.len().saturating_sub(c),
@@ -725,11 +725,11 @@ impl SampleGroupDescriptionBox {
                     // a truncated entry.
                     let rest = body.len() - c;
                     if rest == 0 {
-                        return Err(Error::BufferTooShort(BufferTooShort {
-                            need: c + 1,
-                            have: body.len(),
-                            what: "sgpd entry body",
-                        }));
+                        return Err(Error::BufferTooShort(BufferTooShort::new(
+                            c + 1,
+                            body.len(),
+                            "sgpd entry body",
+                        )));
                     }
                     rest
                 }
@@ -770,11 +770,11 @@ impl<'a> Parse<'a> for SampleGroupDescriptionBox {
         )?;
         let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("box header")?;
         if ty != SGPD_TYPE {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "box_type",
-                value: ty as u64,
-                reason: "expected sgpd",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "box_type",
+                ty as u64,
+                "expected sgpd",
+            )));
         }
         Self::parse_body(crate::box_types::parse_box(bytes)?.0.body)
     }
@@ -997,11 +997,11 @@ impl<'a> Parse<'a> for SampleToGroupBox {
         )?;
         let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("box header")?;
         if ty != SBGP_TYPE {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "box_type",
-                value: ty as u64,
-                reason: "expected sbgp",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "box_type",
+                ty as u64,
+                "expected sbgp",
+            )));
         }
         Self::parse_body(crate::box_types::parse_box(bytes)?.0.body)
     }
@@ -1142,11 +1142,11 @@ impl SubSampleInformationBox {
         )?;
         let version = body[0];
         if version >= SUBS_VERSION_REFERENCE {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "subs version",
-                value: u64::from(version),
-                reason: "version 2 and later use SubSampleInformationBoxV2 (ISO/IEC 14496-12:2026 §8.7.7.2)",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "subs version",
+                u64::from(version),
+                "version 2 and later use SubSampleInformationBoxV2 (ISO/IEC 14496-12:2026 §8.7.7.2)",
+            )));
         }
         let flags = Reader::at(body, 0).u32("full box header")? & FULLBOX_FLAGS_MASK;
         let mut c = FULLBOX_EXTRA_SIZE;
@@ -1167,11 +1167,11 @@ impl SubSampleInformationBox {
         ));
         for _ in 0..entry_count {
             if body.len() < c + SUBS_ENTRY_HEADER_LEN {
-                return Err(Error::BufferTooShort(BufferTooShort {
-                    need: c + SUBS_ENTRY_HEADER_LEN,
-                    have: body.len(),
-                    what: "subs entry header",
-                }));
+                return Err(Error::BufferTooShort(BufferTooShort::new(
+                    c + SUBS_ENTRY_HEADER_LEN,
+                    body.len(),
+                    "subs entry header",
+                )));
             }
             let sample_delta = Reader::at(body, c).u32("sample group field")?;
             c += core::mem::size_of::<u32>();
@@ -1229,11 +1229,11 @@ impl<'a> Parse<'a> for SubSampleInformationBox {
         )?;
         let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("box header")?;
         if ty != SUBS_TYPE {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "box_type",
-                value: ty as u64,
-                reason: "expected subs",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "box_type",
+                ty as u64,
+                "expected subs",
+            )));
         }
         Self::parse_body(crate::box_types::parse_box(bytes)?.0.body)
     }
@@ -1535,11 +1535,11 @@ impl SubSampleInformationBoxV2 {
             "subs v2 body",
         )?;
         if body[0] != SUBS_VERSION_REFERENCE {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "subs version",
-                value: u64::from(body[0]),
-                reason: "expected version 2",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "subs version",
+                u64::from(body[0]),
+                "expected version 2",
+            )));
         }
         let flags = Reader::at(body, 0).u32("full box header")? & FULLBOX_FLAGS_MASK;
         let mut c = FULLBOX_EXTRA_SIZE;
@@ -1633,11 +1633,11 @@ impl<'a> Parse<'a> for SubSampleInformationBoxV2 {
         )?;
         let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("box header")?;
         if ty != SUBS_TYPE {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "box_type",
-                value: ty as u64,
-                reason: "expected subs",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "box_type",
+                ty as u64,
+                "expected subs",
+            )));
         }
         Self::parse_body(crate::box_types::parse_box(bytes)?.0.body)
     }
@@ -1760,11 +1760,11 @@ impl<'a> Parse<'a> for SubSampleReferenceTableBox {
         )?;
         let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("box header")?;
         if ty != SSRT_TYPE {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "box_type",
-                value: ty as u64,
-                reason: "expected ssrt",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "box_type",
+                ty as u64,
+                "expected ssrt",
+            )));
         }
         let body = crate::box_types::parse_box(bytes)?.0.body;
         need_in(body, FULLBOX_EXTRA_SIZE + 1, "ssrt body")?;
@@ -2235,11 +2235,11 @@ impl<'a> Parse<'a> for CompactSampleToGroupBox {
             "csgp box",
         )?;
         if Reader::at(bytes, BOX_TYPE_OFFSET).u32("csgp box")? != u32::from_be_bytes(CSGP) {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "box_type",
-                value: u32::from_be_bytes(CSGP) as u64,
-                reason: "expected csgp",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "box_type",
+                u32::from_be_bytes(CSGP) as u64,
+                "expected csgp",
+            )));
         }
         Self::parse_body(crate::box_types::parse_box(bytes)?.0.body)
     }

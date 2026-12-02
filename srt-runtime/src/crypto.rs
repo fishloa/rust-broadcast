@@ -87,10 +87,10 @@ pub const AES_BLOCK_LEN: usize = 16;
 /// A key length not one of AES-128/192/256's 16/24/32 bytes (`KLen/4` ∈
 /// `{4,6,8}`, `srt-rules.md` §3.2.2).
 fn invalid_key_length(what: &'static str) -> Error {
-    Error::InvalidField(InvalidField {
-        field: what,
-        reason: "length must be 16, 24, or 32 bytes (AES-128/192/256)",
-    })
+    Error::InvalidField(InvalidField::new(
+        what,
+        "length must be 16, 24, or 32 bytes (AES-128/192/256)",
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -246,10 +246,10 @@ pub fn wrap_sek(kek: &[u8], plaintext_keys: &[u8]) -> Result<([u8; WRAP_ICV_LEN]
         _ => return Err(invalid_key_length("KEK")),
     }
     .map_err(|_| {
-        Error::InvalidField(InvalidField {
-            field: "SEK",
-            reason: "length must be a multiple of 8 bytes (RFC 3394 semiblocks)",
-        })
+        Error::InvalidField(InvalidField::new(
+            "SEK",
+            "length must be a multiple of 8 bytes (RFC 3394 semiblocks)",
+        ))
     })?;
     let mut icv = [0u8; WRAP_ICV_LEN];
     icv.copy_from_slice(&out[..WRAP_ICV_LEN]);
@@ -282,10 +282,10 @@ pub fn unwrap_sek(
     input.extend_from_slice(wrapped);
     let mut out = Zeroizing::new(vec![0u8; wrapped.len()]);
     let bad_wrap = || {
-        Error::InvalidField(InvalidField {
-            field: "AES key wrap",
-            reason: "integrity check failed (wrong KEK / passphrase, or corrupt wire data)",
-        })
+        Error::InvalidField(InvalidField::new(
+            "AES key wrap",
+            "integrity check failed (wrong KEK / passphrase, or corrupt wire data)",
+        ))
     };
     match kek.len() {
         16 => KwAes128::new_from_slice(kek)
@@ -422,25 +422,25 @@ pub fn select_sek<'a>(
     odd: Option<&'a [u8]>,
 ) -> Result<&'a [u8]> {
     let no_sek = |parity: &'static str| {
-        Error::InvalidField(InvalidField {
-            field: "SEK",
-            reason: match parity {
+        Error::InvalidField(InvalidField::new(
+            "SEK",
+            match parity {
                 "even" => "even key not currently held",
                 _ => "odd key not currently held",
             },
-        })
+        ))
     };
     match key_flag {
         EncryptionKeyField::Even => even.ok_or_else(|| no_sek("even")),
         EncryptionKeyField::Odd => odd.ok_or_else(|| no_sek("odd")),
-        EncryptionKeyField::NotEncrypted => Err(Error::InvalidField(InvalidField {
-            field: "KK",
-            reason: "packet is not encrypted (KK=00b)",
-        })),
-        EncryptionKeyField::Reserved(_) => Err(Error::InvalidField(InvalidField {
-            field: "KK",
-            reason: "reserved value (11b) is control-packet-only, not valid on a data packet",
-        })),
+        EncryptionKeyField::NotEncrypted => Err(Error::InvalidField(InvalidField::new(
+            "KK",
+            "packet is not encrypted (KK=00b)",
+        ))),
+        EncryptionKeyField::Reserved(_) => Err(Error::InvalidField(InvalidField::new(
+            "KK",
+            "reserved value (11b) is control-packet-only, not valid on a data packet",
+        ))),
     }
 }
 

@@ -123,7 +123,7 @@ fn pump(
     };
     let t0 = a.now_at(broadcast_core::stage::Instant::ZERO);
     let mut now = broadcast_core::stage::Instant::ZERO;
-    while now.saturating_sub(broadcast_core::stage::Instant::ZERO) <= budget {
+    while now.saturating_duration_since(broadcast_core::stage::Instant::ZERO) <= budget {
         assert!(
             t0.elapsed() < WALL_DEADLINE,
             "pump made no virtual-time progress for {WALL_DEADLINE:?} of wall time: \

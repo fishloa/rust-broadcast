@@ -369,9 +369,9 @@ fn an_audio_siblings_window_and_codecs_feed_the_variant() {
     for (i, id) in [2u32, 4].into_iter().enumerate() {
         let (trunk, writer) = new_trunk(8);
         let mut v = video.clone();
-        v.track_id = transmux::TrackId::new(id);
+        v.track_id = broadcast_core::ids::TrackId::new(id);
         let mut a = audio6.clone();
-        a.track_id = transmux::TrackId::new(id - 1);
+        a.track_id = broadcast_core::ids::TrackId::new(id - 1);
         let origin = Arc::new(origin(&trunk, 8, false));
         origin
             .set_track_specs(&[v.clone(), a.clone()])
@@ -504,7 +504,7 @@ fn the_iframe_playlist_name_is_track_scoped() {
     let (trunk, _writer) = new_trunk(8);
     let o = origin(&trunk, 8, false);
     assert_eq!(
-        o.iframe_playlist_name(transmux::TrackId::new(3)),
+        o.iframe_playlist_name(broadcast_core::ids::TrackId::new(3)),
         "iframe-3.m3u8"
     );
 }

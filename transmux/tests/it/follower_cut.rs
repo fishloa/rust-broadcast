@@ -8,10 +8,10 @@
 //! ceiling rescale, and compared against the emitted `mdat` bytes.
 
 #![cfg(feature = "std")]
+use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
 use core::time::Duration;
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
-use transmux::TrackId;
 use transmux::ll_hls::{CutPlan, LlHlsSegmenter, PartCut, PartInfo, SegmentInfo};
 use transmux::pipeline::TrackSpec;
 const MAX_PENDING_SAMPLES_PER_TRACK: usize = 7200;

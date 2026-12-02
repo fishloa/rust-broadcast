@@ -119,18 +119,22 @@ impl SubstreamId {
             Self::Reserved(id) => {
                 return match Self::from_wire(id) {
                     Self::Reserved(_) => Ok(id),
-                    _ => Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                        field: "sub_stream_id",
-                        reason: "a reserved id lies in an assigned range",
-                    })),
+                    _ => Err(Error::InvalidField(
+                        broadcast_core::error::InvalidField::new(
+                            "sub_stream_id",
+                            "a reserved id lies in an assigned range",
+                        ),
+                    )),
                 };
             }
         };
         let id = first.checked_add(number).filter(|id| *id <= last);
-        id.ok_or(Error::InvalidField(broadcast_core::error::InvalidField {
-            field: "sub_stream_id",
-            reason: "stream number is outside the substream's id range",
-        }))
+        id.ok_or(Error::InvalidField(
+            broadcast_core::error::InvalidField::new(
+                "sub_stream_id",
+                "stream number is outside the substream's id range",
+            ),
+        ))
     }
 
     /// True for the kinds whose header carries the LPCM parameters.
@@ -293,10 +297,12 @@ broadcast_core::impl_spec_display!(LpcmSampleFrequency, Reserved);
 fn reserved_code(value: u8, mask: u8, last_assigned: u8, field: &'static str) -> Result<u8> {
     fit_mask(value, mask, field)?;
     if value <= last_assigned {
-        return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-            field,
-            reason: "a reserved value names an assigned code",
-        }));
+        return Err(Error::InvalidField(
+            broadcast_core::error::InvalidField::new(
+                field,
+                "a reserved value names an assigned code",
+            ),
+        ));
     }
     Ok(value)
 }
@@ -384,10 +390,10 @@ impl LpcmParameters {
             "LPCM format reserved",
         )?;
         let stored = self.channels.checked_sub(1).ok_or(Error::InvalidField(
-            broadcast_core::error::InvalidField {
-                field: "number_of_audio_channels",
-                reason: "a channel count is at least 1",
-            },
+            broadcast_core::error::InvalidField::new(
+                "number_of_audio_channels",
+                "a channel count is at least 1",
+            ),
         ))?;
         let stored = fit_mask(stored, CHANNELS_MASK, "number_of_audio_channels")?;
         let format = (quantization << QUANTIZATION_SHIFT)
@@ -430,11 +436,11 @@ impl PrivateStream1Header {
         let len = header.serialized_len();
         let body = payload
             .split_at_checked(len)
-            .ok_or(broadcast_core::error::BufferTooShort {
-                need: len,
-                have: payload.len(),
-                what: "private_stream_1 substream header",
-            })?
+            .ok_or(broadcast_core::error::BufferTooShort::new(
+                len,
+                payload.len(),
+                "private_stream_1 substream header",
+            ))?
             .1;
         Ok((header, body))
     }
@@ -505,18 +511,20 @@ impl Serialize for PrivateStream1Header {
         let len = self.serialized_len();
         if buf.len() < len {
             return Err(Error::OutputBufferTooSmall(
-                broadcast_core::error::OutputBufferTooSmall {
-                    need: len,
-                    have: buf.len(),
-                    what: "PrivateStream1Header",
-                },
+                broadcast_core::error::OutputBufferTooSmall::new(
+                    len,
+                    buf.len(),
+                    "PrivateStream1Header",
+                ),
             ));
         }
         if self.lpcm.is_some() != self.substream_id.has_lpcm_parameters() {
-            return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                field: "lpcm",
-                reason: "LPCM parameters are present exactly for an LPCM substream id",
-            }));
+            return Err(Error::InvalidField(
+                broadcast_core::error::InvalidField::new(
+                    "lpcm",
+                    "LPCM parameters are present exactly for an LPCM substream id",
+                ),
+            ));
         }
         buf[0] = self.substream_id.to_wire()?;
         buf[1] = self.number_of_frame_headers;

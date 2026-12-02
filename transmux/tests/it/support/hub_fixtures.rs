@@ -1,10 +1,10 @@
 //! Dummy codec configs and track specs shared by the transmux segmenter tests.
 
+use broadcast_core::ids::TrackId;
 use isobmff::{
     AVCConfigurationBox, AVCDecoderConfigurationRecord, DecoderConfigDescriptor,
     DecoderSpecificInfo, ESDescriptor, EsdsBox, SLConfigDescriptor,
 };
-use transmux::TrackId;
 use transmux::pipeline::{CodecConfig, TrackSpec};
 
 use test_harness::values::timescale;

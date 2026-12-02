@@ -12,7 +12,9 @@ use broadcast_core::stage::Instant;
 use broadcast_net::backoff::BackoffSteps;
 use broadcast_net::timeouts::Timeouts;
 
-use transmux::{DisplayInfo, JoinDecision, Sample, TrackId, TrackSpec};
+use transmux::{DisplayInfo, JoinDecision, Sample, TrackSpec};
+
+use broadcast_core::ids::TrackId;
 
 use alloc::sync::Arc;
 
@@ -1549,7 +1551,7 @@ impl Config {
     ) -> Self {
         Self {
             kind: SourceKind::Auto,
-            damage_policy: broadcast_core::damage::DamagePolicy::new(),
+            damage_policy: broadcast_core::damage::DamagePolicy::default(),
             ts_http: sources.ts_http,
             max_redirects: limits.max_redirects,
             extra_headers: Vec::new(),

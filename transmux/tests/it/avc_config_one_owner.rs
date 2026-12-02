@@ -4,9 +4,9 @@
 //! (#4416). The PS path used to drop the chroma format and bit depths.
 
 use broadcast_core::Serialize;
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
 use test_harness::collect::{Collected, CollectedTrack, drive, media_from_ps, media_from_ts};
-use transmux::TrackId;
 use transmux::pipeline::{CodecConfig, Sample, TrackSpec};
 
 const SPS: [u8; 10] = [0x67, 0x7A, 0x00, 0x1F, 0xB6, 0xCE, 0x80, 0x50, 0x05, 0xB9];

@@ -66,8 +66,9 @@ const WHAT_REPORTS_LOST: &str = "reports lost because the caller did not poll";
 const WHAT_DISCONNECT: &str = "input disconnected on overflow";
 
 fn damage(kind: DamageKind, severity: Severity, what: &'static str, input: InputId) -> Damage {
-    Damage::new(kind, severity, what)
-        .with_location(DamageLocation::new().with_track(input.0.into()))
+    Damage::new(kind, severity, what).with_location(
+        DamageLocation::new().with_track(broadcast_core::ids::TrackId::new(u32::from(input.0))),
+    )
 }
 
 #[derive(Default)]
@@ -405,9 +406,10 @@ impl Stage for Remux {
             .map(|t| t.saturating_add(self.core.cfg.limits.startup_wait))
     }
 
-    fn on_deadline(&mut self, now: Instant) {
+    fn on_deadline(&mut self, now: Instant) -> Result<(), Self::Error> {
         self.core.note_time(now);
         self.core.maybe_start(&self.inputs);
+        Ok(())
     }
 
     fn demand(&self) -> Demand {
@@ -419,8 +421,10 @@ impl Stage for Remux {
             .map(|i| cap.saturating_sub(i.queue.len()))
             .min();
         match room {
-            Some(0) => Demand::saturated(),
-            Some(packets) => Demand::new(packets * TS_PACKET_SIZE),
+            Some(0) => Demand::Saturated,
+            Some(packets) => Demand::Next {
+                hint: packets * TS_PACKET_SIZE,
+            },
             None => Demand::default(),
         }
     }
@@ -473,7 +477,7 @@ impl Core {
                 self.report(
                     damage(kind, sev, what, id).with_location(
                         DamageLocation::new()
-                            .with_track(id.0.into())
+                            .with_track(broadcast_core::ids::TrackId::new(u32::from(id.0)))
                             .with_ordinal(count),
                     ),
                 );
@@ -525,7 +529,7 @@ impl Core {
                 let headroom =
                     pcr_ticks_from_duration(self.cfg.limits.max_displacement / HEADROOM_DIVISOR);
                 let since = if self.started {
-                    self.now.saturating_sub(self.base).as_micros()
+                    self.now.saturating_duration_since(self.base).as_micros()
                 } else {
                     0
                 };
@@ -1341,7 +1345,7 @@ impl Core {
         let required_ready = inputs.values().filter(|i| i.cfg.required).all(anchored);
         let waited = match (self.cfg.pacing, self.first_feed) {
             (Pacing::Live, Some(first)) => {
-                self.now.saturating_sub(first) >= self.cfg.limits.startup_wait
+                self.now.saturating_duration_since(first) >= self.cfg.limits.startup_wait
             }
             _ => false,
         };
@@ -1368,7 +1372,7 @@ impl Core {
         match self.cfg.pacing {
             Pacing::Live => {
                 let due = self.clock.slot_start(self.next_slot) / PCR_TICKS_PER_MICRO;
-                self.now.saturating_sub(self.base).as_micros() >= u128::from(due)
+                self.now.saturating_duration_since(self.base).as_micros() >= u128::from(due)
             }
             Pacing::Free => {
                 let next = self.clock.slot_start(self.next_slot);

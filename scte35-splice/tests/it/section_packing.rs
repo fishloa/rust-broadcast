@@ -104,11 +104,7 @@ fn a_section_shorter_than_the_fixed_header_and_crc_is_rejected() {
     assert_eq!(
         SpliceInfoSection::parse(&bytes),
         Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 18,
-                have: 13,
-                what: "splice_info_section body + CRC",
-            }
+            broadcast_core::error::BufferTooShort::new(18, 13, "splice_info_section body + CRC")
         ))
     );
 }
@@ -139,11 +135,11 @@ fn a_command_cut_short_of_its_declared_length_reports_the_exact_need() {
     assert_eq!(
         SpliceInfoSection::parse(&bytes),
         Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1 + 304 + 2,
-                have: 3,
-                what: "splice_info_section command + descriptor_loop_length",
-            }
+            broadcast_core::error::BufferTooShort::new(
+                1 + 304 + 2,
+                3,
+                "splice_info_section command + descriptor_loop_length"
+            )
         ))
     );
 }
@@ -153,11 +149,7 @@ fn a_short_buffer_below_the_fixed_header_is_rejected() {
     assert_eq!(
         SpliceInfoSection::parse(&[0xFC, 0x30, 0x00]),
         Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 18,
-                have: 3,
-                what: "splice_info_section header",
-            }
+            broadcast_core::error::BufferTooShort::new(18, 3, "splice_info_section header")
         ))
     );
 }

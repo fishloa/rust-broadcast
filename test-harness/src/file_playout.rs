@@ -21,11 +21,10 @@ pub const MAX_SAMPLES_PER_DRAIN: usize = 256;
 /// The sample-ring depth the reference session's trunk needs.
 pub const FILE_TIMED_RING: usize = MAX_SAMPLES_PER_DRAIN * 4;
 
+use broadcast_core::ids::TrackId;
 use media_plane::ingress::{IngestSession, ProgramId, SessionEvent};
 use media_plane::trunk::RetentionClass;
-use transmux::{
-    DemuxEvent, Sample, StreamingFlvDemux, StreamingTsDemux, TrackId, TrackSpec, TsDemuxLimits,
-};
+use transmux::{DemuxEvent, Sample, StreamingFlvDemux, StreamingTsDemux, TrackSpec, TsDemuxLimits};
 
 /// One sample reference in a pass's merge-ordered publish list.
 pub struct PublishItem {
@@ -657,7 +656,7 @@ impl Stage for FileIngestSession {
     }
 
     fn demand(&self) -> Demand {
-        Demand::new(0)
+        Demand::Next { hint: 0 }
     }
 }
 

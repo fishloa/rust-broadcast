@@ -190,31 +190,34 @@ impl<'a> AnyElement<'a> {
         debug_assert!(r.is_byte_aligned());
         let header_len = r.bits_read() / BITS_PER_BYTE;
         let element_size = usize::try_from(element_size).map_err(|_| {
-            Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "ElementSize",
-                value: element_size,
-                reason: "does not fit in this platform's usize",
-            })
+            Error::InvalidValue(broadcast_core::error::InvalidValue::new(
+                "ElementSize",
+                element_size,
+                "does not fit in this platform's usize",
+            ))
         })?;
         let body_end = header_len
             .checked_add(element_size)
-            .ok_or(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "ElementSize",
-                value: element_size as u64,
-                reason: "overflowed usize",
-            }))?;
+            .ok_or(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "ElementSize",
+                    element_size as u64,
+                    "overflowed usize",
+                ),
+            ))?;
         need_in(bytes, body_end, "element body")?;
         let body = &bytes[header_len..body_end];
         let element = match element_id {
             ELEMENT_ID_BED_DEFINITION1 => Self::BedDefinition1(BedDefinition1::parse(body)?),
             ELEMENT_ID_OBJECT_DEFINITION1 => {
-                let frame_rate =
-                    frame_rate.ok_or(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                        field: "ObjectDefinition1",
-                        value: 0,
-                        reason: "parsing an OBJECT_DEFINITION1 element requires the enclosing \
+                let frame_rate = frame_rate.ok_or(Error::InvalidValue(
+                    broadcast_core::error::InvalidValue::new(
+                        "ObjectDefinition1",
+                        0,
+                        "parsing an OBJECT_DEFINITION1 element requires the enclosing \
                              ATMOSFrame's FrameRate as context",
-                    }))?;
+                    ),
+                ))?;
                 Self::ObjectDefinition1(ObjectDefinition1::parse_with_frame_rate(body, frame_rate)?)
             }
             ELEMENT_ID_AUDIO_DATA_DLC => Self::AudioDataDlc(AudioDataDlc::parse(body)?),

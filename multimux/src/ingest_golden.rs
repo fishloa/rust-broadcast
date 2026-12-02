@@ -159,8 +159,8 @@ impl<S: IngestSession> Stage for RecordingSession<S> {
         self.inner.next_deadline()
     }
 
-    fn on_deadline(&mut self, now: Instant) {
-        self.inner.on_deadline(now);
+    fn on_deadline(&mut self, now: Instant) -> Result<(), Self::Error> {
+        self.inner.on_deadline(now)
     }
 
     fn demand(&self) -> Demand {

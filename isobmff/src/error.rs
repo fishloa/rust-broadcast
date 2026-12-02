@@ -156,14 +156,14 @@ pub enum Error {
     MoovAfterMdatForwardOnly,
 
     /// Bytes supplied to a [`Reader`](crate::reader::Reader) did not match the
-    /// outstanding [`ByteRange`](crate::reader::ByteRange) demand.
+    /// outstanding [`ByteRange`](broadcast_core::range::ByteRange) demand.
     #[error("supplied bytes {got:?} do not match the outstanding need {expected:?}")]
     #[non_exhaustive]
     SupplyMismatch {
         /// The range the reader asked for.
-        expected: crate::reader::ByteRange,
+        expected: broadcast_core::range::ByteRange,
         /// The range the caller supplied.
-        got: crate::reader::ByteRange,
+        got: broadcast_core::range::ByteRange,
     },
     /// The caller's [`DamagePolicy`](broadcast_core::damage::DamagePolicy)
     /// refused a report the reader would otherwise have published: the read
@@ -177,7 +177,7 @@ pub enum Error {
     #[non_exhaustive]
     NoIndex {
         /// The track that was to be sought.
-        track: crate::TrackId,
+        track: broadcast_core::ids::TrackId,
     },
 
     /// The input needs a feature this crate does not implement yet.
@@ -230,7 +230,7 @@ pub enum Error {
     #[non_exhaustive]
     PlanMismatch {
         /// The track of the pushed sample.
-        track: crate::TrackId,
+        track: broadcast_core::ids::TrackId,
         /// Zero-based sample index.
         index: u32,
         /// The planned size.
@@ -250,7 +250,7 @@ pub enum Error {
         /// Which `tfhd`/`trun` field disagrees.
         field: &'static str,
         /// The track of the sample.
-        track: crate::TrackId,
+        track: broadcast_core::ids::TrackId,
         /// Zero-based sample index inside the fragment.
         sample: u32,
         /// The value the layout states.
@@ -273,7 +273,7 @@ pub enum Error {
     #[non_exhaustive]
     PlanIncomplete {
         /// The track with the gap.
-        track: crate::TrackId,
+        track: broadcast_core::ids::TrackId,
         /// The first sample index that was never pushed.
         missing: u32,
     },
@@ -391,7 +391,7 @@ impl Error {
     #[must_use]
     pub fn layout_mismatch(
         field: &'static str,
-        track: crate::TrackId,
+        track: broadcast_core::ids::TrackId,
         sample: u32,
         expected: u64,
         actual: u64,
@@ -407,7 +407,7 @@ impl Error {
 
     /// Builds [`Self::NoIndex`].
     #[must_use]
-    pub fn no_index(track: crate::TrackId) -> Self {
+    pub fn no_index(track: broadcast_core::ids::TrackId) -> Self {
         Self::NoIndex { track }
     }
 
@@ -419,13 +419,18 @@ impl Error {
 
     /// Builds [`Self::PlanIncomplete`].
     #[must_use]
-    pub fn plan_incomplete(track: crate::TrackId, missing: u32) -> Self {
+    pub fn plan_incomplete(track: broadcast_core::ids::TrackId, missing: u32) -> Self {
         Self::PlanIncomplete { track, missing }
     }
 
     /// Builds [`Self::PlanMismatch`].
     #[must_use]
-    pub fn plan_mismatch(track: crate::TrackId, index: u32, planned: u32, got: u64) -> Self {
+    pub fn plan_mismatch(
+        track: broadcast_core::ids::TrackId,
+        index: u32,
+        planned: u32,
+        got: u64,
+    ) -> Self {
         Self::PlanMismatch {
             track,
             index,
@@ -477,8 +482,8 @@ impl Error {
     /// Builds [`Self::SupplyMismatch`].
     #[must_use]
     pub fn supply_mismatch(
-        expected: crate::reader::ByteRange,
-        got: crate::reader::ByteRange,
+        expected: broadcast_core::range::ByteRange,
+        got: broadcast_core::range::ByteRange,
     ) -> Self {
         Self::SupplyMismatch { expected, got }
     }
@@ -497,7 +502,9 @@ impl Error {
 
     /// A count or size `value` that passed the caller's `limit`.
     pub(crate) const fn limit_exceeded(what: &'static str, limit: u64, value: u64) -> Self {
-        Self::LimitExceeded(broadcast_core::error::LimitExceeded { what, limit, value })
+        Self::LimitExceeded(broadcast_core::error::LimitExceeded::new(
+            what, limit, value,
+        ))
     }
 }
 

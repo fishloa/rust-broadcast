@@ -530,7 +530,7 @@ impl SiMux {
         for entry in &mut self.entries {
             let due = match entry.last_emit {
                 None => true,
-                Some(last) => now.saturating_sub(last) >= entry.interval.duration(),
+                Some(last) => now.saturating_duration_since(last) >= entry.interval.duration(),
             };
             if due {
                 let mut tmp = Vec::new();

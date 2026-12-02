@@ -29,11 +29,11 @@ use crate::wire::FOURCC_LEN;
 
 /// Four-CC identifying the `cenc` (AES-128 full-block counter, CTR)
 /// protection scheme, as it appears in `schm.scheme_type`.
-pub const SCHEME_CENC: [u8; FOURCC_LEN] = *b"cenc";
+const SCHEME_CENC: [u8; FOURCC_LEN] = *b"cenc";
 
 /// Four-CC identifying the `cbcs` (AES-128 pattern cipher-block-chaining)
 /// protection scheme, as it appears in `schm.scheme_type`.
-pub const SCHEME_CBCS: [u8; FOURCC_LEN] = *b"cbcs";
+const SCHEME_CBCS: [u8; FOURCC_LEN] = *b"cbcs";
 
 /// A CENC protection scheme (`schm.scheme_type`) — ISO/IEC 23001-7 §4.
 ///

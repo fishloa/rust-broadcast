@@ -362,7 +362,7 @@ async fn sibling_playlist(
     warms: &tokio::sync::Semaphore,
     trunk: &Arc<media_plane::Trunk>,
     origin: &Arc<hls_runtime::server::HlsOrigin>,
-    track_id: transmux::TrackId,
+    track_id: broadcast_core::ids::TrackId,
     q: BlockingReloadQuery,
 ) -> Response {
     let request = HlsRequest::Playlist {

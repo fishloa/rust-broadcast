@@ -17,10 +17,10 @@ use alloc::vec::Vec;
 
 use broadcast_core::damage::Damage;
 
-use crate::ir::{
-    AbandonReason, DemuxEvent, InputDegradation, Sample, SkippedTrack, TrackId, TrackSpec,
-};
+use crate::ir::{AbandonReason, DemuxEvent, InputDegradation, Sample, SkippedTrack, TrackSpec};
+
 use crate::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
+use broadcast_core::ids::TrackId;
 
 use broadcast_core::stage::{Instant, Stage};
 
@@ -310,7 +310,7 @@ mod tests {
             Severity::Degraded,
             "malformed-fragment",
         )
-        .at_byte_range(broadcast_core::damage::ByteRange::new(640, 0));
+        .with_byte_range(broadcast_core::range::ByteRange::new(640, 0));
         events.on_event(DemuxEvent::damage(report.clone()));
         assert_eq!(events.damage, vec![report]);
     }
@@ -318,7 +318,7 @@ mod tests {
     #[test]
     fn the_readers_own_report_is_forwarded_verbatim() {
         let report = Damage::new(DamageKind::Resynchronised, Severity::Degraded, "box")
-            .at_byte_range(broadcast_core::damage::ByteRange::new(16, 4));
+            .with_byte_range(broadcast_core::range::ByteRange::new(16, 4));
         let mut events = SegmentEvents::default();
         events.on_event(DemuxEvent::damage(report.clone()));
         assert_eq!(events.damage, vec![report]);

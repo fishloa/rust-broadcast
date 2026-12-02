@@ -1,6 +1,6 @@
 use broadcast_client::{Action, Config, ConnId, Error, Event, Session};
+use broadcast_core::ids::TrackId;
 use std::time::Duration;
-use transmux::TrackId;
 
 use broadcast_core::stage::Instant;
 use buffering_runtime::instant_micros;
@@ -83,7 +83,7 @@ fn feed_chunks_waking(
         s.on_data(c, chunk, ts(now));
         while let Some(a) = s.poll(ts(now)) {
             if let Action::WakeAt(t) = a {
-                wake = wake.max(Some(t.as_micros()));
+                wake = wake.max(Some(t.as_nanos().div_ceil(1_000)));
             }
         }
         events.extend(drain(s));

@@ -41,9 +41,9 @@
 //!     type Error = dvb_si::Error;
 //!     fn parse(bytes: &'a [u8]) -> dvb_si::Result<Self> {
 //!         if bytes.len() < 3 {
-//!             return Err(dvb_si::Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-//!                 need: 3, have: bytes.len(), what: "MyPrivate",
-//!             }));
+//!             return Err(dvb_si::Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+//!                 3, bytes.len(), "MyPrivate",
+//!             )));
 //!         }
 //!         Ok(Self { x: bytes[2] })
 //!     }
@@ -641,11 +641,7 @@ mod tests {
         fn parse(bytes: &'a [u8]) -> crate::Result<Self> {
             if bytes.len() < 3 {
                 return Err(crate::error::Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: 3,
-                        have: bytes.len(),
-                        what: "PdsEacem",
-                    },
+                    broadcast_core::error::BufferTooShort::new(3, bytes.len(), "PdsEacem"),
                 ));
             }
             Ok(Self { v: bytes[2] })
@@ -668,11 +664,7 @@ mod tests {
         fn parse(bytes: &'a [u8]) -> crate::Result<Self> {
             if bytes.len() < 3 {
                 return Err(crate::error::Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: 3,
-                        have: bytes.len(),
-                        what: "PdsNordig",
-                    },
+                    broadcast_core::error::BufferTooShort::new(3, bytes.len(), "PdsNordig"),
                 ));
             }
             Ok(Self { w: bytes[2] })
@@ -695,11 +687,7 @@ mod tests {
         fn parse(bytes: &'a [u8]) -> crate::Result<Self> {
             if bytes.len() < 3 {
                 return Err(crate::error::Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: 3,
-                        have: bytes.len(),
-                        what: "PdsAgnostic",
-                    },
+                    broadcast_core::error::BufferTooShort::new(3, bytes.len(), "PdsAgnostic"),
                 ));
             }
             Ok(Self { z: bytes[2] })
@@ -1074,11 +1062,7 @@ mod tests {
             fn parse(bytes: &'a [u8]) -> crate::Result<Self> {
                 if bytes.len() < 3 {
                     return Err(crate::error::Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: 3,
-                            have: bytes.len(),
-                            what: "Agnostic83",
-                        },
+                        broadcast_core::error::BufferTooShort::new(3, bytes.len(), "Agnostic83"),
                     ));
                 }
                 Ok(Self { a: bytes[2] })

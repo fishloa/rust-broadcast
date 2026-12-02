@@ -6,6 +6,7 @@ All notable changes to this crate will be documented in this file.
 
 ### Breaking
 
+- Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `arq::Sender::new(max_buffered, min_retransmit_interval)` takes the shortest spacing between two retransmissions of one sequence number; the fixed 20 ms is gone (#4583).
 
 - `arq::ArqConfig` no longer implements `Default`: name the choice with `ArqConfig::appendix_b_defaults()` (TR-06-1 Appendix B's informative suggestions) or build the value.

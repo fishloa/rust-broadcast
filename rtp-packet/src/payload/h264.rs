@@ -87,11 +87,11 @@ pub fn stap_a<N: AsRef<[u8]>>(nals: &[N]) -> Result<Vec<u8>> {
     for nal in nals {
         let nal = nal.as_ref();
         let size = u16::try_from(nal.len()).map_err(|_| {
-            Error::InvalidValue(InvalidValue {
-                field: "stap_a_nal_size",
-                value: nal.len() as u64,
-                reason: "exceeds 16-bit STAP-A size prefix",
-            })
+            Error::InvalidValue(InvalidValue::new(
+                "stap_a_nal_size",
+                nal.len() as u64,
+                "exceeds 16-bit STAP-A size prefix",
+            ))
         })?;
         out.extend_from_slice(&size.to_be_bytes());
         out.extend_from_slice(nal);
@@ -122,18 +122,18 @@ pub struct FuAFragment {
 /// [`Error::InvalidValue`] for an empty NAL or a zero `budget`.
 pub fn fu_a(nal: &[u8], budget: usize) -> Result<Vec<FuAFragment>> {
     let Some(&nal_octet) = nal.first() else {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: "fu_a_nal",
-            value: 0,
-            reason: "cannot fragment an empty NAL",
-        }));
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "fu_a_nal",
+            0,
+            "cannot fragment an empty NAL",
+        )));
     };
     if budget == 0 {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: "fu_a_budget",
-            value: 0,
-            reason: "a fragment needs at least one body byte",
-        }));
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "fu_a_budget",
+            0,
+            "a fragment needs at least one body byte",
+        )));
     }
     let indicator = (nal_octet & NAL_FNRI_MASK) | NAL_TYPE_FU_A;
     let nal_type = nal_octet & NAL_TYPE_MASK;
@@ -285,21 +285,21 @@ pub fn reassemble_reporting(packets: &[Vec<u8>]) -> Result<Reassembly<AccessUnit
                 let mut stap_nals: Vec<Vec<u8>> = Vec::new();
                 while off < payload.len() {
                     if off + STAP_A_SIZE_LEN > payload.len() {
-                        return Err(Error::BufferTooShort(BufferTooShort {
-                            need: off + STAP_A_SIZE_LEN,
-                            have: payload.len(),
-                            what: "STAP-A size prefix",
-                        }));
+                        return Err(Error::BufferTooShort(BufferTooShort::new(
+                            off + STAP_A_SIZE_LEN,
+                            payload.len(),
+                            "STAP-A size prefix",
+                        )));
                     }
                     let size = Reader::at(payload, off).u16("STAP-A size prefix")? as usize;
                     off += STAP_A_SIZE_LEN;
                     let end = off + size;
                     if end > payload.len() {
-                        return Err(Error::BufferTooShort(BufferTooShort {
-                            need: end,
-                            have: payload.len(),
-                            what: "STAP-A NAL",
-                        }));
+                        return Err(Error::BufferTooShort(BufferTooShort::new(
+                            end,
+                            payload.len(),
+                            "STAP-A NAL",
+                        )));
                     }
                     stap_nals.push(payload[off..end].to_vec());
                     off = end;
@@ -308,11 +308,11 @@ pub fn reassemble_reporting(packets: &[Vec<u8>]) -> Result<Reassembly<AccessUnit
             }
             NAL_TYPE_FU_A => {
                 if payload.len() < FU_A_HEADER_LEN {
-                    return Err(Error::BufferTooShort(BufferTooShort {
-                        need: FU_A_HEADER_LEN,
-                        have: payload.len(),
-                        what: "FU-A header",
-                    }));
+                    return Err(Error::BufferTooShort(BufferTooShort::new(
+                        FU_A_HEADER_LEN,
+                        payload.len(),
+                        "FU-A header",
+                    )));
                 }
                 let fu_indicator = payload[0];
                 let fu_header = payload[1];

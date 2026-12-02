@@ -490,10 +490,12 @@ impl<'a> MonochromeDataField<'a> {
         let n_pixels = data[MONO_N_PIXELS_OFFSET] as usize;
         // §4.9.2 mandates n_pixels > 0; a zero-n_pixels unit is non-conformant.
         if n_pixels == 0 {
-            return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                field: "n_pixels",
-                reason: "n_pixels shall be > 0 (ETSI EN 301 775 §4.9.2)",
-            }));
+            return Err(Error::InvalidField(
+                broadcast_core::error::InvalidField::new(
+                    "n_pixels",
+                    "n_pixels shall be > 0 (ETSI EN 301 775 §4.9.2)",
+                ),
+            ));
         }
         need_in(
             data,
@@ -733,10 +735,12 @@ pub struct DataUnit<'a> {
 /// Reject a `stuffing_byte` run that is not all `0xFF` (Table 1).
 fn check_stuffing(bytes: &[u8]) -> Result<()> {
     if bytes.iter().any(|&b| b != crate::data_unit_id::ID_STUFFING) {
-        return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-            field: "stuffing_byte",
-            reason: "stuffing_byte shall be 0xFF (ETSI EN 301 775 Table 1)",
-        }));
+        return Err(Error::InvalidField(
+            broadcast_core::error::InvalidField::new(
+                "stuffing_byte",
+                "stuffing_byte shall be 0xFF (ETSI EN 301 775 Table 1)",
+            ),
+        ));
     }
     Ok(())
 }
@@ -755,10 +759,12 @@ impl<'a> DataUnit<'a> {
     /// the extra `0xFF` bytes would re-parse as part of the payload.
     fn check_stuffing_allowed(&self) -> Result<()> {
         if self.stuffing != 0 && self.payload_owns_whole_body() {
-            return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                field: "DataUnit.stuffing",
-                reason: "must be 0 for an Opaque or Stuffing payload (its whole body is the payload)",
-            }));
+            return Err(Error::InvalidField(
+                broadcast_core::error::InvalidField::new(
+                    "DataUnit.stuffing",
+                    "must be 0 for an Opaque or Stuffing payload (its whole body is the payload)",
+                ),
+            ));
         }
         Ok(())
     }
@@ -775,10 +781,12 @@ impl<'a> DataUnit<'a> {
     /// already longer than `length`.
     pub fn padded_to(mut self, length: u8) -> Result<Self> {
         if self.payload_owns_whole_body() {
-            return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                field: "DataUnit.stuffing",
-                reason: "an Opaque or Stuffing payload cannot be padded (its whole body is the payload)",
-            }));
+            return Err(Error::InvalidField(
+                broadcast_core::error::InvalidField::new(
+                    "DataUnit.stuffing",
+                    "an Opaque or Stuffing payload cannot be padded (its whole body is the payload)",
+                ),
+            ));
         }
         let have = self.payload.serialized_len();
         let want = usize::from(length);
@@ -1039,7 +1047,7 @@ const MONO_MAX_PIXELS: usize = 251;
 const MONO_Y_RANGE: core::ops::RangeInclusive<u8> = 0x10..=0xEB;
 
 fn violation(field: &'static str, reason: &'static str) -> Error {
-    Error::InvalidField(broadcast_core::error::InvalidField { field, reason })
+    Error::InvalidField(broadcast_core::error::InvalidField::new(field, reason))
 }
 
 impl DataUnit<'_> {
@@ -1517,11 +1525,7 @@ mod tests {
         assert_eq!(
             DataUnit::parse_prefix(&data).err(),
             Some(crate::Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: 16,
-                    have: 3,
-                    what: "data_unit body"
-                }
+                broadcast_core::error::BufferTooShort::new(16, 3, "data_unit body")
             ))
         );
     }
@@ -1871,10 +1875,10 @@ mod tests {
         assert_eq!(
             DataUnit::parse_prefix(&[0xFF, 0x02, 0xFF, 0x00]).err(),
             Some(crate::Error::InvalidField(
-                broadcast_core::error::InvalidField {
-                    field: "stuffing_byte",
-                    reason: "stuffing_byte shall be 0xFF (ETSI EN 301 775 Table 1)"
-                }
+                broadcast_core::error::InvalidField::new(
+                    "stuffing_byte",
+                    "stuffing_byte shall be 0xFF (ETSI EN 301 775 Table 1)"
+                )
             ))
         );
         assert!(DataUnit::parse_prefix(&[0xFF, 0x02, 0xFF, 0xFF]).is_ok());
@@ -1939,10 +1943,10 @@ mod tests {
         assert_eq!(
             short.validate().err(),
             Some(crate::Error::InvalidField(
-                broadcast_core::error::InvalidField {
-                    field: "data_unit_length",
-                    reason: "shall be 0x2C when data_identifier is 0x10-0x1F (EN 301 775 §4.4.2); pad with DataUnit::padded_to"
-                }
+                broadcast_core::error::InvalidField::new(
+                    "data_unit_length",
+                    "shall be 0x2C when data_identifier is 0x10-0x1F (EN 301 775 §4.4.2); pad with DataUnit::padded_to"
+                )
             ))
         );
 
@@ -1952,10 +1956,10 @@ mod tests {
         assert_eq!(
             bad_di.validate().err(),
             Some(crate::Error::InvalidField(
-                broadcast_core::error::InvalidField {
-                    field: "data_identifier",
-                    reason: "shall be 0x10-0x1F or 0x99-0x9B for VBI data (EN 301 775 §4.1)"
-                }
+                broadcast_core::error::InvalidField::new(
+                    "data_identifier",
+                    "shall be 0x10-0x1F or 0x99-0x9B for VBI data (EN 301 775 §4.1)"
+                )
             ))
         );
 
@@ -1973,10 +1977,10 @@ mod tests {
         assert_eq!(
             reparsed.validate().err(),
             Some(crate::Error::InvalidField(
-                broadcast_core::error::InvalidField {
-                    field: "line_offset",
-                    reason: "VPS is generated only on field_parity 1, line_offset 16 (§4.6.2)"
-                }
+                broadcast_core::error::InvalidField::new(
+                    "line_offset",
+                    "VPS is generated only on field_parity 1, line_offset 16 (§4.6.2)"
+                )
             ))
         );
 
@@ -2005,10 +2009,10 @@ mod tests {
                 .validate()
                 .err(),
             Some(crate::Error::InvalidField(
-                broadcast_core::error::InvalidField {
-                    field: "framing_code",
-                    reason: "does not match the data_unit_id's Teletext variant (§4.5.2)"
-                }
+                broadcast_core::error::InvalidField::new(
+                    "framing_code",
+                    "does not match the data_unit_id's Teletext variant (§4.5.2)"
+                )
             ))
         );
 
@@ -2030,19 +2034,19 @@ mod tests {
         assert_eq!(
             mono(&[0x00; 4]).validate().err(),
             Some(crate::Error::InvalidField(
-                broadcast_core::error::InvalidField {
-                    field: "Y_value",
-                    reason: "shall be 0x10..=0xEB (ITU-R BT.601, Table 12)"
-                }
+                broadcast_core::error::InvalidField::new(
+                    "Y_value",
+                    "shall be 0x10..=0xEB (ITU-R BT.601, Table 12)"
+                )
             ))
         );
         assert_eq!(
             mono(&[0xF0; 4]).validate().err(),
             Some(crate::Error::InvalidField(
-                broadcast_core::error::InvalidField {
-                    field: "Y_value",
-                    reason: "shall be 0x10..=0xEB (ITU-R BT.601, Table 12)"
-                }
+                broadcast_core::error::InvalidField::new(
+                    "Y_value",
+                    "shall be 0x10..=0xEB (ITU-R BT.601, Table 12)"
+                )
             ))
         );
     }

@@ -53,8 +53,9 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use broadcast_core::damage::{ByteRange, Damage, DamageKind, Severity};
+use broadcast_core::damage::{Damage, DamageKind, Severity};
 use broadcast_core::len::{need_in, need_out};
+use broadcast_core::range::ByteRange;
 
 use broadcast_core::{Parse, Serialize};
 
@@ -187,18 +188,20 @@ impl RtcpPadding {
     /// [`Error::InvalidValue`] when `count` is zero, or larger than 255.
     pub fn new(count: usize) -> Result<Self> {
         if count == 0 {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "rtcp_padding_count",
-                value: 0,
-                reason: "must be nonzero (the count octet counts itself)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "rtcp_padding_count",
+                    0,
+                    "must be nonzero (the count octet counts itself)",
+                ),
+            ));
         }
         let count_u8 = broadcast_core::len::fit_u8(count, "rtcp_padding_count").map_err(|e| {
-            Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: e.field,
-                value: e.value,
-                reason: "exceeds 8-bit RTCP padding count",
-            })
+            Error::InvalidValue(broadcast_core::error::InvalidValue::new(
+                e.field,
+                e.value,
+                "exceeds 8-bit RTCP padding count",
+            ))
         })?;
         let mut octets = alloc::vec![0u8; count];
         octets[count - 1] = count_u8;
@@ -214,11 +217,13 @@ impl RtcpPadding {
     pub fn from_octets(octets: Vec<u8>) -> Result<Self> {
         match octets.last() {
             Some(&count) if usize::from(count) == octets.len() => Ok(Self { octets }),
-            _ => Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "rtcp_padding_count",
-                value: octets.last().map_or(0, |&c| u64::from(c)),
-                reason: "the last octet must equal the padding length",
-            })),
+            _ => Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "rtcp_padding_count",
+                    octets.last().map_or(0, |&c| u64::from(c)),
+                    "the last octet must equal the padding length",
+                ),
+            )),
         }
     }
 
@@ -230,11 +235,11 @@ impl RtcpPadding {
     pub fn with_fill(fill: &[u8]) -> Result<Self> {
         let count =
             broadcast_core::len::fit_u8(fill.len() + 1, "rtcp_padding_count").map_err(|e| {
-                Error::InvalidValue(broadcast_core::error::InvalidValue {
-                    field: e.field,
-                    value: e.value,
-                    reason: "exceeds 8-bit RTCP padding count",
-                })
+                Error::InvalidValue(broadcast_core::error::InvalidValue::new(
+                    e.field,
+                    e.value,
+                    "exceeds 8-bit RTCP padding count",
+                ))
             })?;
         let mut octets = Vec::with_capacity(fill.len() + 1);
         octets.extend_from_slice(fill);
@@ -277,19 +282,15 @@ impl RtcpPadding {
         }
         if body.is_empty() {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: 1,
-                    have: 0,
-                    what,
-                },
+                broadcast_core::error::BufferTooShort::new(1, 0, what),
             ));
         }
         let count = padding_count(body).map_err(|e| {
-            Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "rtcp_padding_count",
-                value: e.count as u64,
-                reason: "must be nonzero and no larger than the packet body",
-            })
+            Error::InvalidValue(broadcast_core::error::InvalidValue::new(
+                "rtcp_padding_count",
+                e.count as u64,
+                "must be nonzero and no larger than the packet body",
+            ))
         })?;
         Ok(Some(Self {
             octets: body[body.len() - count..].to_vec(),
@@ -319,11 +320,13 @@ fn split_padding<'a>(
         return Ok((body, None));
     };
     if padding.octets.len() > body.len() {
-        return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-            field: "rtcp_padding_count",
-            value: padding.octets.len() as u64,
-            reason: "larger than the packet body",
-        }));
+        return Err(Error::InvalidValue(
+            broadcast_core::error::InvalidValue::new(
+                "rtcp_padding_count",
+                padding.octets.len() as u64,
+                "larger than the packet body",
+            ),
+        ));
     }
     let unpadded = &body[..body.len() - padding.octets.len()];
     Ok((unpadded, Some(padding.clone())))
@@ -439,11 +442,13 @@ impl CommonHeader {
         need_in(bytes, RTCP_HEADER_LEN, "RTCP common header")?;
         let version = bytes[VERSION_OFFSET] >> VERSION_SHIFT;
         if version != RTCP_VERSION {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "rtcp_version",
-                value: version as u64,
-                reason: "must be 2",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "rtcp_version",
+                    version as u64,
+                    "must be 2",
+                ),
+            ));
         }
         Ok(Self {
             padding: bytes[VERSION_OFFSET] & RTCP_PADDING_MASK != 0,
@@ -480,11 +485,11 @@ impl CommonHeader {
 fn length_words_minus_one(total_len: usize) -> Result<u16> {
     let words = (total_len / WORD_LEN).saturating_sub(1);
     u16::try_from(words).map_err(|_| {
-        Error::InvalidValue(broadcast_core::error::InvalidValue {
-            field: "rtcp_length",
-            value: total_len as u64,
-            reason: "packet exceeds the 16-bit RTCP length field (max 262140 bytes)",
-        })
+        Error::InvalidValue(broadcast_core::error::InvalidValue::new(
+            "rtcp_length",
+            total_len as u64,
+            "packet exceeds the 16-bit RTCP length field (max 262140 bytes)",
+        ))
     })
 }
 
@@ -534,11 +539,13 @@ impl ReportBlock {
         const MIN: i32 = -0x80_0000;
         const MAX: i32 = 0x7F_FFFF;
         if !(MIN..=MAX).contains(&self.cumulative_lost) {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "cumulative_lost",
-                value: i64::from(self.cumulative_lost) as u64,
-                reason: "outside the 24-bit signed range -8388608..=8388607",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "cumulative_lost",
+                    i64::from(self.cumulative_lost) as u64,
+                    "outside the 24-bit signed range -8388608..=8388607",
+                ),
+            ));
         }
         Ok((self.cumulative_lost as u32) & LOST_FIELD_MASK)
     }
@@ -613,11 +620,13 @@ fn parse_report_blocks(bytes: &[u8], count: usize) -> Result<Vec<ReportBlock>> {
 /// 32-bit words (RFC 3550 §6.4.1/§6.4.2: the packet length is in words).
 fn check_profile_extensions(ext: &[u8]) -> Result<()> {
     if !ext.len().is_multiple_of(WORD_LEN) {
-        return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-            field: "profile_extensions_len",
-            value: ext.len() as u64,
-            reason: "must be a multiple of 4 bytes (32-bit words)",
-        }));
+        return Err(Error::InvalidValue(
+            broadcast_core::error::InvalidValue::new(
+                "profile_extensions_len",
+                ext.len() as u64,
+                "must be a multiple of 4 bytes (32-bit words)",
+            ),
+        ));
     }
     Ok(())
 }
@@ -625,11 +634,13 @@ fn check_profile_extensions(ext: &[u8]) -> Result<()> {
 /// Validate a report-block list fits the 5-bit `RC` count field.
 fn check_report_count(blocks: &[ReportBlock]) -> Result<u8> {
     if blocks.len() > MAX_COUNT {
-        return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-            field: "rtcp_report_count",
-            value: blocks.len() as u64,
-            reason: "exceeds 5-bit RC field",
-        }));
+        return Err(Error::InvalidValue(
+            broadcast_core::error::InvalidValue::new(
+                "rtcp_report_count",
+                blocks.len() as u64,
+                "exceeds 5-bit RC field",
+            ),
+        ));
     }
     Ok(blocks.len() as u8)
 }
@@ -710,11 +721,13 @@ impl<'a> Parse<'a> for SenderReport {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let hdr = CommonHeader::parse(bytes)?;
         if hdr.packet_type != PT_SENDER_REPORT {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "rtcp_pt",
-                value: hdr.packet_type as u64,
-                reason: "expected SR (200)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "rtcp_pt",
+                    hdr.packet_type as u64,
+                    "expected SR (200)",
+                ),
+            ));
         }
         let total = hdr.total_len();
         need_in(bytes, total, "RTCP SR")?;
@@ -862,11 +875,13 @@ impl<'a> Parse<'a> for ReceiverReport {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let hdr = CommonHeader::parse(bytes)?;
         if hdr.packet_type != PT_RECEIVER_REPORT {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "rtcp_pt",
-                value: hdr.packet_type as u64,
-                reason: "expected RR (201)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "rtcp_pt",
+                    hdr.packet_type as u64,
+                    "expected RR (201)",
+                ),
+            ));
         }
         let total = hdr.total_len();
         need_in(bytes, total, "RTCP RR")?;
@@ -1014,20 +1029,22 @@ impl SdesItemType {
     /// terminator, or an `Unknown` carrying a defined code (RFC 3550 §6.5).
     fn wire_type(&self) -> Result<u8> {
         match self {
-            SdesItemType::Unknown(0) => {
-                Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                    field: "sdes_item_type",
-                    value: 0,
-                    reason: "item type 0 is the chunk terminator and cannot be carried as an item",
-                }))
-            }
+            SdesItemType::Unknown(0) => Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "sdes_item_type",
+                    0,
+                    "item type 0 is the chunk terminator and cannot be carried as an item",
+                ),
+            )),
             _ if matches!(self, SdesItemType::Unknown(c) if *c != 0 && SdesItemType::from_type(*c) != *self) => {
-                Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                    field: "sdes_item_type",
-                    value: self.item_type() as u64,
-                    reason: "Unknown must carry a code outside the defined RFC 3550 set, \
+                Err(Error::InvalidValue(
+                    broadcast_core::error::InvalidValue::new(
+                        "sdes_item_type",
+                        self.item_type() as u64,
+                        "Unknown must carry a code outside the defined RFC 3550 set, \
                              not a defined type",
-                }))
+                    ),
+                ))
             }
             other => Ok(other.item_type()),
         }
@@ -1107,11 +1124,13 @@ impl<'a> Parse<'a> for SourceDescription {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let hdr = CommonHeader::parse(bytes)?;
         if hdr.packet_type != PT_SOURCE_DESCRIPTION {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "rtcp_pt",
-                value: hdr.packet_type as u64,
-                reason: "expected SDES (202)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "rtcp_pt",
+                    hdr.packet_type as u64,
+                    "expected SDES (202)",
+                ),
+            ));
         }
         let total = hdr.total_len();
         need_in(bytes, total, "RTCP SDES")?;
@@ -1133,11 +1152,13 @@ impl<'a> Parse<'a> for SourceDescription {
             off += consumed;
         }
         if off < body.len() {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "sdes_chunk_count",
-                value: hdr.count as u64,
-                reason: "bytes remain after the declared chunk count",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "sdes_chunk_count",
+                    hdr.count as u64,
+                    "bytes remain after the declared chunk count",
+                ),
+            ));
         }
         Ok(SourceDescription { chunks, padding })
     }
@@ -1151,40 +1172,28 @@ fn parse_sdes_chunk(bytes: &[u8]) -> Result<(SdesChunk, usize)> {
     let mut items = Vec::new();
     loop {
         let t = *bytes.get(off).ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: off + 1,
-                have: bytes.len(),
-                what: "SDES item type",
-            },
+            broadcast_core::error::BufferTooShort::new(off + 1, bytes.len(), "SDES item type"),
         ))?;
         off += 1;
         if t == SDES_TERMINATOR {
             break;
         }
         let len = *bytes.get(off).ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: off + 1,
-                have: bytes.len(),
-                what: "SDES item length",
-            },
+            broadcast_core::error::BufferTooShort::new(off + 1, bytes.len(), "SDES item length"),
         ))? as usize;
         off += 1;
         let end = off + len;
         let text_bytes = bytes.get(off..end).ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: end,
-                have: bytes.len(),
-                what: "SDES item text",
-            },
+            broadcast_core::error::BufferTooShort::new(end, bytes.len(), "SDES item text"),
         ))?;
         let text = core::str::from_utf8(text_bytes)
             .map(String::from)
             .map_err(|_| {
-                Error::InvalidValue(broadcast_core::error::InvalidValue {
-                    field: "sdes_item_text",
-                    value: 0,
-                    reason: "not valid UTF-8",
-                })
+                Error::InvalidValue(broadcast_core::error::InvalidValue::new(
+                    "sdes_item_text",
+                    0,
+                    "not valid UTF-8",
+                ))
             })?;
         items.push(SdesItem {
             item_type: SdesItemType::from_type(t),
@@ -1210,11 +1219,13 @@ impl Serialize for SourceDescription {
         let len = self.serialized_len();
         need_out(buf, len, "SourceDescription")?;
         if self.chunks.len() > MAX_COUNT {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "rtcp_source_count",
-                value: self.chunks.len() as u64,
-                reason: "exceeds 5-bit SC field",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "rtcp_source_count",
+                    self.chunks.len() as u64,
+                    "exceeds 5-bit SC field",
+                ),
+            ));
         }
         let mut hdr = CommonHeader::new(
             self.chunks.len() as u8,
@@ -1235,11 +1246,13 @@ impl Serialize for SourceDescription {
             let mut io = off + WORD_LEN;
             for item in &chunk.items {
                 if item.text.len() > u8::MAX as usize {
-                    return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                        field: "sdes_item_len",
-                        value: item.text.len() as u64,
-                        reason: "exceeds 8-bit SDES item length",
-                    }));
+                    return Err(Error::InvalidValue(
+                        broadcast_core::error::InvalidValue::new(
+                            "sdes_item_len",
+                            item.text.len() as u64,
+                            "exceeds 8-bit SDES item length",
+                        ),
+                    ));
                 }
                 buf[io + SDES_ITEM_TYPE_OFFSET] = item.item_type.wire_type()?;
                 buf[io + SDES_ITEM_LENGTH_OFFSET] = item.text.len() as u8;
@@ -1290,11 +1303,13 @@ impl<'a> Parse<'a> for Bye {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let hdr = CommonHeader::parse(bytes)?;
         if hdr.packet_type != PT_BYE {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "rtcp_pt",
-                value: hdr.packet_type as u64,
-                reason: "expected BYE (203)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "rtcp_pt",
+                    hdr.packet_type as u64,
+                    "expected BYE (203)",
+                ),
+            ));
         }
         let total = hdr.total_len();
         need_in(bytes, total, "RTCP BYE")?;
@@ -1325,11 +1340,11 @@ impl<'a> Parse<'a> for Bye {
             let text = core::str::from_utf8(&body[off..end])
                 .map(String::from)
                 .map_err(|_| {
-                    Error::InvalidValue(broadcast_core::error::InvalidValue {
-                        field: "bye_reason",
-                        value: 0,
-                        reason: "not valid UTF-8",
-                    })
+                    Error::InvalidValue(broadcast_core::error::InvalidValue::new(
+                        "bye_reason",
+                        0,
+                        "not valid UTF-8",
+                    ))
                 })?;
             Some(text)
         } else {
@@ -1342,11 +1357,13 @@ impl<'a> Parse<'a> for Bye {
         };
         let mut again = alloc::vec![0u8; bye.serialized_len()];
         if bye.serialize_into(&mut again).is_err() || again[..] != bytes[..total] {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "bye_trailing_bytes",
-                value: (body.len() - off) as u64,
-                reason: "bytes after the reason text that a BYE does not carry",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "bye_trailing_bytes",
+                    (body.len() - off) as u64,
+                    "bytes after the reason text that a BYE does not carry",
+                ),
+            ));
         }
         Ok(bye)
     }
@@ -1371,20 +1388,24 @@ impl Serialize for Bye {
         let len = self.serialized_len();
         need_out(buf, len, "Bye")?;
         if self.sources.len() > MAX_COUNT {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "rtcp_source_count",
-                value: self.sources.len() as u64,
-                reason: "exceeds 5-bit SC field",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "rtcp_source_count",
+                    self.sources.len() as u64,
+                    "exceeds 5-bit SC field",
+                ),
+            ));
         }
         if let Some(r) = &self.reason
             && r.len() > u8::MAX as usize
         {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "bye_reason_len",
-                value: r.len() as u64,
-                reason: "exceeds 8-bit reason length",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "bye_reason_len",
+                    r.len() as u64,
+                    "exceeds 8-bit reason length",
+                ),
+            ));
         }
         for b in buf[..len].iter_mut() {
             *b = 0;
@@ -1451,11 +1472,13 @@ impl<'a> Parse<'a> for App {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let hdr = CommonHeader::parse(bytes)?;
         if hdr.packet_type != PT_APP {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "rtcp_pt",
-                value: hdr.packet_type as u64,
-                reason: "expected APP (204)",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "rtcp_pt",
+                    hdr.packet_type as u64,
+                    "expected APP (204)",
+                ),
+            ));
         }
         let total = hdr.total_len();
         need_in(bytes, total, "RTCP APP")?;
@@ -1499,18 +1522,22 @@ impl Serialize for App {
         let len = self.serialized_len();
         need_out(buf, len, "App")?;
         if !len.is_multiple_of(WORD_LEN) {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "app_data_len",
-                value: self.data.len() as u64,
-                reason: "APP data plus padding must be 32-bit aligned",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "app_data_len",
+                    self.data.len() as u64,
+                    "APP data plus padding must be 32-bit aligned",
+                ),
+            ));
         }
         if self.subtype > RTCP_COUNT_MASK {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "app_subtype",
-                value: self.subtype as u64,
-                reason: "exceeds 5-bit subtype field",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "app_subtype",
+                    self.subtype as u64,
+                    "exceeds 5-bit subtype field",
+                ),
+            ));
         }
         let mut hdr = CommonHeader::new(self.subtype, PT_APP, length_words_minus_one(len)?);
         hdr.padding = self.padding.is_some();
@@ -1670,18 +1697,22 @@ impl Serialize for RtcpPacket {
                 let len = RTCP_HEADER_LEN + payload.len();
                 need_out(buf, len, "RtcpPacket")?;
                 if !len.is_multiple_of(WORD_LEN) {
-                    return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                        field: "unknown_payload_len",
-                        value: payload.len() as u64,
-                        reason: "RTCP packet payload must be 32-bit aligned",
-                    }));
+                    return Err(Error::InvalidValue(
+                        broadcast_core::error::InvalidValue::new(
+                            "unknown_payload_len",
+                            payload.len() as u64,
+                            "RTCP packet payload must be 32-bit aligned",
+                        ),
+                    ));
                 }
                 if *count > RTCP_COUNT_MASK {
-                    return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                        field: "unknown_count",
-                        value: *count as u64,
-                        reason: "exceeds 5-bit RC/SC field",
-                    }));
+                    return Err(Error::InvalidValue(
+                        broadcast_core::error::InvalidValue::new(
+                            "unknown_count",
+                            *count as u64,
+                            "exceeds 5-bit RC/SC field",
+                        ),
+                    ));
                 }
                 let mut hdr = CommonHeader::new(*count, *packet_type, length_words_minus_one(len)?);
                 hdr.padding = *padding;
@@ -1896,18 +1927,22 @@ impl Serialize for OtherFeedback {
         let len = self.serialized_len();
         need_out(buf, len, "OtherFeedback")?;
         if !len.is_multiple_of(WORD_LEN) {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "rtpfb_fci_len",
-                value: self.fci.len() as u64,
-                reason: "RTPFB feedback plus padding must be 32-bit aligned",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "rtpfb_fci_len",
+                    self.fci.len() as u64,
+                    "RTPFB feedback plus padding must be 32-bit aligned",
+                ),
+            ));
         }
         if self.fmt > RTCP_COUNT_MASK {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "rtpfb_fmt",
-                value: u64::from(self.fmt),
-                reason: "exceeds 5-bit FMT field",
-            }));
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "rtpfb_fmt",
+                    u64::from(self.fmt),
+                    "exceeds 5-bit FMT field",
+                ),
+            ));
         }
         let mut hdr = CommonHeader::new(self.fmt, PT_RTPFB, length_words_minus_one(len)?);
         hdr.padding = self.padding.is_some();
@@ -2031,12 +2066,14 @@ impl CompoundPacket {
             {
                 Ok(())
             }
-            Some(_) => Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "rtcp_compound",
-                value: self.packets[0].packet_type().pt() as u64,
-                reason: "compound packet must begin with SR, RR, or an unrecognized-PT \
+            Some(_) => Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "rtcp_compound",
+                    self.packets[0].packet_type().pt() as u64,
+                    "compound packet must begin with SR, RR, or an unrecognized-PT \
                          Reduced-Size RTCP packet (RFC 3550 §6.1 / RFC 5506 §4.1)",
-            })),
+                ),
+            )),
             None => Err(Error::InvalidInput("empty RTCP compound packet")),
         }
     }
@@ -2107,7 +2144,7 @@ impl CompoundPacket {
             if let Some(severity) = severity {
                 damage.push(
                     Damage::new(DamageKind::MetadataUninterpreted, severity, SUB_PACKET_WHAT)
-                        .at_byte_range(ByteRange::new(offset as u64, framed.len() as u64)),
+                        .with_byte_range(ByteRange::new(offset as u64, framed.len() as u64)),
                 );
             }
             offset += framed.len();
@@ -2231,25 +2268,29 @@ pub fn write_sub_packet(
     let total = RTCP_HEADER_LEN + body.len() + padding;
     need_out(buf, total, "write_sub_packet")?;
     if count > RTCP_COUNT_MASK {
-        return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-            field: "rtcp_count",
-            value: u64::from(count),
-            reason: "exceeds 5-bit RC/SC field",
-        }));
+        return Err(Error::InvalidValue(
+            broadcast_core::error::InvalidValue::new(
+                "rtcp_count",
+                u64::from(count),
+                "exceeds 5-bit RC/SC field",
+            ),
+        ));
     }
     if !total.is_multiple_of(WORD_LEN) {
-        return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-            field: "rtcp_sub_packet_len",
-            value: total as u64,
-            reason: "RTCP packet must be a whole number of 32-bit words",
-        }));
+        return Err(Error::InvalidValue(
+            broadcast_core::error::InvalidValue::new(
+                "rtcp_sub_packet_len",
+                total as u64,
+                "RTCP packet must be a whole number of 32-bit words",
+            ),
+        ));
     }
     let padding_octet = u8::try_from(padding).map_err(|_| {
-        Error::InvalidValue(broadcast_core::error::InvalidValue {
-            field: "rtcp_padding_count",
-            value: padding as u64,
-            reason: "exceeds the one-octet padding count",
-        })
+        Error::InvalidValue(broadcast_core::error::InvalidValue::new(
+            "rtcp_padding_count",
+            padding as u64,
+            "exceeds the one-octet padding count",
+        ))
     })?;
     let mut header = CommonHeader::new(count, packet_type, length_words_minus_one(total)?);
     header.padding = padding > 0;
@@ -2975,7 +3016,7 @@ mod tests {
         ));
         assert_eq!(parsed.damage.len(), 1);
         let range = parsed.damage[0].location().byte_range().unwrap();
-        assert_eq!((range.start(), range.len()), (bad_at as u64, 8));
+        assert_eq!((range.offset(), range.len()), (bad_at as u64, 8));
         assert!(sdes_at < bad_at && bad_at < tail_at);
         assert_eq!(parsed.compound.try_to_bytes().unwrap(), wire);
         assert!(CompoundPacket::parse_strict(&wire).is_err());

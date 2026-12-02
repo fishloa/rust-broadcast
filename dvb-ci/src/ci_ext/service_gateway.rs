@@ -343,11 +343,11 @@ impl<'a> Parse<'a> for ServiceListAck {
         let list = &body[SERVICE_LIST_ACK_PREFIX..];
         if list.len() < count * SERVICE_REF_LEN {
             return Err(Error::LengthMismatch(
-                broadcast_core::error::LengthMismatch {
-                    what: "ServiceListAck services",
-                    declared: count * SERVICE_REF_LEN,
-                    actual: list.len(),
-                },
+                broadcast_core::error::LengthMismatch::new(
+                    "ServiceListAck services",
+                    count * SERVICE_REF_LEN,
+                    list.len(),
+                ),
             ));
         }
         objects::reject_trailing_body(list, count * SERVICE_REF_LEN, "ServiceListAck")?;
@@ -464,11 +464,11 @@ impl<'a> Parse<'a> for ServiceDescAck<'a> {
         let desc_end = desc_start + loop_len;
         if body.len() < desc_end {
             return Err(Error::LengthMismatch(
-                broadcast_core::error::LengthMismatch {
-                    what: "ServiceDescAck descriptors",
-                    declared: loop_len,
-                    actual: body.len() - desc_start,
-                },
+                broadcast_core::error::LengthMismatch::new(
+                    "ServiceDescAck descriptors",
+                    loop_len,
+                    body.len() - desc_start,
+                ),
             ));
         }
         objects::reject_trailing_body(body, desc_end, "ServiceDescAck")?;

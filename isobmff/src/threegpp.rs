@@ -1145,11 +1145,11 @@ impl TrackFragmentMediaAdjustmentBox {
                     body.get(cursor..cursor + U64_LEN)
                         .and_then(|b| b.try_into().ok())
                         .ok_or(Error::BufferTooShort(
-                            broadcast_core::error::BufferTooShort {
-                                need: cursor + U64_LEN,
-                                have: body.len(),
-                                what: "tfma segment_duration",
-                            },
+                            broadcast_core::error::BufferTooShort::new(
+                                cursor + U64_LEN,
+                                body.len(),
+                                "tfma segment_duration",
+                            ),
                         ))?,
                 );
                 cursor += U64_LEN;
@@ -1157,11 +1157,11 @@ impl TrackFragmentMediaAdjustmentBox {
                     body.get(cursor..cursor + U64_LEN)
                         .and_then(|b| b.try_into().ok())
                         .ok_or(Error::BufferTooShort(
-                            broadcast_core::error::BufferTooShort {
-                                need: cursor + U64_LEN,
-                                have: body.len(),
-                                what: "tfma media_time",
-                            },
+                            broadcast_core::error::BufferTooShort::new(
+                                cursor + U64_LEN,
+                                body.len(),
+                                "tfma media_time",
+                            ),
                         ))?,
                 );
                 cursor += U64_LEN;
@@ -1419,11 +1419,11 @@ impl ApplicationDataUnitInfoBox {
                 body.get(cursor..cursor + U64_LEN)
                     .and_then(|b| b.try_into().ok())
                     .ok_or(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: cursor + U64_LEN,
-                            have: body.len(),
-                            what: "3gau decoder",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            cursor + U64_LEN,
+                            body.len(),
+                            "3gau decoder",
+                        ),
                     ))?,
             );
             cursor += U64_LEN;
@@ -1737,22 +1737,18 @@ impl KeywordsBox {
         for _ in 0..count {
             let Some(&size) = rest.get(cursor) else {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: cursor + 1,
-                        have: rest.len(),
-                        what: "kywd keyword size",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        cursor + 1,
+                        rest.len(),
+                        "kywd keyword size",
+                    ),
                 ));
             };
             cursor += 1;
             let end = cursor + usize::from(size);
             let Some(slice) = rest.get(cursor..end) else {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: end,
-                        have: rest.len(),
-                        what: "kywd keyword",
-                    },
+                    broadcast_core::error::BufferTooShort::new(end, rest.len(), "kywd keyword"),
                 ));
             };
             let (keyword, tail) = slice.split_at(text_len(slice));

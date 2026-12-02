@@ -81,11 +81,7 @@ fn component_mode_dpi_entries_are_exactly_three_bytes_each() {
     assert_eq!(
         ComponentModeDpi::parse(&[0u8; 8]),
         Err(scte104::Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 9,
-                have: 8,
-                what: "component_mode_DPI data",
-            }
+            broadcast_core::error::BufferTooShort::new(9, 8, "component_mode_DPI data")
         ))
     );
 }
@@ -119,11 +115,7 @@ fn schedule_component_mode_entries_are_exactly_five_bytes_each() {
     assert_eq!(
         ScheduleComponentMode::parse(&[0u8; 8]),
         Err(scte104::Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 10,
-                have: 8,
-                what: "schedule_component_mode data",
-            }
+            broadcast_core::error::BufferTooShort::new(10, 8, "schedule_component_mode data")
         ))
     );
 }
@@ -215,22 +207,14 @@ fn truncated_audio_entry_loops_report_the_body_including_the_count_byte() {
     assert_eq!(
         InsertAudioDescriptor::parse(&[0x01]),
         Err(scte104::Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 8,
-                have: 1,
-                what: "insert_audio_descriptor entries",
-            }
+            broadcast_core::error::BufferTooShort::new(8, 1, "insert_audio_descriptor entries")
         ))
     );
     // audio_count = 1 with no 2-byte entry follows: 1 + 2 bytes.
     assert_eq!(
         InsertAudioProvisioning::parse(&[0x01]),
         Err(scte104::Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 3,
-                have: 1,
-                what: "insert_audio_provisioning entries",
-            }
+            broadcast_core::error::BufferTooShort::new(3, 1, "insert_audio_provisioning entries")
         ))
     );
 }
@@ -249,11 +233,11 @@ fn a_component_list_truncated_before_its_data_count_is_rejected() {
     assert_eq!(
         ProvisioningRequest::parse(&body),
         Err(scte104::Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 3,
-                have: 2,
-                what: "injector_component_list audio_component_tags",
-            }
+            broadcast_core::error::BufferTooShort::new(
+                3,
+                2,
+                "injector_component_list audio_component_tags"
+            )
         ))
     );
 }

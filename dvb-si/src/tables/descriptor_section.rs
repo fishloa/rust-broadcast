@@ -40,11 +40,7 @@ pub(super) fn parse<'a>(
 ) -> Result<Parsed<'a>> {
     if bytes.len() < MIN_SECTION_LEN {
         return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: MIN_SECTION_LEN,
-                have: bytes.len(),
-                what,
-            },
+            broadcast_core::error::BufferTooShort::new(MIN_SECTION_LEN, bytes.len(), what),
         ));
     }
     if !expected.contains(&bytes[0]) {

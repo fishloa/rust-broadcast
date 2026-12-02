@@ -64,11 +64,11 @@ impl<'a> Parse<'a> for ArbitraryCellsPayload<'a> {
 
     fn parse(bytes: &'a [u8]) -> Result<Self, crate::error::Error> {
         let (hdr, rest) = bytes.split_first_chunk::<ARB_CELLS_HEADER_LEN>().ok_or(
-            crate::Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-                need: ARB_CELLS_HEADER_LEN,
-                have: bytes.len(),
-                what: "ArbitraryCellsPayload header",
-            }),
+            crate::Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+                ARB_CELLS_HEADER_LEN,
+                bytes.len(),
+                "ArbitraryCellsPayload header",
+            )),
         )?;
 
         let frame_idx = hdr[0];
@@ -81,13 +81,13 @@ impl<'a> Parse<'a> for ArbitraryCellsPayload<'a> {
             || (hdr[START_CELL_HIGH_OFFSET] & RFU_PREFIX_MASK != 0)
         {
             return Err(crate::Error::ReservedBits(
-                broadcast_core::error::ReservedBits {
-                    field: "18-bit RFU",
-                    expected: 0,
-                    found: (u64::from(hdr[RFU_FIRST_OFFSET]) << RFU_HIGH_SHIFT)
+                broadcast_core::error::ReservedBits::new(
+                    "18-bit RFU",
+                    0,
+                    (u64::from(hdr[RFU_FIRST_OFFSET]) << RFU_HIGH_SHIFT)
                         | (u64::from(hdr[RFU_SECOND_OFFSET]) << RFU_MID_SHIFT)
                         | u64::from(hdr[START_CELL_HIGH_OFFSET] >> RFU_PREFIX_SHIFT),
-                },
+                ),
             ));
         }
 
@@ -123,11 +123,11 @@ impl Serialize for ArbitraryCellsPayload<'_> {
 
         if self.start_cell_address > CELL_ADDR_MASK {
             return Err(crate::Error::FieldOverflow(
-                broadcast_core::error::FieldOverflow {
-                    field: "start_cell_address",
-                    value: u64::from(self.start_cell_address),
-                    max: u64::from(CELL_ADDR_MASK),
-                },
+                broadcast_core::error::FieldOverflow::new(
+                    "start_cell_address",
+                    u64::from(self.start_cell_address),
+                    u64::from(CELL_ADDR_MASK),
+                ),
             ));
         }
 
@@ -184,11 +184,7 @@ mod tests {
         assert_eq!(
             ArbitraryCellsPayload::parse(&buf).err(),
             Some(crate::Error::ReservedBits(
-                broadcast_core::error::ReservedBits {
-                    field: "18-bit RFU",
-                    expected: 0,
-                    found: 1024
-                }
+                broadcast_core::error::ReservedBits::new("18-bit RFU", 0, 1024)
             ))
         );
     }
@@ -200,11 +196,7 @@ mod tests {
         assert_eq!(
             ArbitraryCellsPayload::parse(&buf).err(),
             Some(crate::Error::ReservedBits(
-                broadcast_core::error::ReservedBits {
-                    field: "18-bit RFU",
-                    expected: 0,
-                    found: 3
-                }
+                broadcast_core::error::ReservedBits::new("18-bit RFU", 0, 3)
             ))
         );
     }

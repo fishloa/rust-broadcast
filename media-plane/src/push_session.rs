@@ -486,10 +486,11 @@ mod tests {
     use super::*;
     use crate::egress::TrackSelection;
 
+    use broadcast_core::ids::TrackId;
     use bytes::Bytes;
     use std::collections::VecDeque;
     use std::sync::Arc;
-    use transmux::{CodecConfig, Sample, TrackId};
+    use transmux::{CodecConfig, Sample};
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum MockError {

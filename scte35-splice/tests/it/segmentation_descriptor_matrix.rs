@@ -139,11 +139,7 @@ fn mid_with_one_trailing_byte_is_a_buffer_too_short() {
     assert_eq!(
         descriptor.mid(),
         Some(Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 5,
-                have: 4,
-                what: "MID() entry header",
-            }
+            broadcast_core::error::BufferTooShort::new(5, 4, "MID() entry header")
         )))
     );
 }
@@ -211,11 +207,13 @@ fn the_40_bit_duration_maximum_round_trips_and_one_more_is_rejected() {
     };
     assert_eq!(
         over.try_to_bytes(),
-        Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-            field: "segmentation_descriptor.segmentation_duration",
-            value: 0x0100_0000_0000,
-            max: 0x00FF_FFFF_FFFF,
-        }))
+        Err(Error::FieldOverflow(
+            broadcast_core::error::FieldOverflow::new(
+                "segmentation_descriptor.segmentation_duration",
+                0x0100_0000_0000,
+                0x00FF_FFFF_FFFF
+            )
+        ))
     );
 }
 
@@ -246,11 +244,13 @@ fn the_33_bit_pts_offset_maximum_round_trips_and_one_more_is_rejected() {
     };
     assert_eq!(
         over.try_to_bytes(),
-        Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-            field: "segmentation_descriptor.component.pts_offset",
-            value: 0x2_0000_0000,
-            max: 0x1_FFFF_FFFF,
-        }))
+        Err(Error::FieldOverflow(
+            broadcast_core::error::FieldOverflow::new(
+                "segmentation_descriptor.component.pts_offset",
+                0x2_0000_0000,
+                0x1_FFFF_FFFF
+            )
+        ))
     );
 }
 
@@ -270,11 +270,13 @@ fn the_descriptor_length_field_accepts_exactly_255() {
     };
     assert_eq!(
         over.try_to_bytes(),
-        Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-            field: "segmentation_descriptor.descriptor_length",
-            value: 256,
-            max: 255,
-        }))
+        Err(Error::FieldOverflow(
+            broadcast_core::error::FieldOverflow::new(
+                "segmentation_descriptor.descriptor_length",
+                256,
+                255
+            )
+        ))
     );
 }
 
@@ -292,31 +294,23 @@ fn a_descriptor_cut_at_each_optional_section_is_a_typed_error() {
     assert_eq!(
         SegmentationDescriptor::parse(&truncated_to(&MATRIX_BYTES, 9)),
         Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 11,
-                have: 9,
-                what: "segmentation_descriptor header",
-            }
+            broadcast_core::error::BufferTooShort::new(11, 9, "segmentation_descriptor header")
         ))
     );
     assert_eq!(
         SegmentationDescriptor::parse(&truncated_to(&MATRIX_BYTES, 11)),
         Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 12,
-                have: 11,
-                what: "segmentation_descriptor flags",
-            }
+            broadcast_core::error::BufferTooShort::new(12, 11, "segmentation_descriptor flags")
         ))
     );
     assert_eq!(
         SegmentationDescriptor::parse(&truncated_to(&MATRIX_BYTES, 28)),
         Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 30,
-                have: 28,
-                what: "segmentation_descriptor segmentation_duration",
-            }
+            broadcast_core::error::BufferTooShort::new(
+                30,
+                28,
+                "segmentation_descriptor segmentation_duration"
+            )
         ))
     );
 
@@ -334,11 +328,7 @@ fn a_descriptor_cut_at_each_optional_section_is_a_typed_error() {
     assert_eq!(
         SegmentationDescriptor::parse(&component_cut),
         Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 25,
-                have: 24,
-                what: "segmentation_descriptor component",
-            }
+            broadcast_core::error::BufferTooShort::new(25, 24, "segmentation_descriptor component")
         ))
     );
 
@@ -366,11 +356,11 @@ fn a_descriptor_cut_at_each_optional_section_is_a_typed_error() {
     assert_eq!(
         SegmentationDescriptor::parse(&cut),
         Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 17,
-                have: 16,
-                what: "segmentation_descriptor type/segment",
-            }
+            broadcast_core::error::BufferTooShort::new(
+                17,
+                16,
+                "segmentation_descriptor type/segment"
+            )
         ))
     );
 

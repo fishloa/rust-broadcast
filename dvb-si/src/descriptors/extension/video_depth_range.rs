@@ -120,11 +120,11 @@ impl<'a> Parse<'a> for VideoDepthRange<'a> {
             // Need at least range_type + range_length (Table 160).
             if sel.len() - pos < VD_RANGE_HDR_LEN {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + VD_RANGE_HDR_LEN,
-                        have: sel.len(),
-                        what: "video_depth_range body",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + VD_RANGE_HDR_LEN,
+                        sel.len(),
+                        "video_depth_range body",
+                    ),
                 ));
             }
             let range_type = RangeType::from_u8(sel[pos]);

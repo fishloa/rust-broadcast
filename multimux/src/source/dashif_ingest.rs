@@ -271,7 +271,8 @@ impl TolerantSession {
         }
     }
 
-    /// The error of the most recent `feed`, if it failed (cleared by this call).
+    /// The error of the most recent `feed` or `on_deadline`, if it failed (cleared by this
+    /// call).
     fn take_last_error(&mut self) -> Option<SessionError> {
         self.last_error.take()
     }
@@ -302,8 +303,9 @@ impl Stage for TolerantSession {
         self.inner.next_deadline()
     }
 
-    fn on_deadline(&mut self, now: stage::Instant) {
-        self.inner.on_deadline(now);
+    fn on_deadline(&mut self, now: stage::Instant) -> Result<(), Self::Error> {
+        self.last_error = self.inner.on_deadline(now).err();
+        Ok(())
     }
 
     fn demand(&self) -> Demand {
@@ -967,7 +969,7 @@ mod tests {
     #[test]
     fn a_tolerant_session_forwards_the_inner_demand() {
         let session = TolerantSession::new(default_ingest());
-        assert_eq!(session.demand(), Demand::new(65_536));
+        assert_eq!(session.demand(), Demand::Next { hint: 65_536 });
     }
 
     /// The inner DASH-IF session has no timer of its own; the wrapper must

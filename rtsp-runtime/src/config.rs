@@ -44,7 +44,7 @@ impl RtspClientConfig {
         RtspClientConfig {
             user_agent: DEFAULT_USER_AGENT.to_string(),
             initial_cseq: FIRST_CSEQ,
-            damage_policy: broadcast_core::damage::DamagePolicy::new(),
+            damage_policy: broadcast_core::damage::DamagePolicy::default(),
             limits,
         }
     }

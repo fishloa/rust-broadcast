@@ -93,11 +93,7 @@ impl TransportProfileDescriptor {
 
     fn parse_body(body: &[u8]) -> Result<Self> {
         let (&profile, rest) = body.split_first().ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1,
-                have: 0,
-                what: "TransportProfileDescriptor",
-            },
+            broadcast_core::error::BufferTooShort::new(1, 0, "TransportProfileDescriptor"),
         ))?;
         Ok(Self {
             transport_profile: TransportProfile::from_u8(profile),

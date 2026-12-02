@@ -1,8 +1,9 @@
 //! `RtpStreamDepacketiser` durations on the real B-frame stream
 //! `fixtures/ts/h264-aac.ts`, packetised in decode order with RTP timestamps
 //! equal to the presentation time (RFC 6184 §5.1).
+use broadcast_core::ids::TrackId;
 use transmux::pipeline::CodecConfig;
-use transmux::{RtpMediaKind, RtpStreamDepacketiser, RtpStreamTrack, TrackId, VIDEO_CLOCK_RATE};
+use transmux::{RtpMediaKind, RtpStreamDepacketiser, RtpStreamTrack, VIDEO_CLOCK_RATE};
 
 use test_harness::values::timescale;
 fn video_durations(skip_aus: usize) -> (Vec<(i64, u32)>, Vec<i64>) {

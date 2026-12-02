@@ -20,12 +20,12 @@
 //! exactly the ones the issue calls out as "what distinguishes this from
 //! restart with extra steps".
 
+use broadcast_core::ids::TrackId;
 use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
-use transmux::TrackId;
 
 use broadcast_core::stage::{self, Demand, Stage};
 use media_plane::ingress::{
@@ -128,7 +128,7 @@ impl Stage for InstantSession {
     type Error = Infallible;
 
     fn demand(&self) -> Demand {
-        Demand::new(1)
+        Demand::Next { hint: 1 }
     }
 
     fn feed(&mut self, _input: &[u8], _now: stage::Instant) -> Result<(), Infallible> {
@@ -246,7 +246,7 @@ impl Stage for TickerSession {
     type Error = Infallible;
 
     fn demand(&self) -> Demand {
-        Demand::new(1)
+        Demand::Next { hint: 1 }
     }
 
     fn feed(&mut self, _input: &[u8], _now: stage::Instant) -> Result<(), Infallible> {
@@ -2444,7 +2444,7 @@ async fn an_identical_init_reload_lists_only_served_dash_segments() {
     let ticks = old_template.multi.duration.expect("@duration");
     let first = old_template.multi.start_number.expect("startNumber");
     let at = |number: u64| {
-        Duration::from_nanos((number - first) * ticks * 1_000_000_000 / timescale.as_u64())
+        Duration::from_nanos((number - first) * ticks * 1_000_000_000 / u64::from(timescale))
     };
     assert_eq!(
         replaced.start.expect("start") + replaced.duration.expect("early terminated"),

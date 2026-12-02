@@ -83,8 +83,8 @@ fn run_vod(
                     outstanding.push_back((conn, url.to_string()));
                 }
                 Action::Close { conn } => outstanding.retain(|(c, _)| *c != conn),
-                Action::WakeAt(t) if t.as_micros() > now => {
-                    wakes.insert(t.as_micros());
+                Action::WakeAt(t) if t.as_nanos().div_ceil(1_000) > now => {
+                    wakes.insert(t.as_nanos().div_ceil(1_000));
                 }
                 _ => {}
             }

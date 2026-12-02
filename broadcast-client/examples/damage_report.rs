@@ -57,7 +57,7 @@ fn main() {
     config.ts_http = config
         .ts_http
         .clone()
-        .with_damage_policy(DamagePolicy::new());
+        .with_damage_policy(DamagePolicy::default());
     let mut session = Session::open(
         Url::parse("http://example/damaged.ts").expect("static url"),
         config,

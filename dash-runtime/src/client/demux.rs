@@ -119,7 +119,7 @@ impl SegmentStage {
         let (_specs, encrypted) = split_encrypted(demux.init_tracks().cloned().collect());
         let skipped_tracks: BTreeSet<u32> = encrypted
             .iter()
-            .filter_map(|track| track.track_id.map(transmux::TrackId::value))
+            .filter_map(|track| track.track_id.map(broadcast_core::ids::TrackId::value))
             .collect();
         let mut init_events = Collected::default();
         init_events.take(events, &skipped_tracks);

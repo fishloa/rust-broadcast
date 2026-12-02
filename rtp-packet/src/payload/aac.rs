@@ -45,11 +45,11 @@ pub fn fmtp(payload_type: u8, config_hex: &str) -> String {
 /// [`Error::InvalidValue`] for a zero `budget`.
 pub fn fragments(au_len: usize, budget: usize) -> Result<Vec<core::ops::Range<usize>>> {
     if budget == 0 {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: "aac_fragment_budget",
-            value: 0,
-            reason: "a fragment needs at least one byte",
-        }));
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "aac_fragment_budget",
+            0,
+            "a fragment needs at least one byte",
+        )));
     }
     Ok(super::chunks(au_len, budget))
 }
@@ -64,11 +64,11 @@ pub fn fragments(au_len: usize, budget: usize) -> Result<Vec<core::ops::Range<us
 /// 13-bit AU-size field.
 pub fn au_headers_section(au_len: usize) -> Result<[u8; SINGLE_AU_SECTION_LEN]> {
     if au_len >= (1usize << SIZE_LENGTH) {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: "aac_au_size",
-            value: au_len as u64,
-            reason: "exceeds 13-bit AAC-hbr AU-size field",
-        }));
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "aac_au_size",
+            au_len as u64,
+            "exceeds 13-bit AAC-hbr AU-size field",
+        )));
     }
     let bits = (AU_HEADER_LEN * u8::BITS as usize) as u16;
     let header = (au_len as u16) << INDEX_LENGTH;
@@ -130,22 +130,22 @@ pub fn reassemble(packets: &[Vec<u8>]) -> Result<Vec<AccessUnit>> {
         let hdr = RtpPacket::parse(pkt)?;
         let payload = hdr.payload;
         if payload.len() < AU_HEADERS_LENGTH_LEN {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: AU_HEADERS_LENGTH_LEN,
-                have: payload.len(),
-                what: "AAC AU-headers-length",
-            }));
+            return Err(Error::BufferTooShort(BufferTooShort::new(
+                AU_HEADERS_LENGTH_LEN,
+                payload.len(),
+                "AAC AU-headers-length",
+            )));
         }
         let headers_bits = Reader::new(payload).u16("AAC AU-headers-length")? as usize;
         let header_bytes = headers_bits.div_ceil(u8::BITS as usize);
         let num_headers = headers_bits / (AU_HEADER_LEN * u8::BITS as usize);
         let mut off = AU_HEADERS_LENGTH_LEN;
         if off + header_bytes > payload.len() {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: off + header_bytes,
-                have: payload.len(),
-                what: "AAC AU headers",
-            }));
+            return Err(Error::BufferTooShort(BufferTooShort::new(
+                off + header_bytes,
+                payload.len(),
+                "AAC AU headers",
+            )));
         }
         let mut sizes = Vec::with_capacity(num_headers);
         for h in 0..num_headers {

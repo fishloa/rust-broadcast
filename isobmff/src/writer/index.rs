@@ -17,9 +17,9 @@ use crate::timing::{
     MovieFragmentRandomAccessBox, MovieFragmentRandomAccessOffsetBox, SegmentIndexBox,
     SidxReference, TrackFragmentRandomAccessBox, TrackFragmentRandomAccessEntry,
 };
-use crate::track_id::TrackId;
 use alloc::vec::Vec;
 use broadcast_core::Serialize;
+use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
 
 /// The `sap_type` of a subsegment that starts with a closed GOP: every sample

@@ -73,9 +73,9 @@
 //! serves chunks as they land still sees the break in place as
 //! [`MuxOutput::Discontinuity`], so nothing silently drops it.
 
-use crate::TrackId;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
+use broadcast_core::ids::TrackId;
 
 use broadcast_core::stage::{Demand, Instant, Stage};
 
@@ -138,7 +138,7 @@ struct TrackState {
 /// #         bit_depth_chroma_minus8: None,
 /// #         sps_ext: vec![],
 /// #     };
-/// #     TrackSpec::new(transmux::TrackId::new(1), broadcast_core::timescale::Timescale::try_new(90_000).expect("non-zero timescale"), CodecConfig::Avc {
+/// #     TrackSpec::new(broadcast_core::ids::TrackId::new(1), broadcast_core::timescale::Timescale::try_new(90_000).expect("non-zero timescale"), CodecConfig::Avc {
 /// #         config: AVCConfigurationBox::new(record),
 /// #         width: 16,
 /// #         height: 16,
@@ -159,8 +159,8 @@ struct TrackState {
 /// let mut seg = LlSegmenter::new(vec![spec()], broadcast_core::timescale::Timescale::try_new(1000).expect("non-zero timescale"), core::time::Duration::from_secs(2), 1, transmux::segment_log::LogCapacity::Unbounded, pending).unwrap();
 /// let init = seg.init_segment().unwrap();       // ftyp + moov
 /// assert_eq!(&init[4..8], b"ftyp");
-/// seg.push(transmux::TrackId::new(1), au(true)).unwrap();               // keyframe
-/// seg.push(transmux::TrackId::new(1), au(false)).unwrap();
+/// seg.push(broadcast_core::ids::TrackId::new(1), au(true)).unwrap();               // keyframe
+/// seg.push(broadcast_core::ids::TrackId::new(1), au(false)).unwrap();
 /// let mut chunks = 0;
 /// while seg.poll().is_some() {                  // write each chunk over HTTP
 ///     chunks += 1;

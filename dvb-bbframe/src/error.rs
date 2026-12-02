@@ -100,11 +100,9 @@ mod tests {
 
     #[test]
     fn buffer_too_short_message_contains_values() {
-        let err = Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-            need: 10,
-            have: 5,
-            what: "BBHEADER",
-        });
+        let err = Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+            10, 5, "BBHEADER",
+        ));
         let msg = format!("{err}");
         assert!(msg.contains("10") && msg.contains("5") && msg.contains("BBHEADER"));
     }

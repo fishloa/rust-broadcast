@@ -27,8 +27,8 @@ use crate::movie_fragment::{
     TRUN_SAMPLE_COMPOSITION_TIME_OFFSET_PRESENT, TRUN_SAMPLE_DURATION_PRESENT,
     TRUN_SAMPLE_FLAGS_PRESENT, TRUN_SAMPLE_SIZE_PRESENT, TrackFragmentHeaderBox, TrafChild,
 };
-use crate::track_id::TrackId;
 use alloc::vec::Vec;
+use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
 
 /// The sample flags a sample's sync flag stands for (§8.8.8.3): a sync sample

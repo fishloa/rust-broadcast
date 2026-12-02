@@ -7,7 +7,7 @@
 //! against the undamaged run. Nothing here picks a tolerance: callers pass
 //! the allowed loss explicitly so the acceptable-cell list stays in the test.
 
-use transmux::TrackId;
+use broadcast_core::ids::TrackId;
 
 /// One deterministic mutation of a clean fixture image.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

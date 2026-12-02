@@ -123,10 +123,10 @@ fn our_samples(bytes: &[u8]) -> Result<usize, String> {
     loop {
         match reader.step() {
             Ok(Step::Need(range)) => {
-                let start = usize::try_from(range.offset).unwrap_or(usize::MAX);
-                let end = usize::try_from(range.end()).unwrap_or(usize::MAX);
+                let start = usize::try_from(range.offset()).unwrap_or(usize::MAX);
+                let end = usize::try_from(range.end().expect("range end")).unwrap_or(usize::MAX);
                 if let Err(error) =
-                    reader.supply(range.offset, bytes.get(start..end).unwrap_or(&[]))
+                    reader.supply(range.offset(), bytes.get(start..end).unwrap_or(&[]))
                 {
                     return Err(format!("{error:?}"));
                 }

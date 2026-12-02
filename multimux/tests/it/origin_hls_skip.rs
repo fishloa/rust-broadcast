@@ -31,7 +31,7 @@ fn make_app() -> (axum::Router, Arc<RouteHandle>) {
     store.set_track_specs(
         ProgramId(0),
         vec![TrackSpec::new(
-            transmux::TrackId::new(1),
+            broadcast_core::ids::TrackId::new(1),
             timescale(90_000),
             CodecConfig::Vp8 {
                 config: transmux::matroska_demux::webm_vpcc(),

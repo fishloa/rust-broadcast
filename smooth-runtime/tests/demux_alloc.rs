@@ -79,7 +79,7 @@ fn large_fragment(manifest: &SmoothManifest) -> (Vec<u8>, Vec<u8>) {
     let index = manifest.streams[0].clone();
     let quality = index.qualities[0].clone();
     let fixture = test_fixtures::read(&format!("smooth/av/{FIRST_VIDEO}"));
-    let local = transmux::TrackId::new(
+    let local = broadcast_core::ids::TrackId::new(
         fragment_track_id(&fixture)
             .expect("the fixture fragment names a track")
             .value(),
