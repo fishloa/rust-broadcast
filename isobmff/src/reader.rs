@@ -39,8 +39,8 @@ use broadcast_core::timescale::{Rounding, Timescale, rescale_u64};
 
 use crate::box_support::OpaqueBox;
 use crate::box_types::{
-    BOX_HEADER_MIN_SIZE, BOX_TYPE_OFFSET, BOX_TYPE_SIZE, BoxHeader, BoxIter, FULLBOX_EXTRA_SIZE,
-    parse_box,
+    BOX_HEADER_MIN_SIZE, BOX_TYPE_OFFSET, BOX_TYPE_SIZE, BoxHeader, BoxItem, BoxIter,
+    FULLBOX_EXTRA_SIZE, parse_box,
 };
 use crate::cenc::{SampleEncryptionGroupEntry, TrackEncryptionBox, sinf_of_sample_entry};
 use crate::error::{Error, Result};
@@ -2613,20 +2613,20 @@ fn opaque_stsd_has_body(stsd: &[u8]) -> bool {
     };
     let mut at = FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>();
     for _ in 0..count {
-        let Some(header) = body.get(at..at + BOX_HEADER_MIN_SIZE) else {
+        let Some(entry) = body.get(at..) else {
             return false;
         };
-        let Ok(size) = broadcast_core::wire::Reader::at(header, 0).u32("stsd entry size") else {
+        let Ok(header) = BoxHeader::parse(entry) else {
             return false;
         };
-        let size = usize::try_from(size).unwrap_or(0);
-        if size > BOX_HEADER_MIN_SIZE {
+        let header_size = u64::try_from(header.header_size()).unwrap_or(u64::MAX);
+        if header.size > header_size {
             return true;
         }
-        if size < BOX_HEADER_MIN_SIZE {
+        if header.size < header_size {
             return false;
         }
-        at = at.saturating_add(size);
+        at = at.saturating_add(header.header_size());
     }
     false
 }
@@ -4782,6 +4782,24 @@ fn range_in(moov: &[u8], inner: &[u8], base_offset: u64) -> Option<ByteRange> {
     ))
 }
 
+/// The bytes a `stsd` entry is carried as. An entry that states more than the
+/// table holds is the table's last: it is carried as running to the end
+/// (`size == 0`, ISO/IEC 14496-12:2026 §4.2), so the carried bytes are the box
+/// they describe and the writer can re-emit them.
+fn carried_entry(item: &BoxItem<'_>) -> Vec<u8> {
+    let header_size = item.header.header_size();
+    let fits = item.header.size == 0
+        || usize::try_from(item.header.size).is_ok_and(|declared| declared <= item.bytes.len());
+    if fits {
+        return item.bytes.to_vec();
+    }
+    let mut body = Vec::with_capacity(item.bytes.len());
+    body.extend_from_slice(&[0u8; BOX_TYPE_OFFSET]);
+    body.extend_from_slice(&item.header.box_type.get());
+    body.extend_from_slice(item.bytes.get(header_size..).unwrap_or_default());
+    body
+}
+
 fn raw_stsd_entries(
     moov: &[u8],
     track_index: usize,
@@ -4812,7 +4830,7 @@ fn raw_stsd_entries(
             .saturating_add(u64::try_from(item.bytes.as_ptr() as usize - base).unwrap_or(u64::MAX));
         out.push(RawEntry {
             fourcc: item.four_cc(),
-            body: item.bytes.to_vec(),
+            body: carried_entry(&item),
             offset,
         });
     }

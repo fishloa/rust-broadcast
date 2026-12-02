@@ -75,7 +75,7 @@ cargo run -p ule --example receive_sndu
 
 ## Related crates
 
-Depends only on `broadcast-common` (CRC-32/MPEG-2, `Parse`/`Serialize` traits). TS packet framing and PSI live in `mpeg-ts`; ULE sits above it and is consumed by whatever extracts the IP payload.
+Depends only on `broadcast-common`, `broadcast-core` and `mpeg-ts` (CRC-32/MPEG-2, `Parse`/`Serialize` traits). TS packet framing and PSI live in `mpeg-ts`; ULE sits above it and is consumed by whatever extracts the IP payload.
 
 ## MSRV and licence
 

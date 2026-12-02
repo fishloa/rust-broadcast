@@ -74,6 +74,7 @@ use alloc::vec::Vec;
 use broadcast_core::bits::BitWriter;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::len::{need_in, need_out};
+use broadcast_core::reserved::ReservedOnes;
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, ParsePrefix, Serialize};
 use core::fmt;
@@ -86,13 +87,14 @@ use core::fmt;
 const U2_BITS: usize = 2;
 const U3_BITS: usize = 3;
 const U5_BITS: usize = 5;
+/// Width of the two `reserved` runs of five ones.
+const U5_WIDTH: u32 = 5;
 const U6_BITS: usize = 6;
 const U7_BITS: usize = 7;
 const U9_BITS: usize = 9;
 const U16_BITS: usize = u16::BITS as usize;
 
 /// `'11111'` reserved pattern preceding `LengthSizeMinusOne`.
-const VVC_RESERVED_5_BITS: u64 = 0x1F;
 /// Byte width of a `num_nalus` / `nalUnitLength` field.
 const NALU_LENGTH_FIELD_LEN: usize = core::mem::size_of::<u16>();
 /// Fixed `VvcPTLRecord` bytes before `general_constraint_info`.
@@ -349,10 +351,16 @@ impl<'a> ParsePrefix<'a> for VvcDecoderConfigurationRecord {
     type Error = Error;
 
     fn parse_prefix(bytes: &'a [u8]) -> Result<(Self, usize)> {
+        Self::parse_with_reserved(bytes).map(|(record, _, consumed)| (record, consumed))
+    }
+}
+
+impl VvcDecoderConfigurationRecord {
+    pub(crate) fn parse_with_reserved(bytes: &[u8]) -> Result<(Self, VvcCReserved, usize)> {
         let mut r = VvcBitReader::new(bytes);
 
         // reserved(5) + LengthSizeMinusOne(2) + ptl_present_flag(1)
-        let _reserved0 = r.bits(U5_BITS, "vvcC reserved")?;
+        let mut reserved = VvcCReserved::with_head(r.bits(U5_BITS, "vvcC reserved")? as u8);
         let length_size_minus_one = r.bits(U2_BITS, "LengthSizeMinusOne")? as u8;
         if !Self::is_valid_length_size(length_size_minus_one) {
             return Err(Error::InvalidValue(InvalidValue::new(
@@ -379,9 +387,9 @@ impl<'a> ParsePrefix<'a> for VvcDecoderConfigurationRecord {
             let constant_frame_rate = r.bits(U2_BITS, "constant_frame_rate")? as u8;
             let chroma_format_idc = r.bits(U2_BITS, "chroma_format_idc")? as u8;
             let bit_depth_minus8 = r.bits(U3_BITS, "bit_depth_minus8")? as u8;
-            let _reserved1 = r.bits(U5_BITS, "vvcC reserved")?;
+            reserved.tail = r.bits(U5_BITS, "vvcC reserved")? as u8;
 
-            let ptl = parse_ptl(&mut r, num_sublayers)?;
+            let ptl = parse_ptl(&mut r, num_sublayers, &mut reserved)?;
 
             let max_picture_width = r.bits(U16_BITS, "max_picture_width")? as u16;
             let max_picture_height = r.bits(U16_BITS, "max_picture_height")? as u16;
@@ -404,10 +412,20 @@ impl<'a> ParsePrefix<'a> for VvcDecoderConfigurationRecord {
         // num_of_arrays(8), then the arrays (byte-aligned here).
         let num_arrays = r.bits(u8::BITS as usize, "num_of_arrays")? as usize;
         let mut arrays = Vec::with_capacity(num_arrays);
+        let mut array_zeros = 0usize;
         for _ in 0..num_arrays {
             // array_completeness(1) + reserved(2) + NAL_unit_type(5)
             let array_completeness = r.flag("array_completeness")?;
-            let _reserved = r.bits(U2_BITS, "vvcC array reserved")?;
+            let array_reserved = r.bits(U2_BITS, "vvcC array reserved")? as u8;
+            if array_reserved == 0 {
+                array_zeros += 1;
+            } else {
+                reserved
+                    .arrays
+                    .resize(reserved.arrays.len() + array_zeros, 0);
+                array_zeros = 0;
+                reserved.arrays.push(array_reserved);
+            }
             let nal_unit_type = r.bits(U5_BITS, "NAL_unit_type")? as u8;
             let kind = VvcNalUnitType::from_u8(nal_unit_type);
 
@@ -446,6 +464,7 @@ impl<'a> ParsePrefix<'a> for VvcDecoderConfigurationRecord {
                 avg_frame_rate,
                 arrays,
             },
+            reserved,
             consumed,
         ))
     }
@@ -497,13 +516,23 @@ impl Serialize for VvcDecoderConfigurationRecord {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        self.serialize_with_reserved(&VvcCReserved::default(), buf)
+    }
+}
+
+impl VvcDecoderConfigurationRecord {
+    pub(crate) fn serialize_with_reserved(
+        &self,
+        reserved: &VvcCReserved,
+        buf: &mut [u8],
+    ) -> Result<usize> {
         self.validate()?;
         let need = self.serialized_len();
         need_out(buf, need, "VvcDecoderConfigurationRecord")?;
         let mut w = VvcBitWriter::new(buf);
 
-        // reserved(5)='11111' + LengthSizeMinusOne(2) + ptl_present_flag(1)
-        w.bits(VVC_RESERVED_5_BITS, U5_BITS as u32)?;
+        // reserved(5) + LengthSizeMinusOne(2) + ptl_present_flag(1)
+        w.bits(u64::from(reserved.head), U5_BITS as u32)?;
         w.bits(self.length_size_minus_one as u64, U2_BITS as u32)?;
         w.flag(self.ptl_present)?;
 
@@ -513,10 +542,10 @@ impl Serialize for VvcDecoderConfigurationRecord {
             w.bits(self.constant_frame_rate as u64, U2_BITS as u32)?;
             w.bits(self.chroma_format_idc as u64, U2_BITS as u32)?;
             w.bits(self.bit_depth_minus8 as u64, U3_BITS as u32)?;
-            w.bits(VVC_RESERVED_5_BITS, U5_BITS as u32)?; // reserved '11111'
+            w.bits(u64::from(reserved.tail), U5_BITS as u32)?;
 
             if let Some(ptl) = &self.ptl {
-                write_ptl(&mut w, ptl)?;
+                write_ptl(&mut w, ptl, reserved)?;
             }
 
             w.bits(self.max_picture_width as u64, u16::BITS)?;
@@ -525,9 +554,12 @@ impl Serialize for VvcDecoderConfigurationRecord {
         }
 
         w.bits(self.arrays.len() as u64, u8::BITS)?;
-        for arr in &self.arrays {
+        for (index, arr) in self.arrays.iter().enumerate() {
             w.flag(arr.array_completeness)?;
-            w.bits(0, U2_BITS as u32)?; // reserved
+            w.bits(
+                u64::from(reserved.arrays.get(index).copied().unwrap_or(0)),
+                U2_BITS as u32,
+            )?;
             w.bits(arr.nal_unit_type as u64, U5_BITS as u32)?;
             let kind = arr.kind();
             if kind.has_num_nalus_field() {
@@ -589,7 +621,95 @@ pub struct VvcConfigurationBox {
     /// The decoder configuration record.
     pub config: VvcDecoderConfigurationRecord,
     #[cfg_attr(feature = "serde", serde(skip))]
+    reserved: VvcCReserved,
+    #[cfg_attr(feature = "serde", serde(skip))]
     trailing: Box<[u8]>,
+}
+
+/// The `reserved` runs of a `vvcC` record and its `VvcPTLRecord`
+/// (ISO/IEC 14496-15:2022 §11.3.2.1, `private/specs-verified/mpeg/transmux/codec/vvcC-14496-15.md`),
+/// carried as read so a record whose writer left them other than the clause's
+/// values is written back unchanged. A built record uses the clause's values:
+/// ones for the two five-bit runs, zero for every other run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct VvcCReserved {
+    head: u8,
+    tail: u8,
+    arrays: Vec<u8>,
+    ptl_lead: u8,
+    ptl_constraint_pad: u8,
+    ptl_sublayer_pad: u8,
+}
+
+impl Default for VvcCReserved {
+    fn default() -> Self {
+        Self {
+            head: ReservedOnes::<U5_WIDTH>::FILL.get() as u8,
+            tail: ReservedOnes::<U5_WIDTH>::FILL.get() as u8,
+            arrays: Vec::new(),
+            ptl_lead: 0,
+            ptl_constraint_pad: 0,
+            ptl_sublayer_pad: 0,
+        }
+    }
+}
+
+impl VvcCReserved {
+    fn with_head(head: u8) -> Self {
+        Self {
+            head,
+            ..Self::default()
+        }
+    }
+
+    /// The 5 reserved bits before `LengthSizeMinusOne`.
+    #[must_use]
+    pub const fn head(&self) -> ReservedOnes<U5_WIDTH> {
+        ReservedOnes::from_bits(self.head as u64)
+    }
+
+    /// The 5 reserved bits after `bit_depth_minus8`.
+    #[must_use]
+    pub const fn tail(&self) -> ReservedOnes<U5_WIDTH> {
+        ReservedOnes::from_bits(self.tail as u64)
+    }
+
+    /// The 2 reserved bits of each NAL array, in array order.
+    #[must_use]
+    pub fn arrays(&self) -> &[u8] {
+        &self.arrays
+    }
+
+    /// The 2 reserved bits before `num_bytes_constraint_info`.
+    #[must_use]
+    pub const fn ptl_lead(&self) -> u8 {
+        self.ptl_lead
+    }
+
+    /// The 6 reserved bits that pad the PTL record when it has no constraint info.
+    #[must_use]
+    pub const fn ptl_constraint_pad(&self) -> u8 {
+        self.ptl_constraint_pad
+    }
+
+    /// The padding bits that round the sublayer flags up to a byte.
+    #[must_use]
+    pub const fn ptl_sublayer_pad(&self) -> u8 {
+        self.ptl_sublayer_pad
+    }
+
+    /// Whether every run holds the value the clause fixes.
+    #[must_use]
+    pub fn is_conformant(&self) -> bool {
+        let fixed = Self::default();
+        self.head == fixed.head
+            && self.tail == fixed.tail
+            && self.arrays.iter().all(|&run| run == 0)
+            && self.ptl_lead == 0
+            && self.ptl_constraint_pad == 0
+            && self.ptl_sublayer_pad == 0
+    }
 }
 
 impl VvcConfigurationBox {
@@ -600,11 +720,13 @@ impl VvcConfigurationBox {
         let version = body[0];
         let flags = Reader::at(body, FULLBOX_FLAGS_OFFSET).u24("u24 field")?;
         let record = &body[FULLBOX_EXTRA_SIZE..];
-        let (config, consumed) = VvcDecoderConfigurationRecord::parse_prefix(record)?;
+        let (config, reserved, consumed) =
+            VvcDecoderConfigurationRecord::parse_with_reserved(record)?;
         Ok(Self {
             version,
             flags,
             config,
+            reserved,
             trailing: record[consumed..].into(),
         })
     }
@@ -615,8 +737,15 @@ impl VvcConfigurationBox {
             version: VVCC_VERSION,
             flags: 0,
             config,
+            reserved: VvcCReserved::default(),
             trailing: Box::default(),
         }
+    }
+
+    /// The reserved bits as read.
+    #[must_use]
+    pub const fn reserved(&self) -> &VvcCReserved {
+        &self.reserved
     }
 
     /// The bytes after the record, kept so a box a writer padded is written
@@ -653,7 +782,9 @@ impl Serialize for VvcConfigurationBox {
             self.flags,
             false,
         )?;
-        cursor += self.config.serialize_into(&mut buf[cursor..])?;
+        cursor += self
+            .config
+            .serialize_with_reserved(&self.reserved, &mut buf[cursor..])?;
         buf[cursor..cursor + self.trailing.len()].copy_from_slice(&self.trailing);
         cursor += self.trailing.len();
         Ok(cursor)
@@ -664,9 +795,13 @@ impl Serialize for VvcConfigurationBox {
 // VvcPTLRecord parse / serialize
 // ---------------------------------------------------------------------------
 
-fn parse_ptl(r: &mut VvcBitReader, num_sublayers: u8) -> Result<VvcPtlRecord> {
+fn parse_ptl(
+    r: &mut VvcBitReader,
+    num_sublayers: u8,
+    reserved: &mut VvcCReserved,
+) -> Result<VvcPtlRecord> {
     // reserved(2) + num_bytes_constraint_info(6)
-    let _reserved = r.bits(U2_BITS, "VvcPTLRecord reserved")?;
+    reserved.ptl_lead = r.bits(U2_BITS, "VvcPTLRecord reserved")? as u8;
     let num_bytes_constraint_info = r.bits(U6_BITS, "num_bytes_constraint_info")? as u8;
     // general_profile_idc(7) + general_tier_flag(1)
     let general_profile_idc = r.bits(U7_BITS, "general_profile_idc")? as u8;
@@ -684,7 +819,7 @@ fn parse_ptl(r: &mut VvcBitReader, num_sublayers: u8) -> Result<VvcPtlRecord> {
         r.bits_bytes(bits, "general_constraint_info")?
     } else {
         // The two leading flags stand alone; a 6-bit reserved field pads to a byte.
-        let _reserved = r.bits(U6_BITS, "VvcPTLRecord reserved")?;
+        reserved.ptl_constraint_pad = r.bits(U6_BITS, "VvcPTLRecord reserved")? as u8;
         Vec::new()
     };
 
@@ -697,7 +832,7 @@ fn parse_ptl(r: &mut VvcBitReader, num_sublayers: u8) -> Result<VvcPtlRecord> {
             sublayer_level_present.push(r.flag("ptl_sublayer_level_present_flag[i]")?);
         }
         // ptl_reserved_zero_bit padding to a byte boundary (§11.3.2.1).
-        r.align()?;
+        reserved.ptl_sublayer_pad = r.align()? as u8;
         for &present in &sublayer_level_present {
             if present {
                 sublayer_level_idc.push(r.bits(u8::BITS as usize, "sublayer_level_idc[i]")? as u8);
@@ -725,8 +860,8 @@ fn parse_ptl(r: &mut VvcBitReader, num_sublayers: u8) -> Result<VvcPtlRecord> {
     })
 }
 
-fn write_ptl(w: &mut VvcBitWriter, ptl: &VvcPtlRecord) -> Result<()> {
-    w.bits(0, U2_BITS as u32)?; // reserved
+fn write_ptl(w: &mut VvcBitWriter, ptl: &VvcPtlRecord, reserved: &VvcCReserved) -> Result<()> {
+    w.bits(u64::from(reserved.ptl_lead), U2_BITS as u32)?;
     w.bits(ptl.num_bytes_constraint_info as u64, U6_BITS as u32)?;
     w.bits(ptl.general_profile_idc as u64, U7_BITS as u32)?;
     w.flag(ptl.general_tier_flag)?;
@@ -739,14 +874,14 @@ fn write_ptl(w: &mut VvcBitWriter, ptl: &VvcPtlRecord) -> Result<()> {
             - CONSTRAINT_INFO_LEADING_FLAGS_BITS;
         w.bits_from_bytes(&ptl.general_constraint_info, bits)?;
     } else {
-        w.bits(0, U6_BITS as u32)?; // reserved
+        w.bits(u64::from(reserved.ptl_constraint_pad), U6_BITS as u32)?;
     }
 
     if !ptl.sublayer_level_present.is_empty() {
         for &present in &ptl.sublayer_level_present {
             w.flag(present)?;
         }
-        w.align()?; // ptl_reserved_zero_bit
+        w.pad_to_byte(u64::from(reserved.ptl_sublayer_pad))?;
         let mut idc = ptl.sublayer_level_idc.iter();
         for &present in &ptl.sublayer_level_present {
             if present && let Some(&v) = idc.next() {
@@ -847,11 +982,12 @@ impl<'a> VvcBitReader<'a> {
 
     /// Consume padding bits up to the next byte boundary, reading them so a
     /// record that ends mid-byte without its padding is a short buffer.
-    fn align(&mut self) -> Result<()> {
+    fn align(&mut self) -> Result<u64> {
+        let mut padding = 0;
         while !self.inner.is_byte_aligned() {
-            self.bits(1, "ptl_reserved_zero_bit")?;
+            padding = (padding << 1) | self.bits(1, "ptl_reserved_zero_bit")?;
         }
-        Ok(())
+        Ok(padding)
     }
 
     /// Take `len` whole bytes (the reader is byte-aligned at NAL-unit reads).
@@ -920,11 +1056,13 @@ impl<'a> VvcBitWriter<'a> {
         Ok(())
     }
 
-    /// Advance to the next byte boundary, writing zero padding bits.
-    fn align(&mut self) -> Result<()> {
-        self.inner
-            .align_to_byte()
-            .map_err(|e| e.into_error::<Error>())
+    /// Fill to the next byte boundary with `padding`, the reserved bits as read.
+    fn pad_to_byte(&mut self, padding: u64) -> Result<()> {
+        let rem = self.inner.bits_written() % u8::BITS as usize;
+        if rem != 0 {
+            self.bits(padding, (u8::BITS as usize - rem) as u32)?;
+        }
+        Ok(())
     }
 
     fn bytes(&mut self, data: &[u8]) -> Result<()> {
@@ -952,6 +1090,69 @@ mod tests {
     use broadcast_core::error::{BufferTooShort, InvalidValue};
 
     use super::*;
+
+    fn sublayered_box() -> VvcConfigurationBox {
+        let ptl = VvcPtlRecord {
+            num_bytes_constraint_info: 0,
+            general_profile_idc: 1,
+            general_tier_flag: false,
+            general_level_idc: 51,
+            ptl_frame_only_constraint_flag: true,
+            ptl_multilayer_enabled_flag: false,
+            general_constraint_info: Vec::new(),
+            sublayer_level_present: alloc::vec![false, false],
+            sublayer_level_idc: Vec::new(),
+            sub_profile_idc: Vec::new(),
+        };
+        VvcConfigurationBox::new(VvcDecoderConfigurationRecord {
+            length_size_minus_one: 3,
+            ptl_present: true,
+            ols_idx: 0,
+            num_sublayers: 3,
+            constant_frame_rate: 0,
+            chroma_format_idc: 1,
+            bit_depth_minus8: 2,
+            ptl: Some(ptl),
+            max_picture_width: 1920,
+            max_picture_height: 1080,
+            avg_frame_rate: 0,
+            arrays: alloc::vec![VvcNalArray::new(
+                true,
+                VvcNalUnitType::Dci.to_u8(),
+                alloc::vec![alloc::vec![0x00, 0x01]]
+            )],
+        })
+    }
+
+    #[test]
+    fn reserved_runs_a_writer_set_otherwise_round_trip() {
+        const RECORD: usize = crate::box_types::BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE;
+        const HEAD_BYTE: usize = RECORD;
+        const TAIL_BYTE: usize = RECORD + 3;
+        const PTL_LEAD_BYTE: usize = RECORD + 4;
+        const CONSTRAINT_PAD_BYTE: usize = RECORD + 7;
+        const SUBLAYER_PAD_BYTE: usize = RECORD + 8;
+        const ARRAY_BYTE: usize = RECORD + 17;
+        let conformant = sublayered_box().try_to_bytes().unwrap();
+        assert!(
+            VvcConfigurationBox::parse_body(&conformant[RECORD - FULLBOX_EXTRA_SIZE..])
+                .unwrap()
+                .reserved()
+                .is_conformant()
+        );
+        let mut wire = conformant.clone();
+        wire[HEAD_BYTE] &= 0x07;
+        wire[TAIL_BYTE] &= 0xF8;
+        wire[PTL_LEAD_BYTE] |= 0xC0;
+        wire[CONSTRAINT_PAD_BYTE] |= 0x3F;
+        wire[SUBLAYER_PAD_BYTE] |= 0x3F;
+        wire[ARRAY_BYTE] |= 0x60;
+        let parsed = VvcConfigurationBox::parse_body(&wire[BOX_HEADER_MIN_SIZE..]).unwrap();
+        assert!(!parsed.reserved().is_conformant());
+        assert_eq!(parsed.reserved().head().get(), 0);
+        assert_eq!(parsed.reserved().arrays(), [0x03]);
+        assert_eq!(parsed.try_to_bytes().unwrap(), wire);
+    }
 
     #[test]
     fn the_record_bit_reader_keeps_its_cursor_and_typed_errors() {
@@ -1085,11 +1286,12 @@ f56a4bc97a89422c81168412421c43425c8e54330463c50000003001000000300c1\
         let mut buf = alloc::vec![0u8; len];
         {
             let mut w = VvcBitWriter::new(&mut buf);
-            write_ptl(&mut w, ptl).unwrap();
+            write_ptl(&mut w, ptl, &VvcCReserved::default()).unwrap();
             assert_eq!(w.finish(), len, "declared and written length must agree");
         }
         let mut r = VvcBitReader::new(&buf);
-        let parsed = parse_ptl(&mut r, num_sublayers).expect("parse written PTL");
+        let parsed = parse_ptl(&mut r, num_sublayers, &mut VvcCReserved::default())
+            .expect("parse written PTL");
         assert_eq!(
             r.inner.bits_read(),
             len * 8,
@@ -1226,12 +1428,12 @@ f56a4bc97a89422c81168412421c43425c8e54330463c50000003001000000300c1\
         let mut clean = alloc::vec![0u8; len];
         {
             let mut w = VvcBitWriter::new(&mut clean);
-            write_ptl(&mut w, &ptl).unwrap();
+            write_ptl(&mut w, &ptl, &VvcCReserved::default()).unwrap();
         }
         let mut dirty = alloc::vec![0xFFu8; len];
         {
             let mut w = VvcBitWriter::new(&mut dirty);
-            write_ptl(&mut w, &ptl).unwrap();
+            write_ptl(&mut w, &ptl, &VvcCReserved::default()).unwrap();
         }
         assert_eq!(
             dirty, clean,
@@ -1239,7 +1441,8 @@ f56a4bc97a89422c81168412421c43425c8e54330463c50000003001000000300c1\
         );
         // And the result still parses back to the same record.
         let mut r = VvcBitReader::new(&dirty);
-        let parsed = parse_ptl(&mut r, 4).expect("parse dirty-written PTL");
+        let parsed =
+            parse_ptl(&mut r, 4, &mut VvcCReserved::default()).expect("parse dirty-written PTL");
         assert_eq!(parsed.sub_profile_idc, ptl.sub_profile_idc);
         assert_eq!(parsed.sublayer_level_present, ptl.sublayer_level_present);
     }
@@ -1254,7 +1457,7 @@ f56a4bc97a89422c81168412421c43425c8e54330463c50000003001000000300c1\
             let mut w = VvcBitWriter::new(&mut buf);
             assert!(
                 matches!(
-                    write_ptl(&mut w, &ptl),
+                    write_ptl(&mut w, &ptl, &VvcCReserved::default()),
                     Err(Error::OutputBufferTooSmall(..))
                 ),
                 "{short}-byte buffer for a {len}-byte PTL"
@@ -1274,7 +1477,7 @@ f56a4bc97a89422c81168412421c43425c8e54330463c50000003001000000300c1\
         let mut buf = alloc::vec![0u8; 64];
         let mut w = VvcBitWriter::new(&mut buf);
         assert!(matches!(
-            write_ptl(&mut w, &ptl),
+            write_ptl(&mut w, &ptl, &VvcCReserved::default()),
             Err(Error::BufferTooShort(BufferTooShort {
                 what: "general_constraint_info",
                 ..

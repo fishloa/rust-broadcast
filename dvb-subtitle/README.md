@@ -103,7 +103,7 @@ run with `cargo run -p dvb-subtitle --example <name>`.
 
 ## Related crates
 
-Depends on `broadcast-common` only at runtime (`mpeg-pes` is a dev-dependency
+Depends on `broadcast-core` only at runtime (`mpeg-pes` is a dev-dependency
 for the fixture test). Feed it from `mpeg-ts` -> `mpeg-pes`. `dvb-si` parses the
 PMT/SDT descriptors that locate the subtitle PID. `caption-convert` does
 text-caption conversion and documents bitmap subtitles as unsupported.

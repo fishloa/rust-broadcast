@@ -177,14 +177,14 @@ mod golden {
                 for t in &parsed.tracks {
                     writeln!(
                         out,
-                        "track id={} kind={:?} clock={} setup={} channels={}-{} config={:?}",
+                        "track id={} kind={:?} clock={} setup={} channels={}-{} config={}",
                         t.track_id.value(),
                         t.kind,
                         t.clock_rate,
                         t.setup_uri,
                         t.channel,
                         t.rtcp_channel,
-                        t.config
+                        test_fixtures::without_default_reserved_debug(&format!("{:?}", t.config))
                     )
                     .unwrap();
                 }

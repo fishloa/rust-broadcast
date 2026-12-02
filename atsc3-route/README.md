@@ -97,7 +97,7 @@ cargo run -p atsc3-route --example build_route_media_fragment
 
 ## Related crates
 
-Depends on `rmt-flute` and `broadcast-common` only. `atsc3` (archived, unpublished) is the signalling-side sibling; the ROUTE transcription lives in that crate's `private/specs-verified/atsc/atsc3/a331-route.md`.
+Depends on `broadcast-core` and `rmt-flute` only. `atsc3` (archived, unpublished) is the signalling-side sibling; the ROUTE transcription lives in that crate's `private/specs-verified/atsc/atsc3/a331-route.md`.
 
 ## MSRV and licence
 

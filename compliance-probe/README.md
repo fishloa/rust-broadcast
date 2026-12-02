@@ -143,7 +143,7 @@ Runnable examples: `cargo run -p compliance-probe --example fixture_report`
 
 ## Related crates and licence
 
-Depends on `broadcast-common`, `dvb-conformance`, `mpeg-ts`, `scte35-splice`,
+Depends on `broadcast-common`, `broadcast-core`, `dvb-conformance`, `mpeg-ts`, `scte35-splice`,
 `timed-metadata`, `media-doctor`, `media-plane`. Designed to sit beside
 `multimux`. Independently versioned (`0.x`). MSRV 1.95.0. Licensed under
 MIT OR Apache-2.0.
