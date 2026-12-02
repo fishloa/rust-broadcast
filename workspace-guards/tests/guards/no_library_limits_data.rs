@@ -860,11 +860,6 @@ pub const TABLE: &[Crate] = &[
                 "recovery_rtt_max: Duration::from_millis(500),",
                 PROTOCOL_VALUE,
             ),
-            (
-                "src/arq/sender.rs",
-                "const MIN_RETRANSMIT_INTERVAL: Duration = Duration::from_millis(20);",
-                DEBT,
-            ),
         ],
     },
     Crate {
