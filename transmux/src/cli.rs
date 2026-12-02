@@ -1774,7 +1774,7 @@ impl DashStream {
                             &samples,
                         )],
                     )?;
-                    let actual = segment_ticks(&bytes)?;
+                    let actual = segment_ticks(&bytes)?.max(presentation_ticks(&samples)?);
                     let part = TrackPart {
                         track: state.spec.track_id,
                         start: grid_start,
@@ -3053,6 +3053,30 @@ fn segment_secs(segment: &[u8], specs: &[TrackSpec]) -> CliResult<f64> {
 /// # Errors
 /// [`Error::InvalidInput`](crate::Error::InvalidInput) when no `moof`/`trun`
 /// can be parsed.
+/// How far past its first decode time a run of samples is still presented: the
+/// latest of each sample's decode position plus composition offset plus
+/// duration, in the track's timescale. A reordered video track presents its
+/// last picture later than its last decode time ends.
+fn presentation_ticks(samples: &[Sample]) -> CliResult<u64> {
+    let mut position = 0u64;
+    let mut latest = 0u64;
+    for sample in samples {
+        let duration = u64::from(
+            sample
+                .timing
+                .and_then(|timing| timing.duration())
+                .unwrap_or(0),
+        );
+        let offset = i64::from(sample.composition_offset()?.unwrap_or(0));
+        let presented = position
+            .saturating_add_signed(offset)
+            .saturating_add(duration);
+        latest = latest.max(presented);
+        position = position.saturating_add(duration);
+    }
+    Ok(latest)
+}
+
 fn segment_ticks(segment: &[u8]) -> CliResult<u64> {
     use isobmff::box_types::parse_box;
     use isobmff::movie_fragment::MovieFragmentBox;

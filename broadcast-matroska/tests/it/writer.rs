@@ -35,6 +35,8 @@ fn writer_reproduces_the_recorded_mkv_mux_output() {
                 codec_private: (!track.codec_private.is_empty())
                     .then_some(track.codec_private.as_slice()),
                 default_duration_ns: None,
+                codec_delay_ns: None,
+                seek_pre_roll_ns: None,
                 video: track.pixel_width.zip(track.pixel_height),
                 audio: track.channels.zip(track.sampling_frequency),
             })
@@ -99,6 +101,8 @@ fn a_writer_output_reads_back_through_the_reader() {
             codec_id: "V_VP9",
             codec_private: None,
             default_duration_ns: None,
+            codec_delay_ns: None,
+            seek_pre_roll_ns: None,
             video: Some((32, 16)),
             audio: None,
         }];

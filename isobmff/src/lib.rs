@@ -173,6 +173,7 @@ pub mod driver;
 pub mod dts;
 pub mod dts_uhd;
 pub mod dvb_file;
+pub mod edit_timeline;
 pub mod emsg;
 pub mod error;
 pub mod event_track;

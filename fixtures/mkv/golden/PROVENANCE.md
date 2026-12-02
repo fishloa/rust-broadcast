@@ -33,3 +33,13 @@ interleaves the two tracks by that decode time and writes the new durations.
 The `track` lines (Matroska CodecID, sample count, first and last `pts`, bytes
 hash) are unchanged. The other four fixtures carry no reordering and keep their
 lines.
+
+## Re-pinned for the Opus and Vorbis CodecDelay
+
+The `transmux-mkv` lines of `vorbis.webm.txt`, `vp8-opus.webm.txt`,
+`vp9-opus.mkv.txt` and `vp9-opus.webm.txt` are re-recorded: `MkvMuxStage` now
+writes the track's `CodecDelay` and `SeekPreRoll` (RFC 9559 §5.1.4.1.6,
+§5.1.4.1.7) from the pre-skip and pre-roll the demuxer read, where it wrote
+neither and a reader lost the pre-skip (+7 bytes for the Vorbis file, +13 for the
+Opus ones, one pair of elements each). The `track` lines and the `mkv` lines
+(`broadcast-matroska`'s own writer) are unchanged.

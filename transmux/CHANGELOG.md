@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `Mp4Demux` applies each track's edit list to the `dts` and `pts` it emits, so the inter-track start an MP4 states (a leading empty edit, the media time the first media edit skips) is on the hub and survives every output: `fixtures/mp4/progressive/av-prog.mp4` demuxes with its video 23 ms after the audio, and the CLI reads back the same offset for all 11 outputs. A fragmented movie's `moov` list applies to the whole track. An edit list the shift cannot express (a non-continuous media edit, a rate other than one, a dwell) is reported as `DemuxEvent::Damage` and the rest still applies; a file with no edit list is unchanged (#4577).
+
 ### Added
 
 - `StreamingTsHlsSegmenter::set_start_decode_time` and `LlHlsSegmenter::set_start_decode_time`: start one track's decode clock at a given tick count, as `Segmenter::set_start_decode_time` does, so a track that starts after the earliest keeps that offset (#4569).
@@ -29,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `transmux` binary keeps the offset between the first samples of a programme's tracks in its CMAF-HLS, TS-HLS, LL-HLS, DASH, LL-DASH and Smooth outputs: each track started at its own zero, so audio that began 57 ms after the video began with it (`fixtures/ts/h264-aac.ts`). The tracks now share one timeline whose origin is the earliest first decode time (found by the pass over a seekable input that already reads the track set, or in the buffered start of a forward-only input), each track's first segment starts that long after it, and a DASH chunk's `tfdt` is the decode time of its first sample, not the segment boundary the Representations share (audio sample 41 of `fixtures/mp4/cmaf/av-frag.mp4` was at 1.009 s in the input and 1.000 s in the output); the MPD still states the shared grid. An input whose earliest decode time is negative (B-frame lead-in) is shifted so the earliest is zero in every output that cannot state a negative time (single-file CMAF and FLV clamped it, which moved the video 57 ms against the audio). The progressive output states the offset in its edit lists as before. The transform entry point `run_seekable_with` starts every track at zero as before: a transform owns its own timeline (#4569).
 
 - The DASH `mediaPresentationDuration` the packager states is the longest track's total rounded up to the millisecond (it was rounded to the nearest tenth of a second, so `PT2S` for a 2.021 s Opus track, which a DASH-capable reader cut at 2 s, losing its last two packets), and the `transmux` binary's last chunk of each Representation states the track's real end, so the total is the presentation's true end (#4585).
+
+- `MkvMuxStage` writes `CodecDelay` and `SeekPreRoll` for a track that has a pre-skip or a pre-roll (Opus, Vorbis): it wrote neither, so an Opus track repackaged to Matroska lost its 312-sample pre-skip and a reader played decoder fill (ffprobe `initial_padding` 0 against the input's 312). The `cli_matrix` oracle reads FFmpeg's `dash` demuxer by the rule it follows (it ends at the first representation that runs out of segments; FFmpeg's own `dash` muxer output reads back 130 of 131 audio packets through it), proves the Representations exact one by one, requires the stated `mediaPresentationDuration` to cover every sample's presentation end (a reordered video track ends later than its last decode time), and clamps negative stream starts (a codec delay) at zero; the `transmux` binary's last DASH chunk of a Representation states its presentation end, so `mediaPresentationDuration` covers a B-frame track's last picture (`PT3.042S` -> `PT3.08S` for `fixtures/mp4/progressive/av-prog.mp4`).
 
 ### Changed
 
