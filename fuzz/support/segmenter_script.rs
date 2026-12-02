@@ -164,7 +164,7 @@ impl Script {
         let mut video_index = None;
         let track_count = usize::from(layout & 3) % MAX_TRACKS + 1;
         for index in 0..track_count {
-            let timescale = TIMESCALES[usize::from(tsel >> (index * 2)) % TIMESCALES.len()];
+            let timescale = TIMESCALES[usize::from((tsel >> (index * 3)) & 7) % TIMESCALES.len()];
             let audio = (layout >> (2 + index)) & 1 == 1;
             let id = u32::try_from(index).ok()? + 1;
             if audio {
@@ -185,7 +185,7 @@ impl Script {
             .enumerate()
             .map(|(i, spec)| {
                 let ts = i64::from(spec.timescale.get());
-                let first = START_DTS[usize::from(start >> (i * 2)) % START_DTS.len()]
+                let first = START_DTS[usize::from((start >> (i * 3)) & 7) % START_DTS.len()]
                     .saturating_mul(ts)
                     / 90_000;
                 TrackClock {

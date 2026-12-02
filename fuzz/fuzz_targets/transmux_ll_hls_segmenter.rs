@@ -30,7 +30,7 @@ fuzz_target!(|data: &[u8]| {
     let Some(script) = Script::parse(data) else { return };
     let target = Duration::from_millis(TARGETS_MS[usize::from(script.flags & 3)]);
     let part_target =
-        Duration::from_millis(PART_TARGETS_MS[usize::from(script.flags >> 2) % PART_TARGETS_MS.len()]);
+        Duration::from_millis(PART_TARGETS_MS[usize::from((script.flags >> 2) & 7) % PART_TARGETS_MS.len()]);
     let Ok(movie) = Timescale::try_new(1_000) else { return };
     let Ok(mut stage) = LlHlsSegmenter::with_part_target(
         script.specs.clone(),
@@ -133,14 +133,14 @@ fuzz_target!(|data: &[u8]| {
                 let has_sync = anchor_samples.iter().any(|s| s.sync);
                 assert_eq!(part.independent, has_sync, "INDEPENDENT disagrees with the anchor's sync samples");
                 if script.clean && !tainted && !anchor_samples.is_empty() {
-                    if let Some(span) = segmenter_script::presented_span(&anchor_samples) {
-                        assert_eq!(
-                            part.duration.as_nanos(),
-                            ticks_nanos(span, anchor_scale),
-                            "part states {:?}, presents {span} ticks at {anchor_scale}",
-                            part.duration
-                        );
-                    }
+                    let span = segmenter_script::presented_span(&anchor_samples)
+                        .unwrap_or_else(|| panic!("part presents a gap: {anchor_samples:?}"));
+                    assert_eq!(
+                        part.duration.as_nanos(),
+                        ticks_nanos(span, anchor_scale),
+                        "part states {:?}, presents {span} ticks at {anchor_scale}",
+                        part.duration
+                    );
                 }
                 parts.push((ids, part.duration, part.independent, part.finding.is_some()));
             }

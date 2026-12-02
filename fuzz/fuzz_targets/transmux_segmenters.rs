@@ -202,7 +202,7 @@ fuzz_target!(|data: &[u8]| {
             drive(&mut stage, &script, Family::TsHls);
         }
         2 => {
-            let chunk = CHUNK_SAMPLES[usize::from(script.flags >> 2) % CHUNK_SAMPLES.len()];
+            let chunk = CHUNK_SAMPLES[usize::from((script.flags >> 2) & 7) % CHUNK_SAMPLES.len()];
             let Ok(mut stage) = LlSegmenter::new(specs, movie, target, chunk, LogCapacity::Unbounded, script.limits) else { return };
             drive(&mut stage, &script, Family::LlDash);
         }
