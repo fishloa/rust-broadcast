@@ -160,8 +160,8 @@ connection), and the HLS fetch failure that made a segment being given up on.
 ## Read-ahead backpressure
 
 A live source arrives at the rate it plays; a recording over HTTP arrives at network speed. Every
-pull source honours one optional, caller-set read-ahead limit (`ReadAhead` on
-`TsHttpConfig::with_read_ahead`): `ReadAhead::Unlimited` (the default) paces nothing, and
+pull source honours one optional, caller-set read-ahead limit (`ReadAhead`, a required argument of
+`tshttp::Config::new` with no default): `ReadAhead::Unlimited`, the host's explicit choice, paces nothing, and
 `ReadAhead::time`, `ReadAhead::bytes` or `ReadAhead::time_and_bytes` bound how far delivered media
 may run ahead of the position reported with `Session::on_playback_position`.
 
@@ -359,7 +359,7 @@ goes silent. 401/403 on a key request stay `AuthRequired`/`AuthRejected`/`Forbid
 The session never reads a clock. Besides the monotonic `now` every call takes, a host can give it
 the UTC time once:
 
-- `Session::set_wall_clock(now: Instant, unix: jiff::Timestamp)`: "at the monotonic instant `now` my UTC clock read
+- `Session::set_wall_clock(unix: jiff::Timestamp, now: Instant)`: "at the monotonic instant `now` my UTC clock read
   `unix`" (POSIX time, no leap seconds). Read both clocks back to back. Call it any time and as often as you
   like (after `open` and before the first `poll`, every ten minutes, on a system clock-change notification,
   after a device wakes): the latest call replaces the previous anchor, an earlier `now` than a previous call
@@ -517,7 +517,7 @@ use url::Url;
 // numbers (`multimux::client_defaults::config()` is a worked example).
 # fn host_config() -> Config { unimplemented!() }
 
-// One host clock for every source: monotonic microseconds from the host's own epoch.
+// One host clock for every source: a monotonic `Instant` (nanoseconds) from the host's own epoch.
 let now = Instant::from_micros(0);
 let mut session =
     Session::open(Url::parse("http://example/live.ts").unwrap(), host_config(), now).unwrap();
