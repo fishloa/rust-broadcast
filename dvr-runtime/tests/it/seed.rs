@@ -757,7 +757,7 @@ fn find_reports_a_rejected_period_instead_of_not_found() {
 fn a_rejected_newest_period_fails_the_floor() {
     let (root, archive) = two_run_archive("floor-playlist-garbage");
     assert_eq!(
-        archive.seq_floor().expect("floor"),
+        archive.seq_floor().expect("floor").floor,
         Some(SegmentSeq::new(4))
     );
     std::fs::write(root.join("route").join("p1.m3u8"), b"garbage").expect("corrupt newest");
