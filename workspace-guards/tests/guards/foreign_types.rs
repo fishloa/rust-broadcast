@@ -568,13 +568,22 @@ pub fn findings_in(src: &str, scan: &Scan) -> Vec<Finding> {
 }
 
 pub fn scan_crate(c: &Crate) -> Vec<String> {
+    scan_crate_without(c, None)
+}
+
+/// [`scan_crate`] with one `allow` or `facade` entry (named by its dependency) withheld.
+fn scan_crate_without(c: &Crate, withheld: Option<&str>) -> Vec<String> {
     let global = crate::foreign_types_data::GLOBAL_EXCEPTIONS;
     let siblings = members_as_idents();
     let foreign: BTreeSet<String> = dependency_idents(c.name)
         .into_iter()
         .filter(|d| !siblings.contains(d))
         .filter(|d| !global.iter().any(|(g, _)| ident(g) == *d))
-        .filter(|d| !c.allow.iter().any(|(a, _)| ident(a) == *d))
+        .filter(|d| {
+            !c.allow
+                .iter()
+                .any(|(a, _)| ident(a) == *d && withheld != Some(*a))
+        })
         .collect();
     let files = src_files(c.name);
     let names = pub_names(&files);
@@ -594,7 +603,11 @@ pub fn scan_crate(c: &Crate) -> Vec<String> {
                     c.name
                 )),
                 Finding::Sibling(root, token) => {
-                    if !c.facade.iter().any(|(f, _)| ident(f) == root) {
+                    if !c
+                        .facade
+                        .iter()
+                        .any(|(f, _)| ident(f) == root && withheld != Some(*f))
+                    {
                         hits.push(format!(
                             "{}: {rel}: a public item names `{token}` from the sibling crate `{root}` (a re-export is the owner's API: import it from there, or add a reasoned `facade` entry)",
                             c.name
@@ -643,6 +656,22 @@ fn every_exception_is_used() {
         for (dep, _) in c.allow {
             if !deps.contains(&ident(dep)) {
                 problems.push(format!("{}: allow `{dep}` is not a dependency", c.name));
+            } else if !scan_crate_without(c, Some(dep))
+                .iter()
+                .any(|hit| hit.contains(&format!("from the third-party crate `{}`", ident(dep))))
+            {
+                problems.push(format!("{}: allow `{dep}` is not needed (stale)", c.name));
+            }
+        }
+        for (sibling, _) in c.facade {
+            if !scan_crate_without(c, Some(sibling))
+                .iter()
+                .any(|hit| hit.contains(&format!("from the sibling crate `{}`", ident(sibling))))
+            {
+                problems.push(format!(
+                    "{}: facade `{sibling}` is not needed (stale)",
+                    c.name
+                ));
             }
         }
     }
