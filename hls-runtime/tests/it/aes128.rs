@@ -573,7 +573,7 @@ fn on_key_error_then_reload_requests_key_again() {
             _ => None,
         })
         .unwrap();
-    client.on_key_error(id);
+    client.on_key_failure(id);
     assert!(
         !drain(&mut client)
             .iter()

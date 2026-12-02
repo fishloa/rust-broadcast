@@ -1507,7 +1507,7 @@ impl HlsClient {
     }
 
     /// Request a Media Initialization Section again after a failed fetch
-    /// ([`Self::on_error`] with [`ResourceId::Init`]). A live playlist's next
+    /// ([`Self::on_abandoned`] with [`ResourceId::Init`]). A live playlist's next
     /// reload does this by itself; a VOD playlist (`EXT-X-ENDLIST`) has no
     /// further reload, so its driver calls this. `false` when there is
     /// nothing to retry (an init is in flight, or none failed).
@@ -1534,7 +1534,7 @@ impl HlsClient {
         !failed.is_empty()
     }
 
-    /// Request a Part/Segment again after a failed fetch ([`Self::on_error`]
+    /// Request a Part/Segment again after a failed fetch ([`Self::on_abandoned`]
     /// or an [`Error`] from [`Self::on_resource`]) without a playlist reload:
     /// a VOD playlist (`EXT-X-ENDLIST`) has no further reload to do it. `false`
     /// when there is nothing to retry (the fetch is in flight, the resource
@@ -2161,7 +2161,7 @@ impl HlsClient {
 
     /// Report that fetching key `id` failed. The next [`Self::on_playlist`]
     /// requests it again; segments already waiting on it keep waiting.
-    pub fn on_key_error(&mut self, id: KeyId) {
+    pub fn on_key_failure(&mut self, id: KeyId) {
         if self.keys_in_flight.remove(&id) {
             self.outstanding_fetches = self.outstanding_fetches.saturating_sub(1);
         }
@@ -2335,7 +2335,7 @@ impl HlsClient {
     pub fn on_failure(&mut self, fetch: FailedFetch, failure: Failure) -> Result<FailureVerdict> {
         match fetch {
             FailedFetch::Playlist => {
-                self.on_error(None);
+                self.on_abandoned(None);
                 let attempt = self.playlist_failures.bump();
                 if verdict(attempt, self.bounds.max_playlist_failures) == Verdict::GiveUp {
                     self.playlist_failures.reset();
@@ -2344,7 +2344,7 @@ impl HlsClient {
                 Ok(FailureVerdict::Retry { attempt })
             }
             FailedFetch::Resource(id) => {
-                self.on_error(Some(id));
+                self.on_abandoned(Some(id));
                 let recorded = self.resource_failures.record(id, Some(failure));
                 if id == ResourceId::Init
                     || verdict(recorded.count, self.bounds.max_segment_failures) == Verdict::Retry
@@ -2373,7 +2373,7 @@ impl HlsClient {
     /// ([`Self::retry_resource`], the next playlist) or skipped
     /// ([`Self::skip_resource`]), so a retry is never starved by later
     /// segments taking the slot.
-    pub fn on_error(&mut self, id: Option<ResourceId>) {
+    pub fn on_abandoned(&mut self, id: Option<ResourceId>) {
         if let Some(id) = id {
             self.outstanding_fetches = self.outstanding_fetches.saturating_sub(1);
             match id {
@@ -2392,7 +2392,7 @@ impl HlsClient {
                 }
             }
         }
-        // `on_error` has no way to report: a failure here can only mean the
+        // `on_abandoned` has no way to report: a failure here can only mean the
         // held-back final TS access units could not be flushed, and the
         // stream still ends.
         let _ = self.maybe_emit_end_of_stream();
@@ -4210,7 +4210,7 @@ mod tests {
                 break;
             }
         }
-        client.on_error(Some(first));
+        client.on_abandoned(Some(first));
         assert_eq!(
             queued_resource_fetches(&client),
             0,
