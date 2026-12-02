@@ -56,7 +56,7 @@ pub struct TrackSpec {
     /// metadata on top of any [`hdr`](Self::hdr) static metadata.
     pub hdr10plus: bool,
     /// CENC/CBCS crypto metadata for this track, or `None` for cleartext
-    /// (ISO/IEC 23001-7 §12.2). Per-sample IVs and subsample maps live on
+    /// (Common Encryption, de facto). Per-sample IVs and subsample maps live on
     /// [`Sample::protection`](super::Sample::protection) instead.
     pub protection: Option<TrackProtection>,
     /// The protection of a track whose scheme this workspace does not name
@@ -250,7 +250,7 @@ impl UnrecognisedProtection {
 }
 
 /// Per-track CENC/CBCS crypto defaults carried on [`TrackSpec::protection`]
-/// (ISO/IEC 23001-7 §12.2).
+/// (Common Encryption, de facto).
 ///
 /// The per-sample IVs and subsample maps are on
 /// [`Sample::protection`](super::Sample::protection), so this is everything a
@@ -295,9 +295,10 @@ impl TrackProtection {
 /// Whether a `cbcs` track with [`IvGen::Constant`](crate::cenc_encrypt::IvGen::Constant)
 /// emits a `senc` box with the constant IV replicated per sample (the
 /// default, for interop with decryptors such as Bento4 `mp4decrypt` that
-/// silently ignore protected tracks lacking a `senc`), or omits the
+/// silently ignore protected tracks lacking a `senc`; `tenc` then states
+/// `default_Per_Sample_IV_Size` 16 and holds no `default_constant_IV`), or omits the
 /// `senc`/`saiz`/`saio` triple entirely (the spec-minimal shape —
-/// ISO/IEC 23001-7 §12.2/§12.3 permit it because
+/// Common Encryption (de facto) permit it because
 /// `tenc.default_constant_IV` carries the lone IV and there is no
 /// per-sample subsample map to record). The self-consistency gate
 /// ([`CencDecryptStage`](crate::cenc_decrypt::CencDecryptStage) round-trip) is tested for

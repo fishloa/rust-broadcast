@@ -923,7 +923,7 @@ fn itunsmpb_trim(itunsmpb: Option<&isobmff::metadata::Itunsmpb>) -> Option<Gaple
 }
 
 /// The CENC/CBCS defaults a sample entry's `sinf` states, or `None` for a
-/// cleartext entry (ISO/IEC 14496-12:2026 §13.4, ISO/IEC 23001-7 §12.2).
+/// cleartext entry (ISO/IEC 14496-12:2026 §13.4, Common Encryption (de facto)).
 ///
 /// The per-sample IVs and subsample maps ride on the samples themselves; this
 /// is only the track-level `tenc` (KID, IV size, `cbcs` pattern / constant IV)

@@ -26,10 +26,11 @@ fuzz_target!(|data: &[u8]| {
     }
     let kid = [data[0]; 16];
     let key = [data[1]; 16];
-    let scheme = if data[2] & 1 == 0 {
-        CencScheme::Cenc
-    } else {
-        CencScheme::Cbcs
+    let scheme = match data[2] & 3 {
+        0 => CencScheme::Cenc,
+        1 => CencScheme::Cbcs,
+        2 => CencScheme::Cens,
+        _ => CencScheme::Cbc1,
     };
     let iv_size = data[3];
     let constant_iv = if data[4] & 1 == 0 {

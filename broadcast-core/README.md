@@ -35,7 +35,7 @@ wraps in its own `Error`.
 | `units` | Decimal time-unit and byte ratios. |
 | `reserved` | Typed runs of reserved bits that round-trip what was parsed. |
 | `timescale` (`timescale!`) | A non-zero media timescale and wrap-safe rescaling. |
-| `cenc` (`cenc::CencScheme`) | The container-independent CENC scheme identity. |
+| `cenc` (`cenc::CencScheme`) | The container-independent CENC scheme identity: `cenc`, `cens`, `cbc1`, `cbcs`. |
 | `wire` | The checked `Reader` cursor and `Writer`, with big-endian, little-endian, signed and 24/48-bit forms, and `field::<N>()` for an offset the caller already holds. |
 | `impl_spec_display!` | The `Display`-from-`name()` macro every public spec enum uses. |
 

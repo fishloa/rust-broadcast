@@ -123,6 +123,8 @@ const LARGESIZE_WIDTH: usize = 8;
 
 /// What a sample table the walk had to do without is reported as.
 const WHAT_TABLE_IGNORED: &str = "table-ignored";
+/// What multi-key `senc` entries that fit neither key index width are reported as.
+const WHAT_KEY_INDEX_WIDTH_UNSETTLED: &str = "key-index-width-unsettled";
 /// What samples the tables could not address are reported as.
 const WHAT_SAMPLES_DROPPED: &str = "samples-dropped";
 /// What a track with no usable sample table is reported as.
@@ -1235,6 +1237,12 @@ pub enum Warning {
         /// Absolute offset of the `moof`.
         offset: u64,
     },
+    /// A `senc` with multi-key entries whose size matches neither key index
+    /// width (8 or 16 bits before each IV): the 16-bit form was read.
+    KeyIndexWidthUnsettled {
+        /// Absolute offset of the `moof`.
+        offset: u64,
+    },
     /// The movie header timescale was zero; it was treated as 1 so the walk can
     /// continue. Durations in the movie timescale are unknown.
     ZeroMovieTimescale {
@@ -1336,6 +1344,7 @@ impl Warning {
             Self::CarryBudgetExceeded { .. } => "carry-budget-exceeded",
             Self::UnrepresentableBox { .. } => "unrepresentable-box",
             Self::UndeclaredTrack { .. } => "undeclared-track",
+            Self::KeyIndexWidthUnsettled { .. } => "key-index-width-unsettled",
         }
     }
 }
@@ -1362,7 +1371,8 @@ impl Warning {
             | Self::SynthesizedBox { offset, .. }
             | Self::CarryBudgetExceeded { offset, .. }
             | Self::UnrepresentableBox { offset, .. }
-            | Self::UndeclaredTrack { offset, .. } => *offset,
+            | Self::UndeclaredTrack { offset, .. }
+            | Self::KeyIndexWidthUnsettled { offset } => *offset,
         }
     }
 }
@@ -1452,7 +1462,7 @@ struct RawEntry {
 }
 
 /// One protected track's `tenc` defaults, resolved from the `sinf` of its
-/// sample entry (ISO/IEC 23001-7 §12.2), and the `seig` groups of its `stbl`
+/// sample entry (Common Encryption, de facto), and the `seig` groups of its `stbl`
 /// that replace them per run of samples.
 #[derive(Debug, Clone)]
 struct TrackCrypto {
@@ -1554,6 +1564,8 @@ struct ResolvedFragment {
     info: FragmentInfo,
     samples: Vec<SampleRef>,
     truncated: bool,
+    /// A `senc` with multi-key entries matched neither key index width.
+    key_index_width_unsettled: bool,
     /// Per track: the `moov` track index, the decode time after the fragment
     /// and the sample count after it.
     cursors: Vec<(usize, u64, u32)>,
@@ -2186,6 +2198,12 @@ impl Reader {
                     WHAT_SAMPLES_DROPPED,
                     broadcast_core::damage::Severity::Degraded,
                     defect.dropped,
+                ),
+                crate::sample_table::SampleTableDefectKind::KeyIndexWidthUnsettled => (
+                    broadcast_core::damage::DamageKind::MetadataUninterpreted,
+                    WHAT_KEY_INDEX_WIDTH_UNSETTLED,
+                    broadcast_core::damage::Severity::Informational,
+                    0,
                 ),
                 crate::sample_table::SampleTableDefectKind::Unusable => (
                     broadcast_core::damage::DamageKind::TrackDropped,
@@ -3958,6 +3976,11 @@ impl Reader {
                 });
             }
         }
+        if resolved.key_index_width_unsettled {
+            self.warn(Warning::KeyIndexWidthUnsettled {
+                offset: state.offset,
+            });
+        }
         if resolved.truncated && !self.fragment_truncation_reported {
             self.fragment_truncation_reported = true;
             self.deferred_warning = Some(Warning::TruncatedFragment {
@@ -3999,6 +4022,7 @@ impl Reader {
         let mut copied_bytes = 0u64;
         let mut rows: Vec<(usize, SampleRef)> = Vec::new();
         let mut truncated = false;
+        let mut key_index_width_unsettled = false;
         let mut present: Vec<TrackId> = Vec::new();
         let mut cursors: Vec<(usize, u64, u32)> = Vec::new();
         for traf in &moof.traf {
@@ -4062,7 +4086,9 @@ impl Reader {
             if cut {
                 truncated = true;
             }
-            let auxes = fragment_aux(traf, self.crypto[index].as_ref(), ranges.len())?;
+            let (auxes, width_settled) =
+                fragment_aux(traf, self.crypto[index].as_ref(), ranges.len())?;
+            key_index_width_unsettled |= !width_settled;
             let mut decode_time = base;
             let mut count = cursors
                 .iter()
@@ -4133,6 +4159,7 @@ impl Reader {
             },
             samples: rows.into_iter().map(|(_, sample)| sample).collect(),
             truncated,
+            key_index_width_unsettled,
             cursors,
         })
     }
@@ -4349,7 +4376,7 @@ type FragmentSampleCrypto = (
 );
 
 /// One `traf`'s per-sample CENC auxiliary information, from its `senc` box
-/// (ISO/IEC 23001-7 §12.3), and the `seig` group entry of each sample, one
+/// (Common Encryption, de facto), and the `seig` group entry of each sample, one
 /// pair per sample of the track fragment.
 ///
 /// A sample's IV width is its `seig` group's `Per_Sample_IV_Size`, else the
@@ -4360,11 +4387,14 @@ fn fragment_aux(
     traf: &TrackFragmentBox,
     crypto: Option<&TrackCrypto>,
     count: usize,
-) -> Result<Vec<FragmentSampleCrypto>> {
+) -> Result<(Vec<FragmentSampleCrypto>, bool)> {
     let Some(crypto) = crypto else {
-        return Ok(core::iter::repeat_with(|| (None, None))
-            .take(count)
-            .collect());
+        return Ok((
+            core::iter::repeat_with(|| (None, None))
+                .take(count)
+                .collect(),
+            true,
+        ));
     };
     let fragment_groups =
         crate::seig::KeyGroups::from_bodies(traf.order.iter().filter_map(|child| match child {
@@ -4389,7 +4419,10 @@ fn fragment_aux(
         _ => None,
     });
     let Some(senc) = senc else {
-        return Ok(groups.into_iter().map(|group| (None, group)).collect());
+        return Ok((
+            groups.into_iter().map(|group| (None, group)).collect(),
+            true,
+        ));
     };
     let data = &senc.data;
     if data.len() < FULLBOX_EXTRA_SIZE {
@@ -4407,22 +4440,32 @@ fn fragment_aux(
     let default_iv = crypto.default_iv_size();
     let layouts: Vec<crate::cenc::SencLayout<'_>> = groups
         .iter()
-        .map(|group| crate::cenc::SencLayout::of(group.as_deref(), default_iv))
+        .map(|group| {
+            crate::cenc::SencLayout::of(
+                group.as_deref(),
+                default_iv,
+                crate::cenc::KeyIndexWidth::Wide,
+            )
+        })
         .collect();
-    let parsed = crate::cenc::read_aux_entries(&data[FULLBOX_EXTRA_SIZE..], flags, &layouts)?;
+    let aux = crate::cenc::read_aux_entries(&data[FULLBOX_EXTRA_SIZE..], flags, &layouts)?;
+    let (parsed, width_settled) = (aux.entries, aux.width_settled);
     if parsed.len() < count {
         return Err(Error::InvalidInput(
             "senc has fewer entries than the fragment's samples",
         ));
     }
-    Ok(parsed
-        .into_iter()
-        .zip(groups)
-        .map(|(mut aux, group)| {
-            aux.encryption_group = group.clone();
-            (Some(aux), group)
-        })
-        .collect())
+    Ok((
+        parsed
+            .into_iter()
+            .zip(groups)
+            .map(|(mut aux, group)| {
+                aux.encryption_group = group.clone();
+                (Some(aux), group)
+            })
+            .collect(),
+        width_settled,
+    ))
 }
 
 /// The track-description facts that live in `mdia`, `trak` and the track's

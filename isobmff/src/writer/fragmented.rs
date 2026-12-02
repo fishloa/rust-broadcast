@@ -3,7 +3,7 @@
 //! ISO/IEC 14496-12:2026 §8.8 (movie fragments): `mfhd`, `traf`, `tfhd`,
 //! `tfdt`, `trun` and the `mdat` each `trun.data_offset` resolves against
 //! under `default-base-is-moof`. The CENC `senc`/`saiz`/`saio` emission is
-//! ISO/IEC 23001-7 §12.2/§12.3.
+//! Common Encryption (de facto)
 
 use super::index::{WrittenFragment, WrittenTrack};
 use super::{
@@ -1333,7 +1333,7 @@ impl ProtectionSets {
     /// Collect each track that carries CENC aux. Every sample of such a track
     /// must carry an entry. The initialization vectors of the samples the
     /// track's `tenc` covers must agree in size, and a sample in a `seig`
-    /// group carries the width that group states (ISO/IEC 23001-7 §12.3).
+    /// group carries the width that group states (Common Encryption, de facto).
     fn build(tracks: &[FragmentTrack<'_>]) -> Result<Self> {
         let mut entries = Vec::new();
         let mut keyed = Vec::new();
@@ -1503,7 +1503,7 @@ impl CencFragmentBoxes {
 
 /// Build the `senc`/`saiz`/`saio` boxes for one protected track's fragment,
 /// or `None` when this track's fragment has nothing meaningful for them to
-/// carry (ISO/IEC 23001-7 §12.2/§12.3).
+/// carry (Common Encryption, de facto).
 ///
 /// `senc`'s syntax writes, per sample, `InitializationVector[Per_Sample_IV_Size]`
 /// then — only when `UseSubSampleEncryption` is set — a subsample map. When a

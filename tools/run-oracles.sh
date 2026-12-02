@@ -133,7 +133,7 @@ suite transmux -p transmux "${common[@]}" --test it -- "${nocap[@]}" \
   dash_mpd fmp4_frag_layouts hdr10plus
 suite isobmff -p isobmff "${common[@]}" --test it -- "${nocap[@]}" \
   ffprobe_agreement quicktime_write writer_fragmented container_child_order \
-  nal_video_evidence
+  nal_video_evidence schm_tenc_and_senc_fields
 suite broadcast-bitstream -p broadcast-bitstream "${common[@]}" --test config_builders_vs_tools -- "${nocap[@]}"
 suite mpeg-ts -p mpeg-ts "${common[@]}" --tests -- "${nocap[@]}"
 suite ts-fix -p ts-fix "${common[@]}" --tests -- "${nocap[@]}"

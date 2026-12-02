@@ -9,26 +9,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `cenc::KeyIndexWidth` (`Narrow` 8 bits as Amd 1 prints `multi_subindex_IV`, `Wide` 16 bits as every conformance file and fresh GPAC 26.07 output carry it). The reader reads a multi-key `senc` at the width whose entries add up to the box's size (16 first, which is the sum of the `saiz` sizes), in the fragmented and the progressive path; a box that fits neither is read at 16 bits and reported (`Warning::KeyIndexWidthUnsettled` in a fragment, a `senc` table defect in a progressive track; `Damage` kind `MetadataUninterpreted`, `senc`), and `Mode::Strict` refuses a progressive file with it. The writer writes 16 (#4318).
+- Fixtures `fixtures/mp4/cenc-interop/` (clips protected by Bento4, GPAC and FFmpeg) and tests: the protection boxes of every tool file rewrite byte-identically; our parse of `schm`/`tenc`/`senc` agrees field by field with Bento4 `mp4dump` and GPAC `MP4Box -diso` dumps; the W3C `cenc` initialization data Note's `pssh` example round-trips.
 - `cenc::ItemEncryptionBox` (`ienc`, ISO/IEC 23001-7:2016/Amd 1:2019 8.3) as an `ItemProperty::Ienc`, with `IENC`; the MP4RA coverage table and the README count type it. `iaux` stays untyped (its syntax is not in the held pages).
 - `cenc::KeyedSampleEncryptionBox`, `SENC_VERSION_MULTI_KEY` and `AUX_INFO_TYPE_PARAMETER_MULTI_KEY`: the version 1 `senc` of a multi-key `seig` group. The fragmented writer re-emits a multi-key fragment with its group descriptions, the version 1 `senc` and a `saiz`/`saio` pair carrying `aux_info_type_parameter` 1, so a multi-key protected stream repackages without keys (#4559). `FragmentKeyGroups` gains `keyed`. A track that mixes multi-key and single-key samples is refused with `Error::InvalidInput`.
 - `fixtures/mp4/nal-video/` (44 files: the same AVC, HEVC and VVC streams muxed by GPAC, FFmpeg and Bento4) and `tests/it/nal_video_evidence.rs`: every file parses and writes back byte for byte; GPAC, Bento4 and the conformance suite's VVC dumps agree with every field; one-field changes of ours are read back by GPAC and Bento4 (in `tools/run-oracles.sh`) (#4548).
 
 ### Breaking
+
+- `cenc::MultiKeySampleInfo::parse_at` takes the `KeyIndexWidth` of the IV key index.
 - The CMAF brand view no longer checks anything and no longer cites ISO/IEC 23000-19: `cmaf_brands::CmafBrandFinding`, `CmafBrands::findings` and its `Damage` conversion are removed (no held document states where `cmfs`/`cmfl`/`cmff`/`cmfr` sit or what `minor_version` a structural major brand carries, and no tested writer writes either shape); `CmafBrandKind::is_segment_type_only` is `identifies_addressable_media_object` (#4548, #4649).
+
 ### Changed
+
 - The CMAF brand roles and `registered::Brand` descriptions cite the MP4RA brand table, CTA-5001-E Tables 1 to 3 and the held ISO/IEC 23000-19 previews (Amd 1:2021 Table B.2 and B.7, Amd 1:2024 Annex O) instead of clause and table numbers of a committee draft (Annex O is a 2024 amendment, not part of the third edition; its brand table number is not held) (#4548, #4649).
 - Tool-written CMAF and fragmented MP4 fixtures (`fixtures/mp4/cmaf-tools/`: GPAC, FFmpeg, Bento4) round-trip through the reader and writer; the two FFmpeg `mfra` files are listed with the reason (FFmpeg numbers the second track's `traf` 1, 14496-12:2026 8.8.10 numbers it 2) (#4548).
 - The VVC items (`vvcC`, `vvnC`, the `vvc1`/`vvi1`/`vvs1`/`vvcN` entries, the VVC sample groups, track references and entity groups) no longer cite a clause of ISO/IEC 14496-15:2022 (not held; the cited clause numbers did not exist in that edition, #4649): they say they are grounded on evidence, verified against GPAC and FFmpeg output and MPEG's conformance files, with the field table in `private/specs-verified/de-facto/isobmff/nal-video-isobmff.md`. `alte` cites 14496-15:2019/Amd 1:2020 clause 4.13. The sample groups, track references and entity groups are named only; their bodies are carried opaque (#4548, #4649).
 
 ### Fixed
 
+- `TrackEncryptionBox` wrote a `default_constant_IV` beside a non-zero `default_Per_Sample_IV_Size` (a box GPAC reports as having extra bytes, and that does not parse back to what was written). A constant IV is now present exactly for a protected track with size 0; `serialize_into` refuses any other combination.
+
+### Changed
+
+- Module docs and comments no longer cite clauses of ISO/IEC 23001-7 whose pages are not held: they say which parts follow the held Amd 1 pages, which a published free document (W3C `cenc` initialization data Note, AV1 ISOBMFF binding 1.3.0), and which are verified against MPEG conformance files, Bento4 and GPAC.
+
+### Fixed
+
+- A multi-key `senc` entry always carries its 32-bit subsample count, as the version 1 syntax prints it, whatever the FullBox flags say (`MultiKeySampleInfo::parse_at`, `encoded_len` and `write_into` lose their `use_subs` argument).
+- A single-key `seig` entry with no per-sample IV reads a constant IV that exactly fills the entry even when `isProtected` is 0, and `SampleEncryptionGroupEntry::new` keeps a constant IV given with a zero IV size whatever `isProtected` says, as Amd 1 clause 6 states it.
+- The `seig` and multi-key `senc` documentation cites ISO/IEC 23001-7:2016/Amd 1:2019 for what it covers; the 16-bit key index before each IV, which the amendment prints as 8 bits and every conformance file as 16, is recorded as a resolved disagreement.
+
 - `avcC` (`AVCConfigurationBox::reserved`, `AvcCReserved`), `vvcC` (`VvcConfigurationBox::reserved`, `VvcCReserved`, covering the record, each NAL array and the `VvcPTLRecord` padding), `chnl`, `dmix` and the loudness boxes (`tlou`, `alou`) carry their reserved bits as read, so a file whose writer left them other than the clause's value is rewritten byte for byte; a built box writes the clause's value (#4642).
 - `esds`: `DecoderConfigDescriptor::reserved` carries the reserved bit after `upStream` as read (#4642).
 - `vpcC` and `dOps` have no reserved bits inside the layout their specifications define, so there is nothing to carry (#4642).
 - Refusal tests cover the remaining sites #4635 changed from masking to refusing: `avcC` and `tran`, every `vvcC` field, `esds` and `iods`, `iloc` field sizes, `padb`, the hint boxes and RTP packet fields (#4622). `iloc`, `tssy` reserved bits and the sample-group `subs` reserved byte cannot hold an over-range value through the public API, so they have no refusal case.
-- A multi-key `senc` entry always carries its 32-bit subsample count, as the version 1 syntax prints it, whatever the FullBox flags say (`MultiKeySampleInfo::parse_at`, `encoded_len` and `write_into` lose their `use_subs` argument).
-- A single-key `seig` entry with no per-sample IV reads a constant IV that exactly fills the entry even when `isProtected` is 0, and `SampleEncryptionGroupEntry::new` keeps a constant IV given with a zero IV size whatever `isProtected` says, as Amd 1 clause 6 states it.
-- The `seig` and multi-key `senc` documentation cites ISO/IEC 23001-7:2016/Amd 1:2019 for what it covers; the 16-bit key index before each IV, which the amendment prints as 8 bits and every conformance file as 16, is recorded as a resolved disagreement.
 
 - Tests cover the checked-width refusal of `hvcC` `bit_depth_chroma_minus8`, `tenc` crypt/skip blocks, Dolby Vision profile and level, and `ddts` fields (#4622).
 This crate has never been published: there is no earlier release to migrate from, so nothing here is a breaking change for a caller, and the entries record how the first release came to be what it is.

@@ -371,3 +371,64 @@ fn an_unreadable_senc_in_a_fragment_is_damage_not_a_refusal() {
     assert!(!samples.is_empty());
     assert!(!damages.is_empty());
 }
+
+fn read_patched(bytes: Vec<u8>, mode: isobmff::Mode) -> Result<Read, Box<dyn std::error::Error>> {
+    let config = ReaderConfig::new(test_harness::isobmff_limits()).with_mode(mode);
+    let mut reader = FileReader::new(std::io::Cursor::new(bytes), config)?;
+    let mut out = Read::default();
+    loop {
+        match reader.step()? {
+            DriverStep::Sample(sample) => {
+                out.samples.entry(sample.track.value()).or_default().0 += 1;
+            }
+            DriverStep::Damage(damage) => out.damages.push(damage),
+            DriverStep::Done => return Ok(out),
+            _ => {}
+        }
+    }
+}
+
+fn type_at(bytes: &[u8], fourcc: &[u8; 4], from: usize) -> usize {
+    from + bytes[from..]
+        .windows(4)
+        .position(|w| w == fourcc)
+        .expect("box")
+        - 4
+}
+
+fn grow(bytes: &mut [u8], at: usize) {
+    let size = u32::from_be_bytes(bytes[at..at + 4].try_into().expect("size")) + 1;
+    bytes[at..at + 4].copy_from_slice(&size.to_be_bytes());
+}
+
+/// A progressive multi-key `senc` one byte longer than either key index width
+/// explains: best effort reads it at 16 bits, delivers every sample and reports
+/// `key-index-width-unsettled`; strict mode refuses the file.
+#[test]
+fn a_progressive_multi_key_senc_that_fits_no_key_index_width_is_reported_or_refused() {
+    let Some(root) = test_fixtures::conformance(WHO) else {
+        return;
+    };
+    let path = root
+        .join(FEATURES_DIR)
+        .join("under_consideration/cenc/video_cenc_mkey_base.mp4");
+    let mut bytes = std::fs::read(&path).expect("read");
+    let moov = type_at(&bytes, b"moov", 0);
+    let trak = type_at(&bytes, b"trak", moov);
+    let senc = type_at(&bytes, b"senc", trak);
+    let end = senc + u32::from_be_bytes(bytes[senc..senc + 4].try_into().expect("size")) as usize;
+    bytes.insert(end, 0);
+    for at in [moov, trak, senc] {
+        grow(&mut bytes, at);
+    }
+
+    let read = read_patched(bytes.clone(), isobmff::Mode::Permissive).expect("best effort");
+    assert_eq!(read.samples.get(&1).map(|s| s.0), Some(50));
+    let unsettled: Vec<_> = read
+        .damages
+        .iter()
+        .filter(|damage| format!("{damage}").contains("key-index-width-unsettled"))
+        .collect();
+    assert_eq!(unsettled.len(), 1, "{:?}", read.damages);
+    assert!(read_patched(bytes, isobmff::Mode::Strict).is_err());
+}
