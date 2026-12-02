@@ -179,3 +179,14 @@ fn a_location_keeps_its_service_location_label() {
     assert_eq!(mpd.locations[1].service_location, None);
     assert_eq!(again, mpd);
 }
+
+#[test]
+fn a_base_url_keeps_byte_range_and_range_access() {
+    let xml = format!(
+        r#"<MPD xmlns="{NS}"><BaseURL byteRange="bytes=$first$-$last$" rangeAccess="true">http://a.example/</BaseURL><Period/></MPD>"#
+    );
+    let (mpd, again) = round_trip(&xml);
+    assert_eq!(mpd.base_urls[0].byte_range.as_deref(), Some("bytes=$first$-$last$"));
+    assert_eq!(mpd.base_urls[0].range_access, Some(true));
+    assert_eq!(again, mpd);
+}

@@ -159,6 +159,10 @@ pub struct BaseUrl {
     pub availability_time_complete: Option<bool>,
     /// `@timeShiftBufferDepth`.
     pub time_shift_buffer_depth: Option<Duration>,
+    /// `@byteRange` (5.6.2, Annex E.2): the byte-range construction rule, kept as written.
+    pub byte_range: Option<String>,
+    /// `@rangeAccess` (5.6.2); the schema default is false.
+    pub range_access: Option<bool>,
 }
 
 /// A generic descriptor (5.8.2): `Role`, `Accessibility`,
@@ -800,8 +804,8 @@ pub struct Preselection {
     pub unsupported: Option<Unsupported>,
 }
 
-/// A `ContentSteering` (ISO/IEC 23009-1 clause 5.3.1, Table 3; Annex B
-/// `ContentSteeringType`) of the MPD.
+/// A `ContentSteering` (ISO/IEC 23009-1:2026 clause 5.3.1, Table 3; K.3.6,
+/// Table K.6; Annex B `ContentSteeringType`) of the MPD.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct ContentSteering {
@@ -961,7 +965,7 @@ pub struct Period {
     pub service_descriptions: Vec<ServiceDescription>,
 }
 
-/// `Latency` child of `ServiceDescription` (Annex K).
+/// `Latency` child of `ServiceDescription` (Annex K.3.2, Table K.2).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct Latency {
@@ -975,7 +979,7 @@ pub struct Latency {
     pub reference_id: Option<u32>,
 }
 
-/// `PlaybackRate` child of `ServiceDescription` (Annex K).
+/// `PlaybackRate` child of `ServiceDescription` (Annex K.3.3, Table K.3).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct PlaybackRate {
@@ -985,7 +989,7 @@ pub struct PlaybackRate {
     pub max: Option<String>,
 }
 
-/// `ServiceDescription` (Annex K).
+/// `ServiceDescription` (Annex K.3, Table K.1). Only `Latency` and `PlaybackRate` are modelled.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct ServiceDescription {

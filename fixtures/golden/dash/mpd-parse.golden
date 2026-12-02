@@ -29,6 +29,8 @@ Ok(
                 availability_time_offset: None,
                 availability_time_complete: None,
                 time_shift_buffer_depth: None,
+                byte_range: None,
+                range_access: None,
             },
         ],
         locations: [],
@@ -135,6 +137,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -206,6 +210,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -322,6 +328,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -5891,6 +5899,8 @@ Ok(
                         availability_time_offset: None,
                         availability_time_complete: None,
                         time_shift_buffer_depth: None,
+                        byte_range: None,
+                        range_access: None,
                     },
                 ],
                 segment: SegmentLayer {
@@ -6835,6 +6845,8 @@ Ok(
                 availability_time_offset: None,
                 availability_time_complete: None,
                 time_shift_buffer_depth: None,
+                byte_range: None,
+                range_access: None,
             },
         ],
         locations: [],
@@ -8014,6 +8026,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -8150,6 +8164,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -8370,6 +8386,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -8502,6 +8520,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -12290,6 +12310,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -12453,6 +12475,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -13130,6 +13154,8 @@ Ok(
                 availability_time_offset: None,
                 availability_time_complete: None,
                 time_shift_buffer_depth: None,
+                byte_range: None,
+                range_access: None,
             },
             BaseUrl {
                 url: "http://cdn2.example.com/",
@@ -13139,6 +13165,8 @@ Ok(
                 availability_time_offset: None,
                 availability_time_complete: None,
                 time_shift_buffer_depth: None,
+                byte_range: None,
+                range_access: None,
             },
         ],
         locations: [],
@@ -13252,6 +13280,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -13295,6 +13325,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -13407,6 +13439,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -13450,6 +13484,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -13551,6 +13587,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -13654,6 +13692,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -13701,6 +13741,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -13748,6 +13790,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -13795,6 +13839,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -13842,6 +13888,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -13889,6 +13937,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -14086,6 +14136,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -14163,6 +14215,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -14240,6 +14294,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -15391,6 +15447,8 @@ Ok(
                         availability_time_offset: None,
                         availability_time_complete: None,
                         time_shift_buffer_depth: None,
+                        byte_range: None,
+                        range_access: None,
                     },
                 ],
                 segment: SegmentLayer {
@@ -15836,6 +15894,8 @@ Ok(
                         availability_time_offset: None,
                         availability_time_complete: None,
                         time_shift_buffer_depth: None,
+                        byte_range: None,
+                        range_access: None,
                     },
                 ],
                 segment: SegmentLayer {
@@ -16401,6 +16461,8 @@ Ok(
                                 availability_time_offset: None,
                                 availability_time_complete: None,
                                 time_shift_buffer_depth: None,
+                                byte_range: None,
+                                range_access: None,
                             },
                         ],
                         segment: SegmentLayer {
@@ -16674,6 +16736,8 @@ Ok(
                                 availability_time_offset: None,
                                 availability_time_complete: None,
                                 time_shift_buffer_depth: None,
+                                byte_range: None,
+                                range_access: None,
                             },
                         ],
                         segment: SegmentLayer {
@@ -20404,6 +20468,8 @@ Ok(
                 availability_time_offset: None,
                 availability_time_complete: None,
                 time_shift_buffer_depth: None,
+                byte_range: None,
+                range_access: None,
             },
             BaseUrl {
                 url: "http://cdn2.example.com/",
@@ -20413,6 +20479,8 @@ Ok(
                 availability_time_offset: None,
                 availability_time_complete: None,
                 time_shift_buffer_depth: None,
+                byte_range: None,
+                range_access: None,
             },
         ],
         locations: [],
@@ -20488,6 +20556,8 @@ Ok(
                                 availability_time_offset: None,
                                 availability_time_complete: None,
                                 time_shift_buffer_depth: None,
+                                byte_range: None,
+                                range_access: None,
                             },
                         ],
                         segment: SegmentLayer {
@@ -22181,6 +22251,8 @@ Ok(
                 availability_time_offset: None,
                 availability_time_complete: None,
                 time_shift_buffer_depth: None,
+                byte_range: None,
+                range_access: None,
             },
             BaseUrl {
                 url: "http://cdn2.example.com/",
@@ -22190,6 +22262,8 @@ Ok(
                 availability_time_offset: None,
                 availability_time_complete: None,
                 time_shift_buffer_depth: None,
+                byte_range: None,
+                range_access: None,
             },
         ],
         locations: [],
@@ -22585,6 +22659,8 @@ Ok(
                         availability_time_offset: None,
                         availability_time_complete: None,
                         time_shift_buffer_depth: None,
+                        byte_range: None,
+                        range_access: None,
                     },
                 ],
                 segment: SegmentLayer {
@@ -27298,6 +27374,8 @@ Ok(
                 availability_time_offset: None,
                 availability_time_complete: None,
                 time_shift_buffer_depth: None,
+                byte_range: None,
+                range_access: None,
             },
         ],
         locations: [],
@@ -27655,6 +27733,8 @@ Ok(
                 availability_time_offset: None,
                 availability_time_complete: None,
                 time_shift_buffer_depth: None,
+                byte_range: None,
+                range_access: None,
             },
         ],
         locations: [],
@@ -27860,6 +27940,8 @@ Ok(
                 availability_time_offset: None,
                 availability_time_complete: None,
                 time_shift_buffer_depth: None,
+                byte_range: None,
+                range_access: None,
             },
             BaseUrl {
                 url: "http://cdn2.example.com/",
@@ -27869,6 +27951,8 @@ Ok(
                 availability_time_offset: None,
                 availability_time_complete: None,
                 time_shift_buffer_depth: None,
+                byte_range: None,
+                range_access: None,
             },
         ],
         locations: [],
@@ -27948,6 +28032,8 @@ Ok(
                                 availability_time_offset: None,
                                 availability_time_complete: None,
                                 time_shift_buffer_depth: None,
+                                byte_range: None,
+                                range_access: None,
                             },
                         ],
                         segment: SegmentLayer {
@@ -28389,6 +28475,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -28855,6 +28943,8 @@ Ok(
                 availability_time_offset: None,
                 availability_time_complete: None,
                 time_shift_buffer_depth: None,
+                byte_range: None,
+                range_access: None,
             },
         ],
         locations: [],
@@ -29893,6 +29983,8 @@ Ok(
                 availability_time_offset: None,
                 availability_time_complete: None,
                 time_shift_buffer_depth: None,
+                byte_range: None,
+                range_access: None,
             },
             BaseUrl {
                 url: "http://cdn2.example.com/",
@@ -29902,6 +29994,8 @@ Ok(
                 availability_time_offset: None,
                 availability_time_complete: None,
                 time_shift_buffer_depth: None,
+                byte_range: None,
+                range_access: None,
             },
         ],
         locations: [],
@@ -30012,6 +30106,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -30085,6 +30181,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -30159,6 +30257,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -30355,6 +30455,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -30436,6 +30538,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -30517,6 +30621,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -30637,6 +30743,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -30789,6 +30897,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -30878,6 +30988,8 @@ Ok(
                 availability_time_offset: None,
                 availability_time_complete: None,
                 time_shift_buffer_depth: None,
+                byte_range: None,
+                range_access: None,
             },
         ],
         locations: [],
@@ -30991,6 +31103,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -31094,6 +31208,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -31184,6 +31300,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -31241,6 +31359,8 @@ Ok(
                                 availability_time_offset: None,
                                 availability_time_complete: None,
                                 time_shift_buffer_depth: None,
+                                byte_range: None,
+                                range_access: None,
                             },
                         ],
                         segment: SegmentLayer {
@@ -31297,6 +31417,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -31344,6 +31466,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -31391,6 +31515,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -32041,6 +32167,8 @@ Ok(
                 availability_time_offset: None,
                 availability_time_complete: None,
                 time_shift_buffer_depth: None,
+                byte_range: None,
+                range_access: None,
             },
             BaseUrl {
                 url: "http://cdn2.example.com/",
@@ -32050,6 +32178,8 @@ Ok(
                 availability_time_offset: None,
                 availability_time_complete: None,
                 time_shift_buffer_depth: None,
+                byte_range: None,
+                range_access: None,
             },
         ],
         locations: [],
@@ -32207,6 +32337,8 @@ Ok(
                                 availability_time_offset: None,
                                 availability_time_complete: None,
                                 time_shift_buffer_depth: None,
+                                byte_range: None,
+                                range_access: None,
                             },
                         ],
                         segment: SegmentLayer {
@@ -32862,6 +32994,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -33004,6 +33138,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -33211,6 +33347,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -33288,6 +33426,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -33365,6 +33505,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -33507,6 +33649,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -33584,6 +33728,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -33661,6 +33807,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -34016,6 +34164,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -34121,6 +34271,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -34226,6 +34378,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -34314,6 +34468,8 @@ Ok(
                                         availability_time_offset: None,
                                         availability_time_complete: None,
                                         time_shift_buffer_depth: None,
+                                        byte_range: None,
+                                        range_access: None,
                                     },
                                 ],
                                 segment: SegmentLayer {
@@ -34383,6 +34539,8 @@ Ok(
                 availability_time_offset: None,
                 availability_time_complete: None,
                 time_shift_buffer_depth: None,
+                byte_range: None,
+                range_access: None,
             },
             BaseUrl {
                 url: "https://cdn2.example.com/",
@@ -34394,6 +34552,8 @@ Ok(
                 availability_time_offset: None,
                 availability_time_complete: None,
                 time_shift_buffer_depth: None,
+                byte_range: None,
+                range_access: None,
             },
         ],
         locations: [],
@@ -34630,6 +34790,8 @@ Ok(
                                 availability_time_offset: None,
                                 availability_time_complete: None,
                                 time_shift_buffer_depth: None,
+                                byte_range: None,
+                                range_access: None,
                             },
                         ],
                         segment: SegmentLayer {

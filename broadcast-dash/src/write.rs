@@ -632,6 +632,12 @@ fn write_base_url(w: &mut Writer<Vec<u8>>, b: &BaseUrl) -> Result<(), MpdError> 
     if let Some(v) = b.time_shift_buffer_depth {
         e.push_attribute(("timeShiftBufferDepth", xs_duration(v).as_str()));
     }
+    if let Some(v) = &b.byte_range {
+        e.push_attribute(("byteRange", v.as_str()));
+    }
+    if let Some(v) = b.range_access {
+        e.push_attribute(("rangeAccess", if v { "true" } else { "false" }));
+    }
     if b.url.is_empty() && e.attributes().count() == 0 {
         w.write_event(Event::Empty(e)).map_err(io_err)?;
     } else {

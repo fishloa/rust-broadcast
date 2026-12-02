@@ -271,6 +271,8 @@ fn base_urls(e: &Elem<Ns>, ctx: &mut Ctx<'_>) -> Result<Vec<BaseUrl>, MpdError> 
             availability_time_offset: ato,
             availability_time_complete: complete,
             time_shift_buffer_depth: opt_duration(b, "timeShiftBufferDepth")?,
+            byte_range: opt_str(b, "byteRange"),
+            range_access: opt_bool(b, "rangeAccess")?,
         });
     }
     Ok(out)
