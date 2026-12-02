@@ -868,3 +868,43 @@ fn damage_crash_d7936507_reports_a_cut_imda_instead_of_failing() {
         "the cut imda is reported: {reports:?}"
     );
 }
+
+/// `isobmff_reader_fragmented` crash-f995d362dc68d92a8eecafe0589c9f2eeb5f1104
+/// (permissive mode, no total length): a top-level box whose `largesize` is
+/// all ones. The reader must refuse the box rather than ask for a byte range
+/// that ends past the largest 64-bit offset.
+#[test]
+fn reader_fragmented_crash_f995d362_never_requests_past_the_offset_space() {
+    use isobmff::reader::{Mode, Reader, ReaderConfig, SampleOrder, Source, Step};
+    const ARTIFACT: [u8; 24] = [
+        0x3f, 0x00, 0x00, 0x00, 0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00,
+    ];
+    let data = &ARTIFACT[1..];
+    let mut reader = Reader::new(
+        ReaderConfig::new(test_harness::isobmff_limits())
+            .with_total_len(None)
+            .with_order(SampleOrder::DecodeTime)
+            .with_source(Source::Seekable)
+            .with_mode(Mode::Permissive),
+    );
+    for _ in 0..64 {
+        match reader.step() {
+            Ok(Step::Need(range)) => {
+                let end = range
+                    .end()
+                    .expect("a requested range ends inside the offset space");
+                let start = usize::try_from(range.offset()).unwrap_or(usize::MAX);
+                let end = usize::try_from(end).unwrap_or(usize::MAX);
+                if reader
+                    .supply(range.offset(), data.get(start..end).unwrap_or(&[]))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+            Ok(Step::Done) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+}

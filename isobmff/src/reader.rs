@@ -316,6 +316,13 @@ fn end_of(range: ByteRange) -> Result<u64> {
     ))
 }
 
+/// A request for `range`, refused when the range ends past the largest
+/// 64-bit offset: no caller can supply it.
+fn need_step<'a>(range: ByteRange) -> Result<Step<'a>> {
+    end_of(range)?;
+    Ok(Step::Need(range))
+}
+
 /// One identified media data box (`imda`, §8.1.4) the walk has passed.
 ///
 /// A `DataEntryImdaBox` (`imdt`) or `DataEntrySeqNumImdaBox` (`snim`) data
@@ -2698,7 +2705,7 @@ impl Reader {
             return Ok(Step::Damage(damage));
         }
         if let Some(pending) = self.pending {
-            return Ok(Step::Need(pending.range()));
+            return need_step(pending.range());
         }
         if self.done {
             return Ok(Step::Done);
@@ -2773,12 +2780,12 @@ impl Reader {
             let len = (end - scan.cursor).min(SCAN_WINDOW);
             let range = self.request(scan.cursor, len)?;
             self.pending = Some(Pending::Scan(range));
-            return Ok(Step::Need(range));
+            return need_step(range);
         }
         match self.next_header_range()? {
             Some(range) => {
                 self.pending = Some(Pending::Header(range));
-                Ok(Step::Need(range))
+                need_step(range)
             }
             None => {
                 if let Some(request) = self
@@ -2787,7 +2794,7 @@ impl Reader {
                 {
                     self.seek_via_mfra(request)?;
                     if let Some(pending) = self.pending {
-                        return Ok(Step::Need(pending.range()));
+                        return need_step(pending.range());
                     }
                 }
                 while !self.fragments.is_empty() {
