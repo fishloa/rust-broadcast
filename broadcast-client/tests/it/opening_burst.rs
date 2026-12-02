@@ -477,14 +477,14 @@ fn run(plan: &Plan, row: Row, starve_us: u64) -> Outcome {
         if declare_at == Some(now) {
             declare_at = None;
             let ids: Vec<TrackId> = rendered.iter().map(|t| TrackId::new(*t)).collect();
-            s.set_rendered_tracks(ts(now), &ids);
+            s.set_rendered_tracks(&ids, ts(now));
         } else if now == chunk_at {
             let (_, bytes) = deliveries.next().unwrap();
             s.on_data(conn, bytes, ts(now));
-            s.on_playback_position(ts(now), r.position(now));
+            s.on_playback_position(r.position(now), ts(now));
         } else if now == next_tick {
             next_tick += TIMER_US;
-            s.on_playback_position(ts(now), r.position(now));
+            s.on_playback_position(r.position(now), ts(now));
         } else {
             wake = None;
         }

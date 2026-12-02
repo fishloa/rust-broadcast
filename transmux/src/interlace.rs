@@ -51,13 +51,13 @@ fn hevc_config_sps(rec: &HEVCDecoderConfigurationRecord) -> Option<&[u8]> {
         .filter(|a| a.nal_unit_type == HEVC_SPS_NUT)
         .flat_map(|a| a.nalus.iter())
         .next()
-        .map(|n| n.0.as_slice())
+        .map(|n| n.get())
 }
 
 /// The first SPS NAL of an AVC/HEVC config.
 fn first_sps(config: &CodecConfig) -> Option<&[u8]> {
     match config {
-        CodecConfig::Avc { config, .. } => config.config.sps.first().map(|s| s.0.as_slice()),
+        CodecConfig::Avc { config, .. } => config.config.sps.first().map(|s| s.get()),
         CodecConfig::Hevc { config, .. } => hevc_config_sps(&config.config),
         _ => None,
     }
@@ -107,10 +107,10 @@ pub fn video_picture_facts(config: &CodecConfig, sample: &[u8]) -> Option<Pictur
                     .ok()?;
             let mut ps = AvcParamSets::new();
             for sps in &rec.sps {
-                ps.observe_nal(&sps.0);
+                ps.observe_nal(sps.get());
             }
             for pps in &rec.pps {
-                ps.observe_nal(&pps.0);
+                ps.observe_nal(pps.get());
             }
             for nal in &nals {
                 if matches!(

@@ -91,7 +91,7 @@ fn a_body_that_is_not_media_is_not_media_and_can_be_retried_without_a_playlist()
             "{err:?}"
         );
         assert!(outputs(&mut client).is_empty(), "nothing emitted for it");
-        client.on_error(Some(SEG0));
+        client.on_abandoned(Some(SEG0));
 
         assert!(client.retry_resource(SEG0));
         let again = fetches(&mut client);
@@ -197,7 +197,7 @@ fn a_retried_byte_range_is_requested_with_its_original_range() {
         client.on_resource(SEG0, &garbage()),
         Err(Error::NotMedia { .. })
     ));
-    client.on_error(Some(SEG0));
+    client.on_abandoned(Some(SEG0));
     assert!(client.retry_resource(SEG0));
     assert_eq!(fetches(&mut client), first);
 }
@@ -217,7 +217,7 @@ fn skipping_a_segment_signals_a_discontinuity_and_it_is_never_requested_again() 
     let _ = fetches(&mut client);
     client.on_resource(SEG0, &ts("index0.ts")).unwrap();
     let _ = outputs(&mut client);
-    client.on_error(Some(SEG1));
+    client.on_abandoned(Some(SEG1));
 
     client.skip_resource(SEG1).expect("a report is published");
     let after = outputs(&mut client);
@@ -252,7 +252,7 @@ fn skipping_the_last_open_segment_of_an_ended_playlist_ends_the_stream() {
     client.on_playlist(vod().as_bytes()).unwrap();
     let _ = fetches(&mut client);
     client.on_resource(SEG0, &ts("index0.ts")).unwrap();
-    client.on_error(Some(SEG1));
+    client.on_abandoned(Some(SEG1));
     client.skip_resource(SEG1).expect("a report is published");
     let after = outputs(&mut client);
     assert!(

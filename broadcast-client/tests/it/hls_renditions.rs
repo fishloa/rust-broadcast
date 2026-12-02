@@ -371,7 +371,7 @@ fn auto_select_disabled_starts_no_audio_adapter() {
     assert_eq!(count_video(&h.events), VIDEO_SAMPLES);
     assert_eq!(ended_count(&h.events), 1);
     h.session
-        .select_audio_rendition(ts(0), Some(0))
+        .select_audio_rendition(Some(0), ts(0))
         .expect("manual select after Ended is accepted and ignored");
     h.run_until(|_| false, SPLIT_STEPS);
     assert_eq!(h.hits(AUDIO_PLAYLIST_URL), 0);
@@ -390,7 +390,7 @@ fn manual_audio_selection_before_ended_still_plays_the_rendition() {
         SPLIT_STEPS,
     );
     h.session
-        .select_audio_rendition(ts(0), Some(0))
+        .select_audio_rendition(Some(0), ts(0))
         .expect("manual select");
     h.run_until(|evs| count_audio(evs) >= AUDIO_SAMPLES, SPLIT_STEPS);
     assert_eq!(count_audio(&h.events), AUDIO_SAMPLES);
@@ -443,12 +443,12 @@ fn rendition_without_uri_not_fetched() {
         )]
     );
     h.session
-        .select_audio_rendition(ts(0), Some(0))
+        .select_audio_rendition(Some(0), ts(0))
         .expect("muxed rendition selectable");
     h.run_until(|_| false, 50);
     assert_eq!(h.hits(alt), 0);
     h.session
-        .select_audio_rendition(ts(0), Some(1))
+        .select_audio_rendition(Some(1), ts(0))
         .expect("uri rendition");
     h.run_until(|_| false, 50);
     assert!(
@@ -483,7 +483,7 @@ fn select_audio_rendition_switches_and_emits_audio_rendition_event() {
     let old_conn = h.requests_to(&first_seg)[0].conn;
     assert!(count_audio(&h.events) > 0);
     h.session
-        .select_audio_rendition(ts(h.now), Some(1))
+        .select_audio_rendition(Some(1), ts(h.now))
         .expect("switch");
     h.collect();
     assert!(h.closes.contains(&old_conn), "old audio connection closed");
@@ -533,7 +533,7 @@ fn select_audio_none_stops_audio_adapter_and_closes_conns() {
     step_until_hits(&mut h, &second_seg, 1);
     let audio_conn = h.requests_to(&second_seg)[0].conn;
     h.session
-        .select_audio_rendition(ts(h.now), None)
+        .select_audio_rendition(None, ts(h.now))
         .expect("stop audio");
     h.collect();
     assert!(h.closes.contains(&audio_conn), "audio connection closed");
@@ -572,11 +572,11 @@ fn select_audio_out_of_range_and_before_master_error() {
     let f = fixture();
     let mut h = host(&f, default_master(), hls_config());
     assert!(matches!(
-        h.session.select_audio_rendition(ts(h.now), Some(0)),
+        h.session.select_audio_rendition(Some(0), ts(h.now)),
         Err(Error::NoSuchRendition)
     ));
     assert!(matches!(
-        h.session.select_audio_rendition(ts(h.now), None),
+        h.session.select_audio_rendition(None, ts(h.now)),
         Err(Error::NoSuchRendition)
     ));
     h.run_until(
@@ -584,16 +584,16 @@ fn select_audio_out_of_range_and_before_master_error() {
         SPLIT_STEPS,
     );
     assert!(matches!(
-        h.session.select_audio_rendition(ts(h.now), Some(1)),
+        h.session.select_audio_rendition(Some(1), ts(h.now)),
         Err(Error::NoSuchRendition)
     ));
     assert!(matches!(
         h.session
-            .select_audio_rendition(ts(h.now), Some(usize::MAX)),
+            .select_audio_rendition(Some(usize::MAX), ts(h.now)),
         Err(Error::NoSuchRendition)
     ));
-    assert!(h.session.select_audio_rendition(ts(h.now), Some(0)).is_ok());
-    assert!(h.session.select_audio_rendition(ts(h.now), None).is_ok());
+    assert!(h.session.select_audio_rendition(Some(0), ts(h.now)).is_ok());
+    assert!(h.session.select_audio_rendition(None, ts(h.now)).is_ok());
 
     let mut ts_host = Session::open(
         Url::parse("http://origin.test/live.ts").unwrap(),
@@ -606,7 +606,7 @@ fn select_audio_out_of_range_and_before_master_error() {
     )
     .expect("open");
     assert!(matches!(
-        ts_host.select_audio_rendition(ts(0), Some(0)),
+        ts_host.select_audio_rendition(Some(0), ts(0)),
         Err(Error::NotHls)
     ));
 }
@@ -638,7 +638,7 @@ fn select_variant_reevaluates_audio_group() {
     let hung = h.requests_to(&hi_second_audio)[0].conn;
     assert_eq!(h.hits(AUDIO_PLAYLIST_URL), 0);
     h.session
-        .select_variant(ts(h.now), 0)
+        .select_variant(0, ts(h.now))
         .expect("select variant");
     h.collect();
     assert!(h.closes.contains(&hung), "previous group's audio closed");
@@ -755,7 +755,7 @@ fn auth_applies_to_rendition_requests_same_origin_only() {
     let expected = format!("Bearer {BEARER}");
     let mut h = host(&f, default_master(), hls_config());
     h.session
-        .set_credentials(ts(0), Credentials::bearer(BEARER))
+        .set_credentials(Credentials::bearer(BEARER), ts(0))
         .unwrap();
     h.run_to_end();
     let audio_requests: Vec<&Seen> = h
@@ -778,7 +778,7 @@ fn auth_applies_to_rendition_requests_same_origin_only() {
         f.audio.bodies(CDN_AUDIO_DIR, CDN_AUDIO_PLAYLIST_URL),
     );
     h.session
-        .set_credentials(ts(0), Credentials::bearer(BEARER))
+        .set_credentials(Credentials::bearer(BEARER), ts(0))
         .unwrap();
     h.run_to_end();
     let cdn: Vec<&Seen> = h
@@ -880,7 +880,7 @@ fn rendition_key_fetch_uses_shared_machinery() {
     }
     h.ok(KEY_URL, AUDIO_KEY.to_vec());
     h.session
-        .set_credentials(ts(0), Credentials::bearer(BEARER))
+        .set_credentials(Credentials::bearer(BEARER), ts(0))
         .unwrap();
     h.run_to_end();
     assert_eq!(h.hits(KEY_URL), 1, "key fetched once for all segments");
@@ -929,8 +929,8 @@ fn fatal_rendition_error_is_fatal_for_whole_session() {
     let video_before = count_video(&h.events);
     h.run_until(|_| false, 200);
     h.collect();
-    let _ = h.session.select_audio_rendition(ts(h.now), Some(1));
-    let _ = h.session.select_variant(ts(h.now), 0);
+    let _ = h.session.select_audio_rendition(Some(1), ts(h.now));
+    let _ = h.session.select_variant(0, ts(h.now));
     h.run_until(|_| false, 200);
     h.collect();
     assert_eq!(h.seen.len(), seen_before, "no requests after a fatal error");
@@ -1026,7 +1026,7 @@ fn conn_ids_never_collide_between_adapters() {
     let mut h = host(&f, two_language_master(), hls_config());
     h.run_until(|evs| count_audio(evs) > 0, SPLIT_STEPS);
     h.session
-        .select_audio_rendition(ts(h.now), Some(1))
+        .select_audio_rendition(Some(1), ts(h.now))
         .expect("switch");
     h.run_to_end();
     let ids: Vec<ConnId> = h.seen.iter().map(|s| s.conn).collect();
@@ -1097,7 +1097,7 @@ fn a_manual_audio_rendition_is_matched_by_name_and_language_in_the_new_group() {
     add(&mut h, f.audio.bodies(AUDIO3_DIR, AUDIO3_PLAYLIST_URL));
     h.run_until(|evs| count_audio(evs) > 0, SPLIT_STEPS);
     h.session
-        .select_audio_rendition(ts(h.now), Some(1))
+        .select_audio_rendition(Some(1), ts(h.now))
         .expect("manual Deutsch");
     h.collect();
     assert_eq!(
@@ -1110,7 +1110,7 @@ fn a_manual_audio_rendition_is_matched_by_name_and_language_in_the_new_group() {
     );
     let seen_before = h.seen.len();
     h.session
-        .select_variant(ts(h.now), 1)
+        .select_variant(1, ts(h.now))
         .expect("switch to the other variant");
     h.run_until(|evs| ended_count(evs) == 1, SPLIT_STEPS);
     assert_eq!(

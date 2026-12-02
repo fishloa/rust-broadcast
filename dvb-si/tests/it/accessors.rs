@@ -207,7 +207,7 @@ fn local_time_offset_decoded_accessors() {
     use dvb_si::text::LangCode;
     use jiff::SignedDuration as Duration;
 
-    let mut e = LocalTimeOffsetEntry::new(LangCode(*b"GBR"), 0, false, 0, [0; 5], 0);
+    let mut e = LocalTimeOffsetEntry::new(LangCode::new(*b"GBR"), 0, false, 0, [0; 5], 0);
 
     e.set_offsets(Duration::from_hours(1), Duration::from_hours(2))
         .unwrap();

@@ -1876,7 +1876,7 @@ mod tests {
             .await
             .expect("add");
         let store = Arc::clone(&registry.inner.read().get("rec").expect("route").store);
-        let program = media_plane::ProgramId(0);
+        let program = media_plane::ProgramId::new(0);
         store.publish_new_program(program);
         store.set_init(program, vec![0xAA; 4]);
         store.add_segment(program, dvr_segment(1)).expect("segment");
@@ -1906,7 +1906,7 @@ mod tests {
             .await
             .expect("add");
         let store = Arc::clone(&registry.inner.read().get("busy").expect("route").store);
-        let program = media_plane::ProgramId(0);
+        let program = media_plane::ProgramId::new(0);
         store.publish_new_program(program);
         store.set_init(program, vec![0xAA; 4]);
         store.add_segment(program, dvr_segment(1)).expect("segment");
@@ -2013,11 +2013,11 @@ mod tests {
             .with_name("cam")
             .with_dvr(route.dvr.clone().with_dvb_service_id(0x0601))
             .with_archive_floors(floors_read);
-        store.publish_new_service(media_plane::ProgramId(0), 0x0601);
-        store.publish_new_service(media_plane::ProgramId(1), 1538);
+        store.publish_new_service(media_plane::ProgramId::new(0), 0x0601);
+        store.publish_new_service(media_plane::ProgramId::new(1), 1538);
         let offset = |program| {
             store
-                .serving(media_plane::ProgramId(program))
+                .serving(media_plane::ProgramId::new(program))
                 .expect("published")
                 .ll_hls()
                 .media_sequence_offset()

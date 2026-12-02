@@ -109,8 +109,8 @@ pub fn track_spec_from_quality_level(
             let mut pps: Vec<AvcPps> = Vec::new();
             for nal in iter_annexb_nals(&quality.codec_private_data) {
                 match nal_unit_type(NalCodec::Avc, nal) {
-                    Some(AVC_NAL_SPS) => sps.push(AvcSps(nal.to_vec())),
-                    Some(AVC_NAL_PPS) => pps.push(AvcPps(nal.to_vec())),
+                    Some(AVC_NAL_SPS) => sps.push(AvcSps::new(nal.to_vec())),
+                    Some(AVC_NAL_PPS) => pps.push(AvcPps::new(nal.to_vec())),
                     _ => {}
                 }
             }
@@ -366,10 +366,13 @@ mod tests {
                 assert_eq!(config.config.sps.len(), 1);
                 assert_eq!(config.config.pps.len(), 1);
                 assert_eq!(
-                    config.config.sps[0].0,
+                    config.config.sps[0].get(),
                     alloc::vec![0x67, 0x42, 0xC0, 0x1E, 0xAB]
                 );
-                assert_eq!(config.config.pps[0].0, alloc::vec![0x68, 0xCE, 0x3C, 0x80]);
+                assert_eq!(
+                    config.config.pps[0].get(),
+                    alloc::vec![0x68, 0xCE, 0x3C, 0x80]
+                );
             }
             _ => panic!("expected CodecConfig::Avc"),
         }

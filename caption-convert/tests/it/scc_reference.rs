@@ -175,9 +175,13 @@ fn tos_scc_cues_start_at_their_eoc_timecode_and_never_overlap() {
     let cues = conv.cues();
     assert!(cues.len() > 40, "{} cues", cues.len());
     for w in cues.windows(2) {
-        assert!(w[0].start.0 < w[0].end.0, "zero/negative cue {:?}", w[0]);
         assert!(
-            w[0].end.0 <= w[1].start.0,
+            w[0].start.ticks_90khz() < w[0].end.ticks_90khz(),
+            "zero/negative cue {:?}",
+            w[0]
+        );
+        assert!(
+            w[0].end.ticks_90khz() <= w[1].start.ticks_90khz(),
             "overlap {:?} / {:?}",
             w[0],
             w[1]
@@ -192,7 +196,7 @@ fn tos_scc_cues_start_at_their_eoc_timecode_and_never_overlap() {
         .collect();
     for c in cues {
         assert!(
-            eoc_pts.contains(&c.start.0),
+            eoc_pts.contains(&c.start.ticks_90khz()),
             "cue {:?} does not start at an EOC pair",
             c
         );

@@ -230,7 +230,7 @@ fn a_failed_init_fetch_is_asked_for_again_without_losing_the_queue() {
         .on_playlist(two_run_playlist(&first, &second, "").as_bytes())
         .unwrap();
     assert_eq!(init_fetches(&drain(&mut client)).len(), 1);
-    client.on_error(Some(ResourceId::Init));
+    client.on_abandoned(Some(ResourceId::Init));
     let queued = init_fetches(&drain(&mut client));
     assert_eq!(
         queued,

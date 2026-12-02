@@ -43,12 +43,21 @@ fn header_metadata_lines_do_not_fail_the_document() {
     assert_eq!(parsed.cues[1].text, "Second cue");
     assert_eq!(
         parsed.cues[0].start,
-        timed_metadata::MediaTime(90_000),
+        timed_metadata::MediaTime::from_90khz_ticks(90_000),
         "00:00:01.000 at the crate's 90kHz MediaTime tick rate"
     );
-    assert_eq!(parsed.cues[0].end, timed_metadata::MediaTime(270_000));
-    assert_eq!(parsed.cues[1].start, timed_metadata::MediaTime(360_000));
-    assert_eq!(parsed.cues[1].end, timed_metadata::MediaTime(540_000));
+    assert_eq!(
+        parsed.cues[0].end,
+        timed_metadata::MediaTime::from_90khz_ticks(270_000)
+    );
+    assert_eq!(
+        parsed.cues[1].start,
+        timed_metadata::MediaTime::from_90khz_ticks(360_000)
+    );
+    assert_eq!(
+        parsed.cues[1].end,
+        timed_metadata::MediaTime::from_90khz_ticks(540_000)
+    );
 
     // The header text itself is unrepresentable in this crate's Cue model
     // (and in SRT), so the document is correctly flagged lossy rather than

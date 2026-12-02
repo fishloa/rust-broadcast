@@ -273,7 +273,7 @@ impl SessionStep {
             },
         })?;
         if let Some(credentials) = credentials {
-            session.set_credentials(now, credentials).map_err(|e| {
+            session.set_credentials(credentials, now).map_err(|e| {
                 MultimuxError::Auth(broadcast_auth::Error::ChallengeParse(
                     broadcast_auth::HttpAuthError(format!("{labels}: {e}", labels = labels.what)),
                 ))
@@ -350,7 +350,7 @@ impl SessionStep {
         if let Ok(read) = jiff::Timestamp::from_microsecond(i64::try_from(unix).unwrap_or(i64::MAX))
         {
             self.session
-                .set_wall_clock(stage::Instant::from_micros(now), read);
+                .set_wall_clock(read, stage::Instant::from_micros(now));
         }
         self.next_anchor_us = match self.resync {
             Some(span) => stage::Instant::from_micros(now)
@@ -1195,7 +1195,7 @@ mod tests {
             SessionEvent::Damage {
                 program, damage, ..
             } => {
-                assert_eq!(*program, Some(media_plane::ingress::ProgramId(0)));
+                assert_eq!(*program, Some(media_plane::ingress::ProgramId::new(0)));
                 assert_eq!(damage, &report);
             }
             other => panic!("expected Damage, got {other:?}"),

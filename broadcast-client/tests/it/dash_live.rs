@@ -818,7 +818,7 @@ fn a_live_variant_switch_continues_on_the_other_representation_without_a_gap() {
     assert_eq!(m.variants.len(), 2);
     assert_eq!(m.chosen, 1, "the 262 kbit/s Representation is the best");
     let switch_at = sim.world.true_utc();
-    sim.session.select_variant(ts(sim.world.mono()), 0).unwrap();
+    sim.session.select_variant(0, ts(sim.world.mono())).unwrap();
     sim.run_for(20 * SEC);
     assert!(sim.fatal().is_none(), "{:?}", sim.errors());
     let video: Vec<_> = segment_requests(&sim, geo)
@@ -896,7 +896,7 @@ fn a_poll_exactly_at_the_armed_wake_still_arms_a_later_one() {
         Box::new(WorldBackend(synth)),
     );
     sim.run_for(5 * SEC);
-    let wake = sim.next_wake().expect("a wake is armed");
+    let wake = sim.next_deadline().expect("a wake is armed");
     sim.world.elapsed_us = sim.world.elapsed_for_mono(wake);
     let now = ts(sim.world.mono());
     let mut later = None;

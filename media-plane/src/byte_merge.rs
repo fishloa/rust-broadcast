@@ -79,7 +79,21 @@ use thiserror::Error;
 /// session, a T2-MI PLP — only that it is one of `0..num_sources`, assigned
 /// by whoever constructs the merge and calls [`ByteMerge::feed`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct SourceId(pub usize);
+pub struct SourceId(usize);
+
+impl SourceId {
+    /// The source at index `index` of the merge.
+    #[must_use]
+    pub const fn new(index: usize) -> Self {
+        Self(index)
+    }
+
+    /// The source's index.
+    #[must_use]
+    pub const fn get(self) -> usize {
+        self.0
+    }
+}
 
 /// Policy [`ByteMerge`] uses to reduce `N` sources to one output stream.
 ///
@@ -413,8 +427,8 @@ mod tests {
     #[test]
     fn first_arrival_interleaves_two_sources_in_arrival_order() {
         let mut merge = ByteMerge::new(MergePolicy::FirstArrival, 2, 8).unwrap();
-        let a = SourceId(0);
-        let b = SourceId(1);
+        let a = SourceId::new(0);
+        let b = SourceId::new(1);
 
         merge
             .feed(a, Bytes::from_static(b"a0"), Instant::from_nanos(0))
@@ -454,8 +468,8 @@ mod tests {
     /// back the instant primary is heard from again.
     #[test]
     fn failover_switches_after_timeout_not_on_single_late_message_then_switches_back() {
-        let primary = SourceId(0);
-        let secondary = SourceId(1);
+        let primary = SourceId::new(0);
+        let secondary = SourceId::new(1);
         let silence_timeout = Duration::from_millis(100);
         let mut merge = ByteMerge::new(
             MergePolicy::Failover {
@@ -577,7 +591,7 @@ mod tests {
         let mut full_errors = 0usize;
         for i in 0..10_000u64 {
             match merge.feed(
-                SourceId(0),
+                SourceId::new(0),
                 Bytes::from_static(b"x"),
                 Instant::from_nanos(i),
             ) {
@@ -613,8 +627,8 @@ mod tests {
     /// `next_deadline` `None` and secondary traffic dropped forever.
     #[test]
     fn failover_covers_a_primary_that_never_spoke() {
-        let primary = SourceId(0);
-        let secondary = SourceId(1);
+        let primary = SourceId::new(0);
+        let secondary = SourceId::new(1);
         let mut merge = ByteMerge::new(
             MergePolicy::Failover {
                 primary,
@@ -656,8 +670,8 @@ mod tests {
     /// silence clock, and a rejected secondary-side flip must not occur.
     #[test]
     fn rejected_message_does_not_mutate_failover_state() {
-        let primary = SourceId(0);
-        let secondary = SourceId(1);
+        let primary = SourceId::new(0);
+        let secondary = SourceId::new(1);
         let mut merge = ByteMerge::new(
             MergePolicy::Failover {
                 primary,
@@ -739,8 +753,8 @@ mod tests {
     fn failover_merge() -> ByteMerge {
         ByteMerge::new(
             MergePolicy::Failover {
-                primary: SourceId(0),
-                secondary: SourceId(1),
+                primary: SourceId::new(0),
+                secondary: SourceId::new(1),
                 silence_timeout: Duration::from_millis(100),
             },
             3,
@@ -751,7 +765,7 @@ mod tests {
 
     fn feed_at(m: &mut ByteMerge, src: usize, tag: &'static [u8], ns: u64) {
         m.feed(
-            SourceId(src),
+            SourceId::new(src),
             Bytes::from_static(tag),
             Instant::from_nanos(ns),
         )
@@ -834,12 +848,12 @@ mod tests {
     fn unknown_source_is_rejected() {
         let mut merge = ByteMerge::new(MergePolicy::FirstArrival, 2, 4).unwrap();
         let err = merge
-            .feed(SourceId(5), Bytes::from_static(b"x"), Instant::ZERO)
+            .feed(SourceId::new(5), Bytes::from_static(b"x"), Instant::ZERO)
             .unwrap_err();
         assert_eq!(
             err,
             MergeError::UnknownSource {
-                source_id: SourceId(5),
+                source_id: SourceId::new(5),
                 num_sources: 2,
             }
         );
@@ -868,8 +882,8 @@ mod tests {
     fn failover_out_of_range_source_is_error() {
         let err = ByteMerge::new(
             MergePolicy::Failover {
-                primary: SourceId(0),
-                secondary: SourceId(9),
+                primary: SourceId::new(0),
+                secondary: SourceId::new(9),
                 silence_timeout: Duration::from_millis(1),
             },
             2,
@@ -886,7 +900,7 @@ mod tests {
         let mut merge = ByteMerge::new(MergePolicy::FirstArrival, 2, 4).unwrap();
         assert!(merge.is_empty(), "a fresh merge holds nothing");
         merge
-            .feed(SourceId(0), Bytes::from_static(b"x"), Instant::ZERO)
+            .feed(SourceId::new(0), Bytes::from_static(b"x"), Instant::ZERO)
             .unwrap();
         assert!(!merge.is_empty(), "a forwarded message is queued");
         assert_eq!(
@@ -911,8 +925,8 @@ mod tests {
         let out_of_range = format!(
             "{}",
             MergeConfigError::FailoverOutOfRange {
-                primary: SourceId(0),
-                secondary: SourceId(9),
+                primary: SourceId::new(0),
+                secondary: SourceId::new(9),
                 num_sources: 2,
             }
         );

@@ -193,7 +193,7 @@ fn extra_headers_never_override_session_cookie_or_authorization() {
         new_config
     };
     let mut s = ts_probe::open(TS_URL, config);
-    s.set_credentials(ts(0), Credentials::bearer("tok"))
+    s.set_credentials(Credentials::bearer("tok"), ts(0))
         .unwrap();
     let req = one(&mut s, 0);
     assert_eq!(req.count("cookie"), 1);

@@ -14,5 +14,5 @@ fn srt_with_dot_millisecond_separator_still_parses() {
     let srt = "1\n00:00:01.000 --> 00:00:02.500\nhello\n\n";
     let cues = parse_srt(srt).expect("0.2.0 accepted '.' in SRT timestamps");
     assert_eq!(cues.len(), 1);
-    assert_eq!(cues[0].start.0, 90_000);
+    assert_eq!(cues[0].start.ticks_90khz(), 90_000);
 }

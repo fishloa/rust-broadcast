@@ -240,10 +240,22 @@ fn skip_yes_keeps_dateranges_v2_drops_them() {
         let mut timeline = timed_metadata::Timeline::default();
         let ev = timeline.push_scte35(&splice_bytes).unwrap();
         let tw = trunk.writer().expect("writer");
-        writer.note_segment_start(media_plane::ids::SegmentSeq::new(1), MediaTime(0));
-        tw.publish_event(ev.clone(), EventAnchor::Media(MediaTime(0)));
-        writer.note_segment_start(media_plane::ids::SegmentSeq::new(7), MediaTime(24_000_000));
-        tw.publish_event(ev.clone(), EventAnchor::Media(MediaTime(24_000_000)));
+        writer.note_segment_start(
+            media_plane::ids::SegmentSeq::new(1),
+            MediaTime::from_90khz_ticks(0),
+        );
+        tw.publish_event(
+            ev.clone(),
+            EventAnchor::Media(MediaTime::from_90khz_ticks(0)),
+        );
+        writer.note_segment_start(
+            media_plane::ids::SegmentSeq::new(7),
+            MediaTime::from_90khz_ticks(24_000_000),
+        );
+        tw.publish_event(
+            ev.clone(),
+            EventAnchor::Media(MediaTime::from_90khz_ticks(24_000_000)),
+        );
 
         for s in 1..=8 {
             seg(&writer, s);

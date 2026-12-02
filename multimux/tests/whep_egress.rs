@@ -471,13 +471,13 @@ mod instant {
             if !self.sent {
                 self.sent = true;
                 self.pending.push_back(SessionEvent::NewProgram {
-                    program: ProgramId(0),
+                    program: ProgramId::new(0),
                     tracks: vec![track_spec()],
                 });
                 for i in 0..FRAME_COUNT {
                     let data = vec![0xAAu8.wrapping_add((i % 251) as u8); 32];
                     self.pending.push_back(SessionEvent::Sample {
-                        program: ProgramId(0),
+                        program: ProgramId::new(0),
                         track_id: TrackId::new(1),
                         retention: RetentionClass::Timed,
                         sample: Sample::new(

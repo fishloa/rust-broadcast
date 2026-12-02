@@ -44,8 +44,8 @@ fn extract_nal(path_rel: &str, nut: u8) -> Vec<u8> {
         .find(|a| a.nal_unit_type == nut)
         .expect("array")
         .nalus[0]
-        .0
-        .clone()
+        .get()
+        .to_vec()
 }
 
 #[test]
@@ -85,13 +85,13 @@ fn hevc_vps_timing_fixture_nominal_rate() {
                 array_completeness: true,
                 reserved: false,
                 nal_unit_type: 32,
-                nalus: vec![HevcNalUnit(vps)],
+                nalus: vec![HevcNalUnit::new(vps)],
             },
             HevcNalArray {
                 array_completeness: true,
                 reserved: false,
                 nal_unit_type: 33,
-                nalus: vec![HevcNalUnit(sps)],
+                nalus: vec![HevcNalUnit::new(sps)],
             },
         ],
     };
@@ -141,7 +141,7 @@ fn extract_vps_optional(path_rel: &str) -> Option<Vec<u8>> {
         .find(|a| a.nal_unit_type == 32)?
         .nalus
         .first()
-        .map(|n| n.0.clone())
+        .map(|n| n.get().to_vec())
 }
 
 #[test]
@@ -178,7 +178,7 @@ fn cfg_record_with_vps(vps: &[u8]) -> HEVCDecoderConfigurationRecord {
             array_completeness: true,
             reserved: false,
             nal_unit_type: 32,
-            nalus: vec![HevcNalUnit(vps.to_vec())],
+            nalus: vec![HevcNalUnit::new(vps.to_vec())],
         }],
     }
 }
@@ -223,13 +223,13 @@ fn hevc_vps_fallback_is_selected_by_nal_unit_type_not_array_order() {
                 array_completeness: true,
                 reserved: false,
                 nal_unit_type: 33,
-                nalus: vec![HevcNalUnit(truncated_sps.clone())],
+                nalus: vec![HevcNalUnit::new(truncated_sps.clone())],
             },
             HevcNalArray {
                 array_completeness: true,
                 reserved: false,
                 nal_unit_type: 32,
-                nalus: vec![HevcNalUnit(vps.clone())],
+                nalus: vec![HevcNalUnit::new(vps.clone())],
             },
         ],
     };
@@ -250,7 +250,7 @@ fn hevc_vps_fallback_is_selected_by_nal_unit_type_not_array_order() {
             array_completeness: true,
             reserved: false,
             nal_unit_type: 33,
-            nalus: vec![HevcNalUnit(truncated_sps)],
+            nalus: vec![HevcNalUnit::new(truncated_sps)],
         }],
         ..cfg_record_with_vps(&vps)
     };

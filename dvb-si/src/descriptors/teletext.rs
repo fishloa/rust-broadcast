@@ -127,7 +127,7 @@ pub(super) fn parse_entries(
     for chunk in body.chunks_exact(ENTRY_LEN) {
         let type_and_mag = chunk[LANG_LEN];
         entries.push(TeletextEntry {
-            language_code: LangCode(chunk[..LANG_LEN].try_into().unwrap_or_default()),
+            language_code: LangCode::new(chunk[..LANG_LEN].try_into().unwrap_or_default()),
             teletext_type: TeletextType::from_u8(
                 (type_and_mag >> TYPE_AND_MAGAZINE_SHIFT) & TELETEXT_TYPE_MASK,
             ),
@@ -153,7 +153,7 @@ pub(super) fn serialize_entries(
     crate::descriptors::write_descriptor_header(buf, tag, body_len)?;
     let mut pos = HEADER_LEN;
     for e in entries {
-        buf[pos..pos + LANG_LEN].copy_from_slice(&e.language_code.0);
+        buf[pos..pos + LANG_LEN].copy_from_slice(&e.language_code.get());
         buf[pos + LANG_LEN] = (broadcast_core::len::fit_mask(
             e.teletext_type.to_u8(),
             TELETEXT_TYPE_MASK,
@@ -214,7 +214,7 @@ mod tests {
         let bytes = [TAG, 5, b'e', b'n', b'g', (1 << 3) | 2, 0x10];
         let d = TeletextDescriptor::parse(&bytes).unwrap();
         assert_eq!(d.entries.len(), 1);
-        assert_eq!(d.entries[0].language_code, LangCode(*b"eng"));
+        assert_eq!(d.entries[0].language_code, LangCode::new(*b"eng"));
         assert_eq!(d.entries[0].teletext_type, TeletextType::InitialPage);
         assert_eq!(d.entries[0].magazine_number, 2);
         assert_eq!(d.entries[0].page_number, 0x10);
@@ -265,7 +265,7 @@ mod tests {
         let d = TeletextDescriptor {
             entries: vec![
                 TeletextEntry {
-                    language_code: LangCode(*b"eng"),
+                    language_code: LangCode::new(*b"eng"),
                     teletext_type: TeletextType::Reserved(1),
                     magazine_number: 1,
                     page_number: 0,
@@ -284,7 +284,7 @@ mod tests {
     fn serialize_round_trip() {
         let d = TeletextDescriptor {
             entries: vec![TeletextEntry {
-                language_code: LangCode(*b"fra"),
+                language_code: LangCode::new(*b"fra"),
                 teletext_type: TeletextType::SubtitlePage,
                 magazine_number: 8 & 0x07,
                 page_number: 0x88,

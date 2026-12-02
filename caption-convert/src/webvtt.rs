@@ -55,7 +55,7 @@ pub struct ParsedWebVtt {
 /// error into this crate's [`Error::InvalidTimestamp`].
 fn parse_timestamp(s: &str, sep: char) -> Result<u64, Error> {
     parse_cue_timestamp(s, sep)
-        .map(|t| t.0)
+        .map(|t| t.ticks_90khz())
         .map_err(|_| Error::InvalidTimestamp {
             timestamp: s.to_string(),
         })
@@ -221,8 +221,8 @@ fn parse_block(lines: &[&str]) -> Result<Option<(Cue, bool)>, Error> {
 
     Ok(Some((
         Cue {
-            start: timed_metadata::MediaTime(start),
-            end: timed_metadata::MediaTime(end),
+            start: timed_metadata::MediaTime::from_90khz_ticks(start),
+            end: timed_metadata::MediaTime::from_90khz_ticks(end),
             text,
         },
         lossy,
@@ -344,26 +344,35 @@ mod tests {
         // `parse_webvtt` used to misread it as a cue-identifier line and
         // fail because no timing line followed it.
         let cues = alloc::vec![Cue {
-            start: timed_metadata::MediaTime(9_090_000),
-            end: timed_metadata::MediaTime(9_180_000),
+            start: timed_metadata::MediaTime::from_90khz_ticks(9_090_000),
+            end: timed_metadata::MediaTime::from_90khz_ticks(9_180_000),
             text: "hi".to_string(),
         }];
-        let segment = write_segment(&cues, timed_metadata::MediaTime(9_000_000));
+        let segment = write_segment(
+            &cues,
+            timed_metadata::MediaTime::from_90khz_ticks(9_000_000),
+        );
         let parsed = parse_webvtt(&segment).unwrap();
         assert!(!parsed.lossy);
         assert_eq!(parsed.cues.len(), 1);
         assert_eq!(parsed.cues[0].text, "hi");
         // cue-local time = 90_000 ticks = 1.000s .. 2.000s (segment-relative,
         // NOT the original absolute times -- write_segment rebases them).
-        assert_eq!(parsed.cues[0].start, timed_metadata::MediaTime(90_000));
-        assert_eq!(parsed.cues[0].end, timed_metadata::MediaTime(180_000));
+        assert_eq!(
+            parsed.cues[0].start,
+            timed_metadata::MediaTime::from_90khz_ticks(90_000)
+        );
+        assert_eq!(
+            parsed.cues[0].end,
+            timed_metadata::MediaTime::from_90khz_ticks(180_000)
+        );
     }
 
     #[test]
     fn multiline_payload_round_trips_through_write_and_parse() {
         let cues = alloc::vec![Cue {
-            start: timed_metadata::MediaTime(90_000),
-            end: timed_metadata::MediaTime(180_000),
+            start: timed_metadata::MediaTime::from_90khz_ticks(90_000),
+            end: timed_metadata::MediaTime::from_90khz_ticks(180_000),
             text: "line one\nline two".to_string(),
         }];
         let doc = write_document(&cues);
@@ -395,8 +404,14 @@ mod tests {
         assert!(!parsed.lossy);
         assert_eq!(parsed.cues.len(), 1);
         assert_eq!(parsed.cues[0].text, "hi");
-        assert_eq!(parsed.cues[0].start, timed_metadata::MediaTime(90_000));
-        assert_eq!(parsed.cues[0].end, timed_metadata::MediaTime(180_000));
+        assert_eq!(
+            parsed.cues[0].start,
+            timed_metadata::MediaTime::from_90khz_ticks(90_000)
+        );
+        assert_eq!(
+            parsed.cues[0].end,
+            timed_metadata::MediaTime::from_90khz_ticks(180_000)
+        );
     }
 
     #[test]

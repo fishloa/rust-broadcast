@@ -297,12 +297,12 @@ fn demux_keeps_only_declarative_sei_messages_in_the_hvcc_array() {
     let CodecConfig::Hevc { config, .. } = &spec.config else {
         unreachable!()
     };
-    let sei: Vec<&Vec<u8>> = config
+    let sei: Vec<&[u8]> = config
         .config
         .arrays
         .iter()
         .filter(|a| a.nal_unit_type == SEI_PREFIX_NUT)
-        .flat_map(|a| a.nalus.iter().map(|n| &n.0))
+        .flat_map(|a| a.nalus.iter().map(|n| n.get()))
         .collect();
     assert_eq!(sei.len(), 1);
     assert_eq!(sei_message_types(sei[0]), [SEI_MDCV, SEI_CLLI]);

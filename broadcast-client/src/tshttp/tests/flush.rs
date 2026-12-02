@@ -35,10 +35,10 @@ fn eof_flushes_held_back_samples() {
     );
     let _ = c.poll();
     c.on_response(200, &[], ts(0));
-    let _ = c.poll_event();
+    let _ = c.next_event();
     c.feed(&bytes, ts(0));
     let mut before_events = Vec::new();
-    while let Some(e) = c.poll_event() {
+    while let Some(e) = c.next_event() {
         before_events.push(e);
     }
     let before = samples_by_track(&before_events);
@@ -46,7 +46,7 @@ fn eof_flushes_held_back_samples() {
     // on_eof flush
     c.on_eof(ts(1));
     let mut after_flush = Vec::new();
-    while let Some(e) = c.poll_event() {
+    while let Some(e) = c.next_event() {
         after_flush.push(e);
     }
     let mut total = before.clone();
@@ -94,16 +94,16 @@ fn flush_events_precede_reconnect_action() {
     );
     let _ = c.poll();
     c.on_response(200, &[], ts(0));
-    let _ = c.poll_event();
+    let _ = c.next_event();
     c.feed(&bytes, ts(0));
-    while c.poll_event().is_some() {}
+    while c.next_event().is_some() {}
     c.on_eof(ts(1));
     // event queue has demux events
     let mut has_demux = false;
-    // peek by popping one event then push back? We'll just check poll_event returns Some(Demux) eventually
+    // peek by popping one event then push back? We'll just check next_event returns Some(Demux) eventually
     // Collect all events
     let mut evs = Vec::new();
-    while let Some(e) = c.poll_event() {
+    while let Some(e) = c.next_event() {
         evs.push(e);
     }
     for e in &evs {
@@ -168,13 +168,13 @@ fn eof_with_only_flushed_sample_counts_as_played() {
     );
     let _ = c.poll();
     c.on_response(200, &[], ts(0));
-    let _ = c.poll_event();
+    let _ = c.next_event();
     c.feed(prefix, ts(0));
-    while c.poll_event().is_some() {}
+    while c.next_event().is_some() {}
     c.on_eof(ts(60_000));
     let mut saw_zero = false;
     let mut saw_reconnecting = false;
-    while let Some(e) = c.poll_event() {
+    while let Some(e) = c.next_event() {
         if matches!(e, Event::Reconnecting { .. }) {
             saw_reconnecting = true;
         }

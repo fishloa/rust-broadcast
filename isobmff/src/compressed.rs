@@ -118,7 +118,7 @@ impl CompressedBox {
     /// Parse a whole compressed box, box header included.
     pub fn parse_box(bytes: &[u8]) -> Result<Self> {
         let item = crate::box_types::parse_box(bytes)?.0;
-        let box_type = item.header.box_type.0;
+        let box_type = item.header.box_type.get();
         if replacement_type(box_type).is_none() {
             return Err(Error::UnexpectedBox {
                 expected: "a compressed top-level box",

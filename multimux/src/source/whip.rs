@@ -246,7 +246,7 @@ struct WhipInfra {
     cancel: tokio_util::sync::CancellationToken,
     /// Tracks the signalling-server task so `Drop` can drain it.
     tracker: tokio_util::task::TaskTracker,
-    /// Count of `MediaTransport::handle_timeout` fires driven by the timer
+    /// Count of `MediaTransport::on_deadline` fires driven by the timer
     /// arm (per route — a global would leak across tests).
     timer_fires: Arc<AtomicU64>,
     /// Wakes a `wait_timer_fire` waiter when the counter bumps.
@@ -263,7 +263,7 @@ struct WhipInfra {
     /// driver's own `admit_notify`.
     admit_count_notify: Arc<Notify>,
     /// Test-only: staging a [`MediaEvent::TimerError`] to be surfaced on the
-    /// next `handle_timeout` drive of a freshly-admitted session's transport
+    /// next `on_deadline` drive of a freshly-admitted session's transport
     /// (finding N3's session-end test seam — a real ICE/DTLS timer failure is
     /// not stageable through the public API). Consumed once by `run_whip`.
     #[cfg(feature = "test-hooks")]
@@ -468,7 +468,7 @@ impl WhipRouteShared {
         self.infra.rtp_packets.load(Ordering::Relaxed)
     }
 
-    /// The number of `handle_timeout` fires driven by the transport-deadline
+    /// The number of `on_deadline` fires driven by the transport-deadline
     /// timer arm.
     pub fn timer_fires(&self) -> u64 {
         self.infra.timer_fires.load(Ordering::Relaxed)
@@ -1510,10 +1510,10 @@ enum ReadOutcome {
     /// produced no RTP), so the idle clock resets.
     Events(Vec<Vec<u8>>),
     /// The transport's own timer fired with no inbound datagram (defect 1):
-    /// `handle_timeout` ran and the session stays live. Does NOT reset the
+    /// `on_deadline` ran and the session stays live. Does NOT reset the
     /// idle clock.
     Timer,
-    /// A [`MediaEvent::TimerError`] surfaced from `handle_timeout` (finding
+    /// A [`MediaEvent::TimerError`] surfaced from `on_deadline` (finding
     /// N3): the ICE/DTLS timer drive failed, so the session is ended rather
     /// than silently stuck.
     TimerError(String),
@@ -1614,14 +1614,14 @@ fn clock_at(media: &MediaTransport) -> stage::Instant {
     media.stamp_of(clock_instant())
 }
 
-/// Runs the transport's `handle_timeout`, sends whatever it queued, and
+/// Runs the transport's `on_deadline`, sends whatever it queued, and
 /// classifies the result (finding N3: a fatal `TimerError` ends the session).
 async fn fire_timer<S: DatagramIo>(
     media: &mut MediaTransport,
     socket: &S,
     shared: &ReadShared,
 ) -> ReadOutcome {
-    let events = media.handle_timeout(clock_at(media));
+    let events = media.on_deadline(clock_at(media));
     shared.timer_fires.fetch_add(1, Ordering::Relaxed);
     shared.timer_notify.notify_waiters();
     for Datagram { peer, bytes } in drain_transmit(media) {
@@ -1678,9 +1678,9 @@ fn read_one<S: DatagramIo>(
 
         // The transport's own next timer, taken BEFORE the select so a quiet
         // session still gets its ICE/DTLS retransmits (defect 1) — the timer
-        // arm fires `handle_timeout` WITHOUT ending the session. Both the
+        // arm fires `on_deadline` WITHOUT ending the session. Both the
         // deadline and every `now` stay on the transport's own clock.
-        let deadline = media.poll_timeout();
+        let deadline = media.next_deadline();
 
         // Issue #1150: an already-overdue deadline is serviced BEFORE reading
         // another datagram. Each datagram returns to the run loop and rebuilds
@@ -1702,7 +1702,7 @@ fn read_one<S: DatagramIo>(
         let outcome = tokio::select! {
             received = socket.recv_from(&mut buf) => match received {
                 Ok((n, peer)) => {
-                    match media.handle_datagram(clock_at(&media), peer, &buf[..n]) {
+                    match media.handle_datagram(peer, &buf[..n], clock_at(&media)) {
                         Ok(events) => {
                             let outbound = drain_transmit(&mut media);
                             for Datagram { peer, bytes } in outbound {
@@ -1746,19 +1746,19 @@ fn read_one<S: DatagramIo>(
             // `idle_deadline` ends. This is the transport-timer-independent
             // "vanished publisher" reap.
             () = sleep_until_opt(Some(media.now_at(idle_deadline))) => {
-                media.handle_timeout(clock_at(&media));
+                media.on_deadline(clock_at(&media));
                 let outbound = drain_transmit(&mut media);
                 for Datagram { peer, bytes } in outbound {
                     let _ = socket.send_to(&bytes, peer).await;
                 }
                 ReadOutcome::TimedOut
             },
-            // Defect 1: the transport's own timer fired. Run `handle_timeout`
+            // Defect 1: the transport's own timer fired. Run `on_deadline`
             // while the session stays live (a timer wake is NOT a session end,
             // and does NOT reset the idle clock). Finding N3: the sleep is
             // floored to the transport's timer_floor from the PREVIOUS fire (carried in
             // `last_fire`), so a stuck (always-overdue) deadline cannot fire
-            // `handle_timeout` back-to-back and spin a core.
+            // `on_deadline` back-to-back and spin a core.
             () = crate::webrtc_session::sleep_until_timer(&media, deadline, last_fire) => {
                 last_fire = Some(clock_at(&media));
                 fire_timer(&mut media, socket.as_ref(), &shared).await
@@ -1787,7 +1787,7 @@ fn drain_transmit(media: &mut MediaTransport) -> Vec<Datagram> {
     out
 }
 
-/// The first [`MediaEvent::TimerError`] among `handle_timeout`'s returned
+/// The first [`MediaEvent::TimerError`] among `on_deadline`'s returned
 /// events, if any (finding N3): a fatal ICE/DTLS timer-drive failure ends the
 /// session rather than being silently discarded.
 fn first_timer_error(events: &[MediaEvent]) -> Option<String> {
@@ -1798,7 +1798,7 @@ fn first_timer_error(events: &[MediaEvent]) -> Option<String> {
 }
 
 /// Sleep until an optional wall-clock deadline (`std::time::Instant`, as
-/// `MediaTransport::poll_timeout` returns), or never fire when `None`. An
+/// `MediaTransport::next_deadline` returns), or never fire when `None`. An
 /// already-overdue deadline fires IMMEDIATELY (it maps to a completed future,
 /// never `pending()`): the deadline is sampled before the `select!`, so by the
 /// time the timer arm is polled the deadline may already be in the past and
@@ -2011,7 +2011,7 @@ pub(crate) async fn run_whip_with_clock(
                 continue;
             };
             // Test seam: a staged fatal timer error is applied to the
-            // freshly-admitted transport so its next `handle_timeout` ends the
+            // freshly-admitted transport so its next `on_deadline` ends the
             // session (finding N3).
             #[cfg(feature = "test-hooks")]
             let mut media = media;
@@ -2165,7 +2165,7 @@ a=candidate:1 1 udp 2130706431 10.0.0.5 54321 typ host\r\n";
     /// Defect 1 (structural): a transport with a pending timer (here a STUN
     /// gatherer, armed with `stun_server`) fires the timer arm in `read_one`
     /// with NO inbound datagram — `timer_fires` increments and the outcome is
-    /// `Timer`, never a reap. If `poll_timeout` were not consulted this test
+    /// `Timer`, never a reap. If `next_deadline` were not consulted this test
     /// could not observe any fire.
     #[tokio::test]
     async fn a_transport_timer_fires_with_no_inbound_datagram() {
@@ -2176,7 +2176,7 @@ a=candidate:1 1 udp 2130706431 10.0.0.5 54321 typ host\r\n";
         };
         let mut media = MediaTransport::new(
             // A STUN server arms the gatherer, which schedules a Binding
-            // retransmit — so `poll_timeout` returns `Some` with nothing
+            // retransmit — so `next_deadline` returns `Some` with nothing
             // inbound, the exact "vanished publisher" case under test.
             MediaTransportConfig::new(
                 "127.0.0.1:0".parse().unwrap(),
@@ -2193,7 +2193,7 @@ a=candidate:1 1 udp 2130706431 10.0.0.5 54321 typ host\r\n";
         )
         .unwrap();
         assert!(
-            media.poll_timeout().is_some(),
+            media.next_deadline().is_some(),
             "a transport with a STUN gatherer must have a pending timer"
         );
 
@@ -2286,7 +2286,7 @@ a=candidate:1 1 udp 2130706431 10.0.0.5 54321 typ host\r\n";
             crate::webrtc_session::transport_bounds(),
         )
         .unwrap();
-        let first = media.poll_timeout().expect("a STUN gatherer has a timer");
+        let first = media.next_deadline().expect("a STUN gatherer has a timer");
         // The first deadline is already overdue by 5 ms when the flood starts.
         tokio::time::advance(
             first.saturating_duration_since(media.now_at(t0)) + Duration::from_millis(5),
@@ -2302,7 +2302,7 @@ a=candidate:1 1 udp 2130706431 10.0.0.5 54321 typ host\r\n";
         let mut last_fire = None;
         let mut max_lateness = Duration::ZERO;
         for i in 0..4000 {
-            let deadline = media.poll_timeout();
+            let deadline = media.next_deadline();
             let done = read_one(
                 Arc::clone(&socket),
                 media,
@@ -2359,7 +2359,7 @@ a=candidate:1 1 udp 2130706431 10.0.0.5 54321 typ host\r\n";
     }
 
     /// Finding N3: a stuck deadline (one that keeps returning an instant at or
-    /// before now) can never drive `handle_timeout` faster than the
+    /// before now) can never drive `on_deadline` faster than the
     /// transport's `timer_floor`. Under a paused clock, two consecutive
     /// `sleep_until_timer(Some(now), now)` waits advance elapsed time by at
     /// least the floor each — if the floor were missing the first would be
@@ -3059,7 +3059,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
         tx: &mpsc::Sender<(SessionId, ReadOutcome)>,
     ) -> tokio::task::JoinHandle<()> {
         tokio::spawn(run_session(
-            SessionId(id),
+            SessionId::new(id),
             Arc::new(SilentSocket),
             idle_media(),
             SessionControl::new(),
@@ -3092,7 +3092,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
                     );
                     tokio::time::sleep(Duration::from_secs(2)).await;
                     let (id, outcome) = outcomes.recv().await.expect("the timed-out outcome");
-                    assert_eq!(id, SessionId(1));
+                    assert_eq!(id, SessionId::new(1));
                     assert!(matches!(outcome, ReadOutcome::TimedOut), "{outcome:?}");
                     task.await
                         .expect("the session task ends after a terminal outcome");
@@ -3130,7 +3130,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
                     tokio::time::sleep(SHORT + Duration::from_secs(1)).await;
                     other.await.expect("the short session ended on its own");
                     let (id, outcome) = outcomes.try_recv().expect("the short session reported");
-                    assert_eq!(id, SessionId(2));
+                    assert_eq!(id, SessionId::new(2));
                     assert!(matches!(outcome, ReadOutcome::TimedOut), "{outcome:?}");
                     assert!(
                         outcomes.try_recv().is_err(),

@@ -109,14 +109,14 @@ pub fn route_app_with_profiles(
         .with_declared_bandwidth_bps(Some(DECLARED_BPS))
         .with_audio_profiles(profiles),
     );
-    route.publish_program(ProgramId(0), Arc::clone(&trunk));
-    route.set_track_specs(ProgramId(0), trunk.tracks().to_vec());
+    route.publish_program(ProgramId::new(0), Arc::clone(&trunk));
+    route.set_track_specs(ProgramId::new(0), trunk.tracks().to_vec());
     let mut segmenter =
         ProgramSegmenter::try_new_with_siblings(&trunk, route.segmenter_config(), route.as_ref())
             .0
             .expect("segmenter");
     if let Some(init) = segmenter.init_segment() {
-        route.set_init(ProgramId(0), init);
+        route.set_init(ProgramId::new(0), init);
     }
     let mut order: Vec<(f64, usize, usize)> = Vec::new();
     for (ti, src) in sources.iter().enumerate() {
@@ -140,10 +140,15 @@ pub fn route_app_with_profiles(
             sources[ti].samples[si].clone(),
         );
         if n % PUMP_EVERY == 0 {
-            multimux::source::segment::pump_segmenter(&mut segmenter, ProgramId(0), &trunk, &route);
+            multimux::source::segment::pump_segmenter(
+                &mut segmenter,
+                ProgramId::new(0),
+                &trunk,
+                &route,
+            );
         }
     }
-    multimux::source::segment::pump_segmenter(&mut segmenter, ProgramId(0), &trunk, &route);
+    multimux::source::segment::pump_segmenter(&mut segmenter, ProgramId::new(0), &trunk, &route);
     segmenter.flush();
     let mut streams = HashMap::new();
     streams.insert(

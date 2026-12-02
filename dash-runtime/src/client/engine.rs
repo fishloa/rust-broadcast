@@ -232,7 +232,7 @@ pub struct StateSize {
 /// [`DashClient::set_wall_clock`], or the MPD response `Date`) and uses that
 /// to join near the live edge, never request a segment before it exists,
 /// refresh the MPD and classify early, expired and missing segments. After
-/// each batch of calls ask [`DashClient::next_wake`] when to call
+/// each batch of calls ask [`DashClient::next_deadline`] when to call
 /// [`DashClient::poll`] again if nothing else happens first.
 pub struct DashClient {
     cfg: PullLimits,
@@ -372,7 +372,7 @@ pub struct DashClientConfig {
     /// presentation with `Fatal(FatalKind::Damage)` carrying the same report.
     pub damage_policy: broadcast_core::damage::DamagePolicy,
     /// Queued [`Output`] weight (sample bytes, one for every other output) at
-    /// which [`DashClient::poll`] issues no fetch and [`DashClient::next_wake`]
+    /// which [`DashClient::poll`] issues no fetch and [`DashClient::next_deadline`]
     /// is `None` until the consumer drains [`DashClient::next_output`]. Fetches
     /// already handed out still land, so the queue never exceeds this by more
     /// than [`PullLimits::max_inflight_segments`] bodies of at most
@@ -709,8 +709,8 @@ impl DashClient {
     ///
     /// # Errors
     /// As [`DashClient::on_mpd_with`].
-    pub fn on_mpd(&mut self, now: Instant, bytes: &[u8]) -> Result<()> {
-        self.on_mpd_with(now, bytes, &ResponseMeta::at(now))
+    pub fn on_mpd(&mut self, bytes: &[u8], now: Instant) -> Result<()> {
+        self.on_mpd_with(bytes, &ResponseMeta::at(now), now)
     }
 
     /// Feed the MPD body with what the caller measured and read: the first
@@ -723,9 +723,9 @@ impl DashClient {
     /// [`Error::MpdNotAwaited`] when no MPD is awaited; [`Error::Stopped`].
     pub fn on_mpd_with(
         &mut self,
-        now: Instant,
         bytes: &[u8],
         meta: &ResponseMeta<'_>,
+        now: Instant,
     ) -> Result<()> {
         self.ensure_live()?;
         if !self.mpd_inflight {
@@ -796,7 +796,7 @@ impl DashClient {
     /// MPD is never given up on. The caller backs off and calls
     /// [`DashClient::retry_mpd`]. The returned class carries the count of
     /// consecutive MPD failures.
-    pub fn on_mpd_failure(&mut self, now: Instant, failure: Failure) -> FailureClass {
+    pub fn on_mpd_failure(&mut self, failure: Failure, now: Instant) -> FailureClass {
         self.mpd_inflight = false;
         self.want_mpd = false;
         let attempt = self.mpd_failed(now);
@@ -820,7 +820,7 @@ impl DashClient {
 
     /// The next fetch the caller must perform, if any. Call it until it
     /// returns `None`, then wait for a response or for
-    /// [`DashClient::next_wake`], whichever is first.
+    /// [`DashClient::next_deadline`], whichever is first.
     pub fn poll(&mut self, now: Instant) -> Option<Action> {
         if self.stopped() {
             return None;
@@ -1615,7 +1615,7 @@ impl DashClient {
     /// [`FailureClass`]), also for a segment held for this init that the
     /// demuxer then refused; [`Error::UnrequestedResource`],
     /// [`Error::DuplicateResource`], [`Error::Stopped`].
-    pub fn on_init(&mut self, now: Instant, id: ResourceId, bytes: &[u8]) -> Result<()> {
+    pub fn on_init(&mut self, id: ResourceId, bytes: &[u8], now: Instant) -> Result<()> {
         self.ensure_live()?;
         let ResourceId::Init { rep } = id else {
             return Err(Error::UnrequestedResource { id });
@@ -1713,7 +1713,7 @@ impl DashClient {
     ///
     /// # Errors
     /// As [`DashClient::on_init`].
-    pub fn on_index(&mut self, now: Instant, id: ResourceId, bytes: &[u8]) -> Result<()> {
+    pub fn on_index(&mut self, id: ResourceId, bytes: &[u8], now: Instant) -> Result<()> {
         self.ensure_live()?;
         let ResourceId::Index { rep } = id else {
             return Err(Error::UnrequestedResource { id });
@@ -1768,7 +1768,7 @@ impl DashClient {
     /// # Errors
     /// As [`DashClient::on_init`]; a progressive MP4 additionally ends the
     /// presentation.
-    pub fn on_segment(&mut self, now: Instant, id: ResourceId, bytes: &[u8]) -> Result<()> {
+    pub fn on_segment(&mut self, id: ResourceId, bytes: &[u8], now: Instant) -> Result<()> {
         self.ensure_live()?;
         let ResourceId::Segment { rep, .. } = id else {
             return Err(Error::UnrequestedResource { id });
@@ -1833,9 +1833,9 @@ impl DashClient {
     /// [`Error::Stopped`].
     pub fn on_failure(
         &mut self,
-        now: Instant,
         id: ResourceId,
         failure: Failure,
+        now: Instant,
     ) -> Result<FailureClass> {
         self.ensure_live()?;
         if !self.inflight.contains(&id) {
@@ -1892,7 +1892,7 @@ impl DashClient {
     /// Request again a resource that [`DashClient::on_failure`] or a
     /// rejection classified [`FailureClass::Retry`], after the caller's
     /// backoff. `false` when `id` is not waiting for a retry.
-    pub fn retry(&mut self, _now: Instant, id: ResourceId) -> bool {
+    pub fn retry(&mut self, id: ResourceId, _now: Instant) -> bool {
         if self.stopped() || !self.parked.remove(&id) {
             return false;
         }
@@ -1903,7 +1903,7 @@ impl DashClient {
     /// Give up on one segment: it counts as delivered and a
     /// [`Output::Discontinuity`] marks the gap. `false` when `id` is not a
     /// segment waiting for a retry.
-    pub fn skip(&mut self, _now: Instant, id: ResourceId) -> bool {
+    pub fn skip(&mut self, id: ResourceId, _now: Instant) -> bool {
         if self.stopped() || !matches!(id, ResourceId::Segment { .. }) || !self.parked.remove(&id) {
             return false;
         }

@@ -14,12 +14,12 @@
 //! [`MediaTransport`] owns no socket. The caller feeds it inbound datagrams
 //! ([`MediaTransport::handle_datagram`]), drains outbound ones
 //! ([`MediaTransport::poll_transmit`]), and drives its timers
-//! ([`MediaTransport::handle_timeout`]) — the same push/pull shape as
+//! ([`MediaTransport::on_deadline`]) — the same push/pull shape as
 //! [`crate::whip::client::WhipClient`], just for UDP instead of HTTP.
 //!
 //! Time is the caller's: pass `now` to [`MediaTransport::new`] (the transport
-//! never reads a clock), and schedule `handle_timeout` at
-//! [`MediaTransport::poll_timeout`] — never on a fixed tick.
+//! never reads a clock), and schedule `on_deadline` at
+//! [`MediaTransport::next_deadline`] — never on a fixed tick.
 //!
 //! SDP itself is out of scope here, exactly as it is in `whip`/`whep`: the
 //! caller extracts `a=ice-ufrag`/`a=ice-pwd`/`a=fingerprint`/`a=candidate`

@@ -88,7 +88,7 @@ fn drain_dts(sess: &mut FileIngestSession) -> Vec<(TrackId, i64)> {
 #[test]
 fn loop_refill_keeps_dts_monotonic_across_loop_point() {
     let parsed = demux_fixture();
-    let mut sess = FileIngestSession::new(parsed, ProgramId(0), true, false)
+    let mut sess = FileIngestSession::new(parsed, ProgramId::new(0), true, false)
         .expect("fixture must have playable samples");
 
     // Pass the one-time setup gate, then collect pass 0's samples.
@@ -129,7 +129,7 @@ fn loop_refill_keeps_dts_monotonic_across_loop_point() {
 #[test]
 fn no_loop_drains_once_then_stops() {
     let parsed = demux_fixture();
-    let mut sess = FileIngestSession::new(parsed, ProgramId(0), false, false)
+    let mut sess = FileIngestSession::new(parsed, ProgramId::new(0), false, false)
         .expect("fixture must have playable samples");
     let _ = sess.feed((), stage::Instant::from_nanos(0));
     let _setup = drain_dts(&mut sess);
@@ -147,7 +147,7 @@ fn no_loop_drains_once_then_stops() {
 #[test]
 fn queue_length_stays_bounded_across_passes() {
     let parsed = demux_fixture();
-    let mut sess = FileIngestSession::new(parsed, ProgramId(0), true, false)
+    let mut sess = FileIngestSession::new(parsed, ProgramId::new(0), true, false)
         .expect("fixture must have playable samples");
     let first = sess.queue_len();
     assert!(first > 0, "pass 0 fills the queue");
@@ -320,7 +320,7 @@ fn second_loop_pass_continues_at_span_plus_one_frame() {
     assert_eq!(ranges[0].span_ticks, 1024);
     assert_eq!(ranges[0].frame_ticks, 1024);
 
-    let mut sess = FileIngestSession::new(parsed, ProgramId(0), true, false)
+    let mut sess = FileIngestSession::new(parsed, ProgramId::new(0), true, false)
         .expect("fixture must have playable samples");
     let _ = sess.feed((), stage::Instant::from_nanos(0));
     let _setup = drain_dts(&mut sess);
@@ -409,7 +409,7 @@ fn no_playable_samples_fails_session() {
             samples,
         )],
     };
-    let err = FileIngestSession::new(parsed, ProgramId(0), true, false);
+    let err = FileIngestSession::new(parsed, ProgramId::new(0), true, false);
     assert!(
         matches!(err, Err(FileReaderError::NoPlayableSamples)),
         "a file with no timed samples must fail"
@@ -425,7 +425,7 @@ fn no_playable_samples_fails_session() {
 #[test]
 fn a_due_burst_is_drained_in_bounded_steps_without_overflowing_the_ring() {
     let parsed = demux_fixture();
-    let session = FileIngestSession::new(parsed, ProgramId(0), true, true).unwrap();
+    let session = FileIngestSession::new(parsed, ProgramId::new(0), true, true).unwrap();
     let mut driver = media_plane::ingress::IngestDriver::new(
         session,
         test_harness::plane::ingest_config(media_plane::ingress::HandshakePolicy::establish_by(
@@ -439,7 +439,7 @@ fn a_due_burst_is_drained_in_bounded_steps_without_overflowing_the_ring() {
     );
     driver.feed((), stage::Instant::ZERO);
     let trunk = driver
-        .trunk(ProgramId(0))
+        .trunk(ProgramId::new(0))
         .cloned()
         .expect("the program was announced");
     let mut cursor = trunk.subscribe();
@@ -718,8 +718,9 @@ fn collect_streaming_media_ignores_non_sample_events() {
 /// phase, and never for a looped file.
 #[test]
 fn drained_requires_a_started_finite_emptied_file() {
-    let mut sess = FileIngestSession::new(one_track_file(&[0, 3000]), ProgramId(0), false, false)
-        .expect("playable samples");
+    let mut sess =
+        FileIngestSession::new(one_track_file(&[0, 3000]), ProgramId::new(0), false, false)
+            .expect("playable samples");
     assert!(!sess.drained(), "a fresh session has not started");
     let _ = sess.feed((), stage::Instant::ZERO);
     assert!(matches!(sess.poll(), Some(SessionEvent::Established)));
@@ -730,8 +731,9 @@ fn drained_requires_a_started_finite_emptied_file() {
     while sess.poll().is_some() {}
     assert!(sess.drained(), "an emptied finite file is drained");
 
-    let mut looped = FileIngestSession::new(one_track_file(&[0, 3000]), ProgramId(0), true, false)
-        .expect("playable samples");
+    let mut looped =
+        FileIngestSession::new(one_track_file(&[0, 3000]), ProgramId::new(0), true, false)
+            .expect("playable samples");
     let _ = looped.feed((), stage::Instant::ZERO);
     while looped.poll().is_some() {}
     assert!(
@@ -748,7 +750,7 @@ fn paced_poll_holds_samples_until_their_instant() {
     // 48 kHz: PTS 0 and 2400 are 50 ms apart.
     let mut sess = FileIngestSession::new(
         one_track_file_at(&[0, 2400], 48_000),
-        ProgramId(0),
+        ProgramId::new(0),
         false,
         true,
     )
@@ -787,8 +789,9 @@ fn paced_poll_holds_samples_until_their_instant() {
 /// `None`.
 #[test]
 fn unpaced_session_has_no_due_instant() {
-    let mut sess = FileIngestSession::new(one_track_file(&[0, 3000]), ProgramId(0), false, false)
-        .expect("playable samples");
+    let mut sess =
+        FileIngestSession::new(one_track_file(&[0, 3000]), ProgramId::new(0), false, false)
+            .expect("playable samples");
     let _ = sess.feed((), stage::Instant::ZERO);
     assert!(matches!(sess.poll(), Some(SessionEvent::Established)));
     assert!(matches!(sess.poll(), Some(SessionEvent::NewProgram { .. })));
@@ -803,9 +806,13 @@ fn unpaced_session_has_no_due_instant() {
 fn paced_sample_times_are_measured_from_the_file_start() {
     // 90 kHz: PTS 9000 and 12000 -> the file starts at 0.1 s and the
     // second sample is 3000 ticks (1/30 s) after the first.
-    let mut sess =
-        FileIngestSession::new(one_track_file(&[9000, 12000]), ProgramId(0), false, true)
-            .expect("playable samples");
+    let mut sess = FileIngestSession::new(
+        one_track_file(&[9000, 12000]),
+        ProgramId::new(0),
+        false,
+        true,
+    )
+    .expect("playable samples");
     let _ = sess.feed((), stage::Instant::ZERO);
     assert!(matches!(sess.poll(), Some(SessionEvent::Established)));
     assert!(matches!(sess.poll(), Some(SessionEvent::NewProgram { .. })));
@@ -832,7 +839,7 @@ fn loop_refill_advances_the_wall_clock_baseline_by_one_pass() {
     // two together are exactly 18000 ticks = 200 ms.
     let mut sess = FileIngestSession::new(
         one_track_file(&[0, 3000, 9000, 15000]),
-        ProgramId(0),
+        ProgramId::new(0),
         true,
         true,
     )
@@ -856,7 +863,7 @@ fn loop_refill_advances_the_wall_clock_baseline_by_one_pass() {
 /// driver, not pushed a socket read).
 #[test]
 fn file_session_demand_is_zero() {
-    let sess = FileIngestSession::new(one_track_file(&[0, 3000]), ProgramId(0), false, false)
+    let sess = FileIngestSession::new(one_track_file(&[0, 3000]), ProgramId::new(0), false, false)
         .expect("playable samples");
     assert_eq!(sess.demand(), Demand::Next { hint: 0 });
 }

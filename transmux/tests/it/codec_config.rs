@@ -84,7 +84,7 @@ fn find_first_hevc_sps(nals: &[Vec<u8>]) -> Option<Vec<u8>> {
 
 /// Decode an H.264 SPS and return its info.
 fn decode_sps(nal: &[u8]) -> AvcSpsInfo {
-    let sps = AvcSps(nal.to_vec());
+    let sps = AvcSps::new(nal.to_vec());
     sps.decode().expect("SPS decode must succeed")
 }
 
@@ -120,7 +120,7 @@ fn h264_baseline_sps() {
     assert_eq!(info.height(), 240);
     assert!(info.frame_mbs_only());
 
-    let rfc = AvcSps(sps_nal).rfc6381().expect("rfc6381");
+    let rfc = AvcSps::new(sps_nal).rfc6381().expect("rfc6381");
     assert_eq!(rfc, "avc1.42C00D");
 }
 
@@ -141,7 +141,7 @@ fn h264_main_sps() {
     assert_eq!(info.height(), 240);
     assert!(info.frame_mbs_only());
 
-    let rfc = AvcSps(sps_nal).rfc6381().expect("rfc6381");
+    let rfc = AvcSps::new(sps_nal).rfc6381().expect("rfc6381");
     assert_eq!(rfc, "avc1.4D400D");
 }
 
@@ -162,7 +162,7 @@ fn h264_high_sps() {
     assert_eq!(info.height(), 240);
     assert!(info.frame_mbs_only());
 
-    let rfc = AvcSps(sps_nal).rfc6381().expect("rfc6381");
+    let rfc = AvcSps::new(sps_nal).rfc6381().expect("rfc6381");
     assert_eq!(rfc, "avc1.64000D");
 }
 
@@ -183,7 +183,7 @@ fn h264_high10_sps() {
     assert_eq!(info.height(), 240);
     assert!(info.frame_mbs_only());
 
-    let rfc = AvcSps(sps_nal).rfc6381().expect("rfc6381");
+    let rfc = AvcSps::new(sps_nal).rfc6381().expect("rfc6381");
     assert_eq!(rfc, "avc1.6E000D");
 }
 
@@ -204,7 +204,7 @@ fn h264_high422_sps() {
     assert_eq!(info.height(), 240);
     assert!(info.frame_mbs_only());
 
-    let rfc = AvcSps(sps_nal).rfc6381().expect("rfc6381");
+    let rfc = AvcSps::new(sps_nal).rfc6381().expect("rfc6381");
     assert_eq!(rfc, "avc1.7A000D");
 }
 
@@ -225,7 +225,7 @@ fn h264_high444_sps() {
     assert_eq!(info.height(), 240);
     assert!(info.frame_mbs_only());
 
-    let rfc = AvcSps(sps_nal).rfc6381().expect("rfc6381");
+    let rfc = AvcSps::new(sps_nal).rfc6381().expect("rfc6381");
     assert_eq!(rfc, "avc1.F4000D");
 }
 
@@ -247,7 +247,7 @@ fn h264_interlaced_sps() {
     // interlaced = field coding → frame_mbs_only_flag = 0
     assert!(!info.frame_mbs_only());
 
-    let rfc = AvcSps(sps_nal).rfc6381().expect("rfc6381");
+    let rfc = AvcSps::new(sps_nal).rfc6381().expect("rfc6381");
     assert_eq!(rfc, "avc1.64001E");
 }
 
@@ -284,7 +284,7 @@ fn h264_aac_ts_sps() {
     assert_eq!(info.height(), 240);
     assert!(info.frame_mbs_only());
 
-    let rfc = AvcSps(sps_nal).rfc6381().expect("rfc6381");
+    let rfc = AvcSps::new(sps_nal).rfc6381().expect("rfc6381");
     assert_eq!(rfc, "avc1.4D400D");
 }
 
@@ -358,8 +358,8 @@ fn avcc_round_trip_from_sps_decode() {
         profile_compatibility: info.constraint_flags(),
         level_indication: info.level_idc(),
         length_size_minus_one: 3,
-        sps: vec![AvcSps(sps_nal.to_vec())],
-        pps: vec![isobmff::AvcPps(pps_nal.to_vec())],
+        sps: vec![AvcSps::new(sps_nal.to_vec())],
+        pps: vec![isobmff::AvcPps::new(pps_nal.to_vec())],
         chroma_format: if info.profile_idc() >= 100 {
             Some(info.chroma_format_idc())
         } else {

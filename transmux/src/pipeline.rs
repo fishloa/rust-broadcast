@@ -542,7 +542,7 @@ pub fn nominal_frame_rate(config: &CodecConfig) -> Option<(u32, FrameRateBasis)>
     match config {
         CodecConfig::Avc { config, .. } => {
             let sps = config.config.sps.first()?;
-            let timing = broadcast_bitstream::sps::decode_avc_vui_timing(&sps.0).ok()??;
+            let timing = broadcast_bitstream::sps::decode_avc_vui_timing(sps.get()).ok()??;
             let num_units = timing.num_units_in_tick();
             let time_scale = timing.time_scale();
             if num_units == 0 {
@@ -564,8 +564,7 @@ pub fn nominal_frame_rate(config: &CodecConfig) -> Option<(u32, FrameRateBasis)>
                 .find(|a| a.nal_unit_type == HEVC_SPS_NUT)?
                 .nalus
                 .first()?
-                .0
-                .as_slice();
+                .get();
             let sps_timing = broadcast_bitstream::sps::decode_hevc_vui_timing(sps_nal)
                 .ok()
                 .flatten();
@@ -581,7 +580,7 @@ pub fn nominal_frame_rate(config: &CodecConfig) -> Option<(u32, FrameRateBasis)>
                 .find(|a| a.nal_unit_type == HEVC_VPS_NUT)
                 .and_then(|a| a.nalus.first())
                 .and_then(|n| {
-                    broadcast_bitstream::sps::decode_hevc_vps_timing(n.0.as_slice())
+                    broadcast_bitstream::sps::decode_hevc_vps_timing(n.get())
                         .ok()
                         .flatten()
                 });

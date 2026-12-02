@@ -163,7 +163,7 @@ impl DisplayGeometry {
         match config {
             CodecConfig::Avc { config, .. } => {
                 let sps = config.config.sps.first()?;
-                Self::from_avc_sps(&sps.0).ok()
+                Self::from_avc_sps(sps.get()).ok()
             }
             CodecConfig::Hevc { config, .. } => {
                 let sps = config
@@ -173,7 +173,7 @@ impl DisplayGeometry {
                     .filter(|a| a.nal_unit_type == isobmff::nalu_types::HEVC_SPS_NUT)
                     .flat_map(|a| a.nalus.iter())
                     .next()?;
-                Self::from_hevc_sps(&sps.0).ok()
+                Self::from_hevc_sps(sps.get()).ok()
             }
             CodecConfig::Mpeg2Video { esds, .. } => {
                 let es = esds

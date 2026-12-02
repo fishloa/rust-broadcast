@@ -388,7 +388,7 @@ fn unknown_conn_callbacks_ignored() {
         Action::HttpRequest { conn, .. } => conn,
         other => panic!("{other:?}"),
     };
-    let unknown = ConnId::new(conn.0.wrapping_add(998));
+    let unknown = ConnId::new(conn.get().wrapping_add(998));
     session.on_response(
         unknown,
         http::StatusCode::from_u16(200).expect("a test names a real status"),

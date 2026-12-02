@@ -17,12 +17,12 @@ fn samples_for(chunk_size: usize) -> Option<(usize, usize, usize)> {
     );
     let _ = c.poll();
     c.on_response(200, &[], ts(0));
-    let _ = c.poll_event();
+    let _ = c.next_event();
     let mut total_samples = 0;
     let mut tracks = std::collections::BTreeSet::new();
     for chunk in bytes.chunks(chunk_size) {
         c.feed(chunk, ts(0));
-        while let Some(e) = c.poll_event() {
+        while let Some(e) = c.next_event() {
             if let Event::Demux(ref ev) = e
                 && matches!(ev.as_ref(), transmux::DemuxEvent::Sample { .. })
             {
@@ -88,11 +88,11 @@ fn first_sample_moves_to_playing() {
     );
     let _ = c.poll();
     c.on_response(200, &[], ts(0));
-    let _ = c.poll_event();
+    let _ = c.next_event();
     let mut sampled = false;
     for chunk in bytes.chunks(1316) {
         c.feed(chunk, ts(0));
-        while let Some(e) = c.poll_event() {
+        while let Some(e) = c.next_event() {
             sampled |= matches!(&e, Event::Demux(ev) if matches!(ev.as_ref(), transmux::DemuxEvent::Sample { .. }));
         }
         if sampled {
@@ -120,7 +120,7 @@ fn eof_before_any_sample_backs_off() {
     );
     let _ = c.poll();
     c.on_response(200, &[], ts(0));
-    let _ = c.poll_event();
+    let _ = c.next_event();
     c.on_eof(ts(5_000));
     assert_eq!(
         c.poll(),
@@ -156,7 +156,7 @@ fn missing_headers_404() {
     );
     let _ = c.poll();
     c.on_response(status, &[], ts(0));
-    assert!(matches!(c.poll_event(), Some(Event::NotFound)));
+    assert!(matches!(c.next_event(), Some(Event::NotFound)));
 }
 
 #[test]
@@ -184,5 +184,5 @@ fn tf1_headers_200_connected() {
     );
     let _ = c.poll();
     c.on_response(status, &[], ts(0));
-    assert!(matches!(c.poll_event(), Some(Event::Connected)));
+    assert!(matches!(c.next_event(), Some(Event::Connected)));
 }

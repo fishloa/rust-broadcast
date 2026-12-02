@@ -981,7 +981,7 @@ fn parse_link_info(data: &[u8], link_info_length: usize) -> Result<LinkInfo<'_>>
                 ),
             ));
         }
-        let language_code = LangCode([
+        let language_code = LangCode::new([
             data[pos],
             data[pos + 1],
             data[pos + LINK_ITEM_LANG_LAST_OFFSET],
@@ -1100,7 +1100,7 @@ fn serialize_link_info(li: &LinkInfo, buf: &mut [u8]) -> Result<usize> {
     for item in &li.items {
         let text_len =
             broadcast_core::len::fit_u8(item.promotional_text.len(), "promotional_text_length")?;
-        buf[pos..pos + LINK_ITEM_TEXT_LEN_OFFSET].copy_from_slice(&item.language_code.0);
+        buf[pos..pos + LINK_ITEM_TEXT_LEN_OFFSET].copy_from_slice(&item.language_code.get());
         buf[pos + LINK_ITEM_TEXT_LEN_OFFSET] = text_len;
         pos += LOCATOR_TIME_FIELDS_LEN;
         buf[pos..pos + item.promotional_text.len()].copy_from_slice(item.promotional_text.raw());
@@ -1503,7 +1503,7 @@ mod tests {
             None,
             Some(loc),
             vec![LinkItem {
-                language_code: LangCode(*b"eng"),
+                language_code: LangCode::new(*b"eng"),
                 promotional_text: DvbText::new(b"Promo"),
             }],
             true,
@@ -1531,7 +1531,7 @@ mod tests {
         assert!(l.inline_service());
         assert_eq!(l.start_date, 0x0FF);
         assert_eq!(p.links[0].items.len(), 1);
-        assert_eq!(p.links[0].items[0].language_code, LangCode(*b"eng"));
+        assert_eq!(p.links[0].items[0].language_code, LangCode::new(*b"eng"));
         assert!(p.links[0].default_icon_flag);
         assert_eq!(p.links[0].icon_id, 3);
     }
@@ -1735,7 +1735,7 @@ mod tests {
                 None,
                 None,
                 vec![LinkItem {
-                    language_code: LangCode(*b"eng"),
+                    language_code: LangCode::new(*b"eng"),
                     promotional_text: DvbText::new(&text),
                 }],
                 false,
@@ -1791,7 +1791,7 @@ mod tests {
         let items = || {
             (0..64)
                 .map(|_| LinkItem {
-                    language_code: LangCode(*b"eng"),
+                    language_code: LangCode::new(*b"eng"),
                     promotional_text: DvbText::new(b"x"),
                 })
                 .collect::<Vec<_>>()
@@ -2107,16 +2107,16 @@ mod tests {
         assert_eq!(one.link_type, LinkType::UriString);
         assert_eq!(one.media_uri, Some(&b"uri!"[..]));
         assert_eq!(one.items.len(), 2);
-        assert_eq!(one.items[0].language_code.0, *b"eng");
+        assert_eq!(one.items[0].language_code.get(), *b"eng");
         assert_eq!(one.items[0].promotional_text.raw(), b"abc");
-        assert_eq!(one.items[1].language_code.0, *b"deu");
+        assert_eq!(one.items[1].language_code.get(), *b"deu");
         assert_eq!(one.items[1].promotional_text.raw(), b"");
 
         let two = &section.links[1];
         assert_eq!(two.link_type, LinkType::BinaryLocator);
         assert_eq!(two.items.len(), 2);
         assert_eq!(two.items[0].promotional_text.raw(), b"abc");
-        assert_eq!(two.items[1].language_code.0, *b"deu");
+        assert_eq!(two.items[1].language_code.get(), *b"deu");
 
         let mut out = vec![0u8; section.serialized_len()];
         section.serialize_into(&mut out).unwrap();

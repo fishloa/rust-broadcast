@@ -71,7 +71,7 @@ fn without_tlpktdrop() -> srt_runtime::handshake_sm::HandshakeConfig {
     use srt_runtime::packet::HandshakeExtensionMessageFlags;
     use srt_runtime::packet::handshake::HS_MSG_FLAG_TLPKTDROP;
     let config = handshake_config();
-    let flags = HandshakeExtensionMessageFlags(config.flags.0 & !HS_MSG_FLAG_TLPKTDROP);
+    let flags = HandshakeExtensionMessageFlags::new(config.flags.get() & !HS_MSG_FLAG_TLPKTDROP);
     config.with_flags(flags)
 }
 

@@ -286,7 +286,7 @@ impl ProgramTracker {
                     if tracks.is_empty() {
                         continue;
                     }
-                    let program = ProgramId(self.next_program_id);
+                    let program = ProgramId::new(self.next_program_id);
                     self.next_program_id += 1;
                     let mut track_specs = BTreeMap::new();
                     for spec in &tracks {
@@ -431,7 +431,7 @@ impl ProgramTracker {
         if let Some(prog) = self.programs.get(&pn) {
             return prog.program_id;
         }
-        let program = ProgramId(self.next_program_id);
+        let program = ProgramId::new(self.next_program_id);
         self.next_program_id += 1;
         self.programs.insert(
             pn,
@@ -837,9 +837,9 @@ mod tests {
             assert_eq!(
                 got,
                 vec![
-                    (ProgramId(0), vec![TrackId::new(11), TrackId::new(12)]),
-                    (ProgramId(1), vec![TrackId::new(21)]),
-                    (ProgramId(2), vec![TrackId::new(31)]),
+                    (ProgramId::new(0), vec![TrackId::new(11), TrackId::new(12)]),
+                    (ProgramId::new(1), vec![TrackId::new(21)]),
+                    (ProgramId::new(2), vec![TrackId::new(31)]),
                 ]
             );
         }
@@ -884,9 +884,9 @@ mod tests {
             assert_eq!(
                 got,
                 vec![
-                    (ProgramId(0), vec![11, 15, 19]),
-                    (ProgramId(1), vec![21, 29]),
-                    (ProgramId(2), vec![31, 33, 39]),
+                    (ProgramId::new(0), vec![11, 15, 19]),
+                    (ProgramId::new(1), vec![21, 29]),
+                    (ProgramId::new(2), vec![31, 33, 39]),
                 ]
             );
         }
@@ -900,7 +900,7 @@ mod tests {
         assert!(matches!(tracker.poll(), Some(SessionEvent::Established)));
         match tracker.poll() {
             Some(SessionEvent::NewProgram { program, tracks }) => {
-                assert_eq!(program, ProgramId(0));
+                assert_eq!(program, ProgramId::new(0));
                 assert_eq!(tracks.len(), 1);
             }
             other => panic!("expected NewProgram(0), got {other:?}"),
@@ -1058,7 +1058,7 @@ mod tests {
         let ts_bytes = build_ts_bytes(TrackId::new(1), 0xAB, 90);
         driver.feed(&ts_bytes, Instant::ZERO);
         let trunk = driver
-            .trunk(ProgramId(0))
+            .trunk(ProgramId::new(0))
             .cloned()
             .expect("program 0 resolved from the muxed TS");
 
@@ -1251,7 +1251,7 @@ mod tests {
         );
         driver.feed(&ts, Instant::ZERO);
         assert!(
-            driver.trunk(ProgramId(0)).is_some(),
+            driver.trunk(ProgramId::new(0)).is_some(),
             "the driver minted the programme's Trunk"
         );
     }
@@ -1709,7 +1709,7 @@ mod tests {
         )));
         match tracker.poll() {
             Some(SessionEvent::TracksChanged { program, tracks }) => {
-                assert_eq!(program, ProgramId(0));
+                assert_eq!(program, ProgramId::new(0));
                 assert_eq!(
                     tracks.iter().map(|t| t.track_id).collect::<Vec<_>>(),
                     vec![TrackId::new(1), TrackId::new(2)],
@@ -1900,7 +1900,7 @@ mod tests {
         let _established = tracker.poll();
         match tracker.poll() {
             Some(SessionEvent::NewProgram { program, tracks }) => {
-                assert_eq!(program, ProgramId(0));
+                assert_eq!(program, ProgramId::new(0));
                 assert_eq!(tracks.len(), 2);
             }
             other => panic!("expected single NewProgram with 2 tracks, got {other:?}"),
@@ -1913,7 +1913,7 @@ mod tests {
         tracker.handle(DemuxEvent::tracks_resolved(1));
         match tracker.poll() {
             Some(SessionEvent::TracksChanged { program, tracks }) => {
-                assert_eq!(program, ProgramId(0));
+                assert_eq!(program, ProgramId::new(0));
                 assert_eq!(tracks.len(), 3, "all 3 tracks in TracksChanged");
             }
             other => panic!("expected TracksChanged for SPTS, got {other:?}"),
@@ -2039,10 +2039,7 @@ mod tests {
         assert!(matches!(tracker.poll(), Some(SessionEvent::Established)));
         assert!(matches!(
             tracker.poll(),
-            Some(SessionEvent::NewProgram {
-                program: ProgramId(0),
-                ..
-            })
+            Some(SessionEvent::NewProgram { program, .. }) if program == ProgramId::new(0)
         ));
 
         let mut second = track_spec(TrackId::new(2));
@@ -2050,7 +2047,7 @@ mod tests {
         tracker.handle(DemuxEvent::TrackAdded(second));
         match tracker.poll() {
             Some(SessionEvent::NewProgram { program, .. }) => {
-                assert_eq!(program, ProgramId(1), "the first new program is id 1")
+                assert_eq!(program, ProgramId::new(1), "the first new program is id 1")
             }
             other => panic!("expected NewProgram for program_number 200, got {other:?}"),
         }
@@ -2060,7 +2057,7 @@ mod tests {
         tracker.handle(DemuxEvent::TrackAdded(third));
         match tracker.poll() {
             Some(SessionEvent::NewProgram { program, .. }) => {
-                assert_eq!(program, ProgramId(2), "the second new program is id 2")
+                assert_eq!(program, ProgramId::new(2), "the second new program is id 2")
             }
             other => panic!("expected NewProgram for program_number 300, got {other:?}"),
         }

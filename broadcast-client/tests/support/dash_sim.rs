@@ -372,7 +372,7 @@ impl DashSim {
     pub fn give_host_clock(&mut self) {
         let mono = self.world.mono();
         let wall = self.world.host_wall();
-        self.session.set_wall_clock(ts(mono), wall);
+        self.session.set_wall_clock(wall, ts(mono));
         self.host_clock_calls
             .push((mono, u64::try_from(wall.as_microsecond()).unwrap_or(0)));
     }
@@ -606,7 +606,7 @@ impl DashSim {
         self.pending.is_empty() && self.wakes.is_empty()
     }
 
-    pub fn next_wake(&self) -> Option<u64> {
+    pub fn next_deadline(&self) -> Option<u64> {
         self.wakes.iter().next().copied()
     }
 

@@ -115,7 +115,7 @@ impl AVCParameterSample {
                         "NAL length prefix overflows the buffer offset",
                     )))?;
             need_in(bytes, end, "NAL payload")?;
-            nal_units.push(AvcNalUnit(bytes[prefix_end..end].to_vec()));
+            nal_units.push(AvcNalUnit::new(bytes[prefix_end..end].to_vec()));
             off = end;
         }
         Ok(Self {
@@ -135,7 +135,7 @@ impl Serialize for AVCParameterSample {
     fn serialized_len(&self) -> usize {
         self.nal_units
             .iter()
-            .map(|n| self.length_field_len() + n.0.len())
+            .map(|n| self.length_field_len() + n.get().len())
             .sum()
     }
 
@@ -153,12 +153,12 @@ impl Serialize for AVCParameterSample {
         let bits = u8::BITS * (u32::from(self.length_size_minus_one) + 1);
         let mut cursor = 0usize;
         for nal in &self.nal_units {
-            let len = fit_bits(nal.0.len() as u64, bits, "NALUnitLength")?;
+            let len = fit_bits(nal.get().len() as u64, bits, "NALUnitLength")?;
             buf[cursor..cursor + width]
                 .copy_from_slice(&len.to_be_bytes()[core::mem::size_of::<u64>() - width..]);
             cursor += width;
-            buf[cursor..cursor + nal.0.len()].copy_from_slice(&nal.0);
-            cursor += nal.0.len();
+            buf[cursor..cursor + nal.get().len()].copy_from_slice(nal.get());
+            cursor += nal.get().len();
         }
         Ok(cursor)
     }

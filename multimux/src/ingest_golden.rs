@@ -44,12 +44,12 @@ impl Recorded {
             SessionEvent::Established => "Established".to_string(),
             SessionEvent::NewProgram { program, tracks } => format!(
                 "NewProgram program={} tracks=[{}]",
-                program.0,
+                program.get(),
                 render_tracks(tracks)
             ),
             SessionEvent::TracksChanged { program, tracks } => format!(
                 "TracksChanged program={} tracks=[{}]",
-                program.0,
+                program.get(),
                 render_tracks(tracks)
             ),
             SessionEvent::Sample {
@@ -59,7 +59,7 @@ impl Recorded {
                 sample,
             } => format!(
                 "Sample program={} track={} retention={:?} data={} dts={:?} pts={:?} duration={:?} sync={}",
-                program.0,
+                program.get(),
                 track_id,
                 retention,
                 sample.data.len(),
@@ -299,7 +299,7 @@ pub fn render_programs_of<S: IngestSession>(driver: &IngestDriver<S>) -> Vec<Str
             let trunk = driver.trunk(program)?;
             Some(format!(
                 "program={} tracks=[{}]",
-                program.0,
+                program.get(),
                 render_tracks(&trunk.tracks())
             ))
         })

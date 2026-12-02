@@ -4,12 +4,40 @@ use url::Url;
 
 /// Identifies one outstanding fetch; echoed back in `on_*` calls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct RequestId(pub u64);
+pub struct RequestId(u64);
+
+impl RequestId {
+    /// The request numbered `value`.
+    #[must_use]
+    pub const fn new(value: u64) -> Self {
+        Self(value)
+    }
+
+    /// The wrapped value.
+    #[must_use]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
 
 /// Identifies a selected stream by its position in the session's stream order,
 /// stable for the session. Track `n + 1` carries stream `n`'s samples.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct StreamId(pub usize);
+pub struct StreamId(usize);
+
+impl StreamId {
+    /// The stream at position `value`.
+    #[must_use]
+    pub const fn new(value: usize) -> Self {
+        Self(value)
+    }
+
+    /// The wrapped value.
+    #[must_use]
+    pub const fn get(self) -> usize {
+        self.0
+    }
+}
 
 /// One GET the host must perform.
 #[derive(Debug, Clone, PartialEq, Eq)]

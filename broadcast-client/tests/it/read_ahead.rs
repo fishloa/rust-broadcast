@@ -200,7 +200,7 @@ fn a_fast_ts_source_is_paused_at_the_time_cap() {
     let config = limited(ReadAhead::time(cap));
     let mut session = open(config);
     let conn = connect(&mut session);
-    session.on_playback_position(ts(0), Some(clock(0)));
+    session.on_playback_position(Some(clock(0)), ts(0));
 
     let bytes = fixture();
     let cap_ticks = i128::from(cap.as_secs()) * i128::from(PCR_HZ);
@@ -280,7 +280,7 @@ fn reading_resumes_as_playback_advances() {
     let config = limited(ReadAhead::time(cap));
     let mut session = open(config);
     let conn = connect(&mut session);
-    session.on_playback_position(ts(0), Some(clock(0)));
+    session.on_playback_position(Some(clock(0)), ts(0));
 
     let bytes = fixture();
     let chunks: Vec<&[u8]> = bytes.chunks(CHUNK).collect();
@@ -299,7 +299,7 @@ fn reading_resumes_as_playback_advances() {
     let latest_ticks = u64::try_from(latest).unwrap();
 
     let well_ahead = latest_ticks - 4 * PCR_HZ;
-    session.on_playback_position(ts(0), Some(clock(well_ahead)));
+    session.on_playback_position(Some(clock(well_ahead)), ts(0));
     assert!(
         !resume_read(&pump(&mut session, ts(0)), conn),
         "4 s of lead is still over the 2.5 s resume threshold"
@@ -307,7 +307,7 @@ fn reading_resumes_as_playback_advances() {
     assert!(session.read_paused(conn));
 
     let under_threshold = latest_ticks - 2 * PCR_HZ;
-    session.on_playback_position(ts(0), Some(clock(under_threshold)));
+    session.on_playback_position(Some(clock(under_threshold)), ts(0));
     let resumed = pump(&mut session, ts(0));
     assert_eq!(
         resumed
@@ -342,7 +342,7 @@ fn a_read_pause_is_not_a_stall() {
     config.ts_http = ts_http;
     let mut session = open(config);
     let conn = connect(&mut session);
-    session.on_playback_position(ts(0), Some(clock(0)));
+    session.on_playback_position(Some(clock(0)), ts(0));
 
     let bytes = fixture();
     let mut media = Media::default();
@@ -358,7 +358,7 @@ fn a_read_pause_is_not_a_stall() {
     let mut now_us = 0u64;
     for _ in 0..20 {
         now_us += 100_000;
-        session.on_playback_position(ts(now_us), Some(clock(0)));
+        session.on_playback_position(Some(clock(0)), ts(now_us));
         let actions = pump(&mut session, ts(now_us));
         for action in &actions {
             assert!(
@@ -389,7 +389,7 @@ fn a_read_pause_is_not_a_stall() {
 fn a_real_time_source_is_never_paused() {
     let mut session = open(limited(ReadAhead::time(seconds(30))));
     let conn = connect(&mut session);
-    session.on_playback_position(ts(0), Some(clock(0)));
+    session.on_playback_position(Some(clock(0)), ts(0));
 
     let bytes = fixture();
     let mut media = Media::default();
@@ -403,7 +403,7 @@ fn a_real_time_source_is_never_paused() {
         let elapsed = u128::try_from(latest - start).unwrap();
         now_us = u64::try_from(elapsed * 1_000_000 / u128::from(PCR_HZ)).unwrap();
         let position = u64::try_from(latest - i128::from(PCR_HZ)).unwrap_or(0);
-        session.on_playback_position(ts(now_us), Some(clock(position)));
+        session.on_playback_position(Some(clock(position)), ts(now_us));
         let actions = pump(&mut session, ts(now_us));
         assert!(
             !pause_read(&actions, conn),
@@ -419,7 +419,7 @@ fn the_byte_cap_holds_while_the_position_advances() {
     let config = limited(ReadAhead::bytes(cap as u64));
     let mut session = open(config);
     let conn = connect(&mut session);
-    session.on_playback_position(ts(0), Some(clock(0)));
+    session.on_playback_position(Some(clock(0)), ts(0));
 
     let bytes = fixture();
     let mut media = Media::default();
@@ -432,7 +432,7 @@ fn the_byte_cap_holds_while_the_position_advances() {
         media.drain_each(&mut session, |end| ledger.sample(end));
         let ahead = ledger.ahead(i128::from(position));
         position = position.saturating_add(PCR_HZ / 25);
-        session.on_playback_position(ts(0), Some(clock(position)));
+        session.on_playback_position(Some(clock(position)), ts(0));
         let actions = pump(&mut session, ts(0));
         if pause_read(&actions, conn) {
             pauses += 1;
@@ -456,7 +456,7 @@ fn bytes_behind_the_position_stop_counting() {
     let config = limited(ReadAhead::bytes(cap as u64));
     let mut session = open(config);
     let conn = connect(&mut session);
-    session.on_playback_position(ts(0), Some(clock(0)));
+    session.on_playback_position(Some(clock(0)), ts(0));
 
     let bytes = fixture();
     let mut media = Media::default();
@@ -479,7 +479,7 @@ fn bytes_behind_the_position_stop_counting() {
     while position < latest {
         position = (position + step).min(latest);
         let ahead = ledger.ahead(i128::from(position));
-        session.on_playback_position(ts(0), Some(clock(position)));
+        session.on_playback_position(Some(clock(position)), ts(0));
         let actions = pump(&mut session, ts(0));
         if resume_read(&actions, conn) {
             assert!(
@@ -502,7 +502,7 @@ fn bytes_behind_the_position_stop_counting() {
 
     let past_half = latest / 2 + step;
     if position < past_half {
-        session.on_playback_position(ts(0), Some(clock(past_half)));
+        session.on_playback_position(Some(clock(past_half)), ts(0));
         let actions = pump(&mut session, ts(0));
         assert!(
             !resume_read(&actions, conn),
@@ -518,7 +518,7 @@ fn a_stream_without_timed_samples_is_still_capped() {
     let config = limited(ReadAhead::bytes(cap as u64));
     let mut session = open(config);
     let conn = connect(&mut session);
-    session.on_playback_position(ts(0), Some(clock(0)));
+    session.on_playback_position(Some(clock(0)), ts(0));
 
     let mut packet = [0xFFu8; 188];
     packet[0] = 0x47;
@@ -534,7 +534,7 @@ fn a_stream_without_timed_samples_is_still_capped() {
         fed += chunk.len();
         session.on_data(conn, &chunk, ts(0));
         position = position.saturating_add(PCR_HZ / 10);
-        session.on_playback_position(ts(0), Some(clock(position)));
+        session.on_playback_position(Some(clock(position)), ts(0));
         let actions = pump(&mut session, ts(0));
         if pause_read(&actions, conn) {
             pauses += 1;
@@ -567,11 +567,11 @@ fn sample_sequence(session: &mut Session) -> Vec<(u32, Option<i64>, usize)> {
 fn bytes_fed_while_paused_are_kept() {
     let mut capped = open(limited(ReadAhead::time(seconds(30))));
     let conn = connect(&mut capped);
-    capped.on_playback_position(ts(0), Some(clock(0)));
+    capped.on_playback_position(Some(clock(0)), ts(0));
     let uncapped = limited(ReadAhead::Unlimited);
     let mut open_ended = open(uncapped);
     let other = connect(&mut open_ended);
-    open_ended.on_playback_position(ts(0), Some(clock(0)));
+    open_ended.on_playback_position(Some(clock(0)), ts(0));
 
     let bytes = fixture();
     for chunk in bytes.chunks(CHUNK) {
@@ -595,7 +595,7 @@ fn a_reconnect_clears_the_pause_without_a_resume_for_the_old_connection() {
     let config = limited(ReadAhead::time(seconds(2)));
     let mut session = open(config);
     let conn = connect(&mut session);
-    session.on_playback_position(ts(0), Some(clock(0)));
+    session.on_playback_position(Some(clock(0)), ts(0));
     let bytes = fixture();
     let mut media = Media::default();
     for chunk in bytes.chunks(CHUNK) {
@@ -645,7 +645,7 @@ fn a_zero_bound_is_a_config_error() {
 fn assert_never_pauses(config: Config) {
     let mut session = open(config);
     let conn = connect(&mut session);
-    session.on_playback_position(ts(0), Some(clock(0)));
+    session.on_playback_position(Some(clock(0)), ts(0));
     let bytes = fixture();
     let mut paused = false;
     for chunk in bytes.chunks(CHUNK) {

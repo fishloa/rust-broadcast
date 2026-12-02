@@ -337,7 +337,7 @@ fn a_caller_reported_oversize_is_counted_like_any_other_failure() {
         panic!("mpd first")
     };
     let mpd = test_fixtures::read("dash/timeline-ffmpeg-quirk/manifest.mpd");
-    c.on_mpd(now(0), &mpd).unwrap();
+    c.on_mpd(&mpd, now(0)).unwrap();
     let id = loop {
         match c.poll(now(0)) {
             Some(Action::FetchSegment { id, .. }) => break id,
@@ -345,7 +345,7 @@ fn a_caller_reported_oversize_is_counted_like_any_other_failure() {
             None => panic!("no segment requested"),
         }
     };
-    let class = c.on_failure(now(0), id, Failure::TooLarge).unwrap();
+    let class = c.on_failure(id, Failure::TooLarge, now(0)).unwrap();
     assert!(matches!(
         class,
         FailureClass::Retry {

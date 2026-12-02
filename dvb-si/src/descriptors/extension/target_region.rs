@@ -244,7 +244,7 @@ pub(crate) fn write_region_entries(
             | depth;
         pos += 1;
         if let Some(cc) = &region.country_code {
-            buf[pos..pos + ISO_639_LEN].copy_from_slice(&cc.0);
+            buf[pos..pos + ISO_639_LEN].copy_from_slice(&cc.get());
             pos += ISO_639_LEN;
         }
         match &region.region_codes {
@@ -287,7 +287,7 @@ impl Serialize for TargetRegion {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
         need_out(buf, len, "TargetRegion")?;
-        buf[..ISO_639_LEN].copy_from_slice(&self.country_code.0);
+        buf[..ISO_639_LEN].copy_from_slice(&self.country_code.get());
         write_region_entries(&self.regions, buf, ISO_639_LEN)?;
         Ok(len)
     }
@@ -308,7 +308,7 @@ mod tests {
         let d = ExtensionDescriptor::parse(&bytes).unwrap();
         match &d.body {
             ExtensionBody::TargetRegion(b) => {
-                assert_eq!(b.country_code, LangCode(*b"gbr"));
+                assert_eq!(b.country_code, LangCode::new(*b"gbr"));
                 assert_eq!(b.regions.len(), 1);
                 assert_eq!(b.regions[0].country_code, None);
                 assert_eq!(
@@ -329,7 +329,7 @@ mod tests {
         let d = ExtensionDescriptor::parse(&bytes).unwrap();
         match &d.body {
             ExtensionBody::TargetRegion(b) => {
-                assert_eq!(b.country_code, LangCode(*b"foo"));
+                assert_eq!(b.country_code, LangCode::new(*b"foo"));
                 assert!(b.regions.is_empty());
             }
             other => panic!("expected TargetRegion, got {other:?}"),
@@ -345,13 +345,13 @@ mod tests {
         let d = ExtensionDescriptor::parse(&bytes).unwrap();
         match &d.body {
             ExtensionBody::TargetRegion(b) => {
-                assert_eq!(b.country_code, LangCode(*b"bar"));
+                assert_eq!(b.country_code, LangCode::new(*b"bar"));
                 assert_eq!(b.regions.len(), 4);
                 // [0] cc=None, RegionCodes::None
                 assert_eq!(b.regions[0].country_code, None);
                 assert_eq!(b.regions[0].region_codes, RegionCodes::None);
                 // [1] cc=Some("foo"), Primary{primary:0x12}
-                assert_eq!(b.regions[1].country_code, Some(LangCode(*b"foo")));
+                assert_eq!(b.regions[1].country_code, Some(LangCode::new(*b"foo")));
                 assert_eq!(
                     b.regions[1].region_codes,
                     RegionCodes::Primary {
@@ -368,7 +368,7 @@ mod tests {
                     }
                 );
                 // [3] cc=Some("abc"), Full{primary:0x78,secondary:0x9A,tertiary:0xBCDE}
-                assert_eq!(b.regions[3].country_code, Some(LangCode(*b"abc")));
+                assert_eq!(b.regions[3].country_code, Some(LangCode::new(*b"abc")));
                 assert_eq!(
                     b.regions[3].region_codes,
                     RegionCodes::Full {
@@ -409,7 +409,7 @@ mod tests {
     #[test]
     fn default_reserved_is_spec_value() {
         let t = TargetRegion {
-            country_code: LangCode(*b"gbr"),
+            country_code: LangCode::new(*b"gbr"),
             regions: vec![TargetRegionEntry::new(
                 None,
                 RegionCodes::Primary {

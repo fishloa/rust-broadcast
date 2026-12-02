@@ -323,11 +323,11 @@ fn video_round_trip_byte_identical() {
         "75 reassembled access units"
     );
     let sps = match &media.tracks[0].spec.config {
-        CodecConfig::Avc { config, .. } => config.config.sps[0].0.clone(),
+        CodecConfig::Avc { config, .. } => config.config.sps[0].get(),
         _ => unreachable!(),
     };
     let pps = match &media.tracks[0].spec.config {
-        CodecConfig::Avc { config, .. } => config.config.pps[0].0.clone(),
+        CodecConfig::Avc { config, .. } => config.config.pps[0].get(),
         _ => unreachable!(),
     };
     // Frame 0's rebuilt NALs = [SPS, PPS, <original frame-0 NALs...>].
@@ -2474,11 +2474,11 @@ fn sdp_matches_demuxed_config() {
 
     // sprop-parameter-sets base64-decodes to the demuxed SPS + PPS.
     let sps = match &media.tracks[0].spec.config {
-        CodecConfig::Avc { config, .. } => config.config.sps[0].0.clone(),
+        CodecConfig::Avc { config, .. } => config.config.sps[0].get(),
         _ => unreachable!(),
     };
     let pps = match &media.tracks[0].spec.config {
-        CodecConfig::Avc { config, .. } => config.config.pps[0].0.clone(),
+        CodecConfig::Avc { config, .. } => config.config.pps[0].get(),
         _ => unreachable!(),
     };
     let sprop = extract_param(sdp, "sprop-parameter-sets=");

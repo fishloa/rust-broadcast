@@ -107,7 +107,7 @@ fn cross_origin_401_chain(session: &mut Session) -> (usize, Vec<Action>) {
 fn a_401_from_a_redirect_target_on_another_origin_does_not_loop_with_credentials() {
     let mut session = open(TS_URL, test_harness::client::config());
     session
-        .set_credentials(ts(0), Credentials::new("user", "pass"))
+        .set_credentials(Credentials::new("user", "pass"), ts(0))
         .expect("credentials");
     let (sent, actions) = cross_origin_401_chain(&mut session);
     assert!(
@@ -339,7 +339,7 @@ fn explicit_credentials_win_over_url_userinfo() {
         test_harness::client::config(),
     );
     session
-        .set_credentials(ts(0), Credentials::new("other", "pw"))
+        .set_credentials(Credentials::new("other", "pw"), ts(0))
         .expect("credentials");
     let first = one(&mut session, 0);
     respond(

@@ -133,7 +133,7 @@ mod tests {
         let bytes = build(&[(*b"eng", b"BBC", b"One")]);
         let d = MultilingualServiceNameDescriptor::parse(&bytes).unwrap();
         assert_eq!(d.entries.len(), 1);
-        assert_eq!(d.entries[0].language_code, LangCode(*b"eng"));
+        assert_eq!(d.entries[0].language_code, LangCode::new(*b"eng"));
         assert_eq!(d.entries[0].service_provider_name.raw(), b"BBC");
         assert_eq!(d.entries[0].service_name.raw(), b"One");
     }
@@ -206,7 +206,7 @@ mod tests {
     fn serialize_rejects_too_small_buffer() {
         let d = MultilingualServiceNameDescriptor {
             entries: vec![ServiceNameEntry {
-                language_code: LangCode(*b"eng"),
+                language_code: LangCode::new(*b"eng"),
                 service_provider_name: DvbText::new(b"P"),
                 service_name: DvbText::new(b"S"),
             }],
@@ -221,7 +221,7 @@ mod tests {
         let provider = vec![0u8; 256];
         let d = MultilingualServiceNameDescriptor {
             entries: vec![ServiceNameEntry {
-                language_code: LangCode(*b"eng"),
+                language_code: LangCode::new(*b"eng"),
                 service_provider_name: DvbText::new(&provider),
                 service_name: DvbText::new(b"S"),
             }],
@@ -236,7 +236,7 @@ mod tests {
     fn serde_serialize_is_stable() {
         let d = MultilingualServiceNameDescriptor {
             entries: vec![ServiceNameEntry {
-                language_code: LangCode(*b"eng"),
+                language_code: LangCode::new(*b"eng"),
                 service_provider_name: DvbText::new(b"BBC"),
                 service_name: DvbText::new(b"One"),
             }],

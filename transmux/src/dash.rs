@@ -1491,7 +1491,7 @@ fn oti_of(esds: &isobmff::mp4esds::EsdsBox) -> u8 {
     esds.es_descriptor
         .decoder_config
         .as_ref()
-        .map_or(0, |dc| dc.object_type_indication.0)
+        .map_or(0, |dc| dc.object_type_indication.get())
 }
 
 /// Derive a DASH `@frameRate` (`num/den`) from what the segment summaries

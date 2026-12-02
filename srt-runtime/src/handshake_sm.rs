@@ -581,7 +581,7 @@ impl HandshakeConfig {
             max_flow_window_size,
             initial_seq_number: 0,
             srt_version: SRT_VERSION,
-            flags: HandshakeExtensionMessageFlags(
+            flags: HandshakeExtensionMessageFlags::new(
                 crate::packet::handshake::HS_MSG_FLAG_TSBPDSND
                     | crate::packet::handshake::HS_MSG_FLAG_TSBPDRCV
                     | crate::packet::handshake::HS_MSG_FLAG_CRYPT
@@ -1501,7 +1501,7 @@ mod tests {
         let sek_bytes = distinctive(9, 16);
         let params = NegotiatedParams {
             version: HANDSHAKE_VERSION_5,
-            flags: HandshakeExtensionMessageFlags(0),
+            flags: HandshakeExtensionMessageFlags::new(0),
             latency: Duration::from_millis(120),
             own_socket_id: 1,
             peer_socket_id: 2,
@@ -1570,7 +1570,7 @@ mod tests {
     #[test]
     fn config_builders_store_each_field() {
         use crate::packet::HandshakeExtensionMessageFlags;
-        let flags = HandshakeExtensionMessageFlags(0x0000_0023);
+        let flags = HandshakeExtensionMessageFlags::new(0x0000_0023);
         let config = HandshakeConfig::default()
             .with_srt_version(0x0105_0003)
             .with_flags(flags)
@@ -1587,7 +1587,7 @@ mod tests {
     fn example_hs_msg() -> HsExtMessage {
         HsExtMessage {
             srt_version: 0x0105_0000,
-            srt_flags: crate::packet::HandshakeExtensionMessageFlags(0),
+            srt_flags: crate::packet::HandshakeExtensionMessageFlags::new(0),
             receiver_tsbpd_delay: Duration::from_millis(120),
             sender_tsbpd_delay: Duration::from_millis(120),
         }
@@ -1609,7 +1609,7 @@ mod tests {
         let group = GroupMembershipExtension {
             group_id: 7,
             group_type: GroupType::from_bits(0),
-            flags: GroupFlags(0),
+            flags: GroupFlags::new(0),
             weight: 0,
         };
         let contents = ConclusionExtensionContents::new(example_hs_msg(), None, Some(group));

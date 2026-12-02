@@ -235,7 +235,7 @@ fn tsduck_test_022_int_has_every_int_descriptor() {
                 assert_eq!(g.interactive_network_id, 0x1234);
             }
             AnyIntDescriptor::IpMacPlatformName(n) => {
-                assert_eq!(n.language_code.0, *b"foo");
+                assert_eq!(n.language_code.get(), *b"foo");
                 assert_eq!(n.text.raw(), b"Bar Text");
             }
             _ => {}

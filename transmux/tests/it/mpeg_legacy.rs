@@ -82,7 +82,7 @@ fn fmp4_mpeg2_video_config_and_dims() {
         .as_ref()
         .unwrap()
         .object_type_indication
-        .0;
+        .get();
     assert_eq!(oti, 0x61, "esds OTI == MPEG-2 Main Visual");
 
     // Dimensions must equal the value parsed from the in-band sequence header.
@@ -129,7 +129,7 @@ fn fmp4_mpeg_audio_config() {
         .as_ref()
         .unwrap()
         .object_type_indication
-        .0;
+        .get();
     assert_eq!(oti, 0x6B, "esds OTI == MPEG-1 Audio");
 
     // layer/rate/channels must match the parsed first frame header.

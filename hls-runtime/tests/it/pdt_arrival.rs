@@ -227,7 +227,10 @@ fn explicit_anchor_wins_over_arrival() {
     let clock = Arc::new(|| NOW_MS) as Arc<dyn Fn() -> i64 + Send + Sync>;
     let origin = origin_arrival(&trunk, clock);
     origin.set_init(vec![0xAAu8; 8]);
-    writer.note_segment_start(SegmentSeq::new(1), timed_metadata::MediaTime(0));
+    writer.note_segment_start(
+        SegmentSeq::new(1),
+        timed_metadata::MediaTime::from_90khz_ticks(0),
+    );
     seg(&writer, 1, 4.0, 0, false);
     let body = playlist_text(&origin);
     assert!(

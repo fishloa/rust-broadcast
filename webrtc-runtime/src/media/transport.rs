@@ -358,7 +358,7 @@ pub struct MediaTransportBounds {
     pub epoch: Instant,
     /// The cap on admitted remote ICE candidates.
     pub max_remote_candidates: usize,
-    /// The minimum between two consecutive [`MediaTransport::handle_timeout`] calls (see
+    /// The minimum between two consecutive [`MediaTransport::on_deadline`] calls (see
     /// [`MediaTransport::timer_floor`]).
     pub timer_floor: Duration,
 }
@@ -557,9 +557,15 @@ broadcast_core::impl_spec_display!(IceConnectionState);
 
 /// A gathered ICE candidate's marshalled attribute body.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct IceCandidate(pub alloc::string::String);
+pub struct IceCandidate(alloc::string::String);
 
 impl IceCandidate {
+    /// The candidate from its marshalled attribute body.
+    #[must_use]
+    pub const fn new(body: alloc::string::String) -> Self {
+        Self(body)
+    }
+
     /// The marshalled candidate string.
     pub fn as_str(&self) -> &str {
         &self.0
@@ -574,13 +580,13 @@ impl std::fmt::Display for IceCandidate {
 
 impl From<alloc::string::String> for IceCandidate {
     fn from(s: alloc::string::String) -> Self {
-        IceCandidate(s)
+        IceCandidate::new(s)
     }
 }
 
 impl From<&str> for IceCandidate {
     fn from(s: &str) -> Self {
-        IceCandidate(s.to_string())
+        IceCandidate::new(s.to_string())
     }
 }
 
@@ -648,7 +654,7 @@ pub enum MediaEvent {
         /// The decrypt/parse failure.
         reason: MediaError,
     },
-    /// [`MediaTransport::handle_timeout`]'s underlying ICE or DTLS timer
+    /// [`MediaTransport::on_deadline`]'s underlying ICE or DTLS timer
     /// drive returned an error (audit run-09 W20). Before this event
     /// existed these were silently discarded (`let _ =`), so a failed DTLS
     /// handshake (fatal alert, retransmit exhaustion) or an ICE agent error
@@ -660,7 +666,7 @@ pub enum MediaEvent {
 /// The ICE + DTLS-SRTP media transport for one peer connection.
 ///
 /// Owns no socket: [`Self::poll_transmit`] / [`Self::handle_datagram`] /
-/// [`Self::handle_timeout`] are the whole IO surface — see the `media`
+/// [`Self::on_deadline`] are the whole IO surface — see the `media`
 /// module doc for the push/pull shape and the demultiplexing rules applied
 /// in [`Self::handle_datagram`].
 pub struct MediaTransport {
@@ -751,15 +757,15 @@ pub struct MediaTransport {
     /// exhaust the budget before the real peer's peer-reflexive address ever
     /// arrives (audit 20 finding 11).
     known_remote_addrs: HashSet<SocketAddr>,
-    /// Test-only injection: if `Some`, the next [`Self::handle_timeout`] emits
+    /// Test-only injection: if `Some`, the next [`Self::on_deadline`] emits
     /// this as a [`MediaEvent::TimerError`] (instead of any real timer drive).
     /// Lets an integration test drive the caller's fatal-timer-error handling
     /// without staging an internal ICE/DTLS timer failure.
     #[cfg(feature = "test-seams")]
     pending_timer_error: Option<MediaError>,
-    /// Test-only: when set, [`Self::poll_timeout`] reports an always-overdue
+    /// Test-only: when set, [`Self::next_deadline`] reports an always-overdue
     /// deadline (a stuck transport whose timer is perpetually due) while
-    /// [`Self::handle_timeout`] does nothing — the state the WHEP fairness
+    /// [`Self::on_deadline`] does nothing — the state the WHEP fairness
     /// test uses to prove a stuck deadline cannot starve the silence reap.
     #[cfg(feature = "test-seams")]
     stuck_timer: bool,
@@ -784,7 +790,7 @@ impl MediaTransport {
     /// `now` is the caller's clock reading at construction: every internal
     /// timer (ICE agent, STUN gatherer) is scheduled from it, and the
     /// transport never reads the wall clock itself. Schedule
-    /// [`Self::handle_timeout`] at [`Self::poll_timeout`], never on a fixed
+    /// [`Self::on_deadline`] at [`Self::next_deadline`], never on a fixed
     /// tick.
     ///
     /// Generates a fresh self-signed DTLS certificate — WebRTC authenticates
@@ -1107,11 +1113,11 @@ impl MediaTransport {
     /// The transport is left unchanged on error.
     pub fn restart_ice(
         &mut self,
-        now: stage::Instant,
         local_ufrag: &str,
         local_pwd: &str,
         remote_ufrag: &str,
         remote_pwd: &str,
+        now: stage::Instant,
     ) -> Result<(), Error> {
         let now = instant_at(self.epoch, now);
         if remote_ufrag.is_empty() || remote_pwd.is_empty() {
@@ -1175,7 +1181,7 @@ impl MediaTransport {
     /// failure, a fatal alert) was silently discarded (`let _ =`), so the
     /// caller never learned anything had gone wrong — it just saw silence
     /// (audit run-09 W20).
-    pub fn handle_timeout(&mut self, now: stage::Instant) -> Vec<MediaEvent> {
+    pub fn on_deadline(&mut self, now: stage::Instant) -> Vec<MediaEvent> {
         let now = instant_at(self.epoch, now);
         let mut events = Vec::new();
         // Test-only injection: a staged timer error takes the place of a real
@@ -1207,13 +1213,13 @@ impl MediaTransport {
         events
     }
 
-    /// Earliest instant at which [`Self::handle_timeout`] has work: the
+    /// Earliest instant at which [`Self::on_deadline`] has work: the
     /// minimum over the ICE agent, every DTLS association, the STUN gatherer
     /// and the retired-key purge. `None` when nothing is scheduled.
     ///
     /// Takes `&mut self` (a `&self` aggregate is impossible): the upstream
     /// `rtc-ice`/`rtc-stun` `Protocol::poll_timeout` takes `&mut self`.
-    pub fn poll_timeout(&mut self) -> Option<Instant> {
+    pub fn next_deadline(&mut self) -> Option<Instant> {
         fn earliest(a: Option<Instant>, b: Option<Instant>) -> Option<Instant> {
             match (a, b) {
                 (Some(a), Some(b)) => Some(a.min(b)),
@@ -1261,17 +1267,17 @@ impl MediaTransport {
     }
 
     /// The caller's [`stage::Instant`] for an `Instant` read on this transport's own clock (a deadline
-    /// [`Self::poll_timeout`] reported, or a caller's own starting instant), on the same epoch
+    /// [`Self::next_deadline`] reported, or a caller's own starting instant), on the same epoch
     /// [`Self::now_at`] uses.
     #[must_use]
     pub fn stamp_of(&self, at: Instant) -> stage::Instant {
         stamp_at(self.epoch, at)
     }
 
-    /// The minimum time between two consecutive [`Self::handle_timeout`]
+    /// The minimum time between two consecutive [`Self::on_deadline`]
     /// calls this transport asks a driver for. A transport whose
-    /// [`Self::poll_timeout`] keeps naming an instant at or before now (an
-    /// ICE/DTLS error state) would otherwise fire `handle_timeout`
+    /// [`Self::next_deadline`] keeps naming an instant at or before now (an
+    /// ICE/DTLS error state) would otherwise fire `on_deadline`
     /// back-to-back and spin a core; an overdue deadline still fires
     /// immediately on the *first* call, only the *next* is floored.
     #[must_use]
@@ -1315,9 +1321,9 @@ impl MediaTransport {
     }
 
     /// Stage a [`MediaEvent::TimerError`] to be emitted by the next
-    /// [`Self::handle_timeout`] (single-fire), in place of a real ICE/DTLS
-    /// timer failure. While a staged error is pending, [`Self::poll_timeout`]
-    /// reports an immediate deadline, so a caller driving off `poll_timeout`
+    /// [`Self::on_deadline`] (single-fire), in place of a real ICE/DTLS
+    /// timer failure. While a staged error is pending, [`Self::next_deadline`]
+    /// reports an immediate deadline, so a caller driving off `next_deadline`
     /// reaches the error on its very next timer wake. `#[doc(hidden)]`: a test
     /// seam — a real internal timer failure is not something a caller can
     /// stage through the public API.
@@ -1327,8 +1333,8 @@ impl MediaTransport {
         self.pending_timer_error = Some(err.into());
     }
 
-    /// Stage a perpetually-overdue transport timer (test seam): `poll_timeout`
-    /// reports an immediate deadline and `handle_timeout` is a no-op — the
+    /// Stage a perpetually-overdue transport timer (test seam): `next_deadline`
+    /// reports an immediate deadline and `on_deadline` is a no-op — the
     /// "stuck transport deadline" the WHEP fairness test needs to prove an
     /// always-ready timer arm cannot starve the silence reap. `#[doc(hidden)]`.
     #[doc(hidden)]
@@ -1342,9 +1348,9 @@ impl MediaTransport {
     /// events it produced.
     pub fn handle_datagram(
         &mut self,
-        now: stage::Instant,
         peer: SocketAddr,
         data: &[u8],
+        now: stage::Instant,
     ) -> Result<Vec<MediaEvent>, Error> {
         let now = instant_at(self.epoch, now);
         let mut events = Vec::new();
@@ -1413,7 +1419,9 @@ impl MediaTransport {
                 .handle_datagram(now, self.local_addr, data)?;
             if let Some(mapped) = srflx {
                 let candidate = self.add_server_reflexive_candidate(mapped, peer)?;
-                events.push(MediaEvent::LocalCandidateGathered(IceCandidate(candidate)));
+                events.push(MediaEvent::LocalCandidateGathered(IceCandidate::new(
+                    candidate,
+                )));
             }
             return Ok(());
         }
@@ -1823,7 +1831,7 @@ impl MediaTransport {
     /// renegotiation, same association) — that this method does **not**
     /// use: `rtc-dtls` 0.20.0 — checked directly, both `endpoint.rs`'s
     /// public surface (`connect`/`stop`/`close`/`read`/`write`/
-    /// `handle_timeout`/`poll_timeout`, nothing else) and `conn/mod.rs`
+    /// `on_deadline`/`next_deadline`, nothing else) and `conn/mod.rs`
     /// (whose only reference to rehandshaking is a comment citing RFC 6347
     /// §4.1.0's record-sequence-number-overflow rule, implementing only its
     /// "abandon" branch, never its "rehandshake" one) — exposes no API for
@@ -2084,7 +2092,7 @@ mod tests {
             },
         )
         .expect("Passive role must build");
-        let due = mt.poll_timeout().expect("ICE schedules a timer");
+        let due = mt.next_deadline().expect("ICE schedules a timer");
         assert!(
             due < Instant::now(),
             "{due:?} is not from the caller's epoch"
@@ -2165,7 +2173,7 @@ mod tests {
         cfg.stun_server = Some("127.0.0.1:3478".parse().unwrap());
         let mut mt = MediaTransport::new(cfg, t0, test_bounds()).unwrap();
         let d = mt
-            .poll_timeout()
+            .next_deadline()
             .expect("ICE connectivity checks and the STUN gatherer have timers");
         assert!(
             d >= mt.now_at(t0),
@@ -2186,14 +2194,14 @@ mod tests {
         let mut mt = MediaTransport::new(cfg, t0, test_bounds()).unwrap();
         let mut last = mt.now_at(t0);
         for _ in 0..6 {
-            let Some(d) = mt.poll_timeout() else { return };
+            let Some(d) = mt.next_deadline() else { return };
             assert!(d >= last, "deadline went backwards");
-            let _ = mt.handle_timeout(mt.stamp_of(d));
+            let _ = mt.on_deadline(mt.stamp_of(d));
             while mt.poll_transmit().is_some() {}
-            let next = mt.poll_timeout();
+            let next = mt.next_deadline();
             assert!(
                 next.is_none_or(|n| n > d),
-                "handle_timeout({d:?}) left a deadline that is not in the future: {next:?}"
+                "on_deadline({d:?}) left a deadline that is not in the future: {next:?}"
             );
             last = d;
         }
@@ -2331,7 +2339,7 @@ mod tests {
     #[test]
     fn ice_candidate_as_str_and_display_are_the_marshalled_line() {
         let line = "0 1 udp 2130706431 127.0.0.1 54321 typ host";
-        let candidate = IceCandidate(line.to_string());
+        let candidate = IceCandidate::new(line.to_string());
         assert_eq!(candidate.as_str(), line);
         assert_eq!(candidate.to_string(), line);
         assert_eq!(IceCandidate::from(line).as_str(), line);
@@ -3126,7 +3134,7 @@ mod tests {
         assert_eq!(mt.read_rtp_count, 0);
         let now = test_now();
         let events = mt
-            .handle_datagram(now, peer, &ciphertext)
+            .handle_datagram(peer, &ciphertext, now)
             .expect("handle_datagram");
         assert_eq!(
             events.len(),
@@ -3154,7 +3162,7 @@ mod tests {
             .to_vec();
 
         let events = mt
-            .handle_datagram(test_now(), peer, &ciphertext)
+            .handle_datagram(peer, &ciphertext, test_now())
             .expect("handle_datagram");
         match &events[..] {
             [MediaEvent::Rtp(rtp)] => {
@@ -3191,7 +3199,7 @@ mod tests {
         let mut forger = other_srtp_context();
         let forged = forger.encrypt_rtcp(&PLI).unwrap().to_vec();
         let events = mt
-            .handle_datagram(test_now(), peer, &forged)
+            .handle_datagram(peer, &forged, test_now())
             .expect("an authentication failure is an event, not Err");
         assert!(
             matches!(&events[..], [MediaEvent::AuthFailure { is_rtcp: true, .. }]),
@@ -3201,7 +3209,7 @@ mod tests {
         let mut oracle = b3_srtp_context();
         let genuine = oracle.encrypt_rtcp(&PLI).unwrap().to_vec();
         let events = mt
-            .handle_datagram(test_now(), peer, &genuine)
+            .handle_datagram(peer, &genuine, test_now())
             .expect("an authenticated feedback packet is not an error");
         match &events[..] {
             [MediaEvent::Rtcp(compound)] => {
@@ -3249,7 +3257,7 @@ mod tests {
         let genuine = oracle.encrypt_rtcp(&SR_THEN_PLI).unwrap().to_vec();
 
         let events = mt
-            .handle_datagram(test_now(), peer, &genuine)
+            .handle_datagram(peer, &genuine, test_now())
             .expect("SR + unrecognized feedback must decrypt");
         let compound = match &events[..] {
             [MediaEvent::Rtcp(cp)] => cp,
@@ -3293,7 +3301,7 @@ mod tests {
         let genuine = oracle.encrypt_rtcp(&LONE_SDES).unwrap().to_vec();
 
         let events = mt
-            .handle_datagram(test_now(), peer, &genuine)
+            .handle_datagram(peer, &genuine, test_now())
             .expect("an authenticated-but-malformed packet is not an error");
         assert!(
             matches!(&events[..], [MediaEvent::RtcpUnsupported(_)]),
@@ -3349,7 +3357,7 @@ mod tests {
             .unwrap()
             .to_vec();
         let events = mt
-            .handle_datagram(test_now(), peer, &packet)
+            .handle_datagram(peer, &packet, test_now())
             .expect("the untouched association keeps decrypting after a refused rekey");
         assert_eq!(events.len(), 1, "expected the RTP packet to still decrypt");
     }
@@ -3416,7 +3424,7 @@ mod tests {
 
         // Part 1: within the retention window, the retired key recovers it.
         let events = mt
-            .handle_datagram(t0, peer, &reordered_packet)
+            .handle_datagram(peer, &reordered_packet, t0)
             .expect("handle_datagram within retention window");
         assert_eq!(events.len(), 1, "the reordered packet must still decrypt");
         match &events[0] {
@@ -3425,7 +3433,7 @@ mod tests {
         }
 
         // Part 2: once RETIRED_KEY_RETENTION has elapsed, the key is
-        // purged (via `handle_timeout`) and the same key material can no
+        // purged (via `on_deadline`) and the same key material can no
         // longer decrypt anything — a *different* reordered packet (a
         // fresh sequence number, so this isn't a replay-window rejection
         // masquerading as "no key") is now dropped silently, same as the
@@ -3433,7 +3441,7 @@ mod tests {
         let t1 = t0
             .checked_add(RETIRED_KEY_RETENTION + Duration::from_secs(1))
             .expect("a representable test deadline");
-        mt.handle_timeout(t1);
+        mt.on_deadline(t1);
         assert!(
             mt.retired_srtp_read.is_none(),
             "the retired key must be purged after MSL"
@@ -3444,7 +3452,7 @@ mod tests {
             .unwrap()
             .to_vec();
         let events_after_expiry = mt
-            .handle_datagram(t1, peer, &another_reordered_packet)
+            .handle_datagram(peer, &another_reordered_packet, t1)
             .expect("handle_datagram after retention expiry");
         assert!(
             events_after_expiry.is_empty(),
@@ -3480,7 +3488,7 @@ mod tests {
             .to_vec();
 
         let events = mt
-            .handle_datagram(test_now(), peer, &old_keyed_packet)
+            .handle_datagram(peer, &old_keyed_packet, test_now())
             .expect("must recover via the retired context, not error out");
         assert_eq!(events.len(), 1);
         match &events[0] {
@@ -3616,8 +3624,8 @@ mod tests {
     /// ClientHello, reused by the address-gate test.
     ///
     /// No sleeping: when a round makes no progress the virtual clock jumps to
-    /// the earlier of the two transports' `poll_timeout` deadlines and runs
-    /// `handle_timeout` there.
+    /// the earlier of the two transports' `next_deadline` deadlines and runs
+    /// `on_deadline` there.
     fn pump_until_both_complete(pair: &mut LoopbackPair, budget: Duration) -> Vec<Vec<u8>> {
         let t0 = test_now();
         let mut now = t0;
@@ -3631,7 +3639,7 @@ mod tests {
                 }
                 for event in pair
                     .b
-                    .handle_datagram(now, pair.a_addr, &dgram.bytes)
+                    .handle_datagram(pair.a_addr, &dgram.bytes, now)
                     .expect("B feed")
                 {
                     if matches!(event, MediaEvent::DtlsHandshakeComplete) {
@@ -3643,7 +3651,7 @@ mod tests {
             while let Some(dgram) = pair.b.poll_transmit() {
                 for event in pair
                     .a
-                    .handle_datagram(now, pair.b_addr, &dgram.bytes)
+                    .handle_datagram(pair.b_addr, &dgram.bytes, now)
                     .expect("A feed")
                 {
                     if matches!(event, MediaEvent::DtlsHandshakeComplete) {
@@ -3657,7 +3665,7 @@ mod tests {
                 // Nothing in flight: jump the virtual clock to whichever
                 // transport is due next (at least 1 ms ahead, so the loop
                 // always advances).
-                let (Some(a_next), Some(b_next)) = (pair.a.poll_timeout(), pair.b.poll_timeout())
+                let (Some(a_next), Some(b_next)) = (pair.a.next_deadline(), pair.b.next_deadline())
                 else {
                     break;
                 };
@@ -3667,8 +3675,8 @@ mod tests {
                     .stamp_of(next)
                     .checked_add(Duration::from_millis(1))
                     .map_or_else(|| pair.a.stamp_of(next), |plus| plus.max(now));
-                pair.a.handle_timeout(now);
-                pair.b.handle_timeout(now);
+                pair.a.on_deadline(now);
+                pair.b.on_deadline(now);
             }
         }
         assert!(
@@ -3691,12 +3699,12 @@ mod tests {
             while let Some(d) = pair.a.poll_transmit() {
                 b_events.extend(
                     pair.b
-                        .handle_datagram(now, pair.a_addr, &d.bytes)
+                        .handle_datagram(pair.a_addr, &d.bytes, now)
                         .expect("a peer's close_notify is not an error"),
                 );
             }
             while let Some(d) = pair.b.poll_transmit() {
-                if let Ok(events) = pair.a.handle_datagram(now, pair.b_addr, &d.bytes) {
+                if let Ok(events) = pair.a.handle_datagram(pair.b_addr, &d.bytes, now) {
                     a_events.extend(events);
                 }
             }
@@ -3731,7 +3739,7 @@ mod tests {
         let protected = pair.a.encrypt_rtp(&rtp_test_packet(7)).unwrap();
         let events = pair
             .b
-            .handle_datagram(test_now(), pair.a_addr, &protected)
+            .handle_datagram(pair.a_addr, &protected, test_now())
             .unwrap();
         assert!(
             matches!(&events[..], [MediaEvent::Rtp(rtp)] if rtp.sequence_number == 7),
@@ -3741,7 +3749,7 @@ mod tests {
         let protected = pair.b.encrypt_rtp(&rtp_test_packet(8)).unwrap();
         let events = pair
             .a
-            .handle_datagram(test_now(), pair.b_addr, &protected)
+            .handle_datagram(pair.b_addr, &protected, test_now())
             .unwrap();
         assert!(
             matches!(&events[..], [MediaEvent::Rtp(rtp)] if rtp.sequence_number == 8),
@@ -3762,8 +3770,8 @@ mod tests {
         let t0 = test_now();
         let (a_u, a_p) = ("newa0ufrag", "newa-ice-password-0000000");
         let (b_u, b_p) = ("newb0ufrag", "newb-ice-password-0000000");
-        pair.a.restart_ice(t0, a_u, a_p, b_u, b_p).unwrap();
-        pair.b.restart_ice(t0, b_u, b_p, a_u, a_p).unwrap();
+        pair.a.restart_ice(a_u, a_p, b_u, b_p, t0).unwrap();
+        pair.b.restart_ice(b_u, b_p, a_u, a_p, t0).unwrap();
         assert_eq!(
             pair.a.remote_candidate_count, 0,
             "the remote budget restarts"
@@ -3781,7 +3789,7 @@ mod tests {
         while now.saturating_duration_since(t0) <= Duration::from_secs(8) && !(a_ice && b_ice) {
             let mut progressed = false;
             while let Some(d) = pair.a.poll_transmit() {
-                for e in pair.b.handle_datagram(now, pair.a_addr, &d.bytes).unwrap() {
+                for e in pair.b.handle_datagram(pair.a_addr, &d.bytes, now).unwrap() {
                     assert!(
                         !matches!(e, MediaEvent::DtlsHandshakeComplete),
                         "no new handshake"
@@ -3791,7 +3799,7 @@ mod tests {
                 progressed = true;
             }
             while let Some(d) = pair.b.poll_transmit() {
-                for e in pair.a.handle_datagram(now, pair.b_addr, &d.bytes).unwrap() {
+                for e in pair.a.handle_datagram(pair.b_addr, &d.bytes, now).unwrap() {
                     assert!(
                         !matches!(e, MediaEvent::DtlsHandshakeComplete),
                         "no new handshake"
@@ -3801,7 +3809,7 @@ mod tests {
                 progressed = true;
             }
             if !(progressed || a_ice && b_ice) {
-                let (Some(a_next), Some(b_next)) = (pair.a.poll_timeout(), pair.b.poll_timeout())
+                let (Some(a_next), Some(b_next)) = (pair.a.next_deadline(), pair.b.next_deadline())
                 else {
                     panic!("a pending timer while checking");
                 };
@@ -3813,12 +3821,12 @@ mod tests {
                 now = next;
                 a_ice |= pair
                     .a
-                    .handle_timeout(now)
+                    .on_deadline(now)
                     .iter()
                     .any(|e| matches!(e, MediaEvent::IceStateChanged(s) if *s == IceConnectionState::Connected));
                 b_ice |= pair
                     .b
-                    .handle_timeout(now)
+                    .on_deadline(now)
                     .iter()
                     .any(|e| matches!(e, MediaEvent::IceStateChanged(s) if *s == IceConnectionState::Connected));
             }
@@ -3830,19 +3838,19 @@ mod tests {
 
         // The pre-restart ciphertext still decrypts (same SRTP session), and
         // fresh media flows both ways.
-        let events = pair.b.handle_datagram(now, pair.a_addr, &before).unwrap();
+        let events = pair.b.handle_datagram(pair.a_addr, &before, now).unwrap();
         assert!(
             matches!(&events[..], [MediaEvent::Rtp(r)] if r.sequence_number == 1),
             "{events:?}"
         );
         let p = pair.a.encrypt_rtp(&rtp_test_packet(2)).unwrap();
-        let events = pair.b.handle_datagram(now, pair.a_addr, &p).unwrap();
+        let events = pair.b.handle_datagram(pair.a_addr, &p, now).unwrap();
         assert!(
             matches!(&events[..], [MediaEvent::Rtp(r)] if r.sequence_number == 2),
             "{events:?}"
         );
         let p = pair.b.encrypt_rtp(&rtp_test_packet(3)).unwrap();
-        let events = pair.a.handle_datagram(now, pair.b_addr, &p).unwrap();
+        let events = pair.a.handle_datagram(pair.b_addr, &p, now).unwrap();
         assert!(
             matches!(&events[..], [MediaEvent::Rtp(r)] if r.sequence_number == 3),
             "{events:?}"
@@ -3850,11 +3858,11 @@ mod tests {
 
         // Credentials too short for RFC 8445 §5.4 are refused, state intact.
         assert!(matches!(
-            pair.a.restart_ice(now, "x", "y", b_u, b_p),
+            pair.a.restart_ice("x", "y", b_u, b_p, now),
             Err(Error::Media(MediaError::Other(_)))
         ));
         assert!(matches!(
-            pair.a.restart_ice(now, a_u, a_p, "", b_p),
+            pair.a.restart_ice(a_u, a_p, "", b_p, now),
             Err(Error::Media(MediaError::Other(_)))
         ));
     }
@@ -3882,7 +3890,7 @@ mod tests {
         let (new_ufrag, new_pwd) = ("restart0ufrag", "restart-ice-password-00000");
         for (peer_ufrag, peer_pwd) in [("", new_pwd), (new_ufrag, "")] {
             let result =
-                transport.restart_ice(test_now(), new_ufrag, new_pwd, peer_ufrag, peer_pwd);
+                transport.restart_ice(new_ufrag, new_pwd, peer_ufrag, peer_pwd, test_now());
             assert!(
                 matches!(result, Err(Error::Media(MediaError::Other(_)))),
                 "({peer_ufrag:?}, {peer_pwd:?}) must be refused: {result:?}"
@@ -3911,7 +3919,7 @@ mod tests {
         // pair's produces no event, and nothing is ever sent back to it.
         let events = pair
             .a
-            .handle_datagram(test_now(), intruder_addr, &a_dtls_datagrams[0])
+            .handle_datagram(intruder_addr, &a_dtls_datagrams[0], test_now())
             .unwrap();
         assert!(
             events.is_empty(),
@@ -3928,7 +3936,7 @@ mod tests {
         let protected = pair.b.encrypt_rtp(&rtp_test_packet(9)).unwrap();
         let events = pair
             .a
-            .handle_datagram(test_now(), pair.b_addr, &protected)
+            .handle_datagram(pair.b_addr, &protected, test_now())
             .unwrap();
         assert!(
             matches!(&events[..], [MediaEvent::Rtp(rtp)] if rtp.sequence_number == 9),
@@ -3941,7 +3949,7 @@ mod tests {
             MediaTransport::new(test_config(SetupRole::Passive), test_now(), test_bounds())
                 .unwrap();
         let events = fresh
-            .handle_datagram(test_now(), pair.b_addr, &a_dtls_datagrams[0])
+            .handle_datagram(pair.b_addr, &a_dtls_datagrams[0], test_now())
             .unwrap();
         assert!(events.is_empty());
         while let Some(dgram) = fresh.poll_transmit() {
@@ -4060,7 +4068,7 @@ mod tests {
                 if dgram.peer != d_addr {
                     continue;
                 }
-                match second.handle_datagram(now, a_addr, &dgram.bytes) {
+                match second.handle_datagram(a_addr, &dgram.bytes, now) {
                     Ok(events) => {
                         second_done |= events
                             .iter()
@@ -4071,7 +4079,7 @@ mod tests {
                 progressed = true;
             }
             while let Some(dgram) = second.poll_transmit() {
-                match pair.a.handle_datagram(now, d_addr, &dgram.bytes) {
+                match pair.a.handle_datagram(d_addr, &dgram.bytes, now) {
                     Ok(_) => {}
                     Err(e) => {
                         guard_error = Some(e);
@@ -4084,7 +4092,7 @@ mod tests {
                 break;
             }
             if !progressed {
-                let (Some(a_next), Some(d_next)) = (pair.a.poll_timeout(), second.poll_timeout())
+                let (Some(a_next), Some(d_next)) = (pair.a.next_deadline(), second.next_deadline())
                 else {
                     break;
                 };
@@ -4094,8 +4102,8 @@ mod tests {
                     .stamp_of(next)
                     .checked_add(Duration::from_millis(1))
                     .map_or_else(|| pair.a.stamp_of(next), |plus| plus.max(now));
-                pair.a.handle_timeout(now);
-                second.handle_timeout(now);
+                pair.a.on_deadline(now);
+                second.on_deadline(now);
             }
         }
 
@@ -4114,7 +4122,7 @@ mod tests {
         let protected = pair.b.encrypt_rtp(&rtp_test_packet(12)).unwrap();
         let events = pair
             .a
-            .handle_datagram(test_now(), b_addr, &protected)
+            .handle_datagram(b_addr, &protected, test_now())
             .unwrap();
         assert!(
             matches!(&events[..], [MediaEvent::Rtp(rtp)] if rtp.sequence_number == 12),
@@ -4262,7 +4270,7 @@ mod tests {
         for _ in 0..10 {
             let new_source_addr = reserve_loopback_addr();
             pair.b
-                .handle_datagram(test_now(), new_source_addr, &new_source_request)
+                .handle_datagram(new_source_addr, &new_source_request, test_now())
                 .expect("a capped-and-dropped datagram must not error");
         }
 
@@ -4287,7 +4295,7 @@ mod tests {
         let protected = pair.a.encrypt_rtp(&rtp_test_packet(42)).unwrap();
         let events = pair
             .b
-            .handle_datagram(test_now(), pair.a_addr, &protected)
+            .handle_datagram(pair.a_addr, &protected, test_now())
             .unwrap();
         assert!(
             matches!(&events[..], [MediaEvent::Rtp(rtp)] if rtp.sequence_number == 42),
@@ -4336,10 +4344,10 @@ mod tests {
         for _ in 0..small_cap {
             let _ = pair
                 .b
-                .handle_datagram(test_now(), reserve_loopback_addr(), &bare);
+                .handle_datagram(reserve_loopback_addr(), &bare, test_now());
             let _ = pair
                 .b
-                .handle_datagram(test_now(), reserve_loopback_addr(), &spoofed);
+                .handle_datagram(reserve_loopback_addr(), &spoofed, test_now());
         }
         assert_eq!(
             pair.b.known_remote_addrs.len(),
@@ -4354,7 +4362,7 @@ mod tests {
         );
         let new_peer_addr = reserve_loopback_addr();
         pair.b
-            .handle_datagram(test_now(), new_peer_addr, &genuine)
+            .handle_datagram(new_peer_addr, &genuine, test_now())
             .expect("the peer's authenticated check must be accepted");
         assert!(
             pair.b.known_remote_addrs.contains(&new_peer_addr),

@@ -108,8 +108,14 @@ fn anchor_and_starts_present_pdt_on_every_segment() {
     });
     let origin = origin(&trunk);
     origin.set_init(vec![0xAAu8; 8]);
-    writer.note_segment_start(SegmentSeq::new(1), timed_metadata::MediaTime(0));
-    writer.note_segment_start(SegmentSeq::new(2), timed_metadata::MediaTime(4_000_000));
+    writer.note_segment_start(
+        SegmentSeq::new(1),
+        timed_metadata::MediaTime::from_90khz_ticks(0),
+    );
+    writer.note_segment_start(
+        SegmentSeq::new(2),
+        timed_metadata::MediaTime::from_90khz_ticks(4_000_000),
+    );
     seg(&writer, 1, 4.0, false);
     seg(&writer, 2, 4.0, false);
     let body = playlist_text(&origin);
@@ -134,8 +140,14 @@ fn open_segment_pdt_precedes_first_part() {
     });
     let origin = origin(&trunk);
     origin.set_init(vec![0xAAu8; 8]);
-    writer.note_segment_start(SegmentSeq::new(1), timed_metadata::MediaTime(0));
-    writer.note_segment_start(SegmentSeq::new(2), timed_metadata::MediaTime(4_000_000));
+    writer.note_segment_start(
+        SegmentSeq::new(1),
+        timed_metadata::MediaTime::from_90khz_ticks(0),
+    );
+    writer.note_segment_start(
+        SegmentSeq::new(2),
+        timed_metadata::MediaTime::from_90khz_ticks(4_000_000),
+    );
     seg(&writer, 1, 4.0, false);
     part(&writer, 2, 0);
     let body = playlist_text(&origin);
@@ -152,8 +164,14 @@ fn anchor_absent_no_pdt_anywhere() {
     let (trunk, writer) = trunk_with();
     let origin = origin(&trunk);
     origin.set_init(vec![0xAAu8; 8]);
-    writer.note_segment_start(SegmentSeq::new(1), timed_metadata::MediaTime(0));
-    writer.note_segment_start(SegmentSeq::new(2), timed_metadata::MediaTime(4_000_000));
+    writer.note_segment_start(
+        SegmentSeq::new(1),
+        timed_metadata::MediaTime::from_90khz_ticks(0),
+    );
+    writer.note_segment_start(
+        SegmentSeq::new(2),
+        timed_metadata::MediaTime::from_90khz_ticks(4_000_000),
+    );
     seg(&writer, 1, 4.0, false);
     seg(&writer, 2, 4.0, false);
     let body = playlist_text(&origin);
@@ -169,7 +187,10 @@ fn anchor_present_one_unknown_start_others_have_pdt() {
     });
     let origin = origin(&trunk);
     origin.set_init(vec![0xAAu8; 8]);
-    writer.note_segment_start(SegmentSeq::new(1), timed_metadata::MediaTime(0));
+    writer.note_segment_start(
+        SegmentSeq::new(1),
+        timed_metadata::MediaTime::from_90khz_ticks(0),
+    );
     // seq 2 unknown
     seg(&writer, 1, 4.0, false);
     seg(&writer, 2, 4.0, false);
@@ -294,8 +315,14 @@ fn parse_serialize_byte_stability_of_origin_output() {
     });
     let origin = origin(&trunk);
     origin.set_init(vec![0xAAu8; 8]);
-    writer.note_segment_start(SegmentSeq::new(1), timed_metadata::MediaTime(0));
-    writer.note_segment_start(SegmentSeq::new(2), timed_metadata::MediaTime(4_000_000));
+    writer.note_segment_start(
+        SegmentSeq::new(1),
+        timed_metadata::MediaTime::from_90khz_ticks(0),
+    );
+    writer.note_segment_start(
+        SegmentSeq::new(2),
+        timed_metadata::MediaTime::from_90khz_ticks(4_000_000),
+    );
     seg(&writer, 1, 4.0, false);
     seg(&writer, 2, 4.0, false);
     let body = playlist_text(&origin);
@@ -333,7 +360,10 @@ fn pdt_survives_a_window_larger_than_the_event_capacity() {
     origin.set_init(vec![0xAAu8; 8]);
     for n in 1..=4u32 {
         let start = u64::from(n - 1) * SEGMENT_PERIOD_90K;
-        writer.note_segment_start(SegmentSeq::new(n), timed_metadata::MediaTime(start));
+        writer.note_segment_start(
+            SegmentSeq::new(n),
+            timed_metadata::MediaTime::from_90khz_ticks(start),
+        );
         seg(&writer, n, 4.0, false);
         let _ = playlist_text(&origin);
     }

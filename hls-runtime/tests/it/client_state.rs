@@ -1019,7 +1019,7 @@ fn a_failed_segment_under_endlist_defers_end_of_stream_until_it_is_delivered() {
             OPAQUE,
         )
         .unwrap();
-    client.on_error(Some(ResourceId::Segment {
+    client.on_abandoned(Some(ResourceId::Segment {
         msn: broadcast_hls::MediaSequence::new(1),
     }));
     assert!(
@@ -1071,7 +1071,7 @@ const SEGMENT_CLOSED_WITHOUT_PARTS: &str = "#EXTM3U\n#EXT-X-VERSION:9\n#EXT-X-TA
 #EXT-X-PART-INF:PART-TARGET=0.5\n#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES,PART-HOLD-BACK=1.5\n\
 #EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:1.0,\nseg0.m4s\n";
 
-/// A part whose fetch failed (`on_error`) while its segment was open is
+/// A part whose fetch failed (`on_abandoned`) while its segment was open is
 /// silently abandoned once the segment closes without listing parts: the
 /// segment is marked delivered because *another* part of it arrived.
 #[test]
@@ -1104,7 +1104,7 @@ fn a_failed_part_is_retried_when_its_segment_closes_without_parts() {
         .filter(|o| matches!(o, Output::Samples { .. }))
         .count();
     assert!(samples > 0, "part 0 must have been delivered");
-    client.on_error(Some(ResourceId::Part {
+    client.on_abandoned(Some(ResourceId::Part {
         msn: broadcast_hls::MediaSequence::new(0),
         part: PartIndex::new(1),
     }));
@@ -1256,7 +1256,7 @@ fn a_re_requested_byterange_segment_asks_for_its_own_bytes() {
     };
     assert_eq!(range_of(&first, id), Some(Some(span(1000, 1000))));
 
-    client.on_error(Some(id));
+    client.on_abandoned(Some(id));
     client.on_playlist(BYTERANGE_VOD.as_bytes()).unwrap();
     let second = drain(&mut client);
     assert_eq!(

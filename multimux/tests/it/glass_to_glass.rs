@@ -99,8 +99,8 @@ fn dummy_avc_config() -> AVCConfigurationBox {
         profile_compatibility: 0,
         level_indication: 30,
         length_size_minus_one: 3,
-        sps: vec![AvcSps(vec![0x67, 66, 0, 30, 0x00])],
-        pps: vec![AvcPps(vec![0x68, 0xCE, 0x3C, 0x80])],
+        sps: vec![AvcSps::new(vec![0x67, 66, 0, 30, 0x00])],
+        pps: vec![AvcPps::new(vec![0x68, 0xCE, 0x3C, 0x80])],
         chroma_format: None,
         bit_depth_luma_minus8: None,
         bit_depth_chroma_minus8: None,
@@ -181,7 +181,7 @@ async fn start_ll_origin() -> (
     // blocks waiting for a program that is already there, and this test
     // fails on its 25s hang guard rather than on anything it means to
     // assert.
-    store.publish_new_program(ProgramId(0));
+    store.publish_new_program(ProgramId::new(0));
     let mut streams = HashMap::new();
     streams.insert(
         "live".to_string(),
@@ -211,7 +211,7 @@ async fn start_ll_origin() -> (
 /// `transmux::ll_hls::LlHlsSegmenter`, real-time-paced at [`FPS`] frames/sec
 /// — a live-shaped producer, not a batch dump.
 async fn run_live_producer(store: Arc<RouteHandle>) {
-    let program = ProgramId(0);
+    let program = ProgramId::new(0);
     let mut seg = LlHlsSegmenter::with_part_target(
         vec![video_track()],
         MOVIE_TIMESCALE,

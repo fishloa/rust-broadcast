@@ -16,7 +16,7 @@ fuzz_target!(|data: &[u8]| {
     // Construct the control word
     let mut cw_array = [0u8; 8];
     cw_array.copy_from_slice(cw_bytes);
-    let cw = dvb_csa::ControlWord(cw_array);
+    let cw = dvb_csa::ControlWord::from_bytes(cw_array);
 
     // Scramble the payload (requires mutable copy)
     let mut scrambled = payload.to_vec();

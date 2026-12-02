@@ -200,7 +200,7 @@ async fn viewer(
             }
         }
         let wake = media
-            .poll_timeout()
+            .next_deadline()
             .map_or_else(
                 || tokio::time::Instant::now() + Duration::from_millis(50),
                 tokio::time::Instant::from_std,
@@ -208,7 +208,7 @@ async fn viewer(
             .min(tokio::time::Instant::now() + Duration::from_millis(100));
         let events = tokio::select! {
             received = socket.recv_from(&mut buf) => match received {
-                Ok((n, peer)) => match media.handle_datagram(transport_now(&media), peer, &buf[..n]) {
+                Ok((n, peer)) => match media.handle_datagram(peer, &buf[..n], transport_now(&media)) {
                     Ok(events) => events,
                     Err(e) => {
                         result.error = Some(format!("datagram: {e}"));
@@ -220,7 +220,7 @@ async fn viewer(
                     return result;
                 }
             },
-            () = tokio::time::sleep_until(wake) => media.handle_timeout(transport_now(&media)),
+            () = tokio::time::sleep_until(wake) => media.on_deadline(transport_now(&media)),
         };
         for event in events {
             match event {

@@ -224,7 +224,7 @@ impl<'a> Parse<'a> for AtscCaptionServiceDescriptor {
                 let mut language_bytes = [0u8; LANG_CODE_LEN];
                 language_bytes.copy_from_slice(&chunk[..LANG_CODE_LEN]);
                 AtscCaptionService {
-                    language: LangCode(language_bytes),
+                    language: LangCode::new(language_bytes),
                     reserved_a: ReservedOnes::from_bits(u64::from(
                         (flags & RESERVED_A_BIT) >> RESERVED_A_SHIFT,
                     )),
@@ -290,7 +290,7 @@ impl Serialize for AtscCaptionServiceDescriptor {
                 ),
             };
             let reserved_b = s.reserved_b.get() as u16;
-            buf[i..i + LANG_CODE_LEN].copy_from_slice(&s.language.0);
+            buf[i..i + LANG_CODE_LEN].copy_from_slice(&s.language.get());
             buf[i + LANG_CODE_LEN] = kind_bit | (reserved_a << RESERVED_A_SHIFT) | low;
             buf[i + SERVICE_TAIL_OFFSET] = (u8::from(s.easy_reader) * EASY_READER_BIT)
                 | (u8::from(s.wide_aspect_ratio) * WIDE_ASPECT_RATIO_BIT)
@@ -327,7 +327,7 @@ mod tests {
         let bytes = [TAG, 7, 0xE1, b'e', b'n', b'g', 0xC1, 0x7F, 0xFF];
         let d = round_trip(&bytes);
         let s = d.services[0];
-        assert_eq!(s.language, LangCode(*b"eng"));
+        assert_eq!(s.language, LangCode::new(*b"eng"));
         assert_eq!(
             s.kind,
             AtscCaptionKind::Cea708 {
@@ -397,7 +397,7 @@ mod tests {
     #[test]
     fn serialize_rejects_overwide_fields() {
         let d = AtscCaptionServiceDescriptor::new(vec![AtscCaptionService::cea708(
-            LangCode(*b"eng"),
+            LangCode::new(*b"eng"),
             64,
             false,
             false,
@@ -408,7 +408,7 @@ mod tests {
         ));
         let many = AtscCaptionServiceDescriptor::new(vec![
             AtscCaptionService::cea608(
-                LangCode(*b"eng"),
+                LangCode::new(*b"eng"),
                 false,
                 false,
                 false
@@ -424,8 +424,8 @@ mod tests {
     #[test]
     fn built_defaults_are_all_ones() {
         let d = AtscCaptionServiceDescriptor::new(vec![
-            AtscCaptionService::cea608(LangCode(*b"eng"), false, false, false),
-            AtscCaptionService::cea708(LangCode(*b"spa"), 2, true, true),
+            AtscCaptionService::cea608(LangCode::new(*b"eng"), false, false, false),
+            AtscCaptionService::cea708(LangCode::new(*b"spa"), 2, true, true),
         ]);
         let mut out = vec![0u8; d.serialized_len()];
         d.serialize_into(&mut out).unwrap();
@@ -454,7 +454,7 @@ mod tests {
     #[test]
     fn serialize_accepts_the_maximum_service_count() {
         let services = (1..=16u8)
-            .map(|n| AtscCaptionService::cea708(LangCode(*b"eng"), n, false, true))
+            .map(|n| AtscCaptionService::cea708(LangCode::new(*b"eng"), n, false, true))
             .collect::<Vec<_>>();
         let d = AtscCaptionServiceDescriptor::new(services);
         let mut out = vec![0u8; d.serialized_len()];

@@ -610,7 +610,7 @@ fn a_fragment_body_one_byte_past_the_cap_ends_the_session() {
     host.run_until(|o| o.iter().any(is_fatal));
     assert!(host.has(|o| matches!(
         o,
-        Output::Fatal(SmoothError::FragmentTooLarge { stream, .. }) if stream.0 == 1
+        Output::Fatal(SmoothError::FragmentTooLarge { stream, .. }) if stream.get() == 1
     )));
     assert!(
         host.samples().iter().all(|(track, _)| track.value() != 2),

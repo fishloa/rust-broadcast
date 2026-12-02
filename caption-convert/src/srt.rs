@@ -47,7 +47,7 @@ fn parse_timestamp(s: &str, sep: char) -> Result<u64, Error> {
                 parse_cue_timestamp(s, '.')
             }
         })
-        .map(|t| t.0)
+        .map(|t| t.ticks_90khz())
         .map_err(|_| Error::InvalidTimestamp {
             timestamp: s.to_string(),
         })
@@ -157,8 +157,8 @@ pub fn parse_srt(input: &str) -> Result<Vec<Cue>, Error> {
         let text = lines.collect::<Vec<_>>().join("\n");
 
         cues.push(Cue {
-            start: MediaTime(start),
-            end: MediaTime(end),
+            start: MediaTime::from_90khz_ticks(start),
+            end: MediaTime::from_90khz_ticks(end),
             text,
         });
     }
@@ -177,8 +177,8 @@ mod tests {
     #[test]
     fn write_srt_folds_a_lone_cr_like_the_webvtt_writer() {
         let c = Cue {
-            start: MediaTime(0),
-            end: MediaTime(90_000),
+            start: MediaTime::from_90khz_ticks(0),
+            end: MediaTime::from_90khz_ticks(90_000),
             text: "one\rtwo\r\nthree".to_string(),
         };
         let out = write_srt(&[c]);
@@ -191,15 +191,18 @@ mod tests {
 
     fn cue(start: u64, end: u64, text: &str) -> Cue {
         Cue {
-            start: MediaTime(start),
-            end: MediaTime(end),
+            start: MediaTime::from_90khz_ticks(start),
+            end: MediaTime::from_90khz_ticks(end),
             text: text.to_string(),
         }
     }
 
     #[test]
     fn timestamp_uses_comma() {
-        assert_eq!(format_srt_timestamp(MediaTime(90_000)), "00:00:01,000");
+        assert_eq!(
+            format_srt_timestamp(MediaTime::from_90khz_ticks(90_000)),
+            "00:00:01,000"
+        );
     }
 
     #[test]

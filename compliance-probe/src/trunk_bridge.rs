@@ -189,7 +189,7 @@ fn check_event(bridge: &TrunkBridge, entry: &EventEntry) {
         return;
     };
 
-    if unrolled_target_is_in_past(target.0, now.0) {
+    if unrolled_target_is_in_past(target.ticks_90khz(), now.ticks_90khz()) {
         record_counter!(crate::metric_names::SCTE35_PTS_IN_PAST_TOTAL);
     }
 }
@@ -392,8 +392,11 @@ mod tests {
             },
         )
         .with_id(1)
-        .with_at(MediaTime(1_000));
-        writer.publish_event(event, EventAnchor::Media(MediaTime(1_000)));
+        .with_at(MediaTime::from_90khz_ticks(1_000));
+        writer.publish_event(
+            event,
+            EventAnchor::Media(MediaTime::from_90khz_ticks(1_000)),
+        );
 
         let unresolved = TimedEvent::new(
             EventKind::BreakEnd,
@@ -415,7 +418,7 @@ mod tests {
             crate::PcrLimits::new(core::time::Duration::from_secs(10), 0.1),
         );
         let mut bridge = TrunkBridge::default();
-        probe.note_media_time(&mut bridge, MediaTime(500));
+        probe.note_media_time(&mut bridge, MediaTime::from_90khz_ticks(500));
         probe.drain_event_cursor(&mut bridge, &mut cursor);
     }
 }

@@ -163,8 +163,8 @@ impl Serialize for TargetRegionName<'_> {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
         need_out(buf, len, "TargetRegionName")?;
-        buf[..ISO_639_LEN].copy_from_slice(&self.country_code.0);
-        buf[ISO_639_LEN..HEADER_LEN].copy_from_slice(&self.iso_639_language_code.0);
+        buf[..ISO_639_LEN].copy_from_slice(&self.country_code.get());
+        buf[ISO_639_LEN..HEADER_LEN].copy_from_slice(&self.iso_639_language_code.get());
         let mut pos = HEADER_LEN;
         for region in &self.regions {
             let raw = region.region_name.raw();
@@ -212,8 +212,8 @@ mod tests {
         let d = ExtensionDescriptor::parse(&bytes).unwrap();
         match &d.body {
             ExtensionBody::TargetRegionName(b) => {
-                assert_eq!(b.country_code, LangCode(*b"gbr"));
-                assert_eq!(b.iso_639_language_code, LangCode(*b"eng"));
+                assert_eq!(b.country_code, LangCode::new(*b"gbr"));
+                assert_eq!(b.iso_639_language_code, LangCode::new(*b"eng"));
                 assert_eq!(b.regions.len(), 1);
                 assert_eq!(b.regions[0].region_depth, 1);
                 assert_eq!(b.regions[0].region_name.raw(), b"Hi");
@@ -232,8 +232,8 @@ mod tests {
         let d = ExtensionDescriptor::parse(&bytes).unwrap();
         match &d.body {
             ExtensionBody::TargetRegionName(b) => {
-                assert_eq!(b.country_code, LangCode(*b"foo"));
-                assert_eq!(b.iso_639_language_code, LangCode(*b"bar"));
+                assert_eq!(b.country_code, LangCode::new(*b"foo"));
+                assert_eq!(b.iso_639_language_code, LangCode::new(*b"bar"));
                 assert!(b.regions.is_empty());
             }
             other => panic!("expected TargetRegionName, got {other:?}"),
@@ -251,8 +251,8 @@ mod tests {
         let d = ExtensionDescriptor::parse(&bytes).unwrap();
         match &d.body {
             ExtensionBody::TargetRegionName(b) => {
-                assert_eq!(b.country_code, LangCode(*b"ABC"));
-                assert_eq!(b.iso_639_language_code, LangCode(*b"DEF"));
+                assert_eq!(b.country_code, LangCode::new(*b"ABC"));
+                assert_eq!(b.iso_639_language_code, LangCode::new(*b"DEF"));
                 assert_eq!(b.regions.len(), 2);
                 // [0] region_depth=1, region_name="region foo 1", primary=0x12
                 assert_eq!(b.regions[0].region_depth, 1);
@@ -279,8 +279,8 @@ mod tests {
     #[test]
     fn region_name_length_boundary() {
         let make = |len: usize| TargetRegionName {
-            country_code: LangCode(*b"ABC"),
-            iso_639_language_code: LangCode(*b"DEF"),
+            country_code: LangCode::new(*b"ABC"),
+            iso_639_language_code: LangCode::new(*b"DEF"),
             regions: vec![TargetRegionNameEntry {
                 region_depth: 0,
                 region_name: DvbText::new(&VEC_63[..len]),
