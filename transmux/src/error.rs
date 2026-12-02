@@ -626,14 +626,15 @@ pub enum Error {
     /// A fMP4/CMAF mux entry point (see [`Error::DataIdentityMismatch`] for the
     /// full list) was given a
     /// [`CodecConfig::Subtitle`](crate::pipeline::CodecConfig::Subtitle)
-    /// track (B1, media plane step-2 fix wave 1): reconstructing the `stpp`/
-    /// `wvtt` sample entry needs more than the format tag this crate carries
-    /// (`TODO(#753)`), so CMAF/fMP4 output cannot carry it yet. Names the
-    /// offending track so the caller can pre-filter it out
-    /// rather than have the whole package call fail opaquely.
+    /// track with no ISOBMFF sample entry (`sample_entry: None`, a subtitle
+    /// stream that did not come from an ISOBMFF file, such as DVB or teletext
+    /// from TS). A track demuxed from ISOBMFF carries its whole `stpp`/`wvtt`
+    /// entry and re-muxes; this one has none to re-emit. Names the offending
+    /// track so the caller can pre-filter it out rather than have the whole
+    /// package call fail opaquely.
     #[error(
         "cannot CMAF-mux track {track_id} (subtitle format {format}): \
-         CodecConfig::Subtitle has no ISOBMFF re-mux sample entry in this crate yet"
+         the subtitle track carries no ISOBMFF sample entry to re-emit"
     )]
     #[non_exhaustive]
     UnmuxableSubtitleTrack {

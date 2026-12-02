@@ -545,7 +545,7 @@ pub(super) fn track_media(t: &TrackSpec) -> Result<TrackMedia> {
             });
         }
         // Subtitle track: re-emit the ISOBMFF sample entry carried whole in
-        // `sample_entry` (issue #1186, ex-`TODO(#753)`). The media header is
+        // `sample_entry` (issue #1186, formerly #753). The media header is
         // `sthd` for `stpp`/`subt` (ISO/IEC 14496-12:2026 §12.6.2, as in the real
         // ffmpeg fixture) and `nmhd` for `wvtt`/`text` (§8.4.5.2); both are
         // headerless FullBoxes, preserved as the first `minf` child (§7.3.4).

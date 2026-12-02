@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `Error::UnmuxableSubtitleTrack` no longer says the sample entry cannot be rebuilt (`TODO(#753)`): it is reachable only for a subtitle track with no ISOBMFF sample entry, and its documentation and message now say so (#4575).
 - A sample of a track under an unrecognised protection scheme carries its protection itself, even when the file states no per-sample auxiliary data, so `Sample::opens_idr` and `LiveJoin` called on the sample alone read it as protected, not clear (#4608).
 - `TrickPlayStage` carried protected samples as clear: the derived track now keeps `Sample::protection` (the sample is decryptable alone), and a protected sample on a derived track whose `TrackSpec` is clear is refused with `Error::CencUnexpectedSampleProtection` (#4608).
 - `MatroskaDemux` takes the H.265 reorder depth for its decode timeline from the SPS (`sps_max_num_reorder_pics` of `HighestTid`) instead of observing the first access units, as it does for H.264; the first samples leave after `N` frames, not after the eight-unit probe (#4584).
