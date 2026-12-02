@@ -907,6 +907,62 @@ fn origin_low_latency_shape_validates_clean() {
     });
 }
 
+/// LL-HLS parts of video with B-frames (issue #4651). The validator measures a
+/// part from its earliest presentation time, so a part cut between a frame and
+/// the frames that present before it fails "Playlist vs partial segment
+/// duration mismatch" (MUST-FIX) however its decode span adds up. Both sources
+/// reorder: `avc-aac.mp4` is H.264 with default B-frames, `hevc-ac3.mp4` HEVC.
+///
+/// The one finding left out is "No rendition reports in low-latency playlist":
+/// the CLI writes a lone Media Playlist, and RFC 8216bis's Rendition Report
+/// rule asks for a report for every Media Playlist of a Multivariant Playlist
+/// other than the one carrying it (`private/specs-verified/hls/ietf/
+/// rfc8216bis-low-latency.md` section 2.5), so a single rendition owes none;
+/// the validator raises it at requirement level 1 regardless (#1595).
+#[test]
+fn cli_ll_hls_of_b_frame_video_validates_clean() {
+    skip_unless_validator_available!();
+
+    for source in ["avc-aac", "hevc-ac3"] {
+        let bytes = test_fixtures::read(&format!("mp4/cmaf-tools/src/{source}.mp4"));
+        let out = run_bytes(
+            &bytes,
+            &Opts {
+                format: OutputFormat::LlHls,
+                segment_duration: 1,
+                ..Opts::default()
+            },
+        )
+        .expect("run_bytes MP4 -> LL-HLS");
+        let (playlist, segments) = match out {
+            Output::Manifest { text, segments } => (text, segments),
+            _ => panic!("LL-HLS must produce a manifest + segments"),
+        };
+
+        let dir = scratch_dir(&format!("cli-ll-hls-{source}"));
+        fs::write(dir.join("out.m3u8"), &playlist).expect("write playlist");
+        for (name, bytes) in &segments {
+            fs::write(dir.join(name), bytes).expect("write segment");
+        }
+
+        let findings = run_validator(&dir, "out.m3u8", false, 30);
+        assert!(
+            !findings
+                .iter()
+                .any(|f| f.comment == "Playlist vs partial segment duration mismatch"),
+            "{source}: a part states a duration it does not present:\n{}",
+            findings
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        assert_zero_errors_ignoring(&findings, source, |f| {
+            f.comment == "No rendition reports in low-latency playlist"
+        });
+    }
+}
+
 /// CENC/`cbcs`-encrypted CMAF (`#EXT-X-KEY` with the CENC `KEYFORMAT`).
 /// Structural coverage only (see the multivariant case above).
 #[test]

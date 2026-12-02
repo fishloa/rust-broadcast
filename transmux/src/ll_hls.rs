@@ -370,6 +370,11 @@ pub struct LlHlsSegmenter {
     anchor_seg_dur: u64,
     /// Buffered duration since the last part flush on the anchor (ticks).
     anchor_part_dur: u64,
+    /// The most any anchor sample's presentation time has trailed its decode
+    /// time; with the latest decode time it bounds how early a sample not yet
+    /// pushed can present, so a part boundary is only judged once that bound has
+    /// passed every presentation time before it.
+    anchor_reorder_slack: i64,
     /// Anchor-progress clock: advances *both* accumulators above from each
     /// anchor sample's `duration`, or from its `dts` delta when `duration` is
     /// absent or zero (see [`MediaClock`]).
@@ -519,6 +524,7 @@ impl LlHlsSegmenter {
             frame_probe: FrameProbe::default(),
             anchor_seg_dur: 0,
             anchor_part_dur: 0,
+            anchor_reorder_slack: 0,
             anchor_clock: MediaClock::new(),
             next_seq: 1,
             current_segment: 1,
@@ -679,10 +685,15 @@ impl LlHlsSegmenter {
 
         if idx == self.anchor && self.part_deferred {
             self.part_deferred = false;
-            self.emit_part(false)?;
+            self.emit_part(false, false)?;
         }
 
         if idx == self.anchor {
+            if let Some(timing) = sample.timing
+                && let (Some(dts), Some(pts)) = (timing.dts(), timing.pts())
+            {
+                self.anchor_reorder_slack = self.anchor_reorder_slack.max(dts.saturating_sub(pts));
+            }
             let elapsed = self.anchor_clock.tick(&sample);
             self.anchor_seg_dur += elapsed;
             self.anchor_part_dur += elapsed;
@@ -704,7 +715,7 @@ impl LlHlsSegmenter {
             if self.would_end_with_empty_anchor_tail() {
                 self.part_deferred = true;
             } else {
-                self.emit_part(false)?;
+                self.emit_part(false, false)?;
             }
         }
         Ok(())
@@ -1374,9 +1385,15 @@ impl LlHlsSegmenter {
         };
         // Any samples buffered since the last part become the segment's final
         // part (also carries trailing non-anchor samples).
-        let has_tail = self.tracks.iter().any(|t| t.part_start < t.pending.len());
-        if has_tail {
-            self.emit_part(true)?;
+        while self.anchor_part_dur > self.part_target_ticks {
+            let before = self.next_part_index;
+            self.emit_part(false, true)?;
+            if self.next_part_index == before {
+                break;
+            }
+        }
+        if self.tracks.iter().any(|t| t.part_start < t.pending.len()) {
+            self.emit_part(true, true)?;
         }
 
         let seg_seq = self.next_seq;
@@ -1480,13 +1497,73 @@ impl LlHlsSegmenter {
         take_span(t, span) >= t.pending.len()
     }
 
+    /// Where the part that starts at the anchor's `part_start` ends, at most
+    /// `limit` (an index into the anchor's `pending`).
+    ///
+    /// A part is a stretch of the presentation timeline, so its decode-order
+    /// samples must present together: the boundary `k` is accepted only when
+    /// no sample before it presents after a sample from it on. Then the part's
+    /// presentation span is the sum of its sample durations, which is what
+    /// `EXT-X-PART:DURATION` states, and the parts add up to the parent's
+    /// `EXTINF` (RFC 8216bis §4.4.4.1 and §4.4.4.9: durations are of the
+    /// samples' presentation; `private/specs-verified/hls/ietf/rfc8216bis-media-segment-formats.md`
+    /// section 1). The largest such `k` is chosen. A boundary is
+    /// only final once no sample still to be pushed can present before the
+    /// latest presentation time it puts in front (`PartEnd::Wait` until then),
+    /// unless `sealed`: the next sample opens a new random-access segment, or
+    /// the stream ends. A window with no such boundary is cut at `limit`.
+    fn part_end(&self, limit: usize, sealed: bool) -> PartEnd {
+        let t = &self.tracks[self.anchor];
+        let window = &t.pending[t.part_start..];
+        let span = limit.saturating_sub(t.part_start);
+        let present = |s: &Sample| {
+            s.timing
+                .and_then(|timing| timing.pts().or_else(|| timing.dts()))
+        };
+        let mut suffix_min: Vec<Option<i64>> = vec![None; window.len() + 1];
+        for (i, s) in window.iter().enumerate().rev() {
+            suffix_min[i] = match (present(s), suffix_min[i + 1]) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+        }
+        let mut max_before: Option<i64> = None;
+        let mut best: Option<(usize, Option<i64>)> = None;
+        for (i, s) in window.iter().take(span).enumerate() {
+            max_before = match (present(s), max_before) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (a, b) => a.or(b),
+            };
+            let closed = match (max_before, suffix_min[i + 1]) {
+                (Some(before), Some(rest)) => before <= rest,
+                _ => true,
+            };
+            if closed {
+                best = Some((i + 1, max_before));
+            }
+        }
+        let (end, before) = best.unwrap_or((span, max_before));
+        if sealed {
+            return PartEnd::At(t.part_start + end);
+        }
+        let horizon = window
+            .iter()
+            .rev()
+            .find_map(|s| s.timing.and_then(|timing| timing.dts()))
+            .map(|dts| dts.saturating_sub(self.anchor_reorder_slack));
+        match (before, horizon) {
+            (Some(before), Some(horizon)) if before > horizon => PartEnd::Wait,
+            _ => PartEnd::At(t.part_start + end),
+        }
+    }
+
     /// Emit one part covering the samples buffered since the last part. If
     /// `final_part`, drain every remaining sample of every track. Otherwise the
     /// anchor drains every buffered sample and each non-anchor track drains the
     /// samples whose buffered decode span falls inside the anchor's part span —
     /// so audio accompanies the anchor in every part instead of arriving only in
     /// the segment's last one (RFC 8216bis §4.4.4.9 / audit r05-W27).
-    fn emit_part(&mut self, final_part: bool) -> Result<()> {
+    fn emit_part(&mut self, final_part: bool, sealed: bool) -> Result<()> {
         let anchor = self.anchor;
         let part_start = {
             let t = &self.tracks[anchor];
@@ -1502,10 +1579,27 @@ impl LlHlsSegmenter {
         // (RFC 8216bis §4.4.4.9), so the drain stops at the first sample that
         // would cross it; the final part of a segment drains everything.
         let anchor_scale = self.tracks[anchor].spec.timescale.get() as u64;
+        let anchor_end = if final_part {
+            self.tracks[anchor].pending.len()
+        } else {
+            let limit = take_span(
+                &self.tracks[anchor],
+                self.anchor_part_dur.min(self.part_target_ticks),
+            );
+            match self.part_end(limit, sealed) {
+                PartEnd::Wait => return Ok(()),
+                PartEnd::At(end) => end,
+            }
+        };
         let part_span = if final_part {
             u64::MAX
         } else {
-            self.anchor_part_dur.min(self.part_target_ticks)
+            let t = &self.tracks[anchor];
+            let clock = &mut MediaClock::resumed_at(t.part_clock.last_dts());
+            t.pending[t.part_start..anchor_end]
+                .iter()
+                .map(|s| clock.tick(s))
+                .sum()
         };
 
         // Per track, the [part_start .. end) sample range this part drains.
@@ -1516,17 +1610,16 @@ impl LlHlsSegmenter {
         let take_ends: Vec<usize> = self
             .tracks
             .iter()
-            .map(|t| {
+            .enumerate()
+            .map(|(i, t)| {
                 if final_part {
                     return t.pending.len();
                 }
+                if i == anchor {
+                    return anchor_end;
+                }
                 let track_scale = t.spec.timescale.get() as u64;
-                let track_span = if part_span == u64::MAX {
-                    u64::MAX
-                } else {
-                    part_span.saturating_mul(track_scale) / anchor_scale
-                };
-                take_span(t, track_span)
+                take_span(t, part_span.saturating_mul(track_scale) / anchor_scale)
             })
             .collect();
 
@@ -1647,6 +1740,14 @@ impl LlHlsSegmenter {
         }
         Ok(())
     }
+}
+
+/// Where [`LlHlsSegmenter::part_end`] puts a part's end.
+enum PartEnd {
+    /// Not yet decidable: a sample still to come may present before it.
+    Wait,
+    /// The part ends before this index of the anchor's `pending`.
+    At(usize),
 }
 
 /// [`LlHlsSegmenter`]'s [`Stage::Out`] — this segmenter drains two distinct
