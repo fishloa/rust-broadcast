@@ -609,30 +609,119 @@ fn imported_mpd(e: &Elem<Ns>) -> Result<ImportedMpd, MpdError> {
 }
 
 fn service_description(e: &Elem<Ns>) -> Result<ServiceDescription, MpdError> {
-    let latency = e
-        .child("Latency")
-        .map(|l| -> Result<Latency, MpdError> {
-            Ok(Latency {
-                target: opt_u64(l, "target")?,
-                min: opt_u64(l, "min")?,
-                max: opt_u64(l, "max")?,
-                reference_id: opt_u32(l, "referenceId")?,
-            })
-        })
-        .transpose()?;
-    let playback_rate = e
-        .child("PlaybackRate")
-        .map(|p| -> Result<PlaybackRate, MpdError> {
-            Ok(PlaybackRate {
+    Ok(ServiceDescription {
+        id: opt_u64(e, "id")?,
+        scopes: descriptors(e, "Scope")?,
+        latencies: e
+            .children_named("Latency")
+            .map(latency)
+            .collect::<Result<_, _>>()?,
+        playback_rates: e
+            .children_named("PlaybackRate")
+            .map(|p| PlaybackRate {
                 min: opt_str(p, "min"),
                 max: opt_str(p, "max"),
             })
-        })
-        .transpose()?;
-    Ok(ServiceDescription {
-        id: opt_u64(e, "id")?,
-        latency,
-        playback_rate,
+            .collect(),
+        operating_qualities: e
+            .children_named("OperatingQuality")
+            .map(operating_quality)
+            .collect::<Result<_, _>>()?,
+        operating_bandwidths: e
+            .children_named("OperatingBandwidth")
+            .map(operating_bandwidth)
+            .collect::<Result<_, _>>()?,
+        content_steerings: e
+            .children_named("ContentSteering")
+            .map(content_steering)
+            .collect::<Result<_, _>>()?,
+        client_data_reportings: e
+            .children_named("ClientDataReporting")
+            .map(client_data_reporting)
+            .collect::<Result<_, _>>()?,
+        playback_restrictions: e
+            .children_named("PlaybackRestrictions")
+            .map(|r| {
+                Ok(PlaybackRestrictions {
+                    skip_after: opt_duration(r, "skipAfter")?,
+                })
+            })
+            .collect::<Result<_, MpdError>>()?,
+    })
+}
+
+fn latency(l: &Elem<Ns>) -> Result<Latency, MpdError> {
+    Ok(Latency {
+        target: opt_u64(l, "target")?,
+        min: opt_u64(l, "min")?,
+        max: opt_u64(l, "max")?,
+        reference_id: opt_u32(l, "referenceId")?,
+        quality_latencies: l
+            .children_named("QualityLatency")
+            .map(|q| {
+                Ok(QualityLatency {
+                    values: q
+                        .text
+                        .split_whitespace()
+                        .map(|v| v.parse::<u32>().map_err(|_| invalid("QualityLatency", v)))
+                        .collect::<Result<_, MpdError>>()?,
+                    kind: opt_str(q, "type"),
+                })
+            })
+            .collect::<Result<_, MpdError>>()?,
+    })
+}
+
+fn operating_quality(q: &Elem<Ns>) -> Result<OperatingQuality, MpdError> {
+    Ok(OperatingQuality {
+        media_type: opt_str(q, "mediaType"),
+        min: opt_u32(q, "min")?,
+        max: opt_u32(q, "max")?,
+        target: opt_u32(q, "target")?,
+        kind: opt_str(q, "type"),
+        quality_difference: opt_u32(q, "maxDifference")?,
+    })
+}
+
+fn operating_bandwidth(b: &Elem<Ns>) -> Result<OperatingBandwidth, MpdError> {
+    Ok(OperatingBandwidth {
+        media_type: opt_str(b, "mediaType"),
+        min: opt_u32(b, "min")?,
+        max: opt_u32(b, "max")?,
+        target: opt_u32(b, "target")?,
+    })
+}
+
+fn words(e: &Elem<Ns>, name: &str) -> Option<Vec<String>> {
+    e.attr(name)
+        .map(|v| v.split_whitespace().map(str::to_owned).collect())
+}
+
+fn client_data_reporting(c: &Elem<Ns>) -> Result<ClientDataReporting, MpdError> {
+    Ok(ClientDataReporting {
+        descriptor: descriptor(c)?,
+        service_locations: words(c, "serviceLocations"),
+        adaptation_sets: c
+            .attr("adaptationSets")
+            .map(|v| {
+                v.split_whitespace()
+                    .map(|id| id.parse::<u32>().map_err(|_| invalid("adaptationSets", id)))
+                    .collect::<Result<_, _>>()
+            })
+            .transpose()?,
+        cmcd_parameters: c
+            .children_named("CMCDParameters")
+            .map(|p| {
+                Ok(CmcdParameters {
+                    version: opt_u32(p, "version")?,
+                    mode: opt_str(p, "mode"),
+                    include_in_requests: words(p, "includeInRequests"),
+                    keys: words(p, "keys").unwrap_or_default(),
+                    content_id: opt_str(p, "contentID"),
+                    session_id: opt_str(p, "sessionID"),
+                })
+            })
+            .collect::<Result<_, MpdError>>()?,
     })
 }
 

@@ -965,6 +965,18 @@ pub struct Period {
     pub service_descriptions: Vec<ServiceDescription>,
 }
 
+/// `QualityLatency` child of `Latency` (Annex K.4.3.2, `UIntPairsWithIDType`):
+/// latency and quality pairs as one whitespace-separated list of unsigned
+/// integers (Table K.2, `Entry`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct QualityLatency {
+    /// The list: latency (milliseconds) then quality (0 to 100), repeated.
+    pub values: Vec<u32>,
+    /// `@type`, the `QualityType` URI; absent means a linear scale.
+    pub kind: Option<String>,
+}
+
 /// `Latency` child of `ServiceDescription` (Annex K.3.2, Table K.2).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
@@ -977,6 +989,8 @@ pub struct Latency {
     pub max: Option<u64>,
     /// `@referenceId`.
     pub reference_id: Option<u32>,
+    /// `QualityLatency`.
+    pub quality_latencies: Vec<QualityLatency>,
 }
 
 /// `PlaybackRate` child of `ServiceDescription` (Annex K.3.3, Table K.3).
@@ -989,16 +1003,108 @@ pub struct PlaybackRate {
     pub max: Option<String>,
 }
 
-/// `ServiceDescription` (Annex K.3, Table K.1). Only `Latency` and `PlaybackRate` are modelled.
+/// `OperatingQuality` child of `ServiceDescription` (Annex K.3.4, Table K.4).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct OperatingQuality {
+    /// `@mediaType`: `video`, `audio` or `any` (the default when absent).
+    pub media_type: Option<String>,
+    /// `@min`, the smallest desired `@qualityRanking`.
+    pub min: Option<u32>,
+    /// `@max`, the largest desired `@qualityRanking`.
+    pub max: Option<u32>,
+    /// `@target`, the target `@qualityRanking`.
+    pub target: Option<u32>,
+    /// `@type`, the interpretation of `@qualityRanking`; absent means a linear
+    /// scale.
+    pub kind: Option<String>,
+    /// `@maxDifference` (Table K.13): the recommended largest difference between the `@qualityRanking` of Representations played together.
+    pub quality_difference: Option<u32>,
+}
+
+/// `OperatingBandwidth` child of `ServiceDescription` (Annex K.3.5, Table K.5).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct OperatingBandwidth {
+    /// `@mediaType`: `video`, `audio`, `any` or `all` (the default when
+    /// absent).
+    pub media_type: Option<String>,
+    /// `@min`, the smallest desired aggregated `@bandwidth`.
+    pub min: Option<u32>,
+    /// `@max`, the largest desired aggregated `@bandwidth`.
+    pub max: Option<u32>,
+    /// `@target`, the target aggregated `@bandwidth`.
+    pub target: Option<u32>,
+}
+
+/// `CMCDParameters` child of `ClientDataReporting` (Annex K.4.2.7.2,
+/// Table K.17).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct CmcdParameters {
+    /// `@version` (default 1).
+    pub version: Option<u32>,
+    /// `@mode`: `query` (the default) or `header`.
+    pub mode: Option<String>,
+    /// `@includeInRequests` (default `segment`).
+    pub include_in_requests: Option<Vec<String>>,
+    /// `@keys` (required), the CMCD keys to report.
+    pub keys: Vec<String>,
+    /// `@contentID`.
+    pub content_id: Option<String>,
+    /// `@sessionID`.
+    pub session_id: Option<String>,
+}
+
+/// `ClientDataReporting` child of `ServiceDescription` (Annex K.3.7,
+/// Table K.7 and K.16).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct ClientDataReporting {
+    /// The `DescriptorType` attributes (`@schemeIdUri`, `@value`, `@id`).
+    pub descriptor: Descriptor,
+    /// `@serviceLocations`; absent applies to every Service Location.
+    pub service_locations: Option<Vec<String>>,
+    /// `@adaptationSets`; absent applies to every eligible Adaptation Set.
+    pub adaptation_sets: Option<Vec<u32>>,
+    /// `CMCDParameters`.
+    pub cmcd_parameters: Vec<CmcdParameters>,
+}
+
+/// `PlaybackRestrictions` child of `ServiceDescription` (Annex K.3.8,
+/// Table K.18).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct PlaybackRestrictions {
+    /// `@skipAfter` (default `PT0S`).
+    pub skip_after: Option<Duration>,
+}
+
+/// `ServiceDescription` (Annex K.4.3.1, Table K.10): every child the schema
+/// allows, each in document order within its kind. The `xs:any` of another
+/// namespace is not modelled, as for every other element of the model.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct ServiceDescription {
     /// `@id`.
     pub id: Option<u64>,
+    /// `Scope`: the clients this description targets; none means every
+    /// client.
+    pub scopes: Vec<Descriptor>,
     /// `Latency`.
-    pub latency: Option<Latency>,
+    pub latencies: Vec<Latency>,
     /// `PlaybackRate`.
-    pub playback_rate: Option<PlaybackRate>,
+    pub playback_rates: Vec<PlaybackRate>,
+    /// `OperatingQuality`.
+    pub operating_qualities: Vec<OperatingQuality>,
+    /// `OperatingBandwidth`.
+    pub operating_bandwidths: Vec<OperatingBandwidth>,
+    /// `ContentSteering`, the same element as at the `MPD` level (Annex K.3.6).
+    pub content_steerings: Vec<ContentSteering>,
+    /// `ClientDataReporting`.
+    pub client_data_reportings: Vec<ClientDataReporting>,
+    /// `PlaybackRestrictions`.
+    pub playback_restrictions: Vec<PlaybackRestrictions>,
 }
 
 /// An `MPD` (5.3.1).

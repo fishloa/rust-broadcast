@@ -559,35 +559,128 @@ fn write_service_description(
         e.push_attribute(("id", v.to_string().as_str()));
     }
     w.write_event(Event::Start(e)).map_err(io_err)?;
-    if let Some(lat) = &sd.latency {
-        let mut le = BytesStart::new("Latency");
-        if let Some(v) = lat.target {
-            le.push_attribute(("target", v.to_string().as_str()));
-        }
-        if let Some(v) = lat.min {
-            le.push_attribute(("min", v.to_string().as_str()));
-        }
-        if let Some(v) = lat.max {
-            le.push_attribute(("max", v.to_string().as_str()));
-        }
-        if let Some(v) = lat.reference_id {
-            le.push_attribute(("referenceId", v.to_string().as_str()));
-        }
-        w.write_event(Event::Empty(le)).map_err(io_err)?;
+    for scope in &sd.scopes {
+        write_descriptor(w, "Scope", scope)?;
     }
-    if let Some(pr) = &sd.playback_rate {
+    for lat in &sd.latencies {
+        write_latency(w, lat)?;
+    }
+    for pr in &sd.playback_rates {
         let mut pe = BytesStart::new("PlaybackRate");
-        if let Some(v) = &pr.min {
-            pe.push_attribute(("min", v.as_str()));
-        }
-        if let Some(v) = &pr.max {
-            pe.push_attribute(("max", v.as_str()));
-        }
+        push_opt(&mut pe, "min", pr.min.as_deref());
+        push_opt(&mut pe, "max", pr.max.as_deref());
         w.write_event(Event::Empty(pe)).map_err(io_err)?;
+    }
+    for q in &sd.operating_qualities {
+        let mut qe = BytesStart::new("OperatingQuality");
+        push_opt(&mut qe, "mediaType", q.media_type.as_deref());
+        push_num(&mut qe, "min", q.min);
+        push_num(&mut qe, "max", q.max);
+        push_num(&mut qe, "target", q.target);
+        push_opt(&mut qe, "type", q.kind.as_deref());
+        push_num(&mut qe, "maxDifference", q.quality_difference);
+        w.write_event(Event::Empty(qe)).map_err(io_err)?;
+    }
+    for b in &sd.operating_bandwidths {
+        let mut be = BytesStart::new("OperatingBandwidth");
+        push_opt(&mut be, "mediaType", b.media_type.as_deref());
+        push_num(&mut be, "min", b.min);
+        push_num(&mut be, "max", b.max);
+        push_num(&mut be, "target", b.target);
+        w.write_event(Event::Empty(be)).map_err(io_err)?;
+    }
+    for c in &sd.content_steerings {
+        write_content_steering(w, c)?;
+    }
+    for r in &sd.client_data_reportings {
+        write_client_data_reporting(w, r)?;
+    }
+    for r in &sd.playback_restrictions {
+        let mut re = BytesStart::new("PlaybackRestrictions");
+        if let Some(v) = r.skip_after {
+            re.push_attribute(("skipAfter", xs_duration(v).as_str()));
+        }
+        w.write_event(Event::Empty(re)).map_err(io_err)?;
     }
     w.write_event(Event::End(BytesEnd::new("ServiceDescription")))
         .map_err(io_err)?;
     Ok(())
+}
+
+fn push_opt(e: &mut BytesStart<'_>, name: &str, value: Option<&str>) {
+    if let Some(v) = value {
+        e.push_attribute((name, v));
+    }
+}
+
+fn push_num<T: ToString>(e: &mut BytesStart<'_>, name: &str, value: Option<T>) {
+    if let Some(v) = value {
+        e.push_attribute((name, v.to_string().as_str()));
+    }
+}
+
+fn write_latency(w: &mut Writer<Vec<u8>>, lat: &Latency) -> Result<(), MpdError> {
+    let mut le = BytesStart::new("Latency");
+    push_num(&mut le, "target", lat.target);
+    push_num(&mut le, "min", lat.min);
+    push_num(&mut le, "max", lat.max);
+    push_num(&mut le, "referenceId", lat.reference_id);
+    if lat.quality_latencies.is_empty() {
+        return w.write_event(Event::Empty(le)).map_err(io_err);
+    }
+    w.write_event(Event::Start(le)).map_err(io_err)?;
+    for q in &lat.quality_latencies {
+        let mut qe = BytesStart::new("QualityLatency");
+        push_opt(&mut qe, "type", q.kind.as_deref());
+        w.write_event(Event::Start(qe)).map_err(io_err)?;
+        let list = q
+            .values
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(" ");
+        w.write_event(Event::Text(BytesText::new(&list)))
+            .map_err(io_err)?;
+        w.write_event(Event::End(BytesEnd::new("QualityLatency")))
+            .map_err(io_err)?;
+    }
+    w.write_event(Event::End(BytesEnd::new("Latency")))
+        .map_err(io_err)
+}
+
+fn write_client_data_reporting(
+    w: &mut Writer<Vec<u8>>,
+    r: &ClientDataReporting,
+) -> Result<(), MpdError> {
+    let mut e = BytesStart::new("ClientDataReporting");
+    e.push_attribute(("schemeIdUri", r.descriptor.scheme_id_uri.as_str()));
+    push_opt(&mut e, "value", r.descriptor.value.as_deref());
+    push_opt(&mut e, "id", r.descriptor.id.as_deref());
+    if let Some(v) = &r.service_locations {
+        e.push_attribute(("serviceLocations", v.join(" ").as_str()));
+    }
+    if let Some(v) = &r.adaptation_sets {
+        let list = v.iter().map(u32::to_string).collect::<Vec<_>>().join(" ");
+        e.push_attribute(("adaptationSets", list.as_str()));
+    }
+    if r.cmcd_parameters.is_empty() {
+        return w.write_event(Event::Empty(e)).map_err(io_err);
+    }
+    w.write_event(Event::Start(e)).map_err(io_err)?;
+    for p in &r.cmcd_parameters {
+        let mut pe = BytesStart::new("CMCDParameters");
+        push_num(&mut pe, "version", p.version);
+        push_opt(&mut pe, "mode", p.mode.as_deref());
+        if let Some(v) = &p.include_in_requests {
+            pe.push_attribute(("includeInRequests", v.join(" ").as_str()));
+        }
+        pe.push_attribute(("keys", p.keys.join(" ").as_str()));
+        push_opt(&mut pe, "contentID", p.content_id.as_deref());
+        push_opt(&mut pe, "sessionID", p.session_id.as_deref());
+        w.write_event(Event::Empty(pe)).map_err(io_err)?;
+    }
+    w.write_event(Event::End(BytesEnd::new("ClientDataReporting")))
+        .map_err(io_err)
 }
 
 fn io_err(e: io::Error) -> MpdError {

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `ServiceDescription` models every child the sixth edition's Annex K defines (#4604): `latency` and `playback_rate` are the lists `latencies` and `playback_rates` (both may repeat), and `scopes`, `operating_qualities`, `operating_bandwidths`, `content_steerings` (the `ContentSteering` the `MPD` already carries), `client_data_reportings` and `playback_restrictions` are new; `Latency` gained `quality_latencies`. The new types are `QualityLatency`, `OperatingQuality`, `OperatingBandwidth`, `ClientDataReporting`, `CmcdParameters` and `PlaybackRestrictions`. A `ServiceDescription` is written back with every child it was read with.
 - Grounded on the published ISO/IEC 23009-1:2026 (sixth edition) text instead of the schema files alone. `TimelineEntry::d` is `Option<u64>` (an `S` names `@d`, or a duration pattern with `@p`, or `@ssp`), and `TimelineEntry` gains `p`, `p_e` and `ssp`; `SegmentTimeline` gains `patterns` (`Pattern`, `PatternRun`); `MultiInfo` gains `k`, `end_sub_number` and `tolerance`; `Mpd::locations` is `Vec<Location>` (the `@serviceLocation` label is kept). The parser no longer rejects an `S` without `@d` that names a pattern.
 - `Preselection::unsupported` is no longer set for `SegmentSequenceProperties`.
 
