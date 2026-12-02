@@ -8,9 +8,8 @@
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - A compact splice writer that runs out of room reports `OutputBufferTooSmall`.
 - `tracker::MAX_OPEN_EVENTS` is removed: `SpliceTracker::new(TrackerLimits { max_open_events })` takes the bound, and `SpliceTracker` no longer implements `Default` (#4583).
-
 - `dvb_ta::base64_encode` is removed; use `broadcast_common::base64::base64_encode` (it returns a `String`).
-- The wire-format contract types now come from `broadcast-core`.
+- `Parse`, `Serialize` and the rest of the wire-format contract (`len`, `bits`, `error`, `reserved`, `timescale`, `wire`, `impl_spec_display!`) are imported from `broadcast_core`, not `broadcast_common`; name `broadcast_core::{Parse, Serialize}` to use this crate's types through the traits.
 - The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.
 - Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
 

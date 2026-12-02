@@ -7,17 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- The engine tests no longer assert Retry-After gaps the test harness computed itself; Retry-After pacing belongs to the host and is tested in `broadcast-client` (#4641).
-- `SmoothRequest::parse` reads the bitrate and the fragment start only in their canonical decimal spelling; `QualityLevels(+2500000)` and `Fragments(video=00)` are no request (#4622).
-
 ### Breaking
 
 - `SmoothClient::on_manifest`, `on_fragment` and `on_failure` take the clock last (`on_manifest(id, bytes, now)`); `next_deadline` returns `Option<Instant>` (was `Option<u64>` microseconds). `RequestId` and `StreamId` keep their numbers private: `new(n)` and `get()`.
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `SmoothClientConfig::manifest_xml`/`with_manifest_xml` and `SmoothTuning::manifest_xml` are `manifest`/`with_manifest` and hold a `broadcast_smooth::SmoothLimits` (the XML bounds plus the chunk-run and CodecPrivateData bounds) (#4560).
-
 - `SmoothClientConfig::new` takes a `SmoothTuning` (manifest `XmlLimits`, live join distance, the fragment, manifest and refresh give-up counts, held/fragment/plan caps and the refresh clamps); the `DEFAULT_*` constants are deleted and `max_manifest_bytes`/`with_max_manifest_bytes` become `manifest_xml`/`with_manifest_xml` (#4489, #4243).
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403). Its manifest and fragment failure counts use `broadcast_net::failures::Attempts` and `verdict`; the limits are unchanged.
 - `server::SmoothOriginConfig::new` takes a `BitrateEstimate`: the advertised `Bitrate` floors, ceilings, bits per pixel and the geometry and audio format assumed when a codec states none are the caller's, not engine constants. #4489
@@ -26,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `media-plane` is no longer linked by a client build (#4438): `server` and its re-exports are behind the new `server` feature, which `std` does not enable.
 - `SmoothClientConfig::new` takes the required `max_queued_output_bytes: NonZeroUsize` and `SmoothClientConfig::default` is removed: once the queued output reaches the bound `poll` issues no fetch and `next_deadline` is `None` until `next_output` drains it. `SmoothClient::queued_output_bytes`/`output_backlogged` report it (#4367).
 - The client no longer owns retry pacing. A failed fetch emits `Output::Retry(Retry)` (`Retry::Manifest`/`Retry::Fragment`, each with its 1-based `attempt`); the caller waits as long as its own backoff and the server's `Retry-After` ask and hands the value back to `SmoothClient::retry`. Removed: `SmoothClientConfig::backoff`/`jitter_seed` (`with_backoff`, `with_jitter_seed`), `DEFAULT_BACKOFF_STEPS`, `DEFAULT_BACKOFF_CAP`, `DEFAULT_JITTER_SEED`, `FetchFailure::retry_after` and `SmoothError::InvalidBackoff`. `next_deadline` now covers only the live manifest refresh. `broadcast-client` paces Smooth retries with the same backoff arithmetic it uses for HLS and DASH.
-- The wire-format contract types now come from `broadcast-core`.
+- `Parse`, `Serialize` and the rest of the wire-format contract (`len`, `bits`, `error`, `reserved`, `timescale`, `wire`, `impl_spec_display!`) are imported from `broadcast_core`, not `broadcast_common`; name `broadcast_core::{Parse, Serialize}` to use this crate's types through the traits.
 - `SmoothClient::{poll, on_manifest, on_fragment, on_failure}` and the server engine's `manifest` take `broadcast_core::stage::Instant` (the type `broadcast_common::stage::Timestamp` became when `Stage` moved to `broadcast-core`) for the host's monotonic clock reading, not a `broadcast_common::stage::Timestamp`. Migration: import `Instant` from `broadcast_core::stage` (the constructors, `ZERO` and arithmetic are the same) (#4485, #4513).
 - Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
 
@@ -66,6 +60,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The engine tests no longer assert Retry-After gaps the test harness computed itself; Retry-After pacing belongs to the host and is tested in `broadcast-client` (#4641).
+- `SmoothRequest::parse` reads the bitrate and the fragment start only in their canonical decimal spelling; `QualityLevels(+2500000)` and `Fragments(video=00)` are no request (#4622).
 - A damaged fragment reaches the player as exactly one report: the streaming
   MP4 reader's own `DemuxEvent::Damage`, with its kind, box and byte offset,
   instead of that report plus a `MediaUnitDropped` one derived from the

@@ -22,7 +22,11 @@ fn render(name: &str, sdp: &[u8]) -> String {
                 .iter()
                 .enumerate()
             {
-                writeln!(out, "media {index}: {:?}", sdp_track(media)).expect("write to a String");
+                let track = test_fixtures::without_default_reserved_debug(&format!(
+                    "{:?}",
+                    sdp_track(media)
+                ));
+                writeln!(out, "media {index}: {track}").expect("write to a String");
             }
         }
     }

@@ -450,8 +450,8 @@ children in wire order, and a copy for every payload the reader never read), so
 a parsed fixture round-trips byte for byte when the caller supplies its bytes.
 
 Hostile input is capped through `Limits` (item, property and reference counts,
-the `meta` box and derived-item bodies; the count caps default to unlimited and
-are the caller's to set), a derived-item reference cycle is a typed error, an
+the `meta` box and derived-item bodies; every cap is a public field the caller
+sets, with no `Default` and no "unlimited" value), a derived-item reference cycle is a typed error, an
 extent past the file is a typed error, and an `ipma` index past its `ipco` is a
 typed error.
 

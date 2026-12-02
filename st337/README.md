@@ -90,7 +90,7 @@ More: `cargo run -p st337 --example build_burst`, `--example parse_burst`.
 
 ## Related crates
 
-Depends only on `broadcast-common`. The payloads it carries are compressed
+Depends only on `broadcast-core`. The payloads it carries are compressed
 audio or data (the committed fixture is an E-AC-3 burst); this crate never
 parses them.
 

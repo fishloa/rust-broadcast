@@ -5,12 +5,10 @@
 ### Breaking
 
 - `udp::bind_udp` returns a non-blocking `std::net::UdpSocket` instead of a `socket2::Socket`, so a `socket2` release is not a release of this crate; `udp::recv_buffer_size(&UdpSocket)` reads the kernel's `SO_RCVBUF` back.
-
 - The `resync` module (a re-export of `mpeg_ts::resync` and the TS packet constants) is deleted; use `mpeg_ts::resync` and `mpeg_ts::ts` (#4560).
-
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403). The `broadcast-common` dependency is removed.
 - `SectionStream::new`, `UdpSectionStream::from_socket`, `bind` and `bind_multicast` take the section-gate capacity (#4384).
-- The wire-format contract types now come from `broadcast-core`.
+- `Parse`, `Serialize` and the rest of the wire-format contract (`len`, `bits`, `error`, `reserved`, `timescale`, `wire`, `impl_spec_display!`) are imported from `broadcast_core`, not `broadcast_common`; name `broadcast_core::{Parse, Serialize}` to use this crate's types through the traits.
 
 ### Changed
 

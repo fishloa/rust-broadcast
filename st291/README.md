@@ -158,7 +158,7 @@ More runnable programs: `cargo run -p st291 --example build_anc`,
 
 ## Related crates
 
-Depends on `broadcast-common` (traits, bit reader/writer, 33-bit clock
+Depends on `broadcast-core` (traits, bit reader/writer), `broadcast-common` (33-bit clock
 helpers) and, with `rtp`, on `rtp-packet`. `mpeg-ts` supplies the surrounding
 TS packetisation for the `ts` transport. Payload (DID/SDID) interpretation is
 left to the caller.

@@ -119,6 +119,6 @@ mod io_support {
     }
 
     pub fn socket_config() -> SrtSocketConfig {
-        SrtSocketConfig::new(crate::handshake_config(), io_config())
+        SrtSocketConfig::new(crate::without_tlpktdrop(), io_config())
     }
 }

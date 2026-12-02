@@ -2,23 +2,12 @@
 
 ## [Unreleased]
 
+This crate has never been published: there is no earlier release to migrate from, so nothing here is a breaking change for a caller, and the entries record how the first release came to be what it is.
+
 ### Added
 
 - `canonical::decimal`: parse a number from a resource name only in its one canonical spelling, so `seg-+5` and `seg-005` do not alias `seg-5` (#4622).
 - Two examples (`retry_schedule`, `byte_range`) and a fuzz target (`broadcast_net_text`: `Content-Range`, `Range` selection, HTTP-date and URL-reference parsing).
-
-### Breaking
-
-- Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
-- `MonoUtc` maps between the clocks in nanoseconds.
-- `http_date::date_to_epoch_us` is deleted: it took a `headers::Date`, so a `headers` release was a release of this crate. `parse_http_date(&str)` is the one reader; the `http-date` feature no longer pulls in `headers` or `http`.
-
-- `backoff::RetryLimit` (`Forever` or `AtMost(NonZeroU32)`) replaces `ReconnectPolicy::max_attempts: Option<NonZeroU32>`: `ReconnectPolicy::new(backoff, limit)` and `doubling(initial, max, limit)` take it, `with_max_attempts` is `with_limit`, and the field is `limit`. With `serde` it is still spelled `max_attempts` (`null` or absent for `Forever`), so a config file reads as before.
-
-First release: the runtime foundation split out of `broadcast-common` (#4403). Each module keeps its history in git (moved with `git mv`).
-
-### Added
-
 - Moved from `broadcast-common`: `abr`, `backoff`, `net`, `timeouts`, `range`, `range_request`, `content_range`, `weighted_queue`, `http_date` (feature `http-date`) and `url_ref` (feature `url`), with their tests and docs. The unreleased additions they carried there come with them: `range_request::select` matches the `bytes=` unit without regard to case (RFC 9110 §14.1, #4469), `url_ref::same_origin` (#4437) and `weighted_queue::WeightedQueue`.
 - `mono_utc::MonoUtc` (feature `jiff`): moved from `broadcast_common::time`; the `WallClock` and `Anchor` aliases are not carried over.
 - `failures` (`FailureCounter`, `Attempts`, `Verdict`, `verdict`): moved from `broadcast-client`'s private `source::fetch::failures` and made generic over the resource key and the recorded status, so `broadcast-client`, `dash-runtime` and `smooth-runtime` count consecutive failures and reach a give-up verdict through one implementation. Each caller still supplies its own limit.
@@ -28,3 +17,9 @@ First release: the runtime foundation split out of `broadcast-common` (#4403). E
 
 - `failures::Failure` is now the shared fetch observation (`Status(u16)`, `Transport`, `Timeout`, `TooLarge`), moved from `dash-runtime` so the HLS and DASH engines take one type; the counter's `Failure<S>` record is renamed `Recorded<S>`. `FailureCounter::retain` forgets the resources a predicate rejects (#4243).
 - `timeouts::Timeouts` and `backoff::ReconnectPolicy` have no `Default`: the 10 s / 10 s / 30 s / 10 s timeouts and the 1 s to 30 s reconnect schedule were library-chosen numbers. The applications that relied on them (`multimux`) now hold them; every other caller passes its own. `UdpOptions`, `abr::Policy` and `abr::Variant` keep `Default`: they carry no timing or size (`None` leaves the OS default, or no filter).
+- Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
+- `MonoUtc` maps between the clocks in nanoseconds.
+- `http_date::date_to_epoch_us` is deleted: it took a `headers::Date`, so a `headers` release was a release of this crate. `parse_http_date(&str)` is the one reader; the `http-date` feature no longer pulls in `headers` or `http`.
+- `backoff::RetryLimit` (`Forever` or `AtMost(NonZeroU32)`) replaces `ReconnectPolicy::max_attempts: Option<NonZeroU32>`: `ReconnectPolicy::new(backoff, limit)` and `doubling(initial, max, limit)` take it, `with_max_attempts` is `with_limit`, and the field is `limit`. With `serde` it is still spelled `max_attempts` (`null` or absent for `Forever`), so a config file reads as before.
+
+First release: the runtime foundation split out of `broadcast-common` (#4403). Each module keeps its history in git (moved with `git mv`).

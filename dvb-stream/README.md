@@ -133,5 +133,5 @@ no error channel).
 
 ## Related crates and licence
 
-Depends on `dvb-si`, `dvb-t2mi`, `mpeg-ts`, `rtp-packet`, `broadcast-common`.
+Depends on `broadcast-net`, `dvb-si`, `dvb-t2mi`, `mpeg-ts` and `rtp-packet`.
 Pairs with `dvb-tools` (the synchronous file CLI). MSRV 1.95.0. Licensed under MIT OR Apache-2.0.

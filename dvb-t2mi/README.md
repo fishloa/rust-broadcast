@@ -141,7 +141,7 @@ Examples: `cargo run -p dvb-t2mi --example parse_header` and `--example pump_cap
 
 ## Related crates and licence
 
-Depends on `broadcast-common`, and (with `ts`) on `mpeg-ts` and `dvb-bbframe`.
+Depends on `broadcast-common`, `broadcast-core` and (with `ts`) on `mpeg-ts` and `dvb-bbframe`.
 The full chain: T2-MI here, BBFrame extraction in `dvb-bbframe`, SI in `dvb-si`.
 Wrapped by the `dvb-tools t2mi` subcommand. Lockstep version with `dvb-si`,
 `dvb-bbframe`, `dvb-conformance` and `dvb-tools`.

@@ -103,7 +103,7 @@ Runnable examples: `cargo run -p dvb-vbi --example build_data_field` and
 
 ## Related crates
 
-Depends only on `broadcast-common`. Typical pipeline: `mpeg-ts` -> `mpeg-pes`
+Depends only on `broadcast-common` and `broadcast-core`. Typical pipeline: `mpeg-ts` -> `mpeg-pes`
 -> `dvb-vbi`. `dvb-si` carries the PMT descriptors that signal VBI streams;
 `cc-data` and `caption-convert` handle caption content (`caption-convert` turns
 a `teletext::PageAssembler`'s display text into WebVTT/SRT cues).
