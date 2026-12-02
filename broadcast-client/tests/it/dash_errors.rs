@@ -1067,7 +1067,7 @@ fn a_selection_after_the_end_is_accepted_and_ignored() {
     while sim.session.poll(now).is_some() {}
     while sim.session.next_event().is_some() {}
     sim.session
-        .select_variant(now, 0)
+        .select_variant(0, now)
         .expect("the known variant is accepted");
     sim.session
         .select_audio_rendition(now, Some(0))

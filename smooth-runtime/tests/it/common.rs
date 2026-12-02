@@ -141,8 +141,8 @@ impl Host {
         self.requested.push(decoded.clone());
         self.request_times.push(self.now);
         match self.reply(&decoded) {
-            Reply::Body(b) if is_manifest => self.client.on_manifest(now(self.now), id, &b),
-            Reply::Body(b) => self.client.on_fragment(now(self.now), id, &b),
+            Reply::Body(b) if is_manifest => self.client.on_manifest(id, &b, now(self.now)),
+            Reply::Body(b) => self.client.on_fragment(id, &b, now(self.now)),
             Reply::Status(s) => self.fail(id, Some(code(s)), 0),
             Reply::Throttled(s, wait_us) => self.fail(id, Some(code(s)), wait_us),
             Reply::Transport => self.fail(id, None, 0),
@@ -152,7 +152,7 @@ impl Host {
     fn fail(&mut self, id: RequestId, status: Option<http::StatusCode>, retry_after_us: u64) {
         self.retry_after_us = retry_after_us;
         self.client
-            .on_failure(now(self.now), id, FetchFailure { status });
+            .on_failure(id, FetchFailure { status }, now(self.now));
     }
 
     fn drain(&mut self) {

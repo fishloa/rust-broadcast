@@ -817,7 +817,7 @@ fn a_live_variant_switch_continues_on_the_other_representation_without_a_gap() {
     assert_eq!(m.variants.len(), 2);
     assert_eq!(m.chosen, 1, "the 262 kbit/s Representation is the best");
     let switch_at = sim.world.true_utc();
-    sim.session.select_variant(ts(sim.world.mono()), 0).unwrap();
+    sim.session.select_variant(0, ts(sim.world.mono())).unwrap();
     sim.run_for(20 * SEC);
     assert!(sim.fatal().is_none(), "{:?}", sim.errors());
     let video: Vec<_> = segment_requests(&sim, geo)

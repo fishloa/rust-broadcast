@@ -40,13 +40,13 @@ impl Host {
             };
             let body = self.origin.serve(&req).expect("served").body;
             let Some(id) = action.id() else {
-                self.client.on_mpd(now, &body).expect("mpd");
+                self.client.on_mpd(&body, now).expect("mpd");
                 continue;
             };
             let result = match id {
-                ResourceId::Init { .. } => self.client.on_init(now, id, &body),
-                ResourceId::Index { .. } => self.client.on_index(now, id, &body),
-                _ => self.client.on_segment(now, id, &body),
+                ResourceId::Init { .. } => self.client.on_init(id, &body, now),
+                ResourceId::Index { .. } => self.client.on_index(id, &body, now),
+                _ => self.client.on_segment(id, &body, now),
             };
             if let Err(Error::Rejected {
                 id,
@@ -117,11 +117,11 @@ fn the_overshoot_past_the_bound_is_at_most_the_in_flight_window() {
         };
         let body = host.origin.serve(&req).expect("served").body;
         let Some(id) = action.id() else {
-            host.client.on_mpd(now, &body).expect("mpd");
+            host.client.on_mpd(&body, now).expect("mpd");
             continue;
         };
         if let ResourceId::Init { .. } = id {
-            host.client.on_init(now, id, &body).expect("init");
+            host.client.on_init(id, &body, now).expect("init");
         } else {
             handed_out += 1;
         }

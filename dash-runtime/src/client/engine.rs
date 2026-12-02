@@ -708,7 +708,7 @@ impl DashClient {
     ///
     /// # Errors
     /// As [`DashClient::on_mpd_with`].
-    pub fn on_mpd(&mut self, now: Instant, bytes: &[u8]) -> Result<()> {
+    pub fn on_mpd(&mut self, bytes: &[u8], now: Instant) -> Result<()> {
         self.on_mpd_with(now, bytes, &ResponseMeta::at(now))
     }
 
@@ -795,7 +795,7 @@ impl DashClient {
     /// MPD is never given up on. The caller backs off and calls
     /// [`DashClient::retry_mpd`]. The returned class carries the count of
     /// consecutive MPD failures.
-    pub fn on_mpd_failure(&mut self, now: Instant, failure: Failure) -> FailureClass {
+    pub fn on_mpd_failure(&mut self, failure: Failure, now: Instant) -> FailureClass {
         self.mpd_inflight = false;
         self.want_mpd = false;
         let attempt = self.mpd_failed(now);
@@ -1614,7 +1614,7 @@ impl DashClient {
     /// [`FailureClass`]), also for a segment held for this init that the
     /// demuxer then refused; [`Error::UnrequestedResource`],
     /// [`Error::DuplicateResource`], [`Error::Stopped`].
-    pub fn on_init(&mut self, now: Instant, id: ResourceId, bytes: &[u8]) -> Result<()> {
+    pub fn on_init(&mut self, id: ResourceId, bytes: &[u8], now: Instant) -> Result<()> {
         self.ensure_live()?;
         let ResourceId::Init { rep } = id else {
             return Err(Error::UnrequestedResource { id });
@@ -1712,7 +1712,7 @@ impl DashClient {
     ///
     /// # Errors
     /// As [`DashClient::on_init`].
-    pub fn on_index(&mut self, now: Instant, id: ResourceId, bytes: &[u8]) -> Result<()> {
+    pub fn on_index(&mut self, id: ResourceId, bytes: &[u8], now: Instant) -> Result<()> {
         self.ensure_live()?;
         let ResourceId::Index { rep } = id else {
             return Err(Error::UnrequestedResource { id });
@@ -1767,7 +1767,7 @@ impl DashClient {
     /// # Errors
     /// As [`DashClient::on_init`]; a progressive MP4 additionally ends the
     /// presentation.
-    pub fn on_segment(&mut self, now: Instant, id: ResourceId, bytes: &[u8]) -> Result<()> {
+    pub fn on_segment(&mut self, id: ResourceId, bytes: &[u8], now: Instant) -> Result<()> {
         self.ensure_live()?;
         let ResourceId::Segment { rep, .. } = id else {
             return Err(Error::UnrequestedResource { id });
@@ -1832,9 +1832,9 @@ impl DashClient {
     /// [`Error::Stopped`].
     pub fn on_failure(
         &mut self,
-        now: Instant,
         id: ResourceId,
         failure: Failure,
+        now: Instant,
     ) -> Result<FailureClass> {
         self.ensure_live()?;
         if !self.inflight.contains(&id) {

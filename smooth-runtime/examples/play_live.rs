@@ -64,7 +64,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         while let Some(action) = client.poll(now(now_us)) {
             match action {
                 Action::FetchManifest { id, .. } => {
-                    client.on_manifest(now(now_us), id, manifest.as_bytes())
+                    client.on_manifest(id, manifest.as_bytes(), now(now_us))
                 }
                 Action::FetchFragment { id, url, start, .. } => {
                     requested.push(format!("{} (start {start})", url.path()));
@@ -74,13 +74,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .replace("%28", "(")
                         .replace("%29", ")");
                     match read_file_bounded(&dir.join(relative), FRAGMENT_LIMIT) {
-                        Ok(body) => client.on_fragment(now(now_us), id, &body),
+                        Ok(body) => client.on_fragment(id, &body, now(now_us)),
                         Err(_) => client.on_failure(
-                            now(now_us),
                             id,
                             FetchFailure {
                                 status: Some(http::StatusCode::NOT_FOUND),
                             },
+                            now(now_us),
                         ),
                     }
                 }

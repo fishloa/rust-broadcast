@@ -404,7 +404,7 @@ impl DashSource {
         if self.fatal {
             return;
         }
-        self.client.set_wall_clock(now, unix);
+        self.client.set_wall_clock(unix, now);
         self.drain_outputs();
     }
 
@@ -482,7 +482,7 @@ impl DashSource {
             .with_damage_policy(self.damage_policy.clone()),
         );
         if let Some((mono, unix)) = self.anchor {
-            client.set_wall_clock(mono, unix);
+            client.set_wall_clock(unix, mono);
         }
         self.client = client;
         self.mpd_accepted = false;
@@ -741,7 +741,7 @@ impl DashSource {
         let meta = Self::meta(req, None);
         let _ = self
             .client
-            .on_mpd_unchanged(Instant::from_micros(now), &meta);
+            .on_mpd_unchanged(&meta, Instant::from_micros(now));
         self.mpd_failures.reset();
         self.drain_outputs();
     }
@@ -804,9 +804,9 @@ impl DashSource {
 
     fn deliver_resource(&mut self, id: ResourceId, body: &[u8], now: u64) {
         let result = match id {
-            ResourceId::Init { .. } => self.client.on_init(Instant::from_micros(now), id, body),
-            ResourceId::Index { .. } => self.client.on_index(Instant::from_micros(now), id, body),
-            _ => self.client.on_segment(Instant::from_micros(now), id, body),
+            ResourceId::Init { .. } => self.client.on_init(id, body, Instant::from_micros(now)),
+            ResourceId::Index { .. } => self.client.on_index(id, body, Instant::from_micros(now)),
+            _ => self.client.on_segment(id, body, Instant::from_micros(now)),
         };
         match result {
             Ok(()) => {
@@ -858,7 +858,7 @@ impl DashSource {
             Purpose::Mpd => {
                 let class = self
                     .client
-                    .on_mpd_failure(Instant::from_micros(now), failure);
+                    .on_mpd_failure(failure, Instant::from_micros(now));
                 if let FailureClass::Retry { attempt, .. } = class {
                     self.schedule_mpd_retry(now, attempt);
                 }
@@ -866,13 +866,13 @@ impl DashSource {
             Purpose::Utc(id) => {
                 let _ = self
                     .client
-                    .on_utc_failure(Instant::from_micros(now), id, failure);
+                    .on_utc_failure(id, failure, Instant::from_micros(now));
             }
             Purpose::Resource(id) => {
                 self.init_undecodable.remove(&id);
                 if let Ok(class) = self
                     .client
-                    .on_failure(Instant::from_micros(now), id, failure)
+                    .on_failure(id, failure, Instant::from_micros(now))
                 {
                     self.after_class(id, class, now);
                 }

@@ -837,7 +837,7 @@ fn nothing_is_requested_while_a_dash_session_waits_for_credentials() {
     let before = sim.log.len();
     let now = ts(sim.world.mono());
     sim.session
-        .select_variant(now, 0)
+        .select_variant(0, now)
         .expect("the MPD already named a variant");
     sim.session.reconnect(now);
     let stray = ConnId::new(9_999);

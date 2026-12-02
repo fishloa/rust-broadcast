@@ -74,7 +74,7 @@ impl Live {
             test_harness::dash::pull_limits(),
         ));
         let now_us = 0;
-        client.set_wall_clock(now(now_us), wall_unix((AST_UNIX_S + 60) * SECOND));
+        client.set_wall_clock(wall_unix((AST_UNIX_S + 60) * SECOND), now(now_us));
         let Some(Action::FetchMpd { url, .. }) = client.poll(now(now_us)) else {
             panic!("first action is the MPD")
         };
@@ -287,7 +287,7 @@ fn static_urls_and_outcome(base: &str, media: &str) -> (Vec<String>, Vec<DropCau
     let Some(Action::FetchMpd { .. }) = client.poll(now(0)) else {
         panic!("mpd")
     };
-    client.on_mpd(now(0), mpd.as_bytes()).unwrap();
+    client.on_mpd(mpd.as_bytes(), now(0)).unwrap();
     let urls: Vec<String> = std::iter::from_fn(|| client.poll(now(0)))
         .map(|a| a.url().to_string())
         .collect();
@@ -339,7 +339,7 @@ fn a_data_url_init_is_never_requested() {
     let Some(Action::FetchMpd { .. }) = client.poll(now(0)) else {
         panic!("mpd")
     };
-    client.on_mpd(now(0), mpd.as_bytes()).unwrap();
+    client.on_mpd(mpd.as_bytes(), now(0)).unwrap();
     let urls: Vec<String> = std::iter::from_fn(|| client.poll(now(0)))
         .map(|a| a.url().to_string())
         .collect();

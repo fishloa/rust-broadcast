@@ -310,14 +310,14 @@ fn live_events(session: &mut Session, conn: ConnId, bytes: &[u8], base_us: u64) 
         now = base_us + (i as u64) * STEP_US;
         session.on_data(conn, chunk, ts(now));
         if i % TICK_EVERY == 0 {
-            session.on_playback_position(ts(now), None);
+            session.on_playback_position(None, ts(now));
         }
         while let Some(e) = session.next_event() {
             out.push(e);
         }
     }
     for k in 1..=TAIL_TICKS {
-        session.on_playback_position(ts(now + k * TICK_US), None);
+        session.on_playback_position(None, ts(now + k * TICK_US));
         while let Some(e) = session.next_event() {
             out.push(e);
         }

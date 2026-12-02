@@ -31,7 +31,7 @@ fn host_after_manifest() -> Host {
     let Some(Action::FetchManifest { id, .. }) = host.client.poll(now(0)) else {
         panic!("first action is the manifest fetch");
     };
-    host.client.on_manifest(now(0), id, &two_quality_manifest());
+    host.client.on_manifest(id, &two_quality_manifest(), now(0));
     host
 }
 
@@ -89,7 +89,7 @@ fn announced_host(manifest: &[u8]) -> Host {
     let Some(Action::FetchManifest { id, .. }) = host.client.poll(now(0)) else {
         panic!("first action is the manifest fetch");
     };
-    host.client.on_manifest(now(0), id, manifest);
+    host.client.on_manifest(id, manifest, now(0));
     while !host.has(|o| matches!(o, Output::Tracks(_))) {
         assert!(host.step(), "tracks are announced");
     }
@@ -187,7 +187,7 @@ fn the_offered_levels_index_the_stream_that_select_video_quality_switches() {
     let Some(Action::FetchManifest { id, .. }) = host.client.poll(now(0)) else {
         panic!("first action is the manifest fetch");
     };
-    host.client.on_manifest(now(0), id, manifest.as_bytes());
+    host.client.on_manifest(id, manifest.as_bytes(), now(0));
     assert_eq!(host.client.video_quality_count(), 2);
     assert!(host.client.select_video_quality(1));
     host.run_until(|o| o.iter().any(|o| is_fatal(o) || is_ended(o)));

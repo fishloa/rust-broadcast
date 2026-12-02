@@ -250,7 +250,7 @@ fn live_run(read_ahead: ReadAhead, steps: usize) -> Vec<String> {
         host.collect();
         let position = media.end_ticks().saturating_sub(PCR_HZ);
         host.session
-            .on_playback_position(ts(host.now), Some(clock(position)));
+            .on_playback_position(Some(clock(position)), ts(host.now));
         host.collect();
         for event in core::mem::take(&mut host.events) {
             media.observe(&event);

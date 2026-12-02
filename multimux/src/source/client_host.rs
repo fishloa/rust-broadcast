@@ -350,7 +350,7 @@ impl SessionStep {
         if let Ok(read) = jiff::Timestamp::from_microsecond(i64::try_from(unix).unwrap_or(i64::MAX))
         {
             self.session
-                .set_wall_clock(stage::Instant::from_micros(now), read);
+                .set_wall_clock(read, stage::Instant::from_micros(now));
         }
         self.next_anchor_us = match self.resync {
             Some(span) => stage::Instant::from_micros(now)

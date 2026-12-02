@@ -601,7 +601,7 @@ impl Session {
                 }
             }
             if lost {
-                self.hint(Instant::from_micros(now_us), Hint::SourceError);
+                self.hint(Hint::SourceError, Instant::from_micros(now_us));
             }
             return;
         }
@@ -684,7 +684,7 @@ impl Session {
             self.flush_rtsp();
             self.settle_buffer();
             if ended {
-                self.hint(now, hint);
+                self.hint(hint, now);
             }
             return;
         }
@@ -694,7 +694,7 @@ impl Session {
             self.flush_rtmp();
             self.settle_buffer();
             if ended {
-                self.hint(now, hint);
+                self.hint(hint, now);
             }
             return;
         }
@@ -1071,7 +1071,7 @@ impl Session {
     /// for the DASH source, which needs a clock only for dynamic MPDs (availability and the live
     /// edge) and ranks this one below a measured `UTCTiming` unless
     /// [`dash_runtime::client::config::DashConfig::clock_policy`] says otherwise.
-    pub fn set_wall_clock(&mut self, now: Instant, unix: jiff::Timestamp) {
+    pub fn set_wall_clock(&mut self, unix: jiff::Timestamp, now: Instant) {
         self.wall = Some(MonoUtc::new(now, unix));
         if self.closed {
             return;
@@ -1129,7 +1129,7 @@ impl Session {
     /// # Errors
     /// [`Error::NotHls`] for a session that is neither HLS nor DASH, [`Error::NoSuchVariant`] for an
     /// unknown index.
-    pub fn select_variant(&mut self, now: Instant, index: usize) -> Result<(), Error> {
+    pub fn select_variant(&mut self, index: usize, now: Instant) -> Result<(), Error> {
         self.now_us = now.as_micros();
         let Some(h) = self.adaptive.as_mut() else {
             return Err(Error::NotHls);
@@ -1179,7 +1179,7 @@ impl Session {
 
     /// Playback position update: the player's current presentation time on
     /// the 27 MHz clock ([`Clock27`]; `None` while it has no position yet).
-    pub fn on_playback_position(&mut self, now: Instant, position: Option<Clock27>) {
+    pub fn on_playback_position(&mut self, position: Option<Clock27>, now: Instant) {
         let now_us = now.as_micros();
         if self.closed {
             return;
@@ -1207,7 +1207,7 @@ impl Session {
     /// host that declares `[video]` and then `[video, audio]` a few ms later never gets a `Start`
     /// judged on video alone, and a host that renders video only waits at most that long. After
     /// the first `Start` a dropped track stops counting at once.
-    pub fn set_rendered_tracks(&mut self, now: Instant, tracks: &[TrackId]) {
+    pub fn set_rendered_tracks(&mut self, tracks: &[TrackId], now: Instant) {
         let now_us = now.as_micros();
         if self.closed {
             return;
@@ -1264,7 +1264,7 @@ impl Session {
 
     /// Hint passthrough. `now` is the host clock at the call, which the buffer controller reads
     /// the hint at.
-    pub fn hint(&mut self, now: Instant, h: Hint) {
+    pub fn hint(&mut self, h: Hint, now: Instant) {
         self.now_us = now.as_micros();
         if self.closed {
             return;
@@ -1951,7 +1951,7 @@ mod tests {
         )
         .unwrap();
         assert!(session.adaptive.is_some());
-        session.set_rendered_tracks(Instant::from_micros(1), &[TrackId::new(7)]);
+        session.set_rendered_tracks(&[TrackId::new(7)], Instant::from_micros(1));
         assert!(
             session.buffer.rendered_explicit(),
             "the adaptive branch renders the declared set, not the default"
@@ -1971,7 +1971,7 @@ mod tests {
         )
         .unwrap();
         assert!(session.rtsp.is_some());
-        session.set_rendered_tracks(Instant::from_micros(1), &[TrackId::new(7)]);
+        session.set_rendered_tracks(&[TrackId::new(7)], Instant::from_micros(1));
         assert!(
             session.buffer.rendered_explicit(),
             "the RTSP branch renders the declared set, not the default"
@@ -1986,7 +1986,7 @@ mod tests {
             Instant::ZERO,
         )
         .unwrap();
-        session.set_rendered_tracks(Instant::from_micros(1), &[TrackId::new(999)]);
+        session.set_rendered_tracks(&[TrackId::new(999)], Instant::from_micros(1));
         assert!(
             !session.buffer.is_expecting(),
             "the source declares no unresolved kind, so nothing is awaited"

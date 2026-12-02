@@ -76,8 +76,8 @@ fn gap_with_anchor(anchors: &[(u64, u64)], reply: Reply) -> u64 {
     let mut h = hls_host_with_first_segment_reply(reply);
     for (mono, unix) in anchors {
         h.session.set_wall_clock(
-            Instant::from_micros(*mono),
             wall(*unix).unwrap_or(jiff::Timestamp::UNIX_EPOCH),
+            Instant::from_micros(*mono),
         );
     }
     first_gap_secs(&mut h)
@@ -223,9 +223,9 @@ fn delta_seconds_and_garbage_behave_as_before_with_an_anchor_set() {
 fn set_wall_clock_after_close_is_harmless() {
     let mut s = Session::open(Url::parse(URL).unwrap(), hls_config(), ts(0)).unwrap();
     s.close(ts(0));
-    s.set_wall_clock(ts(1), wall(2).unwrap());
+    s.set_wall_clock(wall(2).unwrap(), ts(1));
     assert_eq!(wall(u64::MAX), None, "a date past 9999 has no reading");
-    s.set_wall_clock(Instant::from_nanos(u64::MAX), wall(2).unwrap());
+    s.set_wall_clock(wall(2).unwrap(), Instant::from_nanos(u64::MAX));
     assert!(s.next_event().is_none());
 }
 
@@ -233,8 +233,8 @@ fn set_wall_clock_after_close_is_harmless() {
 fn set_wall_clock_emits_nothing_by_itself() {
     let mut s = Session::open(Url::parse(URL).unwrap(), hls_config(), ts(0)).unwrap();
     let mut control = Session::open(Url::parse(URL).unwrap(), hls_config(), ts(0)).unwrap();
-    s.set_wall_clock(ts(0), wall(BASE_UNIX_US).unwrap());
-    s.set_wall_clock(ts(0), wall(BASE_UNIX_US).unwrap());
+    s.set_wall_clock(wall(BASE_UNIX_US).unwrap(), ts(0));
+    s.set_wall_clock(wall(BASE_UNIX_US).unwrap(), ts(0));
     let drain = |s: &mut Session| {
         let mut actions = Vec::new();
         while let Some(a) = s.poll(ts(0)) {
@@ -259,7 +259,7 @@ fn a_ts_http_session_ignores_the_anchor_even_with_an_http_date_retry_after() {
         )
         .unwrap();
         if anchor {
-            s.set_wall_clock(ts(0), wall(BASE_UNIX_US).unwrap());
+            s.set_wall_clock(wall(BASE_UNIX_US).unwrap(), ts(0));
         }
         let mut seen: Vec<Action> = Vec::new();
         let mut events = Vec::new();
@@ -303,7 +303,7 @@ fn no_source_emits_clock_synced_before_the_dash_source_exists() {
     h.ok(TS_PLAYLIST_URL, ts_playlist());
     h.ok(TS_SEG0_URL, ts_segment(0));
     h.ok(TS_SEG1_URL, ts_segment(1));
-    h.session.set_wall_clock(ts(0), wall(BASE_UNIX_US).unwrap());
+    h.session.set_wall_clock(wall(BASE_UNIX_US).unwrap(), ts(0));
     h.run_to_end();
     assert!(h.events.iter().any(is_ended));
     assert!(
@@ -530,7 +530,7 @@ fn the_not_hls_error_names_both_adaptive_sources() {
         ts(0),
     )
     .unwrap();
-    assert!(matches!(s.select_variant(ts(0), 0), Err(Error::NotHls)));
+    assert!(matches!(s.select_variant(0, ts(0)), Err(Error::NotHls)));
     assert!(matches!(
         s.select_audio_rendition(ts(0), None),
         Err(Error::NotHls)

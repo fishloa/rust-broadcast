@@ -358,7 +358,7 @@ fn deliver(
     let Some(id) = action.id() else {
         match answer {
             Ok(r) if failure_of(&r).is_none() => {
-                if let Err(e) = client.on_mpd(now, &r.body) {
+                if let Err(e) = client.on_mpd(&r.body, now) {
                     if matches!(e, Error::Mpd(_)) {
                         client.retry_mpd(now);
                     }
@@ -366,7 +366,7 @@ fn deliver(
                 }
             }
             _ => {
-                client.on_mpd_failure(now, Failure::Transport);
+                client.on_mpd_failure(Failure::Transport, now);
                 client.retry_mpd(now);
             }
         }
@@ -380,7 +380,7 @@ fn deliver(
         },
     };
     match result {
-        Err(f) => match client.on_failure(now, id, f) {
+        Err(f) => match client.on_failure(id, f, now) {
             Ok(class) => {
                 run.classes.push(class);
                 if let FailureClass::Retry { .. } = class {
@@ -395,9 +395,9 @@ fn deliver(
         },
         Ok(body) => {
             let r = match id {
-                ResourceId::Init { .. } => client.on_init(now, id, &body),
-                ResourceId::Index { .. } => client.on_index(now, id, &body),
-                ResourceId::Segment { .. } => client.on_segment(now, id, &body),
+                ResourceId::Init { .. } => client.on_init(id, &body, now),
+                ResourceId::Index { .. } => client.on_index(id, &body, now),
+                ResourceId::Segment { .. } => client.on_segment(id, &body, now),
                 _ => Ok(()),
             };
             if let Err(e) = r {

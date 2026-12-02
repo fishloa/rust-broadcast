@@ -270,7 +270,7 @@ pub fn replay_with_host(
                 .as_ref()
                 .map(|p| p.position(now))
                 .and_then(|ticks| Clock27::from_27mhz(ticks).ok());
-            s.on_playback_position(ts(now), position);
+            s.on_playback_position(position, ts(now));
             step(
                 &mut s,
                 now,

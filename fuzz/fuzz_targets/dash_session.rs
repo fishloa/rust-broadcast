@@ -435,10 +435,7 @@ fuzz_target!(|data: &[u8]| {
             .saturating_add(i64::try_from(now).unwrap_or(0))
             .saturating_add(skew);
         let read = i64::try_from(unix.max(0)).unwrap_or(i64::MAX);
-        session.set_wall_clock(
-            Instant::from_micros(now),
-            jiff::Timestamp::from_microsecond(read).unwrap_or(jiff::Timestamp::UNIX_EPOCH),
-        );
+        session.set_wall_clock(jiff::Timestamp::from_microsecond(read).unwrap_or(jiff::Timestamp::UNIX_EPOCH), Instant::from_micros(now),);
     };
     match head[5] % 4 {
         1 => give_clock(&mut session, 0, 0),
@@ -478,7 +475,7 @@ fuzz_target!(|data: &[u8]| {
         }
         match pick % 16 {
             0 => {
-                let _ = session.select_variant(Instant::from_micros(now), usize::from(aux % 4));
+                let _ = session.select_variant(usize::from(aux % 4), Instant::from_micros(now));
             }
             1 => {
                 let _ = session.select_audio_rendition(

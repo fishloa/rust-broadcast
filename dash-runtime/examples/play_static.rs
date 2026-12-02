@@ -197,7 +197,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         now_us += 1_000;
         let outcome: Result<(), Error> = match action.id() {
             None => match read_mpd(&root, action.url().as_str()) {
-                Ok(body) => client.on_mpd(now(now_us), &body),
+                Ok(body) => client.on_mpd(&body, now(now_us)),
                 Err(_) => return Err("the MPD could not be read".into()),
             },
             Some(id) => match read(
@@ -206,13 +206,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 action.byte_range().map(|s| (s.offset, s.len.get())),
             ) {
                 Ok(body) => match id {
-                    ResourceId::Init { .. } => client.on_init(now(now_us), id, &body),
-                    ResourceId::Index { .. } => client.on_index(now(now_us), id, &body),
-                    _ => client.on_segment(now(now_us), id, &body),
+                    ResourceId::Init { .. } => client.on_init(id, &body, now(now_us)),
+                    ResourceId::Index { .. } => client.on_index(id, &body, now(now_us)),
+                    _ => client.on_segment(id, &body, now(now_us)),
                 },
                 Err(failure) => {
                     if let FailureClass::Retry { .. } =
-                        client.on_failure(now(now_us), id, failure)?
+                        client.on_failure(id, failure, now(now_us))?
                     {
                         client.retry(now(now_us), id);
                     }

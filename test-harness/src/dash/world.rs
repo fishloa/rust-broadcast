@@ -273,7 +273,7 @@ impl Sim {
     pub fn give_host_clock(&mut self) {
         let now = self.world.mono();
         let wall = self.world.host_wall();
-        self.client.set_wall_clock(Instant::from_micros(now), wall);
+        self.client.set_wall_clock(wall, Instant::from_micros(now));
         self.host_clock_calls.push(now);
     }
 
@@ -445,14 +445,14 @@ impl Sim {
         {
             let bogus = b"stale";
             let r = match old {
-                ResourceId::Init { .. } => self.client.on_init(at, old, bogus),
-                ResourceId::Index { .. } => self.client.on_index(at, old, bogus),
-                _ => self.client.on_segment(at, old, bogus),
+                ResourceId::Init { .. } => self.client.on_init(old, bogus, at),
+                ResourceId::Index { .. } => self.client.on_index(old, bogus, at),
+                _ => self.client.on_segment(old, bogus, at),
             };
             if let Err(e) = r {
                 self.errors.push(e);
             }
-            let _ = self.client.on_failure(at, old, Failure::Transport);
+            let _ = self.client.on_failure(old, Failure::Transport, at);
         }
         self.drain_outputs();
     }
@@ -484,7 +484,7 @@ impl Sim {
             Action::FetchMpd { .. } => match resp {
                 Ok(r) if r.status == 304 => {
                     let meta = ResponseMeta::new(sent_mono, received_mono);
-                    if let Err(e) = self.client.on_mpd_unchanged(at, &meta) {
+                    if let Err(e) = self.client.on_mpd_unchanged(&meta, at) {
                         self.errors.push(e);
                     }
                 }
@@ -515,7 +515,7 @@ impl Sim {
                         Ok(r) => Failure::Status(r.status),
                         Err(f) => f,
                     };
-                    let class = self.client.on_mpd_failure(at, failure);
+                    let class = self.client.on_mpd_failure(failure, at);
                     let attempt = match class {
                         FailureClass::Retry { attempt, .. } => attempt,
                         _ => 1,
@@ -540,7 +540,7 @@ impl Sim {
                         Ok(r) => Failure::Status(r.status),
                         Err(f) => f,
                     };
-                    if let Err(e) = self.client.on_utc_failure(at, id, failure) {
+                    if let Err(e) = self.client.on_utc_failure(id, failure, at) {
                         self.errors.push(e);
                     }
                 }
@@ -555,15 +555,15 @@ impl Sim {
                     Err(f) => Err(f),
                 };
                 match result {
-                    Err(f) => match self.client.on_failure(at, id, f) {
+                    Err(f) => match self.client.on_failure(id, f, at) {
                         Ok(class) => self.after_class(now, id, class),
                         Err(e) => self.errors.push(e),
                     },
                     Ok(body) => {
                         let r = match id {
-                            ResourceId::Init { .. } => self.client.on_init(at, id, &body),
-                            ResourceId::Index { .. } => self.client.on_index(at, id, &body),
-                            _ => self.client.on_segment(at, id, &body),
+                            ResourceId::Init { .. } => self.client.on_init(id, &body, at),
+                            ResourceId::Index { .. } => self.client.on_index(id, &body, at),
+                            _ => self.client.on_segment(id, &body, at),
                         };
                         match r {
                             Ok(()) => {

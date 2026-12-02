@@ -20,9 +20,9 @@ pub fn pull_limits(flags: u8) -> PullLimits {
 
 pub fn deliver_resource(client: &mut DashClient, now: Instant, id: ResourceId, body: &[u8]) {
     let result = match id {
-        ResourceId::Init { .. } => client.on_init(now, id, body),
-        ResourceId::Index { .. } => client.on_index(now, id, body),
-        _ => client.on_segment(now, id, body),
+        ResourceId::Init { .. } => client.on_init(id, body, now),
+        ResourceId::Index { .. } => client.on_index(id, body, now),
+        _ => client.on_segment(id, body, now),
     };
     if let Err(Error::Rejected { id, class, .. }) = result
         && let FailureClass::Retry { .. } = class

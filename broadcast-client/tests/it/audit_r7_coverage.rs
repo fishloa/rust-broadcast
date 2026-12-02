@@ -434,7 +434,7 @@ fn run_ts_hls(segs: &[Vec<u8>], disc_at: Option<usize>, starve: bool) -> HeldRun
         let pos = position.and_then(|(base, since)| {
             Clock27::from_27mhz(base + (now - since) * TICKS_PER_US).ok()
         });
-        s.on_playback_position(ts(now), pos);
+        s.on_playback_position(pos, ts(now));
         while let Some(e) = s.next_event() {
             match &e {
                 Event::Buffer(

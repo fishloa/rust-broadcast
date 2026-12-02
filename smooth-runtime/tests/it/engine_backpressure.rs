@@ -24,7 +24,7 @@ fn start(bound: NonZeroUsize) -> SmoothClient {
     let Some(Action::FetchManifest { id, .. }) = client.poll(now(0)) else {
         panic!("the first action is the manifest fetch");
     };
-    client.on_manifest(now(0), id, &fixture("av/Manifest"));
+    client.on_manifest(id, &fixture("av/Manifest"), now(0));
     client
 }
 
@@ -37,7 +37,7 @@ fn serve_until_quiet(client: &mut SmoothClient, fetches: &mut usize) {
             panic!("unexpected action {action:?}");
         };
         *fetches += 1;
-        client.on_fragment(now(0), id, &body(stream.get(), start));
+        client.on_fragment(id, &body(stream.get(), start), now(0));
     }
 }
 

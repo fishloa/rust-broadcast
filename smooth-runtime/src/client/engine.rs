@@ -232,7 +232,7 @@ impl SmoothClient {
     }
 
     /// A manifest body arrived for request `id`.
-    pub fn on_manifest(&mut self, now: Instant, id: RequestId, bytes: &[u8]) {
+    pub fn on_manifest(&mut self, id: RequestId, bytes: &[u8], now: Instant) {
         let now = micros_now(now);
         if !self.take_manifest(id) {
             return;
@@ -254,7 +254,7 @@ impl SmoothClient {
     }
 
     /// A fragment body arrived for request `id`.
-    pub fn on_fragment(&mut self, now: Instant, id: RequestId, bytes: &[u8]) {
+    pub fn on_fragment(&mut self, id: RequestId, bytes: &[u8], now: Instant) {
         let now = micros_now(now);
         let Some((si, chunk)) = self.take_fragment(id) else {
             return;
@@ -321,7 +321,7 @@ impl SmoothClient {
     }
 
     /// The fetch for request `id` produced no usable body.
-    pub fn on_failure(&mut self, now: Instant, id: RequestId, failure: FetchFailure) {
+    pub fn on_failure(&mut self, id: RequestId, failure: FetchFailure, now: Instant) {
         let now = micros_now(now);
         if self.take_manifest(id) {
             if failure.is_not_found() {

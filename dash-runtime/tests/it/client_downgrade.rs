@@ -40,9 +40,9 @@ fn fetched(allow_downgrade: bool, text: &str) -> Vec<String> {
     let unix =
         jiff::Timestamp::from_microsecond(i64::try_from((AST_UNIX_S + 60) * SECOND).expect("fits"))
             .expect("timestamp");
-    client.set_wall_clock(at, unix);
+    client.set_wall_clock(unix, at);
     assert!(matches!(client.poll(at), Some(Action::FetchMpd { .. })));
-    client.on_mpd(at, text.as_bytes()).expect("mpd");
+    client.on_mpd(text.as_bytes(), at).expect("mpd");
     let mut urls = Vec::new();
     for round in 0..8u64 {
         let now = Instant::from_micros(round * 3 * SECOND);

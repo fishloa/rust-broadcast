@@ -272,7 +272,7 @@ fn two_video_representations_list_in_mpd_order_and_the_best_is_chosen() {
 fn select_variant_switches_at_the_next_segment_and_keeps_the_samples_intact() {
     let mut sim = sim_for(MANIFEST, with_two_video(), one_at_a_time(), alias_ffmpeg);
     run_until(&mut sim, |s| samples_of(s, 1) > 0);
-    sim.session.select_variant(ts(sim.world.mono()), 1).unwrap();
+    sim.session.select_variant(1, ts(sim.world.mono())).unwrap();
     sim.run_to_terminal(60 * SEC);
     assert!(sim.ended(), "{:?}", sim.errors());
     assert!(sim.errors().is_empty(), "{:?}", sim.errors());
@@ -304,7 +304,7 @@ fn an_unknown_variant_is_an_error_and_nothing_is_known_before_the_manifest() {
     )
     .unwrap();
     assert!(matches!(
-        early.select_variant(ts(0), 0),
+        early.select_variant(0, ts(0)),
         Err(Error::NoSuchVariant(0))
     ));
     assert!(matches!(
@@ -319,11 +319,11 @@ fn an_unknown_variant_is_an_error_and_nothing_is_known_before_the_manifest() {
     );
     sim.run_to_terminal(60 * SEC);
     assert!(matches!(
-        sim.session.select_variant(ts(sim.world.mono()), 2),
+        sim.session.select_variant(2, ts(sim.world.mono())),
         Err(Error::NoSuchVariant(2))
     ));
     assert!(
-        sim.session.select_variant(ts(sim.world.mono()), 1).is_ok(),
+        sim.session.select_variant(1, ts(sim.world.mono())).is_ok(),
         "a known index after Ended is accepted"
     );
     let after = sim.events.len();
@@ -368,7 +368,7 @@ fn a_manual_variant_choice_survives_a_period_change() {
         .unwrap();
     assert_ne!(first.chosen, low);
     sim.session
-        .select_variant(ts(sim.world.mono()), low)
+        .select_variant(low, ts(sim.world.mono()))
         .unwrap();
     sim.run_to_terminal(120 * SEC);
     assert!(sim.ended(), "{:?}", sim.errors());
@@ -559,7 +559,7 @@ fn a_ts_over_http_session_has_no_variants_or_renditions() {
         ts(0),
     )
     .unwrap();
-    assert!(matches!(s.select_variant(ts(0), 0), Err(Error::NotHls)));
+    assert!(matches!(s.select_variant(0, ts(0)), Err(Error::NotHls)));
     assert!(matches!(
         s.select_audio_rendition(ts(0), None),
         Err(Error::NotHls)
@@ -639,7 +639,7 @@ fn a_variant_switch_neither_restarts_nor_pauses_the_playout_gate() {
             )
         })
     });
-    sim.session.select_variant(ts(sim.world.mono()), 1).unwrap();
+    sim.session.select_variant(1, ts(sim.world.mono())).unwrap();
     sim.run_to_terminal(60 * SEC);
     assert!(sim.ended());
     assert!(

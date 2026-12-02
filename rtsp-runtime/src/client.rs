@@ -1621,7 +1621,10 @@ mod tests {
         // timeout=1 would give a 0.5 s half-timeout; the floor makes it 1 s.
         let mut c = established(Some(1));
         c.mark_activity(Instant::ZERO);
-        assert_eq!(c.next_deadline(), Some(Instant::from_micros(MICROS_PER_SEC)));
+        assert_eq!(
+            c.next_deadline(),
+            Some(Instant::from_micros(MICROS_PER_SEC))
+        );
         assert!(
             c.on_deadline(Instant::from_micros(500_000))
                 .unwrap()
@@ -1636,10 +1639,7 @@ mod tests {
         )
         .unwrap();
         for _ in 0..1000 {
-            if c.on_deadline(Instant::from_micros(tick))
-                .unwrap()
-                .is_some()
-            {
+            if c.on_deadline(Instant::from_micros(tick)).unwrap().is_some() {
                 sent += 1;
             }
         }

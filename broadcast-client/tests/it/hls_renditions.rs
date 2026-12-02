@@ -638,7 +638,7 @@ fn select_variant_reevaluates_audio_group() {
     let hung = h.requests_to(&hi_second_audio)[0].conn;
     assert_eq!(h.hits(AUDIO_PLAYLIST_URL), 0);
     h.session
-        .select_variant(ts(h.now), 0)
+        .select_variant(0, ts(h.now))
         .expect("select variant");
     h.collect();
     assert!(h.closes.contains(&hung), "previous group's audio closed");
@@ -930,7 +930,7 @@ fn fatal_rendition_error_is_fatal_for_whole_session() {
     h.run_until(|_| false, 200);
     h.collect();
     let _ = h.session.select_audio_rendition(ts(h.now), Some(1));
-    let _ = h.session.select_variant(ts(h.now), 0);
+    let _ = h.session.select_variant(0, ts(h.now));
     h.run_until(|_| false, 200);
     h.collect();
     assert_eq!(h.seen.len(), seen_before, "no requests after a fatal error");
@@ -1110,7 +1110,7 @@ fn a_manual_audio_rendition_is_matched_by_name_and_language_in_the_new_group() {
     );
     let seen_before = h.seen.len();
     h.session
-        .select_variant(ts(h.now), 1)
+        .select_variant(1, ts(h.now))
         .expect("switch to the other variant");
     h.run_until(|evs| ended_count(evs) == 1, SPLIT_STEPS);
     assert_eq!(

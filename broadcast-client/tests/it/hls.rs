@@ -408,7 +408,7 @@ fn select_variant_switches_and_emits_discontinuity() {
     let before = h.events.len();
     let in_flight: Vec<ConnId> = h.seen.iter().map(|s| s.conn).collect();
     assert!(h.hits("http://origin.test/m/high/index0.ts") == 1);
-    h.session.select_variant(ts(h.now), 0).expect("select low");
+    h.session.select_variant(0, ts(h.now)).expect("select low");
     h.collect();
     assert!(
         h.events[before..]
@@ -425,7 +425,7 @@ fn select_variant_switches_and_emits_discontinuity() {
     assert!(h.hits("http://origin.test/m/low/index0.ts") >= 1);
     assert_eq!(count(&h.events, is_ended), 1);
     assert!(matches!(
-        h.session.select_variant(ts(h.now), 9),
+        h.session.select_variant(9, ts(h.now)),
         Err(Error::NoSuchVariant(9))
     ));
 
@@ -436,7 +436,7 @@ fn select_variant_switches_and_emits_discontinuity() {
     )
     .expect("open");
     assert!(matches!(
-        ts_host.select_variant(ts(0), 0),
+        ts_host.select_variant(0, ts(0)),
         Err(Error::NotHls)
     ));
 }
@@ -1433,7 +1433,7 @@ fn hls_issues_nothing_while_waiting_for_credentials() {
     );
     let before = h.seen.len();
     let now = ts(h.now);
-    let _ = h.session.select_variant(now, 0);
+    let _ = h.session.select_variant(0, now);
     h.session.reconnect(now);
     let stray = ConnId::new(9_999);
     h.session
@@ -1518,12 +1518,12 @@ fn an_ended_hls_session_refuses_an_index_past_the_variant_list() {
     assert!(h.events.iter().any(is_ended), "{:?}", h.events);
     assert!(
         matches!(
-            h.session.select_variant(ts(h.now), 1),
+            h.session.select_variant(1, ts(h.now)),
             Err(Error::NoSuchVariant(1))
         ),
         "one variant is known, so index 1 does not exist"
     );
-    assert!(h.session.select_variant(ts(h.now), 0).is_ok());
+    assert!(h.session.select_variant(0, ts(h.now)).is_ok());
 }
 
 #[test]
@@ -1634,10 +1634,10 @@ fn a_variant_switch_after_a_fatal_error_still_restarts_the_playout_gate() {
             _ => None,
         })
         .expect("a start");
-    h.session.select_variant(ts(h.now), 0).expect("variant");
+    h.session.select_variant(0, ts(h.now)).expect("variant");
     h.session.on_playback_position(
-        ts(h.now),
         Clock27::from_27mhz(origin + FAR_AHEAD_27MHZ).ok(),
+        ts(h.now),
     );
     let buffer_events: Vec<Event> = drain_events(&mut h.session)
         .into_iter()

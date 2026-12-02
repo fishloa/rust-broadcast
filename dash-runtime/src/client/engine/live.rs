@@ -148,7 +148,7 @@ impl DashClient {
     /// a dynamic presentation uses it when no `UTCTiming` answer is available
     /// (or first, with [`DashClockPolicy::PreferHost`]); a static one ignores
     /// it.
-    pub fn set_wall_clock(&mut self, now: Instant, unix: jiff::Timestamp) {
+    pub fn set_wall_clock(&mut self, unix: jiff::Timestamp, now: Instant) {
         if self.stopped() {
             return;
         }
@@ -269,7 +269,7 @@ impl DashClient {
     /// # Errors
     /// [`Error::UnrequestedUtc`] when `id` is not the request awaited;
     /// [`Error::Stopped`].
-    pub fn on_utc_failure(&mut self, _now: Instant, id: UtcId, failure: Failure) -> Result<()> {
+    pub fn on_utc_failure(&mut self, id: UtcId, failure: Failure, _now: Instant) -> Result<()> {
         self.ensure_live()?;
         let sampler = self
             .live
@@ -286,7 +286,7 @@ impl DashClient {
     ///
     /// # Errors
     /// [`Error::MpdNotAwaited`]; [`Error::Stopped`].
-    pub fn on_mpd_unchanged(&mut self, now: Instant, meta: &ResponseMeta<'_>) -> Result<()> {
+    pub fn on_mpd_unchanged(&mut self, meta: &ResponseMeta<'_>, now: Instant) -> Result<()> {
         self.ensure_live()?;
         if !self.mpd_inflight || self.live.is_none() {
             return Err(Error::MpdNotAwaited);
@@ -1753,9 +1753,9 @@ mod live_decision_tests {
             crate::client::test_support::dash_config(),
             crate::client::test_support::pull_limits(),
         ));
-        c.set_wall_clock(now, wall());
+        c.set_wall_clock(wall(), now);
         let _ = c.poll(now);
-        c.on_mpd(now, text.as_bytes()).unwrap();
+        c.on_mpd(text.as_bytes(), now).unwrap();
         c
     }
 
@@ -1795,7 +1795,7 @@ mod live_decision_tests {
             crate::client::test_support::pull_limits(),
         ));
         assert_eq!(c.utc_at(mono(0)), None);
-        c.set_wall_clock(mono(1_000), wall());
+        c.set_wall_clock(wall(), mono(1_000));
         assert_eq!(c.utc_at(mono(1_000)), Some(wall()));
         assert_eq!(
             c.utc_at(mono(1_500)),
@@ -1821,7 +1821,7 @@ mod live_decision_tests {
             c.start_sampler(now, true),
             "the gating sampler starts when the MPD announces a UTCTiming"
         );
-        c.set_wall_clock(mono(1_000), wall());
+        c.set_wall_clock(wall(), mono(1_000));
         assert!(
             c.live.as_ref().and_then(|l| l.sampler.as_ref()).is_some(),
             "Auto keeps asking the server"
@@ -1841,9 +1841,7 @@ mod live_decision_tests {
             crate::client::test_support::pull_limits(),
         ));
         let _ = c.poll(now);
-        c.on_mpd(
-            now,
-            dynamic(
+        c.on_mpd(dynamic(
                 r#"minimumUpdatePeriod="PT2S""#,
                 &utc_element(
                     r#"<Period id="P0" start="PT0S"><AdaptationSet contentType="video" mimeType="video/mp4">
@@ -1851,11 +1849,10 @@ mod live_decision_tests {
                    <Representation id="V" bandwidth="1" codecs="avc1.4d400d"/></AdaptationSet></Period>"#,
                 ),
             )
-            .as_bytes(),
-        )
+            .as_bytes(), now,)
         .unwrap();
         assert!(c.start_sampler(now, true));
-        c.set_wall_clock(mono(1_000), wall());
+        c.set_wall_clock(wall(), mono(1_000));
         let live = c.live.as_ref().expect("live");
         assert!(live.sampler.is_none(), "PreferHost takes the host clock");
         assert!(live.ready, "the ladder finished on the host clock");
@@ -1867,7 +1864,7 @@ mod live_decision_tests {
         let meta = ResponseMeta::new(mono(0), mono(10));
         let mut c = fresh(now, &single_period(true));
         assert_eq!(
-            c.on_mpd_unchanged(now, &meta),
+            c.on_mpd_unchanged(&meta, now),
             Err(Error::MpdNotAwaited),
             "no MPD fetch is outstanding"
         );
@@ -1879,7 +1876,7 @@ mod live_decision_tests {
         ));
         let _ = static_c.poll(now);
         assert_eq!(
-            static_c.on_mpd_unchanged(now, &meta),
+            static_c.on_mpd_unchanged(&meta, now),
             Err(Error::MpdNotAwaited),
             "a static presentation has no live state"
         );
@@ -1962,7 +1959,7 @@ mod live_decision_tests {
                 ),
             ),
         );
-        c.set_wall_clock(mono(0), wall());
+        c.set_wall_clock(wall(), mono(0));
         assert!(
             c.start_sampler(mono(0), false),
             "a non-gating resync sampler starts"
@@ -2009,7 +2006,7 @@ mod live_decision_tests {
             crate::client::test_support::dash_config(),
             crate::client::test_support::pull_limits(),
         ));
-        c.set_wall_clock(mono(0), wall());
+        c.set_wall_clock(wall(), mono(0));
         let _ = c.poll(now);
         let meta = ResponseMeta::new(mono(0), mono(4));
         c.on_mpd_with(now, single_period(true).as_bytes(), &meta)
@@ -2030,7 +2027,7 @@ mod live_decision_tests {
             crate::client::test_support::dash_config(),
             crate::client::test_support::pull_limits(),
         ));
-        c.set_wall_clock(now, wall());
+        c.set_wall_clock(wall(), now);
         assert_eq!(c.clock.anchor().map(|a| a.source), Some(ClockSource::Host));
         let before = c
             .outputs
@@ -2068,7 +2065,7 @@ mod live_decision_tests {
             crate::client::test_support::dash_config(),
             crate::client::test_support::pull_limits(),
         ));
-        c.set_wall_clock(now, wall());
+        c.set_wall_clock(wall(), now);
         let mut l = Live::new(now);
         l.ready = false;
         c.live = Some(l);
@@ -2136,7 +2133,7 @@ mod live_decision_tests {
             crate::client::test_support::dash_config(),
             crate::client::test_support::pull_limits(),
         ));
-        c.set_wall_clock(now, wall());
+        c.set_wall_clock(wall(), now);
         c.on_clock_ready(now);
         assert!(c.periods.is_empty());
     }
@@ -2162,9 +2159,9 @@ mod live_decision_tests {
             },
             crate::client::test_support::pull_limits(),
         ));
-        c.set_wall_clock(now, wall());
+        c.set_wall_clock(wall(), now);
         let _ = c.poll(now);
-        c.on_mpd(now, two.as_bytes()).unwrap();
+        c.on_mpd(two.as_bytes(), now).unwrap();
         c.periods.clear();
         c.issue = 0;
         c.rep_loc.clear();
@@ -2530,15 +2527,15 @@ mod live_decision_tests {
             crate::client::test_support::pull_limits(),
         ));
         let at = |us: i64| jiff::Timestamp::from_microsecond(WALL_US + us).unwrap();
-        c.set_wall_clock(mono(0), at(13_000_000));
+        c.set_wall_clock(at(13_000_000), mono(0));
         let _ = c.poll(mono(0));
-        c.on_mpd(mono(0), text.as_bytes()).unwrap();
+        c.on_mpd(text.as_bytes(), mono(0)).unwrap();
         c.periods.clear();
         c.issue = 0;
         c.rep_loc.clear();
         c.activate(0);
         assert!(c.live_open());
-        c.set_wall_clock(mono(1_000), at(14_000_000));
+        c.set_wall_clock(at(14_000_000), mono(1_000));
         assert!(
             c.period_open(0, mono(999)),
             "one microsecond inside the grace"
@@ -2650,9 +2647,9 @@ mod live_decision_tests {
             },
             crate::client::test_support::pull_limits(),
         ));
-        c.set_wall_clock(now, wall());
+        c.set_wall_clock(wall(), now);
         let _ = c.poll(now);
-        c.on_mpd(now, two.as_bytes()).unwrap();
+        c.on_mpd(two.as_bytes(), now).unwrap();
         c.periods.clear();
         c.issue = 0;
         c.rep_loc.clear();
@@ -2661,8 +2658,8 @@ mod live_decision_tests {
             p.started = true;
         }
         c.set_wall_clock(
-            mono(1_000),
             jiff::Timestamp::from_microsecond(WALL_US + 40 * 1_000_000).unwrap(),
+            mono(1_000),
         );
         c.on_clock_ready(mono(1_000));
         assert_eq!(
@@ -2694,17 +2691,17 @@ mod live_decision_tests {
             },
             crate::client::test_support::pull_limits(),
         ));
-        c.set_wall_clock(now, wall());
+        c.set_wall_clock(wall(), now);
         let _ = c.poll(now);
-        c.on_mpd(now, two.as_bytes()).unwrap();
+        c.on_mpd(two.as_bytes(), now).unwrap();
         c.periods.clear();
         c.issue = 0;
         c.rep_loc.clear();
         c.activate(0);
         assert_eq!(c.periods.last().map(|p| p.index), Some(0));
         c.set_wall_clock(
-            mono(1_000),
             jiff::Timestamp::from_microsecond(WALL_US + 40 * 1_000_000).unwrap(),
+            mono(1_000),
         );
         c.on_clock_ready(mono(1_000));
         assert_eq!(

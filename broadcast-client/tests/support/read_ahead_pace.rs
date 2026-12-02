@@ -98,7 +98,7 @@ pub fn drive(
         let position = pace(media);
         let lead = position.map(|position| media.end_ticks().saturating_sub(position.ticks()));
         host.session
-            .on_playback_position(super::ts(host.now), position);
+            .on_playback_position(position, super::ts(host.now));
         host.collect();
         drain_events(host, media);
         let stepped = host.step();

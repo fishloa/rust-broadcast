@@ -362,7 +362,7 @@ fn drain_fragment_actions(client: &mut smooth_runtime::SmoothClient, at: u64) {
                 id, stream, start, ..
             } => {
                 let body = fragment_body(stream.get(), start);
-                client.on_fragment(now(at), id, &body);
+                client.on_fragment(id, &body, now(at));
             }
             other => panic!("unexpected action {other:?}"),
         }
@@ -388,7 +388,7 @@ fn deadline_after_drain(last: &str) -> Option<u64> {
         test_harness::limits::smooth_tuning(),
     ));
     let id = fetch_manifest(&mut client, 0);
-    client.on_manifest(now(0), id, &live_manifest_with_last_duration(last));
+    client.on_manifest(id, &live_manifest_with_last_duration(last), now(0));
     drain_fragment_actions(&mut client, 0);
     client.next_deadline()
 }
@@ -409,7 +409,7 @@ fn an_in_flight_manifest_refresh_schedules_no_second_one() {
         test_harness::limits::smooth_tuning(),
     ));
     let id = fetch_manifest(&mut client, 0);
-    client.on_manifest(now(0), id, &live_manifest(""));
+    client.on_manifest(id, &live_manifest(""), now(0));
     drain_fragment_actions(&mut client, 0);
     let deadline = client.next_deadline().expect("a refresh is due");
     let _refreshing = fetch_manifest(&mut client, deadline);
@@ -426,7 +426,7 @@ fn a_live_404_schedules_the_next_manifest_fetch_at_once() {
         test_harness::limits::smooth_tuning(),
     ));
     let id = fetch_manifest(&mut client, 0);
-    client.on_manifest(now(0), id, &live_manifest(""));
+    client.on_manifest(id, &live_manifest(""), now(0));
     let mut video = None;
     while let Some(action) = client.poll(now(0)) {
         if let Action::FetchFragment { id, stream, .. } = action
@@ -436,11 +436,11 @@ fn a_live_404_schedules_the_next_manifest_fetch_at_once() {
         }
     }
     client.on_failure(
-        now(0),
         video.expect("a video fragment fetch"),
         FetchFailure {
             status: Some(http::StatusCode::NOT_FOUND),
         },
+        now(0),
     );
     let _refreshing = fetch_manifest(&mut client, 0);
 }
@@ -519,7 +519,7 @@ fn a_fatal_session_polls_nothing_and_has_no_deadline() {
         .with_max_manifest_failures(1),
     );
     let id = fetch_manifest(&mut client, 0);
-    client.on_manifest(now(0), id, &live_manifest(""));
+    client.on_manifest(id, &live_manifest(""), now(0));
     let mut fragments = Vec::new();
     while let Some(action) = client.poll(now(0)) {
         if let Action::FetchFragment { id, .. } = action {
@@ -529,15 +529,15 @@ fn a_fatal_session_polls_nothing_and_has_no_deadline() {
     assert_eq!(fragments.len(), 2);
     for id in fragments {
         client.on_failure(
-            now(0),
             id,
             FetchFailure {
                 status: Some(http::StatusCode::NOT_FOUND),
             },
+            now(0),
         );
     }
     let id = fetch_manifest(&mut client, 0);
-    client.on_manifest(now(0), id, b"not xml");
+    client.on_manifest(id, b"not xml", now(0));
     assert!(client.is_fatal());
     assert_eq!(client.next_deadline(), None);
     assert!(client.poll(now(10 * SECOND_MICROS)).is_none());
@@ -607,7 +607,7 @@ fn held_bytes_at_the_cap_do_not_abandon_a_stream() {
         .with_max_held_bytes(first.len()),
     );
     let id = fetch_manifest(&mut client, 0);
-    client.on_manifest(now(0), id, &live_manifest(""));
+    client.on_manifest(id, &live_manifest(""), now(0));
     let mut video = None;
     while let Some(action) = client.poll(now(0)) {
         if let Action::FetchFragment { id, stream, .. } = action
@@ -616,7 +616,7 @@ fn held_bytes_at_the_cap_do_not_abandon_a_stream() {
             video = Some(id);
         }
     }
-    client.on_fragment(now(0), video.expect("a video fragment fetch"), &first);
+    client.on_fragment(video.expect("a video fragment fetch"), &first, now(0));
     let mut announced = false;
     let mut lost = false;
     while let Some(output) = client.next_output() {
@@ -657,7 +657,7 @@ fn a_held_fragment_with_every_stream_abandoned_fails_without_announcing() {
         .with_max_held_bytes(0),
     );
     let id = fetch_manifest(&mut client, 0);
-    client.on_manifest(now(0), id, &live_manifest(""));
+    client.on_manifest(id, &live_manifest(""), now(0));
     let mut video = None;
     while let Some(action) = client.poll(now(0)) {
         if let Action::FetchFragment { id, stream, .. } = action
@@ -670,14 +670,14 @@ fn a_held_fragment_with_every_stream_abandoned_fails_without_announcing() {
     let mut at = 0;
     for _ in 0..5 {
         client.on_failure(
-            now(at),
             video,
             FetchFailure {
                 status: Some(http::StatusCode::NOT_FOUND),
             },
+            now(at),
         );
         let id = fetch_manifest(&mut client, at);
-        client.on_manifest(now(at), id, &live_manifest_without_video());
+        client.on_manifest(id, &live_manifest_without_video(), now(at));
         let retry = std::iter::from_fn(|| client.next_output())
             .find_map(|o| match o {
                 Output::Retry(retry) => Some(retry),
@@ -691,7 +691,7 @@ fn a_held_fragment_with_every_stream_abandoned_fails_without_announcing() {
             other => panic!("expected a fragment retry, got {other:?}"),
         }
     }
-    client.on_fragment(now(at), video, &fragment_body(0, 0));
+    client.on_fragment(video, &fragment_body(0, 0), now(at));
     assert!(client.is_fatal());
     let mut tracks = false;
     while let Some(output) = client.next_output() {

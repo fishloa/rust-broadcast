@@ -349,7 +349,7 @@ impl SmoothSource {
     ) {
         self.retry_after = retry_after;
         self.client
-            .on_failure(Instant::from_micros(now), req.id, FetchFailure { status });
+            .on_failure(req.id, FetchFailure { status }, Instant::from_micros(now));
         self.pump(now);
         self.retry_after = None;
     }
@@ -379,7 +379,7 @@ impl SmoothSource {
                     resume: ResumeMode::Full,
                 }));
                 self.client
-                    .on_failure(Instant::from_micros(now), req.id, FetchFailure::default());
+                    .on_failure(req.id, FetchFailure::default(), Instant::from_micros(now));
             }
         }
         self.pump(now);
@@ -472,11 +472,11 @@ impl SmoothSource {
         match req.kind {
             ReqKind::Manifest => {
                 self.client
-                    .on_manifest(Instant::from_micros(now), req.id, &req.body)
+                    .on_manifest(req.id, &req.body, Instant::from_micros(now))
             }
             ReqKind::Fragment => {
                 self.client
-                    .on_fragment(Instant::from_micros(now), req.id, &req.body)
+                    .on_fragment(req.id, &req.body, Instant::from_micros(now))
             }
         }
         self.pump(now);

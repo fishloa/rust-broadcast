@@ -208,7 +208,7 @@ impl Host {
         self.now = now;
         let p = self.clock.position(now);
         self.ticks.push((now, p.map(Clock27::ticks)));
-        self.session.on_playback_position(ts(now), p);
+        self.session.on_playback_position(p, ts(now));
         self.drain(now);
     }
 
@@ -1134,7 +1134,7 @@ fn set_rendered_tracks_registers_and_unregisters_difference() {
     let base = h.log().len();
 
     h.session
-        .set_rendered_tracks(ts(h.now), &[ids[&VIDEO], ids[&OTHER_AUDIO]]);
+        .set_rendered_tracks(&[ids[&VIDEO], ids[&OTHER_AUDIO]], ts(h.now));
     let after = &h.log()[base..];
     assert_eq!(after.len(), 3, "{after:?}");
     assert_eq!(register_change(&after[0]), Some((false, AUDIO)));
@@ -1145,11 +1145,11 @@ fn set_rendered_tracks_registers_and_unregisters_difference() {
     );
     let base = h.log().len();
     h.session
-        .set_rendered_tracks(ts(h.now), &[ids[&VIDEO], ids[&OTHER_AUDIO]]);
+        .set_rendered_tracks(&[ids[&VIDEO], ids[&OTHER_AUDIO]], ts(h.now));
     assert_eq!(h.log().len(), base);
 
     h.session
-        .set_rendered_tracks(ts(h.now), &[ids[&VIDEO], ids[&AUDIO], ids[&OTHER_AUDIO]]);
+        .set_rendered_tracks(&[ids[&VIDEO], ids[&AUDIO], ids[&OTHER_AUDIO]], ts(h.now));
     let after = &h.log()[base..];
     assert_eq!(after.len(), 2, "{after:?}");
     assert_eq!(register_change(&after[0]), Some((true, AUDIO)));
@@ -1240,8 +1240,8 @@ fn vod_buffer_events_come_from_the_playout_gate_not_the_controller() {
     for (i, chunk) in bytes.chunks(CHUNK).enumerate() {
         let now = i as u64 * STEP_US;
         session.on_data(conn, chunk, ts(now));
-        session.on_playback_position(ts(now), Clock27::from_27mhz(now * 27).ok());
-        session.hint(ts(now), BufferHint::SourceError);
+        session.on_playback_position(Clock27::from_27mhz(now * 27).ok(), ts(now));
+        session.hint(BufferHint::SourceError, ts(now));
         while let Some(e) = session.next_event() {
             events.push(e);
         }
@@ -1427,7 +1427,7 @@ fn audio_end_forgotten_when_rendered_audio_changes() {
                 if i == switch_at {
                     let ids = h.track_ids();
                     h.session
-                        .set_rendered_tracks(ts(t), &[ids[&VIDEO], ids[&OTHER_AUDIO]]);
+                        .set_rendered_tracks(&[ids[&VIDEO], ids[&OTHER_AUDIO]], ts(t));
                     switched_log_len = h.log().len();
                     switched_event_idx = h.events.len();
                 }
@@ -1626,7 +1626,7 @@ fn run_declaring(bytes: &[u8], delay_us: Option<u64>) -> Host {
         if tracks_at.is_some_and(|at| now >= at + delay)
             && let Some(p) = pick_rendered(&h)
         {
-            h.session.set_rendered_tracks(ts(now), &[p.video, p.audio]);
+            h.session.set_rendered_tracks(&[p.video, p.audio], ts(now));
             h.tick(now);
             declared = true;
         }
