@@ -7,7 +7,7 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use broadcast_common::sdp::SdpMedia;
+use broadcast_common::sdp::{SdpAttribute, SdpMedia, SdpMediaType};
 use sdp_types::{Media, Session};
 
 use crate::media::SetupRole;
@@ -141,7 +141,7 @@ impl ParsedOffer {
             .to_string();
         let remote_fingerprint = parse_remote_fingerprint(offer).ok_or(Error::NoFingerprint)?;
         let (payload_type, rtpmap) = h264_payload(media).ok_or(Error::NoH264)?;
-        let section = crate::sdp::media_from_wire(media);
+        let section = media_from_wire(media);
         Ok(Self {
             remote_ufrag,
             remote_pwd,
@@ -198,4 +198,20 @@ fn h264_payload(media: &Media) -> Option<(u8, &str)> {
             .contains(H264_ENCODING_NAME)
             .then_some((payload_type, value))
     })
+}
+
+/// The section `media` as this crate's own model.
+fn media_from_wire(media: &Media) -> SdpMedia {
+    let mut out = SdpMedia::rtp_avp(SdpMediaType::from(media.media.as_str()), media.fmt.clone());
+    out.port = media.port;
+    out.protocol = media.proto.clone();
+    out.attributes = media
+        .attributes
+        .iter()
+        .map(|attribute| match &attribute.value {
+            Some(value) => SdpAttribute::with_value(attribute.attribute.clone(), value.clone()),
+            None => SdpAttribute::property(attribute.attribute.clone()),
+        })
+        .collect();
+    out
 }

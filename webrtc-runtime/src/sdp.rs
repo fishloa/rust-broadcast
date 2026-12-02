@@ -21,7 +21,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::net::{IpAddr, Ipv4Addr};
 
-use broadcast_common::sdp::{SdpAttribute, SdpMedia, SdpMediaType};
+use broadcast_common::sdp::SdpMedia;
 use sdp_types::{Attribute, Connection, Media, Origin, Session};
 
 use crate::error::Error;
@@ -214,22 +214,6 @@ fn media_to_wire(media: &SdpMedia, formats: String) -> Media {
     out
 }
 
-/// The section `media` as this crate's own model.
-pub(crate) fn media_from_wire(media: &Media) -> SdpMedia {
-    let mut out = SdpMedia::rtp_avp(SdpMediaType::from(media.media.as_str()), media.fmt.clone());
-    out.port = media.port;
-    out.protocol = media.proto.clone();
-    out.attributes = media
-        .attributes
-        .iter()
-        .map(|attribute| match &attribute.value {
-            Some(value) => SdpAttribute::with_value(attribute.attribute.clone(), value.clone()),
-            None => SdpAttribute::property(attribute.attribute.clone()),
-        })
-        .collect();
-    out
-}
-
 /// The `a=mid` the answer echoes: the offer media section's own `a=mid`
 /// value, or [`DEFAULT_MID`] when it carries none.
 pub fn offer_mid(media: &SdpMedia) -> String {
@@ -369,6 +353,7 @@ fn fragment_lines(rendered: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use broadcast_common::sdp::SdpMediaType;
 
     fn offer_media() -> SdpMedia {
         let mut media = SdpMedia::rtp_avp(SdpMediaType::Audio, "");
