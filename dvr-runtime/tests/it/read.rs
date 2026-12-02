@@ -34,28 +34,14 @@ fn archived(
     .with_init(Some(ByteSpan::new(0, NonZeroU64::new(4).expect("nonzero"))))
 }
 
-fn catchup(
-    seq: u32,
-    start_ns: u64,
-    secs: u64,
-    discontinuous: bool,
-) -> dvr_runtime::read::CatchupSegment<u8> {
-    dvr_runtime::read::CatchupSegment::new(
-        SegmentSeq::new(seq),
-        Instant::from_nanos(start_ns),
-        Duration::from_secs(secs),
-    )
-    .with_discontinuous(discontinuous)
+fn catchup(seq: u32, secs: u64, discontinuous: bool) -> dvr_runtime::read::CatchupSegment<u8> {
+    dvr_runtime::read::CatchupSegment::new(SegmentSeq::new(seq), Duration::from_secs(secs))
+        .with_discontinuous(discontinuous)
 }
 
-fn live(seq: u32, start_ns: u64, secs: u64, discontinuous: bool) -> LiveSegment<u8> {
-    LiveSegment::new(
-        SegmentSeq::new(seq),
-        Instant::from_nanos(start_ns),
-        Duration::from_secs(secs),
-        1,
-    )
-    .with_discontinuous(discontinuous)
+fn live(seq: u32, secs: u64, discontinuous: bool) -> LiveSegment<u8> {
+    LiveSegment::new(SegmentSeq::new(seq), Duration::from_secs(secs), 1)
+        .with_discontinuous(discontinuous)
 }
 
 #[test]
@@ -66,10 +52,10 @@ fn merge_excludes_archived_segments_from_the_live_tail() {
         archived(3, 4_000_000_000, 2, false, 0),
     ];
     let live = [
-        live(1, 0, 2, false),
-        live(2, 2_000_000_000, 2, false),
-        live(3, 4_000_000_000, 2, false),
-        live(4, 6_000_000_000, 2, false),
+        live(1, 2, false),
+        live(2, 2, false),
+        live(3, 2, false),
+        live(4, 2, false),
     ];
     let combined = merge(&archived, &live);
     let seqs: Vec<u32> = combined.iter().map(|s| s.seq.value()).collect();
@@ -87,16 +73,10 @@ fn merge_excludes_archived_segments_from_the_live_tail() {
 #[test]
 fn merge_marks_a_gap_between_archive_and_live_tail() {
     let archived = [archived(2, 2_000_000_000, 2, false, 0)];
-    let gapped = merge(
-        &archived,
-        &[
-            live(7, 12_000_000_000, 2, false),
-            live(8, 14_000_000_000, 2, false),
-        ],
-    );
+    let gapped = merge(&archived, &[live(7, 2, false), live(8, 2, false)]);
     assert!(gapped[1].discontinuous, "the tail skips 3..=6");
     assert!(!gapped[2].discontinuous);
-    let contiguous = merge(&archived, &[live(3, 4_000_000_000, 2, false)]);
+    let contiguous = merge(&archived, &[live(3, 2, false)]);
     assert!(!contiguous[1].discontinuous);
 }
 
@@ -115,10 +95,7 @@ fn merge_marks_a_sequence_jump_inside_the_archive() {
 
 #[test]
 fn merge_empty_archive_uses_every_live_segment() {
-    let combined = merge(
-        &[],
-        &[live(5, 0, 1, false), live(6, 1_000_000_000, 1, true)],
-    );
+    let combined = merge(&[], &[live(5, 1, false), live(6, 1, true)]);
     let seqs: Vec<u32> = combined.iter().map(|s| s.seq.value()).collect();
     assert_eq!(seqs, vec![5, 6]);
     assert!(combined[1].discontinuous);
@@ -127,9 +104,9 @@ fn merge_empty_archive_uses_every_live_segment() {
 #[test]
 fn window_keeps_only_the_trailing_seconds() {
     let combined = [
-        catchup(1, 0, 10, false),
-        catchup(2, 10_000_000_000, 10, false),
-        catchup(3, 20_000_000_000, 10, false),
+        catchup(1, 10, false),
+        catchup(2, 10, false),
+        catchup(3, 10, false),
     ];
     let windowed = window(&combined, Some(Duration::from_secs(5)));
     let seqs: Vec<u32> = windowed.iter().map(|s| s.seq.value()).collect();
@@ -138,18 +115,16 @@ fn window_keeps_only_the_trailing_seconds() {
 
 #[test]
 fn window_is_correct_across_a_reconnect_whose_pts_restarted() {
-    let segment = |seq: u32, start_s: u64, discontinuous: bool| {
-        catchup(seq, start_s * 1_000_000_000, 4, discontinuous)
-    };
+    let segment = |seq: u32, discontinuous: bool| catchup(seq, 4, discontinuous);
     let combined = [
-        segment(1, 1000, false),
-        segment(2, 1004, false),
-        segment(3, 1008, false),
-        segment(4, 1012, false),
-        segment(5, 1016, false),
-        segment(7, 0, true),
-        segment(8, 4, false),
-        segment(9, 8, false),
+        segment(1, false),
+        segment(2, false),
+        segment(3, false),
+        segment(4, false),
+        segment(5, false),
+        segment(7, true),
+        segment(8, false),
+        segment(9, false),
     ];
     let seqs = |w| -> Vec<u32> {
         window(&combined, Some(Duration::from_secs(w)))
@@ -167,7 +142,7 @@ fn window_is_correct_across_a_reconnect_whose_pts_restarted() {
 
 #[test]
 fn window_none_or_zero_returns_everything() {
-    let combined = [catchup(1, 0, 2, false)];
+    let combined = [catchup(1, 2, false)];
     assert_eq!(window(&combined, None).len(), 1);
     assert_eq!(window(&combined, Some(Duration::ZERO)).len(), 1);
 }
