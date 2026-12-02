@@ -450,3 +450,84 @@ fn a_matroska_track_with_content_encryption_is_not_announced_as_clear() {
     assert!(encrypted.tracks.is_empty());
     assert_eq!(encrypted.skipped.len(), 1);
 }
+
+fn cbcs_bytes_under_an_unrecognised_scheme() -> Vec<u8> {
+    let clear = video_only("ts/h264/interlaced.ts");
+    let mut encrypted = encrypt(&clear, CencScheme::Cbcs, SubsamplePolicy::WholeSample);
+    for sample in &mut encrypted.tracks[0].samples {
+        sample.protection = None;
+    }
+    let raw = crate::cmaf::package(&encrypted).expect("CmafMuxStage output");
+    let protected = protect_init_segment(
+        &raw,
+        encrypted.tracks[0].spec.track_id,
+        encrypted.tracks[0]
+            .spec
+            .protection
+            .as_ref()
+            .expect("protected track"),
+        &test_harness::isobmff_limits(),
+    )
+    .expect("sinf");
+    patch_scheme(&protected, b"zzzz")
+}
+
+fn cbcs_under_an_unrecognised_scheme() -> Media {
+    media_from_mp4(
+        &cbcs_bytes_under_an_unrecognised_scheme(),
+        CollectMode::Seekable,
+    )
+    .expect("demux")
+}
+
+#[test]
+fn an_unrecognised_scheme_track_without_auxiliary_data_passes_through_untouched() {
+    assert_unrecognised_passes_through(&cbcs_bytes_under_an_unrecognised_scheme(), *b"zzzz");
+}
+
+#[test]
+fn every_sample_of_an_unrecognised_scheme_track_carries_the_fact_without_auxiliary_data() {
+    let media = cbcs_under_an_unrecognised_scheme();
+    let track = &media.tracks[0];
+    assert!(track.spec.unrecognised_protection.is_some());
+    assert!(!track.samples.is_empty());
+    for (index, sample) in track.samples.iter().enumerate() {
+        let protection = sample
+            .protection
+            .as_deref()
+            .unwrap_or_else(|| panic!("sample {index} states its protection"));
+        assert!(protection.iv.is_empty() && protection.subsamples.is_empty());
+        assert!(
+            sample.readable_prefix().is_empty(),
+            "sample {index}: a whole-sample map leaves nothing to read"
+        );
+    }
+}
+
+#[test]
+fn a_direct_reader_of_an_unrecognised_scheme_sample_takes_the_container_flag() {
+    let media = cbcs_under_an_unrecognised_scheme();
+    let track = &media.tracks[0];
+    let length_size = usize::from(NAL_LENGTH_SIZE);
+    let mut join = transmux::live_join::LiveJoin::new(NalCodec::Avc, length_size);
+    let mut joined_at = None;
+    for (index, sample) in track.samples.iter().enumerate() {
+        assert_eq!(
+            sample.opens_idr(NalCodec::Avc, length_size),
+            sample.flags.is_sync,
+            "sample {index}"
+        );
+        if matches!(
+            join.push(sample),
+            transmux::live_join::JoinDecision::JoinPoint(_)
+        ) {
+            joined_at.get_or_insert(index);
+        }
+    }
+    let first_sync = track
+        .samples
+        .iter()
+        .position(|sample| sample.flags.is_sync)
+        .expect("a sync sample");
+    assert_eq!(joined_at, Some(first_sync));
+}
