@@ -423,3 +423,61 @@ fn gpac_multi_key_file_uses_the_16_bit_index_and_decrypts_to_the_clear_clip() {
         assert!(have == want, "sample {index} differs from the clear clip");
     }
 }
+
+fn encrypted_avc(scheme: CencScheme) -> (Collected, Collected) {
+    let clear = demux("src-avc.mp4");
+    let mut stage = CencEncryptStage::new(KEY, config(scheme, true, false)).expect("config");
+    let protected = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
+    (clear, protected)
+}
+
+/// Content protected under the earliest edition of ISO/IEC 23001-7 may leave
+/// only the NAL header clear and encrypt the slice header behind it (#4599);
+/// this crate's own encryptor writes that shape, and Bento4, GPAC and FFmpeg
+/// decrypt it (`our_encrypted_files_are_decrypted_by_bento4_gpac_and_ffmpeg`).
+/// Before decryption a reader sees the clear NAL headers and no byte of
+/// ciphertext, under every scheme.
+#[test]
+fn encrypted_slice_headers_are_not_readable_before_decryption() {
+    for scheme in [
+        CencScheme::Cenc,
+        CencScheme::Cens,
+        CencScheme::Cbc1,
+        CencScheme::Cbcs,
+    ] {
+        let (clear, protected) = encrypted_avc(scheme);
+        let mut hidden = 0usize;
+        for (index, (have, want)) in protected.tracks[0]
+            .samples
+            .iter()
+            .zip(&clear.tracks[0].samples)
+            .enumerate()
+        {
+            let readable = have
+                .readable_nals(4)
+                .unwrap_or_else(|| panic!("{scheme} sample {index}: prefixes readable"));
+            assert!(readable.headers_known, "{scheme} sample {index}");
+            assert!(
+                !readable.complete,
+                "{scheme} sample {index}: a NAL is partly ciphertext"
+            );
+            let mut at = 0usize;
+            for nal in &readable.nals {
+                let length =
+                    u32::from_be_bytes(want.data[at..at + 4].try_into().expect("prefix")) as usize;
+                assert_eq!(
+                    *nal,
+                    &want.data[at + 4..at + 4 + nal.len()],
+                    "{scheme} sample {index}: a readable byte is a clear byte"
+                );
+                hidden += length - nal.len();
+                at += 4 + length;
+            }
+            assert!(
+                have.data != want.data,
+                "{scheme} sample {index} is encrypted"
+            );
+        }
+        assert!(hidden > 0, "{scheme}: some slice bytes are hidden");
+    }
+}
