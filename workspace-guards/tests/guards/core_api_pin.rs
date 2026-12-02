@@ -2,22 +2,29 @@
 //!
 //! `broadcast-core` is the stable floor the wire-format crates build on, so
 //! its public API must not change without a reviewed edit of the committed
-//! pin. This scanner lists every public item of `broadcast-core/src` — each
-//! `pub fn`/`struct`/`enum`/`trait`/`const`/`type`/`static`/`mod`, every
-//! public enum variant, every public struct field and every
-//! `#[macro_export]` macro, each prefixed with its module path — and compares
-//! it to `core_api_pin.txt`:
+//! pin. This scanner lists every public item of `broadcast-core/src` with its
+//! full signature, each prefixed with its module path, and compares the
+//! listing to `core_api_pin.txt`:
 //!
-//! - a committed line the scanner no longer produces means an item was removed
-//!   or renamed (a breaking change to a frozen crate);
-//! - a produced line that is not committed means an item was added (still a
-//!   reviewed change before `1.0`).
+//! - every `pub fn`/`struct`/`enum`/`trait`/`const`/`type`/`static`/`mod`,
+//!   with its generics, parameters, return type, `where` clause and value;
+//! - every attribute on it (`derive`, `non_exhaustive`, `cfg`, `cfg_attr`,
+//!   `serde`, `repr`), so a dropped derive or a new feature gate is a change;
+//! - every public enum variant and public struct field, with its type;
+//! - every item of a public trait (`fn`, `type`, `const`), with its signature;
+//! - every `impl` header (a removed `From` or `Default` is a change);
+//! - every `#[macro_export]` macro, with its whole normalised body, so its
+//!   expansion is pinned too.
 //!
-//! The comparison is lexical, not a proof: a `macro_rules!`-generated item, or
-//! an item reachable only through a `pub use` re-export in a third crate, is
-//! not listed. Names are matched as whole tokens; a renamed type is invisible.
-//! Run with `CORE_API_PIN_BLESS=1` to rewrite the committed file from the
-//! current tree (a reviewable diff).
+//! A committed line the scanner no longer produces means an item was removed
+//! or its signature changed; a produced line that is not committed means an
+//! item was added. Both are reviewed edits of the pin before `1.0`.
+//!
+//! The comparison is lexical, not a proof: a function body is not pinned, nor
+//! an item reachable only through a `pub use` re-export in a third crate.
+//! Whitespace is normalised, so a reformat is not a change. Run with
+//! `CORE_API_PIN_BLESS=1` to rewrite the committed file from the current tree
+//! (a reviewable diff).
 //!
 //! Three companion checks live here because they concern the same boundary:
 //! `broadcast-core` must have no non-optional dependency, `broadcast-common`
@@ -34,9 +41,24 @@ fn pin_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/guards/core_api_pin.txt")
 }
 
-/// Blank out comments and string/char literals (keeping newlines) so brace
-/// counting and the item scan see only code. A lifetime (`'a`) is not a char
-/// literal and is kept.
+/// A brace, bracket or semicolon inside a literal, replaced so the structural
+/// scan cannot mistake it for code while the literal text stays in the pin.
+fn neutral(c: char) -> char {
+    match c {
+        '{' => '\u{2983}',
+        '}' => '\u{2984}',
+        ';' => '\u{204F}',
+        '(' => '\u{2985}',
+        ')' => '\u{2986}',
+        '[' => '\u{27E6}',
+        ']' => '\u{27E7}',
+        other => other,
+    }
+}
+
+/// Remove comments (keeping newlines) and neutralise the structural
+/// characters inside string and char literals. A lifetime (`'a`) is not a
+/// char literal and is kept.
 fn strip_noncode(src: &str) -> String {
     let bytes: Vec<char> = src.chars().collect();
     let mut out = String::with_capacity(src.len());
@@ -44,14 +66,12 @@ fn strip_noncode(src: &str) -> String {
     let n = bytes.len();
     while i < n {
         let c = bytes[i];
-        // line comment
         if c == '/' && i + 1 < n && bytes[i + 1] == '/' {
             while i < n && bytes[i] != '\n' {
                 i += 1;
             }
             continue;
         }
-        // block comment (nested)
         if c == '/' && i + 1 < n && bytes[i + 1] == '*' {
             let mut depth = 1;
             i += 2;
@@ -71,16 +91,15 @@ fn strip_noncode(src: &str) -> String {
             }
             continue;
         }
-        // raw string: r"..." / r#"..."# (also br"...")
-        if c == 'r' {
+        if c == 'r' && (i == 0 || !(bytes[i - 1].is_alphanumeric() || bytes[i - 1] == '_')) {
             let mut j = i + 1;
             while j < n && bytes[j] == '#' {
                 j += 1;
             }
             if j < n && bytes[j] == '"' {
                 let hashes = j - (i + 1);
-                out.push(' ');
                 let mut k = j + 1;
+                out.extend(bytes[i..=j].iter());
                 loop {
                     if k >= n {
                         break;
@@ -91,40 +110,38 @@ fn strip_noncode(src: &str) -> String {
                             h += 1;
                         }
                         if h == hashes {
+                            out.extend(bytes[k..k + 1 + hashes].iter());
                             k += 1 + hashes;
                             break;
                         }
                     }
-                    if bytes[k] == '\n' {
-                        out.push('\n');
-                    }
+                    out.push(neutral(bytes[k]));
                     k += 1;
                 }
                 i = k;
                 continue;
             }
         }
-        // string literal
         if c == '"' {
-            out.push(' ');
+            out.push('"');
             i += 1;
             while i < n {
                 if bytes[i] == '\\' && i + 1 < n {
+                    out.push('\\');
+                    out.push(neutral(bytes[i + 1]));
                     i += 2;
                     continue;
                 }
                 if bytes[i] == '"' {
+                    out.push('"');
                     i += 1;
                     break;
                 }
-                if bytes[i] == '\n' {
-                    out.push('\n');
-                }
+                out.push(neutral(bytes[i]));
                 i += 1;
             }
             continue;
         }
-        // char literal vs lifetime
         if c == '\'' {
             let is_char = if i + 1 < n && bytes[i + 1] == '\\' {
                 true
@@ -132,17 +149,21 @@ fn strip_noncode(src: &str) -> String {
                 i + 2 < n && bytes[i + 2] == '\''
             };
             if is_char {
-                out.push(' ');
+                out.push('\'');
                 i += 1;
                 while i < n {
                     if bytes[i] == '\\' && i + 1 < n {
+                        out.push('\\');
+                        out.push(neutral(bytes[i + 1]));
                         i += 2;
                         continue;
                     }
                     if bytes[i] == '\'' {
+                        out.push('\'');
                         i += 1;
                         break;
                     }
+                    out.push(neutral(bytes[i]));
                     i += 1;
                 }
                 continue;
@@ -164,13 +185,32 @@ fn module_path(rel: &str) -> String {
     rel.replace('/', "::")
 }
 
-#[derive(Clone, Debug)]
+/// Collapse whitespace and drop the trailing commas and padding rustfmt adds
+/// to a vertical list, so a reformat does not read as a change.
+fn normalise(text: &str) -> String {
+    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out = collapsed
+        .replace("( ", "(")
+        .replace(" )", ")")
+        .replace("[ ", "[")
+        .replace(" ]", "]")
+        .replace(",)", ")")
+        .replace(",]", "]")
+        .replace(", }", " }")
+        .replace(",}", "}");
+    while out.ends_with(',') {
+        out.pop();
+    }
+    out.trim().to_string()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
     Enum,
     Struct,
     Impl,
     Trait,
-    Module,
+    Skip,
 }
 
 #[derive(Clone, Debug)]
@@ -178,47 +218,38 @@ struct Scope {
     body_depth: usize,
     kind: Kind,
     name: String,
+    opened: bool,
+    open_line: usize,
 }
 
 fn ident_at_start(s: &str) -> String {
-    let mut out = String::new();
-    for c in s.chars() {
-        if c.is_alphanumeric() || c == '_' {
-            out.push(c);
-        } else {
-            break;
-        }
-    }
-    out
+    s.chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .collect()
 }
 
-/// The resolved item name for a `fn`, `const`, etc.: an associated item names
-/// its impl type, otherwise it sits in the module.
+fn join(module: &str, name: &str) -> String {
+    if module.is_empty() {
+        name.to_string()
+    } else {
+        format!("{module}::{name}")
+    }
+}
+
+/// The resolved item name for an associated item: it names its impl type,
+/// otherwise it sits in the module.
 fn qualify(module: &str, scopes: &[Scope], depth: usize, name: &str) -> String {
-    let owner = scopes
+    match scopes
         .iter()
         .rev()
-        .find(|s| s.body_depth == depth && matches!(s.kind, Kind::Impl));
-    match owner {
-        Some(s) => {
-            if module.is_empty() {
-                format!("{}::{name}", s.name)
-            } else {
-                format!("{module}::{}::{name}", s.name)
-            }
-        }
-        None => {
-            if module.is_empty() {
-                name.to_string()
-            } else {
-                format!("{module}::{name}")
-            }
-        }
+        .find(|s| s.body_depth == depth && s.kind == Kind::Impl)
+    {
+        Some(s) => join(module, &format!("{}::{name}", s.name)),
+        None => join(module, name),
     }
 }
 
 fn impl_type_name(t: &str) -> Option<String> {
-    // `impl<T> Trait for Type` -> Type; `impl<T> Type` -> Type.
     let after_impl = t.strip_prefix("impl")?;
     let after = match after_impl.split_once(" for ") {
         Some((_, rhs)) => rhs,
@@ -243,204 +274,347 @@ fn impl_type_name(t: &str) -> Option<String> {
             rest
         }
     };
-    let trimmed = after.trim_start();
-    let name = ident_at_start(trimmed);
+    let name = ident_at_start(after.trim_start());
     (!name.is_empty()).then_some(name)
 }
 
+/// The text of a declaration starting at `lines[start]`, up to (not
+/// including) its first `{` or `;` outside parentheses and brackets, the
+/// terminator found and the index of the line it is on.
+fn declaration(lines: &[&str], start: usize) -> (String, Option<char>, usize) {
+    let mut text = String::new();
+    let mut nest = 0i32;
+    for (offset, line) in lines[start..].iter().enumerate() {
+        for c in line.chars() {
+            match c {
+                '(' | '[' => nest += 1,
+                ')' | ']' => nest -= 1,
+                '{' | ';' if nest == 0 => return (normalise(&text), Some(c), start + offset),
+                _ => {}
+            }
+            text.push(c);
+        }
+        text.push(' ');
+    }
+    (normalise(&text), None, lines.len())
+}
+
+/// A `pub use` declaration, up to its `;`.
+fn use_declaration(lines: &[&str], start: usize) -> String {
+    let mut text = String::new();
+    for line in &lines[start..] {
+        if let Some((head, _)) = line.split_once(';') {
+            text.push_str(head);
+            break;
+        }
+        text.push_str(line);
+        text.push(' ');
+    }
+    normalise(&text)
+}
+
+/// An enum variant from `lines[start]`: up to the `,` that ends it at nesting
+/// depth zero, or the end of the enum body.
+fn variant(lines: &[&str], start: usize) -> String {
+    let mut text = String::new();
+    let mut nest = 0i32;
+    for line in &lines[start..] {
+        for c in line.chars() {
+            match c {
+                '(' | '[' | '{' => nest += 1,
+                ')' | ']' => nest -= 1,
+                '}' if nest == 0 => return normalise(&text),
+                '}' => nest -= 1,
+                ',' if nest == 0 => return normalise(&text),
+                _ => {}
+            }
+            text.push(c);
+        }
+        text.push(' ');
+    }
+    normalise(&text)
+}
+
+const ITEM_KEYWORDS: [&str; 9] = [
+    "fn ",
+    "const fn ",
+    "struct ",
+    "enum ",
+    "trait ",
+    "type ",
+    "const ",
+    "static ",
+    "mod ",
+];
+const FN_QUALIFIERS: [&str; 5] = [
+    "const fn ",
+    "async fn ",
+    "unsafe fn ",
+    "const unsafe fn ",
+    "async unsafe fn ",
+];
+
+/// The item keyword and its name for a `pub` declaration, or `None`.
+fn pub_item(t: &str) -> Option<(&'static str, String)> {
+    let rest = t.strip_prefix("pub ")?;
+    for q in FN_QUALIFIERS {
+        if let Some(r) = rest.strip_prefix(q) {
+            return Some(("fn", ident_at_start(r)));
+        }
+    }
+    for kw in ITEM_KEYWORDS {
+        if let Some(r) = rest.strip_prefix(kw) {
+            return Some((kw.trim_end(), ident_at_start(r)));
+        }
+    }
+    None
+}
+
+fn balance(s: &str, open: char, close: char) -> i32 {
+    s.chars().fold(0, |acc, c| {
+        if c == open {
+            acc + 1
+        } else if c == close {
+            acc - 1
+        } else {
+            acc
+        }
+    })
+}
+
+struct Scanner<'s, 'o> {
+    module: String,
+    lines: Vec<&'s str>,
+    scopes: Vec<Scope>,
+    macro_capture: Option<(String, usize, String)>,
+    out: &'o mut BTreeSet<String>,
+}
+
 fn scan_file(rel: &str, text: &str, out: &mut BTreeSet<String>) {
-    let module = module_path(rel);
     let stripped = strip_noncode(text);
-    let lines: Vec<&str> = stripped.lines().collect();
-    let mut scopes: Vec<Scope> = Vec::new();
-    let mut depth = 0usize;
-    // The previous non-empty, non-attribute line, for `#[macro_export]`.
-    let mut pending_export = false;
+    let mut scanner = Scanner {
+        module: module_path(rel),
+        lines: stripped.lines().collect(),
+        scopes: Vec::new(),
+        macro_capture: None,
+        out,
+    };
+    scanner.run();
+}
 
-    for raw in lines.iter() {
-        let line = *raw;
-        let t = line.trim();
-        let depth_before = depth;
+impl Scanner<'_, '_> {
+    fn run(&mut self) {
+        let mut depth = 0usize;
+        let mut attrs: Vec<String> = Vec::new();
+        let mut attr_open: Option<(String, i32)> = None;
 
-        if t.starts_with("#[macro_export]") {
-            pending_export = true;
-        }
+        for idx in 0..self.lines.len() {
+            let line = self.lines[idx];
+            let t = line.trim();
+            let depth_before = depth;
+            let opens = line.matches('{').count();
+            let closes = line.matches('}').count();
+            let after = depth.saturating_add(opens).saturating_sub(closes);
 
-        // --- declaration detection (before depth update) ---
-        if let Some(rest) = t.strip_prefix("pub fn ") {
-            let name = ident_at_start(rest);
-            if !name.is_empty() {
-                out.insert(qualify(&module, &scopes, depth_before, &name));
+            if let Some((name, start_depth, body)) = self.macro_capture.as_mut() {
+                body.push(' ');
+                body.push_str(t);
+                depth = after;
+                if depth <= *start_depth {
+                    self.out
+                        .insert(format!("macro {name} | {}", normalise(body)));
+                    self.macro_capture = None;
+                }
+                continue;
             }
-        } else if let Some(rest) = t
-            .strip_prefix("pub const fn ")
-            .or_else(|| t.strip_prefix("pub async fn "))
-            .or_else(|| t.strip_prefix("pub unsafe fn "))
-            .or_else(|| t.strip_prefix("pub async unsafe fn "))
-            .or_else(|| t.strip_prefix("pub const unsafe fn "))
-        {
-            let name = ident_at_start(rest);
-            if !name.is_empty() {
-                out.insert(qualify(&module, &scopes, depth_before, &name));
-            }
-        } else if let Some(rest) = t.strip_prefix("pub struct ") {
-            let name = ident_at_start(rest);
-            if !name.is_empty() {
-                out.insert(if module.is_empty() {
-                    name.clone()
-                } else {
-                    format!("{module}::{name}")
-                });
-                if t.contains('{') {
-                    scopes.push(Scope {
-                        body_depth: depth_before + 1,
-                        kind: Kind::Struct,
-                        name,
-                    });
+
+            let skipping = self.scopes.iter().any(|s| s.kind == Kind::Skip && s.opened);
+            if !skipping {
+                if let Some((buf, nest)) = attr_open.as_mut() {
+                    buf.push(' ');
+                    buf.push_str(t);
+                    *nest += balance(t, '[', ']');
+                    if *nest <= 0 {
+                        attrs.push(normalise(buf));
+                        attr_open = None;
+                    }
+                } else if t.starts_with("#[") {
+                    let nest = balance(t, '[', ']');
+                    if nest <= 0 {
+                        attrs.push(normalise(t));
+                    } else {
+                        attr_open = Some((t.to_string(), nest));
+                    }
+                } else if !t.is_empty() {
+                    self.line(idx, t, depth_before, &attrs);
+                    attrs.clear();
                 }
             }
-        } else if let Some(rest) = t.strip_prefix("pub enum ") {
-            let name = ident_at_start(rest);
-            if !name.is_empty() {
-                out.insert(if module.is_empty() {
-                    name.clone()
-                } else {
-                    format!("{module}::{name}")
-                });
-                if t.contains('{') {
-                    scopes.push(Scope {
-                        body_depth: depth_before + 1,
-                        kind: Kind::Enum,
-                        name,
-                    });
+
+            depth = after;
+            if self.macro_capture.is_some()
+                && depth <= depth_before
+                && let Some((name, _, body)) = self.macro_capture.take()
+            {
+                self.out
+                    .insert(format!("macro {name} | {}", normalise(&body)));
+            }
+            for s in self.scopes.iter_mut() {
+                if !s.opened && depth >= s.body_depth {
+                    s.opened = true;
                 }
             }
-        } else if let Some(rest) = t.strip_prefix("pub trait ") {
-            let name = ident_at_start(rest);
-            if !name.is_empty() {
-                out.insert(if module.is_empty() {
-                    name.clone()
+            self.scopes
+                .retain(|s| s.opened || s.body_depth <= depth || idx < s.open_line);
+            while let Some(top) = self.scopes.last() {
+                if top.opened && top.body_depth > depth {
+                    self.scopes.pop();
                 } else {
-                    format!("{module}::{name}")
-                });
-                if t.contains('{') {
-                    scopes.push(Scope {
-                        body_depth: depth_before + 1,
-                        kind: Kind::Trait,
-                        name,
-                    });
+                    break;
                 }
-            }
-        } else if let Some(rest) = t.strip_prefix("pub type ") {
-            let name = ident_at_start(rest);
-            if !name.is_empty() {
-                out.insert(if module.is_empty() {
-                    name
-                } else {
-                    format!("{module}::{name}")
-                });
-            }
-        } else if let Some(rest) = t.strip_prefix("pub const ") {
-            let name = ident_at_start(rest);
-            if !name.is_empty() {
-                out.insert(qualify(&module, &scopes, depth_before, &name));
-            }
-        } else if let Some(rest) = t.strip_prefix("pub static ") {
-            let name = ident_at_start(rest);
-            if !name.is_empty() {
-                out.insert(qualify(&module, &scopes, depth_before, &name));
-            }
-        } else if let Some(rest) = t.strip_prefix("pub mod ") {
-            let name = ident_at_start(rest);
-            if !name.is_empty() {
-                out.insert(if module.is_empty() {
-                    format!("mod {name}")
-                } else {
-                    format!("mod {module}::{name}")
-                });
-                if t.contains('{') {
-                    scopes.push(Scope {
-                        body_depth: depth_before + 1,
-                        kind: Kind::Module,
-                        name,
-                    });
-                }
-            }
-        } else if let Some(rest) = t.strip_prefix("macro_rules! ") {
-            let name = ident_at_start(rest);
-            if !name.is_empty() && pending_export {
-                out.insert(format!("macro {name}"));
             }
         }
+    }
 
-        // A `impl ... {` opens a method scope (its methods are `pub fn`).
-        if t.starts_with("impl")
-            && t.contains('{')
-            && let Some(name) = impl_type_name(t)
-        {
-            scopes.push(Scope {
-                body_depth: depth_before + 1,
-                kind: Kind::Impl,
-                name,
-            });
+    fn push(&mut self, depth_before: usize, kind: Kind, name: String, open_line: usize) {
+        self.scopes.push(Scope {
+            body_depth: depth_before + 1,
+            kind,
+            name,
+            opened: false,
+            open_line,
+        });
+    }
+
+    fn line(&mut self, idx: usize, t: &str, depth_before: usize, attrs: &[String]) {
+        let with_attrs = |sig: String| -> String {
+            if attrs.is_empty() {
+                sig
+            } else {
+                format!("{} {sig}", attrs.join(" "))
+            }
+        };
+        let module = self.module.clone();
+
+        if let Some(rest) = t.strip_prefix("macro_rules! ") {
+            if attrs.iter().any(|a| a == "#[macro_export]") {
+                self.macro_capture = Some((ident_at_start(rest), depth_before, t.to_string()));
+            }
+            return;
         }
 
-        // --- enum variants and struct fields (directly inside the body) ---
-        if let Some(scope) = scopes.last()
-            && scope.body_depth == depth_before
-        {
+        let in_body = self
+            .scopes
+            .last()
+            .filter(|s| s.opened && s.body_depth == depth_before)
+            .cloned();
+
+        if let Some(scope) = &in_body {
+            let owner = join(&module, &scope.name);
             match scope.kind {
                 Kind::Enum => {
-                    let skip = t.is_empty()
-                        || t.starts_with('#')
-                        || t.starts_with("//")
-                        || t.starts_with('}')
-                        || t.starts_with("pub ");
-                    if !skip {
-                        let name = ident_at_start(t);
-                        if name
-                            .chars()
-                            .next()
-                            .is_some_and(|c| c.is_ascii_uppercase() || c == '_')
-                        {
-                            out.insert(if module.is_empty() {
-                                format!("{}::{name}", scope.name)
-                            } else {
-                                format!("{module}::{}::{name}", scope.name)
-                            });
-                        }
+                    let name = ident_at_start(t);
+                    if name
+                        .chars()
+                        .next()
+                        .is_some_and(|c| c.is_ascii_uppercase() || c == '_')
+                    {
+                        let sig = variant(&self.lines, idx);
+                        self.out
+                            .insert(format!("{owner}::{name} | {}", with_attrs(sig)));
                     }
+                    return;
                 }
                 Kind::Struct => {
                     if let Some(rest) = t.strip_prefix("pub ") {
                         let name = ident_at_start(rest);
                         if !name.is_empty() && rest[name.len()..].trim_start().starts_with(':') {
-                            out.insert(if module.is_empty() {
-                                format!("{}::{name}", scope.name)
-                            } else {
-                                format!("{module}::{}::{name}", scope.name)
-                            });
+                            self.out
+                                .insert(format!("{owner}::{name} | {}", with_attrs(normalise(t))));
                         }
                     }
+                    return;
                 }
-                _ => {}
+                Kind::Trait => {
+                    let item = ["fn ", "unsafe fn ", "type ", "const "]
+                        .iter()
+                        .find_map(|kw| t.strip_prefix(kw).map(ident_at_start));
+                    if let Some(name) = item {
+                        let (sig, term, at) = declaration(&self.lines, idx);
+                        self.out
+                            .insert(format!("{owner}::{name} | {}", with_attrs(sig)));
+                        if term == Some('{') {
+                            self.push(depth_before, Kind::Skip, String::new(), at);
+                        }
+                    }
+                    return;
+                }
+                Kind::Impl | Kind::Skip => {}
             }
         }
 
-        // --- depth update and scope pops ---
-        let opens = line.matches('{').count();
-        let closes = line.matches('}').count();
-        depth = depth.saturating_add(opens).saturating_sub(closes);
-        while let Some(top) = scopes.last() {
-            if top.body_depth > depth {
-                scopes.pop();
-            } else {
-                break;
-            }
+        if t.starts_with("pub use ") {
+            let sig = use_declaration(&self.lines, idx);
+            self.out
+                .insert(format!("{} | {}", join(&module, "use"), with_attrs(sig)));
+            return;
         }
 
-        if !t.is_empty() && !t.starts_with('#') && !t.starts_with("//") {
-            pending_export = false;
+        if t.starts_with("impl ") || t.starts_with("impl<") {
+            let (header, term, at) = declaration(&self.lines, idx);
+            if let Some(name) = impl_type_name(&header) {
+                self.out.insert(format!(
+                    "{} | {}",
+                    join(&module, "impl"),
+                    with_attrs(header)
+                ));
+                if term == Some('{') {
+                    self.push(depth_before, Kind::Impl, name, at);
+                }
+            }
+            return;
+        }
+
+        if let Some((kw, name)) = pub_item(t) {
+            if name.is_empty() {
+                return;
+            }
+            let (sig, term, at) = declaration(&self.lines, idx);
+            let key = match kw {
+                "fn" | "const" | "static" => qualify(&module, &self.scopes, depth_before, &name),
+                "mod" => format!("mod {}", join(&module, &name)),
+                _ => join(&module, &name),
+            };
+            self.out.insert(format!("{key} | {}", with_attrs(sig)));
+            let kind = match kw {
+                "struct" => Some(Kind::Struct),
+                "enum" => Some(Kind::Enum),
+                "trait" => Some(Kind::Trait),
+                "mod" | "fn" => Some(Kind::Skip),
+                _ => None,
+            };
+            if let (Some(kind), Some('{')) = (kind, term) {
+                self.push(depth_before, kind, name, at);
+            }
+            return;
+        }
+
+        let private_block = [
+            "mod ",
+            "fn ",
+            "const fn ",
+            "pub(",
+            "struct ",
+            "enum ",
+            "trait ",
+        ]
+        .iter()
+        .any(|kw| t.starts_with(kw));
+        if private_block {
+            let (_, term, at) = declaration(&self.lines, idx);
+            if term == Some('{') {
+                self.push(depth_before, Kind::Skip, String::new(), at);
+            }
         }
     }
 }
@@ -584,4 +758,28 @@ fn broadcast_common_does_not_reexport_broadcast_core() {
         "broadcast-common must not re-export anything from broadcast-core:\n{}",
         problems.join("\n")
     );
+}
+
+#[test]
+fn pin_sees_a_signature_change_not_only_a_rename() {
+    let before = "pub trait Stage {\n    fn on_deadline(&mut self, now: Instant) {}\n    fn demand(&self) -> Demand;\n}\n#[derive(Copy, Clone)]\npub struct Range {\n    pub offset: u64,\n}\nimpl From<Range> for u64 {\n    fn from(r: Range) -> u64 { r.offset }\n}\n";
+    let after = "pub trait Stage {\n    fn on_deadline(&mut self, now: Instant) -> Result<(), Self::Error> {\n        Ok(())\n    }\n    fn demand(&self) -> Demand;\n}\n#[derive(Copy, Clone, Debug)]\npub struct Range {\n    pub offset: u32,\n}\n";
+    let mut old = BTreeSet::new();
+    let mut new = BTreeSet::new();
+    scan_file("src/stage.rs", before, &mut old);
+    scan_file("src/stage.rs", after, &mut new);
+    let changed: Vec<&String> = old.symmetric_difference(&new).collect();
+    for needle in [
+        "stage::Stage::on_deadline | fn on_deadline(&mut self, now: Instant)",
+        "stage::Stage::on_deadline | fn on_deadline(&mut self, now: Instant) -> Result<(), Self::Error>",
+        "stage::Range | #[derive(Copy, Clone)] pub struct Range",
+        "stage::Range::offset | pub offset: u64",
+        "stage::impl | impl From<Range> for u64",
+    ] {
+        assert!(
+            changed.iter().any(|l| l.as_str() == needle),
+            "{needle} not seen as a change; diff: {changed:?}"
+        );
+    }
+    assert!(new.contains("stage::Stage::demand | fn demand(&self) -> Demand"));
 }
