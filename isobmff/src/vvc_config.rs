@@ -412,12 +412,20 @@ impl VvcDecoderConfigurationRecord {
         // num_of_arrays(8), then the arrays (byte-aligned here).
         let num_arrays = r.bits(u8::BITS as usize, "num_of_arrays")? as usize;
         let mut arrays = Vec::with_capacity(num_arrays);
+        let mut array_zeros = 0usize;
         for _ in 0..num_arrays {
             // array_completeness(1) + reserved(2) + NAL_unit_type(5)
             let array_completeness = r.flag("array_completeness")?;
-            reserved
-                .arrays
-                .push(r.bits(U2_BITS, "vvcC array reserved")? as u8);
+            let array_reserved = r.bits(U2_BITS, "vvcC array reserved")? as u8;
+            if array_reserved == 0 {
+                array_zeros += 1;
+            } else {
+                reserved
+                    .arrays
+                    .resize(reserved.arrays.len() + array_zeros, 0);
+                array_zeros = 0;
+                reserved.arrays.push(array_reserved);
+            }
             let nal_unit_type = r.bits(U5_BITS, "NAL_unit_type")? as u8;
             let kind = VvcNalUnitType::from_u8(nal_unit_type);
 

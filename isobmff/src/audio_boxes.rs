@@ -478,6 +478,7 @@ impl ChannelLayoutBox {
         }
         let consumed = reader.bits_read() / u8::BITS as usize;
         layout.trailing = body[FULLBOX_EXTRA_SIZE + consumed..].to_vec();
+        layout.reserved = core::mem::take(&mut layout.reserved).finish();
         Ok(layout)
     }
 
@@ -734,11 +735,26 @@ fn write_bits(writer: &mut BitBuf, value: u64, n: u32, what: &'static str) -> Re
 /// rewrite is byte-identical. A built box has none and writes zero, the value
 /// the specification fixes.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-struct ReservedRuns(Vec<u64>);
+struct ReservedRuns {
+    runs: Vec<u64>,
+    zeros: usize,
+}
 
 impl ReservedRuns {
+    fn finish(mut self) -> Self {
+        self.zeros = 0;
+        self
+    }
+
     fn take(&mut self, reader: &mut BitReader<'_>, n: u32, what: &'static str) -> Result<()> {
-        self.0.push(wire_bits(reader, n, what)?);
+        let run = wire_bits(reader, n, what)?;
+        if run == 0 {
+            self.zeros += 1;
+        } else {
+            self.runs.resize(self.runs.len() + self.zeros, 0);
+            self.zeros = 0;
+            self.runs.push(run);
+        }
         Ok(())
     }
 
@@ -752,7 +768,7 @@ impl ReservedRuns {
 
     fn writer(&self) -> ReservedWriter<'_> {
         ReservedWriter {
-            runs: &self.0,
+            runs: &self.runs,
             next: 0,
         }
     }
@@ -1019,7 +1035,7 @@ impl DownMixInstructionsBox {
             version,
             flags,
             instructions,
-            reserved,
+            reserved: reserved.finish(),
         })
     }
 }
@@ -1511,7 +1527,7 @@ impl LoudnessBaseBox {
         }
         reserved.take_alignment(&mut reader)?;
         box_.entries = entries;
-        box_.reserved = reserved;
+        box_.reserved = reserved.finish();
         Ok(box_)
     }
 
