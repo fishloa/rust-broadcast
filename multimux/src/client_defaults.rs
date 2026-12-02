@@ -289,6 +289,8 @@ pub const SRT_ARQ_BOUNDS: srt_runtime::arq::ArqBounds = srt_runtime::arq::ArqBou
 pub const SRT_RX_CHANNEL_CAPACITY: usize = 4096;
 /// Capacity of an SRT listener's unrouted-datagram queue.
 pub const SRT_UNROUTED_CHANNEL_CAPACITY: usize = 1024;
+/// Longest reason reported for a refused (429/503) response, in bytes.
+pub const MAX_REFUSED_REASON_BYTES: usize = 256;
 /// Capacity of an SRT connection's application-to-driver payload channel.
 pub const SRT_SEND_CHANNEL_CAPACITY: usize = 1024;
 
@@ -516,7 +518,7 @@ pub fn ts_http_config() -> TsHttpConfig {
             stall_notice_growth: DEFAULT_STALL_NOTICE_GROWTH,
             max_stall_notices_per_poll: DEFAULT_MAX_STALL_NOTICES_PER_POLL,
             max_reconnect_attempts: broadcast_net::backoff::RetryLimit::Forever,
-            max_refused_reason_bytes: 256,
+            max_refused_reason_bytes: MAX_REFUSED_REASON_BYTES,
         },
         ReadAhead::Unlimited,
     )
