@@ -138,3 +138,215 @@ fn ddts_refuses_a_field_wider_than_its_bits() {
     wide.representation_type = 8;
     assert!(refused(&wide));
 }
+
+fn serializes<T: Serialize<Error = Error>>(value: &T) {
+    value.try_to_bytes().expect("an in-range value serializes");
+}
+
+fn round_trips<T>(value: &T)
+where
+    T: for<'a> Parse<'a, Error = Error> + Serialize<Error = Error> + PartialEq + core::fmt::Debug,
+{
+    let bytes = value.try_to_bytes().expect("an in-range value serializes");
+    assert_eq!(&T::parse(&bytes).expect("parse back"), value);
+}
+
+fn avc_record() -> isobmff::AVCDecoderConfigurationRecord {
+    isobmff::AVCDecoderConfigurationRecord::parse(&[
+        0x01, 0x42, 0x00, 0x1E, 0xFF, 0xE1, 0x00, 0x04, 0x67, 0x42, 0x00, 0x1E, 0x01, 0x00, 0x04,
+        0x68, 0xCE, 0x3C, 0x80,
+    ])
+    .expect("avcC record")
+}
+
+#[test]
+fn avcc_refuses_a_length_size_wider_than_two_bits() {
+    let mut record = avc_record();
+    assert!(!refused(&record));
+    record.length_size_minus_one = 4;
+    assert!(refused(&record));
+}
+
+#[test]
+fn tran_refuses_a_conversion_idc_wider_than_two_bits() {
+    let mut max = isobmff::avc_config::TranscodingInfoBox::new(3);
+    round_trips(&max);
+    max = isobmff::avc_config::TranscodingInfoBox::new(4);
+    assert!(refused(&max));
+}
+
+fn vvc_record() -> isobmff::VvcDecoderConfigurationRecord {
+    isobmff::VvcDecoderConfigurationRecord {
+        length_size_minus_one: 3,
+        ptl_present: true,
+        ols_idx: 0,
+        num_sublayers: 1,
+        constant_frame_rate: 0,
+        chroma_format_idc: 1,
+        bit_depth_minus8: 2,
+        ptl: Some(isobmff::VvcPtlRecord {
+            num_bytes_constraint_info: 0,
+            general_profile_idc: 1,
+            general_tier_flag: false,
+            general_level_idc: 51,
+            ptl_frame_only_constraint_flag: true,
+            ptl_multilayer_enabled_flag: false,
+            general_constraint_info: Vec::new(),
+            sublayer_level_present: Vec::new(),
+            sublayer_level_idc: Vec::new(),
+            sub_profile_idc: Vec::new(),
+        }),
+        max_picture_width: 1920,
+        max_picture_height: 1080,
+        avg_frame_rate: 0,
+        arrays: vec![isobmff::VvcNalArray::new(
+            true,
+            isobmff::VvcNalUnitType::Sps.to_u8(),
+            vec![vec![0x00, 0x79, 0x01]],
+        )],
+    }
+}
+
+#[test]
+fn vvcc_refuses_a_field_wider_than_its_bits() {
+    let base = vvc_record();
+    assert!(!refused(&base));
+    let mut wide = base.clone();
+    wide.length_size_minus_one = 4;
+    assert!(refused(&wide));
+    let mut wide = base.clone();
+    wide.ols_idx = 512;
+    assert!(refused(&wide));
+    let mut wide = base.clone();
+    wide.num_sublayers = 8;
+    assert!(refused(&wide));
+    let mut wide = base.clone();
+    wide.constant_frame_rate = 4;
+    assert!(refused(&wide));
+    let mut wide = base.clone();
+    wide.chroma_format_idc = 4;
+    assert!(refused(&wide));
+    let mut wide = base.clone();
+    wide.bit_depth_minus8 = 8;
+    assert!(refused(&wide));
+    let mut wide = base.clone();
+    wide.arrays[0].nal_unit_type = 32;
+    assert!(refused(&wide));
+    let mut wide = base.clone();
+    wide.arrays[0].nalus = vec![Vec::new(); usize::from(u16::MAX) + 1];
+    assert!(refused(&wide));
+    let mut wide = base.clone();
+    wide.arrays[0].nalus = vec![vec![0; usize::from(u16::MAX) + 1]];
+    assert!(refused(&wide));
+    let mut wide = base.clone();
+    wide.arrays = vec![wide.arrays[0].clone(); usize::from(u8::MAX) + 1];
+    assert!(refused(&wide));
+    let mut wide = base.clone();
+    if let Some(ptl) = wide.ptl.as_mut() {
+        ptl.general_profile_idc = 128;
+    }
+    assert!(refused(&wide));
+    let mut wide = base.clone();
+    if let Some(ptl) = wide.ptl.as_mut() {
+        ptl.num_bytes_constraint_info = 64;
+        ptl.general_constraint_info = vec![0; 64];
+    }
+    assert!(refused(&wide));
+    let mut wide = base.clone();
+    if let Some(ptl) = wide.ptl.as_mut() {
+        ptl.sub_profile_idc = vec![0; usize::from(u8::MAX) + 1];
+    }
+    assert!(refused(&wide));
+}
+
+#[test]
+fn vvcc_largest_in_range_fields_round_trip() {
+    let mut max = vvc_record();
+    max.ols_idx = 511;
+    max.num_sublayers = 7;
+    max.constant_frame_rate = 3;
+    max.chroma_format_idc = 3;
+    max.bit_depth_minus8 = 7;
+    max.arrays[0].nal_unit_type = 31;
+    if let Some(ptl) = max.ptl.as_mut() {
+        ptl.general_profile_idc = 127;
+        ptl.sublayer_level_present = vec![false; 6];
+    }
+    let bytes = max.try_to_bytes().expect("in-range record serializes");
+    let parsed = isobmff::VvcDecoderConfigurationRecord::parse(&bytes).expect("parse");
+    assert_eq!(parsed, max);
+}
+
+#[test]
+fn esds_refuses_a_field_wider_than_its_bits() {
+    let base = isobmff::mp4esds::EsdsBox::for_stream(1, 0x40, 5, 0, 0, Some(vec![0x12, 0x08]));
+    assert!(!refused(&base));
+    let mut wide = base.clone();
+    wide.es_descriptor.stream_priority = 32;
+    assert!(refused(&wide));
+    let mut wide = base.clone();
+    if let Some(config) = wide.es_descriptor.decoder_config.as_mut() {
+        config.stream_type = isobmff::mp4esds::StreamType::new(64);
+    }
+    assert!(refused(&wide));
+    let mut max = base;
+    max.es_descriptor.stream_priority = 31;
+    if let Some(config) = max.es_descriptor.decoder_config.as_mut() {
+        config.stream_type = isobmff::mp4esds::StreamType::new(63);
+    }
+    serializes(&max);
+}
+
+#[test]
+fn iods_refuses_an_object_descriptor_id_wider_than_ten_bits() {
+    let od = isobmff::mp4esds::ObjectDescriptor::new(1024);
+    assert!(refused(&od));
+    serializes(&isobmff::mp4esds::ObjectDescriptor::new(1023));
+}
+
+#[test]
+fn iloc_refuses_a_field_size_the_nibble_cannot_name() {
+    let mut iloc = isobmff::item::ItemLocationBox::new();
+    assert!(iloc.set_field_sizes(16, 4, 0, 0).is_err());
+    assert!(iloc.set_field_sizes(4, 4, 0, 16).is_err());
+    iloc.set_field_sizes(8, 8, 8, 0).expect("8 is a width");
+    round_trips(&iloc);
+}
+
+#[test]
+fn padb_refuses_a_padding_count_wider_than_three_bits() {
+    let max = isobmff::sample_tables_extra::PaddingBitsBox::new(vec![7, 7, 0]);
+    round_trips(&max);
+    assert!(refused(
+        &isobmff::sample_tables_extra::PaddingBitsBox::new(vec![8])
+    ));
+    assert!(refused(
+        &isobmff::sample_tables_extra::PaddingBitsBox::new(vec![1, 8])
+    ));
+}
+
+#[test]
+fn hint_boxes_refuse_a_field_wider_than_its_bits() {
+    use isobmff::hint::{PatBox, TimestampSynchronyBox, TsTimingBox};
+    round_trips(&TimestampSynchronyBox::new(3));
+    assert!(refused(&TimestampSynchronyBox::new(4)));
+    round_trips(&TsTimingBox::new(1, 0x1FFF));
+    assert!(refused(&TsTimingBox::new(2, 0)));
+    assert!(refused(&TsTimingBox::new(0, 0x2000)));
+    round_trips(&PatBox::new(0x1FFF, &[0x00]));
+    assert!(refused(&PatBox::new(0x2000, &[0x00])));
+}
+
+#[test]
+fn rtp_packet_refuses_a_field_wider_than_its_bits() {
+    use isobmff::hint::{RtpPacket, RtpSample};
+    let mut max = RtpSample::new();
+    max.push_packet(RtpPacket::new(0, 127, 0, 15));
+    serializes(&max);
+    let mut wide = RtpSample::new();
+    wide.push_packet(RtpPacket::new(0, 128, 0, 0));
+    assert!(refused(&wide));
+    let mut wide = RtpSample::new();
+    wide.push_packet(RtpPacket::new(0, 0, 0, 16));
+    assert!(refused(&wide));
+}
