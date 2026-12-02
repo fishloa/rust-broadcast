@@ -195,8 +195,7 @@ This crate has never been published: there is no earlier release to migrate from
 - `AvcSequenceParameterSet`/`AvcPictureParameterSet` typed wrappers, with
   conversions to `isobmff` decoder-configuration newtypes behind the `isobmff`
   feature.
-- The access-unit splitter's open-NAL bound is the caller's
-  (`AccessUnitSplitter::with_max_open_nal_bytes`); the default is unlimited.
+- The access-unit splitter's open-NAL bound is the caller's (`AccessUnitSplitter::new(codec, max_open_nal_bytes)`); there is no default.
 - `split_annexb` and `annexb_to_avcc` examples over a real committed Annex B
   fixture.
 - The sequence parameter set decoders (`sps`), moved from `transmux`:

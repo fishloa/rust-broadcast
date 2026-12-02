@@ -53,13 +53,7 @@ This crate has never been published: there is no earlier release to migrate from
   whole-buffer size a bit read needs (`ceil((bit_pos + n) / 8)`, saturating).
   They replace the copies in `broadcast-bitstream`, `isobmff` and `rtp-packet`
   (#4248).
-- `damage`: the workspace's one report of content a reader skipped
-  (`Damage`, `DamageKind`, `Severity`, `DamageLocation`, `ByteRange`,
-  `MediaTimeRange`, `DamageCause`), the caller's `DamagePolicy` and
-  `Disposition` (report or fail, per severity and optionally per kind), the
-  `DamageError` a failing policy stops with, and `DamagePolicy::admit`, the one
-  helper a reader calls. Best-effort reading and the rule that a silent skip is
-  a defect are stated in `docs/API-CONVENTIONS.md`.
+- `damage`: the workspace's one report of content a reader skipped (`Damage`, `DamageKind`, `Severity`, `DamageLocation`, `ByteRange`, `MediaTimeRange`; the cause is an `error::WireError`), the caller's `DamagePolicy` and `Disposition` (report or fail, per severity and optionally per kind), the `DamageError` a failing policy stops with, and `DamagePolicy::admit`, the one helper a reader calls. Best-effort reading and the rule that a silent skip is a defect are stated in `docs/API-CONVENTIONS.md`. Builders are `Damage::with_byte_range`/`with_track`/`with_media_time` and `DamagePolicy::with_severity`/`with_kind`; `DamageKind`, `Severity` and `Disposition` serialise in `snake_case`.
 - Initial contents, moved out of `broadcast-common` so the wire-format
   contract can reach `1.0` and stay frozen while the format crates keep
   growing. The moved modules are `traits` (`Parse`, `Serialize`), `len`,
@@ -85,12 +79,6 @@ This crate has never been published: there is no earlier release to migrate from
   `offset()`, `len()`, `is_empty()` and a checked `end() -> Option<u64>`;
   `damage::ByteRange::start` is `offset`. `isobmff::ByteRange` and
   `broadcast_matroska::reader::ByteRange` are deleted.
-- `damage`: `Damage::at_byte_range`/`for_track`/`at_media_time` are
-  `with_byte_range`/`with_track`/`with_media_time`; the track is a `TrackId`
-  (`DamageLocation::with_track`/`track`); `DamagePolicy::set_severity`/
-  `set_kind` are `with_severity`/`with_kind`; `DamageKind`, `Severity` and
-  `Disposition` serialise in `snake_case`. The serialised form of a full
-  report is pinned by a test.
 - Every shared error kind in `error` is `#[non_exhaustive]` with a
   `const fn new` taking its fields in declaration order (fields stay public
   and readable; a pattern needs `..`). `Copy` and `&'static str` labels are
@@ -140,8 +128,6 @@ This crate has never been published: there is no earlier release to migrate from
   takes it as its third argument, and `error::UnsupportedVersion::found` is
   `u32`. Every `wire::Writer` method takes the field name
   as a last argument, like `wire::Reader`, and reports it as `what`.
-- `damage::DamageCause` is `error::WireError` (renamed and moved; two new
-  variants).
 - `bits`: `BitReader::read_bits`/`read_bool`/`skip_bits`, `BitWriter::write_bits`/`write_bool`, `BitBuf::write_bits`/`write_bool`/`write_bytes` take the field name, and every `BitError` variant carries it as `what`. `BitError::into_error` takes no argument (it uses that `what`); the lossy `From<BitError> for BufferTooShort` (`what: ""`, `need: 0` for a non-shortage) is deleted.
 - `cenc::FOURCC_LEN` moved to `wire::FOURCC_LEN`.
 - `wire`: the free cursor helpers `take`, `read_u8`, `read_u16`, `read_u32` and `read_u48` over a `&mut usize` are deleted; read through `wire::Reader` (`bytes`, `u8`, `u16`, `u32`, `u48`) (#4489).

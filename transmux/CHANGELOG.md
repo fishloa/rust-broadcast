@@ -199,7 +199,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `StreamingFlvDemux::finish` returns `Result<(), FlvError>`: a live source logs the error and keeps ingesting, a file tool returns it. `StreamingFlvDemux::last_walk_was_truncated` is renamed `ended_inside_a_tag` (a tail cut inside a tag after at least one complete tag is still not an error, only observable), and `DemuxEvent` gained the non-exhaustive `DamagedSpan` variant.
 - `cli::Opts` gained `data_identity: DataIdentityMap` (construct with `..Opts::default()`); `cli::Args` gained `--data-identity`. CMAF output of an input longer than `--segment-duration` now has several fragments rather than one.
 - `Error::RepackageWindowNeedsWholeInput` is removed: the streaming `Repackage::run` accepts a window, bounded by `Repackage::window_hold` (`Error::RepackageWindowHoldExceeded`).
-- `mux_stage`: an untimed head (samples that state a span but no timestamp, before the first timestamped sample) is now ordered before that first timed sample in `drive_media`, rather than at its instant. A track whose head plays before a video picture therefore sorts where it plays.
 - `Error::UnmuxableDataTrack` is replaced by `Error::DataIdentityMismatch { track, have, want }`, naming the track and both container families through `DataIdentity::name()`. The TS muxer accepts only a `DataIdentity::Ts` data track, the fMP4/CMAF muxers only `DataIdentity::Mp4`, and `MkvMuxStage` only `DataIdentity::Matroska`; any other identity is that one refusal instead of a per-muxer `UnsupportedCodec` or a silent skip.
 - `ProgressiveMux` and its `Package` impl are deleted. The replacement is
   `progressive::ProgressiveMuxStage`, a `Stage` over `MuxInput`/`MuxOutput`
@@ -222,8 +221,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as `MuxOutput::Bytes`; its PAT/PMT repetition interval is a constructor
   argument (`Some(DEFAULT_PSI_INTERVAL)` repeats, `None` writes the PSI once
   only). Continuity counters, the PCR PID choice, PES framing and the PSI
-  schedule are the same, and a whole `Media` driven through
-  `mux_stage::drive_media` produces byte-identical output (every committed TS
+  schedule are the same, and the same input driven through the stage produces byte-identical output (every committed TS
   fixture and the output golden tests pin it). A `MuxInput::Track` announced
   after samples have started writes a new PMT with `version_number`
   incremented modulo 32, so a live PMT update continues instead of being
@@ -231,8 +229,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `TsHlsPackager`, `TsHlsOutput` and `TsSegment` are deleted: classic TS-HLS is
   `StreamingTsHlsSegmenter` alone, which now speaks `Stage<In = MuxInput,
   Out = MuxOutput>` and emits a `MuxOutput::Segment` with a filled
-  `SegmentSummary`. The segment URI is `{uri_prefix}{sequence}.ts`; drive a
-  whole `Media` through `mux_stage::drive_media` and render the playlist with
+  `SegmentSummary`. The segment URI is `{uri_prefix}{sequence}.ts`; feed the stage and render the playlist with
   `StreamingTsHlsSegmenter::playlist`.
 - The DASH, LL-DASH, Smooth and CMAF-HLS manifest packagers are renderers over a
   `segment_log::SegmentSummaryLog`, not whole-`Media` packagers: `DashPackager`,
@@ -393,10 +390,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `rtp::RtpClockOrigin`: a per-connection RTP clock (SSRC plus start instant),
   with `timestamp`/`timestamp_after` giving RFC 2250 §2's 90 kHz timestamp
   from an elapsed `Duration` / an `Instant`, wrapping at 32 bits.
-- `rtp::mp2t_rows`: one send's TS bytes packetised into RFC 2250 §2 rows of at
-  most seven, whole rows sharing the caller's timestamp and a short trailing
-  row taking its own.
-- `rtp::mp2t_rtpmap`: the static MP2T payload type on its 90 kHz clock.
 - `segment_demux`: `SegmentDemux`, one fMP4 Initialization Section fed once
   to a streaming `Mp4Demux` and every media segment after it fed to the same
   stage (`feed` in the caller's pieces, `end_segment`, or `segment` for one
@@ -521,7 +514,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--format cmaf` cuts a CMAF fragment at the first anchor-track keyframe at or after `--segment-duration` (the existing caller value), so a file of any size converts in bounded memory instead of failing at `isobmff::Limits`' fragment cap. An input shorter than one segment duration still yields exactly one fragment, byte-identical to before; a longer input keeps every sample and its bytes, with only the fragment (`moof`/`mdat`) boundaries changing.
 - The CLI takes `--data-identity <track>=<spec>` (repeatable): `ts:<stream_type>[:<descriptors-hex>]`, `mp4:<handler>:<sample-entry-hex>` or `matroska:<codec_id>[:<codec-private-hex>]`. It builds a `DataIdentityMap` and applies it through a `DataIdentityStage` before the muxer, so an opaque data track (a GoPro `gpmd`, a QuickTime `tmcd`) crosses container families; without a mapping a muxer of another family still refuses it with `Error::DataIdentityMismatch` naming the track.
 - `repackage`: the streaming `Repackage::run` now honours `Repackage::trim`, holding samples until every announced track has produced its first sample and the window's lower edge has snapped back to a keyframe, then applying the one `trim` rule. `Repackage::window_hold` bounds that hold in bytes; past it the run fails with the new `Error::RepackageWindowHoldExceeded`.
-- `payload`: a caller-owned `PayloadRegistry` holds object-safe `PayloadDecoder`s and renders one opaque data-track sample as named `PayloadValue`s (`PayloadScalar` is text, signed/unsigned integer, float, bytes, a POSIX-epoch-microsecond timestamp or a boolean). Each plug-in is a cargo feature; `St0601Decoder` (feature `motion-imagery-metadata`) claims a data track whose sample starts with the MISB ST 0601 Universal Label and returns its items as `tag_<n>` values plus `checksum_valid`, the tag-1 running-sum check reported as a value rather than as a decode error.
+- `payload`: a caller-owned `PayloadRegistry` holds object-safe `PayloadDecoder`s and renders one opaque data-track sample as named `PayloadValue`s (`PayloadScalar` is text, signed/unsigned integer, float, bytes, a POSIX-epoch-microsecond timestamp or a boolean). A plug-in is a type the caller implements and registers; this crate compiles none in.
 - `data_identity`: `DataIdentityMap` is a caller-built table from a source track to the `DataIdentity` it should carry in the output, and `DataIdentityStage` rewrites that data track's `MuxInput::Track` announcement while passing samples and every other input through unchanged. There is no library-chosen default: an unmapped data track reaches the muxer with its own identity.
 - `StreamingFlvDemux` resynchronises past FLV tag framing it cannot parse and keeps the tags after the damage, instead of stopping at the first damaged tag and losing the tail. It decides with `rtmp_runtime::flv::resync_decision`, the incremental form of the same consistency rule the whole-buffer `tags_resync` walks with, so the stage never holds more than one tag's declared size plus the bytes needed to validate the next tag header. Damage is reported on the event stream as the new `DemuxEvent::DamagedSpan { offset, dropped_bytes }` (one event per skipped span), which `test_harness::collect` folds into `Media::degraded`.
 - `StreamingFlvDemux::finish` diagnoses an input that ends before it can yield anything: a header shorter than 9/13 bytes, a `DataOffset` past the input and an incomplete first tag are `FlvError::Codec(BufferTooShort)`, and a complete input carrying no supported track is `FlvError::NoSupportedTrack`. Everything decodable is queued before the error.
@@ -534,8 +527,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `mux_stage::{MuxInput, MuxOutput, SegmentOut, SegmentSummary}` are the
   streaming shape every converted muxer speaks.
 - `mux_stage`: `MuxInput`, `MuxOutput`, `SegmentOut` and `SegmentSummary`, the one
-  input and output vocabulary every muxer stage speaks, and `drive_media`, the
-  bridge that feeds a whole `Media` to such a stage in decode-time order.
+  input and output vocabulary every muxer stage speaks.
 - Timeline transforms are now stages, so none holds a whole `Media`:
   `RebaseStage` is fed `MuxInput` (a `Track` announcement carries the
   timescale), built with `with_origin` for exact per-track `RebaseOrigin`s or

@@ -31,9 +31,6 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- `sdp::MediaDescription`: one media description (RFC 4566 §5.14) built from a
-  payload format crate's own `a=rtpmap`/`a=control` attributes, as the
-  `sdp-types` section `sdp::session_description` writes.
 - `PlayPlan::refuse_setup` and `PlaySession::damage`: a media section whose
   `SETUP` the server refuses is left out of the plan, reported as
   `TrackDropped`, and the remaining sections still play. `start_play` now does
