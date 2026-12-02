@@ -920,19 +920,11 @@ pub const TABLE: &[Crate] = &[
     Crate {
         name: "dvr-runtime",
         app_paths: &[],
-        allow: &[
-            (
-                "src/lib.rs",
-                "pub const MAX_ARCHIVE_NAME_LEN: usize = 255;",
-                ALGORITHMIC_BOUND,
-            ),
-            ("src/lib.rs", "derive(Default) for RetentionLimits", DEBT),
-            (
-                "src/writer.rs",
-                "self.commit(commit, usize::MAX, None);",
-                DEBT,
-            ),
-        ],
+        allow: &[(
+            "src/lib.rs",
+            "pub const MAX_ARCHIVE_NAME_LEN: usize = 255;",
+            ALGORITHMIC_BOUND,
+        )],
     },
     Crate {
         name: "isobmff",
