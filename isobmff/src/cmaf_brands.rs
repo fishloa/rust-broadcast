@@ -1,53 +1,47 @@
-//! CMAF brands — ISO/IEC 23000-19:2024 (third edition, 2024-02).
+//! CMAF brands: the roles of the brands the MP4 registration authority lists as CMAF's.
 //!
-//! [`CmafBrandKind`] is the role 23000-19 gives each of its brands: the
-//! structural track-format brands (7.6, 7.7), the addressable-media-object
-//! brands a `styp` carries (7.3.3, Table 7.1), and the media-profile and
-//! supplemental-data brands of Annexes A, B and H to O.
-//! [`CmafBrands`] is the typed view of one `ftyp` or `styp` brand set and the
-//! brand-level requirements it can check ([`CmafBrandFinding`]); a finding is
-//! reported, never a refusal to read.
+//! [`CmafBrandKind`] is the role a CMAF brand has: a structural track-format brand (`cmfc`, `cmf2`),
+//! an addressable-media-object brand (`cmfs`, `cmfl`, `cmff`, `cmfr`), a media-profile brand (video, audio,
+//! subtitle) or a supplemental-data brand. [`CmafBrands`] is the typed view of one `ftyp` or `styp` brand set.
 //!
-//! The text of the published edition is not held (only the publisher's preview: cover, table of contents,
-//! `private/specs/publisher-previews/iso_iec_23000-19_2024_ed3_preview.pdf`, whose clause numbering agrees with
-//! the clauses cited below for 7.2 to 7.7). The brand roles were read from the held committee draft of the fourth
-//! edition (2026-07-17), which is not a published text. Each brand and its meaning is cross-checked
-//! against the MP4 registry (`private/specs-verified/mpeg/isobmff/mp4ra/brands.csv`),
-//! which lists every one with the same role; the `cmfc` and `cmf2` structural
-//! brands also against files GPAC writes in its CMAF modes. The `cmf1` brand
-//! the draft adds is in neither and is not typed.
-//!
-//! Source (draft, see above): `private/specs/mp4-registered/cmaf/WG03N1847_26516_CD_Ed.4-CMAF.txt`
-//! (7.2, Table 7.1, Annexes A, B, H, I, J, K, L, M, N, O).
+//! Grounding. The text of ISO/IEC 23000-19 is not held beyond its publisher's previews, so nothing here is
+//! read from it. A brand's code and meaning are the MP4RA brand table's
+//! (`private/specs-verified/mpeg/isobmff/mp4ra/brands.csv`); CTA-5001-E, the free WAVE content specification
+//! (`private/specs/cta-5001-e_wave_content_spec.pdf`, Tables 1 to 3 and clause 4.2.2), names `cmfc`, `cfhd`,
+//! `chdf`, `chh1`, `cud1`, `chd1`, `clg1`, `cvvc`, `caac`, `caaa`, `camc`, `cmhs`, `casu`, `im1t`, `im1i`, `im2t`,
+//! `im2i` and `ccea` with the role given here; the held previews of Amd 1:2021 (Table B.2, B.7) name `cud9`,
+//! `cud2`, `chd2`, `clg2` and `cint`. The per-brand sources and the evidence for every CMAF rule are the table in
+//! `private/specs-verified/defacto/cmaf.md`. No brand carries a constraint here: where a brand is placed
+//! (a `ftyp` or a `styp`), and which `minor_version` it carries, is not stated by a held document and no CMAF
+//! writer tested writes the shapes a check would need, so none is checked.
 
 use alloc::vec::Vec;
 
 use crate::box_types::BOX_TYPE_SIZE;
 use crate::registered::Brand;
 
-/// The role ISO/IEC 23000-19 gives one of its brands.
+/// The role of one CMAF brand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub enum CmafBrandKind {
-    /// A structural CMAF brand (`cmfc`, `cmf2`; 7.6, 7.7): the track format,
-    /// in a `ftyp` or a `styp`.
+    /// A structural CMAF brand (`cmfc`, `cmf2`): the track format.
     Structural,
-    /// The CMAF segment brand `cmfs` (7.3.3).
+    /// The CMAF segment brand `cmfs`.
     Segment,
-    /// The CMAF chunk brand `cmfl` (7.3.3).
+    /// The CMAF chunk brand `cmfl`.
     Chunk,
-    /// The CMAF fragment brand `cmff` (7.3.3).
+    /// The CMAF fragment brand `cmff`.
     Fragment,
-    /// The CMAF random access chunk brand `cmfr` (7.3.3).
+    /// The CMAF random access chunk brand `cmfr`.
     RandomAccessChunk,
-    /// A video CMAF media profile (Annexes A.2, B, H, M, N, O).
+    /// A video CMAF media profile.
     VideoMediaProfile,
-    /// An audio CMAF media profile (Annexes A.3, I, J, K).
+    /// An audio CMAF media profile.
     AudioMediaProfile,
-    /// A subtitle CMAF media profile (Annexes A.4, L).
+    /// A subtitle CMAF media profile.
     SubtitleMediaProfile,
-    /// CMAF supplemental data carried in a video track (A.5).
+    /// CMAF supplemental data carried in a video track.
     SupplementalData,
 }
 
@@ -68,10 +62,10 @@ impl CmafBrandKind {
         }
     }
 
-    /// Whether the brand identifies an addressable media object and so
-    /// belongs in a `styp` only (Table 7.1).
+    /// Whether the brand names an addressable media object (a segment, a
+    /// chunk, a fragment or a random access chunk).
     #[must_use]
-    pub const fn is_segment_type_only(self) -> bool {
+    pub const fn identifies_addressable_media_object(self) -> bool {
         matches!(
             self,
             Self::Segment | Self::Chunk | Self::Fragment | Self::RandomAccessChunk
@@ -91,8 +85,8 @@ impl CmafBrandKind {
 broadcast_core::impl_spec_display!(CmafBrandKind);
 
 impl Brand {
-    /// The role ISO/IEC 23000-19 gives this brand, or `None` for a brand it
-    /// does not define.
+    /// The role of this brand, or `None` for a brand the MP4RA table does not
+    /// list as a CMAF brand.
     #[must_use]
     pub const fn cmaf_kind(self) -> Option<CmafBrandKind> {
         use CmafBrandKind as K;
@@ -163,32 +157,6 @@ impl BrandBoxKind {
 }
 
 broadcast_core::impl_spec_display!(BrandBoxKind);
-
-/// A brand-level CMAF requirement a brand set does not meet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum CmafBrandFinding {
-    /// An addressable-media-object brand (`cmfs`, `cmfl`, `cmff`, `cmfr`) is
-    /// listed in a `ftyp`; Table 7.1 places it in a `styp` only.
-    SegmentBrandInFileType(Brand),
-    /// A structural CMAF brand is the major brand with a non-zero
-    /// `minor_version` (7.2).
-    StructuralMajorBrandMinorVersion(u32),
-}
-
-impl CmafBrandFinding {
-    /// The spec token.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::SegmentBrandInFileType(_) => "segment-brand-in-file-type",
-            Self::StructuralMajorBrandMinorVersion(_) => "structural-major-brand-minor-version",
-        }
-    }
-}
-
-broadcast_core::impl_spec_display!(CmafBrandFinding);
 
 /// A `ftyp` or `styp` brand set, read for its CMAF brands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -290,27 +258,6 @@ impl CmafBrands {
     pub fn declares(&self, kind: CmafBrandKind) -> bool {
         self.brands().any(|brand| brand.cmaf_kind() == Some(kind))
     }
-
-    /// The brand-level findings.
-    #[must_use]
-    pub fn findings(&self) -> Vec<CmafBrandFinding> {
-        let mut findings = Vec::new();
-        if self.box_kind == BrandBoxKind::FileType {
-            for (brand, kind) in self.cmaf_brands() {
-                if kind.is_segment_type_only() {
-                    findings.push(CmafBrandFinding::SegmentBrandInFileType(brand));
-                }
-            }
-        }
-        if self.major_brand().cmaf_kind() == Some(CmafBrandKind::Structural)
-            && self.minor_version != 0
-        {
-            findings.push(CmafBrandFinding::StructuralMajorBrandMinorVersion(
-                self.minor_version,
-            ));
-        }
-        findings
-    }
 }
 
 #[cfg(test)]
@@ -336,38 +283,5 @@ mod tests {
         );
         assert_eq!(Brand::from_fourcc(*b"cmf1").cmaf_kind(), None);
         assert_eq!(Brand::from_fourcc(*b"iso6").cmaf_kind(), None);
-    }
-
-    #[test]
-    fn a_segment_brand_in_a_file_type_box_is_a_finding_not_in_a_segment_type_box() {
-        let brands = alloc::vec![*b"iso6", *b"cmfs", *b"cmfc"];
-        let ftyp = CmafBrands::new(BrandBoxKind::FileType, *b"iso6", 0, brands.clone());
-        assert_eq!(
-            ftyp.findings(),
-            alloc::vec![CmafBrandFinding::SegmentBrandInFileType(Brand::Cmfs)]
-        );
-        let styp = CmafBrands::new(BrandBoxKind::SegmentType, *b"cmfs", 0, brands);
-        assert!(styp.findings().is_empty());
-    }
-
-    #[test]
-    fn a_finding_reports_as_damage_under_its_name() {
-        let damage = CmafBrandFinding::SegmentBrandInFileType(Brand::Cmfl).to_damage();
-        assert_eq!(damage.what(), "segment-brand-in-file-type");
-        assert_eq!(damage.fourcc(), Some(*b"ftyp"));
-        let damage = CmafBrandFinding::StructuralMajorBrandMinorVersion(2).to_damage();
-        assert_eq!(damage.what(), "structural-major-brand-minor-version");
-        assert_eq!(damage.fourcc(), None);
-    }
-
-    #[test]
-    fn a_structural_major_brand_needs_minor_version_zero() {
-        let set = CmafBrands::new(BrandBoxKind::FileType, *b"cmf2", 1, alloc::vec![*b"cmf2"]);
-        assert_eq!(
-            set.findings(),
-            alloc::vec![CmafBrandFinding::StructuralMajorBrandMinorVersion(1)]
-        );
-        let set = CmafBrands::new(BrandBoxKind::FileType, *b"iso6", 1, alloc::vec![*b"cmf2"]);
-        assert!(set.findings().is_empty());
     }
 }
