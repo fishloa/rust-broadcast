@@ -635,6 +635,9 @@ pub(crate) enum SampleTableDefectKind {
     SamplesDropped,
     /// No table can address a sample of this track at all.
     Unusable,
+    /// The multi-key `senc` entries fit neither key index width; the 16-bit
+    /// form was read.
+    KeyIndexWidthUnsettled,
 }
 
 /// The first sample index whose size exceeds `cap`, when one does.
@@ -750,7 +753,15 @@ impl CursorState {
             None => None,
         };
         let aux = match aux_input {
-            Some(input) => progressive_aux(stbl, input, keys.as_ref(), total_samples)?,
+            Some(input) => {
+                let aux = progressive_aux(stbl, input, keys.as_ref(), total_samples)?;
+                if aux.as_ref().is_some_and(|aux| !aux.key_index_settled) {
+                    return Err(Error::InvalidInput(
+                        "multi-key senc entries fit neither an 8-bit nor a 16-bit key index",
+                    ));
+                }
+                aux
+            }
             None => None,
         };
         let mut state = Self {
@@ -878,7 +889,16 @@ impl CursorState {
         };
         let aux = match aux_input {
             Some(input) => match progressive_aux(stbl, input, keys.as_ref(), total) {
-                Ok(aux) => aux,
+                Ok(aux) => {
+                    if aux.as_ref().is_some_and(|aux| !aux.key_index_settled) {
+                        defects.push(SampleTableDefect {
+                            fourcc: *b"senc",
+                            kind: SampleTableDefectKind::KeyIndexWidthUnsettled,
+                            dropped: 0,
+                        });
+                    }
+                    aux
+                }
                 Err(_) => {
                     defects.push(SampleTableDefect {
                         fourcc: *b"senc",
@@ -1633,6 +1653,7 @@ struct ProgressiveAux {
     source: AuxSource,
     default_iv_size: u8,
     key_index_width: crate::cenc::KeyIndexWidth,
+    key_index_settled: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1682,6 +1703,7 @@ fn progressive_aux(
         source,
         default_iv_size: per_sample_iv_size,
         key_index_width: crate::cenc::KeyIndexWidth::Wide,
+        key_index_settled: true,
     };
     let senc = aux.senc(stbl)?;
     if senc.count() != total_samples {
@@ -1704,8 +1726,9 @@ fn progressive_aux(
         }
         Ok(offset)
     };
-    let (width, _) = crate::cenc::detect_key_index_width(senc.body_len(), walk)?;
+    let (width, settled) = crate::cenc::detect_key_index_width(senc.body_len(), walk)?;
     aux.key_index_width = width;
+    aux.key_index_settled = settled;
     Ok(Some(aux))
 }
 

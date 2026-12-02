@@ -39,6 +39,7 @@ mod cli_discontinuity;
 #[path = "support/cmaf.rs"]
 mod cmaf;
 mod cmaf_stage;
+mod cmaf_tool_output;
 mod codec_config;
 mod codec_tail;
 mod codecs_new;

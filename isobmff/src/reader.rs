@@ -123,6 +123,8 @@ const LARGESIZE_WIDTH: usize = 8;
 
 /// What a sample table the walk had to do without is reported as.
 const WHAT_TABLE_IGNORED: &str = "table-ignored";
+/// What multi-key `senc` entries that fit neither key index width are reported as.
+const WHAT_KEY_INDEX_WIDTH_UNSETTLED: &str = "key-index-width-unsettled";
 /// What samples the tables could not address are reported as.
 const WHAT_SAMPLES_DROPPED: &str = "samples-dropped";
 /// What a track with no usable sample table is reported as.
@@ -2196,6 +2198,12 @@ impl Reader {
                     WHAT_SAMPLES_DROPPED,
                     broadcast_core::damage::Severity::Degraded,
                     defect.dropped,
+                ),
+                crate::sample_table::SampleTableDefectKind::KeyIndexWidthUnsettled => (
+                    broadcast_core::damage::DamageKind::MetadataUninterpreted,
+                    WHAT_KEY_INDEX_WIDTH_UNSETTLED,
+                    broadcast_core::damage::Severity::Informational,
+                    0,
                 ),
                 crate::sample_table::SampleTableDefectKind::Unusable => (
                     broadcast_core::damage::DamageKind::TrackDropped,

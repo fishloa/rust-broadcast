@@ -732,6 +732,30 @@ fn tfdt_continuity_bites() {
         "expected track.tfdt.discontinuity, got {:?}",
         errors(&bad)
     );
+    assert!(
+        bad.iter()
+            .any(|i| i.code == "track.tfdt.discontinuity" && i.severity == Severity::Error),
+        "an overlap is an error: {bad:?}"
+    );
+
+    // a gap is allowed by ISO/IEC 14496-12:2026 8.8.12.1 (the last sample is
+    // extended to meet it), so it is a warning.
+    let seg2_gap = clean_media(2, total + 1000, &samples);
+    let gap = validate_cmaf_track(
+        &init,
+        &[&seg1, &seg2_gap],
+        SegmentOrigin::FromIr,
+        &test_harness::isobmff_limits(),
+    );
+    assert!(
+        gap.iter()
+            .any(|i| i.code == "track.tfdt.discontinuity" && i.severity == Severity::Warning),
+        "a gap is a warning: {gap:?}"
+    );
+    assert!(
+        gap.iter().all(|i| i.severity != Severity::Error),
+        "a gap is not an error: {gap:?}"
+    );
 }
 
 #[test]
@@ -1495,8 +1519,8 @@ fn unknown_video_span_is_reported_without_the_init_segment() {
 }
 
 // ---------------------------------------------------------------------------
-// CMAF brands (ISO/IEC 23000-19 draft CD Ed.4 7.2, 7.7, Table 7.1) against the
-// GPAC-written CMAF tracks in fixtures/mp4/cmaf-brands/.
+// The cmf2 observations and the brand views against the GPAC-written CMAF
+// tracks in fixtures/mp4/cmaf-brands/.
 // ---------------------------------------------------------------------------
 
 fn cmaf(name: &str) -> Vec<u8> {
@@ -1561,6 +1585,29 @@ fn a_gpac_cmf2_track_meets_the_cmf2_constraints() {
 }
 
 #[test]
+fn the_cmf2_rules_are_observations_not_defects() {
+    let init = cmaf("cmfc-video-init.mp4");
+    let segment = cmaf("cmfc-video-1.m4s");
+    let mut relabelled = init;
+    reword_ftyp(&mut relabelled, b"cmfc", b"cmf2");
+    let issues = validate_cmaf_track(
+        &relabelled,
+        &[&segment],
+        SegmentOrigin::External,
+        &test_harness::isobmff_limits(),
+    );
+    let cmf2: Vec<_> = issues
+        .iter()
+        .filter(|issue| CMF2_CODES.contains(&issue.code))
+        .collect();
+    assert!(!cmf2.is_empty());
+    assert!(
+        cmf2.iter().all(|issue| issue.severity == Severity::Info),
+        "{cmf2:?}"
+    );
+}
+
+#[test]
 fn a_gpac_cmfc_track_read_as_cmf2_breaks_each_cmf2_constraint_it_does_not_meet() {
     // mp4dump cmfc-video-init.mp4 + cmfc-video-1.m4s:
     //   [elst] entry/media time = 1024 (video track)
@@ -1610,25 +1657,26 @@ fn a_gpac_cmfc_track_read_as_cmf2_breaks_each_cmf2_constraint_it_does_not_meet()
 }
 
 #[test]
-fn a_cmaf_segment_brand_in_the_ftyp_and_a_cmaf_major_brand_minor_version_are_reported() {
+fn no_brand_placement_or_minor_version_rule_is_checked() {
     // MP4Box -diso cmf2-video-init.mp4:
     //   <FileTypeBox ... MajorBrand="iso6" MinorVersion="1"> cmf2, iso6, dash
+    // No held document states where cmfs sits or what minor_version a
+    // structural major brand carries, and no tested writer writes either shape,
+    // so neither is reported.
     let init = cmaf("cmf2-video-init.mp4");
-    let found = codes(&validate_init_segment(&init));
-    assert!(
-        !found.iter().any(|c| c.contains("cmaf")),
-        "iso6 major with minor 1 is not a CMAF finding: {found:?}"
-    );
-
     let mut segment_brand = init.clone();
     reword_ftyp(&mut segment_brand, b"dash", b"cmfs");
-    assert!(
-        codes(&validate_init_segment(&segment_brand)).contains(&"init.ftyp.cmaf-segment-brand")
-    );
-
     let mut cmaf_major = init;
     reword_ftyp(&mut cmaf_major, b"iso6", b"cmf2");
-    assert!(codes(&validate_init_segment(&cmaf_major)).contains(&"init.ftyp.cmaf-minor-version"));
+    for init in [&segment_brand, &cmaf_major] {
+        assert!(
+            validate_init_segment(init)
+                .iter()
+                .all(|issue| issue.severity != Severity::Error && !issue.code.contains("cmaf-")),
+            "{:?}",
+            validate_init_segment(init)
+        );
+    }
 }
 
 #[test]
