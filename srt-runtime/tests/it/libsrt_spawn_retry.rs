@@ -8,10 +8,12 @@ use std::net::UdpSocket;
 include!("support/skip.rs");
 include!("support/libsrt_spawn.rs");
 
+type BindArgs = fn(u16) -> Vec<String>;
+
 #[test]
 fn a_taken_port_is_retried_on_another_port_for_both_bind_paths() {
     skip_unless_tools!("srt-live-transmit" => "-version");
-    let ready_by_shape: [(&[&str], fn(u16) -> Vec<String>); 2] = [
+    let ready_by_shape: [(&[&str], BindArgs); 2] = [
         (&[LIBSRT_BOUND_LINE], |port| {
             vec![
                 format!("srt://:{port}?mode=listener"),

@@ -1695,15 +1695,16 @@ const PTL_PROGRESSIVE_SOURCE_BIT: u64 = 1 << 47;
 const PTL_INTERLACED_SOURCE_BIT: u64 = 1 << 46;
 
 #[cfg(feature = "hevc")]
-fn decode_hevc_sps_inner(
-    sps_bytes: &[u8],
-) -> Result<(
+type HevcSpsParts = (
     HevcSpsInfo,
     HevcInterlaceSps,
     SpsDisplayFacts,
     Option<u32>,
     Result<HevcReorderDepth>,
-)> {
+);
+
+#[cfg(feature = "hevc")]
+fn decode_hevc_sps_inner(sps_bytes: &[u8]) -> Result<HevcSpsParts> {
     need_in(sps_bytes, HEVC_NAL_HEADER_LEN, "HEVC SPS header")?;
 
     let mut r = BitReader::with_unescape(&sps_bytes[HEVC_NAL_HEADER_LEN..], "HEVC SPS")?;

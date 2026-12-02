@@ -508,7 +508,7 @@ fn every_sample_of_an_unrecognised_scheme_track_carries_the_fact_without_auxilia
 fn a_direct_reader_of_an_unrecognised_scheme_sample_takes_the_container_flag() {
     let media = cbcs_under_an_unrecognised_scheme();
     let track = &media.tracks[0];
-    let length_size = usize::from(NAL_LENGTH_SIZE);
+    let length_size = NAL_LENGTH_SIZE;
     let mut join = transmux::live_join::LiveJoin::new(NalCodec::Avc, length_size);
     let mut joined_at = None;
     for (index, sample) in track.samples.iter().enumerate() {
