@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ## [Unreleased]
 
+### Changed
+
+- `into_dac3` and `into_dec3` fill the new `isobmff` reserved fields with their zero default (#4619).
+
 ### Breaking
 
 - `AccessUnitSplitter::new(codec, max_open_nal_bytes)` takes the bound a still-open NAL or assembled access unit may reach; the unlimited `new(codec)` is gone and `with_max_open_nal_bytes` is deleted (it is `new`).

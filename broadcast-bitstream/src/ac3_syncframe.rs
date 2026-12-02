@@ -385,6 +385,7 @@ impl Ac3SyncframeInfo {
             acmod: self.acmod,
             lfeon: self.lfeon,
             bit_rate_code: self.frmsizecod >> 1,
+            reserved: Default::default(),
         }
     }
 
@@ -1463,6 +1464,7 @@ pub fn ec3_specific_box_from_syncframes(frames: &[Ec3SyncframeInfo]) -> Result<E
             lfeon: f.lfeon,
             num_dep_sub: 0,
             chan_loc: None,
+            reserved: Default::default(),
         });
     }
     // §F.6.2.3: the substreamID of the last *independent* substream. §F.6.1
@@ -1605,6 +1607,7 @@ mod tests {
                 lfeon: true,
                 num_dep_sub: 1,
                 chan_loc: Some(1 << 1),
+                reserved: Default::default(),
             }],
             reserved_tail: vec![],
         };

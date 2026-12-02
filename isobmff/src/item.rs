@@ -22,7 +22,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::error::{BufferTooShort, InvalidValue};
-use broadcast_core::len::{fit_u32, need_in, need_out};
+use broadcast_core::len::{fit_mask, fit_u32, need_in, need_out};
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
@@ -815,14 +815,17 @@ impl Serialize for ItemLocationBox {
         let need = self.serialized_len();
         need_out(buf, need, "ItemLocationBox")?;
         let mut cursor = write_full_box_header(buf, &ILOC, need, self.version, self.flags, false)?;
-        buf[cursor] = (self.offset_size << NIBBLE_BITS) | (self.length_size & NIBBLE_MASK);
+        buf[cursor] = (fit_mask(self.offset_size, NIBBLE_MASK, "offset_size")? << NIBBLE_BITS)
+            | fit_mask(self.length_size, NIBBLE_MASK, "length_size")?;
         cursor += 1;
         let fourth = if self.has_construction() {
             self.index_size
         } else {
             0
         };
-        buf[cursor] = (self.base_offset_size << NIBBLE_BITS) | (fourth & NIBBLE_MASK);
+        buf[cursor] = (fit_mask(self.base_offset_size, NIBBLE_MASK, "base_offset_size")?
+            << NIBBLE_BITS)
+            | fit_mask(fourth, NIBBLE_MASK, "index_size")?;
         cursor += 1;
         if self.super_type() == ILOC_VERSION_WIDE_ID {
             buf[cursor..cursor + U32_LEN]

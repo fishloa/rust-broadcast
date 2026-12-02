@@ -325,6 +325,7 @@ fn dummy_ac3_config() -> Ac3SpecificBox {
         acmod: 2, // stereo
         lfeon: false,
         bit_rate_code: 0,
+        reserved: Default::default(),
     }
 }
 

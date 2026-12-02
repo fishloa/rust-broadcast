@@ -80,6 +80,11 @@ pub const TABLE: &[Crate] = &[
         ],
     },
     Crate {
+        name: "isobmff",
+        min_files: 100,
+        allow: &[],
+    },
+    Crate {
         name: "dvr-runtime",
         min_files: 7,
         allow: &[],
