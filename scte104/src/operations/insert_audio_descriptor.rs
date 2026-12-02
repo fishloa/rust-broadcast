@@ -111,6 +111,8 @@ impl Serialize for InsertAudioDescriptor {
     }
 }
 
+impl crate::traits::sealed::Sealed for InsertAudioDescriptor {}
+
 impl OperationDef<'_> for InsertAudioDescriptor {
     const OP_ID: u16 = OP_ID;
     const NAME: &'static str = "INSERT_AUDIO_DESCRIPTOR";

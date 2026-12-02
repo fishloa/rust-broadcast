@@ -14,8 +14,17 @@
 use crate::tag::ApduTag;
 use broadcast_core::Parse;
 
+/// The supertrait that keeps a dispatch trait closed: only this crate's own
+/// types implement it, so a constant or method can be added later without
+/// breaking an outside implementor.
+pub(crate) mod sealed {
+    pub trait Sealed {}
+}
+
 /// Implemented by every typed APDU object; drives [`crate::AnyApdu`] dispatch.
-pub trait ApduDef<'a>: Parse<'a, Error = crate::error::Error> {
+///
+/// Sealed: dispatch plumbing, implemented by this crate's own objects only.
+pub trait ApduDef<'a>: Parse<'a, Error = crate::error::Error> + sealed::Sealed {
     /// The object's 3-byte `apdu_tag` (EN 50221 Table 58).
     const TAG: ApduTag;
     /// Diagnostic name, SCREAMING_SNAKE, suffix-free: `CA_PMT`, `PROFILE_ENQ`,

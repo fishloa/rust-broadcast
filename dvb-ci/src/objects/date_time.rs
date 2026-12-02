@@ -84,6 +84,8 @@ const LOCAL_OFFSET_LEN: usize = core::mem::size_of::<i16>();
 /// Body length of a `date_time()` carrying `local_time_offset`.
 const LOCAL_OFFSET_BODY_LEN: usize = UTC_TIME_LEN + LOCAL_OFFSET_LEN;
 
+impl crate::traits::sealed::Sealed for DateTimeEnq {}
+
 impl ApduDef<'_> for DateTimeEnq {
     const TAG: ApduTag = tag::DATE_TIME_ENQ;
     const NAME: &'static str = "DATE_TIME_ENQ";
@@ -144,6 +146,8 @@ impl Serialize for DateTime {
         Ok(pos)
     }
 }
+
+impl crate::traits::sealed::Sealed for DateTime {}
 
 impl ApduDef<'_> for DateTime {
     const TAG: ApduTag = tag::DATE_TIME;

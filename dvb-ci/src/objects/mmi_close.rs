@@ -119,6 +119,8 @@ impl Serialize for CloseMmi {
     }
 }
 
+impl crate::traits::sealed::Sealed for CloseMmi {}
+
 impl ApduDef<'_> for CloseMmi {
     const TAG: ApduTag = tag::CLOSE_MMI;
     const NAME: &'static str = "CLOSE_MMI";

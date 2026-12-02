@@ -337,6 +337,8 @@ impl Serialize for ProvisioningRequest {
     }
 }
 
+impl crate::traits::sealed::Sealed for ProvisioningRequest {}
+
 impl OperationDef<'_> for ProvisioningRequest {
     const OP_ID: u16 = OP_ID;
     const NAME: &'static str = "PROVISIONING_REQUEST";

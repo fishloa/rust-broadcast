@@ -17,6 +17,10 @@
 //! spec hands back to EN 300 468, and `Unknown` for an own-namespace tag with
 //! no implementation (never mis-decoded through the SI table).
 
+pub(crate) mod sealed {
+    pub trait Sealed {}
+}
+
 /// A descriptor loop of one scoped namespace: the raw `descriptor()` bytes
 /// (no enclosing 12-bit length field), borrowed from the section.
 ///
@@ -24,7 +28,9 @@
 /// `RntDescriptorLoop` so the shared
 /// [`TargetOperationalLoop`](crate::tables::TargetOperationalLoop) pair can
 /// carry whichever namespace its table defines.
-pub trait ScopedDescriptorLoop<'a>: Copy {
+///
+/// Sealed: the loop wrappers of this crate are the only implementors.
+pub trait ScopedDescriptorLoop<'a>: Copy + sealed::Sealed {
     /// Wrap a raw loop slice.
     fn from_raw(raw: &'a [u8]) -> Self;
     /// The raw wire bytes of the loop, verbatim.
@@ -214,6 +220,8 @@ macro_rules! declare_scoped_namespace {
                 $parse_fn(self.0)
             }
         }
+
+        impl<$lt> crate::descriptors::scoped::sealed::Sealed for $Loop<$lt> {}
 
         impl<$lt> crate::descriptors::scoped::ScopedDescriptorLoop<$lt> for $Loop<$lt> {
             fn from_raw(raw: &$lt [u8]) -> Self {

@@ -159,6 +159,8 @@ impl Serialize for AudioDescriptor {
     }
 }
 
+impl crate::traits::sealed::Sealed for AudioDescriptor {}
+
 impl SpliceDescriptorDef<'_> for AudioDescriptor {
     const TAG: u8 = TAG;
     const NAME: &'static str = "AUDIO";

@@ -317,6 +317,8 @@ impl DvbDasDescriptor<'_> {
     }
 }
 
+impl<'a> crate::traits::sealed::Sealed for DvbDasDescriptor<'a> {}
+
 impl<'a> SpliceDescriptorDef<'a> for DvbDasDescriptor<'a> {
     const TAG: u8 = TAG;
     const NAME: &'static str = "DVB_DAS";
