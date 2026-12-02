@@ -437,7 +437,7 @@ pub enum Error {
         /// The track that carries the protection.
         track: broadcast_core::ids::TrackId,
         /// The `schm.scheme_type` four-CC.
-        scheme_type: [u8; 4],
+        scheme_type: [u8; broadcast_core::wire::FOURCC_LEN],
     },
 
     /// A [`CencEncryptStage`](crate::cenc_encrypt::CencEncryptStage) or

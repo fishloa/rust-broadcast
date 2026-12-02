@@ -236,7 +236,7 @@ impl TrackSpec {
 #[non_exhaustive]
 pub struct UnrecognisedProtection {
     /// The `schm.scheme_type` four-CC, or all zero when the `sinf` states none.
-    pub scheme_type: [u8; 4],
+    pub scheme_type: [u8; broadcast_core::wire::FOURCC_LEN],
     /// The whole `sinf` box (ISO/IEC 14496-12:2026 §8.12.1), header included.
     pub sinf: bytes::Bytes,
 }
@@ -244,7 +244,7 @@ pub struct UnrecognisedProtection {
 impl UnrecognisedProtection {
     /// A protection from its scheme four-CC and `sinf` box.
     #[must_use]
-    pub fn new(scheme_type: [u8; 4], sinf: bytes::Bytes) -> Self {
+    pub fn new(scheme_type: [u8; broadcast_core::wire::FOURCC_LEN], sinf: bytes::Bytes) -> Self {
         Self { scheme_type, sinf }
     }
 }
