@@ -134,7 +134,7 @@ pub enum CodecConfig {
         height: u16,
     },
     /// H.266/VVC video (`vvc1`/`vvi1` sample entry with a `vvcC` config box) —
-    /// ISO/IEC 14496-15:2022 §11.3.3.
+    /// VVC sample entries, evidence-grounded (`private/specs-verified/de-facto/isobmff/nal-video-isobmff.md`).
     Vvc {
         /// The `vvcC` decoder configuration record box.
         config: VvcConfigurationBox,

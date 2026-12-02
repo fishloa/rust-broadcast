@@ -674,6 +674,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `normalise_nal_lengths`, `normalise_spec_nal_length`,
   `InbandDisplayTagger`), so the streaming stage reuses the same code as the
   whole-input demuxers; their output is unchanged.
+- Docs: the VVC sample-entry and config comments no longer cite 14496-15:2022 clause numbers; they cite the evidence note (#4649).
 
 ### Fixed
 

@@ -3,7 +3,8 @@
 //!
 //! `avc1.PPCCLL` for H.264, the HEVC registration's `hvc1.…` form
 //! (ISO/IEC 14496-15:2017 Annex E.3, restated in ETSI TS 103 285 §5.2.2) and
-//! the VVC registration's `vvc1.…` form (ISO/IEC 14496-15:2022 §11.3.4) each
+//! the VVC registration's `vvc1.…` form (evidence-grounded, `private/specs-verified/de-facto/isobmff/nal-video-isobmff.md`)
+//! each
 //! follow their codec's feature; `mp4a.40.<AOT>` describes an audio
 //! configuration and has none.
 //!
@@ -105,7 +106,7 @@ pub fn rfc6381_hvc1(info: &HevcSpsInfo) -> String {
 #[cfg(feature = "vvc")]
 /// Build the RFC 6381 `vvc1.…` codec string for H.266/VVC.
 ///
-/// Per the VVC file-format registration (ISO/IEC 14496-15:2022 §11.3.4, the
+/// Per the VVC file-format registration (evidence-grounded, `private/specs-verified/de-facto/isobmff/nal-video-isobmff.md`; the
 /// VVC analogue of the RFC 6381 §3.3 HEVC form):
 /// `vvc1.<general_profile_idc>.<tier><general_level_idc>[.CTA-<constraint…>]`
 /// where the tier prefix is `L` for main tier and `H` for high tier, the level
