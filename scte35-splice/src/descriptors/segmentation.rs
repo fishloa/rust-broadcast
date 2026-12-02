@@ -673,6 +673,8 @@ impl Serialize for SegmentationDescriptor<'_> {
     }
 }
 
+impl<'a> crate::traits::sealed::Sealed for SegmentationDescriptor<'a> {}
+
 impl<'a> SpliceDescriptorDef<'a> for SegmentationDescriptor<'a> {
     const TAG: u8 = TAG;
     const NAME: &'static str = "SEGMENTATION";

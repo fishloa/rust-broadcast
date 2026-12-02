@@ -130,6 +130,8 @@ impl Serialize for Text<'_> {
     }
 }
 
+impl<'a> crate::traits::sealed::Sealed for Text<'a> {}
+
 impl<'a> ApduDef<'a> for Text<'a> {
     const TAG: ApduTag = tag::TEXT_LAST;
     const NAME: &'static str = "TEXT";
@@ -200,6 +202,8 @@ impl Serialize for Enq<'_> {
         Ok(pos)
     }
 }
+
+impl<'a> crate::traits::sealed::Sealed for Enq<'a> {}
 
 impl<'a> ApduDef<'a> for Enq<'a> {
     const TAG: ApduTag = tag::ENQ;
@@ -327,6 +331,8 @@ impl Serialize for Answ<'_> {
     }
 }
 
+impl<'a> crate::traits::sealed::Sealed for Answ<'a> {}
+
 impl<'a> ApduDef<'a> for Answ<'a> {
     const TAG: ApduTag = tag::ANSW;
     const NAME: &'static str = "ANSW";
@@ -391,6 +397,8 @@ impl Serialize for List<'_> {
         self.0.serialize_list(buf)
     }
 }
+
+impl<'a> crate::traits::sealed::Sealed for List<'a> {}
 
 impl<'a> ApduDef<'a> for List<'a> {
     const TAG: ApduTag = tag::LIST_LAST;
@@ -522,6 +530,8 @@ impl Serialize for Menu<'_> {
     }
 }
 
+impl<'a> crate::traits::sealed::Sealed for Menu<'a> {}
+
 impl<'a> ApduDef<'a> for Menu<'a> {
     const TAG: ApduTag = tag::MENU_LAST;
     const NAME: &'static str = "MENU";
@@ -569,6 +579,8 @@ impl Serialize for MenuAnsw {
         Ok(pos)
     }
 }
+
+impl crate::traits::sealed::Sealed for MenuAnsw {}
 
 impl ApduDef<'_> for MenuAnsw {
     const TAG: ApduTag = tag::MENU_ANSW;

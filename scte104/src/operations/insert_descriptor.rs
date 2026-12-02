@@ -94,6 +94,8 @@ impl Serialize for InsertDescriptor<'_> {
     }
 }
 
+impl<'a> crate::traits::sealed::Sealed for InsertDescriptor<'a> {}
+
 impl<'a> OperationDef<'a> for InsertDescriptor<'a> {
     const OP_ID: u16 = OP_ID;
     const NAME: &'static str = "INSERT_DESCRIPTOR";

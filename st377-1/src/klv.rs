@@ -3,11 +3,8 @@
 //! primitive every other KLV item in an MXF file rides on.
 //!
 //! The triplet and the walker are shared with every other KLV user in the
-//! workspace and live in [`broadcast_common::klv`]; this module re-exports them
-//! so the `st377_1::…` paths an MXF consumer already uses keep resolving, and
-//! adds the Fill-item key test, which is MXF-specific.
-
-pub use broadcast_common::klv::{KlvItem, collect_klv_items, walk_klv_items};
+//! workspace and live in [`broadcast_common::klv`]; this module holds the
+//! Fill-item key test, which is MXF-specific.
 
 use crate::types::UlBytes;
 

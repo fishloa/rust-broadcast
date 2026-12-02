@@ -69,7 +69,7 @@ fn pictures(file: &[u8]) -> (Vec<Picture>, usize) {
         return (Vec::new(), 0);
     };
     let mut assemblers: BTreeMap<u16, PesAssembler> = BTreeMap::new();
-    let mut splitter = AccessUnitSplitter::new(NalCodec::Avc);
+    let mut splitter = AccessUnitSplitter::new(NalCodec::Avc, usize::MAX);
     let mut params = AvcParamSets::new();
     let (mut out, mut slices) = (Vec::new(), 0usize);
     let mut take = |au: Vec<u8>, params: &mut AvcParamSets, out: &mut Vec<Picture>| {

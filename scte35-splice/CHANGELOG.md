@@ -4,6 +4,7 @@
 
 ### Breaking
 
+- `traits::CommandDef` and `traits::SpliceDescriptorDef` are sealed: they are dispatch plumbing implemented by this crate's own commands and descriptors only.
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - A compact splice writer that runs out of room reports `OutputBufferTooSmall`.
 - `tracker::MAX_OPEN_EVENTS` is removed: `SpliceTracker::new(TrackerLimits { max_open_events })` takes the bound, and `SpliceTracker` no longer implements `Default` (#4583).

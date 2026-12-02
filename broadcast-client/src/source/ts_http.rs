@@ -136,7 +136,7 @@ impl TsHttpSource {
         let hold = self.hold.as_ref().and_then(|h| {
             let wall = self
                 .hold_limits
-                .wall_span
+                .wall_span()
                 .and_then(|max| h.started.checked_add(max));
             if !self.active_resolved() {
                 return wall;

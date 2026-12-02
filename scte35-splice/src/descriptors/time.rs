@@ -120,6 +120,8 @@ impl Serialize for TimeDescriptor {
     }
 }
 
+impl crate::traits::sealed::Sealed for TimeDescriptor {}
+
 impl SpliceDescriptorDef<'_> for TimeDescriptor {
     const TAG: u8 = TAG;
     const NAME: &'static str = "TIME";

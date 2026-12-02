@@ -477,6 +477,10 @@ declare_extension_bodies! {'a;
 /// Per-body metadata for the extension-descriptor sub-dispatch — the
 /// `descriptor_tag_extension` value and a diagnostic name. Mirrors
 /// [`crate::traits::DescriptorDef`] for the second dispatch level (ADR-0001).
+///
+/// Open on purpose: an outside crate implements it for a private extension body and
+/// registers it with [`ExtensionRegistry`][registry::ExtensionRegistry]. A new item on
+/// this trait always has a default.
 pub trait ExtensionBodyDef<'a>: broadcast_core::Parse<'a, Error = crate::error::Error> {
     /// The `descriptor_tag_extension` value this body is selected by.
     const TAG_EXTENSION: u8;

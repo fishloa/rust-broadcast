@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- The `broadcast_common::klv` re-exports are deleted: `st377_1::{BerLength, KlvItem, collect_klv_items, walk_klv_items, decode_ber_length, encode_ber_length_as, ber_length_size_for}` are imported from `broadcast_common::klv`. The crate keeps `FILL_ITEM_KEY_PREFIX`, `FILL_ITEM_KEY_SUFFIX` and `is_fill_item_key`.
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `LocalSet::parse_prefix`, `PrimerPack::parse_prefix` and
   `RandomIndexPack::parse_prefix` are `broadcast_core::ParsePrefix`

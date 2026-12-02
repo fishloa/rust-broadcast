@@ -1115,7 +1115,7 @@ mod tests {
             segment_writer.publish_part(PartEntry::new(
                 part.bytes,
                 crate::ids::SegmentSeq::new(part.segment_seq),
-                crate::ids::PartIndex::new(part.part_index.value()),
+                part.part_index,
                 part.duration,
                 part.independent,
             ));

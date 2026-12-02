@@ -69,7 +69,8 @@ Objects, plus `Unknown([u8; 2])` for any Set not in Table 17.
 
 ```rust
 use broadcast_core::{Parse, Serialize};
-use st377_1::{BerLength, PartitionKind, PartitionPack, PartitionStatus, UlBytes};
+use broadcast_common::klv::BerLength;
+use st377_1::{PartitionKind, PartitionPack, PartitionStatus, UlBytes};
 
 let pack = PartitionPack {
     kind: PartitionKind::Header,
@@ -98,10 +99,10 @@ More: `cargo run -p st377-1 --example parse_partition`, `--example build_preface
 
 ## What is implemented
 
-- **KLV** (`KlvItem`, `walk_klv_items`, `collect_klv_items`, fill-item
-  helpers) and `BerLength`, which records the on-wire BER length width so
-  re-serialization is byte-identical even for the fixed-width long forms real
-  encoders use.
+- **KLV**: fill-item helpers over `broadcast_common::klv`'s `KlvItem`,
+  `walk_klv_items`, `collect_klv_items` and `BerLength` (which records the
+  on-wire BER length width so re-serialization is byte-identical even for the
+  fixed-width long forms real encoders use).
 - **`PartitionPack`** (`PartitionKind` x `PartitionStatus` and every Table 5
   field), **`PrimerPack`**, **`RandomIndexPack`** (`PartitionLocation`).
 - **`LocalSet` / `LocalSetItem`** (generic local-set framing; `ItemLengthMode`)

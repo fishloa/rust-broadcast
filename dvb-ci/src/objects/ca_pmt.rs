@@ -495,6 +495,8 @@ pub(crate) fn write_info_block(
     Ok(len)
 }
 
+impl<'a> crate::traits::sealed::Sealed for CaPmt<'a> {}
+
 impl<'a> ApduDef<'a> for CaPmt<'a> {
     const TAG: ApduTag = tag::CA_PMT;
     const NAME: &'static str = "CA_PMT";
