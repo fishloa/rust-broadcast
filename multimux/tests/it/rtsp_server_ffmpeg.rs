@@ -259,9 +259,7 @@ async fn connection_loop(
                         Ok(handled) => handled,
                         Err(e) => return format!("request refused: {e}"),
                     };
-                    if let Err(e) = stream.write_all(&reply).await {
-                        return format!("reply write failed: {e}");
-                    }
+                    let mut torn_down = false;
                     for event in events {
                         match event {
                             ServerEvent::SessionSetup { transport, .. } => {
@@ -273,12 +271,17 @@ async fn connection_loop(
                             }
                             ServerEvent::RequestAccepted { method, .. } => {
                                 log.lock().expect("log").methods.push(method.clone());
-                                if method == Method::Teardown {
-                                    return "teardown accepted".to_string();
-                                }
+                                torn_down |= method == Method::Teardown;
                             }
                             _ => {}
                         }
+                    }
+                    let written = stream.write_all(&reply).await;
+                    if torn_down {
+                        return "teardown accepted".to_string();
+                    }
+                    if let Err(e) = written {
+                        return format!("reply write failed: {e}");
                     }
                 }
             }
