@@ -151,13 +151,16 @@ fn candidates() -> Vec<(String, Vec<u8>)> {
     out
 }
 
-fn reader_rows(bytes: &[u8]) -> isobmff::Result<(Vec<isobmff::TrackId>, Vec<SampleRef>)> {
+type ReaderRows = (Vec<isobmff::TrackId>, Vec<SampleRef>, BTreeMap<u32, i64>);
+
+fn reader_rows(bytes: &[u8]) -> isobmff::Result<ReaderRows> {
     let config = ReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(bytes.len() as u64))
         .with_order(SampleOrder::DecodeTime);
     let mut reader = Reader::new(config);
     let mut samples = Vec::new();
     let mut tracks = Vec::new();
+    let mut infos_seen = Vec::new();
     loop {
         match reader.step()? {
             Step::Need(range) => {
@@ -167,12 +170,19 @@ fn reader_rows(bytes: &[u8]) -> isobmff::Result<(Vec<isobmff::TrackId>, Vec<Samp
             }
             Step::Fragment(_) => {}
             Step::Sample(sample) => samples.push(sample),
-            Step::Tracks(infos) => tracks = infos.iter().map(|info| info.track_id).collect(),
+            Step::Tracks(infos) => {
+                tracks = infos.iter().map(|info| info.track_id).collect();
+                infos_seen = infos.to_vec();
+            }
             Step::Done => break,
             _ => {}
         }
     }
-    Ok((tracks, samples))
+    let shifts = reader
+        .movie_timescale()
+        .map(|movie| test_harness::collect::reader_edit_shifts(&infos_seen, movie))
+        .unwrap_or_default();
+    Ok((tracks, samples, shifts))
 }
 
 /// Whether a candidate carries a top-level `moof`, which is what makes it a
@@ -201,8 +211,8 @@ fn the_reader_agrees_with_the_fragmented_demuxer() {
         if media.tracks.is_empty() {
             continue;
         }
-        let rows = match reader_rows(&bytes) {
-            Ok((_, rows)) => rows,
+        let (rows, shifts) = match reader_rows(&bytes) {
+            Ok((_, rows, shifts)) => (rows, shifts),
             Err(err) => {
                 // The reader is strict where the demuxer degrades a malformed
                 // fragment; a fixture the demuxer reports as degraded is
@@ -233,12 +243,13 @@ fn the_reader_agrees_with_the_fragmented_demuxer() {
             if reader_samples.is_empty() {
                 continue;
             }
+            let shift = shifts.get(&id).copied().unwrap_or(0);
             let rewrite = rewrites_bytes(&track.spec.config);
             for (reader_sample, media_sample) in reader_samples.iter().zip(&track.samples) {
                 let timing = media_sample.timing.expect("timed sample");
                 assert_eq!(
-                    reader_sample.decode_time,
-                    u64::try_from(timing.dts().expect("dts")).expect("dts"),
+                    i64::try_from(reader_sample.decode_time).expect("decode time") + shift,
+                    timing.dts().expect("dts"),
                     "{key}: track {id} decode time"
                 );
                 // The IR carries a duration only when it is positive; a
@@ -309,7 +320,7 @@ fn the_reader_aux_reaches_the_ir_per_sample() {
         ) else {
             continue;
         };
-        let Ok((_, rows)) = reader_rows(&bytes) else {
+        let Ok((_, rows, _)) = reader_rows(&bytes) else {
             continue;
         };
         let mut by_track: BTreeMap<u32, Vec<SampleRef>> = BTreeMap::new();
@@ -515,7 +526,8 @@ fn a_later_largesize_or_to_end_mdat_addresses_the_same_bytes_as_the_resolver() {
             isobmff::frag_offsets::sample_bytes_budget(file.len() as u64),
         )
         .unwrap_or_else(|err| panic!("{form:?}: whole-file resolver: {err}"));
-        let (_, rows) = reader_rows(&file).unwrap_or_else(|err| panic!("{form:?}: reader: {err}"));
+        let (_, rows, _) =
+            reader_rows(&file).unwrap_or_else(|err| panic!("{form:?}: reader: {err}"));
         assert_eq!(rows.len(), expected.len(), "{form:?}: sample count");
         for (row, want) in rows.iter().zip(&expected) {
             assert_eq!(row.offset, want.start, "{form:?}: offset");

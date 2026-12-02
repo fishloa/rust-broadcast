@@ -372,61 +372,6 @@ impl Back {
             offsets_secs,
         }
     }
-
-    fn edited(media: Collected, file: &[u8]) -> Result<Self, String> {
-        let offsets_secs = edit_offsets(file)?;
-        if offsets_secs.len() != media.tracks.len() {
-            return Err("the edit lists and the demuxed tracks disagree in number".into());
-        }
-        Ok(Self {
-            media,
-            offsets_secs,
-        })
-    }
-}
-
-/// Each track's presentation start on the movie timeline, in seconds, from its
-/// edit list (ISO/IEC 14496-12:2026 §8.6.6): an empty edit delays the track,
-/// and the media time of its first real edit is the lead-in it skips. A track
-/// with no edit list starts at its first sample. Progressive files state an
-/// inter-track offset only this way (their `stts` starts at zero).
-fn edit_offsets(bytes: &[u8]) -> Result<Vec<f64>, String> {
-    use broadcast_core::Parse;
-    use isobmff::init_segment::MovieBox;
-
-    let moov = isobmff::BoxIter::new(bytes)
-        .filter_map(Result::ok)
-        .find(|found| found.header.box_type.is(b"moov"))
-        .ok_or("the file has no moov")?;
-    let moov = MovieBox::parse(moov.bytes).map_err(|error| format!("moov: {error}"))?;
-    let movie_scale = f64::from(moov.mvhd.raw_timescale());
-    moov.tracks
-        .iter()
-        .map(|track| {
-            let media_scale = f64::from(
-                track
-                    .mdia
-                    .as_ref()
-                    .and_then(|mdia| mdia.mdhd.as_ref())
-                    .ok_or("a track has no mdhd")?
-                    .raw_timescale(),
-            );
-            let mut cursor = 0.0;
-            let entries = track
-                .edts
-                .as_ref()
-                .and_then(|edts| edts.elst.as_ref())
-                .map_or(&[][..], |elst| elst.entries.as_slice());
-            for entry in entries {
-                if entry.media_time < 0 {
-                    cursor += entry.segment_duration as f64 / movie_scale;
-                } else {
-                    return Ok(cursor - entry.media_time as f64 / media_scale);
-                }
-            }
-            Ok(cursor)
-        })
-        .collect()
 }
 
 type Files = [(String, Vec<u8>)];
@@ -473,9 +418,9 @@ fn read_back(kind: OutputKind, output: &Output) -> Result<Back, String> {
                 .map_err(|error| format!("MP4 read-back: {error}"))
         }
         (OutputFormat::Progressive, Output::Bytes(bytes)) => {
-            let media = collect::media_from_mp4(bytes, CollectMode::Seekable)
-                .map_err(|error| format!("MP4 read-back: {error}"))?;
-            Back::edited(media, bytes)
+            collect::media_from_mp4(bytes, CollectMode::Seekable)
+                .map(Back::plain)
+                .map_err(|error| format!("MP4 read-back: {error}"))
         }
         (OutputFormat::Ts, Output::Bytes(bytes)) => collect::media_from_ts(bytes)
             .map(Back::plain)
@@ -1294,20 +1239,6 @@ fn streams_agree(what: &str, dir: &Path, streams: &[Stream], src: &Facts) -> Res
     Ok(merged)
 }
 
-/// `Mp4Demux` does not apply an edit list, so the inter-track start an MP4
-/// input states there is not on the hub's timeline and no output can carry it
-/// (#4577); a source whose edit lists delay a track is not compared by start.
-fn without_stated_starts(mut source: Facts, container: Container, input: &[u8]) -> Facts {
-    let delayed = container == Container::Mp4
-        && edit_offsets(input).is_ok_and(|offsets| offsets.iter().any(|offset| *offset != 0.0));
-    if delayed {
-        for stream in source.values_mut().flatten() {
-            stream.start_millis = None;
-        }
-    }
-    source
-}
-
 struct Tools {
     dash_demuxer: bool,
     msv: bool,
@@ -1380,7 +1311,7 @@ fn cli_matrix_outside_tools_agree() {
         let source_path = scratch("inputs").join(row.fixture.replace('/', "_"));
         std::fs::write(&source_path, &input).expect("write input");
         let source_facts = match ffprobe(&source_path) {
-            Ok(probe) => without_stated_starts(facts(&probe), row.container, &input),
+            Ok(probe) => facts(&probe),
             Err(why) => {
                 failures.push(format!("{}: {why}", row.fixture));
                 continue;

@@ -21,6 +21,15 @@
 //! offset`, and the shared helpers in [`crate::media`] recover each track's
 //! codec config and per-access-unit display state.
 //!
+//! Each track's edit list (ISO/IEC 14496-12:2026 §8.6.6) is applied to the
+//! timeline: `isobmff::edit_timeline` resolves a leading empty edit and the
+//! media time the first media edit skips into one shift, added to `dts` and
+//! `pts` alike, so the start a file states between its tracks is on the hub.
+//! A fragmented movie's `moov` list applies to the whole track. A shape the
+//! shift cannot express (a media edit that is not a continuation, a rate other
+//! than one, a dwell) is reported as [`DemuxEvent::Damage`] and the rest of the
+//! list still applies.
+//!
 //! See the streaming-first design §4.2 and §4.4 and ISO/IEC 14496-12:2026 §4.2,
 //! §8.2-§8.7 (`private/specs-verified/mpeg/isobmff/iso-iec-14496-12-2026.md`).
 
@@ -33,6 +42,7 @@ use broadcast_core::timescale::Timescale;
 use bytes::{Buf, Bytes, BytesMut};
 use core::num::NonZeroUsize;
 use isobmff::Limits;
+use isobmff::edit_timeline::{EditTimeline, TrackEdits, resolve_movie_edits};
 use isobmff::reader::{
     ByteRange, FragmentInfo, Reader, ReaderConfig, SampleOrder, Source, Step, TrackInfo, Warning,
 };
@@ -211,6 +221,7 @@ struct Mapped {
     extra: Vec<isobmff::box_support::OpaqueBox>,
     tagger: Option<InbandDisplayTagger>,
     live: bool,
+    edit_shift: i64,
 }
 
 /// One track of the movie, mapped or abandoned.
@@ -497,7 +508,8 @@ impl Mp4Demux {
         }
         self.saw_tracks = true;
         self.tracks.clear();
-        for info in infos {
+        let shifts = self.edit_shifts(&infos);
+        for (info, edit_shift) in infos.into_iter().zip(shifts) {
             match track_spec_from_track_info(&info) {
                 Ok((mut spec, finding)) => {
                     if let Some(finding) = finding {
@@ -535,6 +547,7 @@ impl Mp4Demux {
                             extra,
                             tagger: None,
                             live: false,
+                            edit_shift,
                         }),
                         abandoned: false,
                     });
@@ -555,6 +568,31 @@ impl Mp4Demux {
         }
         self.maybe_resolve();
         Ok(())
+    }
+
+    /// Each track's shift onto the common presentation timeline, in its own
+    /// media ticks, in `infos` order (`isobmff::edit_timeline`); what an edit
+    /// list states that a shift cannot express is reported as damage.
+    fn edit_shifts(&mut self, infos: &[TrackInfo]) -> Vec<i64> {
+        let Some(movie) = self.reader.movie_timescale() else {
+            return alloc::vec![0; infos.len()];
+        };
+        let tracks: Vec<TrackEdits<'_>> = infos
+            .iter()
+            .map(|info| TrackEdits {
+                edits: &info.edits,
+                timescale: info.timescale,
+            })
+            .collect();
+        let timelines = resolve_movie_edits(movie, &tracks);
+        for (info, timeline) in infos.iter().zip(&timelines) {
+            for finding in timeline.findings() {
+                self.events.push_back(DemuxEvent::damage(
+                    Damage::from(*finding).for_track(info.track_id.value()),
+                ));
+            }
+        }
+        timelines.iter().map(EditTimeline::shift).collect()
     }
 
     fn on_fragment(&mut self, _info: FragmentInfo) {
@@ -849,8 +887,15 @@ impl Mp4Demux {
         let Some(index) = self.track_position(sref.track) else {
             return Ok(());
         };
+        let edit_shift = self
+            .tracks
+            .get(index)
+            .and_then(|state| state.mapped.as_ref())
+            .map_or(0, |mapped| mapped.edit_shift);
         let dts = i64::try_from(sref.decode_time)
-            .map_err(|_| Error::InvalidInput("decode time exceeds i64"))?;
+            .map_err(|_| Error::InvalidInput("decode time exceeds i64"))?
+            .checked_add(edit_shift)
+            .ok_or(Error::InvalidInput("decode time exceeds i64"))?;
         let pts = isobmff::frag_offsets::add_offset(dts, i64::from(sref.composition_offset))?;
         let constant_iv = self
             .tracks
