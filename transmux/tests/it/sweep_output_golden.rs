@@ -871,7 +871,12 @@ fn dash_mpd_output_is_unchanged() {
 // `PT2S` for both minBufferTime and mediaPresentationDuration, hevc a
 // `PT0.6S` that is unchanged). The `ts/hevc/main.ts` entry was re-blessed when
 // `rfc6381_hvc1` was fixed (decimal profile and level, issue #1428).
-const DASH_GOLDEN: &[u64] = &[0xd2dcfb26a908fc39, 0xe6e9e31487c71f4e, 0xa779291f14d039d8];
+// Re-pinned for #4585 (0xd2dcfb26a908fc39 and 0xa779291f14d039d8 before; now 0x17eda95d31e4499d and 0xd5cd787735bd73b9): ONLY
+// the two MPDs of `ts/h264-aac.ts` and `ts/dolby/ac3.ts` move, and only in
+// `mediaPresentationDuration` (`PT3S` -> `PT3.042S` and the ac3 stream's
+// likewise): it is now the longest track's total rounded up to the millisecond,
+// where it was rounded to the nearest tenth and so fell below the audio's span.
+const DASH_GOLDEN: &[u64] = &[0x17eda95d31e4499d, 0xe6e9e31487c71f4e, 0xd5cd787735bd73b9];
 
 #[cfg(feature = "cenc")]
 #[test]

@@ -515,9 +515,12 @@ fn read_back(kind: OutputKind, output: &Output) -> Result<Back, String> {
             read_back_ll_hls(text, segments)
         }
         (OutputFormat::Dash, Output::Manifest { text, segments }) => {
-            broadcast_dash::Mpd::parse(text.as_bytes(), &test_harness::limits::dash())
+            let mpd = broadcast_dash::Mpd::parse(text.as_bytes(), &test_harness::limits::dash())
                 .map_err(|error| format!("the MPD does not parse: {error}"))?;
-            read_back_streams(dash_streams(segments)?)
+            let streams = dash_streams(segments)?;
+            let back = read_back_streams(streams)?;
+            check_dash_timeline(&mpd, &back.media)?;
+            Ok(back)
         }
         (OutputFormat::Smooth, Output::Manifest { text, segments }) => {
             read_back_streams(smooth_streams(text, segments)?)
@@ -527,6 +530,46 @@ fn read_back(kind: OutputKind, output: &Output) -> Result<Back, String> {
             kind.name
         )),
     }
+}
+
+/// What the MPD states must cover what the files hold (ISO/IEC 23009-1
+/// §5.3.1.2: `mediaPresentationDuration` is the duration of the whole
+/// presentation, which the longest track fills): the stated duration is at least
+/// every track's real end (its last sample's decode time plus duration) and exceeds the longest by no more than the
+/// millisecond it is rounded to. No outside tool is needed to see a duration
+/// that ends with the shorter track, which a DASH-capable reader then cuts
+/// the longer one at.
+fn check_dash_timeline(mpd: &broadcast_dash::Mpd, media: &Collected) -> Result<(), String> {
+    const ROUNDING_SECS: f64 = 0.001;
+    let stated = mpd
+        .media_presentation_duration
+        .ok_or("the MPD states no mediaPresentationDuration")?
+        .as_secs_f64();
+    let mut longest = 0.0f64;
+    for track in &media.tracks {
+        let span = track
+            .samples
+            .iter()
+            .filter_map(|sample| {
+                let timing = sample.timing?;
+                Some((timing.dts()? + i64::from(timing.duration().unwrap_or(0))) as f64)
+            })
+            .fold(0.0, f64::max)
+            / f64::from(track.spec.timescale.get());
+        if stated + 1e-9 < span {
+            return Err(format!(
+                "mediaPresentationDuration {stated} s is below the {} track's span {span} s",
+                track.spec.config.name()
+            ));
+        }
+        longest = longest.max(span);
+    }
+    if stated > longest + ROUNDING_SECS {
+        return Err(format!(
+            "mediaPresentationDuration {stated} s overstates the longest track's span {longest} s"
+        ));
+    }
+    Ok(())
 }
 
 fn track_times(track: &CollectedTrack, offset: f64) -> Vec<f64> {

@@ -1779,7 +1779,9 @@ impl DashStream {
                         track: state.spec.track_id,
                         start: grid_start,
                         duration: if last {
-                            actual
+                            decode_time
+                                .saturating_add(actual)
+                                .saturating_sub(grid_start)
                         } else {
                             end.saturating_sub(grid_start).max(1)
                         },
