@@ -15,8 +15,8 @@
 //!    `pic_struct` / `source_scan_type` of its picture timing SEI when the
 //!    stream carries one.
 //!
-//! Why a free function over `(config, sample bytes)` rather than a field on
-//! [`Sample`](crate::Sample): `Sample` is the hot, widely constructed IR
+//! Why a free function over `(config, sample)` rather than a field on
+//! [`Sample`]: `Sample` is the hot, widely constructed IR
 //! type and is shared with every demuxer and muxer; the facts need the
 //! track's parameter sets anyway, are only wanted by display-side consumers,
 //! and costing a slice-header parse per sample is not something every
