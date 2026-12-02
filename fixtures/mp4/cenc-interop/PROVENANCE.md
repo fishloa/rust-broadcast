@@ -15,3 +15,16 @@ FFmpeg output; `avc` carries two slices per picture). The other files are the sa
   (no AC-3 file: FFmpeg refuses to write that fragment layout).
 
 Key and KID are test-only constants. Evidence verdicts: `private/specs-verified/de-facto/isobmff/cenc.md`.
+
+Further variants of the AVC clip:
+
+- `b4-cenc-iv8-avc.mp4`: as `b4-cenc-avc.mp4` plus `--global-option mpeg-cenc.iv-size-8:true` (8-byte IV).
+- `b4-cenc-pssh-avc.mp4`: as `b4-cenc-avc.mp4` plus `--pssh edef8ba979d64acea3c827dcd51d21ed:payload.bin
+  --pssh-v1 9a04f07998404286ab92e65be0885f95:payload.bin` (a 4-byte payload `aabbccdd`; one version 0, one version 1 `pssh`).
+- `gp-cenc-mkey-avc.mp4`: GPAC 26.07 `MP4Box -crypt` with `multiKey="on"` and two keys
+  (KID `...9a7e`/`...9a7f`, keys `...6b35`/`...6b36`: the conformance suite's `drm_cfg/cenc_mkey_base.xml`) over the progressive clip.
+- `gp-cbcs-constiv-avc.mp4`, `gpprog-cbcs-constiv-avc.mp4`: `CENC AES-CBC Pattern`, 1:9, `constant_IV` `f0f1...feff`
+  (fragmented through `gpac ... cecrypt ... :frag:cdur=0.5`, and progressive through `MP4Box -crypt`).
+- `gp-cenc-roll-avc.mp4`, `gpprog-cenc-roll-avc.mp4`, `gp-cbcs-constiv-roll-avc.mp4`, `gpprog-cbcs-constiv-roll-avc.mp4`:
+  as above with two keys (KID `...1100` and `...1101`, keys `...eeff` and `...1102`) and `keyRoll="roll=7"` (key rotation
+  through `seig` groups, every seventh sample).

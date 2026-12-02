@@ -481,3 +481,50 @@ fn encrypted_slice_headers_are_not_readable_before_decryption() {
         assert!(hidden > 0, "{scheme}: some slice bytes are hidden");
     }
 }
+
+const ROLL_KID: [u8; 16] = [
+    0xff, 0xee, 0xdd, 0xcc, 0xbb, 0xaa, 0x99, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, 0x01,
+];
+const ROLL_KEY: [u8; 16] = [
+    0xff, 0xee, 0xdd, 0xcc, 0xbb, 0xaa, 0x99, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, 0x02,
+];
+
+/// Shapes beyond the plain one: an 8-byte IV and two `pssh` boxes from Bento4,
+/// and from GPAC a constant IV, and key rotation through `seig` groups (every
+/// seventh sample takes the next of two keys) in a progressive file (`gpprog-`,
+/// `seig` in the `stbl`) and a fragmented one (`gp-`, in each `traf`).
+#[test]
+fn constant_iv_rotation_8_byte_iv_and_pssh_files_decrypt_to_the_clear_clip() {
+    let clear = samples(&demux("src-avc.mp4"));
+    let keys = || {
+        KeyMap::new()
+            .with_key(KID, KEY)
+            .with_key(ROLL_KID, ROLL_KEY)
+    };
+    for name in [
+        "b4-cenc-iv8-avc.mp4",
+        "b4-cenc-pssh-avc.mp4",
+        "gp-cbcs-constiv-avc.mp4",
+        "gpprog-cbcs-constiv-avc.mp4",
+        "gp-cenc-roll-avc.mp4",
+        "gpprog-cenc-roll-avc.mp4",
+        "gp-cbcs-constiv-roll-avc.mp4",
+        "gpprog-cbcs-constiv-roll-avc.mp4",
+    ] {
+        let protected = demux(name);
+        assert!(
+            protected.damages.is_empty(),
+            "{name}: {:?}",
+            protected.damages
+        );
+        let plain = decrypt(&protected, keys()).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let got = samples(&plain);
+        assert_eq!(got.len(), clear.len(), "{name}");
+        for (index, (have, want)) in got.iter().zip(&clear).enumerate() {
+            assert!(
+                have == want,
+                "{name}: sample {index} differs from the clear clip"
+            );
+        }
+    }
+}
