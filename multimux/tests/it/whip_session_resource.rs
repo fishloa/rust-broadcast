@@ -396,7 +396,7 @@ async fn drive_client_until_srtp_ready(
             client.send_to(&d.bytes, d.peer).unwrap();
         }
         let wake = media
-            .poll_timeout()
+            .next_deadline()
             .map(tokio::time::Instant::from_std)
             .unwrap_or_else(|| tokio::time::Instant::now() + Duration::from_millis(10));
         loop {
@@ -411,7 +411,7 @@ async fn drive_client_until_srtp_ready(
             }
         }
         tokio::time::sleep_until(wake).await;
-        media.handle_timeout(media.stamp_of(std::time::Instant::now()));
+        media.on_deadline(media.stamp_of(std::time::Instant::now()));
     }
 }
 
@@ -439,7 +439,7 @@ async fn drive_client_until_ice_connected(
             client.send_to(&d.bytes, d.peer).unwrap();
         }
         let wake = media
-            .poll_timeout()
+            .next_deadline()
             .map(tokio::time::Instant::from_std)
             .unwrap_or_else(|| tokio::time::Instant::now() + Duration::from_millis(10));
         loop {
@@ -464,7 +464,7 @@ async fn drive_client_until_ice_connected(
         }
         tokio::time::sleep_until(wake.min(tokio::time::Instant::now() + Duration::from_millis(20)))
             .await;
-        seen |= connected(&media.handle_timeout(media.stamp_of(std::time::Instant::now())));
+        seen |= connected(&media.on_deadline(media.stamp_of(std::time::Instant::now())));
     }
 }
 

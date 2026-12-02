@@ -914,7 +914,7 @@ mod tests {
     /// A hostile `Session;timeout` value must not overflow the keepalive
     /// deadline, and a tiny one must not produce sub-second `OPTIONS` spam —
     /// both are the engine's floor (`MIN_KEEPALIVE_INTERVAL`), so this stage
-    /// inherits them by driving `poll_timeout`/`handle_timeout` at all.
+    /// inherits them by driving `next_deadline`/`on_deadline` at all.
     ///
     /// Biting test: build the deadline as `Instant + timeout/2` without the
     /// engine's floor/`checked_add` and the `timeout=18446744073709551615`

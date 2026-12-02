@@ -606,7 +606,7 @@ impl DashSim {
         self.pending.is_empty() && self.wakes.is_empty()
     }
 
-    pub fn next_wake(&self) -> Option<u64> {
+    pub fn next_deadline(&self) -> Option<u64> {
         self.wakes.iter().next().copied()
     }
 

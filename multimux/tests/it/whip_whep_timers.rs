@@ -39,7 +39,7 @@ async fn post_offer_with_body(addr: std::net::SocketAddr, body: &str) -> String 
 }
 
 /// Defect 1 (structural): the driver has a transport-deadline timer arm that
-/// fires `handle_timeout` while the session lives (never as a reap). The
+/// fires `on_deadline` while the session lives (never as a reap). The
 /// full handshake this needs is exercised by `whip_ingest` (a real browser),
 /// where the timer arm is the only way ICE/DTLS retransmits fire during an
 /// active stream. This test pins the wiring: a freshly-admitted quiet session
@@ -206,7 +206,7 @@ async fn drive_client_until_srtp_ready(
         }
         // Next wake: inbound datagram or the transport's own timer.
         let wake = media
-            .poll_timeout()
+            .next_deadline()
             .map(tokio::time::Instant::from_std)
             .unwrap_or_else(|| tokio::time::Instant::now() + Duration::from_millis(10));
         // Non-blocking receive; if nothing is pending, drive the timer at `wake`.
@@ -222,7 +222,7 @@ async fn drive_client_until_srtp_ready(
             }
         }
         tokio::time::sleep_until(wake).await;
-        media.handle_timeout(media.stamp_of(std::time::Instant::now()));
+        media.on_deadline(media.stamp_of(std::time::Instant::now()));
     }
 }
 
@@ -391,7 +391,7 @@ async fn a_fatal_transport_timer_error_ends_the_whip_session() {
         .await;
 
     // Stage a fatal timer error on the next admitted session's transport.
-    shared.force_next_timer_error("dtls handle_timeout: boom");
+    shared.force_next_timer_error("dtls on_deadline: boom");
 
     // Admit a publisher (the staged error is applied to its transport).
     let resp = post_offer(addr).await;

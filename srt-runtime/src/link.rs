@@ -871,7 +871,7 @@ impl Link {
     #[must_use]
     pub fn next_ack(&self) -> Option<Instant> {
         self.receiver
-            .next_timeout()
+            .next_deadline()
             .map(|t| Instant::from_micros(self.epoch_us.saturating_add(t.as_micros())))
     }
 
@@ -1112,7 +1112,7 @@ impl Link {
         let span = |from: u64, len: u64| from.checked_add(len);
         let mut at = self
             .receiver
-            .next_timeout()
+            .next_deadline()
             .and_then(|t| span(self.epoch_us, t.as_micros()));
         if let Some(t) = self.tsbpd.next_release_after(self.elapsed(now_us)) {
             at = fold(at, span(self.epoch_us, micros(t)));

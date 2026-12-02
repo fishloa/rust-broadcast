@@ -358,7 +358,7 @@ pub struct MediaTransportBounds {
     pub epoch: Instant,
     /// The cap on admitted remote ICE candidates.
     pub max_remote_candidates: usize,
-    /// The minimum between two consecutive [`MediaTransport::handle_timeout`] calls (see
+    /// The minimum between two consecutive [`MediaTransport::on_deadline`] calls (see
     /// [`MediaTransport::timer_floor`]).
     pub timer_floor: Duration,
 }
@@ -654,7 +654,7 @@ pub enum MediaEvent {
         /// The decrypt/parse failure.
         reason: MediaError,
     },
-    /// [`MediaTransport::handle_timeout`]'s underlying ICE or DTLS timer
+    /// [`MediaTransport::on_deadline`]'s underlying ICE or DTLS timer
     /// drive returned an error (audit run-09 W20). Before this event
     /// existed these were silently discarded (`let _ =`), so a failed DTLS
     /// handshake (fatal alert, retransmit exhaustion) or an ICE agent error
@@ -666,7 +666,7 @@ pub enum MediaEvent {
 /// The ICE + DTLS-SRTP media transport for one peer connection.
 ///
 /// Owns no socket: [`Self::poll_transmit`] / [`Self::handle_datagram`] /
-/// [`Self::handle_timeout`] are the whole IO surface — see the `media`
+/// [`Self::on_deadline`] are the whole IO surface — see the `media`
 /// module doc for the push/pull shape and the demultiplexing rules applied
 /// in [`Self::handle_datagram`].
 pub struct MediaTransport {
@@ -757,15 +757,15 @@ pub struct MediaTransport {
     /// exhaust the budget before the real peer's peer-reflexive address ever
     /// arrives (audit 20 finding 11).
     known_remote_addrs: HashSet<SocketAddr>,
-    /// Test-only injection: if `Some`, the next [`Self::handle_timeout`] emits
+    /// Test-only injection: if `Some`, the next [`Self::on_deadline`] emits
     /// this as a [`MediaEvent::TimerError`] (instead of any real timer drive).
     /// Lets an integration test drive the caller's fatal-timer-error handling
     /// without staging an internal ICE/DTLS timer failure.
     #[cfg(feature = "test-seams")]
     pending_timer_error: Option<MediaError>,
-    /// Test-only: when set, [`Self::poll_timeout`] reports an always-overdue
+    /// Test-only: when set, [`Self::next_deadline`] reports an always-overdue
     /// deadline (a stuck transport whose timer is perpetually due) while
-    /// [`Self::handle_timeout`] does nothing — the state the WHEP fairness
+    /// [`Self::on_deadline`] does nothing — the state the WHEP fairness
     /// test uses to prove a stuck deadline cannot starve the silence reap.
     #[cfg(feature = "test-seams")]
     stuck_timer: bool,
@@ -790,7 +790,7 @@ impl MediaTransport {
     /// `now` is the caller's clock reading at construction: every internal
     /// timer (ICE agent, STUN gatherer) is scheduled from it, and the
     /// transport never reads the wall clock itself. Schedule
-    /// [`Self::handle_timeout`] at [`Self::poll_timeout`], never on a fixed
+    /// [`Self::on_deadline`] at [`Self::next_deadline`], never on a fixed
     /// tick.
     ///
     /// Generates a fresh self-signed DTLS certificate — WebRTC authenticates
@@ -1181,7 +1181,7 @@ impl MediaTransport {
     /// failure, a fatal alert) was silently discarded (`let _ =`), so the
     /// caller never learned anything had gone wrong — it just saw silence
     /// (audit run-09 W20).
-    pub fn handle_timeout(&mut self, now: stage::Instant) -> Vec<MediaEvent> {
+    pub fn on_deadline(&mut self, now: stage::Instant) -> Vec<MediaEvent> {
         let now = instant_at(self.epoch, now);
         let mut events = Vec::new();
         // Test-only injection: a staged timer error takes the place of a real
@@ -1213,13 +1213,13 @@ impl MediaTransport {
         events
     }
 
-    /// Earliest instant at which [`Self::handle_timeout`] has work: the
+    /// Earliest instant at which [`Self::on_deadline`] has work: the
     /// minimum over the ICE agent, every DTLS association, the STUN gatherer
     /// and the retired-key purge. `None` when nothing is scheduled.
     ///
     /// Takes `&mut self` (a `&self` aggregate is impossible): the upstream
     /// `rtc-ice`/`rtc-stun` `Protocol::poll_timeout` takes `&mut self`.
-    pub fn poll_timeout(&mut self) -> Option<Instant> {
+    pub fn next_deadline(&mut self) -> Option<Instant> {
         fn earliest(a: Option<Instant>, b: Option<Instant>) -> Option<Instant> {
             match (a, b) {
                 (Some(a), Some(b)) => Some(a.min(b)),
@@ -1267,17 +1267,17 @@ impl MediaTransport {
     }
 
     /// The caller's [`stage::Instant`] for an `Instant` read on this transport's own clock (a deadline
-    /// [`Self::poll_timeout`] reported, or a caller's own starting instant), on the same epoch
+    /// [`Self::next_deadline`] reported, or a caller's own starting instant), on the same epoch
     /// [`Self::now_at`] uses.
     #[must_use]
     pub fn stamp_of(&self, at: Instant) -> stage::Instant {
         stamp_at(self.epoch, at)
     }
 
-    /// The minimum time between two consecutive [`Self::handle_timeout`]
+    /// The minimum time between two consecutive [`Self::on_deadline`]
     /// calls this transport asks a driver for. A transport whose
-    /// [`Self::poll_timeout`] keeps naming an instant at or before now (an
-    /// ICE/DTLS error state) would otherwise fire `handle_timeout`
+    /// [`Self::next_deadline`] keeps naming an instant at or before now (an
+    /// ICE/DTLS error state) would otherwise fire `on_deadline`
     /// back-to-back and spin a core; an overdue deadline still fires
     /// immediately on the *first* call, only the *next* is floored.
     #[must_use]
@@ -1321,9 +1321,9 @@ impl MediaTransport {
     }
 
     /// Stage a [`MediaEvent::TimerError`] to be emitted by the next
-    /// [`Self::handle_timeout`] (single-fire), in place of a real ICE/DTLS
-    /// timer failure. While a staged error is pending, [`Self::poll_timeout`]
-    /// reports an immediate deadline, so a caller driving off `poll_timeout`
+    /// [`Self::on_deadline`] (single-fire), in place of a real ICE/DTLS
+    /// timer failure. While a staged error is pending, [`Self::next_deadline`]
+    /// reports an immediate deadline, so a caller driving off `next_deadline`
     /// reaches the error on its very next timer wake. `#[doc(hidden)]`: a test
     /// seam — a real internal timer failure is not something a caller can
     /// stage through the public API.
@@ -1333,8 +1333,8 @@ impl MediaTransport {
         self.pending_timer_error = Some(err.into());
     }
 
-    /// Stage a perpetually-overdue transport timer (test seam): `poll_timeout`
-    /// reports an immediate deadline and `handle_timeout` is a no-op — the
+    /// Stage a perpetually-overdue transport timer (test seam): `next_deadline`
+    /// reports an immediate deadline and `on_deadline` is a no-op — the
     /// "stuck transport deadline" the WHEP fairness test needs to prove an
     /// always-ready timer arm cannot starve the silence reap. `#[doc(hidden)]`.
     #[doc(hidden)]
@@ -1831,7 +1831,7 @@ impl MediaTransport {
     /// renegotiation, same association) — that this method does **not**
     /// use: `rtc-dtls` 0.20.0 — checked directly, both `endpoint.rs`'s
     /// public surface (`connect`/`stop`/`close`/`read`/`write`/
-    /// `handle_timeout`/`poll_timeout`, nothing else) and `conn/mod.rs`
+    /// `on_deadline`/`next_deadline`, nothing else) and `conn/mod.rs`
     /// (whose only reference to rehandshaking is a comment citing RFC 6347
     /// §4.1.0's record-sequence-number-overflow rule, implementing only its
     /// "abandon" branch, never its "rehandshake" one) — exposes no API for
@@ -2092,7 +2092,7 @@ mod tests {
             },
         )
         .expect("Passive role must build");
-        let due = mt.poll_timeout().expect("ICE schedules a timer");
+        let due = mt.next_deadline().expect("ICE schedules a timer");
         assert!(
             due < Instant::now(),
             "{due:?} is not from the caller's epoch"
@@ -2173,7 +2173,7 @@ mod tests {
         cfg.stun_server = Some("127.0.0.1:3478".parse().unwrap());
         let mut mt = MediaTransport::new(cfg, t0, test_bounds()).unwrap();
         let d = mt
-            .poll_timeout()
+            .next_deadline()
             .expect("ICE connectivity checks and the STUN gatherer have timers");
         assert!(
             d >= mt.now_at(t0),
@@ -2194,14 +2194,14 @@ mod tests {
         let mut mt = MediaTransport::new(cfg, t0, test_bounds()).unwrap();
         let mut last = mt.now_at(t0);
         for _ in 0..6 {
-            let Some(d) = mt.poll_timeout() else { return };
+            let Some(d) = mt.next_deadline() else { return };
             assert!(d >= last, "deadline went backwards");
-            let _ = mt.handle_timeout(mt.stamp_of(d));
+            let _ = mt.on_deadline(mt.stamp_of(d));
             while mt.poll_transmit().is_some() {}
-            let next = mt.poll_timeout();
+            let next = mt.next_deadline();
             assert!(
                 next.is_none_or(|n| n > d),
-                "handle_timeout({d:?}) left a deadline that is not in the future: {next:?}"
+                "on_deadline({d:?}) left a deadline that is not in the future: {next:?}"
             );
             last = d;
         }
@@ -3433,7 +3433,7 @@ mod tests {
         }
 
         // Part 2: once RETIRED_KEY_RETENTION has elapsed, the key is
-        // purged (via `handle_timeout`) and the same key material can no
+        // purged (via `on_deadline`) and the same key material can no
         // longer decrypt anything — a *different* reordered packet (a
         // fresh sequence number, so this isn't a replay-window rejection
         // masquerading as "no key") is now dropped silently, same as the
@@ -3441,7 +3441,7 @@ mod tests {
         let t1 = t0
             .checked_add(RETIRED_KEY_RETENTION + Duration::from_secs(1))
             .expect("a representable test deadline");
-        mt.handle_timeout(t1);
+        mt.on_deadline(t1);
         assert!(
             mt.retired_srtp_read.is_none(),
             "the retired key must be purged after MSL"
@@ -3624,8 +3624,8 @@ mod tests {
     /// ClientHello, reused by the address-gate test.
     ///
     /// No sleeping: when a round makes no progress the virtual clock jumps to
-    /// the earlier of the two transports' `poll_timeout` deadlines and runs
-    /// `handle_timeout` there.
+    /// the earlier of the two transports' `next_deadline` deadlines and runs
+    /// `on_deadline` there.
     fn pump_until_both_complete(pair: &mut LoopbackPair, budget: Duration) -> Vec<Vec<u8>> {
         let t0 = test_now();
         let mut now = t0;
@@ -3665,7 +3665,7 @@ mod tests {
                 // Nothing in flight: jump the virtual clock to whichever
                 // transport is due next (at least 1 ms ahead, so the loop
                 // always advances).
-                let (Some(a_next), Some(b_next)) = (pair.a.poll_timeout(), pair.b.poll_timeout())
+                let (Some(a_next), Some(b_next)) = (pair.a.next_deadline(), pair.b.next_deadline())
                 else {
                     break;
                 };
@@ -3675,8 +3675,8 @@ mod tests {
                     .stamp_of(next)
                     .checked_add(Duration::from_millis(1))
                     .map_or_else(|| pair.a.stamp_of(next), |plus| plus.max(now));
-                pair.a.handle_timeout(now);
-                pair.b.handle_timeout(now);
+                pair.a.on_deadline(now);
+                pair.b.on_deadline(now);
             }
         }
         assert!(
@@ -3809,7 +3809,7 @@ mod tests {
                 progressed = true;
             }
             if !(progressed || a_ice && b_ice) {
-                let (Some(a_next), Some(b_next)) = (pair.a.poll_timeout(), pair.b.poll_timeout())
+                let (Some(a_next), Some(b_next)) = (pair.a.next_deadline(), pair.b.next_deadline())
                 else {
                     panic!("a pending timer while checking");
                 };
@@ -3821,12 +3821,12 @@ mod tests {
                 now = next;
                 a_ice |= pair
                     .a
-                    .handle_timeout(now)
+                    .on_deadline(now)
                     .iter()
                     .any(|e| matches!(e, MediaEvent::IceStateChanged(s) if *s == IceConnectionState::Connected));
                 b_ice |= pair
                     .b
-                    .handle_timeout(now)
+                    .on_deadline(now)
                     .iter()
                     .any(|e| matches!(e, MediaEvent::IceStateChanged(s) if *s == IceConnectionState::Connected));
             }
@@ -4092,7 +4092,7 @@ mod tests {
                 break;
             }
             if !progressed {
-                let (Some(a_next), Some(d_next)) = (pair.a.poll_timeout(), second.poll_timeout())
+                let (Some(a_next), Some(d_next)) = (pair.a.next_deadline(), second.next_deadline())
                 else {
                     break;
                 };
@@ -4102,8 +4102,8 @@ mod tests {
                     .stamp_of(next)
                     .checked_add(Duration::from_millis(1))
                     .map_or_else(|| pair.a.stamp_of(next), |plus| plus.max(now));
-                pair.a.handle_timeout(now);
-                second.handle_timeout(now);
+                pair.a.on_deadline(now);
+                second.on_deadline(now);
             }
         }
 

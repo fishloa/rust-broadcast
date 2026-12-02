@@ -211,7 +211,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         let due = pending.front().map(|p| p.0);
-        let wake = client.next_wake().map(|w| w.as_micros());
+        let wake = client.next_deadline().map(|w| w.as_micros());
         let next = [due, wake].into_iter().flatten().min().unwrap_or(end);
         if next >= end && due.is_none() {
             break;

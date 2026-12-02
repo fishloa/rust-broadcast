@@ -166,7 +166,7 @@ pub fn run(data: &[u8], load: &dyn Fn(&str) -> Vec<u8>) -> bool {
         let Some((mode, aux, jump)) = chunks.pop() else {
             break;
         };
-        let wake = client.next_wake();
+        let wake = client.next_deadline();
         let step = STEPS_US[usize::from(jump) % STEPS_US.len()];
         let previous = now_us;
         now_us = if jump.is_multiple_of(7) {

@@ -601,7 +601,7 @@ impl Sim {
             for p in &self.pending {
                 next = next.min(p.at);
             }
-            if let Some(w) = self.client.next_wake() {
+            if let Some(w) = self.client.next_deadline() {
                 next = next.min(self.world.elapsed_for_mono(w.as_micros()));
             }
             if next <= self.world.elapsed_us {
@@ -617,7 +617,7 @@ impl Sim {
                         eprintln!(
                             "stall at elapsed {} wake {:?} mono {}",
                             self.world.elapsed_us,
-                            self.client.next_wake(),
+                            self.client.next_deadline(),
                             self.world.mono()
                         );
                     }

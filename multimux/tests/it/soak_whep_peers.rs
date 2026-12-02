@@ -200,7 +200,7 @@ async fn viewer(
             }
         }
         let wake = media
-            .poll_timeout()
+            .next_deadline()
             .map_or_else(
                 || tokio::time::Instant::now() + Duration::from_millis(50),
                 tokio::time::Instant::from_std,
@@ -220,7 +220,7 @@ async fn viewer(
                     return result;
                 }
             },
-            () = tokio::time::sleep_until(wake) => media.handle_timeout(transport_now(&media)),
+            () = tokio::time::sleep_until(wake) => media.on_deadline(transport_now(&media)),
         };
         for event in events {
             match event {

@@ -204,7 +204,7 @@ client.set_wall_clock(at(0), jiff::Timestamp::from_microsecond(1_788_000_000_000
 let Some(Action::FetchMpd { .. }) = client.poll(at(0)) else { unreachable!() };
 // After on_mpd_with(now, &body, &ResponseMeta::new(sent, received).with_date(date)), poll()
 // yields FetchUtcTiming (answer with on_utc_response), FetchInit and FetchSegment
-// actions; call poll() again whenever a response arrives or next_wake() passes.
+// actions; call poll() again whenever a response arrives or next_deadline() passes.
 ```
 
 Examples (fixtures read through `std::fs` at run time):

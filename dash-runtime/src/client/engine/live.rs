@@ -198,7 +198,7 @@ impl DashClient {
     /// segment becoming available, an early retry, a `UTCTiming` timeout or
     /// resync. `None` when only a response (or a delivery) can move the client.
     #[must_use]
-    pub fn next_wake(&self) -> Option<Instant> {
+    pub fn next_deadline(&self) -> Option<Instant> {
         let live = self.live.as_ref()?;
         if self.stopped() || self.output_backlogged() {
             return None;

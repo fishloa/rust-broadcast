@@ -92,7 +92,7 @@ fn a_consumer_that_stops_reading_holds_the_queue_at_the_bound_and_issues_no_fetc
         "the stall stopped the pull"
     );
     assert!(host.client.poll(Instant::from_micros(0)).is_none());
-    assert_eq!(host.client.next_wake(), None);
+    assert_eq!(host.client.next_deadline(), None);
     assert_eq!(host.fetches, fetches_while_stalled);
 
     loop {

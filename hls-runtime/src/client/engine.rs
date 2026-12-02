@@ -574,7 +574,7 @@ pub struct HlsClient {
 
     pending_actions: VecDeque<Action>,
     /// The caller-clock instant at which the `Wait` now at the front of
-    /// `pending_actions` was first observed by [`Self::poll_timeout`]; the
+    /// `pending_actions` was first observed by [`Self::next_deadline`]; the
     /// wait's absolute deadline is `anchor + wait`. Cleared whenever an action
     /// is drained, so a later wait is anchored afresh.
     wait_anchor: Option<Instant>,
@@ -976,7 +976,7 @@ impl HlsClient {
     /// wake-ups therefore never re-arms the timer. The core has no clock of its
     /// own, so "when the wait was scheduled" is the caller's `now` at the first
     /// query: query as soon as the wait reaches the front.
-    pub fn poll_timeout(&mut self, now: Instant) -> Option<Instant> {
+    pub fn next_deadline(&mut self, now: Instant) -> Option<Instant> {
         let wait = self.next_wait()?;
         let anchor = *self.wait_anchor.get_or_insert(now);
         Some(anchor.saturating_add(wait))
@@ -4786,11 +4786,11 @@ mod tests {
         // The deadline is ABSOLUTE: re-queries at later `now`s (unrelated
         // wake-ups) return the same instant instead of re-arming the wait.
         let t0 = Instant::ZERO;
-        let first = c.poll_timeout(t0).expect("a wait is at the front");
+        let first = c.next_deadline(t0).expect("a wait is at the front");
         assert_eq!(first, Instant::from_millis(1000));
         for later in [250u64, 600, 999, 5000] {
             assert_eq!(
-                c.poll_timeout(Instant::from_millis(later)),
+                c.next_deadline(Instant::from_millis(later)),
                 Some(first),
                 "re-query at +{later} ms must not slide the deadline"
             );
@@ -4799,7 +4799,7 @@ mod tests {
         assert!(
             matches!(c.poll(), Some(Action::Wait(wait)) if wait == Duration::from_millis(1000))
         );
-        assert_eq!(c.poll_timeout(Instant::from_millis(9_000)), None);
+        assert_eq!(c.next_deadline(Instant::from_millis(9_000)), None);
     }
 
     /// What the client reads from `EXT-X-PROGRAM-DATE-TIME`: the production parser, in Unix

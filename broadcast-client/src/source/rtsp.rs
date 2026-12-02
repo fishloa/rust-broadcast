@@ -1289,7 +1289,7 @@ impl RtspSource {
         }
         // The engine holds the activity instant as a `Instant`; answer it at the end of that
         // same reading so it cannot see the request as older than the clock it was due on.
-        match self.client.handle_timeout(now) {
+        match self.client.on_deadline(now) {
             Ok(Some(bytes)) => {
                 if let Some(conn) = self.conn {
                     self.actions.push_back(Action::Send { conn, bytes });
@@ -1314,7 +1314,7 @@ impl RtspSource {
         let next = now.checked_add(Duration::from_nanos(1));
         self.keepalive_wake = self
             .client
-            .poll_timeout()
+            .next_deadline()
             .map(|due| next.map_or(due, |next| due.max(next)));
     }
 

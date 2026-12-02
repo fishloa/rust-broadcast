@@ -895,7 +895,7 @@ fn a_poll_exactly_at_the_armed_wake_still_arms_a_later_one() {
         Box::new(WorldBackend(synth)),
     );
     sim.run_for(5 * SEC);
-    let wake = sim.next_wake().expect("a wake is armed");
+    let wake = sim.next_deadline().expect("a wake is armed");
     sim.world.elapsed_us = sim.world.elapsed_for_mono(wake);
     let now = ts(sim.world.mono());
     let mut later = None;

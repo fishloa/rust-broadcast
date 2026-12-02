@@ -343,16 +343,16 @@ impl ClientSession {
     /// after TEARDOWN, if no activity was ever recorded, or if the deadline
     /// does not fit in the clock (then it can never be reached: the timer never
     /// fires).
-    pub fn poll_timeout(&self) -> Option<Instant> {
+    pub fn next_deadline(&self) -> Option<Instant> {
         self.session_id.as_ref()?;
         self.last_activity?.checked_add(self.keepalive_interval())
     }
 
-    /// If `now >= poll_timeout()`, the bytes of the keepalive on the last
+    /// If `now >= next_deadline()`, the bytes of the keepalive on the last
     /// request URI (and activity is re-armed at `now`); `Ok(None)`
     /// otherwise. The method is [`ClientSession::keepalive_method`].
-    pub fn handle_timeout(&mut self, now: Instant) -> Result<Option<Vec<u8>>> {
-        match self.poll_timeout() {
+    pub fn on_deadline(&mut self, now: Instant) -> Result<Option<Vec<u8>>> {
+        match self.next_deadline() {
             Some(deadline) if now >= deadline => {}
             _ => return Ok(None),
         }
@@ -1569,12 +1569,12 @@ mod tests {
         let mut c = established(Some(20));
         c.mark_activity(Instant::from_micros(u64::MAX));
         assert_eq!(
-            c.poll_timeout(),
+            c.next_deadline(),
             None,
             "a deadline past the end of the clock can never be reached"
         );
         assert!(
-            c.handle_timeout(Instant::from_micros(u64::MAX))
+            c.on_deadline(Instant::from_micros(u64::MAX))
                 .unwrap()
                 .is_none(),
             "no keepalive is emitted for a deadline that cannot exist"
@@ -1621,9 +1621,9 @@ mod tests {
         // timeout=1 would give a 0.5 s half-timeout; the floor makes it 1 s.
         let mut c = established(Some(1));
         c.mark_activity(Instant::ZERO);
-        assert_eq!(c.poll_timeout(), Some(Instant::from_micros(MICROS_PER_SEC)));
+        assert_eq!(c.next_deadline(), Some(Instant::from_micros(MICROS_PER_SEC)));
         assert!(
-            c.handle_timeout(Instant::from_micros(500_000))
+            c.on_deadline(Instant::from_micros(500_000))
                 .unwrap()
                 .is_none()
         );
@@ -1636,7 +1636,7 @@ mod tests {
         )
         .unwrap();
         for _ in 0..1000 {
-            if c.handle_timeout(Instant::from_micros(tick))
+            if c.on_deadline(Instant::from_micros(tick))
                 .unwrap()
                 .is_some()
             {
@@ -1665,7 +1665,7 @@ mod tests {
         assert!(c.session_warnings()[0].contains("timeout"));
         c.mark_activity(Instant::ZERO);
         assert_eq!(
-            c.poll_timeout(),
+            c.next_deadline(),
             Some(Instant::from_micros(30 * MICROS_PER_SEC))
         );
     }
@@ -1673,23 +1673,23 @@ mod tests {
     #[test]
     fn keepalive_is_due_at_half_the_session_timeout() {
         let mut c = established(Some(20));
-        assert_eq!(c.poll_timeout(), None, "no activity recorded yet");
+        assert_eq!(c.next_deadline(), None, "no activity recorded yet");
         c.mark_activity(Instant::ZERO);
         assert_eq!(
-            c.poll_timeout(),
+            c.next_deadline(),
             Some(Instant::from_micros(10 * MICROS_PER_SEC))
         );
         assert_eq!(
-            c.poll_timeout(),
+            c.next_deadline(),
             Some(Instant::from_micros(10 * MICROS_PER_SEC))
         );
         assert!(
-            c.handle_timeout(Instant::from_micros(9 * MICROS_PER_SEC))
+            c.on_deadline(Instant::from_micros(9 * MICROS_PER_SEC))
                 .unwrap()
                 .is_none()
         );
         let req = c
-            .handle_timeout(Instant::from_micros(10 * MICROS_PER_SEC))
+            .on_deadline(Instant::from_micros(10 * MICROS_PER_SEC))
             .unwrap()
             .expect("keepalive due");
         let text = String::from_utf8(req).unwrap();
@@ -1700,7 +1700,7 @@ mod tests {
         assert!(text.contains("Session: abc"), "{text}");
         // re-armed from the moment it was sent
         assert_eq!(
-            c.poll_timeout(),
+            c.next_deadline(),
             Some(Instant::from_micros(20 * MICROS_PER_SEC))
         );
     }
@@ -1713,24 +1713,24 @@ mod tests {
         let mut c = established(Some(10));
         c.mark_activity(Instant::ZERO);
         let deadline = c
-            .poll_timeout()
+            .next_deadline()
             .expect("a ten second session has a deadline");
         assert!(
             deadline < Instant::from_micros(10 * MICROS_PER_SEC),
             "the keepalive must be due strictly before the session expires"
         );
         assert!(
-            c.handle_timeout(Instant::from_micros(deadline.as_micros() - 1))
+            c.on_deadline(Instant::from_micros(deadline.as_micros() - 1))
                 .unwrap()
                 .is_none(),
             "nothing is sent before the deadline"
         );
         assert!(
-            c.handle_timeout(deadline).unwrap().is_some(),
+            c.on_deadline(deadline).unwrap().is_some(),
             "the keepalive is sent at the deadline"
         );
         assert_eq!(
-            c.poll_timeout(),
+            c.next_deadline(),
             Some(Instant::from_micros(
                 deadline.as_micros() + 5 * MICROS_PER_SEC
             )),
@@ -1743,7 +1743,7 @@ mod tests {
         let mut c = established(None);
         c.mark_activity(Instant::ZERO);
         assert_eq!(
-            c.poll_timeout(),
+            c.next_deadline(),
             Some(Instant::from_micros(30 * MICROS_PER_SEC))
         ); // 60 s / 2
     }
@@ -1752,9 +1752,9 @@ mod tests {
     fn no_keepalive_before_setup_or_after_teardown() {
         let mut c = crate::test_support::session();
         c.mark_activity(Instant::ZERO);
-        assert_eq!(c.poll_timeout(), None);
+        assert_eq!(c.next_deadline(), None);
         assert!(
-            c.handle_timeout(Instant::from_micros(3600 * MICROS_PER_SEC))
+            c.on_deadline(Instant::from_micros(3600 * MICROS_PER_SEC))
                 .unwrap()
                 .is_none()
         );
@@ -1769,7 +1769,7 @@ mod tests {
         assert_eq!(c.keepalive_method(), Method::GetParameter);
         c.mark_activity(Instant::ZERO);
         let req = c
-            .handle_timeout(Instant::from_micros(10 * MICROS_PER_SEC))
+            .on_deadline(Instant::from_micros(10 * MICROS_PER_SEC))
             .unwrap()
             .expect("keepalive due");
         assert!(
@@ -1786,7 +1786,7 @@ mod tests {
         assert_eq!(c.keepalive_method(), Method::Options);
         c.mark_activity(Instant::ZERO);
         let req = c
-            .handle_timeout(Instant::from_micros(10 * MICROS_PER_SEC))
+            .on_deadline(Instant::from_micros(10 * MICROS_PER_SEC))
             .unwrap()
             .expect("keepalive due");
         assert!(
@@ -1803,7 +1803,7 @@ mod tests {
         assert_eq!(c.keepalive_method(), Method::Options);
         c.mark_activity(Instant::ZERO);
         let req = c
-            .handle_timeout(Instant::from_micros(10 * MICROS_PER_SEC))
+            .on_deadline(Instant::from_micros(10 * MICROS_PER_SEC))
             .unwrap()
             .expect("keepalive due");
         assert!(

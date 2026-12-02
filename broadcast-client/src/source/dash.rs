@@ -1046,7 +1046,7 @@ impl DashSource {
         if self.fatal {
             return;
         }
-        let Some(wake) = self.client.next_wake() else {
+        let Some(wake) = self.client.next_deadline() else {
             return;
         };
         let at = if wake > Instant::from_micros(now) {

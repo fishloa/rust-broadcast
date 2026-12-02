@@ -231,7 +231,7 @@ pub struct StateSize {
 /// [`DashClient::set_wall_clock`], or the MPD response `Date`) and uses that
 /// to join near the live edge, never request a segment before it exists,
 /// refresh the MPD and classify early, expired and missing segments. After
-/// each batch of calls ask [`DashClient::next_wake`] when to call
+/// each batch of calls ask [`DashClient::next_deadline`] when to call
 /// [`DashClient::poll`] again if nothing else happens first.
 pub struct DashClient {
     cfg: PullLimits,
@@ -371,7 +371,7 @@ pub struct DashClientConfig {
     /// presentation with `Fatal(FatalKind::Damage)` carrying the same report.
     pub damage_policy: broadcast_core::damage::DamagePolicy,
     /// Queued [`Output`] weight (sample bytes, one for every other output) at
-    /// which [`DashClient::poll`] issues no fetch and [`DashClient::next_wake`]
+    /// which [`DashClient::poll`] issues no fetch and [`DashClient::next_deadline`]
     /// is `None` until the consumer drains [`DashClient::next_output`]. Fetches
     /// already handed out still land, so the queue never exceeds this by more
     /// than [`PullLimits::max_inflight_segments`] bodies of at most
@@ -819,7 +819,7 @@ impl DashClient {
 
     /// The next fetch the caller must perform, if any. Call it until it
     /// returns `None`, then wait for a response or for
-    /// [`DashClient::next_wake`], whichever is first.
+    /// [`DashClient::next_deadline`], whichever is first.
     pub fn poll(&mut self, now: Instant) -> Option<Action> {
         if self.stopped() {
             return None;

@@ -1288,7 +1288,7 @@ async fn run_whep_session_with_silence_timeout(
         // fire at the transport's scheduled instant.
         // The transport's own clock: the next deadline is re-localised before it is awaited and
         // every instant handed back to the transport is `stage::Instant::ZERO` on its epoch.
-        let poll_deadline = media.poll_timeout().map(|at| {
+        let poll_deadline = media.next_deadline().map(|at| {
             Instant::now()
                 + media
                     .stamp_of(at)
@@ -1335,14 +1335,14 @@ async fn run_whep_session_with_silence_timeout(
                     break;
                 }
             },
-            // The transport's own timer: run `handle_timeout` while the session
+            // The transport's own timer: run `on_deadline` while the session
             // lives, and drain any retransmits, without a lock. Finding N3:
             // floor the sleep from the previous fire so a stuck deadline cannot
-            // spin `handle_timeout` core-to-core or starve the silence tick,
+            // spin `on_deadline` core-to-core or starve the silence tick,
             // and end the session on a fatal TimerError.
             () = crate::webrtc_session::sleep_until_timer(&media, poll_deadline, Some(last_timer_fire)) => {
                 last_timer_fire = media.stamp_of(Instant::now());
-                let events = media.handle_timeout(transport_now);
+                let events = media.on_deadline(transport_now);
                 while let Some(Datagram { peer, bytes }) = media.poll_transmit() {
                     let _ = socket.send_to(&bytes, peer).await;
                 }
@@ -2116,7 +2116,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
     }
 
     /// Finding N3 (session-end, WHEP): a fatal `MediaEvent::TimerError` from
-    /// the transport's own `handle_timeout` drive ends the session (the
+    /// the transport's own `on_deadline` drive ends the session (the
     /// `break` in the timer arm), not silently stuck. Deleting that `break`
     /// leaves the session running to the (very long) silence timeout, so the
     /// bounded wait below fails — this is what the test bites on.
@@ -2125,7 +2125,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
         let mut admitted = test_admitted_whep().await;
         admitted
             .media
-            .force_next_timer_error("dtls handle_timeout: boom");
+            .force_next_timer_error("dtls on_deadline: boom");
         let trunk = empty_trunk();
         let cancel = CancellationToken::new();
         let active_sessions = Arc::new(AtomicUsize::new(1));
@@ -2154,7 +2154,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
         );
     }
 
-    /// Finding N5 (fairness): a transport whose `poll_timeout` is perpetually
+    /// Finding N5 (fairness): a transport whose `next_deadline` is perpetually
     /// overdue must NOT starve the silence reap. The reap sleeps to the
     /// absolute instant `last_inbound + silence_timeout`, which a loop
     /// iteration driven by the stuck timer cannot push back; a `sleep` of a

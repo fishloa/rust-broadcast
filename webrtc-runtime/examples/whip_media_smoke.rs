@@ -288,7 +288,7 @@ async fn main() {
     // ---- 4. Drive the media transport until a real RTP packet decrypts ----
     println!("[smoke] entering media loop -- waiting for ICE connectivity + DTLS handshake ...");
     // Event-driven: socket read, outbound drain, and the transport's own
-    // `poll_timeout` deadline. No fixed tick, no read timeout.
+    // `next_deadline` deadline. No fixed tick, no read timeout.
     let deadline = tokio::time::Instant::now() + MEDIA_BUDGET;
     let mut buf = [0u8; 2048];
     let mut success = false;
@@ -298,7 +298,7 @@ async fn main() {
             let _ = udp.send_to(&dgram.bytes, dgram.peer).await;
         }
         let wake = media
-            .poll_timeout()
+            .next_deadline()
             .map(tokio::time::Instant::from_std)
             .unwrap_or(deadline)
             .min(deadline);
@@ -353,7 +353,7 @@ async fn main() {
                 Err(e) => println!("[smoke] udp recv error: {e}"),
             },
             _ = tokio::time::sleep_until(wake) => {
-                for event in media.handle_timeout(now()) {
+                for event in media.on_deadline(now()) {
                     if let MediaEvent::TimerError(msg) = event {
                         println!("[smoke] timer error: {msg}");
                     }
