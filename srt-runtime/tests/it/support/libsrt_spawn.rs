@@ -1,6 +1,6 @@
 use test_fixtures::process::free_udp_port;
 
-const LIBSRT_SPAWN_ATTEMPTS: usize = 3;
+const LIBSRT_SPAWN_ATTEMPTS: usize = 6;
 const LIBSRT_READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// With `-loglevel:debug -lfa:chn-mgmt`, `srt-live-transmit` 1.5.x prints
@@ -14,20 +14,31 @@ const LIBSRT_BOUND_LINE: &str = "Bound to local address";
 /// and exits instead. libsrt does not set `SO_REUSEADDR` on that source.
 const LIBSRT_UDP_SOURCE_BOUND_LINE: &str = "Opening SRT target";
 
+/// The two lines `srt-live-transmit` 1.5.x prints when a port it was told to
+/// bind is already taken: the `udp://` source reports the OS error itself, and
+/// an SRT listener or rendezvous socket reports a failed `srt_bind`. Any other
+/// early exit is a defect of the test, never retried.
+const LIBSRT_BIND_FAILED_LINES: [&str; 2] = [
+    "Binding address for UDP: Address already in use",
+    "error: srt_bind: Connection setup failure",
+];
+
 static LIBSRT_STDERR: std::sync::Mutex<Vec<(u16, Vec<String>)>> = std::sync::Mutex::new(Vec::new());
 
 /// Spawns `srt-live-transmit` with the arguments `args(port)` for a port picked
 /// here, and returns once its stderr has shown every line of `ready`. The port
 /// is released before the external process binds it, so another process can
-/// take it in between and libsrt then exits; such a setup is retried with a new
-/// port, at most `LIBSRT_SPAWN_ATTEMPTS` times, and only this setup step is ever
-/// retried.
+/// take it in between and libsrt then exits printing one of
+/// `LIBSRT_BIND_FAILED_LINES`; only that exit is retried, with a new port, at
+/// most `LIBSRT_SPAWN_ATTEMPTS` times. Any other exit fails the test with the
+/// tool's stderr.
 fn spawn_libsrt_ready(
     ready: &[&str],
     args: impl Fn(u16) -> Vec<String>,
 ) -> (std::process::Child, u16) {
-    let mut captured = Vec::new();
+    let mut bind_failures = Vec::new();
     for _ in 0..LIBSRT_SPAWN_ATTEMPTS {
+        let mut captured = Vec::new();
         let port = free_udp_port();
         let mut child = std::process::Command::new("srt-live-transmit")
             .args(["-verbose", "-loglevel:debug", "-lfa:chn-mgmt"])
@@ -70,6 +81,14 @@ fn spawn_libsrt_ready(
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                     let _ = child.wait();
+                    assert!(
+                        captured.iter().any(|line| LIBSRT_BIND_FAILED_LINES
+                            .iter()
+                            .any(|failed| line.contains(failed))),
+                        "srt-live-transmit exited before reporting {pending:?} for a reason other than a taken port; stderr:\n{}",
+                        captured.join("\n")
+                    );
+                    bind_failures.push(port);
                     break;
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
@@ -84,7 +103,6 @@ fn spawn_libsrt_ready(
         }
     }
     panic!(
-        "srt-live-transmit exited before reporting {ready:?} on {LIBSRT_SPAWN_ATTEMPTS} ports; stderr:\n{}",
-        captured.join("\n")
+        "srt-live-transmit could not bind any of {bind_failures:?} before reporting {ready:?}"
     );
 }

@@ -1915,7 +1915,8 @@ Ok(
                 id: Some(
                     1,
                 ),
-                latency: Some(
+                scopes: [],
+                latencies: [
                     Latency {
                         target: Some(
                             3000,
@@ -1929,9 +1930,10 @@ Ok(
                         reference_id: Some(
                             1,
                         ),
+                        quality_latencies: [],
                     },
-                ),
-                playback_rate: Some(
+                ],
+                playback_rates: [
                     PlaybackRate {
                         min: Some(
                             "0.95",
@@ -1940,7 +1942,12 @@ Ok(
                             "1.05",
                         ),
                     },
-                ),
+                ],
+                operating_qualities: [],
+                operating_bandwidths: [],
+                content_steerings: [],
+                client_data_reportings: [],
+                playback_restrictions: [],
             },
         ],
         utc_timings: [
@@ -2708,8 +2715,14 @@ Ok(
                 id: Some(
                     0,
                 ),
-                latency: None,
-                playback_rate: None,
+                scopes: [],
+                latencies: [],
+                playback_rates: [],
+                operating_qualities: [],
+                operating_bandwidths: [],
+                content_steerings: [],
+                client_data_reportings: [],
+                playback_restrictions: [],
             },
         ],
         utc_timings: [],
@@ -3076,8 +3089,14 @@ Ok(
                 id: Some(
                     0,
                 ),
-                latency: None,
-                playback_rate: None,
+                scopes: [],
+                latencies: [],
+                playback_rates: [],
+                operating_qualities: [],
+                operating_bandwidths: [],
+                content_steerings: [],
+                client_data_reportings: [],
+                playback_restrictions: [],
             },
         ],
         utc_timings: [],
@@ -6407,8 +6426,14 @@ Ok(
                 id: Some(
                     0,
                 ),
-                latency: None,
-                playback_rate: None,
+                scopes: [],
+                latencies: [],
+                playback_rates: [],
+                operating_qualities: [],
+                operating_bandwidths: [],
+                content_steerings: [],
+                client_data_reportings: [],
+                playback_restrictions: [],
             },
         ],
         utc_timings: [],
@@ -8636,8 +8661,14 @@ Ok(
                 id: Some(
                     0,
                 ),
-                latency: None,
-                playback_rate: None,
+                scopes: [],
+                latencies: [],
+                playback_rates: [],
+                operating_qualities: [],
+                operating_bandwidths: [],
+                content_steerings: [],
+                client_data_reportings: [],
+                playback_restrictions: [],
             },
         ],
         utc_timings: [],
@@ -9100,8 +9131,14 @@ Ok(
                 id: Some(
                     0,
                 ),
-                latency: None,
-                playback_rate: None,
+                scopes: [],
+                latencies: [],
+                playback_rates: [],
+                operating_qualities: [],
+                operating_bandwidths: [],
+                content_steerings: [],
+                client_data_reportings: [],
+                playback_restrictions: [],
             },
         ],
         utc_timings: [],
@@ -10717,8 +10754,14 @@ Ok(
                 id: Some(
                     0,
                 ),
-                latency: None,
-                playback_rate: None,
+                scopes: [],
+                latencies: [],
+                playback_rates: [],
+                operating_qualities: [],
+                operating_bandwidths: [],
+                content_steerings: [],
+                client_data_reportings: [],
+                playback_restrictions: [],
             },
         ],
         utc_timings: [],
@@ -11336,8 +11379,14 @@ Ok(
                 id: Some(
                     0,
                 ),
-                latency: None,
-                playback_rate: None,
+                scopes: [],
+                latencies: [],
+                playback_rates: [],
+                operating_qualities: [],
+                operating_bandwidths: [],
+                content_steerings: [],
+                client_data_reportings: [],
+                playback_restrictions: [],
             },
         ],
         utc_timings: [],
@@ -11581,8 +11630,14 @@ Ok(
                 id: Some(
                     0,
                 ),
-                latency: None,
-                playback_rate: None,
+                scopes: [],
+                latencies: [],
+                playback_rates: [],
+                operating_qualities: [],
+                operating_bandwidths: [],
+                content_steerings: [],
+                client_data_reportings: [],
+                playback_restrictions: [],
             },
         ],
         utc_timings: [],
@@ -19547,7 +19602,19 @@ Ok(
                 id: Some(
                     0,
                 ),
-                latency: Some(
+                scopes: [
+                    Descriptor {
+                        scheme_id_uri: "tag:example.com,082019:lowlatencyclients",
+                        value: Some(
+                            "2",
+                        ),
+                        id: None,
+                        default_kid: None,
+                        pssh: None,
+                        url_query: None,
+                    },
+                ],
+                latencies: [
                     Latency {
                         target: Some(
                             6800,
@@ -19561,9 +19628,10 @@ Ok(
                         reference_id: Some(
                             7,
                         ),
+                        quality_latencies: [],
                     },
-                ),
-                playback_rate: Some(
+                ],
+                playback_rates: [
                     PlaybackRate {
                         min: Some(
                             "0.96",
@@ -19572,7 +19640,12 @@ Ok(
                             "1.04",
                         ),
                     },
-                ),
+                ],
+                operating_qualities: [],
+                operating_bandwidths: [],
+                content_steerings: [],
+                client_data_reportings: [],
+                playback_restrictions: [],
             },
         ],
         utc_timings: [
@@ -21078,7 +21151,8 @@ Ok(
                 id: Some(
                     0,
                 ),
-                latency: Some(
+                scopes: [],
+                latencies: [
                     Latency {
                         target: Some(
                             3500,
@@ -21088,9 +21162,15 @@ Ok(
                         reference_id: Some(
                             0,
                         ),
+                        quality_latencies: [],
                     },
-                ),
-                playback_rate: None,
+                ],
+                playback_rates: [],
+                operating_qualities: [],
+                operating_bandwidths: [],
+                content_steerings: [],
+                client_data_reportings: [],
+                playback_restrictions: [],
             },
         ],
         utc_timings: [
@@ -25298,7 +25378,8 @@ Ok(
                 id: Some(
                     420,
                 ),
-                latency: Some(
+                scopes: [],
+                latencies: [
                     Latency {
                         target: Some(
                             1250,
@@ -25312,9 +25393,10 @@ Ok(
                         reference_id: Some(
                             7,
                         ),
+                        quality_latencies: [],
                     },
-                ),
-                playback_rate: Some(
+                ],
+                playback_rates: [
                     PlaybackRate {
                         min: Some(
                             "0.96",
@@ -25323,7 +25405,12 @@ Ok(
                             "1.04",
                         ),
                     },
-                ),
+                ],
+                operating_qualities: [],
+                operating_bandwidths: [],
+                content_steerings: [],
+                client_data_reportings: [],
+                playback_restrictions: [],
             },
         ],
         utc_timings: [],
@@ -27087,8 +27174,23 @@ Ok(
                 id: Some(
                     420,
                 ),
-                latency: None,
-                playback_rate: None,
+                scopes: [],
+                latencies: [],
+                playback_rates: [],
+                operating_qualities: [],
+                operating_bandwidths: [],
+                content_steerings: [
+                    ContentSteering {
+                        url: "https://steeringservice.com/app/instance1234",
+                        default_service_location: Some(
+                            "beta",
+                        ),
+                        query_before_start: true,
+                        client_requirement: None,
+                    },
+                ],
+                client_data_reportings: [],
+                playback_restrictions: [],
             },
         ],
         utc_timings: [],
@@ -27823,8 +27925,20 @@ Ok(
                         id: Some(
                             420,
                         ),
-                        latency: None,
-                        playback_rate: None,
+                        scopes: [],
+                        latencies: [],
+                        playback_rates: [],
+                        operating_qualities: [],
+                        operating_bandwidths: [],
+                        content_steerings: [],
+                        client_data_reportings: [],
+                        playback_restrictions: [
+                            PlaybackRestrictions {
+                                skip_after: Some(
+                                    5s,
+                                ),
+                            },
+                        ],
                     },
                 ],
             },
@@ -34564,7 +34678,17 @@ Ok(
                 id: Some(
                     1250,
                 ),
-                latency: Some(
+                scopes: [
+                    Descriptor {
+                        scheme_id_uri: "urn:mpeg:dash:event:service-description:2024",
+                        value: None,
+                        id: None,
+                        default_kid: None,
+                        pssh: None,
+                        url_query: None,
+                    },
+                ],
+                latencies: [
                     Latency {
                         target: Some(
                             1250,
@@ -34578,9 +34702,10 @@ Ok(
                         reference_id: Some(
                             7,
                         ),
+                        quality_latencies: [],
                     },
-                ),
-                playback_rate: Some(
+                ],
+                playback_rates: [
                     PlaybackRate {
                         min: Some(
                             "0.96",
@@ -34589,13 +34714,75 @@ Ok(
                             "1.04",
                         ),
                     },
-                ),
+                ],
+                operating_qualities: [],
+                operating_bandwidths: [],
+                content_steerings: [],
+                client_data_reportings: [
+                    ClientDataReporting {
+                        descriptor: Descriptor {
+                            scheme_id_uri: "urn:mpeg:dash:cta-5004:2023",
+                            value: None,
+                            id: None,
+                            default_kid: None,
+                            pssh: None,
+                            url_query: None,
+                        },
+                        service_locations: Some(
+                            [
+                                "beta",
+                            ],
+                        ),
+                        adaptation_sets: Some(
+                            [
+                                1,
+                            ],
+                        ),
+                        cmcd_parameters: [
+                            CmcdParameters {
+                                version: None,
+                                mode: Some(
+                                    "header",
+                                ),
+                                include_in_requests: Some(
+                                    [
+                                        "segment",
+                                    ],
+                                ),
+                                keys: [
+                                    "br",
+                                    "bl",
+                                    "cid",
+                                    "dl",
+                                    "mtp",
+                                    "nor",
+                                    "ot",
+                                    "sf",
+                                    "v",
+                                ],
+                                content_id: None,
+                                session_id: None,
+                            },
+                        ],
+                    },
+                ],
+                playback_restrictions: [],
             },
             ServiceDescription {
                 id: Some(
                     2500,
                 ),
-                latency: Some(
+                scopes: [
+                    Descriptor {
+                        scheme_id_uri: "urn:mpeg:dash:event:service-description:2024",
+                        value: None,
+                        id: None,
+                        default_kid: None,
+                        pssh: None,
+                        url_query: None,
+                    },
+                ],
+                latencies: [
                     Latency {
                         target: Some(
                             2500,
@@ -34609,9 +34796,10 @@ Ok(
                         reference_id: Some(
                             7,
                         ),
+                        quality_latencies: [],
                     },
-                ),
-                playback_rate: Some(
+                ],
+                playback_rates: [
                     PlaybackRate {
                         min: Some(
                             "0.96",
@@ -34620,7 +34808,56 @@ Ok(
                             "1.04",
                         ),
                     },
-                ),
+                ],
+                operating_qualities: [],
+                operating_bandwidths: [],
+                content_steerings: [],
+                client_data_reportings: [
+                    ClientDataReporting {
+                        descriptor: Descriptor {
+                            scheme_id_uri: "urn:mpeg:dash:cta-5004:2023",
+                            value: None,
+                            id: None,
+                            default_kid: None,
+                            pssh: None,
+                            url_query: None,
+                        },
+                        service_locations: Some(
+                            [
+                                "beta",
+                            ],
+                        ),
+                        adaptation_sets: Some(
+                            [
+                                1,
+                            ],
+                        ),
+                        cmcd_parameters: [
+                            CmcdParameters {
+                                version: None,
+                                mode: Some(
+                                    "header",
+                                ),
+                                include_in_requests: Some(
+                                    [
+                                        "segment",
+                                    ],
+                                ),
+                                keys: [
+                                    "br",
+                                    "bl",
+                                    "cid",
+                                    "dl",
+                                    "mtp",
+                                    "nor",
+                                ],
+                                content_id: None,
+                                session_id: None,
+                            },
+                        ],
+                    },
+                ],
+                playback_restrictions: [],
             },
         ],
         utc_timings: [],
@@ -34705,7 +34942,8 @@ Ok(
                                         id: Some(
                                             2000,
                                         ),
-                                        latency: Some(
+                                        scopes: [],
+                                        latencies: [
                                             Latency {
                                                 target: Some(
                                                     2000,
@@ -34719,9 +34957,10 @@ Ok(
                                                 reference_id: Some(
                                                     7,
                                                 ),
+                                                quality_latencies: [],
                                             },
-                                        ),
-                                        playback_rate: Some(
+                                        ],
+                                        playback_rates: [
                                             PlaybackRate {
                                                 min: Some(
                                                     "0.96",
@@ -34730,7 +34969,55 @@ Ok(
                                                     "1.04",
                                                 ),
                                             },
-                                        ),
+                                        ],
+                                        operating_qualities: [],
+                                        operating_bandwidths: [],
+                                        content_steerings: [],
+                                        client_data_reportings: [
+                                            ClientDataReporting {
+                                                descriptor: Descriptor {
+                                                    scheme_id_uri: "urn:mpeg:dash:cta-5004:2023",
+                                                    value: None,
+                                                    id: None,
+                                                    default_kid: None,
+                                                    pssh: None,
+                                                    url_query: None,
+                                                },
+                                                service_locations: Some(
+                                                    [
+                                                        "beta",
+                                                    ],
+                                                ),
+                                                adaptation_sets: Some(
+                                                    [
+                                                        1,
+                                                    ],
+                                                ),
+                                                cmcd_parameters: [
+                                                    CmcdParameters {
+                                                        version: None,
+                                                        mode: Some(
+                                                            "header",
+                                                        ),
+                                                        include_in_requests: Some(
+                                                            [
+                                                                "segment",
+                                                            ],
+                                                        ),
+                                                        keys: [
+                                                            "br",
+                                                            "bl",
+                                                            "cid",
+                                                            "dl",
+                                                            "mtp",
+                                                        ],
+                                                        content_id: None,
+                                                        session_id: None,
+                                                    },
+                                                ],
+                                            },
+                                        ],
+                                        playback_restrictions: [],
                                     },
                                 ],
                                 unsupported: None,

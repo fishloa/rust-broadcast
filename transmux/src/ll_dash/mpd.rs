@@ -180,12 +180,12 @@ impl LlDashPackager {
         latency.target = Some(u64::try_from(self.latency_target.as_millis()).unwrap_or(u64::MAX));
         let mut sd = ServiceDescription::default();
         sd.id = Some(SERVICE_DESCRIPTION_ID);
-        sd.latency = Some(latency);
+        sd.latencies.push(latency);
         if let Some((min, max)) = self.playback_rate {
             let mut rate = PlaybackRate::default();
             rate.min = Some(format_secs(min));
             rate.max = Some(format_secs(max));
-            sd.playback_rate = Some(rate);
+            sd.playback_rates.push(rate);
         }
         mpd.service_descriptions.push(sd);
 
@@ -258,10 +258,7 @@ mod tests {
         assert_eq!(template.multi.base.availability_time_offset, Some(3.0));
         assert_eq!(template.multi.base.availability_time_complete, Some(false));
         assert_eq!(mpd.service_descriptions.len(), 1);
-        assert_eq!(
-            mpd.service_descriptions[0].latency.as_ref().unwrap().target,
-            Some(3000)
-        );
+        assert_eq!(mpd.service_descriptions[0].latencies[0].target, Some(3000));
         assert!(mpd.utc_timings.is_empty());
     }
 
@@ -279,7 +276,7 @@ mod tests {
         .with_utc_timing(UTCTIMING_DIRECT_2014, "2026-01-01T00:00:00Z");
         let mut mpd = mpd_with_one_template();
         packager.apply_ll(&mut mpd);
-        let rate = mpd.service_descriptions[0].playback_rate.as_ref().unwrap();
+        let rate = &mpd.service_descriptions[0].playback_rates[0];
         assert_eq!(rate.min.as_deref(), Some("0.96"));
         assert_eq!(rate.max.as_deref(), Some("1.04"));
         assert_eq!(mpd.utc_timings[0].value, "2026-01-01T00:00:00Z");

@@ -244,3 +244,11 @@ MPD, Period, AdaptationSet and Representation, and `Mpd::locations` becoming `Lo
 `@serviceLocation`, and `BaseUrl::{byte_range, range_access}`. Every changed row is
 one of: a new field at its default, `d` wrapped in `Some`, or an MPD whose `S` elements carry no `@d`
 (a duration pattern) that was an `Err` and now parses. Nothing else moved.
+
+`mpd-parse.golden` was re-recorded again when `ServiceDescription` was modelled in full (#4604):
+`latency` and `playback_rate` became the lists `latencies` and `playback_rates`, and the
+`scopes`, `operating_qualities`, `operating_bandwidths`, `content_steerings`,
+`client_data_reportings` and `playback_restrictions` lists and `Latency::quality_latencies` were
+added. Every changed row is one of: a new list at its empty default, an option turned into a
+one-element list, or a `ServiceDescription` child the old model dropped and the corpus fixtures
+carry. Nothing outside a `ServiceDescription` moved.

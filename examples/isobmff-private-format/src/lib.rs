@@ -7,7 +7,11 @@
 //! - [`AcmeTelemetryEntry`] — a private sample entry (`actm`) for a metadata
 //!   track, carrying one 32-bit serial number.
 //!
-//! Both implement [`BoxDef`], so a [`BoxRegistry`] built by the caller parses
+//! - [`AcmeTagTable`] — a private box (`atab`) that lives in `udta` and holds a
+//!   counted table, so its parse is bounded by the reader's [`Limits`] and it
+//!   registers through [`BoxDefWith`].
+//!
+//! The first two implement [`BoxDef`], so a [`BoxRegistry`] built by the caller parses
 //! them; without a registry the same bytes read back as an opaque sample entry
 //! and an unparsed `udta` child, and write back unchanged.
 //!
@@ -15,13 +19,13 @@
 //! change for either type to be typed. See `README.md` and
 //! `tests/round_trip.rs`.
 
-use broadcast_core::Parse;
-use broadcast_core::Serialize;
+use broadcast_core::{Parse, ParseWith, Serialize};
 
 use isobmff::Error;
+use isobmff::Limits;
 use isobmff::box_types::{BOX_HEADER_MIN_SIZE, write_box_header, write_full_box_header};
 use isobmff::parse_box;
-use isobmff::registry::{BoxDef, BoxRegistry};
+use isobmff::registry::{BoxDef, BoxDefWith, BoxRegistry};
 
 /// The four-CC of [`AcmeCalibrationBox`].
 pub const CALIBRATION_FOURCC: [u8; 4] = *b"acal";
@@ -50,6 +54,10 @@ pub const CALIBRATION_FIXED_LEN: usize = VERSION_AND_FLAGS_LEN + LABEL_OFFSET;
 pub const TELEMETRY_PAYLOAD_LEN: usize = 4;
 /// `acal` is a `udta` atom.
 pub const CALIBRATION_PARENT: [u8; 4] = *b"udta";
+/// The four-CC of [`AcmeTagTable`].
+pub const TAG_TABLE_FOURCC: [u8; 4] = *b"atab";
+/// Width of the tag count field.
+pub const TAG_COUNT_LEN: usize = 2;
 /// `actm` is a sample entry inside `stsd`.
 pub const TELEMETRY_PARENT: [u8; 4] = *b"stsd";
 
@@ -173,6 +181,63 @@ impl BoxDef for AcmeTelemetryEntry {
     const PARENT: Option<[u8; 4]> = Some(TELEMETRY_PARENT);
 }
 
+/// A private box holding a counted table of one-byte tags; the table's length
+/// is bounded by the reader's `max_items`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AcmeTagTable {
+    /// The tags, in wire order.
+    pub tags: Vec<u8>,
+}
+
+impl<'a> ParseWith<'a> for AcmeTagTable {
+    type Limits = Limits;
+    type Error = Error;
+
+    fn parse_with(bytes: &'a [u8], limits: &Limits) -> Result<Self, Error> {
+        let body = parse_box(bytes)?.0.body;
+        let count_bytes: [u8; TAG_COUNT_LEN] = body
+            .get(..TAG_COUNT_LEN)
+            .ok_or(Error::InvalidInput("atab has no tag count"))?
+            .try_into()
+            .map_err(|_| Error::InvalidInput("atab count width"))?;
+        let count = usize::from(u16::from_be_bytes(count_bytes));
+        if u32::try_from(count).map_or(true, |count| count > limits.max_items) {
+            return Err(Error::InvalidInput(
+                "atab declares more tags than max_items",
+            ));
+        }
+        let tags = body
+            .get(TAG_COUNT_LEN..TAG_COUNT_LEN + count)
+            .ok_or(Error::InvalidInput("atab tags run past the box"))?
+            .to_vec();
+        Ok(Self { tags })
+    }
+}
+
+impl Serialize for AcmeTagTable {
+    type Error = Error;
+
+    fn serialized_len(&self) -> usize {
+        BOX_HEADER_MIN_SIZE + TAG_COUNT_LEN + self.tags.len()
+    }
+
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize, Error> {
+        let need = self.serialized_len();
+        let mut written = write_box_header(buf, &TAG_TABLE_FOURCC, need)?;
+        let count = broadcast_core::len::fit_u16(self.tags.len(), "atab tag count")?;
+        buf[written..written + TAG_COUNT_LEN].copy_from_slice(&count.to_be_bytes());
+        written += TAG_COUNT_LEN;
+        buf[written..written + self.tags.len()].copy_from_slice(&self.tags);
+        written += self.tags.len();
+        Ok(written)
+    }
+}
+
+impl BoxDefWith for AcmeTagTable {
+    const FOURCC: [u8; 4] = TAG_TABLE_FOURCC;
+    const PARENT: Option<[u8; 4]> = Some(CALIBRATION_PARENT);
+}
+
 /// The registry a reader needs to type both types above.
 #[must_use]
 pub fn acme_registry() -> BoxRegistry {
@@ -182,6 +247,9 @@ pub fn acme_registry() -> BoxRegistry {
         .expect("a private four-CC this crate does not type");
     registry
         .register::<AcmeTelemetryEntry>()
+        .expect("a private four-CC this crate does not type");
+    registry
+        .register_with::<AcmeTagTable>()
         .expect("a private four-CC this crate does not type");
     registry
 }

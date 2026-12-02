@@ -423,6 +423,12 @@ test = false
 doc  = false
 
 [[bin]]
+name = "isobmff_box_registry"
+path = "fuzz_targets/isobmff_box_registry.rs"
+test = false
+doc  = false
+
+[[bin]]
 name = "isobmff_metadata"
 path = "fuzz_targets/isobmff_metadata.rs"
 test = false

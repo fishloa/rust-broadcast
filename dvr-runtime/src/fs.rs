@@ -1441,18 +1441,35 @@ impl FsArchive {
     /// The archived segment numbered `seq`, if any. Newest periods are tried
     /// first, so a recent segment reads no older playlist.
     ///
+    /// `None` means every period was read and none holds `seq`. A period
+    /// whose playlist cannot be read or is not a valid archive period may
+    /// hold it, so when no readable period does, that period's error is
+    /// returned instead; only a period that vanished between the listing and
+    /// the read (evicted) is skipped.
+    ///
     /// # Errors
     ///
-    /// As [`Self::scan`].
+    /// As [`Self::scan`], and [`ReadError::Playlist`] as [`Self::period`] for
+    /// the newest unreadable period when no readable one holds `seq`.
     pub fn find(&self, seq: SegmentSeq) -> Result<Option<ArchivedSegment>, ReadError> {
+        let mut unreadable = None;
         for period in self.periods()?.into_iter().rev() {
-            if let Ok(playlist) = self.period(period)
-                && let Some(segment) = playlist.segments.iter().find(|s| s.seq == seq)
-            {
-                return Ok(Some(*segment));
+            match self.period(period) {
+                Ok(playlist) => {
+                    if let Some(segment) = playlist.segments.iter().find(|s| s.seq == seq) {
+                        return Ok(Some(*segment));
+                    }
+                }
+                Err(PlaylistError::NotFound) => {}
+                Err(error) => {
+                    unreadable.get_or_insert(error);
+                }
             }
         }
-        Ok(None)
+        match unreadable {
+            Some(error) => Err(error.into()),
+            None => Ok(None),
+        }
     }
 
     /// Read one archived segment's exact bytes.

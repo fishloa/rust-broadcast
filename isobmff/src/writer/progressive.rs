@@ -104,6 +104,11 @@ pub struct Layout {
     /// source left there ([`MovieShell::media_lead`]), which the caller then
     /// writes through [`ProgressiveWriter::media_lead`].
     pub media_lead: u64,
+    /// How many bytes of whole `mdat` boxes no chunk addresses the file
+    /// carries directly before its `mdat` ([`MovieShell::leading_mdats`]),
+    /// which the caller then writes through
+    /// [`ProgressiveWriter::leading_mdats`].
+    pub leading_mdats: u64,
 }
 
 impl Layout {
@@ -116,7 +121,16 @@ impl Layout {
             sink,
             fragments_follow: false,
             media_lead: 0,
+            leading_mdats: 0,
         }
+    }
+
+    /// This layout with `len` bytes of unreferenced `mdat` boxes directly
+    /// before its own `mdat`.
+    #[must_use]
+    pub const fn with_leading_mdats(mut self, len: u64) -> Self {
+        self.leading_mdats = len;
+        self
     }
 
     /// This layout with `len` bytes of slack before the first chunk.
@@ -256,10 +270,7 @@ impl TopLevelExtras {
 
 /// The shell's carried boxes at one position, as complete box bytes.
 fn serialized(shell: &MovieShell, position: BoxPosition) -> Result<Vec<Vec<u8>>> {
-    shell
-        .top_level_at(position)
-        .map(Serialize::try_to_bytes)
-        .collect()
+    shell.top_level_bytes(position)
 }
 
 /// One planned chunk: a run of consecutive samples of one track.
@@ -360,6 +371,9 @@ pub struct ProgressiveWriter {
     payload_len: u64,
     media_lead: u64,
     media_lead_written: bool,
+    leading_mdats: u64,
+    leading_mdats_written: bool,
+    leading_offset: u64,
     moov_offset: u64,
     placements: Vec<TrackPlacement>,
     order: Vec<(usize, usize)>,
@@ -447,6 +461,7 @@ impl ProgressiveWriter {
                 &extras,
                 payload_len,
                 layout.faststart,
+                layout.leading_mdats,
             );
             if !use_co64 && needs_co64(payload_offset, &planned.tracks) {
                 use_co64 = true;
@@ -474,6 +489,7 @@ impl ProgressiveWriter {
         } else {
             ftyp_len
                 + extras.after_ftyp_len()
+                + layout.leading_mdats
                 + mdat_header_len
                 + payload_len
                 + extras.after_mdat_len()
@@ -481,6 +497,13 @@ impl ProgressiveWriter {
 
         let moov_len = u64::try_from(moov.len())
             .map_err(|_| Error::InvalidInput("progressive: moov exceeds the address space"))?;
+        let leading_offset = ftyp_len
+            + extras.after_ftyp_len()
+            + if layout.faststart {
+                moov_len + extras.after_moov_len()
+            } else {
+                0
+            };
         let placements = planned
             .tracks
             .into_iter()
@@ -509,6 +532,9 @@ impl ProgressiveWriter {
             payload_len,
             media_lead: layout.media_lead,
             media_lead_written: layout.media_lead == 0,
+            leading_mdats: layout.leading_mdats,
+            leading_mdats_written: layout.leading_mdats == 0,
+            leading_offset,
             moov_offset,
             placements,
             order: planned.order,
@@ -549,11 +575,28 @@ impl ProgressiveWriter {
             self.extras
                 .append(&self.extras.after_moov, &mut offset, &mut out);
         }
+        offset = offset.saturating_add(self.leading_mdats);
         out.push(Write {
             offset,
             bytes: Cow::Borrowed(&self.mdat_header),
         });
         out
+    }
+
+    /// Write the unreferenced `mdat` boxes [`Layout::with_leading_mdats`]
+    /// reserved: exactly that many bytes, placed directly before this file's
+    /// own `mdat` header.
+    pub fn leading_mdats<'a>(&mut self, bytes: &'a [u8]) -> Result<Write<'a>> {
+        if u64::try_from(bytes.len()).ok() != Some(self.leading_mdats) {
+            return Err(Error::InvalidInput(
+                "the leading mdat boxes are not the length the layout reserved",
+            ));
+        }
+        self.leading_mdats_written = true;
+        Ok(Write {
+            offset: self.leading_offset,
+            bytes: Cow::Borrowed(bytes),
+        })
     }
 
     /// Write the `mdat` slack [`Layout::with_media_lead`] reserved: exactly
@@ -605,6 +648,7 @@ impl ProgressiveWriter {
             u64::try_from(self.ftyp.len()).ok(),
             Some(self.moov_len),
             u64::try_from(self.mdat_header.len()).ok(),
+            Some(self.leading_mdats),
         ]
         .into_iter()
         .try_fold(
@@ -702,6 +746,11 @@ impl ProgressiveWriter {
         if !self.media_lead_written {
             return Err(Error::InvalidInput(
                 "the layout reserved a media lead that was never written",
+            ));
+        }
+        if !self.leading_mdats_written {
+            return Err(Error::InvalidInput(
+                "the layout reserved leading mdat boxes that were never written",
             ));
         }
         for (track_index, track) in self.plan.tracks().iter().enumerate() {
@@ -1020,6 +1069,10 @@ fn planned_chunks(track: &PlannedTrack) -> Result<Vec<(u64, u32, u32, u32)>> {
         .zip(&chunks.offsets)
         .zip(&chunks.description_index)
     {
+        if first >= track.tables.sample_count {
+            break;
+        }
+        let count = count.min(track.tables.sample_count - first);
         pending.push((offset, first, count, description));
         first = first.saturating_add(count);
     }
@@ -1075,8 +1128,11 @@ fn mdat_payload_offset(
     extras: &TopLevelExtras,
     mdat_payload_len: u64,
     faststart: bool,
+    leading_mdats: u64,
 ) -> u64 {
-    let mut before = ftyp_len.saturating_add(extras.after_ftyp_len());
+    let mut before = ftyp_len
+        .saturating_add(extras.after_ftyp_len())
+        .saturating_add(leading_mdats);
     if faststart {
         before = before
             .saturating_add(moov_len)
@@ -1464,15 +1520,18 @@ mod tests {
         let over = fits + 1;
         let none = TopLevelExtras::default();
         assert_eq!(
-            mdat_payload_offset(24, 1000, &none, fits, true),
+            mdat_payload_offset(24, 1000, &none, fits, true, 0),
             24 + 1000 + 8
         );
-        assert_eq!(mdat_payload_offset(24, 1000, &none, fits, false), 24 + 8);
+        assert_eq!(mdat_payload_offset(24, 1000, &none, fits, false, 0), 24 + 8);
         assert_eq!(
-            mdat_payload_offset(24, 1000, &none, over, true),
+            mdat_payload_offset(24, 1000, &none, over, true, 0),
             24 + 1000 + 16
         );
-        assert_eq!(mdat_payload_offset(24, 1000, &none, over, false), 24 + 16);
+        assert_eq!(
+            mdat_payload_offset(24, 1000, &none, over, false, 0),
+            24 + 16
+        );
     }
 
     /// Top-level boxes the plan carries shift the `mdat` payload exactly by
@@ -1485,11 +1544,11 @@ mod tests {
             after_mdat: alloc::vec![alloc::vec![0u8; 2]],
         };
         assert_eq!(
-            mdat_payload_offset(24, 1000, &extras, 10, true),
+            mdat_payload_offset(24, 1000, &extras, 10, true, 0),
             24 + 8 + 1000 + 4 + 8
         );
         assert_eq!(
-            mdat_payload_offset(24, 1000, &extras, 10, false),
+            mdat_payload_offset(24, 1000, &extras, 10, false, 0),
             24 + 8 + 8
         );
         assert_eq!(extras.total_len(), 14);

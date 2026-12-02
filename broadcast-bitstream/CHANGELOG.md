@@ -31,6 +31,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Added
 
+- `sps::decode_hevc_reorder_depth` and `HevcReorderDepth`: the H.265 `sps_max_num_reorder_pics` per sub-layer, with `depth()` for `HighestTid` (the mandatory counterpart of `decode_avc_reorder_depth`); lower sub-layers take the highest one's value when the SPS states no per-sub-layer ordering (#4584).
 - `ac4_syncframe` (feature `ac4`, default): the AC-4 sync frame of ETSI TS 103 190-1 Annex G (`Ac4SyncHeader`, `Ac4SyncFrame`, `parse_syncframe`, `split_syncframes`, `build_syncframe`, CRC check) and `Ac4FrameTiming::from_dsi` (Table E.1 media time scale and `sample_delta`); `frame::Ac4Sync` plugs it into the frame walker.
 - `codec_config_ext::vvc_config_from_parameter_sets`: a `vvcC` from in-band VPS/SPS/PPS with `ptl_present_flag` 0; `nal::parameter_set_is_valid` accepts VVC parameter sets.
 - `nal::pps_pic_parameter_set_id(codec, nal)`: the whole `pic_parameter_set_id` of an H.264 or H.265 PPS as a `u64`, for a caller that keys by the id a damaged stream may code above the legal range (#4420).

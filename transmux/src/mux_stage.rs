@@ -69,6 +69,25 @@ pub enum MuxInput {
 }
 
 impl MuxInput {
+    /// Refuse a protected track announcement or protected sample, for a muxer
+    /// whose container has no carriage for common encryption
+    /// ([`Error::ProtectionNotCarried`](crate::Error::ProtectionNotCarried)).
+    ///
+    /// # Errors
+    /// When the input is a track that [`TrackSpec::is_protected`], or a sample
+    /// that carries [`Sample::protection`].
+    pub fn require_clear(&self, output: &'static str) -> crate::Result<()> {
+        let protected = match self {
+            MuxInput::Track(spec) => Some((spec.track_id, spec.is_protected())),
+            MuxInput::Sample { track, sample } => Some((*track, sample.protection.is_some())),
+            _ => None,
+        };
+        match protected {
+            Some((track, true)) => Err(crate::Error::ProtectionNotCarried { track, output }),
+            _ => Ok(()),
+        }
+    }
+
     /// The mux-vocabulary input a demux event becomes, or `None` for an event
     /// with no place in it (a degradation note, a display-geometry change, a
     /// clock reference).
