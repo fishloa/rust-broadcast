@@ -41,9 +41,9 @@
 //!     type Error = dvb_si::Error;
 //!     fn parse(bytes: &'a [u8]) -> dvb_si::Result<Self> {
 //!         if bytes.len() < 3 {
-//!             return Err(dvb_si::Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-//!                 need: 3, have: bytes.len(), what: "MyPrivate",
-//!             }));
+//!             return Err(dvb_si::Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+//!                 3, bytes.len(), "MyPrivate",
+//!             )));
 //!         }
 //!         Ok(Self { x: bytes[2] })
 //!     }

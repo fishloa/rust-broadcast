@@ -31,7 +31,8 @@
 //! use broadcast_core::stage::{Stage, Instant};
 //! use transmux::trickplay::TrickPlayStage;
 //! use transmux::mux_stage::MuxInput;
-//! use transmux::{CodecConfig, Sample, TrackId, TrackSpec};
+//! use broadcast_core::ids::TrackId;
+//! use transmux::{CodecConfig, Sample, TrackSpec};
 //! use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 //!
 //! let spec = TrackSpec::new(

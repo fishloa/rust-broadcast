@@ -29,7 +29,8 @@
 //! # Example
 //!
 //! ```rust
-//! use transmux::{GapStage, OffsetStage, RebaseOrigin, RebaseStage, TrackId};
+//! use broadcast_core::ids::TrackId;
+//! use transmux::{GapStage, OffsetStage, RebaseOrigin, RebaseStage};
 //!
 //! // Exact per-track origins, as a sample plan supplies them.
 //! let rebase = RebaseStage::with_origin(
