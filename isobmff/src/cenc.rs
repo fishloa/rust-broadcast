@@ -842,8 +842,7 @@ impl<'a> SencEntries<'a> {
                 Ok(next)
             }
             SencLayout::Multi(keys) => {
-                MultiKeySampleInfo::parse_at(self.body, offset, self.use_subs, keys)
-                    .map(|(_, next)| next)
+                MultiKeySampleInfo::parse_at(self.body, offset, keys).map(|(_, next)| next)
             }
         }
     }
@@ -904,7 +903,7 @@ fn read_aux_entry(
             ))
         }
         SencLayout::Multi(keys) => {
-            let (info, next) = MultiKeySampleInfo::parse_at(bytes, offset, use_subs, keys)?;
+            let (info, next) = MultiKeySampleInfo::parse_at(bytes, offset, keys)?;
             Ok((
                 crate::writer::SampleAux {
                     multi_key: Some(info),
@@ -1048,12 +1047,7 @@ const MULTI_KEY_SUBSAMPLE_LEN: usize = MULTI_KEY_INDEX_LEN + SENC_SUBSAMPLE_LEN;
 impl MultiKeySampleInfo {
     /// Parse the entry at `offset` of a `senc` body (after `sample_count`), for
     /// a sample whose group has `keys`; returns it and the offset after it.
-    pub fn parse_at(
-        bytes: &[u8],
-        offset: usize,
-        use_subs: bool,
-        keys: &[SeigKey],
-    ) -> Result<(Self, usize)> {
+    pub fn parse_at(bytes: &[u8], offset: usize, keys: &[SeigKey]) -> Result<(Self, usize)> {
         let mut c = offset;
         need_in(bytes, c + MULTI_KEY_IV_COUNT_LEN, "senc multi-key IV count")?;
         let iv_count = usize::from(Reader::at(bytes, c).u16("iv_count")?);
@@ -1079,57 +1073,50 @@ impl MultiKeySampleInfo {
             });
             c += width;
         }
-        let mut subsamples = Vec::new();
-        if use_subs {
-            need_in(
-                bytes,
-                c + MULTI_KEY_SUBSAMPLE_COUNT_LEN,
-                "senc multi-key subsample_count",
-            )?;
-            let count = Reader::at(bytes, c).u32("subsample_count")? as usize;
-            c += MULTI_KEY_SUBSAMPLE_COUNT_LEN;
-            if count > bytes.len().saturating_sub(c) / MULTI_KEY_SUBSAMPLE_LEN {
-                return Err(Error::InvalidInput(
-                    "senc multi-key subsample_count exceeds what the box can hold",
-                ));
-            }
-            subsamples.reserve(count);
-            for _ in 0..count {
-                let key_index = Reader::at(bytes, c).u16("key_index")?;
-                let clear = Reader::at(bytes, c + MULTI_KEY_INDEX_LEN).u16("bytes_clear")?;
-                let protected =
-                    Reader::at(bytes, c + MULTI_KEY_INDEX_LEN + SENC_SUBSAMPLE_CLEAR_LEN)
-                        .u32("bytes_protected")?;
-                c += MULTI_KEY_SUBSAMPLE_LEN;
-                subsamples.push(KeyedSubSample {
-                    key_index,
-                    bytes_of_clear_data: clear,
-                    bytes_of_protected_data: protected,
-                });
-            }
+        need_in(
+            bytes,
+            c + MULTI_KEY_SUBSAMPLE_COUNT_LEN,
+            "senc multi-key subsample_count",
+        )?;
+        let count = Reader::at(bytes, c).u32("subsample_count")? as usize;
+        c += MULTI_KEY_SUBSAMPLE_COUNT_LEN;
+        if count > bytes.len().saturating_sub(c) / MULTI_KEY_SUBSAMPLE_LEN {
+            return Err(Error::InvalidInput(
+                "senc multi-key subsample_count exceeds what the box can hold",
+            ));
+        }
+        let mut subsamples = Vec::with_capacity(count);
+        for _ in 0..count {
+            let key_index = Reader::at(bytes, c).u16("key_index")?;
+            let clear = Reader::at(bytes, c + MULTI_KEY_INDEX_LEN).u16("bytes_clear")?;
+            let protected = Reader::at(bytes, c + MULTI_KEY_INDEX_LEN + SENC_SUBSAMPLE_CLEAR_LEN)
+                .u32("bytes_protected")?;
+            c += MULTI_KEY_SUBSAMPLE_LEN;
+            subsamples.push(KeyedSubSample {
+                key_index,
+                bytes_of_clear_data: clear,
+                bytes_of_protected_data: protected,
+            });
         }
         Ok((Self { ivs, subsamples }, c))
     }
 
     /// The bytes [`MultiKeySampleInfo::write_into`] writes.
     #[must_use]
-    pub fn encoded_len(&self, use_subs: bool) -> usize {
+    pub fn encoded_len(&self) -> usize {
         let ivs: usize = self
             .ivs
             .iter()
             .map(|iv| MULTI_KEY_INDEX_LEN + iv.initialization_vector.len())
             .sum();
-        let subsamples = if use_subs {
-            MULTI_KEY_SUBSAMPLE_COUNT_LEN + self.subsamples.len() * MULTI_KEY_SUBSAMPLE_LEN
-        } else {
-            0
-        };
+        let subsamples =
+            MULTI_KEY_SUBSAMPLE_COUNT_LEN + self.subsamples.len() * MULTI_KEY_SUBSAMPLE_LEN;
         MULTI_KEY_IV_COUNT_LEN + ivs + subsamples
     }
 
     /// Write the entry at `buf[offset..]`; returns the offset after it.
-    pub fn write_into(&self, buf: &mut [u8], offset: usize, use_subs: bool) -> Result<usize> {
-        let end = offset + self.encoded_len(use_subs);
+    pub fn write_into(&self, buf: &mut [u8], offset: usize) -> Result<usize> {
+        let end = offset + self.encoded_len();
         need_out(buf, end, "multi-key senc entry")?;
         let mut c = offset;
         let iv_count = broadcast_core::len::fit_u16(self.ivs.len(), "multi-key iv_count")?;
@@ -1141,21 +1128,92 @@ impl MultiKeySampleInfo {
             buf[c..c + iv.initialization_vector.len()].copy_from_slice(&iv.initialization_vector);
             c += iv.initialization_vector.len();
         }
-        if use_subs {
-            let count =
-                broadcast_core::len::fit_u32(self.subsamples.len(), "multi-key subsample_count")?;
-            buf[c..c + MULTI_KEY_SUBSAMPLE_COUNT_LEN].copy_from_slice(&count.to_be_bytes());
-            c += MULTI_KEY_SUBSAMPLE_COUNT_LEN;
-            for sub in &self.subsamples {
-                buf[c..c + MULTI_KEY_INDEX_LEN].copy_from_slice(&sub.key_index.to_be_bytes());
-                c += MULTI_KEY_INDEX_LEN;
-                buf[c..c + SENC_SUBSAMPLE_CLEAR_LEN]
-                    .copy_from_slice(&sub.bytes_of_clear_data.to_be_bytes());
-                c += SENC_SUBSAMPLE_CLEAR_LEN;
-                buf[c..c + SENC_SUBSAMPLE_PROTECTED_LEN]
-                    .copy_from_slice(&sub.bytes_of_protected_data.to_be_bytes());
-                c += SENC_SUBSAMPLE_PROTECTED_LEN;
-            }
+        let count =
+            broadcast_core::len::fit_u32(self.subsamples.len(), "multi-key subsample_count")?;
+        buf[c..c + MULTI_KEY_SUBSAMPLE_COUNT_LEN].copy_from_slice(&count.to_be_bytes());
+        c += MULTI_KEY_SUBSAMPLE_COUNT_LEN;
+        for sub in &self.subsamples {
+            buf[c..c + MULTI_KEY_INDEX_LEN].copy_from_slice(&sub.key_index.to_be_bytes());
+            c += MULTI_KEY_INDEX_LEN;
+            buf[c..c + SENC_SUBSAMPLE_CLEAR_LEN]
+                .copy_from_slice(&sub.bytes_of_clear_data.to_be_bytes());
+            c += SENC_SUBSAMPLE_CLEAR_LEN;
+            buf[c..c + SENC_SUBSAMPLE_PROTECTED_LEN]
+                .copy_from_slice(&sub.bytes_of_protected_data.to_be_bytes());
+            c += SENC_SUBSAMPLE_PROTECTED_LEN;
+        }
+        Ok(c)
+    }
+}
+
+/// `senc` version of the multi-key form: every sample's entry is a
+/// [`MultiKeySampleInfo`] (ISO/IEC 23001-7:2016/Amd 1:2019 7.2.2,
+/// `private/specs-verified/mpeg/isobmff/cenc/iso-iec-23001-7-2016-amd1-2019-preview.md`).
+pub const SENC_VERSION_MULTI_KEY: u8 = 1;
+
+/// The `aux_info_type_parameter` of the `saiz`/`saio` pair whose entries are
+/// the multi-IV form of the sample auxiliary information (Amd 1 7.1).
+pub const AUX_INFO_TYPE_PARAMETER_MULTI_KEY: u32 = 1;
+
+/// A version 1 `senc` (ISO/IEC 23001-7:2016/Amd 1:2019 7.2.2): one
+/// [`MultiKeySampleInfo`] per sample, each with its subsample count always
+/// present. Read a version 1 box in place through the sample's `seig` keys.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyedSampleEncryptionBox {
+    flags: u32,
+    entries: Vec<MultiKeySampleInfo>,
+}
+
+impl KeyedSampleEncryptionBox {
+    /// A box over `entries` with these FullBox flags.
+    #[must_use]
+    pub fn new(flags: u32, entries: Vec<MultiKeySampleInfo>) -> Self {
+        Self { flags, entries }
+    }
+
+    /// The FullBox flags.
+    #[must_use]
+    pub const fn flags(&self) -> u32 {
+        self.flags
+    }
+
+    /// One entry per sample.
+    #[must_use]
+    pub fn entries(&self) -> &[MultiKeySampleInfo] {
+        &self.entries
+    }
+}
+
+impl Serialize for KeyedSampleEncryptionBox {
+    type Error = Error;
+
+    fn serialized_len(&self) -> usize {
+        let entries: usize = self
+            .entries
+            .iter()
+            .map(MultiKeySampleInfo::encoded_len)
+            .sum();
+        crate::box_types::box_len(
+            BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + SENC_SAMPLE_COUNT_LEN + entries,
+        )
+    }
+
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        let need = self.serialized_len();
+        need_out(buf, need, "KeyedSampleEncryptionBox")?;
+        let mut c = crate::box_types::write_full_box_header(
+            buf,
+            b"senc",
+            need,
+            SENC_VERSION_MULTI_KEY,
+            self.flags,
+            false,
+        )?;
+        let count = broadcast_core::len::fit_u32(self.entries.len(), "sample_count")?;
+        buf[c..c + SENC_SAMPLE_COUNT_LEN].copy_from_slice(&count.to_be_bytes());
+        c += SENC_SAMPLE_COUNT_LEN;
+        for entry in &self.entries {
+            c = entry.write_into(buf, c)?;
         }
         Ok(c)
     }
@@ -2318,16 +2376,12 @@ mod tests {
                 },
             ],
         };
-        let mut buf = alloc::vec![0u8; info.encoded_len(true)];
-        assert_eq!(
-            info.write_into(&mut buf, 0, true).expect("write"),
-            buf.len()
-        );
-        let (parsed, next) =
-            MultiKeySampleInfo::parse_at(&buf, 0, true, &two_keys()).expect("parse");
+        let mut buf = alloc::vec![0u8; info.encoded_len()];
+        assert_eq!(info.write_into(&mut buf, 0).expect("write"), buf.len());
+        let (parsed, next) = MultiKeySampleInfo::parse_at(&buf, 0, &two_keys()).expect("parse");
         assert_eq!((parsed.clone(), next), (info.clone(), buf.len()));
-        let mut again = alloc::vec![0u8; parsed.encoded_len(true)];
-        parsed.write_into(&mut again, 0, true).expect("write");
+        let mut again = alloc::vec![0u8; parsed.encoded_len()];
+        parsed.write_into(&mut again, 0).expect("write");
         assert_eq!(again, buf);
     }
 
@@ -2335,10 +2389,10 @@ mod tests {
     fn multi_key_sample_entry_refuses_a_key_the_entry_lacks_and_an_oversized_count() {
         let mut named_three = alloc::vec![0, 1, 0, 3];
         named_three.extend_from_slice(&[0; 16]);
-        assert!(MultiKeySampleInfo::parse_at(&named_three, 0, false, &two_keys()).is_err());
+        assert!(MultiKeySampleInfo::parse_at(&named_three, 0, &two_keys()).is_err());
         let mut hostile = alloc::vec![0, 0];
         hostile.extend_from_slice(&u32::MAX.to_be_bytes());
-        assert!(MultiKeySampleInfo::parse_at(&hostile, 0, true, &two_keys()).is_err());
+        assert!(MultiKeySampleInfo::parse_at(&hostile, 0, &two_keys()).is_err());
     }
 
     /// A `seig` entry with a constant IV and trailing bytes writes back byte
