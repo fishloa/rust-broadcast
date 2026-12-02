@@ -277,7 +277,7 @@ fn x264_source(source: &mut Command) -> &mut Command {
 fn record_rtsp(url: &str, out: &Path) -> bool {
     for _ in 0..READ_ATTEMPTS {
         let result = output_bounded(
-            Command::new("ffmpeg")
+            Command::new(test_fixtures::process::tool("ffmpeg"))
                 .args(["-v", "error", "-rtsp_transport", "tcp", "-i"])
                 .arg(url)
                 .args(["-t", RECORD_SECONDS, "-map", "0:v:0", "-c", "copy", "-y"])
@@ -326,14 +326,16 @@ async fn our_whip_client_publishes_into_mediamtx() {
     let source_socket = UdpSocket::bind("127.0.0.1:0").await.expect("bind source");
     let source_port = source_socket.local_addr().expect("source addr").port();
     let _source = KillOnDrop(
-        x264_source(Command::new("ffmpeg").args(["-v", "error", "-re"]))
-            .args(["-f", "rtp"])
-            .arg(format!("rtp://127.0.0.1:{source_port}"))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("spawn the RTP source"),
+        x264_source(
+            Command::new(test_fixtures::process::tool("ffmpeg")).args(["-v", "error", "-re"]),
+        )
+        .args(["-f", "rtp"])
+        .arg(format!("rtp://127.0.0.1:{source_port}"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn the RTP source"),
     );
 
     let local = Local::new();
@@ -408,14 +410,16 @@ async fn our_whep_player_plays_from_mediamtx() {
     let http = crate::support::http::client();
 
     let _publisher = KillOnDrop(
-        x264_source(Command::new("ffmpeg").args(["-v", "error", "-re"]))
-            .args(["-rtsp_transport", "tcp", "-f", "rtsp"])
-            .arg(mediamtx.rtsp_url("live"))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("spawn the ffmpeg RTSP publisher"),
+        x264_source(
+            Command::new(test_fixtures::process::tool("ffmpeg")).args(["-v", "error", "-re"]),
+        )
+        .args(["-rtsp_transport", "tcp", "-f", "rtsp"])
+        .arg(mediamtx.rtsp_url("live"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn the ffmpeg RTSP publisher"),
     );
     tokio::time::sleep(RECEIVER_START_GRACE * 4).await;
 
@@ -461,7 +465,7 @@ async fn our_whep_player_plays_from_mediamtx() {
         let (sdp, recording) = (sdp.clone(), recording.clone());
         move || {
             output_bounded(
-                Command::new("ffmpeg")
+                Command::new(test_fixtures::process::tool("ffmpeg"))
                     .args(["-v", "error", "-protocol_whitelist", "file,udp,rtp", "-i"])
                     .arg(sdp)
                     .args(["-t", RECORD_SECONDS, "-map", "0:v:0", "-c", "copy", "-y"])

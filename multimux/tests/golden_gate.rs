@@ -102,7 +102,7 @@ macro_rules! skip_unless {
 }
 
 fn ffprobe_json(path: &Path) -> Value {
-    let out = Command::new("ffprobe")
+    let out = Command::new(test_fixtures::process::tool("ffprobe"))
         .args([
             "-v",
             "error",
@@ -136,7 +136,7 @@ fn ffprobe_json(path: &Path) -> Value {
 /// changes the count outright; either way this catches it even when the
 /// container itself still parses as well-formed.
 fn ffprobe_decoded_frame_count(path: &Path) -> u64 {
-    let out = Command::new("ffprobe")
+    let out = Command::new(test_fixtures::process::tool("ffprobe"))
         .args([
             "-v",
             "error",

@@ -178,6 +178,16 @@ pub enum MediaError {
     /// A DTLS operation failed.
     #[error("dtls: {0}")]
     Dtls(alloc::string::String),
+    /// The DTLS peer's certificate key is on an elliptic curve the DTLS
+    /// library cannot verify (it handles P-256 and P-384 only), for example the
+    /// P-224 key of a GnuTLS-built publisher; the handshake is refused before
+    /// it would fail as an opaque signature mismatch.
+    #[error("dtls: peer certificate key curve {curve} is not supported")]
+    #[non_exhaustive]
+    UnsupportedCertificateCurve {
+        /// The curve's name (`secp224r1`) or its dotted OID when unnamed.
+        curve: alloc::string::String,
+    },
     /// An SRTP encrypt/decrypt operation failed.
     #[error("srtp: {0}")]
     Srtp(alloc::string::String),

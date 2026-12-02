@@ -44,7 +44,7 @@ async fn ffmpeg_publish_delivers_audio_and_video() {
     .expect("bind");
     let port = server.local_addr().expect("local_addr").port();
 
-    let mut ffmpeg = std::process::Command::new("ffmpeg")
+    let mut ffmpeg = std::process::Command::new(test_fixtures::process::tool("ffmpeg"))
         .args([
             "-loglevel",
             "error",

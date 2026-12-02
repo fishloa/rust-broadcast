@@ -255,7 +255,7 @@ fn dash_without_hdr10plus_carries_no_hdr_metadata_property() {
 const FFPROBE_SIDE_DATA: &str = "HDR Dynamic Metadata SMPTE2094-40 (HDR10+)";
 
 fn ffprobe_frames(file: &std::path::Path) -> Option<String> {
-    let out = std::process::Command::new("ffprobe")
+    let out = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
         .args(["-v", "error", "-show_frames", "-select_streams", "v"])
         .arg(file)
         .output()

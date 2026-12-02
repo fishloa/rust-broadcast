@@ -241,7 +241,7 @@ fn every_output_keeps_the_presentation_times_and_a_monotonic_decode_time() {
 }
 
 fn ffprobe_video_dts(path: &PathBuf) -> Vec<(Option<f64>, Option<f64>)> {
-    let output = Command::new("ffprobe")
+    let output = Command::new(test_fixtures::process::tool("ffprobe"))
         .args([
             "-v",
             "error",

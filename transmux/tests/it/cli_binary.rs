@@ -63,7 +63,7 @@ fn run_cli(input: &std::path::Path, out: &std::path::Path, format: &str, extra: 
 
 /// `ffprobe -count_packets` → `{codec_type: nb_read_packets}` for one file.
 fn packet_counts(path: &std::path::Path) -> Vec<(String, u64)> {
-    let out = Command::new("ffprobe")
+    let out = Command::new(test_fixtures::process::tool("ffprobe"))
         .args([
             "-v",
             "error",
@@ -97,7 +97,7 @@ fn packet_counts(path: &std::path::Path) -> Vec<(String, u64)> {
 
 /// Frames of the first video stream, decoded, as md5 lines.
 fn video_framemd5(path: &std::path::Path) -> Vec<String> {
-    let out = Command::new("ffmpeg")
+    let out = Command::new(test_fixtures::process::tool("ffmpeg"))
         .args(["-v", "error", "-i"])
         .arg(path)
         .args(["-map", "0:v", "-f", "framemd5", "-"])
@@ -272,7 +272,7 @@ fn hls_playlist_durations_are_real_and_segments_are_media_only() {
 
     // The playlist's total equals the container's real duration (ffprobe reads
     // the playlist, so this is measured on the produced files).
-    let probed = Command::new("ffprobe")
+    let probed = Command::new(test_fixtures::process::tool("ffprobe"))
         .args([
             "-v",
             "error",
@@ -446,61 +446,24 @@ fn ll_dash_mpd_is_static_and_utc_timing_is_opt_in() {
     }
 }
 
-/// Item 4 root cause: this ffmpeg build has no MPEG-DASH demuxer, so `ffprobe`
-/// cannot open *any* MPD — ours or its own. Assert that finding rather than
-/// letting it read as a defect in our output, and validate with ffprobe when a
-/// `dash` demuxer does exist.
+/// `ffprobe` can open our MPD: asked of an `ffprobe` that has the `dash`
+/// demuxer (`RUST_BROADCAST_FFPROBE_DASH`, else `RUST_BROADCAST_FFPROBE`, else
+/// `PATH`), which not every build has (it needs libxml2). With none the test
+/// skips loudly, or fails under `REQUIRE_FFPROBE_DASH`/`REQUIRE_EXTERNAL_TOOLS`.
 #[test]
 fn ffprobe_dash_demuxer_availability_is_reported() {
-    let Ok(demuxers) = Command::new("ffprobe").arg("-demuxers").output() else {
-        eprintln!("SKIP cli_binary: ffprobe not on PATH");
+    let Some(ffprobe) = test_fixtures::process::require_capability(
+        test_fixtures::process::ffprobe_dash(),
+        test_fixtures::process::REQUIRE_FFPROBE_DASH,
+    ) else {
         return;
     };
-    let listing = String::from_utf8_lossy(&demuxers.stdout);
-    let has_dash = listing.lines().any(|l| {
-        let mut it = l.split_whitespace();
-        matches!(it.next(), Some(t) if t == "D") && matches!(it.next(), Some(n) if n == "dash")
-    });
 
-    if !has_dash {
-        eprintln!(
-            "SKIP cli_binary: this ffmpeg build has no `dash` demuxer \
-             (`ffprobe -demuxers` lists only webm_dash_manifest), so ffprobe \
-             cannot open our MPD — or ffmpeg's own reference MPD in \
-             fixtures/dash/. Validating with xmllint + the file-existence checks \
-             in ll_dash_mpd_is_static_and_utc_timing_is_opt_in instead."
-        );
-        // The reference MPD must fail the same way, proving the limitation is
-        // the tool's, not our output's.
-        let ref_mpd = fixtures().join("dash/manifest.mpd");
-        if ref_mpd.exists() {
-            let out = Command::new("ffprobe")
-                .args([
-                    "-v",
-                    "error",
-                    "-show_entries",
-                    "format=nb_streams",
-                    "-of",
-                    "csv=p=0",
-                ])
-                .arg(&ref_mpd)
-                .output()
-                .expect("ffprobe reference");
-            assert!(
-                !out.status.success(),
-                "ffprobe opened ffmpeg's own reference MPD — the local build does have \
-                 a dash demuxer after all, so our MPD must be fixed, not excused"
-            );
-        }
-        return;
-    }
-
-    // A dash demuxer exists: our MPD must resolve.
     let dir = scratch("dash-ffprobe");
     let input = fixtures().join("ts/h264-aac.ts");
     let mpd = dir.join("d.mpd");
     run_cli(&input, &mpd, "dash", &["--segment-duration", "2"]);
-    let out = Command::new("ffprobe")
+    let out = Command::new(&ffprobe)
         .args([
             "-v",
             "error",
@@ -643,7 +606,7 @@ fn dash_representations_are_aligned_and_never_zero_duration() {
         }
         let joined = dir.join(format!("joined{id}.mp4"));
         std::fs::write(&joined, &whole).unwrap();
-        let out = Command::new("ffmpeg")
+        let out = Command::new(test_fixtures::process::tool("ffmpeg"))
             .args(["-v", "error", "-i"])
             .arg(&joined)
             .args(["-f", "null", "-"])

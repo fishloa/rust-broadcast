@@ -130,7 +130,7 @@ fn temp_path(name: &str) -> PathBuf {
 
 /// `ffprobe -show_entries stream=sample_rate` for the first audio stream.
 fn ffprobe_sample_rate(path: &Path) -> String {
-    let out = Command::new("ffprobe")
+    let out = Command::new(test_fixtures::process::tool("ffprobe"))
         .args([
             "-hide_banner",
             "-loglevel",
@@ -165,7 +165,7 @@ fn mp4box_info(path: &Path) -> String {
 
 /// The decoded PCM md5 ffmpeg computes for a file (lossless codecs only).
 fn decoded_md5(path: &Path) -> String {
-    let out = Command::new("ffmpeg")
+    let out = Command::new(test_fixtures::process::tool("ffmpeg"))
         .args(["-hide_banner", "-loglevel", "error", "-i"])
         .arg(path)
         .args(["-f", "md5", "-"])

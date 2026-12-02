@@ -66,7 +66,7 @@ fn ffprobe_start_times(path: &std::path::Path) -> Option<(f64, f64)> {
         eprintln!("SKIP ffprobe cross-check: ffprobe not on PATH");
         return None;
     }
-    let out = Command::new("ffprobe")
+    let out = Command::new(test_fixtures::process::tool("ffprobe"))
         .args([
             "-v",
             "error",
