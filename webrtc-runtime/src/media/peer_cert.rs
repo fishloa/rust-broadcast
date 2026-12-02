@@ -18,7 +18,7 @@ const CONTENT_TYPE_HANDSHAKE: u8 = 22;
 const HANDSHAKE_TYPE_CERTIFICATE: u8 = 11;
 const PROTOCOL_VERSION_LEN: usize = 2;
 const SEQUENCE_NUMBER_LEN: usize = 6;
-const EPOCH_ZERO: u16 = 0;
+const INITIAL_EPOCH: u16 = 0;
 const HANDSHAKE_MESSAGE_SEQ_LEN: usize = 2;
 
 const OID_EC_PUBLIC_KEY: &str = "1.2.840.10045.2.1";
@@ -48,7 +48,7 @@ pub(crate) fn unsupported_curve_in_datagram(datagram: &[u8]) -> Option<String> {
         let length = usize::from(records.u16("record length").ok()?);
         let body = records.bytes(length, "record body").ok()?;
         if content_type == CONTENT_TYPE_HANDSHAKE
-            && epoch == EPOCH_ZERO
+            && epoch == INITIAL_EPOCH
             && let Some(curve) = unsupported_curve_in_handshakes(body)
         {
             return Some(curve);
