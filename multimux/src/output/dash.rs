@@ -762,7 +762,7 @@ mod tests {
         // No program, no origin, no MPD (rather than a made-up AST).
         assert!(
             route
-                .presentation_origin(media_plane::ingress::ProgramId(99))
+                .presentation_origin(media_plane::ingress::ProgramId::new(99))
                 .is_none()
         );
     }

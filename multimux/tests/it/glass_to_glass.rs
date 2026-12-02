@@ -181,7 +181,7 @@ async fn start_ll_origin() -> (
     // blocks waiting for a program that is already there, and this test
     // fails on its 25s hang guard rather than on anything it means to
     // assert.
-    store.publish_new_program(ProgramId(0));
+    store.publish_new_program(ProgramId::new(0));
     let mut streams = HashMap::new();
     streams.insert(
         "live".to_string(),
@@ -211,7 +211,7 @@ async fn start_ll_origin() -> (
 /// `transmux::ll_hls::LlHlsSegmenter`, real-time-paced at [`FPS`] frames/sec
 /// — a live-shaped producer, not a batch dump.
 async fn run_live_producer(store: Arc<RouteHandle>) {
-    let program = ProgramId(0);
+    let program = ProgramId::new(0);
     let mut seg = LlHlsSegmenter::with_part_target(
         vec![video_track()],
         MOVIE_TIMESCALE,

@@ -524,7 +524,7 @@ mod tests {
         let trunk = route_handle.await_first_trunk().await;
         let specs = tokio::time::timeout(Duration::from_secs(10), async {
             loop {
-                let specs = route_handle.track_specs(ProgramId(0));
+                let specs = route_handle.track_specs(ProgramId::new(0));
                 if !specs.is_empty() {
                     return specs;
                 }

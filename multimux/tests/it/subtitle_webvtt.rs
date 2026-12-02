@@ -159,8 +159,8 @@ fn start_rig_on(
     );
     let writer = trunk.writer().expect("trunk writer");
     writer.set_tracks(media.tracks.iter().map(|t| t.spec.clone()).collect());
-    route.publish_program(ProgramId(0), Arc::clone(&trunk));
-    route.set_track_specs(ProgramId(0), trunk.tracks().to_vec());
+    route.publish_program(ProgramId::new(0), Arc::clone(&trunk));
+    route.set_track_specs(ProgramId::new(0), trunk.tracks().to_vec());
     let mut segmenter =
         ProgramSegmenter::try_new_with_siblings(&trunk, route.segmenter_config(), route.as_ref())
             .0
@@ -168,13 +168,13 @@ fn start_rig_on(
     if reconnect {
         segmenter.continue_after_reconnect(
             route
-                .epoch(ProgramId(0))
+                .epoch(ProgramId::new(0))
                 .map(|e| std::time::Duration::from_nanos(e.media_start_ns))
                 .unwrap_or(std::time::Duration::ZERO),
         );
     }
     if let Some(init) = segmenter.init_segment() {
-        route.set_init(ProgramId(0), init);
+        route.set_init(ProgramId::new(0), init);
     }
     let mut timed: Vec<(f64, usize, usize)> = Vec::new();
     for (ti, track) in media.tracks.iter().enumerate() {
@@ -239,7 +239,7 @@ impl Driver {
                 .publish(track.spec.track_id, RetentionClass::Timed, sample);
             multimux::source::segment::pump_segmenter(
                 &mut self.segmenter,
-                ProgramId(0),
+                ProgramId::new(0),
                 &self.trunk,
                 &self.route,
             );
@@ -250,7 +250,7 @@ impl Driver {
         self.feed(usize::MAX);
         multimux::source::segment::pump_segmenter(
             &mut self.segmenter,
-            ProgramId(0),
+            ProgramId::new(0),
             &self.trunk,
             &self.route,
         );
@@ -281,7 +281,7 @@ fn reconnected_teletext_rig(who: &str) -> Option<Rig> {
     let first = start_rig_on(media.clone(), Arc::clone(&route), false);
     let first_trunk = Arc::clone(&first.trunk);
     first.finish();
-    route.release_program(ProgramId(0), &first_trunk);
+    route.release_program(ProgramId::new(0), &first_trunk);
     Some(start_rig_on(media, route, true).finish())
 }
 

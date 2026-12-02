@@ -371,10 +371,24 @@ use crate::trunk::{RetentionClass, Trunk, TrunkConfig, TrunkWriter};
 /// [the program dimension](self#the-program-dimension-b5-sessionevent-newprogram-at-any-time).
 ///
 /// Meaningless outside the [`IngestSession`] that assigned it: two sessions
-/// each reporting `ProgramId(1)` are two unrelated programs, each getting
+/// each reporting `ProgramId::new(1)` are two unrelated programs, each getting
 /// its own [`Trunk`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ProgramId(pub u32);
+pub struct ProgramId(u32);
+
+impl ProgramId {
+    /// The program the session numbers `id`.
+    #[must_use]
+    pub const fn new(id: u32) -> Self {
+        Self(id)
+    }
+
+    /// The session-assigned number.
+    #[must_use]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
 
 /// What an [`IngestSession`]'s [`Stage::poll`] hands back to a driver.
 ///
@@ -632,7 +646,21 @@ pub trait Dialer: Send {
 /// every call that needs to name which one ([`ListenDriver::feed`],
 /// [`ListenDriver::health`], ...).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct SessionId(pub u64);
+pub struct SessionId(u64);
+
+impl SessionId {
+    /// The admitted session numbered `id`.
+    #[must_use]
+    pub const fn new(id: u64) -> Self {
+        Self(id)
+    }
+
+    /// The driver-assigned number.
+    #[must_use]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
 
 /// Inbound accept: RTMP push, an SRT listener, a future WHIP. See
 /// [`max_sessions` is enforced by the driver](self#listener-and-max_sessions-enforced-by-the-driver-not-by-convention).
@@ -2095,11 +2123,11 @@ mod tests {
     fn run_dial_drives_fake_session_end_to_end_samples_land_in_trunk() {
         let session = ScriptedSession::new(vec![
             FeedOutcome::Events(vec![SessionEvent::NewProgram {
-                program: ProgramId(1),
+                program: ProgramId::new(1),
                 tracks: vec![opaque_track(TrackId::new(7))],
             }]),
             FeedOutcome::Events(vec![SessionEvent::Sample {
-                program: ProgramId(1),
+                program: ProgramId::new(1),
                 track_id: TrackId::new(7),
                 retention: RetentionClass::Timed,
                 sample: sample(0xAB),
@@ -2112,7 +2140,7 @@ mod tests {
 
         let mut driver = run_dial(&mut dialer, trunk_config(), handshake(), max_programs())
             .expect("fake dial succeeds");
-        let trunk_before = driver.trunk(ProgramId(1)).cloned();
+        let trunk_before = driver.trunk(ProgramId::new(1)).cloned();
         assert!(
             trunk_before.is_none(),
             "no Trunk before NewProgram is announced"
@@ -2120,7 +2148,7 @@ mod tests {
 
         driver.feed(b"pat", stage::Instant::ZERO);
         let trunk = driver
-            .trunk(ProgramId(1))
+            .trunk(ProgramId::new(1))
             .cloned()
             .expect("NewProgram announced a Trunk for program 1");
         let mut cursor = trunk.subscribe();
@@ -2155,7 +2183,7 @@ mod tests {
     fn new_program_seeds_the_trunk_with_exactly_the_announced_tracks() {
         let session =
             ScriptedSession::new(vec![FeedOutcome::Events(vec![SessionEvent::NewProgram {
-                program: ProgramId(1),
+                program: ProgramId::new(1),
                 tracks: vec![opaque_track(TrackId::new(3)), opaque_track(TrackId::new(9))],
             }])]);
         let mut dialer = ScriptedDialer {
@@ -2168,7 +2196,7 @@ mod tests {
         driver.feed(b"pat", stage::Instant::ZERO);
 
         let trunk = driver
-            .trunk(ProgramId(1))
+            .trunk(ProgramId::new(1))
             .cloned()
             .expect("NewProgram announced a Trunk for program 1");
         let track_ids: Vec<TrackId> = trunk.tracks().iter().map(|t| t.track_id).collect();
@@ -2208,10 +2236,10 @@ mod tests {
         .with_ordinal(7);
         let session = ScriptedSession::new(vec![FeedOutcome::Events(vec![
             SessionEvent::NewProgram {
-                program: ProgramId(1),
+                program: ProgramId::new(1),
                 tracks: vec![opaque_track(TrackId::new(3))],
             },
-            SessionEvent::damage(Some(ProgramId(1)), report.clone()),
+            SessionEvent::damage(Some(ProgramId::new(1)), report.clone()),
         ])]);
         let mut dialer = ScriptedDialer {
             sessions: VecDeque::from(vec![session]),
@@ -2225,7 +2253,7 @@ mod tests {
         assert_eq!(kept.len(), 1, "the report itself, not only its count");
         match &kept[0] {
             SessionEvent::Damage { program, damage } => {
-                assert_eq!(*program, Some(ProgramId(1)));
+                assert_eq!(*program, Some(ProgramId::new(1)));
                 assert_eq!(damage, &report);
                 assert_eq!(
                     damage.location().track(),
@@ -2247,13 +2275,13 @@ mod tests {
     fn a_sample_for_an_unadmitted_program_is_reported_once_per_track() {
         let session = ScriptedSession::new(vec![FeedOutcome::Events(vec![
             SessionEvent::Sample {
-                program: ProgramId(9),
+                program: ProgramId::new(9),
                 track_id: TrackId::new(4),
                 retention: RetentionClass::Timed,
                 sample: sample(0x11),
             },
             SessionEvent::Sample {
-                program: ProgramId(9),
+                program: ProgramId::new(9),
                 track_id: TrackId::new(4),
                 retention: RetentionClass::Timed,
                 sample: sample(0x11),
@@ -2270,7 +2298,7 @@ mod tests {
         assert_eq!(kept.len(), 1, "coalesced by (program, track)");
         match &kept[0] {
             SessionEvent::Damage { program, damage } => {
-                assert_eq!(*program, Some(ProgramId(9)));
+                assert_eq!(*program, Some(ProgramId::new(9)));
                 assert_eq!(
                     damage.kind(),
                     broadcast_core::damage::DamageKind::TrackDropped
@@ -2288,11 +2316,11 @@ mod tests {
     fn tracks_changed_replaces_the_set_and_bumps_generation() {
         let session = ScriptedSession::new(vec![
             FeedOutcome::Events(vec![SessionEvent::NewProgram {
-                program: ProgramId(1),
+                program: ProgramId::new(1),
                 tracks: vec![opaque_track(TrackId::new(1))],
             }]),
             FeedOutcome::Events(vec![SessionEvent::TracksChanged {
-                program: ProgramId(1),
+                program: ProgramId::new(1),
                 tracks: vec![opaque_track(TrackId::new(1)), opaque_track(TrackId::new(2))],
             }]),
         ]);
@@ -2304,7 +2332,7 @@ mod tests {
             .expect("fake dial succeeds");
 
         driver.feed(b"pat", stage::Instant::from_nanos(0));
-        let trunk = driver.trunk(ProgramId(1)).cloned().unwrap();
+        let trunk = driver.trunk(ProgramId::new(1)).cloned().unwrap();
         assert_eq!(
             trunk.track_generation(),
             1,
@@ -2333,13 +2361,13 @@ mod tests {
     /// `if let Some(writer) = self.writers.get(&program) { .. }` to
     /// unconditionally minting a fresh `Trunk`/`writer` for `program`
     /// (mirroring what `NewProgram` does) makes the `assert!` below fail —
-    /// `driver.trunk(ProgramId(1))` comes back `Some(..)` instead of `None`.
+    /// `driver.trunk(ProgramId::new(1))` comes back `Some(..)` instead of `None`.
     /// Recompiled and re-run to confirm the failure, then reverted.
     #[test]
     fn tracks_changed_for_an_unannounced_program_is_dropped_not_panicking_and_mints_nothing() {
         let session = ScriptedSession::new(vec![FeedOutcome::Events(vec![
             SessionEvent::TracksChanged {
-                program: ProgramId(1),
+                program: ProgramId::new(1),
                 tracks: vec![opaque_track(TrackId::new(1))],
             },
         ])]);
@@ -2354,7 +2382,7 @@ mod tests {
         driver.feed(b"stray", stage::Instant::ZERO);
 
         assert!(
-            driver.trunk(ProgramId(1)).is_none(),
+            driver.trunk(ProgramId::new(1)).is_none(),
             "TracksChanged must never mint a Trunk on its own"
         );
         assert_eq!(
@@ -2379,11 +2407,11 @@ mod tests {
     fn track_generation_is_stable_when_nothing_changes() {
         let session = ScriptedSession::new(vec![
             FeedOutcome::Events(vec![SessionEvent::NewProgram {
-                program: ProgramId(1),
+                program: ProgramId::new(1),
                 tracks: vec![opaque_track(TrackId::new(1))],
             }]),
             FeedOutcome::Events(vec![SessionEvent::Sample {
-                program: ProgramId(1),
+                program: ProgramId::new(1),
                 track_id: TrackId::new(1),
                 retention: RetentionClass::Timed,
                 sample: sample(0xAB),
@@ -2398,7 +2426,7 @@ mod tests {
         );
 
         driver.feed(b"1", stage::Instant::from_nanos(0));
-        let trunk = driver.trunk(ProgramId(1)).cloned().unwrap();
+        let trunk = driver.trunk(ProgramId::new(1)).cloned().unwrap();
         assert_eq!(trunk.track_generation(), 1);
 
         driver.feed(b"2", stage::Instant::from_nanos(1));
@@ -2440,18 +2468,18 @@ mod tests {
     fn repeat_new_program_updates_in_place_and_does_not_strand_subscribers() {
         let session = ScriptedSession::new(vec![
             FeedOutcome::Events(vec![SessionEvent::NewProgram {
-                program: ProgramId(1),
+                program: ProgramId::new(1),
                 tracks: vec![opaque_track(TrackId::new(7))],
             }]),
             // The same program announced again, with a grown track set --
             // what a session that re-states its program on a PMT change
             // emits, rather than using `TracksChanged`.
             FeedOutcome::Events(vec![SessionEvent::NewProgram {
-                program: ProgramId(1),
+                program: ProgramId::new(1),
                 tracks: vec![opaque_track(TrackId::new(7)), opaque_track(TrackId::new(8))],
             }]),
             FeedOutcome::Events(vec![SessionEvent::Sample {
-                program: ProgramId(1),
+                program: ProgramId::new(1),
                 track_id: TrackId::new(7),
                 retention: RetentionClass::Timed,
                 sample: sample(0xCD),
@@ -2466,7 +2494,7 @@ mod tests {
 
         driver.feed(b"pat", stage::Instant::ZERO);
         let trunk = driver
-            .trunk(ProgramId(1))
+            .trunk(ProgramId::new(1))
             .cloned()
             .expect("NewProgram announced a Trunk for program 1");
         let mut cursor = trunk.subscribe();
@@ -2596,7 +2624,7 @@ mod tests {
     /// MUTATION VERIFIED: reverting `IngestDriver::feed`'s `Err` arm from
     /// `{ self.drain(); self.health = HealthState::Failed(e); }` back to the
     /// pre-fix `self.health = HealthState::Failed(e)` alone makes this
-    /// test's final assertion fail: `driver.trunk(ProgramId(1))` is `None`
+    /// test's final assertion fail: `driver.trunk(ProgramId::new(1))` is `None`
     /// instead of `Some` — the `NewProgram` event that this same `feed`
     /// call queued internally, immediately before the error that failed it,
     /// is silently dropped instead of dispatched. Recompiled and re-run to
@@ -2605,7 +2633,7 @@ mod tests {
     fn feed_drains_events_queued_before_the_error_that_failed_it() {
         let session = ScriptedSession::new(vec![FeedOutcome::EventsThenErr(
             vec![SessionEvent::NewProgram {
-                program: ProgramId(1),
+                program: ProgramId::new(1),
                 tracks: vec![opaque_track(TrackId::new(1))],
             }],
             FakeError("bad continuity"),
@@ -2624,7 +2652,7 @@ mod tests {
             other => panic!("expected Failed(\"bad continuity\"), got {other:?}"),
         }
         assert!(
-            driver.trunk(ProgramId(1)).is_some(),
+            driver.trunk(ProgramId::new(1)).is_some(),
             "the NewProgram event queued before the error must still have \
              been dispatched, not dropped on the floor"
         );
@@ -2639,7 +2667,7 @@ mod tests {
     fn finish_drains_events_queued_before_the_error_that_failed_it() {
         let session = ScriptedSession::new(vec![]).failing_finish_with_events(
             vec![SessionEvent::NewProgram {
-                program: ProgramId(1),
+                program: ProgramId::new(1),
                 tracks: vec![opaque_track(TrackId::new(1))],
             }],
             FakeError("truncated tail"),
@@ -2658,7 +2686,7 @@ mod tests {
             other => panic!("expected Failed(\"truncated tail\"), got {other:?}"),
         }
         assert!(
-            driver.trunk(ProgramId(1)).is_some(),
+            driver.trunk(ProgramId::new(1)).is_some(),
             "the NewProgram event queued by finish() before its error must \
              still have been dispatched, not dropped on the floor"
         );
@@ -2689,11 +2717,11 @@ mod tests {
         let session = ScriptedSession::new(vec![
             FeedOutcome::Events(vec![
                 SessionEvent::NewProgram {
-                    program: ProgramId(1),
+                    program: ProgramId::new(1),
                     tracks: vec![opaque_track(TrackId::new(1))],
                 },
                 SessionEvent::Sample {
-                    program: ProgramId(1),
+                    program: ProgramId::new(1),
                     track_id: TrackId::new(1),
                     retention: RetentionClass::Timed,
                     sample: sample(0x01),
@@ -2707,11 +2735,11 @@ mod tests {
             // case B5 requires.
             FeedOutcome::Events(vec![
                 SessionEvent::NewProgram {
-                    program: ProgramId(2),
+                    program: ProgramId::new(2),
                     tracks: vec![opaque_track(TrackId::new(9))],
                 },
                 SessionEvent::Sample {
-                    program: ProgramId(2),
+                    program: ProgramId::new(2),
                     track_id: TrackId::new(9),
                     retention: RetentionClass::Timed,
                     sample: sample(0x02),
@@ -2726,22 +2754,22 @@ mod tests {
             run_dial(&mut dialer, trunk_config(), handshake(), max_programs()).unwrap();
 
         driver.feed(b"1", stage::Instant::from_nanos(0));
-        assert!(driver.trunk(ProgramId(1)).is_some());
+        assert!(driver.trunk(ProgramId::new(1)).is_some());
         assert!(
-            driver.trunk(ProgramId(2)).is_none(),
+            driver.trunk(ProgramId::new(2)).is_none(),
             "program 2 must not exist before it is announced"
         );
 
         driver.feed(b"2", stage::Instant::from_nanos(1));
         assert!(
-            driver.trunk(ProgramId(2)).is_none(),
+            driver.trunk(ProgramId::new(2)).is_none(),
             "a no-op feed must not fabricate a program"
         );
 
         driver.feed(b"3", stage::Instant::from_nanos(2));
-        let trunk1 = driver.trunk(ProgramId(1)).cloned().unwrap();
+        let trunk1 = driver.trunk(ProgramId::new(1)).cloned().unwrap();
         let trunk2 = driver
-            .trunk(ProgramId(2))
+            .trunk(ProgramId::new(2))
             .cloned()
             .expect("program 2 announced mid-session must get its own Trunk");
         assert!(
@@ -2751,7 +2779,7 @@ mod tests {
 
         let mut programs: Vec<_> = driver.programs().collect();
         programs.sort();
-        assert_eq!(programs, vec![ProgramId(1), ProgramId(2)]);
+        assert_eq!(programs, vec![ProgramId::new(1), ProgramId::new(2)]);
 
         // Both Trunks actually carry their own program's sample, subscribed
         // fresh now (after the fact) — proving the two rings are genuinely
@@ -2767,16 +2795,16 @@ mod tests {
         let cap = 2;
         let session = ScriptedSession::new(vec![FeedOutcome::Events(vec![
             SessionEvent::NewProgram {
-                program: ProgramId(1),
+                program: ProgramId::new(1),
                 tracks: vec![opaque_track(TrackId::new(1))],
             },
             SessionEvent::NewProgram {
-                program: ProgramId(2),
+                program: ProgramId::new(2),
                 tracks: vec![opaque_track(TrackId::new(2))],
             },
             // The (cap+1)th distinct program in the same drain() call.
             SessionEvent::NewProgram {
-                program: ProgramId(3),
+                program: ProgramId::new(3),
                 tracks: vec![opaque_track(TrackId::new(3))],
             },
         ])]);
@@ -2789,10 +2817,16 @@ mod tests {
 
         driver.feed(b"pat", stage::Instant::ZERO);
 
-        assert!(driver.trunk(ProgramId(1)).is_some(), "program 1 admitted");
-        assert!(driver.trunk(ProgramId(2)).is_some(), "program 2 admitted");
         assert!(
-            driver.trunk(ProgramId(3)).is_none(),
+            driver.trunk(ProgramId::new(1)).is_some(),
+            "program 1 admitted"
+        );
+        assert!(
+            driver.trunk(ProgramId::new(2)).is_some(),
+            "program 2 admitted"
+        );
+        assert!(
+            driver.trunk(ProgramId::new(3)).is_none(),
             "the (cap+1)th program must be refused a Trunk"
         );
         assert_eq!(
@@ -2818,11 +2852,11 @@ mod tests {
         let cap = 1;
         let session = ScriptedSession::new(vec![FeedOutcome::Events(vec![
             SessionEvent::NewProgram {
-                program: ProgramId(1),
+                program: ProgramId::new(1),
                 tracks: vec![opaque_track(TrackId::new(1))],
             },
             SessionEvent::NewProgram {
-                program: ProgramId(1),
+                program: ProgramId::new(1),
                 tracks: vec![opaque_track(TrackId::new(1))],
             },
         ])]);
@@ -2848,7 +2882,7 @@ mod tests {
         let cap = 1;
         let session = ScriptedSession::new(vec![
             FeedOutcome::Events(vec![SessionEvent::NewProgram {
-                program: ProgramId(1),
+                program: ProgramId::new(1),
                 tracks: vec![opaque_track(TrackId::new(1))],
             }]),
             // In the SAME drain() call: program 2 is refused, and a sample
@@ -2858,11 +2892,11 @@ mod tests {
             // "refuse the extra program" over "fail the session".
             FeedOutcome::Events(vec![
                 SessionEvent::NewProgram {
-                    program: ProgramId(2),
+                    program: ProgramId::new(2),
                     tracks: vec![opaque_track(TrackId::new(2))],
                 },
                 SessionEvent::Sample {
-                    program: ProgramId(1),
+                    program: ProgramId::new(1),
                     track_id: TrackId::new(1),
                     retention: RetentionClass::Timed,
                     sample: sample(0x01),
@@ -2877,13 +2911,13 @@ mod tests {
         );
 
         driver.feed(b"1", stage::Instant::from_nanos(0));
-        let trunk1 = driver.trunk(ProgramId(1)).cloned().unwrap();
+        let trunk1 = driver.trunk(ProgramId::new(1)).cloned().unwrap();
         let mut cursor = trunk1.subscribe();
 
         driver.feed(b"2", stage::Instant::from_nanos(1));
 
         assert!(
-            driver.trunk(ProgramId(2)).is_none(),
+            driver.trunk(ProgramId::new(2)).is_none(),
             "program 2 must be refused, not given a Trunk"
         );
         assert_eq!(driver.refused_program_count(), 1);
@@ -2916,7 +2950,7 @@ mod tests {
         let mut events = Vec::with_capacity(10_000);
         for i in 0..10_000u32 {
             events.push(SessionEvent::NewProgram {
-                program: ProgramId(i),
+                program: ProgramId::new(i),
                 tracks: vec![opaque_track(TrackId::new(i))],
             });
         }
@@ -3398,7 +3432,7 @@ mod tests {
             if self.step >= HANDSHAKE_REQUESTS.len() {
                 // Post-handshake media.
                 self.pending.push_back(SessionEvent::Sample {
-                    program: ProgramId(1),
+                    program: ProgramId::new(1),
                     track_id: TrackId::new(7),
                     retention: RetentionClass::Timed,
                     sample: sample(0xAB),
@@ -3423,7 +3457,7 @@ mod tests {
                 None => {
                     self.pending.push_back(SessionEvent::Established);
                     self.pending.push_back(SessionEvent::NewProgram {
-                        program: ProgramId(1),
+                        program: ProgramId::new(1),
                         tracks: vec![opaque_track(TrackId::new(7))],
                     });
                 }
@@ -3520,7 +3554,7 @@ mod tests {
         // And it is genuinely usable: the program announced with Established
         // has a Trunk, and post-handshake media lands in it.
         let trunk = driver
-            .trunk(ProgramId(1))
+            .trunk(ProgramId::new(1))
             .cloned()
             .expect("the handshake announced program 1");
         let mut cursor = trunk.subscribe();
@@ -3762,7 +3796,7 @@ mod tests {
     #[test]
     fn listen_driver_exposes_bounds_refusals_and_trunks() {
         let announce = |program: u32, track: u32| SessionEvent::NewProgram {
-            program: ProgramId(program),
+            program: ProgramId::new(program),
             tracks: vec![opaque_track(TrackId::new(track))],
         };
         let session = ScriptedSession::new(vec![FeedOutcome::Events(vec![
@@ -3805,11 +3839,11 @@ mod tests {
             "the fourth program past max_programs=3 is counted as refused"
         );
         assert!(
-            driver.trunk(id, ProgramId(0)).is_some(),
+            driver.trunk(id, ProgramId::new(0)).is_some(),
             "an admitted program's Trunk is exposed"
         );
         assert!(
-            driver.trunk(id, ProgramId(3)).is_none(),
+            driver.trunk(id, ProgramId::new(3)).is_none(),
             "a refused program gets no Trunk"
         );
     }
@@ -3868,7 +3902,7 @@ mod tests {
         let at = |secs: u64| start + Duration::from_secs(secs);
         let session =
             ScriptedSession::new(vec![FeedOutcome::Events(vec![SessionEvent::NewProgram {
-                program: ProgramId(0),
+                program: ProgramId::new(0),
                 tracks: vec![opaque_track(TrackId::new(1))],
             }])]);
         let mut admitted: AdmittedDriver<ScriptedListener, u32> = AdmittedDriver::new(
@@ -3924,7 +3958,7 @@ mod tests {
         assert!(
             admitted
                 .driver(a)
-                .and_then(|d| d.trunk(ProgramId(0)))
+                .and_then(|d| d.trunk(ProgramId::new(0)))
                 .is_some(),
             "the fed session's announced program has a trunk"
         );

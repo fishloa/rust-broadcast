@@ -337,7 +337,7 @@ fn segmenter_feeds_the_same_trunk_the_driver_writes_samples_into() {
     drive_program_segmenters(&driver, &route, &mut segmenters);
 
     let program_trunk = driver
-        .trunk(ProgramId(0))
+        .trunk(ProgramId::new(0))
         .cloned()
         .expect("program 0 resolved from the muxed TS");
     assert!(
@@ -407,24 +407,24 @@ impl Stage for TwoProgramSession {
         self.feed_count += 1;
         if self.feed_count == 2 {
             self.pending.push_back(SessionEvent::NewProgram {
-                program: ProgramId(0),
+                program: ProgramId::new(0),
                 tracks: vec![track_spec(TrackId::new(1))],
             });
             self.pending.push_back(SessionEvent::NewProgram {
-                program: ProgramId(1),
+                program: ProgramId::new(1),
                 tracks: vec![track_spec(TrackId::new(2))],
             });
         } else if self.feed_count >= 3 {
             let i = self.feed_count - 3;
             let is_sync = i == 0 || i == 45;
             self.pending.push_back(SessionEvent::Sample {
-                program: ProgramId(0),
+                program: ProgramId::new(0),
                 track_id: TrackId::new(1),
                 retention: media_plane::trunk::RetentionClass::Timed,
                 sample: sample_at(i, is_sync),
             });
             self.pending.push_back(SessionEvent::Sample {
-                program: ProgramId(1),
+                program: ProgramId::new(1),
                 track_id: TrackId::new(2),
                 retention: media_plane::trunk::RetentionClass::Timed,
                 sample: sample_at(i, is_sync),
@@ -480,11 +480,11 @@ fn two_programs_on_one_route_segment_independently() {
     }
 
     let trunk_0 = driver
-        .trunk(ProgramId(0))
+        .trunk(ProgramId::new(0))
         .cloned()
         .expect("program 0 announced");
     let trunk_1 = driver
-        .trunk(ProgramId(1))
+        .trunk(ProgramId::new(1))
         .cloned()
         .expect("program 1 announced");
     assert!(
@@ -624,11 +624,11 @@ fn ts_hls_mpts_route_serves_each_program_as_its_own_single_pmt_playlist() {
     }
 
     let trunk_0 = driver
-        .trunk(ProgramId(0))
+        .trunk(ProgramId::new(0))
         .cloned()
         .expect("program 0 announced");
     let trunk_1 = driver
-        .trunk(ProgramId(1))
+        .trunk(ProgramId::new(1))
         .cloned()
         .expect("program 1 announced");
     assert!(
@@ -636,8 +636,8 @@ fn ts_hls_mpts_route_serves_each_program_as_its_own_single_pmt_playlist() {
         "each program must be served off its own Trunk, not a shared one"
     );
 
-    let playlist_0 = render_playlist_for(&route, ProgramId(0));
-    let playlist_1 = render_playlist_for(&route, ProgramId(1));
+    let playlist_0 = render_playlist_for(&route, ProgramId::new(0));
+    let playlist_1 = render_playlist_for(&route, ProgramId::new(1));
 
     assert!(
         playlist_0.contains(".ts") && !playlist_0.contains("#EXT-X-MAP"),
@@ -650,7 +650,10 @@ fn ts_hls_mpts_route_serves_each_program_as_its_own_single_pmt_playlist() {
          segment: {playlist_1}"
     );
 
-    for (program, playlist) in [(ProgramId(0), &playlist_0), (ProgramId(1), &playlist_1)] {
+    for (program, playlist) in [
+        (ProgramId::new(0), &playlist_0),
+        (ProgramId::new(1), &playlist_1),
+    ] {
         let uri = first_ts_segment_uri(playlist).unwrap_or_else(|| {
             panic!("{program:?}'s playlist has no closed .ts segment yet: {playlist}")
         });
@@ -690,7 +693,7 @@ impl TrackChangeSession {
         self.pending
             .borrow_mut()
             .push_back(SessionEvent::TracksChanged {
-                program: ProgramId(0),
+                program: ProgramId::new(0),
                 tracks: vec![track_spec(TrackId::new(1)), track_spec(TrackId::new(9))],
             });
         self.added_track_9.set(true);
@@ -714,21 +717,21 @@ impl Stage for TrackChangeSession {
             self.pending
                 .borrow_mut()
                 .push_back(SessionEvent::NewProgram {
-                    program: ProgramId(0),
+                    program: ProgramId::new(0),
                     tracks: vec![track_spec(TrackId::new(1))],
                 });
         } else if self.feed_count >= 3 {
             let i = self.feed_count - 3;
             let is_sync = i.is_multiple_of(45);
             self.pending.borrow_mut().push_back(SessionEvent::Sample {
-                program: ProgramId(0),
+                program: ProgramId::new(0),
                 track_id: TrackId::new(1),
                 retention: media_plane::trunk::RetentionClass::Timed,
                 sample: sample_at(i, is_sync),
             });
             if self.added_track_9.get() {
                 self.pending.borrow_mut().push_back(SessionEvent::Sample {
-                    program: ProgramId(0),
+                    program: ProgramId::new(0),
                     track_id: TrackId::new(9),
                     retention: media_plane::trunk::RetentionClass::Timed,
                     sample: sample_at(i, is_sync),
@@ -762,7 +765,7 @@ fn feed_until_a_segment_closes(
     segmenters: &mut HashMap<ProgramId, media_plane::segmenter::ProgramSegmenter>,
     what: &str,
 ) -> std::sync::Arc<media_plane::trunk::Trunk> {
-    let trunk = driver.trunk(ProgramId(0)).cloned().expect("program 0");
+    let trunk = driver.trunk(ProgramId::new(0)).cloned().expect("program 0");
     for i in 0..MAX_BOUNDED_FEEDS {
         if trunk.last_closed_segment().is_some() {
             return trunk;
@@ -864,7 +867,7 @@ fn new_tracks_media_appears_in_output_after_mid_stream_addition() {
             continue;
         }
         let uri = format!("seg-1-{seq}.m4s");
-        let bytes = resolve_resource(&route, ProgramId(0), &uri);
+        let bytes = resolve_resource(&route, ProgramId::new(0), &uri);
         if tfhd_track_ids(&bytes).contains(&9) {
             found_track_9 = true;
             break;
@@ -902,7 +905,7 @@ fn existing_tracks_are_uninterrupted_across_mid_stream_addition() {
     // order, sampled across the whole session.
     let mut observed: Vec<u32> = Vec::new();
 
-    let trunk = driver.trunk(ProgramId(0)).cloned().expect("program 0");
+    let trunk = driver.trunk(ProgramId::new(0)).cloned().expect("program 0");
     for i in 0..MAX_BOUNDED_FEEDS {
         if trunk.last_closed_segment().is_some() {
             break;
@@ -1045,7 +1048,7 @@ fn dash_output_logs_and_continues_on_mid_stream_addition() {
     report_driver_progress(&mut driver, &route, &mut published);
     drive_program_segmenters(&driver, &route, &mut segmenters);
 
-    let specs_before = route.track_specs(ProgramId(0));
+    let specs_before = route.track_specs(ProgramId::new(0));
     assert_eq!(specs_before.len(), 1);
 
     driver.session().add_track_9();
@@ -1053,7 +1056,7 @@ fn dash_output_logs_and_continues_on_mid_stream_addition() {
     report_driver_progress(&mut driver, &route, &mut published);
     drive_program_segmenters(&driver, &route, &mut segmenters);
 
-    let specs_after = route.track_specs(ProgramId(0));
+    let specs_after = route.track_specs(ProgramId::new(0));
     assert_eq!(
         specs_after.len(),
         2,
@@ -1157,7 +1160,7 @@ impl GapSession {
         let mut pending = VecDeque::new();
         pending.push_back(SessionEvent::Established);
         pending.push_back(SessionEvent::NewProgram {
-            program: ProgramId(0),
+            program: ProgramId::new(0),
             tracks: gap_video_audio_specs(),
         });
         GapSession {
@@ -1172,7 +1175,7 @@ impl GapSession {
         self.pending
             .borrow_mut()
             .push_back(SessionEvent::TracksChanged {
-                program: ProgramId(0),
+                program: ProgramId::new(0),
                 tracks,
             });
         if flowing {
@@ -1201,14 +1204,14 @@ impl Stage for GapSession {
         self.frame.set(i + 1);
         let mut pending = self.pending.borrow_mut();
         pending.push_back(SessionEvent::Sample {
-            program: ProgramId(0),
+            program: ProgramId::new(0),
             track_id: TrackId::new(1),
             retention: media_plane::trunk::RetentionClass::Timed,
             sample: sample_at(i, i.is_multiple_of(30)),
         });
         let audio_dts = i64::from(i) * GAP_AUDIO_FRAME_TICKS;
         pending.push_back(SessionEvent::Sample {
-            program: ProgramId(0),
+            program: ProgramId::new(0),
             track_id: TrackId::new(GAP_AUDIO_TRACK),
             retention: media_plane::trunk::RetentionClass::Timed,
             sample: Sample::new(
@@ -1275,7 +1278,7 @@ impl GapRig {
 
     fn closed_segments(&self) -> usize {
         self.driver
-            .trunk(ProgramId(0))
+            .trunk(ProgramId::new(0))
             .map_or(0, |trunk| trunk.segment_len())
     }
 
@@ -1339,7 +1342,7 @@ fn live_route_through_an_empty_track_set_and_back_matches_golden() {
         rig.feed();
     }
     rig.snapshot("2 empty track set", &mut out);
-    assert!(!rig.route.has_active_tracks(ProgramId(0)));
+    assert!(!rig.route.has_active_tracks(ProgramId::new(0)));
     let gap_playlist = render_playlist(&rig.route);
     assert!(gap_playlist.contains("#EXT-X-GAP"), "{gap_playlist}");
     let gap_mpd = crate::output::dash::render_mpd_at(
@@ -1358,7 +1361,7 @@ fn live_route_through_an_empty_track_set_and_back_matches_golden() {
     let resumed = rig.closed_segments() + GAP_SEGMENTS_PER_STAGE;
     rig.feed_until_segments(resumed);
     rig.snapshot("3 video+audio again", &mut out);
-    assert!(rig.route.has_active_tracks(ProgramId(0)));
+    assert!(rig.route.has_active_tracks(ProgramId::new(0)));
     let resumed_playlist = render_playlist(&rig.route);
     assert!(
         resumed_playlist.contains("#EXT-X-DISCONTINUITY\n"),
@@ -1448,7 +1451,7 @@ fn program_segmenter_notes_each_segments_start_media_time() {
     // `pump_segmenter` drains the backlog cursor and publishes whatever
     // segments that produced, applying the returned events to the route —
     // the production path.
-    crate::source::segment::pump_segmenter(&mut segmenter, ProgramId(0), &trunk, &route);
+    crate::source::segment::pump_segmenter(&mut segmenter, ProgramId::new(0), &trunk, &route);
     let (parts, segments) = segmenter.flush();
     assert!(
         parts + segments > 0,
@@ -1510,24 +1513,24 @@ impl Stage for MptsSession {
         self.feed_count += 1;
         if self.feed_count == 2 {
             self.pending.push_back(SessionEvent::NewProgram {
-                program: ProgramId(0),
+                program: ProgramId::new(0),
                 tracks: vec![track_spec(TrackId::new(1))],
             });
             self.pending.push_back(SessionEvent::NewProgram {
-                program: ProgramId(1),
+                program: ProgramId::new(1),
                 tracks: vec![track_spec(TrackId::new(2))],
             });
         } else if self.feed_count >= 3 {
             let i = self.feed_count - 3;
             let is_sync = i == 0 || i == 45;
             self.pending.push_back(SessionEvent::Sample {
-                program: ProgramId(0),
+                program: ProgramId::new(0),
                 track_id: TrackId::new(1),
                 retention: media_plane::trunk::RetentionClass::Timed,
                 sample: sample_at(i, is_sync),
             });
             self.pending.push_back(SessionEvent::Sample {
-                program: ProgramId(1),
+                program: ProgramId::new(1),
                 track_id: TrackId::new(2),
                 retention: media_plane::trunk::RetentionClass::Timed,
                 sample: sample_at(i, is_sync),
@@ -1577,8 +1580,8 @@ fn mpts_programs_segment_independently() {
         drive_program_segmenters(&driver, &route, &mut segmenters);
     }
 
-    let trunk_0 = driver.trunk(ProgramId(0)).cloned().expect("program 0");
-    let trunk_1 = driver.trunk(ProgramId(1)).cloned().expect("program 1");
+    let trunk_0 = driver.trunk(ProgramId::new(0)).cloned().expect("program 0");
+    let trunk_1 = driver.trunk(ProgramId::new(1)).cloned().expect("program 1");
     assert!(
         !std::sync::Arc::ptr_eq(&trunk_0, &trunk_1),
         "the two programs must have genuinely distinct Trunks"
@@ -1614,7 +1617,7 @@ fn ts_hls_mpts_serves_one_pmt_per_program() {
         drive_program_segmenters(&driver, &route, &mut segmenters);
     }
 
-    for program in [ProgramId(0), ProgramId(1)] {
+    for program in [ProgramId::new(0), ProgramId::new(1)] {
         let playlist = render_playlist_for(&route, program);
         assert!(
             playlist.contains(".ts") && !playlist.contains("#EXT-X-MAP"),
@@ -1668,7 +1671,7 @@ fn jump_source_starts(jump: i64) -> Vec<Option<u64>> {
             media_plane::trunk::RetentionClass::Timed,
             sample,
         );
-        crate::source::segment::pump_segmenter(&mut segmenter, ProgramId(0), &trunk, &route);
+        crate::source::segment::pump_segmenter(&mut segmenter, ProgramId::new(0), &trunk, &route);
     }
     segmenter.flush();
     (1..=3)
@@ -1747,8 +1750,8 @@ fn sibling_trunk_built_by_the_host_carries_the_routes_trunk_config() {
         trunk_config.segment_capacity,
         "the route's own trunk config is what every sibling is built from"
     );
-    route.publish_program(ProgramId(0), std::sync::Arc::clone(&trunk));
-    route.set_track_specs(ProgramId(0), trunk.tracks().to_vec());
+    route.publish_program(ProgramId::new(0), std::sync::Arc::clone(&trunk));
+    route.set_track_specs(ProgramId::new(0), trunk.tracks().to_vec());
 
     let mapped = vec![(0usize, trunk.tracks()[1].clone())];
     let followers = crate::source::split_audio::build_core_followers(
@@ -1759,7 +1762,7 @@ fn sibling_trunk_built_by_the_host_carries_the_routes_trunk_config() {
         Duration::from_millis(250),
     );
     assert_eq!(followers.len(), 1, "one audio rendition, one follower");
-    let servings = route.audio_servings(ProgramId(0));
+    let servings = route.audio_servings(ProgramId::new(0));
     assert_eq!(servings.len(), 1, "one sibling trunk");
     let sibling: &Trunk = &servings[0].trunk;
     assert_eq!(sibling.config().timed_capacity, trunk_config.timed_capacity);
@@ -1877,17 +1880,17 @@ fn an_init_from_event_publishes_the_init_on_the_route() {
             .with_part_target(Duration::from_millis(250))
             .with_window_segments(4),
     );
-    route.publish_new_program(ProgramId(0));
+    route.publish_new_program(ProgramId::new(0));
     let init = b"init-from-event".to_vec();
     apply_segmenter_events(
         &route,
-        ProgramId(0),
+        ProgramId::new(0),
         vec![media_plane::segmenter::program::SegmenterEvent::InitFrom {
             init: init.clone(),
             first_segment: media_plane::ids::SegmentSeq::new(4),
         }],
     );
-    let origin = route.ll_hls(ProgramId(0)).expect("program published");
+    let origin = route.ll_hls(ProgramId::new(0)).expect("program published");
     assert_eq!(
         origin.init_bytes(),
         Some(bytes::Bytes::from(init)),
@@ -1912,7 +1915,7 @@ impl Stage for DamageSession {
     fn poll(&mut self) -> Option<SessionEvent> {
         self.report
             .take()
-            .map(|damage| SessionEvent::damage(Some(ProgramId(1)), damage))
+            .map(|damage| SessionEvent::damage(Some(ProgramId::new(1)), damage))
     }
 
     fn finish(&mut self) -> Result<(), Infallible> {

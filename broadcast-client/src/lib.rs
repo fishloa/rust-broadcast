@@ -51,7 +51,7 @@ pub use udp::{DatagramStats, UdpConfig, UdpMode};
 /// [`Session::on_closed`]/[`Session::on_response`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(transparent)]
-pub struct ConnId(pub u32);
+pub struct ConnId(u32);
 
 impl ConnId {
     /// The plain `u32` this identifier wraps, for a host that stores it in a

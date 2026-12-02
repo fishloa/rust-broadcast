@@ -349,7 +349,7 @@ mod tests {
             if self.announce && !self.announced {
                 self.announced = true;
                 return Some(SessionEvent::NewProgram {
-                    program: media_plane::ingress::ProgramId(0),
+                    program: media_plane::ingress::ProgramId::new(0),
                     tracks: Vec::new(),
                 });
             }
@@ -791,7 +791,7 @@ mod tests {
         .await;
         assert_eq!(route.active_publisher_len(), 0, "{err:?}");
         // A second publisher for the same program is accepted afterwards.
-        assert!(route.publish_program_is_free_for_test(media_plane::ingress::ProgramId(0)));
+        assert!(route.publish_program_is_free_for_test(media_plane::ingress::ProgramId::new(0)));
     }
 
     /// I-E: the `StepOutcome::Failed` exit path releases the publisher slot.
@@ -810,7 +810,7 @@ mod tests {
         .await;
         assert!(matches!(err, MultimuxError::Connect { .. }), "{err:?}");
         assert_eq!(route.active_publisher_len(), 0);
-        assert!(route.publish_program_is_free_for_test(media_plane::ingress::ProgramId(0)));
+        assert!(route.publish_program_is_free_for_test(media_plane::ingress::ProgramId::new(0)));
     }
 
     /// I-E: a stalled outbound write releases the publisher slot before

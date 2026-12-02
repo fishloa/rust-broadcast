@@ -154,10 +154,10 @@ fn feed(
             sources[ti].samples[si].clone(),
         );
         if n % PUMP_EVERY == 0 {
-            multimux::source::segment::pump_segmenter(segmenter, ProgramId(0), trunk, route);
+            multimux::source::segment::pump_segmenter(segmenter, ProgramId::new(0), trunk, route);
         }
     }
-    multimux::source::segment::pump_segmenter(segmenter, ProgramId(0), trunk, route);
+    multimux::source::segment::pump_segmenter(segmenter, ProgramId::new(0), trunk, route);
 }
 
 fn publish_interleaved(
@@ -286,14 +286,14 @@ fn build_rig(
         .with_audio_renditions(renditions)
         .with_audio_rendition_sources(selectors),
     );
-    route.publish_program(ProgramId(0), Arc::clone(&trunk));
-    route.set_track_specs(ProgramId(0), trunk.tracks().to_vec());
+    route.publish_program(ProgramId::new(0), Arc::clone(&trunk));
+    route.set_track_specs(ProgramId::new(0), trunk.tracks().to_vec());
     let mut segmenter =
         ProgramSegmenter::try_new_with_siblings(&trunk, route.segmenter_config(), route.as_ref())
             .0
             .expect("segmenter");
     if let Some(init) = segmenter.init_segment() {
-        route.set_init(ProgramId(0), init);
+        route.set_init(ProgramId::new(0), init);
     }
     let refs: Vec<&Source> = sources.iter().collect();
     let Some(lead_secs) = live_lead_secs else {
@@ -909,13 +909,13 @@ async fn split_audio_track_appearing_mid_stream_starts_at_next_cut() {
             AudioTrackSelector::TrackId(a1.spec.track_id.value()),
         ]),
     );
-    route.publish_program(ProgramId(0), Arc::clone(&trunk));
+    route.publish_program(ProgramId::new(0), Arc::clone(&trunk));
     let mut segmenter =
         ProgramSegmenter::try_new_with_siblings(&trunk, route.segmenter_config(), route.as_ref())
             .0
             .expect("segmenter");
     if let Some(init) = segmenter.init_segment() {
-        route.set_init(ProgramId(0), init);
+        route.set_init(ProgramId::new(0), init);
     }
 
     let half = |s: &Source| s.samples.len() / 2;
@@ -926,7 +926,7 @@ async fn split_audio_track_appearing_mid_stream_starts_at_next_cut() {
     };
     publish(early_video, 0..half(early_video));
     publish(a0, 0..half(a0));
-    multimux::source::segment::pump_segmenter(&mut segmenter, ProgramId(0), &trunk, &route);
+    multimux::source::segment::pump_segmenter(&mut segmenter, ProgramId::new(0), &trunk, &route);
 
     writer.set_tracks(vec![
         early_video.spec.clone(),
@@ -936,7 +936,7 @@ async fn split_audio_track_appearing_mid_stream_starts_at_next_cut() {
     publish(early_video, half(early_video)..early_video.samples.len());
     publish(a0, half(a0)..a0.samples.len());
     publish(a1, half(a1)..a1.samples.len());
-    multimux::source::segment::pump_segmenter(&mut segmenter, ProgramId(0), &trunk, &route);
+    multimux::source::segment::pump_segmenter(&mut segmenter, ProgramId::new(0), &trunk, &route);
     segmenter.flush();
 
     let rig = Rig {
@@ -2161,20 +2161,20 @@ async fn concurrent_first_requests_to_a_fresh_route_see_complete_playlists() {
 async fn run_on(route: &Arc<RouteHandle>, trunk: &Arc<Trunk>, sources: &[Source]) {
     let writer = trunk.writer().expect("trunk writer");
     writer.set_tracks(sources.iter().map(|s| s.spec.clone()).collect());
-    route.publish_program(ProgramId(0), Arc::clone(trunk));
-    route.set_track_specs(ProgramId(0), trunk.tracks().to_vec());
+    route.publish_program(ProgramId::new(0), Arc::clone(trunk));
+    route.set_track_specs(ProgramId::new(0), trunk.tracks().to_vec());
     let mut segmenter =
         ProgramSegmenter::try_new_with_siblings(trunk, route.segmenter_config(), route.as_ref())
             .0
             .expect("segmenter");
     segmenter.continue_after_reconnect(
         route
-            .epoch(ProgramId(0))
+            .epoch(ProgramId::new(0))
             .map(|e| std::time::Duration::from_nanos(e.media_start_ns))
             .unwrap_or(std::time::Duration::ZERO),
     );
     if let Some(init) = segmenter.init_segment() {
-        route.set_init(ProgramId(0), init);
+        route.set_init(ProgramId::new(0), init);
     }
     let refs: Vec<&Source> = sources.iter().collect();
     publish_interleaved(trunk, &writer, route, &mut segmenter, &refs, &|_, _| true);
@@ -2201,7 +2201,7 @@ async fn split_audio_after_a_source_reconnect_starts_at_the_number_derived_time(
     );
     let first = new_trunk();
     run_on(&route, &first, sources).await;
-    route.release_program(ProgramId(0), &first);
+    route.release_program(ProgramId::new(0), &first);
     run_on(&route, &new_trunk(), sources).await;
     let rig = Rig {
         app: app_for(route),
@@ -2284,9 +2284,9 @@ fn sibling_trunk_carries_trunk_config_capacities() {
         .with_audio_rendition_sources(vec![transmux::audio_profile::AudioTrackSelector::Index(0)])
         .with_trunk_config(trunk_config),
     );
-    route.publish_program(ProgramId(0), Arc::clone(&trunk));
-    route.set_track_specs(ProgramId(0), Vec::new());
-    let serving = route.audio_servings(ProgramId(0));
+    route.publish_program(ProgramId::new(0), Arc::clone(&trunk));
+    route.set_track_specs(ProgramId::new(0), Vec::new());
+    let serving = route.audio_servings(ProgramId::new(0));
     assert!(!serving.is_empty(), "expected a sibling serving");
     let sibling = &serving[0].trunk;
     assert_eq!(sibling.config().timed_capacity, trunk_config.timed_capacity);

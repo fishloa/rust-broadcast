@@ -225,7 +225,7 @@ impl DashifIngestSession {
             .damage_policy
             .admit(damage)
             .map_err(SessionError::Damage)?;
-        let program = self.new_program_emitted.then_some(ProgramId(0));
+        let program = self.new_program_emitted.then_some(ProgramId::new(0));
         self.pending_events
             .push_back(SessionEvent::damage(program, damage));
         Ok(())
@@ -351,7 +351,7 @@ impl DashifIngestSession {
             rep.local_to_global = Some(l2g);
         }
         self.pending_events.push_back(SessionEvent::NewProgram {
-            program: ProgramId(0),
+            program: ProgramId::new(0),
             tracks: specs,
         });
         self.new_program_emitted = true;
@@ -378,7 +378,7 @@ impl DashifIngestSession {
             for (local_id, sample) in buffered {
                 if let Some(&global_id) = l2g.get(&local_id) {
                     self.pending_events.push_back(SessionEvent::Sample {
-                        program: ProgramId(0),
+                        program: ProgramId::new(0),
                         track_id: global_id,
                         retention: RetentionClass::Timed,
                         sample,
@@ -539,7 +539,7 @@ impl DashifIngestSession {
                     if let Some(&global_id) = l2g.get(&TrackId::new(local)) {
                         for sample in samples {
                             self.pending_events.push_back(SessionEvent::Sample {
-                                program: ProgramId(0),
+                                program: ProgramId::new(0),
                                 track_id: global_id,
                                 retention: RetentionClass::Timed,
                                 sample,

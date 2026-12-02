@@ -3045,7 +3045,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
         tx: &mpsc::Sender<(SessionId, ReadOutcome)>,
     ) -> tokio::task::JoinHandle<()> {
         tokio::spawn(run_session(
-            SessionId(id),
+            SessionId::new(id),
             Arc::new(SilentSocket),
             idle_media(),
             SessionControl::new(),
@@ -3078,7 +3078,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
                     );
                     tokio::time::sleep(Duration::from_secs(2)).await;
                     let (id, outcome) = outcomes.recv().await.expect("the timed-out outcome");
-                    assert_eq!(id, SessionId(1));
+                    assert_eq!(id, SessionId::new(1));
                     assert!(matches!(outcome, ReadOutcome::TimedOut), "{outcome:?}");
                     task.await
                         .expect("the session task ends after a terminal outcome");
@@ -3116,7 +3116,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
                     tokio::time::sleep(SHORT + Duration::from_secs(1)).await;
                     other.await.expect("the short session ended on its own");
                     let (id, outcome) = outcomes.try_recv().expect("the short session reported");
-                    assert_eq!(id, SessionId(2));
+                    assert_eq!(id, SessionId::new(2));
                     assert!(matches!(outcome, ReadOutcome::TimedOut), "{outcome:?}");
                     assert!(
                         outcomes.try_recv().is_err(),

@@ -478,13 +478,13 @@ mod custom_dispatch_driver_backed {
             if !self.sent {
                 self.sent = true;
                 self.pending.push_back(SessionEvent::NewProgram {
-                    program: ProgramId(0),
+                    program: ProgramId::new(0),
                     tracks: vec![self.spec.clone()],
                 });
                 let track_id = self.spec.track_id;
                 for sample in self.samples.drain(..) {
                     self.pending.push_back(SessionEvent::Sample {
-                        program: ProgramId(0),
+                        program: ProgramId::new(0),
                         track_id,
                         retention: RetentionClass::Timed,
                         sample,
@@ -674,8 +674,8 @@ mod custom_dispatch_driver_backed {
     /// but its session announces two programs with distinguishing track id
     /// values (1 and 7) instead of one. The factory captures `ctx.store` and
     /// after `advance_route` completes, the test asserts
-    /// `route_handle.track_specs(ProgramId(0))` is `[track_id=1]` and
-    /// `route_handle.track_specs(ProgramId(1))` is `[track_id=7]` — proving
+    /// `route_handle.track_specs(ProgramId::new(0))` is `[track_id=1]` and
+    /// `route_handle.track_specs(ProgramId::new(1))` is `[track_id=7]` — proving
     /// the per-`ProgramId` sync works, not just the SPTS program.
     ///
     /// MUTATION VERIFIED (SPTS-only): changing the sync loop in
@@ -732,11 +732,11 @@ mod custom_dispatch_driver_backed {
                         },
                     );
                     self.pending.push_back(SessionEvent::NewProgram {
-                        program: ProgramId(0),
+                        program: ProgramId::new(0),
                         tracks: vec![track_1],
                     });
                     self.pending.push_back(SessionEvent::NewProgram {
-                        program: ProgramId(1),
+                        program: ProgramId::new(1),
                         tracks: vec![track_7],
                     });
                 }
@@ -864,38 +864,40 @@ mod custom_dispatch_driver_backed {
         {
             let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
             loop {
-                if !route_handle.track_specs(ProgramId(0)).is_empty() {
+                if !route_handle.track_specs(ProgramId::new(0)).is_empty() {
                     break;
                 }
                 if tokio::time::Instant::now() >= deadline {
-                    panic!("track_specs for ProgramId(0) never populated within hang guard (10 s)");
+                    panic!(
+                        "track_specs for ProgramId::new(0) never populated within hang guard (10 s)"
+                    );
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         }
 
-        let specs_p0 = route_handle.track_specs(ProgramId(0));
-        let specs_p1 = route_handle.track_specs(ProgramId(1));
+        let specs_p0 = route_handle.track_specs(ProgramId::new(0));
+        let specs_p1 = route_handle.track_specs(ProgramId::new(1));
 
         assert_eq!(
             specs_p0.len(),
             1,
-            "ProgramId(0) must carry its own track spec (track_id=1), not empty: {specs_p0:?}"
+            "ProgramId::new(0) must carry its own track spec (track_id=1), not empty: {specs_p0:?}"
         );
         assert!(
             specs_p0.iter().any(|s| s.track_id == TrackId::new(1)),
-            "ProgramId(0) must name track_id=1 — its assigned track, not the other's: {specs_p0:?}"
+            "ProgramId::new(0) must name track_id=1 — its assigned track, not the other's: {specs_p0:?}"
         );
 
         assert_eq!(
             specs_p1.len(),
             1,
-            "ProgramId(1) must carry its own track spec (track_id=7), not empty — \
+            "ProgramId::new(1) must carry its own track spec (track_id=7), not empty — \
              a per-ProgramId bug that syncs only SPTS_PROGRAM_ID would leave this empty: {specs_p1:?}"
         );
         assert!(
             specs_p1.iter().any(|s| s.track_id == TrackId::new(7)),
-            "ProgramId(1) must name track_id=7 — its assigned track, not the other's: {specs_p1:?}"
+            "ProgramId::new(1) must name track_id=7 — its assigned track, not the other's: {specs_p1:?}"
         );
 
         // Also verify the SPTS manifest works (the DASH renderer only uses

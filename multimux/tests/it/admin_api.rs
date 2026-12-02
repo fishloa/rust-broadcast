@@ -137,7 +137,7 @@ impl Stage for InstantSession {
         if !self.sent {
             self.sent = true;
             self.pending.push_back(SessionEvent::NewProgram {
-                program: ProgramId(0),
+                program: ProgramId::new(0),
                 tracks: vec![instant_track_spec()],
             });
             for i in 0..FRAME_COUNT {
@@ -152,7 +152,7 @@ impl Stage for InstantSession {
                 )
                 .expect("valid timing");
                 self.pending.push_back(SessionEvent::Sample {
-                    program: ProgramId(0),
+                    program: ProgramId::new(0),
                     track_id: TrackId::new(1),
                     retention: RetentionClass::Timed,
                     sample,
@@ -254,13 +254,13 @@ impl Stage for TickerSession {
     fn feed(&mut self, _input: &[u8], _now: stage::Instant) -> Result<(), Infallible> {
         if self.frame == 0 {
             self.pending.push_back(SessionEvent::NewProgram {
-                program: ProgramId(0),
+                program: ProgramId::new(0),
                 tracks: vec![ticker_track_spec(self.variant)],
             });
         }
         let pts = i64::from(self.frame) * i64::from(FRAME_DUR);
         self.pending.push_back(SessionEvent::Sample {
-            program: ProgramId(0),
+            program: ProgramId::new(0),
             track_id: TrackId::new(1),
             retention: RetentionClass::Timed,
             sample: Sample::new(
@@ -1360,9 +1360,9 @@ fn republishing_the_same_trunk_is_not_a_rival_publisher() {
     install_tracing_capture();
     let route = RouteHandle::new(multimux::route::RouteConfig::default());
     let trunk = Arc::new(Trunk::new(test_harness::plane::trunk_config()));
-    route.publish_program(ProgramId(0), Arc::clone(&trunk));
+    route.publish_program(ProgramId::new(0), Arc::clone(&trunk));
     clear_captured_events();
-    route.publish_program(ProgramId(0), Arc::clone(&trunk));
+    route.publish_program(ProgramId::new(0), Arc::clone(&trunk));
     let events = captured_events();
     assert!(
         !events.contains("second concurrent publisher"),

@@ -96,7 +96,7 @@ fn drive_from_disk(path: &Path, container: StreamContainer, chunk: usize, passes
     let len = file.metadata().expect("stat generated capture").len();
     let mut session = StreamingFileSession::new(
         container,
-        ProgramId(0),
+        ProgramId::new(0),
         Looping::Passes(passes),
         false,
         limits(),

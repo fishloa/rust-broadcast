@@ -49,7 +49,7 @@ async fn iframe_master_variant_gating() {
         test_harness::pending_limits(),
     )
     .expect("segmenter builds");
-    let program = media_plane::ProgramId(0);
+    let program = media_plane::ProgramId::new(0);
     store.publish_new_program(program);
     store.set_init(program, seg.init_segment().expect("init"));
 
@@ -438,7 +438,7 @@ async fn ts_hls_no_iframe() {
         )
         .with_declared_bandwidth_bps(5_000_000),
     );
-    let program = media_plane::ProgramId(0);
+    let program = media_plane::ProgramId::new(0);
     store.publish_new_program(program);
 
     let mut streams = HashMap::new();
@@ -484,7 +484,7 @@ async fn iframe_validator_clean() {
         )
         .with_declared_bandwidth_bps(5_000_000),
     );
-    let program = media_plane::ProgramId(0);
+    let program = media_plane::ProgramId::new(0);
     store.publish_new_program(program);
     let mut seg = LlHlsSegmenter::with_part_target(
         vec![video_track_spec()],
@@ -635,7 +635,7 @@ async fn iframe_scte35_emsg_shift() {
         )
         .with_declared_bandwidth_bps(5_000_000),
     );
-    let program = media_plane::ProgramId(0);
+    let program = media_plane::ProgramId::new(0);
     let trunk = store.publish_new_program(program);
 
     // Note segment boundaries up front on a short-lived segment writer.

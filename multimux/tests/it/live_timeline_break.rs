@@ -108,12 +108,12 @@ fn rig_from(
         .with_hold_cold_playlist(false)
         .with_container(container),
     );
-    route.publish_program(ProgramId(0), Arc::clone(&trunk));
-    route.set_track_specs(ProgramId(0), vec![spec.clone()]);
+    route.publish_program(ProgramId::new(0), Arc::clone(&trunk));
+    route.set_track_specs(ProgramId::new(0), vec![spec.clone()]);
     let (segmenter, _events) = ProgramSegmenter::try_new(&trunk, route.segmenter_config());
     let segmenter = segmenter.expect("a segmentable track set");
     if let Some(init) = segmenter.init_segment() {
-        route.set_init(ProgramId(0), init);
+        route.set_init(ProgramId::new(0), init);
     }
     let mut streams = HashMap::new();
     streams.insert(STREAM.to_string(), (Arc::clone(&route), outputs));
@@ -139,7 +139,7 @@ impl Rig {
                 .publish(rig.spec.track_id, RetentionClass::Timed, sample.clone());
             multimux::source::segment::pump_segmenter(
                 &mut rig.segmenter,
-                ProgramId(0),
+                ProgramId::new(0),
                 &rig.trunk,
                 &rig.route,
             );
@@ -153,7 +153,7 @@ impl Rig {
         self.segmenter.flush();
         multimux::source::segment::pump_segmenter(
             &mut self.segmenter,
-            ProgramId(0),
+            ProgramId::new(0),
             &self.trunk,
             &self.route,
         );

@@ -1404,7 +1404,7 @@ impl ProgramSegmenter {
                             >= self.config.limits.start_gate_max_video_dropped;
                     if valve {
                         tracing::warn!(
-                            program = program.0,
+                            program = program.get(),
                             dropped = self.start_gate_dropped,
                             "start gate: no video sync sample after {} video samples; \
                              opening the gate on a non-sync sample",
@@ -1435,7 +1435,7 @@ impl ProgramSegmenter {
                                 if !self.idr_hold.is_empty() {
                                     self.start_gate_open = true;
                                     tracing::info!(
-                                        program = program.0,
+                                        program = program.get(),
                                         dropped = self.start_gate_dropped,
                                         replayed = self.idr_hold.len(),
                                         "start gate opened on the first non-IDR sync sample after the IDR wait ran out"
@@ -1460,7 +1460,7 @@ impl ProgramSegmenter {
                     self.idr_hold_bytes = 0;
                     if !self.start_gate_opened_logged {
                         tracing::info!(
-                            program = program.0,
+                            program = program.get(),
                             dropped = self.start_gate_dropped,
                             video_dropped = self.start_gate_video_dropped,
                             "start gate opened on first video sync sample"
@@ -1479,7 +1479,7 @@ impl ProgramSegmenter {
                 }
             } else if let SampleCursorItem::Lagged { skipped } = item {
                 tracing::warn!(
-                    program = program.0,
+                    program = program.get(),
                     skipped,
                     "segmenter fell behind the trunk's timed ring; those samples are lost"
                 );
@@ -2615,7 +2615,7 @@ mod segmenter_tests {
         // `pump` drains the backlog cursor and publishes whatever segments
         // that produced — the production path.
         let mut events = Vec::new();
-        segmenter.pump(ProgramId(0), &trunk, &mut events, &NO_SIBLINGS);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut events, &NO_SIBLINGS);
         segmenter.flush();
 
         let last = trunk
@@ -2714,7 +2714,7 @@ mod segmenter_tests {
         segmenter.published_tracks = trunk.tracks();
         let mut events = Vec::new();
         segmenter.apply_track_change(
-            ProgramId(0),
+            ProgramId::new(0),
             &trunk,
             &mut events,
             &NO_SIBLINGS,
@@ -2779,7 +2779,7 @@ mod segmenter_tests {
         segmenter.published_tracks = trunk.tracks();
         let mut events = Vec::new();
         segmenter.apply_track_change(
-            ProgramId(0),
+            ProgramId::new(0),
             &trunk,
             &mut events,
             &NO_SIBLINGS,
@@ -2845,7 +2845,7 @@ mod segmenter_tests {
 
         writer.set_tracks(vec![data_track_spec(TrackId::new(2))]);
         let mut events = Vec::new();
-        segmenter.pump(ProgramId(0), &trunk, &mut events, &NO_SIBLINGS);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut events, &NO_SIBLINGS);
         assert!(matches!(segmenter.seg, AnySegmenter::Fmp4(_)));
         assert!(
             events
@@ -2868,7 +2868,7 @@ mod segmenter_tests {
         segmenter.published_tracks = trunk.tracks();
         let mut events = Vec::new();
         segmenter.apply_track_change(
-            ProgramId(0),
+            ProgramId::new(0),
             &trunk,
             &mut events,
             &NO_SIBLINGS,
@@ -2904,7 +2904,7 @@ mod segmenter_tests {
         writer.set_tracks(vec![changed.clone()]);
         assert_eq!(trunk.track_generation(), 2);
         let mut events = Vec::new();
-        segmenter.pump(ProgramId(0), &trunk, &mut events, &NO_SIBLINGS);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut events, &NO_SIBLINGS);
         assert!(
             events
                 .iter()
@@ -3048,7 +3048,7 @@ mod segmenter_tests {
         segmenter.published_tracks = trunk.tracks();
         let mut events = Vec::new();
         segmenter.apply_track_change(
-            ProgramId(0),
+            ProgramId::new(0),
             &trunk,
             &mut events,
             &NO_SIBLINGS,
@@ -3099,7 +3099,7 @@ mod segmenter_tests {
         segmenter.published_tracks = trunk.tracks();
         let mut events = Vec::new();
         segmenter.apply_track_change(
-            ProgramId(0),
+            ProgramId::new(0),
             &trunk,
             &mut events,
             &NO_SIBLINGS,
@@ -3146,7 +3146,7 @@ mod segmenter_tests {
         segmenter2.published_tracks = trunk2.tracks();
         let mut events2 = Vec::new();
         segmenter2.apply_track_change(
-            ProgramId(0),
+            ProgramId::new(0),
             &trunk2,
             &mut events2,
             &NO_SIBLINGS,
@@ -3562,7 +3562,7 @@ mod segmenter_tests {
                     .publish(TrackId::new(1), RetentionClass::Timed, sample);
                 let mut events = Vec::new();
                 self.segmenter
-                    .pump(ProgramId(0), &self.trunk, &mut events, &NO_SIBLINGS);
+                    .pump(ProgramId::new(0), &self.trunk, &mut events, &NO_SIBLINGS);
             }
         }
 
@@ -3758,7 +3758,8 @@ mod segmenter_tests {
                 sample_at(i, i.is_multiple_of(15)),
             );
         }
-        let (_, segments) = segmenter.pump(ProgramId(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
+        let (_, segments) =
+            segmenter.pump(ProgramId::new(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
         assert!(
             segments >= 1,
             "the segmenter must still cut with no siblings"
@@ -4328,7 +4329,7 @@ mod segmenter_tests {
                 RetentionClass::Timed,
                 sample_at(i, i.is_multiple_of(15)),
             );
-            segmenter.pump(ProgramId(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
+            segmenter.pump(ProgramId::new(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
         }
         segmenter.continue_after_reconnect(Duration::from_secs(5));
         for i in 60..150u32 {
@@ -4337,7 +4338,7 @@ mod segmenter_tests {
                 RetentionClass::Timed,
                 sample_at(i, i.is_multiple_of(15)),
             );
-            segmenter.pump(ProgramId(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
+            segmenter.pump(ProgramId::new(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
         }
         segmenter.flush();
 
@@ -4444,7 +4445,7 @@ mod segmenter_tests {
             );
             writer.publish(TrackId::new(2), RetentionClass::Timed, audio_sample(i));
         }
-        let totals = segmenter.pump(ProgramId(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
+        let totals = segmenter.pump(ProgramId::new(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
         assert_eq!(
             totals,
             (0, 3),
@@ -4466,7 +4467,7 @@ mod segmenter_tests {
                 sample_at(i, i.is_multiple_of(15)),
             );
         }
-        let first = segmenter.pump_batch(ProgramId(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
+        let first = segmenter.pump_batch(ProgramId::new(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
         assert!(segmenter.backlogged, "600 items exceed one 512-item batch");
         assert!(first.0 > 0, "the first batch produced fMP4 parts");
         assert!(first.1 > 1, "the first batch closed fMP4 segments");
@@ -4475,7 +4476,7 @@ mod segmenter_tests {
             first
         );
 
-        let second = segmenter.pump_batch(ProgramId(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
+        let second = segmenter.pump_batch(ProgramId::new(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
         assert!(!segmenter.backlogged, "the remainder fits one batch");
         assert_eq!(
             (segmenter.parts_produced(), segmenter.segments_produced()),
@@ -4496,7 +4497,7 @@ mod segmenter_tests {
                 sample_at(i, i.is_multiple_of(15)),
             );
         }
-        let totals = segmenter.pump(ProgramId(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
+        let totals = segmenter.pump(ProgramId::new(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
         assert!(totals.0 > 0 && totals.1 > 1);
         assert_eq!(
             totals,
@@ -4514,7 +4515,7 @@ mod segmenter_tests {
             segmenter.track_generation = generation;
             writer.publish(TrackId::new(1), RetentionClass::Timed, sample_at(0, true));
             let mut events = Vec::new();
-            segmenter.pump(ProgramId(0), &trunk, &mut events, &NO_SIBLINGS);
+            segmenter.pump(ProgramId::new(0), &trunk, &mut events, &NO_SIBLINGS);
             assert!(
                 !events.iter().any(|e| matches!(
                     e,
@@ -4532,7 +4533,7 @@ mod segmenter_tests {
         let mut segmenter = segmenter_for(&trunk, fmp4_config());
         writer.publish(TrackId::new(1), RetentionClass::Timed, sample_at(0, true));
         writer.publish(TrackId::new(1), RetentionClass::Timed, sample_at(1, false));
-        segmenter.pump(ProgramId(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
         assert!(segmenter.start_gate_open);
         assert_eq!(
             segmenter.start_gate_dropped, 0,
@@ -4554,7 +4555,7 @@ mod segmenter_tests {
         let mut segmenter = segmenter_for(&trunk, fmp4_config());
         writer.publish(TrackId::new(2), RetentionClass::Timed, sample_at(0, true));
         writer.publish(TrackId::new(1), RetentionClass::Timed, sample_at(0, true));
-        segmenter.pump(ProgramId(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
         assert!(segmenter.start_gate_open);
         assert_eq!(
             segmenter.start_gate_dropped, 1,
@@ -4579,7 +4580,7 @@ mod segmenter_tests {
             );
         }
         let mut events = Vec::new();
-        segmenter.pump(ProgramId(0), &trunk, &mut events, &NO_SIBLINGS);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut events, &NO_SIBLINGS);
 
         assert_eq!(segmenter.non_idr_ts_cuts(), 1);
         assert!(segmenter.idr_fallback_active);
@@ -4604,7 +4605,12 @@ mod segmenter_tests {
             RetentionClass::Timed,
             non_idr_sample_at(0, true),
         );
-        fmp4.pump(ProgramId(0), &fmp4_trunk, &mut Vec::new(), &NO_SIBLINGS);
+        fmp4.pump(
+            ProgramId::new(0),
+            &fmp4_trunk,
+            &mut Vec::new(),
+            &NO_SIBLINGS,
+        );
         assert!(
             fmp4.idr_hold.is_empty(),
             "an fMP4 route has no IDR wait, so nothing is held"
@@ -4626,7 +4632,7 @@ mod segmenter_tests {
             RetentionClass::Timed,
             non_idr_sample_at(0, true),
         );
-        ts.pump(ProgramId(0), &ts_trunk, &mut Vec::new(), &NO_SIBLINGS);
+        ts.pump(ProgramId::new(0), &ts_trunk, &mut Vec::new(), &NO_SIBLINGS);
         assert!(
             ts.idr_hold.is_empty(),
             "a never-fall-back route holds nothing for a replay it will not do"
@@ -4729,7 +4735,7 @@ mod segmenter_tests {
             ts_config().with_ts_cut_policy(transmux::SegmentCutPolicy::IdrOnly),
         );
         let mut events = Vec::new();
-        segmenter.idr_wait_ran_out(ProgramId(0), &mut events);
+        segmenter.idr_wait_ran_out(ProgramId::new(0), &mut events);
         assert_eq!(segmenter.non_idr_ts_cuts(), 1);
         assert!(segmenter.idr_fallback_active);
         assert!(matches!(
@@ -4740,7 +4746,7 @@ mod segmenter_tests {
             panic!("classic TS segmenter");
         };
         assert!(ts.idr_fallback_active(), "the TS segmenter fell back too");
-        segmenter.idr_wait_ran_out(ProgramId(0), &mut events);
+        segmenter.idr_wait_ran_out(ProgramId::new(0), &mut events);
         assert_eq!(segmenter.non_idr_ts_cuts(), 2);
 
         let (never_trunk, never_writer) = counted_trunk();
@@ -4755,14 +4761,14 @@ mod segmenter_tests {
                 })),
         );
         let mut events = Vec::new();
-        never.idr_wait_ran_out(ProgramId(0), &mut events);
+        never.idr_wait_ran_out(ProgramId::new(0), &mut events);
         assert_eq!(never.non_idr_ts_cuts(), 1);
         assert!(!never.idr_fallback_active, "never falls back");
         assert!(matches!(
             events.as_slice(),
             [SegmenterEvent::TsIdrMissing(TsHlsIdrStatus::Awaiting)]
         ));
-        never.idr_wait_ran_out(ProgramId(0), &mut events);
+        never.idr_wait_ran_out(ProgramId::new(0), &mut events);
         assert_eq!(never.non_idr_ts_cuts(), 2);
     }
 
@@ -4801,7 +4807,7 @@ mod segmenter_tests {
         segmenter.observe_captions(TrackId::new(1), &video, Some(0));
         let mut events = Vec::new();
         segmenter.observe_captions(TrackId::new(1), &video, Some(891_000));
-        segmenter.pump(ProgramId(0), &trunk, &mut events, &NO_SIBLINGS);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut events, &NO_SIBLINGS);
         assert!(!segmenter.captions_scan_complete);
         assert!(
             !events
@@ -4812,7 +4818,7 @@ mod segmenter_tests {
 
         segmenter.observe_captions(TrackId::new(1), &video, Some(900_000));
         assert!(segmenter.captions_scan_complete);
-        segmenter.pump(ProgramId(0), &trunk, &mut events, &NO_SIBLINGS);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut events, &NO_SIBLINGS);
         assert!(
             events.iter().any(|event| matches!(
                 event,
@@ -4822,7 +4828,7 @@ mod segmenter_tests {
         );
 
         segmenter.observe_captions(TrackId::new(1), &cc_data_caption_au(), Some(990_000));
-        segmenter.pump(ProgramId(0), &trunk, &mut events, &NO_SIBLINGS);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut events, &NO_SIBLINGS);
         assert!(
             events.iter().any(|event| matches!(
                 event,
@@ -4838,23 +4844,23 @@ mod segmenter_tests {
         writer.set_tracks(vec![track_spec(TrackId::new(1))]);
         let mut segmenter = segmenter_for(&trunk, fmp4_config());
         let mut events = Vec::new();
-        segmenter.publish_part_target(ProgramId(0), &mut events);
+        segmenter.publish_part_target(ProgramId::new(0), &mut events);
         assert!(matches!(
             events.as_slice(),
             [SegmenterEvent::PartTarget(target)] if *target == Duration::from_millis(250)
         ));
-        segmenter.publish_part_target(ProgramId(0), &mut events);
+        segmenter.publish_part_target(ProgramId::new(0), &mut events);
         assert_eq!(events.len(), 1, "an unchanged target is not republished");
 
         segmenter.part_target_published = Some(Duration::from_millis(1));
-        segmenter.publish_part_target(ProgramId(0), &mut events);
+        segmenter.publish_part_target(ProgramId::new(0), &mut events);
         assert_eq!(events.len(), 2, "a changed target is republished");
 
         let (ts_trunk, ts_writer) = counted_trunk();
         ts_writer.set_tracks(vec![track_spec(TrackId::new(1))]);
         let mut ts = segmenter_for(&ts_trunk, ts_config());
         let mut ts_events = Vec::new();
-        ts.publish_part_target(ProgramId(0), &mut ts_events);
+        ts.publish_part_target(ProgramId::new(0), &mut ts_events);
         assert!(ts_events.is_empty(), "classic TS has no part target");
     }
 
@@ -4890,7 +4896,7 @@ mod segmenter_tests {
         writer.set_tracks(vec![track_spec(TrackId::new(1))]);
         let mut segmenter = segmenter_for(&trunk, ts_config());
         writer.publish(TrackId::new(1), RetentionClass::Timed, sample_at(0, true));
-        segmenter.pump(ProgramId(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
         assert!(segmenter.start_gate_open);
 
         writer.set_tracks(vec![
@@ -4898,7 +4904,7 @@ mod segmenter_tests {
             aac_track_spec(TrackId::new(2)),
         ]);
         let mut events = Vec::new();
-        segmenter.pump(ProgramId(0), &trunk, &mut events, &NO_SIBLINGS);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut events, &NO_SIBLINGS);
         assert!(
             segmenter.start_gate_open,
             "classic TS adds the track in place, without rebuilding the segmenter"
@@ -4917,11 +4923,11 @@ mod segmenter_tests {
         writer.set_tracks(vec![track_spec(TrackId::new(1))]);
         let mut segmenter = segmenter_for(&trunk, ts_config());
         writer.publish(TrackId::new(1), RetentionClass::Timed, sample_at(0, true));
-        segmenter.pump(ProgramId(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
         assert!(segmenter.start_gate_open);
 
         writer.set_tracks(vec![track_spec(TrackId::new(1))]);
-        segmenter.pump(ProgramId(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
         assert!(
             !segmenter.start_gate_open,
             "an unchanged re-announce admits nothing, so it takes the rebuild path"
@@ -4938,7 +4944,7 @@ mod segmenter_tests {
             track_spec(TrackId::new(2)),
         ]);
         let mut events = Vec::new();
-        segmenter.pump(ProgramId(0), &trunk, &mut events, &NO_SIBLINGS);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut events, &NO_SIBLINGS);
         assert!(
             events
                 .iter()
@@ -4956,7 +4962,7 @@ mod segmenter_tests {
         let mut segmenter = segmenter_for(&trunk, fmp4_config());
         let mut cursor = trunk.subscribe_segments();
         let mut events = Vec::new();
-        segmenter.enter_gap(ProgramId(0), &trunk, &mut events, &NO_SIBLINGS);
+        segmenter.enter_gap(ProgramId::new(0), &trunk, &mut events, &NO_SIBLINGS);
         assert!(matches!(events[0], SegmenterEvent::TracksActive(false)));
         assert!(segmenter.gap.is_some());
         assert!(
@@ -4973,7 +4979,7 @@ mod segmenter_tests {
         }
         assert_eq!(gap_segments, 1, "exactly one gap segment is published");
 
-        segmenter.enter_gap(ProgramId(0), &trunk, &mut events, &NO_SIBLINGS);
+        segmenter.enter_gap(ProgramId::new(0), &trunk, &mut events, &NO_SIBLINGS);
         assert!(
             cursor.poll().is_none(),
             "a second gap must not publish another placeholder"
@@ -5006,7 +5012,7 @@ mod segmenter_tests {
             ProgramSegmenter::try_new_with_siblings(&trunk, config, &siblings);
         let mut segmenter = segmenter.expect("segmenter");
         let mut events = Vec::new();
-        segmenter.enter_gap(ProgramId(0), &trunk, &mut events, &siblings);
+        segmenter.enter_gap(ProgramId::new(0), &trunk, &mut events, &siblings);
         let seq = trunk
             .last_closed_segment()
             .expect("a gap segment was published");
@@ -5038,7 +5044,7 @@ mod segmenter_tests {
         let mut events = Vec::new();
         for _ in 0..TEST_LEADER_DURATION_HISTORY * 2 {
             segmenter.gap = None;
-            segmenter.enter_gap(ProgramId(0), &trunk, &mut events, &siblings);
+            segmenter.enter_gap(ProgramId::new(0), &trunk, &mut events, &siblings);
         }
         assert_eq!(
             segmenter.leader_durations.len(),
@@ -5096,7 +5102,7 @@ mod segmenter_tests {
             aac_track_spec(TrackId::new(2)),
             track_spec(TrackId::new(3)),
         ]);
-        segmenter.pump(ProgramId(0), &trunk, &mut Vec::new(), &siblings);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut Vec::new(), &siblings);
         assert_eq!(
             segmenter.followers.len(),
             1,
@@ -5114,7 +5120,7 @@ mod segmenter_tests {
                 sample_at(i, i.is_multiple_of(15)),
             );
         }
-        segmenter.pump(ProgramId(0), &trunk, &mut Vec::new(), &siblings);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut Vec::new(), &siblings);
         segmenter.flush();
 
         let mut carried_audio = 0;
@@ -5152,7 +5158,7 @@ mod segmenter_tests {
             teletext_data_track(TrackId::new(2)),
             track_spec(TrackId::new(3)),
         ]);
-        segmenter.pump(ProgramId(0), &trunk, &mut Vec::new(), &siblings);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut Vec::new(), &siblings);
         assert_eq!(segmenter.subtitle_followers.len(), 1);
 
         for i in 0..120u32 {
@@ -5162,7 +5168,7 @@ mod segmenter_tests {
                 sample_at(i, i.is_multiple_of(15)),
             );
         }
-        segmenter.pump(ProgramId(0), &trunk, &mut Vec::new(), &siblings);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut Vec::new(), &siblings);
         segmenter.flush();
 
         assert!(
@@ -5220,7 +5226,7 @@ mod segmenter_tests {
                 sample_at(i, i.is_multiple_of(15)),
             );
         }
-        segmenter.pump(ProgramId(0), &trunk, &mut Vec::new(), &siblings);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut Vec::new(), &siblings);
         segmenter.flush();
 
         let mut leader: Vec<(u32, Duration)> = Vec::new();
@@ -5383,7 +5389,7 @@ mod segmenter_tests {
                 sample_at(i, i.is_multiple_of(15)),
             );
         }
-        segmenter.pump(ProgramId(0), &trunk, &mut Vec::new(), &siblings);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut Vec::new(), &siblings);
         segmenter.flush();
 
         let mut carried_audio = 0;
@@ -5455,7 +5461,7 @@ mod segmenter_tests {
                 sample_at(i, i.is_multiple_of(15)),
             );
         }
-        segmenter.pump(ProgramId(0), &trunk, &mut Vec::new(), &siblings);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut Vec::new(), &siblings);
         segmenter.flush();
 
         let mut published = String::new();
@@ -5496,7 +5502,7 @@ mod segmenter_tests {
                 sample_at(i, i.is_multiple_of(15)),
             );
         }
-        segmenter.pump(ProgramId(0), &trunk, &mut Vec::new(), &siblings);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut Vec::new(), &siblings);
         segmenter.flush();
 
         assert!(
@@ -5520,7 +5526,7 @@ mod segmenter_gate_tests {
         for i in 0..4u32 {
             writer.publish(TrackId::new(1), RetentionClass::Timed, sample_at(i, i == 3));
         }
-        segmenter.pump(ProgramId(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
         assert_eq!(segmenter.start_gate_dropped, 3);
         assert_eq!(segmenter.start_gate_video_dropped, 3);
         assert!(segmenter.start_gate_open);
@@ -5556,10 +5562,10 @@ mod segmenter_gate_tests {
             // burst of 100 would evict the leading samples before the gate
             // ever saw them.
             if i % 16 == 15 {
-                segmenter.pump(ProgramId(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
+                segmenter.pump(ProgramId::new(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
             }
         }
-        segmenter.pump(ProgramId(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
         assert_eq!(segmenter.start_gate_dropped, 3);
         assert!(
             trunk.last_closed_segment().is_some(),
@@ -5583,10 +5589,10 @@ mod segmenter_gate_tests {
         for i in 0..total {
             writer.publish(TrackId::new(1), RetentionClass::Timed, sample_at(i, false));
             if i % 16 == 15 {
-                segmenter.pump(ProgramId(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
+                segmenter.pump(ProgramId::new(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
             }
         }
-        segmenter.pump(ProgramId(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
         assert!(segmenter.start_gate_open, "valve must open the gate");
         assert_eq!(
             segmenter.start_gate_video_dropped, TEST_START_GATE_MAX_VIDEO_DROPPED,
@@ -5601,7 +5607,7 @@ mod segmenter_gate_tests {
         for i in 0..4u32 {
             writer.publish(TrackId::new(1), RetentionClass::Timed, sample_at(i, true));
         }
-        segmenter.pump(ProgramId(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
         assert_eq!(segmenter.start_gate_dropped, 0);
         assert!(segmenter.start_gate_open);
     }
@@ -5630,7 +5636,7 @@ mod segmenter_gate_tests {
         for i in 0..4u32 {
             writer.publish(TrackId::new(2), RetentionClass::Timed, sample_at(i, false));
         }
-        segmenter.pump(ProgramId(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
         assert_eq!(segmenter.start_gate_dropped, 0);
     }
 
@@ -5658,7 +5664,7 @@ mod segmenter_gate_tests {
         writer.publish(TrackId::new(1), RetentionClass::Timed, sample_at(3, true));
         // audio after the sync is kept
         writer.publish(TrackId::new(2), RetentionClass::Timed, sample_at(4, false));
-        segmenter.pump(ProgramId(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
         assert_eq!(segmenter.start_gate_dropped, 6);
         assert_eq!(segmenter.start_gate_video_dropped, 3);
         assert!(segmenter.start_gate_open);
@@ -5716,7 +5722,7 @@ mod segmenter_gate_tests {
             let sample = marked_sample(i, i % 30 == 0, GEN2_MARK);
             writer.publish(TrackId::new(1), RetentionClass::Timed, sample);
         }
-        segmenter.pump(ProgramId(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
 
         let mut checked = 0;
         let mut saw = (false, false);
@@ -5761,7 +5767,7 @@ mod segmenter_gate_tests {
             RetentionClass::Timed,
             marked_sample(0, true, GEN1_MARK),
         );
-        segmenter.pump(ProgramId(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
         assert!(segmenter.start_gate_open);
 
         let mut changed = video.clone();
@@ -5777,7 +5783,7 @@ mod segmenter_gate_tests {
             RetentionClass::Timed,
             marked_sample(1, true, GEN2_MARK),
         );
-        segmenter.pump(ProgramId(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut Vec::new(), &NO_SIBLINGS);
         assert_eq!(
             segmenter.start_gate_dropped, 0,
             "audio must not be dropped by the video start gate after a video-only change"
@@ -5856,7 +5862,7 @@ mod transform_property_tests {
         ) -> transmux::Result<()> {
             if self.next == 0 {
                 self.pending.push_back(SessionEvent::NewProgram {
-                    program: ProgramId(0),
+                    program: ProgramId::new(0),
                     tracks: vec![self.spec.clone()],
                 });
             }
@@ -5864,7 +5870,7 @@ mod transform_property_tests {
                 return Ok(());
             }
             self.pending.push_back(SessionEvent::Sample {
-                program: ProgramId(0),
+                program: ProgramId::new(0),
                 track_id: self.spec.track_id,
                 retention: RetentionClass::Timed,
                 sample: sample_at(self.next, self.next.is_multiple_of(GOP)),
@@ -6036,7 +6042,7 @@ mod transform_property_tests {
             if !self.announced && chain.is_open() {
                 self.announced = true;
                 self.pending.push_back(SessionEvent::NewProgram {
-                    program: ProgramId(0),
+                    program: ProgramId::new(0),
                     tracks: chain.specs(),
                 });
             }
@@ -6047,14 +6053,14 @@ mod transform_property_tests {
                 match input {
                     MuxInput::Sample { track, sample } => {
                         self.pending.push_back(SessionEvent::Sample {
-                            program: ProgramId(0),
+                            program: ProgramId::new(0),
                             track_id: track,
                             retention: RetentionClass::Timed,
                             sample,
                         });
                     }
                     MuxInput::Track(spec) => self.pending.push_back(SessionEvent::TracksChanged {
-                        program: ProgramId(0),
+                        program: ProgramId::new(0),
                         tracks: vec![*spec],
                     }),
                     _ => {}
@@ -6132,7 +6138,7 @@ mod transform_property_tests {
         driver.finish();
 
         let trunk: Arc<Trunk> = driver
-            .trunk(ProgramId(0))
+            .trunk(ProgramId::new(0))
             .expect("the wrapped session announced its program")
             .clone();
         let tracks = trunk.tracks();
@@ -6146,7 +6152,7 @@ mod transform_property_tests {
         let mut segmenter: ProgramSegmenter =
             super::segmenter_tests::segmenter_for(&trunk, fmp4_config());
         let mut events = Vec::new();
-        segmenter.pump(ProgramId(0), &trunk, &mut events, &NO_SIBLINGS);
+        segmenter.pump(ProgramId::new(0), &trunk, &mut events, &NO_SIBLINGS);
         segmenter.flush();
         assert!(
             trunk.last_closed_segment().is_some(),

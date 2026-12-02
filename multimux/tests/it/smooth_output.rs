@@ -47,7 +47,7 @@ fn feed_via_segmenter(
     batches: Vec<Vec<(u32, Sample)>>,
 ) {
     feed_segments(store, specs.clone(), batches);
-    store.set_track_specs(media_plane::ProgramId(0), specs);
+    store.set_track_specs(media_plane::ProgramId::new(0), specs);
 }
 
 /// A route driven one segment at a time through a kept-alive
@@ -69,7 +69,7 @@ impl SlideRoute {
                 .with_window_segments(2),
         ));
         let specs = vec![video_track_spec()];
-        let program = media_plane::ProgramId(0);
+        let program = media_plane::ProgramId::new(0);
         store.publish_new_program(program);
         let seg = LlHlsSegmenter::with_part_target(
             specs.clone(),
@@ -91,7 +91,7 @@ impl SlideRoute {
     /// Push the frames of one more 4 s segment (a sync frame every
     /// `W13_SYNC_EVERY`) and publish whatever it closed.
     fn push_segment(&mut self) {
-        let program = media_plane::ProgramId(0);
+        let program = media_plane::ProgramId::new(0);
         // Push one frame past the segment boundary so the segmenter closes the
         // segment (the cut is triggered by the *next* sync frame).
         for _ in 0..=W13_SYNC_EVERY {
@@ -607,7 +607,7 @@ async fn w13_real_multitrack_per_chunk_timeline_is_exact() {
             .with_part_target(std::time::Duration::from_millis(u64::from(PART_TARGET_MS)))
             .with_window_segments(16),
     ));
-    let program = media_plane::ProgramId(0);
+    let program = media_plane::ProgramId::new(0);
     store.publish_new_program(program);
     let mut seg = LlHlsSegmenter::with_part_target(
         specs.clone(),
@@ -1125,7 +1125,7 @@ fn publish_route(specs: Vec<TrackSpec>) -> Arc<RouteHandle> {
         batches.push(batch);
     }
     feed_via_segmenter(&store, specs.clone(), batches);
-    store.set_track_specs(media_plane::ProgramId(0), specs);
+    store.set_track_specs(media_plane::ProgramId::new(0), specs);
     store
 }
 
@@ -1287,7 +1287,7 @@ async fn smooth_responses_carry_no_cache() {
             .with_window_segments(2),
     ));
     let specs = vec![video_track_spec()];
-    let program = media_plane::ProgramId(0);
+    let program = media_plane::ProgramId::new(0);
     store.publish_new_program(program);
     let mut seg = LlHlsSegmenter::with_part_target(
         specs.clone(),

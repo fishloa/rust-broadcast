@@ -118,7 +118,7 @@ fn build_real_trunk(pts_origin: i64, frames: u32) -> (Arc<RouteHandle>, Arc<Trun
     // segmenter below produces — otherwise its live-edge cursor starts after
     // the segments already written and serves them via the in-progress
     // (chunked) path instead of the resource path that injects emsg.
-    route.publish_program(ProgramId(0), Arc::clone(&trunk));
+    route.publish_program(ProgramId::new(0), Arc::clone(&trunk));
 
     let mut segmenter =
         ProgramSegmenter::try_new_with_siblings(&trunk, route.segmenter_config(), route.as_ref())
@@ -133,7 +133,7 @@ fn build_real_trunk(pts_origin: i64, frames: u32) -> (Arc<RouteHandle>, Arc<Trun
             sample_at(pts, i % SYNC_INTERVAL == 0),
         );
     }
-    multimux::source::segment::pump_segmenter(&mut segmenter, ProgramId(0), &trunk, &route);
+    multimux::source::segment::pump_segmenter(&mut segmenter, ProgramId::new(0), &trunk, &route);
     segmenter.flush();
     (Arc::new(route), trunk)
 }

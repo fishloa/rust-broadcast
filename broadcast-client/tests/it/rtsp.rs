@@ -1234,7 +1234,7 @@ fn late_callbacks_after_close_ignored() {
 fn unknown_connection_callbacks_ignored() {
     let mut host = playing();
     host.events();
-    let unknown = ConnId::new(host.conn.expect("live").0 + 100);
+    let unknown = ConnId::new(host.conn.expect("live").get() + 100);
     host.session.on_connected(unknown);
     host.session
         .on_data(unknown, &fixture().frames()[0], ts(host.now));

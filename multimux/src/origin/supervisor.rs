@@ -1489,7 +1489,7 @@ mod tests {
         let trunks = Arc::new(parking_lot::Mutex::new(Vec::new()));
         let recorded = trunks.clone();
         let attempt = move |route_handle: Arc<RouteHandle>| -> BoxedAttempt {
-            let trunk = route_handle.publish_new_program(ProgramId(0));
+            let trunk = route_handle.publish_new_program(ProgramId::new(0));
             recorded.lock().push(trunk);
             Box::pin(async move {
                 route_handle.set_health(HealthState::Live);
@@ -1516,7 +1516,8 @@ mod tests {
         handle.await.expect("supervisor did not panic");
         let trunks = trunks.lock();
         assert!(trunks.len() >= 3, "expected several reconnects");
-        let crate::route::ProgramResolution::Found(serving) = route.resolve_program(ProgramId(0))
+        let crate::route::ProgramResolution::Found(serving) =
+            route.resolve_program(ProgramId::new(0))
         else {
             panic!("program must be served");
         };

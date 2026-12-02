@@ -1234,7 +1234,7 @@ mod tests {
     async fn a_second_program_is_read_through_the_program_query() {
         let tmp = temp_dir();
         let route = Arc::new(mpts_route(&tmp, "mpts"));
-        let second = media_plane::ProgramId(1);
+        let second = media_plane::ProgramId::new(1);
         route.publish_new_service(SPTS_PROGRAM_ID, 0x0601);
         route.publish_new_service(second, 0x0602);
         route.set_init(SPTS_PROGRAM_ID, vec![0xAA; 4]);
@@ -1406,10 +1406,10 @@ mod tests {
         {
             let route = mpts_route(&tmp, "gone");
             route.publish_new_service(SPTS_PROGRAM_ID, 0x0601);
-            route.publish_new_service(media_plane::ProgramId(1), 0x0602);
-            route.set_init(media_plane::ProgramId(1), vec![0xBB; 4]);
+            route.publish_new_service(media_plane::ProgramId::new(1), 0x0602);
+            route.set_init(media_plane::ProgramId::new(1), vec![0xBB; 4]);
             route
-                .add_segment(media_plane::ProgramId(1), seg_bytes(1, 0x20))
+                .add_segment(media_plane::ProgramId::new(1), seg_bytes(1, 0x20))
                 .expect("add_segment");
             route.drain_dvr().await;
         }

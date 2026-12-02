@@ -167,7 +167,10 @@ mod tests {
                 .with_window_segments(4),
         )
         .with_subtitles(true);
-        route.publish_program(media_plane::ProgramId(0), std::sync::Arc::clone(&trunk));
+        route.publish_program(
+            media_plane::ProgramId::new(0),
+            std::sync::Arc::clone(&trunk),
+        );
         (route, trunk)
     }
 

@@ -1195,7 +1195,7 @@ mod tests {
             SessionEvent::Damage {
                 program, damage, ..
             } => {
-                assert_eq!(*program, Some(media_plane::ingress::ProgramId(0)));
+                assert_eq!(*program, Some(media_plane::ingress::ProgramId::new(0)));
                 assert_eq!(damage, &report);
             }
             other => panic!("expected Damage, got {other:?}"),

@@ -120,7 +120,7 @@ fn real_video_track_and_samples() -> (TrackSpec, Vec<Sample>) {
 /// `crate::origin::resource`'s chunked-transfer path reads from in
 /// production.
 async fn run_live_producer(store: Arc<RouteHandle>, spec: TrackSpec, samples: Vec<Sample>) {
-    let program = media_plane::ProgramId(0);
+    let program = media_plane::ProgramId::new(0);
     let track_id = spec.track_id;
     let movie_timescale = spec.timescale;
     let mut seg = LlHlsSegmenter::with_part_target(
@@ -168,7 +168,7 @@ async fn start_ll_dash_origin(
     // Issue #805 task 6: a `ProgramServing` bundle must exist before
     // `set_track_specs`/`set_init`/`add_part`/`add_segment` (here or in the
     // producer spawned afterward) can write into it -- publish first.
-    let program = media_plane::ProgramId(0);
+    let program = media_plane::ProgramId::new(0);
     store.publish_new_program(program);
     // The LL-DASH manifest handler 503s until track specs are known (issue
     // #663 P4.2) -- set it up front, before the producer's own real-time

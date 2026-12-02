@@ -118,7 +118,7 @@ async fn sample_trace(fixture: &str) -> String {
     let mut out = String::new();
     let trunk = route_handle.await_first_trunk().await;
     let specs = loop {
-        let specs = route_handle.track_specs(ProgramId(0));
+        let specs = route_handle.track_specs(ProgramId::new(0));
         if !specs.is_empty() {
             break specs;
         }
