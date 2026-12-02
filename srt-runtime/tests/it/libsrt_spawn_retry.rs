@@ -47,7 +47,6 @@ fn a_taken_port_is_retried_on_another_port_for_both_bind_paths() {
 }
 
 #[test]
-#[should_panic(expected = "for a reason other than a taken port")]
 fn an_exit_for_another_reason_is_not_retried() {
     skip_unless_tools!("srt-live-transmit" => "-version");
     let starts = std::cell::Cell::new(0);
@@ -65,7 +64,14 @@ fn an_exit_for_another_reason_is_not_retried() {
         1,
         "a failure that is not a bind is not retried"
     );
-    if let Err(panic) = result {
-        std::panic::resume_unwind(panic);
-    }
+    let panic = result.expect_err("an early exit that is not a bind failure fails the start");
+    let message = panic
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| panic.downcast_ref::<&str>().copied())
+        .unwrap_or_default();
+    assert!(
+        message.contains("for a reason other than a taken port"),
+        "{message}"
+    );
 }
