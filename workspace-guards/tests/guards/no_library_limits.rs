@@ -1,0 +1,763 @@
+//! Guard: a library crate chooses no limit, timeout, interval or retry count
+//! (`docs/API-CONVENTIONS.md`, "Every limit is the caller's").
+//!
+//! A number that bounds input-driven growth, or sets a timeout, an interval or a
+//! retry count, is either (i) a protocol-derived constant whose doc comment cites
+//! the specification, or (ii) the caller's, supplied through a `*Limits` /
+//! `*Timings` / `*Bounds` value built by an application. Scans the non-test
+//! source of every library crate in the table and fails on:
+//!
+//! 1. `impl Default` / `#[derive(Default)]` for a `*Limits`, `*Bounds`,
+//!    `*Timings`, `*Tuning` or `*Budget` type, and a `Default` impl of a
+//!    `*Config`/`*Policy`/`*Options` type whose body carries a numeric literal
+//!    other than `0`/`1`, a `Duration::from_*` or a `NonZero*::new(<literal>)`;
+//! 2. a `const`/`static` named `DEFAULT_*`, `MAX_*`, `*_MAX`, `*_LIMIT`,
+//!    `*_CAP`, `*_CAPACITY`, `*_TIMEOUT*`, `*_INTERVAL*`, `*_RETRIES`,
+//!    `*_ATTEMPTS` or `*_BUDGET` whose doc comment cites no specification;
+//! 3. `usize::MAX`/`u64::MAX`/`u32::MAX`/`NonZero*::MAX` used as a value other
+//!    than the saturating width conversion `try_from(..).unwrap_or(T::MAX)`;
+//! 4. an `Option` struct field named `max_*`/`*_limit`/`*_cap`/`*_timeout`, or
+//!    whose doc says unlimited, unbounded, no limit or forever (an optional
+//!    limit: `None` must not mean "no bound");
+//! 5. `.unwrap_or(<literal>)`, `.unwrap_or(Duration::from_*(..))` and a
+//!    `Duration::from_{secs,millis,micros,nanos}(<literal>)` outside a `const`
+//!    whose doc comment cites a specification.
+//!
+//! "Cites a specification" is [`cites_a_specification`]: a `private/specs` path,
+//! a `§`, an `RFC <n>`, or a named standards body with a number.
+//!
+//! Application code is out of scope: a whole crate in [`EXEMPT`], and in every
+//! crate `src/bin/`, `main.rs`, a `cli` module and the files a crate lists in its
+//! `app_paths`. Test code is skipped as in the other guards.
+//!
+//! **This is a lexical tripwire, not a proof.** A number reached through a
+//! renamed helper evades it; code review is the real control. Every `allow`
+//! entry is pinned to the exact trimmed source line, states why the hit is not a
+//! library-chosen limit (or names the issue that tracks the debt), and a stale
+//! entry (no longer flagged) fails: the list only shrinks.
+
+use workspace_guards::scan;
+
+pub struct Crate {
+    pub name: &'static str,
+    /// Path prefixes or file names under the crate that are application code
+    /// inside a library crate, each with its reason.
+    pub app_paths: &'static [(&'static str, &'static str)],
+    /// `(path relative to the crate, exact trimmed source line, reason)`.
+    pub allow: &'static [(&'static str, &'static str, &'static str)],
+}
+
+pub type Exemption = (&'static str, &'static str);
+
+pub const LIMIT_TYPE_SUFFIXES: &[&str] = &["Limits", "Bounds", "Timings", "Tuning", "Budget"];
+pub const CONFIG_TYPE_SUFFIXES: &[&str] = &["Config", "Policy", "Options"];
+const LIMIT_NAME_SUFFIXES: &[&str] = &[
+    "_LIMIT",
+    "_CAP",
+    "_CAPACITY",
+    "_RETRIES",
+    "_ATTEMPTS",
+    "_BUDGET",
+    "_MAX",
+];
+const LIMIT_NAME_INFIXES: &[&str] = &["_TIMEOUT", "_INTERVAL"];
+const NARROW_FIELD_TYPES: &[&str] = &["u8", "u16", "i8", "i16"];
+const FIELD_NAME_SUFFIXES: &[&str] = &["_BITS", "_BIT", "_SHIFT", "_MASK", "_OFFSET", "_DIVISOR"];
+const ERROR_REPORT_FIELDS: &[&str] = &["need:", "have:", "got:", "found:"];
+const MAX_CHAIN_LINES: usize = 3;
+const CONVERSION_CALLS: &[&str] = &["try_from", "checked_", "ring_offset", "try_into"];
+const UNLIMITED_WORDS: &[&str] = &["unlimited", "unbounded", "no limit", "forever"];
+const OPTIONAL_FIELD_SUFFIXES: &[&str] = &["_limit", "_cap", "_timeout"];
+const SENTINEL_TYPES: &[&str] = &[
+    "usize",
+    "u64",
+    "u32",
+    "NonZeroUsize",
+    "NonZeroU64",
+    "NonZeroU32",
+];
+const DURATION_CONSTRUCTORS: &[&str] = &[
+    "Duration::from_secs(",
+    "Duration::from_millis(",
+    "Duration::from_micros(",
+    "Duration::from_nanos(",
+];
+const STANDARDS_BODIES: &[&str] = &[
+    "ETSI", "DASH", "IOP", "ISO", "IEC", "ITU", "SCTE", "ANSI", "SMPTE", "ATSC", "VSF", "DVB",
+    "W3C", "CTA",
+];
+
+pub const KIND_DEFAULT: &str = "default";
+pub const KIND_CONST: &str = "const";
+pub const KIND_SENTINEL: &str = "max-sentinel";
+pub const KIND_OPTION: &str = "optional-limit";
+pub const KIND_LITERAL: &str = "literal";
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Hit {
+    pub line: usize,
+    pub kind: &'static str,
+    pub text: String,
+}
+
+/// Whether a doc/comment block names a specification the number comes from.
+pub fn cites_a_specification(doc: &str) -> bool {
+    if doc.contains("private/specs") || doc.contains('§') {
+        return true;
+    }
+    let words: Vec<&str> = doc
+        .split(|c: char| !(c.is_alphanumeric() || c == '/'))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let numbered = |i: usize| {
+        words[i + 1..]
+            .iter()
+            .take(4)
+            .any(|w| w.chars().any(|c| c.is_ascii_digit()))
+    };
+    words.iter().enumerate().any(|(i, w)| {
+        (*w == "RFC"
+            && words
+                .get(i + 1)
+                .is_some_and(|n| n.chars().all(|c| c.is_ascii_digit())))
+            || (STANDARDS_BODIES.contains(w) && numbered(i))
+    })
+}
+
+/// An attribute that compiles an item only for tests or the test-support feature.
+fn test_gated(attr: &str) -> bool {
+    scan::test_only_attribute(attr)
+        || scan::test_starting_attribute(attr)
+        || attr.contains("any(test")
+        || attr.contains("\"test-support\"")
+}
+
+struct Source {
+    docs: Vec<String>,
+    code: Vec<String>,
+    flat: String,
+    starts: Vec<usize>,
+}
+
+impl Source {
+    fn new(text: &str) -> Self {
+        let production = scan::without_attributed_items(text, test_gated);
+        let flat = scan::blank_comments_and_strings(&production);
+        let mut starts = vec![0];
+        starts.extend(flat.match_indices('\n').map(|(i, _)| i + 1));
+        Source {
+            docs: production.lines().map(str::to_string).collect(),
+            code: flat.lines().map(str::to_string).collect(),
+            flat,
+            starts,
+        }
+    }
+
+    fn line_of(&self, offset: usize) -> usize {
+        self.starts.partition_point(|s| *s <= offset)
+    }
+
+    fn doc_above(&self, line: usize) -> String {
+        let mut block = Vec::new();
+        let mut i = line - 1;
+        while i > 0 {
+            let t = self.docs[i - 1].trim();
+            if t.starts_with("//") || t.starts_with("#[") || t.starts_with("*") {
+                block.push(t);
+                i -= 1;
+            } else {
+                break;
+            }
+        }
+        block.join("\n")
+    }
+
+    fn body_after(&self, from: usize) -> Option<(usize, usize)> {
+        let open = from + self.flat[from..].find(['{', ';'])?;
+        if self.flat.as_bytes()[open] != b'{' {
+            return None;
+        }
+        let mut depth = 0usize;
+        for (i, b) in self.flat.as_bytes()[open..].iter().enumerate() {
+            match b {
+                b'{' => depth += 1,
+                b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some((open, open + i));
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+}
+
+fn ends_with_any(name: &str, suffixes: &[&str]) -> bool {
+    suffixes.iter().any(|s| name.ends_with(s))
+}
+
+fn ident_after<'a>(s: &'a str, keyword: &str) -> Option<&'a str> {
+    let at = s.find(keyword)? + keyword.len();
+    let rest = s[at..].trim_start();
+    let end = rest
+        .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .unwrap_or(rest.len());
+    (end > 0).then(|| &rest[..end])
+}
+
+fn body_has_policy_number(body: &str) -> bool {
+    crate::magic_numbers::has_numeric_literal(body)
+        || body.contains("Duration::from_")
+        || body.contains("NonZero")
+}
+
+fn detect_defaults(src: &Source, hits: &mut Vec<Hit>) {
+    for (i, line) in src.code.iter().enumerate() {
+        let t = line.trim();
+        if t.starts_with("#[derive(") && t.contains("Default") {
+            let item = src.code[i + 1..]
+                .iter()
+                .map(|l| l.trim())
+                .find(|l| !l.starts_with("#["));
+            if let Some(name) =
+                item.and_then(|l| ident_after(l, "struct ").or_else(|| ident_after(l, "enum ")))
+                && ends_with_any(name, LIMIT_TYPE_SUFFIXES)
+            {
+                hits.push(Hit {
+                    line: i + 1,
+                    kind: KIND_DEFAULT,
+                    text: format!("derive(Default) for {name}"),
+                });
+            }
+        }
+        let Some(at) = t.find("Default for ") else {
+            continue;
+        };
+        if !t.starts_with("impl") {
+            continue;
+        }
+        let name = ident_after(&t[at..], "Default for ").unwrap_or_default();
+        if ends_with_any(name, LIMIT_TYPE_SUFFIXES) {
+            hits.push(Hit {
+                line: i + 1,
+                kind: KIND_DEFAULT,
+                text: format!("impl Default for {name}"),
+            });
+        } else if ends_with_any(name, CONFIG_TYPE_SUFFIXES) {
+            let offset = src.starts[i] + line.find("Default for ").unwrap_or_default();
+            if let Some((open, close)) = src.body_after(offset)
+                && body_has_policy_number(&src.flat[open..close])
+            {
+                hits.push(Hit {
+                    line: i + 1,
+                    kind: KIND_DEFAULT,
+                    text: format!("impl Default for {name} supplies a number"),
+                });
+            }
+        }
+    }
+}
+
+fn limit_named(name: &str) -> bool {
+    name.starts_with("DEFAULT_")
+        || name.starts_with("MAX_")
+        || ends_with_any(name, LIMIT_NAME_SUFFIXES)
+        || LIMIT_NAME_INFIXES.iter().any(|i| name.contains(i))
+}
+
+fn item_text(src: &Source, line: usize) -> String {
+    let mut text = String::new();
+    for l in &src.code[line - 1..] {
+        text.push_str(l.trim());
+        text.push(' ');
+        if l.trim_end().ends_with(';') {
+            break;
+        }
+    }
+    text
+}
+
+fn declared_type_and_value(item: &str) -> (&str, &str) {
+    let Some((head, value)) = item.split_once('=') else {
+        return ("", "");
+    };
+    let ty = head.split_once(':').map_or("", |(_, t)| t.trim());
+    (ty, value)
+}
+
+fn is_text_or_array(ty: &str) -> bool {
+    ty.starts_with("&str")
+        || ty.starts_with("&'static str")
+        || ty.starts_with('[')
+        || ty.starts_with("&[")
+        || ty.starts_with("&'static [")
+}
+
+fn is_field_width_value(value: &str) -> bool {
+    let v = value.trim();
+    v.starts_with("0x")
+        || v.starts_with("u8::MAX")
+        || v.starts_with("u16::MAX")
+        || v.contains("<<")
+        || v.contains("_BITS")
+        || v.contains("::BITS")
+}
+
+fn is_narrow_field_type(ty: &str) -> bool {
+    NARROW_FIELD_TYPES.contains(&ty)
+}
+
+fn carries_a_number(value: &str) -> bool {
+    crate::magic_numbers::has_numeric_literal(value)
+        || value.contains("Duration::")
+        || value.contains("::MAX")
+}
+
+fn detect_consts(src: &Source, hits: &mut Vec<Hit>) {
+    for (i, line) in src.code.iter().enumerate() {
+        let Some(name) = crate::magic_numbers::const_name(line.trim()) else {
+            continue;
+        };
+        if !limit_named(name) || ends_with_any(name, FIELD_NAME_SUFFIXES) {
+            continue;
+        }
+        let item = item_text(src, i + 1);
+        let (ty, value) = declared_type_and_value(&item);
+        if is_text_or_array(ty)
+            || ty == "bool"
+            || is_narrow_field_type(ty)
+            || !carries_a_number(value)
+            || is_field_width_value(value)
+        {
+            continue;
+        }
+        if !cites_a_specification(&src.doc_above(i + 1)) {
+            hits.push(Hit {
+                line: i + 1,
+                kind: KIND_CONST,
+                text: src.docs[i].trim().to_string(),
+            });
+        }
+    }
+}
+
+const COMPARISONS: &[&str] = &["<=", ">=", "!=", "==", "<", ">"];
+
+fn is_width_idiom(src: &Source, line: usize, at: usize, len: usize) -> bool {
+    let code = &src.code[line];
+    let before = code[..at].trim_end();
+    let after = code[at + len..].trim_start();
+    before.ends_with("from(")
+        || after.starts_with("as ")
+        || COMPARISONS.iter().any(|c| before.ends_with(c))
+        || COMPARISONS.iter().any(|c| after.starts_with(c))
+        || ERROR_REPORT_FIELDS.iter().any(|f| before.ends_with(f))
+        || before.ends_with(".notify(")
+        || (is_fallback(before) && converts_nearby(src, line))
+}
+
+fn is_fallback(before: &str) -> bool {
+    before.ends_with(".unwrap_or(")
+        || before.ends_with(".map_or(")
+        || before.ends_with(".unwrap_or_else(|_| ")
+}
+
+fn converts_nearby(src: &Source, line: usize) -> bool {
+    src.code[line.saturating_sub(MAX_CHAIN_LINES)..=line]
+        .iter()
+        .any(|l| CONVERSION_CALLS.iter().any(|c| l.contains(c)))
+}
+
+fn detect_sentinels(src: &Source, hits: &mut Vec<Hit>) {
+    for (i, line) in src.code.iter().enumerate() {
+        for ty in SENTINEL_TYPES {
+            let needle = format!("{ty}::MAX");
+            for (at, _) in line.match_indices(&needle) {
+                let word =
+                    |b: Option<&u8>| b.is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_');
+                if word(line.as_bytes().get(at + needle.len()))
+                    || (at > 0 && word(line.as_bytes().get(at - 1)))
+                    || is_width_idiom(src, i, at, needle.len())
+                {
+                    continue;
+                }
+                hits.push(Hit {
+                    line: i + 1,
+                    kind: KIND_SENTINEL,
+                    text: src.docs[i].trim().to_string(),
+                });
+            }
+        }
+    }
+}
+
+fn detect_option_fields(src: &Source, hits: &mut Vec<Hit>) {
+    for (offset, _) in src.flat.match_indices("struct ") {
+        let Some((open, close)) = src.body_after(offset) else {
+            continue;
+        };
+        let first = src.line_of(open);
+        let last = src.line_of(close);
+        let mut depth = 0usize;
+        for no in first..=last {
+            let line = &src.code[no - 1];
+            let t = line.trim();
+            if depth == 1 || (no == first && t.contains('{')) {
+                let field = t.strip_prefix("pub ").unwrap_or(t);
+                let field = field
+                    .strip_prefix("pub(crate) ")
+                    .unwrap_or(field)
+                    .trim_start();
+                if let Some((name, ty)) = field.split_once(':')
+                    && ty.trim_start().starts_with("Option<")
+                    && name.chars().all(|c| c.is_alphanumeric() || c == '_')
+                {
+                    let doc = src.doc_above(no).to_lowercase();
+                    let named =
+                        name.starts_with("max_") || ends_with_any(name, OPTIONAL_FIELD_SUFFIXES);
+                    if named || UNLIMITED_WORDS.iter().any(|w| doc.contains(w)) {
+                        hits.push(Hit {
+                            line: no,
+                            kind: KIND_OPTION,
+                            text: src.docs[no - 1].trim().to_string(),
+                        });
+                    }
+                }
+            }
+            for c in line.chars() {
+                match c {
+                    '{' => depth += 1,
+                    '}' => depth = depth.saturating_sub(1),
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+fn in_cited_const(src: &Source, line: usize) -> bool {
+    for back in 0..=4 {
+        let Some(i) = (line - 1).checked_sub(back) else {
+            return false;
+        };
+        let t = src.code[i].trim();
+        if crate::magic_numbers::const_name(t).is_some() {
+            return cites_a_specification(&src.doc_above(i + 1));
+        }
+        if back > 0 && t.ends_with(';') {
+            return false;
+        }
+    }
+    false
+}
+
+fn literal_argument(code: &str, needle: &str) -> bool {
+    code.match_indices(needle).any(|(at, _)| {
+        let rest = &code[at + needle.len()..];
+        let arg = rest.split(')').next().unwrap_or_default();
+        crate::magic_numbers::has_numeric_literal(arg)
+    })
+}
+
+fn detect_literal_timings(src: &Source, hits: &mut Vec<Hit>) {
+    for (i, line) in src.code.iter().enumerate() {
+        let unwrap_literal = line.match_indices(".unwrap_or(").any(|(at, _)| {
+            let arg = line[at + ".unwrap_or(".len()..]
+                .split(')')
+                .next()
+                .unwrap_or_default()
+                .trim();
+            arg.starts_with(|c: char| c.is_ascii_digit())
+                && crate::magic_numbers::has_numeric_literal(arg)
+                || arg.starts_with("Duration::from_")
+        });
+        let duration_literal = DURATION_CONSTRUCTORS
+            .iter()
+            .any(|n| literal_argument(line, n));
+        if (unwrap_literal || duration_literal) && !in_cited_const(src, i + 1) {
+            hits.push(Hit {
+                line: i + 1,
+                kind: KIND_LITERAL,
+                text: src.docs[i].trim().to_string(),
+            });
+        }
+    }
+}
+
+pub fn detect(text: &str) -> Vec<Hit> {
+    let src = Source::new(text);
+    let mut hits = Vec::new();
+    detect_defaults(&src, &mut hits);
+    detect_consts(&src, &mut hits);
+    detect_sentinels(&src, &mut hits);
+    detect_option_fields(&src, &mut hits);
+    detect_literal_timings(&src, &mut hits);
+    hits.sort_by_key(|h| (h.line, h.kind));
+    hits.dedup();
+    hits
+}
+
+fn is_application_path(rel: &str, c: &Crate) -> bool {
+    let name = rel.rsplit('/').next().unwrap_or(rel);
+    rel.contains("/bin/")
+        || name == "main.rs"
+        || name == "cli.rs"
+        || rel.contains("/cli/")
+        || c.app_paths.iter().any(|(p, _)| rel.starts_with(p))
+}
+
+pub fn problems_in(c: &Crate, files: &[(String, String)]) -> Vec<String> {
+    let mut problems = Vec::new();
+    let mut used = vec![false; c.allow.len()];
+    for (rel, text) in files {
+        if crate::magic_numbers::is_test_file(rel) || is_application_path(rel, c) {
+            continue;
+        }
+        for hit in detect(text) {
+            let trimmed = hit.text.as_str();
+            let pinned = c
+                .allow
+                .iter()
+                .position(|(p, line, _)| *p == rel && *line == trimmed);
+            match pinned {
+                Some(i) => used[i] = true,
+                None => problems.push(format!(
+                    "{}: {rel}:{}: [{}] {trimmed}",
+                    c.name, hit.line, hit.kind
+                )),
+            }
+        }
+    }
+    for (i, u) in used.iter().enumerate() {
+        if !*u {
+            let (path, line, _) = c.allow[i];
+            problems.push(format!("{}: stale allowlist entry: {path}: {line}", c.name));
+        }
+    }
+    problems
+}
+
+#[test]
+fn library_crates_choose_no_limit() {
+    let mut problems = Vec::new();
+    for c in crate::no_library_limits_data::TABLE {
+        let files = workspace_guards::src_files(c.name);
+        assert!(!files.is_empty(), "{}: no source files under src/", c.name);
+        problems.extend(problems_in(c, &files));
+    }
+    assert!(
+        problems.is_empty(),
+        "library-chosen limit, timing or retry count (make it caller-supplied through a *Limits/*Timings/*Bounds value, cite the specification in the item's doc, or add a reasoned allowlist entry in no_library_limits_data.rs):\n{}",
+        problems.join("\n")
+    );
+}
+
+#[test]
+fn table_covers_every_workspace_member() {
+    let names: Vec<&str> = crate::no_library_limits_data::TABLE
+        .iter()
+        .map(|c| c.name)
+        .collect();
+    let exempt: Vec<&str> = crate::no_library_limits_data::EXEMPT
+        .iter()
+        .map(|(n, _)| *n)
+        .collect();
+    crate::common::assert_table_covers_members("no_library_limits", &names, &exempt);
+}
+
+#[test]
+fn exempt_and_allow_entries_are_reasoned() {
+    for (name, reason) in crate::no_library_limits_data::EXEMPT {
+        assert!(reason.len() > 20, "{name}: exempt reason too thin");
+    }
+    for c in crate::no_library_limits_data::TABLE {
+        for (path, line, reason) in c.allow {
+            assert!(
+                reason.len() > 20 && !line.is_empty(),
+                "{}: {path}: allowlist entry needs a pinned line and a reason",
+                c.name
+            );
+        }
+        for (path, reason) in c.app_paths {
+            assert!(
+                reason.len() > 20,
+                "{}: {path}: app path needs a reason",
+                c.name
+            );
+        }
+    }
+}
+
+fn kinds(src: &str) -> Vec<&'static str> {
+    detect(src).into_iter().map(|h| h.kind).collect()
+}
+
+#[test]
+fn detector_default_limits_type() {
+    assert_eq!(
+        kinds("impl Default for ChunkLimits {\n    fn default() -> Self { Self { a: x } }\n}\n"),
+        [KIND_DEFAULT]
+    );
+    assert_eq!(
+        kinds("#[derive(Clone, Default)]\npub struct PsLimits {\n    pub a: usize,\n}\n"),
+        [KIND_DEFAULT]
+    );
+    assert!(
+        kinds("#[derive(Clone, Default)]\npub struct Stats {\n    pub a: usize,\n}\n").is_empty()
+    );
+    assert!(
+        kinds("impl Default for Stats {\n    fn default() -> Self { Self { a: 0 } }\n}\n")
+            .is_empty()
+    );
+}
+
+#[test]
+fn detector_default_config_with_a_number() {
+    assert_eq!(
+        kinds(
+            "impl Default for LinkConfig {\n    fn default() -> Self {\n        Self { mtu: 1500 }\n    }\n}\n"
+        ),
+        [KIND_DEFAULT]
+    );
+    assert_eq!(
+        kinds(
+            "impl Default for LinkConfig {\n    fn default() -> Self {\n        Self { wait: Duration::from_secs(0) }\n    }\n}\n"
+        ),
+        [KIND_DEFAULT]
+    );
+    assert!(kinds("impl Default for LinkConfig {\n    fn default() -> Self {\n        Self { on: false, first: 1, none: 0 }\n    }\n}\n").is_empty());
+}
+
+#[test]
+fn detector_limit_named_const_needs_a_citation() {
+    assert_eq!(kinds("pub const MAX_QUEUE: usize = 64;\n"), [KIND_CONST]);
+    assert_eq!(
+        kinds("/// the default\npub const DEFAULT_WAIT: u64 = 5;\n"),
+        [KIND_CONST]
+    );
+    assert_eq!(kinds("const POLL_INTERVAL: u32 = 5;\n"), [KIND_CONST]);
+    assert!(
+        kinds("/// RFC 6265 §6.1: at least 50 cookies.\npub const MAX_COOKIES: usize = 50;\n")
+            .is_empty()
+    );
+    assert!(
+        kinds("/// See `private/specs-verified/x/y.md`.\nconst MAX_SECTION: usize = 4096;\n")
+            .is_empty()
+    );
+    assert!(kinds("pub const MAX_NAME: &str = \"max\";\n").is_empty());
+    assert!(kinds("pub const WINDOW: usize = 64;\n").is_empty());
+    assert!(
+        kinds("const FLAGS_MAX: u32 = 0x00FF_FFFF;\nconst ID_MAX: u64 = (1 << 6) - 1;\n")
+            .is_empty()
+    );
+    assert!(kinds("const MAX_MONTH: u8 = 12;\nconst GUARD_INTERVAL_SHIFT: u32 = 5;\n").is_empty());
+    assert!(kinds("const MAX_BODY_LEN: usize = u8::MAX as usize;\n").is_empty());
+    assert!(kinds("const DEFAULT_TRACK: u32 = 0;\nconst DEFAULT_ON: bool = true;\n").is_empty());
+    assert_eq!(kinds("const MAX_ROUTE: usize =\n    64;\n"), [KIND_CONST]);
+}
+
+#[test]
+fn detector_max_sentinel_but_not_a_saturating_conversion() {
+    assert_eq!(kinds("let cap = usize::MAX;\n"), [KIND_SENTINEL]);
+    assert_eq!(kinds("let cap = NonZeroU32::MAX;\n"), [KIND_SENTINEL]);
+    assert_eq!(kinds("let cap = NonZeroUsize::MAX;\n"), [KIND_SENTINEL]);
+    assert_eq!(kinds("f(u64::MAX);\n"), [KIND_SENTINEL]);
+    assert!(kinds("let n = u32::try_from(len).unwrap_or(u32::MAX);\n").is_empty());
+    assert!(kinds("let n = u32::try_from(len)\n    .ok()\n    .unwrap_or(u32::MAX);\n").is_empty());
+    assert!(kinds("Err(E::Short { need: usize::MAX, have })\n").is_empty());
+    assert!(kinds("self.data.notify(usize::MAX);\n").is_empty());
+    assert!(kinds("let m = i64::MAX;\n").is_empty());
+    assert!(kinds("let wide = u64::from(u32::MAX);\nlet big = n > u32::MAX as u64;\n").is_empty());
+    assert_eq!(kinds("Limits { samples: usize::MAX }\n"), [KIND_SENTINEL]);
+    assert_eq!(kinds("let n = r.unwrap_or(u64::MAX);\n"), [KIND_SENTINEL]);
+}
+
+#[test]
+fn detector_optional_limit_field() {
+    assert_eq!(
+        kinds("pub struct C {\n    pub max_loops: Option<u32>,\n}\n"),
+        [KIND_OPTION]
+    );
+    assert_eq!(
+        kinds("pub struct C {\n    /// None is unlimited.\n    pub window: Option<u32>,\n}\n"),
+        [KIND_OPTION]
+    );
+    assert!(
+        kinds("pub struct C {\n    pub name: Option<String>,\n    pub window: u32,\n}\n")
+            .is_empty()
+    );
+    assert!(kinds("fn f(max_loops: Option<u32>) {}\n").is_empty());
+}
+
+#[test]
+fn detector_literal_timing_outside_a_cited_const() {
+    assert_eq!(kinds("let t = Duration::from_secs(5);\n"), [KIND_LITERAL]);
+    assert_eq!(kinds("let n = x.unwrap_or(64);\n"), [KIND_LITERAL]);
+    assert_eq!(
+        kinds("let d = x.unwrap_or(Duration::from_millis(7));\n"),
+        [KIND_LITERAL]
+    );
+    assert!(
+        kinds(
+            "let t = Duration::from_secs(1);\nlet n = x.unwrap_or(0);\nlet m = x.unwrap_or(n);\n"
+        )
+        .is_empty()
+    );
+    assert!(kinds("/// RFC 2326 §12.37: default 60 s.\nconst SESSION: Duration = Duration::from_secs(60);\n").is_empty());
+    assert_eq!(
+        kinds("/// Our choice.\nconst SESSION: Duration = Duration::from_secs(60);\n"),
+        [KIND_LITERAL]
+    );
+    assert!(kinds("#[cfg(any(test, feature = \"test-support\"))]\npub mod support {\n    pub const MAX_RING: usize = 64;\n}\n").is_empty());
+    assert!(kinds("#[cfg(test)]\nmod tests {\n    fn f() { let t = Duration::from_secs(5); let c = usize::MAX; }\n}\n").is_empty());
+    assert!(
+        kinds("// Duration::from_secs(5) usize::MAX\nlet s = \"Duration::from_secs(5)\";\n")
+            .is_empty()
+    );
+}
+
+#[test]
+fn citation_recogniser() {
+    assert!(cites_a_specification("see private/specs/x.pdf"));
+    assert!(cites_a_specification("ETSI EN 300 468 table 5"));
+    assert!(cites_a_specification("RFC 8216"));
+    assert!(cites_a_specification("clause §4.3"));
+    assert!(!cites_a_specification("RFC compliant and ISO-ish"));
+    assert!(!cites_a_specification("a sensible default"));
+}
+
+#[test]
+fn allowlist_pin_and_stale_entry_are_enforced() {
+    let files = vec![(
+        "src/x.rs".to_string(),
+        "pub const MAX_QUEUE: usize = 64;\n".to_string(),
+    )];
+    let pinned = Crate {
+        name: "synthetic",
+        app_paths: &[],
+        allow: &[(
+            "src/x.rs",
+            "pub const MAX_QUEUE: usize = 64;",
+            "a reason that is long enough",
+        )],
+    };
+    assert!(problems_in(&pinned, &files).is_empty());
+    let stale = Crate {
+        name: "synthetic",
+        app_paths: &[],
+        allow: &[(
+            "src/x.rs",
+            "pub const MAX_OTHER: usize = 64;",
+            "a reason that is long enough",
+        )],
+    };
+    assert_eq!(problems_in(&stale, &files).len(), 2);
+    let app = Crate {
+        name: "synthetic",
+        app_paths: &[("src/x.rs", "application module inside a library")],
+        allow: &[],
+    };
+    assert!(problems_in(&app, &files).is_empty());
+}

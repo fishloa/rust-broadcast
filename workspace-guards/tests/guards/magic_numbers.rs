@@ -38,7 +38,7 @@ pub type Exemption = (&'static str, &'static str);
 
 /// The files a lexical numeric scan skips by name: a test-only file that holds
 /// no test `mod` declaration of its own.
-fn is_test_file(rel: &str) -> bool {
+pub fn is_test_file(rel: &str) -> bool {
     if rel.split('/').any(|seg| seg == "test" || seg == "tests") {
         return true;
     }
@@ -158,7 +158,7 @@ fn literal_span(line: &str) -> Option<(usize, usize)> {
     None
 }
 
-fn has_numeric_literal(line: &str) -> bool {
+pub fn has_numeric_literal(line: &str) -> bool {
     literal_span(line).is_some()
 }
 
@@ -236,7 +236,7 @@ fn value_named(name: &str) -> bool {
 }
 
 /// The name of the constant/static a line defines, if it is a definition.
-fn const_name(code: &str) -> Option<&str> {
+pub fn const_name(code: &str) -> Option<&str> {
     let mut rest = code;
     if let Some(after) = rest.strip_prefix("pub") {
         let first = after.as_bytes().first().copied();

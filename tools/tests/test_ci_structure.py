@@ -12,6 +12,8 @@ NIGHTLY = yaml.safe_load((REPO / ".github" / "workflows" / "nightly.yml").read_t
 JOBS = CI["jobs"]
 SKIP = "needs.changes.outputs.rust == 'true'"
 ALWAYS_ON = {"changes", "private-fixtures", "lint", "docs"}
+API_GATED = {"semver-checks"}
+API = "needs.changes.outputs.api == 'true'"
 # Each sharded lane reports under its old required-check name through one
 # aggregate job, which must run even after a shard failed (`always()`).
 AGGREGATES = {
@@ -39,7 +41,7 @@ def test_always_on_jobs_are_never_skipped():
 
 def test_every_other_job_skips_only_on_the_changes_gate():
     for job, spec in JOBS.items():
-        if job in ALWAYS_ON or job in AGGREGATES:
+        if job in ALWAYS_ON or job in AGGREGATES or job in API_GATED:
             continue
         assert spec.get("if") == SKIP, f"{job}: must skip exactly on the changes gate"
         assert "changes" in _needs(job), f"{job}: reads the changes output"
@@ -142,3 +144,14 @@ def test_bare_features_lane_is_split_by_the_script_with_one_offs_on_shard_zero()
     for step in spec["steps"]:
         if "run" in step and "check-bare-features" not in step["run"]:
             assert step.get("if") == "matrix.shard == 0", step.get("name")
+
+
+def test_semver_checks_is_api_gated_pinned_and_non_blocking_until_the_release():
+    spec = JOBS["semver-checks"]
+    assert spec.get("if") == API and "changes" in _needs("semver-checks")
+    assert spec.get("continue-on-error") is True, "post-release switch: delete this line"
+    assert JOBS["changes"]["outputs"]["api"] == "${{ steps.classify.outputs.api }}"
+    assert "tools/semver-check.sh --changed-from" in _runs("semver-checks")
+    pinned = [s for s in spec["steps"] if "install-action" in str(s.get("uses", ""))]
+    assert pinned and pinned[0]["with"]["tool"] == f"cargo-semver-checks@{spec['env']['SEMVER_CHECKS_VERSION']}"
+    assert "api=false" in _runs("changes"), "pushes to main do not run it"

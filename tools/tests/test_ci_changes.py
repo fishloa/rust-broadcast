@@ -38,3 +38,33 @@ def test_markdown_only_skips_rust(paths):
 )
 def test_anything_else_runs_rust(paths):
     assert ci_changes.rust_relevant(paths)
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        [],
+        ["dvb-si/src/lib.rs"],
+        ["transmux/src/cli/run.rs", "docs/a.md"],
+        ["dvb-si/Cargo.toml"],
+        ["Cargo.toml"],
+        ["examples/isobmff-private-format/src/lib.rs"],
+    ],
+)
+def test_api_relevant_paths(paths):
+    assert ci_changes.api_relevant(paths)
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        ["dvb-si/tests/it/main.rs"],
+        ["dvb-si/README.md", "docs/x.md"],
+        ["Cargo.lock"],
+        [".github/workflows/ci.yml"],
+        ["src/lib.rs"],
+        ["dvb-si/fixtures/src"],
+    ],
+)
+def test_other_paths_do_not_touch_the_api(paths):
+    assert not ci_changes.api_relevant(paths)
