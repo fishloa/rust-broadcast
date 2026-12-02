@@ -11,7 +11,8 @@ const fn dur(us: u64) -> Duration {
     Duration::from_micros(us)
 }
 use crate::support::Rng;
-use buffering_runtime::{BufferController, Clock27, Event, Hint, State};
+use broadcast_common::clock33::Clock27;
+use buffering_runtime::{BufferController, Event, Hint, State};
 use core::time::Duration;
 
 const fn us(v: u64) -> Duration {

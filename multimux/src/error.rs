@@ -204,12 +204,12 @@ pub enum MultimuxError {
     /// A route's DVR archive scan did not run to completion (runtime
     /// shutdown, or the scan panicked), so its segment numbering cannot
     /// continue above what the archive already holds.
-    #[error("archive scan: {0}")]
-    ArchiveScan(
+    #[error("archive scan: {reason}")]
+    #[non_exhaustive]
+    ArchiveScan {
         /// Why the scan task ended.
-        #[source]
-        tokio::task::JoinError,
-    ),
+        reason: String,
+    },
     /// A route's DVR archive root exists but could not be listed, so the
     /// sequence floors of its program archives are unknown.
     #[error("archive root {root} cannot be listed: {source}")]

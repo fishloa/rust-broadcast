@@ -6,10 +6,10 @@
 //! - `ask_release` (`9F 84 03`, Table 30) — header-only release request.
 
 use crate::error::{Error, Result};
-use crate::reserved::ReservedOnes;
 use crate::tag::{self, ApduTag};
 use crate::traits::ApduDef;
 use broadcast_core::len::need_in;
+use broadcast_core::reserved::ReservedOnes;
 use broadcast_core::{Parse, Serialize};
 use mpeg_ts::pid::Pid;
 

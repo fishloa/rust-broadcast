@@ -8,8 +8,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use broadcast_codec::{
     AudioFrame, AudioParameters, AudioSamples, ChannelLayout, CodecDescriptor, CodecError, CodecId,
     CodecParameters, CodecProvider, Decoder, DecoderDelay, DecoderTrim, Direction, Encoder,
-    EncoderConfig, Frame, Packet, ProviderInfo, Registry, SampleLayout, Timescale,
+    EncoderConfig, Frame, Packet, ProviderInfo, Registry, SampleLayout,
 };
+use broadcast_core::timescale::Timescale;
 
 const RATE: u32 = 48_000;
 

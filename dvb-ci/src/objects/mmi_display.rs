@@ -15,11 +15,11 @@
 //! - `download_reply` (`9F 88 17`, Table 45) — object_id + download_reply_id.
 
 use crate::error::{Error, Result};
-use crate::reserved::ReservedOnes;
 use crate::tag::{self, ApduTag};
 use crate::traits::ApduDef;
 use alloc::vec::Vec;
 use broadcast_core::len::need_in;
+use broadcast_core::reserved::ReservedOnes;
 use broadcast_core::{Parse, Serialize};
 
 /// `display_control_cmd` values (Table 34, p. 37).

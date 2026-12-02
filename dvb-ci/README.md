@@ -106,7 +106,7 @@ Two runnable examples ship with the crate (`cargo run -p dvb-ci --example <name>
 - **Preserved framing.** A CAM may code a length in a longer form than necessary
   (`82 00 09` for 9, captured on real hardware); `LengthForm` is kept on every
   object and re-emitted. Reserved bits a peer sent are kept in typed `reserved`
-  fields (`reserved::Reserved`), defaulting to the spec fill.
+  fields (`broadcast_core::reserved::Reserved`), defaulting to the spec fill.
 - **Typed PIDs.** Every 13-bit PID field is `mpeg_ts::pid::Pid`.
 - **Resource-scoped dispatch.** The extension resources reuse `0x9F80xx` tags, so
   they cannot join the global `AnyApdu`; dispatch is by resource id first.

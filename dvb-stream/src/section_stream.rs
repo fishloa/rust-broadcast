@@ -181,7 +181,7 @@ impl UdpSectionStream {
         let std_socket =
             crate::udp::bind_udp(bind_addr, &UdpOptions::new().with_join(join.clone()))?;
         Ok(Self::from_socket(
-            tokio::net::UdpSocket::from_std(std_socket.into())?,
+            tokio::net::UdpSocket::from_std(std_socket)?,
             gate_capacity,
         ))
     }

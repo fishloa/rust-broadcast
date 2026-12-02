@@ -36,7 +36,7 @@ fn transmux_rtp_medias_match_golden() {
     // The packetiser's payload types are the documented defaults for the
     // first video and first audio stream, which is what this session's `m=`
     // sections bind.
-    let medias: Vec<sdp_types::Media> = media
+    let medias: Vec<broadcast_common::sdp::SdpMedia> = media
         .tracks
         .iter()
         .map(|track| {
@@ -48,10 +48,9 @@ fn transmux_rtp_medias_match_golden() {
         })
         .collect();
     assert_eq!(medias.len(), media.tracks.len());
-    let origin = sdp_types::Origin::with_ip_addr(0, 0, std::net::Ipv4Addr::LOCALHOST);
-    let connection =
-        sdp_types::Connection::from_ip_addr(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
-    let sdp = rtsp_runtime::session_description("transmux RTP", origin, connection, medias)
+    let loopback = std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
+    let origin = rtsp_runtime::sdp::SessionOrigin::new(0, 0, loopback);
+    let sdp = rtsp_runtime::session_description("transmux RTP", &origin, loopback, &medias)
         .expect("render session");
     check("golden/rtsp/sdp-transmux-h264-aac.sdp", &sdp);
 }
@@ -67,27 +66,20 @@ fn multimux_rtsp_push_medias_match_golden() {
     assert_eq!(sdp, announce, "push body differs from rtsp-announce.sdp");
     let media = multimux::test_seam::push_media_for_test();
     assert_eq!(media.len(), 1, "one m= section for the whole TS");
-    assert_eq!(media[0].media, "video");
+    assert_eq!(media[0].media_type.as_str(), "video");
     assert_eq!(media[0].port, 0);
-    assert_eq!(media[0].proto, "RTP/AVP");
-    assert_eq!(media[0].fmt, MP2T_PT.to_string());
+    assert_eq!(media[0].protocol, "RTP/AVP");
+    assert_eq!(media[0].formats, MP2T_PT.to_string());
     check(
         "golden/rtsp/sdp-push-mp2t-media.sdp",
         &format!(
             "m={} {} {} {}\r\na=rtpmap:{MP2T_PT} MP2T/{RTP_CLOCK_HZ}\r\na=control:trackID=0\r\n",
-            media[0].media, media[0].port, media[0].proto, media[0].fmt
+            media[0].media_type, media[0].port, media[0].protocol, media[0].formats
         ),
     );
-    let origin = sdp_types::Origin::new(
-        "0",
-        0,
-        sdp_types::NetType::In,
-        sdp_types::AddrType::Ip4,
-        "0.0.0.0",
-    );
-    let connection =
-        sdp_types::Connection::new(sdp_types::NetType::In, sdp_types::AddrType::Ip4, "0.0.0.0");
-    let session = rtsp_runtime::session_description("multimux push", origin, connection, media)
+    let unspecified = std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED);
+    let origin = rtsp_runtime::sdp::SessionOrigin::new(0, 0, unspecified);
+    let session = rtsp_runtime::session_description("multimux push", &origin, unspecified, &media)
         .expect("render session");
     check("golden/rtsp/sdp-push-mp2t-session.sdp", &session);
 }

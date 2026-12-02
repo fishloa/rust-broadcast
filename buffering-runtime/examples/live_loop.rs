@@ -12,10 +12,11 @@
 
 use core::time::Duration;
 
+use broadcast_common::clock33::Clock27;
 use broadcast_common::clock33::PCR_WRAP_27MHZ;
 use buffering_runtime::{
-    BufferController, Clock27, ControllerConfig, Event, JitterConfig, PolicyConfig,
-    micros_as_duration, pts90k_to_clock27,
+    BufferController, ControllerConfig, Event, JitterConfig, PolicyConfig, micros_as_duration,
+    pts90k_to_clock27,
 };
 
 const TICK: Duration = Duration::from_millis(50); // recommended tick period

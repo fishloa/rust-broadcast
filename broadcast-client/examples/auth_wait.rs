@@ -1,6 +1,7 @@
 mod support;
 
-use broadcast_client::{Credentials, Session};
+use broadcast_auth::Credentials;
+use broadcast_client::Session;
 use url::Url;
 
 /// The examples' single clock instant as a [`Instant`] for the session boundary.

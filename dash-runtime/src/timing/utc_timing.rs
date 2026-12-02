@@ -13,7 +13,6 @@ use broadcast_dash::xs_datetime::{XsDateTime, parse_ntp_timestamp, parse_xs_date
 
 use super::TimingError;
 use broadcast_core::stage::Instant;
-use broadcast_net::http_date::date_to_epoch_us;
 
 /// 5.8.5.7: `urn:mpeg:dash:utc:ntp:2014`.
 pub const SCHEME_NTP: &str = "urn:mpeg:dash:utc:ntp:2014";
@@ -141,11 +140,11 @@ pub fn sample_from_body(
 /// # Errors
 /// [`TimingError`] when the header is not a date or the exchange is bad.
 pub fn sample_from_date_header(
-    date: headers::Date,
+    date: jiff::Timestamp,
     exchange: Exchange,
     max_rtt: Duration,
 ) -> Result<UtcSample, TimingError> {
-    let server = date_to_epoch_us(date)?
+    let server = date
         .saturating_add(DATE_HEADER_ROUNDING_TOLERANCE)
         .unwrap_or(jiff::Timestamp::MAX);
     sample_from_exchange(exchange, server, DATE_HEADER_ROUNDING_TOLERANCE, max_rtt)

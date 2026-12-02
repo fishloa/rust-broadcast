@@ -56,7 +56,7 @@ use std::time::Duration;
 use dvb_ci_runtime::{
     Driver, DriverBounds, HotPlug, MockCaDevice, Notification, StackBounds, TransportBounds,
 };
-use dvb_ci_runtime::dvb_ci::tpdu::tags;
+use dvb_ci::tpdu::tags;
 
 fn main() -> std::io::Result<()> {
     // Script a module that accepts the transport connection.
@@ -306,8 +306,7 @@ real CAM drops a second block sent before it answers the first — #337).
 
 ## Related crates
 
-Depends on [`dvb-ci`](https://crates.io/crates/dvb-ci) (wire codecs, re-exported
-as `dvb_ci_runtime::dvb_ci`), `dvb-si` (PMT / CAT inputs), `mpeg-ts` and
+Depends on [`dvb-ci`](https://crates.io/crates/dvb-ci) (wire codecs), `dvb-si` (PMT / CAT inputs), `mpeg-ts` and
 `broadcast-common`.
 
 ## MSRV and licence

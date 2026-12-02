@@ -23,8 +23,9 @@ use rustix::io::Errno;
 
 const O_NONBLOCK: i32 = OFlags::NONBLOCK.bits() as i32;
 
-use crate::dataplane::{CiDataDevice, PartialWrite, TS_PACKET_LEN};
+use crate::dataplane::{CiDataDevice, PartialWrite};
 use crate::device::{CaDevice, DeviceOpError, MAX_CA_FRAME, SlotInfo};
+use mpeg_ts::ts::TS_PACKET_SIZE;
 
 /// Poll a file descriptor for readability up to `timeout`.
 ///
@@ -103,7 +104,7 @@ fn write_whole_packets(
             Ok(k) => n += k,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                if n.is_multiple_of(TS_PACKET_LEN) {
+                if n.is_multiple_of(TS_PACKET_SIZE) {
                     // Device full at a packet boundary: nothing torn.
                     return Ok(n);
                 }
@@ -551,7 +552,7 @@ fn path_label(path: &Path) -> String {
 
 impl CiDataDevice for LinuxCiDataDevice {
     fn write(&mut self, ts: &[u8]) -> io::Result<()> {
-        if !ts.len().is_multiple_of(TS_PACKET_LEN) {
+        if !ts.len().is_multiple_of(TS_PACKET_SIZE) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "write not a multiple of 188 bytes",
@@ -561,7 +562,7 @@ impl CiDataDevice for LinuxCiDataDevice {
         let mut done = 0;
         let mut deadline = None;
         while done < ts.len() {
-            let end = ts.len().min(done + WRITE_CHUNK_PACKETS * TS_PACKET_LEN);
+            let end = ts.len().min(done + WRITE_CHUNK_PACKETS * TS_PACKET_SIZE);
             let torn_packet_timeout = self.timings.torn_packet_timeout;
             let n = write_whole_packets(self.write_file(), &ts[done..end], torn_packet_timeout)
                 .map_err(|e| {
@@ -604,7 +605,7 @@ impl CiDataDevice for LinuxCiDataDevice {
     }
 
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if !buf.len().is_multiple_of(TS_PACKET_LEN) {
+        if !buf.len().is_multiple_of(TS_PACKET_SIZE) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "read buffer not a multiple of 188 bytes",
@@ -701,7 +702,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let (tx_go, rx_go) = mpsc::channel::<()>();
         std::thread::spawn(move || {
-            let mut buf = [0u8; TS_PACKET_LEN];
+            let mut buf = [0u8; TS_PACKET_SIZE];
             let r0 = dev.read(&mut buf).map(|n| (n, buf));
             if tx.send(r0).is_err() {
                 return;
@@ -728,7 +729,7 @@ mod tests {
         let Ok(Ok((n0, _))) = first else {
             // The reader thread may be stuck in a blocking `read`; write a
             // byte so it can still unblock and exit, then fail.
-            let _ = writer.write_all(&[0u8; TS_PACKET_LEN]);
+            let _ = writer.write_all(&[0u8; TS_PACKET_SIZE]);
             panic!(
                 "empty-device read did not return promptly (blocked past 1s) — \
                  got {first:?}; this is the #1066 hang O_NONBLOCK fixes"
@@ -738,7 +739,7 @@ mod tests {
 
         // 2: write one full packet BEFORE letting the reader proceed, so
         // there is no race between the write and the second `read`.
-        let mut packet = [0xAAu8; TS_PACKET_LEN];
+        let mut packet = [0xAAu8; TS_PACKET_SIZE];
         packet[0] = 0x47; // MPEG-2 TS sync byte — realism only, not checked by read().
         writer.write_all(&packet).expect("write one packet");
         tx_go.send(()).expect("reader thread must still be alive");
@@ -747,7 +748,7 @@ mod tests {
             .recv_timeout(Duration::from_secs(1))
             .expect("reader thread must respond promptly")
             .expect("read must not error");
-        assert_eq!(n1, TS_PACKET_LEN, "must read exactly one packet's worth");
+        assert_eq!(n1, TS_PACKET_SIZE, "must read exactly one packet's worth");
         assert_eq!(
             &buf1[..n1],
             &packet[..],
@@ -766,8 +767,8 @@ mod tests {
     }
 
     /// A packet of recognisable bytes.
-    fn packet(fill: u8) -> [u8; TS_PACKET_LEN] {
-        let mut p = [fill; TS_PACKET_LEN];
+    fn packet(fill: u8) -> [u8; TS_PACKET_SIZE] {
+        let mut p = [fill; TS_PACKET_SIZE];
         p[0] = 0x47;
         p
     }
@@ -821,13 +822,13 @@ mod tests {
             || {},
             move || {
                 let mut got = Vec::new();
-                let mut buf = [0u8; TS_PACKET_LEN];
+                let mut buf = [0u8; TS_PACKET_SIZE];
                 loop {
                     let n = dev.read(&mut buf).expect("read");
                     if n == 0 {
                         break;
                     }
-                    assert_eq!(n, TS_PACKET_LEN);
+                    assert_eq!(n, TS_PACKET_SIZE);
                     got.push(buf);
                 }
                 // And once more on the now-empty device: still prompt, still 0.
@@ -864,7 +865,7 @@ mod tests {
 
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
-            let mut buf = [0u8; TS_PACKET_LEN];
+            let mut buf = [0u8; TS_PACKET_SIZE];
             let first = dev.read(&mut buf); // the written packet
             let _ = tx.send(first);
             let second = dev.read(&mut buf); // empty: a blocking fd sleeps here
@@ -872,7 +873,7 @@ mod tests {
         });
         assert_eq!(
             rx.recv_timeout(Duration::from_secs(2)).unwrap().unwrap(),
-            TS_PACKET_LEN
+            TS_PACKET_SIZE
         );
         assert!(
             rx.recv_timeout(Duration::from_millis(400)).is_err(),
@@ -895,8 +896,8 @@ mod tests {
         .expect("EINVAL on O_RDWR must fall back to the split open");
         assert!(matches!(dev.io, CiEndpoints::Split { .. }));
         dev.write(&packet(0xE5)).expect("write");
-        let mut buf = [0u8; TS_PACKET_LEN];
-        assert_eq!(dev.read(&mut buf).expect("read"), TS_PACKET_LEN);
+        let mut buf = [0u8; TS_PACKET_SIZE];
+        assert_eq!(dev.read(&mut buf).expect("read"), TS_PACKET_SIZE);
         assert_eq!(buf, packet(0xE5));
 
         // A wrapped EINVAL (what `open_path` produces) triggers it too.
@@ -1070,7 +1071,7 @@ mod tests {
         }
         let _ = std::fs::remove_file(&path);
         assert_eq!(
-            got.len() % TS_PACKET_LEN,
+            got.len() % TS_PACKET_SIZE,
             0,
             "write returned {res:?} after putting {} bytes (not whole packets) on the device",
             got.len()
@@ -1156,7 +1157,7 @@ mod tests {
             "poll returned before its timeout"
         );
 
-        writer.write_all(&[0x47; TS_PACKET_LEN]).unwrap();
+        writer.write_all(&[0x47; TS_PACKET_SIZE]).unwrap();
         let start = std::time::Instant::now();
         assert!(
             dev.poll(Duration::from_secs(5)).unwrap(),

@@ -8,6 +8,8 @@
 
 ### Breaking
 
+- `http_date::date_to_epoch_us` is deleted: it took a `headers::Date`, so a `headers` release was a release of this crate. `parse_http_date(&str)` is the one reader; the `http-date` feature no longer pulls in `headers` or `http`.
+
 - `backoff::RetryLimit` (`Forever` or `AtMost(NonZeroU32)`) replaces `ReconnectPolicy::max_attempts: Option<NonZeroU32>`: `ReconnectPolicy::new(backoff, limit)` and `doubling(initial, max, limit)` take it, `with_max_attempts` is `with_limit`, and the field is `limit`. With `serde` it is still spelled `max_attempts` (`null` or absent for `Forever`), so a config file reads as before.
 
 First release: the runtime foundation split out of `broadcast-common` (#4403). Each module keeps its history in git (moved with `git mv`).

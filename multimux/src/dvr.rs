@@ -785,7 +785,9 @@ where
 {
     tokio::task::spawn_blocking(scan)
         .await
-        .map_err(MultimuxError::ArchiveScan)
+        .map_err(|e| MultimuxError::ArchiveScan {
+            reason: e.to_string(),
+        })
 }
 
 #[cfg(test)]
@@ -813,7 +815,7 @@ mod tests {
     #[tokio::test]
     async fn a_failed_scan_is_an_error_not_a_zero_floor() {
         let result = floor_from_scan(|| -> SegmentSeq { panic!("scan failed") }).await;
-        assert!(matches!(result, Err(MultimuxError::ArchiveScan(_))));
+        assert!(matches!(result, Err(MultimuxError::ArchiveScan { .. })));
     }
 
     #[test]

@@ -247,7 +247,7 @@ impl SessionStep {
     pub(crate) fn open(
         url: &str,
         mut config: Config,
-        credentials: Option<broadcast_client::Credentials>,
+        credentials: Option<broadcast_auth::Credentials>,
         labels: SessionLabels,
         route_handle: std::sync::Arc<crate::route::RouteHandle>,
         feed_si: bool,

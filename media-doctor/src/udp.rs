@@ -61,7 +61,7 @@ pub fn join_on(interface: MulticastInterface) -> MulticastJoin {
 pub fn bind_udp(addr: SocketAddr, options: &UdpOptions) -> io::Result<UdpSocket> {
     let socket = dvb_stream::udp::bind_udp(addr, options)?;
     socket.set_nonblocking(false)?;
-    Ok(socket.into())
+    Ok(socket)
 }
 
 /// The kernel's actual `SO_RCVBUF` (Linux reports twice the request and caps

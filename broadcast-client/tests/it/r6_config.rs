@@ -1,6 +1,7 @@
-use broadcast_client::{Config, Error, Session, TimelineJumpConfig};
+use broadcast_client::{Config, Error, Session};
 use broadcast_core::stage::Instant;
 use buffering_runtime::micros_as_duration;
+use transmux::TimelineJumpConfig;
 use url::Url;
 
 /// The harness's microsecond clock as the session's `now`.

@@ -55,7 +55,7 @@ fn whep_player_direct_accept() {
     let req = player.offer(SDP_OFFER.to_vec()).unwrap();
     assert_eq!(req.method, http::Method::POST);
     assert_eq!(req.url.as_str(), ENDPOINT);
-    assert_eq!(req.content_type().unwrap().to_string(), "application/sdp");
+    assert_eq!(req.content_type().unwrap(), "application/sdp");
     assert_eq!(req.body, SDP_OFFER);
     assert_eq!(*player.state(), player::State::OfferSent);
 
@@ -114,7 +114,7 @@ fn whep_player_counter_offer_flow() {
     let req = player.answer_counter_offer(SDP_ANSWER.to_vec()).unwrap();
     assert_eq!(req.method, http::Method::PATCH);
     assert_eq!(req.url.as_str(), SESSION);
-    assert_eq!(req.content_type().unwrap().to_string(), "application/sdp");
+    assert_eq!(req.content_type().unwrap(), "application/sdp");
     assert_eq!(req.body, SDP_ANSWER);
 
     // 3. on_response(204) — CounterOffered -> Established
@@ -171,7 +171,7 @@ fn whep_player_trickle_ice_and_terminate() {
     assert_eq!(req.method, http::Method::PATCH);
     assert_eq!(req.url.as_str(), SESSION);
     assert_eq!(
-        req.content_type().unwrap().to_string(),
+        req.content_type().unwrap(),
         "application/trickle-ice-sdpfrag"
     );
     let if_match = req.headers.get("If-Match").map(|v| v.to_str().unwrap());

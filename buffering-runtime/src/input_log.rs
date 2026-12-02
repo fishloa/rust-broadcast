@@ -36,7 +36,8 @@ use crate::controller::BufferController;
 use crate::error::Error;
 use crate::events::{Event, Hint};
 use crate::stall_memory::StallMemorySnapshot;
-use crate::time::{Clock27, duration_between, instant_micros, micros_as_duration};
+use crate::time::{duration_between, instant_micros, micros_as_duration};
+use broadcast_common::clock33::Clock27;
 
 const KIND_CHUNK: &str = "chunk";
 const KIND_MEDIA: &str = "media";
@@ -706,9 +707,9 @@ mod tests {
     use super::{Input, InputLogError, Reason};
     use crate::error::{ConfigField, Error};
     use crate::events::Hint;
-    use crate::time::Clock27;
     use alloc::format;
     use alloc::string::String;
+    use broadcast_common::clock33::Clock27;
     use core::time::Duration;
 
     fn zero() -> Clock27 {

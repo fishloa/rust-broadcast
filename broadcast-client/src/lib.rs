@@ -28,23 +28,16 @@ mod test_support;
 pub(crate) mod tshttp;
 pub mod udp;
 
-pub use broadcast_auth::Credentials;
-pub use buffering_runtime::Hint as BufferHint;
-pub use buffering_runtime::input_log::{Input as BufferInput, InputLog};
-pub use dash_runtime::client::config::{DashBounds, DashClockPolicy, DashConfig, DashTimings};
-pub use dash_runtime::timing::clock::ClockSource;
 pub use error::{ConfigField, Error, TransportError};
 pub use events::{
-    AUDIO_TRACK_ID_OFFSET, Action, AttemptFailure, AvSync, BufferEvent, BufferStats, Config,
-    ErrorKind, Event, MAX_SERVER_REFUSED_REASON_BYTES, PauseReason, ReadAhead, RequestPhase,
-    ResumeMode, SourceKind, Status, StreamKind,
+    AUDIO_TRACK_ID_OFFSET, Action, AttemptFailure, BufferEvent, BufferStats, Config, ErrorKind,
+    Event, MAX_SERVER_REFUSED_REASON_BYTES, PauseReason, ReadAhead, RequestPhase, ResumeMode,
+    SourceKind, Status, StreamKind,
 };
 pub use identity::{ClientIdentity, ClientIdentityScope};
 pub use playout::PlayoutConfig;
 pub use session::Session;
 pub use srt::{SrtCallerConfig, SrtEncryption, SrtEntropySeed, SrtKeyLength};
-pub use transmux::TimelineJumpConfig;
-pub use transmux::{DisplayInfo, Sample, TrackId, TrackSpec};
 pub use tshttp::StarveKind;
 pub use tshttp::TsHttpConfig;
 pub use udp::{DatagramStats, UdpConfig, UdpMode};

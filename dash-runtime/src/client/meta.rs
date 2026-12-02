@@ -2,7 +2,6 @@
 //! measured on its own monotonic clock and the headers the client reads.
 
 use broadcast_core::stage::Instant;
-use headers::{Date, ETag, LastModified};
 
 /// An MPD response as the caller observed it.
 ///
@@ -19,11 +18,11 @@ pub struct ResponseMeta<'a> {
     /// Monotonic instant the first response byte arrived.
     pub received: Instant,
     /// The `Date` header.
-    pub date: Option<Date>,
-    /// The `ETag` header.
-    pub etag: Option<ETag>,
-    /// The `Last-Modified` header.
-    pub last_modified: Option<LastModified>,
+    pub date: Option<jiff::Timestamp>,
+    /// The `ETag` header's value, quotes included.
+    pub etag: Option<String>,
+    /// The `Last-Modified` header's value as sent.
+    pub last_modified: Option<String>,
     /// The URL the response came from after redirects, when it differs from
     /// the URL requested.
     pub final_url: Option<&'a str>,
@@ -51,22 +50,22 @@ impl<'a> ResponseMeta<'a> {
 
     /// Set the `Date` header.
     #[must_use]
-    pub fn with_date(mut self, date: Date) -> Self {
+    pub fn with_date(mut self, date: jiff::Timestamp) -> Self {
         self.date = Some(date);
         self
     }
 
     /// Set the `ETag` header.
     #[must_use]
-    pub fn with_etag(mut self, etag: ETag) -> Self {
-        self.etag = Some(etag);
+    pub fn with_etag(mut self, etag: impl Into<String>) -> Self {
+        self.etag = Some(etag.into());
         self
     }
 
     /// Set the `Last-Modified` header.
     #[must_use]
-    pub fn with_last_modified(mut self, last_modified: LastModified) -> Self {
-        self.last_modified = Some(last_modified);
+    pub fn with_last_modified(mut self, last_modified: impl Into<String>) -> Self {
+        self.last_modified = Some(last_modified.into());
         self
     }
 
@@ -87,7 +86,7 @@ pub struct UtcResponse<'a> {
     /// Monotonic instant the first response byte arrived.
     pub received: Instant,
     /// The `Date` header (the time of an `http-head` exchange).
-    pub date: Option<Date>,
+    pub date: Option<jiff::Timestamp>,
     /// The body, empty for a `HEAD`.
     pub body: &'a [u8],
 }
@@ -106,7 +105,7 @@ impl<'a> UtcResponse<'a> {
 
     /// Set the `Date` header.
     #[must_use]
-    pub fn with_date(mut self, date: Date) -> Self {
+    pub fn with_date(mut self, date: jiff::Timestamp) -> Self {
         self.date = Some(date);
         self
     }

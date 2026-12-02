@@ -3,9 +3,9 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
+use broadcast_common::sdp::SdpMedia;
 use broadcast_core::timescale::Timescale;
 use rtsp_runtime::PlayPlan;
-use sdp_types::Media;
 use transmux::pipeline::CodecConfig;
 use transmux::rtp::RtpMediaKind;
 use transmux::{SdpTrack, TrackId, first_encoding_name, is_played_encoding, sdp_track};
@@ -138,11 +138,11 @@ struct Candidate {
     track: SdpTrack,
 }
 
-fn skipped_media(media_index: usize, media: &Media) -> SkippedMedia {
+fn skipped_media(media_index: usize, media: &SdpMedia) -> SkippedMedia {
     let codec = first_encoding_name(media).map(str::to_string);
     let codec_unsupported = codec
         .as_deref()
-        .is_some_and(|name| !is_played_encoding(&media.media, name));
+        .is_some_and(|name| !is_played_encoding(media.media_type.as_str(), name));
     SkippedMedia {
         media_index,
         codec,
@@ -207,9 +207,10 @@ mod golden {
         }
         let request_url = url::Url::parse("rtsp://cam.test/live/").unwrap();
         for (name, body) in test_fixtures::sdp_track_fixtures() {
-            let media_count = sdp_types::Session::parse(&body)
-                .map(|s| s.medias.len())
-                .unwrap_or(0);
+            let media_count = std::str::from_utf8(&body)
+                .ok()
+                .and_then(|text| rtsp_runtime::sdp::SdpDescription::parse(text).ok())
+                .map_or(0, |description| description.medias.len());
             let mut skipped_indices = std::collections::BTreeSet::new();
             let got = match parse_tracks(
                 &body,

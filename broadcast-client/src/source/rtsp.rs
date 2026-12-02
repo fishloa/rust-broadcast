@@ -14,7 +14,8 @@ use core::time::Duration;
 use crate::ConnId;
 use crate::tshttp::StarveKind;
 use crate::tshttp::TsHttpConfig as TsConfig;
-use rtsp_runtime::{ClientEvent, ClientSession, Credentials, Method, PlayPlan, StatusCode};
+use broadcast_auth::Credentials;
+use rtsp_runtime::{ClientEvent, ClientSession, Method, PlayPlan, StatusCode};
 use transmux::{
     AlignOut, CodecConfig, RtpLossEvent, RtpStreamDepacketiser, RtpStreamLimits, RtpStreamTrack,
     Sample, TrackAligner, TrackId,
@@ -1435,7 +1436,7 @@ mod tests {
     fn placeholder_avc() -> CodecConfig {
         let text = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n\
                     m=video 0 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n";
-        let session = sdp_types::Session::parse(text.as_bytes()).expect("sdp");
+        let session = rtsp_runtime::sdp::SdpDescription::parse(text).expect("sdp");
         transmux::sdp_track(&session.medias[0])
             .expect("a placeholder track")
             .config

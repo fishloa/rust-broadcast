@@ -84,7 +84,27 @@ Binding for every public API in the workspace. New code follows them; a lane tha
 - Callers decide on variants, never on message text.
 - No panics reachable from input; no panicking twin beside a fallible function; constructors validate and return `Result`.
 
+## Third-party types in a public API
+
+A publishable crate's public API (signatures, public fields, trait bounds, associated types, error variant payloads, `pub use`) names no type from a third-party crate, because that crate's next breaking release would force a breaking release of ours and of every crate that re-exposes it. Pre-1.0 dependencies (`rtsp-types`, `sdp-types`, `quick-xml`, `headers`, `rustls`) are the worst. Wrap the type (`broadcast_common::sdp::SdpMedia`, `rtsp_runtime::{Method, StatusCode}`) or take a plain value (`jiff::Timestamp`, `&str`), and use the library inside; an error keeps the library's error as a `dyn Error` source or its message, never as a payload type. A crate also does not re-export a sibling's type (`pub use other_crate::X`): callers import it from the owner. A `pub use` of a sibling stays only as a documented facade, recorded in the guard table with its reason.
+
+The exceptions, each with its reason, are the `GLOBAL_EXCEPTIONS` of `workspace-guards/tests/guards/foreign_types_data.rs`:
+
+| crate | why it may appear |
+|---|---|
+| `std`, `core`, `alloc` | the language's own types |
+| `serde` | `Serialize`/`Deserialize` behind the `serde` feature; 1.x |
+| `bytes` | `Bytes` is the suite's one shared payload type (`transmux::Sample::data` and the rings built on it); 1.x |
+| `jiff` | wall-clock instants and spans, as the Time section names; 1.x |
+| `url` | `url::Url` and its parse error, as the Types section names; 2.x |
+| `http` | `Method`, `StatusCode` and `HeaderMap`, as the Types section names; 1.x |
+| `tokio` | the explicitly async adapter APIs are about tokio's types; 1.x |
+| `thiserror` | a derive macro; its name never appears in a signature |
+
+A per-crate entry in the same file is a reasoned exception for one dependency in one crate (an adapter whose purpose is the dependency, such as `dvb-stream`'s `futures_core::Stream`); the open ones name the audit item that removes them, and a stale entry fails the guard.
+
 ## Surface
+
 
 - Public enums/structs that can grow are `#[non_exhaustive]`; spec enums carry `name()` + `impl_spec_display!`.
 - `pub` only what consumers need; no re-export aliases for removed names (delete, don't deprecate).

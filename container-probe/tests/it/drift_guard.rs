@@ -54,7 +54,7 @@ fn upstream_mpeg_ts_still_declares_the_expected_values() {
 /// u32 = 0x0000_01BA;`) and does not re-export it, so it cannot be referenced
 /// from here. The nearest public constant is the 3-byte
 /// `packet_start_code_prefix` that opens every pack/system/PSM start code
-/// (`00 00 01`), exported as `mpeg_ps::PACKET_START_CODE_PREFIX`; the `BA`
+/// (`00 00 01`), exported as `mpeg_pes::PACKET_START_CODE_PREFIX`; the `BA`
 /// suffix turning it into the pack start code is pinned by the citation above.
 /// That is the best indirect guard available without a `pub(crate)` widening.
 #[test]
@@ -62,9 +62,9 @@ fn ps_pack_start_code_prefix_matches_mpeg_ps() {
     // This crate's MpegPs prober matches `00 00 01 BA`; the prefix is the
     // public `packet_start_code_prefix` (cited `container-probe/src/mpegps.rs`).
     assert_eq!(
-        mpeg_ps::PACKET_START_CODE_PREFIX,
+        mpeg_pes::PACKET_START_CODE_PREFIX,
         [0x00, 0x00, 0x01],
-        "MPEG-PS pack start-code prefix must match mpeg_ps::PACKET_START_CODE_PREFIX"
+        "MPEG-PS pack start-code prefix must match mpeg_pes::PACKET_START_CODE_PREFIX"
     );
 }
 

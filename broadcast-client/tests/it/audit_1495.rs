@@ -3,7 +3,8 @@ use url::Url;
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 
-use broadcast_client::{Action, Config, ConnId, Credentials, ErrorKind, Event, Session, Status};
+use broadcast_auth::Credentials;
+use broadcast_client::{Action, Config, ConnId, ErrorKind, Event, Session, Status};
 use broadcast_core::stage::Instant;
 
 /// The harness's microsecond clock as the session's `now`.

@@ -8,6 +8,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+
+- The `auth` module and the `Authenticator`/`Credentials`/`RequestContext` re-exports of `broadcast-auth` are deleted: import them from `broadcast_auth`.
+- No `sdp-types` type is in the public API: `sdp::session_description` takes a `sdp::SessionOrigin`, the connection address and `&[broadcast_common::sdp::SdpMedia]`; `sdp::MediaDescription` is deleted (build a `SdpMedia`); `PlayPlan::from_describe_selecting`'s closure receives a `&SdpMedia`; `sdp::SdpDescription::parse` reads a session description into its attributes and media sections.
+
+- `Method` and `StatusCode` are this crate's own enums (the RFC 2326 names, with an `Extension` catch-all, `name()` and `Display`) instead of a re-export of `rtsp_types`'; `Method::as_str` gives the request-line token and `StatusCode::code`/`from_code` the number. A match on the old variants keeps its names.
+- `Error::MessageWrite`, `Error::Tls`, `Error::TlsConfig` and `MessageParseError::Codec` carry no third-party error type: the writer's, TLS library's or codec's error is a boxed `dyn Error` source (or, for the codec, its message), so a release of `rtsp-types` or `rustls` is not a release of this crate. All four are `#[non_exhaustive]` struct variants.
 - `PlayPlan::from_describe` and `AsyncRtspClient::start_play` take `max_setups` (the number of media sections set up), which `from_describe` used to fill with `usize::MAX`.
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403). The `broadcast-common` dependency is removed; `Timeouts::default()` is gone, so callers pass `Timeouts::new(..)`.
 - The session bounds are the caller's (#4389, #4427): `RtspLimits` (head, message and inbound bytes, pending requests, session warnings, keepalive floor, pending media frames, drain items, auth retries, challenges read) is a required field of `RtspClientConfig::new(limits)`, `RtspServerConfig::new(limits, timeouts)` and, through the session, `RtspClientIoConfig::new(session, timeouts)`. `RtspClientConfig`, `RtspServerConfig`, `RtspClientIoConfig` and `ClientSession` have no `Default`; `MAX_INBOUND_BYTES`, `MAX_PENDING_REQUESTS`, `MAX_SESSION_WARNINGS`, `MIN_KEEPALIVE_INTERVAL` and `MAX_TRACKS` are deleted. `RtspLimits::validate` refuses a zero bound as `Error::InvalidLimits`; `ClientSession::set_credentials` and `ClientSession::limits` are added. The stale-challenge reader is `broadcast_auth::is_stale_challenge`.
@@ -371,7 +377,7 @@ clients you do not control.
 
 ### Changed
 - **Internal:** `auth` now delegates to the new shared [`broadcast-auth`](../broadcast-auth)
-  crate instead of wrapping `http-auth` directly. `rtsp_runtime::Credentials`/
+  crate instead of wrapping `http-auth` directly. `broadcast_auth::Credentials`/
   `Authenticator` are re-exported unchanged (same `Credentials::new(user, pass)`
   API, same transparent-401-retry behaviour) — this is a refactor with no
   behaviour change, extracted so RTSP and (future) HTTP clients share one auth

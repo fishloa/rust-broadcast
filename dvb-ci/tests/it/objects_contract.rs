@@ -3,6 +3,7 @@
 //! 12-bit length fields, the 255-byte ceilings and every `name()` label.
 
 use broadcast_core::error::{BufferTooShort, LengthMismatch};
+use broadcast_core::reserved::ReservedOnes;
 use broadcast_core::{Parse, Serialize};
 use dvb_ci::Error;
 use dvb_ci::length::{LengthForm, decode_form, encode_into, encode_with};
@@ -20,7 +21,6 @@ use dvb_ci::objects::mmi_display::{
     DownloadReplyId, GraphicsCharacteristics, KeypadControlCmd, MmiMode, PixelDepth,
 };
 use dvb_ci::objects::mmi_high::Enq;
-use dvb_ci::reserved::ReservedOnes;
 use dvb_ci::resource::{
     APPLICATION_INFORMATION, CONDITIONAL_ACCESS_SUPPORT, DATE_TIME, HOST_CONTROL, MMI,
     RESOURCE_MANAGER, ResourceId,

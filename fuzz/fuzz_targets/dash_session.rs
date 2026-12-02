@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 use url::Url;
 
-use broadcast_client::{
-    Action, ConnId, Credentials, DashClockPolicy, Event, Session, Status, TransportError,
-};
+use broadcast_auth::Credentials;
+use dash_runtime::client::config::DashClockPolicy;
+use broadcast_client::{Action, ConnId, Event, Session, Status, TransportError};
 use broadcast_core::stage::Instant;
 use libfuzzer_sys::fuzz_target;
 use test_fixtures::fuzz::{

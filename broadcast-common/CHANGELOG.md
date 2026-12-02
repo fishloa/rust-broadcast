@@ -21,6 +21,7 @@
 
 ### Added
 
+- `sdp`: the media-section model of an SDP document (`SdpMedia`, `SdpMediaType`, `SdpAttribute`), the vocabulary the RTP crates exchange so that no SDP library's type is in a public API.
 - `crc32_mpeg2::{seal, verify, verify_trailer, TRAILER_LEN}`: the one CRC-32 trailer seal and check that `scte35-splice` and `dvb-t2mi` repeated beside the primitive (#4408).
 - `clock33::PTS_SPACE` is public: the one 33-bit `Modulus` a stateful `modular::Unwrapper` over PTS/DTS is built on (#4417).
 - `abr`: the one protocol-neutral rendition-selection model the HLS, DASH and

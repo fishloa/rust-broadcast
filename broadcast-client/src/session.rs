@@ -8,7 +8,6 @@ use std::collections::{HashMap, HashSet};
 use http::{HeaderMap, StatusCode};
 use url::Url;
 
-use crate::BufferHint as Hint;
 use crate::ClientIdentityScope;
 use crate::ConnId;
 use crate::error::{Error, TransportError};
@@ -32,6 +31,7 @@ use crate::source::ts_http::TsHttpSource;
 use crate::source::ts_http_hold::{HoldLimits, StreamKind};
 use broadcast_auth::AuthState;
 use broadcast_net::mono_utc::MonoUtc;
+use buffering_runtime::Hint;
 use rtmp_runtime::target::RTMPS_DEFAULT_PORT;
 use transmux::JumpDetector;
 use transmux::{JoinDecision, Sample, TrackId, TrackSpec};
@@ -1014,7 +1014,7 @@ impl Session {
     pub fn set_credentials(
         &mut self,
         now: Instant,
-        creds: crate::Credentials,
+        creds: broadcast_auth::Credentials,
     ) -> Result<(), Error> {
         if self.closed {
             return Ok(());
@@ -1061,7 +1061,7 @@ impl Session {
     /// and without an anchor against the response's own `Date` header. The anchor is also kept
     /// for the DASH source, which needs a clock only for dynamic MPDs (availability and the live
     /// edge) and ranks this one below a measured `UTCTiming` unless
-    /// [`crate::DashConfig::clock_policy`] says otherwise.
+    /// [`dash_runtime::client::config::DashConfig::clock_policy`] says otherwise.
     pub fn set_wall_clock(&mut self, now: Instant, unix: jiff::Timestamp) {
         self.wall = Some(MonoUtc::new(now, unix));
         if self.closed {
@@ -1825,7 +1825,7 @@ impl Session {
 
     /// Samples dropped because they still carried the timeline that a detected jump left: after
     /// [`Event::Discontinuity`] from a jump, every other track delivers nothing until its first
-    /// sample lies within [`TimelineJumpConfig::forward_slack`](crate::TimelineJumpConfig) of
+    /// sample lies within [`TimelineJumpConfig::forward_slack`](transmux::TimelineJumpConfig) of
     /// the new timeline's first sample.
     pub fn stale_samples_dropped(&self) -> u64 {
         self.stale_dropped

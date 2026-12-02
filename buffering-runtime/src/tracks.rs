@@ -68,9 +68,10 @@ use core::time::Duration;
 use crate::config::TICKS_PER_US;
 use crate::stall_memory::MaxHold;
 use crate::time::{
-    Clock27, duration_add, duration_between, instant_micros, micros_as_duration, window_micros,
+    duration_add, duration_between, instant_micros, micros_as_duration, window_micros,
 };
 use alloc::vec::Vec;
+use broadcast_common::clock33::Clock27;
 use broadcast_common::clock33::pcr_signed_distance;
 
 /// The track `BufferController::on_media` reports as.
@@ -428,7 +429,7 @@ impl TrackSet {
 #[cfg(test)]
 mod tests {
     use super::{StepRules, TrackSet};
-    use crate::time::Clock27;
+    use broadcast_common::clock33::Clock27;
     use core::time::Duration;
 
     fn set() -> TrackSet {

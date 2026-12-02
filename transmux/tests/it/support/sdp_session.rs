@@ -7,24 +7,36 @@
 
 use std::net::IpAddr;
 
+use broadcast_common::sdp::SdpMedia;
+
 /// `"transmux RTP"` — the session name the tests' session description carries.
 pub const SESSION_NAME: &str = "transmux RTP";
 
 /// Render `out`'s media sections as a session description whose `c=` names
 /// `connection` (RFC 4566 §5.7).
-pub fn session(medias: Vec<sdp_types::Media>, connection: IpAddr) -> String {
-    let origin = sdp_types::Origin::with_ip_addr(0, 0, std::net::Ipv4Addr::LOCALHOST);
-    rtsp_runtime::sdp::session_description(
-        SESSION_NAME,
-        origin,
-        sdp_types::Connection::from_ip_addr(connection),
-        medias,
-    )
-    .expect("render the SDP session description")
+pub fn session(medias: Vec<SdpMedia>, connection: IpAddr) -> String {
+    let origin =
+        rtsp_runtime::sdp::SessionOrigin::new(0, 0, IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
+    rtsp_runtime::sdp::session_description(SESSION_NAME, &origin, connection, &medias)
+        .expect("render the SDP session description")
+}
+
+/// The media sections of the session description `text`.
+pub fn medias(text: &str) -> Vec<SdpMedia> {
+    rtsp_runtime::sdp::SdpDescription::parse(text)
+        .expect("valid SDP")
+        .medias
+}
+
+/// The media sections `wire` (an `sdp-types` parse, the oracle) holds.
+pub fn medias_of_wire(wire: &sdp_types::Session) -> Vec<SdpMedia> {
+    let mut text = Vec::new();
+    wire.write(&mut text).expect("write the parsed session");
+    medias(std::str::from_utf8(&text).expect("a written session is UTF-8"))
 }
 
 /// Render `out`'s media sections as a session description with the loopback
 /// `c=` line, the shape every RTP test that inspects the document expects.
-pub fn local_session(medias: Vec<sdp_types::Media>) -> String {
+pub fn local_session(medias: Vec<SdpMedia>) -> String {
     session(medias, IpAddr::V4(std::net::Ipv4Addr::LOCALHOST))
 }

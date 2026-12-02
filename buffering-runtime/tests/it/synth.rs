@@ -15,7 +15,8 @@ const fn dur(us: u64) -> Duration {
     Duration::from_micros(us)
 }
 use crate::support::*;
-use buffering_runtime::{BufferController, Clock27, Event, Hint, Reason, State};
+use broadcast_common::clock33::Clock27;
+use buffering_runtime::{BufferController, Event, Hint, Reason, State};
 use core::time::Duration;
 
 const MIN: Duration = dur(300_000);

@@ -293,7 +293,7 @@ struct ParsedWhepOffer {
     payload_type: u8,
     /// The chosen `m=video` media section, cloned so the answer reconstructs
     /// `m=`/`c=` from the typed offer.
-    media: sdp_types::Media,
+    media: broadcast_common::sdp::SdpMedia,
 }
 
 /// Parses a WHEP viewer offer for its single supported case: exactly one

@@ -6,8 +6,9 @@ use std::num::NonZeroU32;
 
 use broadcast_codec::{
     AudioFrame, AudioParameters, AudioSamples, ChannelLayout, CodecError, CodecId, CodecParameters,
-    Decoder, Frame, Packet, SampleLayout, Timescale,
+    Decoder, Frame, Packet, SampleLayout,
 };
+use broadcast_core::timescale::Timescale;
 
 const RATE: u32 = 48_000;
 const OTHER_RATE: u32 = 24_000;

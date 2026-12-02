@@ -10,14 +10,14 @@
 //! host-fed descramble path can be driven by a real device (`linux` feature) or
 //! an in-memory mock.
 //!
-//! All TS I/O is in whole 188-byte packets ([`TS_PACKET_LEN`]); a non-aligned
+//! All TS I/O is in whole 188-byte packets ([`TS_PACKET_SIZE`]); a non-aligned
 //! buffer is rejected with [`io::ErrorKind::InvalidInput`].
 
 use std::io;
 use std::time::Duration;
 
 /// MPEG-2 TS packet length (ISO/IEC 13818-1): 188 bytes.
-pub use mpeg_ts::ts::TS_PACKET_SIZE as TS_PACKET_LEN;
+use mpeg_ts::ts::TS_PACKET_SIZE;
 
 /// The TS data-plane device of a separate-CI module (`/dev/dvb/adapterN/ciM`).
 ///
@@ -27,7 +27,7 @@ pub use mpeg_ts::ts::TS_PACKET_SIZE as TS_PACKET_LEN;
 /// the `linux` feature, a device over `/dev/dvb/.../ci`.
 pub trait CiDataDevice {
     /// Write scrambled TS to the module. `ts` must be a whole number of
-    /// [`TS_PACKET_LEN`]-byte packets.
+    /// [`TS_PACKET_SIZE`]-byte packets.
     ///
     /// An implementation must never leave a packet half written. When the
     /// device cannot take all of `ts` (its buffer is full) it returns an
@@ -38,7 +38,7 @@ pub trait CiDataDevice {
     /// which drains the device and retries the unsent tail).
     fn write(&mut self, ts: &[u8]) -> io::Result<()>;
 
-    /// Read descrambled TS into `buf` (sized to a multiple of [`TS_PACKET_LEN`]);
+    /// Read descrambled TS into `buf` (sized to a multiple of [`TS_PACKET_SIZE`]);
     /// returns the byte count. `Ok(0)` means none available (non-blocking).
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize>;
 
@@ -51,10 +51,10 @@ pub trait CiDataDevice {
 /// returns when the device buffer filled before all of the TS was accepted.
 /// Read it back with [`partial_write_progress`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{device}: device buffer full, {written} of {requested} bytes ({} packets) written", .written / TS_PACKET_LEN)]
+#[error("{device}: device buffer full, {written} of {requested} bytes ({} packets) written", .written / TS_PACKET_SIZE)]
 pub struct PartialWrite {
     /// Bytes the device accepted — always a whole number of
-    /// [`TS_PACKET_LEN`]-byte packets (never a torn packet).
+    /// [`TS_PACKET_SIZE`]-byte packets (never a torn packet).
     pub written: usize,
     /// Bytes the caller asked to write.
     pub requested: usize,
@@ -73,7 +73,7 @@ pub fn partial_write_progress(err: &io::Error) -> Option<usize> {
 
 /// Reject a buffer that is not a whole number of TS packets.
 fn check_aligned(len: usize, what: &'static str) -> io::Result<()> {
-    if len.is_multiple_of(TS_PACKET_LEN) {
+    if len.is_multiple_of(TS_PACKET_SIZE) {
         Ok(())
     } else {
         Err(io::Error::new(io::ErrorKind::InvalidInput, what))
@@ -155,7 +155,7 @@ mod tests {
     }
 
     fn packet(fill: u8) -> Vec<u8> {
-        let mut p = vec![fill; TS_PACKET_LEN];
+        let mut p = vec![fill; TS_PACKET_SIZE];
         p[0] = 0x47; // sync byte
         p
     }
@@ -166,16 +166,16 @@ mod tests {
         dev.write(&packet(0x11)).unwrap();
         dev.write(&packet(0x22)).unwrap();
 
-        let mut buf = [0u8; TS_PACKET_LEN];
+        let mut buf = [0u8; TS_PACKET_SIZE];
         assert!(dev.poll(Duration::ZERO).unwrap());
-        assert_eq!(dev.read(&mut buf).unwrap(), TS_PACKET_LEN);
+        assert_eq!(dev.read(&mut buf).unwrap(), TS_PACKET_SIZE);
         assert_eq!(buf[1], 0xAA);
-        assert_eq!(dev.read(&mut buf).unwrap(), TS_PACKET_LEN);
+        assert_eq!(dev.read(&mut buf).unwrap(), TS_PACKET_SIZE);
         assert_eq!(buf[1], 0xBB);
         assert_eq!(dev.read(&mut buf).unwrap(), 0); // drained
         assert!(!dev.poll(Duration::ZERO).unwrap());
 
-        assert_eq!(dev.written_ts().len(), 2 * TS_PACKET_LEN);
+        assert_eq!(dev.written_ts().len(), 2 * TS_PACKET_SIZE);
     }
 
     #[test]

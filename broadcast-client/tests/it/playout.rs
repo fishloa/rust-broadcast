@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use broadcast_client::{
     AUDIO_TRACK_ID_OFFSET, Action, BufferEvent, Config, ConnId, Event, PauseReason, PlayoutConfig,
-    Session, SourceKind, TrackId,
+    Session, SourceKind,
 };
 use broadcast_common::clock33::Clock27;
 use broadcast_core::stage::Instant;
@@ -14,6 +14,7 @@ use broadcast_core::stage::Stage;
 use support::hls_host::*;
 use support::renditions::{self, AUDIO_DIR, AUDIO_PLAYLIST_URL, MASTER_URL};
 use transmux::JoinDecision;
+use transmux::TrackId;
 use transmux::ts_hls::StreamingTsHlsSegmenter;
 
 /// The harness's microsecond clock as the session's `now`.
@@ -747,11 +748,11 @@ fn live_ts_http_still_uses_buffering_runtime() {
     let log = s.buffer_input_log();
     assert!(
         log.iter()
-            .any(|i| matches!(i, broadcast_client::BufferInput::Chunk { .. }))
+            .any(|i| matches!(i, buffering_runtime::input_log::Input::Chunk { .. }))
     );
     assert!(
         log.iter()
-            .any(|i| matches!(i, broadcast_client::BufferInput::TrackMedia { .. }))
+            .any(|i| matches!(i, buffering_runtime::input_log::Input::TrackMedia { .. }))
     );
 }
 

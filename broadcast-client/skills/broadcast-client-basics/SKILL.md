@@ -163,7 +163,8 @@ Auth is credentials-in, events-out: answer `Event::AuthRequired` with
 (control characters) and keeps the previous credentials.
 
 ```rust
-use broadcast_client::{Config, Credentials, Session};
+use broadcast_auth::Credentials;
+use broadcast_client::{Config, Session};
 
 let mut session = Session::open("http://example/live.ts", host_config(), 0).unwrap();
 session

@@ -194,7 +194,7 @@ impl Decoder for ServerCodec {
             Err(error @ (rtsp_types::ParseError::Error | rtsp_types::ParseError::Invalid(_))) => {
                 Err(Error::MessageParse {
                     what: MessageKind::Request,
-                    source: MessageParseError::Codec(error),
+                    source: MessageParseError::codec(&error),
                 })
             }
         }

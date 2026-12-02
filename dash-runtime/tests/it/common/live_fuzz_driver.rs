@@ -9,8 +9,8 @@ use dash_runtime::client::{
 };
 use test_fixtures::fuzz::{
     DEFAULT_PUBLISH_US, DashWorld, GRACE_US, MAX_INPUT, PIN_ORIGIN, PREFER_HOST, RESYNC_US,
-    STEPS_US, USE_ATO, flip_byte, http_date, http_etag, pick_mpd, take_arbitrary, truncate_tail,
-    utc_body,
+    STEPS_US, USE_ATO, flip_byte, http_date_instant, http_etag, pick_mpd, take_arbitrary,
+    truncate_tail, utc_body,
 };
 
 #[path = "fuzz_pull.rs"]
@@ -202,7 +202,7 @@ pub fn run(data: &[u8], load: &dyn Fn(&str) -> Vec<u8>) -> bool {
                 let mut meta = ResponseMeta::new(sent, received);
                 if aux.is_multiple_of(3)
                     && let (Some(date), Some(etag)) =
-                        (http_date(usize::from(aux)), http_etag("\"x\""))
+                        (http_date_instant(usize::from(aux)), http_etag("\"x\""))
                 {
                     meta = meta.with_date(date).with_etag(etag);
                 }
@@ -235,7 +235,7 @@ pub fn run(data: &[u8], load: &dyn Fn(&str) -> Vec<u8>) -> bool {
                             utc_body(mode, aux, received.as_micros(), publish, &mut tail_data);
                         let mut resp = UtcResponse::new(sent, received, &body);
                         if aux.is_multiple_of(2)
-                            && let Some(date) = http_date(usize::from(aux / 2))
+                            && let Some(date) = http_date_instant(usize::from(aux / 2))
                         {
                             resp = resp.with_date(date);
                         }

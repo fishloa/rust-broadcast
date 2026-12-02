@@ -6,6 +6,7 @@
 //! `a=rtpmap`/`a=fmtp` say rather than a value recomputed from the code.
 #![cfg(feature = "std")]
 
+use broadcast_common::sdp::SdpMedia;
 use transmux::rtp_sdp::{
     first_encoding_name, fmtp_param, is_played_encoding, rtpmap_clock_rate, sdp_track,
 };
@@ -14,12 +15,9 @@ const SPROP: &str = "Z0IAKeKQFAe2AtwEBAaQeJEV,aM48gA==";
 const AAC_FMTP: &str =
     "mode=AAC-hbr; config=1208; sizeLength=13; indexLength=3; indexDeltaLength=3";
 
-fn media(body: &str) -> sdp_types::Media {
+fn media(body: &str) -> SdpMedia {
     let text = format!("v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n{body}");
-    sdp_types::Session::parse(text.as_bytes())
-        .expect("valid SDP")
-        .medias
-        .remove(0)
+    crate::sdp_session::medias(&text).remove(0)
 }
 
 #[test]

@@ -13,27 +13,130 @@
 //! library's: one CRLF-terminated line per field, each `a=` on its own line,
 //! and a `t=0 0` when the time description is empty.
 
-use sdp_types::{Connection, Media, Origin, Session};
+use std::net::IpAddr;
+
+use broadcast_common::sdp::{SdpAttribute, SdpMedia, SdpMediaType};
+
+/// The `o=` line of a session description (RFC 4566 §5.2): the originator's session identity.
+///
+/// The user name is `-` (no user), the network type `IN`, and the address type follows `address`.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionOrigin {
+    /// `<sess-id>`: with `session_version`, makes the originator unique.
+    pub session_id: u64,
+    /// `<sess-version>`.
+    pub session_version: u64,
+    /// `<unicast-address>`: where the session was created.
+    pub address: IpAddr,
+}
+
+impl SessionOrigin {
+    /// An origin at `address` with the given session id and version.
+    #[must_use]
+    pub fn new(session_id: u64, session_version: u64, address: IpAddr) -> Self {
+        Self {
+            session_id,
+            session_version,
+            address,
+        }
+    }
+}
+
+/// A parsed session description (RFC 4566 §5): its session-level attributes and its media
+/// sections, in wire order.
+///
+/// The parsing is `sdp-types`'; nothing of that library is exposed.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SdpDescription {
+    /// The session-level `a=` attributes.
+    pub attributes: Vec<SdpAttribute>,
+    /// The media sections.
+    pub medias: Vec<SdpMedia>,
+}
+
+impl SdpDescription {
+    /// Parses `sdp`.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::Error::InvalidSdp`] when `sdp` is not a session description.
+    pub fn parse(sdp: &str) -> crate::Result<Self> {
+        let session = sdp_types::Session::parse(sdp.as_bytes()).map_err(|e| {
+            crate::Error::InvalidSdp(crate::error::SdpParseError::Parse(e.to_string()))
+        })?;
+        Ok(Self {
+            attributes: session.attributes.iter().map(attribute_from_wire).collect(),
+            medias: session.medias.iter().map(media_from_wire).collect(),
+        })
+    }
+
+    /// The first session-level attribute called `name`: `Some(None)` for a property,
+    /// `Some(Some(value))` for a valued one, `None` when absent.
+    #[must_use]
+    pub fn get_first_attribute_value(&self, name: &str) -> Option<Option<&str>> {
+        self.attributes
+            .iter()
+            .find(|attribute| attribute.name == name)
+            .map(|attribute| attribute.value.as_deref())
+    }
+}
+
+fn attribute_from_wire(attribute: &sdp_types::Attribute) -> SdpAttribute {
+    match &attribute.value {
+        Some(value) => SdpAttribute::with_value(attribute.attribute.clone(), value.clone()),
+        None => SdpAttribute::property(attribute.attribute.clone()),
+    }
+}
+
+fn media_from_wire(media: &sdp_types::Media) -> SdpMedia {
+    let mut out = SdpMedia::rtp_avp(SdpMediaType::from(media.media.as_str()), media.fmt.clone());
+    out.port = media.port;
+    out.protocol = media.proto.clone();
+    out.attributes = media.attributes.iter().map(attribute_from_wire).collect();
+    out
+}
+
+fn media_to_wire(media: &SdpMedia) -> sdp_types::Media {
+    let mut out = sdp_types::Media::new(
+        sdp_types::MediaType::Video,
+        media.port,
+        sdp_types::TransportProto::RtpAvp,
+        media.formats.clone(),
+    );
+    out.media = media.media_type.as_str().to_owned();
+    out.proto = media.protocol.clone();
+    for attribute in &media.attributes {
+        out.add_attribute(match &attribute.value {
+            Some(value) => sdp_types::Attribute::with_value(attribute.name.clone(), value.clone()),
+            None => sdp_types::Attribute::new(attribute.name.clone()),
+        });
+    }
+    out
+}
 
 /// Render a session description (RFC 4566 §5) over `medias`.
 ///
-/// `origin` is the `o=` line, `connection` the session-level `c=` line and
-/// `name` the session name (`s=`). A caller that transmits elsewhere builds
-/// the connection from the address it transmits to
-/// ([`Connection::from_ip_addr`]), so the address family is derived from the
-/// typed address and no CR, LF or space can reach the line.
+/// `origin` is the `o=` line, `connection` the address of the session-level `c=` line and `name`
+/// the session name (`s=`). A caller that transmits elsewhere passes the address it transmits
+/// to, so the address family is derived from the typed address and no CR, LF or space can reach
+/// the line.
 ///
-/// Fails only if the writer reports an IO error, or the bytes it produced are
-/// not UTF-8; the latter is checked, never assumed lossily.
+/// Fails only if the writer reports an IO error, or the bytes it produced are not UTF-8; the
+/// latter is checked, never assumed lossily.
 pub fn session_description(
     name: &str,
-    origin: Origin,
-    connection: Connection,
-    medias: Vec<Media>,
+    origin: &SessionOrigin,
+    connection: IpAddr,
+    medias: &[SdpMedia],
 ) -> crate::Result<String> {
-    let mut session = Session::new(origin, name);
-    session.set_connection(connection);
-    session.medias = medias;
+    let mut session = sdp_types::Session::new(
+        sdp_types::Origin::with_ip_addr(origin.session_id, origin.session_version, origin.address),
+        name,
+    );
+    session.set_connection(sdp_types::Connection::from_ip_addr(connection));
+    session.medias = medias.iter().map(media_to_wire).collect();
 
     let mut out = Vec::new();
     session
@@ -50,61 +153,6 @@ pub fn session_description(
 /// The `control` attribute value naming a session-less presentation's one
 /// track: `trackID=0` (RFC 2326 Appendix C.1.1's `trackID` form).
 pub const TRACK_CONTROL: &str = "trackID=0";
-
-/// One media description (RFC 4566 §5.14) announcement-ready: the `m=` line's
-/// media type and `fmt` list, plus the `a=rtpmap`/`a=control` attributes the
-/// media's own payload format builder supplied.
-///
-/// A crate owning a payload format (RFC 2250 §2's MP2T, say) builds the
-/// description; this turns it into the `sdp-types` value
-/// [`session_description`] writes. RTP is the one transport protocol an RTSP
-/// ANNOUNCE/DESCRIBE media section carries (RFC 2326 §12.39's `rtp/avp`), so
-/// it is not a parameter.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct MediaDescription<'a> {
-    /// The media type (`video`, `audio`, …; RFC 4566 §5.14).
-    pub media_type: sdp_types::MediaType,
-    /// The `m=` line's `fmt` list: the payload types the media carries.
-    pub fmt: &'a str,
-    /// The section's attributes, in wire order.
-    pub attributes: &'a [(String, String)],
-}
-
-impl<'a> MediaDescription<'a> {
-    /// A description of `media_type` carrying `fmt`, with `attributes` in
-    /// wire order.
-    #[must_use]
-    pub fn new(
-        media_type: sdp_types::MediaType,
-        fmt: &'a str,
-        attributes: &'a [(String, String)],
-    ) -> Self {
-        Self {
-            media_type,
-            fmt,
-            attributes,
-        }
-    }
-
-    /// The `sdp-types` media section [`session_description`] writes.
-    #[must_use]
-    pub fn media(&self) -> Media {
-        let mut media = Media::new(
-            self.media_type,
-            0,
-            sdp_types::TransportProto::RtpAvp,
-            self.fmt.to_owned(),
-        );
-        for (name, value) in self.attributes {
-            media.add_attribute(sdp_types::Attribute::with_value(
-                name.clone(),
-                value.clone(),
-            ));
-        }
-        media
-    }
-}
 
 /// The track's own control URL: `base` with [`TRACK_CONTROL`] appended as a
 /// final path segment (RFC 2326 §12.39 `control`, Appendix C.1.1).
@@ -173,16 +221,14 @@ mod tests {
     /// session it is announced in parses back to them.
     #[test]
     fn a_media_description_renders_its_attributes_in_wire_order() {
-        let attributes = [
-            ("rtpmap".to_owned(), "33 MP2T/90000".to_owned()),
-            ("control".to_owned(), TRACK_CONTROL.to_owned()),
-        ];
-        let media = MediaDescription::new(sdp_types::MediaType::Video, "33", &attributes);
+        let mut media = SdpMedia::rtp_avp(SdpMediaType::Video, "33");
+        media.add_attribute_with_value("rtpmap", "33 MP2T/90000");
+        media.add_attribute_with_value("control", TRACK_CONTROL);
         let sdp = session_description(
             "push",
-            Origin::with_ip_addr(0, 0, std::net::Ipv4Addr::LOCALHOST),
-            Connection::from_ip_addr(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)),
-            vec![media.media()],
+            &SessionOrigin::new(0, 0, IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)),
+            IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            &[media],
         )
         .expect("rendered");
         assert!(
@@ -191,9 +237,9 @@ mod tests {
             ),
             "{sdp}"
         );
-        let parsed = Session::parse(sdp.as_bytes()).expect("parses back");
+        let parsed = SdpDescription::parse(&sdp).expect("parses back");
         assert_eq!(parsed.medias.len(), 1);
-        assert_eq!(parsed.medias[0].fmt, "33");
+        assert_eq!(parsed.medias[0].formats, "33");
         assert_eq!(
             parsed.medias[0].get_first_attribute_value("control"),
             Some(Some(TRACK_CONTROL))
@@ -213,26 +259,16 @@ mod tests {
         );
     }
 
-    fn video() -> sdp_types::Media {
-        let mut media = sdp_types::Media::new(
-            sdp_types::MediaType::Video,
-            0,
-            sdp_types::TransportProto::RtpAvp,
-            96,
-        );
+    fn video() -> SdpMedia {
+        let mut media = SdpMedia::rtp_avp(SdpMediaType::Video, "96");
         media.add_attribute_with_value("control", "streamid=0");
         media.add_attribute_with_value("rtpmap", "96 H264/90000");
         media.add_attribute_with_value("fmtp", "96 packetization-mode=1");
         media
     }
 
-    fn audio() -> sdp_types::Media {
-        let mut media = sdp_types::Media::new(
-            sdp_types::MediaType::Audio,
-            0,
-            sdp_types::TransportProto::RtpAvp,
-            97,
-        );
+    fn audio() -> SdpMedia {
+        let mut media = SdpMedia::rtp_avp(SdpMediaType::Audio, "97");
         media.add_attribute_with_value("control", "streamid=1");
         media.add_attribute_with_value("rtpmap", "97 MPEG4-GENERIC/48000/2");
         media
@@ -242,9 +278,9 @@ mod tests {
     fn a_built_session_description_carries_every_field_and_parses_back() {
         let sdp = session_description(
             "cam",
-            Origin::with_ip_addr(0, 0, std::net::Ipv4Addr::LOCALHOST),
-            Connection::from_ip_addr(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)),
-            vec![video(), audio()],
+            &SessionOrigin::new(0, 0, IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)),
+            IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            &[video(), audio()],
         )
         .expect("rendered");
 
@@ -262,11 +298,8 @@ mod tests {
                         a=rtpmap:97 MPEG4-GENERIC/48000/2\r\n";
         assert_eq!(sdp, expected);
 
-        let parsed = Session::parse(sdp.as_bytes()).expect("the rendered SDP parses back");
-        assert_eq!(parsed.session_name, "cam");
-        assert_eq!(parsed.medias.len(), 2);
-        assert_eq!(parsed.medias[0].media, "video");
-        assert_eq!(parsed.medias[1].media, "audio");
+        let parsed = SdpDescription::parse(&sdp).expect("the rendered SDP parses back");
+        assert_eq!(parsed.medias, vec![video(), audio()]);
     }
 
     #[test]

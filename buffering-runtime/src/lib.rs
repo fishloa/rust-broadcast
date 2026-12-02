@@ -25,10 +25,12 @@ pub use events::{Event, EventRecord, Hint, Reason, State, Stats, kind};
 pub use jitter::{DeliveryJitter, JitterEstimate, SampleOutcome};
 pub use stall_memory::StallMemorySnapshot;
 pub use time::{
-    Clock27, MAX_DIFFERENCE_ERROR, duration_add, duration_between, instant_micros,
-    micros_as_duration, window_micros,
+    MAX_DIFFERENCE_ERROR, duration_add, duration_between, instant_micros, micros_as_duration,
+    window_micros,
 };
 pub use tracks::{COALESCE, DEFAULT_TRACK};
+
+use broadcast_common::clock33::Clock27;
 
 use broadcast_common::clock33::{PCR_EXT_MODULUS, WRAP_33BIT};
 

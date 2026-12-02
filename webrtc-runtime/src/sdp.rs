@@ -21,6 +21,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::net::{IpAddr, Ipv4Addr};
 
+use broadcast_common::sdp::SdpMedia;
 use sdp_types::{Attribute, Connection, Media, Origin, Session};
 
 use crate::error::Error;
@@ -130,7 +131,7 @@ broadcast_core::impl_spec_display!(CodecAttributeName);
 #[derive(Debug, Clone)]
 pub struct AnswerTransport {
     /// The offer's media type (`video`), port and transport protocol.
-    pub offer: Media,
+    pub offer: SdpMedia,
     /// The payload type the answer names (RFC 3264 §6.1).
     pub payload_type: u8,
 }
@@ -138,15 +139,8 @@ pub struct AnswerTransport {
 impl AnswerTransport {
     /// The offer's transport narrowed to `payload_type`, as the `m=` line
     /// renders it.
-    pub fn media(&self) -> Media {
-        let mut media = self.offer.clone();
-        media.fmt = self.payload_type.to_string();
-        media.connections = Vec::new();
-        media.bandwidths = Vec::new();
-        media.key = None;
-        media.attributes = Vec::new();
-        media.media_title = None;
-        media
+    pub(crate) fn media(&self) -> Media {
+        media_to_wire(&self.offer, self.payload_type.to_string())
     }
 }
 
@@ -180,7 +174,7 @@ pub struct LocalMediaIdentity<'a> {
 /// `a=rtpmap`/`a=fmtp`/`a=rtcp-fb` whose value starts with `payload_type` and
 /// a space, in offer order. Their values carry no line break, so echoing
 /// them cannot break the answer's framing.
-pub fn offer_codec_attributes(media: &Media, payload_type: u8) -> Vec<CodecAttribute> {
+pub fn offer_codec_attributes(media: &SdpMedia, payload_type: u8) -> Vec<CodecAttribute> {
     let prefix = format!("{payload_type} ");
     let wildcard_prefix = String::from("* ");
     media
@@ -193,7 +187,7 @@ pub fn offer_codec_attributes(media: &Media, payload_type: u8) -> Vec<CodecAttri
                 CodecAttributeName::RtcpFb,
             ]
             .into_iter();
-            let name = names.find(|name| name.name() == attribute.attribute)?;
+            let name = names.find(|name| name.name() == attribute.name)?;
             let value = attribute.value.as_deref()?;
             let is_rtcp_fb = name == CodecAttributeName::RtcpFb;
             let matches = if is_rtcp_fb {
@@ -206,9 +200,23 @@ pub fn offer_codec_attributes(media: &Media, payload_type: u8) -> Vec<CodecAttri
         .collect()
 }
 
+/// The offer's media section narrowed to `formats`: its media type, port and transport protocol,
+/// with none of its attributes, connections, bandwidths or key.
+fn media_to_wire(media: &SdpMedia, formats: String) -> Media {
+    let mut out = Media::new(
+        sdp_types::MediaType::Video,
+        media.port,
+        sdp_types::TransportProto::RtpAvp,
+        formats,
+    );
+    out.media = media.media_type.as_str().to_owned();
+    out.proto = media.protocol.clone();
+    out
+}
+
 /// The `a=mid` the answer echoes: the offer media section's own `a=mid`
 /// value, or [`DEFAULT_MID`] when it carries none.
-pub fn offer_mid(media: &Media) -> String {
+pub fn offer_mid(media: &SdpMedia) -> String {
     media
         .get_first_attribute_value(MID_ATTRIBUTE)
         .flatten()
@@ -345,10 +353,12 @@ fn fragment_lines(rendered: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sdp_types::{MediaType, TransportProto};
+    use broadcast_common::sdp::SdpMediaType;
 
-    fn offer_media() -> Media {
-        let mut media = Media::new(MediaType::Audio, 9, TransportProto::UdpTlsRtpSavpf, "");
+    fn offer_media() -> SdpMedia {
+        let mut media = SdpMedia::rtp_avp(SdpMediaType::Audio, "");
+        media.port = 9;
+        media.protocol = "UDP/TLS/RTP/SAVPF".to_owned();
         media.add_attribute_with_value("ice-ufrag", "abcd");
         media
     }

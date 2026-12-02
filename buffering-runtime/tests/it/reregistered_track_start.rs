@@ -17,8 +17,9 @@ fn clock27(ticks: u64) -> Clock27 {
 const fn dur(us: u64) -> Duration {
     Duration::from_micros(us)
 }
+use broadcast_common::clock33::Clock27;
 use buffering_runtime::input_log::{Input, InputLog};
-use buffering_runtime::{BufferController, Clock27, ControllerConfig, Event, PolicyConfig};
+use buffering_runtime::{BufferController, ControllerConfig, Event, PolicyConfig};
 use core::time::Duration;
 
 const VIDEO: u32 = 1;

@@ -8,8 +8,9 @@
 use core::time::Duration;
 
 use crate::jitter::JitterEstimate;
-use crate::time::{Clock27, instant_micros};
+use crate::time::instant_micros;
 use alloc::collections::VecDeque;
+use broadcast_common::clock33::Clock27;
 
 /// Controller state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -466,7 +467,7 @@ impl EventQueue {
 #[cfg(test)]
 mod tests {
     use super::{Event, EventQueue, Reason, State};
-    use crate::time::Clock27;
+    use broadcast_common::clock33::Clock27;
     use core::time::Duration;
 
     fn zero() -> Clock27 {

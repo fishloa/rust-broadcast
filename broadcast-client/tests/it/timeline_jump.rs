@@ -4,12 +4,11 @@ use url::Url;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use broadcast_client::{
-    Action, BufferEvent, BufferHint, BufferInput, Config, ConnId, Event, Session,
-    TimelineJumpConfig, TrackId,
-};
+use broadcast_client::{Action, BufferEvent, Config, ConnId, Event, Session};
 use broadcast_common::clock33::Clock27;
 use broadcast_core::stage::Instant;
+use buffering_runtime::Hint as BufferHint;
+use buffering_runtime::input_log::Input as BufferInput;
 use support::hls_host::{self as hls, Reply};
 use support::rtsp_host::{
     self, BASE_URL, MediaFixture, Server, channel_of, interleaved, quiet_config,
@@ -20,6 +19,7 @@ use support::ts_shift::{
 };
 use transmux::JoinDecision;
 use transmux::rtp::RtpMediaKind;
+use transmux::{TimelineJumpConfig, TrackId};
 
 /// The harness's microsecond clock as the session's `now`.
 fn ts(us: u64) -> Instant {

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+
+- `BRAND_LEN` is no longer re-exported from `isobmff`: import it from there.
 - The wire-format contract types now come from `broadcast-core`.
 - `broadcast-bitstream` (features `aac` + `mpeg-audio`) is a second runtime
   dependency: the ADTS and MPEG audio header parsers are the workspace's one

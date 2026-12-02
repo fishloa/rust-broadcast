@@ -15,9 +15,10 @@ use std::rc::Rc;
 
 use broadcast_codec::{
     CodecDescriptor, CodecError, CodecId, CodecParameters, CodecProvider, Decoder, Direction,
-    Encoder, EncoderConfig, Frame, Packet, ProviderInfo, Registry, Timescale, parse_preferences,
+    Encoder, EncoderConfig, Frame, Packet, ProviderInfo, Registry, parse_preferences,
     render_inventory,
 };
+use broadcast_core::timescale::Timescale;
 
 /// The preference used when no argument is given.
 const DEFAULT_PREFERENCE: &str = "enc:h264=beta:h264_hw";

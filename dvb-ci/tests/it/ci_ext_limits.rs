@@ -3,13 +3,13 @@
 //! (ETSI TS 101 699 §6.1.3.3 Tab. 32-34; §6.5 Tab. 62-66).
 
 use broadcast_core::error::LengthMismatch;
+use broadcast_core::reserved::ReservedZero;
 use broadcast_core::{Parse, Serialize};
 use dvb_ci::Error;
 use dvb_ci::ci_ext::application_mmi::{AckCode, ApplicationMmiApdu, RequestStart};
 use dvb_ci::ci_ext::broadcast_service_gateway::{
     BroadcastServiceGatewayApdu, EitEvent, EitResponseCode, EitSectionAck, EitSectionReq,
 };
-use dvb_ci::reserved::ReservedZero;
 
 fn serialize_len<T: Serialize<Error = Error>>(value: &T) -> (usize, Vec<u8>) {
     let mut buf = vec![0u8; value.serialized_len()];

@@ -762,7 +762,7 @@ struct ParsedOffer {
     /// The chosen `m=video` media section, cloned so the answer reconstructs
     /// `m=`/`c=`/codec attributes from the typed offer rather than verbatim
     /// echoed text.
-    media: sdp_types::Media,
+    media: broadcast_common::sdp::SdpMedia,
 }
 
 /// Parses a WHIP offer for its single supported case: exactly one `m=video`

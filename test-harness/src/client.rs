@@ -4,9 +4,10 @@ use broadcast_client::TsHttpConfig;
 use broadcast_client::events::ReadAhead;
 use broadcast_client::srt::SrtCallerConfig;
 use broadcast_client::udp::UdpConfig;
-use broadcast_client::{Config, DashConfig, PlayoutConfig};
+use broadcast_client::{Config, PlayoutConfig};
 use broadcast_net::backoff::BackoffSteps;
 use broadcast_net::timeouts::Timeouts;
+use dash_runtime::client::config::DashConfig;
 use transmux::{RtpStreamLimits, TsDemuxLimits};
 
 pub const DEFAULT_READ_AHEAD_SLICE: Duration = Duration::from_millis(100);
@@ -86,7 +87,7 @@ pub const DEFAULT_ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {
 /// The DASH engine settings `config` carries.
 pub fn dash_config() -> DashConfig {
     DashConfig::new(
-        broadcast_client::DashTimings {
+        dash_runtime::client::config::DashTimings {
             utc_timeout: Duration::from_secs(2),
             utc_wait: Duration::from_secs(5),
             utc_max_rtt: Duration::from_secs(2),
@@ -100,7 +101,7 @@ pub fn dash_config() -> DashConfig {
             missing_tail_max: Duration::from_millis(50),
             forced_resync_min_gap: Duration::from_secs(30),
         },
-        broadcast_client::DashBounds {
+        dash_runtime::client::config::DashBounds {
             rotate_after_failures: 2,
             max_remembered_done: 4096,
             address: dash_runtime::limits::AddressBounds {
@@ -415,7 +416,7 @@ pub fn config() -> Config {
             hls_bounds: DEFAULT_HLS_BOUNDS,
             isobmff_limits: DEFAULT_ISOBMFF_LIMITS,
             rtsp_limits: DEFAULT_RTSP_LIMITS,
-            timeline_jump: Some(broadcast_client::TimelineJumpConfig::new(
+            timeline_jump: Some(transmux::TimelineJumpConfig::new(
                 core::time::Duration::from_secs(1),
                 core::time::Duration::from_secs(5),
             )),

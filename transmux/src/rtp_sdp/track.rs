@@ -1,9 +1,10 @@
 //! One SDP media section read as a playable track (RFC 4566 §5.14/§6, RFC 3551 §3, RFC 6184 §8,
-//! RFC 3640 §4.1); `std` because the section is an `sdp_types::Media`.
+//! RFC 3640 §4.1); `std` because the section is an `SdpMedia`.
 
 use super::{aac_config_from_fmtp, avc_config_from_fmtp, fmtp_param, rtpmap_clock_rate};
 use crate::pipeline::CodecConfig;
 use alloc::vec::Vec;
+use broadcast_common::sdp::SdpMedia;
 use broadcast_core::timescale::Timescale;
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 
@@ -44,15 +45,12 @@ pub struct SdpTrack {
 /// is `payload_type` (RFC 4566 §6: `a=rtpmap` and `a=fmtp` each name the payload type they
 /// describe, so lookup is per payload type, never "the first attribute").
 pub fn attribute_of_payload<'a>(
-    media: &'a sdp_types::Media,
+    media: &'a SdpMedia,
     name: &str,
     payload_type: &str,
 ) -> Option<&'a str> {
     media
-        .attributes
-        .iter()
-        .filter(|a| a.attribute == name)
-        .filter_map(|a| a.value.as_deref())
+        .attribute_values(name)
         .find(|value| value.split_whitespace().next() == Some(payload_type))
 }
 
@@ -67,9 +65,9 @@ pub fn rtpmap_encoding_name(rtpmap: &str) -> Option<&str> {
 
 /// The encoding name the first payload type of `media`'s `m=` line is mapped to, if it has an
 /// `a=rtpmap`.
-pub fn first_encoding_name(media: &sdp_types::Media) -> Option<&str> {
+pub fn first_encoding_name(media: &SdpMedia) -> Option<&str> {
     media
-        .fmt
+        .formats
         .split_whitespace()
         .next()
         .and_then(|pt| attribute_of_payload(media, "rtpmap", pt))
@@ -107,7 +105,7 @@ fn pending_avc_config() -> CodecConfig {
     }
 }
 
-fn track_of_payload(media: &sdp_types::Media, payload_type: &str) -> Option<SdpTrack> {
+fn track_of_payload(media: &SdpMedia, payload_type: &str) -> Option<SdpTrack> {
     use crate::rtp::RtpMediaKind;
     use rtp_packet::payload::aac::{INDEX_DELTA_LENGTH, INDEX_LENGTH, SIZE_LENGTH};
 
@@ -118,7 +116,7 @@ fn track_of_payload(media: &sdp_types::Media, payload_type: &str) -> Option<SdpT
     let parsed_clock = rtpmap.and_then(rtpmap_clock_rate);
     let encoding_is =
         |expected: &str| encoding.is_none_or(|name| name.eq_ignore_ascii_case(expected));
-    let (kind, config, clock_rate) = match media.media.as_str() {
+    let (kind, config, clock_rate) = match media.media_type.as_str() {
         MEDIA_VIDEO if encoding_is(ENCODING_H264) => {
             // RFC 6184 §6.2-6.4: modes 0 (single NAL unit) and 1 (non-interleaved) only.
             if let Some(fmtp) = fmtp
@@ -204,9 +202,9 @@ fn track_of_payload(media: &sdp_types::Media, payload_type: &str) -> Option<SdpT
 /// its `config` and an explicit `indexDeltaLength=3` (RFC 3640 §3.3.6 fixes AAC-hbr at 13/3/3; the
 /// §4.1 default of 0 would make every AU after the first in a packet 13 bits wide, which the
 /// depacketiser's 16-bit AU headers cannot read). `None` when no listed payload type is playable.
-pub fn sdp_track(media: &sdp_types::Media) -> Option<SdpTrack> {
+pub fn sdp_track(media: &SdpMedia) -> Option<SdpTrack> {
     media
-        .fmt
+        .formats
         .split_whitespace()
         .find_map(|payload_type| track_of_payload(media, payload_type))
 }
@@ -215,16 +213,18 @@ pub fn sdp_track(media: &sdp_types::Media) -> Option<SdpTrack> {
 mod tests {
     use super::*;
     use crate::rtp::RtpMediaKind;
-    use sdp_types::Session;
     use test_harness::values::timescale;
 
     const SPROP: &str = "Z0IAKeKQFAe2AtwEBAaQeJEV,aM48gA==";
     const AAC_FMTP: &str =
         "mode=AAC-hbr; config=1208; sizeLength=13; indexLength=3; indexDeltaLength=3";
 
-    fn media(body: &str) -> sdp_types::Media {
+    fn media(body: &str) -> SdpMedia {
         let text = format!("v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n{body}");
-        Session::parse(text.as_bytes()).unwrap().medias.remove(0)
+        rtsp_runtime::sdp::SdpDescription::parse(&text)
+            .unwrap()
+            .medias
+            .remove(0)
     }
 
     #[test]

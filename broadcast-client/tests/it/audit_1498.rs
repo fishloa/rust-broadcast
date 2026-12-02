@@ -1,7 +1,8 @@
 use crate::support;
 
+use broadcast_auth::Credentials;
 use broadcast_auth::{AuthResult, RequestContext, Verifier};
-use broadcast_client::{Action, ConnId, Credentials, Session};
+use broadcast_client::{Action, ConnId, Session};
 use broadcast_core::stage::Instant;
 use url::Url;
 

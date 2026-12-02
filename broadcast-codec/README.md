@@ -137,10 +137,8 @@ attributes each profile to the providers that state it.
 ```rust
 use std::num::NonZeroU32;
 
-use broadcast_codec::{
-    CodecDescriptor, CodecError, CodecId, CodecParameters, CodecProvider, Decoder, Direction,
-    Encoder, EncoderConfig, Preference, ProviderInfo, Registry, Timescale,
-};
+use broadcast_core::timescale::Timescale;
+use broadcast_codec::{CodecDescriptor, CodecError, CodecId, CodecParameters, CodecProvider, Decoder, Direction, Encoder, EncoderConfig, Preference, ProviderInfo, Registry};
 
 struct Alpha;
 

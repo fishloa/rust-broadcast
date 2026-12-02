@@ -84,5 +84,5 @@ pub use output::Output;
 pub use registry::{
     AuthCtx, AuthFactory, InputCtx, InputFactory, OutputCtx, OutputFactory, SchemeRegistry,
 };
-pub use route::{AddSegmentError, HealthState, RouteConfig, RouteHandle, TsHlsIdrStatus};
+pub use route::{AddSegmentError, HealthState, RouteConfig, RouteHandle};
 pub use source::Source;

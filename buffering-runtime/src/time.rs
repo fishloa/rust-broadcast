@@ -1,5 +1,5 @@
 //! Time on the public surface: a span is a [`Duration`], a position is a
-//! [`Clock27`].
+//! [`broadcast_common::clock33::Clock27`].
 //!
 //! The controller keeps **two clocks**: the host's monotonic clock (arrival
 //! instants, ticks, timeouts) and the playback (PTS) domain (27 MHz tick
@@ -27,8 +27,6 @@
 use core::time::Duration;
 
 use broadcast_core::units::NANOS_PER_MICRO;
-
-pub use broadcast_common::clock33::Clock27;
 
 /// The microsecond an instant names, truncated: the whole microsecond it falls
 /// in. A span too long for the microsecond range clamps to [`u64::MAX`].
@@ -127,7 +125,7 @@ mod tests {
 
     #[test]
     fn a_position_is_a_checked_27mhz_clock_value() {
-        let p = super::Clock27::from_27mhz(27_000_000).expect("one second");
+        let p = broadcast_common::clock33::Clock27::from_27mhz(27_000_000).expect("one second");
         assert_eq!(p.ticks(), 27_000_000);
     }
 

@@ -61,10 +61,8 @@ buffering-runtime = "0.5"
 ```rust
 use core::time::Duration;
 
-use buffering_runtime::{
-    BufferController, Clock27, ControllerConfig, Event, JitterConfig, PolicyConfig,
-    pts90k_to_clock27,
-};
+use broadcast_common::clock33::Clock27;
+use buffering_runtime::{BufferController, ControllerConfig, Event, JitterConfig, PolicyConfig, pts90k_to_clock27};
 
 // The queue and track caps (the last two numbers) are yours; the library supplies none.
 let config = ControllerConfig::new(

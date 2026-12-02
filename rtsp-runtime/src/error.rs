@@ -63,7 +63,12 @@ pub enum Error {
 
     /// The RTSP message could not be serialized by the underlying codec.
     #[error("failed to serialize RTSP message")]
-    MessageWrite(#[source] rtsp_types::WriteError),
+    #[non_exhaustive]
+    MessageWrite {
+        /// The codec's own error.
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
 
     /// The SDP session description could not be written (RFC 4566 §5):
     /// `what` names the step (`"write"`, or `"utf-8"` when the writer's bytes
@@ -213,14 +218,19 @@ pub enum Error {
         server_name: String,
         /// Why it is not a valid server name.
         #[source]
-        source: rustls::pki_types::InvalidDnsNameError,
+        source: Box<dyn std::error::Error + Send + Sync>,
     },
 
     /// The default `rtsps://` client TLS configuration could not be built: the crypto provider
     /// refused the safe default protocol versions (feature `tls`).
     #[error("TLS client configuration failed")]
     #[cfg(feature = "tls")]
-    TlsConfig(#[source] rustls::Error),
+    #[non_exhaustive]
+    TlsConfig {
+        /// The TLS library's own error.
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
 
     /// The server answered `454 Session Not Found` (RFC 2326 §11.3.5) to a
     /// request on our session — the session is gone (timed out, or torn down
@@ -280,6 +290,22 @@ impl IoContext {
     }
 }
 
+impl Error {
+    pub(crate) fn message_write(source: rtsp_types::WriteError) -> Self {
+        Self::MessageWrite {
+            source: Box::new(source),
+        }
+    }
+}
+
+impl MessageParseError {
+    pub(crate) fn codec(error: &rtsp_types::ParseError) -> Self {
+        Self::Codec {
+            message: error.to_string(),
+        }
+    }
+}
+
 impl core::fmt::Display for IoContext {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(self.name())
@@ -290,9 +316,13 @@ impl core::fmt::Display for IoContext {
 #[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum MessageParseError {
-    /// The `rtsp-types` codec refused the message.
-    #[error(transparent)]
-    Codec(#[from] rtsp_types::ParseError),
+    /// The RTSP codec refused the message.
+    #[error("{message}")]
+    #[non_exhaustive]
+    Codec {
+        /// The codec's description of what it refused.
+        message: String,
+    },
     /// A message of at least `at_least` bytes exceeds `limit`.
     #[error("a message of at least {at_least} bytes exceeds the {limit}-byte maximum")]
     #[non_exhaustive]
@@ -384,19 +414,19 @@ mod tests {
     fn message_parse_keeps_the_codec_error() {
         let err = Error::MessageParse {
             what: MessageKind::Response,
-            source: MessageParseError::Codec(rtsp_types::ParseError::Error),
+            source: MessageParseError::codec(&rtsp_types::ParseError::Error),
         };
         assert!(matches!(
             err.source()
                 .and_then(|s| s.downcast_ref::<MessageParseError>()),
-            Some(MessageParseError::Codec(rtsp_types::ParseError::Error))
+            Some(MessageParseError::Codec { message }) if message == "Parse Error"
         ));
     }
 
     #[test]
     fn message_write_keeps_the_codec_error() {
         let io = std::io::Error::from(std::io::ErrorKind::BrokenPipe);
-        let err = Error::MessageWrite(rtsp_types::WriteError::IoError(io));
+        let err = Error::message_write(rtsp_types::WriteError::IoError(io));
         assert!(
             err.source()
                 .is_some_and(|s| s.downcast_ref::<rtsp_types::WriteError>().is_some())
@@ -415,9 +445,11 @@ mod tests {
 
     /// The invalid server name a `tls` test needs: `rustls` refuses it.
     #[cfg(feature = "tls")]
-    fn invalid_server_name(source: &'static str) -> rustls::pki_types::InvalidDnsNameError {
-        <&str as TryInto<rustls::pki_types::ServerName<'static>>>::try_into(source)
-            .expect_err("not a server name")
+    fn invalid_server_name(source: &'static str) -> Box<dyn std::error::Error + Send + Sync> {
+        Box::new(
+            <&str as TryInto<rustls::pki_types::ServerName<'static>>>::try_into(source)
+                .expect_err("not a server name"),
+        )
     }
 
     #[test]
@@ -426,9 +458,9 @@ mod tests {
         let head = [
             Error::MessageParse {
                 what: MessageKind::Request,
-                source: MessageParseError::Codec(rtsp_types::ParseError::Error),
+                source: MessageParseError::codec(&rtsp_types::ParseError::Error),
             },
-            Error::MessageWrite(rtsp_types::WriteError::IoError(io())),
+            Error::message_write(rtsp_types::WriteError::IoError(io())),
             Error::Io {
                 context: IoContext::Connect,
                 source: io(),

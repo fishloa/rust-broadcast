@@ -70,13 +70,13 @@ match program_stream::scan_packs(&bytes).packs.first() {
 
 ### `PACKET_START_CODE_PREFIX` has one definition
 
-`program_stream_map::PACKET_START_CODE_PREFIX` (a `u32`) is private; the public definition is `mpeg_ps::PACKET_START_CODE_PREFIX`, the `[u8; 3]` re-exported from `mpeg-pes`. The two used to be two different types under one name.
+`program_stream_map::PACKET_START_CODE_PREFIX` (a `u32`) is private; the public definition is `mpeg_pes::PACKET_START_CODE_PREFIX`, the `[u8; 3]` re-exported from `mpeg-pes`. The two used to be two different types under one name.
 
 ```rust
 // before
 use mpeg_ps::program_stream_map::PACKET_START_CODE_PREFIX;
 // after
-use mpeg_ps::PACKET_START_CODE_PREFIX;   // [u8; 3]
+use mpeg_pes::PACKET_START_CODE_PREFIX;   // [u8; 3]
 ```
 
 ## Fixes

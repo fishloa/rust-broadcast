@@ -5,7 +5,7 @@
 //! (audit MD-W9): a concurrency cap (`max_conns`; over-cap peers are closed at accept),
 //! a header-read timeout and a total per-connection deadline (`io_timeout`)
 //! so a dribbling or idle peer cannot hold a connection, and a
-//! `CancellationToken` that stops the accept loop and drops the listener.
+//! shutdown future that stops the accept loop and drops the listener.
 //!
 //! Tasks are owned by a [`TaskTracker`]; `serve` returns only after every
 //! connection task has ended.
@@ -14,8 +14,9 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
+use bytes::Bytes;
 use http_body_util::Full;
-use hyper::body::{Bytes, Incoming};
+use hyper::body::Incoming;
 use hyper::header::{CONTENT_TYPE, HeaderValue};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -121,13 +122,19 @@ fn respond(body: Bytes) -> Response<Full<Bytes>> {
 }
 
 /// Serve `GET /metrics` (and, this being a single-endpoint probe, any other
-/// request) until `shutdown` is cancelled. See the module docs for the limits.
+/// request) until `shutdown` completes. See the module docs for the limits.
 pub async fn serve(
     listener: TcpListener,
     metrics: watch::Receiver<Bytes>,
     config: MetricsServerConfig,
-    shutdown: CancellationToken,
+    stop: impl Future<Output = ()> + Send + 'static,
 ) {
+    let shutdown = CancellationToken::new();
+    let trigger = shutdown.clone();
+    tokio::spawn(async move {
+        stop.await;
+        trigger.cancel();
+    });
     let permits = Arc::new(Semaphore::new(config.max_conns));
     let tracker = TaskTracker::new();
     loop {
@@ -203,7 +210,7 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let (tx, rx) = tokio::sync::watch::channel(Bytes::from_static(BODY.as_bytes()));
         let token = CancellationToken::new();
-        let task = tokio::spawn(serve(listener, rx, cfg, token.clone()));
+        let task = tokio::spawn(serve(listener, rx, cfg, token.clone().cancelled_owned()));
         (Server { addr, token, task }, tx)
     }
 

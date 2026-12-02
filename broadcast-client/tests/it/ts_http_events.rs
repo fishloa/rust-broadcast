@@ -443,7 +443,7 @@ fn unknown_conn_callbacks_ignored() {
 /// holds.
 #[test]
 fn media_flushed_at_connection_close_reaches_the_controller_in_the_same_call() {
-    use broadcast_client::BufferInput;
+    use buffering_runtime::input_log::Input as BufferInput;
     use std::collections::BTreeMap;
     use support::replay::{bitrate_bps, open_live};
 

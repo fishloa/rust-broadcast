@@ -3,9 +3,9 @@ use crate::support;
 use std::collections::HashMap;
 use std::time::Duration;
 
+use broadcast_auth::Credentials;
 use broadcast_client::{
-    Action, Config, ConnId, Credentials, Error, ErrorKind, Event, Session, SourceKind, Status,
-    TransportError,
+    Action, Config, ConnId, Error, ErrorKind, Event, Session, SourceKind, Status, TransportError,
 };
 use broadcast_common::clock33::Clock27;
 use broadcast_core::stage::Instant;

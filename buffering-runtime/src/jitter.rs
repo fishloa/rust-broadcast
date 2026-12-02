@@ -324,7 +324,7 @@ mod tests {
     use super::{DeliveryJitter, SampleOutcome, sat_i64};
     use crate::config::JitterConfig;
     use crate::stall_memory::StallMemorySnapshot;
-    use crate::time::Clock27;
+    use broadcast_common::clock33::Clock27;
     use broadcast_common::clock33::PCR_WRAP_27MHZ;
     use core::time::Duration;
 

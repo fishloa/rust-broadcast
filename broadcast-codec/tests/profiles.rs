@@ -5,8 +5,9 @@ use std::num::NonZeroU32;
 
 use broadcast_codec::{
     CodecDescriptor, CodecError, CodecId, CodecParameters, CodecProfile, CodecProvider, Decoder,
-    Direction, Encoder, EncoderConfig, Preference, ProfileError, ProviderInfo, Registry, Timescale,
+    Direction, Encoder, EncoderConfig, Preference, ProfileError, ProviderInfo, Registry,
 };
+use broadcast_core::timescale::Timescale;
 
 /// Sample rate the fake requests use.
 const SAMPLE_RATE: u32 = 48_000;

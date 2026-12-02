@@ -7,16 +7,17 @@ use broadcast_client::TsHttpConfig;
 use broadcast_client::events::ReadAhead;
 use broadcast_client::srt::SrtCallerConfig;
 use broadcast_client::udp::UdpConfig;
-use broadcast_client::{Config, DashConfig, PlayoutConfig};
+use broadcast_client::{Config, PlayoutConfig};
 use broadcast_net::backoff::BackoffSteps;
 use broadcast_net::timeouts::Timeouts;
+use dash_runtime::client::config::DashConfig;
 
 /// The timeline-jump thresholds every route's client and segmenter use: this
 /// server's bound, the values `transmux` used to impose (a backward step past
 /// 1 s, or a forward step past the elapsed delivery time plus 5 s, marks a new
 /// timeline).
-pub(crate) const TIMELINE_JUMP: broadcast_client::TimelineJumpConfig =
-    broadcast_client::TimelineJumpConfig::new(Duration::from_secs(1), Duration::from_secs(5));
+pub(crate) const TIMELINE_JUMP: transmux::TimelineJumpConfig =
+    transmux::TimelineJumpConfig::new(Duration::from_secs(1), Duration::from_secs(5));
 use transmux::{RtpStreamLimits, TsDemuxLimits};
 
 pub const DEFAULT_SRT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -123,29 +124,31 @@ pub const DEFAULT_ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {
     max_top_level_boxes: 1 << 20,
 };
 /// The DASH engine settings `config` carries.
-const DASH_TIMINGS: broadcast_client::DashTimings = broadcast_client::DashTimings {
-    utc_timeout: Duration::from_secs(2),
-    utc_wait: Duration::from_secs(5),
-    utc_max_rtt: Duration::from_secs(2),
-    utc_resync: Some(Duration::from_secs(600)),
-    host_clock_uncertainty: Duration::from_millis(500),
-    availability_margin: Duration::ZERO,
-    early_retry: Duration::from_millis(250),
-    early_retry_cap: DEFAULT_EARLY_RETRY_CAP,
-    early_grace: Duration::from_secs(1),
-    min_mpd_refresh: Duration::from_secs(1),
-    missing_tail_max: Duration::from_millis(50),
-    forced_resync_min_gap: Duration::from_secs(30),
-};
-const DASH_BOUNDS: broadcast_client::DashBounds = broadcast_client::DashBounds {
-    rotate_after_failures: 2,
-    max_remembered_done: 4096,
-    address: dash_runtime::limits::AddressBounds {
-        max_timeline_segments: 1_000_000,
-        max_base_candidates: 64,
-    },
-    utc_max_body_bytes: 4 * 1024,
-};
+const DASH_TIMINGS: dash_runtime::client::config::DashTimings =
+    dash_runtime::client::config::DashTimings {
+        utc_timeout: Duration::from_secs(2),
+        utc_wait: Duration::from_secs(5),
+        utc_max_rtt: Duration::from_secs(2),
+        utc_resync: Some(Duration::from_secs(600)),
+        host_clock_uncertainty: Duration::from_millis(500),
+        availability_margin: Duration::ZERO,
+        early_retry: Duration::from_millis(250),
+        early_retry_cap: DEFAULT_EARLY_RETRY_CAP,
+        early_grace: Duration::from_secs(1),
+        min_mpd_refresh: Duration::from_secs(1),
+        missing_tail_max: Duration::from_millis(50),
+        forced_resync_min_gap: Duration::from_secs(30),
+    };
+const DASH_BOUNDS: dash_runtime::client::config::DashBounds =
+    dash_runtime::client::config::DashBounds {
+        rotate_after_failures: 2,
+        max_remembered_done: 4096,
+        address: dash_runtime::limits::AddressBounds {
+            max_timeline_segments: 1_000_000,
+            max_base_candidates: 64,
+        },
+        utc_max_body_bytes: 4 * 1024,
+    };
 
 /// Elements the Smooth manifest may hold.
 pub const DEFAULT_SMOOTH_MAX_ELEMENTS: usize = 100_000;

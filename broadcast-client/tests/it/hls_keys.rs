@@ -1,11 +1,11 @@
 use crate::support;
 use url::Url;
 
-use broadcast_client::{
-    Action, Config, ConnId, Credentials, ErrorKind, Event, Session, Status, TrackId,
-};
+use broadcast_auth::Credentials;
+use broadcast_client::{Action, Config, ConnId, ErrorKind, Event, Session, Status};
 use broadcast_core::stage::Instant;
 use support::hls_host::*;
+use transmux::TrackId;
 use transmux::sample_aes::aes128_encrypt_segment;
 
 /// The harness's microsecond clock as the session's `now`.

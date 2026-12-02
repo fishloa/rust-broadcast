@@ -114,7 +114,7 @@ fn a_large_read_of_valid_interleaved_frames_is_not_a_terminal_error() {
 #[test]
 fn endless_stale_401_challenges_end_in_the_401_response() {
     let mut c =
-        crate::support::session().with_credentials(rtsp_runtime::Credentials::new("u", "p"));
+        crate::support::session().with_credentials(broadcast_auth::Credentials::new("u", "p"));
     c.options(BASE).unwrap();
     let mut cseq = 1;
     let mut gave_up = false;

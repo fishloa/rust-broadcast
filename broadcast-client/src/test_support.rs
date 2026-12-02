@@ -4,9 +4,10 @@ use crate::TsHttpConfig;
 use crate::events::ReadAhead;
 use crate::srt::SrtCallerConfig;
 use crate::udp::UdpConfig;
-use crate::{Config, DashConfig, PlayoutConfig};
+use crate::{Config, PlayoutConfig};
 use broadcast_net::backoff::BackoffSteps;
 use broadcast_net::timeouts::Timeouts;
+use dash_runtime::client::config::DashConfig;
 use transmux::{RtpStreamLimits, TsDemuxLimits};
 
 pub const DEFAULT_READ_AHEAD_SLICE: Duration = Duration::from_millis(100);
@@ -86,7 +87,7 @@ pub const DEFAULT_ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {
 /// The DASH engine settings `config` carries.
 pub fn dash_config() -> DashConfig {
     DashConfig::new(
-        crate::DashTimings {
+        dash_runtime::client::config::DashTimings {
             utc_timeout: Duration::from_secs(2),
             utc_wait: Duration::from_secs(5),
             utc_max_rtt: Duration::from_secs(2),
@@ -100,7 +101,7 @@ pub fn dash_config() -> DashConfig {
             missing_tail_max: Duration::from_millis(50),
             forced_resync_min_gap: Duration::from_secs(30),
         },
-        crate::DashBounds {
+        dash_runtime::client::config::DashBounds {
             rotate_after_failures: 2,
             max_remembered_done: 4096,
             address: dash_runtime::limits::AddressBounds {

@@ -2,7 +2,8 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
-pub mod auth;
+#[cfg(test)]
+mod auth;
 pub mod client;
 #[cfg(feature = "tokio")]
 mod codec;
@@ -16,6 +17,7 @@ pub mod interleaved;
 #[cfg(feature = "tokio")]
 pub mod io;
 pub mod limits;
+mod method;
 pub mod play;
 mod rfc2326_lex;
 pub mod sdp;
@@ -24,11 +26,11 @@ mod server_config;
 pub mod session_header;
 mod session_id;
 pub mod state;
+mod status;
 #[cfg(test)]
 mod test_support;
 pub mod transport;
 
-pub use auth::{Authenticator, Credentials};
 pub use client::{ClientEvent, ClientSession, HandleOutcome, RtpInfoEntry};
 #[cfg(feature = "tokio")]
 pub use config::RtspClientIoConfig;
@@ -51,8 +53,8 @@ pub use transport::{Delivery, LowerTransport, Transport, TransportMode, Transpor
 
 pub use sdp::session_description;
 
-// Re-export the underlying codec types callers need to inspect events.
-pub use rtsp_types::{Method, StatusCode};
+pub use method::Method;
+pub use status::StatusCode;
 
 /// Default TCP port for `rtsp://` (RFC 2326 §1 / IANA `rtsp`).
 pub const RTSP_DEFAULT_PORT: u16 = 554;

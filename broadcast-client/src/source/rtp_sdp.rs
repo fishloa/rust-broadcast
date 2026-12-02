@@ -9,7 +9,6 @@ use broadcast_core::Parse;
 use broadcast_core::damage::{Damage, DamageKind, Severity};
 use broadcast_core::timescale::Timescale;
 use rtp_packet::RtpPacket;
-use sdp_types::Session as SdpSession;
 use transmux::pipeline::CodecConfig;
 use transmux::rtp::RtpMediaKind;
 use transmux::{
@@ -42,7 +41,7 @@ pub(crate) struct SdpRtp {
 
 fn declared(sdp: &str, max_tracks: usize) -> Result<Vec<Declared>, Error> {
     let invalid = Error::InvalidConfig(crate::error::ConfigField::UdpSdp);
-    let session = SdpSession::parse(sdp.as_bytes()).map_err(|_| invalid.clone())?;
+    let session = rtsp_runtime::sdp::SdpDescription::parse(sdp).map_err(|_| invalid.clone())?;
     let mut out = Vec::new();
     for (media_index, media) in session.medias.iter().enumerate() {
         if out.len() >= max_tracks {

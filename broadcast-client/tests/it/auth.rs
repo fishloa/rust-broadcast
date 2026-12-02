@@ -1,5 +1,6 @@
+use broadcast_auth::Credentials;
 use broadcast_auth::Scheme as AuthScheme;
-use broadcast_client::{Action, ConnId, Credentials, Event, Session, Status};
+use broadcast_client::{Action, ConnId, Event, Session, Status};
 use broadcast_core::stage::Instant;
 use url::Url;
 

@@ -10,17 +10,13 @@
 //! `PmtSection`.
 
 use crate::error::{Error, Result};
-use crate::reserved::ReservedOnes;
 use crate::tag::{self, ApduTag};
 use crate::traits::ApduDef;
 use alloc::vec::Vec;
 use broadcast_core::len::{need_in, need_out};
+use broadcast_core::reserved::ReservedOnes;
 use broadcast_core::{Parse, Serialize};
 use mpeg_ts::pid::Pid;
-
-/// MPEG-2 `CA_descriptor` tag (ISO/IEC 13818-1 §2.6.16); the only descriptor a
-/// `ca_pmt` carries.
-pub use dvb_si::descriptors::ca::TAG as CA_DESCRIPTOR_TAG;
 
 /// `ca_pmt_list_management` values (Table, p. 31).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -507,6 +503,7 @@ impl<'a> ApduDef<'a> for CaPmt<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dvb_si::descriptors::ca::TAG as CA_DESCRIPTOR_TAG;
 
     fn sample_ca_descriptor(ca_system_id: u16, pid: u16) -> [u8; 6] {
         // CA_descriptor: tag 0x09, len 4, CA_system_id(2), reserved(3)+CA_PID(13).

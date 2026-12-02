@@ -8,9 +8,10 @@ fn clock27(ticks: u64) -> Clock27 {
 const fn dur(us: u64) -> Duration {
     Duration::from_micros(us)
 }
+use broadcast_common::clock33::Clock27;
 use buffering_runtime::input_log::{ConfigKey, Input, InputLog, InputLogError, Reason};
 use buffering_runtime::{
-    BufferController, Clock27, ControllerConfig, Event, Hint, PolicyConfig, StallMemorySnapshot,
+    BufferController, ControllerConfig, Event, Hint, PolicyConfig, StallMemorySnapshot,
 };
 use core::time::Duration;
 

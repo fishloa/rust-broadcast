@@ -4,10 +4,11 @@ use std::collections::BTreeSet;
 use std::sync::OnceLock;
 use url::Url;
 
-use broadcast_client::{
-    Action, BufferHint, ClientIdentity, Config, ConnId, Credentials, DashClockPolicy, Event,
-    Session, SourceKind, SrtEntropySeed, TrackId, TransportError,
-};
+use broadcast_auth::Credentials;
+use dash_runtime::client::config::DashClockPolicy;
+use transmux::TrackId;
+use buffering_runtime::Hint as BufferHint;
+use broadcast_client::{Action, ClientIdentity, Config, ConnId, Event, Session, SourceKind, SrtEntropySeed, TransportError};
 use broadcast_common::clock33::Clock27;
 use broadcast_core::stage::Instant;
 use libfuzzer_sys::fuzz_target;
@@ -309,10 +310,10 @@ struct RtpSeed {
 
 /// Packetise every track of `tracks` with the RTP packetiser stage, one track at
 /// a time: each track's whole packet list, plus its SDP media section.
-fn packetise(tracks: &[SeedTrack]) -> (Vec<sdp_types::Media>, Vec<Vec<Vec<u8>>>) {
+fn packetise(tracks: &[SeedTrack]) -> (Vec<broadcast_common::sdp::SdpMedia>, Vec<Vec<Vec<u8>>>) {
     use broadcast_core::stage::Stage as _;
     use transmux::mux_stage::{MuxInput, MuxOutput};
-    let mut medias: Vec<sdp_types::Media> = Vec::new();
+    let mut medias: Vec<broadcast_common::sdp::SdpMedia> = Vec::new();
     let mut streams: Vec<Vec<Vec<u8>>> = Vec::new();
     for (spec, samples) in tracks {
         let mut stage = transmux::RtpPacketiserStage::new()
@@ -397,13 +398,12 @@ fn rtp_seed() -> &'static RtpSeed {
         for (n, media) in medias.iter_mut().enumerate() {
             media.add_attribute_with_value("control", format!("trackID={}", n + 1));
         }
+        let loopback = std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
         let sdp = rtsp_runtime::sdp::session_description(
             "broadcast-client fuzz seed",
-            sdp_types::Origin::with_ip_addr(0, 0, std::net::Ipv4Addr::LOCALHOST),
-            sdp_types::Connection::from_ip_addr(std::net::IpAddr::V4(
-                std::net::Ipv4Addr::LOCALHOST,
-            )),
-            medias,
+            &rtsp_runtime::sdp::SessionOrigin::new(0, 0, loopback),
+            loopback,
+            &medias,
         )
         .expect("render session description");
         RtpSeed { sdp, packets }
@@ -706,7 +706,7 @@ fn config_from(header: &[u8]) -> Config {
     config.timeline_jump = match knob(header, 12, &[0u8, 1, 2, 3]) {
         0 => None,
         _ => Some(
-            broadcast_client::TimelineJumpConfig::new(
+            transmux::TimelineJumpConfig::new(
                 span_us(knob(header, 13, &JUMP_US)),
                 span_us(knob(header, 14, &JUMP_US)),
             ),

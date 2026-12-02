@@ -621,7 +621,8 @@ fn caller_reconnect_restarts_the_connection() {
 /// before the new connection's first media.
 #[test]
 fn a_closed_connection_is_hinted_to_the_buffer_and_cleared_on_reconnect() {
-    use broadcast_client::{BufferHint, BufferInput};
+    use buffering_runtime::Hint as BufferHint;
+    use buffering_runtime::input_log::Input as BufferInput;
 
     for (error, want) in [
         (None, BufferHint::SourceEnded),

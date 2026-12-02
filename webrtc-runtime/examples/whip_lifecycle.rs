@@ -32,10 +32,7 @@ fn main() {
     println!("1. {:?} {}", offer_req.method, offer_req.url);
     println!(
         "   Content-Type: {}",
-        offer_req
-            .content_type()
-            .map(|c| c.to_string())
-            .unwrap_or_default()
+        offer_req.content_type().unwrap_or_default()
     );
 
     // Step 2: feed the 201 Created response (SDP answer).

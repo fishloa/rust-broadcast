@@ -170,8 +170,6 @@ version = "0.1.0"
 dependencies = [
  "broadcast-core",
  "broadcast-dash",
- "headers",
- "http",
  "jiff",
  "serde",
  "thiserror",
@@ -185,15 +183,6 @@ dependencies = [
  "broadcast-common",
  "broadcast-core",
  "thiserror",
-]
-
-[[package]]
-name = "bstr"
-version = "1.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a680398c10c7bc0488067c4612226ea905a85f607134b69f3068d505d58c4214"
-dependencies = [
- "memchr",
 ]
 
 [[package]]
@@ -536,12 +525,6 @@ dependencies = [
  "parking",
  "pin-project-lite",
 ]
-
-[[package]]
-name = "fallible-iterator"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2acce4a10f12dc2fb14a218589d4f1f62ef011b2d0cc4b3cb1bba8e94da14649"
 
 [[package]]
 name = "form_urlencoded"
@@ -1078,18 +1061,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "sdp-types"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bef408d5c8c27b151ef7cc88b34636ea95fcfbff66bbc04c2621960a2ea735d3"
-dependencies = [
- "bstr",
- "fallible-iterator",
- "hex",
- "thiserror",
-]
-
-[[package]]
 name = "serde"
 version = "1.0.229"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1331,7 +1302,6 @@ dependencies = [
  "quick-xml",
  "rtmp-runtime",
  "rtp-packet",
- "sdp-types",
  "serde",
  "subtle",
  "thiserror",

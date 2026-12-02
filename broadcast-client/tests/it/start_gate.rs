@@ -4,12 +4,13 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use broadcast_client::{
-    Action, BufferEvent, Config, ErrorKind, Event, Session, Status, StreamKind, TrackId,
+    Action, BufferEvent, Config, ErrorKind, Event, Session, Status, StreamKind,
 };
 use broadcast_common::clock33::Clock27;
 use broadcast_core::stage::Instant;
 use buffering_runtime::{instant_micros, micros_as_duration};
 use support::replay::{TS_PACKET, bitrate_bps, open_live};
+use transmux::TrackId;
 
 /// The harness's microsecond clock as the session's `now`.
 fn ts(us: u64) -> Instant {
@@ -358,8 +359,8 @@ pub fn run_until(bytes: &[u8], cfg: Config, declare: Declare, stop: Stop) -> Out
         for l in s
             .buffer_input_log()
             .iter()
-            .filter(|l| !matches!(l, broadcast_client::BufferInput::Chunk { .. }))
-            .filter(|l| !matches!(l, broadcast_client::BufferInput::Tick { .. }))
+            .filter(|l| !matches!(l, buffering_runtime::input_log::Input::Chunk { .. }))
+            .filter(|l| !matches!(l, buffering_runtime::input_log::Input::Tick { .. }))
             .take(60)
         {
             eprintln!("{l:?}");

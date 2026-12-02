@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 
-use broadcast_client::{Event, Sample, TrackId, TrackSpec};
+use broadcast_client::Event;
 use broadcast_core::stage::Stage;
 use transmux::CodecConfig;
 use transmux::ts_hls::StreamingTsHlsSegmenter;
+use transmux::{Sample, TrackId, TrackSpec};
 
 use super::hls_host::*;
 

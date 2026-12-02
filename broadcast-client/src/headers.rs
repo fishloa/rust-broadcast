@@ -4,8 +4,8 @@ use http::{HeaderMap, HeaderName, HeaderValue};
 
 use alloc::string::String;
 
-use crate::Credentials;
 use crate::error::Error;
+use broadcast_auth::Credentials;
 
 const COOKIE_NAME_SPECIALS: &str = "!#$%&'*+-.^_`|~";
 

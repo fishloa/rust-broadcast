@@ -53,11 +53,11 @@ pub struct MediaFixture {
 /// a time, rebuilding each track's packet list and SDP media section.
 fn packetise(
     media: &test_harness::collect::Collected,
-) -> (Vec<RtpRunStream>, Vec<sdp_types::Media>) {
+) -> (Vec<RtpRunStream>, Vec<broadcast_common::sdp::SdpMedia>) {
     use broadcast_core::stage::{Instant, Stage};
     use transmux::mux_stage::{MuxInput, MuxOutput};
     let mut streams: Vec<RtpRunStream> = Vec::new();
-    let mut medias: Vec<sdp_types::Media> = Vec::new();
+    let mut medias: Vec<broadcast_common::sdp::SdpMedia> = Vec::new();
     for track in &media.tracks {
         let kind = match &track.spec.config {
             CodecConfig::Avc { .. } => RtpMediaKind::H264,
@@ -120,19 +120,19 @@ impl MediaFixture {
 
     pub fn from_media(media: &test_harness::collect::Collected) -> Self {
         let (streams, medias) = packetise(media);
-        let mut session = sdp_types::Session::new(
-            sdp_types::Origin::with_ip_addr(0, 0, std::net::Ipv4Addr::LOCALHOST),
-            "broadcast-client RTSP fixture",
-        );
-        session.set_connection(sdp_types::Connection::from_ip_addr(std::net::IpAddr::V4(
-            std::net::Ipv4Addr::LOCALHOST,
-        )));
-        session.medias = medias;
-        for (n, m) in session.medias.iter_mut().enumerate() {
+        let mut medias = medias;
+        for (n, m) in medias.iter_mut().enumerate() {
             m.add_attribute_with_value("control", format!("trackID={}", n + 1));
         }
-        let mut sdp = Vec::new();
-        session.write(&mut sdp).expect("write sdp");
+        let loopback = std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
+        let sdp = rtsp_runtime::sdp::session_description(
+            "broadcast-client RTSP fixture",
+            &rtsp_runtime::sdp::SessionOrigin::new(0, 0, loopback),
+            loopback,
+            &medias,
+        )
+        .expect("write sdp")
+        .into_bytes();
         let tracks = streams
             .iter()
             .map(|stream| {

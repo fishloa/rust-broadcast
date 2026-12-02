@@ -6,7 +6,7 @@ async-socket/TLS hardening (issue #663, the multimux-hub epic).
 
 ## Highlights
 
-- **`auth` now delegates to `broadcast-auth`.** `rtsp_runtime::Credentials`/
+- **`auth` now delegates to `broadcast-auth`.** `broadcast_auth::Credentials`/
   `Authenticator` are re-exported from the shared
   [`broadcast-auth`](../../broadcast-auth) crate instead of wrapping
   `http-auth` directly — a refactor with no behaviour change for existing

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+
+- `PACKET_START_CODE_PREFIX` is no longer re-exported from `mpeg-pes`: import it from there.
 - `PsLimits` is a plain literal struct: `PsLimits::new`, `Default` and `with_max_pes_bytes` are deleted and `#[non_exhaustive]` is dropped. The caller states `max_pes_bytes`; `MAX_PES_BYTES` (the `6 + 65535` a 16-bit `PES_packet_length` can describe, ISO/IEC 13818-1 §2.4.3.7) is exported at the crate root for a caller that wants the protocol maximum (#4489).- `mpeg_ps::descriptor_loop` (`DescriptorLoop`, `DescriptorEntry`, `DescriptorEntryIter`, `DESCRIPTOR_HEADER_LEN`) moved to `mpeg_ts::descriptor_loop::RawDescriptorLoop` and friends, which `ProgramStreamMap::program_stream_info` and `EsMapEntry::descriptors` now use; `mpeg-ps` depends on `mpeg-ts`. `Error::DescriptorHeaderTruncated` and `DescriptorBodyTruncated` are replaced by `Error::Descriptor(mpeg_ts::Error)` carrying the same `mpeg_ts::Error` variants (#4238).
 - The wire-format contract types now come from `broadcast-core`.
 - The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.
@@ -50,7 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.9.0] - 2026-11-15
 ### Changed
 - BREAKING: `ProgramStreamMap::program_stream_info` and `EsMapEntry::descriptors` are `DescriptorLoop` (new module `mpeg_ps::descriptor_loop`) instead of `&[u8]`. The loop wraps the wire bytes verbatim (`raw()`), walks the TLV structure with `entries()` (`DescriptorEntry { tag, body }`, a truncated entry reported as `Error::DescriptorHeaderTruncated`/`DescriptorBodyTruncated` rather than silently dropped), and decodes every entry through the caller's own parser with `parse_with` (mpeg-ps keeps no `dvb-si` dependency: `dvb-si` is above `mpeg-ts`, which is above this crate, so the caller names its decoder). A caller no longer hand-builds the `descriptor()` bytes to read them. Wire bytes are unchanged. Migration: `&psm.program_stream_info[..]` -> `psm.program_stream_info.raw()`, `EsMapEntry { descriptors: &bytes, .. }` -> `EsMapEntry { descriptors: DescriptorLoop::new(&bytes), .. }` (#2770).
-- BREAKING: `program_stream_map::PACKET_START_CODE_PREFIX` (the module-local `u32` form) is private; the single public definition is `mpeg_ps::PACKET_START_CODE_PREFIX` (the `[u8; 3]` re-exported from `mpeg-pes`). The two used to be two different types under one name (#2774).
+- BREAKING: `program_stream_map::PACKET_START_CODE_PREFIX` (the module-local `u32` form) is private; the single public definition is `mpeg_pes::PACKET_START_CODE_PREFIX` (the `[u8; 3]` re-exported from `mpeg-pes`). The two used to be two different types under one name (#2774).
 ### Fixed
 - The pack walker advances past a Program Stream Map by its wire length (`6 + program_stream_map_length`, ISO/IEC 13818-1 Table 2-41) instead of the re-serialized length of the parsed struct, which is shorter whenever the ES loop carries bytes no entry claims; every later pack of such a stream used to be lost (#2743).
 - BREAKING: `ProgramStreamMap::parse` rejects a PSM whose elementary-stream entries do not cover the declared `elementary_stream_map_length` with the new `Error::ElementaryStreamMapTrailingBytes { declared, parsed }`, instead of silently dropping the remainder (#2743).

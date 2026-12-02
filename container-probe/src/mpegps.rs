@@ -99,7 +99,7 @@ mod drift {
     fn pack_start_code_prefix_matches_mpeg_ps() {
         assert_eq!(
             super::PACK_START_CODE[..3],
-            mpeg_ps::PACKET_START_CODE_PREFIX[..],
+            mpeg_pes::PACKET_START_CODE_PREFIX[..],
             "container-probe's PACK_START_CODE prefix has drifted from mpeg-ps's"
         );
         assert_eq!(

@@ -174,8 +174,7 @@ fn date_header_gets_the_half_second() {
         http::header::DATE,
         http::HeaderValue::from_static("Mon, 26 Oct 2026 08:39:04 GMT"),
     );
-    let date = headers
-        .typed_get::<headers::Date>()
+    let date = broadcast_net::http_date::parse_http_date("Mon, 26 Oct 2026 08:39:04 GMT")
         .expect("a captured Date header");
     let s = sample_from_date_header(date, Exchange::new(at(0), at(100)), MAX_RTT).unwrap();
     assert_eq!(s.utc, utc(1_793_003_944 * 1_000_000 + 500_000));

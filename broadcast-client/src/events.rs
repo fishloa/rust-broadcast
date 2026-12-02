@@ -190,7 +190,7 @@ impl ReadAhead {
 
 broadcast_core::impl_spec_display!(ReadAhead);
 
-pub use transmux::AvSync;
+use transmux::AvSync;
 
 /// Status values carried by [`Event::Status`].
 #[non_exhaustive]
@@ -1426,7 +1426,7 @@ pub struct Config {
     /// Record every call the session makes into its buffering controller so the host can drain
     /// them with [`crate::Session::drain_buffer_inputs`] and replay them offline through a
     /// `buffering_runtime::BufferController` built from [`Config::controller_config`] (see
-    /// [`crate::BufferInput`] (`buffering_runtime::input_log::Input`)). Off by default; when off nothing is recorded and no memory is
+    /// [`buffering_runtime::input_log::Input`] (`buffering_runtime::input_log::Input`)). Off by default; when off nothing is recorded and no memory is
     /// used.
     pub record_buffer_inputs: bool,
     /// Cap on recorded buffering inputs held for the host while
@@ -1443,7 +1443,7 @@ pub struct Config {
     /// Timeline-jump detector thresholds; `None` disables the detector. A jump of the media
     /// timeline without a TS discontinuity flag emits [`Event::Discontinuity`] before the first
     /// sample of the new timeline and re-arms the join, buffering and playout state as a
-    /// demuxer discontinuity does (see [`crate::TimelineJumpConfig`]). Applies to every source.
+    /// demuxer discontinuity does (see [`transmux::TimelineJumpConfig`]). Applies to every source.
     /// Both thresholds must be non-zero; a threshold of `u64::MAX` never fires in that direction.
     /// A threshold below the stream's frame spacing or reordering depth fires on ordinary
     /// samples and drops the other tracks' samples as stale.

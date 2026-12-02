@@ -7,6 +7,7 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
+use broadcast_common::sdp::{SdpAttribute, SdpMedia, SdpMediaType};
 use sdp_types::{Media, Session};
 
 use crate::media::SetupRole;
@@ -95,7 +96,7 @@ pub struct ParsedOffer {
     pub rtpmap: String,
     /// The chosen `m=video` media section, so the answer reconstructs
     /// `m=`/`c=`/codec attributes from the typed offer.
-    pub media: Media,
+    pub media: SdpMedia,
 }
 
 /// Manual `Debug`: the ICE password is a secret and never renders.
@@ -140,11 +141,12 @@ impl ParsedOffer {
             .to_string();
         let remote_fingerprint = parse_remote_fingerprint(offer).ok_or(Error::NoFingerprint)?;
         let (payload_type, rtpmap) = h264_payload(media).ok_or(Error::NoH264)?;
+        let section = media_from_wire(media);
         Ok(Self {
             remote_ufrag,
             remote_pwd,
             remote_fingerprint,
-            mid: offer_mid(media),
+            mid: offer_mid(&section),
             candidates: media
                 .attributes
                 .iter()
@@ -157,7 +159,7 @@ impl ParsedOffer {
                 .map(str::to_string),
             payload_type,
             rtpmap: rtpmap.to_string(),
-            media: media.clone(),
+            media: section,
         })
     }
 }
@@ -196,4 +198,20 @@ fn h264_payload(media: &Media) -> Option<(u8, &str)> {
             .contains(H264_ENCODING_NAME)
             .then_some((payload_type, value))
     })
+}
+
+/// The section `media` as this crate's own model.
+fn media_from_wire(media: &Media) -> SdpMedia {
+    let mut out = SdpMedia::rtp_avp(SdpMediaType::from(media.media.as_str()), media.fmt.clone());
+    out.port = media.port;
+    out.protocol = media.proto.clone();
+    out.attributes = media
+        .attributes
+        .iter()
+        .map(|attribute| match &attribute.value {
+            Some(value) => SdpAttribute::with_value(attribute.attribute.clone(), value.clone()),
+            None => SdpAttribute::property(attribute.attribute.clone()),
+        })
+        .collect();
+    out
 }

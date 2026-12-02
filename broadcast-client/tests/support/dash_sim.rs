@@ -123,12 +123,9 @@ fn insert_header(headers: &mut Headers, name: &str, value: &str) {
 }
 
 /// Append a validator `ETag` (quoted, as the origin sends it).
-fn append_etag(headers: &mut Headers, etag: headers::ETag) {
-    use headers::HeaderMapExt;
-    let mut map = http::HeaderMap::new();
-    map.typed_insert(etag);
-    if let Some(value) = map.get(http::header::ETAG) {
-        headers.append(http::header::ETAG, value.clone());
+fn append_etag(headers: &mut Headers, etag: String) {
+    if let Ok(value) = http::HeaderValue::from_str(&etag) {
+        headers.append(http::header::ETAG, value);
     }
 }
 
@@ -241,8 +238,10 @@ impl<O: world::Origin> Backend for WorldBackend<O> {
             Outcome::Resp(r) => {
                 let mut headers = Headers::new();
                 if let Some(d) = r.date {
-                    use headers::HeaderMapExt;
-                    headers.typed_insert(d);
+                    let text = d.strftime("%a, %d %b %Y %H:%M:%S GMT").to_string();
+                    if let Ok(value) = http::HeaderValue::from_str(&text) {
+                        headers.append(http::header::DATE, value);
+                    }
                 }
                 if let Some(e) = r.etag {
                     append_etag(&mut headers, e);

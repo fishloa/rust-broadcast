@@ -11,11 +11,11 @@
 
 use crate::error::{Error, Result};
 use crate::length;
-use crate::reserved::ReservedOnes;
 use crate::tag::{self, ApduTag};
 use crate::traits::ApduDef;
 use alloc::vec::Vec;
 use broadcast_core::len::need_in;
+use broadcast_core::reserved::ReservedOnes;
 use broadcast_core::{Parse, ParsePrefix, Serialize};
 
 /// `text()` object (Table 46): a run of `text_char` bytes (EN 300 468 Annex A).

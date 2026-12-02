@@ -8,8 +8,9 @@ use std::rc::Rc;
 use broadcast_codec::{
     Availability, CodecDescriptor, CodecError, CodecId, CodecParameters, CodecProfile,
     CodecProvider, Decoder, DecoderDelay, DecoderTrim, Direction, Encoder, EncoderConfig, Frame,
-    InventoryEntry, Packet, Probe, ProviderInfo, Registry, Timescale, render_inventory,
+    InventoryEntry, Packet, Probe, ProviderInfo, Registry, render_inventory,
 };
+use broadcast_core::timescale::Timescale;
 
 /// Sample rate the fake requests use.
 const SAMPLE_RATE: u32 = 48_000;

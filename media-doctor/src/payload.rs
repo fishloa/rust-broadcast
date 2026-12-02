@@ -23,8 +23,8 @@ use std::io;
 
 use transmux::ir::{DemuxEvent, TrackId, TrackSpec};
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig};
-pub use transmux::payload::PayloadRegistry;
-pub use transmux::payload::PayloadValue;
+use transmux::payload::PayloadRegistry;
+use transmux::payload::PayloadValue;
 use transmux::{StreamingTsDemux, TsDemuxLimits};
 
 /// The payload plug-ins compiled into this build.

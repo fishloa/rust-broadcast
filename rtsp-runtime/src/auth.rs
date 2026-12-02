@@ -3,8 +3,7 @@
 //! RTSP shares HTTP's Basic and Digest schemes verbatim (RFC 2326 §16); see
 //! `private/specs-verified/rtp/rtsp-runtime/auth.md`. The [`Credentials`] model and the
 //! challenge-parsing/response-computation logic now live in the shared
-//! [`broadcast_auth`] crate — re-exported here so `rtsp-runtime` callers keep
-//! using `rtsp_runtime::Credentials`/`Authenticator` unchanged. This crate
+//! [`broadcast_auth`] crate; callers import `Credentials` from there. This crate
 //! contributes only the one RTSP-specific rule: the `uri` used in the digest
 //! computation is the RTSP request URI (e.g. `rtsp://host/stream`), not an
 //! HTTP URL (RFC 2326 §14) — [`client::ClientSession`](crate::client::ClientSession)
@@ -15,11 +14,9 @@
 //! adapters (TS-over-HTTP, HLS-pull) and adds Bearer (RFC 6750), which this
 //! crate did not previously support.
 
-pub use broadcast_auth::{Authenticator, Credentials, RequestContext};
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use broadcast_auth::{Authenticator, Credentials, RequestContext};
 
     const CHALLENGE: &str = "Digest realm=\"IP Camera\",nonce=\"dcd98b7102dd2f0e8b11d0f600bfb0c093\",qop=\"auth\",algorithm=MD5";
 

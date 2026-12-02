@@ -3,8 +3,9 @@ use crate::support;
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
+use broadcast_auth::Credentials;
 use broadcast_auth::{Credentials as AuthCredentials, Verifier};
-use broadcast_client::{Config, Credentials, Event, Status};
+use broadcast_client::{Config, Event, Status};
 use broadcast_core::stage::Instant;
 use sdp_types::{Media, MediaType, TransportProto};
 use support::rtsp_host::{

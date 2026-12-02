@@ -25,16 +25,17 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use crate::{Method, StatusCode};
 use broadcast_core::damage::Damage;
 use broadcast_core::stage::Instant;
-use rtsp_types::{Message, Method, Request, StatusCode, Version, headers};
+use rtsp_types::{Message, Request, Version, headers};
 
-use crate::auth::{Authenticator, Credentials, RequestContext};
 use crate::error::{Error, MessageKind, MessageParseError, Result};
 use crate::interleaved::{self, MAGIC};
 use crate::session_id::SessionId;
 use crate::state::{SessionState, client_next_state};
 use crate::transport::Transport;
+use broadcast_auth::{Authenticator, Credentials, RequestContext};
 
 /// A message body type: owned bytes.
 type Body = Vec<u8>;
@@ -560,7 +561,7 @@ impl ClientSession {
                 "invalid request URI {uri:?}: {e}"
             )))
         })?;
-        let mut builder = Request::builder(method.clone(), Version::V1_0)
+        let mut builder = Request::builder(method.to_wire(), Version::V1_0)
             .request_uri(url)
             .header(headers::CSEQ, cseq.to_string())
             .header(headers::USER_AGENT, self.user_agent.clone());
@@ -571,7 +572,7 @@ impl ClientSession {
             builder = builder.header(name.clone(), value.clone());
         }
         if let Some(auth) = &mut self.authenticator {
-            let ctx = RequestContext::new(<&str>::from(&method), uri);
+            let ctx = RequestContext::new(method.as_str(), uri);
             let value = auth.authorization(&ctx)?;
             builder = builder.header(headers::AUTHORIZATION, value);
         }
@@ -737,7 +738,7 @@ impl ClientSession {
                 ) => {
                     return Err(Error::MessageParse {
                         what: MessageKind::Response,
-                        source: MessageParseError::Codec(error),
+                        source: MessageParseError::codec(&error),
                     });
                 }
             }
@@ -781,7 +782,7 @@ impl ClientSession {
                     self.publish(events, damage)?;
                     return Ok(());
                 };
-                let status = response.status();
+                let status = StatusCode::from_wire(response.status());
 
                 if let Some(challenge) = header_value(response.header(&headers::WWW_AUTHENTICATE))
                     .or_else(|| header_value(response.header(&headers::PROXY_AUTHENTICATE)))
@@ -1051,7 +1052,7 @@ fn header_value(h: Option<&headers::HeaderValue>) -> Option<&str> {
 /// Serializes an RTSP message to bytes.
 fn serialize(message: &Message<Body>) -> Result<Vec<u8>> {
     let mut out = Vec::new();
-    message.write(&mut out).map_err(Error::MessageWrite)?;
+    message.write(&mut out).map_err(Error::message_write)?;
     Ok(out)
 }
 

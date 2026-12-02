@@ -35,7 +35,8 @@
 //! clock is read — and nothing else.
 
 use crate::push::PushTransport;
-use rtsp_runtime::Credentials;
+use broadcast_auth::Credentials;
+use broadcast_common::sdp::{SdpMedia, SdpMediaType};
 use rtsp_runtime::client::{ClientEvent, ClientSession};
 use rtsp_runtime::sdp::session_description;
 
@@ -396,41 +397,25 @@ pub fn control_url_for_test(url: &str) -> Result<String, rtsp_runtime::Error> {
 ///
 /// The session-level lines come from `rtsp_runtime::sdp::session_description`
 /// (the one session builder in the workspace, issue #2357) and the media
-/// section from `rtsp_runtime::sdp::MediaDescription`; the payload format's
+/// section from `broadcast_common::sdp::SdpMedia`; the payload format's
 /// own attributes are transmux's (`rtp_packet::payload::mp2t::rtpmap`), and the `control` value is
 /// `rtsp_runtime::sdp::TRACK_CONTROL`, the one control URL `SETUP`
 /// addresses.
 fn build_sdp() -> Result<String, RtspPushError> {
-    let origin = sdp_types::Origin::new(
-        "0",
-        0,
-        sdp_types::NetType::In,
-        sdp_types::AddrType::Ip4,
-        "0.0.0.0",
-    );
-    let connection =
-        sdp_types::Connection::new(sdp_types::NetType::In, sdp_types::AddrType::Ip4, "0.0.0.0");
-    session_description(SESSION_NAME, origin, connection, vec![push_media()])
+    let unspecified = std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED);
+    let origin = rtsp_runtime::sdp::SessionOrigin::new(0, 0, unspecified);
+    session_description(SESSION_NAME, &origin, unspecified, &[push_media()])
         .map_err(|e| RtspPushError::Protocol(e.into()))
 }
 
 /// One `m=` section for the whole MPEG-2 TS-muxed stream: RFC 2250 §2's
 /// static MP2T payload type on its fixed 90 kHz clock, and the `control`
 /// attribute matching the one control URL `SETUP` addresses.
-fn push_media() -> sdp_types::Media {
-    let attributes = [
-        ("rtpmap".to_owned(), rtp_packet::payload::mp2t::rtpmap()),
-        (
-            "control".to_owned(),
-            rtsp_runtime::sdp::TRACK_CONTROL.to_owned(),
-        ),
-    ];
-    rtsp_runtime::sdp::MediaDescription::new(
-        sdp_types::MediaType::Video,
-        &MP2T_PT.to_string(),
-        &attributes,
-    )
-    .media()
+fn push_media() -> SdpMedia {
+    let mut media = SdpMedia::rtp_avp(SdpMediaType::Video, MP2T_PT.to_string());
+    media.add_attribute_with_value("rtpmap", rtp_packet::payload::mp2t::rtpmap());
+    media.add_attribute_with_value("control", rtsp_runtime::sdp::TRACK_CONTROL);
+    media
 }
 
 /// `test-seams` hook: the SDP the push announces, so the golden recorded in
@@ -445,7 +430,7 @@ pub fn push_sdp_for_test() -> Result<String, RtspPushError> {
 /// (see [`push_sdp_for_test`]).
 #[cfg(feature = "test-seams")]
 #[doc(hidden)]
-pub fn push_media_for_test() -> Vec<sdp_types::Media> {
+pub fn push_media_for_test() -> Vec<SdpMedia> {
     vec![push_media()]
 }
 
