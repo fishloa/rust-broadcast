@@ -41,6 +41,7 @@
 
 use crate::error::{Error, Result};
 use crate::nalu_types::{AvcPps, AvcSps, AvcSpsExt, VALID_LENGTH_SIZES};
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::len::{fit_mask, need_out};

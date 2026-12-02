@@ -6,6 +6,7 @@
 
 use crate::box_types::BOX_TYPE_SIZE;
 use crate::error::{Error, Result};
+use alloc::vec::Vec;
 use broadcast_core::len::{fit_mask, need_in, need_out};
 use broadcast_core::reserved::ReservedZero;
 use broadcast_core::wire::Reader;

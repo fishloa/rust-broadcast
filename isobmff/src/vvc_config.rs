@@ -69,6 +69,7 @@
 use crate::box_types::{BOX_HEADER_MIN_SIZE, FULLBOX_EXTRA_SIZE, FULLBOX_FLAGS_OFFSET};
 use crate::error::{Error, Result};
 use crate::nalu_types::VALID_LENGTH_SIZES;
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use broadcast_core::bits::BitWriter;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
