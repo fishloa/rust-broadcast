@@ -8,7 +8,7 @@
 
 use alloc::vec::Vec;
 
-use broadcast_core::{Parse, ParsePrefix, Serialize};
+use broadcast_core::{Parse, ParsePrefix, ParseWith, Serialize};
 
 use crate::ebml::ElementHeader;
 use crate::ebml::document::EbmlHeader;
@@ -71,10 +71,13 @@ macro_rules! master_elements {
                 }
             }
 
-            impl<'a> $ty<'a> {
+            impl<'a> ParseWith<'a> for $ty<'a> {
+                type Limits = Limits;
+                type Error = Error;
+
                 /// Parse this master from the front of `bytes`, its depth,
                 /// child count and sizes bounded by `limits`.
-                pub fn parse_with(bytes: &'a [u8], limits: &Limits) -> Result<Self> {
+                fn parse_with(bytes: &'a [u8], limits: &Limits) -> Result<Self> {
                     let (header, children, _) =
                         parse_master_children(bytes, ids::$konst, limits)?;
                     Ok(Self::from_parts(header, children))
@@ -1098,9 +1101,12 @@ impl<'a> Document<'a> {
     }
 }
 
-impl<'a> Document<'a> {
+impl<'a> ParseWith<'a> for Document<'a> {
+    type Limits = Limits;
+    type Error = Error;
+
     /// Parse an EBML header and the Segment after it, bounded by `limits`.
-    pub fn parse_with(bytes: &'a [u8], limits: &Limits) -> Result<Self> {
+    fn parse_with(bytes: &'a [u8], limits: &Limits) -> Result<Self> {
         let (header, used) = crate::ebml::document::parse_document_start(bytes, limits)?;
         let rest = bytes.get(used..).ok_or(Error::BufferTooShort(
             broadcast_core::error::BufferTooShort::new(used, bytes.len(), "Segment"),

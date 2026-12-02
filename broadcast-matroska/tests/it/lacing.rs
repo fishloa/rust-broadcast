@@ -1,6 +1,7 @@
 //! All three lacing forms built from a real frame payload, plus the fixture's
 //! own blocks (RFC 9559 §12).
 
+use broadcast_core::ParseWith;
 use broadcast_core::{Parse, Serialize};
 use broadcast_matroska::ebml::vint::{VintSize, VintWidth};
 use broadcast_matroska::matroska::block::{
