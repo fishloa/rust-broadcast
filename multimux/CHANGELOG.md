@@ -2,42 +2,22 @@
 
 ## [Unreleased]
 
-### Added
-
-- A WHIP publisher or WHEP viewer whose DTLS certificate key is on a curve the DTLS library cannot verify (a GnuTLS-built ffmpeg offers P-224) is logged with the curve's name, its session ends, and `multimux_webrtc_dtls_refused_total{protocol,reason="unsupported_certificate_curve",curve}` counts it (#4610).
-
-### Fixed
-
-- After a restart over a damaged newest archive period, a catch-up request for a live-tail segment is served from the live trunk again (it answered `500` for every such request); a number the damaged period may hold answers `500`, logged and counted in the new `multimux_dvr_archive_read_errors_total` (#4637).
-- `GET /catchup/init-p{N}.mp4` and `GET /vod/p{N}.m3u8` answer `500` (logged, counted) when the period's playlist exists but cannot be read or is rejected; only an absent or evicted period is `404` (#4638).
-- A catch-up segment name has one spelling: `seg-+5.m4s` and `seg-005.m4s` are `404`, no longer aliases of `seg-5.m4s` (#4622).
-- A route restarts over an archive whose newest period playlist is damaged: the sequence floor is rebuilt by `dvr-runtime` and logged (`DVR archive's newest playlist is damaged`) instead of failing the route (#4626).
-- The catch-up live tail no longer passes `dvr-runtime` a segment start built from 90 kHz ticks read as nanoseconds; `LiveSegment` carries no start (see `dvr-runtime`'s changelog).
-
 ### Breaking
 
 - The `tls` feature no longer depends on `tokio-rustls` directly: `rtsps://` sources use `rtsp_runtime::tls`.
 - `output::whep::{run_whep_with_tracker, run_whep_on_probed_with_limits}` are crate-private; `run_whep_on`, `run_whep_on_probed`, `WhepProbes`, `IceCounters`, `WhepLimits` and `source::whip::WhipRouteShared` exist only under the non-default `test-hooks` feature. `ingest_golden`, `test_seam` and every `*_for_test` function were already behind `test-seams`/`test-hooks`.
 - `multimux::broadcast_auth` is no longer re-exported: a crate that registers an `AuthFactory` depends on `broadcast-auth` itself.
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
-
-
 - `MultimuxError::ArchiveScan` carries the reason as text (`ArchiveScan { reason }`, `#[non_exhaustive]`) instead of a `tokio::task::JoinError`.
 - `TsHlsIdrStatus` and `route::DashWindowSegment` are no longer re-exported from `media-plane` and `dash-runtime`: import them from there.
 - The default public API carries no test seam: `origin::limit` (with `Budget` and `classify`), `origin::limit_budget_test_app` and `origin::PreboundListeners` are visible only with the non-default `test-seams` feature (or crate-private); `render_mpd_at` and `render_ll_dash_mpd_at` are crate-private.
-
 - `config::ReconnectPolicy` is no longer re-exported; use `broadcast_net::backoff::ReconnectPolicy` (#4560).
-
 - `client_defaults` names `DEFAULT_SMOOTH_MAX_CHUNK_RUN` (100 000) and `DEFAULT_SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN` (65 536), the values the Smooth library used to choose, and `MPD@minBufferTime` is 2 s in `output::dash` (#4560).
-
 - `config::TsHlsIdrFallback` is multimux's own type again (same JSON: `"auto"`, `"never"`, `{"targets": N}`), mapped to `media-plane`'s `After`/`Never` with the unchanged numbers (3 targets, 6 s floor, held here as `IDR_FALLBACK_TARGETS`/`IDR_FALLBACK_MIN`); the segmenter and client timeline-jump thresholds (1 s back, 5 s forward slack) are held in `client_defaults::TIMELINE_JUMP`; `media-plane`'s `serde` feature is no longer enabled (#4560).
 - `client_defaults` holds the DASH addressing bounds (1 000 000 timeline segments, 64 BaseURL candidates), the 4 KiB `UTCTiming` body limit and the DASH-IF ingest's 64 buffered samples and 65 536-byte read as named constants, so existing configuration behaves as before. Refs #4560.
 - `client_defaults` also holds the TS-over-HTTP hold settle (500 ms) and section-gate capacity (65 536).
 - RTMP, reconnect and FLV numbers live in `client_defaults` (`RTMP_CHUNK_LIMITS`, `RTMP_AMF0_LIMITS`, `RTMP_MAX_COMMAND_LEN`, `RTMP_MAX_FAILED_PUBLISH_ATTEMPTS`, `RTMP_CHUNK_SIZE`, `RTMP_WINDOW_ACK_SIZE`, `RTMP_PEER_BANDWIDTH`, `RTMP_PLAY_BUFFER`, `rtmp_server_session_config()`, `rtmp_client_session_config()`, `RTMP_PLAY_BOUNDS`) with today's values, so behaviour and config files are unchanged; the SRT handshake, ARQ bounds and channel capacities are `client_defaults::{srt_handshake_config, SRT_ARQ_BOUNDS, SRT_RX_CHANNEL_CAPACITY, SRT_UNROUTED_CHANNEL_CAPACITY}`; the pull sessions' buffering configuration (`ControllerConfig`, queue and track caps 16) is built in `client_defaults` instead of `Default`; `default_push_reconnect()` states `RetryLimit::Forever` explicitly.
 - Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
-
-### Breaking
-
 - `DEFAULT_HLS_BOUNDS` carries `max_playlist_failures: HLS_PLAYLIST_RETRIES_FOREVER` (`u32::MAX`): a pulled live playlist is retried for as long as the source runs, as before (#4243).
 - `dvr.max_playlist_bytes` (default 4 MiB) is the DVR period-playlist ceiling that used to be `broadcast_hls`'s `MAX_PLAYLIST_BYTES`; an existing config file behaves as before. `client_defaults` gains `DEFAULT_HLS_LIMITS` and `DEFAULT_MPD_LIMITS` for the playlist and MPD parse bounds (#4489).
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403). The application now holds the numbers `Timeouts::default()` and `ReconnectPolicy::default()` used to supply: `source::default_timeouts()` (10 s connect, 10 s handshake, 30 s read idle, 10 s write) and `config::default_push_reconnect()` (1 s doubling to a 30 s cap, retried for ever), so a config file behaves as before.
@@ -47,7 +27,7 @@
 - The reconnect state (attempt counter, the instant the current connection came up, and the rule that only a connection that stayed up for a healthy span restarts the series) is now `broadcast_common::backoff::ConnectionState`, the workspace's one such type, and the three state machines this crate kept are gone: `push::ReconnectEngine`, `origin::supervisor::Backoff` and the file reader each drive the shared type. `push::HEALTHY_CONNECTION` is deleted; the span is `Config::healthy_connection` (`healthy_connection_secs`, default `config::DEFAULT_HEALTHY_CONNECTION`, 30 s). `origin::Backoff::new`/`with_seed`/`production_default` take that span as an argument, and `Backoff` gains `mark_connected`. Migration: pass `config.healthy_connection` where a `Backoff` is built, and read `push::ReconnectEngine::attempts()` where the private attempt counter was inspected.
 - `Config` gains `reconnect_first_wait`, `reconnect_max_wait` and `reconnect_growth` (JSON `reconnect_first_wait_secs`, `reconnect_max_wait_secs`, `reconnect_growth`; `with_reconnect_backoff`): a pull route's supervisor reconnect pacing, which the library chose before. The defaults are the values it used to hard-code (`source::DEFAULT_RECONNECT_FIRST_WAIT` 500 ms, `DEFAULT_RECONNECT_MAX_WAIT` 30 s, `DEFAULT_RECONNECT_GROWTH` 2.0).
 - `avc_access_unit_parameter_sets` now comes from `broadcast-bitstream` and returns that crate's typed parameter-set wrappers; the WHIP path converts them into the `isobmff` newtypes. `NalCodec`, `access_unit_is_idr` and the other NAL/Annex B helpers move there too, and the crate gains the `broadcast-bitstream` dependency.
-- The wire-format contract types now come from `broadcast-core`.
+- `Parse`, `Serialize` and the rest of the wire-format contract (`len`, `bits`, `error`, `reserved`, `timescale`, `wire`, `impl_spec_display!`) are imported from `broadcast_core`, not `broadcast_common`; name `broadcast_core::{Parse, Serialize}` to use this crate's types through the traits.
 - `source::srt::SrtDialer` is no longer a unit struct: build it with
   `SrtDialer::new(max_pes_unit_bytes)` (`SrtDialer::default()` is unlimited),
   and `source::srt::drive_socket` takes that ceiling as its third argument.
@@ -66,6 +46,7 @@
 
 ### Added
 
+- A WHIP publisher or WHEP viewer whose DTLS certificate key is on a curve the DTLS library cannot verify (a GnuTLS-built ffmpeg offers P-224) is logged with the curve's name, its session ends, and `multimux_webrtc_dtls_refused_total{protocol,reason="unsupported_certificate_curve",curve}` counts it (#4610).
 - Config fields `signalling_max_pending_requests` (256), `signalling_max_body_bytes` (64 KiB) and `signalling_read_timeout_secs` (10) bound every WHIP and WHEP signalling listener (`Config::signalling_limits`, `webrtc_session::SignallingLimits`, `WhipRoute::with_signalling_limits`, `WhepRoute::with_signalling_limits`); a config without them behaves as before (#4381).
 - Config fields `max_http_body_bytes` (64 MiB), `max_inflight_fetches` (8) and `live_event_queue_bytes` (32 MiB), with the documented defaults, bounding every pull input's response bodies, concurrent fetches and queued samples (`source::PullLimits`, `Config::pull_limits`); a config without them behaves as before. `source::{MAX_HTTP_BODY_BYTES, MAX_INFLIGHT_FETCHES}` are now `DEFAULT_*` (#4381).
 - `DvrConfig` takes the DVR recorder's policy numbers from configuration,
@@ -219,14 +200,18 @@
 - Every file input streams from disk and is no longer capped or refused for its size: `FileReaderConfig::max_file_bytes` applies to nothing (#4057; Matroska joins in Phase 5 slice 4). MP4 playout reads the byte ranges `Mp4Demux::seekable` asks for (one bounded seek-and-read each), so an MP4 of any size plays, loops, and re-creates the stage per pass.
 
 ### Fixed
-- The `whip_ffmpeg` publisher test requires an OpenSSL-built ffmpeg with the `whip` muxer: a GnuTLS build (Homebrew `ffmpeg-full`) publishes a P-224 DTLS certificate that rtc-dtls cannot verify (`ErrKeySignatureMismatch`), which showed as a 40 s "route never closed enough segments" timeout. Such a build is now a loud skip, and a hard failure under `REQUIRE_FFMPEG_WHIP` (set by `tools/run-oracles.sh local`), naming the cause.
 
+- After a restart over a damaged newest archive period, a catch-up request for a live-tail segment is served from the live trunk again (it answered `500` for every such request); a number the damaged period may hold answers `500`, logged and counted in the new `multimux_dvr_archive_read_errors_total` (#4637).
+- `GET /catchup/init-p{N}.mp4` and `GET /vod/p{N}.m3u8` answer `500` (logged, counted) when the period's playlist exists but cannot be read or is rejected; only an absent or evicted period is `404` (#4638).
+- A catch-up segment name has one spelling: `seg-+5.m4s` and `seg-005.m4s` are `404`, no longer aliases of `seg-5.m4s` (#4622).
+- A route restarts over an archive whose newest period playlist is damaged: the sequence floor is rebuilt by `dvr-runtime` and logged (`DVR archive's newest playlist is damaged`) instead of failing the route (#4626).
+- The catch-up live tail no longer passes `dvr-runtime` a segment start built from 90 kHz ticks read as nanoseconds; `LiveSegment` carries no start (see `dvr-runtime`'s changelog).
+- The `whip_ffmpeg` publisher test requires an OpenSSL-built ffmpeg with the `whip` muxer: a GnuTLS build (Homebrew `ffmpeg-full`) publishes a P-224 DTLS certificate that rtc-dtls cannot verify (`ErrKeySignatureMismatch`), which showed as a 40 s "route never closed enough segments" timeout. Such a build is now a loud skip, and a hard failure under `REQUIRE_FFMPEG_WHIP` (set by `tools/run-oracles.sh local`), naming the cause.
 - The DASH availability citation names ISO/IEC 23009-1:2026.
 - The WHIP and WHEP `201 Created` `Location` is the path `/whip/session/{id}` (`/whep/session/{id}`), a relative reference (RFC 9110 section 10.2.2, RFC 9725 section 4.2), instead of an absolute URL on the unresolvable host `whip.invalid`; mediamtx's WHEP source PATCHed that host and dropped the session, and ffmpeg's `whip` muxer could not delete it. `fixtures/golden/webrtc/whip-response-headers.golden` is re-pinned for the `Location` line (reason in its PROVENANCE).
 - A WHIP or WHEP offer that carries an `m=audio` beside its `m=video` is answered with the audio section declined (port zero) instead of being refused with a 400, so mediamtx and browsers that offer both now connect and receive the video; the WHEP answer announces the sender's SSRC with `a=ssrc` so a receiver can attribute the stream across sections.
 - The WHIP input answers an offer that says `a=setup:passive` with `a=setup:active` and takes the DTLS client role, as RFC 8842 section 4.1 requires, instead of always answering `passive`; before, two passive ends never started DTLS and ffmpeg's `whip` muxer (which offers `passive`) timed out (found by the ffmpeg WHIP publisher test).
 - The `rtp` input now takes the UDP socket a `test-seams` caller registered in `Config::prebound` for its address, as `ts_udp` already did; before, it ignored the hand-in and tried to bind the address again (found by the ffmpeg RTP route test, which now covers the input against an outside sender).
-
 - The file source's ranged read grows its buffer as bytes arrive instead of zero-filling the demanded size first (#4450).
 - The cache class and metric kind of a media resource, and the token-less segment and current-init names the catch-up and Smooth paths build, come from `hls_runtime::server::ResourceFile`/`SegmentFile::legacy_name`/`InitFile`; the field-counting classifier and the hand-built names are gone (#4440).
 - WHIP and WHEP read their offers through `webrtc_runtime::offer::ParsedOffer::parse` and choose the DTLS role through `negotiate_setup`; the two near-identical parsers, the SDP helpers in `webrtc_session` and the doubled token-size constants are gone (#4444).

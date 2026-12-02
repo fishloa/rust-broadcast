@@ -117,7 +117,7 @@ Transport Error Indicator).
 
 ## Related crates and licence
 
-Depends on `broadcast-common`. Consumed by `dvb-t2mi` (T2-MI inner-TS
+Depends on `broadcast-common` and `broadcast-core`. Consumed by `dvb-t2mi` (T2-MI inner-TS
 recovery). Lockstep version with `dvb-si`, `dvb-t2mi`,
 `dvb-conformance`, `dvb-tools`. Spec transcriptions:
 ``docs/``.

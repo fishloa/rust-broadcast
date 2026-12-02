@@ -5,7 +5,6 @@
 ### Changed
 
 - the EPG store limits and the SDT collector cap are now this application's own constants (1024 services, 8192 events, 256 keys; unchanged behaviour) (#4560).
-
 - services and epg feed sections through `ServiceList::feed_section` / `EpgStore::feed_sdt_section`; `t2mi --pid` parses through `Pid::from_str` (#4405).
 - the capture reader wraps `mpeg_ts::reader::PacketReader` instead of a copy of its framing loop (#4401).
 - the SI demux gate capacity is now this application's own constant (65 536, unchanged behaviour) since dvb-si no longer defaults it (#4384).

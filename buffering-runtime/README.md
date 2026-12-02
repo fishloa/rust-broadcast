@@ -130,7 +130,7 @@ Full design and evidence: [`docs/buffering-runtime/DESIGN.md`](https://github.co
 
 ## Related crates
 
-`broadcast-common` (clock33 PCR arithmetic, the label macro) is the only dependency. A caller typically feeds it from `transmux` / `mpeg-ts` output, but this crate depends on neither. See `docs/CRATES.md`.
+`broadcast-common` (clock33 PCR arithmetic) and `broadcast-core` (the contract and the label macro) are the only dependencies. A caller typically feeds it from `transmux` / `mpeg-ts` output, but this crate depends on neither. See `docs/CRATES.md`.
 
 ## MSRV and licence
 

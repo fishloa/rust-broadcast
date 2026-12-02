@@ -108,7 +108,7 @@ cargo run -p ttml-subtitle --example from_scratch
 
 ## Related crates
 
-Depends on `broadcast-common` (error/length helpers) and `quick-xml`.
+Depends on `broadcast-common` and `broadcast-core` (error/length helpers) and `quick-xml`.
 `caption-convert` documents TTML/IMSC source conversion as not yet supported;
 `transmux` packages subtitle tracks; `dvb-subtitle` handles DVB bitmap
 subtitles (a different format).

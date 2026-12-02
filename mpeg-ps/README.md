@@ -123,7 +123,7 @@ Examples: `cargo run -p mpeg-ps --example parse_pack_header` and
 
 ## Related crates
 
-Depends on `broadcast-common` and `mpeg-pes`. Used by `container-probe` (to
+Depends on `broadcast-common`, `broadcast-core`, `mpeg-pes` and `mpeg-ts`. Used by `container-probe` (to
 recognise Program Streams) and `transmux` (PS demux). The TS counterpart is
 `mpeg-ts`.
 

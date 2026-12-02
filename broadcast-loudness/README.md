@@ -126,7 +126,7 @@ and `--example measure_true_peak`. For interleaved or multichannel input use
   mono, +16.8 dBFS stereo, +12.2 dBFS 5.1) are rejected: they could carry a
   block past the +30 LKFS top of the histograms.
 - Non-finite input is rejected: one NaN would poison the IIR state permanently.
-- `no_std` + `alloc`, depends only on `broadcast-common` (plus `thiserror`,
+- `no_std` + `alloc`, depends only on `broadcast-core` (plus `thiserror`,
   `libm`); builds for `thumbv7em-none-eabi`.
 - Spec enums carry the workspace `name()` + `Display` label pair;
   `#[non_exhaustive]` on `LoudnessProfile`, `ProfileReport` and the enums.
@@ -134,7 +134,7 @@ and `--example measure_true_peak`. For interleaved or multichannel input use
 
 ## Related crates
 
-Leaf crate: depends only on `broadcast-common`. Consumers that probe live
+Leaf crate: depends only on `broadcast-core`. Consumers that probe live
 streams (for example `compliance-probe`) can feed it decoded PCM.
 
 ## MSRV and licence
