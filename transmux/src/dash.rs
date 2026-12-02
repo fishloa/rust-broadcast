@@ -1282,7 +1282,7 @@ fn state_end_number(period: &mut Period, repr: &ReprInfo<'_>, length: Duration) 
             let (Some(duration), Some(timescale)) = (multi.duration, multi.base.timescale) else {
                 continue;
             };
-            let nominal = (length.as_nanos() * u128::from(timescale.as_u64()))
+            let nominal = (length.as_nanos() * u128::from(timescale.get()))
                 .div_ceil(u128::from(duration) * u128::from(broadcast_core::units::NANOS_PER_SEC));
             if u128::from(written) < nominal {
                 let first = multi.start_number.unwrap_or(1);
