@@ -1,3 +1,4 @@
+import atexit
 import getpass
 import os
 import pathlib
@@ -9,9 +10,12 @@ if _ROOT:
     os.environ["PYTEST_DEBUG_TEMPROOT"] = _ROOT
 
 
-def pytest_unconfigure(config):
+def _remove_empty_base():
     root = os.environ.get("PYTEST_DEBUG_TEMPROOT") or tempfile.gettempdir()
     try:
         (pathlib.Path(root).resolve() / f"pytest-of-{getpass.getuser()}").rmdir()
     except OSError:
         pass
+
+
+atexit.register(_remove_empty_base)
