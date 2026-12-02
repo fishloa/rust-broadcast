@@ -122,19 +122,9 @@ pub const TABLE: &[Crate] = &[
                 "read-side accessor: extracts bits from a stored value, nothing is written",
             ),
             (
-                "ci_ext/power_manager.rs",
-                "| (self.activation_state.to_u8() & ACTIVATION_STATE_MASK);",
-                "to_u8 already yields a 4-bit value",
-            ),
-            (
                 "ci_ext/service_gateway.rs",
                 "buf[pos + DESC_ACK_STATUS_OFFSET] = (self.running_status << RUNNING_STATUS_SHIFT)",
                 "running_status is range-checked immediately above (comment at the site)",
-            ),
-            (
-                "ci_ext/status_query.rs",
-                "b |= self.activation_state.to_u8() & Self::ACTIVATION_STATE_MASK;",
-                "to_u8 already yields a 3-bit value",
             ),
             (
                 "ci_plus/ca_support.rs",
@@ -155,11 +145,6 @@ pub const TABLE: &[Crate] = &[
                 "ci_plus/low_speed_comms_v4.rs",
                 "(self.connection_state.to_u8() << CONNECTION_STATE_SHIFT) | self.reserved.get() as u8;",
                 "to_u8 already yields a 2-bit value",
-            ),
-            (
-                "objects/ca_pmt_reply.rs",
-                "Some(e) => CA_ENABLE_FLAG_MASK | (e.to_u8() & CA_ENABLE_MASK),",
-                "to_u8 already yields a 7-bit value",
             ),
             (
                 "objects/mmi_display.rs",
