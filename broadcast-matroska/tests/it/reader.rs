@@ -166,7 +166,7 @@ fn a_zero_length_laced_frame_is_delivered_as_an_empty_frame() {
                 Lacing::Ebml {
                     frames: frames.to_vec(),
                     first_width: VintWidth::MIN,
-                    delta_width: VintWidth::MIN,
+                    delta_widths: vec![VintWidth::MIN; frames.len().saturating_sub(2)],
                 },
                 FLAG_LACING_EBML,
             )
