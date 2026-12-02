@@ -1,4 +1,4 @@
-//! `UTCTiming` scheme identity (ISO/IEC 23009-1 5.8.5.7 Table 35).
+//! `UTCTiming` scheme identity (ISO/IEC 23009-1 5.8.5.7 Table 40).
 //!
 //! The manifest states how a player may learn wall-clock time; acting on it is
 //! the client's business, so only the scheme vocabulary lives here.
@@ -20,7 +20,7 @@ pub const SCHEME_HTTP_NTP: &str = "urn:mpeg:dash:utc:http-ntp:2014";
 /// 5.8.5.7: `urn:mpeg:dash:utc:direct:2014`.
 pub const SCHEME_DIRECT: &str = "urn:mpeg:dash:utc:direct:2014";
 
-/// A `UTCTiming` scheme (Table 35).
+/// A `UTCTiming` scheme (Table 40).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum UtcScheme {

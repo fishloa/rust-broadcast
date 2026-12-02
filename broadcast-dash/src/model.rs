@@ -26,7 +26,7 @@ pub enum PresentationType {
     Static,
     /// `dynamic`: segments become available over wall-clock time.
     Dynamic,
-    /// `list` (ISO/IEC 23009-1 ed.6): the presentation is an ordered list of
+    /// `list` (ISO/IEC 23009-1:2026 5.3.1.4): the presentation is an ordered list of
     /// Periods, each naming an imported MPD.
     List,
 }
@@ -131,7 +131,7 @@ impl ByteRange {
     }
 }
 
-/// `URLType` (Table 18): an `Initialization`/`RepresentationIndex` address.
+/// `URLType` (Table 20): an `Initialization`/`RepresentationIndex` address.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct UrlType {
@@ -141,7 +141,7 @@ pub struct UrlType {
     pub range: Option<ByteRange>,
 }
 
-/// A `BaseURL` (Table 30) with the DVB extension attributes.
+/// A `BaseURL` (Table 35) with the DVB extension attributes.
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct BaseUrl {
@@ -263,7 +263,7 @@ pub struct CommonAttributes {
     pub coding_dependency: Option<bool>,
 }
 
-/// `SegmentBase` / the Segment Base Information fields (Table 16).
+/// `SegmentBase` / the Segment Base Information fields (Table 18).
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct BaseInfo {
@@ -305,11 +305,11 @@ impl BaseInfo {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct SegmentBase {
-    /// The Table 16 fields.
+    /// The Table 18 fields.
     pub info: BaseInfo,
 }
 
-/// One `S` of a `SegmentTimeline` (Table 22).
+/// One `S` of a `SegmentTimeline` (Table 24).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TimelineEntry {
@@ -411,11 +411,11 @@ pub struct SegmentTimeline {
     pub unsupported: Option<Unsupported>,
 }
 
-/// The Multiple Segment Base Information fields (Table 17) over [`BaseInfo`].
+/// The Multiple Segment Base Information fields (Table 19) over [`BaseInfo`].
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct MultiInfo {
-    /// The Table 16 fields.
+    /// The Table 18 fields.
     pub base: BaseInfo,
     /// `@duration`.
     pub duration: Option<u64>,
@@ -439,7 +439,7 @@ pub struct MultiInfo {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct SegmentTemplate {
-    /// Table 16/17 fields.
+    /// Table 18/19 fields.
     pub multi: MultiInfo,
     /// `@media` template.
     pub media: Option<String>,
@@ -451,7 +451,7 @@ pub struct SegmentTemplate {
     pub bitstream_switching: Option<String>,
 }
 
-/// One `SegmentURL` (Table 19).
+/// One `SegmentURL` (Table 21).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct SegmentUrl {
@@ -469,7 +469,7 @@ pub struct SegmentUrl {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct SegmentList {
-    /// Table 16/17 fields.
+    /// Table 18/19 fields.
     pub multi: MultiInfo,
     /// `@xlink:href`.
     pub xlink: Option<Xlink>,
@@ -516,7 +516,7 @@ impl EventStatus {
 }
 impl_spec_display!(EventStatus);
 
-/// One `Event` of an `EventStream` (ISO/IEC 23009-1 clause 5.10.2, Table 28;
+/// One `Event` of an `EventStream` (ISO/IEC 23009-1 clause 5.10.2, Table 44;
 /// Annex B `EventType`).
 ///
 /// An Event whose content is an XML payload (`SelectionInfo`,
@@ -535,7 +535,7 @@ pub struct StreamEvent {
     pub id: Option<u64>,
     /// `@status`; `None` when absent (the schema default is `repeat`).
     pub status: Option<EventStatus>,
-    /// `@messageData` (deprecated since ed.4, prohibited by the ed.6 schema).
+    /// `@messageData` (deprecated as of the 6th edition, 5.10.2 Table 44, and prohibited by its schema).
     pub message_data: Option<String>,
     /// The element's character data, trimmed: a text or base64 message body.
     pub text: String,
@@ -543,13 +543,13 @@ pub struct StreamEvent {
     pub supplemental_properties: Vec<Descriptor>,
     /// `EssentialProperty` children.
     pub essential_properties: Vec<Descriptor>,
-    /// `ServiceDescription` children (ed.6 service-description events).
+    /// `ServiceDescription` children (ISO/IEC 23009-1:2026 K.6 service-description events).
     pub service_descriptions: Vec<ServiceDescription>,
     /// Set when the Event carries an XML payload this model cannot hold.
     pub unsupported: Option<Unsupported>,
 }
 
-/// An `EventStream` (ISO/IEC 23009-1 clause 5.10.2, Table 27; Annex B
+/// An `EventStream` (ISO/IEC 23009-1 clause 5.10.2, Table 43; Annex B
 /// `EventStreamType`) of a Period.
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
@@ -594,7 +594,7 @@ pub struct RequestParam {
     pub header: Option<String>,
 }
 
-/// `ProducerReferenceTime@type` (ISO/IEC 23009-1 clause 5.12, Table 33).
+/// `ProducerReferenceTime@type` (ISO/IEC 23009-1 clause 5.12, Table 51).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum ProducerReferenceKind {
@@ -620,7 +620,7 @@ impl ProducerReferenceKind {
 }
 impl_spec_display!(ProducerReferenceKind);
 
-/// A `ProducerReferenceTime` (ISO/IEC 23009-1 clause 5.12, Table 33) of an
+/// A `ProducerReferenceTime` (ISO/IEC 23009-1 clause 5.12, Table 51) of an
 /// AdaptationSet or Representation.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
@@ -641,7 +641,28 @@ pub struct ProducerReferenceTime {
     pub utc_timing: Option<UtcTiming>,
 }
 
-/// A `PatchLocation` (ISO/IEC 23009-1 clause 5.15, Table 41): where an MPD
+/// A `Location` (ISO/IEC 23009-1 clause 5.3.1, Table 3; Annex B `LocationType`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct Location {
+    /// The URL (the element text).
+    pub url: String,
+    /// `@serviceLocation`, the Service Location label (5.6.6).
+    pub service_location: Option<String>,
+}
+
+impl Location {
+    /// A `Location` with no `@serviceLocation`.
+    #[must_use]
+    pub fn new(url: impl Into<String>) -> Self {
+        Self {
+            url: url.into(),
+            service_location: None,
+        }
+    }
+}
+
+/// A `PatchLocation` (ISO/IEC 23009-1 clause 5.15, Table 54): where an MPD
 /// patch is fetched.
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
@@ -668,7 +689,7 @@ pub struct Label {
     pub text: String,
 }
 
-/// A `Resync` (ISO/IEC 23009-1 clause 5.3.13, Table 15) resynchronisation
+/// A `Resync` (ISO/IEC 23009-1 clause 5.3.13, Table 33) resynchronisation
 /// point of an AdaptationSet or Representation.
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
@@ -685,7 +706,7 @@ pub struct Resync {
     pub marker: bool,
 }
 
-/// `Preselection@order` (ISO/IEC 23009-1 clause 5.3.11, Table 14).
+/// `Preselection@order` (ISO/IEC 23009-1 clause 5.3.11, Table 29).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum PreselectionOrder {
@@ -711,7 +732,7 @@ impl PreselectionOrder {
 }
 impl_spec_display!(PreselectionOrder);
 
-/// A `Preselection` (ISO/IEC 23009-1 clause 5.3.11, Table 14) of a Period.
+/// A `Preselection` (ISO/IEC 23009-1 clause 5.3.11, Table 29) of a Period.
 ///
 /// Carries the `RepresentationBase` attributes and children the model has a
 /// type for; `Switching`, `RandomAccess` and `ContentPopularityRate` set
@@ -812,6 +833,8 @@ pub struct Representation {
     pub base_urls: Vec<BaseUrl>,
     /// Segment information declared here.
     pub segment: SegmentLayer,
+    /// `RequestParam` (Annex I.3).
+    pub request_params: Vec<RequestParam>,
     /// `ContentProtection`.
     pub content_protections: Vec<Descriptor>,
     /// `EssentialProperty`.
@@ -864,6 +887,8 @@ pub struct AdaptationSet {
     pub base_urls: Vec<BaseUrl>,
     /// Segment information declared here.
     pub segment: SegmentLayer,
+    /// `RequestParam` (Annex I.3).
+    pub request_params: Vec<RequestParam>,
     /// `ContentProtection`.
     pub content_protections: Vec<Descriptor>,
     /// `EssentialProperty`.
@@ -884,7 +909,7 @@ pub struct AdaptationSet {
     pub representations: Vec<Representation>,
 }
 
-/// `ImportedMPD` (ISO/IEC 23009-1 ed.6 `ImportedMpdType`): an `xs:anyURI`
+/// `ImportedMPD` (ISO/IEC 23009-1:2026 5.3.2.6, Table 5): an `xs:anyURI`
 /// element text plus `@earliestResolutionTimeOffset`.
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
@@ -915,11 +940,13 @@ pub struct Period {
     pub base_urls: Vec<BaseUrl>,
     /// Segment information declared here.
     pub segment: SegmentLayer,
+    /// `RequestParam` (Annex I.3).
+    pub request_params: Vec<RequestParam>,
     /// `AssetIdentifier`.
     pub asset_identifier: Option<Descriptor>,
     /// `EventStream`.
     pub event_streams: Vec<EventStream>,
-    /// `ImportedMPD` (ISO/IEC 23009-1 ed.6 Table `ImportedMpdType`): the MPD a
+    /// `ImportedMPD` (ISO/IEC 23009-1:2026 5.3.2.2 Table 4, 5.3.2.6): the MPD a
     /// `@type="list"` Period presents.
     pub imported_mpd: Option<ImportedMpd>,
     /// `EssentialProperty`.
@@ -1002,8 +1029,10 @@ pub struct Mpd {
     pub max_subsegment_duration: Option<Duration>,
     /// `BaseURL` alternates.
     pub base_urls: Vec<BaseUrl>,
-    /// `Location` texts.
-    pub locations: Vec<String>,
+    /// `Location` elements.
+    pub locations: Vec<Location>,
+    /// `RequestParam` (Annex I.3).
+    pub request_params: Vec<RequestParam>,
     /// `PatchLocation`.
     pub patch_locations: Vec<PatchLocation>,
     /// `ServiceDescription`.

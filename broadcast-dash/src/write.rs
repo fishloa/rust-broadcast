@@ -202,15 +202,17 @@ impl Mpd {
             write_base_url(w, b)?;
         }
         for l in &self.locations {
-            w.write_event(Event::Start(BytesStart::new("Location")))
-                .map_err(io_err)?;
-            w.write_event(Event::Text(BytesText::new(l)))
-                .map_err(io_err)?;
-            w.write_event(Event::End(BytesEnd::new("Location")))
-                .map_err(io_err)?;
+            let mut e = BytesStart::new("Location");
+            if let Some(v) = &l.service_location {
+                e.push_attribute(("serviceLocation", v.as_str()));
+            }
+            write_text_element(w, e, "Location", &l.url)?;
         }
         for pl in &self.patch_locations {
             write_patch_location(w, pl)?;
+        }
+        for rp in &self.request_params {
+            write_request_param(w, rp)?;
         }
         for sd in &self.service_descriptions {
             write_service_description(w, sd)?;
@@ -1094,6 +1096,9 @@ fn write_period(w: &mut Writer<Vec<u8>>, p: &Period) -> Result<(), MpdError> {
     for b in &p.base_urls {
         write_base_url(w, b)?;
     }
+    for rp in &p.request_params {
+        write_request_param(w, rp)?;
+    }
     write_segment_layer(w, &p.segment)?;
     if let Some(d) = &p.asset_identifier {
         write_descriptor(w, "AssetIdentifier", d)?;
@@ -1216,6 +1221,9 @@ fn write_adaptation_set(w: &mut Writer<Vec<u8>>, a: &AdaptationSet) -> Result<()
     for b in &a.base_urls {
         write_base_url(w, b)?;
     }
+    for rp in &a.request_params {
+        write_request_param(w, rp)?;
+    }
     write_segment_layer(w, &a.segment)?;
     for r in &a.representations {
         write_representation(w, r)?;
@@ -1292,6 +1300,9 @@ fn write_representation(w: &mut Writer<Vec<u8>>, r: &Representation) -> Result<(
     write_segment_sequence_properties(w, &r.segment_sequence_properties)?;
     for b in &r.base_urls {
         write_base_url(w, b)?;
+    }
+    for rp in &r.request_params {
+        write_request_param(w, rp)?;
     }
     write_segment_layer(w, &r.segment)?;
 

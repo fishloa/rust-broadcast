@@ -4,7 +4,7 @@
 //! three levels; an element inherits the attributes and children of the same
 //! element above it, and the lower level wins attribute by attribute.
 //! `@duration` and `SegmentTimeline` are exclusive (5.3.9.2.1,
-//! `private/specs-verified/dash/23009-1/05-3-9-segment-information.md`) in the
+//! `private/specs-verified/dash/23009-1-2026/05-3-9-segment-information.md`) in the
 //! Representation's *effective* Segment information, so a child timeline and a
 //! parent `@duration` conflict exactly as two attributes on one level do. A
 //! SegmentTemplate and a SegmentList may not both appear along one chain.
@@ -46,7 +46,7 @@ pub enum InheritError {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct ResolvedMulti {
-    /// Merged Table 16 fields (raw, defaults not applied).
+    /// Merged Table 18 fields (raw, defaults not applied).
     pub base: BaseInfo,
     /// `@timescale`, default 1.
     pub timescale: Timescale,

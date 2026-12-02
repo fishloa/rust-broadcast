@@ -14,7 +14,7 @@
 //! 3. Audio: the first set whose `@lang` matches the preferred language by
 //!    BCP 47 prefix and whose Role is not `commentary`/`description`; else
 //!    Role `main`; else the first. DASH has no DEFAULT flag, Role `main`
-//!    plays that part (5.8.5.5 Table 34).
+//!    plays that part (5.8.5.5 Table 39).
 
 use broadcast_core::impl_spec_display;
 use broadcast_net::abr;

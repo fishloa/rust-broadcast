@@ -2,10 +2,10 @@
 //! MPD refresh, the join near the live edge, availability gating and the
 //! classification of early, expired and missing segments.
 //!
-//! **Spec:** ISO/IEC 23009-1:2022 5.3.9.5.3 (availability), 5.4 (MPD
+//! **Spec:** ISO/IEC 23009-1:2026 5.3.9.5.3 (availability), 5.4 (MPD
 //! updates and Reset), 5.8.5.7 (`UTCTiming`), Annex A.2, A.7, A.11;
 //! DASH-IF IOP v4.3 4.3.3, 4.4.4, 4.7, 4.8; RFC 8470. Verbatim text:
-//! `private/specs-verified/dash/23009-1/` and `dashif-iop-4.3/`. Design:
+//! `private/specs-verified/dash/23009-1-2026/` and `dashif-iop-4.3/`. Design:
 //! `docs/dash-runtime/DESIGN.md` sections 3, 5.2-5.4 and 12.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -531,7 +531,7 @@ impl DashClient {
 
     fn update_url(&self) -> Option<Url> {
         let mpd = self.mpd.as_ref()?;
-        if let Some(loc) = mpd.locations.first() {
+        if let Some(loc) = mpd.locations.first().map(|l| l.url.as_str()) {
             let base = self.doc_url.as_ref();
             let resolved = match base {
                 Some(b) => broadcast_net::url_ref::resolve(b, loc).ok(),

@@ -479,6 +479,7 @@ fn representation(e: &Elem<Ns>, ctx: &mut Ctx<'_>) -> Result<Representation, Mpd
             .unwrap_or_default(),
         common: common(e)?,
         base_urls: base_urls(e, ctx)?,
+        request_params: request_params(e)?,
         segment: segment_layer(e, ctx)?,
         content_protections: descriptors(e, "ContentProtection")?,
         essential_properties: descriptors(e, "EssentialProperty")?,
@@ -535,6 +536,7 @@ fn adaptation_set(e: &Elem<Ns>, ctx: &mut Ctx<'_>) -> Result<Option<AdaptationSe
         accessibilities: descriptors(e, "Accessibility")?,
         labels: labels(e, "Label")?,
         base_urls: base_urls(e, ctx)?,
+        request_params: request_params(e)?,
         segment: segment_layer(e, ctx)?,
         content_protections: descriptors(e, "ContentProtection")?,
         essential_properties: descriptors(e, "EssentialProperty")?,
@@ -576,6 +578,7 @@ fn period(e: &Elem<Ns>, ctx: &mut Ctx<'_>) -> Result<Option<Period>, MpdError> {
         bitstream_switching: opt_bool(e, "bitstreamSwitching")?.unwrap_or(false),
         xlink: link,
         base_urls: base_urls(e, ctx)?,
+        request_params: request_params(e)?,
         segment: segment_layer(e, ctx)?,
         asset_identifier: e.child("AssetIdentifier").map(descriptor).transpose()?,
         event_streams,
@@ -594,7 +597,7 @@ fn period(e: &Elem<Ns>, ctx: &mut Ctx<'_>) -> Result<Option<Period>, MpdError> {
     }))
 }
 
-/// `ImportedMPD` (ISO/IEC 23009-1 ed.6 `ImportedMpdType`).
+/// `ImportedMPD` (ISO/IEC 23009-1:2026 5.3.2.6, Table 5).
 fn imported_mpd(e: &Elem<Ns>) -> Result<ImportedMpd, MpdError> {
     Ok(ImportedMpd {
         url: e.text.trim().to_owned(),
@@ -753,6 +756,10 @@ fn producer_reference_times(e: &Elem<Ns>) -> Result<Vec<ProducerReferenceTime>, 
         .collect()
 }
 
+fn request_params(e: &Elem<Ns>) -> Result<Vec<RequestParam>, MpdError> {
+    e.children_named("RequestParam").map(request_param).collect()
+}
+
 fn segment_sequence_properties(
     e: &Elem<Ns>,
 ) -> Result<Vec<SegmentSequenceProperties>, MpdError> {
@@ -889,9 +896,15 @@ fn retains_inband_event_stream(periods: &[Period]) -> bool {
     })
 }
 
-fn retains_resolve_to_zero(periods: &[Period]) -> bool {
-    periods.iter().any(|p| {
+fn params_resolve_to_zero(params: &[RequestParam]) -> bool {
+    params.iter().any(|rp| is_resolve_to_zero(&rp.xlink))
+}
+
+fn retains_resolve_to_zero(mpd_params: &[RequestParam], periods: &[Period]) -> bool {
+    params_resolve_to_zero(mpd_params)
+        || periods.iter().any(|p| {
         is_resolve_to_zero(&p.xlink)
+            || params_resolve_to_zero(&p.request_params)
             || layer_resolves_to_zero(&p.segment)
             || p.event_streams.iter().any(|es| {
                 is_resolve_to_zero(&es.xlink)
@@ -902,10 +915,12 @@ fn retains_resolve_to_zero(periods: &[Period]) -> bool {
             })
             || p.adaptation_sets.iter().any(|a| {
                 is_resolve_to_zero(&a.xlink)
+                    || params_resolve_to_zero(&a.request_params)
                     || layer_resolves_to_zero(&a.segment)
-                    || a.representations
-                        .iter()
-                        .any(|r| layer_resolves_to_zero(&r.segment))
+                    || a.representations.iter().any(|r| {
+                        params_resolve_to_zero(&r.request_params)
+                            || layer_resolves_to_zero(&r.segment)
+                    })
             })
     })
 }
@@ -978,7 +993,8 @@ impl Mpd {
         let mut features = ctx.features;
         features.inband_event_stream = retains_inband_event_stream(&periods);
         features.service_description = retains_service_description(&service_descriptions, &periods);
-        features.xlink_resolve_to_zero = retains_resolve_to_zero(&periods);
+        let mpd_params = request_params(&root)?;
+        features.xlink_resolve_to_zero = retains_resolve_to_zero(&mpd_params, &periods);
         Ok(Self {
             id: opt_str(&root, "id"),
             profiles: root
@@ -1004,8 +1020,12 @@ impl Mpd {
             base_urls: base,
             locations: root
                 .children_named("Location")
-                .map(|l| l.text.trim().to_owned())
+                .map(|l| Location {
+                    url: l.text.trim().to_owned(),
+                    service_location: opt_str(l, "serviceLocation"),
+                })
                 .collect(),
+            request_params: mpd_params,
             patch_locations: root
                 .children_named("PatchLocation")
                 .map(patch_location)

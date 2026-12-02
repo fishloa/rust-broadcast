@@ -144,3 +144,38 @@ fn segment_sequence_signalling_in_a_timeline_stays_a_typed_refusal() {
         assert_eq!(tl.unsupported, Some(Unsupported::SegmentSequence), "{s}");
     }
 }
+
+#[test]
+fn request_param_is_read_on_every_level_the_schema_allows_and_written_back() {
+    let xml = format!(
+        r#"<MPD xmlns="{NS}" xmlns:up="urn:mpeg:dash:schema:urlparam:2016">
+        <RequestParam queryTemplate="$uuid$" includeInRequests="mpd segment"/>
+        <Period><RequestParam queryString="p=1"/>
+          <AdaptationSet mimeType="video/mp4"><RequestParam headerParamSource="segment" queryTemplate="$header:x$"/>
+            <Representation id="r" bandwidth="1"><RequestParam sameOriginOnly="true" header="X-Token"/></Representation>
+          </AdaptationSet></Period></MPD>"#
+    );
+    let (mpd, again) = round_trip(&xml);
+    assert_eq!(mpd.request_params.len(), 1);
+    assert_eq!(mpd.request_params[0].include_in_requests.as_deref(), Some("mpd segment"));
+    let period = &mpd.periods[0];
+    assert_eq!(period.request_params.len(), 1);
+    let set = &period.adaptation_sets[0];
+    assert_eq!(set.request_params[0].header_param_source.as_deref(), Some("segment"));
+    let rep = &set.representations[0];
+    assert_eq!(rep.request_params[0].same_origin_only, Some(true));
+    assert_eq!(rep.request_params[0].header.as_deref(), Some("X-Token"));
+    assert_eq!(again, mpd);
+}
+
+#[test]
+fn a_location_keeps_its_service_location_label() {
+    let xml = format!(
+        r#"<MPD xmlns="{NS}"><Location serviceLocation="cdn-a">http://a.example/m.mpd</Location><Location>http://b.example/m.mpd</Location><Period/></MPD>"#
+    );
+    let (mpd, again) = round_trip(&xml);
+    assert_eq!(mpd.locations[0].url, "http://a.example/m.mpd");
+    assert_eq!(mpd.locations[0].service_location.as_deref(), Some("cdn-a"));
+    assert_eq!(mpd.locations[1].service_location, None);
+    assert_eq!(again, mpd);
+}

@@ -743,7 +743,7 @@ impl DashClient {
             return Ok(());
         }
         if mpd.kind == PresentationType::List {
-            // `@type="list"` (ISO/IEC 23009-1 ed.6) presents imported MPDs the
+            // `@type="list"` (ISO/IEC 23009-1:2026 5.3.1.4) presents imported MPDs the
             // client does not fetch: nothing here is playable as one stream.
             self.go_fatal(FatalKind::Unsupported(Unsupported::PresentationTypeList));
             return Ok(());

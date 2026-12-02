@@ -239,6 +239,8 @@ cannot ride along in a CI run.
 
 `mpd-parse.golden` was re-recorded when the model gained `Period::min_buffer_time`,
 `SegmentTimeline::patterns` with `TimelineEntry::{p, p_e, ssp}` (and `d` becoming optional),
-`MultiInfo::{k, end_sub_number, tolerance}` and `segment_sequence_properties`. Every changed row is
+`MultiInfo::{k, end_sub_number, tolerance}`, `segment_sequence_properties`, `request_params` on the
+MPD, Period, AdaptationSet and Representation, and `Mpd::locations` becoming `Location` values with
+`@serviceLocation`. Every changed row is
 one of: a new field at its default, `d` wrapped in `Some`, or an MPD whose `S` elements carry no `@d`
 (a duration pattern) that was an `Err` and now parses. Nothing else moved.

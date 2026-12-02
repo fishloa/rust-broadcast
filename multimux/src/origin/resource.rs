@@ -245,7 +245,7 @@ async fn dynamic_file(
 /// `file` from a replaced program whose segments the DASH window still lists (see
 /// `ProgramServing::dash_window_segments`): its segments and init segment stay available while
 /// they are inside the advertised time-shift buffer (ISO/IEC 23009-1 §5.3.9.5.3,
-/// `private/specs-verified/dash/23009-1/05-3-9-5-segment-information-derivation.md`). Only what
+/// `private/specs-verified/dash/23009-1-2026/05-3-9-5-segment-information-derivation.md`). Only what
 /// such a program already holds is served; it is never waited on.
 async fn retained_resource(
     serving: &ProgramServing,
