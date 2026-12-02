@@ -87,7 +87,7 @@ pub enum Op {
     Remove(usize),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Sent {
     pub track: usize,
     pub len: usize,

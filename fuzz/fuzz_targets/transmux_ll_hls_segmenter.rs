@@ -126,7 +126,7 @@ fuzz_target!(|data: &[u8]| {
                     assert_eq!(
                         part.duration.as_nanos(),
                         ticks_nanos(segmenter_script::model_ticks(&anchor_samples, part_dts), anchor_scale),
-                        "part states a span other than its anchor samples' clock"
+                        "part states a span other than its anchor samples' clock: after {part_dts:?} {anchor_samples:?}"
                     );
                 }
                 part_dts = anchor_samples.last().map_or(part_dts, |s| Some(s.dts));
@@ -176,7 +176,7 @@ fuzz_target!(|data: &[u8]| {
                     assert_eq!(
                         segment.duration.as_nanos(),
                         ticks_nanos(segmenter_script::model_ticks(&anchored, segment_dts), anchor_scale),
-                        "segment states a span other than its anchor samples' clock"
+                        "segment states a span other than its anchor samples' clock: after {segment_dts:?} {anchored:?}"
                     );
                     segment_dts = anchored.last().map_or(segment_dts, |s| Some(s.dts));
                 }
