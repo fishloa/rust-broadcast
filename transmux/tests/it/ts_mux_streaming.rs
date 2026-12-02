@@ -93,7 +93,11 @@ fn per_sample_feed_is_one_stream_equal_to_the_whole_media_mux() {
     for rel in ["ts/h264-aac.ts", "dash/timeline/av_offset.ts"] {
         let m = media(rel);
         let (out, n) = run(
-            &mut TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX),
+            &mut TsMuxStage::new(
+                Some(DEFAULT_PSI_INTERVAL),
+                u64::MAX,
+                test_harness::limits::ts_max_pcr_fill(),
+            ),
             &m,
         );
         let whole = ts_mux_stage::mux(&m);
@@ -128,7 +132,10 @@ fn per_sample_feed_is_one_stream_equal_to_the_whole_media_mux() {
 #[test]
 fn psi_once_only_when_interval_is_none() {
     let m = media("ts/h264-aac.ts");
-    let (out, _) = run(&mut TsMuxStage::new(None, u64::MAX), &m);
+    let (out, _) = run(
+        &mut TsMuxStage::new(None, u64::MAX, test_harness::limits::ts_max_pcr_fill()),
+        &m,
+    );
     let pats = out.chunks_exact(PKT).filter(|p| pid(p) == PAT_PID).count();
     assert_eq!(pats, 1);
 }
@@ -145,7 +152,11 @@ fn a_silent_pcr_track_does_not_grow_the_held_packets_past_the_callers_limit() {
         .iter()
         .position(|t| matches!(t.spec.config, transmux::ir::CodecConfig::Avc { .. }))
         .expect("a video (PCR) track");
-    let mut mux = TsMuxStage::new(None, HELD_LIMIT_PACKETS * PKT as u64);
+    let mut mux = TsMuxStage::new(
+        None,
+        HELD_LIMIT_PACKETS * PKT as u64,
+        test_harness::limits::ts_max_pcr_fill(),
+    );
     for track in &m.tracks {
         Stage::feed(
             &mut mux,

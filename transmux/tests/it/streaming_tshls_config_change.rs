@@ -78,6 +78,7 @@ fn audio_config_change_arms_discontinuity() {
         1,
         usize::MAX,
         test_harness::pending_limits(),
+        test_harness::limits::ts_max_pcr_fill(),
     )
     .expect("construct");
 
@@ -172,6 +173,7 @@ fn audio_config_unchanged_is_noop() {
         1,
         usize::MAX,
         test_harness::pending_limits(),
+        test_harness::limits::ts_max_pcr_fill(),
     )
     .expect("construct");
 
@@ -212,6 +214,7 @@ fn audio_config_unchanged_is_noop() {
         1,
         usize::MAX,
         test_harness::pending_limits(),
+        test_harness::limits::ts_max_pcr_fill(),
     )
     .expect("construct");
     for i in 0..n {
@@ -257,6 +260,7 @@ fn video_frame_rate_change_arms_discontinuity() {
         1,
         usize::MAX,
         test_harness::pending_limits(),
+        test_harness::limits::ts_max_pcr_fill(),
     )
     .expect("construct");
 
@@ -323,6 +327,7 @@ fn audio_non_trigger_change_is_noop() {
         1,
         usize::MAX,
         test_harness::pending_limits(),
+        test_harness::limits::ts_max_pcr_fill(),
     )
     .expect("construct");
     let total = audio_samples.len();
@@ -384,6 +389,7 @@ fn aac_asc_change_at_the_same_rate_and_channels_arms_discontinuity() {
         1,
         usize::MAX,
         test_harness::pending_limits(),
+        test_harness::limits::ts_max_pcr_fill(),
     )
     .expect("construct");
 
@@ -419,6 +425,7 @@ fn aac_asc_change_at_the_same_rate_and_channels_arms_discontinuity() {
         1,
         usize::MAX,
         test_harness::pending_limits(),
+        test_harness::limits::ts_max_pcr_fill(),
     )
     .expect("construct");
     for sample in &audio_samples[..cut_at] {
@@ -453,9 +460,14 @@ fn anchor_timescale_change_recomputes_the_target_ticks() {
     let mut changed = spec.clone();
     changed.timescale = Timescale::try_new(30_000).expect("non-zero");
 
-    let mut seg =
-        StreamingTsHlsSegmenter::new(vec![spec], 2, usize::MAX, test_harness::pending_limits())
-            .expect("construct");
+    let mut seg = StreamingTsHlsSegmenter::new(
+        vec![spec],
+        2,
+        usize::MAX,
+        test_harness::pending_limits(),
+        test_harness::limits::ts_max_pcr_fill(),
+    )
+    .expect("construct");
     assert_eq!(
         seg.update_track(changed),
         Ok(UpdateTrackOutcome::Changed),
@@ -482,9 +494,14 @@ fn a_display_only_change_keeps_the_cut_cadence() {
     let mut changed = spec.clone();
     changed.display = Some(transmux::DisplayGeometry::new(1920, 1080, None));
 
-    let mut seg =
-        StreamingTsHlsSegmenter::new(vec![spec], 2, usize::MAX, test_harness::pending_limits())
-            .expect("construct");
+    let mut seg = StreamingTsHlsSegmenter::new(
+        vec![spec],
+        2,
+        usize::MAX,
+        test_harness::pending_limits(),
+        test_harness::limits::ts_max_pcr_fill(),
+    )
+    .expect("construct");
     assert_eq!(seg.update_track(changed), Ok(UpdateTrackOutcome::Changed));
     // 4 s of 1 s frames at 90 kHz, keyframe every 2 s.
     push_one_second_frames(&mut seg, id, 9_000, 10, 4);

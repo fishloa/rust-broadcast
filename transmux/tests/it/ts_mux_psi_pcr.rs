@@ -352,18 +352,36 @@ fn pcr90(pkt: &[u8]) -> Option<u64> {
 #[test]
 fn psi_interval_getters_round_trip() {
     assert_eq!(
-        TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX).psi_interval(),
+        TsMuxStage::new(
+            Some(DEFAULT_PSI_INTERVAL),
+            u64::MAX,
+            test_harness::limits::ts_max_pcr_fill()
+        )
+        .psi_interval(),
         Some(DEFAULT_PSI_INTERVAL)
     );
     assert_eq!(
-        TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX).psi_interval(),
+        TsMuxStage::new(
+            Some(DEFAULT_PSI_INTERVAL),
+            u64::MAX,
+            test_harness::limits::ts_max_pcr_fill()
+        )
+        .psi_interval(),
         Some(Duration::from_millis(100))
     );
     assert_eq!(
-        TsMuxStage::new(Some(Duration::from_millis(250)), u64::MAX).psi_interval(),
+        TsMuxStage::new(
+            Some(Duration::from_millis(250)),
+            u64::MAX,
+            test_harness::limits::ts_max_pcr_fill()
+        )
+        .psi_interval(),
         Some(Duration::from_millis(250))
     );
-    assert_eq!(TsMuxStage::new(None, u64::MAX).psi_interval(), None);
+    assert_eq!(
+        TsMuxStage::new(None, u64::MAX, test_harness::limits::ts_max_pcr_fill()).psi_interval(),
+        None
+    );
 }
 
 #[test]
@@ -432,7 +450,11 @@ fn streaming_schedule_carries_across_calls() {
     let media = one_hz_video();
     let samples: Vec<Sample> = media.tracks[0].samples.clone();
     let spec = media.tracks[0].spec.clone();
-    let mut mux = TsMuxStage::new(Some(Duration::from_millis(100)), u64::MAX);
+    let mut mux = TsMuxStage::new(
+        Some(Duration::from_millis(100)),
+        u64::MAX,
+        test_harness::limits::ts_max_pcr_fill(),
+    );
     let mut out = Vec::new();
     Stage::feed(
         &mut mux,

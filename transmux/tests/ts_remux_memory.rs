@@ -68,7 +68,11 @@ fn a_one_gib_ts_remux_holds_one_window_not_the_stream() {
 
     let mut file = std::fs::File::open(&path).expect("open generated TS");
     let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
-    let mut mux = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX);
+    let mut mux = TsMuxStage::new(
+        Some(DEFAULT_PSI_INTERVAL),
+        u64::MAX,
+        test_harness::limits::ts_max_pcr_fill(),
+    );
     let mut buffer = vec![0u8; READ_CHUNK];
     let mut out_bytes = 0u64;
     let mut samples = 0u64;

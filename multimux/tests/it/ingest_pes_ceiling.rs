@@ -42,7 +42,11 @@ fn muxed_ts_with_one_large_access_unit() -> Vec<u8> {
     let spec = track_spec(TrackId::new(1));
     let frame_dur = u32::try_from(broadcast_common::clock33::PTS_HZ / u64::from(FRAME_RATE_FPS))
         .expect("a whole-frame duration fits a u32");
-    let mut stage = TsMuxStage::new(Some(transmux::DEFAULT_PSI_INTERVAL), u64::MAX);
+    let mut stage = TsMuxStage::new(
+        Some(transmux::DEFAULT_PSI_INTERVAL),
+        u64::MAX,
+        test_harness::limits::ts_max_pcr_fill(),
+    );
     stage
         .feed(
             MuxInput::Track(Box::new(spec.clone())),

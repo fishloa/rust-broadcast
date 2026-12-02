@@ -58,7 +58,11 @@ fn a_progressive_mp4_remuxed_to_ts_holds_one_window_not_the_file() {
     let config =
         Mp4DemuxConfig::new(test_harness::isobmff_limits()).with_total_len(Some(written.bytes));
     let mut demux = Mp4Demux::seekable(config);
-    let mut mux = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX);
+    let mut mux = TsMuxStage::new(
+        Some(DEFAULT_PSI_INTERVAL),
+        u64::MAX,
+        test_harness::limits::ts_max_pcr_fill(),
+    );
     let mut samples = 0u64;
     let mut out_bytes = 0u64;
 

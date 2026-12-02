@@ -82,6 +82,7 @@ fn add_track_registers_audio_after_video_only_segments_were_already_cut() {
         1,
         usize::MAX,
         test_harness::pending_limits(),
+        test_harness::limits::ts_max_pcr_fill(),
     )
     .expect("construct video-only streaming segmenter");
 
@@ -238,9 +239,14 @@ fn add_track_before_output_reanchors_to_video_without_a_discontinuity() {
     let audio = crate::hub_fixtures::audio_track();
     let video = crate::hub_fixtures::video_track();
     let vid = video.track_id;
-    let mut seg =
-        StreamingTsHlsSegmenter::new(vec![audio], 1, usize::MAX, test_harness::pending_limits())
-            .expect("construct");
+    let mut seg = StreamingTsHlsSegmenter::new(
+        vec![audio],
+        1,
+        usize::MAX,
+        test_harness::pending_limits(),
+        test_harness::limits::ts_max_pcr_fill(),
+    )
+    .expect("construct");
     seg.add_track(video).expect("add video");
 
     for i in 0..=10u32 {
@@ -261,9 +267,14 @@ fn add_track_before_output_reanchors_to_video_without_a_discontinuity() {
 fn adding_a_non_video_track_before_output_keeps_the_anchor() {
     let audio = crate::hub_fixtures::audio_track();
     let id = audio.track_id;
-    let mut seg =
-        StreamingTsHlsSegmenter::new(vec![audio], 1, usize::MAX, test_harness::pending_limits())
-            .expect("construct");
+    let mut seg = StreamingTsHlsSegmenter::new(
+        vec![audio],
+        1,
+        usize::MAX,
+        test_harness::pending_limits(),
+        test_harness::limits::ts_max_pcr_fill(),
+    )
+    .expect("construct");
     seg.add_track(audio_spec_b()).expect("add second audio");
 
     for _ in 0..4 {
@@ -279,9 +290,14 @@ fn adding_a_non_video_track_before_output_keeps_the_anchor() {
 fn adding_video_after_buffered_audio_keeps_the_anchor() {
     let audio = crate::hub_fixtures::audio_track();
     let id = audio.track_id;
-    let mut seg =
-        StreamingTsHlsSegmenter::new(vec![audio], 1, usize::MAX, test_harness::pending_limits())
-            .expect("construct");
+    let mut seg = StreamingTsHlsSegmenter::new(
+        vec![audio],
+        1,
+        usize::MAX,
+        test_harness::pending_limits(),
+        test_harness::limits::ts_max_pcr_fill(),
+    )
+    .expect("construct");
     ts_hls_stage::feed(&mut seg, id, sample_of(24_000, true));
     seg.add_track(crate::hub_fixtures::video_track())
         .expect("add video");
@@ -299,9 +315,14 @@ fn adding_video_after_buffered_audio_keeps_the_anchor() {
 fn adding_video_after_a_cut_keeps_the_existing_anchor() {
     let video = crate::hub_fixtures::video_track();
     let vid = video.track_id;
-    let mut seg =
-        StreamingTsHlsSegmenter::new(vec![video], 1, usize::MAX, test_harness::pending_limits())
-            .expect("construct");
+    let mut seg = StreamingTsHlsSegmenter::new(
+        vec![video],
+        1,
+        usize::MAX,
+        test_harness::pending_limits(),
+        test_harness::limits::ts_max_pcr_fill(),
+    )
+    .expect("construct");
     for i in 0..=10u32 {
         ts_hls_stage::feed(&mut seg, vid, sample_of(9_000, i % 10 == 0));
     }

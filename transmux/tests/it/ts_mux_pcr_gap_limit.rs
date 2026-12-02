@@ -1,0 +1,198 @@
+//! The PCR-only fill between two PCR stamps is bounded by the caller's
+//! `max_pcr_fill`: a forward decode-time jump past it is not filled, the next
+//! PCR carries `discontinuity_indicator` (ISO/IEC 13818-1 §2.4.3.5, held at
+//! `private/specs-verified/`) and the break is reported as damage.
+#![cfg(feature = "std")]
+
+use std::time::Duration;
+
+use broadcast_core::damage::DamageKind;
+use broadcast_core::ids::TrackId;
+use broadcast_core::stage::{Instant, Stage};
+use test_harness::values::timescale;
+use transmux::mux_stage::{MuxInput, MuxOutput};
+use transmux::pipeline::CodecConfig;
+use transmux::{DEFAULT_PSI_INTERVAL, Sample, TsMuxStage};
+
+use crate::hub_fixtures;
+
+const PKT: usize = 188;
+const PAT_PID: u16 = 0x0000;
+const PMT_PID: u16 = 0x1000;
+const FILL_LIMIT: Duration = Duration::from_secs(1);
+const FILL_INTERVAL_TICKS: u64 = 3_600;
+const CLOCK_HZ: u64 = 90_000;
+const HUGE_JUMP_SECONDS: i64 = 1 << 36;
+const PSI_AND_SAMPLE_PACKETS: usize = 16;
+const AF_FLAGS_OFFSET: usize = 5;
+const DISCONTINUITY_FLAG: u8 = 0x80;
+const PCR_FLAG: u8 = 0x10;
+const CC_MASK: u8 = 0x0F;
+
+fn fill_bound_packets() -> usize {
+    (FILL_LIMIT.as_secs() * CLOCK_HZ / FILL_INTERVAL_TICKS) as usize + PSI_AND_SAMPLE_PACKETS
+}
+
+fn video_config() -> CodecConfig {
+    hub_fixtures::video_track().config
+}
+
+fn sample_at(dts: i64) -> Sample {
+    Sample::new(
+        vec![0, 0, 0, 4, 0x65, 0xAA, 0xAA, 0xAA],
+        Some(dts),
+        Some(dts),
+        Some(1),
+        true,
+    )
+    .expect("valid timing")
+}
+
+fn mux(limit: Duration, jump_seconds: i64) -> (Vec<u8>, Option<broadcast_core::damage::Damage>) {
+    let spec = transmux::TrackSpec::new(TrackId::new(1), timescale(1), video_config());
+    let mut stage = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX, limit);
+    let mut bytes = Vec::new();
+    let mut inputs = vec![
+        MuxInput::Track(Box::new(spec)),
+        MuxInput::Sample {
+            track: TrackId::new(1),
+            sample: sample_at(0),
+        },
+        MuxInput::Sample {
+            track: TrackId::new(1),
+            sample: sample_at(jump_seconds),
+        },
+    ];
+    for input in inputs.drain(..) {
+        Stage::feed(&mut stage, input, Instant::ZERO).expect("feed");
+    }
+    Stage::finish(&mut stage).expect("finish");
+    while let Some(output) = Stage::poll(&mut stage) {
+        if let MuxOutput::Bytes(chunk) = output {
+            bytes.extend_from_slice(&chunk);
+        }
+    }
+    (bytes, stage.take_damage())
+}
+
+fn video_packets(bytes: &[u8]) -> Vec<&[u8]> {
+    bytes
+        .chunks_exact(PKT)
+        .filter(|p| {
+            let pid = u16::from(p[1] & 0x1F) << 8 | u16::from(p[2]);
+            pid != PAT_PID && pid != PMT_PID
+        })
+        .collect()
+}
+
+fn has_flag(packet: &[u8], flag: u8) -> bool {
+    packet[3] & 0x20 != 0 && packet[4] > 0 && packet[AF_FLAGS_OFFSET] & flag != 0
+}
+
+fn is_payload_free(packet: &[u8]) -> bool {
+    packet[3] & 0x10 == 0
+}
+
+#[test]
+fn a_jump_past_the_limit_is_not_filled_and_is_marked_and_reported() {
+    let (bytes, damage) = mux(FILL_LIMIT, HUGE_JUMP_SECONDS);
+    assert!(
+        bytes.len() <= fill_bound_packets() * PKT,
+        "output stays within the limit: {} bytes",
+        bytes.len()
+    );
+    let video = video_packets(&bytes);
+    let pcrs: Vec<&&[u8]> = video.iter().filter(|p| has_flag(p, PCR_FLAG)).collect();
+    assert_eq!(pcrs.len(), 2, "the two samples' PCRs only");
+    assert!(!has_flag(pcrs[0], DISCONTINUITY_FLAG));
+    assert!(has_flag(pcrs[1], DISCONTINUITY_FLAG));
+    assert!(video.iter().all(|p| !is_payload_free(p)), "nothing filled");
+    let counters: Vec<u8> = video.iter().map(|p| p[3] & CC_MASK).collect();
+    assert_eq!(
+        counters,
+        vec![0, 1],
+        "the counters continue across the seam"
+    );
+    let damage = damage.expect("the unfilled gap is reported");
+    assert_eq!(damage.kind(), DamageKind::LimitReached);
+    assert_eq!(damage.location().track(), Some(TrackId::new(1)));
+    assert_eq!(damage.location().ordinal(), Some(1));
+}
+
+#[test]
+fn a_gap_within_the_limit_is_filled_as_before() {
+    let jump = FILL_LIMIT.as_secs() as i64;
+    let (bytes, damage) = mux(FILL_LIMIT, jump);
+    assert_eq!(damage, None);
+    let video = video_packets(&bytes);
+    let fills = video.iter().filter(|p| is_payload_free(p)).count();
+    assert_eq!(fills as u64, CLOCK_HZ / FILL_INTERVAL_TICKS - 1);
+    assert!(video.iter().all(|p| !has_flag(p, DISCONTINUITY_FLAG)));
+    let (unbounded, _) = mux(Duration::from_secs(3_600), jump);
+    assert_eq!(bytes, unbounded, "a larger limit changes nothing here");
+}
+
+const SEGMENT_DURATION_TICKS: u32 = u32::MAX;
+const SEGMENT_TIMESCALE: u32 = 1_000;
+const SEGMENT_TARGET_SECS: u32 = 2;
+const SEGMENT_FILL_LIMIT: Duration = Duration::from_secs(10);
+
+#[test]
+fn a_ts_hls_segment_with_one_huge_sample_duration_stays_bounded_and_reports() {
+    let spec = transmux::TrackSpec::new(
+        TrackId::new(1),
+        timescale(SEGMENT_TIMESCALE),
+        video_config(),
+    );
+    let mut seg = transmux::StreamingTsHlsSegmenter::new(
+        vec![spec],
+        SEGMENT_TARGET_SECS,
+        usize::MAX,
+        test_harness::pending_limits(),
+        SEGMENT_FILL_LIMIT,
+    )
+    .expect("segmenter");
+    let long = Sample::new(
+        vec![0, 0, 0, 4, 0x65, 0xAA, 0xAA, 0xAA],
+        Some(0),
+        Some(0),
+        Some(SEGMENT_DURATION_TICKS),
+        true,
+    )
+    .expect("valid timing");
+    let next = Sample::new(
+        vec![0, 0, 0, 4, 0x41, 0xAA, 0xAA, 0xAA],
+        Some(i64::from(SEGMENT_DURATION_TICKS)),
+        Some(i64::from(SEGMENT_DURATION_TICKS)),
+        Some(1),
+        false,
+    )
+    .expect("valid timing");
+    for sample in [long, next] {
+        Stage::feed(
+            &mut seg,
+            MuxInput::Sample {
+                track: TrackId::new(1),
+                sample,
+            },
+            Instant::ZERO,
+        )
+        .expect("feed");
+    }
+    Stage::finish(&mut seg).expect("finish");
+    let mut bytes = 0;
+    while let Some(output) = Stage::poll(&mut seg) {
+        if let MuxOutput::Segment(segment) = output {
+            bytes += segment.bytes.len();
+        }
+    }
+    let bound_packets = (SEGMENT_FILL_LIMIT.as_secs() * CLOCK_HZ / FILL_INTERVAL_TICKS) as usize
+        + PSI_AND_SAMPLE_PACKETS;
+    assert!(
+        bytes <= bound_packets * PKT,
+        "segment bytes stay within the limit: {bytes}"
+    );
+    let damage = seg.take_damage().expect("the unfilled gap is reported");
+    assert_eq!(damage.kind(), DamageKind::LimitReached);
+    assert_eq!(damage.location().ordinal(), Some(1));
+}

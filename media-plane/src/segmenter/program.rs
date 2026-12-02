@@ -132,6 +132,10 @@ pub struct SegmenterLimits {
     pub publish: PublishQueueLimits,
     /// What each of the program's segmenters may hold un-cut per track.
     pub pending: transmux::segmenter::PendingLimits,
+    /// The largest gap between two PCR stamps a TS-HLS segment fills with
+    /// PCR-only packets; a larger gap is left unfilled, marked discontinuous
+    /// and reported as [`SegmenterEvent::Damage`].
+    pub ts_max_pcr_fill: Duration,
     /// The ring bounds of the sibling trunks a configuration starts with.
     pub trunk: crate::trunk::TrunkLimits,
     /// Leader segment durations remembered to size gap placeholders.
@@ -627,6 +631,13 @@ impl AnySegmenter {
         }
     }
 
+    fn take_damage(&mut self) -> Option<broadcast_core::damage::Damage> {
+        match self {
+            AnySegmenter::Fmp4(_) => None,
+            AnySegmenter::Ts(seg) => seg.take_damage(),
+        }
+    }
+
     /// Closed segments, normalised to [`ReadySegment`] — see that type's own
     /// doc for the fMP4/TS field-mapping differences this bridges.
     fn take_ready_segments(&mut self) -> Vec<ReadySegment> {
@@ -1115,6 +1126,7 @@ impl ProgramSegmenter {
                     ts_segmenter_window(&config),
                     u64::from(next_seq.value().saturating_sub(1)),
                     config.limits.pending,
+                    config.limits.ts_max_pcr_fill,
                 ) {
                     Ok(seg) => AnySegmenter::Ts(seg.with_cut_policy(config.ts_cut_policy)),
                     Err(e) => {
@@ -1495,6 +1507,9 @@ impl ProgramSegmenter {
             // to feed the segmenter with either way, mirroring `media_plane::ts_session`'s
             // own reference test, which only ever matches
             // `SampleCursorItem::Timed`.
+        }
+        if let Some(damage) = self.seg.take_damage() {
+            events.push(SegmenterEvent::Damage(damage));
         }
         if self.captions_unreported {
             let languages = self
@@ -1914,6 +1929,7 @@ impl ProgramSegmenter {
                         ts_segmenter_window(&self.config),
                         u64::from(next_seq.value().saturating_sub(1)),
                         self.config.limits.pending,
+                        self.config.limits.ts_max_pcr_fill,
                     ) {
                         Ok(seg) => {
                             let mut seg = seg.with_cut_policy(self.config.ts_cut_policy);
@@ -2317,6 +2333,7 @@ fn test_limits() -> SegmenterLimits {
             .expect("the test batch size is non-zero"),
         publish: crate::publish_queue::test_publish_limits(),
         pending: test_harness::pending_limits(),
+        ts_max_pcr_fill: test_harness::limits::ts_max_pcr_fill(),
         trunk: crate::trunk::TrunkConfig::for_test_limits(),
         leader_duration_history: TEST_LEADER_DURATION_HISTORY,
     }
@@ -2420,6 +2437,7 @@ mod segmenter_tests {
                 1,
                 8,
                 test_harness::pending_limits(),
+                test_harness::limits::ts_max_pcr_fill(),
             )
             .expect("valid placeholder TS segmenter"),
         );
@@ -3843,8 +3861,14 @@ mod segmenter_tests {
                 .expect("fmp4 segmenter"),
             ),
             Container::MpegTs => AnySegmenter::Ts(
-                StreamingTsHlsSegmenter::new(tracks, 1, 8, test_harness::pending_limits())
-                    .expect("ts segmenter"),
+                StreamingTsHlsSegmenter::new(
+                    tracks,
+                    1,
+                    8,
+                    test_harness::pending_limits(),
+                    test_harness::limits::ts_max_pcr_fill(),
+                )
+                .expect("ts segmenter"),
             ),
             _ => panic!("test builds only the two delegated containers"),
         }

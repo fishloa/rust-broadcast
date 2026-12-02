@@ -67,7 +67,11 @@ fn a_four_gib_ps_remux_holds_one_pes_not_the_stream() {
 
     let mut file = std::fs::File::open(&path).expect("open generated PS");
     let mut demux = StreamingPsDemux::new(test_harness::collect::ps_limits());
-    let mut mux = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX);
+    let mut mux = TsMuxStage::new(
+        Some(DEFAULT_PSI_INTERVAL),
+        u64::MAX,
+        test_harness::limits::ts_max_pcr_fill(),
+    );
     let mut buffer = vec![0u8; READ_CHUNK];
     let mut out_bytes = 0u64;
     let mut samples = 0u64;

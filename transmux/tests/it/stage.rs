@@ -674,9 +674,14 @@ fn ts_hls_segmenter_stage_matches_stepwise_draining() {
     let samples = audio_samples(50);
 
     // Stepwise: drain after every feed.
-    let mut stepped =
-        StreamingTsHlsSegmenter::new(vec![track.clone()], 1, 10, test_harness::pending_limits())
-            .unwrap();
+    let mut stepped = StreamingTsHlsSegmenter::new(
+        vec![track.clone()],
+        1,
+        10,
+        test_harness::pending_limits(),
+        test_harness::limits::ts_max_pcr_fill(),
+    )
+    .unwrap();
     let mut stepped_out = Vec::new();
     for (track_id, sample) in samples.clone() {
         stepped
@@ -698,8 +703,14 @@ fn ts_hls_segmenter_stage_matches_stepwise_draining() {
     );
 
     // Batch: drain once at the end.
-    let mut batched =
-        StreamingTsHlsSegmenter::new(vec![track], 1, 10, test_harness::pending_limits()).unwrap();
+    let mut batched = StreamingTsHlsSegmenter::new(
+        vec![track],
+        1,
+        10,
+        test_harness::pending_limits(),
+        test_harness::limits::ts_max_pcr_fill(),
+    )
+    .unwrap();
     for (track_id, sample) in samples {
         batched
             .feed(

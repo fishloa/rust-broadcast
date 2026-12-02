@@ -50,6 +50,10 @@ pub mod srt;
 /// 64 MiB, multimux's own default.
 const TS_MUX_HELD_LIMIT_BYTES: u64 = 64 << 20;
 
+/// The largest PCR gap a push session's TS muxer fills with PCR-only packets:
+/// 600 s, multimux's own default; a larger gap is marked discontinuous.
+const TS_MUX_MAX_PCR_FILL: std::time::Duration = std::time::Duration::from_secs(600);
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -192,7 +196,11 @@ pub(crate) struct TsPushMux {
 impl TsPushMux {
     fn new() -> Self {
         Self {
-            stage: TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), TS_MUX_HELD_LIMIT_BYTES),
+            stage: TsMuxStage::new(
+                Some(DEFAULT_PSI_INTERVAL),
+                TS_MUX_HELD_LIMIT_BYTES,
+                TS_MUX_MAX_PCR_FILL,
+            ),
             announced: Vec::new(),
         }
     }

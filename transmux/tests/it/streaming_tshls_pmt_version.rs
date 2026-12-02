@@ -84,6 +84,7 @@ fn run() -> Run {
         1,
         usize::MAX,
         test_harness::pending_limits(),
+        test_harness::limits::ts_max_pcr_fill(),
     )
     .unwrap();
     let mut before = Vec::new();

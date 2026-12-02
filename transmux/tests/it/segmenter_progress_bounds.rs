@@ -336,6 +336,7 @@ fn c1_zero_duration_anchor_still_cuts_segments_in_streaming_ts_hls() {
         1,
         usize::MAX,
         test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
+        test_harness::limits::ts_max_pcr_fill(),
     )
     .expect("construct: video is anchor-capable");
     for s in zero_duration_stream(C1_FRAMES) {
@@ -411,7 +412,8 @@ fn section_only_track_set_is_rejected_by_every_segmenter() {
                 tracks(),
                 1,
                 4,
-                test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK)
+                test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
+                test_harness::limits::ts_max_pcr_fill()
             ),
             Err(transmux::error::Error::InvalidInput(..))
         ),
@@ -607,6 +609,7 @@ fn c2_infinite_gop_is_bounded_in_streaming_ts_hls() {
         1,
         usize::MAX,
         test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
+        test_harness::limits::ts_max_pcr_fill(),
     )
     .expect("construct");
     let (accepted, saw_saturated) = drive_until_rejected(&mut seg, samples.len(), |s, i| {
@@ -784,6 +787,7 @@ fn section_sample_lands_in_the_same_segment_batch_and_streaming() {
         1,
         usize::MAX,
         test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
+        test_harness::limits::ts_max_pcr_fill(),
     )
     .expect("construct");
     let mut streamed: Vec<Vec<u8>> = Vec::new();

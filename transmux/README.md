@@ -279,7 +279,7 @@ assert!(mpd.contains("<MPD"));
 
 // And back: the TS muxer stage is the byte-level inverse of the demuxer.
 let mut ts_specs = Vec::new();
-let mut stage = TsMuxStage::new(Some(transmux::DEFAULT_PSI_INTERVAL), u64::MAX);
+let mut stage = TsMuxStage::new(Some(transmux::DEFAULT_PSI_INTERVAL), u64::MAX, std::time::Duration::from_secs(10));
 let out = mux(&mut stage, &events, &mut ts_specs);
 let mut ts_again = Vec::new();
 for item in out {
