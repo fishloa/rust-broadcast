@@ -12,7 +12,9 @@ use alloc::vec::Vec;
 
 use broadcast_bitstream::aac_asc::HeAacProfile;
 
-use crate::{Error, TrackId, TrackSpec};
+use crate::{Error, TrackSpec};
+
+use broadcast_core::ids::TrackId;
 
 /// Which source audio track a declaration or a separate audio rendition picks
 /// (issue #1428 slice 2b). `Index` is the zero-based ordinal among the

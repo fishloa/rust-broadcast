@@ -52,10 +52,10 @@
 //! same single-segment `/:file` shape `crate::origin::resource`'s shared
 //! catch-all owns.
 
+#[cfg(test)]
+use broadcast_core::ids::TrackId;
 use std::sync::Arc;
 use std::time::Duration;
-#[cfg(test)]
-use transmux::TrackId;
 
 use axum::Router;
 use axum::extract::{Path, Query, State};

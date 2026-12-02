@@ -9,12 +9,12 @@ use broadcast_client::{
     Session, SourceKind,
 };
 use broadcast_common::clock33::Clock27;
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
 use broadcast_core::stage::Stage;
 use support::hls_host::*;
 use support::renditions::{self, AUDIO_DIR, AUDIO_PLAYLIST_URL, MASTER_URL};
 use transmux::JoinDecision;
-use transmux::TrackId;
 use transmux::ts_hls::StreamingTsHlsSegmenter;
 
 /// The harness's microsecond clock as the session's `now`.
@@ -1240,7 +1240,7 @@ fn playout_audio_rendition_switch_does_not_pin_stale_audio_obs() {
 /// Feed one sample to the segmenter's muxer vocabulary.
 fn feed_sample(
     seg: &mut StreamingTsHlsSegmenter,
-    track: transmux::TrackId,
+    track: broadcast_core::ids::TrackId,
     sample: transmux::Sample,
 ) {
     Stage::feed(

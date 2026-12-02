@@ -85,12 +85,12 @@
 //! 5-tuple once connectivity checks pick it, so one learned address is
 //! sufficient (no candidate-pair migration handling in this cut).
 
+use broadcast_core::ids::TrackId;
 use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
-use transmux::TrackId;
 
 use broadcast_auth::Verifier;
 use broadcast_core::Parse;

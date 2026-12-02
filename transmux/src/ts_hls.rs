@@ -72,7 +72,6 @@
 //!   ISO/IEC 13818-1 §2.4.4 — PSI is periodically repeated so any access point
 //!   is self-describing.
 
-use crate::TrackId;
 use crate::units::ROUNDING_DIVISOR;
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
@@ -80,6 +79,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use broadcast_core::ids::TrackId;
 use core::time::Duration;
 
 use broadcast_core::stage::{Demand, Instant, Stage};
@@ -278,7 +278,7 @@ struct StreamTrackState {
 /// #         bit_depth_chroma_minus8: None,
 /// #         sps_ext: vec![],
 /// #     };
-/// #     TrackSpec::new(transmux::TrackId::new(1), broadcast_core::timescale::Timescale::try_new(90_000).expect("non-zero timescale"), CodecConfig::Avc {
+/// #     TrackSpec::new(broadcast_core::ids::TrackId::new(1), broadcast_core::timescale::Timescale::try_new(90_000).expect("non-zero timescale"), CodecConfig::Avc {
 /// #         config: AVCConfigurationBox::new(record),
 /// #         width: 16,
 /// #         height: 16,
@@ -301,7 +301,7 @@ struct StreamTrackState {
 /// let mut seg = StreamingTsHlsSegmenter::new(vec![spec()], 2, 3, pending).unwrap();
 /// Stage::feed(
 ///     &mut seg,
-///     MuxInput::Sample { track: transmux::TrackId::new(1), sample: au(true) },
+///     MuxInput::Sample { track: broadcast_core::ids::TrackId::new(1), sample: au(true) },
 ///     Instant::ZERO,
 /// )
 /// .unwrap();

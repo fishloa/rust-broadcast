@@ -351,7 +351,7 @@ fn a_flv_tag_stream_with_damaged_framing_reports_the_span_it_jumped() {
         reports
             .iter()
             .filter_map(|r| r.location().byte_range())
-            .any(|range| range.start() == first_tag as u64 && !range.is_empty()),
+            .any(|range| range.offset() == first_tag as u64 && !range.is_empty()),
         "the report names the bytes jumped"
     );
     assert!(!walk.tags.is_empty(), "the tags after the damage survive");

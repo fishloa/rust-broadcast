@@ -111,7 +111,7 @@ fn compose(video: &[u8], teletext: &[u8]) -> test_harness::collect::Collected {
             t.shift(shift);
         }
     }
-    teletext.spec.track_id = transmux::TrackId::new(TELETEXT_TRACK_ID);
+    teletext.spec.track_id = broadcast_core::ids::TrackId::new(TELETEXT_TRACK_ID);
     media.tracks.push(teletext);
     media
 }

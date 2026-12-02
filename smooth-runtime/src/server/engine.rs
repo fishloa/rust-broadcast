@@ -1095,11 +1095,12 @@ mod tests {
         SLConfigDescriptor,
     };
 
+    use broadcast_core::ids::TrackId;
     use media_plane::trunk::SegmentEntry;
     use transmux::avc_config_from_sprop;
     use transmux::ll_hls::LlHlsSegmenter;
     use transmux::pipeline::Sample;
-    use transmux::{CodecConfig, TrackId, TrackSpec};
+    use transmux::{CodecConfig, TrackSpec};
 
     use super::*;
 

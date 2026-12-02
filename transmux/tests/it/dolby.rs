@@ -4,9 +4,9 @@
 //! The test demuxes real TS fixtures, parses the syncframe BSI, builds the
 //! config box, and asserts byte-exact match with ffmpeg's output.
 
+use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
 use broadcast_core::{Parse, Serialize};
-use transmux::TrackId;
 
 use broadcast_bitstream::{Ac3SyncframeInfo, Ec3SyncframeInfo};
 use isobmff::BoxIter;

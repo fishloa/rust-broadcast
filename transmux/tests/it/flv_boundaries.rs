@@ -7,8 +7,9 @@
 #![cfg(feature = "std")]
 
 use broadcast_core::Parse;
+use broadcast_core::ids::TrackId;
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
-use transmux::{CodecConfig, FlvError, FlvMuxStage, Sample, TrackId, TrackSpec};
+use transmux::{CodecConfig, FlvError, FlvMuxStage, Sample, TrackSpec};
 
 use rtmp_runtime::flv::{FlvHeader, FlvTag, TagType, tags};
 use transmux::ir::DataIdentity;

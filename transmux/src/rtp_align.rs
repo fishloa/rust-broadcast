@@ -34,10 +34,10 @@ use alloc::vec::Vec;
 
 use broadcast_core::timescale::{self, Rounding, Timescale, rescale_i64};
 
-use crate::TrackId;
 use crate::pipeline::Sample;
 use crate::rtp::RTP_TIMESTAMP_SPACE;
 use crate::rtp_stream::RtpStreamDepacketiser;
+use broadcast_core::ids::TrackId;
 
 /// How the tracks of an RTSP session are placed on one common timeline.
 ///

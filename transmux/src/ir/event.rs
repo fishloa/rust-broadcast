@@ -18,10 +18,11 @@
 use super::display::{DisplayChangeSet, DisplayInfo};
 use super::sample::Sample;
 use super::track::TrackSpec;
-use crate::TrackId;
 use alloc::sync::Arc;
-use broadcast_core::damage::{ByteRange, Damage, DamageKind, MediaTimeRange, Severity};
+use broadcast_core::damage::{Damage, DamageKind, MediaTimeRange, Severity};
 use broadcast_core::error::WireError;
+use broadcast_core::ids::TrackId;
+use broadcast_core::range::ByteRange;
 use mpeg_ts::pid::Pid;
 
 /// A TS packet's size in bytes, widened for byte-offset arithmetic.
@@ -339,13 +340,13 @@ impl InputDegradation {
             self.damage_what(),
         );
         if let Some(range) = range {
-            damage = damage.at_byte_range(range);
+            damage = damage.with_byte_range(range);
         }
         if let Some(track) = track {
-            damage = damage.for_track(track.value());
+            damage = damage.with_track(track);
         }
         if let Some(media_time) = media_time {
-            damage = damage.at_media_time(media_time);
+            damage = damage.with_media_time(media_time);
         }
         if let Some(cause) = cause {
             damage = damage.with_cause(cause);

@@ -14,9 +14,9 @@
 use crate::hub_fixtures;
 use crate::hub_fixtures::dummy_avc_config;
 use crate::ts_hls_stage;
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Demand, Instant, Stage};
 use test_harness::collect::Collected as Media;
-use transmux::TrackId;
 use transmux::mux_stage::SegmentOut;
 const MAX_PENDING_SAMPLES_PER_TRACK: usize = 7200;
 use transmux::{CodecConfig, Sample, StreamingTsHlsSegmenter, TrackSpec};

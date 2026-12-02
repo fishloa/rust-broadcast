@@ -48,10 +48,11 @@
 //! PMT resolving is a per-*program* one that `NewProgram` already carries
 //! (see `SessionEvent::Established`'s "Why not called `TracksResolved`").
 
+use broadcast_core::ids::TrackId;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
 use std::num::NonZeroUsize;
-use transmux::{ProgramNumber, TrackId};
+use transmux::ProgramNumber;
 
 use crate::ingress::{IngestSession, ProgramId, SessionEvent};
 use crate::trunk::RetentionClass;
@@ -253,7 +254,7 @@ impl ProgramTracker {
         let program = damage
             .location()
             .track()
-            .and_then(|track| self.track_program.get(&TrackId::new(track)).copied());
+            .and_then(|track| self.track_program.get(&track).copied());
         self.pending
             .push_back(SessionEvent::Damage { program, damage });
     }
@@ -601,7 +602,7 @@ impl IngestSession for TsIngestSession {
 pub mod test_support {
     use crate::ingress::HandshakePolicy;
     use crate::trunk::TrunkConfig;
-    use transmux::TrackId;
+    use broadcast_core::ids::TrackId;
 
     use broadcast_core::stage::Instant;
     #[cfg(test)]

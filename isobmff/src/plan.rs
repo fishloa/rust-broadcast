@@ -30,9 +30,9 @@ use crate::sample_table::{
     AuxInput, CursorState, TrackCursor, append_ctts, append_stss, append_stts, track_senc,
 };
 use crate::timing::{CompositionOffsetBox, EditListEntry, TimeToSampleBox};
-use crate::track_id::TrackId;
 use crate::writer::{SampleEntry, TrackSetup};
 use alloc::vec::Vec;
+use broadcast_core::ids::TrackId;
 
 /// One-based `stsd` index a sample uses when no `stsc` run names its chunk.
 pub const DEFAULT_DESCRIPTION_INDEX: u32 = 1;

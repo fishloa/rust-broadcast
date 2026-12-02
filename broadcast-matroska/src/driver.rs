@@ -21,9 +21,10 @@ use std::io::{Read, Seek, SeekFrom};
 use crate::error::Error;
 use crate::limits::Limits;
 use crate::reader::{
-    BlockStep, ByteRange, CueEntry, ElementRef, Mode, Reader, SeekOutcome, SegmentInfo, Source,
-    Step, TrackInfo, Warning,
+    BlockStep, CueEntry, ElementRef, Mode, Reader, SeekOutcome, SegmentInfo, Source, Step,
+    TrackInfo, Warning,
 };
+use broadcast_core::range::ByteRange;
 
 /// Bytes discarded per read when a forward-only source must skip to the next
 /// structure demand. One read allocation, reused for the whole run.
@@ -148,16 +149,16 @@ pub enum DriverStep<'a> {
 /// Bytes a driver should read for one `Need`, refused above the reader's
 /// master cap so the driver's reusable buffer stays bounded.
 fn need_read_len(range: ByteRange, limits: &Limits) -> Result<usize, DriverError> {
-    if range.len > limits.max_master_bytes() {
+    if range.len() > limits.max_master_bytes() {
         return Err(DriverError::Format(Error::LimitExceeded(
             broadcast_core::error::LimitExceeded::new(
                 "master read",
                 limits.max_master_bytes(),
-                range.len,
+                range.len(),
             ),
         )));
     }
-    usize::try_from(range.len).map_err(|_| {
+    usize::try_from(range.len()).map_err(|_| {
         DriverError::Format(Error::InvalidField(
             broadcast_core::error::InvalidField::new("need", "length does not fit a buffer"),
         ))
@@ -166,16 +167,16 @@ fn need_read_len(range: ByteRange, limits: &Limits) -> Result<usize, DriverError
 
 /// A frame range's read length under the reader's element cap.
 fn frame_read_len(range: ByteRange, limits: &Limits) -> Result<usize, DriverError> {
-    if range.len > limits.max_element_bytes() {
+    if range.len() > limits.max_element_bytes() {
         return Err(DriverError::Format(Error::LimitExceeded(
             broadcast_core::error::LimitExceeded::new(
                 "max_element_bytes",
                 limits.max_element_bytes(),
-                range.len,
+                range.len(),
             ),
         )));
     }
-    usize::try_from(range.len).map_err(|_| {
+    usize::try_from(range.len()).map_err(|_| {
         DriverError::Format(Error::InvalidField(
             broadcast_core::error::InvalidField::new("frame", "length does not fit a buffer"),
         ))
@@ -293,7 +294,7 @@ impl<R: Read + Seek> FileReader<R> {
         out.clear();
         out.resize(len, 0);
         if len > 0 {
-            self.inner.seek(SeekFrom::Start(range.offset))?;
+            self.inner.seek(SeekFrom::Start(range.offset()))?;
             self.inner.read_exact(out)?;
         }
         Ok(())
@@ -302,11 +303,11 @@ impl<R: Read + Seek> FileReader<R> {
     fn serve(&mut self, range: ByteRange) -> Result<(), DriverError> {
         let len = need_read_len(range, &self.limits)?;
         if len > 0 {
-            self.inner.seek(SeekFrom::Start(range.offset))?;
+            self.inner.seek(SeekFrom::Start(range.offset()))?;
         }
         read_exact_or_short(&mut self.inner, &mut self.buffer, len)?;
         let buffer = core::mem::take(&mut self.buffer);
-        let supplied = self.reader.supply(range.offset, &buffer);
+        let supplied = self.reader.supply(range.offset(), &buffer);
         self.buffer = buffer;
         supplied?;
         Ok(())
@@ -437,12 +438,12 @@ impl<R: Read> ForwardReader<R> {
     ) -> Result<(), DriverError> {
         let len = frame_read_len(range, &self.limits)?;
         out.clear();
-        let mut physical = range.offset;
-        if range.offset < self.pos {
-            let back = usize::try_from(self.pos - range.offset).unwrap_or(usize::MAX);
+        let mut physical = range.offset();
+        if range.offset() < self.pos {
+            let back = usize::try_from(self.pos - range.offset()).unwrap_or(usize::MAX);
             if back > self.tail.len() {
                 return Err(DriverError::FrameBehindPosition {
-                    offset: range.offset,
+                    offset: range.offset(),
                     position: self.pos,
                 });
             }
@@ -451,10 +452,10 @@ impl<R: Read> ForwardReader<R> {
             out.extend_from_slice(&self.tail[start..start + take]);
             physical = self.pos;
         } else {
-            if range.offset > self.pos {
+            if range.offset() > self.pos {
                 self.tail.clear();
             }
-            self.skip_to(range.offset)?;
+            self.skip_to(range.offset())?;
         }
         let prefix = out.len();
         if prefix < len {
@@ -469,13 +470,13 @@ impl<R: Read> ForwardReader<R> {
 
     fn serve(&mut self, range: ByteRange) -> Result<(), DriverError> {
         let total = need_read_len(range, &self.limits)?;
-        let mut physical = range.offset;
+        let mut physical = range.offset();
         self.buffer.clear();
-        if range.offset < self.pos {
-            let back = usize::try_from(self.pos - range.offset).unwrap_or(usize::MAX);
+        if range.offset() < self.pos {
+            let back = usize::try_from(self.pos - range.offset()).unwrap_or(usize::MAX);
             if back > self.tail.len() {
                 return Err(DriverError::Format(Error::BackwardSeek {
-                    offset: range.offset,
+                    offset: range.offset(),
                     position: self.pos,
                 }));
             }
@@ -485,10 +486,10 @@ impl<R: Read> ForwardReader<R> {
                 .extend_from_slice(&self.tail[start..start + take]);
             physical = self.pos;
         } else {
-            if range.offset > self.pos {
+            if range.offset() > self.pos {
                 self.tail.clear();
             }
-            self.skip_to(range.offset)?;
+            self.skip_to(range.offset())?;
         }
         let prefix = self.buffer.len();
         if prefix < total {
@@ -509,7 +510,7 @@ impl<R: Read> ForwardReader<R> {
             remember(&mut self.tail, &self.buffer[prefix..], self.rewind);
         }
         let buffer = core::mem::take(&mut self.buffer);
-        let supplied = self.reader.supply(range.offset, &buffer);
+        let supplied = self.reader.supply(range.offset(), &buffer);
         self.buffer = buffer;
         supplied?;
         Ok(())

@@ -350,12 +350,12 @@
 //! so a permanently-failing dialer cannot spin the attempt count or allocate
 //! per call, however many times it is polled.
 
+use broadcast_core::ids::TrackId;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
-use transmux::TrackId;
 
 use broadcast_core::stage::{self, Stage};
 // Only the test-only `Bytes`-`Request` sessions below reference this type
@@ -1119,7 +1119,7 @@ impl<S: IngestSession> IngestDriver<S> {
             broadcast_core::damage::Severity::Degraded,
             "ingest sample (program not admitted)",
         )
-        .for_track(track_id.value());
+        .with_track(track_id);
         self.damage_reports = self.damage_reports.saturating_add(1);
         self.damage.reports.push_back(SessionEvent::Damage {
             program: Some(program),
@@ -2204,7 +2204,7 @@ mod tests {
             broadcast_core::damage::Severity::Degraded,
             "PES packet",
         )
-        .for_track(3)
+        .with_track(broadcast_core::ids::TrackId::new(3))
         .with_ordinal(7);
         let session = ScriptedSession::new(vec![FeedOutcome::Events(vec![
             SessionEvent::NewProgram {
@@ -2227,7 +2227,10 @@ mod tests {
             SessionEvent::Damage { program, damage } => {
                 assert_eq!(*program, Some(ProgramId(1)));
                 assert_eq!(damage, &report);
-                assert_eq!(damage.location().track(), Some(3));
+                assert_eq!(
+                    damage.location().track(),
+                    Some(broadcast_core::ids::TrackId::new(3))
+                );
                 assert_eq!(damage.location().ordinal(), Some(7));
             }
             other => panic!("unexpected event: {other:?}"),
@@ -2272,7 +2275,10 @@ mod tests {
                     damage.kind(),
                     broadcast_core::damage::DamageKind::TrackDropped
                 );
-                assert_eq!(damage.location().track(), Some(4));
+                assert_eq!(
+                    damage.location().track(),
+                    Some(broadcast_core::ids::TrackId::new(4))
+                );
             }
             other => panic!("unexpected event: {other:?}"),
         }

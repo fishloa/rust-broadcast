@@ -234,20 +234,20 @@
 //! - **Byte-stream resynchronisation**: ISO/IEC 13818-1 §2.4.3.2, via
 //!   [`mpeg_ts::resync::TsResync`] (also strips 204-byte Reed-Solomon FEC).
 
+use crate::ProgramNumber;
 use crate::display_track::{ActivationOutcome, SpsTracker, TrackCodec};
 use crate::ir::{
     AUDIO_SAMPLE_SIZE_BITS, AfdPersistence, DisplayChangeSet, DisplayInfo, GaplessTrim,
 };
 use crate::mpeg2_display::{Mpeg2DisplayTracker, Mpeg2Outcome};
-use crate::{ProgramNumber, TrackId};
 use alloc::boxed::Box;
 use alloc::collections::btree_map::Entry;
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use broadcast_core::damage::{
-    ByteRange, Damage, DamageKind, DamagePolicy, MediaTimeRange, Severity,
-};
+use broadcast_core::damage::{Damage, DamageKind, DamagePolicy, MediaTimeRange, Severity};
+use broadcast_core::ids::TrackId;
+use broadcast_core::range::ByteRange;
 use broadcast_core::timescale::Timescale;
 use core::num::NonZeroUsize;
 use mpeg_ts::descriptor_loop::RawDescriptorLoop;
@@ -1803,8 +1803,12 @@ fn events_dropped_unit(
     unit: &[u8],
     events: &mut VecDeque<DemuxEvent>,
 ) {
-    let range = unit_start
-        .map(|start| ByteRange::new(start.start(), u64::try_from(unit.len()).unwrap_or(u64::MAX)));
+    let range = unit_start.map(|start| {
+        ByteRange::new(
+            start.offset(),
+            u64::try_from(unit.len()).unwrap_or(u64::MAX),
+        )
+    });
     events.push_back(DemuxEvent::damage(stream.damage(
         DamageKind::MediaUnitDropped,
         Severity::Degraded,
@@ -1827,10 +1831,10 @@ fn timeline_repair_damage(
         Severity::Informational,
         "decode timestamp",
     )
-    .for_track(track_id.value())
-    .at_media_time(media_time);
+    .with_track(track_id)
+    .with_media_time(media_time);
     if let Some(index) = provenance.packet_index {
-        damage = damage.at_byte_range(ByteRange::new(index.saturating_mul(TS_PACKET_BYTES), 0));
+        damage = damage.with_byte_range(ByteRange::new(index.saturating_mul(TS_PACKET_BYTES), 0));
     }
     damage
 }
@@ -1872,12 +1876,12 @@ fn report_parse_findings(
         let offset = finding
             .offset()
             .map_or(base, |offset| base.saturating_add(offset as u64));
-        let mut damage = Damage::from(finding).at_byte_range(ByteRange::new(offset, 0));
+        let mut damage = Damage::from(finding).with_byte_range(ByteRange::new(offset, 0));
         if let Some(track) = track {
-            damage = damage.for_track(track.value());
+            damage = damage.with_track(track);
         }
         if let Some(time) = media_time {
-            damage = damage.at_media_time(time);
+            damage = damage.with_media_time(time);
         }
         events.push_back(DemuxEvent::damage(damage));
     }
@@ -1947,13 +1951,13 @@ impl StreamState {
     ) -> Damage {
         let mut damage = Damage::new(kind, severity, what);
         if let Some(range) = range {
-            damage = damage.at_byte_range(range);
+            damage = damage.with_byte_range(range);
         }
         if let Some(track) = self.live_track() {
-            damage = damage.for_track(track.value());
+            damage = damage.with_track(track);
         }
         if let Some(media) = self.media_time() {
-            damage = damage.at_media_time(media);
+            damage = damage.with_media_time(media);
         }
         damage
     }
@@ -2765,7 +2769,7 @@ fn flush_audio_carry(
     let mut plan = plan_audio_frames(kind, &carry, 0, &mut findings);
     for finding in findings.into_vec() {
         events.push_back(DemuxEvent::damage(
-            Damage::from(finding).for_track(track_id.value()),
+            Damage::from(finding).with_track(track_id),
         ));
     }
     scale_plan_durations(&mut plan, anchor.duration_scale);
@@ -4503,7 +4507,7 @@ fn on_completed_pes(
     let Ok((pes, truncation)) = PesPacket::parse_unit(pes_bytes) else {
         let range = unit_start.map(|start| {
             ByteRange::new(
-                start.start(),
+                start.offset(),
                 u64::try_from(pes_bytes.len()).unwrap_or(u64::MAX),
             )
         });
@@ -6346,7 +6350,7 @@ impl StreamingTsDemux {
                         backlog,
                     } = *boxed;
                     let track_id = self.next_track_id;
-                    self.next_track_id = track_id.next();
+                    self.next_track_id = crate::ir::following_track_id(track_id)?;
                     // `Track::start_decode_time` is no longer carried by this
                     // event (issue #774 reshape dropped it along with
                     // `samples`/`encryption` when `TrackAdded` became

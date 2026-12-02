@@ -48,10 +48,13 @@ fn damage_crash_089c1c5f_reports_the_tail_instead_of_refusing() {
     loop {
         match reader.step().expect("step") {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let end = usize::try_from(range.end()).expect("end");
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end")).expect("end");
                 reader
-                    .supply(range.offset, file.get(start..end).expect("supplied range"))
+                    .supply(
+                        range.offset(),
+                        file.get(start..end).expect("supplied range"),
+                    )
                     .expect("supply");
             }
             Step::Damage(damage) => reports.push(damage),
@@ -68,7 +71,7 @@ fn damage_crash_089c1c5f_reports_the_tail_instead_of_refusing() {
         reported[0]
             .location()
             .byte_range()
-            .map(|range| range.start()),
+            .map(|range| range.offset()),
         Some(tail),
         "the report names the tail"
     );
@@ -208,9 +211,9 @@ fn item_reader_zero_sized_meta_box_stays_bounded() {
     loop {
         match reader.step() {
             Ok(ItemStep::Need(range)) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let len = usize::try_from(range.len).expect("length");
-                if let Err(err) = reader.supply(range.offset, &data[start..start + len]) {
+                let start = usize::try_from(range.offset()).expect("offset");
+                let len = usize::try_from(range.len()).expect("length");
+                if let Err(err) = reader.supply(range.offset(), &data[start..start + len]) {
                     assert!(
                         matches!(err, Error::BoxSizeUnderflow { .. }),
                         "expected BoxSizeUnderflow, got {err:?}"
@@ -257,10 +260,10 @@ fn item_reader_keeps_a_largesize_meta_child_form() {
     loop {
         match reader.step().expect("step") {
             ItemStep::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let len = usize::try_from(range.len).expect("length");
+                let start = usize::try_from(range.offset()).expect("offset");
+                let len = usize::try_from(range.len()).expect("length");
                 reader
-                    .supply(range.offset, &data[start..start + len])
+                    .supply(range.offset(), &data[start..start + len])
                     .expect("supply");
             }
             ItemStep::Loaded(image) => {
@@ -301,10 +304,10 @@ fn item_reader_keeps_a_meta_child_it_cannot_reproduce() {
     loop {
         match reader.step().expect("step") {
             ItemStep::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let len = usize::try_from(range.len).expect("length");
+                let start = usize::try_from(range.offset()).expect("offset");
+                let len = usize::try_from(range.len()).expect("length");
                 reader
-                    .supply(range.offset, &data[start..start + len])
+                    .supply(range.offset(), &data[start..start + len])
                     .expect("supply");
             }
             ItemStep::Loaded(image) => {
@@ -385,10 +388,10 @@ fn item_reader_keeps_a_second_meta_box_opaque_and_re_emits_it() {
     loop {
         match reader.step().expect("step") {
             ItemStep::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let len = usize::try_from(range.len).expect("length");
+                let start = usize::try_from(range.offset()).expect("offset");
+                let len = usize::try_from(range.len()).expect("length");
                 reader
-                    .supply(range.offset, &data[start..start + len])
+                    .supply(range.offset(), &data[start..start + len])
                     .expect("supply");
             }
             ItemStep::Loaded(model) => image = Some(model.clone()),
@@ -435,9 +438,9 @@ fn item_reader_zero_largesize_is_a_typed_error() {
     loop {
         match reader.step() {
             Ok(ItemStep::Need(range)) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let len = usize::try_from(range.len).expect("length");
-                if let Err(err) = reader.supply(range.offset, &data[start..start + len]) {
+                let start = usize::try_from(range.offset()).expect("offset");
+                let len = usize::try_from(range.len()).expect("length");
+                if let Err(err) = reader.supply(range.offset(), &data[start..start + len]) {
                     assert!(
                         matches!(err, Error::BoxSizeUnderflow { .. }),
                         "expected BoxSizeUnderflow, got {err:?}"
@@ -490,10 +493,10 @@ fn item_reader_over(data: &[u8]) -> (Vec<String>, Option<Vec<u8>>) {
         };
         match step {
             ItemStep::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let end = usize::try_from(range.end()).expect("end");
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end")).expect("end");
                 reader
-                    .supply(range.offset, data.get(start..end).unwrap_or(&[]))
+                    .supply(range.offset(), data.get(start..end).unwrap_or(&[]))
                     .expect("supply");
             }
             ItemStep::Damage(damage) => reports.push(damage.what().to_owned()),
@@ -548,10 +551,13 @@ fn damage_crash_a7c557cf_reports_a_truncated_sidx_instead_of_failing() {
             .expect("an unparseable index is not a refusal")
         {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let end = usize::try_from(range.end()).expect("end");
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end")).expect("end");
                 reader
-                    .supply(range.offset, file.get(start..end).expect("supplied range"))
+                    .supply(
+                        range.offset(),
+                        file.get(start..end).expect("supplied range"),
+                    )
                     .expect("supply");
             }
             Step::Damage(damage) => reports.push(damage),
@@ -593,10 +599,13 @@ fn damage_crash_cb356b74_treats_an_end_past_u64_as_an_overrun() {
     loop {
         match reader.step().expect("an overrunning box is not a refusal") {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let end = usize::try_from(range.end()).expect("end");
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end")).expect("end");
                 reader
-                    .supply(range.offset, file.get(start..end).expect("supplied range"))
+                    .supply(
+                        range.offset(),
+                        file.get(start..end).expect("supplied range"),
+                    )
                     .expect("an overrunning box is not a refusal");
             }
             Step::Damage(damage) => reports.push(damage),
@@ -651,11 +660,12 @@ fn damage_crash_f489a461_refuses_an_unframeable_moov_as_no_track() {
         };
         match step {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let end = usize::try_from(range.end()).expect("end");
-                if let Err(err) =
-                    reader.supply(range.offset, file.get(start..end).expect("supplied range"))
-                {
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end")).expect("end");
+                if let Err(err) = reader.supply(
+                    range.offset(),
+                    file.get(start..end).expect("supplied range"),
+                ) {
                     break err;
                 }
             }
@@ -697,10 +707,10 @@ fn damage_crash_f0a67b0f_reports_an_unparseable_otyp() {
         loop {
             match reader.step() {
                 Ok(Step::Need(range)) => {
-                    let start = usize::try_from(range.offset).expect("offset");
-                    let end = usize::try_from(range.end()).expect("end");
+                    let start = usize::try_from(range.offset()).expect("offset");
+                    let end = usize::try_from(range.end().expect("range end")).expect("end");
                     if let Err(err) =
-                        reader.supply(range.offset, file.get(start..end).unwrap_or(&[]))
+                        reader.supply(range.offset(), file.get(start..end).unwrap_or(&[]))
                     {
                         return (reports, Some(err));
                     }
@@ -725,7 +735,7 @@ fn damage_crash_f0a67b0f_reports_an_unparseable_otyp() {
         reports
             .iter()
             .any(|damage| damage.fourcc() == Some(*b"otyp")
-                && damage.location().byte_range().map(|r| r.start()) == Some(0)),
+                && damage.location().byte_range().map(|r| r.offset()) == Some(0)),
         "the otyp is reported at its range: {reports:?}"
     );
 }
@@ -757,10 +767,13 @@ fn damage_crash_39a7dc98_skips_a_uuid_too_short_for_its_type() {
     loop {
         match reader.step().expect("a short uuid box is not a refusal") {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let end = usize::try_from(range.end()).expect("end");
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end")).expect("end");
                 reader
-                    .supply(range.offset, file.get(start..end).expect("supplied range"))
+                    .supply(
+                        range.offset(),
+                        file.get(start..end).expect("supplied range"),
+                    )
                     .expect("a short uuid box is not a refusal");
             }
             Step::Damage(damage) => reports.push(damage),
@@ -772,7 +785,7 @@ fn damage_crash_39a7dc98_skips_a_uuid_too_short_for_its_type() {
         reports
             .iter()
             .any(|damage| damage.what() == "resynchronised"
-                && damage.location().byte_range().map(|r| r.start()) == Some(UUID_AT)),
+                && damage.location().byte_range().map(|r| r.offset()) == Some(UUID_AT)),
         "the walk skips the uuid box at its offset: {reports:?}"
     );
 }
@@ -798,9 +811,10 @@ fn damage_crash_f63f1bbf_skips_an_unreadable_clamped_moov() {
         };
         match step {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let end = usize::try_from(range.end()).expect("end");
-                if let Err(err) = reader.supply(range.offset, file.get(start..end).unwrap_or(&[])) {
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end")).expect("end");
+                if let Err(err) = reader.supply(range.offset(), file.get(start..end).unwrap_or(&[]))
+                {
                     break Some(err);
                 }
             }
@@ -834,10 +848,12 @@ fn damage_crash_d7936507_reports_a_cut_imda_instead_of_failing() {
     loop {
         match reader.step() {
             Ok(Step::Need(range)) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let end = usize::try_from(range.end()).expect("end").min(file.len());
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end"))
+                    .expect("end")
+                    .min(file.len());
                 reader
-                    .supply(range.offset, file.get(start..end).unwrap_or(&[]))
+                    .supply(range.offset(), file.get(start..end).unwrap_or(&[]))
                     .expect("a cut imda is not a refusal");
             }
             Ok(Step::Damage(damage)) => reports.push(damage),

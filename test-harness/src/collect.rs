@@ -10,13 +10,14 @@
 
 use std::collections::BTreeMap;
 
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Stage;
 use broadcast_core::stage::{Demand, Instant};
 use broadcast_core::timescale::Timescale;
 use transmux::{
     AbandonReason, AfdPersistence, DegradationRecord, DemuxEvent, GaplessSignal, InputDegradation,
     PcrSample, Sample, SkippedTrack, SplicePlan, SplicePoint, SpliceStage, StreamingFlvDemux,
-    StreamingTsDemux, TrackId, TrackSpec, TrickPlayStage,
+    StreamingTsDemux, TrackSpec, TrickPlayStage,
 };
 
 /// One elementary track in a [`Collected`] capture: its identity/config plus
@@ -1731,10 +1732,11 @@ pub fn isobmff_limits() -> isobmff::Limits {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use broadcast_core::ids::TrackId;
     use broadcast_core::stage::Instant;
+    use transmux::TrackSpec;
     use transmux::ir::{CodecConfig, DataCarriage, DataIdentity, SampleFlags};
     use transmux::mux_stage::{MuxInput, MuxOutput};
-    use transmux::{TrackId, TrackSpec};
 
     #[derive(Default)]
     struct Recorder {
@@ -1882,6 +1884,7 @@ mod tests {
 #[cfg(test)]
 mod equality_tests {
     use super::*;
+    use broadcast_core::ids::TrackId;
     use broadcast_core::timescale::Timescale;
     use mpeg_ts::pid::Pid;
     use mpeg_ts::ts::Pcr;
@@ -1890,7 +1893,7 @@ mod equality_tests {
         CodecConfig, DataCarriage, DataIdentity, DegradationRecord, DisplayInfo, EventProvenance,
         InputDegradation, Provenance, SampleFlags, SampleProtection, SampleTiming,
     };
-    use transmux::{PcrSample, SkippedTrack, TrackId, TrackSpec};
+    use transmux::{PcrSample, SkippedTrack, TrackSpec};
 
     fn timescale(value: u32) -> Timescale {
         Timescale::try_new(value).expect("non-zero")

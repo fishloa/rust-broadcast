@@ -47,11 +47,11 @@
 //! one, so a break as the first input is stated too; a new `#EXT-X-MAP`
 //! follows from the caller's own init-change detection.
 
-use crate::TrackId;
 use crate::units::ROUNDING_DIVISOR;
 use alloc::collections::VecDeque;
 use alloc::vec;
 use alloc::vec::Vec;
+use broadcast_core::ids::TrackId;
 use core::time::Duration;
 
 use broadcast_core::stage::{Demand, Instant, Stage};
@@ -321,7 +321,7 @@ struct TrackState {
 /// #         bit_depth_chroma_minus8: None,
 /// #         sps_ext: vec![],
 /// #     };
-/// #     TrackSpec::new(transmux::TrackId::new(1), broadcast_core::timescale::Timescale::try_new(90_000).expect("non-zero timescale"), CodecConfig::Avc {
+/// #     TrackSpec::new(broadcast_core::ids::TrackId::new(1), broadcast_core::timescale::Timescale::try_new(90_000).expect("non-zero timescale"), CodecConfig::Avc {
 /// #         config: AVCConfigurationBox::new(record),
 /// #         width: 16,
 /// #         height: 16,
@@ -342,8 +342,8 @@ struct TrackState {
 /// let mut seg = LlHlsSegmenter::with_part_target(vec![spec()], broadcast_core::timescale::Timescale::try_new(1000).expect("non-zero timescale"), core::time::Duration::from_secs(1), core::time::Duration::from_millis(334), pending).unwrap();
 /// let init = seg.init_segment().unwrap();      // ftyp + moov
 /// assert_eq!(&init[4..8], b"ftyp");
-/// seg.push(transmux::TrackId::new(1), au(true)).unwrap();              // keyframe
-/// seg.push(transmux::TrackId::new(1), au(false)).unwrap();
+/// seg.push(broadcast_core::ids::TrackId::new(1), au(true)).unwrap();              // keyframe
+/// seg.push(broadcast_core::ids::TrackId::new(1), au(false)).unwrap();
 /// assert!(seg.take_ready_parts().is_empty());  // still buffering: below the part target
 /// seg.flush().unwrap();                        // trailing part + segment
 /// assert_eq!(seg.take_ready_parts().len(), 1);
@@ -1908,8 +1908,8 @@ mod ticks_tests {
 #[cfg(test)]
 mod discontinuity_tests {
     use super::*;
-    use crate::TrackId;
     use crate::pipeline::CodecConfig;
+    use broadcast_core::ids::TrackId;
     use isobmff::{AVCConfigurationBox, AVCDecoderConfigurationRecord, AvcPps, AvcSps};
 
     fn spec() -> TrackSpec {

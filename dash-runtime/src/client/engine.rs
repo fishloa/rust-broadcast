@@ -8,9 +8,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
+use broadcast_core::ids::TrackId;
 use container_probe::segment;
 use jiff::{SignedDuration, Timestamp as WallTimestamp};
-use transmux::{TrackId, TrackSpec};
+use transmux::TrackSpec;
 use url::Url;
 
 use super::action::{Action, RepId, ResourceId};
@@ -650,7 +651,7 @@ impl DashClient {
                 broadcast_core::damage::Severity::Degraded,
                 "DASH timeline gap",
             )
-            .at_media_time(broadcast_core::damage::MediaTimeRange::new(
+            .with_media_time(broadcast_core::damage::MediaTimeRange::new(
                 segment.timescale,
                 start,
                 start.saturating_add(span),

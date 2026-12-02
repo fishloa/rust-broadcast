@@ -57,9 +57,10 @@ use isobmff::cenc::{
 
 use crate::cenc_crypto::{self, CbcsOp};
 use crate::error::{Error, Result};
-use crate::ir::{CodecConfig, DataIdentity, TrackId, TrackSpec};
+use crate::ir::{CodecConfig, DataIdentity, TrackSpec};
 use crate::mux_stage::MuxInput;
 use broadcast_core::cenc::CencScheme;
+use broadcast_core::ids::TrackId;
 
 /// A map of content keys, keyed by 16-byte Key ID (KID).
 ///

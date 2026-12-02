@@ -58,7 +58,7 @@ fn junk_between_frames_is_one_report_and_the_frames_still_decode() {
         .location()
         .byte_range()
         .expect("the junk's byte range");
-    assert_eq!(range.start(), first.len() as u64);
+    assert_eq!(range.offset(), first.len() as u64);
     assert_eq!(range.len(), 8);
     assert_eq!(
         media(&outcome.events),

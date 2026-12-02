@@ -52,17 +52,8 @@ cenc::CencScheme::from_four_cc | pub fn from_four_cc(four_cc: &[u8; FOURCC_LEN])
 cenc::CencScheme::name | pub fn name(&self) -> &'static str
 cenc::CencScheme::to_four_cc | pub fn to_four_cc(&self) -> [u8; FOURCC_LEN]
 cenc::impl | impl CencScheme
-damage::ByteRange | #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)] #[cfg_attr(feature = "serde", derive(serde::Serialize))] pub struct ByteRange
-damage::ByteRange::end | #[must_use] pub const fn end(self) -> u64
-damage::ByteRange::is_empty | #[must_use] pub const fn is_empty(self) -> bool
-damage::ByteRange::len | #[must_use] pub const fn len(self) -> u64
-damage::ByteRange::new | #[must_use] pub const fn new(start: u64, len: u64) -> Self
-damage::ByteRange::start | #[must_use] pub const fn start(self) -> u64
 damage::Damage | #[derive(Debug, Clone, PartialEq, Eq)] #[cfg_attr(feature = "serde", derive(serde::Serialize))] #[non_exhaustive] pub struct Damage
-damage::Damage::at_byte_range | #[must_use] pub const fn at_byte_range(mut self, range: ByteRange) -> Self
-damage::Damage::at_media_time | #[must_use] pub const fn at_media_time(mut self, range: MediaTimeRange) -> Self
 damage::Damage::cause | #[must_use] pub const fn cause(&self) -> Option<WireError>
-damage::Damage::for_track | #[must_use] pub const fn for_track(mut self, track: u32) -> Self
 damage::Damage::fourcc | #[must_use] pub const fn fourcc(&self) -> Option<[u8; FOURCC_LEN]>
 damage::Damage::kind | #[must_use] pub const fn kind(&self) -> DamageKind
 damage::Damage::location | #[must_use] pub const fn location(&self) -> DamageLocation
@@ -70,16 +61,19 @@ damage::Damage::new | #[must_use] pub const fn new(kind: DamageKind, severity: S
 damage::Damage::recoverable_bytes | #[must_use] pub const fn recoverable_bytes(&self) -> bool
 damage::Damage::severity | #[must_use] pub const fn severity(&self) -> Severity
 damage::Damage::what | #[must_use] pub const fn what(&self) -> &'static str
+damage::Damage::with_byte_range | #[must_use] pub const fn with_byte_range(mut self, range: ByteRange) -> Self
 damage::Damage::with_cause | #[must_use] pub const fn with_cause(mut self, cause: WireError) -> Self
 damage::Damage::with_fourcc | #[must_use] pub const fn with_fourcc(mut self, fourcc: [u8; FOURCC_LEN]) -> Self
 damage::Damage::with_location | #[must_use] pub const fn with_location(mut self, location: DamageLocation) -> Self
+damage::Damage::with_media_time | #[must_use] pub const fn with_media_time(mut self, range: MediaTimeRange) -> Self
 damage::Damage::with_ordinal | #[must_use] pub const fn with_ordinal(mut self, ordinal: u64) -> Self
 damage::Damage::with_recoverable_bytes | #[must_use] pub const fn with_recoverable_bytes(mut self, recoverable: bool) -> Self
+damage::Damage::with_track | #[must_use] pub const fn with_track(mut self, track: TrackId) -> Self
 damage::DamageError | #[derive(Debug, Clone, PartialEq, Eq)] pub struct DamageError
 damage::DamageError::damage | #[must_use] pub fn damage(&self) -> &Damage
 damage::DamageError::into_damage | #[must_use] pub fn into_damage(self) -> Damage
 damage::DamageError::new | #[must_use] pub fn new(damage: Damage) -> Self
-damage::DamageKind | #[non_exhaustive] #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)] #[cfg_attr(feature = "serde", derive(serde::Serialize))] pub enum DamageKind
+damage::DamageKind | #[non_exhaustive] #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)] #[cfg_attr(feature = "serde", derive(serde::Serialize))] #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))] pub enum DamageKind
 damage::DamageKind::InputTruncated | InputTruncated
 damage::DamageKind::LimitReached | LimitReached
 damage::DamageKind::MediaUnitDamaged | MediaUnitDamaged
@@ -95,18 +89,18 @@ damage::DamageLocation::byte_range | #[must_use] pub const fn byte_range(&self) 
 damage::DamageLocation::media_time | #[must_use] pub const fn media_time(&self) -> Option<MediaTimeRange>
 damage::DamageLocation::new | #[must_use] pub const fn new() -> Self
 damage::DamageLocation::ordinal | #[must_use] pub const fn ordinal(&self) -> Option<u64>
-damage::DamageLocation::track | #[must_use] pub const fn track(&self) -> Option<u32>
+damage::DamageLocation::track | #[must_use] pub const fn track(&self) -> Option<TrackId>
 damage::DamageLocation::with_byte_range | #[must_use] pub const fn with_byte_range(mut self, range: ByteRange) -> Self
 damage::DamageLocation::with_media_time | #[must_use] pub const fn with_media_time(mut self, range: MediaTimeRange) -> Self
 damage::DamageLocation::with_ordinal | #[must_use] pub const fn with_ordinal(mut self, ordinal: u64) -> Self
-damage::DamageLocation::with_track | #[must_use] pub const fn with_track(mut self, track: u32) -> Self
+damage::DamageLocation::with_track | #[must_use] pub const fn with_track(mut self, track: TrackId) -> Self
 damage::DamagePolicy | #[non_exhaustive] #[derive(Debug, Clone, PartialEq, Eq)] #[cfg_attr(feature = "serde", derive(serde::Serialize))] pub struct DamagePolicy
 damage::DamagePolicy::admit | pub fn admit(&self, damage: Damage) -> Result<Damage, DamageError>
 damage::DamagePolicy::decision | #[must_use] pub fn decision(&self, damage: &Damage) -> Disposition
 damage::DamagePolicy::fail_on | #[must_use] pub fn fail_on(self, severity: Severity) -> Self
-damage::DamagePolicy::set_kind | #[must_use] pub fn set_kind(mut self, kind: DamageKind, disposition: Disposition) -> Self
-damage::DamagePolicy::set_severity | #[must_use] pub fn set_severity(mut self, severity: Severity, disposition: Disposition) -> Self
-damage::Disposition | #[non_exhaustive] #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)] #[cfg_attr(feature = "serde", derive(serde::Serialize))] pub enum Disposition
+damage::DamagePolicy::with_kind | #[must_use] pub fn with_kind(mut self, kind: DamageKind, disposition: Disposition) -> Self
+damage::DamagePolicy::with_severity | #[must_use] pub fn with_severity(mut self, severity: Severity, disposition: Disposition) -> Self
+damage::Disposition | #[non_exhaustive] #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)] #[cfg_attr(feature = "serde", derive(serde::Serialize))] #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))] pub enum Disposition
 damage::Disposition::Fail | Fail
 damage::Disposition::Report | #[default] Report
 damage::Disposition::name | #[must_use] pub const fn name(&self) -> &'static str
@@ -116,11 +110,10 @@ damage::MediaTimeRange::end | #[must_use] pub const fn end(self) -> i64
 damage::MediaTimeRange::new | #[must_use] pub const fn new(timescale: Timescale, start: i64, end: i64) -> Self
 damage::MediaTimeRange::start | #[must_use] pub const fn start(self) -> i64
 damage::MediaTimeRange::timescale | #[must_use] pub const fn timescale(self) -> Timescale
-damage::Severity | #[non_exhaustive] #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)] #[cfg_attr(feature = "serde", derive(serde::Serialize))] pub enum Severity
+damage::Severity | #[non_exhaustive] #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)] #[cfg_attr(feature = "serde", derive(serde::Serialize))] #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))] pub enum Severity
 damage::Severity::Degraded | Degraded
 damage::Severity::Informational | Informational
 damage::Severity::name | #[must_use] pub const fn name(&self) -> &'static str
-damage::impl | impl ByteRange
 damage::impl | impl Damage
 damage::impl | impl DamageError
 damage::impl | impl DamageKind
@@ -131,7 +124,6 @@ damage::impl | impl Disposition
 damage::impl | impl MediaTimeRange
 damage::impl | impl Severity
 damage::impl | impl core::error::Error for DamageError
-damage::impl | impl core::fmt::Display for ByteRange
 damage::impl | impl core::fmt::Display for Damage
 damage::impl | impl core::fmt::Display for DamageError
 damage::impl | impl core::fmt::Display for MediaTimeRange
@@ -248,6 +240,13 @@ error::impl | impl core::fmt::Display for OutputBufferTooSmall
 error::impl | impl core::fmt::Display for ReservedBits
 error::impl | impl core::fmt::Display for UnsupportedVersion
 error::impl | impl core::fmt::Display for WireError
+ids::TrackId | #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)] #[cfg_attr(feature = "serde", derive(serde::Serialize))] #[cfg_attr(feature = "serde", serde(transparent))] pub struct TrackId(u32)
+ids::TrackId::checked_next | #[must_use] pub const fn checked_next(self) -> Option<Self>
+ids::TrackId::new | #[must_use] pub const fn new(value: u32) -> Self
+ids::TrackId::value | #[must_use] pub const fn value(self) -> u32
+ids::impl | impl TrackId
+ids::impl | impl fmt::Debug for TrackId
+ids::impl | impl fmt::Display for TrackId
 len::check_limit | pub const fn check_limit(value: u64, limit: u64, what: &'static str) -> Result<u64, LimitExceeded>
 len::fit_bits | pub fn fit_bits(value: u64, bits: u32, field: &'static str) -> Result<u64, FieldOverflow>
 len::fit_mask | pub fn fit_mask<T>(value: T, mask: T, field: &'static str) -> Result<T, FieldOverflow> where T: Copy + Into<u64>
@@ -263,13 +262,23 @@ mod bits | pub mod bits
 mod cenc | pub mod cenc
 mod damage | pub mod damage
 mod error | pub mod error
+mod ids | pub mod ids
 mod len | pub mod len
+mod range | pub mod range
 mod reserved | pub mod reserved
 mod stage | pub mod stage
 mod timescale | pub mod timescale
 mod traits | pub mod traits
 mod units | pub mod units
 mod wire | pub mod wire
+range::ByteRange | #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)] #[cfg_attr(feature = "serde", derive(serde::Serialize))] pub struct ByteRange
+range::ByteRange::end | #[must_use] pub const fn end(self) -> Option<u64>
+range::ByteRange::is_empty | #[must_use] pub const fn is_empty(self) -> bool
+range::ByteRange::len | #[must_use] pub const fn len(self) -> u64
+range::ByteRange::new | #[must_use] pub const fn new(offset: u64, len: u64) -> Self
+range::ByteRange::offset | #[must_use] pub const fn offset(self) -> u64
+range::impl | impl ByteRange
+range::impl | impl fmt::Display for ByteRange
 reserved::Reserved | #[derive(Debug, Clone, Copy, PartialEq, Eq)] #[cfg_attr(feature = "serde", derive(serde::Serialize))] #[cfg_attr(feature = "serde", serde(transparent))] pub struct Reserved<const BITS: u32, const ONES: bool>(u64)
 reserved::Reserved::FILL | pub const FILL: Self = Self(if ONES { Self::MASK } else { 0 })
 reserved::Reserved::MASK | pub const MASK: u64 =

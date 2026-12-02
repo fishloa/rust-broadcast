@@ -419,7 +419,7 @@ fn a_damaged_fragment_is_dropped_and_the_next_one_still_demuxes() {
         reports[0]
             .location()
             .byte_range()
-            .map(|range| range.start()),
+            .map(|range| range.offset()),
         Some(DAMAGED_FRAGMENT_OFFSET)
     );
 

@@ -7,11 +7,11 @@
 //! Spec input: `private/specs-verified/mpeg/isobmff/iso-iec-14496-12-2026.md`
 //! (§8.3.3).
 
-use crate::TrackId;
 use crate::box_types::{BOX_HEADER_MIN_SIZE, BoxIter};
 use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
+use broadcast_core::ids::TrackId;
 use broadcast_core::len::need_out;
 use broadcast_core::{Parse, Serialize};
 

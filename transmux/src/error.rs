@@ -1,7 +1,7 @@
 //! Error type returned by every parser and builder in this crate.
 
-use crate::TrackId;
 use alloc::string::String;
+use broadcast_core::ids::TrackId;
 use thiserror::Error;
 
 /// Crate-wide result alias.

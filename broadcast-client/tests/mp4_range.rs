@@ -2,9 +2,10 @@
 //! of requests, coalescing is observable, and the refusals are typed.
 
 use broadcast_client::mp4_range::{RangeAction, RangeError, RangeReader};
+use broadcast_core::range::ByteRange;
 use http::StatusCode;
 use isobmff::driver::DriverStep;
-use isobmff::{ByteRange, ReaderConfig, SampleOrder};
+use isobmff::{ReaderConfig, SampleOrder};
 
 /// Per-thread live-byte ceiling for the whole test: the fixture, one held
 /// window, and the reader's parsed `moov`.
@@ -36,8 +37,8 @@ impl Server<'_> {
     fn get(&mut self, range: ByteRange) -> (Vec<u8>, Option<u64>) {
         self.requests += 1;
         let total = u64::try_from(self.bytes.len()).unwrap_or(u64::MAX);
-        let start = usize::try_from(range.offset.min(total)).unwrap_or(usize::MAX);
-        let end = usize::try_from(range.end().min(total)).unwrap_or(usize::MAX);
+        let start = usize::try_from(range.offset().min(total)).unwrap_or(usize::MAX);
+        let end = usize::try_from(range.end().expect("range end").min(total)).unwrap_or(usize::MAX);
         (
             self.bytes.get(start..end).unwrap_or(&[]).to_vec(),
             Some(total),
@@ -55,7 +56,7 @@ fn open(bytes: &[u8], min_fetch: u64) -> (usize, usize, u64) {
     let mut largest = 0u64;
     loop {
         let fetch = match reader.poll().expect("poll") {
-            RangeAction::Fetch { offset, len } => ByteRange { offset, len },
+            RangeAction::Fetch { offset, len } => ByteRange::new(offset, len),
             RangeAction::Step(DriverStep::Tracks(info)) => {
                 tracks = info.len();
                 continue;
@@ -65,16 +66,16 @@ fn open(bytes: &[u8], min_fetch: u64) -> (usize, usize, u64) {
             _ => continue,
         };
         assert!(
-            fetch.len <= bound,
+            fetch.len() <= bound,
             "fetch {fetch:?} exceeds the window bound {bound}"
         );
-        largest = largest.max(fetch.len);
+        largest = largest.max(fetch.len());
         let (body, total) = server.get(fetch);
         reader
             .on_status(StatusCode::PARTIAL_CONTENT)
             .expect("partial content");
         reader
-            .on_range(fetch.offset, &body, total)
+            .on_range(fetch.offset(), &body, total)
             .expect("range body");
     }
     (tracks, server.requests, largest)
@@ -161,7 +162,7 @@ fn a_response_at_the_wrong_offset_is_a_typed_error() {
     let config = ReaderConfig::new(test_harness::isobmff_limits());
     let mut reader = RangeReader::new(config, MIN_FETCH);
     let fetch = match reader.poll().expect("first fetch") {
-        RangeAction::Fetch { offset, len } => ByteRange { offset, len },
+        RangeAction::Fetch { offset, len } => ByteRange::new(offset, len),
         other => panic!("expected a fetch, got {other:?}"),
     };
     reader
@@ -169,7 +170,7 @@ fn a_response_at_the_wrong_offset_is_a_typed_error() {
         .expect("partial content");
     let error = reader
         .on_range(
-            fetch.offset.saturating_add(1),
+            fetch.offset().saturating_add(1),
             &bytes[..16],
             Some(u64::try_from(bytes.len()).unwrap_or(u64::MAX)),
         )
@@ -190,18 +191,18 @@ fn the_window_never_exceeds_the_stated_bound() {
     };
     loop {
         let fetch = match reader.poll().expect("poll") {
-            RangeAction::Fetch { offset, len } => ByteRange { offset, len },
+            RangeAction::Fetch { offset, len } => ByteRange::new(offset, len),
             RangeAction::Step(_) => continue,
             RangeAction::Done => break,
             _ => continue,
         };
-        assert!(fetch.len <= bound);
+        assert!(fetch.len() <= bound);
         let (body, total) = server.get(fetch);
         reader
             .on_status(StatusCode::PARTIAL_CONTENT)
             .expect("partial content");
         reader
-            .on_range(fetch.offset, &body, total)
+            .on_range(fetch.offset(), &body, total)
             .expect("range body");
     }
     assert!(bound >= MIN_FETCH);
@@ -221,7 +222,7 @@ fn a_range_driver_reports_the_movie_metadata() {
     let mut title = None;
     loop {
         let fetch = match reader.poll().expect("poll") {
-            RangeAction::Fetch { offset, len } => ByteRange { offset, len },
+            RangeAction::Fetch { offset, len } => ByteRange::new(offset, len),
             RangeAction::Step(DriverStep::Metadata(metadata)) => {
                 title = metadata
                     .movie
@@ -238,7 +239,7 @@ fn a_range_driver_reports_the_movie_metadata() {
             .on_status(StatusCode::PARTIAL_CONTENT)
             .expect("partial content");
         reader
-            .on_range(fetch.offset, &body, total)
+            .on_range(fetch.offset(), &body, total)
             .expect("range body");
     }
     assert_eq!(title.as_deref(), Some("Test Tone"));
@@ -286,7 +287,7 @@ fn damaged_files_reach_the_caller_as_damage_reports_and_can_stop_it() {
         loop {
             match reader.poll().expect("poll") {
                 RangeAction::Fetch { offset, len } => {
-                    let (body, total) = server.get(ByteRange { offset, len });
+                    let (body, total) = server.get(ByteRange::new(offset, len));
                     reader
                         .on_status(StatusCode::PARTIAL_CONTENT)
                         .expect("partial content");
@@ -329,7 +330,7 @@ fn damaged_files_reach_the_caller_as_damage_reports_and_can_stop_it() {
         loop {
             match reader.poll() {
                 Ok(RangeAction::Fetch { offset, len }) => {
-                    let (body, total) = server.get(ByteRange { offset, len });
+                    let (body, total) = server.get(ByteRange::new(offset, len));
                     reader
                         .on_status(StatusCode::PARTIAL_CONTENT)
                         .expect("partial content");
@@ -393,13 +394,13 @@ fn the_range_driver_passes_a_warning_through() {
     loop {
         match reader.poll().expect("poll") {
             RangeAction::Fetch { offset, len } => {
-                let fetch = ByteRange { offset, len };
+                let fetch = ByteRange::new(offset, len);
                 let (body, total) = server.get(fetch);
                 reader
                     .on_status(StatusCode::PARTIAL_CONTENT)
                     .expect("partial content");
                 reader
-                    .on_range(fetch.offset, &body, total)
+                    .on_range(fetch.offset(), &body, total)
                     .expect("range body");
             }
             RangeAction::Step(DriverStep::Damage(damage))

@@ -29,11 +29,11 @@ use crate::movie_fragment::{
     TrackFragmentRunBox, TrafChild, TrunSample, aux_info_type_of,
 };
 use crate::segments::{MOOF, MediaDataBox, SegmentTypeBox};
-use crate::track_id::TrackId;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use broadcast_core::Serialize;
+use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
 
 /// The per-sample overhead a buffered fragment reserves for its `trun` record

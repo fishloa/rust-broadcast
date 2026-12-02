@@ -62,10 +62,10 @@ fn drive(bytes: &[u8]) -> Drive {
     loop {
         match reader.step() {
             Ok(Step::Need(range)) => {
-                let start = usize::try_from(range.offset).unwrap_or(usize::MAX);
-                let end = usize::try_from(range.end()).unwrap_or(usize::MAX);
+                let start = usize::try_from(range.offset()).unwrap_or(usize::MAX);
+                let end = usize::try_from(range.end().expect("range end")).unwrap_or(usize::MAX);
                 if let Err(error) =
-                    reader.supply(range.offset, bytes.get(start..end).unwrap_or(&[]))
+                    reader.supply(range.offset(), bytes.get(start..end).unwrap_or(&[]))
                 {
                     drive.error = Some(alloc_name(&error));
                     break;
@@ -430,10 +430,10 @@ fn drive_still(bytes: &[u8]) -> (Option<String>, Option<StillImage>, usize) {
     loop {
         match reader.step() {
             Ok(ItemStep::Need(range)) => {
-                let start = usize::try_from(range.offset).unwrap_or(usize::MAX);
-                let end = usize::try_from(range.end()).unwrap_or(usize::MAX);
+                let start = usize::try_from(range.offset()).unwrap_or(usize::MAX);
+                let end = usize::try_from(range.end().expect("range end")).unwrap_or(usize::MAX);
                 if let Err(error) =
-                    reader.supply(range.offset, bytes.get(start..end).unwrap_or(&[]))
+                    reader.supply(range.offset(), bytes.get(start..end).unwrap_or(&[]))
                 {
                     return (Some(alloc_name(&error)), None, damages);
                 }
@@ -463,7 +463,7 @@ fn still_shape(image: &StillImage) -> Vec<ItemShape> {
                 item.item_type().fourcc(),
                 item.data_ranges()
                     .iter()
-                    .map(|range| (range.offset, range.len))
+                    .map(|range| (range.offset(), range.len()))
                     .collect(),
             )
         })

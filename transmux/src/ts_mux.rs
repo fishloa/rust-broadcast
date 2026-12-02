@@ -95,7 +95,6 @@ use mpeg_ts::ts::{
     TS_PACKET_SIZE, TsHeader,
 };
 
-use crate::TrackId;
 #[cfg(test)]
 use crate::collect::Collected as Media;
 use crate::error::{Error, Result};
@@ -107,6 +106,7 @@ use broadcast_bitstream::annexb::{
 };
 use broadcast_bitstream::codec_config_ext::EsdsBoxCodecInfo;
 use broadcast_bitstream::nal::{AVC_NAL_SPS, NAL_TYPE_MASK, NalCodec, nal_unit_type};
+use broadcast_core::ids::TrackId;
 use isobmff::mp4esds::{EsdsBox, OTI_MPEG1_AUDIO, OTI_MPEG2_AUDIO};
 use isobmff::nalu_types::HEVC_SPS_NUT;
 use mpeg_ts::descriptor_loop::{DESCRIPTOR_HEADER_LEN, RawDescriptorLoop};

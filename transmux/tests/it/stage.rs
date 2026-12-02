@@ -44,9 +44,9 @@
 //!    covers `LlHlsSegmenter` too (previously zero `Stage` coverage at all).
 
 use crate::hub_fixtures::dummy_esds;
+use broadcast_core::ids::TrackId;
 use core::time::Duration;
 use std::path::PathBuf;
-use transmux::TrackId;
 
 use broadcast_core::stage::{Demand, Instant, Stage};
 use test_harness::collect::Collected as Media;

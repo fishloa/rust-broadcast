@@ -24,8 +24,9 @@ use std::io::{Read, Seek, SeekFrom};
 
 use crate::error::Error;
 use crate::limits::Limits;
-use crate::reader::{ByteRange, Reader, ReaderConfig, SampleOrder, Source, Step, TrackInfo};
+use crate::reader::{Reader, ReaderConfig, SampleOrder, Source, Step, TrackInfo};
 use crate::sample_table::SampleRef;
+use broadcast_core::range::ByteRange;
 
 /// Bytes discarded per read when a forward-only source must skip to the next
 /// structure demand. One read allocation, reused for the whole run.
@@ -54,8 +55,8 @@ pub fn need_read_len(
     limits: &Limits,
 ) -> core::result::Result<usize, DriverError> {
     let available = match total_len {
-        Some(total) => total.saturating_sub(range.offset).min(range.len),
-        None => range.len,
+        Some(total) => total.saturating_sub(range.offset()).min(range.len()),
+        None => range.len(),
     };
     let cap = max_need_bytes(limits);
     if available > cap {
@@ -162,7 +163,7 @@ pub enum DriverError {
     #[non_exhaustive]
     ExternalSample {
         /// The sample's track.
-        track: crate::TrackId,
+        track: broadcast_core::ids::TrackId,
         /// Its offset in that other file.
         offset: u64,
     },
@@ -297,7 +298,7 @@ impl<R: Read + Seek> FileReader<R> {
     /// timescale.
     pub fn seek_to(
         &mut self,
-        track: crate::TrackId,
+        track: broadcast_core::ids::TrackId,
         decode_time: u64,
     ) -> core::result::Result<(), DriverError> {
         self.reader.seek_to(track, decode_time)?;
@@ -334,10 +335,10 @@ impl<R: Read + Seek> FileReader<R> {
         let len = need_read_len(range, self.config.total_len(), self.config.limits())?;
         self.buffer.clear();
         if len > 0 {
-            self.inner.seek(SeekFrom::Start(range.offset))?;
+            self.inner.seek(SeekFrom::Start(range.offset()))?;
             read_exactly(&mut self.inner, &mut self.buffer, len)?;
         }
-        self.reader.supply(range.offset, &self.buffer)?;
+        self.reader.supply(range.offset(), &self.buffer)?;
         Ok(())
     }
 }
@@ -435,7 +436,7 @@ impl<R: Read> ForwardReader<R> {
     /// would move the walk backwards is the reader's typed error.
     pub fn seek_to(
         &mut self,
-        track: crate::TrackId,
+        track: broadcast_core::ids::TrackId,
         decode_time: u64,
     ) -> core::result::Result<(), DriverError> {
         self.reader.seek_to(track, decode_time)?;
@@ -462,12 +463,12 @@ impl<R: Read> ForwardReader<R> {
     fn serve(&mut self, range: ByteRange) -> core::result::Result<(), DriverError> {
         let total = need_read_len(range, self.config.total_len(), self.config.limits())?;
         self.buffer.clear();
-        let mut physical = range.offset;
-        if range.offset < self.pos {
+        let mut physical = range.offset();
+        if range.offset() < self.pos {
             // A header the reader must re-read with its `largesize`/`uuid`
             // extension starts where the previous header did; borrow those
             // bytes from the retained tail instead of seeking backwards.
-            let back = usize::try_from(self.pos - range.offset).unwrap_or(usize::MAX);
+            let back = usize::try_from(self.pos - range.offset()).unwrap_or(usize::MAX);
             if back > self.tail.len() {
                 return Err(DriverError::Format(Error::InvalidInput(
                     "a backward range needs a seekable source",
@@ -479,7 +480,7 @@ impl<R: Read> ForwardReader<R> {
                 .extend_from_slice(&self.tail[start..start + take]);
             physical = self.pos;
         } else {
-            self.skip_to(range.offset)?;
+            self.skip_to(range.offset())?;
         }
         let prefix = self.buffer.len();
         if prefix < total {
@@ -488,7 +489,7 @@ impl<R: Read> ForwardReader<R> {
         let extra = self.buffer.len().saturating_sub(prefix);
         self.pos = physical.saturating_add(u64::try_from(extra).unwrap_or(u64::MAX));
         self.remember_tail();
-        self.reader.supply(range.offset, &self.buffer)?;
+        self.reader.supply(range.offset(), &self.buffer)?;
         Ok(())
     }
 

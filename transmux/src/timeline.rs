@@ -7,8 +7,8 @@ use core::time::Duration;
 
 use crate::JoinDecision;
 use crate::Sample;
-use crate::TrackId;
 use crate::TrackSpec;
+use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::{Rounding, Timescale, rescale};
 
 /// A span as whole microseconds, saturating past the `i128` range.

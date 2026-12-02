@@ -33,7 +33,6 @@
 //!   [`SubSampleInformationBoxV2`]) pairs with the `ssrt` box (§8.7.10,
 //!   [`SubSampleReferenceTableBox`]).
 
-use crate::TrackId;
 use crate::box_support::bounded_entry_count;
 use crate::box_types::{
     BOX_HEADER_MIN_SIZE, BOX_TYPE_OFFSET, FULLBOX_EXTRA_SIZE, FULLBOX_FLAGS_MASK,
@@ -41,6 +40,7 @@ use crate::box_types::{
 use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
+use broadcast_core::ids::TrackId;
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::wire::Reader;
 

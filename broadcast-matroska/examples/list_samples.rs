@@ -81,10 +81,10 @@ fn run(path: &str) -> Result<(), Box<dyn std::error::Error>> {
                 );
             }
             DriverStep::Cues(cues) => println!("cues entries={}", cues.len()),
-            DriverStep::Chapters(element) => println!("chapters at {}", element.range.offset),
-            DriverStep::Tags(element) => println!("tags at {}", element.range.offset),
+            DriverStep::Chapters(element) => println!("chapters at {}", element.range.offset()),
+            DriverStep::Tags(element) => println!("tags at {}", element.range.offset()),
             DriverStep::Attachments(element) => {
-                println!("attachments at {}", element.range.offset);
+                println!("attachments at {}", element.range.offset());
             }
             DriverStep::Warning(warning) => println!("warning {warning}"),
             DriverStep::Done => break,

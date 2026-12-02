@@ -12,13 +12,14 @@ use std::collections::BTreeMap;
 use std::io::{Seek, SeekFrom, Write as IoWrite};
 
 use broadcast_core::Parse;
+use broadcast_core::ids::TrackId;
 use isobmff::init_segment::MovieBox;
 use isobmff::plan::{OwnedPlan, PlanBuilder, PlanSample};
 use isobmff::sample_table::SampleRef;
 use isobmff::writer::{
     FileType, Interleave, Layout, MovieHeader, ProgressiveWriter, Sink, Write, Writer,
 };
-use isobmff::{Reader, ReaderConfig, SampleOrder, Step, TrackId, TrackInfo};
+use isobmff::{Reader, ReaderConfig, SampleOrder, Step, TrackInfo};
 
 // ---------------------------------------------------------------------------
 // Driving the reader
@@ -43,10 +44,10 @@ fn read_all(bytes: &[u8]) -> (Vec<TrackInfo>, Vec<SampleRef>, Option<OwnedPlan>)
     loop {
         match reader.step().expect("reader step") {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let end = usize::try_from(range.end()).expect("end");
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end")).expect("end");
                 reader
-                    .supply(range.offset, &bytes[start..end])
+                    .supply(range.offset(), &bytes[start..end])
                     .expect("supply");
             }
             Step::Tracks(step_tracks) => tracks = step_tracks.to_vec(),
@@ -871,9 +872,9 @@ fn a_co64_layout_past_four_gigabytes_round_trips_through_the_reader() {
     loop {
         match reader.step().expect("reader step") {
             Step::Need(range) => {
-                let len = usize::try_from(range.len).expect("range length");
-                let buffer = read_range(&mut file, range.offset, len);
-                reader.supply(range.offset, &buffer).expect("supply");
+                let len = usize::try_from(range.len()).expect("range length");
+                let buffer = read_range(&mut file, range.offset(), len);
+                reader.supply(range.offset(), &buffer).expect("supply");
             }
             Step::Sample(sample) => samples.push(sample),
             Step::Done => break,

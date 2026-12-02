@@ -74,8 +74,8 @@
 //!   than silently carrying an uninitialised new track or dropping a
 //!   previously-carried one.
 
+use broadcast_core::ids::TrackId;
 use std::collections::VecDeque;
-use transmux::TrackId;
 
 use bytes::Bytes;
 use media_plane::egress::{NegotiationOutcome, PushEgress, TrackSelection};

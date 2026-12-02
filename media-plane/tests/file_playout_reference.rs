@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{self, Demand, Stage};
 use broadcast_core::timescale::Timescale;
 use container_probe::{Format, Probe};
@@ -11,7 +12,7 @@ use media_plane::file_source::*;
 use media_plane::ingress::{ProgramId, SessionEvent};
 use test_harness::file_playout::ParsedTrack as Track;
 use test_harness::file_playout::*;
-use transmux::{DemuxEvent, Sample, TrackId, TrackSpec};
+use transmux::{DemuxEvent, Sample, TrackSpec};
 
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 use test_harness::values::timescale;

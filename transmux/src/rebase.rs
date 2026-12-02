@@ -51,10 +51,10 @@ use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::{Rounding, Timescale, cmp_ticks, rescale_i64};
 
-use crate::TrackId;
 use crate::error::{Error, Result};
 use crate::ir::{Sample, TrackSpec};
 use crate::mux_stage::MuxInput;
+use broadcast_core::ids::TrackId;
 
 /// One exact decode-time origin per track, in that track's own media
 /// timescale ticks — the form a sample plan supplies to [`RebaseStage`].

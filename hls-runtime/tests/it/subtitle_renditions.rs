@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use test_harness::values::timescale;
 
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
 use broadcast_hls::{MasterPlaylist, MediaType};
 use bytes::Bytes;
@@ -22,7 +23,7 @@ use media_plane::egress::{AwaitPolicy, EgressResponse};
 use media_plane::ids::{PartIndex, SegmentSeq};
 use media_plane::trunk::{PartEntry, SegmentEntry, SegmentWriter, Trunk};
 use transmux::Container;
-use transmux::{CodecConfig, TrackId, TrackSpec};
+use transmux::{CodecConfig, TrackSpec};
 
 const TARGET_SECS: Duration = Duration::from_secs(4);
 const HEARING_IMPAIRED: &str = "CHARACTERISTICS=\"public.accessibility.transcribes-spoken-dialog,public.accessibility.describes-music-and-sound\"";

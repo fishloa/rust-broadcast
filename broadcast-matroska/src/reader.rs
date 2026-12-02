@@ -27,6 +27,8 @@ use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 use broadcast_core::ParsePrefix;
+use broadcast_core::error::InvalidValue;
+use broadcast_core::range::ByteRange;
 
 use crate::ebml::document::EbmlHeader;
 use crate::ebml::vint::{MAX_ELEMENT_ID_OCTETS, MAX_VINT_OCTETS};
@@ -64,21 +66,14 @@ const BLOCK_NAME: &str = "Block";
 /// The `what` of a report about the input ending inside an element.
 const INPUT_NAME: &str = "input";
 
-/// A half-open byte range in the input: `[offset, offset + len)`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ByteRange {
-    /// First byte of the range.
-    pub offset: u64,
-    /// Number of bytes in the range.
-    pub len: u64,
-}
-
-impl ByteRange {
-    /// One past the last byte of the range.
-    #[must_use]
-    pub const fn end(&self) -> u64 {
-        self.offset.saturating_add(self.len)
-    }
+/// The offset one past `range`, or an error when the input declares a range
+/// that ends past the largest 64-bit offset (it cannot be read).
+fn end_of(range: ByteRange) -> Result<u64> {
+    range.end().ok_or(Error::InvalidValue(InvalidValue::new(
+        "element size",
+        range.len(),
+        "the element ends past the largest 64-bit offset",
+    )))
 }
 
 /// Whether the caller's byte source can seek backwards.
@@ -472,7 +467,7 @@ impl From<Warning> for broadcast_core::damage::Damage {
     /// The reader's own fault report as the workspace's one damage report, so a
     /// consumer above this crate speaks a single vocabulary.
     fn from(warning: Warning) -> Self {
-        use broadcast_core::damage::{ByteRange, Damage, DamageKind, Severity};
+        use broadcast_core::damage::{Damage, DamageKind, Severity};
 
         let point = ByteRange::new(warning.position(), 0);
         let named = |id: u32| {
@@ -501,7 +496,7 @@ impl From<Warning> for broadcast_core::damage::Damage {
                 (DamageKind::InputTruncated, Severity::Degraded, INPUT_NAME)
             }
         };
-        Damage::new(kind, severity, what).at_byte_range(point)
+        Damage::new(kind, severity, what).with_byte_range(point)
     }
 }
 
@@ -734,15 +729,15 @@ impl Reader {
         let Some(pending) = self.pending.take() else {
             return Err(Error::SupplyWithoutNeed);
         };
-        if offset != pending.offset {
+        if offset != pending.offset() {
             self.pending = Some(pending);
             return Err(Error::SupplyMismatch {
-                expected: pending.offset,
+                expected: pending.offset(),
                 got: offset,
             });
         }
         let supplied = u64::try_from(bytes.len()).map_err(|_| Error::SizeOverflow)?;
-        if supplied > pending.len {
+        if supplied > pending.len() {
             self.pending = Some(pending);
             return Err(Error::InvalidField(
                 broadcast_core::error::InvalidField::new(
@@ -756,14 +751,14 @@ impl Reader {
 
     fn request(&mut self, range: ByteRange) -> Result<()> {
         if let Source::ForwardOnly = self.source
-            && range.offset < self.highest_requested
+            && range.offset() < self.highest_requested
         {
             return Err(Error::BackwardSeek {
-                offset: range.offset,
+                offset: range.offset(),
                 position: self.highest_requested,
             });
         }
-        self.highest_requested = self.highest_requested.max(range.offset);
+        self.highest_requested = self.highest_requested.max(range.offset());
         self.pending = Some(range);
         Ok(())
     }
@@ -785,7 +780,7 @@ impl Reader {
     }
 
     fn short_supply(&self, range: ByteRange, bytes: &[u8]) -> bool {
-        u64::try_from(bytes.len()).unwrap_or(u64::MAX) < range.len
+        u64::try_from(bytes.len()).unwrap_or(u64::MAX) < range.len()
     }
 
     fn warned(&mut self, warning: Warning) {
@@ -819,9 +814,7 @@ impl Reader {
             }
             if !self.emitted_tracks && self.tracks_parsed {
                 self.emitted_tracks = true;
-                let element = self
-                    .tracks_element
-                    .unwrap_or(ByteRange { offset: 0, len: 0 });
+                let element = self.tracks_element.unwrap_or(ByteRange::new(0, 0));
                 return Ok(Step::Tracks {
                     tracks: &self.tracks,
                     element,
@@ -880,10 +873,7 @@ impl Reader {
         if len == 0 {
             return self.close(at);
         }
-        self.request(ByteRange {
-            offset: self.pos,
-            len,
-        })
+        self.request(ByteRange::new(self.pos, len))
     }
 
     fn drive_resync(&mut self, remaining: u64, at: Where) -> Result<()> {
@@ -901,10 +891,7 @@ impl Reader {
         if len == 0 {
             return self.end_resync(at);
         }
-        self.request(ByteRange {
-            offset: self.pos,
-            len,
-        })
+        self.request(ByteRange::new(self.pos, len))
     }
 
     fn end_resync(&mut self, at: Where) -> Result<()> {
@@ -1047,21 +1034,21 @@ impl Reader {
 
     fn accept_header(&mut self, at: Where, range: ByteRange, bytes: &[u8]) -> Result<()> {
         if bytes.is_empty() {
-            return self.end_of_input(at, range.offset);
+            return self.end_of_input(at, range.offset());
         }
         let (header, used) = match ElementHeader::parse_prefix(bytes) {
             Ok(parsed) => parsed,
             Err(error) => {
                 if self.short_supply(range, bytes) {
-                    return self.truncated(at, range.offset, error);
+                    return self.truncated(at, range.offset(), error);
                 }
-                return self.malformed(at, range.offset, error);
+                return self.malformed(at, range.offset(), error);
             }
         };
         self.pos = range
-            .offset
+            .offset()
             .saturating_add(u64::try_from(used).unwrap_or(u64::MAX));
-        self.dispatch_header(at, header, range.offset)
+        self.dispatch_header(at, header, range.offset())
     }
 
     fn end_of_input(&mut self, at: Where, offset: u64) -> Result<()> {
@@ -1242,10 +1229,7 @@ impl Reader {
                     id,
                     ElementRef {
                         header,
-                        range: ByteRange {
-                            offset,
-                            len: end.saturating_sub(offset),
-                        },
+                        range: ByteRange::new(offset, end.saturating_sub(offset)),
                     },
                 ));
                 self.pos = end;
@@ -1459,10 +1443,7 @@ impl Reader {
                 )),
             );
         }
-        let body = ByteRange {
-            offset: self.pos,
-            len,
-        };
+        let body = ByteRange::new(self.pos, len);
         self.phase = Phase::Master {
             kind,
             offset,
@@ -1487,10 +1468,7 @@ impl Reader {
             };
             return self.malformed(at, offset, Error::UnknownSizeNotAllowed { id });
         };
-        let body = ByteRange {
-            offset: self.pos,
-            len,
-        };
+        let body = ByteRange::new(self.pos, len);
         self.phase = Phase::Unsigned {
             kind,
             offset,
@@ -1511,10 +1489,7 @@ impl Reader {
         let Some(len) = payload_len else {
             return Err(Error::UnknownSizeNotAllowed { id });
         };
-        let body = ByteRange {
-            offset: self.pos,
-            len,
-        };
+        let body = ByteRange::new(self.pos, len);
         self.phase = Phase::Signed {
             kind,
             offset,
@@ -1539,11 +1514,8 @@ impl Reader {
             };
             return self.malformed(at, offset, Error::UnknownSizeNotAllowed { id });
         };
-        let payload = ByteRange {
-            offset: self.pos,
-            len,
-        };
-        let end = payload.end();
+        let payload = ByteRange::new(self.pos, len);
+        let end = end_of(payload)?;
         if let BlockOwner::Group = owner {
             let group_end = self.group.as_ref().map_or(end, |group| group.end);
             if end > group_end {
@@ -1562,10 +1534,7 @@ impl Reader {
         self.phase = Phase::Block {
             owner,
             header,
-            element: ByteRange {
-                offset,
-                len: end.saturating_sub(offset),
-            },
+            element: ByteRange::new(offset, end.saturating_sub(offset)),
             payload,
         };
         let prefix = self.prefix(payload);
@@ -1573,10 +1542,10 @@ impl Reader {
     }
 
     fn prefix(&self, payload: ByteRange) -> ByteRange {
-        ByteRange {
-            offset: payload.offset,
-            len: payload.len.min(self.limits.max_block_header_bytes()),
-        }
+        ByteRange::new(
+            payload.offset(),
+            payload.len().min(self.limits.max_block_header_bytes()),
+        )
     }
 }
 
@@ -1595,14 +1564,14 @@ impl Reader {
                 Where::Segment,
                 offset,
                 Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
-                    usize::try_from(body.len).unwrap_or(usize::MAX),
+                    usize::try_from(body.len()).unwrap_or(usize::MAX),
                     bytes.len(),
                     "master element",
                 )),
             );
         }
         let full = element_bytes(header, bytes)?;
-        self.pos = body.end();
+        self.pos = end_of(body)?;
         self.phase = Phase::Header { at: Where::Segment };
         if let MasterKind::Tracks = kind
             && self.tolerated()
@@ -1786,10 +1755,7 @@ impl Reader {
         };
         self.timestamp_scale_ns = summary.timestamp_scale_ns;
         self.info = Some(summary);
-        self.info_element = Some(ByteRange {
-            offset,
-            len: body.end().saturating_sub(offset),
-        });
+        self.info_element = Some(ByteRange::new(offset, end_of(body)?.saturating_sub(offset)));
         Ok(())
     }
 
@@ -1838,10 +1804,7 @@ impl Reader {
                 sampling_frequency: audio.and_then(crate::matroska::Audio::sampling_frequency),
             });
         }
-        self.tracks_element = Some(ByteRange {
-            offset,
-            len: body.end().saturating_sub(offset),
-        });
+        self.tracks_element = Some(ByteRange::new(offset, end_of(body)?.saturating_sub(offset)));
         self.tracks_parsed = true;
         Ok(())
     }
@@ -1965,7 +1928,7 @@ impl Reader {
                 self.group_where(),
                 offset,
                 Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
-                    usize::try_from(body.len).unwrap_or(usize::MAX),
+                    usize::try_from(body.len()).unwrap_or(usize::MAX),
                     bytes.len(),
                     "signed payload",
                 )),
@@ -1979,7 +1942,7 @@ impl Reader {
                 }
             }
         }
-        self.pos = body.end();
+        self.pos = end_of(body)?;
         self.phase = Phase::Header {
             at: self.group_where(),
         };
@@ -1999,7 +1962,7 @@ impl Reader {
                 Where::Segment,
                 offset,
                 Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
-                    usize::try_from(body.len).unwrap_or(usize::MAX),
+                    usize::try_from(body.len()).unwrap_or(usize::MAX),
                     bytes.len(),
                     "unsigned payload",
                 )),
@@ -2009,7 +1972,7 @@ impl Reader {
             Ok(value) => value.value(),
             Err(_error) if self.tolerated() => {
                 self.warned(Warning::MalformedElement { offset });
-                self.pos = body.end();
+                self.pos = end_of(body)?;
                 self.phase = Phase::Header {
                     at: match kind {
                         UnsignedKind::ClusterTimestamp => Where::Cluster,
@@ -2041,7 +2004,7 @@ impl Reader {
                 }
             }
         }
-        self.pos = body.end();
+        self.pos = end_of(body)?;
         self.phase = Phase::Header {
             at: match kind {
                 UnsignedKind::ClusterTimestamp => Where::Cluster,
@@ -2084,7 +2047,7 @@ impl Reader {
                     BlockOwner::Cluster => {
                         let keyframe = block_header.keyframe_flag();
                         self.emit_frames(pending, keyframe, None, None)?;
-                        self.pos = payload.end();
+                        self.pos = end_of(payload)?;
                         self.phase = Phase::Header { at: Where::Cluster };
                     }
                     BlockOwner::Group => {
@@ -2103,10 +2066,10 @@ impl Reader {
                                 });
                             }
                             self.warned(Warning::MalformedBlock {
-                                offset: element.offset,
+                                offset: element.offset(),
                             });
                         }
-                        self.pos = payload.end();
+                        self.pos = end_of(payload)?;
                         self.phase = Phase::Header {
                             at: self.group_where(),
                         };
@@ -2115,7 +2078,7 @@ impl Reader {
                 let _ = (header, element, range);
                 Ok(())
             }
-            Err(error) => self.block_failed(owner, element.offset, payload, error),
+            Err(error) => self.block_failed(owner, element.offset(), payload, error),
         }
     }
 
@@ -2125,11 +2088,11 @@ impl Reader {
         bytes: &[u8],
     ) -> Result<(BlockHeader, Vec<ByteRange>)> {
         let (header, used) = BlockHeader::parse_prefix(bytes).map_err(|error| {
-            if u64::try_from(bytes.len()).unwrap_or(u64::MAX) < payload.len {
+            if u64::try_from(bytes.len()).unwrap_or(u64::MAX) < payload.len() {
                 Error::LimitExceeded(broadcast_core::error::LimitExceeded::new(
                     "max_block_header_bytes",
                     self.limits.max_block_header_bytes(),
-                    payload.len,
+                    payload.len(),
                 ))
             } else {
                 error
@@ -2141,32 +2104,32 @@ impl Reader {
             usize::try_from(self.limits.max_lace_frames()).unwrap_or(usize::MAX),
         )
         .map_err(|error| {
-            if u64::try_from(bytes.len()).unwrap_or(u64::MAX) < payload.len {
+            if u64::try_from(bytes.len()).unwrap_or(u64::MAX) < payload.len() {
                 Error::LimitExceeded(broadcast_core::error::LimitExceeded::new(
                     "max_block_header_bytes",
                     self.limits.max_block_header_bytes(),
-                    payload.len,
+                    payload.len(),
                 ))
             } else {
                 error
             }
         })?;
         let data_len = payload
-            .len
+            .len()
             .checked_sub(u64::try_from(used).map_err(|_| Error::SizeOverflow)?)
             .ok_or(Error::InvalidBlock {
                 what: "Block header runs past the block",
             })?;
         let sizes = lace.frame_sizes(data_len)?;
         let mut offset = payload
-            .offset
+            .offset()
             .checked_add(u64::try_from(used).unwrap_or(u64::MAX))
             .and_then(|offset| offset.checked_add(u64::try_from(lace.data_offset()).ok()?))
             .ok_or(Error::SizeOverflow)?;
         let mut frames = Vec::with_capacity(sizes.len());
         for size in sizes {
             let end = offset.checked_add(size).ok_or(Error::SizeOverflow)?;
-            frames.push(ByteRange { offset, len: size });
+            frames.push(ByteRange::new(offset, size));
             offset = end;
         }
         Ok((header, frames))
@@ -2183,7 +2146,7 @@ impl Reader {
             return Err(error);
         }
         self.warned(Warning::MalformedBlock { offset });
-        self.pos = payload.end();
+        self.pos = end_of(payload)?;
         self.phase = Phase::Header {
             at: match owner {
                 BlockOwner::Cluster => Where::Cluster,
@@ -2237,7 +2200,7 @@ impl Reader {
     ) -> Result<()> {
         let carry_len = self.resync_carry_len;
         let base = range
-            .offset
+            .offset()
             .saturating_sub(u64::try_from(carry_len).unwrap_or(0));
         let mut window = Vec::with_capacity(carry_len + bytes.len());
         window.extend_from_slice(&self.resync_carry[..carry_len]);
@@ -2254,7 +2217,7 @@ impl Reader {
         let start = window.len() - self.resync_carry_len;
         self.resync_carry[..self.resync_carry_len].copy_from_slice(&window[start..]);
         let consumed = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-        self.pos = range.end();
+        self.pos = end_of(range)?;
         let left = remaining.saturating_sub(consumed);
         if left == 0 || self.short_supply(range, bytes) {
             return self.end_resync(at);

@@ -21,6 +21,7 @@ use broadcast_client::{
     Action, AttemptFailure, Config, ConnId, Error, Event, RequestPhase, Session, Status,
     TransportError,
 };
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{self, Demand, Stage};
 use futures_util::StreamExt;
 use media_plane::ingress::{IngestDriver, IngestSession, SessionEvent};
@@ -30,7 +31,7 @@ use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
-use transmux::{TrackId, TrackSpec};
+use transmux::TrackSpec;
 
 use crate::clock::{HostClock, SystemHostClock};
 use crate::error::{ConfigField, MultimuxError, Phase, ProtocolFailure};
@@ -1040,8 +1041,8 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn a_large_queued_event_burst_does_not_starve_another_task() {
         use broadcast_client::Action;
+        use broadcast_core::ids::TrackId;
         use media_plane::ts_session::test_support::{build_ts_bytes, handshake};
-        use transmux::TrackId;
 
         let ring = |n: usize| std::num::NonZeroUsize::new(n).expect("non-zero ring");
         let labels = SessionLabels::new("ts/http", crate::source::default_timeouts());
@@ -1184,7 +1185,7 @@ mod tests {
             broadcast_core::damage::Severity::Degraded,
             "media segment",
         )
-        .for_track(2);
+        .with_track(broadcast_core::ids::TrackId::new(2));
         ingest
             .feed(Event::Damage(report.clone()), stage::Instant::ZERO)
             .expect("feed");

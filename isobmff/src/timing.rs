@@ -21,9 +21,9 @@ use crate::box_types::{
     BOX_HEADER_MIN_SIZE, BOX_TYPE_OFFSET, FULLBOX_EXTRA_SIZE, FULLBOX_FLAGS_MASK,
 };
 use crate::error::{Error, Result};
-use crate::track_id::TrackId;
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue, UnsupportedVersion};
+use broadcast_core::ids::TrackId;
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::timescale::Timescale;
 

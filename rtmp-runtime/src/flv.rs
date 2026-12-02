@@ -754,7 +754,7 @@ impl ResyncWalk<'_> {
                     broadcast_core::damage::Severity::Degraded,
                     "FLV tag",
                 )
-                .at_byte_range(broadcast_core::damage::ByteRange::new(*start as u64, len)),
+                .with_byte_range(broadcast_core::range::ByteRange::new(*start as u64, len)),
             );
         }
         if let Some((start, need, have)) = self.truncated_tail {
@@ -765,10 +765,7 @@ impl ResyncWalk<'_> {
                     broadcast_core::damage::Severity::Degraded,
                     "FLV tag",
                 )
-                .at_byte_range(broadcast_core::damage::ByteRange::new(
-                    start as u64,
-                    missing,
-                )),
+                .with_byte_range(broadcast_core::range::ByteRange::new(start as u64, missing)),
             );
         }
         reports

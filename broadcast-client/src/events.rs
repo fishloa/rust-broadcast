@@ -12,7 +12,9 @@ use broadcast_core::stage::Instant;
 use broadcast_net::backoff::BackoffSteps;
 use broadcast_net::timeouts::Timeouts;
 
-use transmux::{DisplayInfo, JoinDecision, Sample, TrackId, TrackSpec};
+use transmux::{DisplayInfo, JoinDecision, Sample, TrackSpec};
+
+use broadcast_core::ids::TrackId;
 
 use alloc::sync::Arc;
 

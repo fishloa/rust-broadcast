@@ -78,7 +78,7 @@ fn sample_count(events: &[DemuxEvent]) -> usize {
 
 /// A policy that stops on exactly `kind`, whatever its severity.
 fn fail_on(kind: DamageKind) -> DamagePolicy {
-    DamagePolicy::default().set_kind(kind, Disposition::Fail)
+    DamagePolicy::default().with_kind(kind, Disposition::Fail)
 }
 
 fn stopped_at(error: transmux::Error, kind: DamageKind, what: &str) {

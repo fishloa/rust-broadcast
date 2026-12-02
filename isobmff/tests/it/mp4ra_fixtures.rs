@@ -209,7 +209,7 @@ fn roll_group_and_hint_reference_from_real_files() {
     assert_eq!(parsed.references[0].reference(), TrackReferenceType::Hint);
     assert_eq!(
         parsed.references[0].track_ids,
-        vec![isobmff::TrackId::new(1)]
+        vec![broadcast_core::ids::TrackId::new(1)]
     );
 }
 
@@ -448,14 +448,15 @@ fn the_quicktime_wave_keeps_frma_cookie_and_terminator_in_order() {
 
 #[test]
 fn the_reader_types_alac_entries() {
-    use isobmff::reader::{ByteRange, Reader, ReaderConfig, Step};
+    use isobmff::reader::{Reader, ReaderConfig, Step};
     for case in ALAC_CASES {
         let data = fixtures::read(case.path);
         let mut reader = Reader::new(ReaderConfig::new(test_harness::isobmff_limits()));
         let mut typed = None;
         loop {
             match reader.step().expect("step") {
-                Step::Need(ByteRange { offset, len }) => {
+                Step::Need(range) => {
+                    let (offset, len) = (range.offset(), range.len());
                     let start = usize::try_from(offset).expect("offset");
                     let end = usize::try_from(offset + len).expect("end").min(data.len());
                     reader.supply(offset, &data[start..end]).expect("supply");

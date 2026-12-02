@@ -85,16 +85,16 @@ use broadcast_core::Parse;
 use broadcast_core::damage::{Damage, DamageKind, DamagePolicy, Severity};
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::len::need_in;
+use broadcast_core::range::ByteRange;
 use broadcast_core::stage::Stage;
 use broadcast_core::stage::{Demand, Instant};
 use broadcast_core::timescale::{Rounding, Timescale, rescale_i64, rescale_u64};
 use broadcast_matroska::Limits;
 use broadcast_matroska::reader::{
-    BlockStep, ByteRange, Mode, Reader, SegmentInfo, Source, Step, TrackInfo, Warning,
+    BlockStep, Mode, Reader, SegmentInfo, Source, Step, TrackInfo, Warning,
 };
 use bytes::{Bytes, BytesMut};
 
-use crate::TrackId;
 use crate::demux_damage;
 use crate::dts_derive::{DecodeStepDurations, DepthExceeded, DtsDeriver, MAX_REORDER_DEPTH};
 use crate::error::{Error, Result};
@@ -105,6 +105,7 @@ use crate::ir::{
 use crate::rtp_sdp::aac_config_from_asc_bytes;
 use broadcast_bitstream::ac3_syncframe::{Ac3SyncframeInfo, Ec3SyncframeInfo};
 use broadcast_bitstream::annexb::{NAL_LENGTH_SIZE_MINUS_ONE, normalise_nal_length_size};
+use broadcast_core::ids::TrackId;
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 use isobmff::hevc_config::{HEVCConfigurationBox, HEVCDecoderConfigurationRecord};
 use isobmff::opus::OpusSpecificBox;
@@ -417,7 +418,7 @@ impl TrackState {
                 pts,
                 block.keyframe,
                 self.total_frames,
-                block.frame.offset,
+                block.frame.offset(),
                 block.discard_padding,
             ));
         }
@@ -509,11 +510,11 @@ impl TrackState {
                         ));
                         out.push_back(DemuxEvent::damage(
                             Damage::new(DamageKind::MediaUnitDropped, Severity::Degraded, "Block")
-                                .at_byte_range(broadcast_core::damage::ByteRange::new(
+                                .with_byte_range(broadcast_core::range::ByteRange::new(
                                     block.offset,
                                     0,
                                 ))
-                                .for_track(id.value()),
+                                .with_track(id),
                         ));
                         continue;
                     }
@@ -587,7 +588,7 @@ impl TrackState {
                     Severity::Degraded,
                     "video reorders deeper than its decode timeline assumed",
                 )
-                .for_track(id.value()),
+                .with_track(id),
             ));
         }
         let mut timed = Vec::new();
@@ -719,7 +720,7 @@ impl MatroskaDemux {
     fn pump_inner(&mut self) -> Result<()> {
         loop {
             if let Some(block) = self.frame {
-                if block.frame.len == 0 {
+                if block.frame.is_empty() {
                     self.on_frame(block, Bytes::new())?;
                     self.frame = None;
                     continue;
@@ -731,8 +732,8 @@ impl MatroskaDemux {
                 return Ok(());
             }
             if let Some(range) = self.need {
-                if range.len == 0 {
-                    self.reader.supply(range.offset, &[])?;
+                if range.is_empty() {
+                    self.reader.supply(range.offset(), &[])?;
                     self.need = None;
                     continue;
                 }
@@ -1051,14 +1052,14 @@ impl MatroskaDemux {
 
 impl MatroskaDemux {
     fn covered(&self, range: ByteRange) -> Option<u64> {
-        if range.offset < self.buf_start {
+        if range.offset() < self.buf_start {
             return None;
         }
-        let rel = range.offset - self.buf_start;
+        let rel = range.offset() - self.buf_start;
         let available = u64::try_from(self.buf.len())
             .unwrap_or(u64::MAX)
             .saturating_sub(rel);
-        Some(available.min(range.len))
+        Some(available.min(range.len()))
     }
 
     fn serve_need(&mut self, range: ByteRange) -> Result<bool> {
@@ -1067,32 +1068,32 @@ impl MatroskaDemux {
                 let Some((offset, bytes)) = self.at.take() else {
                     return Ok(false);
                 };
-                if offset != range.offset {
+                if offset != range.offset() {
                     return Err(Error::InvalidInput(
                         "matroska: supplied offset does not match the reader's need",
                     ));
                 }
-                let len = usize::try_from(range.len).unwrap_or(usize::MAX);
+                let len = usize::try_from(range.len()).unwrap_or(usize::MAX);
                 let slice = if bytes.len() > len {
                     &bytes[..len]
                 } else {
                     &bytes[..]
                 };
-                self.reader.supply(range.offset, slice)?;
+                self.reader.supply(range.offset(), slice)?;
                 Ok(true)
             }
             SourceMode::Sequential => {
                 let eof = self.eof;
                 let available = self.covered(range);
                 let answer = match available {
-                    Some(available) if available == range.len || eof => available,
+                    Some(available) if available == range.len() || eof => available,
                     _ => return Ok(false),
                 };
-                let rel = usize::try_from(range.offset - self.buf_start).unwrap_or(usize::MAX);
+                let rel = usize::try_from(range.offset() - self.buf_start).unwrap_or(usize::MAX);
                 let take = usize::try_from(answer).unwrap_or(usize::MAX);
                 let slice = self.buf.get(rel..rel.saturating_add(take)).unwrap_or(&[]);
-                self.reader.supply(range.offset, slice)?;
-                self.prune(range.offset);
+                self.reader.supply(range.offset(), slice)?;
+                self.prune(range.offset());
                 Ok(true)
             }
         }
@@ -1104,17 +1105,17 @@ impl MatroskaDemux {
                 let Some((offset, bytes)) = self.at.take() else {
                     return Ok(false);
                 };
-                if offset != block.frame.offset {
+                if offset != block.frame.offset() {
                     return Err(Error::InvalidInput(
                         "matroska: supplied offset does not match the frame's range",
                     ));
                 }
-                if u64::try_from(bytes.len()).unwrap_or(u64::MAX) < block.frame.len {
-                    self.push_truncated(block.frame.offset);
+                if u64::try_from(bytes.len()).unwrap_or(u64::MAX) < block.frame.len() {
+                    self.push_truncated(block.frame.offset());
                     self.done = true;
                     return Ok(true);
                 }
-                let len = usize::try_from(block.frame.len).unwrap_or(usize::MAX);
+                let len = usize::try_from(block.frame.len()).unwrap_or(usize::MAX);
                 let data = if bytes.len() > len {
                     bytes.slice(..len)
                 } else {
@@ -1131,23 +1132,23 @@ impl MatroskaDemux {
                         "matroska: a frame lies behind the sequential buffer",
                     ));
                 };
-                if available < block.frame.len && !eof {
+                if available < block.frame.len() && !eof {
                     return Ok(false);
                 }
-                if available < block.frame.len {
-                    self.push_truncated(block.frame.offset);
+                if available < block.frame.len() {
+                    self.push_truncated(block.frame.offset());
                     self.done = true;
                     return Ok(true);
                 }
                 let rel =
-                    usize::try_from(block.frame.offset - self.buf_start).unwrap_or(usize::MAX);
-                let take = usize::try_from(block.frame.len).unwrap_or(usize::MAX);
+                    usize::try_from(block.frame.offset() - self.buf_start).unwrap_or(usize::MAX);
+                let take = usize::try_from(block.frame.len()).unwrap_or(usize::MAX);
                 let slice = self
                     .buf
                     .get(rel..rel.saturating_add(take))
                     .ok_or(Error::InvalidInput("matroska: frame range is not buffered"))?;
                 let data = Bytes::copy_from_slice(slice);
-                self.prune(block.frame.offset);
+                self.prune(block.frame.offset());
                 self.on_frame(block, data)?;
                 Ok(true)
             }
@@ -1233,7 +1234,7 @@ impl MatroskaDemux {
                 }
                 self.buf.extend_from_slice(data);
                 if let Some(range) = self.need {
-                    self.prune(range.offset);
+                    self.prune(range.offset());
                 }
                 self.pump()
             }
@@ -1278,21 +1279,21 @@ impl Stage for MatroskaDemux {
         match self.source {
             SourceMode::Seekable => {
                 if let Some(block) = self.frame {
-                    if block.frame.len == 0 {
+                    if block.frame.is_empty() {
                         return Demand::Saturated;
                     }
                     return Demand::At {
-                        offset: block.frame.offset,
-                        len: usize::try_from(block.frame.len).unwrap_or(usize::MAX),
+                        offset: block.frame.offset(),
+                        len: usize::try_from(block.frame.len()).unwrap_or(usize::MAX),
                     };
                 }
                 if let Some(range) = self.need {
-                    if range.len == 0 {
+                    if range.is_empty() {
                         return Demand::Saturated;
                     }
                     return Demand::At {
-                        offset: range.offset,
-                        len: usize::try_from(range.len).unwrap_or(usize::MAX),
+                        offset: range.offset(),
+                        len: usize::try_from(range.len()).unwrap_or(usize::MAX),
                     };
                 }
                 Demand::Saturated
@@ -1316,8 +1317,8 @@ impl MatroskaDemux {
             }
             let position = self
                 .frame
-                .map(|block| block.frame.offset)
-                .or(self.need.map(|range| range.offset))
+                .map(|block| block.frame.offset())
+                .or(self.need.map(|range| range.offset()))
                 .unwrap_or(self.buf_start);
             self.frame = None;
             self.need = None;

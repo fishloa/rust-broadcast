@@ -9,8 +9,8 @@
 //! eviction is possible by construction and [`Drained::assert_lossless`] is a
 //! real invariant rather than a scheduling claim.
 
+use broadcast_core::ids::TrackId;
 use media_plane::{SampleCursor, SampleCursorItem};
-use transmux::TrackId;
 
 /// What one cursor saw: the timed samples it read, and every loss the ring
 /// reported in place of a sample it could not deliver.

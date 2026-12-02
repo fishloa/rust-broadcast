@@ -59,12 +59,12 @@
 //! cargo run --example custom_scheme
 //! ```
 
+use broadcast_core::ids::TrackId;
 use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
-use transmux::TrackId;
 
 use broadcast_core::stage::{Demand, Instant, Stage};
 use media_plane::ingress::{

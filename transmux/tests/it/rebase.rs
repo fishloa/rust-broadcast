@@ -20,12 +20,12 @@
 //! 5. A `None`-timed (section-carried) sample is never given a fabricated
 //!    timestamp by any stage.
 
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
 use broadcast_core::stage::Stage;
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 use isobmff::nalu_types::{AvcPps, AvcSps};
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
-use transmux::TrackId;
 use transmux::mux_stage::MuxInput;
 use transmux::pipeline::{
     CodecConfig, FragmentTrackData, Sample, TrackSpec, build_init_segment, build_media_segment,

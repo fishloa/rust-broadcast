@@ -82,14 +82,15 @@
 //!
 //! `no_std` + `alloc`.
 
-use crate::TrackId;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 use broadcast_common::modular::{Modulus, Unwrapper};
+use broadcast_core::ids::TrackId;
 use core::num::{NonZeroU32, NonZeroUsize};
 
 use broadcast_core::Parse;
-use broadcast_core::damage::{ByteRange, Damage, DamageKind, DamagePolicy, Severity};
+use broadcast_core::damage::{Damage, DamageKind, DamagePolicy, Severity};
+use broadcast_core::range::ByteRange;
 use broadcast_core::stage::{Demand, Instant, Stage};
 use rtmp_runtime::RtmpError;
 use rtmp_runtime::amf0::Amf0Limits;
@@ -734,7 +735,7 @@ impl StreamingFlvDemux {
             self.events.push_back(DemuxEvent::damaged_span(offset, len));
             self.events.push_back(DemuxEvent::damage(
                 Damage::new(DamageKind::Resynchronised, Severity::Degraded, "FLV tag")
-                    .at_byte_range(ByteRange::new(offset, len)),
+                    .with_byte_range(ByteRange::new(offset, len)),
             ));
         }
     }
@@ -923,7 +924,7 @@ impl StreamingFlvDemux {
         let len = u64::try_from(len).unwrap_or(u64::MAX);
         events.push_back(DemuxEvent::damaged_span(offset, len));
         events.push_back(DemuxEvent::damage(
-            Damage::new(kind, severity, what).at_byte_range(ByteRange::new(offset, len)),
+            Damage::new(kind, severity, what).with_byte_range(ByteRange::new(offset, len)),
         ));
     }
 
@@ -1059,7 +1060,8 @@ impl StreamingFlvDemux {
                     }
                     None => {
                         let track_id = *next_track_id;
-                        *next_track_id = track_id.next();
+                        *next_track_id = crate::ir::following_track_id(track_id)
+                            .map_err(|e| FlvError::Codec(crate::Error::FieldOverflow(e)))?;
                         video.track_id = Some(track_id);
                         video.config_bytes.clear();
                         video.config_bytes.extend_from_slice(data);
@@ -1194,7 +1196,8 @@ impl StreamingFlvDemux {
                     }
                     None => {
                         let track_id = *next_track_id;
-                        *next_track_id = track_id.next();
+                        *next_track_id = crate::ir::following_track_id(track_id)
+                            .map_err(|e| FlvError::Codec(crate::Error::FieldOverflow(e)))?;
                         audio.track_id = Some(track_id);
                         audio.config_bytes.clear();
                         audio.config_bytes.extend_from_slice(data);
@@ -1825,7 +1828,7 @@ mod tests {
                 ev,
                 DemuxEvent::Damage(damage)
                     if damage.kind() == DamageKind::Resynchronised
-                        && damage.location().byte_range().map(|range| range.start())
+                        && damage.location().byte_range().map(|range| range.offset())
                             == Some(0)
             )),
             "the damaged header must be reported: {events:?}"

@@ -5,7 +5,8 @@ use libfuzzer_sys::fuzz_target;
 use transmux::cenc_encrypt::{CencEncryptStage, EncryptConfig, IvGen, SubsamplePolicy};
 use transmux::mux_stage::MuxInput;
 use broadcast_core::cenc::CencScheme;
-use transmux::{CodecConfig, Sample, TrackId, TrackSpec};
+use transmux::{CodecConfig, Sample, TrackSpec};
+use broadcast_core::ids::TrackId;
 
 // Fuzz the per-sample CENC encrypt stage: arbitrary track configuration,
 // sample bytes and IV list must never panic, and a rejected sample must not

@@ -4,11 +4,12 @@
 use core::num::{NonZeroU32, NonZeroUsize};
 
 use broadcast_core::damage::DamageKind;
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::Timescale;
 use transmux::ir::{CodecConfig, DataCarriage, DataIdentity};
 use transmux::mux_stage::{InterleaveLimits, InterleaveOrder, InterleaveStage, MuxInput};
-use transmux::{Sample, TrackId, TrackSpec};
+use transmux::{Sample, TrackSpec};
 
 fn spec(id: u32, scale: u32) -> TrackSpec {
     TrackSpec::new(
@@ -206,7 +207,10 @@ fn a_silent_track_is_a_bounded_hold_and_a_damage_report() {
     assert_eq!(stage.degraded_releases(), 7);
     let damage = stage.take_damage().expect("the limit is reported");
     assert_eq!(damage.kind(), DamageKind::LimitReached);
-    assert_eq!(damage.location().track(), Some(1));
+    assert_eq!(
+        damage.location().track(),
+        Some(broadcast_core::ids::TrackId::new(1))
+    );
     assert_eq!(damage.location().ordinal(), Some(7));
     assert!(stage.take_damage().is_none());
     stage.finish().expect("finish");

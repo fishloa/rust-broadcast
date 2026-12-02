@@ -2,10 +2,10 @@
 //! `item_reader`, asserted against the independent tool's dump, re-serialized
 //! byte-exact, and rebuilt through `item_writer`.
 
+use broadcast_core::range::ByteRange;
 use isobmff::item::{ItemId, ItemInfoEntry};
 use isobmff::item_reader::{ItemReader, ItemReaderConfig, ItemStep, ReemitOp, StillImage};
 use isobmff::item_writer::ItemWriter;
-use isobmff::reader::ByteRange;
 use isobmff::{ItemType, ReferenceType};
 
 fn fnv(bytes: &[u8]) -> u64 {
@@ -41,10 +41,10 @@ fn load_reported(
     loop {
         match reader.step().expect("step") {
             ItemStep::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let len = usize::try_from(range.len).expect("length");
+                let start = usize::try_from(range.offset()).expect("offset");
+                let len = usize::try_from(range.len()).expect("length");
                 reader
-                    .supply(range.offset, &bytes[start..start + len])
+                    .supply(range.offset(), &bytes[start..start + len])
                     .expect("supply");
             }
             ItemStep::Loaded(image) => {
@@ -65,9 +65,9 @@ fn expect_load_error(bytes: &[u8], config: ItemReaderConfig) -> isobmff::Error {
     loop {
         match reader.step() {
             Ok(ItemStep::Need(range)) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let len = usize::try_from(range.len).expect("length");
-                if let Err(err) = reader.supply(range.offset, &bytes[start..start + len]) {
+                let start = usize::try_from(range.offset()).expect("offset");
+                let len = usize::try_from(range.len()).expect("length");
+                if let Err(err) = reader.supply(range.offset(), &bytes[start..start + len]) {
                     return err;
                 }
             }
@@ -244,13 +244,7 @@ fn heif_plain_reads_one_hevc_item() {
             (*b"pixi", false),
         ]
     );
-    assert_eq!(
-        item.data_ranges(),
-        &[ByteRange {
-            offset: 378,
-            len: 2093
-        }]
-    );
+    assert_eq!(item.data_ranges(), &[ByteRange::new(378, 2093)]);
     assert_eq!(
         hash_ranges(&image, item.id(), &bytes),
         0x9b1d_4da5_2e6b_1f1c
@@ -376,13 +370,7 @@ fn avif_plain_reads_one_av1_item() {
             (*b"colr", false),
         ]
     );
-    assert_eq!(
-        item.data_ranges(),
-        &[ByteRange {
-            offset: 275,
-            len: 1933
-        }]
-    );
+    assert_eq!(item.data_ranges(), &[ByteRange::new(275, 1933)]);
     assert_eq!(
         hash_ranges(&image, item.id(), &bytes),
         0xa9ea_8406_6331_14b2
@@ -462,13 +450,7 @@ fn avif_grid_exposes_its_tiles_and_canvas() {
     );
     assert!(image.item(ItemId::new(2)).expect("tile").is_hidden());
     assert_eq!(image.image_size(ItemId::new(2)), Some((80, 64)));
-    assert_eq!(
-        grid.data_ranges(),
-        &[ByteRange {
-            offset: 514,
-            len: 8
-        }]
-    );
+    assert_eq!(grid.data_ranges(), &[ByteRange::new(514, 8)]);
     assert_eq!(
         hash_ranges(&image, grid.id(), &bytes),
         0x9951_ef27_e077_ad17
@@ -538,13 +520,7 @@ fn iloc_offset_and_length_size_swap_is_detected() {
         ItemReaderConfig::new(test_harness::isobmff_limits()),
     );
     let item = image.item(ItemId::new(1)).expect("item");
-    assert_ne!(
-        item.data_ranges(),
-        &[ByteRange {
-            offset: 378,
-            len: 2093
-        }]
-    );
+    assert_ne!(item.data_ranges(), &[ByteRange::new(378, 2093)]);
 }
 
 #[test]
@@ -594,7 +570,7 @@ fn grid_rows_and_columns_swap_is_detected() {
     let grid = image.item(ItemId::new(1)).expect("grid");
     let range = grid.data_ranges()[0];
     let mut mutated = bytes.clone();
-    let start = usize::try_from(range.offset).expect("offset");
+    let start = usize::try_from(range.offset()).expect("offset");
     mutated[start + 2] = 1;
     mutated[start + 3] = 0;
     let image = load_bytes(
@@ -785,8 +761,8 @@ fn zero_width_iloc_length_with_two_extents_is_read_and_written_back() {
 fn a_zero_extent_length_resolves_to_the_end_of_the_file() {
     let (bytes, clean) = load("heif/plain.heic");
     let range = clean.item(ItemId::new(1)).expect("item").data_ranges()[0];
-    assert_eq!(range.offset + range.len, bytes.len() as u64);
-    let length_field = u32::try_from(range.len).expect("length").to_be_bytes();
+    assert_eq!(range.offset() + range.len(), bytes.len() as u64);
+    let length_field = u32::try_from(range.len()).expect("length").to_be_bytes();
     let iloc = meta_child(&bytes, *b"iloc");
     let at = iloc
         + bytes[iloc..]

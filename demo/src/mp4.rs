@@ -351,7 +351,7 @@ fn demux_mp4(bytes: &[u8]) -> Result<Mp4Report, transmux::Error> {
         .movie_timescale()
         .unwrap_or(transmux::VIDEO_CLOCK_TIMESCALE);
     let mut stats: Vec<TrackStats> = Vec::new();
-    let mut index: std::collections::BTreeMap<transmux::TrackId, usize> =
+    let mut index: std::collections::BTreeMap<broadcast_core::ids::TrackId, usize> =
         std::collections::BTreeMap::new();
     let mut skipped_tracks = Vec::new();
     for event in events {
@@ -399,7 +399,7 @@ fn demux_mp4(bytes: &[u8]) -> Result<Mp4Report, transmux::Error> {
     })
 }
 
-fn skipped_from_reason(reason: AbandonReason, track_id: Option<transmux::TrackId>) -> SkippedTrack {
+fn skipped_from_reason(reason: AbandonReason, track_id: Option<broadcast_core::ids::TrackId>) -> SkippedTrack {
     let (fourcc, text) = match reason {
         AbandonReason::UnsupportedSampleEntry { fourcc, detail } => {
             let fourcc = String::from_utf8_lossy(&fourcc).into_owned();

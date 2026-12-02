@@ -176,10 +176,10 @@ struct Pipeline {
     encrypt: transmux::CencEncryptStage,
     mux: transmux::CmafMuxStage,
     output: std::fs::File,
-    video: Option<transmux::TrackId>,
+    video: Option<broadcast_core::ids::TrackId>,
     specs: Vec<transmux::TrackSpec>,
     protection: Option<transmux::TrackProtection>,
-    protection_track: Option<transmux::TrackId>,
+    protection_track: Option<broadcast_core::ids::TrackId>,
     sample_count: u64,
     written: usize,
 }

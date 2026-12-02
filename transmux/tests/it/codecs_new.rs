@@ -12,13 +12,13 @@
 
 use broadcast_bitstream::AudioSpecificConfig;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
+use broadcast_core::ids::TrackId;
 use broadcast_core::{Parse, Serialize};
 use isobmff::{
     Ac4SpecificBox, Av1ConfigurationBox, EsdsBox, FlacSpecificBox, OpusSpecificBox,
     Vp9ConfigurationBox,
 };
 use test_fixtures::vectors::DAC4_ORACLE;
-use transmux::TrackId;
 
 use test_harness::values::timescale;
 /// Linear-scan for a box four-CC and return the box body (bytes after the 8-byte header).

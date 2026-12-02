@@ -40,7 +40,8 @@ use broadcast_core::timescale::{Rounding, Timescale, cmp_ticks, rescale_i64};
 pub use crate::collect::RepackageOutput;
 #[cfg(test)]
 use crate::collect::{Collected as Media, CollectedTrack as Track};
-use transmux::ir::{DemuxEvent, Sample, TrackId, TrackSpec};
+use broadcast_core::ids::TrackId;
+use transmux::ir::{DemuxEvent, Sample, TrackSpec};
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig};
 use transmux::mux_stage::{MuxChain, MuxInput, MuxOutput};
 use transmux::segmenter::{PendingLimits, Segmenter, choose_anchor};
@@ -893,7 +894,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use transmux::TrackId;
+    use broadcast_core::ids::TrackId;
     use transmux::ir::CodecConfig;
     use transmux::pipeline::Sample;
 

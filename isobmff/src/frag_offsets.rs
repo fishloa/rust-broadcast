@@ -41,8 +41,8 @@
 //! work: every claimant would copy those bytes again (audit 20 findings 6 and
 //! 13). Both are checked before a byte is sliced.
 
-use crate::TrackId;
 use alloc::vec::Vec;
+use broadcast_core::ids::TrackId;
 
 use crate::box_types::BoxIter;
 use crate::error::{Error, Result};

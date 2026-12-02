@@ -29,8 +29,8 @@
 
 use crate::hub_fixtures::{dummy_avc_config, dummy_esds};
 use crate::ts_hls_stage;
+use broadcast_core::ids::TrackId;
 use core::time::Duration;
-use transmux::TrackId;
 
 use broadcast_core::stage::{Demand, Stage};
 use broadcast_core::timescale::Timescale;
@@ -173,7 +173,7 @@ fn tfdts(segment: &[u8]) -> Vec<(TrackId, u64)> {
         .iter()
         .map(|t| {
             (
-                t.tfhd.track_id.into(),
+                t.tfhd.track_id,
                 t.tfdt
                     .as_ref()
                     .map(|b| b.base_media_decode_time())

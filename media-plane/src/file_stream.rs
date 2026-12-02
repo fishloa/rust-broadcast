@@ -15,6 +15,7 @@ use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
 use broadcast_common::clock33::{WRAP_33BIT, unwrap_delta};
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{self, Demand, Stage};
 use bytes::Bytes;
 use transmux::TsDemuxLimits;
@@ -22,7 +23,7 @@ use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 use transmux::ps_demux::PsDemuxLimits;
 use transmux::{
-    DemuxEvent, Sample, StreamingFlvDemux, StreamingPsDemux, StreamingTsDemux, TrackId, TrackSpec,
+    DemuxEvent, Sample, StreamingFlvDemux, StreamingPsDemux, StreamingTsDemux, TrackSpec,
 };
 
 use crate::file_source::{

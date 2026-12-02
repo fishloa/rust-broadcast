@@ -99,7 +99,7 @@ fn target_bytes() -> u64 {
 /// `kept` tracks (the ones the muxers can place).
 fn drive(
     path: &std::path::Path,
-    kept: &[transmux::TrackId],
+    kept: &[broadcast_core::ids::TrackId],
     feed: &mut impl FnMut(MuxInput) -> Result<(), transmux::Error>,
 ) -> Result<(), transmux::Error> {
     let mut file = File::open(path).expect("open the generated file");
@@ -119,7 +119,7 @@ fn drive(
 
 fn drain(
     demux: &mut StreamingTsDemux,
-    kept: &[transmux::TrackId],
+    kept: &[broadcast_core::ids::TrackId],
     feed: &mut impl FnMut(MuxInput) -> Result<(), transmux::Error>,
 ) -> Result<(), transmux::Error> {
     while let Some(event) = demux.poll() {
@@ -154,13 +154,14 @@ fn a_generated_gibibyte_streams_into_a_progressive_file() {
     }
     let source = test_fixtures::path(SOURCE);
     let small = test_fixtures::read(SOURCE);
-    let kept: Vec<transmux::TrackId> = test_harness::collect::media_from_ts(small.as_slice())
-        .expect("demux the source")
-        .tracks
-        .iter()
-        .filter(|t| t.spec.config.is_muxable_in_bmff())
-        .map(|t| t.spec.track_id)
-        .collect();
+    let kept: Vec<broadcast_core::ids::TrackId> =
+        test_harness::collect::media_from_ts(small.as_slice())
+            .expect("demux the source")
+            .tracks
+            .iter()
+            .filter(|t| t.spec.config.is_muxable_in_bmff())
+            .map(|t| t.spec.track_id)
+            .collect();
     drop(small);
     assert!(!kept.is_empty(), "the source has a muxable track");
 

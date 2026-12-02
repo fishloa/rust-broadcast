@@ -83,13 +83,14 @@
 //! `Trunk`'s four rings. [`HlsOrigin::set_init`] is the (small, honest) side
 //! channel for it — not a duplicate of anything `Trunk` holds.
 
+use broadcast_core::ids::TrackId;
 use media_plane::ids::{Generation, PartIndex, SegmentSeq};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
-use transmux::{Container, TrackId};
+use transmux::Container;
 
 use broadcast_common::bcp47_language;
 use broadcast_common::clock33::PTS_HZ;
@@ -906,7 +907,7 @@ fn fmp4_video_rate(segment: &[u8], video_track_id: TrackId, timescale: Timescale
     let samples = isobmff::frag_offsets::sample_ranges_in(
         moof_off,
         &moof,
-        video_track_id.into(),
+        video_track_id,
         &mdats,
         isobmff::frag_offsets::sample_bytes_budget(segment.len() as u64),
     )
@@ -965,7 +966,7 @@ fn compute_iframe_len(segment: &[u8], video_track_id: TrackId) -> Option<u64> {
     let samples = isobmff::frag_offsets::sample_ranges_in(
         moof_off,
         &moof,
-        video_track_id.into(),
+        video_track_id,
         &mdats,
         isobmff::frag_offsets::sample_bytes_budget(segment.len() as u64),
     )

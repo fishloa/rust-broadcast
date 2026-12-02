@@ -267,7 +267,7 @@ impl Ingest {
                     "RTP packet run (reorder buffer skipped)",
                 )
                 .with_ordinal(skipped.from_ext)
-                .at_media_time(broadcast_core::damage::MediaTimeRange::new(
+                .with_media_time(broadcast_core::damage::MediaTimeRange::new(
                     RTP_TIMESCALE,
                     i64::try_from(skipped.from_ext).unwrap_or(i64::MAX),
                     i64::try_from(skipped.to_ext).unwrap_or(i64::MAX),

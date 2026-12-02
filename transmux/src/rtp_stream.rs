@@ -178,7 +178,6 @@
 //! that is a decision for whoever builds that cross-container layer, not one
 //! this module should presume.
 
-use crate::TrackId;
 use crate::dts_derive::{DecodeStepDurations, DtsDeriver, MAX_REORDER_DEPTH};
 use crate::error::{Error, Result};
 use crate::pipeline::{CodecConfig, Sample, TrackSpec};
@@ -190,6 +189,7 @@ use alloc::vec::Vec;
 use broadcast_bitstream::slice_header::{AvcParamSets, AvcPicture};
 use broadcast_core::Parse;
 use broadcast_core::Serialize;
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Demand, Instant, Stage};
 use broadcast_core::timescale::Timescale;
 use core::num::NonZeroUsize;

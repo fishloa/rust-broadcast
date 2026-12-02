@@ -61,7 +61,9 @@ fn fixtures() -> Vec<(String, PathBuf)> {
     out
 }
 
-fn reader_rows(bytes: &[u8]) -> isobmff::Result<(Vec<isobmff::TrackId>, Vec<SampleRef>)> {
+fn reader_rows(
+    bytes: &[u8],
+) -> isobmff::Result<(Vec<broadcast_core::ids::TrackId>, Vec<SampleRef>)> {
     let config = ReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(bytes.len() as u64))
         .with_order(SampleOrder::File);
@@ -71,9 +73,9 @@ fn reader_rows(bytes: &[u8]) -> isobmff::Result<(Vec<isobmff::TrackId>, Vec<Samp
     loop {
         match reader.step()? {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).unwrap_or(usize::MAX);
-                let end = usize::try_from(range.end()).unwrap_or(usize::MAX);
-                reader.supply(range.offset, bytes.get(start..end).unwrap_or(&[]))?;
+                let start = usize::try_from(range.offset()).unwrap_or(usize::MAX);
+                let end = usize::try_from(range.end().expect("range end")).unwrap_or(usize::MAX);
+                reader.supply(range.offset(), bytes.get(start..end).unwrap_or(&[]))?;
             }
             Step::Sample(sample) => samples.push(sample),
             Step::Tracks(infos) => tracks = infos.iter().map(|info| info.track_id).collect(),
@@ -112,7 +114,7 @@ fn the_reader_agrees_with_the_progressive_demux_stage() {
         }
         for track in &media.tracks {
             let id = track.spec.track_id.value();
-            let iso_id: isobmff::TrackId = track.spec.track_id.into();
+            let iso_id: broadcast_core::ids::TrackId = track.spec.track_id;
             assert!(
                 reader_tracks.contains(&iso_id),
                 "{key}: reader dropped track {id}"

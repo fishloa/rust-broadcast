@@ -120,9 +120,9 @@ fn drive(data: &[u8]) {
     for _ in 0..MAX_STEPS {
         match reader.step() {
             Ok(Step::Need(range)) => {
-                let start = usize::try_from(range.offset).unwrap_or(usize::MAX);
-                let end = usize::try_from(range.end()).unwrap_or(usize::MAX);
-                if let Err(error) = reader.supply(range.offset, data.get(start..end).unwrap_or(&[]))
+                let start = usize::try_from(range.offset()).unwrap_or(usize::MAX);
+                let end = usize::try_from(range.end().expect("range end")).unwrap_or(usize::MAX);
+                if let Err(error) = reader.supply(range.offset(), data.get(start..end).unwrap_or(&[]))
                 {
                     assert!(
                         allowed(&error),

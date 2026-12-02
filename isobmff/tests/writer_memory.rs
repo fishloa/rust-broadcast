@@ -2,8 +2,8 @@
 //! consumer: the writer hands its `moov` over by value, so the memory the
 //! write leaves live is the plan plus the one `moov` the caller now owns.
 
+use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
-use isobmff::TrackId;
 use isobmff::plan::{PlanBuilder, PlanSample};
 use isobmff::writer::{
     FileType, Interleave, Layout, MovieHeader, SampleEntry, Sink, TrackSetup, Writer,

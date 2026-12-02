@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
 use std::time::Duration;
 
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Demand, Instant, Stage};
 use dvb_si::demux::{SiDemux, SiDemuxConfig};
 use hls_runtime::server::{DEFAULT_TRACK_ID, HlsBody, HlsRequest};
@@ -18,7 +19,6 @@ use media_plane::ingress::{IngestDriver, IngestSession, SessionEvent};
 use media_plane::ts_session::TsIngestSession;
 use media_plane::ts_session::test_support::{build_ts_bytes, handshake, track_spec, trunk_config};
 use transmux::Container;
-use transmux::TrackId;
 use transmux::pipeline::{Sample, TrackSpec};
 
 use media_plane::ingress::ProgramId;
@@ -1946,7 +1946,7 @@ fn an_input_damage_report_reaches_the_route_metrics() {
         broadcast_core::damage::Severity::Degraded,
         "PES packet",
     )
-    .for_track(2);
+    .with_track(broadcast_core::ids::TrackId::new(2));
     let mut driver = IngestDriver::new(
         DamageSession {
             report: Some(report),

@@ -11,7 +11,6 @@
 //! on the wire. The serializer recomputes every size from the logical fields
 //! (no `self.raw`).
 
-use crate::TrackId;
 use crate::box_types::{
     BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, FULLBOX_EXTRA_SIZE, FULLBOX_FLAGS_MASK, LARGESIZE_SIZE,
     box_len, write_full_box_header,
@@ -20,6 +19,7 @@ use crate::error::{Error, Result};
 use crate::init_segment::TrackExtendsBox;
 use alloc::vec::Vec;
 use broadcast_core::error::BufferTooShort;
+use broadcast_core::ids::TrackId;
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};

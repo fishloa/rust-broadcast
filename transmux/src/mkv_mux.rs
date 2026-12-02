@@ -73,12 +73,12 @@ use broadcast_matroska::writer::{
 };
 use bytes::Bytes;
 
-use crate::TrackId;
 use crate::error::{Error, Result};
 use crate::ir::{DataIdentity, Sample, TrackSpec as IrTrackSpec};
 use crate::mux_stage::{MuxInput, MuxOutput};
 use crate::pipeline::CodecConfig;
 use crate::rebase::BreakRebase;
+use broadcast_core::ids::TrackId;
 
 /// `TimestampScale` this writer emits: 1 ms per Matroska Tick (RFC 9559 §11).
 const TIMESTAMP_SCALE_NS: u64 = 1_000_000;

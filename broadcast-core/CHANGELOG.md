@@ -8,6 +8,19 @@
 
 ### Breaking
 
+- `ids::TrackId` (new) is the one track identity: `new`, `value`,
+  `checked_next`, bare-number `Debug`/`Display`, serde transparent.
+  `isobmff::TrackId` and `transmux::TrackId` are deleted; import this one.
+- `range::ByteRange` (new; moved from `damage`) is `{ offset, len }` with
+  `offset()`, `len()`, `is_empty()` and a checked `end() -> Option<u64>`;
+  `damage::ByteRange::start` is `offset`. `isobmff::ByteRange` and
+  `broadcast_matroska::reader::ByteRange` are deleted.
+- `damage`: `Damage::at_byte_range`/`for_track`/`at_media_time` are
+  `with_byte_range`/`with_track`/`with_media_time`; the track is a `TrackId`
+  (`DamageLocation::with_track`/`track`); `DamagePolicy::set_severity`/
+  `set_kind` are `with_severity`/`with_kind`; `DamageKind`, `Severity` and
+  `Disposition` serialise in `snake_case`. The serialised form of a full
+  report is pinned by a test.
 - Every shared error kind in `error` is `#[non_exhaustive]` with a
   `const fn new` taking its fields in declaration order (fields stay public
   and readable; a pattern needs `..`). `Copy` and `&'static str` labels are

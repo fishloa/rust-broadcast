@@ -4,9 +4,10 @@
 //! `mark_discontinuity` methods are gone: the stage speaks [`MuxInput`] and
 //! emits [`MuxOutput`]. These helpers keep the tests' call sites readable.
 
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Instant, Stage};
 use transmux::mux_stage::{MuxInput, MuxOutput, SegmentOut};
-use transmux::{Sample, Segmenter, TrackId};
+use transmux::{Sample, Segmenter};
 
 /// Feed one sample to `seg`.
 pub fn feed(seg: &mut Segmenter, track: TrackId, sample: Sample) -> transmux::Result<()> {

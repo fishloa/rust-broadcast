@@ -417,10 +417,10 @@ async fn admin_added_route_starts_its_whep_listener() {
 /// `Trunk` (which every egress, WHEP included, awaits before binding) with no
 /// real network I/O. Mirrors `multimux/tests/it/admin_api.rs`'s identically-named scheme.
 mod instant {
+    use broadcast_core::ids::TrackId;
     use std::collections::VecDeque;
     use std::convert::Infallible;
     use std::sync::Arc;
-    use transmux::TrackId;
 
     use broadcast_core::stage::{self, Demand, Stage};
     use media_plane::ingress::{

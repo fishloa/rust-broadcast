@@ -187,8 +187,8 @@ mod ts_demux_copies {
 
 mod rtp_stream_copies {
     use super::bytes_allocated;
+    use broadcast_core::ids::TrackId;
     use test_harness::collect::CollectedSelectExt;
-    use transmux::TrackId;
     use transmux::pipeline::CodecConfig;
     use transmux::rtp::RtpMediaKind;
     use transmux::{RtpPacketiserStage, RtpStreamDepacketiser, RtpStreamTrack};
@@ -382,9 +382,9 @@ mod segmenter_cuts {
     use super::measure;
     use broadcast_core::stage::{Instant, Stage};
 
+    use broadcast_core::ids::TrackId;
     use core::time::Duration;
     use isobmff::{AVCConfigurationBox, AVCDecoderConfigurationRecord, AvcPps, AvcSps};
-    use transmux::TrackId;
     use transmux::mux_stage::{MuxInput, MuxOutput};
     use transmux::{CodecConfig, Sample, Segmenter, TrackSpec};
 

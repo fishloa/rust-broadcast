@@ -4,11 +4,12 @@ use broadcast_net::failures::{Verdict, verdict};
 use std::collections::VecDeque;
 use std::time::Duration;
 
+use broadcast_core::ids::TrackId;
 use broadcast_smooth::{FourCc, SmoothManifest, StreamIndex, StreamType};
 use isobmff::smooth::{FragmentState, fragment_state, fragment_track_id};
 use transmux::dash::rfc6381_track_codec_string;
 use transmux::pipeline::build_init_segment;
-use transmux::{TrackId, TrackSpec, track_spec_from_quality_level};
+use transmux::{TrackSpec, track_spec_from_quality_level};
 use url::Url;
 
 use broadcast_core::stage::Instant;

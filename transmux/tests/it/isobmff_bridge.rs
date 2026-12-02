@@ -158,15 +158,15 @@ fn every_isobmff_error_maps_to_its_transmux_variant() {
         ),
         (
             I::supply_mismatch(
-                isobmff::ByteRange { offset: 0, len: 8 },
-                isobmff::ByteRange { offset: 1, len: 8 },
+                broadcast_core::range::ByteRange::new(0, 8),
+                broadcast_core::range::ByteRange::new(1, 8),
             ),
             |e| matches!(e, T::InvalidInput(_)),
             "supplied bytes ByteRange { offset: 1, len: 8 } do not match the outstanding need \
              ByteRange { offset: 0, len: 8 }",
         ),
         (
-            I::no_index(isobmff::TrackId::new(3)),
+            I::no_index(broadcast_core::ids::TrackId::new(3)),
             |e| {
                 matches!(
                     e,
@@ -176,7 +176,13 @@ fn every_isobmff_error_maps_to_its_transmux_variant() {
             "track 3 has no random-access index to seek on",
         ),
         (
-            I::layout_mismatch("sample_size", isobmff::TrackId::new(1), 4, 100, 90),
+            I::layout_mismatch(
+                "sample_size",
+                broadcast_core::ids::TrackId::new(1),
+                4,
+                100,
+                90,
+            ),
             |e| {
                 matches!(
                     e,
@@ -188,7 +194,7 @@ fn every_isobmff_error_maps_to_its_transmux_variant() {
             "sample_size of track 1 sample 4 is 90, the recorded layout states 100",
         ),
         (
-            I::plan_mismatch(isobmff::TrackId::new(2), 7, 10, 9),
+            I::plan_mismatch(broadcast_core::ids::TrackId::new(2), 7, 10, 9),
             |e| matches!(e, T::InvalidInput("planned sample size mismatch")),
             "track 2 sample 7 is 9 bytes, the plan says 10",
         ),
@@ -198,7 +204,7 @@ fn every_isobmff_error_maps_to_its_transmux_variant() {
             "reorder buffer would exceed the caller's 4096-byte cap",
         ),
         (
-            I::plan_incomplete(isobmff::TrackId::new(2), 3),
+            I::plan_incomplete(broadcast_core::ids::TrackId::new(2), 3),
             |e| matches!(e, T::InvalidInput("planned sample missing")),
             "track 2 sample 3 was planned but never pushed",
         ),
@@ -262,8 +268,8 @@ fn every_isobmff_error_maps_to_its_transmux_variant() {
 
 #[test]
 fn track_ids_print_and_serialise_alike() {
-    use isobmff::TrackId as Iso;
-    use transmux::TrackId as Ir;
+    use broadcast_core::ids::TrackId as Iso;
+    use broadcast_core::ids::TrackId as Ir;
 
     for raw in [0u32, 1, 7, u32::MAX] {
         let iso = Iso::new(raw);
@@ -271,8 +277,8 @@ fn track_ids_print_and_serialise_alike() {
         assert_eq!(format!("{iso:?}"), format!("{ir:?}"));
         assert_eq!(format!("{iso}"), format!("{ir}"));
         assert_eq!(iso.value(), ir.value());
-        assert_eq!(Iso::from(ir), iso);
-        assert_eq!(Ir::from(iso), ir);
+        assert_eq!(ir, iso);
+        assert_eq!(iso, ir);
     }
     assert_eq!(format!("{:?}", Some(Iso::new(3))), "Some(3)");
 

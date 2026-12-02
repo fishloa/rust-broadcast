@@ -10,11 +10,11 @@
 //! adds the offset instead of subtracting it, or a duration scaled by the
 //! wrong arithmetic, cannot pass.
 
+use broadcast_core::ids::TrackId;
 use core::num::NonZeroU32;
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 use isobmff::nalu_types::{AvcPps, AvcSps};
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
-use transmux::TrackId;
 use transmux::media::HlsPackager;
 use transmux::pipeline::{CodecConfig, Sample, TrackSpec};
 

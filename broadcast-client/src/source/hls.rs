@@ -8,11 +8,11 @@ use core::time::Duration;
 
 use http::{HeaderMap, StatusCode};
 
+use broadcast_core::ids::TrackId;
 use hls_runtime::client::{
     Action as HlsAction, ClientBounds, Error as CoreError, FailedFetch, FailureVerdict, HlsClient,
     HlsClientConfig, KeyId, Output, ResourceId,
 };
-use transmux::TrackId;
 use url::Url;
 
 use crate::ConnId;

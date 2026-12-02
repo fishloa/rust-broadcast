@@ -24,12 +24,13 @@ use broadcast_codec::{
     Decoder, Encoder, Frame, Packet, SampleLayout,
 };
 use broadcast_core::Serialize;
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Instant, Stage};
 use test_harness::collect::{CollectMode, Collected, media_from_mp4, media_from_ts};
 use transmux::ll_hls::{LlHlsSegmenter, LlHlsStageOutput};
 use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::{
-    CmafMuxStage, CodecConfig, DecoderPreRoll, FragmentCut, Sample, SampleTrim, TrackId, TrackSpec,
+    CmafMuxStage, CodecConfig, DecoderPreRoll, FragmentCut, Sample, SampleTrim, TrackSpec,
     TranscodeStage, TsMuxStage, codec_parameters_from_track, track_spec_from_codec_parameters,
 };
 
@@ -408,7 +409,7 @@ fn a_discontinuity_for_another_track_leaves_this_decoder_alone() {
     stage
         .feed(
             MuxInput::Discontinuity {
-                track: Some(spec.track_id.next()),
+                track: spec.track_id.checked_next(),
             },
             Instant::ZERO,
         )

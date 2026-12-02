@@ -343,11 +343,11 @@ fn read_items(file: &mut File, outcome: &mut Outcome) {
     loop {
         match reader.step() {
             Ok(ItemStep::Need(range)) => {
-                let supplied = read_at(file, range.offset, range.len)
+                let supplied = read_at(file, range.offset(), range.len())
                     .map_err(|err| err.to_string())
                     .and_then(|bytes| {
                         reader
-                            .supply(range.offset, &bytes)
+                            .supply(range.offset(), &bytes)
                             .map_err(|e| e.to_string())
                     });
                 if let Err(err) = supplied {

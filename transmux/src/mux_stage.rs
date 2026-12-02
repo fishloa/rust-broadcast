@@ -17,7 +17,8 @@ use bytes::Bytes;
 
 use crate::error::Result;
 pub use crate::interleave::{InterleaveLimits, InterleaveOrder, InterleaveStage};
-use crate::ir::{Sample, TrackId, TrackSpec};
+use crate::ir::{Sample, TrackSpec};
+use broadcast_core::ids::TrackId;
 
 /// What a muxer stage is fed.
 #[derive(Debug, Clone)]

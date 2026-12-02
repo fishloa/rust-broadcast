@@ -17,11 +17,12 @@ use transmux::dash::{
 };
 
 use broadcast_bitstream::facts::AspectRatioIdc;
+use broadcast_core::ids::TrackId;
 use isobmff::WvttSampleEntry;
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
 use transmux::ll_dash::UTCTIMING_HTTP_HEAD_2014;
 use transmux::pipeline::{CodecConfig, SubtitleFormat, SubtitleSampleEntry};
-use transmux::{MediaKind, Sample, SmoothPackager, TrackId, TrackSpec, playready_wrmheader};
+use transmux::{MediaKind, Sample, SmoothPackager, TrackSpec, playready_wrmheader};
 
 use test_harness::values::timescale;
 fn check(name: &str, actual: &str) {

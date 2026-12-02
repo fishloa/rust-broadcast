@@ -4,10 +4,10 @@ use crate::support::video_run::VideoRun;
 use std::time::Duration;
 
 use broadcast_client::{Action, Config, Event, Session};
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
 use buffering_runtime::instant_micros;
 use support::replay::{TS_PACKET, bitrate_bps, open_live, replay_paced};
-use transmux::TrackId;
 
 /// The harness's microsecond clock as the session's `now`.
 fn ts(us: u64) -> Instant {

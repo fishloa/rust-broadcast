@@ -76,14 +76,15 @@ use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec::Vec;
 use core::num::NonZeroU32;
 
-use broadcast_core::damage::{ByteRange, Damage, DamageKind, DamagePolicy, Severity};
+use broadcast_core::damage::{Damage, DamageKind, DamagePolicy, Severity};
+
+use broadcast_core::range::ByteRange;
 use broadcast_core::stage::Instant;
 use broadcast_core::stage::Stage;
 use broadcast_core::timescale::Timescale;
 use mpeg_ps::private_stream::{PrivateStream1Header, SubstreamId};
 use mpeg_ps::{PsEvent, PsLimits, PsScanner};
 
-use crate::TrackId;
 use crate::demux_damage;
 use crate::display_track::{SpsTracker, TrackCodec};
 use crate::error::{Error, Result};
@@ -105,6 +106,7 @@ use broadcast_bitstream::nal::{
 };
 use broadcast_bitstream::{MpegAudioFrameHeader, MpegAudioVersion};
 use broadcast_common::modular::Unwrapper;
+use broadcast_core::ids::TrackId;
 use isobmff::avc_config::AVCConfigurationBox;
 use isobmff::nalu_types::{AvcPps, AvcSps};
 
@@ -346,7 +348,7 @@ impl StreamingPsDemux {
                 Severity::Degraded,
                 "Program Stream pack",
             )
-            .at_byte_range(ByteRange::new(position, have)),
+            .with_byte_range(ByteRange::new(position, have)),
         ));
     }
 
@@ -481,7 +483,7 @@ impl DemuxState {
                 Severity::Degraded,
                 "Program Stream pack",
             )
-            .at_byte_range(range),
+            .with_byte_range(range),
         ));
     }
 
@@ -526,7 +528,7 @@ impl DemuxState {
                         Severity::Degraded,
                         "PES packet",
                     )
-                    .at_byte_range(ByteRange::new(position, len)),
+                    .with_byte_range(ByteRange::new(position, len)),
                 ));
                 return Ok(());
             }
@@ -647,7 +649,20 @@ impl DemuxState {
                 break;
             }
             let track_id = self.next_track;
-            self.next_track = track_id.next();
+            match crate::ir::following_track_id(track_id) {
+                Ok(next) => self.next_track = next,
+                Err(overflow) => {
+                    self.events.push_back(DemuxEvent::damage(
+                        Damage::new(
+                            DamageKind::TrackDropped,
+                            Severity::Degraded,
+                            "Program Stream track",
+                        )
+                        .with_cause(overflow.into()),
+                    ));
+                    break;
+                }
+            }
             let Some(spec) = stream.build_spec(track_id) else {
                 break;
             };
@@ -1978,7 +1993,7 @@ fn unit_limit_damage(dropped: ByteRange) -> Damage {
         Severity::Degraded,
         "Program Stream access unit past the caller's unit limit",
     )
-    .at_byte_range(dropped)
+    .with_byte_range(dropped)
 }
 
 #[cfg(test)]

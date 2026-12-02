@@ -113,7 +113,7 @@ use alloc::vec::Vec;
 use core::time::Duration;
 
 use crate::error::{Error, Result};
-use crate::ir::{TrackId, TrackSpec};
+use crate::ir::TrackSpec;
 use crate::pipeline::CodecConfig;
 use crate::segment_log::{PeriodBoundary, SegmentSummaryLog, TrackSummary};
 use broadcast_bitstream::aac_asc::AudioSpecificConfig;
@@ -122,6 +122,7 @@ use broadcast_bitstream::codec_config_ext::{HevcRecordCodecInfo, VvcRecordCodecI
 use broadcast_bitstream::nalu_ext::AvcSpsCodecInfo;
 use broadcast_bitstream::rfc6381::rfc6381_avc1;
 use broadcast_core::error::InvalidField;
+use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::{Rounding, Timescale, rescale_i64};
 use broadcast_dash::{
     AdaptationSet, Descriptor, Mpd, Period, PresentationType, Representation, SegmentTemplate,

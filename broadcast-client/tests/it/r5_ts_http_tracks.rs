@@ -1,6 +1,7 @@
 use broadcast_client::{Action, ConnId, Event, Session};
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
-use transmux::{DemuxEvent, StreamingTsDemux, TrackId};
+use transmux::{DemuxEvent, StreamingTsDemux};
 use url::Url;
 
 /// The harness's microsecond clock as the session's `now`.

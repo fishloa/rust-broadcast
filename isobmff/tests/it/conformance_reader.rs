@@ -89,8 +89,8 @@ fn a_zero_media_timescale_track_is_dropped_not_the_movie() {
             .filter(|damage| damage.kind() == broadcast_core::damage::DamageKind::TrackDropped)
             .filter_map(|damage| {
                 Some((
-                    damage.location().track()?,
-                    damage.location().byte_range()?.start(),
+                    damage.location().track()?.value(),
+                    damage.location().byte_range()?.offset(),
                 ))
             })
             .collect();
@@ -120,8 +120,8 @@ fn external_data_references_are_reported_not_resolved_here() {
             .filter(|damage| damage.what() == "external-data-reference")
             .filter_map(|damage| {
                 Some((
-                    damage.location().track()?,
-                    damage.location().byte_range()?.start(),
+                    damage.location().track()?.value(),
+                    damage.location().byte_range()?.offset(),
                 ))
             })
             .collect();
@@ -180,7 +180,7 @@ fn fragment_key_rotation_no_longer_ends_the_read() {
         .damages
         .iter()
         .filter(|damage| damage.what() == "malformed-fragment")
-        .filter_map(|damage| damage.location().byte_range().map(|range| range.start()))
+        .filter_map(|damage| damage.location().byte_range().map(|range| range.offset()))
         .collect();
     assert_eq!(
         malformed,
@@ -318,10 +318,10 @@ fn read_best_effort(bytes: &[u8]) -> (Vec<isobmff::sample_table::SampleRef>, Vec
     loop {
         match reader.step().expect("best effort never refuses") {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).unwrap_or(usize::MAX);
-                let end = usize::try_from(range.end()).unwrap_or(usize::MAX);
+                let start = usize::try_from(range.offset()).unwrap_or(usize::MAX);
+                let end = usize::try_from(range.end().expect("range end")).unwrap_or(usize::MAX);
                 reader
-                    .supply(range.offset, bytes.get(start..end).unwrap_or(&[]))
+                    .supply(range.offset(), bytes.get(start..end).unwrap_or(&[]))
                     .expect("supply");
             }
             Step::Sample(sample) => samples.push(sample),

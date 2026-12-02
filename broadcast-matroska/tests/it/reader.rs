@@ -446,11 +446,11 @@ fn a_corrupt_track_entry_child_keeps_the_track() {
     loop {
         match reader.step().expect("step") {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let len = usize::try_from(range.len).expect("length");
+                let start = usize::try_from(range.offset()).expect("offset");
+                let len = usize::try_from(range.len()).expect("length");
                 let end = start.saturating_add(len).min(bytes.len());
                 let supplied = bytes.get(start..end).unwrap_or(&[]);
-                reader.supply(range.offset, supplied).expect("supply");
+                reader.supply(range.offset(), supplied).expect("supply");
             }
             Step::Tracks { tracks: table, .. } => tracks = table.len(),
             Step::Warning(_) => warnings += 1,
@@ -503,7 +503,7 @@ fn every_warning_converts_to_a_damage_report() {
         let damage = broadcast_core::damage::Damage::from(warning);
         assert_eq!(damage.kind(), kind, "{}", warning.name());
         assert_eq!(
-            damage.location().byte_range().map(|range| range.start()),
+            damage.location().byte_range().map(|range| range.offset()),
             Some(warning.position()),
             "{}",
             warning.name()
@@ -553,13 +553,13 @@ fn an_element_declaring_a_huge_size_resyncs_without_buffering_it() {
         );
         match reader.step().expect("a permissive step") {
             Step::Need(range) => {
-                largest_need = largest_need.max(range.len);
-                let start = usize::try_from(range.offset).unwrap_or(usize::MAX);
-                let want = usize::try_from(range.len).unwrap_or(0);
+                largest_need = largest_need.max(range.len());
+                let start = usize::try_from(range.offset()).unwrap_or(usize::MAX);
+                let want = usize::try_from(range.len()).unwrap_or(0);
                 let end = start.saturating_add(want).min(bytes.len());
                 let piece = bytes.get(start..end).unwrap_or(&[]);
                 supplied = supplied.saturating_add(piece.len());
-                reader.supply(range.offset, piece).expect("supply");
+                reader.supply(range.offset(), piece).expect("supply");
             }
             Step::Done => break,
             _ => {}

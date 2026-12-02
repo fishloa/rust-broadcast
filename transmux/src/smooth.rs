@@ -56,7 +56,6 @@
 //! [`quick_xml::Writer`] (`std` feature; every attribute value and text node is
 //! escaped by quick-xml). Integer arithmetic only.
 
-use crate::TrackId;
 use crate::units::ROUNDING_DIVISOR;
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -64,6 +63,7 @@ use alloc::vec::Vec;
 use broadcast_bitstream::annexb;
 use broadcast_bitstream::nalu_ext::AvcSpsCodecInfo;
 use broadcast_core::error::InvalidValue;
+use broadcast_core::ids::TrackId;
 
 use broadcast_core::stage::{Demand, Instant, Stage};
 use broadcast_core::timescale::{Rounding, Timescale, rescale_i64, rescale_u64};
@@ -1094,7 +1094,7 @@ fn build_smooth_fragment(
     };
 
     let (tfhd, trun) = media_fragment_run(
-        isobmff::TrackId::new(track_id.value()),
+        broadcast_core::ids::TrackId::new(track_id.value()),
         samples.iter().zip(times).map(|(s, t)| RunSample {
             duration: t.duration,
             size: s.data.len(),

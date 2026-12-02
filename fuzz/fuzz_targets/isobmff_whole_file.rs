@@ -21,7 +21,8 @@ use isobmff::writer::{
     FileType, FragmentedWriter, Interleave, Layout, MovieHeader, ProgressiveWriter, SampleEntry,
     SampleMeta, Sink, TrackSetup, Write, Writer,
 };
-use isobmff::{Limits, Reader, ReaderConfig, SampleOrder, Step, TrackId, TrackInfo};
+use isobmff::{Limits, Reader, ReaderConfig, SampleOrder, Step, TrackInfo};
+use broadcast_core::ids::TrackId;
 use libfuzzer_sys::fuzz_target;
 
 /// A hostile input cannot describe more steps than this.
@@ -77,9 +78,9 @@ fn drive(data: &[u8]) -> Option<Run> {
     for _ in 0..MAX_STEPS {
         match reader.step().ok()? {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).ok()?;
-                let end = usize::try_from(range.end()).ok()?.min(data.len());
-                reader.supply(range.offset, data.get(start..end)?).ok()?;
+                let start = usize::try_from(range.offset()).ok()?;
+                let end = usize::try_from(range.end().expect("range end")).ok()?.min(data.len());
+                reader.supply(range.offset(), data.get(start..end)?).ok()?;
             }
             Step::Tracks(step_tracks) => tracks = step_tracks.to_vec(),
             Step::Fragment(info) => fragments.push(Fragment {

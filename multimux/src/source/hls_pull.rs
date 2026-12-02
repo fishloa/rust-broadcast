@@ -178,11 +178,11 @@ mod tests {
     use media_plane::trunk::{SampleCursorItem, TrunkConfig};
     use std::collections::HashMap;
 
+    use broadcast_core::ids::TrackId;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
     use transmux::CodecConfig;
-    use transmux::TrackId;
     use transmux::TrackSpec;
     use transmux::ll_hls::LlHlsSegmenter;
     use transmux::pipeline::Sample;

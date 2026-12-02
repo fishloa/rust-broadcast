@@ -2,7 +2,9 @@
 //! `Default` supplies one, and each number is enforced when the caller makes
 //! it small.
 
-use isobmff::{Error, Limits, Reader, ReaderConfig, SampleOrder, Source, Step, TrackId};
+use isobmff::{Error, Limits, Reader, ReaderConfig, SampleOrder, Source, Step};
+
+use broadcast_core::ids::TrackId;
 
 fn source_of(file: &str) -> String {
     std::fs::read_to_string(format!("{}/src/{file}", env!("CARGO_MANIFEST_DIR")))
@@ -47,9 +49,9 @@ fn run(bytes: &[u8], limits: Limits) -> Result<(), Error> {
     for _ in 0..1_000_000 {
         match reader.step()? {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).unwrap_or(usize::MAX);
-                let end = usize::try_from(range.end()).unwrap_or(usize::MAX);
-                reader.supply(range.offset, bytes.get(start..end).unwrap_or(&[]))?;
+                let start = usize::try_from(range.offset()).unwrap_or(usize::MAX);
+                let end = usize::try_from(range.end().expect("range end")).unwrap_or(usize::MAX);
+                reader.supply(range.offset(), bytes.get(start..end).unwrap_or(&[]))?;
             }
             Step::Done => return Ok(()),
             _ => {}
@@ -104,9 +106,9 @@ fn seek_after_tracks(bytes: &[u8], limits: Limits) -> Result<(), Error> {
     for _ in 0..1_000_000 {
         match reader.step()? {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).unwrap_or(usize::MAX);
-                let end = usize::try_from(range.end()).unwrap_or(usize::MAX);
-                reader.supply(range.offset, bytes.get(start..end).unwrap_or(&[]))?;
+                let start = usize::try_from(range.offset()).unwrap_or(usize::MAX);
+                let end = usize::try_from(range.end().expect("range end")).unwrap_or(usize::MAX);
+                reader.supply(range.offset(), bytes.get(start..end).unwrap_or(&[]))?;
             }
             Step::Tracks(_) if !sought => {
                 reader.seek_to(TrackId::new(1), 1_000)?;

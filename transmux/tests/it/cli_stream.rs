@@ -256,7 +256,7 @@ fn gopro_gpmd_maps_into_ts() {
         .collect();
     assert!(gpmd_count > 0, "the gpmd track must carry samples");
 
-    let tracks: Vec<transmux::TrackId> = media
+    let tracks: Vec<broadcast_core::ids::TrackId> = media
         .tracks
         .iter()
         .filter(|track| {

@@ -151,7 +151,7 @@ would be corrupted) and a program with no admitted tracks.
 
 ## Related crates
 
-Depends on `broadcast-common` (`Stage`, `Instant`, `Demand`), `transmux` (the neutral IR and `TrackId`) and `timed-metadata` (event model). Consumed by `hls-runtime` (`HlsOrigin` as a `ServedEgress`) and `multimux` (origins and the DVR recorder), and by `compliance-probe` (a `Trunk`/`ByteTap` consumer). The design document is `docs/superpowers/specs/2026-07-26-media-plane-architecture.md` in the workspace.
+Depends on `broadcast-core` (`Stage`, `Instant`, `Demand`, `TrackId`), `transmux` (the neutral IR) and `timed-metadata` (event model). Consumed by `hls-runtime` (`HlsOrigin` as a `ServedEgress`) and `multimux` (origins and the DVR recorder), and by `compliance-probe` (a `Trunk`/`ByteTap` consumer). The design document is `docs/superpowers/specs/2026-07-26-media-plane-architecture.md` in the workspace.
 
 ## MSRV and licence
 

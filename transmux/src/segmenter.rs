@@ -61,10 +61,10 @@
 //! [`MuxOutput::Segment`], which callers can forward directly to
 //! [`broadcast_hls::MediaSegment::discontinuous`].
 
-use crate::TrackId;
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
+use broadcast_core::ids::TrackId;
 use core::num::NonZeroUsize;
 
 use broadcast_core::stage::{Demand, Instant, Stage};
@@ -356,7 +356,7 @@ struct TrackState {
 /// #         bit_depth_chroma_minus8: None,
 /// #         sps_ext: vec![],
 /// #     };
-/// #     TrackSpec::new(transmux::TrackId::new(1), broadcast_core::timescale::Timescale::try_new(90_000).expect("non-zero timescale"), CodecConfig::Avc {
+/// #     TrackSpec::new(broadcast_core::ids::TrackId::new(1), broadcast_core::timescale::Timescale::try_new(90_000).expect("non-zero timescale"), CodecConfig::Avc {
 /// #         config: AVCConfigurationBox::new(record),
 /// #         width: 16,
 /// #         height: 16,
@@ -378,7 +378,7 @@ struct TrackState {
 /// assert_eq!(&init[4..8], b"ftyp");
 /// # use broadcast_core::stage::{Stage, Instant};
 /// # use transmux::mux_stage::MuxInput;
-/// let sample = |sync| MuxInput::Sample { track: transmux::TrackId::new(1), sample: au(sync) };
+/// let sample = |sync| MuxInput::Sample { track: broadcast_core::ids::TrackId::new(1), sample: au(sync) };
 /// seg.feed(sample(true), Instant::ZERO).unwrap();      // keyframe
 /// seg.feed(sample(false), Instant::ZERO).unwrap();
 /// assert!(seg.poll().is_none());               // still buffering: no cut yet

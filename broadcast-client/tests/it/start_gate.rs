@@ -7,10 +7,10 @@ use broadcast_client::{
     Action, BufferEvent, Config, ErrorKind, Event, Session, Status, StreamKind,
 };
 use broadcast_common::clock33::Clock27;
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
 use buffering_runtime::{instant_micros, micros_as_duration};
 use support::replay::{TS_PACKET, bitrate_bps, open_live};
-use transmux::TrackId;
 
 /// The harness's microsecond clock as the session's `now`.
 fn ts(us: u64) -> Instant {

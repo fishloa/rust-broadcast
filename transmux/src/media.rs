@@ -46,12 +46,12 @@ use crate::display_track::{SpsTracker, TrackCodec};
 use crate::error::{Error, Result};
 use crate::ir::{
     CodecConfig, DataIdentity, DecoderPreRoll, DisplayGeometry, DisplayInfo, GaplessSignal,
-    GaplessTrim, GaplessTrimFinding, Sample, SubtitleFormat, SubtitleSampleEntry, TrackId,
-    TrackSpec,
+    GaplessTrim, GaplessTrimFinding, Sample, SubtitleFormat, SubtitleSampleEntry, TrackSpec,
 };
 use broadcast_bitstream::facts::{
     AspectRatioIdc, ColourDescription, EXTENDED_SAR_IDC, PictureRect, VideoFormat, VideoSignalType,
 };
+use broadcast_core::ids::TrackId;
 
 use crate::mux_stage::{MuxInput, MuxOutput, SegmentOut, SegmentSummary};
 use crate::pipeline::build_init_segment;
@@ -252,7 +252,10 @@ impl CmafMuxStage {
             isobmff::writer::Writer::fragmented(setups, self.movie_timescale, self.limits)?;
         writer.set_sequence_number(self.sequence_number);
         for spec in &self.tracks {
-            writer.set_base_decode_time(isobmff::TrackId::new(spec.track_id.value()), 0)?;
+            writer.set_base_decode_time(
+                broadcast_core::ids::TrackId::new(spec.track_id.value()),
+                0,
+            )?;
         }
         let init = writer.init()?;
         self.ready.push_back(MuxOutput::Init(Bytes::from(init)));
@@ -301,7 +304,8 @@ impl CmafMuxStage {
         }
         if !self.track_started[index] {
             if let Some(writer) = self.writer.as_mut() {
-                writer.set_base_decode_time(isobmff::TrackId::new(track.value()), dts)?;
+                writer
+                    .set_base_decode_time(broadcast_core::ids::TrackId::new(track.value()), dts)?;
             }
             self.track_next_decode[index] = dts;
             self.track_started[index] = true;
@@ -326,7 +330,11 @@ impl CmafMuxStage {
         let Some(writer) = self.writer.as_mut() else {
             return Ok(());
         };
-        writer.push(isobmff::TrackId::new(track.value()), meta, &sample.data)?;
+        writer.push(
+            broadcast_core::ids::TrackId::new(track.value()),
+            meta,
+            &sample.data,
+        )?;
         let increment = self.track_clock[index].tick(&sample);
         self.track_next_decode[index] = self.track_next_decode[index].saturating_add(increment);
         if self.part_start.get(index).copied().flatten().is_none()
@@ -353,7 +361,7 @@ impl CmafMuxStage {
         };
         for (index, spec) in self.tracks.iter().enumerate() {
             writer.set_base_decode_time(
-                isobmff::TrackId::new(spec.track_id.value()),
+                broadcast_core::ids::TrackId::new(spec.track_id.value()),
                 self.track_next_decode[index],
             )?;
         }
@@ -788,7 +796,7 @@ pub(crate) fn track_spec_from_track_info(
     };
     let (padding, finding) =
         gapless_padding(&config, &info.edits, info.timescale, info.itunsmpb.as_ref());
-    let mut spec = TrackSpec::new(info.track_id.into(), info.timescale, config)
+    let mut spec = TrackSpec::new(info.track_id, info.timescale, config)
         .with_padding(padding)
         .with_pre_roll(info.pre_roll.and_then(DecoderPreRoll::from_samples));
     if let Some(protection) = protection {
@@ -1598,10 +1606,10 @@ fn config_box_body<'b>(boxes: &'b [OpaqueBox], fourcc: &[u8; BOX_TYPE_SIZE]) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::TrackId;
     use crate::collect::{Collected as Media, CollectedTrack as Track};
     use crate::ir::DataIdentity;
     use crate::pipeline::{FragmentTrackData, build_media_segment};
+    use broadcast_core::ids::TrackId;
     use isobmff::subtitle_entries::WvttSampleEntry;
 
     /// ffmpeg's `mov` muxer cannot produce a `wvtt` sample entry (only

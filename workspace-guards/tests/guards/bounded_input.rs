@@ -460,7 +460,7 @@ fn the_scanner_ignores_test_code_comments_and_strings() {
 #[test]
 fn the_scanner_does_not_match_a_replacement_name() {
     assert!(scan_text("fn f() -> transmux::TrackSpec {}\n", true).is_empty());
-    assert!(scan_text("fn f() -> transmux::TrackId {}\n", true).is_empty());
+    assert!(scan_text("fn f() -> broadcast_core::ids::TrackId {}\n", true).is_empty());
     assert!(scan_text("use transmux::{TrackSpec, TrackId};\n", true).is_empty());
     assert!(scan_text("fn f() {\n    test_harness_copy();\n}\n", true).is_empty());
 }

@@ -72,10 +72,10 @@ fn drive_in(
     loop {
         match reader.step()? {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let len = usize::try_from(range.len).expect("length");
+                let start = usize::try_from(range.offset()).expect("offset");
+                let len = usize::try_from(range.len()).expect("length");
                 let end = start.saturating_add(len).min(bytes.len());
-                reader.supply(range.offset, bytes.get(start..end).unwrap_or(&[]))?;
+                reader.supply(range.offset(), bytes.get(start..end).unwrap_or(&[]))?;
             }
             Step::Done => return Ok(reader),
             _ => {}

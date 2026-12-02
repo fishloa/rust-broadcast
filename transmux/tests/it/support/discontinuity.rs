@@ -9,11 +9,12 @@
 //! stage sees the exact order a live origin produces when it switches sources.
 
 use broadcast_core::ParsePrefix;
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Instant, Stage};
 use test_harness::collect::{Collected, CollectedTrack};
+use transmux::Sample;
 use transmux::ir::SampleTiming;
 use transmux::mux_stage::MuxInput;
-use transmux::{Sample, TrackId};
 
 /// The real capture every two-source input is built from.
 pub const SOURCE: &str = "ts/h264-aac.ts";

@@ -29,7 +29,7 @@
 //!
 //! Only this module (and `main.rs`) is `std`; the library stays `no_std`.
 
-use crate::TrackId;
+use broadcast_core::ids::TrackId;
 use core::num::NonZeroUsize;
 use std::fmt;
 use std::fs::File;
@@ -3330,7 +3330,7 @@ mod data_identity_tests {
         assert_eq!(
             parse_data_identity_argument("4=ts:6").expect("valid"),
             (
-                crate::TrackId::new(4),
+                broadcast_core::ids::TrackId::new(4),
                 DataIdentity::Ts {
                     stream_type: 6,
                     descriptors: Vec::new(),

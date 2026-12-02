@@ -17,10 +17,10 @@ use crate::init_segment::{
 };
 use crate::limits::Limits;
 use crate::timing::{CompositionOffsetBox, TimeToSampleBox};
-use crate::track_id::TrackId;
 use alloc::vec::Vec;
 use broadcast_core::Parse;
 use broadcast_core::error::BufferTooShort;
+use broadcast_core::ids::TrackId;
 
 /// Zero-based index a `stss` sync list is compared against, plus one.
 const SYNC_INDEX_BIAS: u32 = 1;

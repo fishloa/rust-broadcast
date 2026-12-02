@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use broadcast_client::{Action, BufferEvent, Event, PauseReason, Session};
-use transmux::TrackId;
+use broadcast_core::ids::TrackId;
 
 use crate::support;
 use crate::support::replay::open_live;

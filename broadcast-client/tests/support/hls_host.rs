@@ -383,7 +383,7 @@ pub fn oracle_events(playlist_url: &str, bodies: &HashMap<String, Vec<u8>>) -> V
         test_harness::isobmff_limits(),
     ));
     let mut out = Vec::new();
-    let mut joins: HashMap<transmux::TrackId, transmux::LiveJoin> = HashMap::new();
+    let mut joins: HashMap<broadcast_core::ids::TrackId, transmux::LiveJoin> = HashMap::new();
     for _ in 0..10_000 {
         while let Some(o) = client.next_output() {
             match o {

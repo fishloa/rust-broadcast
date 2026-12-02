@@ -15,10 +15,11 @@ use crate::ConnId;
 use crate::tshttp::StarveKind;
 use crate::tshttp::TsHttpConfig as TsConfig;
 use broadcast_auth::Credentials;
+use broadcast_core::ids::TrackId;
 use rtsp_runtime::{ClientEvent, ClientSession, Method, PlayPlan, StatusCode};
 use transmux::{
     AlignOut, CodecConfig, RtpLossEvent, RtpStreamDepacketiser, RtpStreamLimits, RtpStreamTrack,
-    Sample, TrackAligner, TrackId,
+    Sample, TrackAligner,
 };
 use url::{Host, Url};
 
@@ -1034,7 +1035,7 @@ impl RtspSource {
                         broadcast_core::damage::Severity::Informational,
                         "RTSP RTCP packet",
                     )
-                    .for_track(track.value()),
+                    .with_track(track),
                 ));
             }
             self.aligner.note_rtcp();

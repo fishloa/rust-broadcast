@@ -9,7 +9,6 @@
 //! the `timing` module and `AVCSampleEntry` etc. from
 //! `sample_entries`.
 
-use crate::TrackId;
 use crate::box_types::{
     BOX_HEADER_MIN_SIZE, BOX_TYPE_OFFSET, BOX_TYPE_SIZE, BoxIter, FULLBOX_EXTRA_SIZE,
     FULLBOX_FLAGS_MASK, FULLBOX_VERSION_OFFSET, parse_box, write_full_box_header,
@@ -19,6 +18,7 @@ use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 use broadcast_core::error::BufferTooShort;
+use broadcast_core::ids::TrackId;
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::timescale::Timescale;
 use broadcast_core::wire::Reader;
@@ -164,7 +164,7 @@ impl MovieHeaderBox {
             reserved: [0u8; MVHD_RESERVED_LEN],
             matrix: MVHD_UNITY_MATRIX,
             pre_defined: [0u8; MVHD_PRE_DEFINED_LEN],
-            next_track_id: crate::track_id::TrackId::new(1),
+            next_track_id: broadcast_core::ids::TrackId::new(1),
         }
     }
 }

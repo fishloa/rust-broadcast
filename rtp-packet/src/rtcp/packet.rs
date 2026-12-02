@@ -53,8 +53,9 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use broadcast_core::damage::{ByteRange, Damage, DamageKind, Severity};
+use broadcast_core::damage::{Damage, DamageKind, Severity};
 use broadcast_core::len::{need_in, need_out};
+use broadcast_core::range::ByteRange;
 
 use broadcast_core::{Parse, Serialize};
 
@@ -2143,7 +2144,7 @@ impl CompoundPacket {
             if let Some(severity) = severity {
                 damage.push(
                     Damage::new(DamageKind::MetadataUninterpreted, severity, SUB_PACKET_WHAT)
-                        .at_byte_range(ByteRange::new(offset as u64, framed.len() as u64)),
+                        .with_byte_range(ByteRange::new(offset as u64, framed.len() as u64)),
                 );
             }
             offset += framed.len();
@@ -3015,7 +3016,7 @@ mod tests {
         ));
         assert_eq!(parsed.damage.len(), 1);
         let range = parsed.damage[0].location().byte_range().unwrap();
-        assert_eq!((range.start(), range.len()), (bad_at as u64, 8));
+        assert_eq!((range.offset(), range.len()), (bad_at as u64, 8));
         assert!(sdes_at < bad_at && bad_at < tail_at);
         assert_eq!(parsed.compound.try_to_bytes().unwrap(), wire);
         assert!(CompoundPacket::parse_strict(&wire).is_err());

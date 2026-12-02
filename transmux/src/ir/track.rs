@@ -6,8 +6,9 @@
 use alloc::vec::Vec;
 use mpeg_ts::pid::Pid;
 
-use super::{CodecConfig, DecoderPreRoll, DisplayGeometry, GaplessTrim, ProgramNumber, TrackId};
+use super::{CodecConfig, DecoderPreRoll, DisplayGeometry, GaplessTrim, ProgramNumber};
 use broadcast_bitstream::HdrStaticMetadata;
+use broadcast_core::ids::TrackId;
 use isobmff::dovi::DoviDecoderConfigurationRecord;
 
 /// A track's identity + codec config, used to build the init segment.

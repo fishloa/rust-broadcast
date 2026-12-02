@@ -89,10 +89,10 @@ use core::num::NonZeroU32;
 
 use broadcast_core::stage::{Instant, Stage};
 
-use crate::TrackId;
 use crate::error::{Error, Result};
 use crate::ir::{Sample, SampleTiming, TrackSpec};
 use crate::mux_stage::MuxInput;
+use broadcast_core::ids::TrackId;
 
 /// The fallback span for a keyframe whose folded duration is zero: a span is a
 /// positive tick count, so a zero-length trick-play sample cannot state one.

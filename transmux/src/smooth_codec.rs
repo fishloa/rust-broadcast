@@ -32,9 +32,9 @@
 //! parsing Dolby bytes as an AudioSpecificConfig would silently yield a garbage
 //! AAC track.
 
-use crate::TrackId;
 use alloc::vec::Vec;
 use broadcast_core::error::InvalidValue;
+use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
 
 use broadcast_smooth::{QualityLevel, StreamType};

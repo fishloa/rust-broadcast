@@ -21,7 +21,9 @@ use alloc::collections::BTreeMap;
 
 use broadcast_core::timescale::{Rounding, Timescale, rescale};
 
-use crate::{Sample, TrackId, TrackSpec};
+use crate::{Sample, TrackSpec};
+
+use broadcast_core::ids::TrackId;
 
 struct TrackClock {
     timescale: Timescale,
