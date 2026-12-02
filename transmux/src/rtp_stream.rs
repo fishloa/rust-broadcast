@@ -30,7 +30,7 @@
 //!   codec's reorder depth, giving `dts` strictly increasing and `dts <= pts`
 //!   on every sample; a stream without reorder keeps `dts == pts`. The rule,
 //!   its spec basis (ITU-T H.264 §E.2.1 `max_num_reorder_frames`) and its
-//!   latency are specified in [`crate::rtp_dts`]. The reorder itself is still
+//!   latency are specified in [`crate::dts_derive`]. The reorder itself is still
 //!   reported — a wire timestamp earlier than a previous one raises
 //!   [`RtpLossEvent::NonMonotonicTimestamp`] (audit r04-W29).
 //! - Each track independently rebases its first unwrapped timestamp to
@@ -179,13 +179,12 @@
 //! this module should presume.
 
 use crate::TrackId;
+use crate::dts_derive::{DecodeStepDurations, DtsDeriver, MAX_REORDER_DEPTH};
 use crate::error::{Error, Result};
-use crate::ir::SampleTiming;
 use crate::pipeline::{CodecConfig, Sample, TrackSpec};
 use crate::rtp::{
     RTP_TIMESTAMP_SPACE, RtpMediaKind, parse_rtp_header, reassemble_audio, reassemble_video,
 };
-use crate::rtp_dts::DtsDeriver;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 use broadcast_bitstream::slice_header::{AvcParamSets, AvcPicture};
@@ -310,7 +309,7 @@ pub enum RtpLossEvent {
     /// RTP carries exactly one timestamp per access unit and it is the
     /// *sampling/presentation* time (RFC 6184 §5.1 for H.264, RFC 3640 §3.3.1
     /// for AAC), so the wire alone cannot supply an independent decode time.
-    /// The video `dts` is derived from the reorder depth ([`crate::rtp_dts`]),
+    /// The video `dts` is derived from the reorder depth ([`crate::dts_derive`]),
     /// so a reordered source still yields a monotonic `dts`; this event reports
     /// that the wire order is not presentation order. Reported once per
     /// occurrence so a caller can count or route it.
@@ -328,7 +327,7 @@ pub enum RtpLossEvent {
     /// `max_num_reorder_frames` the stream violates, or reordering deeper than
     /// the start-of-stream probe saw). The sample keeps a strictly increasing
     /// `dts`, which therefore exceeds its `pts`; the depth grows so later
-    /// samples recover. See [`crate::rtp_dts`].
+    /// samples recover. See [`crate::dts_derive`].
     ReorderDepthExceeded {
         /// The track this occurred on.
         track_id: TrackId,
@@ -697,7 +696,7 @@ struct TrackState {
     /// RFC 3550 §5.1 sequence-number tracking state (issue #779) — see the
     /// module docs' "Loss and reorder detection" section.
     seq: SeqState,
-    /// Decode-timestamp derivation for video (see [`crate::rtp_dts`]).
+    /// Decode-timestamp derivation for video (see [`crate::dts_derive`]).
     dts: DtsDeriver,
     /// SPS/PPS known for this track (config plus in-band), to read
     /// `field_pic_flag` from slice headers.
@@ -867,13 +866,6 @@ fn to_ticks(uw: u64) -> i64 {
     uw.min(i64::MAX as u64) as i64
 }
 
-/// Cap on how many access units a reordered video track holds waiting for the
-/// presentation successor of its oldest AU, and on the learned `au_window`
-/// (the largest wire-order distance observed between an AU and its
-/// presentation predecessor, used while no frame period is known); a hostile
-/// timestamp series cannot grow either past this.
-pub(crate) const MAX_REORDER_DEPTH: usize = 16;
-
 /// Per-AU duration, in `clock_rate` ticks, that the stream's own config
 /// declares. H.264: the SPS VUI `timing_info` frame period
 /// `2 * num_units_in_tick / time_scale` (ITU-T H.264 §E.2.1); with
@@ -917,18 +909,11 @@ fn declared_au_duration(
     u32::try_from(ticks).ok().filter(|&d| d > 0)
 }
 
-/// Reorder depth, in frames, that the stream's own H.264 SPS fixes
-/// (`max_num_reorder_frames`, or the ITU-T H.264 §E.2.1 / §A.2.1 inference), or
-/// `None` when it must be observed. Audio never reorders.
+/// The reorder depth the stream's own SPS fixes, or `None` when it must be
+/// observed. Audio never reorders.
 fn declared_reorder_depth(kind: RtpMediaKind, config: &CodecConfig) -> Option<usize> {
-    match (kind, config) {
-        (RtpMediaKind::H264, CodecConfig::Avc { config, .. }) => {
-            let sps = config.config.sps.first()?;
-            let depth = broadcast_bitstream::sps::decode_avc_reorder_depth(&sps.0)
-                .ok()?
-                .depth()?;
-            usize::try_from(depth).ok()
-        }
+    match kind {
+        RtpMediaKind::H264 => crate::dts_derive::declared_reorder_depth(config),
         _ => None,
     }
 }
@@ -953,84 +938,8 @@ fn sample_is_field_picture(param_sets: &mut AvcParamSets, sample: &Sample) -> bo
         .unwrap_or(false)
 }
 
-/// Assign each emitted video sample its decode-step duration:
-/// `next.dts - dts` for every non-final sample, and the last forward step for
-/// the final one — the rule the batch demuxer applied. One sample is held until
-/// the step to its successor is known; a run of zero steps waits for the first
-/// positive step to seed it (the batch path's `previous_nonzero_duration`),
-/// bounded by [`RtpStreamLimits::max_reorder_window`].
-struct DecodeStepDurations {
-    /// The caller's [`RtpStreamLimits::max_reorder_window`].
-    window: usize,
-    held: Vec<Sample>,
-    last_step: Option<u32>,
-    min_step: Option<u32>,
-}
-
-impl DecodeStepDurations {
-    fn push(&mut self, sample: Sample, out: &mut Vec<Sample>) {
-        let Some(dts) = sample.timing.and_then(|t| t.dts()) else {
-            out.push(sample);
-            return;
-        };
-        if let Some(prev) = self
-            .held
-            .last()
-            .and_then(|s| s.timing.and_then(|t| t.dts()))
-        {
-            let step = dts.saturating_sub(prev);
-            if step > 0 {
-                let step = u32::try_from(step).unwrap_or(u32::MAX);
-                self.last_step = Some(step);
-                self.min_step = Some(self.min_step.map_or(step, |min| min.min(step)));
-                for held in self.held.drain(..) {
-                    out.push(with_duration(held, Some(step)));
-                }
-                self.held.push(sample);
-                return;
-            }
-        }
-        self.held.push(sample);
-        if self.held.len() > self.window {
-            let held = self.held.remove(0);
-            out.push(with_duration(held, self.fallback()));
-        }
-    }
-
-    fn finish(&mut self, out: &mut Vec<Sample>) {
-        let held = core::mem::take(&mut self.held);
-        let single = held.len() == 1;
-        let step = self.fallback().or(single.then_some(1));
-        for held in held {
-            out.push(with_duration(held, step));
-        }
-        self.last_step = None;
-        self.min_step = None;
-    }
-
-    /// The span for a sample whose successor is not known: the smallest
-    /// positive step observed, then the last one. A forward step larger than
-    /// the frame period is a gap in the stream, not the cadence.
-    fn fallback(&self) -> Option<u32> {
-        self.min_step.or(self.last_step)
-    }
-}
-
-/// Replace a sample's timing with the same `dts`/`pts` and the given span.
-fn with_duration(mut sample: Sample, duration: Option<u32>) -> Sample {
-    if let Some(timing) = sample.timing.as_mut() {
-        let dts = timing.dts().unwrap_or_default();
-        let pts = timing.pts().unwrap_or_default();
-        *timing = match duration {
-            Some(duration) => SampleTiming::timed_with_duration(dts, pts, duration),
-            None => SampleTiming::timed(dts, pts),
-        };
-    }
-    sample
-}
-
 /// Run a track's freshly emitted samples through its decode-timestamp
-/// derivation (video only; see [`crate::rtp_dts`]).
+/// derivation (video only; see [`crate::dts_derive`]).
 fn derive_dts(
     st: &mut TrackState,
     loss_events: &mut LossLog,
@@ -1140,12 +1049,7 @@ impl RtpStreamDepacketiser {
                         seq: SeqState::default(),
                         dts: DtsDeriver::new(reorder_depth),
                         param_sets,
-                        timing: DecodeStepDurations {
-                            window: limits.max_reorder_window,
-                            held: Vec::new(),
-                            last_step: None,
-                            min_step: None,
-                        },
+                        timing: DecodeStepDurations::new(limits.max_reorder_window),
                     },
                 )
             })

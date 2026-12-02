@@ -1,5 +1,6 @@
-//! Decode-timestamp derivation for RTP video that carries only a
-//! presentation time.
+//! Decode-timestamp derivation for video that carries only a presentation
+//! time: RTP, and Matroska (RFC 9559 §11.2: a Block states one timestamp and
+//! the Blocks are stored in decoding order).
 //!
 //! RFC 6184 §5.1 sets the RTP timestamp of an H.264 access unit to its
 //! sampling (presentation) time, and the access units arrive in decoding order
@@ -73,9 +74,15 @@
 
 use alloc::vec::Vec;
 
-use crate::ir::{Sample, SampleTiming};
+use crate::ir::{CodecConfig, Sample, SampleTiming};
 
-pub(crate) use crate::rtp_stream::MAX_REORDER_DEPTH;
+/// Cap on how many access units a reordered video track holds waiting for the
+/// presentation successor of its oldest AU, and on the reorder depth any
+/// derivation assumes: the most frames H.264 lets precede a frame in decoding
+/// order and follow it in output order (the DPB holds at most 16 frames,
+/// ITU-T H.264 §A.3.1), so a hostile timestamp series cannot grow either past
+/// it.
+pub(crate) const MAX_REORDER_DEPTH: usize = 16;
 
 pub(crate) const PROBE_AUS: usize = 8;
 
@@ -348,6 +355,107 @@ impl DtsDeriver {
             self.window.clear();
         }
     }
+}
+
+/// The reorder depth, in frames, that the stream's own SPS fixes
+/// (`max_num_reorder_frames`, or the ITU-T H.264 §E.2.1 / §A.2.1 inference), or
+/// `None` when it must be observed: for H.264 only, the one codec whose SPS
+/// this crate reads that fact from.
+pub(crate) fn declared_reorder_depth(config: &CodecConfig) -> Option<usize> {
+    let CodecConfig::Avc { config, .. } = config else {
+        return None;
+    };
+    let sps = config.config.sps.first()?;
+    let depth = broadcast_bitstream::sps::decode_avc_reorder_depth(&sps.0)
+        .ok()?
+        .depth()?;
+    usize::try_from(depth).ok()
+}
+
+/// Assign each emitted video sample its decode-step duration:
+/// `next.dts - dts` for every non-final sample, and the last forward step for
+/// the final one — the rule the batch demuxer applied. One sample is held until
+/// the step to its successor is known; a run of zero steps waits for the first
+/// positive step to seed it (the batch path's `previous_nonzero_duration`),
+/// bounded by the window.
+pub(crate) struct DecodeStepDurations {
+    /// The most samples held while the steps are zero: the caller's
+    /// `RtpStreamLimits::max_reorder_window` for RTP.
+    window: usize,
+    held: Vec<Sample>,
+    last_step: Option<u32>,
+    min_step: Option<u32>,
+}
+
+impl DecodeStepDurations {
+    pub(crate) fn new(window: usize) -> Self {
+        Self {
+            window,
+            held: Vec::new(),
+            last_step: None,
+            min_step: None,
+        }
+    }
+
+    pub(crate) fn push(&mut self, sample: Sample, out: &mut Vec<Sample>) {
+        let Some(dts) = sample.timing.and_then(|t| t.dts()) else {
+            out.push(sample);
+            return;
+        };
+        if let Some(prev) = self
+            .held
+            .last()
+            .and_then(|s| s.timing.and_then(|t| t.dts()))
+        {
+            let step = dts.saturating_sub(prev);
+            if step > 0 {
+                let step = u32::try_from(step).unwrap_or(u32::MAX);
+                self.last_step = Some(step);
+                self.min_step = Some(self.min_step.map_or(step, |min| min.min(step)));
+                for held in self.held.drain(..) {
+                    out.push(with_duration(held, Some(step)));
+                }
+                self.held.push(sample);
+                return;
+            }
+        }
+        self.held.push(sample);
+        if self.held.len() > self.window {
+            let held = self.held.remove(0);
+            out.push(with_duration(held, self.fallback()));
+        }
+    }
+
+    pub(crate) fn finish(&mut self, out: &mut Vec<Sample>) {
+        let held = core::mem::take(&mut self.held);
+        let single = held.len() == 1;
+        let step = self.fallback().or(single.then_some(1));
+        for held in held {
+            out.push(with_duration(held, step));
+        }
+        self.last_step = None;
+        self.min_step = None;
+    }
+
+    /// The span for a sample whose successor is not known: the smallest
+    /// positive step observed, then the last one. A forward step larger than
+    /// the frame period is a gap in the stream, not the cadence.
+    fn fallback(&self) -> Option<u32> {
+        self.min_step.or(self.last_step)
+    }
+}
+
+/// Replace a sample's timing with the same `dts`/`pts` and the given span.
+fn with_duration(mut sample: Sample, duration: Option<u32>) -> Sample {
+    if let Some(timing) = sample.timing.as_mut() {
+        let dts = timing.dts().unwrap_or_default();
+        let pts = timing.pts().unwrap_or_default();
+        *timing = match duration {
+            Some(duration) => SampleTiming::timed_with_duration(dts, pts, duration),
+            None => SampleTiming::timed(dts, pts),
+        };
+    }
+    sample
 }
 
 #[cfg(test)]

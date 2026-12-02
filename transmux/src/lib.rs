@@ -186,6 +186,7 @@ pub(crate) mod demux_damage;
 pub(crate) mod display_track;
 pub mod dovi_config;
 pub mod drm;
+pub mod dts_derive;
 pub mod error;
 #[cfg(feature = "flv")]
 pub mod flv;
@@ -224,8 +225,6 @@ pub mod rtmp;
 pub mod rtp;
 #[cfg(feature = "rtp")]
 pub mod rtp_align;
-#[cfg(feature = "rtp")]
-pub mod rtp_dts;
 pub mod rtp_sdp;
 #[cfg(feature = "rtp")]
 pub mod rtp_stream;
