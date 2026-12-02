@@ -44,3 +44,14 @@ fn a_full_damage_report_serialises_to_its_pinned_form() {
         })
     );
 }
+
+#[test]
+fn a_byte_range_round_trips_through_its_pinned_form() {
+    let range = ByteRange::new(1_880, 188);
+    let json = serde_json::to_value(range).expect("serialises");
+    assert_eq!(json, serde_json::json!({ "offset": 1880, "len": 188 }));
+    assert_eq!(
+        serde_json::from_value::<ByteRange>(json).expect("reads"),
+        range
+    );
+}

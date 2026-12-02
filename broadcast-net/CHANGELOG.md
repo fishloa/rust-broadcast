@@ -2,17 +2,16 @@
 
 ## [Unreleased]
 
-This crate has never been published: there is no earlier release to migrate from, so nothing here is a breaking change for a caller, and the entries record how the first release came to be what it is.
-
 ### Added
 
+- `range::range_header(ByteRange)` renders the `Range: bytes=` value of `broadcast_core::range::ByteRange`, the one resolved byte-range type (the former `ByteSpan` is not carried over from `broadcast-common`); an empty range, or one whose last position does not fit a `u64`, is a typed `InclusiveRangeError` and is never rendered as a request. `range_request::Selection::Partial` carries a `ByteRange`, and `Selection::bytes` answers `None` for an empty partial span so `over` serves the whole representation. A `broadcast_hls::SubRange` without an offset is `range_conv::MissingOffset` (it was read as offset 0). (#4672)
 - `udp_bind` (feature `socket2`): `bind_udp(addr, &UdpOptions)`, `check_udp` and `recv_buffer_size`, the one applier of `UdpOptions` to a real socket, moved from `dvb_stream::udp` so `srt-runtime`, `media-doctor`, `multimux` and `dvb-stream` share it without depending on each other (#4664).
 - `canonical::decimal`: parse a number from a resource name only in its one canonical spelling, so `seg-+5` and `seg-005` do not alias `seg-5` (#4622).
 - Two examples (`retry_schedule`, `byte_range`) and a fuzz target (`broadcast_net_text`: `Content-Range`, `Range` selection, HTTP-date and URL-reference parsing).
 - Moved from `broadcast-common`: `abr`, `backoff`, `net`, `timeouts`, `range`, `range_request`, `content_range`, `weighted_queue`, `http_date` (feature `http-date`) and `url_ref` (feature `url`), with their tests and docs. The unreleased additions they carried there come with them: `range_request::select` matches the `bytes=` unit without regard to case (RFC 9110 §14.1, #4469), `url_ref::same_origin` (#4437) and `weighted_queue::WeightedQueue`.
 - `mono_utc::MonoUtc` (feature `jiff`): moved from `broadcast_common::time`; the `WallClock` and `Anchor` aliases are not carried over.
 - `failures` (`FailureCounter`, `Attempts`, `Verdict`, `verdict`): moved from `broadcast-client`'s private `source::fetch::failures` and made generic over the resource key and the recorded status, so `broadcast-client`, `dash-runtime` and `smooth-runtime` count consecutive failures and reach a give-up verdict through one implementation. Each caller still supplies its own limit.
-- `span_conv` (features `hls`, `dash`): `ByteSpan` <-> `broadcast_hls::ByteRange` and `broadcast_dash::ByteRange`, moved from those crates so the manifest syntax crates need no dependency on this one; `ZeroLengthRange` moved from `broadcast-hls` with them.
+- `range_conv` (features `hls`, `dash`): `broadcast_core::range::ByteRange` <-> `broadcast_hls::SubRange` and `broadcast_dash::ByteRangeSpec`, so the manifest syntax crates need no dependency on this one.
 
 ### Changed
 

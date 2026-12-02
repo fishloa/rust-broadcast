@@ -1032,6 +1032,20 @@ mod tests {
     use broadcast_client::ErrorKind;
     use std::num::NonZeroU32;
 
+    #[test]
+    fn an_empty_byte_range_is_never_sent_as_a_request() {
+        let client = http_client().unwrap();
+        let url: url::Url = "http://127.0.0.1/seg.m4s".parse().unwrap();
+        let headers = http::HeaderMap::new();
+        let request = |range| http_request(&client, &http::Method::GET, &url, &headers, range);
+        assert!(request(Some(broadcast_core::range::ByteRange::new(8, 0))).is_err());
+        let built = request(Some(broadcast_core::range::ByteRange::new(8, 4)))
+            .unwrap()
+            .build()
+            .unwrap();
+        assert_eq!(built.headers()[reqwest::header::RANGE], "bytes=8-11");
+    }
+
     #[tokio::test]
     async fn a_connected_datagram_socket_applies_the_session_s_socket_options() {
         let peer = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();

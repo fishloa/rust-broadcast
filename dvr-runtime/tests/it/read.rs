@@ -336,6 +336,10 @@ fn checked_range_rejects_a_span_the_file_cannot_back() {
         checked_range(ByteRange::new(1, 10), 10),
         Err(dvr_runtime::read::ReadError::RangeBeyondFile { file_len: 10, .. })
     ));
+    assert!(matches!(
+        checked_range(ByteRange::new(4, 0), 10),
+        Err(dvr_runtime::read::ReadError::EmptyRange { .. })
+    ));
     let overflow = ByteRange::new(u64::MAX, 2);
     assert!(matches!(
         checked_range(overflow, u64::MAX),
