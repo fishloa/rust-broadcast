@@ -9,10 +9,10 @@
 //! | ID | Severity | Description | Clause |
 //! |---|---|---|---|
 //! | `dash-parse-error` | Error | MPD XML fails to parse | §5.3 |
-//! | `dash-representation-id-duplicate` | Error | Duplicate `@id` across Representations | ISO/IEC 23009-1:2012 §5.3.5.2 Table 7 (@id shall be unique within a Period) |
-//! | `dash-segment-timeline-monotonic` | Error | SegmentTimeline `t` values not monotonic | ISO/IEC 23009-1:2012 §5.3.9.6.2 (@t must be ≥ previous S end time, defaulting to 0 for first S) |
-//! | `dash-static-mpd-missing-duration` | Error | Static MPD missing `mediaPresentationDuration` while neither `minimumUpdatePeriod` nor the last `Period@duration` is present | ISO/IEC 23009-1:2012 §5.3.1.2 Table 3 (`private/specs-verified/dash/23009-1/05-3-1-hierarchy.md`) |
-//! | `dash-dynamic-mpd-no-availability-start` | Error | Dynamic MPD missing `availabilityStartTime` | ISO/IEC 23009-1:2012 §5.3.1.2 Table 3 (CM — must be present for @type='dynamic') |
+//! | `dash-representation-id-duplicate` | Error | Duplicate `@id` across Representations | ISO/IEC 23009-1:2026 §5.3.5.2 Table 10 (@id shall be unique within a Period) |
+//! | `dash-segment-timeline-monotonic` | Error | SegmentTimeline `t` values not monotonic | ISO/IEC 23009-1:2026 §5.3.9.6.2 (@t must be ≥ previous S end time, defaulting to 0 for first S) |
+//! | `dash-static-mpd-missing-duration` | Error | Static MPD missing `mediaPresentationDuration` while neither `minimumUpdatePeriod` nor the last `Period@duration` is present | ISO/IEC 23009-1:2026 §5.3.1.2 Table 3 (`private/specs-verified/dash/23009-1/05-3-1-hierarchy.md`) |
+//! | `dash-dynamic-mpd-no-availability-start` | Error | Dynamic MPD missing `availabilityStartTime` | ISO/IEC 23009-1:2026 §5.3.1.2 Table 3 (CM — must be present for @type='dynamic') |
 //! | `dash-period-no-adaptation-sets` | Error | Period has no AdaptationSets | §5.3.2 |
 
 use crate::report::{Finding, Location, Report, Severity};
@@ -53,8 +53,9 @@ pub fn check_dash_mpd(text: &str, report: &mut Report, limits: &broadcast_dash::
         None => return,
     };
 
-    // dash-static-mpd-missing-duration — ISO/IEC 23009-1:2012 §5.3.1.2 Table 3
-    // CM (Conditionally Mandatory) — must be present for @type='static'.
+    // dash-static-mpd-missing-duration — ISO/IEC 23009-1:2026 §5.3.1.2 Table 3
+    // @mediaPresentationDuration shall be present when neither @minimumUpdatePeriod nor the
+    // last Period@duration is.
     let last_period_duration = mpd.periods.last().and_then(|p| p.duration);
     if mpd.kind == PresentationType::Static
         && mpd.media_presentation_duration.is_none()
@@ -65,11 +66,11 @@ pub fn check_dash_mpd(text: &str, report: &mut Report, limits: &broadcast_dash::
             Severity::Error,
             Location::new(1),
             "dash-static-mpd-missing-duration",
-            "Static MPD is missing required @mediaPresentationDuration — ISO/IEC 23009-1:2012 §5.3.1.2 Table 3 (CM: mandatory for @type='static')",
+            "MPD has no @mediaPresentationDuration, no @minimumUpdatePeriod and no last Period@duration — ISO/IEC 23009-1:2026 §5.3.1.2 Table 3 (@mediaPresentationDuration shall then be present)",
         ));
     }
 
-    // dash-dynamic-mpd-no-availability-start — ISO/IEC 23009-1:2012 §5.3.1.2 Table 3
+    // dash-dynamic-mpd-no-availability-start — ISO/IEC 23009-1:2026 §5.3.1.2 Table 3
     // CM (Conditionally Mandatory) — must be present for @type='dynamic'.
     if mpd.kind == PresentationType::Dynamic && mpd.availability_start_time.is_none() {
         report.push(Finding::new(
@@ -148,7 +149,7 @@ fn effective_timeline<'a>(
 /// Check for duplicate `@id` values across **every** Representation in one
 /// Period.
 ///
-/// ISO/IEC 23009-1:2012 §5.3.5.2 Table 7: `@id` "shall be unique within a
+/// ISO/IEC 23009-1:2026 §5.3.5.2 Table 10: `@id` "shall be unique within a
 /// Period" — not within an AdaptationSet. Checking per AdaptationSet missed
 /// the realistic error entirely: the same `@id` reused by two different
 /// AdaptationSets of the same Period (audit MD-W12).
@@ -157,7 +158,7 @@ fn check_representation_id_duplicates(
     period_idx: usize,
     report: &mut Report,
 ) {
-    // `@id` must be unique within a Period (ISO/IEC 23009-1 §5.3.5.2 Table 7)
+    // `@id` must be unique within a Period (ISO/IEC 23009-1:2026 §5.3.5.2 Table 10)
     // *unless* the Representations are functionally identical, in which case
     // the duplicate is redundant rather than ambiguous — a Warning, not an
     // Error.
@@ -217,7 +218,7 @@ fn segment_template(
 
 /// Validate SegmentTimeline for monotonic time progression.
 ///
-/// ISO/IEC 23009-1:2012 §5.3.9.6.2 Table 17: `@t` defaults to 0 for the first
+/// ISO/IEC 23009-1:2026 §5.3.9.6.2 Table 24: `@t` defaults to 0 for the first
 /// `S` element; for subsequent elements, `@t` defaults to the previous element's
 /// end time. The explicit/computed `@t` must be ≥ the previous element's end
 /// time (a gap is a legal discontinuity; backward time is not).
@@ -252,7 +253,7 @@ fn validate_segment_timeline(
             ));
         }
 
-        // `@r` below -1 is not defined by the spec: Table 17 gives
+        // `@r` below -1 is not defined by the spec: Table 24 gives
         // `@r = -1` the meaning "repeat until the next S element or the end
         // of the Period", and every other negative value is out of range.
         if s.r < -1 {
@@ -261,27 +262,28 @@ fn validate_segment_timeline(
                 Location::new(s_idx + 1),
                 "dash-segment-timeline-r-range",
                 alloc::format!(
-                    "SegmentTimeline {r_key}: <S r={}> is out of range — Table 17 defines                      @r >= -1 (with -1 meaning repeat until the next S element or the end                      of the Period)",
+                    "SegmentTimeline {r_key}: <S r={}> is out of range — Table 24 defines                      @r >= -1 (with -1 meaning repeat until the next S element or the end                      of the Period)",
                     s.r,
                 ),
             ));
         }
 
         // Calculate this S element's end time (for the next S's implicit @t).
-        // Each repeat adds @d to the time (ISO/IEC 23009-1 §5.3.9.6.2
-        // Table 17: the S element repeats `@r + 1` times).
+        // Each repeat adds @d to the time (ISO/IEC 23009-1:2026 §5.3.9.6.2
+        // Table 24: the S element repeats `@r + 1` times).
         //
         // `@r = -1` is *legal* and means "repeat until the next S element or
-        // the end of the Period" (§5.3.9.6.2, Table 17) — not a fixed count.
+        // the end of the Period" (§5.3.9.6.2, Table 24) — not a fixed count.
         // Its end time is therefore undetermined from this element alone, so
         // no end is recorded and the next S element's explicit `@t` (which
         // the spec requires in that case) governs instead of a guessed one.
         let repeat_count = u64::try_from(s.r).ok().map(|r| r.saturating_add(1));
-        if let Some(repeat_count) = repeat_count {
-            prev_end_time = Some(start_time.saturating_add(s.d.saturating_mul(repeat_count)));
-        } else {
-            prev_end_time = None;
-        }
+        prev_end_time = match (s.d, repeat_count) {
+            (Some(d), Some(repeat_count)) => {
+                Some(start_time.saturating_add(d.saturating_mul(repeat_count)))
+            }
+            _ => None,
+        };
     }
 }
 
