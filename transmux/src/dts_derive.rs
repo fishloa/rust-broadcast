@@ -37,8 +37,9 @@
 //! index `k - N` has decoding index at most `k`), so in steady state a sample
 //! leaves with no added delay. Only the start of a run holds samples:
 //!
-//! - `N` known from the SPS (`max_num_reorder_frames`, or the §E.2.1 / §A.2.1
-//!   inferences for intra-only and Baseline profiles): the first `N` samples
+//! - `N` known from the SPS (H.264 `max_num_reorder_frames`, or the §E.2.1 / §A.2.1
+//!   inferences for intra-only and Baseline profiles; H.265
+//!   `sps_max_num_reorder_pics` of `HighestTid`): the first `N` samples
 //!   wait for `P(0)`, which is the minimum of the first `N + 1`. That is `N`
 //!   frame periods once per run.
 //! - `N` not declared (no `bitstream_restriction`): the first
@@ -73,6 +74,8 @@
 //! together and both invariants still hold.
 
 use alloc::vec::Vec;
+
+use isobmff::nalu_types::HEVC_SPS_NUT;
 
 use crate::ir::{CodecConfig, Sample, SampleTiming};
 
@@ -406,19 +409,35 @@ pub(crate) fn declared_frame_period(
         .filter(|&ticks| ticks > 0)
 }
 
-/// The reorder depth, in frames, that the stream's own SPS fixes
-/// (`max_num_reorder_frames`, or the ITU-T H.264 §E.2.1 / §A.2.1 inference), or
-/// `None` when it must be observed: for H.264 only, the one codec whose SPS
-/// this crate reads that fact from.
+/// The reorder depth, in pictures, that the stream's own SPS fixes: for H.264
+/// `max_num_reorder_frames` or the ITU-T H.264 §E.2.1 / §A.2.1 inference (`None`
+/// when it must be observed), for H.265 the mandatory `sps_max_num_reorder_pics`
+/// of `HighestTid` (ITU-T H.265 §7.4.3.2.1). `None` for every other codec and for
+/// an SPS that cannot be decoded.
 pub(crate) fn declared_reorder_depth(config: &CodecConfig) -> Option<usize> {
-    let CodecConfig::Avc { config, .. } = config else {
-        return None;
-    };
-    let sps = config.config.sps.first()?;
-    let depth = broadcast_bitstream::sps::decode_avc_reorder_depth(sps.get())
-        .ok()?
-        .depth()?;
-    usize::try_from(depth).ok()
+    match config {
+        CodecConfig::Avc { config, .. } => {
+            let sps = config.config.sps.first()?;
+            let depth = broadcast_bitstream::sps::decode_avc_reorder_depth(sps.get())
+                .ok()?
+                .depth()?;
+            usize::try_from(depth).ok()
+        }
+        CodecConfig::Hevc { config, .. } => {
+            let sps = config
+                .config
+                .arrays
+                .iter()
+                .find(|array| array.nal_unit_type == HEVC_SPS_NUT)?
+                .nalus
+                .first()?;
+            let depth = broadcast_bitstream::sps::decode_hevc_reorder_depth(sps.get())
+                .ok()?
+                .depth();
+            usize::try_from(depth).ok()
+        }
+        _ => None,
+    }
 }
 
 /// Assign each emitted video sample its decode-step duration:
@@ -512,6 +531,54 @@ mod tests {
     use super::*;
 
     const D: i64 = 3600;
+
+    fn hevc_config_with_sps(sps: &[u8]) -> CodecConfig {
+        use isobmff::hevc_config::{HEVCConfigurationBox, HEVCDecoderConfigurationRecord};
+        use isobmff::nalu_types::{HevcNalArray, HevcNalUnit};
+        CodecConfig::Hevc {
+            config: HEVCConfigurationBox::new(HEVCDecoderConfigurationRecord {
+                configuration_version: 1,
+                general_profile_space: 0,
+                general_tier_flag: false,
+                general_profile_idc: 1,
+                general_profile_compatibility_flags: 0,
+                general_constraint_indicator_flags: 0,
+                general_level_idc: 93,
+                min_spatial_segmentation_idc: 0,
+                parallelism_type: 0,
+                chroma_format_idc: 1,
+                bit_depth_luma_minus8: 0,
+                bit_depth_chroma_minus8: 0,
+                avg_frame_rate: 0,
+                constant_frame_rate: 0,
+                num_temporal_layers: 1,
+                temporal_id_nested: false,
+                length_size_minus_one: 3,
+                arrays: alloc::vec![HevcNalArray {
+                    array_completeness: true,
+                    reserved: false,
+                    nal_unit_type: HEVC_SPS_NUT,
+                    nalus: alloc::vec![HevcNalUnit::new(sps.to_vec())],
+                }],
+            }),
+            width: 320,
+            height: 240,
+        }
+    }
+
+    #[test]
+    fn an_hevc_sps_declares_its_reorder_depth() {
+        let config = hevc_config_with_sps(&test_fixtures::vectors::HEVC_MAIN_SPS_320X240);
+        assert_eq!(declared_reorder_depth(&config), Some(2));
+    }
+
+    #[test]
+    fn an_undecodable_hevc_sps_declares_nothing() {
+        assert_eq!(
+            declared_reorder_depth(&hevc_config_with_sps(&[0x42, 0x01])),
+            None
+        );
+    }
 
     fn sample(pts: i64) -> Sample {
         Sample::new(alloc::vec![0u8; 4], Some(pts), Some(pts), Some(3600), true)

@@ -678,7 +678,7 @@ pub fn decode_avc_display_facts(sps_bytes: &[u8]) -> Result<SpsDisplayFacts> {
 /// included).
 #[cfg(feature = "hevc")]
 pub fn decode_hevc_display_facts(sps_bytes: &[u8]) -> Result<SpsDisplayFacts> {
-    decode_hevc_sps_inner(sps_bytes).map(|(_, _, d, _)| d)
+    decode_hevc_sps_inner(sps_bytes).map(|(_, _, d, _, _)| d)
 }
 
 #[cfg(feature = "h264")]
@@ -1317,7 +1317,7 @@ impl HevcSpsInfo {
 /// ```
 #[cfg(feature = "hevc")]
 pub fn decode_hevc_sps(sps_bytes: &[u8]) -> Result<HevcSpsInfo> {
-    decode_hevc_sps_inner(sps_bytes).map(|(info, _, _, _)| info)
+    decode_hevc_sps_inner(sps_bytes).map(|(info, _, _, _, _)| info)
 }
 
 #[cfg(feature = "hevc")]
@@ -1525,7 +1525,7 @@ impl HevcVpsTiming {
 /// unit (2-byte NAL header included).
 #[cfg(feature = "hevc")]
 pub fn decode_hevc_vui_timing(sps_bytes: &[u8]) -> Result<Option<HevcVuiTiming>> {
-    let (info, interlace, _, hrd_fixed) = decode_hevc_sps_inner(sps_bytes)?;
+    let (info, interlace, _, hrd_fixed, _) = decode_hevc_sps_inner(sps_bytes)?;
     match (info.num_units_in_tick, info.time_scale) {
         (Some(n), Some(ts)) => Ok(Some(HevcVuiTiming {
             num_units_in_tick: n,
@@ -1613,7 +1613,77 @@ pub fn decode_hevc_vps_timing(vps_nal: &[u8]) -> Result<Option<HevcVpsTiming>> {
 /// NAL unit (2-byte NAL header included).
 #[cfg(feature = "hevc")]
 pub fn decode_hevc_interlace_sps(sps_bytes: &[u8]) -> Result<HevcInterlaceSps> {
-    decode_hevc_sps_inner(sps_bytes).map(|(_, i, _, _)| i)
+    decode_hevc_sps_inner(sps_bytes).map(|(_, i, _, _, _)| i)
+}
+
+/// The per-sub-layer reorder facts of an H.265 SPS: `sps_max_num_reorder_pics`
+/// (ITU-T H.265 §7.3.2.2.1, §7.4.3.2.1), the number of pictures that may
+/// precede any picture in decoding order and follow it in output order. Unlike
+/// H.264's [`AvcReorderDepth`] the value is mandatory in every SPS, so
+/// [`HevcReorderDepth::depth`] is never absent.
+#[cfg(feature = "hevc")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct HevcReorderDepth {
+    sub_layers: u8,
+    max_num_reorder_pics: [u32; HEVC_MAX_SUB_LAYERS],
+}
+
+#[cfg(feature = "hevc")]
+impl HevcReorderDepth {
+    /// `sps_max_sub_layers_minus1 + 1`.
+    pub fn sub_layers(&self) -> u8 {
+        self.sub_layers
+    }
+
+    /// `sps_max_num_reorder_pics[sub_layer]`, `None` past the last sub-layer.
+    /// When `sps_sub_layer_ordering_info_present_flag` is 0 every lower
+    /// sub-layer takes the value of the highest (§7.4.3.2.1).
+    pub fn max_num_reorder_pics(&self, sub_layer: u8) -> Option<u32> {
+        (sub_layer < self.sub_layers).then(|| self.max_num_reorder_pics[usize::from(sub_layer)])
+    }
+
+    /// The reorder depth for `HighestTid`, the highest sub-layer, in pictures.
+    pub fn depth(&self) -> u32 {
+        self.max_num_reorder_pics[usize::from(self.sub_layers) - 1]
+    }
+}
+
+/// Decode the [`HevcReorderDepth`] of an H.265 SPS NAL unit (2-byte NAL header
+/// included).
+#[cfg(feature = "hevc")]
+pub fn decode_hevc_reorder_depth(sps_bytes: &[u8]) -> Result<HevcReorderDepth> {
+    decode_hevc_sps_inner(sps_bytes).map(|(_, _, _, _, r)| r)
+}
+
+#[cfg(feature = "hevc")]
+fn read_hevc_sub_layer_ordering(
+    r: &mut BitReader,
+    sps_max_sub_layers_minus1: u8,
+) -> Result<HevcReorderDepth> {
+    let mut reorder = HevcReorderDepth {
+        sub_layers: sps_max_sub_layers_minus1 + 1,
+        max_num_reorder_pics: [0; HEVC_MAX_SUB_LAYERS],
+    };
+    // sps_sub_layer_ordering_info_present_flag  u(1)
+    let sub_layer_ordering = r.read_flag("sps_sub_layer_ordering_info_present_flag")?;
+    let start_layer = if sub_layer_ordering {
+        0
+    } else {
+        sps_max_sub_layers_minus1
+    };
+    for i in start_layer..=sps_max_sub_layers_minus1 {
+        let _ = r.read_ue("sps_max_dec_pic_buffering_minus1")?;
+        let num_reorder = r.read_ue("sps_max_num_reorder_pics")?;
+        let _ = r.read_ue("sps_max_latency_increase_plus1")?;
+        reorder.max_num_reorder_pics[usize::from(i)] =
+            u32::try_from(num_reorder).unwrap_or(u32::MAX);
+    }
+    if !sub_layer_ordering {
+        let highest = reorder.max_num_reorder_pics[usize::from(sps_max_sub_layers_minus1)];
+        reorder.max_num_reorder_pics[..usize::from(sps_max_sub_layers_minus1)].fill(highest);
+    }
+    Ok(reorder)
 }
 
 /// `general_progressive_source_flag` — bit 47 of the 48-bit
@@ -1627,7 +1697,13 @@ const PTL_INTERLACED_SOURCE_BIT: u64 = 1 << 46;
 #[cfg(feature = "hevc")]
 fn decode_hevc_sps_inner(
     sps_bytes: &[u8],
-) -> Result<(HevcSpsInfo, HevcInterlaceSps, SpsDisplayFacts, Option<u32>)> {
+) -> Result<(
+    HevcSpsInfo,
+    HevcInterlaceSps,
+    SpsDisplayFacts,
+    Option<u32>,
+    HevcReorderDepth,
+)> {
     need_in(sps_bytes, HEVC_NAL_HEADER_LEN, "HEVC SPS header")?;
 
     let mut r = BitReader::with_unescape(&sps_bytes[HEVC_NAL_HEADER_LEN..], "HEVC SPS")?;
@@ -1728,6 +1804,10 @@ fn decode_hevc_sps_inner(
         )
     };
 
+    // log2_max_pic_order_cnt_lsb_minus4  ue(v)
+    let log2_max_poc_lsb = r.read_ue("log2_max_pic_order_cnt_lsb_minus4")?;
+    let reorder = read_hevc_sub_layer_ordering(&mut r, sps_max_sub_layers_minus1)?;
+
     // Walk the remaining HEVC SPS syntax (§7.3.2.2.1) up to and including
     // vui_parameters() in order to reach vui_timing_info.
     // frame_field_info_present_flag defaults to its §E.3.1 inference; the VUI
@@ -1746,6 +1826,7 @@ fn decode_hevc_sps_inner(
         hrd_fixed_pic_rate,
     } = parse_hevc_sps_to_vui_timing(
         &mut r,
+        log2_max_poc_lsb,
         sps_max_sub_layers_minus1,
         &mut interlace,
         &mut vui_colour,
@@ -1803,6 +1884,7 @@ fn decode_hevc_sps_inner(
         interlace,
         display,
         hrd_fixed_pic_rate,
+        reorder,
     ))
 }
 
@@ -1906,12 +1988,19 @@ fn parse_hevc_sub_layer_hrd(r: &mut BitReader, cpb_cnt: u64, sub_pic: bool) -> R
 #[cfg(feature = "hevc")]
 fn parse_hevc_sps_to_vui_timing(
     r: &mut BitReader,
+    log2_max_poc_lsb: u64,
     sps_max_sub_layers_minus1: u8,
     interlace: &mut HevcInterlaceSps,
     colour: &mut HevcVuiColour,
 ) -> HevcWalkTiming {
-    parse_hevc_sps_to_vui_timing_inner(r, sps_max_sub_layers_minus1, interlace, colour)
-        .unwrap_or_default()
+    parse_hevc_sps_to_vui_timing_inner(
+        r,
+        log2_max_poc_lsb,
+        sps_max_sub_layers_minus1,
+        interlace,
+        colour,
+    )
+    .unwrap_or_default()
 }
 
 /// The VUI display facts the H.265 walk collects (each stays at its default
@@ -1954,26 +2043,11 @@ const HEVC_MAX_RPS_PICS: u64 = 16;
 #[cfg(feature = "hevc")]
 fn parse_hevc_sps_to_vui_timing_inner(
     r: &mut BitReader,
+    log2_max_poc_lsb: u64,
     sps_max_sub_layers_minus1: u8,
     interlace: &mut HevcInterlaceSps,
     colour: &mut HevcVuiColour,
 ) -> Result<HevcWalkTiming> {
-    // log2_max_pic_order_cnt_lsb_minus4  ue(v)
-    let log2_max_poc_lsb = r.read_ue("log2_max_pic_order_cnt_lsb_minus4")?;
-
-    // sps_sub_layer_ordering_info_present_flag  u(1)
-    let sub_layer_ordering = r.read_flag("sps_sub_layer_ordering_info_present_flag")?;
-    let start_layer = if sub_layer_ordering {
-        0
-    } else {
-        sps_max_sub_layers_minus1
-    };
-    for _i in start_layer..=sps_max_sub_layers_minus1 {
-        let _ = r.read_ue("sps_max_dec_pic_buffering_minus1")?;
-        let _ = r.read_ue("sps_max_num_reorder_pics")?;
-        let _ = r.read_ue("sps_max_latency_increase_plus1")?;
-    }
-
     // log2_min_luma_coding_block_size_minus3  ue(v)
     let _ = r.read_ue("log2_min_luma_coding_block_size_minus3")?;
     // log2_diff_max_min_luma_coding_block_size  ue(v)
@@ -2826,6 +2900,82 @@ mod hevc_tests {
     use alloc::vec;
     use alloc::vec::Vec;
     use test_fixtures::bits::BitWriter;
+
+    fn hevc_sps_up_to_ordering_info(
+        max_sub_layers_minus1: u64,
+        ordering_info_present: bool,
+        reorder: &[u64],
+    ) -> Vec<u8> {
+        let mut s = BitWriter::new();
+        s.u(4, 0); // sps_video_parameter_set_id
+        s.u(3, max_sub_layers_minus1);
+        s.bit(true); // sps_temporal_id_nesting_flag
+        s.u(2, 0); // general_profile_space
+        s.bit(false); // general_tier_flag
+        s.u(5, 1); // general_profile_idc
+        s.u(32, 0); // general_profile_compatibility_flags
+        s.u(48, 0); // general_constraint_indicator_flags
+        s.u(8, 93); // general_level_idc
+        for _ in 0..max_sub_layers_minus1 {
+            s.bit(false); // sub_layer_profile_present_flag
+            s.bit(false); // sub_layer_level_present_flag
+        }
+        if max_sub_layers_minus1 > 0 {
+            for _ in max_sub_layers_minus1..8 {
+                s.u(2, 0); // reserved_zero_2bits
+            }
+        }
+        s.ue(0); // sps_seq_parameter_set_id
+        s.ue(1); // chroma_format_idc
+        s.ue(16); // pic_width_in_luma_samples
+        s.ue(16); // pic_height_in_luma_samples
+        s.bit(false); // conformance_window_flag
+        s.ue(0); // bit_depth_luma_minus8
+        s.ue(0); // bit_depth_chroma_minus8
+        s.ue(3); // log2_max_pic_order_cnt_lsb_minus4
+        s.bit(ordering_info_present);
+        for &value in reorder {
+            s.ue(4); // sps_max_dec_pic_buffering_minus1
+            s.ue(value); // sps_max_num_reorder_pics
+            s.ue(0); // sps_max_latency_increase_plus1
+        }
+        let mut nal = vec![0x42u8, 0x01];
+        nal.extend(s.finish());
+        nal
+    }
+
+    #[test]
+    fn hevc_reorder_depth_is_the_highest_sub_layers_value() {
+        let one = decode_hevc_reorder_depth(&hevc_sps_up_to_ordering_info(0, true, &[2])).unwrap();
+        assert_eq!((one.sub_layers(), one.depth()), (1, 2));
+        let three =
+            decode_hevc_reorder_depth(&hevc_sps_up_to_ordering_info(2, true, &[0, 1, 3])).unwrap();
+        assert_eq!(three.sub_layers(), 3);
+        assert_eq!(
+            [0, 1, 2].map(|l| three.max_num_reorder_pics(l)),
+            [Some(0), Some(1), Some(3)]
+        );
+        assert_eq!(three.max_num_reorder_pics(3), None);
+        assert_eq!(three.depth(), 3);
+    }
+
+    #[test]
+    fn hevc_reorder_depth_infers_lower_sub_layers_without_ordering_info() {
+        let depth =
+            decode_hevc_reorder_depth(&hevc_sps_up_to_ordering_info(2, false, &[4])).unwrap();
+        assert_eq!(
+            [0, 1, 2].map(|l| depth.max_num_reorder_pics(l)),
+            [Some(4); 3]
+        );
+        assert_eq!(depth.depth(), 4);
+    }
+
+    #[test]
+    fn hevc_reorder_depth_of_a_truncated_ordering_loop_is_an_error() {
+        let mut sps = hevc_sps_up_to_ordering_info(2, true, &[0, 1, 3]);
+        sps.truncate(sps.len() - 2);
+        assert!(decode_hevc_reorder_depth(&sps).is_err());
+    }
 
     /// Positive HEVC VUI timing case: a real H.265 Main-profile SPS extracted from
     /// `fixtures/mp4/hevc-frag.mp4` (ffprobe: `r_frame_rate=25/1`).
