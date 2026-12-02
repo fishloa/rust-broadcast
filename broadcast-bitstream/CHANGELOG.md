@@ -7,29 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ## [Unreleased]
 
-### Breaking
-
-- `Ac3SyncframeInfo::into_dac3` and `DtsCoreFrameInfo::into_ddts` build the boxes with the new `isobmff` fields left empty (#4630).
-- `AudioObjectType::Reserved`, `SamplingFrequencyIndex::Reserved` and `ChannelConfiguration::Reserved` carry a `broadcast_core::reserved::FieldValue` (5, 4 and 4 bits) instead of a `u8`: an out-of-range value is refused when the arm is built and `raw` no longer masks one into a different value. Build the arm with `From<u8>` (#4632).
-- `AccessUnitSplitter::new(codec, max_open_nal_bytes)` takes the bound a still-open NAL or assembled access unit may reach; the unlimited `new(codec)` is gone and `with_max_open_nal_bytes` is deleted (it is `new`).
-- Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
-- `annexb::normalise_nal_length_size` returns `Cow<'_, [u8]>`: a 4-byte-length access unit is borrowed after its framing is validated, not copied (#4352).
-- `bitreader::bit_error`, `bitreader::bytes_needed` and
-  `bitreader::write_bits_checked` are deleted: they were copies of the
-  bit-field glue that now lives once in `broadcast_core::bits`
-  (`BitError::into_error`, `bytes_needed`, `BitWriter::write_field`), with the
-  same error values (#4248).
-- The tolerant parsers take the `Findings` collector their findings go into:
-  `nal::sei_messages`, `nal::caption_cc_data`,
-  `hdr::HdrStaticMetadata::absorb_hevc_sei_nal`/`from_hevc_record`,
-  `hdr10plus::{Hdr10PlusMetadata::hevc_sei_nal_payloads, from_hevc_sei_nal}`,
-  `ac3_syncframe::{split_ac3_syncframes, split_ac3_syncframes_resyncing,
-  split_ac3_syncframe_ranges, split_eac3_syncframes,
-  split_eac3_syncframe_ranges}` and `au::split_access_units`. A caller with no
-  channel for the reports passes a `Findings` it drops.
-- `Hdr10PlusMetadata::from_hevc_sei_nal` returns `Option<Self>`: a message
-  whose body does not parse is recorded in its `Findings` argument instead of
-  being returned as an inner `Err`.
+This crate has never been published: there is no earlier release to migrate from, so nothing here is a breaking change for a caller, and the entries record how the first release came to be what it is.
 
 ### Added
 
@@ -240,6 +218,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 - A `decode_capture_sps` example over a real transport-stream capture, and a
   real-fixture test that walks `fixtures/ts/h264-aac.ts` to its first IDR's SPS.
 - A `broadcast_bitstream_sps` fuzz target over every SPS decoder.
+- `Ac3SyncframeInfo::into_dac3` and `DtsCoreFrameInfo::into_ddts` build the boxes with the new `isobmff` fields left empty (#4630).
+- `AudioObjectType::Reserved`, `SamplingFrequencyIndex::Reserved` and `ChannelConfiguration::Reserved` carry a `broadcast_core::reserved::FieldValue` (5, 4 and 4 bits) instead of a `u8`: an out-of-range value is refused when the arm is built and `raw` no longer masks one into a different value. Build the arm with `From<u8>` (#4632).
+- `AccessUnitSplitter::new(codec, max_open_nal_bytes)` takes the bound a still-open NAL or assembled access unit may reach; the unlimited `new(codec)` is gone and `with_max_open_nal_bytes` is deleted (it is `new`).
+- Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
+- `annexb::normalise_nal_length_size` returns `Cow<'_, [u8]>`: a 4-byte-length access unit is borrowed after its framing is validated, not copied (#4352).
+- `bitreader::bit_error`, `bitreader::bytes_needed` and
+  `bitreader::write_bits_checked` are deleted: they were copies of the
+  bit-field glue that now lives once in `broadcast_core::bits`
+  (`BitError::into_error`, `bytes_needed`, `BitWriter::write_field`), with the
+  same error values (#4248).
+- The tolerant parsers take the `Findings` collector their findings go into:
+  `nal::sei_messages`, `nal::caption_cc_data`,
+  `hdr::HdrStaticMetadata::absorb_hevc_sei_nal`/`from_hevc_record`,
+  `hdr10plus::{Hdr10PlusMetadata::hevc_sei_nal_payloads, from_hevc_sei_nal}`,
+  `ac3_syncframe::{split_ac3_syncframes, split_ac3_syncframes_resyncing,
+  split_ac3_syncframe_ranges, split_eac3_syncframes,
+  split_eac3_syncframe_ranges}` and `au::split_access_units`. A caller with no
+  channel for the reports passes a `Findings` it drops.
+- `Hdr10PlusMetadata::from_hevc_sei_nal` returns `Option<Self>`: a message
+  whose body does not parse is recorded in its `Findings` argument instead of
+  being returned as an inner `Err`.
 
 ### Fixed
 

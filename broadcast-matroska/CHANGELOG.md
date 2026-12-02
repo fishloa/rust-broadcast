@@ -6,32 +6,7 @@ All notable changes to this crate are documented here. The format follows
 
 ## [Unreleased]
 
-### Breaking
-
-- `Lacing::Ebml::delta_width: VintWidth` is `delta_widths: Vec<VintWidth>`, one width per delta (#4617).
-- Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
-- `reader::ByteRange` is deleted: use `broadcast_core::range::ByteRange` (accessors, checked `end()`). An element whose range ends past the largest 64-bit offset is an `InvalidValue` error.
-- `writer::TrackSpec` has two more fields, `codec_delay_ns` and `seek_pre_roll_ns` (`CodecDelay` and `SeekPreRoll`, RFC 9559 §5.1.4.1.6 and §5.1.4.1.7); a literal needs `None` for each. `tracks_element` writes them when set.
-- Every cap is the caller's: `Limits::new(LimitValues { .. })` takes all eleven numbers, and `Limits::default()`, `Limits::new()` and every `DEFAULT_MAX_*` constant are gone (#4385).
-- The typed `Parse` impls that injected default caps are replaced by `parse_with(bytes, &Limits)`: `Document`, `EbmlHeader`, `EbmlHeaderChild`, `DocTypeExtension` and every master type (`Segment`, `Tracks`, `Tags`, ...); `Element`'s is `Element::parse_at`, and `parse_document_start` takes the `Limits`.
-- `Error::LimitExceeded` carries the shared `broadcast_core::error::LimitExceeded { what, limit, value }` (the caller's limit is now in the error) instead of `{ limit: &str, value }`.
-- `driver::Advance::Cues` is a unit variant: the driver borrows the cue table from the reader (`Reader::cues`) instead of holding a second copy (#4343).
-- The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.
-- `ElementHeader::parse` and `BlockHeader::parse` (the `(value, octets)`
-  forms) are `broadcast_core::ParsePrefix::parse_prefix`.
-- `ElementId::parse` and `VintSize::parse` (the `(value, octets)` forms) are
-  `broadcast_core::ParsePrefix::parse_prefix`; `VintSize`'s `Parse` impl is
-  unchanged.
-- The wire-format contract types now come from `broadcast-core`.
-- `Error::Truncated { what, need, have }` is removed: a short input is the shared
-  `Error::BufferTooShort` kind (`broadcast_core::error::BufferTooShort`, same
-  three fields).
-- `reader::BlockStep` gains `discard_padding: Option<i64>` (nanoseconds): a
-  `BlockGroup`'s `DiscardPadding` (RFC 9559 §5.1.3.5.7), positive for silence
-  at the end of the Block and negative at its start. A caller that builds a
-  `BlockStep` literal must set it.
-- Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
-- `Document`, `EbmlHeader`, `EbmlHeaderChild`, `DocTypeExtension` and every master type implement `broadcast_core::ParseWith` (`Limits = Limits`) instead of an inherent `parse_with`: call sites import the trait.
+This crate has never been published: there is no earlier release to migrate from, so nothing here is a breaking change for a caller, and the entries record how the first release came to be what it is.
 
 ### Added
 
@@ -114,6 +89,30 @@ All notable changes to this crate are documented here. The format follows
   size runs past its parent, is reported and recovered by scanning for the
   next known element id; a resync that finds no boundary no longer emits a
   second report for the same damage.
+- `Lacing::Ebml::delta_width: VintWidth` is `delta_widths: Vec<VintWidth>`, one width per delta (#4617).
+- Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
+- `reader::ByteRange` is deleted: use `broadcast_core::range::ByteRange` (accessors, checked `end()`). An element whose range ends past the largest 64-bit offset is an `InvalidValue` error.
+- `writer::TrackSpec` has two more fields, `codec_delay_ns` and `seek_pre_roll_ns` (`CodecDelay` and `SeekPreRoll`, RFC 9559 §5.1.4.1.6 and §5.1.4.1.7); a literal needs `None` for each. `tracks_element` writes them when set.
+- Every cap is the caller's: `Limits::new(LimitValues { .. })` takes all eleven numbers, and `Limits::default()`, `Limits::new()` and every `DEFAULT_MAX_*` constant are gone (#4385).
+- The typed `Parse` impls that injected default caps are replaced by `parse_with(bytes, &Limits)`: `Document`, `EbmlHeader`, `EbmlHeaderChild`, `DocTypeExtension` and every master type (`Segment`, `Tracks`, `Tags`, ...); `Element`'s is `Element::parse_at`, and `parse_document_start` takes the `Limits`.
+- `Error::LimitExceeded` carries the shared `broadcast_core::error::LimitExceeded { what, limit, value }` (the caller's limit is now in the error) instead of `{ limit: &str, value }`.
+- `driver::Advance::Cues` is a unit variant: the driver borrows the cue table from the reader (`Reader::cues`) instead of holding a second copy (#4343).
+- The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.
+- `ElementHeader::parse` and `BlockHeader::parse` (the `(value, octets)`
+  forms) are `broadcast_core::ParsePrefix::parse_prefix`.
+- `ElementId::parse` and `VintSize::parse` (the `(value, octets)` forms) are
+  `broadcast_core::ParsePrefix::parse_prefix`; `VintSize`'s `Parse` impl is
+  unchanged.
+- The wire-format contract types now come from `broadcast-core`.
+- `Error::Truncated { what, need, have }` is removed: a short input is the shared
+  `Error::BufferTooShort` kind (`broadcast_core::error::BufferTooShort`, same
+  three fields).
+- `reader::BlockStep` gains `discard_padding: Option<i64>` (nanoseconds): a
+  `BlockGroup`'s `DiscardPadding` (RFC 9559 §5.1.3.5.7), positive for silence
+  at the end of the Block and negative at its start. A caller that builds a
+  `BlockStep` literal must set it.
+- Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
+- `Document`, `EbmlHeader`, `EbmlHeaderChild`, `DocTypeExtension` and every master type implement `broadcast_core::ParseWith` (`Limits = Limits`) instead of an inherent `parse_with`: call sites import the trait.
 
 ### Fixed
 
