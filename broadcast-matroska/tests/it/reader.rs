@@ -150,12 +150,9 @@ fn all_three_lacing_forms_yield_one_frame_each() {
 #[test]
 fn a_zero_length_laced_frame_is_delivered_as_an_empty_frame() {
     let mut blocks = Vec::new();
-    for (index, frames) in [
-        [b"alpha".as_slice(), b"", b"ch"],
-        [b"", b"echo", b""],
-    ]
-    .iter()
-    .enumerate()
+    for (index, frames) in [[b"alpha".as_slice(), b"", b"ch"], [b"", b"echo", b""]]
+        .iter()
+        .enumerate()
     {
         let (lacing, flags) = if index == 0 {
             (

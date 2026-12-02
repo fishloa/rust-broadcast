@@ -16,6 +16,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use broadcast_core::error::BufferTooShort;
+use broadcast_core::len::fit_mask;
 use broadcast_core::wire::{Reader, Writer};
 use broadcast_core::{Parse, Serialize};
 
@@ -29,8 +30,12 @@ type BodyResult<T> = core::result::Result<T, RtmpError>;
 
 /// `FrameType` shift in the first `VideoTagHeader` byte (§E.4.3).
 const FRAME_TYPE_SHIFT: u32 = 4;
+/// `FrameType` mask in the first `VideoTagHeader` byte (§E.4.3).
+const FRAME_TYPE_MASK: u8 = 0x0F;
 /// `CodecID` mask in the first `VideoTagHeader` byte (§E.4.3).
 const CODEC_ID_MASK: u8 = 0x0F;
+/// `SoundFormat` mask in the first `AudioTagHeader` byte (§E.4.2).
+const SOUND_FORMAT_MASK: u8 = 0x0F;
 /// `SoundFormat` shift in the first `AudioTagHeader` byte (§E.4.2).
 const SOUND_FORMAT_SHIFT: u32 = 4;
 /// `SoundRate` shift in the first `AudioTagHeader` byte (§E.4.2).
@@ -409,9 +414,10 @@ impl Serialize for VideoTagHeader<'_> {
             ));
         }
         let mut w = Writer::new(buf);
+        let frame_type = fit_mask(self.frame_type.to_code(), FRAME_TYPE_MASK, "FrameType")?;
+        let codec_id = fit_mask(self.codec_id.to_code(), CODEC_ID_MASK, "CodecID")?;
         w.u8(
-            (self.frame_type.to_code() << FRAME_TYPE_SHIFT)
-                | (self.codec_id.to_code() & CODEC_ID_MASK),
+            (frame_type << FRAME_TYPE_SHIFT) | codec_id,
             "FLV video tag frame type",
         )?;
         if let Some(packet_type) = self.avc_packet_type() {
@@ -801,17 +807,29 @@ impl<'a> AudioTagHeader<'a> {
         }
         let len = self.serialized_len();
         let mut out = alloc::vec![0u8; len];
-        debug_assert_eq!(self.serialize_into(&mut out)?, len);
+        let written = self.serialize_into(&mut out)?;
+        debug_assert_eq!(written, len);
         Ok(out)
     }
 
     /// The `AudioTagHeader` first byte these sound fields make up (§E.4.2).
-    #[must_use]
-    pub fn first_byte(&self) -> u8 {
-        (self.sound_format.to_code() << SOUND_FORMAT_SHIFT)
-            | ((self.sound_rate.to_code() & SOUND_FIELD_MASK) << SOUND_RATE_SHIFT)
-            | ((self.sound_size.to_code() & SOUND_TYPE_MASK) << SOUND_SIZE_SHIFT)
-            | (self.sound_type.to_code() & SOUND_TYPE_MASK)
+    ///
+    /// # Errors
+    /// [`RtmpError::FieldOverflow`] when a field's code does not fit its bits
+    /// (a reserved or unknown code carries any byte).
+    pub fn first_byte(&self) -> BodyResult<u8> {
+        let format = fit_mask(
+            self.sound_format.to_code(),
+            SOUND_FORMAT_MASK,
+            "SoundFormat",
+        )?;
+        let rate = fit_mask(self.sound_rate.to_code(), SOUND_FIELD_MASK, "SoundRate")?;
+        let size = fit_mask(self.sound_size.to_code(), SOUND_TYPE_MASK, "SoundSize")?;
+        let kind = fit_mask(self.sound_type.to_code(), SOUND_TYPE_MASK, "SoundType")?;
+        Ok((format << SOUND_FORMAT_SHIFT)
+            | (rate << SOUND_RATE_SHIFT)
+            | (size << SOUND_SIZE_SHIFT)
+            | kind)
     }
 }
 
@@ -874,7 +892,7 @@ impl Serialize for AudioTagHeader<'_> {
                 broadcast_core::error::OutputBufferTooSmall::new(len, buf.len(), "AudioTagHeader"),
             ));
         }
-        buf[0] = self.first_byte();
+        buf[0] = self.first_byte()?;
         let mut offset = AUDIO_TAG_HEADER_LEN;
         if let Some(packet_type) = self.aac_packet_type() {
             buf[AAC_PACKET_TYPE_AT] = packet_type.to_code();

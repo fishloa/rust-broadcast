@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ## [Unreleased]
 
+### Fixed
+
+- `AudioSpecificConfig::serialize_into` refuses an object type, sampling-frequency index, channel configuration, explicit rate or trailing bits wider than their fields with `FieldOverflow` instead of masking them (#4624).
+
 ### Breaking
 
 - `AccessUnitSplitter::new(codec, max_open_nal_bytes)` takes the bound a still-open NAL or assembled access unit may reach; the unlimited `new(codec)` is gone and `with_max_open_nal_bytes` is deleted (it is `new`).

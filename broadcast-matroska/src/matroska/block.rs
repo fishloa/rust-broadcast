@@ -1073,7 +1073,10 @@ mod tests {
     fn a_block_with_a_zero_length_laced_frame_round_trips_byte_identically() {
         for (kind, rest) in [
             (LacingKind::Xiph, alloc::vec![0x01u8, 0x00, 0xAA]),
-            (LacingKind::Ebml, alloc::vec![0x02u8, 0x82, 0xBD, 0xAA, 0xBB, 0xCC]),
+            (
+                LacingKind::Ebml,
+                alloc::vec![0x02u8, 0x82, 0xBD, 0xAA, 0xBB, 0xCC],
+            ),
             (LacingKind::Fixed, alloc::vec![0x02u8]),
         ] {
             let lacing = parse_lacing(&rest, kind).expect("parse accepts an empty frame");

@@ -6,6 +6,10 @@ versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- `SceneEndMark`, `SceneDoneMessage`, `SceneControl` (`scene_tag`), `ComponentType` (`stream_content`) and `ActivationStatus` (`reserved`) refuse an over-range value with `InvalidObject` instead of masking it to a different, valid-looking one (#4624).
+
 ### Breaking
 
 - `traits::ApduDef` is sealed: it is dispatch plumbing implemented by this crate's own APDU objects only, so an associated item can be added later without breaking an implementor.

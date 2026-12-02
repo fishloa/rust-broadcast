@@ -62,13 +62,39 @@ fn audio_tag_header_byte_layout() {
         Some(AacPacketType::Raw),
     );
     // SoundFormat 10, rate 3, size 1, type stereo(1): 1010_11_1_1 = 0xAF.
-    assert_eq!(stereo.first_byte(), 0xAF);
+    assert_eq!(stereo.first_byte().unwrap(), 0xAF);
     let mono = AudioTagHeader {
         sound_type: SoundType::Mono,
         ..stereo
     };
     // mono: 1010_11_1_0 = 0xAE.
-    assert_eq!(mono.first_byte(), 0xAE);
+    assert_eq!(mono.first_byte().unwrap(), 0xAE);
+}
+
+#[test]
+fn an_over_range_code_in_the_first_byte_is_refused_not_masked() {
+    let mut buf = [0u8; 16];
+    let video = VideoTagHeader::new(FrameType::Unknown(0x1F), CodecId::Avc, None, None);
+    assert!(matches!(
+        video.serialize_into(&mut buf),
+        Err(RtmpError::FieldOverflow(_))
+    ));
+    let video = VideoTagHeader::new(FrameType::Keyframe, CodecId::Unknown(0x1F), None, None);
+    assert!(matches!(
+        video.serialize_into(&mut buf),
+        Err(RtmpError::FieldOverflow(_))
+    ));
+    let audio = AudioTagHeader::new(
+        SoundFormat::Reserved(0x1F),
+        SoundRate::Khz44,
+        SoundSize::Bits16,
+        SoundType::Stereo,
+        None,
+    );
+    assert!(matches!(
+        audio.first_byte(),
+        Err(RtmpError::FieldOverflow(_))
+    ));
 }
 
 #[test]

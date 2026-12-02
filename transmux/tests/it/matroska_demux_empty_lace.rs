@@ -98,5 +98,9 @@ fn an_empty_laced_frame_is_skipped_and_reported_without_moving_its_neighbours() 
         .map(|s| s.timing.expect("timed").pts().expect("pts"))
         .collect();
     let step = times[2] - times[1];
-    assert_eq!(times[1] - times[0], 2 * step, "the skipped frame's slot stays empty");
+    assert_eq!(
+        times[1] - times[0],
+        2 * step,
+        "the skipped frame's slot stays empty"
+    );
 }

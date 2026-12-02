@@ -24,7 +24,7 @@ use crate::error::{Error, Result};
 use alloc::string::String;
 use alloc::vec::Vec;
 use broadcast_core::error::InvalidValue;
-use broadcast_core::len::{need_in, need_out};
+use broadcast_core::len::{fit_mask, need_in, need_out};
 use broadcast_core::{Parse, Serialize};
 
 /// ADTS fixed + variable header length without CRC (ISO/IEC 13818-7 §6.2, Tables 8/9: 28 + 28 bits).
@@ -938,26 +938,38 @@ impl Serialize for AudioSpecificConfig {
         // caller serialize into a larger shared buffer, and a whole-buffer
         // `fill(0)` would zero their bytes past `need` (r04-W9).
         buf[..need].fill(0);
-        let aot = self.audio_object_type.raw() & AOT_MASK;
-        let sv = self.sampling_frequency_index.raw() & SFI_MASK;
-        let cv = self.channel_configuration.raw() & CHANNEL_CONFIG_MASK;
+        let aot = fit_mask(self.audio_object_type.raw(), AOT_MASK, "audio_object_type")?;
+        let sv = fit_mask(
+            self.sampling_frequency_index.raw(),
+            SFI_MASK,
+            "sampling_frequency_index",
+        )?;
+        let cv = fit_mask(
+            self.channel_configuration.raw(),
+            CHANNEL_CONFIG_MASK,
+            "channel_configuration",
+        )?;
         let esc = self.sampling_frequency_index == SamplingFrequencyIndex::Escape;
         buf[0] = (aot << AOT_SHIFT) | ((sv >> SFI_HIGH_SHIFT) & SFI_HIGH_MASK);
         if esc {
-            let freq = self.sampling_frequency.unwrap_or(0) & EXPLICIT_RATE_MASK;
+            let freq = fit_mask(
+                self.sampling_frequency.unwrap_or(0),
+                EXPLICIT_RATE_MASK,
+                "sampling_frequency",
+            )?;
             buf[ASC_SECOND_BYTE] = ((sv & 1) << SFI_LOW_SHIFT)
                 | ((freq >> EXPLICIT_RATE_SECOND_BYTE_SHIFT) as u8
                     & EXPLICIT_RATE_SECOND_BYTE_MASK as u8);
             buf[ASC_THIRD_BYTE] = (freq >> EXPLICIT_RATE_THIRD_BYTE_SHIFT) as u8;
             buf[ASC_FOURTH_BYTE] = (freq >> EXPLICIT_RATE_FOURTH_BYTE_SHIFT) as u8;
             let sf0 = (freq & EXPLICIT_RATE_LOW_BIT_MASK) as u8;
-            let tt = self.trailing_top.unwrap_or(0) & GA_TAIL_MASK;
+            let tt = fit_mask(self.trailing_top.unwrap_or(0), GA_TAIL_MASK, "trailing_top")?;
             buf[ASC_FIFTH_BYTE] = (sf0 << SFI_LOW_SHIFT) | (cv << CHANNEL_CONFIG_SHIFT) | tt;
             // `need` already covers `trailing` in full, and `buf.len() >= need`
             // was checked above, so the copy can never overrun.
             buf[ASC_ESCAPE_LEN..need].copy_from_slice(&self.trailing);
         } else {
-            let tt = self.trailing_top.unwrap_or(0) & GA_TAIL_MASK;
+            let tt = fit_mask(self.trailing_top.unwrap_or(0), GA_TAIL_MASK, "trailing_top")?;
             buf[ASC_SECOND_BYTE] = ((sv & 1) << SFI_LOW_SHIFT) | (cv << CHANNEL_CONFIG_SHIFT) | tt;
             // As above: `need == 2 + trailing.len()`, already bounds-checked.
             buf[ASC_THIRD_BYTE..need].copy_from_slice(&self.trailing);
@@ -1512,6 +1524,29 @@ mod tests {
             Vec::new(),
             Some(trailing_top),
         )
+    }
+
+    #[test]
+    fn an_over_range_field_is_refused_not_masked() {
+        for config in [
+            escape_config(1 << 24, 0),
+            escape_config(48_000, GA_TAIL_MASK + 1),
+        ] {
+            assert!(matches!(
+                config.try_to_bytes(),
+                Err(Error::FieldOverflow(_))
+            ));
+        }
+        let mut bytes = alloc::vec![0u8; 8];
+        let config = AudioSpecificConfig::with_fields(
+            AudioObjectType::AacLc,
+            SamplingFrequencyIndex::Escape,
+            Some(48_000),
+            ChannelConfiguration::Stereo,
+            Vec::new(),
+            None,
+        );
+        assert!(config.serialize_into(&mut bytes).is_ok());
     }
 
     /// The 24-bit explicit rate's last bit is bit 7 of byte 4 (ISO/IEC 14496-3

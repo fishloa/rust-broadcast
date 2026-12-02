@@ -141,6 +141,15 @@ pub(crate) fn fit_bits(value: u64, bits: u32, what: &'static str) -> Result<u64>
     })
 }
 
+/// `value` when it lies within `mask`, else [`Error::InvalidObject`] naming
+/// `what`: the checked form of `value & mask` for a packed bit-field.
+pub(crate) fn fit_mask(value: u8, mask: u8, what: &'static str) -> Result<u8> {
+    broadcast_core::len::fit_mask(value, mask, what).map_err(|_| Error::InvalidObject {
+        what,
+        reason: "exceeds the field's bit width",
+    })
+}
+
 /// Static "why" text for [`fit_bits`], keyed by field width — every width this
 /// crate's wire fields actually use.
 const fn overflow_reason(bits: u32) -> &'static str {
