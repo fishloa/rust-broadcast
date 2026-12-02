@@ -69,6 +69,12 @@ GOLDEN_BLESS=$PWD/fixtures cargo test -p multimux --all-features --locked --lib 
   output::whep::tests::whep_response_headers_match_golden
 ```
 
+Re-pinned once, for the `Location` line only: the recorded value was an absolute URL on the
+unresolvable placeholder origin `whip.invalid`, which a client that follows it literally
+(mediamtx's WHEP source PATCHing trickle candidates, ffmpeg's `whip` muxer deleting the session)
+cannot reach. It is now the path `/whip/session/{id}`, a relative reference (RFC 9110 section
+10.2.2, RFC 9725 section 4.2). Found by the outside-peer tests `whep_mediamtx` and `whip_ffmpeg`.
+
 ## `whip-answer.golden` / `whep-answer.golden`
 
 Byte-for-byte expected SDP ANSWER bodies of the WHIP (`source/whip.rs`) and WHEP
