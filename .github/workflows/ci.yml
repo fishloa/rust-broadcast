@@ -459,7 +459,7 @@ jobs:
             cmake --build "${RUNNER_TEMP}/bento4-build" --target mp4dump mp4decrypt -j 4
           fi
           echo "${RUNNER_TEMP}/bento4-build" >> "$GITHUB_PATH"
-          # Ubuntu's gpac 2.2.1 does not know the `srat` box (ISO/IEC 14496-12
+          # Ubuntu's gpac 2.2.1 does not know the `srat` box (ISO/IEC 14496-12:2026
           # 12.2.3) our 192 kHz audio entries carry, so MP4Box is built from a
           # pinned release commit.
           if [ ! -x "${RUNNER_TEMP}/gpac-install/bin/MP4Box" ]; then
