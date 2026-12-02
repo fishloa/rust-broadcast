@@ -16,6 +16,14 @@
 //! parent four-CC, a scoped registration wins over an unscoped one, and an
 //! unregistered box stays an opaque box that writes back byte-identically.
 //!
+//! A box whose parse must be bounded by a caller-supplied number (a nested
+//! container, a counted table) registers through [`BoxDefWith`] instead: its
+//! `Parse` is [`ParseWith`] over this crate's [`Limits`]. The registry takes the
+//! reader's own [`Limits`] on every [`BoxRegistry::parse`] and hands it to the
+//! definition, so the registry never learns a limits type of its own and a
+//! definition bounds itself with the caps the caller already supplied
+//! (`max_depth`, `max_items`, ...). A plain [`BoxDef`] ignores the argument.
+//!
 //! Registration is a `fn` pointer per entry and the parsed value is a boxed
 //! trait object with a clone hook, so a [`BoxRegistry`] is `Clone` and can sit
 //! in a [`ReaderConfig`](crate::reader::ReaderConfig) whose value is cloned
@@ -27,7 +35,7 @@
 //! # Example
 //!
 //! ```
-//! use broadcast_core::{Parse, Serialize};
+//! use broadcast_core::{Parse, ParseWith, Serialize};
 //! use isobmff::registry::{BoxDef, BoxRegistry};
 //! use isobmff::Error;
 //!
@@ -68,10 +76,11 @@ use alloc::vec::Vec;
 use core::any::Any;
 use core::fmt;
 
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::{Parse, ParseWith, Serialize};
 
 use crate::box_types::{BOX_TYPE_SIZE, BoxIter, UUID, UUID_TYPE_SIZE, parse_box};
 use crate::error::{Error, Result};
+use crate::limits::Limits;
 
 /// The parsed value of a registered box, cloneable and byte-comparable.
 ///
@@ -177,6 +186,30 @@ pub trait BoxDef:
     const PARENT: Option<[u8; BOX_TYPE_SIZE]> = None;
 }
 
+/// A type a caller can register whose parse needs the reader's [`Limits`].
+///
+/// The same wire identity and scoping rules as [`BoxDef`]; the parse is
+/// [`ParseWith`] over [`Limits`] and receives the complete box bytes, header
+/// included. A type registers through
+/// [`BoxRegistry::register_with`] and is read back with
+/// [`RegisteredEntry::downcast_ref`] as itself.
+pub trait BoxDefWith:
+    for<'a> ParseWith<'a, Limits = Limits, Error = Error>
+    + Serialize<Error = Error>
+    + Clone
+    + fmt::Debug
+    + Send
+    + Sync
+    + 'static
+{
+    /// The box's four-CC.
+    const FOURCC: [u8; BOX_TYPE_SIZE];
+    /// The `uuid` extended type, when the box is a `uuid` box (§4.2).
+    const UUID: Option<[u8; UUID_TYPE_SIZE]> = None;
+    /// The parent box this registration is scoped to, when it is scoped.
+    const PARENT: Option<[u8; BOX_TYPE_SIZE]> = None;
+}
+
 /// Object-safe face of a registered box value.
 ///
 /// Implemented for every [`BoxDef`]; a caller never writes this by hand.
@@ -217,6 +250,31 @@ impl<T: BoxDef> RegisteredBox for T {
     }
 }
 
+#[derive(Debug, Clone)]
+struct Limited<T>(T);
+
+impl<T: BoxDefWith> RegisteredBox for Limited<T> {
+    fn fourcc(&self) -> [u8; BOX_TYPE_SIZE] {
+        T::FOURCC
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        &self.0
+    }
+
+    fn clone_box(&self) -> Box<dyn RegisteredBox> {
+        Box::new(self.clone())
+    }
+
+    fn serialized_len(&self) -> usize {
+        Serialize::serialized_len(&self.0)
+    }
+
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        Serialize::serialize_into(&self.0, buf)
+    }
+}
+
 /// The wire identity a registration is keyed by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum BoxKey {
@@ -227,7 +285,7 @@ enum BoxKey {
 }
 
 /// The parse closure type one registration holds.
-type ParseFn = fn(&[u8]) -> Result<Box<dyn RegisteredBox>>;
+type ParseFn = fn(&[u8], &Limits) -> Result<Box<dyn RegisteredBox>>;
 
 #[derive(Clone)]
 struct Registration {
@@ -269,6 +327,35 @@ impl BoxRegistry {
         self.insert::<T>(true)
     }
 
+    /// Register `T`, a box whose parse takes the reader's [`Limits`], for its
+    /// [`BoxDefWith::FOURCC`] / [`BoxDefWith::UUID`].
+    ///
+    /// The refusals are those of [`register`](BoxRegistry::register).
+    pub fn register_with<T: BoxDefWith>(&mut self) -> Result<&mut Self> {
+        self.insert_keyed(
+            T::PARENT,
+            with_registration_key::<T>(),
+            T::FOURCC,
+            T::UUID.is_some(),
+            parse_entry_with::<T>,
+            false,
+        )
+    }
+
+    /// Register `T` like [`register_with`](BoxRegistry::register_with),
+    /// replacing an existing registration or this crate's own type for the
+    /// same key.
+    pub fn register_with_override<T: BoxDefWith>(&mut self) -> Result<&mut Self> {
+        self.insert_keyed(
+            T::PARENT,
+            with_registration_key::<T>(),
+            T::FOURCC,
+            T::UUID.is_some(),
+            parse_entry_with::<T>,
+            true,
+        )
+    }
+
     /// Whether no type is registered.
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -291,6 +378,7 @@ impl BoxRegistry {
         &self,
         parent: Option<[u8; BOX_TYPE_SIZE]>,
         bytes: &[u8],
+        limits: &Limits,
     ) -> Result<Option<RegisteredEntry>> {
         let Some(key) = box_key(bytes)? else {
             return Ok(None);
@@ -299,7 +387,9 @@ impl BoxRegistry {
             .and_then(|scope| self.entries.get(&(Some(scope), key)))
             .or_else(|| self.entries.get(&(None, key)));
         match entry {
-            Some(registration) => Ok(Some(RegisteredEntry::wrap((registration.parse)(bytes)?))),
+            Some(registration) => Ok(Some(RegisteredEntry::wrap((registration.parse)(
+                bytes, limits,
+            )?))),
             None => Ok(None),
         }
     }
@@ -314,35 +404,49 @@ impl BoxRegistry {
         &'r self,
         parent: [u8; BOX_TYPE_SIZE],
         payload: &'a [u8],
+        limits: &'r Limits,
     ) -> ParseChildren<'r, 'a> {
         ParseChildren {
             registry: self,
             parent,
+            limits,
             boxes: BoxIter::new(payload),
         }
     }
 
     fn insert<T: BoxDef>(&mut self, override_existing: bool) -> Result<&mut Self> {
-        let key = registration_key::<T>();
-        let fourcc = T::FOURCC;
+        self.insert_keyed(
+            T::PARENT,
+            registration_key::<T>(),
+            T::FOURCC,
+            T::UUID.is_some(),
+            parse_entry::<T>,
+            override_existing,
+        )
+    }
+
+    fn insert_keyed(
+        &mut self,
+        parent: Option<[u8; BOX_TYPE_SIZE]>,
+        key: BoxKey,
+        fourcc: [u8; BOX_TYPE_SIZE],
+        is_uuid: bool,
+        parse: ParseFn,
+        override_existing: bool,
+    ) -> Result<&mut Self> {
         if !override_existing {
-            if self.entries.contains_key(&(T::PARENT, key)) {
+            if self.entries.contains_key(&(parent, key)) {
                 return Err(Error::BoxTypeRegistered {
                     reason: "already registered; use register_override to replace it",
                 });
             }
-            if T::UUID.is_none() && crate_types(&fourcc) {
+            if !is_uuid && crate_types(&fourcc) {
                 return Err(Error::BoxTypeRegistered {
                     reason: "this crate types that four-CC; use register_override to replace it",
                 });
             }
         }
-        self.entries.insert(
-            (T::PARENT, key),
-            Registration {
-                parse: parse_entry::<T>,
-            },
-        );
+        self.entries.insert((parent, key), Registration { parse });
         Ok(self)
     }
 }
@@ -365,8 +469,24 @@ fn registration_key<T: BoxDef>() -> BoxKey {
 
 /// The parse closure a registration stores: the one place a concrete type is
 /// erased to [`RegisteredBox`].
-fn parse_entry<T: BoxDef>(bytes: &[u8]) -> Result<Box<dyn RegisteredBox>> {
+fn parse_entry<T: BoxDef>(bytes: &[u8], _limits: &Limits) -> Result<Box<dyn RegisteredBox>> {
     Ok(Box::new(<T as Parse>::parse(bytes)?))
+}
+
+fn parse_entry_with<T: BoxDefWith>(
+    bytes: &[u8],
+    limits: &Limits,
+) -> Result<Box<dyn RegisteredBox>> {
+    Ok(Box::new(Limited(<T as ParseWith>::parse_with(
+        bytes, limits,
+    )?)))
+}
+
+fn with_registration_key<T: BoxDefWith>() -> BoxKey {
+    match T::UUID {
+        Some(usertype) => BoxKey::Uuid(usertype),
+        None => BoxKey::FourCc(T::FOURCC),
+    }
 }
 
 /// The wire key of the box in `bytes`, or `None` when no registration could
@@ -404,6 +524,7 @@ pub struct ChildBox<'a> {
 pub struct ParseChildren<'r, 'a> {
     registry: &'r BoxRegistry,
     parent: [u8; BOX_TYPE_SIZE],
+    limits: &'r Limits,
     boxes: BoxIter<'a>,
 }
 
@@ -413,7 +534,9 @@ impl<'a> Iterator for ParseChildren<'_, 'a> {
     fn next(&mut self) -> Option<Self::Item> {
         let item = self.boxes.next()?;
         Some(item.and_then(|item| {
-            let registered = self.registry.parse(Some(self.parent), item.bytes)?;
+            let registered = self
+                .registry
+                .parse(Some(self.parent), item.bytes, self.limits)?;
             Ok(ChildBox {
                 offset: item.start,
                 fourcc: item.four_cc(),

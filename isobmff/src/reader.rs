@@ -4548,7 +4548,7 @@ fn build_track_info(
             },
         };
         let registered = match registry {
-            Some(registry) => registry.parse(Some(STSD), &raw.body)?,
+            Some(registry) => registry.parse(Some(STSD), &raw.body, limits)?,
             None => None,
         };
         entries.push(SampleEntryInfo {

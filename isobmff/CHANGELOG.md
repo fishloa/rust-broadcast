@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `registry::BoxDefWith` and `BoxRegistry::register_with`/`register_with_override`: a third-party box whose parse needs a caller-supplied bound (a nested container, a counted table) implements `ParseWith` over the reader's `Limits` and registers beside the plain `BoxDef` path; serialize, round-trip and the opaque fallback are unchanged (#4606).
 - `EmsgBox::is_update` and `is_repetition` with `EMSG_FLAG_UPDATE`/`EMSG_FLAG_REPETITION`: the sixth edition of ISO/IEC 23009-1 (5.10.3.3.4) gives `emsg` `flags` bits 0 and 1 meanings; the docs called the field mandated zero.
 - The DASH brands `miss`, `dums` and `cari` (ISO/IEC 23009-1:2026 Table 1); the DASH brand labels cite the 2026 edition.
 - `init_segment::protect_sample_entry_with_sinf` wraps a sample entry around a `sinf` box carried as given, for a protection scheme this crate does not implement (#4599).
@@ -19,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `registry::BoxRegistry::parse` and `parse_children` take the reader's `&Limits` (a plain `BoxDef` ignores it), so a `BoxDefWith` box is bounded by caps the caller already supplied (#4606).
 - `BoxType`, `ObjectTypeIndication`, `StreamType`, `AvcSps`, `AvcPps`, `AvcSpsExt`, `AvcNalUnit` and `HevcNalUnit` keep their field private: `BoxType::from_bytes` / `get()`, `ObjectTypeIndication::new` / `get()`, `StreamType::new` / `get()`, and for the NAL unit types `new(Vec<u8>)`, `get() -> &[u8]`, `into_inner()` and `From<Vec<u8>>` replace the tuple constructor and `.0`.
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `TrackId` and `ByteRange` are deleted: use `broadcast_core::ids::TrackId` and `broadcast_core::range::ByteRange` (`offset()`, `len()`, checked `end()`). A box whose declared range ends past the largest 64-bit offset is an `InvalidValue` error. Writing a PTL into a short buffer is `OutputBufferTooSmall`.

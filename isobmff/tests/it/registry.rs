@@ -141,7 +141,7 @@ fn registered<T: BoxDef>(value: &T) -> RegisteredEntry {
     let mut registry = BoxRegistry::new();
     registry.register::<T>().expect("register");
     registry
-        .parse(T::PARENT, &bytes)
+        .parse(T::PARENT, &bytes, &test_harness::isobmff_limits())
         .expect("parse")
         .expect("registered")
 }
@@ -320,7 +320,7 @@ fn a_private_sample_entry_comes_back_typed_through_the_registry() {
 
     let udta = udta_payload(&file);
     let calibration: Vec<_> = acme_registry()
-        .parse_children(*b"udta", &udta)
+        .parse_children(*b"udta", &udta, &test_harness::isobmff_limits())
         .collect::<Result<Vec<_>, Error>>()
         .expect("walk udta");
     assert_eq!(calibration.len(), 1);
@@ -356,7 +356,7 @@ fn without_a_registry_the_entry_and_the_atom_stay_opaque() {
 
     let udta = udta_payload(&file);
     let children: Vec<_> = acme_registry()
-        .parse_children(*b"udta", &udta)
+        .parse_children(*b"udta", &udta, &test_harness::isobmff_limits())
         .collect::<Result<Vec<_>, Error>>()
         .expect("walk udta");
     assert_eq!(children.len(), 1);
@@ -425,4 +425,61 @@ fn the_dash_brands_of_the_sixth_edition_are_typed() {
         assert_eq!(Brand::from_fourcc(code), brand);
         assert_eq!(brand.fourcc(), code);
     }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct LimitedBox(Vec<u8>);
+
+impl<'a> broadcast_core::ParseWith<'a> for LimitedBox {
+    type Limits = isobmff::Limits;
+    type Error = Error;
+
+    fn parse_with(bytes: &'a [u8], limits: &isobmff::Limits) -> Result<Self, Error> {
+        let body = parse_box(bytes)?.0.body;
+        if u32::try_from(body.len()).map_or(true, |len| len > limits.max_items) {
+            return Err(Error::InvalidInput("lmtd body exceeds max_items"));
+        }
+        Ok(Self(body.to_vec()))
+    }
+}
+
+impl Serialize for LimitedBox {
+    type Error = Error;
+
+    fn serialized_len(&self) -> usize {
+        BOX_HEADER_MIN_SIZE + self.0.len()
+    }
+
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize, Error> {
+        let header = write_box_header(buf, b"lmtd", self.serialized_len())?;
+        buf[header..header + self.0.len()].copy_from_slice(&self.0);
+        Ok(header + self.0.len())
+    }
+}
+
+impl isobmff::registry::BoxDefWith for LimitedBox {
+    const FOURCC: [u8; 4] = *b"lmtd";
+}
+
+#[test]
+fn a_limits_bounded_registration_parses_downcasts_and_is_refused_over_the_limit() {
+    let mut registry = BoxRegistry::new();
+    registry.register_with::<LimitedBox>().expect("register");
+    assert!(registry.register_with::<LimitedBox>().is_err());
+    let bytes = LimitedBox(vec![1, 2, 3]).try_to_bytes().expect("bytes");
+    let limits = test_harness::isobmff_limits();
+    let parsed = registry
+        .parse(None, &bytes, &limits)
+        .expect("parse")
+        .expect("registered");
+    assert_eq!(
+        parsed.downcast_ref::<LimitedBox>(),
+        Some(&LimitedBox(vec![1, 2, 3]))
+    );
+    assert_eq!(parsed.try_to_bytes().expect("write"), bytes);
+    let tight = isobmff::Limits {
+        max_items: 2,
+        ..limits
+    };
+    assert!(registry.parse(None, &bytes, &tight).is_err());
 }
