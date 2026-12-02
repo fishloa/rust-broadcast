@@ -161,3 +161,16 @@ async fn a_pre_bound_socket_is_used_as_given() {
     assert_eq!(caller.recv_buffer_size().unwrap(), own_buffer);
     assert_eq!(accepted.peer_addr(), own_addr);
 }
+
+#[tokio::test]
+async fn a_listener_binds_the_first_address_that_can_be_bound() {
+    let unbindable: SocketAddr = "192.0.2.1:0".parse().unwrap();
+    let candidates = [unbindable, loopback()];
+    let listener = SrtListener::bind(
+        &candidates[..],
+        crate::io_support::socket_config().with_udp(UdpOptions::new()),
+    )
+    .await
+    .unwrap();
+    assert!(listener.local_addr().unwrap().ip().is_loopback());
+}
