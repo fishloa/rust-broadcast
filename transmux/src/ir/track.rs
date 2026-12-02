@@ -295,7 +295,8 @@ impl TrackProtection {
 /// Whether a `cbcs` track with [`IvGen::Constant`](crate::cenc_encrypt::IvGen::Constant)
 /// emits a `senc` box with the constant IV replicated per sample (the
 /// default, for interop with decryptors such as Bento4 `mp4decrypt` that
-/// silently ignore protected tracks lacking a `senc`), or omits the
+/// silently ignore protected tracks lacking a `senc`; `tenc` then states
+/// `default_Per_Sample_IV_Size` 16 and holds no `default_constant_IV`), or omits the
 /// `senc`/`saiz`/`saio` triple entirely (the spec-minimal shape —
 /// Common Encryption (de facto) permit it because
 /// `tenc.default_constant_IV` carries the lone IV and there is no

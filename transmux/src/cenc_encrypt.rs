@@ -87,7 +87,7 @@ const PER_SAMPLE_IV_SIZE: u8 = 8;
 
 /// Default `cbcs` pattern (`crypt_byte_block`:`skip_byte_block`) — 1 crypt
 /// block then 9 skip blocks, the common CMAF/DASH-IF `cbcs` convention
-/// (Common Encryption, de facto).
+/// (`private/specs-verified/de-facto/isobmff/cenc.md`).
 const DEFAULT_CBCS_PATTERN: (u8, u8) = (1, 9);
 
 /// Maximum value of a `cbcs` pattern component (`crypt_byte_block` /
@@ -202,15 +202,18 @@ pub enum SubsamplePolicy {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct EncryptConfig {
-    /// The protection scheme to apply (`cenc` AES-CTR or `cbcs` AES-CBC
-    /// pattern).
+    /// The protection scheme to apply: `cenc` (AES-CTR), `cens` (AES-CTR
+    /// pattern), `cbc1` (AES-CBC) or `cbcs` (AES-CBC pattern).
     pub scheme: CencScheme,
     /// The 16-byte Key ID recorded in `tenc.default_KID`.
     pub kid: [u8; KEY_LEN],
     /// How each sample's IV is derived. Defaults to [`IvGen::Counter`].
     pub iv: IvGen,
-    /// `cbcs` pattern (`crypt_byte_block`, `skip_byte_block`); defaults to
-    /// `1:9` when `None`. Ignored for `cenc`.
+    /// `cbcs` and `cens` pattern (`crypt_byte_block`, `skip_byte_block`);
+    /// defaults to `1:9` when `None`. Ignored for `cenc` and `cbc1`. Bento4 and
+    /// GPAC write a skip of 0 for audio tracks, and GPAC reads an audio track
+    /// as fully protected whatever its pattern says, so pass `(1, 0)` when an
+    /// audio track must read the same everywhere.
     pub pattern: Option<(u8, u8)>,
     /// How the subsample map is chosen.
     pub subsample: SubsamplePolicy,

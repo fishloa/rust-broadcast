@@ -410,10 +410,11 @@ pub enum Error {
     /// this crate has no cipher implementation for was handed to the encrypt
     /// or decrypt path.
     ///
-    /// `CencScheme` is `#[non_exhaustive]` and defined in `broadcast-common`
-    /// (issue #878), so a scheme ISO/IEC 23001-7 defines but this crate does
-    /// not implement (`cens`, `cbc1`) can reach a cipher-dispatch site here.
-    /// Those sites reject rather than fall back to a different cipher:
+    /// `CencScheme` is `#[non_exhaustive]` and defined in `broadcast-core`, so
+    /// a scheme added later, or a scheme in a form this crate has no evidence
+    /// for (`cens` or `cbc1` over a multi-key group), can reach a
+    /// cipher-dispatch site here. Those sites reject rather than fall back to a
+    /// different cipher:
     /// guessing would silently produce garbage plaintext (decrypt) or
     /// content protected under a scheme the manifest does not advertise
     /// (encrypt).
