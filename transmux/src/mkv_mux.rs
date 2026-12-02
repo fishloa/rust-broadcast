@@ -473,6 +473,7 @@ impl Stage for MkvMuxStage {
     type Error = Error;
 
     fn feed(&mut self, input: MuxInput, _now: Instant) -> Result<()> {
+        input.require_clear("Matroska")?;
         match input {
             MuxInput::Track(spec) => self.announce(*spec),
             MuxInput::Sample { track, sample } => {

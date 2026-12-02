@@ -162,8 +162,9 @@ pub use sps::{
 };
 #[cfg(feature = "hevc")]
 pub use sps::{
-    HevcInterlaceSps, HevcSpsInfo, HevcVpsTiming, HevcVuiTiming, decode_hevc_display_facts,
-    decode_hevc_sps, decode_hevc_vps_timing, decode_hevc_vui_timing, decode_ptl,
+    HevcInterlaceSps, HevcReorderDepth, HevcSpsInfo, HevcVpsTiming, HevcVuiTiming,
+    decode_hevc_display_facts, decode_hevc_reorder_depth, decode_hevc_sps, decode_hevc_vps_timing,
+    decode_hevc_vui_timing, decode_ptl,
 };
 #[cfg(feature = "vvc")]
 pub use sps::{VvcSpsInfo, decode_vvc_sps};

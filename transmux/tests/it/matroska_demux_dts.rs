@@ -96,8 +96,80 @@ fn h264_video_gets_a_decode_timeline_from_its_declared_reorder_depth() {
 }
 
 #[test]
-fn hevc_video_gets_a_decode_timeline_from_the_observed_reorder_depth() {
+fn hevc_video_gets_a_decode_timeline_from_its_declared_reorder_depth() {
     assert_decode_timeline("mkv/hevc-aac.mkv", &[0, 80, 40, 240, 160, 120]);
+}
+
+fn observed_reorder_depth(pts_in_decode_order: &[i64]) -> usize {
+    (0..pts_in_decode_order.len())
+        .map(|k| {
+            pts_in_decode_order[..k]
+                .iter()
+                .filter(|&&earlier| earlier > pts_in_decode_order[k])
+                .count()
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+#[test]
+fn the_hevc_sps_reorder_depth_is_what_the_stream_itself_shows() {
+    let ts = media_from_ts(&test_fixtures::read("ts/hevc/main.ts")).expect("demux TS");
+    let track = video(&ts);
+    let pts: Vec<i64> = times(track).iter().map(|t| t.1).collect();
+    let stream_depth = observed_reorder_depth(&pts);
+    assert!(stream_depth > 0, "the fixture has B-frames");
+    let transmux::CodecConfig::Hevc { config, .. } = &track.spec.config else {
+        panic!("HEVC track");
+    };
+    let sps = config
+        .config
+        .arrays
+        .iter()
+        .find(|array| array.nal_unit_type == broadcast_bitstream::nal::HEVC_SPS_NUT)
+        .and_then(|array| array.nalus.first())
+        .expect("hvcC carries the SPS");
+    let declared = broadcast_bitstream::sps::decode_hevc_reorder_depth(sps.get())
+        .expect("SPS decodes")
+        .depth();
+    assert_eq!(usize::try_from(declared).expect("small"), stream_depth);
+}
+
+#[test]
+fn matroska_hevc_decode_times_equal_the_transport_streams_own() {
+    let ts = media_from_ts(&test_fixtures::read("ts/hevc/main.ts")).expect("demux TS");
+    let mkv = media_from_matroska(
+        &test_fixtures::read("mkv/hevc-aac.mkv"),
+        CollectMode::Seekable,
+    )
+    .expect("demux MKV");
+    let relative = |track: &test_harness::collect::CollectedTrack| {
+        let timed = times(track);
+        let (dts0, pts0) = (timed[0].0, timed[0].1);
+        let scale = i64::from(track.spec.timescale.get());
+        timed
+            .iter()
+            .map(|(dts, pts)| ((dts - dts0) * 1000 / scale, (pts - pts0) * 1000 / scale))
+            .collect::<Vec<_>>()
+    };
+    let from_ts = relative(video(&ts));
+    let from_mkv = relative(video(&mkv));
+    let shared = from_mkv.len().min(from_ts.len());
+    assert!(shared > REORDER_DEPTH);
+    let pts_offset = |v: &[(i64, i64)]| v[0].1 - v[0].0;
+    assert_eq!(
+        from_mkv[..shared]
+            .iter()
+            .map(|(d, _)| *d)
+            .collect::<Vec<_>>(),
+        from_ts[..shared]
+            .iter()
+            .map(|(d, _)| *d)
+            .collect::<Vec<_>>(),
+        "decode times, offset {} vs {}",
+        pts_offset(&from_mkv),
+        pts_offset(&from_ts)
+    );
 }
 
 #[test]
