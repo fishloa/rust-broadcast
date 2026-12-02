@@ -5,10 +5,13 @@
 [profile.default]
 slow-timeout = { period = "30s", terminate-after = 3 }
 
-# CI: same hard cap, plus retries for flakes and stable machine-readable output.
+# CI: same hard cap and stable machine-readable output. No retries: a test that
+# fails once and passes on a second try is a failure to be understood, not a
+# flake to be absorbed (a retry hid a real timing defect in srt-runtime and four
+# test defects in multimux until 2026-12-02).
 [profile.ci]
 slow-timeout = { period = "30s", terminate-after = 3 }
-retries = 1
+retries = 0
 failure-output = "immediate-final"
 # Run every test even after a failure: with fail-fast (the default) one broken
 # test hides every other failure behind a re-run cycle (~8 min each on CI).

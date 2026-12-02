@@ -163,7 +163,7 @@ fn path_text(path: &[[u8; BOX_TYPE_SIZE]]) -> String {
     path.iter().map(fourcc_text).collect::<Vec<_>>().join("/")
 }
 
-fn is_excluded(root: &Path, file: &Path) -> bool {
+pub(crate) fn is_excluded(root: &Path, file: &Path) -> bool {
     EXCLUDED
         .iter()
         .any(|excluded| file == root.join(excluded).as_path())

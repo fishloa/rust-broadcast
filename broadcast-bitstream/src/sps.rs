@@ -2373,10 +2373,35 @@ pub struct VvcSpsInfo {
     general_level_idc: u8,
     width: u32,
     height: u32,
+    max_sublayers_minus1: u8,
+    ptl_frame_only_constraint_flag: bool,
+    ptl_multilayer_enabled_flag: bool,
+    bit_depth_minus8: Option<u8>,
 }
 
 #[cfg(feature = "vvc")]
 impl VvcSpsInfo {
+    /// `sps_max_sublayers_minus1` (3 bits).
+    pub fn max_sublayers_minus1(&self) -> u8 {
+        self.max_sublayers_minus1
+    }
+
+    /// `ptl_frame_only_constraint_flag`; `false` when the SPS carries no PTL.
+    pub fn ptl_frame_only_constraint_flag(&self) -> bool {
+        self.ptl_frame_only_constraint_flag
+    }
+
+    /// `ptl_multilayer_enabled_flag`; `false` when the SPS carries no PTL.
+    pub fn ptl_multilayer_enabled_flag(&self) -> bool {
+        self.ptl_multilayer_enabled_flag
+    }
+
+    /// `sps_bitdepth_minus8`, or `None` when the SPS carries subpicture
+    /// information, which is stepped past by no decoder here.
+    pub fn bit_depth_minus8(&self) -> Option<u8> {
+        self.bit_depth_minus8
+    }
+
     /// `sps_chroma_format_idc` (2 bits).
     pub fn chroma_format_idc(&self) -> u8 {
         self.chroma_format_idc
@@ -2413,7 +2438,7 @@ impl VvcSpsInfo {
 /// `profile_tier_level()`).
 ///
 /// `sps_bytes` is the full NAL unit including the 2-byte VVC NAL header. Only
-/// the fields up to `sps_pic_height_max_in_luma_samples` are decoded; the
+/// the fields up to `sps_bitdepth_minus8` are decoded; the
 /// `general_constraint_info()` block is stepped past per §7.3.3.2 (its fields
 /// are not needed for the dimensions, but the block is longer than one byte so
 /// it must be skipped exactly, not merely aligned).
@@ -2435,11 +2460,12 @@ pub fn decode_vvc_sps(sps_bytes: &[u8]) -> Result<VvcSpsInfo> {
     // sps_ptl_dpb_hrd_params_present_flag u(1)
     let ptl_present = r.read_flag("sps_ptl_dpb_hrd_params_present_flag")?;
 
-    let (general_profile_idc, general_tier_flag, general_level_idc) = if ptl_present {
-        decode_vvc_ptl(&mut r, sps_max_sublayers_minus1)?
-    } else {
-        (0, false, 0)
-    };
+    let (general_profile_idc, general_tier_flag, general_level_idc, frame_only, multilayer) =
+        if ptl_present {
+            decode_vvc_ptl(&mut r, sps_max_sublayers_minus1)?
+        } else {
+            (0, false, 0, false, false)
+        };
 
     // sps_gdr_enabled_flag u(1)
     let _ = r.read_flag("sps_gdr_enabled_flag")?;
@@ -2454,24 +2480,53 @@ pub fn decode_vvc_sps(sps_bytes: &[u8]) -> Result<VvcSpsInfo> {
     // sps_pic_height_max_in_luma_samples ue(v)
     let height = r.read_ue("sps_pic_height_max_in_luma_samples")?;
 
+    let bit_depth_minus8 = match vvc_bit_depth(&mut r) {
+        Ok(depth) => depth,
+        Err(Error::BufferTooShort(_)) => None,
+        Err(other) => return Err(other),
+    };
+
     Ok(build_vvc_sps_info(
         chroma_format_idc,
-        general_profile_idc,
-        general_tier_flag,
-        general_level_idc,
-        width as u32,
-        height as u32,
+        (general_profile_idc, general_tier_flag, general_level_idc),
+        (width as u32, height as u32),
+        (sps_max_sublayers_minus1, frame_only, multilayer),
+        bit_depth_minus8,
     ))
+}
+
+/// The four `sps_conf_win_*_offset` fields of the conformance window.
+#[cfg(feature = "vvc")]
+const VVC_CONFORMANCE_WINDOW_OFFSETS: usize = 4;
+
+/// The conformance window, `sps_subpic_info_present_flag`, then
+/// `sps_bitdepth_minus8` when no subpicture information sits between them
+/// (ITU-T H.266 §7.3.2.4).
+#[cfg(feature = "vvc")]
+fn vvc_bit_depth(r: &mut BitReader) -> Result<Option<u8>> {
+    if r.read_flag("sps_conformance_window_flag")? {
+        for _ in 0..VVC_CONFORMANCE_WINDOW_OFFSETS {
+            let _ = r.read_ue("sps_conf_win_offset")?;
+        }
+    }
+    if r.read_flag("sps_subpic_info_present_flag")? {
+        return Ok(None);
+    }
+    let depth = r.read_ue("sps_bitdepth_minus8")?;
+    Ok(u8::try_from(depth).ok())
 }
 
 #[cfg(feature = "vvc")]
 fn build_vvc_sps_info(
     chroma_format_idc: u8,
-    general_profile_idc: u8,
-    general_tier_flag: bool,
-    general_level_idc: u8,
-    width: u32,
-    height: u32,
+    (general_profile_idc, general_tier_flag, general_level_idc): (u8, bool, u8),
+    (width, height): (u32, u32),
+    (max_sublayers_minus1, ptl_frame_only_constraint_flag, ptl_multilayer_enabled_flag): (
+        u8,
+        bool,
+        bool,
+    ),
+    bit_depth_minus8: Option<u8>,
 ) -> VvcSpsInfo {
     VvcSpsInfo {
         chroma_format_idc,
@@ -2480,6 +2535,10 @@ fn build_vvc_sps_info(
         general_level_idc,
         width,
         height,
+        max_sublayers_minus1,
+        ptl_frame_only_constraint_flag,
+        ptl_multilayer_enabled_flag,
+        bit_depth_minus8,
     }
 }
 
@@ -2487,14 +2546,17 @@ fn build_vvc_sps_info(
 /// far enough to skip past it and return profile/tier/level — ITU-T H.266
 /// §7.3.3.1 (+ §7.3.3.2 `general_constraints_info()`).
 #[cfg(feature = "vvc")]
-fn decode_vvc_ptl(r: &mut BitReader, max_sublayers_minus1: u8) -> Result<(u8, bool, u8)> {
+fn decode_vvc_ptl(
+    r: &mut BitReader,
+    max_sublayers_minus1: u8,
+) -> Result<(u8, bool, u8, bool, bool)> {
     // general_profile_idc u(7), general_tier_flag u(1), general_level_idc u(8)
     let general_profile_idc = r.read_bits(U7_BITS, "general_profile_idc")? as u8;
     let general_tier_flag = r.read_flag("general_tier_flag")?;
     let general_level_idc = r.read_bits(u8::BITS as usize, "general_level_idc")? as u8;
     // ptl_frame_only_constraint_flag u(1), ptl_multilayer_enabled_flag u(1)
-    let _ = r.read_flag("ptl_frame_only_constraint_flag")?;
-    let _ = r.read_flag("ptl_multilayer_enabled_flag")?;
+    let frame_only = r.read_flag("ptl_frame_only_constraint_flag")?;
+    let multilayer = r.read_flag("ptl_multilayer_enabled_flag")?;
 
     // general_constraints_info() — §7.3.3.2. `gci_present_flag u(1)` then,
     // when set, the constraint-flag block: 3 + 4 + 2 + 16 + 2 + 43 bits, then
@@ -2526,7 +2588,13 @@ fn decode_vvc_ptl(r: &mut BitReader, max_sublayers_minus1: u8) -> Result<(u8, bo
         let _ = r.read_bits(u32::BITS as usize, "general_sub_profile_idc[j]")?;
     }
 
-    Ok((general_profile_idc, general_tier_flag, general_level_idc))
+    Ok((
+        general_profile_idc,
+        general_tier_flag,
+        general_level_idc,
+        frame_only,
+        multilayer,
+    ))
 }
 
 /// `general_constraints_info()` flag-block bit widths, in order, before
