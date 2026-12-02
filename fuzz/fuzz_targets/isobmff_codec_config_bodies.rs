@@ -30,6 +30,16 @@ where
     );
 }
 
+// A `dfLa` whose last metadata block is not flagged last has no end its tail
+// could be told from: the tail reads as further blocks.
+fn flac_keeps_its_tail(body: &[u8], tail: &[u8]) {
+    if FlacSpecificBox::parse(body)
+        .is_ok_and(|flac| flac.blocks.last().is_some_and(|block| block.last))
+    {
+        body_keeps_its_tail::<FlacSpecificBox>(body, tail);
+    }
+}
+
 fuzz_target!(|data: &[u8]| {
     let Some((&tail_len, body)) = data.split_first() else {
         return;
@@ -39,7 +49,7 @@ fuzz_target!(|data: &[u8]| {
     body_keeps_its_tail::<Ec3SpecificBox>(body, tail);
     body_keeps_its_tail::<DtsSpecificBox>(body, tail);
     body_keeps_its_tail::<OpusSpecificBox>(body, tail);
-    body_keeps_its_tail::<FlacSpecificBox>(body, tail);
+    flac_keeps_its_tail(body, tail);
     body_keeps_its_tail::<Vp9ConfigurationBox>(body, tail);
     body_keeps_its_tail::<MHADecoderConfigurationRecord>(body, tail);
     body_keeps_its_tail::<Av1ConfigurationBox>(body, tail);
