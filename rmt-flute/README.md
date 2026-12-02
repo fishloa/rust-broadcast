@@ -88,7 +88,7 @@ cargo run -p rmt-flute --example parse_flute
 
 ## Related crates
 
-Depends only on `broadcast-common`. Consumed within the workspace by `atsc3-route` (ATSC 3.0 ROUTE profile). The `mpeg-ts`/`ule` crates are unrelated transports; ALC/LCT rides over UDP.
+Depends only on `broadcast-core`. Consumed within the workspace by `atsc3-route` (ATSC 3.0 ROUTE profile). The `mpeg-ts`/`ule` crates are unrelated transports; ALC/LCT rides over UDP.
 
 ## MSRV and licence
 

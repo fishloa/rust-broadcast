@@ -110,7 +110,7 @@ More: `cargo run -p rdd29 --example build_atmos_frame`, `--example parse_atmos_f
 
 ## Related crates
 
-Depends only on `broadcast-common`. Shares the "container, not codec" boundary
+Depends only on `broadcast-core`. Shares the "container, not codec" boundary
 with `st337` (AES3 non-PCM bursts) and `st377-1` (MXF).
 
 ## Minimum Supported Rust Version

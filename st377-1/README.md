@@ -126,7 +126,7 @@ More: `cargo run -p st377-1 --example parse_partition`, `--example build_preface
 
 ## Related crates
 
-Depends only on `broadcast-common`. Sibling file/bitstream crates with the same
+Depends only on `broadcast-common` and `broadcast-core`. Sibling file/bitstream crates with the same
 "container, not codec" boundary: `st337` and `rdd29`.
 
 ## Minimum Supported Rust Version

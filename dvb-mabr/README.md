@@ -149,7 +149,7 @@ Annex C examples (ETSI copyright).
 
 ## Related crates
 
-Depends on `broadcast-common` and `quick-xml`. Complementary: `rmt-flute`
+Depends on `broadcast-common` and `broadcast-core` and `quick-xml`. Complementary: `rmt-flute`
 (FLUTE/ALC wire format used by the multicast transport), `transmux` and
 `broadcast-hls` (the DASH/HLS manifests this configuration points at),
 `multimux` (origin that serves such streams).
