@@ -405,11 +405,12 @@ jobs:
   oracles:
     name: external oracles (gpac, ffmpeg, Bento4, TSDuck, libsrt)
     runs-on: ubuntu-24.04
-    needs: [private-fixtures, changes]
+    needs: [private-fixtures, mpeg-conformance, changes]
     if: needs.changes.outputs.rust == 'true'
     env:
       REQUIRE_EXTERNAL_TOOLS: "1"
       BENTO4_SHA: dc264854d1f76c370b65b18d9f303a95f7f21ab1  # v1.6.0-641
+      GPAC_SHA: 492699f42b0eb159f43b55b523616d82d72ed6c1  # v26.07.0
       TSDUCK_VERSION: 3.44-4676
       TSDUCK_DEB_SHA256: 03a983a5147c5f733ef89aafd23f2d83e19a9e987ae4a575a7ee62ab4b16986e
       MULTIMUX_ALLOW_ORACLE_SKIP: ""
@@ -421,6 +422,10 @@ jobs:
           mode: use
           deploy-key: ${{ secrets.PRIVATE_FIXTURES_DEPLOY_KEY }}
           skip: ${{ vars.SKIP_PRIVATE_FIXTURES }}
+      - name: MPEG conformance suite
+        uses: ./.github/actions/mpeg-conformance
+        with:
+          mode: use
       - uses: Swatinem/rust-cache@v2
       - name: Cache Bento4 build and TSDuck package
         id: oracle-cache
@@ -429,12 +434,13 @@ jobs:
           path: |
             ${{ runner.temp }}/bento4-build
             ${{ runner.temp }}/tsduck.deb
-          key: oracles-${{ env.BENTO4_SHA }}-${{ env.TSDUCK_VERSION }}
+            ${{ runner.temp }}/gpac-install
+          key: oracles-${{ env.BENTO4_SHA }}-${{ env.TSDUCK_VERSION }}-${{ env.GPAC_SHA }}
       - name: Install gpac (MP4Box), ffmpeg (ffprobe), libsrt tools, TSDuck and Bento4 (mp4dump, mp4decrypt)
         run: |
           set -euo pipefail
           sudo apt-get -o Acquire::Retries=5 update
-          sudo apt-get -o Acquire::Retries=5 install -y gpac ffmpeg cmake srt-tools
+          sudo apt-get -o Acquire::Retries=5 install -y ffmpeg cmake build-essential pkg-config zlib1g-dev srt-tools libxml2-utils
           deb="${RUNNER_TEMP}/tsduck.deb"
           if [ ! -f "${deb}" ]; then
             curl --fail --silent --show-error --location --retry 5 --output "${deb}" \
@@ -453,6 +459,19 @@ jobs:
             cmake --build "${RUNNER_TEMP}/bento4-build" --target mp4dump mp4decrypt -j 4
           fi
           echo "${RUNNER_TEMP}/bento4-build" >> "$GITHUB_PATH"
+          # Ubuntu's gpac 2.2.1 does not know the `srat` box (ISO/IEC 14496-12
+          # 12.2.3) our 192 kHz audio entries carry, so MP4Box is built from a
+          # pinned release commit.
+          if [ ! -x "${RUNNER_TEMP}/gpac-install/bin/MP4Box" ]; then
+            rm -rf "${RUNNER_TEMP}/gpac" "${RUNNER_TEMP}/gpac-install"
+            git init "${RUNNER_TEMP}/gpac"
+            git -C "${RUNNER_TEMP}/gpac" remote add origin https://github.com/gpac/gpac
+            git -C "${RUNNER_TEMP}/gpac" fetch --depth 1 origin "${GPAC_SHA}"
+            git -C "${RUNNER_TEMP}/gpac" checkout --detach "${GPAC_SHA}"
+            test "$(git -C "${RUNNER_TEMP}/gpac" rev-parse HEAD)" = "${GPAC_SHA}"
+            (cd "${RUNNER_TEMP}/gpac" && ./configure --prefix="${RUNNER_TEMP}/gpac-install" --static-bin && make -j4 && make install)
+          fi
+          echo "${RUNNER_TEMP}/gpac-install/bin" >> "$GITHUB_PATH"
       - name: Dolby Vision and HDR10 boxes through ffprobe and MP4Box
         timeout-minutes: 20
         run: "cargo test -p multimux --all-features --locked --test it -- dovi_route:: hdr10_route::"

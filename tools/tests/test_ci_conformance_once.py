@@ -37,7 +37,7 @@ def test_one_job_prepares_and_the_test_shards_use():
     found = dict()
     for job, mode in _consumers():
         found.setdefault(mode, []).append(job)
-    assert found == {"prepare": ["mpeg-conformance"], "use": ["test"]}, found
+    assert found == {"prepare": ["mpeg-conformance"], "use": ["test", "oracles"]}, found
 
 
 def test_prepare_job_and_users_are_gated_only_by_the_markdown_only_switch():
@@ -46,6 +46,8 @@ def test_prepare_job_and_users_are_gated_only_by_the_markdown_only_switch():
     assert jobs["mpeg-conformance"]["if"] == gate
     assert "mpeg-conformance" in jobs["test"]["needs"]
     assert jobs["test"]["if"] == gate
+    assert "mpeg-conformance" in jobs["oracles"]["needs"]
+    assert jobs["oracles"]["if"] == gate
 
 
 def test_the_action_clones_upstream_at_the_pin_with_lfs_only_on_a_cache_miss():
