@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `ProgramStreamMap` has two more public fields, `reserved_flag` and `reserved_bits` (#4620).
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 
 - `PACKET_START_CODE_PREFIX` is no longer re-exported from `mpeg-pes`: import it from there.
@@ -16,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The wire-format contract types now come from `broadcast-core`.
 - The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.
 - Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
+
+### Fixed
+
+- `ProgramStreamMap` writes back the carried `pseudo_descriptor_length`, and keeps the flags `reserved` bit and the 7 `reserved` bits before the marker in the new public fields `reserved_flag` and `reserved_bits` (a literal needs both, `Default::default()` is the spec fill), so a PSM re-serializes byte-identically (#4620).
 
 ### Added
 

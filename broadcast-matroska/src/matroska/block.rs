@@ -222,15 +222,16 @@ pub enum Lacing<'a> {
         /// The laced frames.
         frames: Vec<&'a [u8]>,
     },
-    /// EBML lacing: the first size as a VINT, the rest as signed VINT deltas
-    /// at one fixed width.
+    /// EBML lacing: the first size as a VINT, the rest as signed VINT deltas,
+    /// each at its own width (RFC 9559 §10.3.3).
     Ebml {
         /// The laced frames.
         frames: Vec<&'a [u8]>,
         /// Width of the first frame's size VINT.
         first_width: VintWidth,
-        /// Width of each delta VINT.
-        delta_width: VintWidth,
+        /// Width of each delta VINT, in lace order; one fewer than the frames
+        /// have, minus the first.
+        delta_widths: Vec<VintWidth>,
     },
     /// Fixed-size lacing: every frame is the same length.
     Fixed {
@@ -295,11 +296,11 @@ impl<'a> Lacing<'a> {
             Self::Ebml {
                 frames,
                 first_width,
-                delta_width,
+                delta_widths,
             } => {
                 LACE_COUNT_OCTETS
                     + first_width.get()
-                    + delta_width.get() * frames.len().saturating_sub(2)
+                    + delta_widths.iter().map(|width| width.get()).sum::<usize>()
                     + frames.iter().map(|frame| frame.len()).sum::<usize>()
             }
             Self::Fixed { frames } => {
@@ -316,8 +317,8 @@ impl<'a> Lacing<'a> {
             Self::Ebml {
                 frames,
                 first_width,
-                delta_width,
-            } => write_ebml(frames, *first_width, *delta_width, buf),
+                delta_widths,
+            } => write_ebml(frames, *first_width, delta_widths, buf),
             Self::Fixed { frames } => write_fixed(frames, buf),
         }
     }
@@ -405,7 +406,6 @@ impl LaceHeader {
                 let mut position = first_used;
                 let mut explicit = Vec::with_capacity(count - 1);
                 explicit.push(first);
-                let mut delta_width: Option<VintWidth> = None;
                 for _ in 0..count - MIN_LACED_FRAMES {
                     let slice = data.get(position..).ok_or(Error::BufferTooShort(
                         broadcast_core::error::BufferTooShort::new(
@@ -415,15 +415,6 @@ impl LaceHeader {
                         ),
                     ))?;
                     let (delta, width) = parse_signed_vint(slice)?;
-                    match delta_width {
-                        Some(previous) if previous != width => {
-                            return Err(Error::InvalidBlock {
-                                what: "EBML lace deltas differ in width",
-                            });
-                        }
-                        Some(_) => {}
-                        None => delta_width = Some(width),
-                    }
                     position = position
                         .checked_add(width.get())
                         .ok_or(Error::SizeOverflow)?;
@@ -698,21 +689,13 @@ fn parse_ebml<'a>(payload: &'a [u8]) -> Result<Lacing<'a>> {
     let mut position = first_used;
     let mut sizes = Vec::with_capacity(count - 1);
     sizes.push(usize::try_from(first).map_err(|_| Error::SizeOverflow)?);
-    let mut delta_width: Option<VintWidth> = None;
+    let mut delta_widths = Vec::with_capacity(count - MIN_LACED_FRAMES);
     for _ in 0..count - MIN_LACED_FRAMES {
         let slice = rest.get(position..).ok_or(Error::BufferTooShort(
             broadcast_core::error::BufferTooShort::new(position, rest.len(), "EBML lace delta"),
         ))?;
         let (delta, width) = parse_signed_vint(slice)?;
-        match delta_width {
-            Some(previous_width) if previous_width != width => {
-                return Err(Error::InvalidBlock {
-                    what: "EBML lace deltas differ in width",
-                });
-            }
-            Some(_) => {}
-            None => delta_width = Some(width),
-        }
+        delta_widths.push(width);
         position = position
             .checked_add(width.get())
             .ok_or(Error::SizeOverflow)?;
@@ -731,7 +714,7 @@ fn parse_ebml<'a>(payload: &'a [u8]) -> Result<Lacing<'a>> {
     Ok(Lacing::Ebml {
         frames: split_frames(frames_data, sizes)?,
         first_width,
-        delta_width: delta_width.unwrap_or(VintWidth::MIN),
+        delta_widths,
     })
 }
 
@@ -761,9 +744,7 @@ fn parse_fixed<'a>(payload: &'a [u8]) -> Result<Lacing<'a>> {
 fn parse_signed_vint(bytes: &[u8]) -> Result<(i64, VintWidth)> {
     let (size, _) = VintSize::parse_prefix(bytes)?;
     let width = size.width();
-    let value = size.value().ok_or(Error::InvalidBlock {
-        what: "EBML lace delta is unknown",
-    })?;
+    let value = size.value().unwrap_or_else(|| mask_for(width));
     let bias = signed_bias(width);
     let delta = i64::try_from(value).map_err(|_| Error::SizeOverflow)? - bias;
     Ok((delta, width))
@@ -833,7 +814,7 @@ fn write_xiph(frames: &[&[u8]], buf: &mut [u8]) -> Result<usize> {
 fn write_ebml(
     frames: &[&[u8]],
     first_width: VintWidth,
-    delta_width: VintWidth,
+    delta_widths: &[VintWidth],
     buf: &mut [u8],
 ) -> Result<usize> {
     let have = buf.len();
@@ -858,22 +839,34 @@ fn write_ebml(
             "write_ebml",
         ),
     ))?)?;
-    for pair in frames[..frames.len() - 1].windows(DELTA_WINDOW) {
+    if delta_widths.len() != frames.len() - MIN_LACED_FRAMES {
+        return Err(Error::InvalidBlock {
+            what: "EBML lace needs one delta width per delta",
+        });
+    }
+    for (pair, &delta_width) in frames[..frames.len() - 1]
+        .windows(DELTA_WINDOW)
+        .zip(delta_widths)
+    {
         let delta = i64::try_from(pair[1].len()).map_err(|_| Error::SizeOverflow)?
             - i64::try_from(pair[0].len()).map_err(|_| Error::SizeOverflow)?;
         let biased = delta + signed_bias(delta_width);
         let value = u64::try_from(biased).map_err(|_| Error::InvalidBlock {
             what: "EBML lace delta does not fit its width",
         })?;
-        let size = VintSize::Known {
-            value,
-            width: delta_width,
-        };
-        if value == mask_for(delta_width) {
+        if value > mask_for(delta_width) {
             return Err(Error::InvalidBlock {
-                what: "EBML lace delta is the reserved unknown value",
+                what: "EBML lace delta does not fit its width",
             });
         }
+        let size = if value == mask_for(delta_width) {
+            VintSize::Unknown { width: delta_width }
+        } else {
+            VintSize::Known {
+                value,
+                width: delta_width,
+            }
+        };
         used += size.write(buf.get_mut(used..).ok_or(Error::OutputBufferTooSmall(
             broadcast_core::error::OutputBufferTooSmall::new(
                 used + delta_width.get(),

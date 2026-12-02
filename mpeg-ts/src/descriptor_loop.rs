@@ -26,10 +26,16 @@ pub struct DescriptorEntry<'a> {
 
 /// Frame the `descriptor()` that starts at `offset` in `bytes`: the single
 /// definition of the §2.6 header walk. A header or body that runs past the end
-/// of `bytes` is an `Err` carrying `offset`; `offset` at or past the end is
-/// the caller's end-of-loop test, so `bytes[offset..]` must not be empty.
+/// of `bytes` is an `Err` carrying `offset`; an `offset` at or past the end has
+/// no header to read and is `DescriptorHeaderTruncated` with `have == 0`.
 pub fn frame_at(bytes: &[u8], offset: usize) -> crate::Result<DescriptorEntry<'_>> {
-    let rem = &bytes[offset..];
+    let Some(rem) = bytes.get(offset..) else {
+        return Err(crate::Error::DescriptorHeaderTruncated {
+            offset,
+            need: DESCRIPTOR_HEADER_LEN,
+            have: 0,
+        });
+    };
     if rem.len() < DESCRIPTOR_HEADER_LEN {
         return Err(crate::Error::DescriptorHeaderTruncated {
             offset,
@@ -344,6 +350,21 @@ mod tests {
                 have: 0,
             }
         );
+    }
+
+    #[test]
+    fn an_offset_past_the_end_is_a_truncated_header_not_a_panic() {
+        for (len, offset) in [(0usize, 0usize), (0, 1), (3, 4), (3, usize::MAX)] {
+            let bytes = alloc::vec![0x05u8; len];
+            assert_eq!(
+                frame_at(&bytes, offset).unwrap_err(),
+                crate::Error::DescriptorHeaderTruncated {
+                    offset,
+                    need: DESCRIPTOR_HEADER_LEN,
+                    have: 0,
+                }
+            );
+        }
     }
 
     #[test]

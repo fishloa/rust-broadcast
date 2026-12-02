@@ -112,7 +112,7 @@ fn all_three_lacing_forms_yield_one_frame_each() {
             1 => Lacing::Ebml {
                 frames: frames.to_vec(),
                 first_width: VintWidth::MIN,
-                delta_width: VintWidth::MIN,
+                delta_widths: vec![VintWidth::MIN; frames.len().saturating_sub(2)],
             },
             _ => Lacing::Fixed {
                 frames: frames.to_vec(),
@@ -529,7 +529,7 @@ fn an_element_declaring_a_huge_size_resyncs_without_buffering_it() {
     write_header(
         &mut bytes,
         ids::CLUSTER,
-        VintSize::minimal((1u64 << 56) - 1).expect("an eight-octet VINT"),
+        VintSize::minimal((1u64 << 56) - 2).expect("an eight-octet VINT"),
     );
     bytes.extend_from_slice(&element_bytes(ids::TIMESTAMP, &[0]));
     let mut cluster = element_bytes(ids::TIMESTAMP, &[0]);
@@ -578,4 +578,83 @@ fn an_element_declaring_a_huge_size_resyncs_without_buffering_it() {
         "the walk examined {supplied} bytes for a {}-byte input",
         bytes.len()
     );
+}
+
+fn with_cue_points_reversed(bytes: &[u8]) -> Vec<u8> {
+    let (_, header_used) = parse_document_start(bytes, &crate::caps::limits()).unwrap();
+    let (_segment, used) = ElementHeader::parse_prefix(&bytes[header_used..]).unwrap();
+    let mut out = bytes.to_vec();
+    let mut position = header_used + used;
+    while position < bytes.len() {
+        let (header, header_len) = ElementHeader::parse_prefix(&bytes[position..]).unwrap();
+        let len = usize::try_from(header.payload_len().unwrap()).unwrap();
+        let body = position + header_len;
+        if header.id().value() == ids::CUES {
+            let mut points = Vec::new();
+            let mut at = body;
+            while at < body + len {
+                let (child, child_len) = ElementHeader::parse_prefix(&bytes[at..]).unwrap();
+                let end = at + child_len + usize::try_from(child.payload_len().unwrap()).unwrap();
+                points.push(&bytes[at..end]);
+                at = end;
+            }
+            assert!(points.len() >= 3);
+            points.reverse();
+            out.splice(body..body + len, points.concat());
+        }
+        position = body + len;
+    }
+    out
+}
+
+#[test]
+fn a_cues_seek_picks_the_greatest_time_not_after_the_target_whatever_the_file_order() {
+    let bytes = with_cue_points_reversed(&writer_sample());
+    let mut slice = super::support::Slice::new(&bytes);
+    slice.walk().unwrap();
+    let outcome = slice.reader.seek_to(1, 1500).unwrap();
+    assert_eq!(outcome.method, SeekMethod::Cues);
+    assert_eq!(outcome.timestamp, 1000);
+}
+
+#[test]
+fn an_invalid_block_header_in_a_block_larger_than_the_window_is_not_a_limit_failure() {
+    use broadcast_matroska::Error;
+    use broadcast_matroska::reader::{Mode, Reader, Source, Step};
+
+    let invalid_lace_count = {
+        let mut payload = vec![0x81u8, 0x00, 0x00, FLAG_LACING_XIPH, 0x00];
+        payload.extend_from_slice(&[0xAA; 64]);
+        element_bytes(ids::SIMPLE_BLOCK, &payload)
+    };
+    let track_zero = {
+        let mut payload = vec![0x80u8, 0x00, 0x00, FLAG_KEYFRAME];
+        payload.extend_from_slice(&[0xAA; 64]);
+        element_bytes(ids::SIMPLE_BLOCK, &payload)
+    };
+    for block in [invalid_lace_count, track_zero] {
+        let bytes = synthetic(&[block]);
+        let mut reader = Reader::new(
+            Source::Seekable {
+                len: bytes.len() as u64,
+            },
+            Mode::Strict,
+            crate::caps::limits().with_max_block_header_bytes(8),
+        );
+        let error = loop {
+            match reader.step() {
+                Ok(Step::Need(range)) => {
+                    let start = usize::try_from(range.offset()).unwrap();
+                    let end = (start + usize::try_from(range.len()).unwrap()).min(bytes.len());
+                    if let Err(error) = reader.supply(range.offset(), &bytes[start..end]) {
+                        break error;
+                    }
+                }
+                Ok(Step::Done) => panic!("an invalid block must fail"),
+                Ok(_) => {}
+                Err(error) => break error,
+            }
+        };
+        assert!(matches!(error, Error::InvalidBlock { .. }), "{error:?}");
+    }
 }

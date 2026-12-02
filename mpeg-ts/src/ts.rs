@@ -1753,6 +1753,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn payload_range_never_panics_for_any_adaptation_field_length() {
+        for control in 0u8..=3 {
+            for length in 0u8..=u8::MAX {
+                let mut raw = [0xFFu8; TS_PACKET_SIZE];
+                raw[0] = TS_SYNC_BYTE;
+                raw[1] = 0;
+                raw[2] = 0;
+                raw[3] = control << 4;
+                raw[4] = length;
+                if let Some(range) = payload_range(&raw) {
+                    assert!(range.start < range.end && range.end <= TS_PACKET_SIZE);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn payload_range_follows_adaptation_field_control() {
         let mut raw = [0u8; TS_PACKET_SIZE];
         raw[0] = TS_SYNC_BYTE;
