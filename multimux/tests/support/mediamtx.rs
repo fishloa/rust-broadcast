@@ -75,7 +75,7 @@ impl Mediamtx {
         };
         me.wait_for_port(rtsp_port);
         if webrtc {
-            me.wait_for_port(webrtc_port);
+            me.wait_for_port(me.webrtc_port);
         }
         me
     }
@@ -100,10 +100,12 @@ impl Mediamtx {
         format!("rtsp://127.0.0.1:{}/{path}", self.rtsp_port)
     }
 
+    #[cfg(all(feature = "whip", feature = "test-hooks"))]
     pub fn whip_url(&self, path: &str) -> String {
         format!("http://127.0.0.1:{}/{path}/whip", self.webrtc_port)
     }
 
+    #[cfg(all(feature = "whip", feature = "test-hooks"))]
     pub fn whep_url(&self, path: &str) -> String {
         format!("http://127.0.0.1:{}/{path}/whep", self.webrtc_port)
     }
