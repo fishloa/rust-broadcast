@@ -246,6 +246,7 @@ mod segmenter_stage;
 #[cfg(feature = "captions")]
 mod sei_caption_real_capture;
 mod serializer_length_truncation;
+mod shared_timeline;
 mod skipped_track_id;
 mod smooth;
 #[cfg(feature = "std")]

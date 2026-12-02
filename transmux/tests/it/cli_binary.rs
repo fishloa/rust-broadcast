@@ -15,6 +15,8 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+const AAC_FRAME_SECS: f64 = 1024.0 / 44_100.0;
+
 fn fixtures() -> PathBuf {
     test_fixtures::root()
 }
@@ -587,7 +589,10 @@ fn dash_representations_are_aligned_and_never_zero_duration() {
     );
 
     // Alignment: the tfdt of segment 2 of each Representation, in seconds via
-    // that Representation's declared timescale. MP4Box reads the tfdt out of the
+    // that Representation's declared timescale. A Representation's chunk opens
+    // on its own first sample after the shared boundary, so the two differ by
+    // less than one audio frame (the chunk's `tfdt` was the boundary itself,
+    // equal to the bit, before #4569, whatever the samples were). MP4Box reads the tfdt out of the
     // produced files (a bare media segment has no `moov`).
     match test_fixtures::process::which("MP4Box") {
         Some(mp4box) => {
@@ -614,8 +619,9 @@ fn dash_representations_are_aligned_and_never_zero_duration() {
             }
             assert_eq!(starts.len(), 2, "two Representations expected");
             assert!(
-                (starts[0] - starts[1]).abs() < 1e-9,
-                "segment 2 starts at {} s (video) but {} s (audio), not aligned",
+                (starts[0] - starts[1]).abs() <= AAC_FRAME_SECS,
+                "segment 2 starts at {} s (video) but {} s (audio), more than one \
+                 audio frame apart",
                 starts[0],
                 starts[1]
             );

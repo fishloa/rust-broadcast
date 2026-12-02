@@ -217,6 +217,7 @@ fn ffprobe_reads_a_monotonic_decode_time_from_every_output() {
         (OutputFormat::Cmaf, "out.cmaf.mp4"),
         (OutputFormat::Progressive, "out.mp4"),
         (OutputFormat::Ts, "out.ts"),
+        (OutputFormat::Flv, "out.flv"),
     ] {
         let opts = Opts {
             format,

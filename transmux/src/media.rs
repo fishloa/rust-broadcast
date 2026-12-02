@@ -521,6 +521,11 @@ impl TimelineOrigin {
         }
     }
 
+    /// The origin as the tick count and timescale it was found in.
+    pub(crate) fn ticks(&self) -> (i64, Timescale) {
+        (self.ticks, self.timescale)
+    }
+
     /// The origin expressed in `timescale` ticks, rounded down.
     pub(crate) fn in_timescale(&self, timescale: Timescale) -> i64 {
         rescale_i64(self.ticks, self.timescale, timescale, Rounding::Floor)

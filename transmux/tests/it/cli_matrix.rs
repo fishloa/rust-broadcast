@@ -293,271 +293,10 @@ const ROWS: &[Row] = &[
     },
 ];
 
-const PER_TRACK_ZERO: u32 = 4569;
-
 /// Cells whose row says `Ok` but which are known to fail, with the issue.
 /// Each must stop verifying before its mark is removed
 /// (`cli_matrix_outside_tools_agree` fails on a mark that no longer bites).
-const DEFECTS: &[(&str, &str, u32, &str)] = &[
-    (
-        "flv/av.flv",
-        "dash",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "flv/av.flv",
-        "dash-ll",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "flv/av.flv",
-        "hls",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "flv/av.flv",
-        "ll-hls",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "flv/av.flv",
-        "progressive",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "flv/av.flv",
-        "ts-hls",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "mkv/h264-aac.mkv",
-        "cmaf",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "mkv/h264-aac.mkv",
-        "dash",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "mkv/h264-aac.mkv",
-        "dash-ll",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "mkv/h264-aac.mkv",
-        "flv",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "mkv/h264-aac.mkv",
-        "hls",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "mkv/h264-aac.mkv",
-        "ll-hls",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "mkv/h264-aac.mkv",
-        "progressive",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "mkv/h264-aac.mkv",
-        "smooth",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "mkv/h264-aac.mkv",
-        "ts-hls",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "mp4/cmaf/av-frag.mp4",
-        "dash",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "mp4/cmaf/av-frag.mp4",
-        "dash-ll",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "mp4/progressive/av-prog.mp4",
-        "dash",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "mp4/progressive/av-prog.mp4",
-        "dash-ll",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "ps/ffmpeg-mpeg2video-mp2.ps",
-        "dash",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "ps/ffmpeg-mpeg2video-mp2.ps",
-        "dash-ll",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "ps/ffmpeg-mpeg2video-mp2.ps",
-        "hls",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "ps/ffmpeg-mpeg2video-mp2.ps",
-        "ll-hls",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "ps/ffmpeg-mpeg2video-mp2.ps",
-        "progressive",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "ps/ffmpeg-mpeg2video-mp2.ps",
-        "ts-hls",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "ps/h264-ac3.ps",
-        "dash",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "ps/h264-ac3.ps",
-        "dash-ll",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "ps/h264-ac3.ps",
-        "hls",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "ps/h264-ac3.ps",
-        "ll-hls",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "ps/h264-ac3.ps",
-        "progressive",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "ps/h264-ac3.ps",
-        "ts-hls",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "ts/h264-aac.ts",
-        "dash",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "ts/h264-aac.ts",
-        "dash-ll",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "ts/h264-aac.ts",
-        "hls",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "ts/h264-aac.ts",
-        "ll-hls",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "ts/h264-aac.ts",
-        "progressive",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "ts/h264-aac.ts",
-        "ts-hls",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "ts/legacy/mpeg2-mp2.ts",
-        "dash",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "ts/legacy/mpeg2-mp2.ts",
-        "dash-ll",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "ts/legacy/mpeg2-mp2.ts",
-        "hls",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "ts/legacy/mpeg2-mp2.ts",
-        "ll-hls",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "ts/legacy/mpeg2-mp2.ts",
-        "progressive",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-    (
-        "ts/legacy/mpeg2-mp2.ts",
-        "ts-hls",
-        PER_TRACK_ZERO,
-        "each track is rebased to its own zero",
-    ),
-];
+const DEFECTS: &[(&str, &str, u32, &str)] = &[];
 
 fn read(fixture: &str) -> Vec<u8> {
     std::fs::read(test_fixtures::path(fixture))
@@ -633,6 +372,61 @@ impl Back {
             offsets_secs,
         }
     }
+
+    fn edited(media: Collected, file: &[u8]) -> Result<Self, String> {
+        let offsets_secs = edit_offsets(file)?;
+        if offsets_secs.len() != media.tracks.len() {
+            return Err("the edit lists and the demuxed tracks disagree in number".into());
+        }
+        Ok(Self {
+            media,
+            offsets_secs,
+        })
+    }
+}
+
+/// Each track's presentation start on the movie timeline, in seconds, from its
+/// edit list (ISO/IEC 14496-12:2026 §8.6.6): an empty edit delays the track,
+/// and the media time of its first real edit is the lead-in it skips. A track
+/// with no edit list starts at its first sample. Progressive files state an
+/// inter-track offset only this way (their `stts` starts at zero).
+fn edit_offsets(bytes: &[u8]) -> Result<Vec<f64>, String> {
+    use broadcast_core::Parse;
+    use isobmff::init_segment::MovieBox;
+
+    let moov = isobmff::BoxIter::new(bytes)
+        .filter_map(Result::ok)
+        .find(|found| found.header.box_type.is(b"moov"))
+        .ok_or("the file has no moov")?;
+    let moov = MovieBox::parse(moov.bytes).map_err(|error| format!("moov: {error}"))?;
+    let movie_scale = f64::from(moov.mvhd.raw_timescale());
+    moov.tracks
+        .iter()
+        .map(|track| {
+            let media_scale = f64::from(
+                track
+                    .mdia
+                    .as_ref()
+                    .and_then(|mdia| mdia.mdhd.as_ref())
+                    .ok_or("a track has no mdhd")?
+                    .raw_timescale(),
+            );
+            let mut cursor = 0.0;
+            let entries = track
+                .edts
+                .as_ref()
+                .and_then(|edts| edts.elst.as_ref())
+                .map_or(&[][..], |elst| elst.entries.as_slice());
+            for entry in entries {
+                if entry.media_time < 0 {
+                    cursor += entry.segment_duration as f64 / movie_scale;
+                } else {
+                    return Ok(cursor - entry.media_time as f64 / media_scale);
+                }
+            }
+            Ok(cursor)
+        })
+        .collect()
 }
 
 type Files = [(String, Vec<u8>)];
@@ -673,10 +467,15 @@ fn mp4_of(init: &[u8], pieces: &[&[u8]]) -> Result<Collected, String> {
 
 fn read_back(kind: OutputKind, output: &Output) -> Result<Back, String> {
     match (kind.format, output) {
-        (OutputFormat::Cmaf | OutputFormat::Progressive, Output::Bytes(bytes)) => {
+        (OutputFormat::Cmaf, Output::Bytes(bytes)) => {
             collect::media_from_mp4(bytes, CollectMode::Seekable)
                 .map(Back::plain)
                 .map_err(|error| format!("MP4 read-back: {error}"))
+        }
+        (OutputFormat::Progressive, Output::Bytes(bytes)) => {
+            let media = collect::media_from_mp4(bytes, CollectMode::Seekable)
+                .map_err(|error| format!("MP4 read-back: {error}"))?;
+            Back::edited(media, bytes)
         }
         (OutputFormat::Ts, Output::Bytes(bytes)) => collect::media_from_ts(bytes)
             .map(Back::plain)
@@ -1192,6 +991,7 @@ struct StreamFacts {
     width: Option<u64>,
     height: Option<u64>,
     span_secs_millis: Option<i64>,
+    start_millis: Option<i64>,
 }
 
 const MILLIS_PER_SEC: f64 = 1000.0;
@@ -1245,6 +1045,10 @@ fn facts(probe: &Value) -> Facts {
             width: stream["width"].as_u64(),
             height: stream["height"].as_u64(),
             span_secs_millis: packet_span_millis(&mine),
+            start_millis: stream["start_time"]
+                .as_str()
+                .and_then(|time| time.parse::<f64>().ok())
+                .map(|secs| (secs * MILLIS_PER_SEC) as i64),
         });
     }
     by_type
@@ -1289,6 +1093,20 @@ fn ffprobe_has_demuxer(name: &str) -> bool {
 type Shape = (String, usize, usize, Option<u64>, Option<u64>);
 
 const SPAN_TOLERANCE_MILLIS: i64 = 150;
+const START_TOLERANCE_MILLIS: i64 = 5;
+
+/// Each stream's start time relative to the earliest stream's, in milliseconds,
+/// in `facts` order (video streams first, then audio): the offset between the
+/// tracks of one programme, which a rebase of each track to its own zero loses.
+fn relative_starts(facts: &Facts) -> Option<Vec<i64>> {
+    let starts: Vec<i64> = facts
+        .values()
+        .flatten()
+        .map(|stream| stream.start_millis)
+        .collect::<Option<_>>()?;
+    let earliest = starts.iter().copied().min()?;
+    Some(starts.iter().map(|start| start - earliest).collect())
+}
 
 fn expect_facts(what: &str, src: &Facts, dst: &Facts) -> Result<(), String> {
     let strip = |facts: &Facts| -> BTreeMap<String, Vec<Shape>> {
@@ -1309,6 +1127,18 @@ fn expect_facts(what: &str, src: &Facts, dst: &Facts) -> Result<(), String> {
         return Err(format!(
             "{what}: ffprobe reads the output as {dst:?} but the input as {src:?}"
         ));
+    }
+    if let (Some(wanted), Some(found)) = (relative_starts(src), relative_starts(dst)) {
+        let offsets = wanted.len() == found.len()
+            && wanted
+                .iter()
+                .zip(&found)
+                .all(|(want, got)| (want - got).abs() <= START_TOLERANCE_MILLIS);
+        if !offsets {
+            return Err(format!(
+                "{what}: the streams start {found:?} ms after the earliest to ffprobe, the input's {wanted:?} ms"
+            ));
+        }
     }
     for (kind, streams) in src {
         for (index, stream) in streams.iter().enumerate() {
@@ -1335,11 +1165,30 @@ fn streams_agree(what: &str, dir: &Path, streams: &[Stream], src: &Facts) -> Res
     for (index, stream) in streams.iter().enumerate() {
         let path = dir.join(format!("stream-{index}.mp4"));
         std::fs::write(&path, stream.joined()).map_err(|error| error.to_string())?;
-        for (kind, found) in facts(&ffprobe(&path)?) {
+        for (kind, mut found) in facts(&ffprobe(&path)?) {
+            for stream_facts in &mut found {
+                stream_facts.start_millis = stream_facts
+                    .start_millis
+                    .map(|start| start + (stream.offset_secs * MILLIS_PER_SEC) as i64);
+            }
             merged.entry(kind).or_default().extend(found);
         }
     }
     expect_facts(what, src, &merged)
+}
+
+/// `Mp4Demux` does not apply an edit list, so the inter-track start an MP4
+/// input states there is not on the hub's timeline and no output can carry it
+/// (#4577); a source whose edit lists delay a track is not compared by start.
+fn without_stated_starts(mut source: Facts, container: Container, input: &[u8]) -> Facts {
+    let delayed = container == Container::Mp4
+        && edit_offsets(input).is_ok_and(|offsets| offsets.iter().any(|offset| *offset != 0.0));
+    if delayed {
+        for stream in source.values_mut().flatten() {
+            stream.start_millis = None;
+        }
+    }
+    source
 }
 
 struct Tools {
@@ -1411,7 +1260,7 @@ fn cli_matrix_outside_tools_agree() {
         let source_path = scratch("inputs").join(row.fixture.replace('/', "_"));
         std::fs::write(&source_path, &input).expect("write input");
         let source_facts = match ffprobe(&source_path) {
-            Ok(probe) => facts(&probe),
+            Ok(probe) => without_stated_starts(facts(&probe), row.container, &input),
             Err(why) => {
                 failures.push(format!("{}: {why}", row.fixture));
                 continue;
