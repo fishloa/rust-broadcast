@@ -1254,7 +1254,7 @@ impl ProgramServing {
             writer.publish_part(PartEntry::new(
                 info.bytes,
                 media_plane::ids::SegmentSeq::new(info.segment_seq),
-                media_plane::ids::PartIndex::new(info.part_index.value()),
+                broadcast_hls::PartIndex::new(info.part_index.value()),
                 info.duration,
                 info.independent,
             ));

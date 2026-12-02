@@ -1609,7 +1609,7 @@ struct H264State {
 impl H264State {
     fn new(max_unit_bytes: usize) -> Self {
         Self {
-            splitter: AccessUnitSplitter::with_max_open_nal_bytes(NalCodec::Avc, max_unit_bytes),
+            splitter: AccessUnitSplitter::new(NalCodec::Avc, max_unit_bytes),
             max_unit_bytes,
             cursor: None,
             carried: VecDeque::new(),
@@ -1624,8 +1624,7 @@ impl H264State {
     }
 
     fn reanchor(&mut self, offset: u64) {
-        self.splitter =
-            AccessUnitSplitter::with_max_open_nal_bytes(NalCodec::Avc, self.max_unit_bytes);
+        self.splitter = AccessUnitSplitter::new(NalCodec::Avc, self.max_unit_bytes);
         self.cursor = Some(offset);
     }
 

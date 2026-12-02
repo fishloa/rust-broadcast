@@ -66,10 +66,8 @@ pub struct SessionTimings {
     pub start_pending_track_wait: Duration,
     /// See [`crate::Config::start_pending_track_hard_cap`].
     pub start_pending_track_hard_cap: Duration,
-    /// See [`crate::Config::tracks_hold_max_media`].
-    pub tracks_hold_max_media: Option<Duration>,
-    /// See [`crate::Config::tracks_hold_max_wall`].
-    pub tracks_hold_max_wall: Option<Duration>,
+    /// See [`crate::Config::tracks_hold`].
+    pub tracks_hold: crate::TracksHold,
     /// See [`crate::Config::tracks_hold_settle`].
     pub tracks_hold_settle: Duration,
 }

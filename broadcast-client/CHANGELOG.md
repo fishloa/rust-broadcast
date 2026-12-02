@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `Config::tracks_hold_max_media` and `tracks_hold_max_wall` (two `Option<Duration>`, either `None` disabling the hold) are one `Config::tracks_hold: TracksHold` (and `bounds::SessionTimings::tracks_hold`): `TracksHold::Off` announces each stream as it resolves, `TracksHold::Bounded { max_media, max_wall }` holds with both bounds required.
 - The `Session` inputs take the clock last, as `Stage::feed` does: `set_wall_clock(unix, now)`, `select_variant(index, now)`, `on_playback_position(position, now)`, `set_rendered_tracks(tracks, now)`, `hint(hint, now)`, `set_credentials(creds, now)`, `select_audio_rendition(index, now)` (was `now` first).
 - `ConnId` keeps its number private: `ConnId::new(n)` and `get()` (the public tuple field is gone).
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.

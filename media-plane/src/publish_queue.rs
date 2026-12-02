@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 
 use transmux::ll_hls::PartInfo;
 
-use crate::ids::{PartIndex, SegmentSeq};
+use crate::ids::SegmentSeq;
 use crate::trunk::{PartEntry, SegmentEntry, SegmentWriter, TryPublishSegmentError};
+use broadcast_hls::PartIndex;
 
 /// The caller's bounds of a segmenter's pending-publish queue.
 ///

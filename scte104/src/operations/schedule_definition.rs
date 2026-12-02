@@ -159,6 +159,8 @@ impl Serialize for ScheduleDefinition {
     }
 }
 
+impl crate::traits::sealed::Sealed for ScheduleDefinition {}
+
 impl OperationDef<'_> for ScheduleDefinition {
     const OP_ID: u16 = OP_ID;
     const NAME: &'static str = "SCHEDULE_DEFINITION";

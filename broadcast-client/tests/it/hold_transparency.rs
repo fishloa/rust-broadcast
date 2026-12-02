@@ -55,7 +55,15 @@ fn corpus(mut paths: Vec<std::path::PathBuf>) -> Vec<(String, Vec<u8>)> {
 fn with_wall(w: Option<Duration>) -> Config {
     {
         let mut new_config = test_harness::client::config();
-        new_config.tracks_hold_max_wall = w;
+        new_config.tracks_hold = match (new_config.tracks_hold, w) {
+            (broadcast_client::TracksHold::Bounded { max_media, .. }, Some(max_wall)) => {
+                broadcast_client::TracksHold::Bounded {
+                    max_media,
+                    max_wall,
+                }
+            }
+            _ => broadcast_client::TracksHold::Off,
+        };
         new_config
     }
 }

@@ -158,6 +158,8 @@ impl Serialize for InsertAudioProvisioning {
     }
 }
 
+impl crate::traits::sealed::Sealed for InsertAudioProvisioning {}
+
 impl OperationDef<'_> for InsertAudioProvisioning {
     const OP_ID: u16 = OP_ID;
     const NAME: &'static str = "INSERT_AUDIO_PROVISIONING";

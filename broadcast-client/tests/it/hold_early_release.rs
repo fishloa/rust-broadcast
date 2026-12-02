@@ -55,8 +55,13 @@ fn garbage(bytes: &[u8], pid: u16) -> Vec<u8> {
 fn config(wall: Option<Duration>, media: Option<Duration>) -> Config {
     {
         let mut new_config = test_harness::client::config();
-        new_config.tracks_hold_max_wall = wall;
-        new_config.tracks_hold_max_media = media;
+        new_config.tracks_hold = match (media, wall) {
+            (Some(max_media), Some(max_wall)) => broadcast_client::TracksHold::Bounded {
+                max_media,
+                max_wall,
+            },
+            _ => broadcast_client::TracksHold::Off,
+        };
         new_config
     }
 }

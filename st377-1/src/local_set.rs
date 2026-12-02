@@ -1,7 +1,7 @@
 //! The "local set" KLV-lite framing used by every Header Metadata Set —
 //! SMPTE ST 377-1:2019 §9.3/§9.6.1 (`private/specs-verified/smpte/st377-1/st377-1.md`).
 //!
-//! A local set's outer Key+Length is an ordinary [`crate::KlvItem`]; its
+//! A local set's outer Key+Length is an ordinary [`broadcast_common::klv::KlvItem`]; its
 //! Value is a sequence of `{local_tag: u16, length: u16 | BER, value}`
 //! items (Figure 8), with the Key's byte 6 selecting which length encoding
 //! applies (§9.3 Note 1). [`LocalSet`] is the generic, identified-but-not-
@@ -17,10 +17,12 @@ use broadcast_core::len::{need_in, need_out};
 
 use broadcast_core::{Parse, ParsePrefix, Serialize};
 
-use crate::ber::{BerLength, ber_length_size_for, decode_ber_length, encode_ber_length_as};
 use crate::error::{Error, Result};
 use crate::types::{U16_LEN, UL_LEN, be};
 use crate::types::{UlBytes, ul_bytes_from_prefix};
+use broadcast_common::klv::{
+    BerLength, ber_length_size_for, decode_ber_length, encode_ber_length_as,
+};
 
 /// Byte 6 of a Local Set Key (§9.3 Note 1): which length encoding its
 /// items use.
@@ -373,7 +375,7 @@ impl core::fmt::Display for StructuralSetKind {
 ///
 /// `PartialEq`/`Eq` compare only `tag`/`value` — `len_size` is a
 /// serialization-*form* preference, not part of the item's logical value
-/// (see [`crate::KlvItem`]'s doc; issue #1047 / audit MX-C1).
+/// (see [`broadcast_common::klv::KlvItem`]'s doc; issue #1047 / audit MX-C1).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct LocalSetItem<'a> {
     /// The item's 2-byte local tag.
@@ -404,7 +406,7 @@ impl Eq for LocalSetItem<'_> {}
 ///
 /// `PartialEq`/`Eq` compare only `key`/`items` — `len_size` is a
 /// serialization-*form* preference, not part of the Set's logical value
-/// (see [`crate::KlvItem`]'s doc; issue #1047 / audit MX-C1).
+/// (see [`broadcast_common::klv::KlvItem`]'s doc; issue #1047 / audit MX-C1).
 #[derive(Debug, Clone)]
 pub struct LocalSet<'a> {
     /// The Set Key (all 16 bytes, as found on the wire).

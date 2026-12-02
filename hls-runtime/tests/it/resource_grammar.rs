@@ -2,11 +2,12 @@
 //! back to its kind and its instance-token class, under any served container.
 
 use broadcast_core::ids::TrackId;
+use broadcast_hls::PartIndex;
 use hls_runtime::server::{
     IFRAME_SEGMENT_PREFIX, InitFile, PartFile, ResourceFile, ResourceKind, SEGMENT_PREFIX,
     SegmentFile,
 };
-use media_plane::ids::{Generation, PartIndex};
+use media_plane::ids::Generation;
 
 const TRACK: u32 = 1;
 const INSTANCE: u64 = 42;

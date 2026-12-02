@@ -75,6 +75,8 @@ impl Serialize for AvailDescriptor {
     }
 }
 
+impl crate::traits::sealed::Sealed for AvailDescriptor {}
+
 impl SpliceDescriptorDef<'_> for AvailDescriptor {
     const TAG: u8 = TAG;
     const NAME: &'static str = "AVAIL";

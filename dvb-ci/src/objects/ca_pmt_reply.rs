@@ -300,6 +300,8 @@ pub(crate) fn decode_enable_byte(
     }
 }
 
+impl crate::traits::sealed::Sealed for CaPmtReply {}
+
 impl ApduDef<'_> for CaPmtReply {
     const TAG: ApduTag = tag::CA_PMT_REPLY;
     const NAME: &'static str = "CA_PMT_REPLY";

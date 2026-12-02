@@ -33,6 +33,8 @@ pub mod smooth;
 #[cfg(feature = "whep")]
 pub mod whep;
 #[cfg(feature = "whep")]
+mod whep_probes;
+#[cfg(feature = "whep")]
 mod whep_socket;
 
 use std::sync::Arc;

@@ -84,7 +84,8 @@
 //! channel for it — not a duplicate of anything `Trunk` holds.
 
 use broadcast_core::ids::TrackId;
-use media_plane::ids::{Generation, PartIndex, SegmentSeq};
+use broadcast_hls::PartIndex;
+use media_plane::ids::{Generation, SegmentSeq};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU64, Ordering};

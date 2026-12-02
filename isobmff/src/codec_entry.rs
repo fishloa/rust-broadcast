@@ -31,8 +31,14 @@ const SAMPLE_ENTRY_FIXED_LEN: usize = SAMPLE_ENTRY_RESERVED_LEN + core::mem::siz
 /// `data_reference_index` naming the file itself.
 const DATA_REFERENCE_INDEX_SELF: u16 = 1;
 
+pub(crate) mod sealed {
+    pub trait Sealed {}
+}
+
 /// A codec's typed view of one sample entry child.
-pub trait EntryChild: Serialize<Error = Error> + Sized {
+///
+/// Sealed: the child enums this crate declares are the only implementors.
+pub trait EntryChild: Serialize<Error = Error> + Sized + sealed::Sealed {
     /// Type `child` when it is a box this codec models and it writes back to
     /// its own bytes; keep it opaque otherwise (a `largesize` or `size == 0`
     /// child always stays opaque, so its header form survives).
@@ -504,6 +510,8 @@ macro_rules! entry_child_impls {
             }
         }
 
+        impl crate::codec_entry::sealed::Sealed for $child {}
+
         impl crate::codec_entry::EntryChild for $child {
             fn from_opaque(child: crate::box_support::OpaqueBox) -> Self {
                 if child.to_end || child.largesize {
@@ -554,6 +562,8 @@ mod tests {
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     struct Kept(OpaqueBox);
+
+    impl sealed::Sealed for Kept {}
 
     impl EntryChild for Kept {
         fn from_opaque(child: OpaqueBox) -> Self {
