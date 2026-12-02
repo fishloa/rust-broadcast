@@ -46,7 +46,7 @@ use crate::flv_stream::StreamingFlvDemux;
 use crate::ir::{CodecConfig, DataCarriage, DataIdentity, DemuxEvent, Sample, TrackSpec};
 use crate::ll_hls::{LlHlsSegmenter, LlHlsStageOutput};
 use crate::matroska_demux::{IR_TIMESCALE, MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
-use crate::media::{CmafMuxStage, FragmentCut};
+use crate::media::{CmafMuxStage, FragmentCut, TimelineOrigin};
 use crate::mkv_mux::MkvMuxStage;
 use crate::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 use crate::mux_stage::{
@@ -57,6 +57,7 @@ use crate::pipeline::{FragmentTrackData, build_init_segment, build_media_segment
 use crate::plan_pass::PlanPass;
 use crate::progressive::ProgressiveMuxStage;
 use crate::ps_demux::{PsDemuxLimits, StreamingPsDemux};
+use crate::rebase::{RebaseOrigin, RebaseStage};
 use crate::segment_log::{PeriodBoundary, SegmentSummaryLog};
 use crate::segmenter::{MediaClock, PendingLimits, Segmenter, choose_anchor};
 use crate::smooth::{SmoothOrigin, SmoothPackager, SmoothSegmenter};
@@ -864,7 +865,9 @@ impl FileEmit {
 
 impl Emit for FileEmit {
     fn append(&mut self, bytes: &[u8]) -> CliResult<()> {
-        self.main()?.write_all(bytes)?;
+        let file = self.main()?;
+        file.seek(SeekFrom::End(0))?;
+        file.write_all(bytes)?;
         Ok(())
     }
 
@@ -966,7 +969,7 @@ struct SmoothStream {
 }
 
 impl SmoothStream {
-    fn new(specs: &[TrackSpec], segment_duration: u32) -> CliResult<Self> {
+    fn new(specs: &[TrackSpec], origin: TimelineOrigin, segment_duration: u32) -> CliResult<Self> {
         let names = SmoothPackager
             .stream_names(specs)?
             .into_iter()
@@ -975,7 +978,7 @@ impl SmoothStream {
             .collect();
         let segmenter = SmoothSegmenter::new(
             specs.to_vec(),
-            SmoothOrigin::default(),
+            SmoothOrigin::new(origin.ticks().0, origin.ticks().1),
             Duration::from_secs(u64::from(segment_duration.max(1))),
             CLI_PENDING_LIMITS,
         )?;
@@ -1019,6 +1022,10 @@ type DecryptKeys = Option<core::convert::Infallible>;
 struct CliStream {
     kind: Kind,
     interleave: InterleaveStage,
+    /// Present when the input's earliest decode time is negative (B-frame
+    /// lead-in): no output states a negative decode time, so every track
+    /// shifts by the same amount and the earliest starts at zero.
+    rebase: Option<RebaseStage>,
     specs: Vec<TrackSpec>,
     opts: Opts,
     /// The `--decrypt` stage, standing between the demux events and the
@@ -1031,6 +1038,7 @@ impl CliStream {
     fn start(
         specs: Vec<TrackSpec>,
         movie_timescale: Timescale,
+        starts: &TrackStarts,
         opts: &Opts,
         emit: &mut dyn Emit,
         plan: Option<isobmff::plan::OwnedPlan>,
@@ -1062,6 +1070,7 @@ impl CliStream {
         let _ = keys;
         #[cfg(not(feature = "cenc"))]
         let specs = specs;
+        let offsets = starts.offsets(&specs);
         let kind = match opts.format {
             OutputFormat::Cmaf => {
                 let target = Duration::from_secs(u64::from(opts.segment_duration.max(1)));
@@ -1088,8 +1097,11 @@ impl CliStream {
             }
             OutputFormat::Hls => {
                 let target = Duration::from_secs(u64::from(opts.segment_duration.max(1)));
-                let segmenter =
+                let mut segmenter =
                     Segmenter::new(specs.clone(), movie_timescale, target, CLI_PENDING_LIMITS)?;
+                for (spec, base) in specs.iter().zip(&offsets) {
+                    segmenter.set_start_decode_time(spec.track_id, *base)?;
+                }
                 emit.side(
                     HLS_INIT_FILE,
                     &protect_init(segmenter.init_segment()?, &specs)?,
@@ -1099,15 +1111,22 @@ impl CliStream {
                     measured: Vec::new(),
                 }
             }
-            OutputFormat::TsHls => Kind::TsHls(StreamingTsHlsSegmenter::new(
-                specs.clone(),
-                opts.segment_duration,
-                usize::MAX,
-                CLI_PENDING_LIMITS,
-            )?),
+            OutputFormat::TsHls => {
+                let mut segmenter = StreamingTsHlsSegmenter::new(
+                    specs.clone(),
+                    opts.segment_duration,
+                    usize::MAX,
+                    CLI_PENDING_LIMITS,
+                )?;
+                for (spec, base) in specs.iter().zip(&offsets) {
+                    segmenter.set_start_decode_time(spec.track_id, *base)?;
+                }
+                Kind::TsHls(segmenter)
+            }
             OutputFormat::Dash => Kind::Dash(Box::new(DashStream::new(
                 specs.clone(),
                 movie_timescale,
+                &offsets,
                 opts,
             )?)),
             OutputFormat::Mkv => {
@@ -1124,19 +1143,24 @@ impl CliStream {
                 }
                 Kind::Flv(Box::new(stage))
             }
-            OutputFormat::Smooth => {
-                Kind::Smooth(Box::new(SmoothStream::new(&specs, opts.segment_duration)?))
-            }
+            OutputFormat::Smooth => Kind::Smooth(Box::new(SmoothStream::new(
+                &specs,
+                starts.origin(&specs),
+                opts.segment_duration,
+            )?)),
             OutputFormat::LlHls => {
                 let target = Duration::from_secs(u64::from(opts.segment_duration.max(1)));
                 let part_target = LL_HLS_PART_TARGET.min(target);
-                let segmenter = LlHlsSegmenter::with_part_target(
+                let mut segmenter = LlHlsSegmenter::with_part_target(
                     specs.clone(),
                     movie_timescale,
                     target,
                     part_target,
                     CLI_PENDING_LIMITS,
                 )?;
+                for (spec, base) in specs.iter().zip(&offsets) {
+                    segmenter.set_start_decode_time(spec.track_id, *base)?;
+                }
                 emit.side(
                     HLS_INIT_FILE,
                     &protect_init(segmenter.init_segment()?, &specs)?,
@@ -1177,9 +1201,19 @@ impl CliStream {
             interleave.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
         }
         while interleave.poll().is_some() {}
+        let origin = starts.origin(&specs);
+        let rebase =
+            (origin.ticks().0 < 0 && opts.format != OutputFormat::Progressive).then(|| {
+                let mut origins = RebaseOrigin::new();
+                for spec in &specs {
+                    origins.set(spec.track_id, origin.in_timescale(spec.timescale));
+                }
+                RebaseStage::with_origin(origins)
+            });
         Ok(Self {
             kind,
             interleave,
+            rebase,
             specs,
             opts: opts.clone(),
             #[cfg(feature = "cenc")]
@@ -1310,6 +1344,21 @@ impl CliStream {
     }
 
     fn input(&mut self, input: MuxInput) -> CliResult<()> {
+        let Some(rebase) = self.rebase.as_mut() else {
+            return self.mux_input(input);
+        };
+        rebase.feed(input, Instant::ZERO)?;
+        let mut shifted = Vec::new();
+        while let Some(output) = rebase.poll() {
+            shifted.push(output);
+        }
+        for output in shifted {
+            self.mux_input(output)?;
+        }
+        Ok(())
+    }
+
+    fn mux_input(&mut self, input: MuxInput) -> CliResult<()> {
         match &mut self.kind {
             Kind::Cmaf(stage) => stage.feed(input, Instant::ZERO)?,
             Kind::Ts(stage) => stage.feed(input, Instant::ZERO)?,
@@ -1560,9 +1609,18 @@ fn protect_init(mut init: Vec<u8>, specs: &[TrackSpec]) -> crate::Result<Vec<u8>
 }
 
 impl DashStream {
-    fn new(specs: Vec<TrackSpec>, movie_timescale: Timescale, opts: &Opts) -> CliResult<Self> {
+    fn new(
+        specs: Vec<TrackSpec>,
+        movie_timescale: Timescale,
+        offsets: &[u64],
+        opts: &Opts,
+    ) -> CliResult<Self> {
         let target = Duration::from_secs(u64::from(opts.segment_duration.max(1)));
-        let segmenter = Segmenter::new(specs.clone(), movie_timescale, target, CLI_PENDING_LIMITS)?;
+        let mut segmenter =
+            Segmenter::new(specs.clone(), movie_timescale, target, CLI_PENDING_LIMITS)?;
+        for (spec, base) in specs.iter().zip(offsets) {
+            segmenter.set_start_decode_time(spec.track_id, *base)?;
+        }
         let anchor = choose_anchor(specs.iter().map(|spec| &spec.config))?;
         let anchor_ts = specs[anchor].timescale;
         let mut files = Vec::with_capacity(specs.len());
@@ -1575,12 +1633,13 @@ impl DashStream {
         }
         let tracks = specs
             .iter()
-            .map(|spec| DashTrack {
+            .zip(offsets)
+            .map(|(spec, base)| DashTrack {
                 spec: spec.clone(),
                 pending: std::collections::VecDeque::new(),
                 boundaries: std::collections::VecDeque::new(),
                 clock: MediaClock::new(),
-                elapsed: 0,
+                elapsed: *base,
                 next_segment: 0,
             })
             .collect();
@@ -1592,7 +1651,7 @@ impl DashStream {
             anchor_scale: u64::from(anchor_ts.get()),
             anchor_buf: std::collections::VecDeque::new(),
             anchor_clock: MediaClock::new(),
-            prev_end: 0,
+            prev_end: offsets[anchor],
             tracks,
             log: SegmentSummaryLog::with_capacity(crate::segment_log::LogCapacity::Unbounded),
             files,
@@ -1699,8 +1758,9 @@ impl DashStream {
             let mut parts = Vec::new();
             {
                 let state = &mut self.tracks[index];
-                while let Some(&(start, end)) = state.boundaries.front() {
+                while let Some(&(grid_start, end)) = state.boundaries.front() {
                     let last = final_input && state.boundaries.len() == 1;
+                    let decode_time = state.elapsed;
                     let Some(count) = plan_consume(state, end, last, final_input) else {
                         break;
                     };
@@ -1708,12 +1768,23 @@ impl DashStream {
                     let sequence = state.next_segment.saturating_add(1);
                     let bytes = build_media_segment(
                         sequence,
-                        &[FragmentTrackData::new(state.spec.track_id, start, &samples)],
+                        &[FragmentTrackData::new(
+                            state.spec.track_id,
+                            decode_time,
+                            &samples,
+                        )],
                     )?;
+                    let actual = segment_ticks(&bytes)?;
                     let part = TrackPart {
                         track: state.spec.track_id,
-                        start,
-                        duration: segment_ticks(&bytes)?,
+                        start: grid_start,
+                        duration: if last {
+                            decode_time
+                                .saturating_add(actual)
+                                .saturating_sub(grid_start)
+                        } else {
+                            end.saturating_sub(grid_start).max(1)
+                        },
                         timescale: state.spec.timescale.get(),
                         bytes: bytes.len() as u64,
                         samples: u32::try_from(samples.len()).unwrap_or(u32::MAX),
@@ -2192,6 +2263,60 @@ fn flv_reason(_error: crate::flv::FlvError) -> &'static str {
 struct SpecCollector {
     specs: Vec<TrackSpec>,
     movie: Option<Timescale>,
+    starts: TrackStarts,
+}
+
+/// Where each track's first sample sits on the one timeline the tracks of a
+/// programme share: the first decode time of each track, in its own timescale.
+/// The earliest of them is the timeline's origin, and every other track starts
+/// after it by the gap it had in the input (ISO/IEC 14496-12:2026 §8.8.12: a
+/// fragment states its track's start as `baseMediaDecodeTime`).
+#[derive(Debug, Clone, Default)]
+struct TrackStarts {
+    first_dts: Vec<(TrackId, i64)>,
+}
+
+impl TrackStarts {
+    fn note(&mut self, track: TrackId, sample: &Sample) {
+        if self.first_dts.iter().any(|(seen, _)| *seen == track) {
+            return;
+        }
+        if let Some(dts) = sample.timing.and_then(|timing| timing.dts()) {
+            self.first_dts.push((track, dts));
+        }
+    }
+
+    fn first(&self, track: TrackId) -> Option<i64> {
+        self.first_dts
+            .iter()
+            .find(|(seen, _)| *seen == track)
+            .map(|(_, dts)| *dts)
+    }
+
+    /// The origin of `specs`: the earliest first decode time among them.
+    fn origin(&self, specs: &[TrackSpec]) -> TimelineOrigin {
+        TimelineOrigin::from_first_decode_times(
+            specs
+                .iter()
+                .map(|spec| (self.first(spec.track_id), spec.timescale)),
+        )
+    }
+
+    /// How long after the origin each of `specs` starts, in its own timescale
+    /// ticks, in `specs` order; a track with no timed sample starts at the
+    /// origin.
+    fn offsets(&self, specs: &[TrackSpec]) -> Vec<u64> {
+        let origin = self.origin(specs);
+        specs
+            .iter()
+            .map(|spec| {
+                self.first(spec.track_id).map_or(0, |first| {
+                    u64::try_from(first.saturating_sub(origin.in_timescale(spec.timescale)))
+                        .unwrap_or(0)
+                })
+            })
+            .collect()
+    }
 }
 
 impl SpecCollector {
@@ -2214,6 +2339,7 @@ impl SpecCollector {
                     self.specs.push(spec.clone());
                 }
             }
+            DemuxEvent::Sample { track_id, sample } => self.starts.note(*track_id, sample),
             _ => {}
         }
     }
@@ -2438,6 +2564,7 @@ where
             self.stream = Some(CliStream::start(
                 self.chain.specs(),
                 self.movie,
+                &TrackStarts::default(),
                 opts,
                 emit,
                 None,
@@ -2486,9 +2613,9 @@ fn run_seekable_keyed<R: Read + Seek>(
         }
         return run_progressive(reader, container, total_len, opts, emit, keys);
     }
-    let (specs, movie) = discover_seekable(reader, container, total_len, opts)?;
+    let (specs, movie, starts) = discover_seekable(reader, container, total_len, opts)?;
     rewind(reader)?;
-    let mut stream = CliStream::start(specs, movie, opts, emit, None, keys)?;
+    let mut stream = CliStream::start(specs, movie, &starts, opts, emit, None, keys)?;
     drive_seekable(reader, container, total_len, &mut |event, _| {
         stream.event(event, emit)
     })?;
@@ -2544,7 +2671,8 @@ pub fn run_forward<R: Read>(
 /// transform has re-announced its tracks (see [`MuxChain::new`]).
 ///
 /// A progressive output replays the input twice against a recorded sample
-/// plan, so it cannot take a transform.
+/// plan, so it cannot take a transform. A transform owns its timeline: the
+/// tracks it emits start where it puts them, not at the offsets the input had.
 ///
 /// # Errors
 /// [`CliError::TransformNeedsReplayableInput`] for a progressive output;
@@ -2565,7 +2693,7 @@ where
     if opts.format == OutputFormat::Progressive {
         return Err(CliError::TransformNeedsReplayableInput);
     }
-    let (specs, movie) = discover_seekable(reader, container, total_len, opts)?;
+    let (specs, movie, _) = discover_seekable(reader, container, total_len, opts)?;
     rewind(reader)?;
     let mut transformed = Transformed::new(transform, &specs, movie, hold_limit)?;
     drive_seekable(reader, container, total_len, &mut |event, _| {
@@ -2606,7 +2734,15 @@ fn run_forward_keyed<R: Read>(
         if trigger {
             let specs = apply_specs(collector.specs.clone(), opts, opts.format)?;
             let movie = movie_timescale(container, collector.movie);
-            let mut started = CliStream::start(specs, movie, opts, emit, None, keys.take())?;
+            let mut started = CliStream::start(
+                specs,
+                movie,
+                &collector.starts,
+                opts,
+                emit,
+                None,
+                keys.take(),
+            )?;
             for event in pending.drain(..) {
                 if !is_track_event(&event) {
                     started.event(event, emit)?;
@@ -2621,7 +2757,15 @@ fn run_forward_keyed<R: Read>(
         None => {
             let specs = apply_specs(collector.specs.clone(), opts, opts.format)?;
             let movie = movie_timescale(container, collector.movie);
-            let mut started = CliStream::start(specs, movie, opts, emit, None, keys.take())?;
+            let mut started = CliStream::start(
+                specs,
+                movie,
+                &collector.starts,
+                opts,
+                emit,
+                None,
+                keys.take(),
+            )?;
             for event in pending {
                 if !is_track_event(&event) {
                     started.event(event, emit)?;
@@ -2639,13 +2783,14 @@ fn is_track_event(event: &DemuxEvent) -> bool {
     )
 }
 
-/// Read the announced track set and movie timescale from a seekable input.
+/// Read the announced track set, the movie timescale and where each track
+/// starts from a seekable input.
 fn discover_seekable<R: Read + Seek>(
     reader: &mut R,
     container: Container,
     total_len: Option<u64>,
     opts: &Opts,
-) -> CliResult<(Vec<TrackSpec>, Timescale)> {
+) -> CliResult<(Vec<TrackSpec>, Timescale, TrackStarts)> {
     let mut collector = SpecCollector::default();
     drive_seekable(reader, container, total_len, &mut |event, movie| {
         collector.movie(movie);
@@ -2654,11 +2799,13 @@ fn discover_seekable<R: Read + Seek>(
     })?;
     let specs = apply_specs(collector.specs.clone(), opts, opts.format)?;
     let movie = movie_timescale(container, collector.movie);
-    Ok((specs, movie))
+    Ok((specs, movie, collector.starts))
 }
 
-/// Two passes over a seekable input: a descriptor-only plan pass, then the
-/// progressive writer at the offsets that plan fixed.
+/// Three passes over a seekable input: the track set (a demuxer may announce a
+/// track after the first samples of another, and the plan and the file header
+/// both need the whole set before their first sample), a descriptor-only plan
+/// pass, then the progressive writer at the offsets that plan fixed.
 fn run_progressive<R: Read + Seek>(
     reader: &mut R,
     container: Container,
@@ -2667,17 +2814,17 @@ fn run_progressive<R: Read + Seek>(
     emit: &mut dyn Emit,
     keys: DecryptKeys,
 ) -> CliResult<()> {
-    let (plan, specs, movie) = progressive_plan(reader, container, total_len, opts)?;
+    let (specs, movie, starts) = discover_seekable(reader, container, total_len, opts)?;
     rewind(reader)?;
-    let mut stream = CliStream::start(specs, movie, opts, emit, Some(plan), keys)?;
+    let plan = progressive_plan(reader, container, total_len, &specs, movie)?;
+    rewind(reader)?;
+    let mut stream = CliStream::start(specs, movie, &starts, opts, emit, Some(plan), keys)?;
     drive_seekable(reader, container, total_len, &mut |event, _| {
         stream.event(event, emit)
     })?;
     stream.finish(emit)
 }
 
-/// The plan pass: record every sample's descriptor (no coded bytes held) and
-/// the announced track set.
 /// The progressive plan's view of one demux event: a kept track's sample, or a
 /// timeline break, which the plan maps onto the continuing `stts` timeline
 /// ([`PlanPass`]) exactly as the mux stage it plans for maps it in-band.
@@ -2694,81 +2841,37 @@ fn plan_input(kept: &[TrackId], event: DemuxEvent) -> Option<MuxInput> {
     }
 }
 
+/// The plan pass: record every sample's descriptor of the `specs` tracks (no
+/// coded bytes held).
 fn progressive_plan<R: Read + Seek>(
     reader: &mut R,
     container: Container,
     total_len: Option<u64>,
-    opts: &Opts,
-) -> CliResult<(isobmff::plan::OwnedPlan, Vec<TrackSpec>, Timescale)> {
-    let mut collector = SpecCollector::default();
-    let mut buffered: Vec<DemuxEvent> = Vec::new();
-    let mut buffered_bytes = 0u64;
-    let mut kept: Vec<TrackId> = Vec::new();
-    let mut plan_pass: Option<PlanPass> = None;
+    specs: &[TrackSpec],
+    movie: Timescale,
+) -> CliResult<isobmff::plan::OwnedPlan> {
+    let mut pass = PlanPass::new(movie, ISOBMFF_LIMITS);
+    for spec in specs {
+        pass.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
+    }
+    let kept: Vec<TrackId> = specs.iter().map(|spec| spec.track_id).collect();
     let mut failure: Option<CliError> = None;
-    drive_seekable(reader, container, total_len, &mut |event, movie| {
-        collector.movie(movie);
-        if let Some(pass) = plan_pass.as_mut() {
-            if let Some(input) = plan_input(&kept, event)
-                && let Err(error) = pass.feed(input, Instant::ZERO)
-                && failure.is_none()
-            {
-                failure = Some(error.into());
-            }
-            return Ok(());
-        }
-        collector.event(&event);
-        if let DemuxEvent::Sample { sample, .. } = &event {
-            buffered_bytes = buffered_bytes.saturating_add(sample.data.len() as u64);
-        }
-        let trigger = match container {
-            Container::Flv | Container::MpegPs => buffered_bytes >= FLV_TRACK_SETTLE_BYTES,
-            _ => matches!(event, DemuxEvent::TracksResolved { .. }),
-        };
-        buffered.push(event);
-        if trigger {
-            let specs = apply_specs(collector.specs.clone(), opts, opts.format)?;
-            let movie = movie_timescale(container, collector.movie);
-            let mut pass = PlanPass::new(movie, ISOBMFF_LIMITS);
-            for spec in &specs {
-                pass.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
-            }
-            kept = specs.iter().map(|spec| spec.track_id).collect();
-            for event in buffered.drain(..) {
-                if let Some(input) = plan_input(&kept, event) {
-                    pass.feed(input, Instant::ZERO)?;
-                }
-            }
-            plan_pass = Some(pass);
+    drive_seekable(reader, container, total_len, &mut |event, _| {
+        if failure.is_none()
+            && let Some(input) = plan_input(&kept, event)
+            && let Err(error) = pass.feed(input, Instant::ZERO)
+        {
+            failure = Some(error.into());
         }
         Ok(())
     })?;
-    if plan_pass.is_none() {
-        let specs = apply_specs(collector.specs.clone(), opts, opts.format)?;
-        let movie = movie_timescale(container, collector.movie);
-        let mut pass = PlanPass::new(movie, ISOBMFF_LIMITS);
-        for spec in &specs {
-            pass.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
-        }
-        kept = specs.iter().map(|spec| spec.track_id).collect();
-        for event in buffered.drain(..) {
-            if let Some(input) = plan_input(&kept, event) {
-                pass.feed(input, Instant::ZERO)?;
-            }
-        }
-        plan_pass = Some(pass);
-    }
     if let Some(error) = failure {
         return Err(error);
     }
-    let mut plan_pass = plan_pass.ok_or(crate::Error::ProgressiveNeedsReplayableInput)?;
-    plan_pass.finish()?;
-    let plan = plan_pass.poll().ok_or(crate::Error::InvalidInput(
+    pass.finish()?;
+    Ok(pass.poll().ok_or(crate::Error::InvalidInput(
         "progressive: the plan pass produced no plan",
-    ))?;
-    let specs = apply_specs(collector.specs.clone(), opts, opts.format)?;
-    let movie = movie_timescale(container, collector.movie);
-    Ok((plan, specs, movie))
+    ))?)
 }
 
 // ---------------------------------------------------------------------------

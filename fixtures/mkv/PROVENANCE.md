@@ -22,5 +22,13 @@ ffmpeg -y -i fixtures/ts/hevc/main.ts -i fixtures/ts/h264-aac.ts \
 # VP9 + Opus: -c copy remux of the existing WebM capture (WebM is a
 # Matroska profile, so this is a straight Segment/Cluster/Track re-wrap).
 ffmpeg -y -i fixtures/mkv/vp9-opus.webm -c copy fixtures/mkv/vp9-opus.mkv
+
+# AC-3 and E-AC-3: -c copy remuxes of the existing Dolby TS captures. The
+# audio-only files carry `A_AC3` / `A_EAC3` with no CodecPrivate and one
+# syncframe (access unit) per Block, which is what `MatroskaDemux` builds the
+# `dac3` / `dec3` from (#4571). ffprobe reads both as one mono 44.1 kHz audio
+# stream of 58 packets.
+ffmpeg -y -i fixtures/ts/dolby/ac3.ts -map 0 -c copy fixtures/mkv/ac3.mkv
+ffmpeg -y -i fixtures/ts/dolby/eac3.ts -map 0 -c copy fixtures/mkv/eac3.mkv
 ```
 

@@ -195,8 +195,6 @@ const ROLE_MAIN: &str = "main";
 /// `Period@id` of the single Period this packager emits.
 const PERIOD_ID: &str = "0";
 
-/// Tenths of a second in one second.
-const TENTHS_PER_SEC: u64 = 10;
 /// Milliseconds in one tenth of a second.
 const MILLIS_PER_TENTH: u64 = 100;
 /// Ends of the RFC 9562 §4 UUID text groups in hex digits (8-4-4-4-12).
@@ -932,20 +930,17 @@ impl DashPackager {
                 .map(|v| parse_span("MPD@suggestedPresentationDelay", v))
                 .transpose()?;
         } else if periods.len() == 1 && periods[0].2.is_none() {
-            let max_tenths = periods[0]
+            let max_millis = periods[0]
                 .0
                 .iter()
                 .map(|r| {
-                    div_round(
-                        r.total_duration.saturating_mul(TENTHS_PER_SEC),
-                        r.timescale.as_u64(),
-                    )
+                    r.total_duration
+                        .saturating_mul(broadcast_core::units::MILLIS_PER_SEC)
+                        .div_ceil(r.timescale.as_u64())
                 })
                 .max()
                 .unwrap_or(0);
-            mpd.media_presentation_duration = Some(Duration::from_millis(
-                max_tenths.saturating_mul(MILLIS_PER_TENTH),
-            ));
+            mpd.media_presentation_duration = Some(Duration::from_millis(max_millis));
         } else {
             let total = periods
                 .iter()

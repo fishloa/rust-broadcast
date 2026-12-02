@@ -140,6 +140,10 @@ mod ll_hls;
 #[path = "support/ll_packager.rs"]
 mod ll_packager;
 #[cfg(feature = "matroska")]
+mod matroska_demux_ac3;
+#[cfg(feature = "matroska")]
+mod matroska_demux_dts;
+#[cfg(feature = "matroska")]
 mod matroska_demux_golden;
 #[cfg(feature = "std")]
 #[path = "support/mkv_bytes.rs"]
@@ -242,6 +246,7 @@ mod segmenter_stage;
 #[cfg(feature = "captions")]
 mod sei_caption_real_capture;
 mod serializer_length_truncation;
+mod shared_timeline;
 mod skipped_track_id;
 mod smooth;
 #[cfg(feature = "std")]

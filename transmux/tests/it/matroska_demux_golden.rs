@@ -32,7 +32,7 @@ fn golden(fixture: &str) -> Golden {
         if line.starts_with('#') || line.trim().is_empty() {
             continue;
         }
-        if let Some(rest) = line.strip_prefix("mkv ") {
+        if let Some(rest) = line.strip_prefix("transmux-mkv ") {
             mkv = rest.to_string();
         } else if let Some(rest) = line.strip_prefix("track ") {
             tracks.push(rest.to_string());
