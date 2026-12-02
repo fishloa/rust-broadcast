@@ -604,12 +604,6 @@ pub const TABLE: &[Crate] = &[
         app_paths: &[],
         allow: &[
             (
-                "src/document.rs",
-                "const MAX_NESTING_DEPTH: usize = 64;",
-                DEBT,
-            ),
-            ("src/flatten.rs", "const MAX_STYLE_DEPTH: usize = 64;", DEBT),
-            (
                 "src/time.rs",
                 "const CLOCK_TIME_PARTS_MAX: usize = 4;",
                 WIRE_FIELD,

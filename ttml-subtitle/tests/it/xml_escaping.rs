@@ -138,16 +138,17 @@ fn deeply_nested_document_does_not_overflow_the_stack() {
         "<span>".repeat(depth),
         "</span>".repeat(depth)
     );
-    assert_eq!(
-        Document::parse_str(&xml, crate::test_limits())
-            .map(|_| ())
-            .unwrap_err(),
-        Error::TooLarge(broadcast_core::error::LimitExceeded {
-            what: "depth",
-            limit: crate::test_limits().max_depth as u64,
-            value: crate::test_limits().max_depth as u64 + 1,
-        })
-    );
+    match Document::parse_str(&xml, crate::test_limits())
+        .map(|_| ())
+        .unwrap_err()
+    {
+        Error::TooLarge(e) => {
+            assert_eq!(e.what, "depth");
+            assert_eq!(e.limit, crate::test_limits().max_depth as u64);
+            assert!(e.value > e.limit);
+        }
+        other => panic!("expected the depth bound, got {other:?}"),
+    }
 }
 
 /// XML 1.0 §2.2: a control character is not allowed, literally or through a

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- The fixed 64-level span, metadata and style nesting caps are gone: span and metadata nesting is bounded by the caller's `XmlLimits::max_depth` (a deeper document is `Error::TooLarge`), and `flatten::flatten` takes `FlattenLimits { max_style_depth }` (#4583).
+
 - `Document::parse_str` and the free `parse` take the caller's `XmlLimits`; `parse_str_with_limits`, `default_limits` and the `MAX_TTML_*` constants are deleted (#4489).
 - The wire-format contract types now come from `broadcast-core`.
 - `Error::TooLarge` carries `broadcast_core::error::LimitExceeded` (`what` is the bound name) instead of `{ limit: XmlLimit, max }`.
