@@ -81,7 +81,10 @@ pub struct FieldValue<const BITS: u32>(u8);
 impl<const BITS: u32> FieldValue<BITS> {
     /// Mask of the field's `BITS` bits.
     pub const MASK: u8 = {
-        assert!(BITS >= 1 && BITS <= u8::BITS, "FieldValue is 1..=8 bits wide");
+        assert!(
+            BITS >= 1 && BITS <= u8::BITS,
+            "FieldValue is 1..=8 bits wide"
+        );
         u8::MAX >> (u8::BITS - BITS)
     };
 
@@ -149,10 +152,16 @@ mod tests {
             if value <= 0b111 {
                 assert_eq!(narrow.map(FieldValue::get), Ok(value));
             } else {
-                assert_eq!(narrow, Err(FieldOverflow::new("f", u64::from(value), 0b111)));
+                assert_eq!(
+                    narrow,
+                    Err(FieldOverflow::new("f", u64::from(value), 0b111))
+                );
             }
             assert_eq!(FieldValue::<3>::from_bits(value).get(), value & 0b111);
-            assert_eq!(FieldValue::<8>::try_new(value, "f").map(FieldValue::get), Ok(value));
+            assert_eq!(
+                FieldValue::<8>::try_new(value, "f").map(FieldValue::get),
+                Ok(value)
+            );
         }
     }
 

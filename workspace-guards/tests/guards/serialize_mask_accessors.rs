@@ -34,7 +34,10 @@ fn bindings(pattern: &str) -> Vec<String> {
         let inner = rest[open + 1..open + close].trim().trim_start_matches('*');
         if !inner.is_empty()
             && inner.chars().all(is_ident_char)
-            && inner.chars().next().is_some_and(|c| c.is_lowercase() || c == '_')
+            && inner
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_lowercase() || c == '_')
         {
             out.push(inner.to_string());
         }

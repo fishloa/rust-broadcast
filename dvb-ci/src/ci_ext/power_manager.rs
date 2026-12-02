@@ -186,8 +186,8 @@ impl Serialize for ActivationStateChangeRequest {
             buf,
         )?;
         // reserved(4), activation_state(4).
-        buf[pos] = ((self.reserved.get() << RESERVED_NIBBLE_SHIFT) as u8)
-            | self.activation_state.to_u8();
+        buf[pos] =
+            ((self.reserved.get() << RESERVED_NIBBLE_SHIFT) as u8) | self.activation_state.to_u8();
         Ok(pos + REQUEST_BODY)
     }
 }

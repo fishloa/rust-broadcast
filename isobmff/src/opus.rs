@@ -200,9 +200,9 @@ impl<'a> Parse<'a> for OpusSpecificBox {
             None
         };
         let defined_len = DOPS_FIXED_LEN
-            + channel_mapping.as_ref().map_or(0, |m| {
-                CHANNEL_MAPPING_TABLE_LEN + m.channel_mapping.len()
-            });
+            + channel_mapping
+                .as_ref()
+                .map_or(0, |m| CHANNEL_MAPPING_TABLE_LEN + m.channel_mapping.len());
         Ok(Self {
             version,
             output_channel_count,

@@ -1694,11 +1694,7 @@ mod tests {
             (ChannelConfiguration::Ch5, "5 channels", "5 channels"),
             (ChannelConfiguration::Ch5_1, "5.1 surround", "5.1 surround"),
             (ChannelConfiguration::Ch7_1, "7.1 surround", "7.1 surround"),
-            (
-                ChannelConfiguration::from(9),
-                "reserved",
-                "reserved(0x09)",
-            ),
+            (ChannelConfiguration::from(9), "reserved", "reserved(0x09)"),
         ];
         for &(value, name, display) in cases {
             assert_eq!(value.name(), name, "{value:?}");

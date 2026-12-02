@@ -135,5 +135,8 @@ fn the_scrambling_control_label_and_display_agree() {
     assert_eq!(ScramblingControl::NotScrambled.name(), "not_scrambled");
     assert_eq!(ScramblingControl::NotScrambled.to_string(), "not_scrambled");
     assert_eq!(ScramblingControl::from_bits(2).name(), "reserved");
-    assert_eq!(ScramblingControl::from_bits(2).to_string(), "reserved(0x02)");
+    assert_eq!(
+        ScramblingControl::from_bits(2).to_string(),
+        "reserved(0x02)"
+    );
 }

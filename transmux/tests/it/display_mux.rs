@@ -121,9 +121,7 @@ fn sar_64_45_writes_pasp() {
         TrackId::new(1),
         timescale(90000),
         CodecConfig::Avc {
-            config: isobmff::AVCConfigurationBox {
-                config: avc_config(),
-            },
+            config: isobmff::AVCConfigurationBox::new(avc_config()),
             width: 720,
             height: 576,
         },
@@ -142,9 +140,7 @@ fn sar_16_11_writes_pasp() {
         TrackId::new(1),
         timescale(90000),
         CodecConfig::Avc {
-            config: isobmff::AVCConfigurationBox {
-                config: avc_config(),
-            },
+            config: isobmff::AVCConfigurationBox::new(avc_config()),
             width: 720,
             height: 576,
         },
@@ -162,9 +158,7 @@ fn sar_1_1_writes_no_pasp() {
         TrackId::new(1),
         timescale(90000),
         CodecConfig::Avc {
-            config: isobmff::AVCConfigurationBox {
-                config: avc_config(),
-            },
+            config: isobmff::AVCConfigurationBox::new(avc_config()),
             width: 720,
             height: 576,
         },
@@ -182,9 +176,7 @@ fn sar_unspecified_writes_no_pasp() {
         TrackId::new(1),
         timescale(90000),
         CodecConfig::Avc {
-            config: isobmff::AVCConfigurationBox {
-                config: avc_config(),
-            },
+            config: isobmff::AVCConfigurationBox::new(avc_config()),
             width: 720,
             height: 576,
         },
@@ -207,9 +199,7 @@ fn colour_5_5_5_limited_writes_colr() {
         TrackId::new(1),
         timescale(90000),
         CodecConfig::Avc {
-            config: isobmff::AVCConfigurationBox {
-                config: avc_config(),
-            },
+            config: isobmff::AVCConfigurationBox::new(avc_config()),
             width: 720,
             height: 576,
         },
@@ -233,9 +223,7 @@ fn colour_bt709_full_range_writes_colr() {
         TrackId::new(1),
         timescale(90000),
         CodecConfig::Avc {
-            config: isobmff::AVCConfigurationBox {
-                config: avc_config(),
-            },
+            config: isobmff::AVCConfigurationBox::new(avc_config()),
             width: 720,
             height: 576,
         },
@@ -266,9 +254,7 @@ fn colr_writes_primaries_transfer_matrix_in_order() {
         TrackId::new(1),
         timescale(90000),
         CodecConfig::Avc {
-            config: isobmff::AVCConfigurationBox {
-                config: avc_config(),
-            },
+            config: isobmff::AVCConfigurationBox::new(avc_config()),
             width: 720,
             height: 576,
         },
@@ -292,9 +278,7 @@ fn colr_writes_primaries_transfer_matrix_in_order() {
         TrackId::new(1),
         timescale(90000),
         CodecConfig::Avc {
-            config: isobmff::AVCConfigurationBox {
-                config: avc_config(),
-            },
+            config: isobmff::AVCConfigurationBox::new(avc_config()),
             width: 720,
             height: 576,
         },
@@ -315,9 +299,7 @@ fn video_signal_present_colour_none_writes_no_colr() {
         TrackId::new(1),
         timescale(90000),
         CodecConfig::Avc {
-            config: isobmff::AVCConfigurationBox {
-                config: avc_config(),
-            },
+            config: isobmff::AVCConfigurationBox::new(avc_config()),
             width: 720,
             height: 576,
         },
@@ -334,9 +316,7 @@ fn no_display_writes_neither() {
         TrackId::new(1),
         timescale(90000),
         CodecConfig::Avc {
-            config: isobmff::AVCConfigurationBox {
-                config: avc_config(),
-            },
+            config: isobmff::AVCConfigurationBox::new(avc_config()),
             width: 720,
             height: 576,
         },
@@ -360,9 +340,7 @@ fn neither_is_byte_identical_to_display_none() {
         TrackId::new(1),
         timescale(90000),
         CodecConfig::Avc {
-            config: isobmff::AVCConfigurationBox {
-                config: avc_config(),
-            },
+            config: isobmff::AVCConfigurationBox::new(avc_config()),
             width: 720,
             height: 576,
         },
@@ -374,9 +352,7 @@ fn neither_is_byte_identical_to_display_none() {
         TrackId::new(1),
         timescale(90000),
         CodecConfig::Avc {
-            config: isobmff::AVCConfigurationBox {
-                config: avc_config(),
-            },
+            config: isobmff::AVCConfigurationBox::new(avc_config()),
             width: 720,
             height: 576,
         },
@@ -404,9 +380,7 @@ fn order_pasp_then_colr_after_config() {
         TrackId::new(1),
         timescale(90000),
         CodecConfig::Avc {
-            config: isobmff::AVCConfigurationBox {
-                config: avc_config(),
-            },
+            config: isobmff::AVCConfigurationBox::new(avc_config()),
             width: 720,
             height: 576,
         },

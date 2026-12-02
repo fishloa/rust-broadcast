@@ -13,6 +13,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Breaking
 
+- `Ac3SyncframeInfo::into_dac3` and `DtsCoreFrameInfo::into_ddts` build the boxes with the new `isobmff` fields left empty (#4630).
 - `AudioObjectType::Reserved`, `SamplingFrequencyIndex::Reserved` and `ChannelConfiguration::Reserved` carry a `broadcast_core::reserved::FieldValue` (5, 4 and 4 bits) instead of a `u8`: an out-of-range value is refused when the arm is built and `raw` no longer masks one into a different value. Build the arm with `From<u8>` (#4632).
 
 - `AccessUnitSplitter::new(codec, max_open_nal_bytes)` takes the bound a still-open NAL or assembled access unit may reach; the unlimited `new(codec)` is gone and `with_max_open_nal_bytes` is deleted (it is `new`).

@@ -575,21 +575,19 @@ mod tests {
         use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
         use isobmff::nalu_types::AvcSps;
         let config = CodecConfig::Avc {
-            config: AVCConfigurationBox {
-                config: AVCDecoderConfigurationRecord {
-                    configuration_version: 1,
-                    profile_indication: 0x42,
-                    profile_compatibility: 0,
-                    level_indication: 0x1F,
-                    length_size_minus_one: 3,
-                    sps: vec![AvcSps::new(vec![0x67, 0x42]); 32],
-                    pps: vec![],
-                    chroma_format: None,
-                    bit_depth_luma_minus8: None,
-                    bit_depth_chroma_minus8: None,
-                    sps_ext: vec![],
-                },
-            },
+            config: AVCConfigurationBox::new(AVCDecoderConfigurationRecord {
+                configuration_version: 1,
+                profile_indication: 0x42,
+                profile_compatibility: 0,
+                level_indication: 0x1F,
+                length_size_minus_one: 3,
+                sps: vec![AvcSps::new(vec![0x67, 0x42]); 32],
+                pps: vec![],
+                chroma_format: None,
+                bit_depth_luma_minus8: None,
+                bit_depth_chroma_minus8: None,
+                sps_ext: vec![],
+            }),
             width: 640,
             height: 480,
         };
