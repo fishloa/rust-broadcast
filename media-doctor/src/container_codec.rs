@@ -336,7 +336,10 @@ fn check_sample_framing(
     let Some(length_size) = nal_length_size(&spec.config) else {
         return false;
     };
-    if iter_length_prefixed_nals_with(&sample.data, length_size).is_err() {
+    if !spec.is_protected()
+        && sample.protection.is_none()
+        && iter_length_prefixed_nals_with(&sample.data, length_size).is_err()
+    {
         let track_id = spec.track_id;
         report.push(Finding::new(
             Severity::Error,

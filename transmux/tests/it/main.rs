@@ -184,6 +184,7 @@ mod progressive_demux;
 mod progressive_plan;
 #[path = "support/progressive.rs"]
 mod progressive_support;
+mod protected_syntax;
 #[cfg(feature = "ps")]
 mod ps_demux;
 #[cfg(feature = "ps")]

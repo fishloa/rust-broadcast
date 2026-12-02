@@ -547,6 +547,12 @@ impl Stage for CencEncryptStage {
     fn feed(&mut self, input: Self::In<'_>, _now: Instant) -> Result<()> {
         match input {
             MuxInput::Track(mut spec) => {
+                if let Some(unrecognised) = &spec.unrecognised_protection {
+                    return Err(Error::UnrecognisedProtectionScheme {
+                        track: spec.track_id,
+                        scheme_type: unrecognised.scheme_type,
+                    });
+                }
                 let nal = nal_codec_for(&spec.config);
                 spec.protection = Some(TrackProtection::new(
                     self.cfg.scheme,

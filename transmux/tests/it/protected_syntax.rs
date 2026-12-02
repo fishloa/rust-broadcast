@@ -1,0 +1,452 @@
+//! Issue #4599 — nothing reads in-sample syntax from a protected sample.
+//!
+//! A protected sample can hold ciphertext where a slice header sits: content
+//! protected under the 2012 edition of ISO/IEC 23001-7 encrypts slice headers,
+//! and a full-sample scheme encrypts every byte. A fact parsed from those
+//! bytes is garbage that looks like a fact, so before decryption each reader
+//! reports unknown, or takes the container's own statement (the sync-sample
+//! table), and after decryption the facts equal the clear original's.
+//!
+//! Inputs: the committed clear `fixtures/ts/h264/interlaced.ts` and
+//! `fixtures/ts/hevc/main.ts`, encrypted by this crate's own encryptor with a
+//! NAL-aware subsample map (everything after each NAL header is ciphertext,
+//! slice headers included) and with a full-sample map; the real ffmpeg
+//! `fixtures/mp4/cenc.mp4`; and MPEG's file-format conformance files
+//! (`cens`, `cbc1`), read in place through `test_fixtures::conformance`.
+//!
+//! The unrecognised-scheme tests patch the `schm` four-CC of a real file, so
+//! the box layout stays the file's own.
+#![cfg(all(feature = "std", feature = "cenc"))]
+
+use broadcast_bitstream::annexb::NAL_LENGTH_SIZE;
+use broadcast_bitstream::nal::NalCodec;
+use broadcast_core::cenc::CencScheme;
+use test_harness::collect::{
+    CollectMode, Collected as Media, CollectedSelectExt, media_from_mp4, media_from_ts,
+};
+use transmux::cenc_decrypt::{CencDecryptStage, KeyMap};
+use transmux::cenc_segment::{carry_unrecognised_protection, protect_init_segment};
+use transmux::{
+    CencEncryptStage, CodecConfig, EncryptConfig, Error, Sample, SubsamplePolicy,
+    video_picture_facts,
+};
+
+const KID: [u8; 16] = [
+    0xa7, 0xe6, 0x1c, 0x37, 0x3e, 0x21, 0x90, 0x33, 0xc2, 0x10, 0x91, 0xfa, 0x60, 0x7b, 0xf3, 0xb8,
+];
+const KEY: [u8; 16] = [
+    0x76, 0xa6, 0xc6, 0x5c, 0x5e, 0xa7, 0x62, 0x04, 0x6b, 0xd7, 0x49, 0xa2, 0xe6, 0x32, 0xcc, 0xbb,
+];
+const CONFORMANCE_DIR: &str = "data/file_features/under_consideration/cenc";
+const CONFORMANCE_KID: [u8; 16] = [
+    0x27, 0x99, 0x26, 0x49, 0x6a, 0x7f, 0x5d, 0x25, 0xda, 0x69, 0xf2, 0xb3, 0xb2, 0x79, 0x9a, 0x7f,
+];
+const CONFORMANCE_KEY: [u8; 16] = [
+    0x55, 0x44, 0x69, 0x4d, 0x47, 0x47, 0x33, 0x26, 0x62, 0x26, 0x65, 0x66, 0x5a, 0x39, 0x6b, 0x36,
+];
+const SCHM: &[u8; 4] = b"schm";
+const SCHM_SCHEME_TYPE_OFFSET: usize = 8;
+
+fn video_only(rel: &str) -> Media {
+    let ts = std::fs::read(test_fixtures::path(rel)).expect("fixture");
+    media_from_ts(&ts)
+        .expect("demux")
+        .select_tracks_by(|t| {
+            matches!(
+                t.spec.config,
+                CodecConfig::Avc { .. } | CodecConfig::Hevc { .. }
+            )
+        })
+        .expect("a video track")
+}
+
+fn codec_of(media: &Media) -> NalCodec {
+    match media.tracks[0].spec.config {
+        CodecConfig::Avc { .. } => NalCodec::Avc,
+        _ => NalCodec::Hevc,
+    }
+}
+
+fn encrypt(media: &Media, scheme: CencScheme, policy: SubsamplePolicy) -> Media {
+    let mut stage =
+        CencEncryptStage::new(KEY, EncryptConfig::new(scheme, KID, policy)).expect("encryptor");
+    crate::cenc_support::run(&mut stage, media).expect("encrypt")
+}
+
+fn decrypt(media: &Media, keys: KeyMap) -> Result<Media, Error> {
+    let mut stage = CencDecryptStage::new(keys, test_harness::isobmff_limits().max_need_bytes());
+    crate::cenc_support::run(&mut stage, media)
+}
+
+fn keys() -> KeyMap {
+    KeyMap::new().with_key(KID, KEY)
+}
+
+fn through_cmaf(media: &Media) -> Media {
+    let raw = crate::cmaf::package(media).expect("CmafMuxStage output");
+    let protection = media.tracks[0]
+        .spec
+        .protection
+        .as_ref()
+        .expect("protected track");
+    let bytes = protect_init_segment(
+        &raw,
+        media.tracks[0].spec.track_id,
+        protection,
+        &test_harness::isobmff_limits(),
+    )
+    .expect("sinf");
+    media_from_mp4(&bytes, CollectMode::Seekable).expect("demux repackaged")
+}
+
+fn assert_no_fact_from_ciphertext(
+    facts: Option<broadcast_bitstream::interlace::PictureFacts>,
+    who: &str,
+) {
+    if let Some(facts) = facts {
+        assert!(
+            facts.pic_struct().is_none()
+                && facts.bottom_field_first().is_none()
+                && facts.source_scan_type().is_none()
+                && !facts.field_pic(),
+            "{who}: {facts:?} states what only ciphertext could"
+        );
+    }
+}
+
+fn clear_facts(media: &Media) -> Vec<Option<broadcast_bitstream::interlace::PictureFacts>> {
+    let track = &media.tracks[0];
+    track
+        .samples
+        .iter()
+        .map(|s| video_picture_facts(&track.spec.config, s))
+        .collect()
+}
+
+const CASES: [&str; 2] = ["ts/h264/interlaced.ts", "ts/hevc/main.ts"];
+
+fn policies() -> [(CencScheme, SubsamplePolicy); 3] {
+    [
+        (CencScheme::Cenc, SubsamplePolicy::Video),
+        (CencScheme::Cbcs, SubsamplePolicy::Video),
+        (CencScheme::Cenc, SubsamplePolicy::WholeSample),
+    ]
+}
+
+#[test]
+fn ciphertext_slice_headers_yield_no_facts_and_the_container_flag_decides_the_keyframe() {
+    for rel in CASES {
+        let clear = video_only(rel);
+        let codec = codec_of(&clear);
+        let want = clear_facts(&clear);
+        assert!(want.iter().all(Option::is_some), "{rel}: clear facts exist");
+        for (scheme, policy) in policies() {
+            let protected = encrypt(&clear, scheme, policy);
+            let track = &protected.tracks[0];
+            for (index, sample) in track.samples.iter().enumerate() {
+                let who = format!("{rel} {scheme:?} {policy:?} sample {index}");
+                assert!(sample.protection.is_some(), "{who}");
+                assert_no_fact_from_ciphertext(
+                    video_picture_facts(&track.spec.config, sample),
+                    &who,
+                );
+                let original = &clear.tracks[0].samples[index];
+                assert_eq!(
+                    sample.opens_idr(codec, NAL_LENGTH_SIZE),
+                    original.opens_idr(codec, NAL_LENGTH_SIZE),
+                    "{who}: IDR from the clear NAL headers, else the container flag"
+                );
+                if matches!(policy, SubsamplePolicy::WholeSample) {
+                    assert!(sample.readable_prefix().is_empty(), "{who}");
+                    assert!(sample.readable_nals(NAL_LENGTH_SIZE).is_none(), "{who}");
+                } else {
+                    let readable = sample.readable_nals(NAL_LENGTH_SIZE).expect(&who);
+                    assert!(readable.headers_known && !readable.complete, "{who}");
+                    assert!(
+                        readable.nals.iter().all(|nal| nal.len() <= 2),
+                        "{who}: only the NAL header is readable"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn pass_through_keeps_facts_unknown_and_decrypt_restores_the_clear_facts() {
+    for rel in CASES {
+        let clear = video_only(rel);
+        let codec = codec_of(&clear);
+        let want = clear_facts(&clear);
+        for (scheme, policy) in policies() {
+            let repackaged = through_cmaf(&encrypt(&clear, scheme, policy));
+            let track = &repackaged.tracks[0];
+            assert_eq!(track.samples.len(), clear.tracks[0].samples.len());
+            for (index, sample) in track.samples.iter().enumerate() {
+                let who = format!("{rel} {scheme:?} {policy:?} sample {index}");
+                assert_no_fact_from_ciphertext(
+                    video_picture_facts(&track.spec.config, sample),
+                    &who,
+                );
+                assert_eq!(
+                    sample.flags.is_sync, clear.tracks[0].samples[index].flags.is_sync,
+                    "{who}: the key-frame flag is the container's"
+                );
+            }
+            let decrypted = decrypt(&repackaged, keys()).expect("decrypt");
+            let track = &decrypted.tracks[0];
+            for (index, sample) in track.samples.iter().enumerate() {
+                let who = format!("{rel} {scheme:?} {policy:?} sample {index}");
+                let original = &clear.tracks[0].samples[index];
+                assert!(sample.protection.is_none(), "{who}");
+                assert_eq!(sample.data, original.data, "{who}");
+                assert_eq!(
+                    video_picture_facts(&track.spec.config, sample),
+                    want[index],
+                    "{who}"
+                );
+                assert_eq!(
+                    sample.opens_idr(codec, NAL_LENGTH_SIZE),
+                    original.opens_idr(codec, NAL_LENGTH_SIZE),
+                    "{who}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_map_that_leaves_the_slice_header_clear_lets_it_be_read() {
+    let clear = video_only("ts/h264/interlaced.ts");
+    let want = clear_facts(&clear);
+    let track = &clear.tracks[0];
+    for (index, original) in track.samples.iter().enumerate() {
+        let mut sample: Sample = original.clone();
+        let len = u16::try_from(sample.data.len()).expect("small sample");
+        let mut protection = transmux::ir::SampleProtection {
+            iv: bytes::Bytes::new(),
+            subsamples: vec![isobmff::cenc::SubSampleEntry {
+                bytes_of_clear_data: len,
+                bytes_of_protected_data: 0,
+            }],
+            key_group: None,
+            keyed_entry: None,
+        };
+        sample.protection = Some(std::sync::Arc::new(protection.clone()));
+        assert_eq!(
+            video_picture_facts(&track.spec.config, &sample),
+            want[index],
+            "an all-clear map is readable"
+        );
+        protection.subsamples[0].bytes_of_clear_data = 1;
+        protection.subsamples[0].bytes_of_protected_data = u32::from(len) - 1;
+        sample.protection = Some(std::sync::Arc::new(protection));
+        assert_eq!(
+            video_picture_facts(&track.spec.config, &sample),
+            None,
+            "a one-byte clear run reaches no slice header"
+        );
+    }
+}
+
+#[test]
+fn real_ffmpeg_cenc_file_decrypts_to_the_facts_of_its_clear_source() {
+    let clear = video_only("ts/h264/main.ts");
+    let want = clear_facts(&clear);
+    let bytes = std::fs::read(test_fixtures::path("mp4/cenc.mp4")).expect("fixture");
+    let protected = media_from_mp4(&bytes, CollectMode::Seekable).expect("demux");
+    let track = &protected.tracks[0];
+    for (index, sample) in track.samples.iter().enumerate() {
+        let before = video_picture_facts(&track.spec.config, sample);
+        assert!(
+            before.is_none() || before == want[index],
+            "sample {index}: a fact before decryption is the clear original's or absent"
+        );
+    }
+    let decrypted = decrypt(&protected, keys()).expect("decrypt");
+    for (index, sample) in decrypted.tracks[0].samples.iter().enumerate() {
+        assert_eq!(
+            video_picture_facts(&decrypted.tracks[0].spec.config, sample),
+            want[index],
+            "sample {index}"
+        );
+        assert_eq!(
+            sample.flags.is_sync, clear.tracks[0].samples[index].flags.is_sync,
+            "sample {index}"
+        );
+    }
+}
+
+fn conformance(name: &str) -> Option<Vec<u8>> {
+    let root = test_fixtures::conformance("transmux protected_syntax")?;
+    let path = root.join(CONFORMANCE_DIR).join(name);
+    Some(std::fs::read(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display())))
+}
+
+#[test]
+fn conformance_cenc_file_reads_no_fact_from_ciphertext() {
+    let Some(bytes) = conformance("video_cenc_128iv.mp4") else {
+        return;
+    };
+    let protected = media_from_mp4(&bytes, CollectMode::Seekable).expect("demux");
+    let track = &protected.tracks[0];
+    let decrypted = decrypt(
+        &protected,
+        KeyMap::new().with_key(CONFORMANCE_KID, CONFORMANCE_KEY),
+    )
+    .expect("decrypt");
+    for (index, sample) in track.samples.iter().enumerate() {
+        let clear_sample = &decrypted.tracks[0].samples[index];
+        let after = video_picture_facts(&decrypted.tracks[0].spec.config, clear_sample);
+        assert!(after.is_some(), "sample {index}");
+        let before = video_picture_facts(&track.spec.config, sample);
+        assert!(
+            before.is_none() || before == after,
+            "sample {index}: a fact before decryption is the clear one or absent"
+        );
+        assert_eq!(sample.flags.is_sync, clear_sample.flags.is_sync);
+    }
+}
+
+fn patch_scheme(bytes: &[u8], four_cc: &[u8; 4]) -> Vec<u8> {
+    let mut patched = bytes.to_vec();
+    let at = patched
+        .windows(SCHM.len())
+        .position(|window| window == SCHM)
+        .expect("a schm box");
+    let start = at + SCHM.len() + SCHM_SCHEME_TYPE_OFFSET - SCHM.len();
+    patched[start..start + 4].copy_from_slice(four_cc);
+    patched
+}
+
+fn assert_unrecognised_passes_through(bytes: &[u8], scheme_type: [u8; 4]) {
+    let media = media_from_mp4(bytes, CollectMode::Seekable).expect("demux");
+    let spec = &media.tracks[0].spec;
+    assert!(spec.protection.is_none());
+    let carried = spec
+        .unrecognised_protection
+        .as_ref()
+        .expect("an unrecognised protection is recorded");
+    assert_eq!(carried.scheme_type, scheme_type);
+
+    let raw = crate::cmaf::package(&media).expect("CmafMuxStage output");
+    let init = carry_unrecognised_protection(
+        &raw,
+        spec.track_id,
+        carried,
+        &test_harness::isobmff_limits(),
+    )
+    .expect("sinf carried");
+    assert!(
+        init.windows(carried.sinf.len())
+            .any(|window| window == carried.sinf.as_ref()),
+        "the source's sinf box is written back byte for byte"
+    );
+    let again = media_from_mp4(&init, CollectMode::Seekable).expect("demux repackaged");
+    let after = &again.tracks[0];
+    assert_eq!(after.spec.unrecognised_protection.as_ref(), Some(carried));
+    assert_eq!(after.samples.len(), media.tracks[0].samples.len());
+    for (index, (have, want)) in after
+        .samples
+        .iter()
+        .zip(&media.tracks[0].samples)
+        .enumerate()
+    {
+        assert_eq!(have.data, want.data, "sample {index} bytes");
+        assert_eq!(have.protection, want.protection, "sample {index} aux");
+        assert_eq!(have.flags, want.flags, "sample {index} flags");
+        assert_eq!(have.timing, want.timing, "sample {index} timing");
+    }
+
+    let refusal = |result: Result<Media, Error>| match result {
+        Err(Error::UnrecognisedProtectionScheme {
+            track,
+            scheme_type: refused,
+            ..
+        }) => (track, refused),
+        other => panic!("expected a typed refusal, got {:?}", other.map(|_| ())),
+    };
+    let wanted = (spec.track_id, scheme_type);
+    assert_eq!(refusal(decrypt(&media, keys())), wanted);
+    let mut encryptor = CencEncryptStage::new(
+        KEY,
+        EncryptConfig::new(CencScheme::Cenc, KID, SubsamplePolicy::Video),
+    )
+    .expect("encryptor");
+    assert_eq!(
+        refusal(crate::cenc_support::run(&mut encryptor, &media)),
+        wanted
+    );
+}
+
+#[test]
+fn unregistered_schemes_pass_through_untouched_and_are_refused_on_decrypt_and_encrypt() {
+    let Some(source) = conformance("video_cenc_128iv.mp4") else {
+        return;
+    };
+    for four_cc in [b"sve1", b"zzzz", b"cens", b"cbc1"] {
+        assert_unrecognised_passes_through(&patch_scheme(&source, four_cc), *four_cc);
+    }
+}
+
+#[test]
+fn real_cens_and_cbc1_conformance_files_pass_through_untouched() {
+    for (name, scheme) in [
+        ("video_cens_128iv.mp4", *b"cens"),
+        ("video_cens_64iv.mp4", *b"cens"),
+        ("video_cbc1.mp4", *b"cbc1"),
+    ] {
+        let Some(bytes) = conformance(name) else {
+            return;
+        };
+        assert_unrecognised_passes_through(&bytes, scheme);
+    }
+}
+
+fn element(id: &[u8], body: &[u8]) -> Vec<u8> {
+    let mut out = id.to_vec();
+    out.push(0x80 | u8::try_from(body.len()).expect("small element"));
+    out.extend_from_slice(body);
+    out
+}
+
+fn matroska_with_track_encoding(encoded: bool) -> Vec<u8> {
+    let mut entry = Vec::new();
+    entry.extend(element(&[0xD7], &[1]));
+    entry.extend(element(&[0x73, 0xC5], &[1]));
+    entry.extend(element(&[0x83], &[1]));
+    entry.extend(element(&[0x86], b"V_UNKNOWN"));
+    if encoded {
+        let encryption = element(&[0x50, 0x35], &element(&[0x47, 0xE1], &[5]));
+        let mut encoding = element(&[0x50, 0x31], &[0]);
+        encoding.extend(element(&[0x50, 0x32], &[1]));
+        encoding.extend(element(&[0x50, 0x33], &[1]));
+        encoding.extend(encryption);
+        entry.extend(element(&[0x6D, 0x80], &element(&[0x62, 0x40], &encoding)));
+    }
+    let tracks = element(&[0x16, 0x54, 0xAE, 0x6B], &element(&[0xAE], &entry));
+    let mut cluster = element(&[0xE7], &[0]);
+    cluster.extend(element(&[0xA3], &[0x81, 0, 0, 0x80, 1, 2, 3]));
+    let mut segment = tracks;
+    segment.extend(element(&[0x1F, 0x43, 0xB6, 0x75], &cluster));
+    let mut file = element(&[0x1A, 0x45, 0xDF, 0xA3], &element(&[0x42, 0x82], b"webm"));
+    file.extend(element(&[0x18, 0x53, 0x80, 0x67], &segment));
+    file
+}
+
+#[test]
+fn a_matroska_track_with_content_encryption_is_not_announced_as_clear() {
+    let clear = test_harness::collect::media_from_matroska(
+        &matroska_with_track_encoding(false),
+        CollectMode::Seekable,
+    )
+    .expect("demux");
+    assert_eq!(clear.tracks.len(), 1);
+    let encrypted = test_harness::collect::media_from_matroska(
+        &matroska_with_track_encoding(true),
+        CollectMode::Seekable,
+    )
+    .expect("demux");
+    assert!(encrypted.tracks.is_empty());
+    assert_eq!(encrypted.skipped.len(), 1);
+}

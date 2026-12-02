@@ -94,7 +94,8 @@ use crate::segmenter::{
     MediaClock, PendingBuf, PendingLimits, choose_anchor, no_sync_sample_error,
 };
 use crate::ts_mux::{TsContinuity, mux_tracks_at_continuing};
-use broadcast_bitstream::nal::{NalCodec, access_unit_is_idr};
+use broadcast_bitstream::annexb::NAL_LENGTH_SIZE;
+use broadcast_bitstream::nal::NalCodec;
 
 /// Outcome of [`StreamingTsHlsSegmenter::update_track`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -641,7 +642,7 @@ impl StreamingTsHlsSegmenter {
     fn opens_segment(&self, sample: &Sample) -> bool {
         match (self.cut_policy, self.anchor_nal_codec()) {
             (SegmentCutPolicy::IdrOnly, Some(codec)) if !self.idr_fallback_active => {
-                access_unit_is_idr(codec, &sample.data)
+                sample.opens_idr(codec, NAL_LENGTH_SIZE)
             }
             _ => sample.flags.is_sync,
         }

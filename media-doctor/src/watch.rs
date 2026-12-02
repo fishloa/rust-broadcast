@@ -87,7 +87,7 @@ use dvb_si::tables::AnyTableSection;
 use dvb_si::tables::pmt::StreamType;
 use mpeg_pes::{PesAssembler, PesPacket};
 use mpeg_ts::resync::TsResync;
-use mpeg_ts::ts::{TS_PACKET_SIZE, TsPacket};
+use mpeg_ts::ts::{ScramblingControl, TS_PACKET_SIZE, TsPacket};
 use scte35_splice::SpliceTracker;
 
 /// Caller-supplied bounds for a [`WatchState`].
@@ -580,6 +580,9 @@ impl WatchState {
             track.prev_decode = None;
         }
 
+        if ts_packet.header.scrambling != ScramblingControl::NotScrambled {
+            return;
+        }
         let Some(payload) = ts_packet.payload else {
             return;
         };

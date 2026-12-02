@@ -964,7 +964,9 @@ fn gate_opens_on(
         _ => None,
     };
     match (idr_only, codec) {
-        (true, Some(codec)) => broadcast_bitstream::access_unit_is_idr(codec, &sample.data),
+        (true, Some(codec)) => {
+            sample.opens_idr(codec, broadcast_bitstream::annexb::NAL_LENGTH_SIZE)
+        }
         _ => sample.flags.is_sync,
     }
 }

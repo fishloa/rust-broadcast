@@ -34,7 +34,7 @@ use mpeg_ts::pid::Pid;
 use crate::report::{Finding, Location, Severity};
 use crate::{Diagnostic, DiagnosticScan, PmtStreamIndex, Report};
 use mpeg_pes::{PACKET_START_CODE_PREFIX, PesPacket, StreamId};
-use mpeg_ts::ts::TsPacket;
+use mpeg_ts::ts::{ScramblingControl, TsPacket};
 
 /// Offset of `stream_id` after the `packet_start_code_prefix`.
 const PES_STREAM_ID_OFFSET: usize = 3;
@@ -125,6 +125,9 @@ impl DiagnosticScan for PtsScan {
             self.pid_states.remove(&pid);
         }
 
+        if pkt.header.scrambling != ScramblingControl::NotScrambled {
+            return;
+        }
         let payload = match pkt.payload {
             Some(p) => p,
             None => return,

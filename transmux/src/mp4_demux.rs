@@ -537,8 +537,14 @@ impl Mp4Demux {
                         .first()
                         .and_then(|entry| entry.typed.as_ref())
                         .map_or((false, Vec::new()), track_entry_inband_and_extras);
-                    let length_size = nal_length_size(&spec.config);
-                    normalise_spec_nal_length(&mut spec);
+                    let length_size = if spec.is_protected() {
+                        None
+                    } else {
+                        nal_length_size(&spec.config)
+                    };
+                    if !spec.is_protected() {
+                        normalise_spec_nal_length(&mut spec);
+                    }
                     self.tracks.push(TrackState {
                         id: info.track_id,
                         mapped: Some(Mapped {
@@ -936,17 +942,25 @@ impl Mp4Demux {
                 None
             } else {
                 let fragmented = self.reader.is_fragmented() == Some(true);
-                refine_legacy_config(&mut mapped.spec.config, &sample);
+                let readable: &[u8] = if mapped.spec.is_protected() && sample.protection.is_none() {
+                    &[]
+                } else {
+                    sample.readable_prefix()
+                };
+                refine_legacy_config(&mut mapped.spec.config, readable);
                 if mapped.spec.padding.is_none()
                     && matches!(mapped.spec.config, CodecConfig::MpegAudio { .. })
-                    && let Some(padding) = crate::media::lame_padding(&sample.data)
+                    && let Some(padding) = crate::media::lame_padding(readable)
                 {
                     mapped.spec.padding = padding;
                 }
                 if mapped.in_band && fragmented {
                     mapped.tagger = InbandDisplayTagger::new(&mapped.spec.config, &mapped.extra);
                 }
-                if fragmented && matches!(mapped.spec.config, CodecConfig::Hevc { .. }) {
+                if fragmented
+                    && !mapped.spec.is_protected()
+                    && matches!(mapped.spec.config, CodecConfig::Hevc { .. })
+                {
                     mapped.spec.hdr10plus =
                         broadcast_bitstream::Hdr10PlusMetadata::sample_carries_hdr10plus(
                             &sample.data,
@@ -962,6 +976,7 @@ impl Mp4Demux {
         }
         if let Some(state) = self.tracks.get_mut(index)
             && let Some(mapped) = state.mapped.as_mut()
+            && !mapped.spec.is_protected()
             && let Some(tagger) = mapped.tagger.as_mut()
         {
             let findings = tagger.tag(&mut sample);

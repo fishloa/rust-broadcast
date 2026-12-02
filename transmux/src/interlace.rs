@@ -15,8 +15,8 @@
 //!    `pic_struct` / `source_scan_type` of its picture timing SEI when the
 //!    stream carries one.
 //!
-//! Why a free function over `(config, sample bytes)` rather than a field on
-//! [`Sample`](crate::Sample): `Sample` is the hot, widely constructed IR
+//! Why a free function over `(config, sample)` rather than a field on
+//! [`Sample`]: `Sample` is the hot, widely constructed IR
 //! type and is shared with every demuxer and muxer; the facts need the
 //! track's parameter sets anyway, are only wanted by display-side consumers,
 //! and costing a slice-header parse per sample is not something every
@@ -27,8 +27,7 @@
 //! H.264 §7.3.2.1.1, §7.3.3, §D.1.3/D.2.3 + Table D-1, §E.1.1-E.1.2;
 //! H.265 §7.3.7, §D.2.3/D.3.3 + Table D.2, §E.2.1-E.3.1.
 
-use crate::ir::CodecConfig;
-use broadcast_bitstream::annexb::iter_length_prefixed_nals_with;
+use crate::ir::{CodecConfig, Sample};
 use broadcast_bitstream::interlace::{PictureFacts, VideoScan, avc_facts, hevc_facts};
 use broadcast_bitstream::nal::{AVC_NAL_PPS, AVC_NAL_SPS, NAL_TYPE_MASK, NalCodec, nal_unit_type};
 use broadcast_bitstream::slice_header::AvcParamSets;
@@ -93,18 +92,21 @@ pub fn video_scan(config: &CodecConfig) -> Option<VideoScan> {
 /// The coded interlace structure of one sample of an AVC/HEVC track.
 ///
 /// `sample` is the length-prefixed access unit exactly as the demuxers emit it
-/// (the prefix width comes from the config's `lengthSizeMinusOne`). Parameter
+/// (the prefix width comes from the config's `lengthSizeMinusOne`). A protected
+/// sample is read only where its subsample map leaves bytes in the clear
+/// ([`Sample::readable_nals`]): a slice header that is ciphertext yields no
+/// fact, never one parsed from the ciphertext. Parameter
 /// sets are taken from `config` and from any in-band SPS/PPS in the sample.
 /// Returns `None` for a non-AVC/HEVC config, a malformed sample, a sample with
 /// no parseable picture (e.g. an H.264 slice whose SPS/PPS is unknown), or an
 /// HEVC track whose SPS does not parse.
-pub fn video_picture_facts(config: &CodecConfig, sample: &[u8]) -> Option<PictureFacts> {
+pub fn video_picture_facts(config: &CodecConfig, sample: &Sample) -> Option<PictureFacts> {
     match config {
         CodecConfig::Avc { config, .. } => {
             let rec = &config.config;
-            let nals =
-                iter_length_prefixed_nals_with(sample, usize::from(rec.length_size_minus_one) + 1)
-                    .ok()?;
+            let nals = sample
+                .readable_nals(usize::from(rec.length_size_minus_one) + 1)?
+                .nals;
             let mut ps = AvcParamSets::new();
             for sps in &rec.sps {
                 ps.observe_nal(sps.get());
@@ -124,9 +126,9 @@ pub fn video_picture_facts(config: &CodecConfig, sample: &[u8]) -> Option<Pictur
         }
         CodecConfig::Hevc { config, .. } => {
             let rec = &config.config;
-            let nals =
-                iter_length_prefixed_nals_with(sample, usize::from(rec.length_size_minus_one) + 1)
-                    .ok()?;
+            let nals = sample
+                .readable_nals(usize::from(rec.length_size_minus_one) + 1)?
+                .nals;
             let mut sps_nal = hevc_config_sps(rec)?;
             // An in-band SPS supersedes the config's.
             for nal in &nals {
@@ -290,13 +292,13 @@ mod tests {
         }
     }
 
-    fn access_unit(nals: &[Vec<u8>]) -> Vec<u8> {
+    fn access_unit(nals: &[Vec<u8>]) -> Sample {
         let mut out = Vec::new();
         for nal in nals {
             out.extend_from_slice(&(nal.len() as u32).to_be_bytes());
             out.extend_from_slice(nal);
         }
-        out
+        Sample::timed_raw(out, 0, 0, None)
     }
 
     #[test]

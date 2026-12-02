@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The TS-HLS IDR gate decides a protected sample from its readable NAL headers or the container's sync flag, never from ciphertext (#4599).
+
 ### Breaking
 
 - `ProgramId`, `SessionId` and `SourceId` keep their numbers private: `new(n)` and `get()` replace the tuple constructor and `.0`.

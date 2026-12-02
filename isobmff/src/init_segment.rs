@@ -6840,16 +6840,6 @@ pub fn protect_sample_entry(
     scheme: broadcast_core::cenc::CencScheme,
     tenc: &crate::cenc::TrackEncryptionBox,
 ) -> Result<SampleEntryVariant> {
-    let wrapper_fourcc: [u8; BOX_TYPE_SIZE] = match sample_entry_media_kind(original) {
-        SampleEntryMediaKind::Video => *b"encv",
-        SampleEntryMediaKind::Audio => *b"enca",
-        SampleEntryMediaKind::Unsupported => {
-            return Err(Error::InvalidInput(
-                "protect_sample_entry: CENC protection is only defined for audio/video sample entries",
-            ));
-        }
-    };
-
     let original_bytes = sample_entry_bytes(original)?;
     need_in(&original_bytes, BOX_HEADER_MIN_SIZE, "sample entry")?;
     let mut original_format = [0u8; BOX_TYPE_SIZE];
@@ -6883,11 +6873,32 @@ pub fn protect_sample_entry(
     let n = sinf.serialize_into(&mut sinf_bytes)?;
     sinf_bytes.truncate(n);
 
-    let mut body =
-        Vec::with_capacity(original_bytes.len() - BOX_HEADER_MIN_SIZE + sinf_bytes.len());
-    body.extend_from_slice(crate::box_types::parse_box(&original_bytes)?.0.body);
-    body.extend_from_slice(&sinf_bytes);
+    protect_sample_entry_with_sinf(original, &sinf_bytes)
+}
 
+/// Wrap a clear sample entry as a protected `encv`/`enca` entry around a
+/// `sinf` box that is carried as given (ISO/IEC 14496-12:2026 §13.4.1): the
+/// scheme need not be one this crate implements, because the box is not
+/// interpreted, so a repackaged track states exactly the protection its source
+/// stated. `sinf` is the whole box, header included.
+pub fn protect_sample_entry_with_sinf(
+    original: &SampleEntryVariant,
+    sinf: &[u8],
+) -> Result<SampleEntryVariant> {
+    let wrapper_fourcc: [u8; BOX_TYPE_SIZE] = match sample_entry_media_kind(original) {
+        SampleEntryMediaKind::Video => *b"encv",
+        SampleEntryMediaKind::Audio => *b"enca",
+        SampleEntryMediaKind::Unsupported => {
+            return Err(Error::InvalidInput(
+                "protect_sample_entry: CENC protection is only defined for audio/video sample entries",
+            ));
+        }
+    };
+    let original_bytes = sample_entry_bytes(original)?;
+    need_in(&original_bytes, BOX_HEADER_MIN_SIZE, "sample entry")?;
+    let mut body = Vec::with_capacity(original_bytes.len() - BOX_HEADER_MIN_SIZE + sinf.len());
+    body.extend_from_slice(crate::box_types::parse_box(&original_bytes)?.0.body);
+    body.extend_from_slice(sinf);
     Ok(SampleEntryVariant::Unknown(OpaqueBox::new(
         wrapper_fourcc,
         body,
