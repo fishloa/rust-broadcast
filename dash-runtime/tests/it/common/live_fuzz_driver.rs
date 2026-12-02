@@ -211,7 +211,7 @@ pub fn run(data: &[u8], load: &dyn Fn(&str) -> Vec<u8>) -> bool {
                 }
                 match reply {
                     Answer::Body(b) => {
-                        if let Err(Error::Mpd(_)) = client.on_mpd_with(received, &b, &meta) {
+                        if let Err(Error::Mpd(_)) = client.on_mpd_with(&b, &meta, received) {
                             client.retry_mpd(received);
                         }
                     }
@@ -239,7 +239,7 @@ pub fn run(data: &[u8], load: &dyn Fn(&str) -> Vec<u8>) -> bool {
                         {
                             resp = resp.with_date(date);
                         }
-                        let _ = client.on_utc_response(received, id, &resp);
+                        let _ = client.on_utc_response(id, &resp, received);
                     }
                 }
             }
@@ -252,7 +252,7 @@ pub fn run(data: &[u8], load: &dyn Fn(&str) -> Vec<u8>) -> bool {
                 match answer(real, mode, aux, &mut tail_data, None) {
                     Answer::Fail(f) => {
                         if let Ok(FailureClass::Retry { .. }) = client.on_failure(id, f, received) {
-                            client.retry(received, id);
+                            client.retry(id, received);
                         }
                     }
                     Answer::Body(b) => deliver_resource(&mut client, received, id, &b),

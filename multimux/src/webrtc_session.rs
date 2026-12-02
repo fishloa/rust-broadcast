@@ -454,11 +454,11 @@ pub(crate) fn apply_ice_ops(
                 Err(e) => tracing::debug!(error = %e, "webrtc: trickled candidate rejected"),
             },
             IceOp::Restart(r) => match media.restart_ice(
-                now,
                 &r.local_ufrag,
                 &r.local_pwd,
                 &r.remote_ufrag,
                 &r.remote_pwd,
+                now,
             ) {
                 Ok(()) => {
                     done.restarts += 1;

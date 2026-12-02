@@ -241,9 +241,9 @@ impl DashClient {
     /// [`Error::Stopped`].
     pub fn on_utc_response(
         &mut self,
-        now: Instant,
         id: UtcId,
         response: &UtcResponse<'_>,
+        now: Instant,
     ) -> Result<()> {
         self.ensure_live()?;
         let dash = self.dash;
@@ -2009,7 +2009,7 @@ mod live_decision_tests {
         c.set_wall_clock(wall(), mono(0));
         let _ = c.poll(now);
         let meta = ResponseMeta::new(mono(0), mono(4));
-        c.on_mpd_with(now, single_period(true).as_bytes(), &meta)
+        c.on_mpd_with(single_period(true).as_bytes(), &meta, now)
             .unwrap();
         assert_eq!(
             c.live.as_ref().and_then(|l| l.fetch_utc_us),

@@ -54,7 +54,7 @@ impl Host {
                 ..
             }) = result
             {
-                self.client.retry(now, id);
+                self.client.retry(id, now);
             }
         }
     }

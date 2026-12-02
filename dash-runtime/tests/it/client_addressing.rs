@@ -48,7 +48,7 @@ fn a_segment_address_error_after_the_initial_plan_drops_the_track() {
     };
     assert_eq!(url.as_str(), DOC);
     let meta = ResponseMeta::at(now(0));
-    client.on_mpd_with(now(0), mpd.as_bytes(), &meta).unwrap();
+    client.on_mpd_with(mpd.as_bytes(), &meta, now(0)).unwrap();
 
     let mut dropped = false;
     let mut fatal = false;
@@ -109,7 +109,7 @@ fn an_init_lookup_plan_error_drops_the_track() {
     };
     assert_eq!(url.as_str(), DOC);
     let meta = ResponseMeta::at(now(0));
-    client.on_mpd_with(now(0), mpd.as_bytes(), &meta).unwrap();
+    client.on_mpd_with(mpd.as_bytes(), &meta, now(0)).unwrap();
 
     let mut dropped = false;
     let mut fatal = false;

@@ -29,7 +29,7 @@ fn bearer_preemptive() {
     )
     .unwrap();
     session
-        .set_credentials(ts(0), Credentials::bearer("secret-token"))
+        .set_credentials(Credentials::bearer("secret-token"), ts(0))
         .unwrap();
     match session.poll(ts(0)).unwrap() {
         Action::HttpRequest { headers, .. } => {
@@ -57,11 +57,11 @@ fn explicit_basic_is_sent_on_the_first_request_only_when_preemptive_basic_is_on(
         .unwrap();
         session
             .set_credentials(
-                ts(0),
                 Credentials::Basic {
                     username: "user".to_string(),
                     password: "pass".to_string(),
                 },
+                ts(0),
             )
             .unwrap();
         let Some(Action::HttpRequest { headers, .. }) = session.poll(ts(0)) else {
@@ -141,7 +141,7 @@ fn basic_401_replay_then_200() {
     )
     .unwrap();
     session
-        .set_credentials(ts(0), Credentials::new("user", "pass"))
+        .set_credentials(Credentials::new("user", "pass"), ts(0))
         .unwrap();
     let conn1 = match session.poll(ts(0)).unwrap() {
         Action::HttpRequest { conn, headers, .. } => {
@@ -198,7 +198,7 @@ fn digest_401_replay_then_200() {
     )
     .unwrap();
     session
-        .set_credentials(ts(0), Credentials::new("user", "pass"))
+        .set_credentials(Credentials::new("user", "pass"), ts(0))
         .unwrap();
     let conn1 = match session.poll(ts(0)).unwrap() {
         Action::HttpRequest { conn, .. } => conn,
@@ -241,7 +241,7 @@ fn basic_digest_preemptive_after_replay() {
     )
     .unwrap();
     session
-        .set_credentials(ts(0), Credentials::new("user", "pass"))
+        .set_credentials(Credentials::new("user", "pass"), ts(0))
         .unwrap();
     let conn1 = match session.poll(ts(0)).unwrap() {
         Action::HttpRequest { conn, .. } => conn,
@@ -293,7 +293,7 @@ fn digest_stale_rechallenge_replays() {
     )
     .unwrap();
     session
-        .set_credentials(ts(0), Credentials::new("user", "pass"))
+        .set_credentials(Credentials::new("user", "pass"), ts(0))
         .unwrap();
     let conn1 = match session.poll(ts(0)).unwrap() {
         Action::HttpRequest { conn, .. } => conn,
@@ -441,7 +441,7 @@ fn auth_rejected_after_bad_credentials() {
     )
     .unwrap();
     session
-        .set_credentials(ts(0), Credentials::new("user", "pass"))
+        .set_credentials(Credentials::new("user", "pass"), ts(0))
         .unwrap();
     let conn1 = match session.poll(ts(0)).unwrap() {
         Action::HttpRequest { conn, .. } => conn,
@@ -505,7 +505,7 @@ fn set_credentials_while_waiting_reopens() {
     // consume close
     while session.poll(ts(0)).is_some() {}
     session
-        .set_credentials(ts(0), Credentials::bearer("t"))
+        .set_credentials(Credentials::bearer("t"), ts(0))
         .unwrap();
     let mut saw_http = false;
     while let Some(a) = session.poll(ts(0)) {
@@ -540,7 +540,7 @@ fn set_credentials_while_streaming_stored_not_interrupt() {
         ts(0),
     );
     session
-        .set_credentials(ts(0), Credentials::bearer("new-token"))
+        .set_credentials(Credentials::bearer("new-token"), ts(0))
         .unwrap();
     let mut saw_close = false;
     let mut saw_request = false;
@@ -628,7 +628,7 @@ fn debug_does_not_contain_secret() {
     )
     .unwrap();
     session
-        .set_credentials(ts(0), Credentials::bearer("supersecret-token"))
+        .set_credentials(Credentials::bearer("supersecret-token"), ts(0))
         .unwrap();
     let dbg = format!("{:?}", session);
     assert!(!dbg.contains("supersecret-token"));
@@ -686,7 +686,7 @@ fn challenged_session(challenge: &str) -> Session {
 fn basic_first_request_after_set_credentials_is_already_authorized() {
     let mut session = challenged_session("Basic realm=\"tv\"");
     session
-        .set_credentials(ts(0), Credentials::new("user", "pass"))
+        .set_credentials(Credentials::new("user", "pass"), ts(0))
         .unwrap();
     let (_, headers) = first_request_headers(&mut session, 1);
     assert_eq!(authorization(&headers), Some("Basic dXNlcjpwYXNz"));
@@ -696,7 +696,7 @@ fn basic_first_request_after_set_credentials_is_already_authorized() {
 fn digest_first_request_after_set_credentials_is_already_authorized() {
     let mut session = challenged_session("Digest realm=\"tv\", nonce=\"abc123\", qop=\"auth\"");
     session
-        .set_credentials(ts(0), Credentials::new("user", "pass"))
+        .set_credentials(Credentials::new("user", "pass"), ts(0))
         .unwrap();
     let (_, headers) = first_request_headers(&mut session, 1);
     let auth = authorization(&headers).expect("Authorization on the first request");
@@ -710,7 +710,7 @@ fn digest_first_request_after_set_credentials_is_already_authorized() {
 fn reconnect_after_credentials_arrive_stays_preemptive() {
     let mut session = challenged_session("Basic realm=\"tv\"");
     session
-        .set_credentials(ts(0), Credentials::new("user", "pass"))
+        .set_credentials(Credentials::new("user", "pass"), ts(0))
         .unwrap();
     let (conn, headers) = first_request_headers(&mut session, 1);
     assert!(authorization(&headers).is_some());
@@ -729,7 +729,7 @@ fn reconnect_after_credentials_arrive_stays_preemptive() {
 fn bearer_credentials_after_challenge_still_preemptive() {
     let mut session = challenged_session("Bearer realm=\"tv\"");
     session
-        .set_credentials(ts(0), Credentials::bearer("tok"))
+        .set_credentials(Credentials::bearer("tok"), ts(0))
         .unwrap();
     let (_, headers) = first_request_headers(&mut session, 1);
     assert_eq!(authorization(&headers), Some("Bearer tok"));
@@ -739,7 +739,7 @@ fn bearer_credentials_after_challenge_still_preemptive() {
 fn rejected_credentials_then_new_ones_use_the_new_challenge_state() {
     let mut session = challenged_session("Basic realm=\"tv\"");
     session
-        .set_credentials(ts(0), Credentials::new("user", "wrong"))
+        .set_credentials(Credentials::new("user", "wrong"), ts(0))
         .unwrap();
     let (conn, headers) = first_request_headers(&mut session, 1);
     assert!(authorization(&headers).is_some());
@@ -758,7 +758,7 @@ fn rejected_credentials_then_new_ones_use_the_new_challenge_state() {
     }
     assert!(rejected);
     session
-        .set_credentials(ts(0), Credentials::new("user", "right"))
+        .set_credentials(Credentials::new("user", "right"), ts(0))
         .unwrap();
     let (_, again) = first_request_headers(&mut session, 2);
     assert_eq!(authorization(&again), Some("Basic dXNlcjpyaWdodA=="));
@@ -788,7 +788,7 @@ fn set_credentials_after_a_dropped_connection_resumes_from_the_instant_the_call_
     // The auth wait freezes the source; the resume below reconnects from `late`, not from the
     // instant the wait froze at.
     session
-        .set_credentials(ts(late), Credentials::bearer("secret-token"))
+        .set_credentials(Credentials::bearer("secret-token"), ts(late))
         .unwrap();
     let resumed = drain_at(&mut session, late);
     assert!(
@@ -825,7 +825,7 @@ fn hls_replays_a_401_with_basic_credentials_at_once() {
     let challenge = crate::support::headers(&[("WWW-Authenticate", "Basic realm=\"tv\"")]);
     let mut h = Host::new(TS_PLAYLIST_URL, hls_config());
     h.session
-        .set_credentials(ts(0), Credentials::new("user", "pass"))
+        .set_credentials(Credentials::new("user", "pass"), ts(0))
         .unwrap();
     h.route(
         TS_PLAYLIST_URL,
@@ -873,10 +873,10 @@ fn set_credentials_refuses_a_bearer_token_with_control_characters() {
         .unwrap();
         let error = session
             .set_credentials(
-                ts(0),
                 Credentials::Bearer {
                     token: token.into(),
                 },
+                ts(0),
             )
             .unwrap_err();
         assert!(
@@ -891,6 +891,6 @@ fn set_credentials_refuses_a_bearer_token_with_control_characters() {
     )
     .unwrap();
     session
-        .set_credentials(ts(0), Credentials::bearer("plain-token"))
+        .set_credentials(Credentials::bearer("plain-token"), ts(0))
         .unwrap();
 }

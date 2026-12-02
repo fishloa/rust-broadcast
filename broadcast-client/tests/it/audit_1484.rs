@@ -61,7 +61,7 @@ fn action_debug_prints_header_names_never_values() {
     };
     let mut session = open(TS_URL, config);
     session
-        .set_credentials(ts(0), Credentials::bearer(BEARER_SECRET))
+        .set_credentials(Credentials::bearer(BEARER_SECRET), ts(0))
         .ok();
     let action = session.poll(ts(0)).expect("request");
     let dbg = format!("{action:?}");
@@ -79,7 +79,7 @@ fn action_debug_hides_basic_authorization_after_challenge() {
     let mut session = open(TS_URL, test_harness::client::config());
     let first = one(&mut session, 0);
     session
-        .set_credentials(ts(0), Credentials::new("user", "pass"))
+        .set_credentials(Credentials::new("user", "pass"), ts(0))
         .ok();
     respond(
         &mut session,
@@ -221,7 +221,7 @@ fn close_drops_queued_requests_and_closes_each_conn_once() {
 fn stale_rechallenge_is_replayed_at_most_once_then_rejected() {
     let mut session = open(TS_URL, test_harness::client::config());
     session
-        .set_credentials(ts(0), Credentials::new("user", "pass"))
+        .set_credentials(Credentials::new("user", "pass"), ts(0))
         .ok();
     let mut sent = 0usize;
     let mut pending = requests(&mut session, 0);
@@ -437,7 +437,7 @@ fn reconnect_reopens_the_original_url_not_the_redirect_target() {
 fn authenticated_replay_after_redirect_targets_the_redirected_url() {
     let mut session = open(TS_URL, test_harness::client::config());
     session
-        .set_credentials(ts(0), Credentials::new("user", "pass"))
+        .set_credentials(Credentials::new("user", "pass"), ts(0))
         .ok();
     let first = one(&mut session, 0);
     respond(
@@ -464,7 +464,7 @@ fn authenticated_replay_after_redirect_targets_the_redirected_url() {
 #[test]
 fn invalid_bearer_token_never_reaches_a_header() {
     let mut session = open(TS_URL, test_harness::client::config());
-    let result = session.set_credentials(ts(0), Credentials::bearer("tok\r\nX-Evil: 1"));
+    let result = session.set_credentials(Credentials::bearer("tok\r\nX-Evil: 1"), ts(0));
     let actions = drain(&mut session, 0);
     for a in &actions {
         if let Action::HttpRequest { headers, .. } = a {
@@ -483,12 +483,12 @@ fn invalid_bearer_token_never_reaches_a_header() {
 #[test]
 fn control_characters_in_basic_credentials_are_rejected() {
     let mut session = open(TS_URL, test_harness::client::config());
-    let result = session.set_credentials(ts(0), Credentials::new("us\ner", "pass"));
+    let result = session.set_credentials(Credentials::new("us\ner", "pass"), ts(0));
     assert!(
         matches!(result, Err(broadcast_client::Error::InvalidCredentials)),
         "{result:?}"
     );
-    let ok = session.set_credentials(ts(0), Credentials::new("user", "pass"));
+    let ok = session.set_credentials(Credentials::new("user", "pass"), ts(0));
     assert!(ok.is_ok());
 }
 
@@ -615,7 +615,7 @@ fn credential_wait_freezes_timers_and_resume_restarts_the_start_timer() {
     assert!(events(&mut session).is_empty());
 
     session
-        .set_credentials(ts(0), Credentials::bearer("tok"))
+        .set_credentials(Credentials::bearer("tok"), ts(0))
         .unwrap();
     let mut wakes = BTreeSet::new();
     let actions = tracked_wakes(&mut session, late, &mut wakes);

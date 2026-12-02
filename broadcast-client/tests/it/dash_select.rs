@@ -308,7 +308,7 @@ fn an_unknown_variant_is_an_error_and_nothing_is_known_before_the_manifest() {
         Err(Error::NoSuchVariant(0))
     ));
     assert!(matches!(
-        early.select_audio_rendition(ts(0), Some(0)),
+        early.select_audio_rendition(Some(0), ts(0)),
         Err(Error::NoSuchRendition)
     ));
     let mut sim = sim_for(
@@ -449,7 +449,7 @@ fn select_audio_rendition_switches_the_audio_set_mid_stream() {
     );
     run_until(&mut sim, |s| samples_of(s, 2) > 0);
     sim.session
-        .select_audio_rendition(ts(sim.world.mono()), Some(1))
+        .select_audio_rendition(Some(1), ts(sim.world.mono()))
         .unwrap();
     sim.run_to_terminal(60 * SEC);
     assert!(sim.ended(), "{:?}", sim.errors());
@@ -476,7 +476,7 @@ fn select_audio_rendition_switches_the_audio_set_mid_stream() {
     );
     assert!(matches!(
         sim.session
-            .select_audio_rendition(ts(sim.world.mono()), Some(2)),
+            .select_audio_rendition(Some(2), ts(sim.world.mono())),
         Err(Error::NoSuchRendition)
     ));
 }
@@ -491,7 +491,7 @@ fn audio_can_be_stopped_and_started_again() {
     );
     run_until(&mut sim, |s| samples_of(s, 2) > 0);
     sim.session
-        .select_audio_rendition(ts(sim.world.mono()), None)
+        .select_audio_rendition(None, ts(sim.world.mono()))
         .unwrap();
     let stop_at = sim.events.len();
     let log_at_stop = sim.log.len();
@@ -543,7 +543,7 @@ fn auto_select_audio_off_plays_video_only_until_a_rendition_is_chosen() {
     run_until(&mut sim, |s| samples_of(s, 1) > 0);
     assert!(audio_events(&sim).iter().all(|a| a.0.is_none()));
     sim.session
-        .select_audio_rendition(ts(sim.world.mono()), Some(1))
+        .select_audio_rendition(Some(1), ts(sim.world.mono()))
         .unwrap();
     sim.run_to_terminal(60 * SEC);
     assert!(sim.ended(), "{:?}", sim.errors());
@@ -561,7 +561,7 @@ fn a_ts_over_http_session_has_no_variants_or_renditions() {
     .unwrap();
     assert!(matches!(s.select_variant(0, ts(0)), Err(Error::NotHls)));
     assert!(matches!(
-        s.select_audio_rendition(ts(0), None),
+        s.select_audio_rendition(None, ts(0)),
         Err(Error::NotHls)
     ));
 }
@@ -600,7 +600,7 @@ fn a_manual_audio_choice_survives_a_period_change_by_name_and_language() {
     let mut sim = sim_for(RESTART, text, one_at_a_time(), alias_restart);
     run_until(&mut sim, |s| samples_of(s, 2) > 0);
     sim.session
-        .select_audio_rendition(ts(sim.world.mono()), Some(1))
+        .select_audio_rendition(Some(1), ts(sim.world.mono()))
         .unwrap();
     sim.run_to_terminal(120 * SEC);
     assert!(sim.ended(), "{:?}", sim.errors());

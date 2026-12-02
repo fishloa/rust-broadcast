@@ -751,7 +751,7 @@ impl DashSource {
         let meta = Self::meta(req, final_url.as_deref());
         match self
             .client
-            .on_mpd_with(Instant::from_micros(now), req.body.as_slice(), &meta)
+            .on_mpd_with(req.body.as_slice(), &meta, Instant::from_micros(now))
         {
             Ok(()) => {
                 self.mpd_failures.reset();
@@ -799,7 +799,7 @@ impl DashSource {
         }
         let _ = self
             .client
-            .on_utc_response(Instant::from_micros(now), id, &response);
+            .on_utc_response(id, &response, Instant::from_micros(now));
     }
 
     fn deliver_resource(&mut self, id: ResourceId, body: &[u8], now: u64) {
@@ -936,7 +936,7 @@ impl DashSource {
             .collect();
         for id in due {
             self.retries.remove(&id);
-            if !self.client.retry(Instant::from_micros(now), id) {
+            if !self.client.retry(id, Instant::from_micros(now)) {
                 self.stash.discard(&Purpose::Resource(id));
             }
         }

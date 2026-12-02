@@ -430,7 +430,7 @@ impl Sim {
         let at = Instant::from_micros(now);
         match d {
             Delivery::RetryResource(id) => {
-                self.client.retry(at, id);
+                self.client.retry(id, at);
             }
             Delivery::RetryMpd => self.client.retry_mpd(at),
             Delivery::Response {
@@ -502,7 +502,7 @@ impl Sim {
                     if let Some(f) = r.final_url.as_deref() {
                         meta = meta.with_final_url(f);
                     }
-                    if let Err(e) = self.client.on_mpd_with(at, &r.body, &meta) {
+                    if let Err(e) = self.client.on_mpd_with(&r.body, &meta, at) {
                         if matches!(e, Error::Mpd(_)) {
                             let at = self.world.elapsed_us + backoff_us(1);
                             self.push(at, Delivery::RetryMpd);
@@ -531,7 +531,7 @@ impl Sim {
                     if let Some(d) = r.date {
                         ur = ur.with_date(d);
                     }
-                    if let Err(e) = self.client.on_utc_response(at, id, &ur) {
+                    if let Err(e) = self.client.on_utc_response(id, &ur, at) {
                         self.errors.push(e);
                     }
                 }

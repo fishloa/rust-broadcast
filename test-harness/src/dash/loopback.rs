@@ -385,9 +385,9 @@ fn deliver(
                 run.classes.push(class);
                 if let FailureClass::Retry { .. } = class {
                     if opts.skip_instead {
-                        client.skip(now, id);
+                        client.skip(id, now);
                     } else if opts.retry {
-                        client.retry(now, id);
+                        client.retry(id, now);
                     }
                 }
             }
@@ -405,9 +405,9 @@ fn deliver(
                     run.classes.push(*class);
                     if let FailureClass::Retry { .. } = class {
                         if opts.skip_instead {
-                            client.skip(now, *id);
+                            client.skip(*id, now);
                         } else if opts.retry {
-                            client.retry(now, *id);
+                            client.retry(*id, now);
                         }
                     }
                 }

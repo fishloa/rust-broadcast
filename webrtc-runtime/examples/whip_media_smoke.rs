@@ -306,7 +306,7 @@ async fn main() {
         tokio::select! {
             r = udp.recv_from(&mut buf) => match r {
                 Ok((n, peer)) => {
-                    let events = match media.handle_datagram(now(), peer, &buf[..n]) {
+                    let events = match media.handle_datagram(peer, &buf[..n], now()) {
                         Ok(events) => events,
                         Err(e) => {
                             println!("[smoke] handle_datagram error: {e}");

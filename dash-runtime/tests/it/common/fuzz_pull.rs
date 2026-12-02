@@ -27,6 +27,6 @@ pub fn deliver_resource(client: &mut DashClient, now: Instant, id: ResourceId, b
     if let Err(Error::Rejected { id, class, .. }) = result
         && let FailureClass::Retry { .. } = class
     {
-        client.retry(now, id);
+        client.retry(id, now);
     }
 }

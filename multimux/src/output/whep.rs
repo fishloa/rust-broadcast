@@ -1299,7 +1299,7 @@ async fn run_whep_session_with_silence_timeout(
             received = inbound.recv() => match received {
                 Some(Inbound { peer, bytes }) => {
                     peer_addr = Some(peer);
-                    match media.handle_datagram(transport_now, peer, &bytes) {
+                    match media.handle_datagram(peer, &bytes, transport_now) {
                         Ok(events) => {
                             if events.iter().any(is_liveness_event) {
                                 last_inbound = Instant::now();
@@ -2348,9 +2348,9 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
         assert!(
             matches!(
                 media.handle_datagram(
-                    stage::Instant::ZERO,
                     from,
-                    &stun_binding_request(username, false)
+                    &stun_binding_request(username, false),
+                    stage::Instant::ZERO
                 ),
                 Err(webrtc_runtime::error::Error::Media(..))
             ),
@@ -2359,9 +2359,9 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
         assert!(
             matches!(
                 media.handle_datagram(
-                    stage::Instant::ZERO,
                     from,
-                    &stun_binding_request(username, true)
+                    &stun_binding_request(username, true),
+                    stage::Instant::ZERO
                 ),
                 Err(webrtc_runtime::error::Error::Media(..))
             ),

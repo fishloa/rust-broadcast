@@ -1113,11 +1113,11 @@ impl MediaTransport {
     /// The transport is left unchanged on error.
     pub fn restart_ice(
         &mut self,
-        now: stage::Instant,
         local_ufrag: &str,
         local_pwd: &str,
         remote_ufrag: &str,
         remote_pwd: &str,
+        now: stage::Instant,
     ) -> Result<(), Error> {
         let now = instant_at(self.epoch, now);
         if remote_ufrag.is_empty() || remote_pwd.is_empty() {
@@ -1348,9 +1348,9 @@ impl MediaTransport {
     /// events it produced.
     pub fn handle_datagram(
         &mut self,
-        now: stage::Instant,
         peer: SocketAddr,
         data: &[u8],
+        now: stage::Instant,
     ) -> Result<Vec<MediaEvent>, Error> {
         let now = instant_at(self.epoch, now);
         let mut events = Vec::new();
@@ -3134,7 +3134,7 @@ mod tests {
         assert_eq!(mt.read_rtp_count, 0);
         let now = test_now();
         let events = mt
-            .handle_datagram(now, peer, &ciphertext)
+            .handle_datagram(peer, &ciphertext, now)
             .expect("handle_datagram");
         assert_eq!(
             events.len(),
@@ -3162,7 +3162,7 @@ mod tests {
             .to_vec();
 
         let events = mt
-            .handle_datagram(test_now(), peer, &ciphertext)
+            .handle_datagram(peer, &ciphertext, test_now())
             .expect("handle_datagram");
         match &events[..] {
             [MediaEvent::Rtp(rtp)] => {
@@ -3199,7 +3199,7 @@ mod tests {
         let mut forger = other_srtp_context();
         let forged = forger.encrypt_rtcp(&PLI).unwrap().to_vec();
         let events = mt
-            .handle_datagram(test_now(), peer, &forged)
+            .handle_datagram(peer, &forged, test_now())
             .expect("an authentication failure is an event, not Err");
         assert!(
             matches!(&events[..], [MediaEvent::AuthFailure { is_rtcp: true, .. }]),
@@ -3209,7 +3209,7 @@ mod tests {
         let mut oracle = b3_srtp_context();
         let genuine = oracle.encrypt_rtcp(&PLI).unwrap().to_vec();
         let events = mt
-            .handle_datagram(test_now(), peer, &genuine)
+            .handle_datagram(peer, &genuine, test_now())
             .expect("an authenticated feedback packet is not an error");
         match &events[..] {
             [MediaEvent::Rtcp(compound)] => {
@@ -3257,7 +3257,7 @@ mod tests {
         let genuine = oracle.encrypt_rtcp(&SR_THEN_PLI).unwrap().to_vec();
 
         let events = mt
-            .handle_datagram(test_now(), peer, &genuine)
+            .handle_datagram(peer, &genuine, test_now())
             .expect("SR + unrecognized feedback must decrypt");
         let compound = match &events[..] {
             [MediaEvent::Rtcp(cp)] => cp,
@@ -3301,7 +3301,7 @@ mod tests {
         let genuine = oracle.encrypt_rtcp(&LONE_SDES).unwrap().to_vec();
 
         let events = mt
-            .handle_datagram(test_now(), peer, &genuine)
+            .handle_datagram(peer, &genuine, test_now())
             .expect("an authenticated-but-malformed packet is not an error");
         assert!(
             matches!(&events[..], [MediaEvent::RtcpUnsupported(_)]),
@@ -3357,7 +3357,7 @@ mod tests {
             .unwrap()
             .to_vec();
         let events = mt
-            .handle_datagram(test_now(), peer, &packet)
+            .handle_datagram(peer, &packet, test_now())
             .expect("the untouched association keeps decrypting after a refused rekey");
         assert_eq!(events.len(), 1, "expected the RTP packet to still decrypt");
     }
@@ -3424,7 +3424,7 @@ mod tests {
 
         // Part 1: within the retention window, the retired key recovers it.
         let events = mt
-            .handle_datagram(t0, peer, &reordered_packet)
+            .handle_datagram(peer, &reordered_packet, t0)
             .expect("handle_datagram within retention window");
         assert_eq!(events.len(), 1, "the reordered packet must still decrypt");
         match &events[0] {
@@ -3452,7 +3452,7 @@ mod tests {
             .unwrap()
             .to_vec();
         let events_after_expiry = mt
-            .handle_datagram(t1, peer, &another_reordered_packet)
+            .handle_datagram(peer, &another_reordered_packet, t1)
             .expect("handle_datagram after retention expiry");
         assert!(
             events_after_expiry.is_empty(),
@@ -3488,7 +3488,7 @@ mod tests {
             .to_vec();
 
         let events = mt
-            .handle_datagram(test_now(), peer, &old_keyed_packet)
+            .handle_datagram(peer, &old_keyed_packet, test_now())
             .expect("must recover via the retired context, not error out");
         assert_eq!(events.len(), 1);
         match &events[0] {
@@ -3639,7 +3639,7 @@ mod tests {
                 }
                 for event in pair
                     .b
-                    .handle_datagram(now, pair.a_addr, &dgram.bytes)
+                    .handle_datagram(pair.a_addr, &dgram.bytes, now)
                     .expect("B feed")
                 {
                     if matches!(event, MediaEvent::DtlsHandshakeComplete) {
@@ -3651,7 +3651,7 @@ mod tests {
             while let Some(dgram) = pair.b.poll_transmit() {
                 for event in pair
                     .a
-                    .handle_datagram(now, pair.b_addr, &dgram.bytes)
+                    .handle_datagram(pair.b_addr, &dgram.bytes, now)
                     .expect("A feed")
                 {
                     if matches!(event, MediaEvent::DtlsHandshakeComplete) {
@@ -3699,12 +3699,12 @@ mod tests {
             while let Some(d) = pair.a.poll_transmit() {
                 b_events.extend(
                     pair.b
-                        .handle_datagram(now, pair.a_addr, &d.bytes)
+                        .handle_datagram(pair.a_addr, &d.bytes, now)
                         .expect("a peer's close_notify is not an error"),
                 );
             }
             while let Some(d) = pair.b.poll_transmit() {
-                if let Ok(events) = pair.a.handle_datagram(now, pair.b_addr, &d.bytes) {
+                if let Ok(events) = pair.a.handle_datagram(pair.b_addr, &d.bytes, now) {
                     a_events.extend(events);
                 }
             }
@@ -3739,7 +3739,7 @@ mod tests {
         let protected = pair.a.encrypt_rtp(&rtp_test_packet(7)).unwrap();
         let events = pair
             .b
-            .handle_datagram(test_now(), pair.a_addr, &protected)
+            .handle_datagram(pair.a_addr, &protected, test_now())
             .unwrap();
         assert!(
             matches!(&events[..], [MediaEvent::Rtp(rtp)] if rtp.sequence_number == 7),
@@ -3749,7 +3749,7 @@ mod tests {
         let protected = pair.b.encrypt_rtp(&rtp_test_packet(8)).unwrap();
         let events = pair
             .a
-            .handle_datagram(test_now(), pair.b_addr, &protected)
+            .handle_datagram(pair.b_addr, &protected, test_now())
             .unwrap();
         assert!(
             matches!(&events[..], [MediaEvent::Rtp(rtp)] if rtp.sequence_number == 8),
@@ -3770,8 +3770,8 @@ mod tests {
         let t0 = test_now();
         let (a_u, a_p) = ("newa0ufrag", "newa-ice-password-0000000");
         let (b_u, b_p) = ("newb0ufrag", "newb-ice-password-0000000");
-        pair.a.restart_ice(t0, a_u, a_p, b_u, b_p).unwrap();
-        pair.b.restart_ice(t0, b_u, b_p, a_u, a_p).unwrap();
+        pair.a.restart_ice(a_u, a_p, b_u, b_p, t0).unwrap();
+        pair.b.restart_ice(b_u, b_p, a_u, a_p, t0).unwrap();
         assert_eq!(
             pair.a.remote_candidate_count, 0,
             "the remote budget restarts"
@@ -3789,7 +3789,7 @@ mod tests {
         while now.saturating_duration_since(t0) <= Duration::from_secs(8) && !(a_ice && b_ice) {
             let mut progressed = false;
             while let Some(d) = pair.a.poll_transmit() {
-                for e in pair.b.handle_datagram(now, pair.a_addr, &d.bytes).unwrap() {
+                for e in pair.b.handle_datagram(pair.a_addr, &d.bytes, now).unwrap() {
                     assert!(
                         !matches!(e, MediaEvent::DtlsHandshakeComplete),
                         "no new handshake"
@@ -3799,7 +3799,7 @@ mod tests {
                 progressed = true;
             }
             while let Some(d) = pair.b.poll_transmit() {
-                for e in pair.a.handle_datagram(now, pair.b_addr, &d.bytes).unwrap() {
+                for e in pair.a.handle_datagram(pair.b_addr, &d.bytes, now).unwrap() {
                     assert!(
                         !matches!(e, MediaEvent::DtlsHandshakeComplete),
                         "no new handshake"
@@ -3838,19 +3838,19 @@ mod tests {
 
         // The pre-restart ciphertext still decrypts (same SRTP session), and
         // fresh media flows both ways.
-        let events = pair.b.handle_datagram(now, pair.a_addr, &before).unwrap();
+        let events = pair.b.handle_datagram(pair.a_addr, &before, now).unwrap();
         assert!(
             matches!(&events[..], [MediaEvent::Rtp(r)] if r.sequence_number == 1),
             "{events:?}"
         );
         let p = pair.a.encrypt_rtp(&rtp_test_packet(2)).unwrap();
-        let events = pair.b.handle_datagram(now, pair.a_addr, &p).unwrap();
+        let events = pair.b.handle_datagram(pair.a_addr, &p, now).unwrap();
         assert!(
             matches!(&events[..], [MediaEvent::Rtp(r)] if r.sequence_number == 2),
             "{events:?}"
         );
         let p = pair.b.encrypt_rtp(&rtp_test_packet(3)).unwrap();
-        let events = pair.a.handle_datagram(now, pair.b_addr, &p).unwrap();
+        let events = pair.a.handle_datagram(pair.b_addr, &p, now).unwrap();
         assert!(
             matches!(&events[..], [MediaEvent::Rtp(r)] if r.sequence_number == 3),
             "{events:?}"
@@ -3858,11 +3858,11 @@ mod tests {
 
         // Credentials too short for RFC 8445 §5.4 are refused, state intact.
         assert!(matches!(
-            pair.a.restart_ice(now, "x", "y", b_u, b_p),
+            pair.a.restart_ice("x", "y", b_u, b_p, now),
             Err(Error::Media(MediaError::Other(_)))
         ));
         assert!(matches!(
-            pair.a.restart_ice(now, a_u, a_p, "", b_p),
+            pair.a.restart_ice(a_u, a_p, "", b_p, now),
             Err(Error::Media(MediaError::Other(_)))
         ));
     }
@@ -3890,7 +3890,7 @@ mod tests {
         let (new_ufrag, new_pwd) = ("restart0ufrag", "restart-ice-password-00000");
         for (peer_ufrag, peer_pwd) in [("", new_pwd), (new_ufrag, "")] {
             let result =
-                transport.restart_ice(test_now(), new_ufrag, new_pwd, peer_ufrag, peer_pwd);
+                transport.restart_ice(new_ufrag, new_pwd, peer_ufrag, peer_pwd, test_now());
             assert!(
                 matches!(result, Err(Error::Media(MediaError::Other(_)))),
                 "({peer_ufrag:?}, {peer_pwd:?}) must be refused: {result:?}"
@@ -3919,7 +3919,7 @@ mod tests {
         // pair's produces no event, and nothing is ever sent back to it.
         let events = pair
             .a
-            .handle_datagram(test_now(), intruder_addr, &a_dtls_datagrams[0])
+            .handle_datagram(intruder_addr, &a_dtls_datagrams[0], test_now())
             .unwrap();
         assert!(
             events.is_empty(),
@@ -3936,7 +3936,7 @@ mod tests {
         let protected = pair.b.encrypt_rtp(&rtp_test_packet(9)).unwrap();
         let events = pair
             .a
-            .handle_datagram(test_now(), pair.b_addr, &protected)
+            .handle_datagram(pair.b_addr, &protected, test_now())
             .unwrap();
         assert!(
             matches!(&events[..], [MediaEvent::Rtp(rtp)] if rtp.sequence_number == 9),
@@ -3949,7 +3949,7 @@ mod tests {
             MediaTransport::new(test_config(SetupRole::Passive), test_now(), test_bounds())
                 .unwrap();
         let events = fresh
-            .handle_datagram(test_now(), pair.b_addr, &a_dtls_datagrams[0])
+            .handle_datagram(pair.b_addr, &a_dtls_datagrams[0], test_now())
             .unwrap();
         assert!(events.is_empty());
         while let Some(dgram) = fresh.poll_transmit() {
@@ -4068,7 +4068,7 @@ mod tests {
                 if dgram.peer != d_addr {
                     continue;
                 }
-                match second.handle_datagram(now, a_addr, &dgram.bytes) {
+                match second.handle_datagram(a_addr, &dgram.bytes, now) {
                     Ok(events) => {
                         second_done |= events
                             .iter()
@@ -4079,7 +4079,7 @@ mod tests {
                 progressed = true;
             }
             while let Some(dgram) = second.poll_transmit() {
-                match pair.a.handle_datagram(now, d_addr, &dgram.bytes) {
+                match pair.a.handle_datagram(d_addr, &dgram.bytes, now) {
                     Ok(_) => {}
                     Err(e) => {
                         guard_error = Some(e);
@@ -4122,7 +4122,7 @@ mod tests {
         let protected = pair.b.encrypt_rtp(&rtp_test_packet(12)).unwrap();
         let events = pair
             .a
-            .handle_datagram(test_now(), b_addr, &protected)
+            .handle_datagram(b_addr, &protected, test_now())
             .unwrap();
         assert!(
             matches!(&events[..], [MediaEvent::Rtp(rtp)] if rtp.sequence_number == 12),
@@ -4270,7 +4270,7 @@ mod tests {
         for _ in 0..10 {
             let new_source_addr = reserve_loopback_addr();
             pair.b
-                .handle_datagram(test_now(), new_source_addr, &new_source_request)
+                .handle_datagram(new_source_addr, &new_source_request, test_now())
                 .expect("a capped-and-dropped datagram must not error");
         }
 
@@ -4295,7 +4295,7 @@ mod tests {
         let protected = pair.a.encrypt_rtp(&rtp_test_packet(42)).unwrap();
         let events = pair
             .b
-            .handle_datagram(test_now(), pair.a_addr, &protected)
+            .handle_datagram(pair.a_addr, &protected, test_now())
             .unwrap();
         assert!(
             matches!(&events[..], [MediaEvent::Rtp(rtp)] if rtp.sequence_number == 42),
@@ -4344,10 +4344,10 @@ mod tests {
         for _ in 0..small_cap {
             let _ = pair
                 .b
-                .handle_datagram(test_now(), reserve_loopback_addr(), &bare);
+                .handle_datagram(reserve_loopback_addr(), &bare, test_now());
             let _ = pair
                 .b
-                .handle_datagram(test_now(), reserve_loopback_addr(), &spoofed);
+                .handle_datagram(reserve_loopback_addr(), &spoofed, test_now());
         }
         assert_eq!(
             pair.b.known_remote_addrs.len(),
@@ -4362,7 +4362,7 @@ mod tests {
         );
         let new_peer_addr = reserve_loopback_addr();
         pair.b
-            .handle_datagram(test_now(), new_peer_addr, &genuine)
+            .handle_datagram(new_peer_addr, &genuine, test_now())
             .expect("the peer's authenticated check must be accepted");
         assert!(
             pair.b.known_remote_addrs.contains(&new_peer_addr),

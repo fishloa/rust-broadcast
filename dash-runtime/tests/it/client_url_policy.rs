@@ -80,7 +80,7 @@ impl Live {
         };
         assert_eq!(url.as_str(), DOC);
         client
-            .on_mpd_with(now(now_us), mpd.as_bytes(), meta)
+            .on_mpd_with(mpd.as_bytes(), meta, now(now_us))
             .unwrap();
         Self {
             client,
@@ -106,7 +106,7 @@ impl Live {
 
     fn refresh_with(&mut self, mpd: &str, meta: &ResponseMeta<'_>) {
         self.client
-            .on_mpd_with(now(self.now), mpd.as_bytes(), meta)
+            .on_mpd_with(mpd.as_bytes(), meta, now(self.now))
             .unwrap();
     }
 }
@@ -265,7 +265,7 @@ fn a_foreign_final_url_of_a_static_mpd_is_not_adopted_when_pinned() {
         panic!("mpd")
     };
     let meta = ResponseMeta::at(now(0)).with_final_url("http://evil.test/live/manifest.mpd");
-    client.on_mpd_with(now(0), mpd.as_bytes(), &meta).unwrap();
+    client.on_mpd_with(mpd.as_bytes(), &meta, now(0)).unwrap();
     let urls: Vec<String> = std::iter::from_fn(|| client.poll(now(0)))
         .map(|a| a.url().to_string())
         .collect();

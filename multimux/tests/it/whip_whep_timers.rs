@@ -214,7 +214,7 @@ async fn drive_client_until_srtp_ready(
             match client.recv_from(&mut buf) {
                 Ok((n, peer)) => {
                     media
-                        .handle_datagram(media.stamp_of(std::time::Instant::now()), peer, &buf[..n])
+                        .handle_datagram(peer, &buf[..n], media.stamp_of(std::time::Instant::now()))
                         .unwrap();
                 }
                 Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => break,

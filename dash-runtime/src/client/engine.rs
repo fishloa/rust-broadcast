@@ -709,7 +709,7 @@ impl DashClient {
     /// # Errors
     /// As [`DashClient::on_mpd_with`].
     pub fn on_mpd(&mut self, bytes: &[u8], now: Instant) -> Result<()> {
-        self.on_mpd_with(now, bytes, &ResponseMeta::at(now))
+        self.on_mpd_with(bytes, &ResponseMeta::at(now), now)
     }
 
     /// Feed the MPD body with what the caller measured and read: the first
@@ -722,9 +722,9 @@ impl DashClient {
     /// [`Error::MpdNotAwaited`] when no MPD is awaited; [`Error::Stopped`].
     pub fn on_mpd_with(
         &mut self,
-        now: Instant,
         bytes: &[u8],
         meta: &ResponseMeta<'_>,
+        now: Instant,
     ) -> Result<()> {
         self.ensure_live()?;
         if !self.mpd_inflight {
@@ -1891,7 +1891,7 @@ impl DashClient {
     /// Request again a resource that [`DashClient::on_failure`] or a
     /// rejection classified [`FailureClass::Retry`], after the caller's
     /// backoff. `false` when `id` is not waiting for a retry.
-    pub fn retry(&mut self, _now: Instant, id: ResourceId) -> bool {
+    pub fn retry(&mut self, id: ResourceId, _now: Instant) -> bool {
         if self.stopped() || !self.parked.remove(&id) {
             return false;
         }
@@ -1902,7 +1902,7 @@ impl DashClient {
     /// Give up on one segment: it counts as delivered and a
     /// [`Output::Discontinuity`] marks the gap. `false` when `id` is not a
     /// segment waiting for a retry.
-    pub fn skip(&mut self, _now: Instant, id: ResourceId) -> bool {
+    pub fn skip(&mut self, id: ResourceId, _now: Instant) -> bool {
         if self.stopped() || !matches!(id, ResourceId::Segment { .. }) || !self.parked.remove(&id) {
             return false;
         }

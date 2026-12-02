@@ -532,7 +532,7 @@ fn the_not_hls_error_names_both_adaptive_sources() {
     .unwrap();
     assert!(matches!(s.select_variant(0, ts(0)), Err(Error::NotHls)));
     assert!(matches!(
-        s.select_audio_rendition(ts(0), None),
+        s.select_audio_rendition(None, ts(0)),
         Err(Error::NotHls)
     ));
 }

@@ -1220,7 +1220,7 @@ fn playout_audio_rendition_switch_does_not_pin_stale_audio_obs() {
 
     // Switch to the other audio rendition mid-play; its segments are not served.
     r.session
-        .select_audio_rendition(ts(0), Some(1))
+        .select_audio_rendition(Some(1), ts(0))
         .expect("switch");
     r.pump();
 

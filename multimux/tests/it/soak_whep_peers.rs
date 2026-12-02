@@ -208,7 +208,7 @@ async fn viewer(
             .min(tokio::time::Instant::now() + Duration::from_millis(100));
         let events = tokio::select! {
             received = socket.recv_from(&mut buf) => match received {
-                Ok((n, peer)) => match media.handle_datagram(transport_now(&media), peer, &buf[..n]) {
+                Ok((n, peer)) => match media.handle_datagram(peer, &buf[..n], transport_now(&media)) {
                     Ok(events) => events,
                     Err(e) => {
                         result.error = Some(format!("datagram: {e}"));

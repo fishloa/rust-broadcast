@@ -1022,8 +1022,8 @@ impl Session {
     /// HTTP header; the previous credentials stay in force.
     pub fn set_credentials(
         &mut self,
-        now: Instant,
         creds: broadcast_auth::Credentials,
+        now: Instant,
     ) -> Result<(), Error> {
         if self.closed {
             return Ok(());
@@ -1162,8 +1162,8 @@ impl Session {
     /// an out-of-range index or when no master playlist (or MPD selection) was seen yet.
     pub fn select_audio_rendition(
         &mut self,
-        now: Instant,
         index: Option<usize>,
+        now: Instant,
     ) -> Result<(), Error> {
         self.now_us = now.as_micros();
         let Some(h) = self.adaptive.as_mut() else {

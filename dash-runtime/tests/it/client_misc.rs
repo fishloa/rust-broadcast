@@ -610,8 +610,8 @@ fn protocol_misuse_is_a_typed_error_and_changes_nothing() {
         c.on_init(init, &data, now(0)),
         Err(Error::duplicate_resource(init))
     );
-    assert!(!c.retry(now(0), init));
-    assert!(!c.skip(now(0), init));
+    assert!(!c.retry(init, now(0)));
+    assert!(!c.skip(init, now(0)));
 }
 
 #[test]
@@ -639,7 +639,7 @@ fn after_a_fatal_everything_is_ignored() {
         c.on_failure(id, broadcast_net::failures::Failure::Transport, now(0)),
         Err(Error::Stopped)
     );
-    assert!(!c.retry(now(0), id));
+    assert!(!c.retry(id, now(0)));
 }
 
 #[test]
@@ -779,7 +779,7 @@ fn a_retried_resource_is_requested_before_anything_queued_behind_it() {
         panic!("first init")
     };
     c.on_failure(first, Failure::Status(503), now(0)).unwrap();
-    assert!(c.retry(now(0), first));
+    assert!(c.retry(first, now(0)));
     let Some(Action::FetchInit { id, .. }) = c.poll(now(0)) else {
         panic!("init again")
     };

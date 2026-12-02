@@ -1693,7 +1693,7 @@ fn read_one<S: DatagramIo>(
         let outcome = tokio::select! {
             received = socket.recv_from(&mut buf) => match received {
                 Ok((n, peer)) => {
-                    match media.handle_datagram(clock_at(&media), peer, &buf[..n]) {
+                    match media.handle_datagram(peer, &buf[..n], clock_at(&media)) {
                         Ok(events) => {
                             let outbound = drain_transmit(&mut media);
                             for Datagram { peer, bytes } in outbound {

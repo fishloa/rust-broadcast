@@ -996,7 +996,7 @@ fn auth_bearer_on_every_request_to_origin() {
         test_harness::client::config(),
     );
     h.session
-        .set_credentials(ts(0), Credentials::bearer(BEARER_TOKEN))
+        .set_credentials(Credentials::bearer(BEARER_TOKEN), ts(0))
         .unwrap();
     h.run_to_end();
     assert_eq!(h.seen.len(), 3);
@@ -1020,7 +1020,7 @@ fn cross_origin_segment_carries_no_authorization() {
     );
     let mut h = Host::new(TS_PLAYLIST_URL, hls_config());
     h.session
-        .set_credentials(ts(0), Credentials::bearer(BEARER_TOKEN))
+        .set_credentials(Credentials::bearer(BEARER_TOKEN), ts(0))
         .unwrap();
     h.ok(TS_PLAYLIST_URL, playlist.into_bytes());
     h.ok(TS_SEG0_URL, ts_segment(0));
@@ -1047,7 +1047,7 @@ fn cross_origin_401_is_ordinary_failure_not_auth_prompt() {
     );
     let mut h = Host::new(TS_PLAYLIST_URL, hls_config());
     h.session
-        .set_credentials(ts(0), Credentials::bearer(BEARER_TOKEN))
+        .set_credentials(Credentials::bearer(BEARER_TOKEN), ts(0))
         .unwrap();
     h.ok(TS_PLAYLIST_URL, playlist.into_bytes());
     h.ok(TS_SEG0_URL, ts_segment(0));
@@ -1123,7 +1123,7 @@ fn per_request_redirect_followed_and_counted_separately() {
 
     let mut auth = Host::new(TS_PLAYLIST_URL, hls_config());
     auth.session
-        .set_credentials(ts(0), Credentials::bearer(BEARER_TOKEN))
+        .set_credentials(Credentials::bearer(BEARER_TOKEN), ts(0))
         .unwrap();
     auth.ok(TS_PLAYLIST_URL, ts_playlist());
     auth.route(
@@ -1175,7 +1175,7 @@ fn credentials_401_on_playlist_waits_no_retry() {
     }
     assert!(s.next_event().is_none());
 
-    s.set_credentials(ts(0), Credentials::bearer(BEARER_TOKEN))
+    s.set_credentials(Credentials::bearer(BEARER_TOKEN), ts(0))
         .unwrap();
     let actions = drain_actions(&mut s, t);
     let (_, url) = single_http_request(&actions);
@@ -1447,7 +1447,7 @@ fn hls_issues_nothing_while_waiting_for_credentials() {
         "no request is issued while waiting for credentials"
     );
     h.session
-        .set_credentials(now, Credentials::new("user", "pass"))
+        .set_credentials(Credentials::new("user", "pass"), now)
         .unwrap();
     h.collect();
     assert_eq!(

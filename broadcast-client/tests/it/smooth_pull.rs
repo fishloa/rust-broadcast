@@ -520,7 +520,7 @@ fn smooth_manifest_redirect_and_basic_auth_are_followed() {
     )
     .unwrap();
     session
-        .set_credentials(ts(0), Credentials::new("u", "p"))
+        .set_credentials(Credentials::new("u", "p"), ts(0))
         .unwrap();
     // drive manually using host? Host owns session, but we created session separately. Use host instead.
     let mut h2 = Host::new("http://origin.test/Manifest", smooth_config());
@@ -547,7 +547,7 @@ fn smooth_manifest_redirect_and_basic_auth_are_followed() {
     );
     // set credentials on the host's session
     h2.session
-        .set_credentials(ts(0), Credentials::new("u", "p"))
+        .set_credentials(Credentials::new("u", "p"), ts(0))
         .unwrap();
     h2.run_until(
         |evs| evs.iter().any(|e| matches!(e, Event::Variants(_))),
@@ -1040,7 +1040,7 @@ fn a_401_without_credentials_asks_and_resumes_after_set_credentials() {
     assert!(has_event(&h, |e| matches!(e, Event::AuthRequired { .. })));
     assert_eq!(h.hits(manifest_url()), 1, "a 401 without credentials waits");
     h.session
-        .set_credentials(ts(h.now), Credentials::new("u", "p"))
+        .set_credentials(Credentials::new("u", "p"), ts(h.now))
         .unwrap();
     h.collect();
     let sent: Vec<_> = h.requests_to(manifest_url());
@@ -1090,7 +1090,7 @@ fn a_stale_digest_401_after_an_authenticated_request_is_replayed_once() {
         100,
     );
     h.session
-        .set_credentials(ts(h.now), Credentials::new("u", "p"))
+        .set_credentials(Credentials::new("u", "p"), ts(h.now))
         .unwrap();
     h.collect();
     for _ in 0..6 {
@@ -1129,7 +1129,7 @@ fn smooth_select_audio_rendition_is_not_hls() {
     let mut session =
         Session::open(Url::parse(manifest_url()).unwrap(), smooth_config(), ts(0)).unwrap();
     assert!(matches!(
-        session.select_audio_rendition(ts(0), Some(0)),
+        session.select_audio_rendition(Some(0), ts(0)),
         Err(broadcast_client::Error::NotHls)
     ));
 }

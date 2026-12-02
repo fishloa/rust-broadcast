@@ -113,7 +113,7 @@ fn hls_stale_rechallenge_is_replayed_at_most_once_then_rejected() {
         vec![support::hls_host::status_with(401, challenge)],
     );
     h.session
-        .set_credentials(ts(0), Credentials::new("user", "pass"))
+        .set_credentials(Credentials::new("user", "pass"), ts(0))
         .unwrap();
     h.run_until(|_| false, 400);
     assert!(
@@ -146,7 +146,7 @@ fn rtsp_stale_rechallenge_is_replayed_at_most_once_then_rejected() {
     )
     .unwrap();
     session
-        .set_credentials(ts(0), Credentials::new("user", "pass"))
+        .set_credentials(Credentials::new("user", "pass"), ts(0))
         .unwrap();
     let mut describes = 0usize;
     let mut events = Vec::new();
@@ -215,8 +215,8 @@ fn audio_rendition_switch_after_ended_is_ignored() {
     h.collect();
     let before = h.events.len();
     let requests_before = h.seen.len();
-    assert!(h.session.select_audio_rendition(ts(h.now), Some(1)).is_ok());
-    assert!(h.session.select_audio_rendition(ts(h.now), None).is_ok());
+    assert!(h.session.select_audio_rendition(Some(1), ts(h.now)).is_ok());
+    assert!(h.session.select_audio_rendition(None, ts(h.now)).is_ok());
     h.run_until(|_| false, 50);
     assert_eq!(
         h.events.len(),

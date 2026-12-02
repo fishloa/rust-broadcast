@@ -184,10 +184,10 @@ fn an_answer_for_an_unknown_id_is_an_error_not_a_panic() {
         .unwrap();
     let body = xs_datetime_ms(AST_US + 41 * MICROS).into_bytes();
     let r = UtcResponse::new(now(0), now(0), &body);
-    c.on_utc_response(now(0), id, &r).unwrap();
+    c.on_utc_response(id, &r, now(0)).unwrap();
     assert!(
         matches!(
-            c.on_utc_response(now(0), id, &r),
+            c.on_utc_response(id, &r, now(0)),
             Err(dash_runtime::client::Error::UnrequestedUtc { .. })
         ),
         "answered twice"

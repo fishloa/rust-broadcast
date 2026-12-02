@@ -248,7 +248,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             (Some(id), Err(f)) => {
                 if let Ok(FailureClass::Retry { .. }) = client.on_failure(id, f, now(elapsed)) {
-                    client.retry(now(elapsed), id);
+                    client.retry(id, now(elapsed));
                 }
             }
             (Some(id), Ok(b)) => {
@@ -260,7 +260,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if let Err(Error::Rejected { id, class, .. }) = r
                     && let FailureClass::Retry { .. } = class
                 {
-                    client.retry(now(elapsed), id);
+                    client.retry(id, now(elapsed));
                 }
             }
         }

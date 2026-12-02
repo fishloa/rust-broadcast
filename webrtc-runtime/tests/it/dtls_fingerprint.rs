@@ -135,7 +135,7 @@ fn pump(
             if is_dtls_datagram(&dgram.bytes) {
                 pumped.dtls_a_to_b += 1;
             }
-            match b.handle_datagram(now, a_addr, &dgram.bytes) {
+            match b.handle_datagram(a_addr, &dgram.bytes, now) {
                 Ok(events) => pumped.b_events.extend(events),
                 Err(e) => pumped.errors.push(format!("B: {e}")),
             }
@@ -145,7 +145,7 @@ fn pump(
             if is_dtls_datagram(&dgram.bytes) {
                 pumped.dtls_b_to_a += 1;
             }
-            match a.handle_datagram(now, b_addr, &dgram.bytes) {
+            match a.handle_datagram(b_addr, &dgram.bytes, now) {
                 Ok(events) => pumped.a_events.extend(events),
                 Err(e) => pumped.errors.push(format!("A: {e}")),
             }
@@ -246,9 +246,9 @@ fn dtls_rejects_peer_with_wrong_fingerprint() {
     // datagram produces no event (and `encrypt_rtp` still errors).
     let events = a
         .handle_datagram(
-            broadcast_core::stage::Instant::from_micros(1),
             b_addr,
             &[0x80, 96, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3],
+            broadcast_core::stage::Instant::from_micros(1),
         )
         .expect("RTP before any handshake is dropped silently");
     assert!(events.is_empty(), "no SRTP may decrypt on A: {events:?}");
