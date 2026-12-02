@@ -86,17 +86,22 @@ pub(crate) const MAX_REORDER_DEPTH: usize = 16;
 
 pub(crate) const PROBE_AUS: usize = 8;
 
+#[cfg(feature = "rtp")]
 const AUS_PER_FIELD_PAIR: usize = 2;
 /// Two consecutive samples, for the arrival-step estimate.
 const CONSECUTIVE_SAMPLE_PAIR: usize = 2;
 
+#[cfg(feature = "rtp")]
 fn field_coded_depth(frames: usize) -> usize {
     (frames * AUS_PER_FIELD_PAIR + 1).min(MAX_REORDER_DEPTH)
 }
 
 pub(crate) struct DepthExceeded {
+    #[cfg(feature = "rtp")]
     pub(crate) depth: usize,
+    #[cfg(feature = "rtp")]
     pub(crate) pts: i64,
+    #[cfg(feature = "rtp")]
     pub(crate) dts: i64,
 }
 
@@ -107,6 +112,7 @@ pub(crate) struct DtsDeriver {
     window: Vec<i64>,
     last_dts: Option<i64>,
     anchored: bool,
+    #[cfg(feature = "rtp")]
     field_coded: bool,
     /// The previous access unit's presentation time (wire order), and whether
     /// any step has gone backward. A stream whose presentation order is its
@@ -130,6 +136,7 @@ impl DtsDeriver {
             window: Vec::new(),
             last_dts: None,
             anchored: false,
+            #[cfg(feature = "rtp")]
             field_coded: false,
             last_wire_pts: None,
             saw_backward: false,
@@ -137,6 +144,7 @@ impl DtsDeriver {
         }
     }
 
+    #[cfg(feature = "rtp")]
     pub(crate) fn declare_field_coded(&mut self) {
         if self.field_coded {
             return;
@@ -147,6 +155,7 @@ impl DtsDeriver {
         }
     }
 
+    #[cfg(feature = "rtp")]
     pub(crate) fn set_declared(&mut self, declared: Option<usize>) {
         if self.seen == 0 && self.held.is_empty() {
             self.declared = declared.is_some();
@@ -279,15 +288,25 @@ impl DtsDeriver {
             self.depth = Some(depth + 1);
             let dts = prev.saturating_add(1);
             exceeded.push(DepthExceeded {
+                #[cfg(feature = "rtp")]
                 depth: depth + 1,
+                #[cfg(feature = "rtp")]
                 pts,
+                #[cfg(feature = "rtp")]
                 dts,
             });
             dts
         } else {
             self.window.remove(0);
             let dts = prev.saturating_add(1);
-            exceeded.push(DepthExceeded { depth, pts, dts });
+            exceeded.push(DepthExceeded {
+                #[cfg(feature = "rtp")]
+                depth,
+                #[cfg(feature = "rtp")]
+                pts,
+                #[cfg(feature = "rtp")]
+                dts,
+            });
             dts
         };
         self.last_dts = Some(dts);
