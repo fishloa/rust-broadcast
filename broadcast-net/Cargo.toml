@@ -2,7 +2,7 @@
 name         = "broadcast-net"
 version      = "0.1.0"
 edition      = "2024"
-description  = "Runtime foundation for the rust-broadcast network crates: retry and reconnect schedules, connection timeouts, ABR variant choice, UDP socket options, byte spans, HTTP range, Date and URL helpers. No wire format."
+description  = "Runtime foundation for the rust-broadcast network crates: retry and reconnect schedules, connection timeouts, ABR variant choice, UDP socket options, the HTTP Range header, HTTP range, Date and URL helpers. No wire format."
 license      = "MIT OR Apache-2.0"
 authors      = ["Alex Fishlock <alex.fishlock@racingjag.com>"]
 keywords     = ["streaming", "backoff", "http", "abr", "sans-io"]
@@ -27,9 +27,9 @@ http-date = ["std", "dep:jiff"]
 url = ["dep:url"]
 # `udp_bind`: applies a `UdpOptions` to a real socket (`socket2`).
 socket2 = ["std", "dep:socket2", "dep:tracing"]
-# `ByteSpan` conversions to and from `broadcast_hls::ByteRange`.
+# `Core `ByteRange` conversions to and from `broadcast_hls::SubRange`.
 hls = ["dep:broadcast-hls"]
-# `ByteSpan` conversions to and from `broadcast_dash::ByteRange`.
+# Core `ByteRange` conversions to and from `broadcast_dash::ByteRangeSpec`.
 dash = ["std", "dep:broadcast-dash"]
 
 [dependencies]

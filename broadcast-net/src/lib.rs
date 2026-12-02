@@ -18,7 +18,7 @@ pub mod mono_utc;
 pub mod net;
 pub mod range;
 pub mod range_request;
-pub mod span_conv;
+pub mod range_conv;
 pub mod timeouts;
 #[cfg(feature = "socket2")]
 pub mod udp_bind;

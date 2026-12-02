@@ -13,7 +13,7 @@ use ::url::Url;
 use broadcast_core::timescale::Timescale;
 use broadcast_hls::limits::Limits;
 use broadcast_hls::{
-    ByteRange, DecimalSeconds, EncryptionMethod, MapTag, MasterPlaylist, MediaKey, MediaPlaylist,
+    SubRange, DecimalSeconds, EncryptionMethod, MapTag, MasterPlaylist, MediaKey, MediaPlaylist,
     MediaSegment, OpenSegment, ParseDiagnosticKind, PlaylistKind, PreloadHintType,
 };
 use broadcast_net::range::ByteSpan;
@@ -1391,7 +1391,7 @@ impl HlsClient {
                 PreloadHintType::Map => {
                     let map = MapTag {
                         uri: hint_uri.clone(),
-                        byte_range: ll.preload_hint_byte_range_length.map(|length| ByteRange {
+                        byte_range: ll.preload_hint_byte_range_length.map(|length| SubRange {
                             length,
                             offset: ll.preload_hint_byte_range_start,
                         }),
@@ -1684,7 +1684,7 @@ impl HlsClient {
     /// The query is not part of the identity: a CDN that re-signs the map URI
     /// on every reload (as it does segment URIs, see [`without_query`]) still
     /// names the same init.
-    fn init_slot_for(&self, url: &Url, byte_range: &Option<ByteRange>) -> Option<InitId> {
+    fn init_slot_for(&self, url: &Url, byte_range: &Option<SubRange>) -> Option<InitId> {
         self.inits
             .iter()
             .find(|(_, slot)| {
@@ -2813,7 +2813,7 @@ impl HlsClient {
         &mut self,
         id: ResourceId,
         url: &str,
-        br: &Option<ByteRange>,
+        br: &Option<SubRange>,
     ) -> Result<Option<ByteSpan>> {
         if let Some((_, stored)) = self.resource_requests.get(&id) {
             return Ok(*stored);
@@ -2833,7 +2833,7 @@ impl HlsClient {
     fn resolve_byte_range(
         &mut self,
         url: &str,
-        br: &Option<ByteRange>,
+        br: &Option<SubRange>,
     ) -> Result<Option<ByteSpan>> {
         let Some(br) = br.as_ref() else {
             return Ok(None);
@@ -2866,7 +2866,7 @@ impl HlsClient {
         let Some(length) = ll.preload_hint_byte_range_length else {
             return Ok(None);
         };
-        let br = ByteRange {
+        let br = SubRange {
             length,
             offset: ll.preload_hint_byte_range_start,
         };
@@ -3875,7 +3875,7 @@ mod tests {
     #[test]
     fn resolve_byte_range_rejects_an_offset_plus_length_that_overflows_u64() {
         let mut client = HlsClient::new(config("http://example.com/playlist.m3u8"));
-        let br = Some(ByteRange {
+        let br = Some(SubRange {
             length: u64::MAX,
             offset: Some(1),
         });
@@ -3907,17 +3907,17 @@ mod tests {
         let url = "http://example.com/seg0.m4s";
         // Seed the cursor near the top of the u64 range with an explicit
         // offset, then the next omitted-offset range pushes it over.
-        let seed = Some(ByteRange {
+        let seed = Some(SubRange {
             length: u64::MAX - 10,
             offset: Some(5),
         });
         let span = client
             .resolve_byte_range(url, &seed)
             .expect("seed range does not itself overflow")
-            .expect("Some for a Some(ByteRange)");
+            .expect("Some for a Some(SubRange)");
         assert_eq!((span.offset, span.len.get()), (5, u64::MAX - 10));
 
-        let next = Some(ByteRange {
+        let next = Some(SubRange {
             length: 100,
             offset: None, // continues the cursor left at 5 + (u64::MAX - 10)
         });
@@ -5253,7 +5253,7 @@ mod tests {
         );
 
         let mut different_range = seg("b.ts");
-        different_range.byte_range = Some(broadcast_hls::ByteRange {
+        different_range.byte_range = Some(broadcast_hls::SubRange {
             length: 10,
             offset: Some(0),
         });
@@ -5512,7 +5512,7 @@ mod tests {
                     broadcast_hls::DecimalSeconds::new(0.5).expect("duration"),
                 )
                 .with_gap(true)
-                .with_byte_range(broadcast_hls::ByteRange {
+                .with_byte_range(broadcast_hls::SubRange {
                     length: 100,
                     offset: Some(0),
                 }),
@@ -5520,7 +5520,7 @@ mod tests {
                     "real.m4s".to_string(),
                     broadcast_hls::DecimalSeconds::new(0.5).expect("duration"),
                 )
-                .with_byte_range(broadcast_hls::ByteRange {
+                .with_byte_range(broadcast_hls::SubRange {
                     length: 50,
                     offset: Some(0),
                 }),

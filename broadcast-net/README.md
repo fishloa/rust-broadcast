@@ -28,14 +28,14 @@ crate carries no `Default` that would choose one.
 | `timeouts` | `Timeouts`: connect, handshake, read-idle and write bounds |
 | `abr` | `Variant`, `Policy`, `choose_variant`: highest-bandwidth variant under the caller's limits |
 | `net` | `UdpOptions`, `MulticastJoin`, `MulticastInterface`: socket options as data, applied by the host |
-| `range` | `ByteSpan`: one byte range for every pull action |
+| `range` | `range_header`: the `Range: bytes=` value for a `broadcast_core::range::ByteRange`, an empty range a typed `InclusiveRangeError` |
 | `range_request` | HTTP `Range` request policy for an origin |
 | `content_range` | RFC 9110 `Content-Range` |
 | `weighted_queue` | A byte-weighted FIFO |
 | `http_date` (feature `http-date`) | RFC 9110 §5.6.7 `Date` and `Retry-After` dates |
 | `url_ref` (feature `url`) | Guarded RFC 3986 reference resolution |
 | `mono_utc` (feature `jiff`) | `MonoUtc`: a monotonic-to-UTC anchor, mapped both ways |
-| `span_conv` (features `hls`, `dash`) | `ByteSpan` conversions to and from the manifest `ByteRange` types |
+| `range_conv` (features `hls`, `dash`) | `ByteRange` conversions to and from the manifest `SubRange` and `ByteRangeSpec` types |
 
 ## Standards supported
 
@@ -56,9 +56,9 @@ its own tests.
 | `jiff` | no | `mono_utc` |
 | `http-date` | no | `http_date` (implies `std`) |
 | `url` | no | `url_ref` |
-| `serde` | no | `Serialize`/`Deserialize` on `ReconnectPolicy`'s parts and `ByteSpan` |
-| `hls` | no | `ByteSpan` <-> `broadcast_hls::ByteRange` |
-| `dash` | no | `ByteSpan` <-> `broadcast_dash::ByteRange` (implies `std`) |
+| `serde` | no | `Serialize`/`Deserialize` on `ReconnectPolicy`'s parts |
+| `hls` | no | `range_conv` over `broadcast_hls::SubRange` |
+| `dash` | no | `range_conv` over `broadcast_dash::ByteRangeSpec` (implies `std`) |
 
 ```toml
 [dependencies]

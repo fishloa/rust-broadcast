@@ -28,7 +28,7 @@ use broadcast_core::timescale::{Rounding, Timescale, rescale};
 use broadcast_dash::error::Unsupported;
 use broadcast_dash::inherit::{ListInfo, ResolvedMulti, SegmentInfo, TemplateInfo};
 use broadcast_dash::template::{self, TemplateError, TemplateFault, TemplateUse};
-use broadcast_dash::{BaseInfo, ByteRange, UrlType};
+use broadcast_dash::{BaseInfo, ByteRangeSpec, UrlType};
 use core::time::Duration;
 use jiff::{SignedDuration, Timestamp};
 
@@ -181,7 +181,7 @@ pub struct SegmentRef {
     /// BaseURL itself.
     pub reference: String,
     /// The byte range, when the segment is a part of a file.
-    pub byte_range: Option<ByteRange>,
+    pub byte_range: Option<ByteRangeSpec>,
     /// Availability start (dynamic MPD).
     pub available_from: Option<Timestamp>,
     /// Availability end (dynamic MPD with a time-shift buffer).
@@ -195,7 +195,7 @@ pub struct ResourceRef {
     /// URL reference (empty: the BaseURL itself).
     pub reference: String,
     /// Byte range.
-    pub byte_range: Option<ByteRange>,
+    pub byte_range: Option<ByteRangeSpec>,
     /// Availability start (dynamic MPD).
     pub available_from: Option<Timestamp>,
     /// Availability end: that of the last Media Segment.
@@ -209,7 +209,7 @@ struct Fixed {
     start_ticks: i128,
     duration: u64,
     reference: String,
-    range: Option<ByteRange>,
+    range: Option<ByteRangeSpec>,
 }
 
 #[derive(Debug, Clone)]
@@ -247,8 +247,8 @@ pub struct SegmentPlan {
     period_start_us: i128,
     avail: Option<Avail>,
     media: Option<MediaTemplate>,
-    init: Option<(String, Option<ByteRange>)>,
-    index: Option<(String, Option<ByteRange>)>,
+    init: Option<(String, Option<ByteRangeSpec>)>,
+    index: Option<(String, Option<ByteRangeSpec>)>,
     end_number_len: Option<u64>,
 }
 
@@ -267,7 +267,7 @@ fn reject_sequences(used: TemplateUse) -> Result<(), AddressError> {
     }
 }
 
-fn url_ref(u: &UrlType) -> (String, Option<ByteRange>) {
+fn url_ref(u: &UrlType) -> (String, Option<ByteRangeSpec>) {
     (u.source_url.clone().unwrap_or_default(), u.range)
 }
 
@@ -741,7 +741,7 @@ impl SegmentPlan {
             .map(|(reference, range)| self.resource(reference, *range))
     }
 
-    fn resource(&self, reference: &str, range: Option<ByteRange>) -> ResourceRef {
+    fn resource(&self, reference: &str, range: Option<ByteRangeSpec>) -> ResourceRef {
         let from = self
             .avail
             .as_ref()

@@ -27,7 +27,7 @@
 
 use alloc::vec::Vec;
 
-use crate::range::ByteSpan;
+use broadcast_core::range::ByteRange;
 
 /// The status a selected answer is served with (RFC 9110 §15.2.1, §15.3.7,
 /// §15.5.17).
@@ -61,7 +61,7 @@ pub enum Selection {
     /// The whole representation (`200 OK`).
     Full,
     /// The named span of it (`206 Partial Content`).
-    Partial(ByteSpan),
+    Partial(ByteRange),
     /// No byte of it (`416 Range Not Satisfiable`).
     Unsatisfiable,
 }
@@ -90,8 +90,8 @@ impl Selection {
         match self {
             Self::Full => Some(representation),
             Self::Partial(span) => {
-                let start = usize::try_from(span.offset).ok()?;
-                let len = usize::try_from(span.len.get()).ok()?;
+                let start = usize::try_from(span.offset()).ok()?;
+                let len = usize::try_from(span.len()).ok()?;
                 representation.get(start..start.checked_add(len)?)
             }
             Self::Unsatisfiable => Some(&[]),
@@ -196,7 +196,7 @@ fn resolved(spec: &Spec, length: u64) -> Selection {
                 return Selection::Unsatisfiable;
             }
             let span = suffix.min(length);
-            ByteSpan::from_inclusive(length - span, length - 1)
+            ByteRange::from_inclusive(length - span, length - 1)
                 .map_or(Selection::Full, Selection::Partial)
         }
         Spec::From(first) => span(first, length.saturating_sub(1), length),
@@ -208,19 +208,15 @@ fn span(first: u64, last: u64, length: u64) -> Selection {
     if length == 0 || first >= length || first > last {
         return Selection::Unsatisfiable;
     }
-    ByteSpan::from_inclusive(first, last).map_or(Selection::Full, Selection::Partial)
+    ByteRange::from_inclusive(first, last).map_or(Selection::Full, Selection::Partial)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use core::num::NonZeroU64;
 
     fn partial(first: u64, last: u64) -> Selection {
-        Selection::Partial(ByteSpan::new(
-            first,
-            NonZeroU64::new(last - first + 1).expect("nonzero"),
-        ))
+        Selection::Partial(ByteRange::new(first, last - first + 1))
     }
 
     #[test]

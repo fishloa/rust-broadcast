@@ -22,7 +22,7 @@ Apple authoring 6.1: *I-frame playlists MUST be provided to support scrubbing an
 ## 2. What exists (verified against `origin/main`)
 
 * `broadcast_hls::MediaPlaylist.iframes_only` (renders `#EXT-X-I-FRAMES-ONLY`, version floor ≥4; with `EXT-X-MAP` ≥5, T§1/T§4);
-  `MediaSegment { byte_range: Option<ByteRange{length, offset: Option<u64>}>, map: Option<MapTag>, .. }`;
+  `MediaSegment { byte_range: Option<SubRange{length, offset: Option<u64>}>, map: Option<MapTag>, .. }`;
   `IFrameVariant { bandwidth, codecs: Option<String>, resolution: Option<(u32,u32)>, uri, extra_attrs }` — **no** `average_bandwidth`
   (added by this work; breaking, rides the broadcast-hls 0.5 cascade; `VIDEO-RANGE` goes through `extra_attrs` as the origin already does for `Variant`).
 * Origin: `Window` holds each in-window closed segment's whole `bytes` (`WindowSegment { sequence_number, init_gen, bytes, duration_secs, discontinuous, start_ns }`);

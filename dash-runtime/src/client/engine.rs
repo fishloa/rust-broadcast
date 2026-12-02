@@ -31,7 +31,7 @@ use broadcast_core::stage::Instant;
 use broadcast_dash::descriptors::SCHEME_PERIOD_CONTINUITY;
 use broadcast_dash::error::Unsupported;
 use broadcast_dash::inherit::{SegmentInfo, effective_common, resolve_segment_info};
-use broadcast_dash::{ByteRange, Descriptor, Mpd, PresentationType};
+use broadcast_dash::{ByteRangeSpec, Descriptor, Mpd, PresentationType};
 use broadcast_net::failures::Failure;
 use broadcast_net::failures::{Attempts, FailureCounter, Verdict, verdict};
 use broadcast_net::range::ByteSpan;
@@ -93,7 +93,7 @@ struct ReqInfo {
 }
 
 struct IndexReq {
-    range: ByteRange,
+    range: ByteRangeSpec,
 }
 
 struct RepState {
@@ -344,7 +344,7 @@ fn plan_error_name(e: &PlanError) -> &'static str {
     }
 }
 
-fn range_pair(r: Option<ByteRange>) -> std::result::Result<Option<ByteSpan>, DropCause> {
+fn range_pair(r: Option<ByteRangeSpec>) -> std::result::Result<Option<ByteSpan>, DropCause> {
     r.map(|r| ByteSpan::try_from(r).map_err(|u| DropCause::Addressing(u.name())))
         .transpose()
 }
@@ -1336,7 +1336,7 @@ impl DashClient {
         mpd: &Mpd,
         at: RepRef,
         planned: &std::result::Result<crate::address::PlannedRepresentation, PlanError>,
-    ) -> std::result::Result<Option<(String, Option<ByteRange>)>, DropCause> {
+    ) -> std::result::Result<Option<(String, Option<ByteRangeSpec>)>, DropCause> {
         match planned {
             Ok(p) => Ok(p.plan.init().map(|r| (r.reference, r.byte_range))),
             Err(PlanError::Address(AddressError::IndexRequired)) => {

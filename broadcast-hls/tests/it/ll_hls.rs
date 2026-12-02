@@ -3,7 +3,7 @@
 //! issue #2939).
 
 use broadcast_hls::{
-    ByteRange, DecimalSeconds, LowLatencyConfig, MapTag, MediaPlaylist, MediaSegment,
+    SubRange, DecimalSeconds, LowLatencyConfig, MapTag, MediaPlaylist, MediaSegment,
     MediaSequence, PartIndex, PartSpec, PreloadHintType, RenditionReport, SessionDataFormat,
     SignedDecimalSeconds,
 };
@@ -32,7 +32,7 @@ fn low_latency_config_builders_render_their_attributes() {
             parts: vec![
                 PartSpec::new("s0.0.m4s".to_string(), secs(0.334))
                     .with_independent(true)
-                    .with_byte_range(ByteRange {
+                    .with_byte_range(SubRange {
                         length: 500,
                         offset: Some(100),
                     })
