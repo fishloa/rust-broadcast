@@ -1,11 +1,10 @@
-//! Distinct integer types for a trunk's segment/part numbering (issue #1188).
+//! Distinct integer types for a trunk's segment numbering (issue #1188).
 //!
-//! `SegmentEntry::sequence_number`, `PartEntry::segment_number` and
-//! `PartEntry::part_index` used to be bare, adjacent `u32`s, so a swapped
-//! argument (`PartEntry::new(bytes, part_index, segment_number, ..)`) still
-//! compiled. Each is now its own newtype, so a swap is a compile error. The
-//! same types name the origin's resources in `hls-runtime` (which re-exports
-//! them), so there is one canonical definition below both crates.
+//! `SegmentEntry::sequence_number` and `PartEntry::segment_number` used to be
+//! bare, adjacent `u32`s, so a swapped argument still compiled. Each is now its
+//! own newtype, so a swap is a compile error. A part's index within its
+//! segment is `broadcast_hls::PartIndex` (RFC 8216bis §4.4.4.9), the one
+//! definition below this crate and `hls-runtime`.
 //!
 //! `Display` and `Debug` render the bare number (they feed wire names such as
 //! `seg-1-5-7.m4s`). Arithmetic is explicit: [`SegmentSeq::checked_next`]
@@ -101,11 +100,6 @@ id_newtype! {
 }
 
 id_newtype! {
-    /// A part's 0-based index within its parent segment.
-    PartIndex
-}
-
-id_newtype! {
     /// An init-segment generation: the version counter in
     /// `init-{track}-{instance}-{generation}.mp4`, starting at `1`.
     Generation
@@ -124,7 +118,6 @@ mod tests {
         assert_eq!(max.wrapping_next(), SegmentSeq::new(0));
         assert_eq!(max.saturating_next(), max);
         assert_eq!(SegmentSeq::new(6).checked_next(), Some(SegmentSeq::new(7)));
-        assert_eq!(PartIndex::new(u32::MAX).checked_next(), None);
     }
 
     #[test]
@@ -140,7 +133,7 @@ mod tests {
     #[test]
     fn display_and_debug_are_bare() {
         assert_eq!(
-            format!("{} {:?}", PartIndex::new(7), SegmentSeq::new(9)),
+            format!("{} {:?}", SegmentSeq::new(7), SegmentSeq::new(9)),
             "7 9"
         );
     }

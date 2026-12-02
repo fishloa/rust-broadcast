@@ -33,6 +33,8 @@ impl Serialize for BandwidthReservation {
     }
 }
 
+impl crate::traits::sealed::Sealed for BandwidthReservation {}
+
 impl CommandDef<'_> for BandwidthReservation {
     const COMMAND_TYPE: u8 = COMMAND_TYPE;
     const NAME: &'static str = "BANDWIDTH_RESERVATION";

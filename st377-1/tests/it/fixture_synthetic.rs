@@ -13,11 +13,12 @@
 //! own tables would still be caught (unlike a plain in-memory round-trip
 //! test alone).
 
+use broadcast_common::klv::{KlvItem, collect_klv_items};
 use broadcast_core::{Parse, ParsePrefix, Serialize};
 use st377_1::{
-    ContentStorage, EssenceContainerData, Identification, KlvItem, LocalSet, PartitionKind,
-    PartitionPack, PartitionStatus, Preface, PrimerPack, RandomIndexPack, StructuralSetKind,
-    UlBytes, collect_klv_items, is_fill_item_key,
+    ContentStorage, EssenceContainerData, Identification, LocalSet, PartitionKind, PartitionPack,
+    PartitionStatus, Preface, PrimerPack, RandomIndexPack, StructuralSetKind, UlBytes,
+    is_fill_item_key,
 };
 
 fn fixture_bytes() -> Vec<u8> {

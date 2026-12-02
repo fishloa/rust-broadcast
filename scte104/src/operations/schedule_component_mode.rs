@@ -78,6 +78,8 @@ impl Serialize for ScheduleComponentMode {
     }
 }
 
+impl crate::traits::sealed::Sealed for ScheduleComponentMode {}
+
 impl OperationDef<'_> for ScheduleComponentMode {
     const OP_ID: u16 = OP_ID;
     const NAME: &'static str = "SCHEDULE_COMPONENT_MODE";

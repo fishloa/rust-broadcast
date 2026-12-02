@@ -153,7 +153,6 @@ tokio-util        = { version = "0.7", features = ["rt"] }
 parking_lot       = "0.13"
 metrics           = { workspace = true }
 metrics-exporter-prometheus = { workspace = true }
-tokio-rustls      = { version = "0.26", optional = true, default-features = false, features = ["ring", "tls12", "logging"] }
 # `rustls::pki_types::ServerName` for SNI, plus the loopback TLS test server
 # (`source::rtsp`'s `rtsps://` connect, issue #804) — pinned to the same
 # "0.23" line as `rtsp-runtime`'s own optional `rustls` dep, already resolved
@@ -215,12 +214,9 @@ timed-metadata    = { path = "../timed-metadata", version = "0.12.0", default-fe
 
 [features]
 # `tls` is default-on: `rtsps://` sources should work out of the box. It pulls
-# rtsp-runtime's `tls` feature (rustls/webpki-roots via its
-# `default_tls_client_config` helper) plus `tokio-rustls` directly, needed here
-# only to name the connected stream's concrete type
-# (`tokio_rustls::client::TlsStream<TcpStream>`).
+# rtsp-runtime's `tls` feature (its own `tls::TlsClientConfig` over rustls).
 default     = ["tls"]
-tls         = ["rtsp-runtime/tls", "dep:tokio-rustls"]
+tls         = ["rtsp-runtime/tls"]
 # WHIP (RFC 9725) push input (issue #740): accepts an inbound WHIP publisher
 # over HTTP + ICE/DTLS-SRTP, via `webrtc_runtime::media::MediaTransport`.
 #

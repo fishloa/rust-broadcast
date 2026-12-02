@@ -120,6 +120,7 @@ impl Serialize for ApplicationInfoEnq {
         super::serialize_empty_apdu(tag::APPLICATION_INFO_ENQ, self.length_form, buf)
     }
 }
+impl crate::traits::sealed::Sealed for ApplicationInfoEnq {}
 impl ApduDef<'_> for ApplicationInfoEnq {
     const TAG: ApduTag = tag::APPLICATION_INFO_ENQ;
     const NAME: &'static str = "APPLICATION_INFO_ENQ";
@@ -143,6 +144,7 @@ impl Serialize for EnterMenu {
         super::serialize_empty_apdu(tag::ENTER_MENU, self.length_form, buf)
     }
 }
+impl crate::traits::sealed::Sealed for EnterMenu {}
 impl ApduDef<'_> for EnterMenu {
     const TAG: ApduTag = tag::ENTER_MENU;
     const NAME: &'static str = "ENTER_MENU";
@@ -225,6 +227,8 @@ impl Serialize for ApplicationInfo<'_> {
         Ok(pos + self.menu_string.len())
     }
 }
+
+impl<'a> crate::traits::sealed::Sealed for ApplicationInfo<'a> {}
 
 impl<'a> ApduDef<'a> for ApplicationInfo<'a> {
     const TAG: ApduTag = tag::APPLICATION_INFO;

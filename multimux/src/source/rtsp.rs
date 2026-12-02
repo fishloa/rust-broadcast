@@ -727,7 +727,6 @@ mod tests {
     #[cfg(feature = "tls")]
     mod tls_tests {
         use super::*;
-        use std::sync::Arc;
         use tokio::net::{TcpListener, TcpStream};
 
         fn cert_der() -> Vec<u8> {
@@ -739,33 +738,17 @@ mod tests {
 
         const HANG_GUARD: Duration = Duration::from_secs(60);
 
-        fn tls_provider() -> Arc<rustls::crypto::CryptoProvider> {
-            Arc::new(rustls::crypto::ring::default_provider())
+        fn server_config() -> rtsp_runtime::tls::TlsServerConfig {
+            rtsp_runtime::tls::TlsServerConfig::new(rtsp_runtime::tls::TlsIdentity::new(
+                vec![cert_der()],
+                key_der(),
+            ))
         }
 
-        fn server_config() -> rustls::ServerConfig {
-            use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
-            let certs = vec![CertificateDer::from(cert_der())];
-            let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key_der()));
-            rustls::ServerConfig::builder_with_provider(tls_provider())
-                .with_safe_default_protocol_versions()
-                .expect("ring provider supports the safe default protocol versions")
-                .with_no_client_auth()
-                .with_single_cert(certs, key)
-                .expect("server config")
-        }
-
-        fn client_config_trusting_fixture() -> rustls::ClientConfig {
-            use rustls::pki_types::CertificateDer;
-            let mut roots = rustls::RootCertStore::empty();
-            roots
-                .add(CertificateDer::from(cert_der()))
-                .expect("add self-signed root");
-            rustls::ClientConfig::builder_with_provider(tls_provider())
-                .with_safe_default_protocol_versions()
-                .expect("ring provider supports the safe default protocol versions")
-                .with_root_certificates(roots)
-                .with_no_client_auth()
+        fn client_config_trusting_fixture() -> rtsp_runtime::tls::TlsClientConfig {
+            rtsp_runtime::tls::TlsClientConfig::new(rtsp_runtime::tls::TlsRoots::Certificates(
+                vec![cert_der()],
+            ))
         }
 
         async fn read_request_boundary<S: AsyncRead + Unpin>(sock: &mut S) {
@@ -806,8 +789,9 @@ mod tests {
         }
 
         async fn serve_one_tls_session(tcp: TcpStream) {
-            let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server_config()));
-            let mut tls = acceptor.accept(tcp).await.expect("TLS handshake (server)");
+            let mut tls = rtsp_runtime::tls::accept(tcp, &server_config())
+                .await
+                .expect("TLS handshake (server)");
 
             read_request_boundary(&mut tls).await;
             let sdp = sdp_body();
@@ -841,7 +825,7 @@ mod tests {
             while matches!(tls.read(&mut sink).await, Ok(n) if n > 0) {}
         }
 
-        /// A genuine `tokio_rustls` handshake against a real self-signed-cert loopback server,
+        /// A genuine TLS handshake against a real self-signed-cert loopback server,
         /// then a real DESCRIBE -> SETUP -> PLAY -> depayload exchange over the encrypted
         /// socket: TLS is negotiated (a plaintext stream could never complete the handshake
         /// against a TLS-only server) and real media reaches the Trunk.

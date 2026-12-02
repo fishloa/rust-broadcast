@@ -53,10 +53,11 @@ use timed_metadata::MediaTime;
 use transmux::ll_hls::PartCutReady;
 use transmux::pipeline::{CodecConfig, Sample, TrackSpec};
 
-use crate::ids::{PartIndex, SegmentSeq};
+use crate::ids::SegmentSeq;
 use crate::publish_queue::{PendingPublish, PublishQueueLimits, drain_publish_queue};
 use crate::segmenter::audio::LeaderDurations;
 use crate::trunk::{PartEntry, SegmentEntry, SegmentWriter, Trunk};
+use broadcast_hls::PartIndex;
 use broadcast_hls::{MediaSequence, PartIndex as HlsPartIndex};
 
 const PTS_HZ_TICKS: i128 = clock33::PTS_HZ as i128;

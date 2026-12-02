@@ -32,6 +32,7 @@ pub use error::{ConfigField, Error, TransportError};
 pub use events::{
     AUDIO_TRACK_ID_OFFSET, Action, AttemptFailure, BufferEvent, BufferStats, Config, ErrorKind,
     Event, PauseReason, ReadAhead, RequestPhase, ResumeMode, SourceKind, Status, StreamKind,
+    TracksHold,
 };
 pub use identity::{ClientIdentity, ClientIdentityScope};
 pub use playout::PlayoutConfig;

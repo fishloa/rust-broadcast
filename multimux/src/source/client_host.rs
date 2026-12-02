@@ -930,7 +930,7 @@ async fn read_stream(mut reader: BoxedRead, conn: ConnId, tx: mpsc::Sender<Messa
 #[derive(Default)]
 pub(crate) struct TlsHost {
     #[cfg(feature = "tls")]
-    pub(crate) config: Option<rustls::ClientConfig>,
+    pub(crate) config: Option<rtsp_runtime::tls::TlsClientConfig>,
 }
 
 impl TlsHost {
@@ -972,16 +972,11 @@ impl TlsHost {
         addr: &str,
         tcp: TcpStream,
     ) -> Result<(BoxedRead, BoxedWrite), String> {
-        let config = match self.config.clone() {
-            Some(config) => config,
-            None => rtsp_runtime::io::default_tls_client_config()
-                .map_err(|e| format!("TLS client configuration: {e}"))?,
-        };
-        let connector = tokio_rustls::TlsConnector::from(std::sync::Arc::new(config));
-        let name = rustls::pki_types::ServerName::try_from(host.to_string())
-            .map_err(|e| format!("invalid TLS server name {host:?}: {e}"))?;
-        let stream = connector
-            .connect(name, tcp)
+        let config = self
+            .config
+            .clone()
+            .unwrap_or_else(rtsp_runtime::tls::TlsClientConfig::platform_roots);
+        let stream = rtsp_runtime::tls::connect(tcp, host, &config)
             .await
             .map_err(|e| format!("TLS handshake {addr}: {e}"))?;
         let (reader, writer) = tokio::io::split(stream);

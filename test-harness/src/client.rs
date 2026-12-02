@@ -403,8 +403,10 @@ pub fn config() -> Config {
             track_silence_margin: DEFAULT_TRACK_SILENCE_MARGIN,
             start_pending_track_wait: DEFAULT_START_PENDING_TRACK_WAIT,
             start_pending_track_hard_cap: DEFAULT_START_PENDING_TRACK_HARD_CAP,
-            tracks_hold_max_media: Some(DEFAULT_TRACKS_HOLD_MAX_MEDIA),
-            tracks_hold_max_wall: Some(DEFAULT_TRACKS_HOLD_MAX_WALL),
+            tracks_hold: broadcast_client::TracksHold::Bounded {
+                max_media: DEFAULT_TRACKS_HOLD_MAX_MEDIA,
+                max_wall: DEFAULT_TRACKS_HOLD_MAX_WALL,
+            },
             tracks_hold_settle: Duration::from_millis(500),
         },
         broadcast_client::bounds::RetryBounds {

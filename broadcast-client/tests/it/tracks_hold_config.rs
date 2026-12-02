@@ -96,7 +96,7 @@ fn a_zero_wall_limit_announces_tracks_as_each_stream_resolves() {
     let bytes = test_fixtures::read("ts/france2.ts");
     let config = {
         let mut new_config = test_harness::client::config();
-        new_config.tracks_hold_max_wall = None;
+        new_config.tracks_hold = broadcast_client::TracksHold::Off;
         new_config
     };
     let (mut s, c) = open_live(config);
@@ -117,7 +117,7 @@ fn a_zero_media_limit_announces_tracks_as_each_stream_resolves() {
     let bytes = test_fixtures::read("ts/france2.ts");
     let config = {
         let mut new_config = test_harness::client::config();
-        new_config.tracks_hold_max_media = None;
+        new_config.tracks_hold = broadcast_client::TracksHold::Off;
         new_config
     };
     let (mut s, c) = open_live(config);
@@ -144,7 +144,15 @@ fn a_short_wall_limit_releases_a_stream_whose_declared_pid_never_sends() {
 
     let config = {
         let mut new_config = test_harness::client::config();
-        new_config.tracks_hold_max_wall = Some(SHORT_WALL);
+        new_config.tracks_hold = match new_config.tracks_hold {
+            broadcast_client::TracksHold::Bounded { max_media, .. } => {
+                broadcast_client::TracksHold::Bounded {
+                    max_media,
+                    max_wall: SHORT_WALL,
+                }
+            }
+            other => other,
+        };
         new_config
     };
     let (mut s, c) = open_live(config);
@@ -200,8 +208,13 @@ fn the_documented_hold_defaults_are_unchanged_and_valid() {
     let c = test_harness::client::config();
     assert_eq!(c.tracks_hold_max_input_bytes, 4 * 1024 * 1024);
     assert_eq!(c.tracks_hold_quiet_input_bytes, 512 * 1024);
-    assert_eq!(c.tracks_hold_max_media, Some(Duration::from_secs(1)));
-    assert_eq!(c.tracks_hold_max_wall, Some(Duration::from_secs(1)));
+    assert_eq!(
+        c.tracks_hold,
+        broadcast_client::TracksHold::Bounded {
+            max_media: Duration::from_secs(1),
+            max_wall: Duration::from_secs(1),
+        }
+    );
     assert!(Session::open(Url::parse("http://h/live.ts").unwrap(), c, ts(0)).is_ok());
 }
 
@@ -209,8 +222,7 @@ fn the_documented_hold_defaults_are_unchanged_and_valid() {
 fn zero_wall_and_media_limits_are_valid() {
     let c = {
         let mut new_config = test_harness::client::config();
-        new_config.tracks_hold_max_wall = None;
-        new_config.tracks_hold_max_media = None;
+        new_config.tracks_hold = broadcast_client::TracksHold::Off;
         new_config
     };
     assert!(Session::open(Url::parse("http://h/live.ts").unwrap(), c, ts(0)).is_ok());
@@ -221,8 +233,7 @@ fn a_disabled_hold_does_not_start_while_a_stream_is_still_unresolved() {
     let bytes = without_pid(&test_fixtures::read("ts/france2.ts"), LAST_FRANCE2_PID);
     let config = {
         let mut new_config = test_harness::client::config();
-        new_config.tracks_hold_max_wall = None;
-        new_config.tracks_hold_max_media = None;
+        new_config.tracks_hold = broadcast_client::TracksHold::Off;
         new_config
     };
     let (mut s, c) = open_live(config);

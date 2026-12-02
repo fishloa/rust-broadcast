@@ -5,6 +5,7 @@
 //! and verifies both structural equality AND byte-identical reserialize
 //! (the project's symmetric Parse/Serialize invariant).
 
+use broadcast_common::klv::BerLength;
 use broadcast_core::{Parse, Serialize};
 use st377_1::{
     EventTrack, FillerComponent, InterchangeObjectFields, LocalTagEntry, MaterialPackage,
@@ -295,8 +296,8 @@ fn op1a_full_qualifier_round_trip() {
 #[test]
 fn full_op1a_structure_builds_and_round_trips() {
     use st377_1::{
-        BerLength, ContentStorage, EssenceContainerData, Identification, PartitionKind,
-        PartitionPack, PartitionStatus, Preface, PrimerPack, RandomIndexPack, VERSION_1_3,
+        ContentStorage, EssenceContainerData, Identification, PartitionKind, PartitionPack,
+        PartitionStatus, Preface, PrimerPack, RandomIndexPack, VERSION_1_3,
     };
 
     // -- Build the complete metadata graph --

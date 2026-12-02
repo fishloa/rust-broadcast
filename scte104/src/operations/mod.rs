@@ -349,6 +349,7 @@ macro_rules! impl_empty_body {
                 Ok(0)
             }
         }
+        impl<'a> crate::traits::sealed::Sealed for $ty {}
         impl<'a> crate::traits::OperationDef<'a> for $ty {
             const OP_ID: u16 = $oid;
             const NAME: &'static str = $what;
@@ -389,6 +390,8 @@ impl Serialize for AliveRequest {
     }
 }
 
+impl crate::traits::sealed::Sealed for AliveRequest {}
+
 impl crate::traits::OperationDef<'_> for AliveRequest {
     const OP_ID: u16 = 0x0003;
     const NAME: &'static str = "ALIVE_REQUEST";
@@ -412,6 +415,8 @@ impl Serialize for AliveResponse {
         self.time.serialize_into(buf)
     }
 }
+
+impl crate::traits::sealed::Sealed for AliveResponse {}
 
 impl crate::traits::OperationDef<'_> for AliveResponse {
     const OP_ID: u16 = 0x0004;
@@ -443,6 +448,8 @@ impl Serialize for InjectResponse {
         Ok(1)
     }
 }
+
+impl crate::traits::sealed::Sealed for InjectResponse {}
 
 impl crate::traits::OperationDef<'_> for InjectResponse {
     const OP_ID: u16 = 0x0007;
@@ -476,6 +483,8 @@ impl Serialize for InjectCompleteResponse {
         Ok(INJECT_COMPLETE_RESPONSE_LEN)
     }
 }
+
+impl crate::traits::sealed::Sealed for InjectCompleteResponse {}
 
 impl crate::traits::OperationDef<'_> for InjectCompleteResponse {
     const OP_ID: u16 = 0x0008;
@@ -521,6 +530,8 @@ impl Serialize for ConfigRequest {
     }
 }
 
+impl crate::traits::sealed::Sealed for ConfigRequest {}
+
 impl crate::traits::OperationDef<'_> for ConfigRequest {
     const OP_ID: u16 = 0x0009;
     const NAME: &'static str = "CONFIG_REQUEST";
@@ -549,6 +560,8 @@ impl Serialize for ConfigResponse {
         Ok(CONFIG_RESPONSE_LEN)
     }
 }
+
+impl crate::traits::sealed::Sealed for ConfigResponse {}
 
 impl crate::traits::OperationDef<'_> for ConfigResponse {
     const OP_ID: u16 = 0x000A;
@@ -595,6 +608,8 @@ impl Serialize for FaultRequest {
         Ok(FAULT_REQUEST_LEN)
     }
 }
+
+impl crate::traits::sealed::Sealed for FaultRequest {}
 
 impl crate::traits::OperationDef<'_> for FaultRequest {
     const OP_ID: u16 = 0x000F;

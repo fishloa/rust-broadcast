@@ -700,8 +700,15 @@ fn config_from(header: &[u8]) -> Config {
     config.max_segment_bytes = knob(header, 5, &BYTE_LIMITS);
     config.request_timeout = std::time::Duration::from_micros(knob(header, 6, &TIMEOUTS_US));
     config.segment_timeout = std::time::Duration::from_micros(knob(header, 7, &TIMEOUTS_US));
-    config.tracks_hold_max_wall = opt_span_us(knob(header, 8, &HOLD_WALL_US));
-    config.tracks_hold_max_media = opt_span_us(knob(header, 9, &HOLD_MEDIA_US));
+    let hold_wall = opt_span_us(knob(header, 8, &HOLD_WALL_US));
+    let hold_media = opt_span_us(knob(header, 9, &HOLD_MEDIA_US));
+    config.tracks_hold = match (hold_media, hold_wall) {
+        (Some(max_media), Some(max_wall)) => broadcast_client::TracksHold::Bounded {
+            max_media,
+            max_wall,
+        },
+        _ => broadcast_client::TracksHold::Off,
+    };
     let quiet = knob(header, 10, &HOLD_QUIET_BYTES);
     config.tracks_hold_quiet_input_bytes = quiet;
     config.tracks_hold_max_input_bytes = knob(header, 11, &HOLD_MAX_BYTES).max(quiet);

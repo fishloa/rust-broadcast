@@ -45,6 +45,8 @@ impl Serialize for TimeSignalRequest {
     }
 }
 
+impl crate::traits::sealed::Sealed for TimeSignalRequest {}
+
 impl OperationDef<'_> for TimeSignalRequest {
     const OP_ID: u16 = OP_ID;
     const NAME: &'static str = "TIME_SIGNAL_REQUEST";

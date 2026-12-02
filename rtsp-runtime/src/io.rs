@@ -65,7 +65,7 @@ fn deadline_instant(due_us: u64) -> tokio::time::Instant {
 }
 
 /// Maps a tokio IO error into the crate error type.
-fn io_err(context: IoContext, source: std::io::Error) -> Error {
+pub(crate) fn io_err(context: IoContext, source: std::io::Error) -> Error {
     Error::Io { context, source }
 }
 
@@ -663,19 +663,19 @@ where
 }
 
 #[cfg(feature = "tls")]
-impl AsyncRtspClient<tokio_rustls::client::TlsStream<TcpStream>> {
+impl AsyncRtspClient<crate::tls::TlsClientStream<TcpStream>> {
     /// Connects an `rtsps://` (TLS) client to `addr`, verifying the server
-    /// against the given `config` and presenting `server_name` for SNI/cert
-    /// validation.
+    /// against `tls` and presenting `server_name` for SNI/cert validation.
     ///
-    /// For the public-CA default trust store, build `config` with
-    /// [`default_tls_client_config`]. For a self-signed camera cert, build a
-    /// [`rustls::ClientConfig`] whose root store contains that cert. For the
-    /// `rtsps` default port use `(host, RTSPS_DEFAULT_PORT)`.
+    /// For the public-CA default trust store use
+    /// [`TlsClientConfig::platform_roots`](crate::tls::TlsClientConfig::platform_roots). For a
+    /// self-signed camera cert, name that cert in
+    /// [`TlsRoots::Certificates`](crate::tls::TlsRoots::Certificates). For the `rtsps` default
+    /// port use `(host, RTSPS_DEFAULT_PORT)`.
     pub async fn connect_tls<A: tokio::net::ToSocketAddrs>(
         addr: A,
         server_name: &str,
-        tls: rustls::ClientConfig,
+        tls: &crate::tls::TlsClientConfig,
         config: RtspClientIoConfig,
     ) -> Result<Self> {
         let addr = addr;
@@ -699,59 +699,21 @@ impl AsyncRtspClient<tokio_rustls::client::TlsStream<TcpStream>> {
 async fn connect_tls_via<T>(
     dial: impl std::future::Future<Output = Result<T>>,
     server_name: &str,
-    tls: rustls::ClientConfig,
+    tls: &crate::tls::TlsClientConfig,
     config: RtspClientIoConfig,
-) -> Result<AsyncRtspClient<tokio_rustls::client::TlsStream<T>>>
+) -> Result<AsyncRtspClient<crate::tls::TlsClientStream<T>>>
 where
     T: AsyncRead + AsyncWrite + Unpin,
 {
-    use std::sync::Arc;
-    use tokio_rustls::TlsConnector;
-
     let timeouts = config.timeouts;
     let tcp = bounded(timeouts.connect, "connect", dial).await?;
-    let connector = TlsConnector::from(Arc::new(tls));
-    let dns = rustls::pki_types::ServerName::try_from(server_name.to_string()).map_err(|e| {
-        Error::Tls {
-            server_name: server_name.to_string(),
-            source: Box::new(e),
-        }
-    })?;
-    let stream = bounded(timeouts.handshake, "handshake", async {
-        connector
-            .connect(dns, tcp)
-            .await
-            .map_err(|e| io_err(IoContext::TlsHandshake, e))
-    })
+    let stream = bounded(
+        timeouts.handshake,
+        "handshake",
+        crate::tls::connect(tcp, server_name, tls),
+    )
     .await?;
     Ok(AsyncRtspClient::from_stream(stream, config))
-}
-
-/// Builds a ring-backed [`rustls::ClientConfig`] that verifies server
-/// certificates against the operating system trust store through
-/// `rustls-platform-verifier` (the default for `rtsps://` to a well-known
-/// server; a private CA installed in the OS is trusted).
-///
-/// For a self-signed camera cert, construct the config directly with a root
-/// store containing that cert and pass it to
-/// [`AsyncRtspClient::connect_tls`].
-#[cfg(feature = "tls")]
-pub fn default_tls_client_config() -> crate::Result<rustls::ClientConfig> {
-    use rustls_platform_verifier::BuilderVerifierExt;
-    Ok(
-        rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .map_err(|e| Error::TlsConfig {
-            source: Box::new(e),
-        })?
-        .with_platform_verifier()
-        .map_err(|e| Error::TlsConfig {
-            source: Box::new(e),
-        })?
-        .with_no_client_auth(),
-    )
 }
 
 // ===========================================================================
@@ -783,14 +745,14 @@ pub struct AsyncRtspServer<S> {
 }
 
 #[cfg(feature = "tls")]
-impl AsyncRtspServer<tokio_rustls::server::TlsStream<TcpStream>> {
+impl AsyncRtspServer<crate::tls::TlsServerStream<TcpStream>> {
     /// Performs the TLS handshake over an accepted TCP connection (an
     /// `rtsps://` server), then wraps the TLS stream with a fresh session.
     ///
     /// `handshake` of the config's [`Timeouts`] bounds the TLS handshake.
     pub async fn accept_tls(
         stream: TcpStream,
-        tls: rustls::ServerConfig,
+        tls: &crate::tls::TlsServerConfig,
         config: RtspServerConfig,
     ) -> Result<Self> {
         accept_tls_via(stream, tls, config).await
@@ -801,22 +763,17 @@ impl AsyncRtspServer<tokio_rustls::server::TlsStream<TcpStream>> {
 #[cfg(feature = "tls")]
 async fn accept_tls_via<T>(
     stream: T,
-    tls: rustls::ServerConfig,
+    tls: &crate::tls::TlsServerConfig,
     config: RtspServerConfig,
-) -> Result<AsyncRtspServer<tokio_rustls::server::TlsStream<T>>>
+) -> Result<AsyncRtspServer<crate::tls::TlsServerStream<T>>>
 where
     T: AsyncRead + AsyncWrite + Unpin,
 {
-    use std::sync::Arc;
-    use tokio_rustls::TlsAcceptor;
-
-    let acceptor = TlsAcceptor::from(Arc::new(tls));
-    let tls = bounded(config.timeouts.handshake, "handshake", async {
-        acceptor
-            .accept(stream)
-            .await
-            .map_err(|e| io_err(IoContext::TlsHandshake, e))
-    })
+    let tls = bounded(
+        config.timeouts.handshake,
+        "handshake",
+        crate::tls::accept(stream, tls),
+    )
     .await?;
     AsyncRtspServer::from_stream(tls, config)
 }
@@ -925,7 +882,7 @@ mod tls_timeout_tests {
     //! The rtsps connect / handshake bounds (review: untested). Paused virtual time over
     //! in-memory pipes; the peer is alive but silent.
     use super::*;
-    use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+    use crate::tls::{TlsClientConfig, TlsIdentity, TlsServerConfig};
     use tokio::io::{DuplexStream, duplex};
 
     fn timeouts() -> Timeouts {
@@ -944,20 +901,11 @@ mod tls_timeout_tests {
             .expect("the connect/handshake bound did not fire")
     }
 
-    fn server_config() -> rustls::ServerConfig {
-        let cert = test_fixtures::read("tls/localhost-cert.der");
-        let key = test_fixtures::read("tls/localhost-key.der");
-        rustls::ServerConfig::builder_with_provider(std::sync::Arc::new(
-            rustls::crypto::ring::default_provider(),
+    fn server_config() -> TlsServerConfig {
+        TlsServerConfig::new(TlsIdentity::new(
+            vec![test_fixtures::read("tls/localhost-cert.der")],
+            test_fixtures::read("tls/localhost-key.der"),
         ))
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_no_client_auth()
-        .with_single_cert(
-            vec![CertificateDer::from(cert)],
-            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key)),
-        )
-        .unwrap()
     }
 
     #[tokio::test(start_paused = true)]
@@ -965,7 +913,7 @@ mod tls_timeout_tests {
         let r = guard(connect_tls_via::<DuplexStream>(
             std::future::pending(),
             "localhost",
-            default_tls_client_config().expect("TLS client config"),
+            &TlsClientConfig::platform_roots(),
             RtspClientIoConfig::new(crate::test_support::session(), timeouts()),
         ))
         .await;
@@ -982,7 +930,7 @@ mod tls_timeout_tests {
         let r = guard(connect_tls_via(
             async { Ok(client_io) },
             "localhost",
-            default_tls_client_config().expect("TLS client config"),
+            &TlsClientConfig::platform_roots(),
             RtspClientIoConfig::new(crate::test_support::session(), timeouts()),
         ))
         .await;
@@ -998,7 +946,7 @@ mod tls_timeout_tests {
         let (_client_io, server_io) = duplex(4096);
         let r = guard(accept_tls_via(
             server_io,
-            server_config(),
+            &server_config(),
             RtspServerConfig::new(crate::test_support::limits(), timeouts()),
         ))
         .await;
@@ -1016,7 +964,7 @@ mod tls_timeout_tests {
         let r = guard(connect_tls_via(
             async { Ok(client_io) },
             "localhost",
-            default_tls_client_config().expect("TLS client config"),
+            &TlsClientConfig::platform_roots(),
             RtspClientIoConfig::new(crate::test_support::session(), timeouts()),
         ))
         .await;

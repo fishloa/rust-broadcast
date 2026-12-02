@@ -4,8 +4,9 @@
 //!
 //! Run with `cargo run -p st377-1 --example parse_partition`.
 
+use broadcast_common::klv::BerLength;
 use broadcast_core::{Parse, Serialize};
-use st377_1::{BerLength, PartitionKind, PartitionPack, PartitionStatus, UlBytes};
+use st377_1::{PartitionKind, PartitionPack, PartitionStatus, UlBytes};
 
 fn main() {
     let pack = PartitionPack {
