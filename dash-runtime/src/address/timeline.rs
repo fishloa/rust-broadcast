@@ -124,15 +124,15 @@ impl Expansion {
             None
         };
         let mut remaining = if s.r >= 0 {
-            s.r.unsigned_abs().saturating_add(1)
+            Some(s.r.unsigned_abs().saturating_add(1))
         } else if end.is_some() {
-            u64::MAX
+            None
         } else {
-            1
+            Some(1)
         };
-        while remaining > 0 {
+        while remaining != Some(0) {
             let d = steps[at].0;
-            let mut take = left_in_step.min(remaining);
+            let mut take = remaining.map_or(left_in_step, |r| left_in_step.min(r));
             if let Some(end) = end {
                 if self.time >= end {
                     break;
@@ -164,7 +164,7 @@ impl Expansion {
             self.time = self.time.checked_add(span).ok_or(AddressError::Overflow)?;
             self.number = self.number.saturating_add(take);
             self.total += take;
-            remaining -= take;
+            remaining = remaining.map(|r| r - take);
             left_in_step -= take;
             if left_in_step == 0 {
                 at = (at + 1) % steps.len();
