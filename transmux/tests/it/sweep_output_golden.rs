@@ -876,7 +876,12 @@ fn dash_mpd_output_is_unchanged() {
 // `mediaPresentationDuration` (`PT3S` -> `PT3.042S` and the ac3 stream's
 // likewise): it is now the longest track's total rounded up to the millisecond,
 // where it was rounded to the nearest tenth and so fell below the audio's span.
-const DASH_GOLDEN: &[u64] = &[0x17eda95d31e4499d, 0xe6e9e31487c71f4e, 0xd5cd787735bd73b9];
+// Re-pinned for #4586 (0x17eda95d31e4499d and 0xd5cd787735bd73b9 before; now 0xe0dcc7d9218bb2b5 and 0xd2907d4327c5e319): the same
+// two MPDs gain `endNumber` on the Representation shorter than the Period
+// (the video, one 3 s segment against a 3.042 s presentation), so a reader
+// deriving the count from the Period duration does not derive a segment that
+// was never written.
+const DASH_GOLDEN: &[u64] = &[0xe0dcc7d9218bb2b5, 0xe6e9e31487c71f4e, 0xd2907d4327c5e319];
 
 #[cfg(feature = "cenc")]
 #[test]
