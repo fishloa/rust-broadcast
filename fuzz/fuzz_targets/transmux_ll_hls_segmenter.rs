@@ -168,18 +168,19 @@ fuzz_target!(|data: &[u8]| {
                     part_ids.iter().all(|id| sorted_seg.binary_search(id).is_ok()),
                     "a part holds a sample its segment does not"
                 );
+                let anchored: Vec<&Sent> = run_ids(&script, &seg_ids)
+                    .into_iter()
+                    .filter(|s| s.track == anchor)
+                    .collect();
                 if !tainted {
-                    let anchored: Vec<&Sent> = run_ids(&script, &seg_ids)
-                        .into_iter()
-                        .filter(|s| s.track == anchor)
-                        .collect();
                     assert_eq!(
                         segment.duration.as_nanos(),
                         ticks_nanos(segmenter_script::model_ticks(&anchored, segment_dts), anchor_scale),
                         "segment states a span other than its anchor samples' clock: after {segment_dts:?} {anchored:?}"
                     );
-                    segment_dts = anchored.last().map_or(segment_dts, |s| Some(s.dts));
                 }
+                segment_dts = anchored.last().map_or(segment_dts, |s| Some(s.dts));
+                part_dts = segment_dts;
                 let sum: u128 = parts.iter().map(|p| p.1.as_nanos()).sum();
                 let whole = segment.duration.as_nanos();
                 let tolerance = parts.len() as u128;
