@@ -47,7 +47,7 @@ fn descrambling_tsduck_output_recovers_the_plain_stream_byte_exact() {
     };
     assert_eq!(plain.len(), scrambled.len());
     assert_eq!(plain.len() % PACKET, 0);
-    let cw = ControlWord(CW);
+    let cw = ControlWord::from_bytes(CW);
     let mut descrambled = 0;
     for (i, (p, s)) in plain
         .chunks_exact(PACKET)
@@ -70,7 +70,7 @@ fn scrambling_the_plain_stream_reproduces_tsduck_output_byte_exact() {
     let Some((plain, scrambled)) = fixtures() else {
         return;
     };
-    let cw = ControlWord(CW);
+    let cw = ControlWord::from_bytes(CW);
     let mut scrambled_count = 0;
     for (i, (p, s)) in plain
         .chunks_exact(PACKET)

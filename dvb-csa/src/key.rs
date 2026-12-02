@@ -22,13 +22,11 @@ const SCHEDULE_LEN: usize = KEY_WORDS * KEY_LEN;
 /// Not `Copy` — a `Copy` value can be duplicated on the stack without the
 /// compiler's knowledge, and none of those copies would be zeroed by this
 /// type's [`Drop`] impl. Clone explicitly where a second owned copy is
-/// genuinely needed. The public field stays public (the fuzz target and
-/// external callers construct this with tuple-struct syntax,
-/// `ControlWord(bytes)`, and no call site reads it back out other than
-/// through the methods below), so it carries no confidentiality guarantee on
-/// its own — treat any `ControlWord` value itself as sensitive regardless.
+/// genuinely needed. The bytes are private: they go in through
+/// [`ControlWord::from_bytes`] (or `From<[u8; KEY_LEN]>`) and are never handed
+/// back out, so nothing outside this crate can read or print the key.
 #[derive(Clone)]
-pub struct ControlWord(pub [u8; KEY_LEN]);
+pub struct ControlWord(pub(crate) [u8; KEY_LEN]);
 
 /// Redacted: never print control word bytes (a derived `Debug` would — a
 /// `tracing::debug!`/`dbg!`/panic message of a value holding a `ControlWord`
@@ -58,6 +56,12 @@ impl Eq for ControlWord {}
 impl Drop for ControlWord {
     fn drop(&mut self) {
         crate::zeroize::zeroize(&mut self.0);
+    }
+}
+
+impl From<[u8; KEY_LEN]> for ControlWord {
+    fn from(bytes: [u8; KEY_LEN]) -> Self {
+        Self::from_bytes(bytes)
     }
 }
 
