@@ -4,6 +4,10 @@
 
 ### Added
 
+- `wire::Writer::{u48, u24_le, i24_le}` (each refuses a value wider than the
+  field with `FieldOverflow`, like `u24`) and `Writer::zeros(n, what)` for
+  reserved bytes written explicitly; `Writer::new` and `Writer::at` are
+  `const fn`.
 - `units::gcd`: the one greatest-common-divisor helper (never below 1), replacing four private copies.
 
 ### Breaking

@@ -408,28 +408,32 @@ wire::Reader::u64_le | pub fn u64_le(&mut self, what: &'static str) -> Result<u6
 wire::Reader::u8 | pub fn u8(&mut self, what: &'static str) -> Result<u8, BufferTooShort>
 wire::U24_LEN | pub const U24_LEN: usize = 3
 wire::Writer | #[derive(Debug)] pub struct Writer<'a>
-wire::Writer::at | #[must_use] pub fn at(buf: &'a mut [u8], pos: usize) -> Self
+wire::Writer::at | #[must_use] pub const fn at(buf: &'a mut [u8], pos: usize) -> Self
 wire::Writer::bytes | pub fn bytes(&mut self, bytes: &[u8], what: &'static str) -> Result<(), OutputBufferTooSmall>
 wire::Writer::fourcc | pub fn fourcc(&mut self, code: [u8; FOURCC_LEN], what: &'static str) -> Result<(), OutputBufferTooSmall>
 wire::Writer::i16 | pub fn i16(&mut self, value: i16, what: &'static str) -> Result<(), OutputBufferTooSmall>
 wire::Writer::i16_le | pub fn i16_le(&mut self, value: i16, what: &'static str) -> Result<(), OutputBufferTooSmall>
 wire::Writer::i24 | pub fn i24<E>(&mut self, value: i32, field: &'static str) -> Result<(), E> where E: From<FieldOverflow> + From<OutputBufferTooSmall>
+wire::Writer::i24_le | pub fn i24_le<E>(&mut self, value: i32, field: &'static str) -> Result<(), E> where E: From<FieldOverflow> + From<OutputBufferTooSmall>
 wire::Writer::i32 | pub fn i32(&mut self, value: i32, what: &'static str) -> Result<(), OutputBufferTooSmall>
 wire::Writer::i32_le | pub fn i32_le(&mut self, value: i32, what: &'static str) -> Result<(), OutputBufferTooSmall>
 wire::Writer::i64 | pub fn i64(&mut self, value: i64, what: &'static str) -> Result<(), OutputBufferTooSmall>
 wire::Writer::i64_le | pub fn i64_le(&mut self, value: i64, what: &'static str) -> Result<(), OutputBufferTooSmall>
 wire::Writer::i8 | pub fn i8(&mut self, value: i8, what: &'static str) -> Result<(), OutputBufferTooSmall>
-wire::Writer::new | #[must_use] pub fn new(buf: &'a mut [u8]) -> Self
+wire::Writer::new | #[must_use] pub const fn new(buf: &'a mut [u8]) -> Self
 wire::Writer::position | #[must_use] pub const fn position(&self) -> usize
 wire::Writer::remaining | #[must_use] pub const fn remaining(&self) -> usize
 wire::Writer::u16 | pub fn u16(&mut self, value: u16, what: &'static str) -> Result<(), OutputBufferTooSmall>
 wire::Writer::u16_le | pub fn u16_le(&mut self, value: u16, what: &'static str) -> Result<(), OutputBufferTooSmall>
 wire::Writer::u24 | pub fn u24<E>(&mut self, value: u32, field: &'static str) -> Result<(), E> where E: From<FieldOverflow> + From<OutputBufferTooSmall>
+wire::Writer::u24_le | pub fn u24_le<E>(&mut self, value: u32, field: &'static str) -> Result<(), E> where E: From<FieldOverflow> + From<OutputBufferTooSmall>
 wire::Writer::u32 | pub fn u32(&mut self, value: u32, what: &'static str) -> Result<(), OutputBufferTooSmall>
 wire::Writer::u32_le | pub fn u32_le(&mut self, value: u32, what: &'static str) -> Result<(), OutputBufferTooSmall>
+wire::Writer::u48 | pub fn u48<E>(&mut self, value: u64, field: &'static str) -> Result<(), E> where E: From<FieldOverflow> + From<OutputBufferTooSmall>
 wire::Writer::u64 | pub fn u64(&mut self, value: u64, what: &'static str) -> Result<(), OutputBufferTooSmall>
 wire::Writer::u64_le | pub fn u64_le(&mut self, value: u64, what: &'static str) -> Result<(), OutputBufferTooSmall>
 wire::Writer::u8 | pub fn u8(&mut self, value: u8, what: &'static str) -> Result<(), OutputBufferTooSmall>
+wire::Writer::zeros | pub fn zeros(&mut self, n: usize, what: &'static str) -> Result<(), OutputBufferTooSmall>
 wire::field | pub fn field<'a, const N: usize>(bytes: &'a [u8], off: usize, what: &'static str) -> Result<&'a [u8; N], BufferTooShort>
 wire::impl | impl<'a> Reader<'a>
 wire::impl | impl<'a> Writer<'a>
