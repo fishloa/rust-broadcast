@@ -29,6 +29,7 @@ const PROBE: usize = 64 << 10;
 const HELD_SAMPLES: usize = 256;
 const HELD_BYTES: usize = 1 << 20;
 const UNIT: usize = 1 << 20;
+const FALLBACK_FRAME_DURATION: u32 = 3600;
 
 fn limits() -> PsDemuxLimits {
     PsDemuxLimits::new(
@@ -36,6 +37,7 @@ fn limits() -> PsDemuxLimits {
         HELD_SAMPLES,
         HELD_BYTES,
         UNIT,
+        FALLBACK_FRAME_DURATION,
         PsLimits {
             max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
         },
@@ -268,6 +270,7 @@ fn junk_before_the_first_h264_start_code_is_held_once() {
         HELD_SAMPLES,
         HELD_BYTES,
         WIDE_UNIT,
+        FALLBACK_FRAME_DURATION,
         PsLimits {
             max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
         },

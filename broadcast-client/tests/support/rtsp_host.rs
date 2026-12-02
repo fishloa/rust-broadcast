@@ -63,8 +63,7 @@ fn packetise(
             CodecConfig::Avc { .. } => RtpMediaKind::H264,
             _ => RtpMediaKind::Aac,
         };
-        let mut stage = RtpPacketiserStage::new()
-            .with_mtu(MTU)
+        let mut stage = RtpPacketiserStage::new(MTU)
             .with_ssrc(SSRC)
             .with_stap_a_parameter_sets(false);
         stage

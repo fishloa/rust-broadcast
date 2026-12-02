@@ -475,22 +475,6 @@ pub const TABLE: &[Crate] = &[
                 SENTINEL,
             ),
             (
-                "src/ps_demux.rs",
-                "const DEFAULT_FRAME_DURATION: i128 = 3600;",
-                DEBT,
-            ),
-            ("src/rtp.rs", "pub const DEFAULT_MTU: usize = 1400;", DEBT),
-            (
-                "src/rtp_stream.rs",
-                "const MAX_TRACK_WALL_SKEW_SECONDS: f64 = 3600.0;",
-                DEBT,
-            ),
-            (
-                "src/ts_demux.rs",
-                "const MAX_SEEN_PARAMETER_SETS: usize = 64;",
-                DEBT,
-            ),
-            (
                 "src/ts_demux.rs",
                 "broadcast_bitstream::nal::pps_pic_parameter_set_id(nal_codec_of(codec), nal).unwrap_or(u64::MAX)",
                 SENTINEL,

@@ -38,6 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `PsDemuxLimits::new` takes `fallback_frame_duration` (90 kHz ticks) for a video frame whose spacing cannot be measured; the 3600 default is gone (#4583).
+- `RtpStreamLimits::new` takes `max_track_wall_skew` (a `Duration`); the one-hour bound is the caller's (#4583).
+- `RtpPacketiserStage::new(mtu)` takes the payload budget; `with_mtu`, `Default` for the stage and `DEFAULT_MTU` are removed (#4583).
+
 - `rtp::sdp_media` returns a `broadcast_common::sdp::SdpMedia` and `rtp_sdp::{sdp_track, first_encoding_name, attribute_of_payload}` take one, instead of an `sdp_types::Media`; the crate no longer depends on `sdp-types` (a release of it is not a release of this crate).
 
 - `DashPackager` has no `Default`: `DashPackager::new(min_buffer_time)` takes `MPD@minBufferTime`, and the `min_buffer_time` field is public; `LlDashPackager::new` takes it too (after `latency_target`). The packager wrote 2 s into every MPD before; callers passing 2 s render the same bytes (#4560).

@@ -50,6 +50,7 @@ fn limits() -> FileStreamLimits {
             4096,
             256 * MIB,
             64 * MIB,
+            3600,
             mpeg_ps::PsLimits {
                 max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
             },

@@ -575,6 +575,9 @@ const FILE_PS_HELD_BYTES: usize = 256 * BYTES_PER_MIB;
 
 /// The largest Program Stream access unit: 64 MiB.
 const FILE_PS_MAX_ACCESS_UNIT_BYTES: usize = 64 * BYTES_PER_MIB;
+/// Duration, in 90 kHz ticks, of a Program Stream video frame whose spacing
+/// cannot be measured (25 frames per second).
+const FILE_PS_FALLBACK_FRAME_DURATION: u32 = 3600;
 
 /// The memory and merge bounds of a file route's playout for a file of
 /// `total_len` bytes; the numbers are this server's, media-plane has none.
@@ -602,6 +605,7 @@ fn file_stream_limits(total_len: u64) -> FileStreamLimits {
             FILE_PS_HELD_SAMPLES,
             FILE_PS_HELD_BYTES,
             FILE_PS_MAX_ACCESS_UNIT_BYTES,
+            FILE_PS_FALLBACK_FRAME_DURATION,
             mpeg_ps::PsLimits {
                 max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
             },
