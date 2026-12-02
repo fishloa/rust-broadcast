@@ -405,13 +405,18 @@ fn check(bad: &mut Vec<String>, name: &str, got: u64, want: u64) {
     }
 }
 
+// Re-pinned for #4572 (0x8310cf8cecaa56f7 and 0x008239034562de4c before): ONLY
+// the two Program Streams that carry an MPEG-1 audio stream (`stream_id` 0xC0)
+// move, because the demuxer now announces it as a track of its own (39 layer II
+// frames each, ffprobe's packet count); their video track is unchanged
+// (`fixtures/ps/demux-baseline.txt` keeps its track=0 lines).
 const PS_FIXTURES: &[(&str, u64)] = &[
     ("ps/h264-ac3.ps", 0xe24863d1ee914de7),
     ("ps/ffmpeg-h264-noaud.ps", 0x0f41a64caef35ce5),
-    ("ps/ffmpeg-mpeg2video-mp2.ps", 0x8310cf8cecaa56f7),
+    ("ps/ffmpeg-mpeg2video-mp2.ps", 0xb0f9410ba2c09a1f),
     ("ps/ffmpeg-mpeg2video-2xac3.ps", 0xa7dbc0815658589c),
     ("ps/ffmpeg-ac3-dts.ps", 0x4f5d8d8a7f521ba2),
-    ("ps/ffmpeg-mpeg2-ps.mpg", 0x008239034562de4c),
+    ("ps/ffmpeg-mpeg2-ps.mpg", 0xbbbb1ffc08889707),
 ];
 
 #[test]
@@ -446,13 +451,21 @@ fn ps_demux_output_is_unchanged() {
 // version, which is 1; the Opus-in-ISOBMFF box is `Version` 0). The three
 // fixtures that carry Opus are the three that move; no sample byte, timestamp
 // or flag changed.
+// Re-pinned for #4570 (0x18e235bb7fa9ae0a and 0x218694e0ed89a90e before): ONLY
+// the two Matroska fixtures with B-frame video move (`h264-aac.mkv`,
+// `hevc-aac.mkv`, reorder depth 2). Their video samples now carry a decode
+// time (-57 ms, -17 ms, 23 ms, 63 ms ... for the first, where `dts` was `pts`)
+// and the 40 ms duration of the step to the next decode time (it was the gap to
+// the next Block in storage order: 160 ms, 0 ms ...); `pts`, sample bytes and
+// flags are unchanged, as are the audio tracks and the five fixtures without
+// reordering.
 const WEBM_FIXTURES: &[(&str, u64)] = &[
     ("mkv/vp9-opus.webm", 0xaf692e9df0eed1a4),
     ("mkv/vp8-opus.webm", 0x34aafe8bf142d9db),
     ("mkv/vorbis.webm", 0x67143f51c09cf65e),
-    ("mkv/h264-aac.mkv", 0x18e235bb7fa9ae0a),
+    ("mkv/h264-aac.mkv", 0xa70301442b8f932e),
     ("mkv/vp9-opus.mkv", 0xaf692e9df0eed1a4),
-    ("mkv/hevc-aac.mkv", 0x218694e0ed89a90e),
+    ("mkv/hevc-aac.mkv", 0xb6dc8a8e27e95983),
 ];
 
 #[test]
@@ -858,7 +871,12 @@ fn dash_mpd_output_is_unchanged() {
 // `PT2S` for both minBufferTime and mediaPresentationDuration, hevc a
 // `PT0.6S` that is unchanged). The `ts/hevc/main.ts` entry was re-blessed when
 // `rfc6381_hvc1` was fixed (decimal profile and level, issue #1428).
-const DASH_GOLDEN: &[u64] = &[0xd2dcfb26a908fc39, 0xe6e9e31487c71f4e, 0xa779291f14d039d8];
+// Re-pinned for #4585 (0xd2dcfb26a908fc39 and 0xa779291f14d039d8 before; now 0x17eda95d31e4499d and 0xd5cd787735bd73b9): ONLY
+// the two MPDs of `ts/h264-aac.ts` and `ts/dolby/ac3.ts` move, and only in
+// `mediaPresentationDuration` (`PT3S` -> `PT3.042S` and the ac3 stream's
+// likewise): it is now the longest track's total rounded up to the millisecond,
+// where it was rounded to the nearest tenth and so fell below the audio's span.
+const DASH_GOLDEN: &[u64] = &[0x17eda95d31e4499d, 0xe6e9e31487c71f4e, 0xd5cd787735bd73b9];
 
 #[cfg(feature = "cenc")]
 #[test]

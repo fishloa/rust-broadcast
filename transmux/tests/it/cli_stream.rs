@@ -320,3 +320,34 @@ fn gopro_gpmd_maps_into_ts() {
         "the mapped gpmd samples survive byte-for-byte"
     );
 }
+
+/// The progressive writer's track set is every track the input carries, even
+/// one a fragmented input first announces after the demuxer has already
+/// declared its tracks resolved (`fixtures/mp4/cmaf/av-frag.mp4` opens with
+/// video fragments only): the video-only file this produced was a silent loss
+/// of the AAC track (#4573).
+#[test]
+fn progressive_keeps_a_track_a_fragmented_input_announces_late() {
+    let input = read("mp4/cmaf/av-frag.mp4");
+    let source =
+        test_harness::collect::media_from_mp4(&input, test_harness::collect::CollectMode::Seekable)
+            .expect("demux the input");
+    let Output::Bytes(bytes) = run_bytes(&input, &opts(OutputFormat::Progressive)).expect("run")
+    else {
+        panic!("progressive writes one file");
+    };
+    let written =
+        test_harness::collect::media_from_mp4(&bytes, test_harness::collect::CollectMode::Seekable)
+            .expect("demux the output");
+    let names = |media: &test_harness::collect::Collected| -> Vec<String> {
+        media
+            .tracks
+            .iter()
+            .map(|track| track.spec.config.name().to_string())
+            .collect()
+    };
+    assert_eq!(names(&written), names(&source));
+    for (out, src) in written.tracks.iter().zip(&source.tracks) {
+        assert_eq!(out.samples.len(), src.samples.len());
+    }
+}
