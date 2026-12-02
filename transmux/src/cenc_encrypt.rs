@@ -1,7 +1,7 @@
 //! CENC/CBCS sample encryption — [`CencEncryptStage`] (issue #564).
 //!
 //! Applies AES-128 sample protection (`cenc` CTR / `cbcs` CBC-pattern,
-//! ISO/IEC 23001-7 §10) to a stream of [`MuxInput`] one sample at a time — the
+//! Common Encryption (de facto)) to a stream of [`MuxInput`] one sample at a time — the
 //! inverse of [`crate::cenc_decrypt::CencDecryptStage`]. A `Track` announcement
 //! passes through with [`crate::TrackProtection`] set; every `Sample` is
 //! ciphered and carries its own [`crate::ir::SampleProtection`]. The cipher
@@ -11,7 +11,7 @@
 //!
 //! AES-CTR (`cenc`) requires every sample ciphered under one content key to
 //! use a distinct IV — not just within one [`CencEncryptStage::feed`] call, but
-//! across *every* call ever made with that key (ISO/IEC 23001-7 §9.2). A
+//! across *every* call ever made with that key (Common Encryption, de facto). A
 //! [`CencEncryptStage`] is therefore a **stateful** value bound to one content
 //! key ([`CencEncryptStage::new`]): [`IvGen::Counter`]'s running index lives on
 //! the encryptor instance, not in [`EncryptConfig`], so calling `encrypt`
@@ -30,14 +30,14 @@
 //! §7.3.1 / H.265 §7.3.1.2 / H.266 §7.3.1.2) is left clear, and the rest of
 //! the NAL (its payload) is protected. Any other track, or
 //! [`SubsamplePolicy::WholeSample`], protects the whole sample in one range
-//! (an empty subsample map — ISO/IEC 23001-7 §9.3, "no subsample structure").
+//! (an empty subsample map — Common Encryption (de facto), "no subsample structure").
 //!
 //! # Spec citations
 //!
-//! - **Sample encryption / subsamples**: ISO/IEC 23001-7 §9.
-//! - **AES-CTR (`cenc`) / AES-CBC pattern (`cbcs`)**: ISO/IEC 23001-7 §10 —
+//! - **Sample encryption / subsamples**: Common Encryption (de facto)
+//! - **AES-CTR (`cenc`) / AES-CBC pattern (`cbcs`)**: Common Encryption (de facto) —
 //!   see the crate-internal `cenc_crypto` module for the cipher-core citations.
-//! - **`tenc`**: ISO/IEC 23001-7 §12.2.
+//! - **`tenc`**: Common Encryption (de facto)
 //!
 //! This module is gated on the `cenc` feature.
 //!
@@ -79,7 +79,7 @@ const CONSTANT_IV_LEN: usize = 16;
 
 /// Per-sample IV size (bytes) for [`IvGen::Counter`] (every counter IV is an
 /// 8-byte big-endian value) and the fallback for an empty [`IvGen::Explicit`]
-/// list — the common CMAF `cenc` convention (ISO/IEC 23001-7 §12.2 permits 8
+/// list — the common CMAF `cenc` convention (Common Encryption (de facto) permits 8
 /// or 16). [`IvGen::Constant`] derives `16` per sample when
 /// [`ConstantIvSenc::Emit`] (the default), or `0` when
 /// [`ConstantIvSenc::Omit`] — see [`tenc_iv_fields`].
@@ -87,17 +87,17 @@ const PER_SAMPLE_IV_SIZE: u8 = 8;
 
 /// Default `cbcs` pattern (`crypt_byte_block`:`skip_byte_block`) — 1 crypt
 /// block then 9 skip blocks, the common CMAF/DASH-IF `cbcs` convention
-/// (ISO/IEC 23001-7 §10.2).
+/// (Common Encryption, de facto).
 const DEFAULT_CBCS_PATTERN: (u8, u8) = (1, 9);
 
 /// Maximum value of a `cbcs` pattern component (`crypt_byte_block` /
 /// `skip_byte_block`). `tenc` packs both into a single byte, one nibble each
-/// (ISO/IEC 23001-7 §12.2: `(default_crypt_byte_block << 4) |
+/// (Common Encryption (de facto): `(default_crypt_byte_block << 4) |
 /// default_skip_byte_block`), so any component above 15 would silently
 /// truncate to its low 4 bits on the wire rather than error.
 const CBCS_PATTERN_MAX: u8 = 0x0F;
 
-/// Valid per-sample IV lengths for a `senc` entry — ISO/IEC 23001-7 §9.2/§12.2
+/// Valid per-sample IV lengths for a `senc` entry — Common Encryption (de facto)
 /// permit exactly 8 or 16 bytes; any other length (including empty) desyncs
 /// the AES-CTR/CBC IV derivation from `tenc.default_per_sample_iv_size` and
 /// `saiz`'s per-sample aux info size.
@@ -111,7 +111,7 @@ const BLOCK_LEN_U128: u128 = 16;
 ///
 /// # IV uniqueness is per *key*, not per track — and not per call
 ///
-/// ISO/IEC 23001-7 §9.2 requires each sample's IV to be unique for the
+/// Common Encryption (de facto) requires each sample's IV to be unique for the
 /// **content key** it is used with. One [`EncryptConfig`] carries one key and
 /// is applied to *every* track of the the input stream, so "unique within this track"
 /// is **not** sufficient: under `cenc` (AES-CTR) two samples sharing a key and
@@ -138,7 +138,7 @@ pub enum IvGen {
     ///
     /// The IV width is **scheme-dependent** (audit r05-W4): 8 bytes under
     /// [`CencScheme::Cenc`], the common CMAF convention the cipher core
-    /// zero-pads to a 16-byte counter block (ISO/IEC 23001-7 §12.2 permits 8
+    /// zero-pads to a 16-byte counter block (Common Encryption (de facto) permits 8
     /// or 16); 16 bytes under [`CencScheme::Cbcs`] — the 64-bit counter in the
     /// low half of a 16-byte big-endian block — because an 8-byte `cbcs`
     /// per-sample IV is the shape Bento4's `mp4decrypt` silently no-ops (see
@@ -150,7 +150,7 @@ pub enum IvGen {
     /// then track 1's, …). A list sized to a single track's sample count is
     /// rejected — see this enum's docs for why per-track IV lists are unsafe.
     ///
-    /// Each IV must be exactly 8 or 16 bytes (ISO/IEC 23001-7 §9.2/§12.2 — no
+    /// Each IV must be exactly 8 or 16 bytes (Common Encryption (de facto) — no
     /// other length is valid on the wire, and an empty or otherwise-sized IV
     /// would desync the AES-CTR/CBC derivation), every IV in the list must
     /// have the same length (`tenc.default_per_sample_iv_size` is one value
@@ -158,7 +158,7 @@ pub enum IvGen {
     Explicit(Vec<Vec<u8>>),
     /// A single 16-byte IV shared by every sample of the track, recorded as
     /// `tenc.default_constant_IV` with `default_per_sample_iv_size == 0`
-    /// (ISO/IEC 23001-7 §12.2) rather than a per-sample `senc` entry.
+    /// (Common Encryption, de facto) rather than a per-sample `senc` entry.
     ///
     /// **`cbcs`-only** — [`CencEncryptStage::feed`] rejects this variant under
     /// [`CencScheme::Cenc`]. A constant IV is fundamentally incompatible with
@@ -503,7 +503,7 @@ impl CencEncryptStage {
     }
 
     /// Reject a planned `cenc` AES-CTR counter-block range overlapping an
-    /// earlier one (ISO/IEC 23001-7 §10.1). `cbcs` has no counter.
+    /// earlier one (Common Encryption, de facto). `cbcs` has no counter.
     fn check_ctr_range(
         &mut self,
         iv: &[u8],
@@ -672,7 +672,7 @@ fn validate_config(cfg: &EncryptConfig) -> Result<((u8, u8), CencScheme)> {
             if !seen.insert(iv.as_slice()) {
                 return Err(Error::InvalidInput(concat!(
                     "duplicate IvGen::Explicit per-sample IV: an IV must be unique per content key ",
-                    "(ISO/IEC 23001-7 §9.2) — reuse under cenc (AES-CTR) reuses its keystream",
+                    "(Common Encryption, de facto) — reuse under cenc (AES-CTR) reuses its keystream",
                 )));
             }
         }
@@ -718,7 +718,7 @@ fn nal_codec_for(config: &CodecConfig) -> Option<NalCodec> {
 /// Build a NAL-aware subsample map for one sample's length-prefixed NAL data:
 /// each NAL's 4-byte length prefix + `codec`'s NAL header is clear, and the
 /// remainder of the NAL (its payload) is protected — one
-/// [`SubSampleEntry`] per NAL unit (ISO/IEC 23001-7 §9.3).
+/// [`SubSampleEntry`] per NAL unit (Common Encryption, de facto).
 ///
 /// With `block_aligned` the protected range of each NAL is the whole 16-byte
 /// blocks counted back from its end, and the leading remainder joins the
@@ -766,7 +766,7 @@ pub(crate) fn nal_subsamples(
 }
 
 /// Derive `tenc`'s `(default_per_sample_iv_size, default_constant_IV)` pair
-/// from the chosen [`IvGen`] and [`ConstantIvSenc`] choice (ISO/IEC 23001-7 §12.2):
+/// from the chosen [`IvGen`] and [`ConstantIvSenc`] choice (Common Encryption, de facto):
 ///
 /// - [`IvGen::Constant`] + [`ConstantIvSenc::Emit`]: `default_per_sample_iv_size = 16`,
 ///   `default_constant_IV = Some(iv)` — the constant IV is carried in both

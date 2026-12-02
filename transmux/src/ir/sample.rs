@@ -266,7 +266,7 @@ pub struct Sample {
     pub trim: SampleTrim,
 }
 
-/// One sample's CENC auxiliary information (ISO/IEC 23001-7 §12.3): its
+/// One sample's CENC auxiliary information (Common Encryption, de facto): its
 /// initialization vector and, for a subsample-encrypted sample, the
 /// clear/protected ranges.
 ///
@@ -276,7 +276,7 @@ pub struct Sample {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SampleProtection {
     /// The sample's initialization vector, as carried: 0 bytes for a
-    /// constant-IV track, else 8 or 16 (ISO/IEC 23001-7 §12.2).
+    /// constant-IV track, else 8 or 16 (Common Encryption, de facto).
     pub iv: Bytes,
     /// The clear/protected ranges of a subsample-encrypted sample; empty when
     /// the whole sample is protected.

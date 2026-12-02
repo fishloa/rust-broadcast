@@ -1,14 +1,26 @@
-//! CENC cipher core (ISO/IEC 23001-7 §10) — shared by decrypt and encrypt.
+//! CENC cipher core — shared by decrypt and encrypt. The four schemes' rules are
+//! verified against MPEG's file-format conformance files, Bento4 `mp4encrypt`/
+//! `mp4decrypt`, GPAC `MP4Box`/`gpac` and FFmpeg, not read from a held page of
+//! ISO/IEC 23001-7; the evidence table, with the points where the tools
+//! disagree, is `private/specs-verified/de-facto/isobmff/cenc.md`.
 //!
-//! Factors the AES sample-cipher logic out of [`crate::cenc_decrypt`] so an
-//! encrypt path can reuse it verbatim: AES-128-CTR (`cenc`, ISO/IEC 23001-7
-//! §10.1) is symmetric (the same keystream walk both encrypts and decrypts),
-//! so [`apply_ctr`] is called by both directions unchanged. AES-128-CBC
-//! pattern mode (`cbcs`, ISO/IEC 23001-7 §10.2) is *not* symmetric — CBC
-//! chaining reads the ciphertext, so encrypt and decrypt need mirrored block
-//! loops that differ only in which side of the block cipher call produces the
-//! next chain IV — so [`cbcs_pattern`] and [`cbcs_sample`] take a [`CbcsOp`]
-//! to select the direction.
+//! - `cenc`: AES-128-CTR over every protected range, the counter running on
+//!   across the ranges of one sample ([`apply_ctr`]).
+//! - `cens`: AES-128-CTR over a crypt/skip block pattern that restarts at each
+//!   subsample's protected range, the counter consuming only encrypted blocks
+//!   ([`apply_ctr_pattern`]).
+//! - `cbc1`: AES-128-CBC over whole blocks, the chain running on from one
+//!   subsample's last ciphertext block into the next, a trailing partial block
+//!   clear ([`cbc1_sample`]).
+//! - `cbcs`: AES-128-CBC over a crypt/skip block pattern, the chain restarting
+//!   at each subsample ([`cbcs_sample`]).
+//!
+//! AES-128-CTR is symmetric (the same keystream walk both encrypts and
+//! decrypts), so [`apply_ctr`] and [`apply_ctr_pattern`] serve both directions
+//! unchanged. CBC chaining reads the ciphertext, so encrypt and decrypt need
+//! mirrored block loops that differ only in which side of the block cipher
+//! call produces the next chain IV; [`cbcs_pattern`], [`cbcs_sample`] and
+//! [`cbc1_sample`] take a [`CbcsOp`] to select the direction.
 //!
 //! # The CBC chain rule (both directions)
 //!
@@ -24,7 +36,7 @@
 //! chain state. A trailing partial block (fewer than 16 bytes remaining in a
 //! crypt run) is left clear. When both `crypt_byte_block` and
 //! `skip_byte_block` are `0` (no pattern configured), the whole range is
-//! treated as one `1`:`0` run (ISO/IEC 23001-7 §10.2 note).
+//! treated as one `1`:`0` run (Common Encryption (de facto) note).
 //!
 //! **The chain does NOT carry across subsample boundaries**: [`cbcs_sample`]
 //! resets the chain to the sample's resolved seed IV at the start of *every*
@@ -118,7 +130,7 @@ pub(crate) fn rewrite_in_place(
 }
 
 /// Validate one sample's subsample map against the sample's own length —
-/// ISO/IEC 23001-7 §9.3 — **before** any cipher pass mutates a byte.
+/// Common Encryption (de facto) — **before** any cipher pass mutates a byte.
 ///
 /// Walks the `(clear, protected)` runs exactly as the cipher loops do and
 /// rejects three things:
@@ -157,7 +169,7 @@ fn validate_subsample_map(subsamples: &[SubSampleEntry], data_len: usize) -> Res
     }
     if offset != data_len {
         return Err(Error::InvalidInput(concat!(
-            "CENC subsample map does not cover the whole sample (ISO/IEC 23001-7 §9.3): ",
+            "CENC subsample map does not cover the whole sample (Common Encryption, de facto): ",
             "the uncovered bytes would be passed through unprotected",
         )));
     }
@@ -182,7 +194,7 @@ fn check_iv_len(len: usize) -> Result<()> {
         return Err(Error::InvalidValue(InvalidValue::new(
             "CENC IV length",
             len as u64,
-            "ISO/IEC 23001-7 §9.2/§12.2 permit only 8 or 16 bytes",
+            "Common Encryption (de facto) permit only 8 or 16 bytes",
         )));
     }
     Ok(())
@@ -192,9 +204,9 @@ fn check_iv_len(len: usize) -> Result<()> {
 /// §10.1). Symmetric: the same keystream apply-in-place both encrypts and
 /// decrypts.
 type Aes128Ctr = ctr::Ctr128BE<aes::Aes128>;
-/// AES-128-CBC decryptor (CENC `cbcs` cipher, ISO/IEC 23001-7 §10.2).
+/// AES-128-CBC decryptor (CENC `cbcs` cipher, Common Encryption (de facto)).
 type Aes128CbcDec = cbc::Decryptor<aes::Aes128>;
-/// AES-128-CBC encryptor (CENC `cbcs` cipher, ISO/IEC 23001-7 §10.2).
+/// AES-128-CBC encryptor (CENC `cbcs` cipher, Common Encryption (de facto)).
 type Aes128CbcEnc = cbc::Encryptor<aes::Aes128>;
 
 /// Which direction [`cbcs_pattern`] / [`cbcs_sample`] runs the CBC cipher.
@@ -211,7 +223,7 @@ pub(crate) enum CbcsOp {
     Decrypt,
 }
 
-/// Apply the `cenc` AES-CTR cipher (ISO/IEC 23001-7 §10.1) to one sample's
+/// Apply the `cenc` AES-CTR cipher (Common Encryption, de facto) to one sample's
 /// bytes in place. Symmetric: the same call both encrypts and decrypts.
 ///
 /// The 16-byte AES-CTR counter block is `iv`, left-justified and zero-padded
@@ -406,11 +418,11 @@ pub(crate) fn validate_sample_decrypt(
 }
 
 /// Resolve the 16-byte CBC IV for one sample's `cbcs` en/decryption
-/// (ISO/IEC 23001-7 §10.2): the per-sample IV from `senc` when the track
+/// (Common Encryption, de facto): the per-sample IV from `senc` when the track
 /// carries one (`default_Per_Sample_IV_Size != 0`, or an encoder that still
 /// emits per-sample IVs under `cbcs`), otherwise the track's
 /// `tenc.default_constant_IV` (mandatory when `default_Per_Sample_IV_Size ==
-/// 0` — ISO/IEC 23001-7 §12.2). Either form is left-justified and
+/// 0` — Common Encryption (de facto)). Either form is left-justified and
 /// zero-padded to 16 bytes, mirroring the `cenc` CTR counter convention.
 fn resolve_cbcs_iv(iv: &[u8], tenc: &TrackEncryptionBox) -> Result<[u8; KEY_LEN]> {
     let src: &[u8] = if !iv.is_empty() {
@@ -428,7 +440,7 @@ fn resolve_cbcs_iv(iv: &[u8], tenc: &TrackEncryptionBox) -> Result<[u8; KEY_LEN]
     Ok(iv)
 }
 
-/// Apply the `cbcs` pattern cipher (ISO/IEC 23001-7 §10.2) to one protected
+/// Apply the `cbcs` pattern cipher (Common Encryption, de facto) to one protected
 /// byte range in place, in the direction selected by `op`: en/decrypt
 /// `crypt_byte_block` 16-byte blocks, then leave `skip_byte_block` 16-byte
 /// blocks untouched, repeating across `range`. A trailing partial block
@@ -442,12 +454,12 @@ fn resolve_cbcs_iv(iv: &[u8], tenc: &TrackEncryptionBox) -> Result<[u8; KEY_LEN]
 /// entirely — they are never fed to the cipher and never update `chain_iv` —
 /// so the *next* en/decrypted block's CBC input is always the immediately
 /// *preceding* block's ciphertext, not the fresh `chain_iv` a naive
-/// per-pattern-run reading of ISO/IEC 23001-7 §10.2 might suggest (see the
+/// per-pattern-run reading of Common Encryption (de facto) might suggest (see the
 /// module docs for why encrypt and decrypt both chain on ciphertext).
 ///
 /// When both `crypt_byte_block` and `skip_byte_block` are `0` (no pattern
 /// configured — full-sample protection, e.g. some `cbcs` audio tracks) the
-/// entire range is treated as one `1`:`0` run (ISO/IEC 23001-7 §10.2 note).
+/// entire range is treated as one `1`:`0` run (Common Encryption (de facto) note).
 pub(crate) fn cbcs_pattern(
     key: &[u8; KEY_LEN],
     chain_iv: &mut [u8; KEY_LEN],
@@ -521,7 +533,7 @@ pub(crate) fn cbcs_pattern(
 }
 
 /// En/decrypt one sample's bytes in place, given its crypto entry + content
-/// key (`cbcs` — AES-CBC pattern cipher, ISO/IEC 23001-7 §10.2), in the
+/// key (`cbcs` — AES-CBC pattern cipher, Common Encryption (de facto)), in the
 /// direction selected by `op`.
 ///
 /// Resolves the sample's chain-seed IV ([`resolve_cbcs_iv`]) then walks the
@@ -545,7 +557,7 @@ pub(crate) fn cbcs_sample(
     // so `cbcs_pattern`'s `want` computes to 0 and its loop's very first
     // `run_len` is `0`, breaking immediately and leaving the whole range
     // clear while `tenc.default_is_protected` still claims it is protected
-    // (ISO/IEC 23001-7 §12.2). Reject rather than silently ship/accept
+    // (Common Encryption, de facto). Reject rather than silently ship/accept
     // unprotected data — reachable both when building `tenc` for encryption
     // and when parsing an untrusted file's `tenc` for decryption.
     if crypt_blocks == 0 && skip_blocks != 0 {
@@ -929,7 +941,7 @@ mod tests {
     }
 
     /// F3: `apply_ctr` must reject any IV length other than 8 or 16 bytes —
-    /// not just empty or `> 16` (ISO/IEC 23001-7 §9.2 permits no other
+    /// not just empty or `> 16` (Common Encryption (de facto) permits no other
     /// length). A 12-byte IV used to be silently zero-padded to a 16-byte
     /// counter block indistinguishable from a genuine (differently-valued)
     /// 8- or 16-byte IV that happened to share the same non-zero bytes.

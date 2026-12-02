@@ -1460,7 +1460,7 @@ struct RawEntry {
 }
 
 /// One protected track's `tenc` defaults, resolved from the `sinf` of its
-/// sample entry (ISO/IEC 23001-7 §12.2), and the `seig` groups of its `stbl`
+/// sample entry (Common Encryption, de facto), and the `seig` groups of its `stbl`
 /// that replace them per run of samples.
 #[derive(Debug, Clone)]
 struct TrackCrypto {
@@ -4368,7 +4368,7 @@ type FragmentSampleCrypto = (
 );
 
 /// One `traf`'s per-sample CENC auxiliary information, from its `senc` box
-/// (ISO/IEC 23001-7 §12.3), and the `seig` group entry of each sample, one
+/// (Common Encryption, de facto), and the `seig` group entry of each sample, one
 /// pair per sample of the track fragment.
 ///
 /// A sample's IV width is its `seig` group's `Per_Sample_IV_Size`, else the

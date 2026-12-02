@@ -186,7 +186,7 @@ impl Default for TrexDefaults {
 }
 
 /// CENC protection applied to a track's sample entry in the init segment
-/// (ISO/IEC 14496-12:2026 §13.4, ISO/IEC 23001-7 §12.2).
+/// (ISO/IEC 14496-12:2026 §13.4, Common Encryption (de facto)).
 #[derive(Debug, Clone, PartialEq)]
 pub struct SampleEntryProtection {
     /// The protection scheme (`schm.scheme_type`).
@@ -712,7 +712,7 @@ fn track_header(t: &TrackSetup) -> TrackHeaderBox {
 }
 
 /// Per-sample CENC auxiliary information, as `senc` carries it
-/// (ISO/IEC 23001-7 §12.3).
+/// (Common Encryption, de facto).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SampleAux {
     /// The sample's initialization vector (`Per_Sample_IV_Size` bytes).

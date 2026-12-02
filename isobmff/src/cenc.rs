@@ -14,11 +14,27 @@
 //! | `schm`  | schm    | 14496-12:2026 §13.4.6       | Scheme Type Box                      |
 //! | `schi`  | schi    | 14496-12:2026 §13.4.7       | Scheme Information Box               |
 //!
+//! # Grounding
+//!
+//! The base text of ISO/IEC 23001-7 is not held. Three tiers:
+//!
+//! - **Held published pages** (ISO/IEC 23001-7:2016/Amd 1:2019, first 11 pages): the `seig`
+//!   entry (clause 6), the multi-IV sample auxiliary information (7.1), the version 1 `senc`
+//!   (7.2.2) and `ienc` (8.3).
+//! - **Published free documents**: the `pssh` version 1 layout and Common SystemID of the
+//!   W3C `cenc` initialization data format Note (2026-06-04), and the AV1 ISOBMFF binding
+//!   1.3.0 section 4 for AV1 subsample rules.
+//! - **Verified against MPEG conformance files, Bento4 and GPAC** (and FFmpeg where it reads
+//!   the form): `tenc`, `senc` version 0, `saiz`/`saio` use, `pssh`, the four schemes'
+//!   cipher rules and the subsample maps. Evidence table and the points where tools
+//!   disagree: `private/specs-verified/de-facto/isobmff/cenc.md`.
+//!
 //! # Spec citations
 //!
-//! - **tenc**: ISO/IEC 23001-7 §12.2 — TrackEncryptionBox.
-//! - **senc**: ISO/IEC 23001-7 §12.3 — SampleEncryptionBox.
-//! - **pssh**: ISO/IEC 23001-7 §12.1 — ProtectionSystemSpecificHeaderBox.
+//! - **tenc**: TrackEncryptionBox (de facto evidence).
+//! - **senc**: SampleEncryptionBox (de facto evidence; version 1 from Amd 1 7.2.2).
+//! - **pssh**: ProtectionSystemSpecificHeaderBox (de facto evidence; version 1 KID list from
+//!   the W3C Note).
 //! - **sinf/frma/schm/schi**: ISO/IEC 14496-12:2026 §13.4.
 //! - **saiz**: ISO/IEC 14496-12:2026 §8.7.8 — version 0: 8-bit sizes; version 1: 16-bit; version 2: 32-bit.
 //! - **saio**: ISO/IEC 14496-12:2026 §8.7.9.
@@ -67,13 +83,13 @@ fn fullbox_flags(full: &[u8]) -> u32 {
 }
 
 // ---------------------------------------------------------------------------
-// tenc — TrackEncryptionBox (ISO/IEC 23001-7 §12.2)
+// tenc — TrackEncryptionBox (Common Encryption, de facto)
 // ---------------------------------------------------------------------------
 
-/// Four-CC of the Track Encryption Box (`tenc`, ISO/IEC 23001-7 §12.2).
+/// Four-CC of the Track Encryption Box (`tenc`, Common Encryption (de facto)).
 pub const TENC: [u8; 4] = *b"tenc";
 
-/// Track Encryption Box (`tenc`) — ISO/IEC 23001-7 §12.2.
+/// Track Encryption Box (`tenc`) — Common Encryption (de facto)
 ///
 /// Carries the default KID, per-sample IV size, and cryptic block parameters
 /// (used only by pattern-based schemes like `cbcs` / `cens`; absent/zero for `cenc`).
@@ -97,7 +113,7 @@ impl TrackEncryptionBox {
     /// Parse a `tenc` box from FullBox body bytes (after 12-byte header).
     pub fn parse_body(bytes: &[u8], version: u8) -> Result<Self> {
         // reserved(8) + reserved/crypt-skip(8) + is_protected(8) + iv_size(8)
-        // + default_KID(128) — ISO/IEC 23001-7:2016 §12.2.2 Syntax. Four 1-byte
+        // + default_KID(128) — Common Encryption (de facto) Syntax. Four 1-byte
         // fields ahead of the 16-byte KID, not three: the guard undercounted by
         // one byte, so a 19-byte body passed it and then panicked on the KID
         // slice at offset 4..20 (audit finding #1).
@@ -561,7 +577,7 @@ const SEIG_KEY_COUNT_OFFSET: usize = 3;
 const SEIG_MULTI_KEYS_START: usize = 5;
 
 // ---------------------------------------------------------------------------
-// senc — SampleEncryptionBox (ISO/IEC 23001-7 §12.3)
+// senc — SampleEncryptionBox (Common Encryption, de facto)
 // ---------------------------------------------------------------------------
 
 /// Per-sample encryption metadata for one sample.
@@ -572,7 +588,7 @@ pub struct SampleEncryptionEntry {
     pub subsamples: Vec<SubSampleEntry>,
 }
 
-/// Sub-sample range (clear + protected regions) — ISO/IEC 23001-7 §12.3.2.
+/// Sub-sample range (clear + protected regions) — Common Encryption (de facto)
 ///
 /// Used when the `UseSubSampleEncryption` flag (bit 1) is set in the `senc` flags.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -604,10 +620,10 @@ pub const SENC_FLAG_OVERRIDE_TRACK_ENCRYPTION: u32 = 0x000001;
 #[cfg(test)]
 pub const SENC_OVERRIDE_FIELDS_LEN: usize = 20;
 
-/// Four-CC of the Sample Encryption Box (`senc`, ISO/IEC 23001-7 §12.3).
+/// Four-CC of the Sample Encryption Box (`senc`, Common Encryption (de facto)).
 pub const SENC: [u8; 4] = *b"senc";
 
-/// Sample Encryption Box (`senc`) — ISO/IEC 23001-7 §12.3.
+/// Sample Encryption Box (`senc`) — Common Encryption (de facto)
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SampleEncryptionBox {
@@ -621,7 +637,7 @@ pub struct SampleEncryptionBox {
 /// 23001-7 §12.3.
 const SENC_SAMPLE_COUNT_LEN: usize = 4;
 /// Bytes a `senc` entry's `subsample_count` field occupies when the
-/// [`SENC_FLAG_USE_SUBSAMPLE_ENCRYPTION`] flag is set — ISO/IEC 23001-7 §12.3.2.
+/// [`SENC_FLAG_USE_SUBSAMPLE_ENCRYPTION`] flag is set — Common Encryption (de facto)
 const SENC_SUBSAMPLE_COUNT_LEN: usize = 2;
 
 impl SampleEncryptionBox {
@@ -652,7 +668,7 @@ impl SampleEncryptionBox {
     /// A `senc` whose entries would carry *no* bytes at all (no per-sample IV
     /// **and** no subsample map) is rejected for the same reason: it declares a
     /// sample count the wire cannot corroborate at any length, while carrying
-    /// no per-sample information for a decryptor to use. ISO/IEC 23001-7 §12.3
+    /// no per-sample information for a decryptor to use. Common Encryption (de facto)
     /// gives the box exactly two jobs — per-sample IVs and subsample maps — so
     /// a track with a constant IV and whole-sample protection has no `senc` to
     /// write in the first place.
@@ -734,7 +750,7 @@ fn senc_header(bytes: &[u8]) -> Result<(alloc::borrow::Cow<'_, [u8]>, u8, u32)> 
 }
 
 /// `count` `senc` entries from `offset`, entry `i` carrying `iv_size(i)` IV
-/// bytes (ISO/IEC 23001-7 §12.3).
+/// bytes (Common Encryption, de facto).
 fn read_senc_entries(
     bytes: &[u8],
     mut offset: usize,
@@ -1156,7 +1172,7 @@ const MULTI_KEY_SUBSAMPLE_LEN: usize = MULTI_KEY_INDEX_LEN + SENC_SUBSAMPLE_LEN;
 /// Width of the key index in front of each IV of a multi-key `senc` entry
 /// (the `multi_subindex_IV` of Amd 1 7.1 and 7.2.2). The held text prints 8
 /// bits; every multi-key file of MPEG's conformance suite carries 16. A box
-/// states neither: [`detect_key_index_width`] reads the box with each width
+/// states neither: the reader reads the box with each width
 /// and keeps the one whose entries add up to the box's own size, which is the
 /// sum of the sample auxiliary information sizes `saiz` states. The subsample
 /// key index is 16 bits in both.
@@ -1549,10 +1565,10 @@ fn fullbox_header<'a>(
 }
 
 // ---------------------------------------------------------------------------
-// pssh — ProtectionSystemSpecificHeaderBox (ISO/IEC 23001-7 §12.1)
+// pssh — ProtectionSystemSpecificHeaderBox (Common Encryption, de facto)
 // ---------------------------------------------------------------------------
 
-/// Protection System Specific Header Box (`pssh`) — ISO/IEC 23001-7 §12.1.
+/// Protection System Specific Header Box (`pssh`) — Common Encryption (de facto)
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct ProtectionSystemSpecificHeaderBox {
@@ -2848,7 +2864,7 @@ mod tests {
 
     /// Audit finding #1: a 19-byte `tenc` body (one byte short of the true
     /// minimum — reserved(1) + reserved/crypt-skip(1) + is_protected(1) +
-    /// iv_size(1) + default_KID(16) = 20, ISO/IEC 23001-7:2016 §12.2.2) used to
+    /// iv_size(1) + default_KID(16) = 20, Common Encryption (de facto)) used to
     /// pass the length guard (which undercounted by one byte) and then panic
     /// slicing `bytes[4..20]` for the KID. Must be rejected with `Err`, not
     /// panic.
@@ -2879,7 +2895,7 @@ mod tests {
         assert_eq!(parsed.default_kid, [0u8; 16]);
     }
 
-    /// A `tenc` v1 with the cbcs constant IV (ISO/IEC 23001-7 §12.2.2:
+    /// A `tenc` v1 with the cbcs constant IV (Common Encryption (de facto):
     /// `default_is_protected == 1`, `default_per_sample_iv_size == 0`, then a
     /// `default_constant_IV_size` byte and the IV).
     fn tenc_v1_with_constant_iv() -> TrackEncryptionBox {
@@ -2942,7 +2958,7 @@ mod tests {
     }
 
     /// A `senc` with two 8-byte IVs and one subsample map each
-    /// (ISO/IEC 23001-7 §12.3), with every field byte distinct.
+    /// (Common Encryption, de facto), with every field byte distinct.
     fn senc_two_subsample_entries() -> SampleEncryptionBox {
         SampleEncryptionBox {
             version: 0,
@@ -3179,7 +3195,7 @@ mod tests {
     }
 
     /// A `pssh` v1 carrying three KIDs and a 300-byte Data blob — the
-    /// Widevine/PlayReady form (ISO/IEC 23001-7 §12.1, §8.1.2). Every length
+    /// Widevine/PlayReady form (Common Encryption (de facto), §8.1.2). Every length
     /// and KID offset on both sides is pinned, and DataSize is above 255 so a
     /// single mis-read byte cannot pass for it.
     #[test]

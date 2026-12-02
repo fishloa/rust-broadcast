@@ -16,11 +16,11 @@
 //!
 //! # Spec citations
 //!
-//! - **Sample encryption / subsamples**: ISO/IEC 23001-7 §9.
-//! - **AES-CTR (`cenc`) mode**: ISO/IEC 23001-7 §10.1 — the per-sample IV is
+//! - **Sample encryption / subsamples**: Common Encryption (de facto)
+//! - **AES-CTR (`cenc`) mode**: Common Encryption (de facto) — the per-sample IV is
 //!   the counter block (8- or 16-byte, left-justified and zero-padded to 16)
 //!   with the low 64 bits acting as the AES block counter.
-//! - **AES-CBC pattern (`cbcs`) mode**: ISO/IEC 23001-7 §10.2 — each protected
+//! - **AES-CBC pattern (`cbcs`) mode**: Common Encryption (de facto) — each protected
 //!   range CBC-decrypts `default_crypt_byte_block` blocks then skips
 //!   `default_skip_byte_block`, with the chain reset at each subsample.
 //! - **`sinf`/`frma` unwrap**: ISO/IEC 14496-12:2026 §13.4.

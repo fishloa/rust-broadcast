@@ -125,7 +125,7 @@
 //! - **Box / FullBox**: ISO/IEC 14496-12:2026 §4.2.
 //! - **Box order**: §7.3.4.
 //! - **Skip-unknown rule**: §4.2 — unknown type → ignore + skip via `size`.
-//! - **CENC boxes**: ISO/IEC 23001-7 §12.
+//! - **CENC boxes**: Common Encryption (de facto)
 //! - **`emsg`**: ISO/IEC 23009-1 §5.10.3.3; DASH-IF IOP Part 10 §6.1.
 //! - **Item layer**: ISO/IEC 14496-12:2026 §8.11, §8.15; ISO/IEC
 //!   23008-12:2025 clauses 6, 7, 8, 10 and 11, with Amendment 1 applied; AVIF

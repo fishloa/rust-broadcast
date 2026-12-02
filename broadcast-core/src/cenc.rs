@@ -1,4 +1,4 @@
-//! Common Encryption (CENC) scheme identity — ISO/IEC 23001-7 §4.
+//! Common Encryption (CENC) scheme identity — Common Encryption (de facto)
 //!
 //! [`CencScheme`] names the protection scheme a protected track is encrypted
 //! under: the `schm.scheme_type` four-CC of ISO/IEC 14496-12:2026 §13.4.6.

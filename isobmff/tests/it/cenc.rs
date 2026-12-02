@@ -262,7 +262,7 @@ fn schi_round_trip() {
 /// The progressive (`stbl`-level) `senc` must reach every sample through the
 /// streaming reader, not only the fragmented (`traf`-level) one. `cenc.mp4`
 /// is ffmpeg's progressive CENC layout: one `senc` inside `stbl` covering all
-/// 15 samples (ISO/IEC 23001-7 §12.3).
+/// 15 samples (Common Encryption, de facto).
 #[test]
 fn progressive_senc_is_surfaced_per_sample() {
     use isobmff::ReaderConfig;

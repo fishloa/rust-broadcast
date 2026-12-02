@@ -52,7 +52,7 @@ pub struct SampleRef {
     /// One-based `stsd` entry that describes this sample (§8.7.4).
     pub description_index: u32,
     /// CENC per-sample auxiliary information from the track's `senc` box
-    /// (ISO/IEC 23001-7 §12.3): a `stbl`-level box for a progressive track, a
+    /// (Common Encryption, de facto): a `stbl`-level box for a progressive track, a
     /// `traf`-level one for a fragmented track. `None` for a cleartext track
     /// and for a constant-IV track, whose IV is in `tenc` rather than per
     /// sample.
@@ -1627,7 +1627,7 @@ pub(crate) fn stbl_key_groups(stbl: &SampleTableBox) -> Result<Option<crate::sei
 }
 
 /// Where a progressive protected track's `senc` sits (in the `stbl`, or kept
-/// by the `trak`), read in place one entry at a time (ISO/IEC 23001-7 §12.3).
+/// by the `trak`), read in place one entry at a time (Common Encryption, de facto).
 #[derive(Debug, Clone)]
 struct ProgressiveAux {
     source: AuxSource,

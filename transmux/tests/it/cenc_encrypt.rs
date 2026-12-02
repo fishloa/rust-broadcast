@@ -106,7 +106,7 @@ fn sample_protections(track: &Track) -> Vec<transmux::ir::SampleProtection> {
 
 /// **The two-time-pad regression test (the centrepiece).**
 ///
-/// ISO/IEC 23001-7 §9.2 requires a sample's IV to be unique **per key**, not
+/// Common Encryption (de facto) requires a sample's IV to be unique **per key**, not
 /// per track. `EncryptConfig` applies one key to every track, so the
 /// per-sample IV counter must run across the whole [`Media`] — if it restarts
 /// at `base` for each track, video sample *i* and audio sample *i* are
@@ -263,7 +263,7 @@ fn cbcs_encrypt_changes_bytes_and_records_well_formed_metadata() {
 }
 
 /// [`SubsamplePolicy::WholeSample`] records an empty subsample map (whole
-/// sample protected, ISO/IEC 23001-7 §9.3).
+/// sample protected, Common Encryption (de facto)).
 #[test]
 fn whole_sample_policy_yields_empty_subsample_map() {
     let mut media = clear_video_media();
@@ -309,7 +309,7 @@ fn explicit_iv_too_long_errors() {
 }
 
 /// An `IvGen::Explicit` list of empty (0-byte) per-sample IVs must error —
-/// only 8- or 16-byte IVs are valid (ISO/IEC 23001-7 §9.2/§12.2). Without this
+/// only 8- or 16-byte IVs are valid (Common Encryption, de facto). Without this
 /// guard, an empty IV silently builds an all-zero AES-CTR counter, reusing the
 /// same keystream for every sample (a two-time-pad).
 #[test]
@@ -657,7 +657,7 @@ fn rejected_encrypt_leaves_media_and_counter_untouched() {
 }
 
 // ---------------------------------------------------------------------------
-// audit 22 — cbcs `0:0` means full-sample protection (ISO/IEC 23001-7 §10.2)
+// audit 22 — cbcs `0:0` means full-sample protection (Common Encryption, de facto)
 // ---------------------------------------------------------------------------
 
 use aes::cipher::{Block, BlockModeEncrypt, KeyIvInit};
@@ -999,7 +999,7 @@ fn avc_nal_sample(payload: usize) -> Vec<u8> {
 }
 
 /// Under `cenc` a sample consumes one counter block per 16 protected bytes
-/// (`ceil(protected / 16)`, ISO/IEC 23001-7 §10.1), so IV spacing must be at
+/// (`ceil(protected / 16)`, Common Encryption (de facto)), so IV spacing must be at
 /// least the previous sample's block count. Exactly that spacing is valid
 /// (adjacent ranges); one block closer overlaps. Samples of 16, 17 and 32
 /// bytes (1, 2 and 2 blocks) pin the ceiling arithmetic at a non-multiple.
