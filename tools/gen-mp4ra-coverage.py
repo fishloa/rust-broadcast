@@ -10,13 +10,23 @@ The classification sets below are edited by hand when a code is typed or a held
 document is added; the CSV rows themselves are never copied into the public
 tree. Run `python3 tools/gen-mp4ra-coverage.py` from anywhere; it rewrites
 `isobmff/src/coverage/mp4ra.rs` from the private checkout, and `cargo fmt --all`
-must follow to keep the table rustfmt-clean.
+must follow (`--check` only compares and never writes) to keep the table rustfmt-clean.
 """
+import argparse
+import difflib
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PRIVATE = ROOT / "private"
+_PARSER = argparse.ArgumentParser()
+_PARSER.add_argument("--check", action="store_true", help="compare only; exit 1 on a difference, never write")
+_PARSER.add_argument("--target-root", type=Path, default=ROOT, help="tree holding the generated files")
+ARGS = _PARSER.parse_args()
+TARGET = ARGS.target_root
+OUTPUTS = {}
 import csv,glob,re
 
 def unesc(c): return c.replace('$20',' ')
@@ -396,14 +406,13 @@ impl TypedKind {
         kindlist='&[' + ', '.join(f'TypedKind::{k}' for k in kinds) + ']'
         L.append(f'    Table {{\n        csv: "{t}",\n        rows: {n},\n        typed: {kindlist},\n        untyped_held: &[{", ".join(chr(34)+c+chr(34) for c in h)}],\n        untyped_unheld: &[{", ".join(chr(34)+c+chr(34) for c in u)}],\n        not_applicable: &[{", ".join(f"NotApplicable {{ code: {chr(34)}{c}{chr(34)}, reason: {chr(34)}{rust_str(r)}{chr(34)} }}" for c,r in na)}],\n    }},\n')
     L.append('];\n')
-    os.makedirs(ROOT/'isobmff/src/coverage',exist_ok=True)
-    open(ROOT/'isobmff/src/coverage/mp4ra.rs','w').write(''.join(L))
+    OUTPUTS[Path('isobmff/src/coverage/mp4ra.rs')] = rustfmt(''.join(L))
 
 
 def emit_readme():
     """Rewrite the README count table and its total from the same partition."""
-    path = ROOT/'isobmff/README.md'
-    text = path.read_text()
+    rel = Path('isobmff/README.md')
+    text = (TARGET/rel).read_text()
     lines = text.splitlines()
     totals = [0, 0, 0, 0, 0]
     for i, line in enumerate(lines):
@@ -429,7 +438,7 @@ def emit_readme():
         if line.startswith('| **Total** |'):
             lines[i] = '| **Total** | ' + ' | '.join(str(c) for c in totals) + ' |'
     lines = emit_unheld_table(lines)
-    path.write_text(chr(10).join(lines) + chr(10))
+    OUTPUTS[rel] = chr(10).join(lines) + chr(10)
 
 
 def held_untyped_by_spec():
@@ -459,8 +468,35 @@ def emit_unheld_table(lines):
     return lines[:start + 2] + body + lines[end:]
 
 
-TABLES_SET = set(TABLES)
-emit()
-emit_readme()
+def rustfmt(source):
+    done = subprocess.run(['rustfmt', '--edition', '2024'], input=source, text=True,
+                          capture_output=True, cwd=ROOT, check=True)
+    return done.stdout
+
+
+def main():
+    TABLES_SET.update(TABLES)
+    emit()
+    emit_readme()
+    stale = False
+    for rel, new in OUTPUTS.items():
+        path = TARGET/rel
+        old = path.read_text() if path.exists() else ''
+        if ARGS.check:
+            if old != new:
+                stale = True
+                sys.stdout.writelines(difflib.unified_diff(
+                    old.splitlines(keepends=True), new.splitlines(keepends=True),
+                    fromfile=str(rel), tofile=str(rel) + ' (generated)'))
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(new)
+    if stale:
+        print('stale: rerun tools/gen-mp4ra-coverage.py and cargo fmt --all', file=sys.stderr)
+        sys.exit(1)
+
+
+TABLES_SET = set()
+main()
 
 
