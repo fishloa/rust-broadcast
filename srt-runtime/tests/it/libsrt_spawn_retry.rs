@@ -32,12 +32,13 @@ fn a_taken_port_is_retried_on_another_port_for_both_bind_paths() {
         let held_port = held.local_addr().expect("addr").port();
         let attempts = std::cell::RefCell::new(Vec::new());
         let (mut child, port) = spawn_libsrt_ready(ready, |port| {
-            attempts.borrow_mut().push(port);
-            args(if attempts.borrow().len() == 1 {
+            let used = if attempts.borrow().is_empty() {
                 held_port
             } else {
                 port
-            })
+            };
+            attempts.borrow_mut().push(used);
+            args(used)
         });
         let _ = child.kill();
         let _ = child.wait();
