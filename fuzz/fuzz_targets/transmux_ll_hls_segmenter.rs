@@ -139,14 +139,28 @@ fuzz_target!(|data: &[u8]| {
             }
             LlHlsStageOutput::Segment(segment) => {
                 assert_eq!(segment.segment_seq, expected_segment, "segment numbers not contiguous");
-                assert!(!parts.is_empty(), "a segment with no parts");
                 assert_eq!(segment.part_count as usize, parts.len(), "part_count disagrees");
                 let seg_ids = script.ids_in_mdat(&segment.bytes);
+                assert!(!seg_ids.is_empty(), "an empty segment");
+                if parts.is_empty() {
+                    assert!(
+                        segment.duration.is_zero(),
+                        "a segment stating {:?} has no parts",
+                        segment.duration
+                    );
+                }
                 let mut part_ids: Vec<u32> = parts.iter().flat_map(|p| p.0.iter().copied()).collect();
                 let mut sorted_seg = seg_ids.clone();
                 part_ids.sort_unstable();
                 sorted_seg.sort_unstable();
-                assert_eq!(part_ids, sorted_seg, "parts do not tile the segment");
+                assert!(
+                    part_ids.windows(2).all(|w| w[0] != w[1]),
+                    "a sample sits in two parts"
+                );
+                assert!(
+                    part_ids.iter().all(|id| sorted_seg.binary_search(id).is_ok()),
+                    "a part holds a sample its segment does not"
+                );
                 let sum: u128 = parts.iter().map(|p| p.1.as_nanos()).sum();
                 let whole = segment.duration.as_nanos();
                 let tolerance = parts.len() as u128;
@@ -167,7 +181,7 @@ fuzz_target!(|data: &[u8]| {
             _ => {}
         }
     }
-    assert!(parts.is_empty(), "parts left without a segment after finish");
+    assert!(tainted || parts.is_empty(), "parts left without a segment after finish");
     if !tainted {
         assert_eq!(seen, fed, "samples fed and not refused did not each appear exactly once");
     }

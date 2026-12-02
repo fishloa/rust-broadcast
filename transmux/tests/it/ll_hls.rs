@@ -2369,3 +2369,49 @@ fn a_part_is_cut_at_the_closed_boundary_below_the_target_and_reported() {
         parts[1].duration
     );
 }
+
+/// Fuzz target `transmux_ll_hls_segmenter`: a segment closed by `Flush` and a
+/// duration-less sample after it. The anchor clock charges the sample its dts
+/// delta from the previous segment, so the segment stated 2 ticks and the part
+/// cutter, whose clock had not seen the first segment's sample, found a zero
+/// span, emitted no part and left the sample in no part.
+#[test]
+fn a_part_carries_the_span_a_duration_less_sample_adds_after_a_flush() {
+    use broadcast_core::stage::{Instant, Stage};
+    use transmux::ll_hls::LlHlsStageOutput;
+    use transmux::mux_stage::MuxInput;
+
+    let spec = video_track();
+    let track = spec.track_id;
+    let mut seg = LlHlsSegmenter::with_part_target(
+        vec![spec],
+        timescale(1000),
+        Duration::from_millis(500),
+        Duration::from_millis(100),
+        test_harness::pending_limits(),
+    )
+    .unwrap();
+    let sample = |dts: i64| Sample::new(vec![0u8; 8], Some(dts), Some(dts), None, true).unwrap();
+    for input in [
+        MuxInput::Sample { track, sample: sample(0) },
+        MuxInput::Flush,
+        MuxInput::Sample { track, sample: sample(3000) },
+        MuxInput::Flush,
+    ] {
+        seg.feed(input, Instant::ZERO).unwrap();
+    }
+    let mut parts = Vec::new();
+    let mut segments = Vec::new();
+    while let Some(out) = seg.poll() {
+        match out {
+            LlHlsStageOutput::Part(part) => parts.push(part),
+            LlHlsStageOutput::Segment(segment) => segments.push(segment),
+            _ => {}
+        }
+    }
+    assert_eq!(segments.len(), 2);
+    assert_eq!(segments[1].duration, Duration::from_nanos(33_333_333));
+    assert_eq!(segments[1].part_count, 1, "the second segment states a span and has a part");
+    assert_eq!(parts.len(), 1);
+    assert_eq!(parts[0].duration, segments[1].duration);
+}
