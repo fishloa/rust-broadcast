@@ -99,6 +99,8 @@ mod ts_http_policy;
 mod ts_silent_pid;
 mod udp_bind;
 mod url_builders;
+#[cfg(all(feature = "whip", feature = "test-hooks"))]
+mod webrtc_client_mediamtx;
 #[cfg(all(feature = "whep", feature = "test-hooks"))]
 mod whep_http;
 #[cfg(all(feature = "whep", feature = "test-hooks"))]
