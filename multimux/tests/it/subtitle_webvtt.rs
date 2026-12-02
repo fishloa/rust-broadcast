@@ -1254,12 +1254,7 @@ async fn validator_findings(rig: &Rig, tag: &str, playlists: &[&str]) -> Vec<(i6
     use std::fs;
     use std::process::Command;
 
-    let scratch = std::env::temp_dir().join(format!(
-        "subtitle-webvtt-validator-{}-{tag}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&scratch);
-    fs::create_dir_all(&scratch).expect("scratch");
+    let scratch = test_fixtures::process::scratch_dir(&format!("subtitle-webvtt-validator-{tag}"));
 
     let mut uris = BTreeSet::new();
     for name in playlists {

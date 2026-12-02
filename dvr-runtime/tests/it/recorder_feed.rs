@@ -12,7 +12,7 @@ use dvr_runtime::{ArchiveContainer, ArchiveName, ProgrammeLatch, RecorderFeed};
 use media_plane::ids::SegmentSeq;
 use media_plane::trunk::{SegmentEntry, Trunk};
 
-use crate::support::{cleanup, config, periods, temp_dir, ts_at};
+use crate::support::{config, periods, scratch, ts_at};
 
 const TF1: u16 = 0x0601;
 
@@ -65,7 +65,7 @@ fn the_latch_reports_the_present_event_once() {
 /// anchor.
 #[test]
 fn a_late_first_poll_dates_the_backlog_from_the_newest_close() {
-    let root = temp_dir("late-anchor");
+    let root = scratch("late-anchor");
     let trunk = trunk();
     let config = config(ArchiveContainer::Ts, 2, periods(4));
     let name = ArchiveName::new("late").expect("name");
@@ -104,7 +104,6 @@ fn a_late_first_poll_dates_the_backlog_from_the_newest_close() {
         .map(|s| s.wall.expect("dated"))
         .collect();
     assert_eq!(walls, [ts_at(94), ts_at(96), ts_at(98), ts_at(100)]);
-    cleanup(&root);
 }
 
 const FLAP_CAP: usize = 4;

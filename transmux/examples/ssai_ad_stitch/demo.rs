@@ -56,8 +56,9 @@
 //! cargo run -p transmux --example ssai_ad_stitch
 //! ```
 //!
-//! and inspect the printed summary plus the manifest/segment files written to
-//! the temp directory it reports.
+//! and inspect the printed summary. The manifest/segment files are written to
+//! a scratch directory that is removed when the example ends; set
+//! `RUST_BROADCAST_KEEP_SCRATCH=1` to keep it and print its path.
 
 use broadcast_core::ids::TrackId;
 use mpeg_ts::pid::Pid;
@@ -140,8 +141,8 @@ pub struct Demo {
     pub daterange: DateRange,
     /// The two splice points (`ad-in`, `resume`) transmux reported.
     pub discontinuity_points: Vec<SplicePoint>,
-    /// Where the manifest + segment files were written.
-    pub out_dir: PathBuf,
+    /// Where the manifest + segment files were written; removed on drop.
+    pub out_dir: test_fixtures::process::Scratch,
 }
 
 /// Locate a fixture under the workspace `fixtures/` directory (a sibling of
@@ -737,15 +738,15 @@ struct OutputBatch<'a> {
     emsg_bytes: &'a [u8],
 }
 
-/// Write every manifest and segment to a fresh per-call temp directory.
-fn write_outputs(batch: &OutputBatch<'_>) -> Result<PathBuf, Box<dyn Error>> {
+/// Write every manifest and segment to a fresh per-call scratch directory.
+fn write_outputs(
+    batch: &OutputBatch<'_>,
+) -> Result<test_fixtures::process::Scratch, Box<dyn Error>> {
     static RUN_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let out_dir = std::env::temp_dir().join(format!(
-        "transmux-ssai-ad-stitch-demo-{}-{}",
-        std::process::id(),
+    let out_dir = test_fixtures::process::scratch_dir(&format!(
+        "transmux-ssai-ad-stitch-demo-{}",
         RUN_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
-    fs::create_dir_all(&out_dir)?;
     fs::write(out_dir.join("init-1.mp4"), batch.video_init)?;
     fs::write(out_dir.join("init-2.mp4"), batch.audio_init)?;
     for (i, seg) in batch.video_segments.iter().enumerate() {

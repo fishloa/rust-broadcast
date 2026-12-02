@@ -87,7 +87,8 @@ fn pids_m6_single() {
 fn pids_counts_a_capture_shorter_than_the_lock_window() {
     let whole = std::fs::read(fixture("/ts/m6-single.ts")).expect("fixture");
     let short = &whole[..4 * 188];
-    let path = std::env::temp_dir().join(format!("dvb-tools-short-{}.ts", std::process::id()));
+    let path_scratch = test_fixtures::process::scratch_dir("dvb-tools-short");
+    let path = path_scratch.join("file.ts");
     std::fs::write(&path, short).expect("write short capture");
     let (ok, stdout, stderr) = run(&["pids", &path.display().to_string()]);
     std::fs::remove_file(&path).ok();

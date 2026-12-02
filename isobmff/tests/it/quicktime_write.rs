@@ -423,10 +423,8 @@ fn a_mov_is_authored_from_typed_values() {
         eprintln!("SKIP quicktime_write ffprobe check: ffprobe is not on PATH");
         return;
     }
-    let path = std::env::temp_dir().join(format!(
-        "isobmff-quicktime-write-{}.mov",
-        std::process::id()
-    ));
+    let path_scratch = test_fixtures::process::scratch_dir("isobmff-quicktime-write");
+    let path = path_scratch.join("file.mov");
     std::fs::write(&path, &out).expect("write temp mov");
     let output = Command::new(test_fixtures::process::tool("ffprobe"))
         .args([

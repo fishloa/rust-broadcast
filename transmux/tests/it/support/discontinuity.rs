@@ -362,16 +362,8 @@ fn ffprobe_times(path: &std::path::Path, stream: &str, field: &str) -> Option<Ve
     )
 }
 
-pub fn scratch_path(name: &str) -> std::path::PathBuf {
-    let dir = std::env::var_os("CARGO_TARGET_TMPDIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            std::env::current_dir()
-                .expect("a working directory")
-                .join("test-artifacts")
-        });
-    std::fs::create_dir_all(&dir).expect("create the scratch directory");
-    dir.join(name)
+pub fn scratch_path(name: &str) -> test_fixtures::process::ScratchFile {
+    test_fixtures::process::scratch_file("transmux-discontinuity", name)
 }
 
 pub fn assert_non_decreasing(name: &str, values: &[f64]) {

@@ -52,7 +52,9 @@ ONLY_CRATES="${ONLY_CRATES-}"
 [ -z "${ONLY_CRATES// /}" ] && ONLY_CRATES=""
 
 # Scratch dir for examples that write an output file.
-WORKDIR=$(mktemp -d)
+scratch_root="${RUST_BROADCAST_SCRATCH:-${TMPDIR:-/tmp}}"
+mkdir -p "$scratch_root"
+WORKDIR=$(mktemp -d "$scratch_root/run-examples.XXXXXX")
 trap 'rm -rf "$WORKDIR"' EXIT
 
 # Arguments for examples that REQUIRE them. An example listed here runs with

@@ -1249,11 +1249,8 @@ fn run_bin(
     }
 }
 
-fn scratch_dir(tag: &str) -> std::path::PathBuf {
-    let d = std::env::temp_dir().join(format!("sweep-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    let _ = std::fs::create_dir_all(&d);
-    d
+fn scratch_dir(tag: &str) -> test_fixtures::process::Scratch {
+    test_fixtures::process::scratch_dir(&format!("sweep-{tag}"))
 }
 
 fn exe(dir: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
@@ -1283,7 +1280,6 @@ pub fn cli_dvb_tools(fx: &Fixture, cfg: &Cfg) -> Option<Value> {
             run_bin(&bin, &cwd, &args, std::time::Duration::from_secs(120)),
         );
     }
-    let _ = std::fs::remove_dir_all(&cwd);
     Some(Value::Object(out))
 }
 
@@ -1325,7 +1321,6 @@ pub fn cli_ts_fix(fx: &Fixture, cfg: &Cfg) -> Option<Value> {
         }
         out.insert(name.into(), v);
     }
-    let _ = std::fs::remove_dir_all(&cwd);
     Some(Value::Object(out))
 }
 

@@ -7,21 +7,14 @@
 //! the JSON rendering unnoticed.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
 
-/// A scratch input file under the workspace `target/` (already gitignored),
-/// namespaced by test thread so parallel runs never read a half-written file.
-fn scratch(name: &str, bytes: &[u8]) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/media-doctor-cli");
-    fs::create_dir_all(&dir).expect("create scratch dir");
-    let owner = std::thread::current()
-        .name()
-        .unwrap_or("main")
-        .replace("::", "-");
-    let path = dir.join(format!("{owner}-{name}"));
-    fs::write(&path, bytes).unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
-    path
+/// A scratch input file in its own scratch directory, removed when it drops.
+fn scratch(name: &str, bytes: &[u8]) -> test_fixtures::process::ScratchFile {
+    let file = test_fixtures::process::scratch_file("media-doctor-cli", name);
+    fs::write(&file, bytes).unwrap_or_else(|e| panic!("write {}: {e}", file.display()));
+    file
 }
 
 fn run(args: &[&str]) -> Output {

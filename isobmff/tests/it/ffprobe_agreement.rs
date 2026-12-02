@@ -9,7 +9,7 @@
 //! Damaged files are made in the test from committed fixtures; nothing damaged
 //! is committed.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
@@ -165,22 +165,12 @@ fn ffprobe_packets(path: &Path) -> usize {
     }
 }
 
-/// A directory beside the test binary for the damaged files, inside the build
-/// tree so no scratch lands outside the worktree.
-fn scratch_dir() -> PathBuf {
-    let mut dir = std::env::current_exe().expect("test binary path");
-    dir.pop();
-    dir.push("isobmff-ffprobe-agreement");
-    std::fs::create_dir_all(&dir).expect("scratch dir");
-    dir
-}
-
 #[test]
 fn a_damaged_file_delivers_at_least_the_packets_ffprobe_finds() {
     if !test_fixtures::process::require_tool("ffprobe", "-version", "REQUIRE_FFPROBE") {
         return;
     }
-    let dir = scratch_dir();
+    let dir = test_fixtures::process::scratch_dir("isobmff-ffprobe-agreement");
     let mut compared = 0usize;
     for case in CASES {
         let bytes = damaged(&fixture(case.fixture), case.damage);
@@ -192,7 +182,6 @@ fn a_damaged_file_delivers_at_least_the_packets_ffprobe_finds() {
         std::fs::write(&path, &bytes).expect("write damaged file");
         let ours = our_samples(&bytes);
         let theirs = ffprobe_packets(&path);
-        let _ = std::fs::remove_file(&path);
         println!(
             "ORACLE {} {}: ours={ours:?} ffprobe={theirs}",
             case.fixture, case.label

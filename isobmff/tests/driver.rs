@@ -69,11 +69,11 @@ fn count_samples(path: &Path, order: SampleOrder) -> (Vec<(TrackId, u64)>, u64) 
 fn a_multi_gigabyte_progressive_file_costs_only_its_headers() {
     let base = test_harness::big_media::BigMp4Options::default();
     for moov_first in [true, false] {
-        let path = std::env::temp_dir().join(format!(
-            "isobmff-driver-big-{}-{}.mp4",
-            std::process::id(),
+        let path_scratch = test_fixtures::process::scratch_dir(&format!(
+            "isobmff-driver-big-{}",
             if moov_first { "first" } else { "last" }
         ));
+        let path = path_scratch.join("file.mp4");
         let mut options = base.clone();
         options.moov_first = moov_first;
         let written = test_harness::big_media::write_big_mp4(&path, &options);
@@ -102,10 +102,8 @@ fn a_multi_gigabyte_progressive_file_costs_only_its_headers() {
 #[test]
 fn a_multi_gigabyte_fragmented_file_holds_one_moof() {
     let options = test_harness::big_media::BigFmp4Options::default();
-    let path = std::env::temp_dir().join(format!(
-        "isobmff-driver-big-frag-{}.mp4",
-        std::process::id()
-    ));
+    let path_scratch = test_fixtures::process::scratch_dir("isobmff-driver-big-frag");
+    let path = path_scratch.join("file.mp4");
     let written = test_harness::big_media::write_big_fmp4(&path, &options);
     PEAK.reset();
     let (peak, (samples, fragments)) = PEAK.peak_during(|| {

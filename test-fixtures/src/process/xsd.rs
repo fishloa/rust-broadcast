@@ -1,12 +1,11 @@
 //! `xmllint --schema` oracle for the ISO/IEC 23009-1 ed6 MPD schema.
 
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use super::{output_bounded, tool_available};
+use super::{Scratch, output_bounded, scratch_dir, tool_available};
 
 const SCHEMA_DIR_REL: &str = "specs/iso_iec_23009-1_dash_2026_ed6_schema";
 const SCHEMA_FILE: &str = "DASH-MPD.xsd";
@@ -23,35 +22,46 @@ const XMLLINT: &str = "xmllint";
 const XMLLINT_VERSION_ARG: &str = "--version";
 const DEADLINE: Duration = Duration::from_secs(60);
 
-static COUNTER: AtomicU64 = AtomicU64::new(0);
-static SCHEMA: OnceLock<PathBuf> = OnceLock::new();
+/// The offline copy of the MPD schema; its scratch directory is removed when
+/// this value drops, so keep it alive across every [`validate`] that uses it.
+#[derive(Debug)]
+pub struct Schema {
+    file: PathBuf,
+    _dir: Scratch,
+}
 
-fn offline_schema(private_dir: &Path) -> PathBuf {
-    SCHEMA
-        .get_or_init(|| {
-            let dir = std::env::temp_dir().join(format!("dash-xsd-{}", std::process::id()));
-            std::fs::create_dir_all(&dir).expect("create schema dir");
-            for entry in std::fs::read_dir(private_dir)
-                .expect("read schema dir")
-                .flatten()
-            {
-                let path = entry.path();
-                if path.extension().is_some_and(|e| e == "xsd") {
-                    let text = std::fs::read_to_string(&path).expect("read xsd");
-                    let text = text.replace(XLINK_REMOTE, XLINK_FILE);
-                    std::fs::write(dir.join(entry.file_name()), text).expect("write xsd");
-                }
-            }
-            std::fs::write(dir.join(XLINK_FILE), XLINK_STUB).expect("write xlink stub");
-            dir.join(SCHEMA_FILE)
-        })
-        .clone()
+impl Deref for Schema {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.file
+    }
+}
+
+fn offline_schema(private_dir: &Path) -> Schema {
+    let dir = scratch_dir("dash-xsd");
+    for entry in std::fs::read_dir(private_dir)
+        .expect("read schema dir")
+        .flatten()
+    {
+        let path = entry.path();
+        if path.extension().is_some_and(|e| e == "xsd") {
+            let text = std::fs::read_to_string(&path).expect("read xsd");
+            let text = text.replace(XLINK_REMOTE, XLINK_FILE);
+            std::fs::write(dir.join(entry.file_name()), text).expect("write xsd");
+        }
+    }
+    std::fs::write(dir.join(XLINK_FILE), XLINK_STUB).expect("write xlink stub");
+    Schema {
+        file: dir.join(SCHEMA_FILE),
+        _dir: dir,
+    }
 }
 
 /// The ed6 MPD schema and a usable `xmllint`, or `None` after a loud
 /// `SKIPPED` line when either is absent.
 #[must_use]
-pub fn dash_mpd_schema(who: &str) -> Option<PathBuf> {
+pub fn dash_mpd_schema(who: &str) -> Option<Schema> {
     if !tool_available(XMLLINT, XMLLINT_VERSION_ARG) {
         eprintln!("SKIPPED {who}: xmllint not on PATH");
         return None;
@@ -70,8 +80,8 @@ pub fn dash_mpd_schema(who: &str) -> Option<PathBuf> {
 /// The xmllint stdout/stderr text when the document is rejected or the tool
 /// cannot be run.
 pub fn validate(schema: &Path, name: &str, xml: &str) -> Result<(), String> {
-    let id = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let tmp = std::env::temp_dir().join(format!("xsd_{}_{id}_{name}.xml", std::process::id()));
+    let dir = scratch_dir("xsd-validate");
+    let tmp = dir.join(format!("{name}.xml"));
     std::fs::write(&tmp, xml).map_err(|e| e.to_string())?;
     let out = output_bounded(
         Command::new(XMLLINT)
@@ -81,7 +91,6 @@ pub fn validate(schema: &Path, name: &str, xml: &str) -> Result<(), String> {
             .arg(&tmp),
         DEADLINE,
     );
-    let _ = std::fs::remove_file(&tmp);
     let out = out.map_err(|e| e.to_string())?;
     if out.status.success() {
         Ok(())

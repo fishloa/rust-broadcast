@@ -26,8 +26,8 @@ const SLACK_BYTES: usize = 1024 * 1024;
 
 #[test]
 fn reading_whole_frames_forward_holds_one_frame_not_two() {
-    let dir = env!("CARGO_TARGET_TMPDIR");
-    let path = format!("{dir}/forward-driver-memory.mkv");
+    let scratch = test_fixtures::process::scratch_dir("forward-driver-memory");
+    let path = scratch.join("forward-driver-memory.mkv");
     generate(&path, FRAMES * FRAME_BYTES as u64);
     let file = File::open(&path).expect("generated file opens");
     let mut reader = ForwardReader::new(
@@ -70,7 +70,7 @@ fn reading_whole_frames_forward_holds_one_frame_not_two() {
     let _ = std::fs::remove_file(&path);
 }
 
-fn generate(path: &str, target: u64) {
+fn generate(path: &std::path::Path, target: u64) {
     let info = info_element(&InfoSpec::new(1_000_000, 0.0)).expect("info");
     let specs = [TrackSpec {
         track_number: 1,

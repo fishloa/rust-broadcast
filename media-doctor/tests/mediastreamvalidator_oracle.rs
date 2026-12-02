@@ -99,16 +99,7 @@ fn ts_fixture_bytes() -> Vec<u8> {
     fs::read(repo_fixture("fixtures/ts/h264-aac.ts")).expect("h264-aac.ts fixture must exist")
 }
 
-/// A fresh, empty scratch directory under the workspace `target/` (already
-/// gitignored) for one test case's rendered tree.
-fn scratch_dir(name: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../target/mediastreamvalidator-tmp")
-        .join(name);
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).expect("create mediastreamvalidator scratch dir");
-    dir
-}
+use test_fixtures::process::scratch_dir;
 
 // ── External-tool availability gate ─────────────────────────────────────────
 

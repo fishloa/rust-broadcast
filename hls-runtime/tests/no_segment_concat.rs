@@ -34,8 +34,8 @@ const SAMPLE_BYTES: u32 = 4 * 1024;
 /// Fragments in the generated presentation (one sample each).
 const FRAGMENTS: u32 = 1024;
 
-fn temp_path() -> std::path::PathBuf {
-    std::env::temp_dir().join(format!("hls-runtime-no-concat-{}.mp4", std::process::id()))
+fn scratch() -> test_fixtures::process::Scratch {
+    test_fixtures::process::scratch_dir("hls-runtime-no-concat")
 }
 
 /// Drain every event the stage has produced, counting the samples.
@@ -51,7 +51,8 @@ fn drain(demux: &mut Mp4Demux) -> usize {
 
 #[test]
 fn a_segment_is_never_concatenated_with_its_init() {
-    let path = temp_path();
+    let scratch = scratch();
+    let path = scratch.join("generated.mp4");
     let big = write_big_fmp4(
         &path,
         &BigFmp4Options {
@@ -105,7 +106,6 @@ fn a_segment_is_never_concatenated_with_its_init() {
     demux.finish().expect("finish the input");
     samples = samples.saturating_add(drain(&mut demux));
 
-    let _ = std::fs::remove_file(&path);
     assert_eq!(
         u64::try_from(samples).expect("sample count"),
         u64::from(FRAGMENTS),

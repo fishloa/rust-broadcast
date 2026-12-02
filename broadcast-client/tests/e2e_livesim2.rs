@@ -125,7 +125,7 @@ fn start_server() -> Option<Server> {
         .and_then(|l| l.local_addr())
         .expect("a free port")
         .port();
-    let repdata = std::env::temp_dir().join(format!("livesim2-repdata-{}", std::process::id()));
+    let repdata = test_fixtures::process::scratch_dir("livesim2-repdata");
     let child = Command::new(binary)
         .arg("--vodroot")
         .arg(&vodroot)

@@ -1943,9 +1943,7 @@ mod tests {
 
     #[test]
     fn a_failed_media_sync_is_reported_not_swallowed() {
-        let dir = std::env::temp_dir().join(format!("dvr-sync-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("dir");
+        let dir = test_fixtures::process::scratch_dir("dvr-sync");
         let media = dir.join(layout::media_file_name(
             PeriodNum::new(0),
             ArchiveContainer::Ts,
@@ -1970,9 +1968,7 @@ mod tests {
 
     #[test]
     fn a_missing_playlist_is_not_a_sync_failure() {
-        let dir = std::env::temp_dir().join(format!("dvr-sync-ok-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("dir");
+        let dir = test_fixtures::process::scratch_dir("dvr-sync-ok");
         let media = dir.join(layout::media_file_name(
             PeriodNum::new(0),
             ArchiveContainer::Ts,
@@ -2000,8 +1996,7 @@ mod tests {
 
     #[test]
     fn a_vanished_playlist_is_not_found_and_an_unreadable_one_is_io() {
-        let root = PathBuf::from("target/dvr-runtime-tests/typed-errors");
-        let _ = std::fs::remove_dir_all(&root);
+        let root = test_fixtures::process::scratch_dir("dvr-runtime-typed-errors");
         let dir = root.join("a");
         std::fs::create_dir_all(&dir).expect("dir");
         let name = ArchiveName::new("a").expect("name");
@@ -2035,7 +2030,6 @@ mod tests {
                 );
             }
         }
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn running_as_root() -> bool {
@@ -2049,8 +2043,7 @@ mod tests {
 
     #[test]
     fn an_oversize_playlist_is_a_typed_too_large_error() {
-        let root = PathBuf::from("target/dvr-runtime-tests/oversize-playlist");
-        let _ = std::fs::remove_dir_all(&root);
+        let root = test_fixtures::process::scratch_dir("dvr-runtime-oversize-playlist");
         let dir = root.join("a");
         std::fs::create_dir_all(&dir).expect("dir");
         let name = ArchiveName::new("a").expect("name");

@@ -143,7 +143,7 @@ fn ffprobe_reads_the_produced_mp4s_vp8_track() {
         return;
     }
     let source = webm(VP8_FIXTURE);
-    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let dir = test_fixtures::process::scratch_dir("vp8-isobmff");
     for (label, bytes) in [
         (
             "progressive",

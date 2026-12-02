@@ -340,7 +340,8 @@ fn truncated_tail_matches_ffprobe_success() {
     let boxes = top_boxes(&full);
     let (_, last_start, last_size) = *boxes.last().expect("last box");
     let truncated = full[..last_start + last_size / 2].to_vec();
-    let path = std::env::temp_dir().join(format!("transmux-w26-{}.mp4", std::process::id()));
+    let path_scratch = test_fixtures::process::scratch_dir("transmux-w26");
+    let path = path_scratch.join("file.mp4");
     std::fs::write(&path, &truncated).expect("write");
     let probe = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
         .args([

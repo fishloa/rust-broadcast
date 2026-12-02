@@ -14,7 +14,7 @@ use dvr_runtime::{ArchiveConfig, ArchiveContainer, ArchiveName, RetentionLimits}
 use media_plane::ids::SegmentSeq;
 use media_plane::trunk::{SegmentEntry, Trunk};
 
-use crate::support::{cleanup, config, periods, recorder_of, temp_dir};
+use crate::support::{config, periods, recorder_of, scratch};
 
 use test_harness::values::nz;
 fn trunk() -> Arc<Trunk> {
@@ -65,7 +65,7 @@ fn record_run(
 
 #[test]
 fn a_later_recorder_leaves_earlier_periods_untouched() {
-    let root = temp_dir("seed");
+    let root = scratch("seed");
     record_run(
         &root,
         "run",
@@ -121,12 +121,11 @@ fn a_later_recorder_leaves_earlier_periods_untouched() {
         archive.read(&found).expect("read"),
         Bytes::from(vec![0xB0u8; 100])
     );
-    cleanup(&root);
 }
 
 #[test]
 fn retention_covers_periods_left_by_earlier_runs() {
-    let root = temp_dir("seed-retention");
+    let root = scratch("seed-retention");
     for (n, fill) in [(0u32, 1u8), (1, 2), (2, 3), (3, 4)] {
         record_run(&root, "ret", periods(2), u64::from(n), &[(0, fill)]);
     }
@@ -134,12 +133,11 @@ fn retention_covers_periods_left_by_earlier_runs() {
     assert!(!dir.join("p0.m4s").exists(), "p0 media is evicted");
     assert!(!dir.join("p0.m3u8").exists(), "p0 playlist is evicted");
     assert!(dir.join("p3.m4s").exists());
-    cleanup(&root);
 }
 
 #[test]
 fn archive_floor_is_the_highest_archived_sequence() {
-    let root = temp_dir("floor");
+    let root = scratch("floor");
     let name = ArchiveName::new("floor").expect("name");
     let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4, crate::support::CACHE);
     assert_eq!(
@@ -153,7 +151,6 @@ fn archive_floor_is_the_highest_archived_sequence() {
         archive.seq_floor().expect("floor").floor,
         Some(SegmentSeq::new(4))
     );
-    cleanup(&root);
 }
 
 fn running_as_root() -> bool {
@@ -180,7 +177,7 @@ fn an_unlistable_archive_is_an_error_not_an_empty_floor() {
     if running_as_root() {
         return;
     }
-    let root = temp_dir("floor-chmod");
+    let root = scratch("floor-chmod");
     record_run(&root, "route", periods(10), 0, &[(0, 1), (1, 2), (2, 3)]);
     let name = ArchiveName::new("route").expect("name");
     let dir = root.join("route");
@@ -200,7 +197,6 @@ fn an_unlistable_archive_is_an_error_not_an_empty_floor() {
     );
     assert!(matches!(scan, Err(ReadError::Io { .. })), "scan: {scan:?}");
     assert!(matches!(find, Err(ReadError::Io { .. })), "find: {find:?}");
-    cleanup(&root);
 }
 
 #[test]
@@ -208,7 +204,7 @@ fn an_unreadable_period_playlist_fails_the_floor() {
     if running_as_root() {
         return;
     }
-    let root = temp_dir("floor-playlist-chmod");
+    let root = scratch("floor-playlist-chmod");
     record_run(&root, "route", periods(10), 0, &[(0, 1), (1, 2), (2, 3)]);
     let name = ArchiveName::new("route").expect("name");
     let playlist = root.join("route").join("p0.m3u8");
@@ -225,7 +221,6 @@ fn an_unreadable_period_playlist_fails_the_floor() {
         ),
         "{floor:?}"
     );
-    cleanup(&root);
 }
 
 #[test]
@@ -233,7 +228,7 @@ fn a_non_not_found_listing_error_is_surfaced() {
     if running_as_root() {
         return;
     }
-    let root = temp_dir("chmod");
+    let root = scratch("chmod");
     let dir = root.join("locked");
     std::fs::create_dir_all(&dir).expect("dir");
     let mut perms = std::fs::metadata(&dir).expect("meta").permissions();
@@ -254,12 +249,11 @@ fn a_non_not_found_listing_error_is_surfaced() {
         Err(other) => panic!("expected an I/O error, got {other}"),
         Ok(_) => panic!("a 000 directory must not read as an empty archive"),
     }
-    cleanup(&root);
 }
 
 #[test]
 fn the_cache_is_invalidated_when_a_playlist_changes() {
-    let root = temp_dir("cache-change");
+    let root = scratch("cache-change");
     let name = ArchiveName::new("cache").expect("name");
     let trunk = trunk();
     let writer = trunk.segment_writer().expect("writer");
@@ -297,12 +291,11 @@ fn the_cache_is_invalidated_when_a_playlist_changes() {
         );
         assert_eq!(archive.cached_periods(), 1);
     }
-    cleanup(&root);
 }
 
 #[test]
 fn the_cache_invalidates_a_same_length_rewrite_with_a_new_inode() {
-    let root = temp_dir("cache-inode");
+    let root = scratch("cache-inode");
     let name = ArchiveName::new("cache").expect("name");
     let trunk = trunk();
     let writer = trunk.segment_writer().expect("writer");
@@ -364,13 +357,12 @@ fn the_cache_invalidates_a_same_length_rewrite_with_a_new_inode() {
         Instant::from_nanos(2_000_001_000),
         "a same-length rewrite with the same mtime is caught by the inode"
     );
-    cleanup(&root);
 }
 
 #[test]
 fn each_archive_has_its_own_cache() {
-    let first = temp_dir("cache-first");
-    let second = temp_dir("cache-second");
+    let first = scratch("cache-first");
+    let second = scratch("cache-second");
     record_run(&first, "a", periods(10), 0, &[(0, 1)]);
     record_run(&second, "b", periods(10), 0, &[(0, 2)]);
     let a = FsArchive::open(
@@ -407,13 +399,11 @@ fn each_archive_has_its_own_cache() {
         0,
         "dropping the archive releases its cache"
     );
-    cleanup(&first);
-    cleanup(&second);
 }
 
 #[test]
 fn reading_a_gone_or_short_period_is_typed() {
-    let root = temp_dir("gone");
+    let root = scratch("gone");
     let name = ArchiveName::new("gone").expect("name");
     record_run(&root, "gone", periods(10), 0, &[(0, 1)]);
     let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4, crate::support::CACHE);
@@ -431,12 +421,11 @@ fn reading_a_gone_or_short_period_is_typed() {
         archive.read(&segment),
         Err(ReadError::RangeBeyondFile { file_len: 4, .. })
     ));
-    cleanup(&root);
 }
 
 #[test]
 fn recover_spans_walks_a_recorded_period() {
-    let root = temp_dir("recover-fs");
+    let root = scratch("recover-fs");
     let name = ArchiveName::new("rec").expect("name");
     let trunk = trunk();
     let writer = trunk.segment_writer().expect("writer");
@@ -490,7 +479,6 @@ fn recover_spans_walks_a_recorded_period() {
     assert!(
         matches!(recovered[2], RecoveredBox::Fragment(span) if span.offset == (init.len() + pair.len()) as u64)
     );
-    cleanup(&root);
 }
 
 fn boxed(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
@@ -503,7 +491,7 @@ fn boxed(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
 
 #[test]
 fn a_broken_period_is_reported_and_the_others_still_read() {
-    let root = temp_dir("unreadable");
+    let root = scratch("unreadable");
     let name = ArchiveName::new("broken").expect("name");
     record_run(&root, "broken", periods(10), 0, &[(0, 1), (1, 2)]);
     let dir = root.join("broken");
@@ -518,12 +506,11 @@ fn a_broken_period_is_reported_and_the_others_still_read() {
         scan.unreadable[0].1,
         dvr_runtime::read::PlaylistError::Hls(_)
     ));
-    cleanup(&root);
 }
 
 #[test]
 fn a_restart_counts_each_seeded_periods_real_size() {
-    let root = temp_dir("seed-bytes");
+    let root = scratch("seed-bytes");
     let name = ArchiveName::new("sized").expect("name");
     let cfg = ArchiveConfig::new(
         ArchiveContainer::Ts,
@@ -567,7 +554,6 @@ fn a_restart_counts_each_seeded_periods_real_size() {
     let scan = archive.scan().expect("scan");
     assert_eq!(scan.segments.len(), 1);
     assert_eq!(scan.segments[0].period.value(), 1);
-    cleanup(&root);
 }
 
 fn recorder_for(root: &std::path::Path, name: &str) -> Result<FsRecorder, FsError> {
@@ -581,29 +567,27 @@ fn recorder_for(root: &std::path::Path, name: &str) -> Result<FsRecorder, FsErro
 
 #[test]
 fn a_second_recorder_on_one_directory_is_refused() {
-    let root = temp_dir("lock");
+    let root = scratch("lock");
     let first = recorder_for(&root, "route").expect("first");
     match recorder_for(&root, "route") {
         Err(FsError::Locked { path, .. }) => assert!(path.ends_with(".lock")),
         other => panic!("expected Locked, got {:?}", other.map(|_| ())),
     }
     drop(first);
-    cleanup(&root);
 }
 
 #[test]
 fn dropping_the_recorder_releases_the_lock() {
-    let root = temp_dir("lock-release");
+    let root = scratch("lock-release");
     let config = config(ArchiveContainer::Fmp4, 2, periods(10));
     let trunk = trunk();
     drop(recorder_of(&root, "route", config.clone(), &trunk));
     drop(recorder_of(&root, "route", config, &trunk));
-    cleanup(&root);
 }
 
 #[test]
 fn the_lock_file_is_never_scanned_listed_or_evicted() {
-    let root = temp_dir("lock-ignored");
+    let root = scratch("lock-ignored");
     let dir = root.join("route");
     record_run(&root, "route", periods(1), 0, &[(0, 1)]);
     record_run(&root, "route", periods(1), 1, &[(0, 2)]);
@@ -620,12 +604,11 @@ fn the_lock_file_is_never_scanned_listed_or_evicted() {
     assert!(scan.unreadable.is_empty());
     assert!(scan.conflicts.is_empty());
     assert!(dvr_runtime::layout::classify(".lock", ArchiveContainer::Fmp4).is_none());
-    cleanup(&root);
 }
 
 #[test]
 fn a_restart_given_the_seq_floor_produces_no_conflicts() {
-    let root = temp_dir("floor-ok");
+    let root = scratch("floor-ok");
     record_run(&root, "route", periods(10), 0, &[(0, 1), (1, 2), (2, 3)]);
     let name = ArchiveName::new("route").expect("name");
     let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4, crate::support::CACHE);
@@ -641,12 +624,11 @@ fn a_restart_given_the_seq_floor_produces_no_conflicts() {
             .collect::<Vec<_>>(),
         vec![0, 1, 2, 3, 4]
     );
-    cleanup(&root);
 }
 
 #[test]
 fn a_restart_without_the_seq_floor_reports_the_conflict() {
-    let root = temp_dir("floor-missing");
+    let root = scratch("floor-missing");
     record_run(&root, "route", periods(10), 0, &[(0, 1), (1, 2), (2, 3)]);
     record_run(&root, "route", periods(10), 0, &[(0, 4), (1, 5)]);
     let name = ArchiveName::new("route").expect("name");
@@ -660,7 +642,6 @@ fn a_restart_without_the_seq_floor_reports_the_conflict() {
             .iter()
             .all(|c| c.dropped.value() > c.kept.value())
     );
-    cleanup(&root);
 }
 
 #[test]
@@ -668,7 +649,7 @@ fn a_stale_temp_playlist_is_removed_reported_and_never_an_archive_file() {
     use dvr_runtime::PeriodNum;
     use dvr_runtime::writer::WriterEvent;
 
-    let root = temp_dir("stale-tmp");
+    let root = scratch("stale-tmp");
     let dir = root.join("route");
     record_run(&root, "route", periods(10), 0, &[(0, 1)]);
     std::fs::write(dir.join(".p5.m3u8.tmp"), b"#EXTM3U\n").expect("tmp");
@@ -691,11 +672,10 @@ fn a_stale_temp_playlist_is_removed_reported_and_never_an_archive_file() {
     let scan = archive.scan().expect("scan");
     assert!(scan.unreadable.is_empty());
     assert_eq!(scan.segments.len(), 1);
-    cleanup(&root);
 }
 
-fn two_run_archive(tag: &str) -> (std::path::PathBuf, FsArchive) {
-    let root = temp_dir(tag);
+fn two_run_archive(tag: &str) -> (test_fixtures::process::Scratch, FsArchive) {
+    let root = scratch(tag);
     record_run(&root, "route", periods(10), 0, &[(0, 1), (1, 2), (2, 3)]);
     record_run(&root, "route", periods(10), 3, &[(0, 4), (1, 5)]);
     let name = ArchiveName::new("route").expect("name");
@@ -733,7 +713,6 @@ fn find_reports_an_unreadable_period_instead_of_not_found() {
         Some(0),
         "a readable period that holds the number still answers"
     );
-    cleanup(&root);
 }
 
 #[test]
@@ -750,7 +729,6 @@ fn find_reports_a_rejected_period_instead_of_not_found() {
         ),
         "{held:?}"
     );
-    cleanup(&root);
 }
 
 #[test]
@@ -777,5 +755,4 @@ fn a_rejected_newest_period_fails_the_floor() {
         ),
         "a floor of 2 from p0 would let a restart reuse 3 and 4: {floor:?}"
     );
-    cleanup(&root);
 }

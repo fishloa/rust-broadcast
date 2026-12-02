@@ -43,11 +43,8 @@ const READ_WINDOW: usize = 1024 * 1024;
 /// Bytes read from a `Read`-only source per feed in sequential mode.
 const READ_CHUNK: usize = 64 * 1024;
 
-fn path(tag: &str) -> std::path::PathBuf {
-    std::env::temp_dir().join(format!(
-        "transmux-mp4-demux-big-{}-{tag}.mp4",
-        std::process::id()
-    ))
+fn scratch(tag: &str) -> test_fixtures::process::Scratch {
+    test_fixtures::process::scratch_dir(&format!("transmux-mp4-demux-big-{tag}"))
 }
 
 fn drain(demux: &mut Mp4Demux, samples: &mut u64, last_dts: &mut BTreeMap<u32, i64>) {
@@ -168,7 +165,8 @@ fn a_multi_gigabyte_mp4_is_demuxed_in_bounded_memory() {
         } else {
             "moov-last"
         };
-        let file = path(tag);
+        let scratch = scratch(tag);
+        let file = scratch.join("big.mp4");
         let written = write_big_mp4(
             &file,
             &BigMp4Options {
@@ -184,10 +182,10 @@ fn a_multi_gigabyte_mp4_is_demuxed_in_bounded_memory() {
         let (peak, samples) = PEAK.peak_during(|| seekable(&file, Some(window)));
         assert_eq!(samples, expected, "{tag}: windowed");
         assert_peak(peak, &format!("{tag}/window"));
-        std::fs::remove_file(&file).expect("remove generated file");
     }
 
-    let file = path("fragmented");
+    let scratch = scratch("fragmented");
+    let file = scratch.join("big.mp4");
     let written = write_big_fmp4(
         &file,
         &BigFmp4Options {
@@ -211,5 +209,4 @@ fn a_multi_gigabyte_mp4_is_demuxed_in_bounded_memory() {
     let (peak, samples) = PEAK.peak_during(|| sequential(&file));
     assert_eq!(samples, expected, "fragmented: sequential");
     assert_peak(peak, "fragmented/sequential");
-    std::fs::remove_file(&file).expect("remove generated file");
 }

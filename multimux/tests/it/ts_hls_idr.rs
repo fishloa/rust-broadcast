@@ -86,10 +86,8 @@ fn write_ts(tag: &str) -> PathBuf {
     let stream = looped_from(&samples, FIRST_NON_IDR_SYNC, LOOP_REPS);
     let media = Media::new(vec![Track::new(spec, stream)], MOVIE_TIMESCALE);
     let ts = mux_ts(&media);
-    let path = std::env::temp_dir().join(format!(
-        "multimux-ts-hls-idr-{tag}-{}.ts",
-        std::process::id()
-    ));
+    let path_scratch = test_fixtures::process::scratch_dir(&format!("multimux-ts-hls-idr-{tag}"));
+    let path = path_scratch.join("file.ts");
     std::fs::write(&path, ts).expect("write ts");
     path
 }

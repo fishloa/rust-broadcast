@@ -475,10 +475,8 @@ fn looped_ts(rel: &str, tag: &str, skip: usize, reps: usize) -> PathBuf {
     }
     let media = Media::new(vec![Track::new(track.spec, stream)], MOVIE_TIMESCALE);
     let ts = mux_ts(&media);
-    let path = std::env::temp_dir().join(format!(
-        "multimux-idr-fallback-{tag}-{}.ts",
-        std::process::id()
-    ));
+    let path_scratch = test_fixtures::process::scratch_dir(&format!("multimux-idr-fallback-{tag}"));
+    let path = path_scratch.join("file.ts");
     std::fs::write(&path, ts).expect("write");
     path
 }

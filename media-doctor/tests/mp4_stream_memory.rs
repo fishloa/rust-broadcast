@@ -22,10 +22,8 @@ const SAMPLE_COUNT: u32 = 20_000;
 
 #[test]
 fn an_eight_gib_mp4_is_checked_in_bounded_memory() {
-    let path = std::env::temp_dir().join(format!(
-        "media-doctor-mp4-memory-{}.mp4",
-        std::process::id()
-    ));
+    let path_scratch = test_fixtures::process::scratch_dir("media-doctor-mp4-memory");
+    let path = path_scratch.join("file.mp4");
     let made = write_big_mp4(
         &path,
         &BigMp4Options {

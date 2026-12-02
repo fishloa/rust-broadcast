@@ -11,7 +11,7 @@ use dvr_runtime::{ArchiveContainer, ArchiveName, RecorderFeed, WriterEvent};
 use media_plane::ids::SegmentSeq;
 use media_plane::trunk::{ArchiveOverrun, SegmentEntry, Trunk};
 
-use crate::support::{cleanup, config, periods, temp_dir};
+use crate::support::{config, periods, scratch};
 
 const CAPACITY: usize = 4;
 
@@ -93,7 +93,7 @@ fn holder(root: &std::path::Path, name: &str) -> FsRecorder {
 /// publication stalled.
 #[test]
 fn a_locked_slot_never_stalls_publication_and_records_what_the_ring_kept() {
-    let root = temp_dir("slot-locked");
+    let root = scratch("slot-locked");
     let foreign = holder(&root, "held");
     let trunk = trunk();
     let writer = trunk.segment_writer().expect("writer");
@@ -122,14 +122,13 @@ fn a_locked_slot_never_stalls_publication_and_records_what_the_ring_kept() {
         }
     }
     assert_eq!(gaps, u64::try_from(CAPACITY).expect("cap"));
-    cleanup(&root);
 }
 
 /// The lock backoff starts at `first`, grows by `growth` and stops at `max`;
 /// a poll before the attempt is due makes none.
 #[test]
 fn the_lock_backoff_grows_to_its_cap() {
-    let root = temp_dir("slot-backoff");
+    let root = scratch("slot-backoff");
     let _foreign = holder(&root, "back");
     let trunk = trunk();
     let mut slot = slot(&root, "back", &trunk, false);
@@ -144,7 +143,6 @@ fn the_lock_backoff_grows_to_its_cap() {
     assert_eq!(slot.retry_at(), Some(at(6)));
     assert!(slot.poll(at(6), None).is_err());
     assert_eq!(slot.retry_at(), Some(at(9)));
-    cleanup(&root);
 }
 
 /// `finish` closes the open period and hands the directory lock to the next
@@ -153,7 +151,7 @@ fn the_lock_backoff_grows_to_its_cap() {
 /// period.
 #[test]
 fn finish_hands_the_lock_to_the_next_run_without_releasing_it() {
-    let root = temp_dir("slot-handover");
+    let root = scratch("slot-handover");
     let refused = || {
         matches!(
             FsRecorder::new(
@@ -196,13 +194,12 @@ fn finish_hands_the_lock_to_the_next_run_without_releasing_it() {
     assert!(refused());
     drop(second);
     assert!(!refused(), "dropping the slot releases the lock");
-    cleanup(&root);
 }
 
 /// A handover of another archive is refused, and its lock released.
 #[test]
 fn a_handover_of_another_archive_is_refused() {
-    let root = temp_dir("slot-mismatch");
+    let root = scratch("slot-mismatch");
     let trunk = trunk();
     let mut first = slot(&root, "one", &trunk, false);
     first.poll(at(0), None).expect("start");
@@ -212,14 +209,13 @@ fn a_handover_of_another_archive_is_refused() {
     assert_eq!(refused.from.as_str(), "one");
     assert_eq!(refused.to.as_str(), "two");
     drop(holder(&root, "one"));
-    cleanup(&root);
 }
 
 /// A slot finished while another recorder still holds its archive archives
 /// nothing and reports every segment it saw as lost, never silently.
 #[test]
 fn a_slot_that_never_starts_reports_every_segment_lost() {
-    let root = temp_dir("slot-never");
+    let root = scratch("slot-never");
     let _foreign = holder(&root, "never");
     let trunk = trunk();
     let writer = trunk.segment_writer().expect("writer");
@@ -231,7 +227,6 @@ fn a_slot_that_never_starts_reports_every_segment_lost() {
     assert_eq!(handover.lost(), 3);
     assert!(matches!(handover.error(), Some(FsError::Locked { .. })));
     assert!(!handover.is_clean());
-    cleanup(&root);
 }
 
 fn playlists(root: &std::path::Path, name: &str) -> Vec<String> {
@@ -249,7 +244,7 @@ fn playlists(root: &std::path::Path, name: &str) -> Vec<String> {
 /// that recorder's own retention.
 #[test]
 fn an_archive_without_a_recorder_is_pruned_to_its_limits() {
-    let root = temp_dir("orphan-retention");
+    let root = scratch("orphan-retention");
     crate::support::write_archive(&root, "orphan", ArchiveContainer::Ts, 1, 5);
     assert_eq!(playlists(&root, "orphan").len(), 5);
     let name = ArchiveName::new("orphan").expect("name");
@@ -272,14 +267,13 @@ fn an_archive_without_a_recorder_is_pruned_to_its_limits() {
     .expect("a missing archive has nothing to prune");
     assert!(none.is_empty());
     assert!(!root.join("missing").exists(), "pruning creates no archive");
-    cleanup(&root);
 }
 
 /// Retiring a finished slot prunes its archive with the lock it already
 /// holds: the period the finish closed counts against the limits.
 #[test]
 fn retiring_a_finished_slot_prunes_its_archive() {
-    let root = temp_dir("retire");
+    let root = scratch("retire");
     let trunk = trunk();
     let writer = trunk.segment_writer().expect("writer");
     let mut slot = RecorderSlot::new(
@@ -308,7 +302,6 @@ fn retiring_a_finished_slot_prunes_its_archive() {
     let p2 = std::fs::read_to_string(root.join("ret").join("p2.m3u8")).expect("p2");
     assert!(p2.ends_with("#EXT-X-ENDLIST\n"), "{p2}");
     drop(holder(&root, "ret"));
-    cleanup(&root);
 }
 
 fn truncate_media(root: &std::path::Path, name: &str) {
@@ -328,7 +321,7 @@ fn truncate_media(root: &std::path::Path, name: &str) {
 /// retried segment and the whole cursor dropped uncounted.
 #[test]
 fn a_final_flush_that_cannot_append_reports_the_segments_it_dropped() {
-    let root = temp_dir("slot-truncated");
+    let root = scratch("slot-truncated");
     let trunk = trunk();
     let writer = trunk.segment_writer().expect("writer");
     let mut slot = slot(&root, "trunc", &trunk, false);
@@ -343,7 +336,6 @@ fn a_final_flush_that_cannot_append_reports_the_segments_it_dropped() {
     assert_eq!(handover.lost(), 3, "{handover:?}");
     let p0 = std::fs::read_to_string(root.join("trunc").join("p0.m3u8")).expect("p0");
     assert!(!p0.ends_with("#EXT-X-ENDLIST\n"), "{p0}");
-    cleanup(&root);
 }
 
 const TF1: u16 = 0x0601;
@@ -379,7 +371,7 @@ fn wall(secs: u64) -> Option<jiff::Timestamp> {
 /// recorded as the first segment's `EXT-X-DATERANGE`, once.
 #[test]
 fn a_programme_detected_before_the_recorder_starts_is_recorded() {
-    let root = temp_dir("slot-programme");
+    let root = scratch("slot-programme");
     let trunk = trunk();
     let feed = RecorderFeed::new(Some(crate::support::programme(TF1)), NonZeroUsize::MAX);
     feed.feed_ts(&tf1_capture());
@@ -397,7 +389,6 @@ fn a_programme_detected_before_the_recorder_starts_is_recorded() {
         "{playlist}"
     );
     assert!(playlist.contains(TF1_EVENT), "{playlist}");
-    cleanup(&root);
 }
 
 /// After an archive move the new archive is given the programme the old
@@ -405,7 +396,7 @@ fn a_programme_detected_before_the_recorder_starts_is_recorded() {
 /// reached it.
 #[test]
 fn a_moved_archive_starts_with_the_current_programme() {
-    let root = temp_dir("slot-move-programme");
+    let root = scratch("slot-move-programme");
     let trunk = trunk();
     let writer = trunk.segment_writer().expect("writer");
     let feed = RecorderFeed::new(Some(crate::support::programme(TF1)), NonZeroUsize::MAX);
@@ -430,7 +421,6 @@ fn a_moved_archive_starts_with_the_current_programme() {
     slot.poll(at(3), wall(4)).expect("start the new archive");
     let playlist = std::fs::read_to_string(root.join("new").join("p0.m3u8")).expect("playlist");
     assert!(playlist.contains(TF1_EVENT), "{playlist}");
-    cleanup(&root);
 }
 
 fn init_of(tag: u8) -> Bytes {
@@ -442,7 +432,7 @@ fn init_of(tag: u8) -> Bytes {
 /// generations the old recorder took from the feed are not lost to it.
 #[test]
 fn a_moved_archive_keeps_the_init_of_each_backlog_segment() {
-    let root = temp_dir("slot-move-init");
+    let root = scratch("slot-move-init");
     let n = NonZeroUsize::new(CAPACITY).expect("nonzero");
     let trunk = Trunk::new(
         test_harness::plane::trunk_config()
@@ -489,5 +479,4 @@ fn a_moved_archive_keeps_the_init_of_each_backlog_segment() {
     };
     assert_eq!(starts("p0.m4s"), Some(0xA1));
     assert_eq!(starts("p1.m4s"), Some(0xB2));
-    cleanup(&root);
 }

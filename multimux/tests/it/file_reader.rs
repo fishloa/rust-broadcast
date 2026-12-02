@@ -563,9 +563,7 @@ async fn nonexistent_path_yields_read_error() {
 #[tokio::test]
 async fn empty_file_is_reported_as_too_short_to_identify() {
     // Write a truly empty temp file so the probe sees zero bytes.
-    let dir =
-        std::env::temp_dir().join(format!("multimux-file-reader-empty-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = test_fixtures::process::scratch_dir("multimux-file-reader-empty");
     let empty = dir.join("empty.bin");
     std::fs::write(&empty, b"").unwrap();
 
@@ -595,11 +593,7 @@ async fn random_bytes_yield_a_probe_error_never_panic() {
     // A file of random bytes must not panic the reader; it fails with a
     // probe-class error (which for uniformly random bytes is UnknownProbe or
     // Ambiguous/Insufficient, depending on what happened to line up).
-    let dir = std::env::temp_dir().join(format!(
-        "multimux-file-reader-random-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = test_fixtures::process::scratch_dir("multimux-file-reader-random");
     let random = dir.join("random.bin");
     // 64 KiB of a fixed pseudo-random pattern.
     let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
@@ -776,9 +770,10 @@ async fn a_matroska_file_streams_from_disk() {
 async fn directory_path_yields_not_a_regular_file() {
     // A directory is not a regular file — the reader must reject it before any
     // read, with a structured error rather than an unbounded read.
-    let dir = std::env::temp_dir(); // a real directory
+    let scratch = test_fixtures::process::scratch_dir("multimux-file-reader-directory");
+    let dir = scratch.to_path_buf();
     let trunk = trunk();
-    let result = reader(dir.clone(), false, false, None, trunk).run().await;
+    let result = reader(dir, false, false, None, trunk).run().await;
     match result {
         Err(FileReaderError::NotARegularFile { kind, .. }) => {
             assert_eq!(
@@ -871,12 +866,9 @@ async fn b_frame_fixture_publishes_decode_order_dts() {
 /// valid stream.
 const TS_PACKET_LEN: usize = 188;
 
-/// A per-test scratch directory under the system temp dir.
-fn scratch(tag: &str) -> PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("multimux-file-stream-{}-{tag}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("create scratch dir");
-    dir
+/// A per-test scratch directory, removed when the test ends.
+fn scratch(tag: &str) -> test_fixtures::process::Scratch {
+    test_fixtures::process::scratch_dir(&format!("multimux-file-stream-{tag}"))
 }
 
 /// Total sample count a generated capture carries, across its tracks.
@@ -943,7 +935,6 @@ async fn a_ts_file_larger_than_the_cap_plays() {
         "every sample of the generated TS capture must play ({} evicted before the cursor)",
         drained.missed()
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]
@@ -968,7 +959,6 @@ async fn an_flv_file_streams_from_disk() {
         "every sample of the generated FLV capture must play ({} evicted before the cursor)",
         drained.missed()
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]
@@ -1039,7 +1029,6 @@ async fn a_ts_file_replaced_by_an_mp4_between_passes_fails_with_file_changed_con
             panic!("a container swapped between passes must be FileChangedContainer, got {other:?}")
         }
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]
@@ -1093,5 +1082,4 @@ async fn a_ts_file_that_grows_between_passes_plays_the_longer_file_on_the_next_p
         "the longer file must play: {published} samples vs {} for two passes of the original prefix",
         2 * prefix_samples
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }

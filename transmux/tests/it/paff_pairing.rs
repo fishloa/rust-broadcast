@@ -381,8 +381,7 @@ fn ffmpeg_decodes_the_generated_and_demuxed_streams_to_the_expected_frames() {
     };
     assert!(ver.status.success());
     let g = gen_tff();
-    let dir = std::env::temp_dir().join(format!("paff_oracle_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = test_fixtures::process::scratch_dir("paff_oracle");
     let decode = |name: &str, bytes: &[u8]| -> Vec<u8> {
         let input = dir.join(name);
         std::fs::write(&input, bytes).unwrap();
@@ -417,7 +416,6 @@ fn ffmpeg_decodes_the_generated_and_demuxed_streams_to_the_expected_frames() {
         decode("remux.ts", &remuxed) == g.yuv,
         "demuxed+remuxed (paired) stream decodes to the same 12 frames"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

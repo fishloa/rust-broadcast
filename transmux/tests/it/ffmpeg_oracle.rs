@@ -57,8 +57,8 @@ fn build_protected_fmp4(media: &mut Media, cfg: &EncryptConfig) -> Vec<u8> {
 }
 
 fn write_temp(bytes: &[u8], tag: &str) -> PathBuf {
-    let path =
-        std::env::temp_dir().join(format!("ffmpeg_oracle_{}_{}.mp4", tag, std::process::id()));
+    let path_scratch = test_fixtures::process::scratch_dir(&format!("ffmpeg_oracle_{}", tag));
+    let path = path_scratch.join("file.mp4");
     std::fs::write(&path, bytes).unwrap();
     path
 }
@@ -129,11 +129,9 @@ fn ffmpeg_cannot_decrypt_cbcs() {
             .with_constant_iv_senc(constant_iv_senc);
         let protected = build_protected_fmp4(&mut m, &cfg);
         let in_path = write_temp(&protected, tag);
-        let out_path = std::env::temp_dir().join(format!(
-            "ffmpeg_cbcs_{}_out_{}.mp4",
-            tag,
-            std::process::id()
-        ));
+        let out_path_scratch =
+            test_fixtures::process::scratch_dir(&format!("ffmpeg_cbcs_{}_out", tag));
+        let out_path = out_path_scratch.join("file.mp4");
         let key_hex = to_hex(&KEY);
         let Some((ok, size, has_mdat)) = ffmpeg_try_decrypt(&in_path, &out_path, &key_hex) else {
             let _ = std::fs::remove_file(&in_path);

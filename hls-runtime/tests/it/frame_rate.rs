@@ -360,11 +360,7 @@ fn mediastreamvalidator_reports_no_missing_frame_rate_on_the_measured_ts_variant
         return;
     };
     let (origin, segments) = ts_origin_fed_with(tracks, |_, _, _| true);
-    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../target")
-        .join("ts-frame-rate-validator");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = test_fixtures::process::scratch_dir("ts-frame-rate-validator");
     std::fs::write(dir.join("master.m3u8"), render(&origin)).unwrap();
     let mut media = String::from(
         "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:3\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n",

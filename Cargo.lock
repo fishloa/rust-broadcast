@@ -468,6 +468,7 @@ dependencies = [
  "quick-xml",
  "serde",
  "test-alloc",
+ "test-fixtures",
  "thiserror 2.0.21",
 ]
 
@@ -1243,6 +1244,7 @@ dependencies = [
  "mpeg-ts",
  "rustix",
  "test-alloc",
+ "test-fixtures",
  "thiserror 2.0.21",
 ]
 
@@ -2652,6 +2654,7 @@ version = "0.19.0"
 dependencies = [
  "clap",
  "multimux",
+ "test-fixtures",
  "tokio",
  "tracing-subscriber",
 ]
@@ -5067,6 +5070,7 @@ version = "0.1.0"
 dependencies = [
  "broadcast-core",
  "serde_json",
+ "test-fixtures",
 ]
 
 [[package]]

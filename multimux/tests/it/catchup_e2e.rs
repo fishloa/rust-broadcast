@@ -49,9 +49,7 @@ fn file_config(bind: std::net::SocketAddr, path: String, tmp: &std::path::Path) 
 
 #[tokio::test]
 async fn catchup_output_end_to_end() {
-    let tmp = std::env::temp_dir().join(format!("catchup-e2e-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::create_dir_all(&tmp).unwrap();
+    let tmp = test_fixtures::process::scratch_dir("catchup-e2e");
 
     let (bind_addr, bind_listener) = bind_tcp();
     let config = file_config(bind_addr, fixture_string("ts/h264-aac.ts"), &tmp);
@@ -167,5 +165,4 @@ async fn catchup_output_end_to_end() {
     assert_eq!(status, StatusCode::NOT_FOUND, "evicted period must be 404");
 
     server.abort();
-    let _ = std::fs::remove_dir_all(&tmp);
 }

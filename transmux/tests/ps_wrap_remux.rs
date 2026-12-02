@@ -38,8 +38,7 @@ const RESCALE_SLACK: i64 = 1;
 type Timeline = Vec<(u32, i64, i64)>;
 
 fn remux(start_90k: u64, tag: &str) -> Timeline {
-    let dir = std::env::temp_dir().join(format!("transmux-ps-wrap-{}-{tag}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("create scratch dir");
+    let dir = test_fixtures::process::scratch_dir(&format!("transmux-ps-wrap-{tag}"));
     let path = dir.join("wrap.ps");
     let made = write_ps_from(
         &path,

@@ -39,8 +39,7 @@ fn run(input: &Path, output: &Path, keep: &str) -> (bool, String) {
 }
 
 fn temp(name: &str) -> (PathBuf, PathBuf) {
-    let dir = std::env::temp_dir().join(format!("ts-fix-keep-pids-{}-{name}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
+    let dir = test_fixtures::process::scratch_dir(&format!("ts-fix-keep-pids-{name}"));
     (dir.join("in.ts"), dir.join("out.ts"))
 }
 

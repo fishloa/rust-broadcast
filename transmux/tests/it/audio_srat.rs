@@ -123,8 +123,7 @@ fn mux_retargeted(name: &str, rate: u32) -> Vec<u8> {
 
 /// A unique temp file path (no `tempfile` dependency in this crate's dev-deps).
 fn temp_path(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("transmux-srat-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let dir = test_fixtures::process::scratch_dir("transmux-srat");
     dir.join(name)
 }
 

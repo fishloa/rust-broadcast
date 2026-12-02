@@ -1019,13 +1019,8 @@ fn require_tools() -> bool {
         .any(|name| std::env::var(name).as_deref() == Ok("1"))
 }
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../target/cli-matrix-tmp")
-        .join(name);
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("create scratch dir");
-    dir
+fn scratch(name: &str) -> test_fixtures::process::Scratch {
+    test_fixtures::process::scratch_dir(&format!("cli-matrix-tmp-{name}"))
 }
 
 fn ffprobe(path: &Path) -> Result<Value, String> {

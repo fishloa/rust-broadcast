@@ -18,7 +18,7 @@ use media_plane::ids::SegmentSeq;
 use media_plane::trunk::{SegmentEntry, Trunk};
 use test_harness::values::nz;
 
-use crate::support::{cleanup, config, periods, poll_fed, recorder_of, temp_dir};
+use crate::support::{config, periods, poll_fed, recorder_of, scratch};
 
 const SEGMENTS: u32 = 5;
 const TS_SEGMENT_LEN: usize = 188;
@@ -134,8 +134,8 @@ fn after_restart_no_number_is_reused(root: &Path, container: ArchiveContainer, f
     );
 }
 
-fn repaired(container: ArchiveContainer) -> (std::path::PathBuf, Vec<u8>) {
-    let root = temp_dir("floor-repair");
+fn repaired(container: ArchiveContainer) -> (test_fixtures::process::Scratch, Vec<u8>) {
+    let root = scratch("floor-repair");
     record(&root, container, 0, SEGMENTS);
     corrupt_third_record(&root, container);
     let before = std::fs::read(playlist_path(&root)).expect("playlist");
@@ -163,7 +163,6 @@ fn a_corrupt_middle_line_in_an_fmp4_period_rebuilds_the_exact_floor() {
         "the damaged index is left untouched"
     );
     after_restart_no_number_is_reused(&root, container, LAST);
-    cleanup(&root);
 }
 
 #[test]
@@ -181,13 +180,12 @@ fn a_corrupt_middle_line_in_a_ts_period_bounds_the_floor_from_above() {
     assert_eq!(repair.kept_records, 2);
     assert_eq!(std::fs::read(playlist_path(&root)).unwrap(), before);
     after_restart_no_number_is_reused(&root, container, floor.value());
-    cleanup(&root);
 }
 
 #[test]
 fn a_record_after_the_end_list_is_rebuilt_from_every_record_before_it() {
     for container in [ArchiveContainer::Fmp4, ArchiveContainer::Ts] {
-        let root = temp_dir("floor-after-endlist");
+        let root = scratch("floor-after-endlist");
         record(&root, container, 0, SEGMENTS);
         let path = playlist_path(&root);
         let mut text = std::fs::read_to_string(&path).expect("playlist");
@@ -199,14 +197,13 @@ fn a_record_after_the_end_list_is_rebuilt_from_every_record_before_it() {
         assert_eq!(repair.kept_records, SEGMENTS as usize);
         assert!(matches!(repair.cause, PlaylistError::DuplicateEndlist));
         after_restart_no_number_is_reused(&root, container, LAST);
-        cleanup(&root);
     }
 }
 
 #[test]
 fn a_playlist_cut_inside_its_header_cannot_give_a_floor_and_still_fails() {
     for container in [ArchiveContainer::Fmp4, ArchiveContainer::Ts] {
-        let root = temp_dir("floor-truncated");
+        let root = scratch("floor-truncated");
         record(&root, container, 0, SEGMENTS);
         let path = playlist_path(&root);
         let text = std::fs::read(&path).expect("playlist");
@@ -216,14 +213,13 @@ fn a_playlist_cut_inside_its_header_cannot_give_a_floor_and_still_fails() {
             matches!(result, Err(ReadError::Playlist(_))),
             "{container:?}: {result:?}"
         );
-        cleanup(&root);
     }
 }
 
 #[test]
 fn a_playlist_torn_mid_record_is_not_damage() {
     for container in [ArchiveContainer::Fmp4, ArchiveContainer::Ts] {
-        let root = temp_dir("floor-torn");
+        let root = scratch("floor-torn");
         record(&root, container, 0, SEGMENTS);
         let path = playlist_path(&root);
         let text = std::fs::read(&path).expect("playlist");
@@ -231,7 +227,6 @@ fn a_playlist_torn_mid_record_is_not_damage() {
         let outcome = archive(&root, container).seq_floor().expect("floor");
         assert!(outcome.repair.is_none(), "{container:?}");
         assert_eq!(outcome.floor, Some(SegmentSeq::new(LAST - 1)));
-        cleanup(&root);
     }
 }
 
@@ -256,7 +251,7 @@ fn an_unreadable_file_still_fails_the_floor() {
         return;
     }
     for container in [ArchiveContainer::Fmp4, ArchiveContainer::Ts] {
-        let root = temp_dir("floor-permission");
+        let root = scratch("floor-permission");
         record(&root, container, 0, SEGMENTS);
         let playlist = playlist_path(&root);
         set_mode(&playlist, 0o000);
@@ -287,7 +282,6 @@ fn an_unreadable_file_still_fails_the_floor() {
                 "{container:?}"
             ),
         }
-        cleanup(&root);
     }
 }
 
@@ -325,6 +319,5 @@ fn a_damaged_period_only_blocks_the_numbers_it_may_hold() {
             matches!(find(&root, 2), Err(ReadError::Playlist(_))),
             "{container:?}: still inside the damaged range"
         );
-        cleanup(&root);
     }
 }

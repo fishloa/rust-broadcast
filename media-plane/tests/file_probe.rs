@@ -98,8 +98,7 @@ fn a_large_progressive_mp4_with_an_unsettled_layout_selects_the_mp4_stage() {
 
     const TARGET: u64 = 8 << 20;
     const SAMPLES: u32 = 100;
-    let dir = std::env::temp_dir().join(format!("media-plane-probe-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("create scratch dir");
+    let dir = test_fixtures::process::scratch_dir("media-plane-probe");
     let path = dir.join("big.mp4");
     test_harness::big_media::write_big_mp4(
         &path,
@@ -133,5 +132,4 @@ fn a_large_progressive_mp4_with_an_unsettled_layout_selects_the_mp4_stage() {
         DemuxerKind::Mp4,
         "an unsettled layout must route to the one streaming MP4 stage"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -101,11 +101,11 @@ fn run_regen_psi_to_temp_file() -> std::path::PathBuf {
     // A per-process counter, not a timestamp: parallel tests read the clock
     // within one tick (macOS reports microseconds) and collided.
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let out_path = std::env::temp_dir().join(format!(
-        "ts-fix-tsduck-oracle-{}-{}.ts",
-        std::process::id(),
+    let out_path_scratch = test_fixtures::process::scratch_dir(&format!(
+        "ts-fix-tsduck-oracle-{}",
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
+    let out_path = out_path_scratch.join("file.ts");
     std::fs::write(&out_path, &output).expect("write regen_psi output to temp file");
     out_path
 }

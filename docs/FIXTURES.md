@@ -98,3 +98,33 @@ any bless/update mode read and write them through
 `test_fixtures::path("golden/<topic>/<file>")`, never a hand-built path. A golden is
 changed only by a deliberate, reviewed diff, never re-blessed to make a test pass. No
 tracked file may match `*/tests/golden/*`.
+
+## Scratch files
+
+A test, bench, example run or tool that needs a file or directory it writes gets it
+from `test_fixtures::process::scratch_dir(tag)` (a directory) or `scratch_file(tag,
+name)` (one file path), never from `std::env::temp_dir()`, a `/tmp` path, `tempfile`,
+`CARGO_TARGET_TMPDIR` or a path under `target/`. Both return a guard whose `Drop` removes
+the tree, so scratch goes when the test ends, including when it panics. The name carries
+the process id and a per-call counter, so parallel tests and parallel nextest processes
+never collide.
+
+- **Root.** `RUST_BROADCAST_SCRATCH`, when set and non-empty, names the root; otherwise
+  the root is `std::env::temp_dir()`, which honours `TMPDIR` on Unix and `TMP`/`TEMP` on
+  Windows. `tools/run-oracles.sh`, `tools/run-examples.sh` and the Python tool tests
+  (`tools/tests/conftest.py`) read the same variable, then `TMPDIR`.
+- **Debugging.** `RUST_BROADCAST_KEEP_SCRATCH=1` keeps the directory and prints its path
+  to stderr when the guard drops. `tools/run-oracles.sh` keeps its log directory and
+  prints it on failure, and removes it on success.
+- **A long-lived child.** A test that hands the path to a process that outlives a
+  statement (a server, a packager, a media server) declares that child's `KillOnDrop`
+  after the guard (locals drop in reverse order) or, in a struct, before it (fields drop
+  in declaration order), so the child is dead before the tree is removed.
+- **Python.** Use pytest's `tmp_path`; `tools/tests/pytest.ini` removes the directory of
+  every passing test.
+- **Examples** take an output path argument or write under a guard that is removed when
+  they end.
+
+The `scratch` family of `workspace-guards` fails on any of the banned forms in every
+member's `src/`, `tests/`, `benches/` and `examples/` and in `demo/`, `fuzz/` and
+`tools/differential-sweep/`; the one allowed site is `test-fixtures/src/scratch.rs`.
