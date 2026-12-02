@@ -280,7 +280,7 @@ pub struct ContentProtectionSystem {
     /// Optional default key ID (ISO/IEC 23001-7 `cenc:default_KID`), rendered
     /// as the canonical dashed hex UUID form.
     pub default_kid: Option<[u8; KEY_ID_LEN]>,
-    /// Optional `cenc:pssh` child (Common Encryption, de facto) — base64 of a
+    /// Optional `cenc:pssh` child (ISO/IEC 23001-7 §12.1) — base64 of a
     /// caller-supplied, fully-serialized `pssh` box (e.g.
     /// [`isobmff::cenc::ProtectionSystemSpecificHeaderBox::to_vec`], or one of
     /// the [`crate::drm`] builders' output run through it). `None` renders a
@@ -1631,7 +1631,7 @@ fn descriptor(scheme_id_uri: &str, value: Option<&str>) -> Descriptor {
 }
 
 /// One `ContentProtection` element (ISO/IEC 23009-1 §5.8.4.1), including its
-/// optional `cenc:pssh` child (Common Encryption, de facto) when
+/// optional `cenc:pssh` child (ISO/IEC 23001-7 §12.1) when
 /// [`ContentProtectionSystem::pssh`] is set.
 fn content_protection(cp: &ContentProtectionSystem) -> Descriptor {
     let mut d = descriptor(&cp.scheme_id_uri, cp.value.as_deref());

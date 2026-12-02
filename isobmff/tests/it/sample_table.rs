@@ -210,6 +210,26 @@ const DIGESTS: &[(&str, u32, u64)] = &[
     ("public/boxes/track-description.mp4", 138, 0xbed24d7368c988c),
     ("public/boxes/track-group-ster.mp4", 138, 0x37f0734af6652de0),
     ("public/boxes/tsel.mp4", 138, 0x7702e8e3710f394b),
+    (
+        "public/cenc-interop/gp-cenc-mkey-avc.mp4",
+        25,
+        0x6f68325e596afbed,
+    ),
+    (
+        "public/cenc-interop/gpprog-cbcs-constiv-avc.mp4",
+        25,
+        0x6655e39534f82d56,
+    ),
+    (
+        "public/cenc-interop/gpprog-cbcs-constiv-roll-avc.mp4",
+        25,
+        0xc4b1a7508a7400d6,
+    ),
+    (
+        "public/cenc-interop/gpprog-cenc-roll-avc.mp4",
+        25,
+        0x95dcf4d9c93450d1,
+    ),
     ("public/cenc-av-enca.mp4", 55, 0xe5ba35ce954f4cbe),
     ("public/cenc-boxes/aac-cenc.mp4", 88, 0xdae8edaddb88f40e),
     ("public/cenc-boxes/pcm-clear.mp4", 8000, 0xf572aac9e168761c),
