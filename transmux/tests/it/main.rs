@@ -25,6 +25,7 @@ mod cenc_frag_layouts;
 mod cenc_fragmented_fixture;
 mod cenc_key_rotation;
 mod cenc_multi_key_decrypt;
+mod cenc_multi_key_repackage;
 mod cenc_mux;
 mod cenc_saiz_stsz_v1_boxes;
 #[path = "support/cenc.rs"]
@@ -37,6 +38,7 @@ mod cli_discontinuity;
 #[path = "support/cmaf.rs"]
 mod cmaf;
 mod cmaf_stage;
+mod cmaf_tool_output;
 mod codec_config;
 mod codec_tail;
 mod codecs_new;

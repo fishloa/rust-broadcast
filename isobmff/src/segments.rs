@@ -538,7 +538,7 @@ pub fn starts_with_moof(bytes: &[u8]) -> bool {
 
 /// Splice serialized event message (`emsg`) boxes immediately after the first
 /// top-level `styp` box of `segment` (the CMAF segment layout
-/// `[styp][emsg*][moof][mdat]`, ISO/IEC 23000-19 §7.3.3). Box boundaries are
+/// `[styp][emsg*][moof][mdat]`, the layout GPAC and FFmpeg write and CTA-5001-E 3.2 describes). Box boundaries are
 /// parsed, so a 64-bit `largesize` box before `styp` is stepped over correctly.
 /// A segment with no `styp` gets the boxes prepended.
 pub fn insert_event_message_boxes_after_styp(segment: &[u8], emsg_bytes: &[u8]) -> Vec<u8> {

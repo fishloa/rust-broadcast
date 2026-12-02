@@ -1098,8 +1098,8 @@ fn segment_sequences_from_playlist(playlist: &str) -> Vec<u32> {
 }
 
 /// Box types the segment assertions walk and recognise (four-character codes,
-/// ISO/IEC 14496-12:2026 §4.2; `styp` names a CMAF segment type per
-/// ISO/IEC 23000-19 §7.1).
+/// ISO/IEC 14496-12:2026 §4.2; `styp` names the segment type, which GPAC and
+/// FFmpeg write as `msdh`/`msix`, see `private/specs-verified/de-facto/isobmff/cmaf.md`).
 const MOOF: [u8; 4] = *b"moof";
 const TRAF: [u8; 4] = *b"traf";
 const TFHD: [u8; 4] = *b"tfhd";

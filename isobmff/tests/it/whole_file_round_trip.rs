@@ -67,6 +67,8 @@ const BYTE_IDENTICAL: &[&str] = &[
     "mp4/frag/vp9.frag.mp4",
     "mp4/frag/vvc.frag.mp4",
     "mp4/cmaf/av-frag.mp4",
+    "mp4/cmaf-tools/bento4-frag-file/avc-aac.mp4",
+    "mp4/cmaf-tools/bento4-frag-file/hevc-ac3.mp4",
 ];
 
 /// One file that cannot be byte-identical, the exact reason, and a check that
@@ -169,13 +171,94 @@ fn has_tfhd_run_layout(bytes: &[u8]) -> bool {
 /// The one fragmented file the writer cannot reproduce: its `sidx` indexes
 /// fragments the excerpt does not carry, and its init segment's empty `stsz`
 /// declares a per-sample size the `moov` rebuild does not.
-const EXCEPTIONS: &[Exception] = &[Exception {
-    name: "mp4/frag/mpegh-stereo.frag.mp4",
-    reason: "its `sidx` states 183 references while the excerpt carries 6 \
-             fragments, and the rewrite places no `sidx` before the fragments, \
-             so the references to absent segments are not reproduced",
-    verify: sidx_indexes_absent_segments,
-}];
+const EXCEPTIONS: &[Exception] = &[
+    Exception {
+        name: "mp4/frag/mpegh-stereo.frag.mp4",
+        reason: "its `sidx` states 183 references while the excerpt carries 6 \
+                 fragments, and the rewrite places no `sidx` before the fragments, \
+                 so the references to absent segments are not reproduced",
+        verify: sidx_indexes_absent_segments,
+    },
+    Exception {
+        name: "mp4/cmaf-tools/ffmpeg-cmaf-file/avc-aac.mp4",
+        reason: "FFmpeg's `mfra` numbers the second track's `traf` 1 in a fragment \
+                 that carries two, where ISO/IEC 14496-12:2026 8.8.10 numbers the \
+                 first `traf` of each `moof` 1 and the rewrite states 2",
+        verify: mfra_numbers_second_traf_one,
+    },
+    Exception {
+        name: "mp4/cmaf-tools/ffmpeg-cmaf-file/hevc-ac3.mp4",
+        reason: "FFmpeg's `mfra` numbers the second track's `traf` 1 in a fragment \
+                 that carries two, where ISO/IEC 14496-12:2026 8.8.10 numbers the \
+                 first `traf` of each `moof` 1 and the rewrite states 2",
+        verify: mfra_numbers_second_traf_one,
+    },
+];
+
+/// A `tfra` entry for the second `traf` of a two-`traf` `moof` states
+/// `traf_number` 1.
+fn mfra_numbers_second_traf_one(bytes: &[u8]) -> bool {
+    let boxes = top_boxes(bytes);
+    let Some(mfra) = boxes.iter().find(|span| &span.fourcc == b"mfra") else {
+        return false;
+    };
+    let two_traf_moofs: Vec<(usize, u32)> = boxes
+        .iter()
+        .filter(|span| &span.fourcc == b"moof")
+        .filter_map(|moof| {
+            let trafs: Vec<Span> =
+                children(bytes, moof.start + moof.header, moof.start + moof.size)
+                    .into_iter()
+                    .filter(|span| &span.fourcc == b"traf")
+                    .collect();
+            let second = trafs.get(1)?;
+            let tfhd = find_child(bytes, second, b"tfhd")?;
+            let at = tfhd.start + tfhd.header + 4;
+            let id = u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?);
+            Some((moof.start, id))
+        })
+        .collect();
+    for tfra in children(bytes, mfra.start + mfra.header, mfra.start + mfra.size)
+        .into_iter()
+        .filter(|span| &span.fourcc == b"tfra")
+    {
+        let body = tfra.start + tfra.header;
+        let word = |at: usize| -> Option<u32> {
+            Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
+        };
+        let (Some(version_flags), Some(track_id), Some(sizes), Some(count)) =
+            (word(body), word(body + 4), word(body + 8), word(body + 12))
+        else {
+            return false;
+        };
+        let version = version_flags >> 24;
+        let field = if version == 1 { 8 } else { 4 };
+        let traf_len = ((sizes >> 4) & 3) as usize + 1;
+        let trun_len = ((sizes >> 2) & 3) as usize + 1;
+        let sample_len = (sizes & 3) as usize + 1;
+        let entry = 2 * field + traf_len + trun_len + sample_len;
+        for index in 0..count as usize {
+            let at = body + 16 + index * entry;
+            let offset_bytes = bytes.get(at + field..at + 2 * field);
+            let (Some(offset_bytes), Some(traf_number)) =
+                (offset_bytes, bytes.get(at + 2 * field + traf_len - 1))
+            else {
+                return false;
+            };
+            let moof_offset = offset_bytes
+                .iter()
+                .fold(0usize, |acc, byte| (acc << 8) | usize::from(*byte));
+            if *traf_number == 1
+                && two_traf_moofs
+                    .iter()
+                    .any(|(start, id)| *start == moof_offset && *id == track_id)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
 
 /// The first `stsz` in `moov` that declares a per-sample size while carrying
 /// no entry at all.

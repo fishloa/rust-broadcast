@@ -36,6 +36,8 @@ Multi-input, multi-output just-in-time repackaging origin. It pulls or receives 
 
 ## Standards supported
 
+CMAF output is the segments `transmux` writes: accepted by Apple's `mediastreamvalidator` and read back by GPAC, Bento4 and FFmpeg, with constraints from DASH-IF IOP v4.3 and CTA-5001-E. ISO/IEC 23000-19 is not held beyond partial previews and no clause of it is claimed.
+
 | Standard | Edition | Scope here | Status | Notes |
 |---|---|---|---|---|
 | IETF HLS 2nd edition `draft-pantos-hls-rfc8216bis` | `-22`, 1 May 2026 (vendored) | LL-HLS output: parts, preload hint, blocking reload (§6.2.5.2), server control; HLS pull input (incl. `METHOD=AES-128` segment decryption; other methods fail with a typed error) | Partial | Playlist Delta Updates (`_HLS_skip=YES`, proved by `origin_hls_skip::hls_skip_yes_returns_ext_x_skip`) and `EXT-X-RENDITION-REPORT` for the split-audio and I-frame playlists (`split_audio::split_audio_each_playlist_carries_rendition_reports`, `origin_iframe::iframe_rendition_report_uses_configured_playlist_name`) are served; see `hls-runtime` |

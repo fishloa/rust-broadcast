@@ -1,6 +1,6 @@
 //! fMP4/CMAF repackaging — a demux stage, an optional track filter and time
 //! window, and a segmenter, driven in one pass
-//! (ISO/IEC 14496-12:2026; CMAF ISO/IEC 23000-19).
+//! (ISO/IEC 14496-12:2026; the CMAF constraints are `private/specs-verified/de-facto/isobmff/cmaf.md`).
 //!
 //! `transmux` is an any-to-any container hub: [`Mp4Demux`]
 //! parses fragmented ISOBMFF/CMAF and emits [`DemuxEvent`]s, and
@@ -16,8 +16,8 @@
 //!   half-open window `[start, end)`, expressed in the **movie timescale**.
 //!   The window's lower edge is snapped **back** to the preceding random-access
 //!   point on the segmentation anchor track, so the output opens on a keyframe
-//!   as CMAF requires (ISO/IEC 23000-19 §7.3.2.3: a CMAF Track's first media
-//!   sample must be an IDR/SAP); every other track then starts from that same
+//!   as segmented delivery requires (DASH-IF IOP v4.3 3.2.1: a segment begins
+//!   with a SAP of type 1 or 2); every other track then starts from that same
 //!   snapped instant, so audio and video stay aligned. Window times are on one
 //!   decode-time origin common to every track (the earliest first-sample
 //!   `dts`), and the resegmented output keeps each track's offset from that

@@ -11,7 +11,9 @@
 //! single-key path: every sample of every multi-key file must decrypt to the
 //! bytes that file decrypts to.
 //!
-//! Spec: `private/specs-verified/de-facto/isobmff/seig-sample-encryption-group.md`
+//! Spec: `private/specs-verified/mpeg/isobmff/cenc/iso-iec-23001-7-2016-amd1-2019-preview.md`
+//! clauses 6, 7.1 and 7.2.2, and the de facto details in
+//! `private/specs-verified/de-facto/isobmff/seig-sample-encryption-group.md`
 //! sections 4 and 5 (the multi-key entry and its `senc` entry).
 #![cfg(feature = "std")]
 
