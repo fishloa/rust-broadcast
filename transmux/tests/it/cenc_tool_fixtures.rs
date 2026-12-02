@@ -389,3 +389,37 @@ fn av1_under_the_video_subsample_policy_is_refused() {
     let err = crate::cenc_support::run(&mut stage, &clear).expect_err("refused");
     assert!(matches!(err, transmux::Error::InvalidInput(_)), "{err:?}");
 }
+
+const MULTI_KID_A: [u8; 16] = [
+    0x27, 0x99, 0x26, 0x49, 0x6a, 0x7f, 0x5d, 0x25, 0xda, 0x69, 0xf2, 0xb3, 0xb2, 0x79, 0x9a, 0x7e,
+];
+const MULTI_KEY_A: [u8; 16] = [
+    0x55, 0x44, 0x69, 0x4d, 0x47, 0x47, 0x33, 0x26, 0x62, 0x26, 0x65, 0x66, 0x5a, 0x39, 0x6b, 0x35,
+];
+
+/// GPAC 26.07 `MP4Box -crypt` with `multiKey="on"` writes the multi-key
+/// entries with a 16-bit key index before each IV (its `saiz` default size of
+/// 58 is 2 + 2 x (2 + 16) + 4 + 2 x 8, which no 8-bit form reaches): the same
+/// form as MPEG's conformance files. The file decrypts to the clear clip.
+#[test]
+fn gpac_multi_key_file_uses_the_16_bit_index_and_decrypts_to_the_clear_clip() {
+    let protected = demux("gp-cenc-mkey-avc.mp4");
+    assert!(protected.damages.is_empty(), "{:?}", protected.damages);
+    assert!(
+        protected.tracks[0].samples.iter().all(|sample| sample
+            .protection
+            .as_ref()
+            .is_some_and(|p| p.keyed_entry.is_some())),
+        "every sample is keyed"
+    );
+    let keys = KeyMap::new()
+        .with_key(MULTI_KID_A, MULTI_KEY_A)
+        .with_key(CONFORMANCE_KID, CONFORMANCE_KEY_CTR);
+    let plain = decrypt(&protected, keys).expect("decrypt");
+    let clear = samples(&demux("src-avc.mp4"));
+    let got = samples(&plain);
+    assert_eq!(got.len(), clear.len());
+    for (index, (have, want)) in got.iter().zip(&clear).enumerate() {
+        assert!(have == want, "sample {index} differs from the clear clip");
+    }
+}

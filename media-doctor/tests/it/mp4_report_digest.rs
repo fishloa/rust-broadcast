@@ -139,6 +139,7 @@ const TABLE: &[(&str, &[&str])] = &[
     ("mp4/cenc-interop/gp-cenc-av1.mp4", &[]),
     ("mp4/cenc-interop/gp-cenc-avc.mp4", &[]),
     ("mp4/cenc-interop/gp-cenc-hevc.mp4", &[]),
+    ("mp4/cenc-interop/gp-cenc-mkey-avc.mp4", &[]),
     ("mp4/cenc-interop/gp-cens-aac.mp4", &[]),
     ("mp4/cenc-interop/gp-cens-ac3.mp4", &[]),
     ("mp4/cenc-interop/gp-cens-av1.mp4", &[]),
