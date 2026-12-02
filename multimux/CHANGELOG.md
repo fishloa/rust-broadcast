@@ -203,6 +203,7 @@
 - Every file input streams from disk and is no longer capped or refused for its size: `FileReaderConfig::max_file_bytes` applies to nothing (#4057; Matroska joins in Phase 5 slice 4). MP4 playout reads the byte ranges `Mp4Demux::seekable` asks for (one bounded seek-and-read each), so an MP4 of any size plays, loops, and re-creates the stage per pass.
 
 ### Fixed
+- The `rtp` input now takes the UDP socket a `test-seams` caller registered in `Config::prebound` for its address, as `ts_udp` already did; before, it ignored the hand-in and tried to bind the address again (found by the ffmpeg RTP route test, which now covers the input against an outside sender).
 
 - The file source's ranged read grows its buffer as bytes arrive instead of zero-filling the demanded size first (#4450).
 - The cache class and metric kind of a media resource, and the token-less segment and current-init names the catch-up and Smooth paths build, come from `hls_runtime::server::ResourceFile`/`SegmentFile::legacy_name`/`InitFile`; the field-counting classifier and the hand-built names are gone (#4440).

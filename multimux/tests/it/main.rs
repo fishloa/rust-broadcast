@@ -63,6 +63,8 @@ mod push_wire_goldens;
 mod reconnect_policy;
 #[cfg(all(feature = "whip", feature = "whep", feature = "test-hooks"))]
 mod rtmp_read_failure;
+#[cfg(feature = "test-seams")]
+mod rtp_ffmpeg_route;
 mod rtsp_ingest;
 mod rtsp_pull_golden;
 mod sdp_session;
