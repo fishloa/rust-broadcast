@@ -6,10 +6,6 @@ All notable changes to this crate are documented here. The format follows
 
 ## [Unreleased]
 
-### Fixed
-
-- `LaceHeader::frame_sizes` accepts a zero-length laced frame, as `Block::parse` always did (RFC 9559 does not forbid it): the reader delivers it as an empty frame range and the block round-trips byte for byte. The tests that pinned the refusal now assert the empty range (#4622).
-
 ### Added
 
 - `reader::TrackInfo::is_content_encrypted`: whether the track's `ContentEncodings` hold a `ContentEncryption` (#4599).
@@ -124,6 +120,7 @@ All notable changes to this crate are documented here. The format follows
 
 ### Fixed
 
+- `LaceHeader::frame_sizes` accepts a zero-length laced frame, as `Block::parse` always did (RFC 9559 does not forbid it): the reader delivers it as an empty frame range and the block round-trips byte for byte. The tests that pinned the refusal now assert the empty range (#4622).
 - `Writer::push_block` takes the frame as `bytes::Bytes` and holds it as handed over instead of copying it, and a Cluster's output buffer is sized for its header too, so a frame is copied once (into its Cluster) rather than three times (#4363). Breaking: the `frame` parameter was `&[u8]`; `bytes` is a new dependency.
 - A forward-only `Reader` no longer indexes Cluster headers for a cue-less seek it can never perform; `Limits::max_clusters` bounds the index of a seekable source only (`Reader::indexed_clusters` reports it) (#4342).
 - `ForwardReader` keeps only the last rewind bytes of what it read, not a copy of every whole frame (#4343).

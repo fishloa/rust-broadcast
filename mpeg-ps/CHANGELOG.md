@@ -7,10 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- The SCR packer no longer masks: `encode_scr_field` range-checks both fields and is the only way to pack one (#4624).
-
 ### Breaking
 
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
@@ -41,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The SCR packer no longer masks: `encode_scr_field` range-checks both fields and is the only way to pack one (#4624).
 - A `PES_packet_length` that runs past the buffered bytes and past a
   `pack_start_code` in them is now treated as a truncated unit and
   resynchronised from its own first byte, instead of waiting for bytes that

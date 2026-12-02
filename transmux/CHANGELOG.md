@@ -16,16 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Sample::readable_prefix`, `Sample::readable_nals` (`ReadableNals`) and `Sample::opens_idr`: the one rule for in-sample syntax. A protected sample yields only the bytes its subsample map leaves clear; a key-frame decision falls back to the container's sync flag. `LiveJoin`, the TS-HLS and `ProgramSegmenter` IDR cut, the MP4 demuxer's legacy config refinement, MP3 gapless sniffing, HDR10+ detection and in-band display tagging all follow it (#4599).
 - `TrackSpec::unrecognised_protection` (`UnrecognisedProtection`) carries a track protected under a scheme this workspace does not name (`cens`, `cbc1`, `sve1`, an unregistered four-CC): samples pass through a repackage untouched and the source `sinf` is written back byte for byte (`cenc_segment::carry_unrecognised_protection`); decrypt and encrypt refuse it with `Error::UnrecognisedProtectionScheme` (#4599).
 
-### Fixed
-
-- `MatroskaDemux` skips a zero-length laced frame (no sample can be made of no bytes) and reports `DamageKind::MediaUnitDropped`; the other frames of the Block keep their times (#4622).
-
 - A track protected under an unnamed scheme was announced as cleartext with protected samples; it is now carried as above.
 - The MP4 demuxer no longer rewrites NAL length prefixes of a protected sample (which desynchronised its subsample map); `CencDecryptStage` normalises them after decrypting.
 - A Matroska track with `ContentEncryption` is abandoned (`AbandonReason::ContentEncrypted`) instead of passing ciphertext on as clear coded data (#4599).
 
 ### Fixed
 
+- `MatroskaDemux` skips a zero-length laced frame (no sample can be made of no bytes) and reports `DamageKind::MediaUnitDropped`; the other frames of the Block keep their times (#4622).
 - Table and clause citations in the DASH packagers follow ISO/IEC 23009-1:2026 (a Table 5 citation named the AdaptationSet table of the fifth edition; it is Table 6 in the sixth).
 
 - A static `DashPackager` / `LlDashPackager` MPD with `$Number$` addressing states `@endNumber` on the `SegmentTemplate` of every Representation that is shorter than the Period, so a reader deriving the segment count from the Period duration (ISO/IEC 23009-1:2022 5.3.9.5.3) no longer derives a segment number that was never written (a 3.000 s video against a 3.042 s presentation derived four segments where three were written). The CLI matrix now checks, without an outside tool, that every segment address derivable from each DASH MPD was written and every written media segment is derivable (#4586).

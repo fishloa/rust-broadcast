@@ -9,13 +9,6 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Breaking
 
 - `AudioTagHeader::first_byte` returns `Result<u8, RtmpError>`: a code that does not fit its field is `FieldOverflow`.
-
-### Fixed
-
-- `FrameType`, `CodecId` and `SoundFormat` codes wider than their nibble, and `SoundRate`/`SoundSize`/`SoundType` codes wider than their bits, are refused with `FieldOverflow` when a tag header is written, not masked. `AudioTagHeader::to_bytes` no longer relies on a side effect inside `debug_assert_eq!`, so a release build writes the bytes too (#4624).
-
-### Breaking
-
 - `handshake::Version` keeps its byte private: `Version::new(byte)` and `get()`.
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - Every limit is the caller's (audit 25): `ChunkAssembler::new(ChunkLimits)` replaces `new()`/`with_limits`/`Default`, and `ChunkLimits` gains `max_chunk_size` (a peer's Set Chunk Size above it is refused through `ChunkAssembler::adopt_peer_chunk_size`, which the sessions call). `MAX_CHUNK_SIZE`, `MAX_MESSAGE_LEN`, `MAX_CSIDS`, `DEFAULT_MAX_IN_PROGRESS_BYTES`, `DEFAULT_CHUNK_LIMITS`, `MAX_AMF0_DEPTH`, `MAX_AMF0_VALUES`, `DEFAULT_AMF0_LIMITS`, `server::{DEFAULT_CHUNK_SIZE, DEFAULT_WINDOW_ACK_SIZE, DEFAULT_PEER_BANDWIDTH, MAX_COMMAND_LEN}` and `client::DEFAULT_PLAY_BUFFER` are gone; `ChunkSize::try_new` checks only the 31-bit wire field. `Parse for Amf0Value`, `Parse for OnMetadata` and `amf0_parse_values` are gone: use `Amf0Value::parse_with`, `amf0_parse_values_with`, and `OnMetadata::{parse, parse_body}(.., Amf0Limits)`; `OnMetadata::with_session` takes `Option<(&[u8], Amf0Limits)>` for its source.
@@ -95,6 +88,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `FrameType`, `CodecId` and `SoundFormat` codes wider than their nibble, and `SoundRate`/`SoundSize`/`SoundType` codes wider than their bits, are refused with `FieldOverflow` when a tag header is written, not masked. `AudioTagHeader::to_bytes` no longer relies on a side effect inside `debug_assert_eq!`, so a release build writes the bytes too (#4624).
 - The publisher's metadata message (`OnMetadata::publish_body`, `ClientSession::send_metadata`) sends `@setDataFrame`, `onMetaData` and the properties as one ECMA array, as a real publisher does (`fixtures/rtmp/obs-publish.bin`), instead of an object wrapping the array (#4477).
 - `VideoTagHeader::serialize_into` enforces the signed 24-bit `CompositionTime` range and the stray-composition-time rule that `to_bytes` did, and `to_bytes` no longer skips its serialisation in a release build (#4463).
 - `OnMetadata` serialises its retained body (an Object-form `onMetaData` re-serialises byte for byte), and a file size stated through `OnMetadata::with_session` for a track-built body is written as a `filesize` Number (#4464).
