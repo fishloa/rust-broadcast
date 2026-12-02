@@ -138,7 +138,7 @@ fn os_random_id() -> Result<SessionId> {
 #[non_exhaustive]
 pub struct RtspClientIoConfig {
     /// The protocol session, e.g. one carrying
-    /// [`Credentials`](crate::Credentials).
+    /// [`Credentials`](broadcast_auth::Credentials).
     pub session: ClientSession,
     /// Bounds on every awaited I/O; `connect` bounds the TCP connect and
     /// `handshake` the TLS handshake.

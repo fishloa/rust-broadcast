@@ -1,5 +1,5 @@
 //! Time on the public surface: a span is a [`Duration`], a position is a
-//! [`Clock27`].
+//! [`broadcast_common::clock33::Clock27`].
 //!
 //! The controller keeps **two clocks**: the host's monotonic clock (arrival
 //! instants, ticks, timeouts) and the playback (PTS) domain (27 MHz tick

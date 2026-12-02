@@ -110,7 +110,7 @@ impl AsyncRtspClient<TcpStream> {
     /// `(host, RTSP_DEFAULT_PORT)`.
     ///
     /// `config` is an [`RtspClientIoConfig`], e.g. one carrying
-    /// [`Credentials`](crate::Credentials).
+    /// [`Credentials`](broadcast_auth::Credentials).
     pub async fn connect<A: tokio::net::ToSocketAddrs>(
         addr: A,
         config: RtspClientIoConfig,
