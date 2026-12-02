@@ -570,3 +570,88 @@ fn tenc_constant_iv_round_trips_when_the_per_sample_size_is_zero() {
     tenc.serialize_into(&mut out).expect("serialize");
     assert_eq!(TrackEncryptionBox::parse_box(&out).expect("parse"), tenc);
 }
+
+fn interop_files() -> Vec<std::path::PathBuf> {
+    let mut files: Vec<_> = std::fs::read_dir(test_fixtures::path("mp4/cenc-interop"))
+        .expect("fixture directory")
+        .map(|entry| entry.expect("entry").path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "mp4"))
+        .collect();
+    files.sort();
+    files
+}
+
+fn boxes_named<'a>(data: &'a [u8], fourcc: &[u8; 4]) -> Vec<&'a [u8]> {
+    let mut found = Vec::new();
+    let mut from = 0usize;
+    while let Some(at) = data[from..].windows(4).position(|w| w == fourcc) {
+        let type_at = from + at;
+        from = type_at + 1;
+        let Some(start) = type_at.checked_sub(4) else {
+            continue;
+        };
+        let size = u32::from_be_bytes(data[start..start + 4].try_into().expect("size")) as usize;
+        if size >= 12 && start + size <= data.len() {
+            found.push(&data[start..start + size]);
+        }
+    }
+    found
+}
+
+/// Every `tenc`, `pssh`, `schm`, `saiz` and `saio` that Bento4 `mp4encrypt`,
+/// GPAC `cecrypt` and FFmpeg wrote parses and writes back byte for byte.
+#[test]
+fn the_protection_boxes_of_every_tool_file_rewrite_byte_identically() {
+    let mut seen = [0usize; 5];
+    for path in interop_files() {
+        let data = std::fs::read(&path).expect("read");
+        let name = path.display().to_string();
+        for bytes in boxes_named(&data, b"tenc") {
+            let parsed = TrackEncryptionBox::parse_box(bytes).expect("tenc");
+            assert_eq!(parsed.try_to_bytes().expect("write"), bytes, "{name}: tenc");
+            seen[0] += 1;
+        }
+        for bytes in boxes_named(&data, b"pssh") {
+            let parsed = ProtectionSystemSpecificHeaderBox::parse_box(bytes).expect("pssh");
+            assert_eq!(parsed.to_vec().expect("write"), bytes, "{name}: pssh");
+            seen[1] += 1;
+        }
+        for bytes in boxes_named(&data, b"schm") {
+            let flags = u32::from_be_bytes([0, bytes[9], bytes[10], bytes[11]]);
+            let parsed = SchemeTypeBox::parse_body(&bytes[12..], bytes[8], flags).expect("schm");
+            assert_eq!(parsed.try_to_bytes().expect("write"), bytes, "{name}: schm");
+            seen[2] += 1;
+        }
+        for bytes in boxes_named(&data, b"saiz") {
+            let parsed = SampleAuxInfoSizesBox::parse_box(bytes).expect("saiz");
+            assert_eq!(parsed.try_to_bytes().expect("write"), bytes, "{name}: saiz");
+            seen[3] += 1;
+        }
+        for bytes in boxes_named(&data, b"saio") {
+            let parsed = SampleAuxInfoOffsetsBox::parse_box(bytes).expect("saio");
+            assert_eq!(parsed.try_to_bytes().expect("write"), bytes, "{name}: saio");
+            seen[4] += 1;
+        }
+    }
+    assert!(seen.iter().all(|count| *count > 15), "{seen:?}");
+}
+
+/// The 68-byte version 1 `pssh` of the W3C `cenc` initialization data format
+/// Note (2026-06-04, section 4.2, `private/specs/eme-initdata-cenc.html`): the
+/// Common SystemID, two key identifiers and no data.
+#[test]
+fn the_w3c_common_system_id_pssh_example_round_trips() {
+    const EXAMPLE: [u8; 68] = [
+        0x00, 0x00, 0x00, 0x44, 0x70, 0x73, 0x73, 0x68, 0x01, 0x00, 0x00, 0x00, 0x10, 0x77, 0xef,
+        0xec, 0xc0, 0xb2, 0x4d, 0x02, 0xac, 0xe3, 0x3c, 0x1e, 0x52, 0xe2, 0xfb, 0x4b, 0x00, 0x00,
+        0x00, 0x02, b'0', b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9', b'0', b'1', b'2',
+        b'3', b'4', b'5', b'A', b'B', b'C', b'D', b'E', b'F', b'G', b'H', b'I', b'J', b'K', b'L',
+        b'M', b'N', b'O', b'P', 0x00, 0x00, 0x00, 0x00,
+    ];
+    let parsed = ProtectionSystemSpecificHeaderBox::parse_box(&EXAMPLE).expect("pssh");
+    assert_eq!(parsed.version, 1);
+    assert_eq!(parsed.system_id, EXAMPLE[12..28]);
+    assert_eq!(parsed.kids, [*b"0123456789012345", *b"ABCDEFGHIJKLMNOP"]);
+    assert!(parsed.data.is_empty());
+    assert_eq!(parsed.to_vec().expect("write"), EXAMPLE);
+}
