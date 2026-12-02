@@ -759,17 +759,20 @@ fn producer_reference_times(e: &Elem<Ns>) -> Result<Vec<ProducerReferenceTime>, 
 }
 
 fn request_params(e: &Elem<Ns>) -> Result<Vec<RequestParam>, MpdError> {
-    e.children_named("RequestParam").map(request_param).collect()
+    e.children_named("RequestParam")
+        .map(request_param)
+        .collect()
 }
 
-fn segment_sequence_properties(
-    e: &Elem<Ns>,
-) -> Result<Vec<SegmentSequenceProperties>, MpdError> {
+fn segment_sequence_properties(e: &Elem<Ns>) -> Result<Vec<SegmentSequenceProperties>, MpdError> {
     e.children_named("SegmentSequenceProperties")
         .map(|c| {
             let cadence = opt_u32(c, "cadence")?.unwrap_or(1);
             if cadence == 0 {
-                return Err(invalid("SegmentSequenceProperties@cadence", "must be at least 1"));
+                return Err(invalid(
+                    "SegmentSequenceProperties@cadence",
+                    "must be at least 1",
+                ));
             }
             Ok(SegmentSequenceProperties {
                 cadence,
@@ -905,26 +908,26 @@ fn params_resolve_to_zero(params: &[RequestParam]) -> bool {
 fn retains_resolve_to_zero(mpd_params: &[RequestParam], periods: &[Period]) -> bool {
     params_resolve_to_zero(mpd_params)
         || periods.iter().any(|p| {
-        is_resolve_to_zero(&p.xlink)
-            || params_resolve_to_zero(&p.request_params)
-            || layer_resolves_to_zero(&p.segment)
-            || p.event_streams.iter().any(|es| {
-                is_resolve_to_zero(&es.xlink)
-                    || es
-                        .request_params
-                        .iter()
-                        .any(|rp| is_resolve_to_zero(&rp.xlink))
-            })
-            || p.adaptation_sets.iter().any(|a| {
-                is_resolve_to_zero(&a.xlink)
-                    || params_resolve_to_zero(&a.request_params)
-                    || layer_resolves_to_zero(&a.segment)
-                    || a.representations.iter().any(|r| {
-                        params_resolve_to_zero(&r.request_params)
-                            || layer_resolves_to_zero(&r.segment)
-                    })
-            })
-    })
+            is_resolve_to_zero(&p.xlink)
+                || params_resolve_to_zero(&p.request_params)
+                || layer_resolves_to_zero(&p.segment)
+                || p.event_streams.iter().any(|es| {
+                    is_resolve_to_zero(&es.xlink)
+                        || es
+                            .request_params
+                            .iter()
+                            .any(|rp| is_resolve_to_zero(&rp.xlink))
+                })
+                || p.adaptation_sets.iter().any(|a| {
+                    is_resolve_to_zero(&a.xlink)
+                        || params_resolve_to_zero(&a.request_params)
+                        || layer_resolves_to_zero(&a.segment)
+                        || a.representations.iter().any(|r| {
+                            params_resolve_to_zero(&r.request_params)
+                                || layer_resolves_to_zero(&r.segment)
+                        })
+                })
+        })
 }
 
 fn layer_resolves_to_zero(layer: &SegmentLayer) -> bool {

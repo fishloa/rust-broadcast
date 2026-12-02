@@ -3,8 +3,8 @@
 //! the refusal of Segment Sequences (5.3.9.7).
 
 use broadcast_dash::model::{Pattern, PatternRun, SegmentTimeline, TimelineEntry};
-use dash_runtime::address::timeline::TimelineIndex;
 use dash_runtime::address::AddressError;
+use dash_runtime::address::timeline::TimelineIndex;
 
 fn run(d: u64, r: u64) -> PatternRun {
     let mut p = PatternRun::default();
@@ -50,7 +50,10 @@ fn a_pattern_cycles_from_its_entry_point_for_r_plus_one_segments() {
     let ix = TimelineIndex::build(&tl, 1, None, 1000).unwrap();
     assert_eq!(durations(&ix), vec![10, 30, 10, 10, 30, 10, 10]);
     let last = ix.segment(6).unwrap();
-    assert_eq!((last.number, last.time), (7, 100 + 10 + 30 + 10 + 10 + 30 + 10));
+    assert_eq!(
+        (last.number, last.time),
+        (7, 100 + 10 + 30 + 10 + 10 + 30 + 10)
+    );
 }
 
 #[test]
@@ -90,7 +93,11 @@ fn a_pattern_the_timeline_lacks_or_an_entry_past_its_end_is_typed() {
     );
     assert!(matches!(
         TimelineIndex::build(&past, 1, None, 10),
-        Err(AddressError::PatternEntryOutOfRange { entry: 2, len: 2, .. })
+        Err(AddressError::PatternEntryOutOfRange {
+            entry: 2,
+            len: 2,
+            ..
+        })
     ));
 }
 
@@ -130,7 +137,9 @@ mod sequences {
     #[test]
     fn a_duration_with_k_above_one_is_a_segment_sequence_and_is_refused() {
         let template = |k: &str| {
-            format!(r#"<SegmentTemplate media="m$Number$.m4s" timescale="1000" duration="2000" {k}/>"#)
+            format!(
+                r#"<SegmentTemplate media="m$Number$.m4s" timescale="1000" duration="2000" {k}/>"#
+            )
         };
         assert_eq!(planned(&template("")).unwrap(), 4);
         assert_eq!(planned(&template(r#"k="1""#)).unwrap(), 4);

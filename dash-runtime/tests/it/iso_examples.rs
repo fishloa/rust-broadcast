@@ -109,10 +109,17 @@ fn the_sixth_edition_pattern_example_plans_the_durations_its_pattern_states() {
         .expect("plan")
         .plan;
 
-    let pattern_runs: Vec<(u64, u64)> = [(176_640, 0), (180_480, 10), (176_640, 1), (180_480, 10), (176_640, 1), (180_480, 4)]
-        .into_iter()
-        .map(|(d, r)| (d, r + 1))
-        .collect();
+    let pattern_runs: Vec<(u64, u64)> = [
+        (176_640, 0),
+        (180_480, 10),
+        (176_640, 1),
+        (180_480, 10),
+        (176_640, 1),
+        (180_480, 4),
+    ]
+    .into_iter()
+    .map(|(d, r)| (d, r + 1))
+    .collect();
     let durations: Vec<u64> = pattern_runs
         .iter()
         .flat_map(|&(d, n)| std::iter::repeat_n(d, usize::try_from(n).unwrap()))

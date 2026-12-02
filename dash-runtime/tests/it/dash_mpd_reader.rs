@@ -108,7 +108,11 @@ fn real_fixture_structure() {
         Some("chunk-stream$RepresentationID$-$Number%05d$.m4s")
     );
     let a_tl = a_st.multi.timeline.expect("audio SegmentTimeline");
-    let runs: Vec<(Option<u64>, u64, i64)> = a_tl.entries.iter().map(|e| (e.t, e.d.expect("S@d"), e.r)).collect();
+    let runs: Vec<(Option<u64>, u64, i64)> = a_tl
+        .entries
+        .iter()
+        .map(|e| (e.t, e.d.expect("S@d"), e.r))
+        .collect();
     assert_eq!(
         runs,
         vec![

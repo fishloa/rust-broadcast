@@ -98,7 +98,8 @@ impl Expansion {
         let mut steps: Vec<(u64, u64)> = Vec::with_capacity(pattern.runs.len());
         let mut len: u64 = 0;
         for r in &pattern.runs {
-            let d = r.d.ok_or(AddressError::Unsupported(Unsupported::SegmentSequence))?;
+            let d =
+                r.d.ok_or(AddressError::Unsupported(Unsupported::SegmentSequence))?;
             if d == 0 {
                 return Err(AddressError::ZeroSegmentDuration);
             }

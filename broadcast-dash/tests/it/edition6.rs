@@ -21,9 +21,8 @@ fn round_trip(xml: &str) -> (Mpd, Mpd) {
 
 #[test]
 fn a_period_min_buffer_time_is_read_and_written_back() {
-    let xml = format!(
-        r#"<MPD xmlns="{NS}" minBufferTime="PT2S"><Period minBufferTime="PT4S"/></MPD>"#
-    );
+    let xml =
+        format!(r#"<MPD xmlns="{NS}" minBufferTime="PT2S"><Period minBufferTime="PT4S"/></MPD>"#);
     let (mpd, again) = round_trip(&xml);
     assert_eq!(mpd.periods[0].min_buffer_time, Some(Duration::from_secs(4)));
     assert_eq!(again, mpd);
@@ -44,9 +43,15 @@ fn segment_sequence_properties_are_read_with_their_defaults_and_written_back() {
     assert_eq!((first.cadence, first.sap_type, first.event), (1, 0, true));
     assert!(first.alignment.is_empty());
     let second = &set.segment_sequence_properties[1];
-    assert_eq!((second.cadence, second.sap_type, second.event), (16, 1, false));
+    assert_eq!(
+        (second.cadence, second.sap_type, second.event),
+        (16, 1, false)
+    );
     assert_eq!(second.alignment, ["a", "b"]);
-    assert_eq!(set.representations[0].segment_sequence_properties[0].cadence, 4);
+    assert_eq!(
+        set.representations[0].segment_sequence_properties[0].cadence,
+        4
+    );
     assert_eq!(again, mpd);
 }
 
@@ -120,7 +125,10 @@ fn an_s_with_neither_d_nor_a_pattern_reference_is_invalid_and_p_with_d_is_ambigu
         let xml = format!(
             r#"<MPD xmlns="{NS}"><Period><AdaptationSet><Representation id="r" bandwidth="1"><SegmentTemplate media="m$Time$"><SegmentTimeline>{s}</SegmentTimeline></SegmentTemplate></Representation></AdaptationSet></Period></MPD>"#
         );
-        assert!(Mpd::parse(xml.as_bytes(), &crate::support::limits()).is_err(), "{s}");
+        assert!(
+            Mpd::parse(xml.as_bytes(), &crate::support::limits()).is_err(),
+            "{s}"
+        );
     }
 }
 
@@ -157,11 +165,17 @@ fn request_param_is_read_on_every_level_the_schema_allows_and_written_back() {
     );
     let (mpd, again) = round_trip(&xml);
     assert_eq!(mpd.request_params.len(), 1);
-    assert_eq!(mpd.request_params[0].include_in_requests.as_deref(), Some("mpd segment"));
+    assert_eq!(
+        mpd.request_params[0].include_in_requests.as_deref(),
+        Some("mpd segment")
+    );
     let period = &mpd.periods[0];
     assert_eq!(period.request_params.len(), 1);
     let set = &period.adaptation_sets[0];
-    assert_eq!(set.request_params[0].header_param_source.as_deref(), Some("segment"));
+    assert_eq!(
+        set.request_params[0].header_param_source.as_deref(),
+        Some("segment")
+    );
     let rep = &set.representations[0];
     assert_eq!(rep.request_params[0].same_origin_only, Some(true));
     assert_eq!(rep.request_params[0].header.as_deref(), Some("X-Token"));
@@ -186,7 +200,10 @@ fn a_base_url_keeps_byte_range_and_range_access() {
         r#"<MPD xmlns="{NS}"><BaseURL byteRange="bytes=$first$-$last$" rangeAccess="true">http://a.example/</BaseURL><Period/></MPD>"#
     );
     let (mpd, again) = round_trip(&xml);
-    assert_eq!(mpd.base_urls[0].byte_range.as_deref(), Some("bytes=$first$-$last$"));
+    assert_eq!(
+        mpd.base_urls[0].byte_range.as_deref(),
+        Some("bytes=$first$-$last$")
+    );
     assert_eq!(mpd.base_urls[0].range_access, Some(true));
     assert_eq!(again, mpd);
 }
